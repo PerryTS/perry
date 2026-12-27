@@ -25,7 +25,8 @@ mod builtin_kind_guard;
 pub(crate) mod completed_object;
 mod dynamic_dispatch;
 pub(crate) use dynamic_dispatch::{
-    lower_function_spread_call, method_target_is_cased, try_lower_instance_method_spread_call,
+    lower_function_spread_call, lower_value_spread_call, method_target_is_cased,
+    try_lower_instance_method_spread_call,
 };
 pub(crate) use dynamic_dispatch::{try_lower_proven_method_call, witness_proven_method};
 mod fetch_chain;
@@ -206,6 +207,7 @@ fn emit_is_string_tag(ctx: &mut FnCtx<'_>, recv_box: &str) -> String {
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(recv_box);
     let tag = blk.lshr(I64, &bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_heap_string = blk.icmp_eq(I64, &tag, crate::nanbox::STRING_TAG_TOP16_I64);
     let is_short_string = blk.icmp_eq(I64, &tag, crate::nanbox::SHORT_STRING_TAG_TOP16_I64);
     blk.or(I1, &is_heap_string, &is_short_string)

@@ -175,6 +175,7 @@ pub(crate) fn lower_cloned_string_length(
 
     let bits = ctx.block().bitcast_double_to_i64(&value);
     let top16 = ctx.block().lshr(I64, &bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_heap = ctx.block().icmp_eq(I64, &top16, STRING_TAG_TOP16);
     let is_sso = ctx.block().icmp_eq(I64, &top16, SHORT_STRING_TAG_TOP16);
     let is_string = ctx.block().or(I1, &is_heap, &is_sso);

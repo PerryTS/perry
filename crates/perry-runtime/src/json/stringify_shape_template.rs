@@ -517,12 +517,12 @@ pub(crate) unsafe fn try_emit_shape_element(
                 buf.push_str("true");
             } else if fb == TAG_FALSE {
                 buf.push_str("false");
-            } else if vtag == STRING_TAG {
+            } else if crate::value::is_heap_string_bits(fb) {
                 let str_ptr = (fb & POINTER_MASK) as *const StringHeader;
                 if !write_heap_string(buf, str_ptr) {
                     buf.push_str("null");
                 }
-            } else if vtag == crate::value::SHORT_STRING_TAG {
+            } else if crate::value::is_short_string_bits(fb) {
                 let jsval = JSValue::from_bits(fb);
                 let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
                 let n = jsval.short_string_to_buf(&mut scratch);
@@ -612,12 +612,12 @@ pub(crate) unsafe fn try_emit_shape_element(
             buf.push_str("true");
         } else if fb == TAG_FALSE {
             buf.push_str("false");
-        } else if vtag == STRING_TAG {
+        } else if crate::value::is_heap_string_bits(fb) {
             let str_ptr = (fb & POINTER_MASK) as *const StringHeader;
             if !write_heap_string(buf, str_ptr) {
                 buf.push_str("null");
             }
-        } else if vtag == crate::value::SHORT_STRING_TAG {
+        } else if crate::value::is_short_string_bits(fb) {
             let jsval = JSValue::from_bits(fb);
             let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
             let n = jsval.short_string_to_buf(&mut scratch);

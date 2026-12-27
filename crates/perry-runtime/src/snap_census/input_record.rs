@@ -523,7 +523,7 @@ impl Value for *mut crate::ArrayHeader {
             if i != 0 {
                 out.push(',');
             }
-            if value >> 48 == 0x7fff {
+            if crate::value::is_heap_string_bits(value) {
                 let ptr = (value & 0x0000_ffff_ffff_ffff) as *mut crate::StringHeader;
                 out.push_str(&ptr.input_value());
             } else {

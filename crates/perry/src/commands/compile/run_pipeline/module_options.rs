@@ -18,7 +18,7 @@ mod init_inputs;
 pub(super) struct ModuleOptionsEnv<'a> {
     pub(super) all_module_export_origin_names: &'a BTreeMap<String, BTreeMap<String, String>>,
     pub(super) all_module_exports: &'a BTreeMap<String, BTreeMap<String, String>>,
-    pub(super) all_type_aliases: &'a std::sync::Arc<HashMap<String, perry_hir::types::Type>>,
+    pub(super) all_type_aliases: &'a std::sync::Arc<perry_codegen::TypeAliases>,
     pub(super) args: &'a CompileArgs,
     pub(super) bundled_extensions: &'a Vec<(PathBuf, String)>,
     pub(super) cjs_namespace_paths: &'a HashSet<PathBuf>,
@@ -167,7 +167,11 @@ fn check_prepared(
         program_layouts,
     );
     let key = |opts| compute_object_cache_key(opts, 0, env!("CARGO_PKG_VERSION"));
-    if key(opts) == key(&anew) {
+    // The key leaves out what the module asks for by name.
+    if key(opts) == key(&anew)
+        && opts.type_aliases == anew.type_aliases
+        && opts.imported_enums == anew.imported_enums
+    {
         return Ok(());
     }
     let path = path.display();

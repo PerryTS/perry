@@ -50,7 +50,7 @@ fn forward_bits(evacuation: &RealmEvacuation, bits: u64) -> Option<u64> {
     let tag = bits & TAG_MASK;
     let (addr, tag) = if bits >> 48 == 0 {
         (bits as usize, 0)
-    } else if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+    } else if crate::value::is_heap_ref_bits(bits) {
         ((bits & POINTER_MASK) as usize, tag)
     } else {
         return None;
@@ -63,10 +63,9 @@ fn forward_bits(evacuation: &RealmEvacuation, bits: u64) -> Option<u64> {
 /// Does `bits` (a tagged pointer or a raw pointer word) name a CTEVAL program
 /// cell (`value::addr_class::program_image`)?
 fn names_program_cell(bits: u64) -> bool {
-    let tag = bits & TAG_MASK;
     let addr = if bits >> 48 == 0 {
         bits as usize
-    } else if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+    } else if crate::value::is_heap_ref_bits(bits) {
         (bits & POINTER_MASK) as usize
     } else {
         return false;

@@ -164,7 +164,7 @@ pub(super) unsafe fn for_each_mark_slot(scan: &StaticScan, mut visit: impl FnMut
         word &= word - 1;
         let bits = *scan.payload.add(index);
         let tag = bits & TAG_MASK;
-        if tag == POINTER_TAG || tag == STRING_TAG {
+        if tag == POINTER_TAG || crate::value::is_heap_string_bits(bits) {
             super::prefetch::prefetch_read(
                 ((bits & POINTER_MASK) as usize).wrapping_sub(GC_HEADER_SIZE),
             );

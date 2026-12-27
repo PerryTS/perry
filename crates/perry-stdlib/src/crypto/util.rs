@@ -880,14 +880,13 @@ pub(super) unsafe fn name_argument(ptr: i64, name: &str) -> Vec<u8> {
 /// The stored bytes of a string value: UTF-8, except that a lone surrogate
 /// keeps its own three bytes. `None` for any other value.
 pub(super) unsafe fn js_string_bytes(bits: u64) -> Option<Vec<u8>> {
-    let top16 = (bits >> 48) as u16;
-    if top16 == 0x7FF9 {
+    if perry_runtime::value::is_short_string_bits(bits) {
         let v = JSValue::from_bits(bits);
         let mut buf = [0u8; perry_runtime::value::SHORT_STRING_MAX_LEN];
         let n = v.short_string_to_buf(&mut buf);
         return Some(buf[..n].to_vec());
     }
-    if top16 != 0x7FFF {
+    if !perry_runtime::value::is_heap_string_bits(bits) {
         return None;
     }
     let raw = (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;

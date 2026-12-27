@@ -16,7 +16,7 @@ use crate::array::ArrayHeader;
 /// flips that answer for every later store.
 #[inline]
 unsafe fn store_split_string(arr: *mut ArrayHeader, index: usize, string: *mut StringHeader) {
-    const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+    use crate::value::STRING_TAG;
     const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 
     let elements_ptr = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
@@ -783,7 +783,7 @@ fn split_limit_to_uint32(boxed: f64) -> u32 {
 /// Build the single-element array `[S]` (the `separator === undefined` result
 /// of `String.prototype.split`).
 fn split_single_element(s: *const StringHeader) -> *mut ArrayHeader {
-    const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+    use crate::value::STRING_TAG;
     const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
     let scope = crate::gc::RuntimeHandleScope::new();
     let s_handle = scope.root_string_ptr(s);

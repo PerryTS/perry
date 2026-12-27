@@ -11,7 +11,7 @@ use super::helpers::collect_return_class;
 /// Derive the `__platform__` number from the target triple:
 ///   0 = macOS, 1 = iOS, 2 = Android, 3 = Windows, 4 = Linux,
 ///   5 = Web, 6 = tvOS, 7 = watchOS, 8 = visionOS, 9 = HarmonyOS
-pub(super) fn platform_number(triple: &str) -> f64 {
+pub fn platform_number(triple: &str) -> f64 {
     let t = triple.to_lowercase();
     // HarmonyOS check must precede the plain `linux` arm: the OHOS triple is
     // `*-unknown-linux-ohos`, so a naive `contains("linux")` would classify it as 4.

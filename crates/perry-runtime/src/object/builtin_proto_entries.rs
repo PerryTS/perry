@@ -29,7 +29,7 @@
 
 use super::builtin_proto::{pristine, redirect_or_refresh, BuiltinProto};
 use crate::string::StringHeader;
-use crate::value::{JSValue, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_UNDEFINED};
+use crate::value::{JSValue, POINTER_MASK, POINTER_TAG, TAG_UNDEFINED};
 
 use crate::regex::hooked::{js_string_match_all_js, js_string_match_js, js_string_search_js};
 use crate::string::{
@@ -77,7 +77,7 @@ fn boolean(b: bool) -> f64 {
 #[inline(always)]
 fn heap_string(v: f64) -> Option<*const StringHeader> {
     let bits = v.to_bits();
-    (bits & !POINTER_MASK == STRING_TAG).then_some((bits & POINTER_MASK) as *const StringHeader)
+    crate::value::is_heap_string_bits(bits).then_some((bits & POINTER_MASK) as *const StringHeader)
 }
 
 /// The fast path's receiver header: a heap string's own, or a short string

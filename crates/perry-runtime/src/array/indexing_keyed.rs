@@ -141,11 +141,11 @@ pub extern "C" fn js_array_get_index_or_string(arr: *const ArrayHeader, idx: f64
     }
     let bits = idx.to_bits();
     let top16 = bits >> 48;
-    if top16 == 0x7FFF {
+    if crate::value::is_heap_string_bits(bits) {
         let key = (bits & 0x0000_FFFF_FFFF_FFFF) as *const crate::StringHeader;
         return array_get_property_by_key(arr, key);
     }
-    if top16 == 0x7FF9 {
+    if crate::value::is_short_string_bits(bits) {
         let key = crate::value::js_get_string_pointer_unified(idx) as *const crate::StringHeader;
         return array_get_property_by_key(arr, key);
     }
@@ -217,11 +217,11 @@ pub extern "C" fn js_array_set_index_or_string(
     // helper which parses the numeric value and routes appropriately.
     // SHORT_STRING_TAG (0x7FF9) is the SSO variant; same path via
     // `js_get_string_pointer_unified` — handled inside `js_string_*` helpers.
-    if top16 == 0x7FFF {
+    if crate::value::is_heap_string_bits(bits) {
         let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const crate::StringHeader;
         return js_array_set_string_key(arr, ptr, value);
     }
-    if top16 == 0x7FF9 {
+    if crate::value::is_short_string_bits(bits) {
         // SHORT_STRING_TAG (SSO). Materialize as a real StringHeader
         // via `js_get_string_pointer_unified` so `js_array_set_string_key`
         // can read the bytes through the standard layout.
@@ -373,7 +373,7 @@ fn canonical_index_of_set_key(idx: f64) -> Option<u32> {
     let bits = idx.to_bits();
     let top16 = bits >> 48;
     // Heap string / SSO key: parse the string as a canonical index.
-    if top16 == 0x7FFF || top16 == 0x7FF9 {
+    if crate::value::is_string_bits(bits) {
         let s = crate::value::js_get_string_pointer_unified(idx) as *const crate::StringHeader;
         if s.is_null() {
             return None;

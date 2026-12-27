@@ -142,8 +142,7 @@ enum KeyCategory {
 
 #[inline(always)]
 fn key_category(bits: u64) -> KeyCategory {
-    let tag = bits & crate::value::TAG_MASK;
-    if tag == crate::value::STRING_TAG || tag == crate::value::SHORT_STRING_TAG {
+    if crate::value::is_string_bits(bits) {
         KeyCategory::String
     } else if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
         && bits & crate::value::POINTER_MASK != 0

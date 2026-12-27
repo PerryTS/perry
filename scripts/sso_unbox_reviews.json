@@ -4,7 +4,7 @@
     {
       "path": "crates/perry-runtime/src/string/alloc.rs",
       "function": "js_string_addref_if_heap_string",
-      "body_sha256": "ae433c01bf504b3c6b909bb052f06c5ccd13a44077633eacc1a76a5ccba1f93f",
+      "body_sha256": "03e9a345aa722d78330e11ea7a5dba183eb688eb7366a0ebf7b3a68d194b1ec9",
       "claim": "This operation is specifically a heap-header refcount demotion. Inline values have no header and correctly require no action.",
       "rule": "mask-cast",
       "support_files": []
@@ -12,7 +12,7 @@
     {
       "path": "crates/perry-runtime/src/string/alloc.rs",
       "function": "js_string_addref_if_heap_string",
-      "body_sha256": "ae433c01bf504b3c6b909bb052f06c5ccd13a44077633eacc1a76a5ccba1f93f",
+      "body_sha256": "03e9a345aa722d78330e11ea7a5dba183eb688eb7366a0ebf7b3a68d194b1ec9",
       "claim": "This operation is specifically a heap-header refcount demotion. Inline values have no header and correctly require no action.",
       "rule": "heap-tag-only",
       "support_files": []
@@ -20,7 +20,7 @@
     {
       "path": "crates/perry-runtime/src/string/concat.rs",
       "function": "append_chain_all_heap_strings",
-      "body_sha256": "2121c5c5cb77338d6bfa1506d1a4381f0129c287b1f168e0f19e9120a9e6b389",
+      "body_sha256": "71be2ae7d668877ca194ab56520140d8f8aeba63d5ad6469b366db1d6f169f92",
       "claim": "Every non-heap operand returns through js_string_concat_chain before any header dereference; that full coercion path handles inline strings. Re-audited #13411: the numeric formatting helper extraction does not change these admission checks or the full-coercion chain fallback. Re-audited 2026-11-26 (string-length-cap): append_chain_all_heap_strings gains one check_string_length(total_u16) after the admission loop, so every non-heap operand has already returned through js_string_concat_chain; no header read or admission check changed.",
       "rule": "mask-cast",
       "support_files": [
@@ -30,7 +30,7 @@
     {
       "path": "crates/perry-runtime/src/string/concat.rs",
       "function": "append_chain_all_heap_strings",
-      "body_sha256": "2121c5c5cb77338d6bfa1506d1a4381f0129c287b1f168e0f19e9120a9e6b389",
+      "body_sha256": "71be2ae7d668877ca194ab56520140d8f8aeba63d5ad6469b366db1d6f169f92",
       "claim": "Every non-heap operand returns through js_string_concat_chain before any header dereference; that full coercion path handles inline strings. Re-audited #13411: the numeric formatting helper extraction does not change these admission checks or the full-coercion chain fallback. Re-audited 2026-11-26 (string-length-cap): append_chain_all_heap_strings gains one check_string_length(total_u16) after the admission loop, so every non-heap operand has already returned through js_string_concat_chain; no header read or admission check changed.",
       "rule": "heap-tag-only",
       "support_files": [
@@ -40,7 +40,7 @@
     {
       "path": "crates/perry-runtime/src/string/concat.rs",
       "function": "concat_chain_all_heap_strings_no_collect",
-      "body_sha256": "3df53bd3070d380183c71198a4be91ea745458800040d98dcb0c809d43121f14",
+      "body_sha256": "ea9a9f3860d5306814145d9a5687ae81505d6b270dec0354f40f24e734d5162c",
       "claim": "The admission pass returns None for every non-heap tag before dereferencing; concat_chain_sized continues into the rooted full-coercion path. Re-audited 2026-11-26 (string-length-cap): one check_string_length(total_u16) after the size loop, before the no-collect allocation; every part has already passed the heap-tag admission, no header read or admission check changed.",
       "rule": "mask-cast",
       "support_files": [
@@ -50,7 +50,7 @@
     {
       "path": "crates/perry-runtime/src/object/host_structured_clone.rs",
       "function": "host_owned",
-      "body_sha256": "0dac29c010c23ddae7821fc7c39c41202bc234869902f493ecc4db46d72f1d55",
+      "body_sha256": "a2f4ae8794c8306dbfd920de5edb1e446928425d6246e3c99336a368eb9e786f",
       "claim": "Only a STRING_TAG value is copied out of the executable image; every other value, an inline string included, is returned unchanged. An inline string carries its bytes in the NaN-box and has no payload for a RuntimeHeap to own, so the host can hold it as is.",
       "rule": "mask-cast",
       "support_files": []
@@ -58,7 +58,7 @@
     {
       "path": "crates/perry-runtime/src/object/host_structured_clone.rs",
       "function": "host_owned",
-      "body_sha256": "0dac29c010c23ddae7821fc7c39c41202bc234869902f493ecc4db46d72f1d55",
+      "body_sha256": "a2f4ae8794c8306dbfd920de5edb1e446928425d6246e3c99336a368eb9e786f",
       "claim": "Only a STRING_TAG value is copied out of the executable image; every other value, an inline string included, is returned unchanged. An inline string carries its bytes in the NaN-box and has no payload for a RuntimeHeap to own, so the host can hold it as is.",
       "rule": "heap-tag-only",
       "support_files": []
@@ -66,7 +66,7 @@
     {
       "path": "crates/perry-runtime/src/object/host_structured_clone.rs",
       "function": "string_bytes",
-      "body_sha256": "4ae612796d1a80e0fb8aad56a99235b2516990b02f1b039af3984e0d36650772",
+      "body_sha256": "0b57f2c0e79ab340d9cc0a3e67bb042c575ebbffb1099810e9da1a011c249f9d",
       "claim": "Its one runtime caller, perry_host_structured_error_new_v1, reads the name only to pick a kind through error_kind_for_name, whose shortest recognized name (\"URIError\") is 8 bytes. An inline name (at most SHORT_STRING_MAX_LEN = 5 bytes) returns None, falls back to \"Error\" and gets ERROR_KIND_ERROR, the kind error_kind_for_name gives every such name, so the result is the same either way.",
       "rule": "mask-cast",
       "support_files": []
@@ -74,7 +74,7 @@
     {
       "path": "crates/perry-runtime/src/object/host_structured_clone.rs",
       "function": "string_bytes",
-      "body_sha256": "4ae612796d1a80e0fb8aad56a99235b2516990b02f1b039af3984e0d36650772",
+      "body_sha256": "0b57f2c0e79ab340d9cc0a3e67bb042c575ebbffb1099810e9da1a011c249f9d",
       "claim": "Its one runtime caller, perry_host_structured_error_new_v1, reads the name only to pick a kind through error_kind_for_name, whose shortest recognized name (\"URIError\") is 8 bytes. An inline name (at most SHORT_STRING_MAX_LEN = 5 bytes) returns None, falls back to \"Error\" and gets ERROR_KIND_ERROR, the kind error_kind_for_name gives every such name, so the result is the same either way.",
       "rule": "heap-tag-only",
       "support_files": []
@@ -82,7 +82,7 @@
     {
       "path": "crates/perry-runtime/src/string/alloc.rs",
       "function": "addref_heap_string_bits",
-      "body_sha256": "75814d4ef06c687c74cfea211c65c01410ebab671aec5bba86b0d1788ff09158",
+      "body_sha256": "1862d4463cb24237cfc8d7aea8ebfc23898c03a038054a88e8eec27ad9dd0eb4",
       "claim": "The inlined twin of js_string_addref_if_heap_string. The STRING_TAG test limits only js_string_addref, the alias demotion a heap string needs; an inline string has no header or refcount to demote, and the caller stores the value whatever this does.",
       "rule": "mask-cast",
       "support_files": []
@@ -90,7 +90,7 @@
     {
       "path": "crates/perry-runtime/src/string/alloc.rs",
       "function": "addref_heap_string_bits",
-      "body_sha256": "75814d4ef06c687c74cfea211c65c01410ebab671aec5bba86b0d1788ff09158",
+      "body_sha256": "1862d4463cb24237cfc8d7aea8ebfc23898c03a038054a88e8eec27ad9dd0eb4",
       "claim": "The inlined twin of js_string_addref_if_heap_string. The STRING_TAG test limits only js_string_addref, the alias demotion a heap string needs; an inline string has no header or refcount to demote, and the caller stores the value whatever this does.",
       "rule": "heap-tag-only",
       "support_files": []
@@ -98,7 +98,7 @@
     {
       "path": "crates/perry-runtime/src/object/layout_probe/own_store.rs",
       "function": "store_has_own",
-      "body_sha256": "7184ca28e5c843982f7e7bcff17067a131843fe979799ac317b65e3bccb923d4",
+      "body_sha256": "41fc0b174918fcd22b62531184971bc56cfd3232995cab7e528c2e0cd9d6e212",
       "claim": "The cast is reached only when hash names \"prototype\" (9 bytes, longer than SHORT_STRING_MAX_LEN, so never an inline string). A key not tagged STRING_TAG returns Err(()), and both callers in layout_probe/has.rs map Err to -1, the complete [[HasProperty]] operation.",
       "rule": "mask-cast",
       "support_files": []
@@ -106,7 +106,7 @@
     {
       "path": "crates/perry-runtime/src/object/layout_probe/own_store.rs",
       "function": "store_has_own",
-      "body_sha256": "7184ca28e5c843982f7e7bcff17067a131843fe979799ac317b65e3bccb923d4",
+      "body_sha256": "41fc0b174918fcd22b62531184971bc56cfd3232995cab7e528c2e0cd9d6e212",
       "claim": "The cast is reached only when hash names \"prototype\" (9 bytes, longer than SHORT_STRING_MAX_LEN, so never an inline string). A key not tagged STRING_TAG returns Err(()), and both callers in layout_probe/has.rs map Err to -1, the complete [[HasProperty]] operation.",
       "rule": "heap-tag-only",
       "support_files": []
@@ -122,7 +122,7 @@
     {
       "path": "crates/perry-runtime/src/string/concat.rs",
       "function": "concat_chain_all_heap_strings_no_collect",
-      "body_sha256": "3df53bd3070d380183c71198a4be91ea745458800040d98dcb0c809d43121f14",
+      "body_sha256": "ea9a9f3860d5306814145d9a5687ae81505d6b270dec0354f40f24e734d5162c",
       "claim": "The admission pass returns None for every non-heap tag before dereferencing; concat_chain_sized continues into the rooted full-coercion path. Re-audited 2026-11-26 (string-length-cap): one check_string_length(total_u16) after the size loop, before the no-collect allocation; every part has already passed the heap-tag admission, no header read or admission check changed.",
       "rule": "heap-tag-only",
       "support_files": [
@@ -148,7 +148,7 @@
     {
       "path": "crates/perry-runtime/src/object/builtin_proto_entries.rs",
       "function": "heap_string",
-      "body_sha256": "a6a9d5a7156c619ccc825bf4a5676cdcd852797033f5bee3c99adc7a389d4d5c",
+      "body_sha256": "9f433f0bfa23409ade821bc6bb6faaca53403e5cf78fbca5c3fde7525825377d",
       "claim": "Returns only an optional heap header. fast_recv explicitly materializes inline receivers; inline operands decline via Option to string_entry/string_by_name, the full native operation.",
       "rule": "mask-cast",
       "support_files": [
@@ -158,7 +158,7 @@
     {
       "path": "crates/perry-runtime/src/object/builtin_proto_entries.rs",
       "function": "heap_string",
-      "body_sha256": "a6a9d5a7156c619ccc825bf4a5676cdcd852797033f5bee3c99adc7a389d4d5c",
+      "body_sha256": "9f433f0bfa23409ade821bc6bb6faaca53403e5cf78fbca5c3fde7525825377d",
       "claim": "Returns only an optional heap header. fast_recv explicitly materializes inline receivers; inline operands decline via Option to string_entry/string_by_name, the full native operation.",
       "rule": "heap-tag-only",
       "support_files": [
@@ -168,7 +168,7 @@
     {
       "path": "crates/perry-runtime/src/object/store_key.rs",
       "function": "interned_heap_key",
-      "body_sha256": "635a6c7363c1d17da86425103ea6a59da3a292ef5ae071e1b3fcd409e4a672c2",
+      "body_sha256": "861168b87ed594ff27aa1d366153a17d77fb6495c2abcea094297b3f457b4aa0",
       "claim": "The production caller own_overwrite_first in object/property_ops/put_value.rs routes is_short_string keys to interned_key_for_store first; failed probes return Err(key) to normal Set.",
       "rule": "mask-cast",
       "support_files": [
@@ -178,7 +178,7 @@
     {
       "path": "crates/perry-runtime/src/object/store_key.rs",
       "function": "interned_heap_key",
-      "body_sha256": "635a6c7363c1d17da86425103ea6a59da3a292ef5ae071e1b3fcd409e4a672c2",
+      "body_sha256": "861168b87ed594ff27aa1d366153a17d77fb6495c2abcea094297b3f457b4aa0",
       "claim": "The production caller own_overwrite_first in object/property_ops/put_value.rs routes is_short_string keys to interned_key_for_store first; failed probes return Err(key) to normal Set.",
       "rule": "heap-tag-only",
       "support_files": [
@@ -188,7 +188,7 @@
     {
       "path": "crates/perry-runtime/src/node_stream_event_emitter_shape.rs",
       "function": "shape_set",
-      "body_sha256": "fb680ba7b905fcdc16d46e35ae878cd8b3b5f2ef1e7537fc510173ae69db5eae",
+      "body_sha256": "20a5a0b62e4369fe07135ae8b696a6a3a52820e483a89358b7efdcc6ec69dbf9",
       "claim": "The non-heap key arm uses supplied key bytes to look up its interned atom; a missing atom returns false for the ordinary setter. Inline bytes are not dereferenced as a header.",
       "rule": "mask-cast",
       "support_files": [
@@ -198,7 +198,7 @@
     {
       "path": "crates/perry-runtime/src/node_stream_event_emitter_shape.rs",
       "function": "shape_set",
-      "body_sha256": "fb680ba7b905fcdc16d46e35ae878cd8b3b5f2ef1e7537fc510173ae69db5eae",
+      "body_sha256": "20a5a0b62e4369fe07135ae8b696a6a3a52820e483a89358b7efdcc6ec69dbf9",
       "claim": "The non-heap key arm uses supplied key bytes to look up its interned atom; a missing atom returns false for the ordinary setter. Inline bytes are not dereferenced as a header.",
       "rule": "heap-tag-only",
       "support_files": [
@@ -226,7 +226,7 @@
     {
       "path": "crates/perry-runtime/src/string/concat_parts.rs",
       "function": "concat_parts_general",
-      "body_sha256": "48c0d927a667a6a3c2321fbf64d4676f9647e583c8b1930d83624827b7cd2fcc",
+      "body_sha256": "4988fab7da266b81524278b8652f21be8eb1497329b6a3e9fc38799a68a27646",
       "claim": "Only a part tagged exactly 0x7FFF (STRING_TAG) that passes is_valid_string_ptr is read as a StringHeader. Inline strings carry SHORT_STRING_TAG, miss that arm and the number arm, and reach js_jsvalue_to_string, which materializes a heap string that is then rooted; no inline payload is dereferenced as a header. Re-audited 2026-11-15 against d0f763f475 (#14658): the INT32 digit arm is deleted (a Number has one encoding); the exact-STRING_TAG arm and the js_jsvalue_to_string fallback are unchanged. Re-audited 2026-11-23 (raw-handle ratchet): the rooted piece is read through with_const_ptr at its use; the STRING_TAG + is_valid_string_ptr admission and the js_jsvalue_to_string fallback are unchanged. Re-audited 2026-11-26 (string-length-cap): one check_string_length(total_u16) after the part loop, before the allocation; no part read changed.",
       "rule": "mask-cast",
       "support_files": []
@@ -254,7 +254,7 @@
     {
       "path": "crates/perry-runtime/src/object/layout_probe/computed.rs",
       "function": "append_admitted",
-      "body_sha256": "f24f021cd5a2dadb4a967e7e1ca5ddb4dd32288e90e2b8d832753dd327525a4e",
+      "body_sha256": "f4d78a8769ce20fc5ebff224c750a890c6677ba83be1c1d658ba69ca44a33b6c",
       "claim": "Reviewed 2026-11-15 (introduced by 4d4391a1b0, #14679): the first statement returns false for every key whose tag is not exactly STRING_TAG (an inline string included) before the header read; false decides nothing and the complete store asks again by name. Re-audited 2026-11-23 against f8450e5d3d..9a1ed5a85e: the first statement still returns false unless the key's tag is exactly STRING_TAG, before string_data reads the header; the later changes add receiver flag declines only.",
       "rule": "mask-cast",
       "support_files": []
@@ -262,7 +262,7 @@
     {
       "path": "crates/perry-runtime/src/object/layout_probe/computed.rs",
       "function": "append_admitted",
-      "body_sha256": "f24f021cd5a2dadb4a967e7e1ca5ddb4dd32288e90e2b8d832753dd327525a4e",
+      "body_sha256": "f4d78a8769ce20fc5ebff224c750a890c6677ba83be1c1d658ba69ca44a33b6c",
       "claim": "Reviewed 2026-11-15 (introduced by 4d4391a1b0, #14679): the first statement returns false for every key whose tag is not exactly STRING_TAG (an inline string included) before the header read; false decides nothing and the complete store asks again by name. Re-audited 2026-11-23 against f8450e5d3d..9a1ed5a85e: the first statement still returns false unless the key's tag is exactly STRING_TAG, before string_data reads the header; the later changes add receiver flag declines only.",
       "rule": "heap-tag-only",
       "support_files": []
@@ -270,7 +270,7 @@
     {
       "path": "crates/perry-runtime/src/object/layout_probe/keyed_delete.rs",
       "function": "probe_delete_keyed",
-      "body_sha256": "3d415278bd988095ffdc591aed0f32214883cae15ce7985b602e8f8546fe15d5",
+      "body_sha256": "1b3d789ecdcac75dd7000bf66f5c90d985b27f5746ae79b95aca46492d87fa7b",
       "claim": "Reviewed 2026-11-15 (introduced by 4d4391a1b0, #14679): the key is read as a header only after `key & TAG_MASK != STRING_TAG` returned None; an inline string key declines the probe (None) and the complete delete runs. Re-audited 2026-11-23 against f8450e5d3d and 6698b83eda: the key is still read through string_data only after `key & TAG_MASK != STRING_TAG` returned None; the changes add the OBJ_FLAG_ARGUMENTS decline and receiver checks before it.",
       "rule": "mask-cast",
       "support_files": []
@@ -278,7 +278,7 @@
     {
       "path": "crates/perry-runtime/src/object/layout_probe/keyed_delete.rs",
       "function": "probe_delete_keyed",
-      "body_sha256": "3d415278bd988095ffdc591aed0f32214883cae15ce7985b602e8f8546fe15d5",
+      "body_sha256": "1b3d789ecdcac75dd7000bf66f5c90d985b27f5746ae79b95aca46492d87fa7b",
       "claim": "Reviewed 2026-11-15 (introduced by 4d4391a1b0, #14679): the key is read as a header only after `key & TAG_MASK != STRING_TAG` returned None; an inline string key declines the probe (None) and the complete delete runs. Re-audited 2026-11-23 against f8450e5d3d and 6698b83eda: the key is still read through string_data only after `key & TAG_MASK != STRING_TAG` returned None; the changes add the OBJ_FLAG_ARGUMENTS decline and receiver checks before it.",
       "rule": "heap-tag-only",
       "support_files": []
@@ -296,7 +296,7 @@
     {
       "path": "crates/perry-runtime/src/snap_census/runner.rs",
       "function": "argv_read",
-      "body_sha256": "3b44d494b6808caecffbfe1cebd39ac8c602d156a66f618e841c670dc7cc7b2b",
+      "body_sha256": "5f37ccae143e78b9ca81b2ae857e663846f04bf2e6cc8b9328f9bafd4129dde6",
       "claim": "Reviewed 2026-11-15 (introduced by 7b9b809749, #14449; census-instrumented builds only): only an element tagged exactly 0x7fff is read as a StringHeader. An inline string element is recorded as its raw bits (`bits:` hex), which carry its full inline payload; nothing inline is dereferenced.",
       "rule": "mask-cast",
       "support_files": []
@@ -304,7 +304,7 @@
     {
       "path": "crates/perry-runtime/src/snap_census/runner.rs",
       "function": "argv_read",
-      "body_sha256": "3b44d494b6808caecffbfe1cebd39ac8c602d156a66f618e841c670dc7cc7b2b",
+      "body_sha256": "5f37ccae143e78b9ca81b2ae857e663846f04bf2e6cc8b9328f9bafd4129dde6",
       "claim": "Reviewed 2026-11-15 (introduced by 7b9b809749, #14449; census-instrumented builds only): only an element tagged exactly 0x7fff is read as a StringHeader. An inline string element is recorded as its raw bits (`bits:` hex), which carry its full inline payload; nothing inline is dereferenced.",
       "rule": "heap-tag-only",
       "support_files": []
@@ -312,7 +312,7 @@
     {
       "path": "crates/perry-runtime/src/string/quote/stringify_string.rs",
       "function": "try_heap_string",
-      "body_sha256": "3215fbc835563249e5cf49ccc391bf3cd2ea2a7062ac2e3c05630718749d9809",
+      "body_sha256": "3f47121fb545b45e7e2daf4294c307da5497a82884e4645e7d6151ad4bd26f72",
       "claim": "Reviewed 2026-11-15 (moved here from json/stringify_string.rs): returns None for every value not tagged exactly STRING_TAG before the cast, and for heap strings under 64 bytes; None sends the caller to its ordinary quoting path, which handles inline strings.",
       "rule": "mask-cast",
       "support_files": []
@@ -320,7 +320,7 @@
     {
       "path": "crates/perry-runtime/src/string/quote/stringify_string.rs",
       "function": "try_heap_string",
-      "body_sha256": "3215fbc835563249e5cf49ccc391bf3cd2ea2a7062ac2e3c05630718749d9809",
+      "body_sha256": "3f47121fb545b45e7e2daf4294c307da5497a82884e4645e7d6151ad4bd26f72",
       "claim": "Reviewed 2026-11-15 (moved here from json/stringify_string.rs): returns None for every value not tagged exactly STRING_TAG before the cast, and for heap strings under 64 bytes; None sends the caller to its ordinary quoting path, which handles inline strings.",
       "rule": "heap-tag-only",
       "support_files": []
@@ -328,7 +328,7 @@
     {
       "path": "crates/perry-runtime/src/object/layout_probe/write.rs",
       "function": "probe_add",
-      "body_sha256": "a87f4551448dec73349447d37913c2c4fa45bb53a7ac8a2cb8e8496a796dd0bc",
+      "body_sha256": "86ff560f2c2f1783dd2a2c259c962022b1088e0d00b34a496f1cbc75bb26888a",
       "claim": "Reviewed 2026-12-09 (add verdict from 81da24ee08): returns ADD_DECLINED for every key not tagged exactly STRING_TAG before any cast; the decline changes nothing and [[Set]] performs the add.",
       "rule": "mask-cast",
       "support_files": []
@@ -336,7 +336,7 @@
     {
       "path": "crates/perry-runtime/src/object/layout_probe/write.rs",
       "function": "probe_add",
-      "body_sha256": "a87f4551448dec73349447d37913c2c4fa45bb53a7ac8a2cb8e8496a796dd0bc",
+      "body_sha256": "86ff560f2c2f1783dd2a2c259c962022b1088e0d00b34a496f1cbc75bb26888a",
       "claim": "Reviewed 2026-12-09 (add verdict from 81da24ee08): returns ADD_DECLINED for every key not tagged exactly STRING_TAG before any cast; the decline changes nothing and [[Set]] performs the add.",
       "rule": "heap-tag-only",
       "support_files": []
@@ -344,7 +344,7 @@
     {
       "path": "crates/perry-runtime/src/string/concat_parts.rs",
       "function": "concat_parts_general",
-      "body_sha256": "48c0d927a667a6a3c2321fbf64d4676f9647e583c8b1930d83624827b7cd2fcc",
+      "body_sha256": "4988fab7da266b81524278b8652f21be8eb1497329b6a3e9fc38799a68a27646",
       "claim": "Only a part tagged exactly 0x7FFF (STRING_TAG) that passes is_valid_string_ptr is read as a StringHeader. Inline strings carry SHORT_STRING_TAG, miss that arm and the number arm, and reach js_jsvalue_to_string, which materializes a heap string that is then rooted; no inline payload is dereferenced as a header. Re-audited 2026-11-15 against d0f763f475 (#14658): the INT32 digit arm is deleted (a Number has one encoding); the exact-STRING_TAG arm and the js_jsvalue_to_string fallback are unchanged. Re-audited 2026-11-23 (raw-handle ratchet): the rooted piece is read through with_const_ptr at its use; the STRING_TAG + is_valid_string_ptr admission and the js_jsvalue_to_string fallback are unchanged. Re-audited 2026-11-26 (string-length-cap): one check_string_length(total_u16) after the part loop, before the allocation; no part read changed.",
       "rule": "heap-tag-only",
       "support_files": []
@@ -372,7 +372,7 @@
     {
       "path": "crates/perry-runtime/src/object/global_this/host_binary_intrinsics.rs",
       "function": "get_property",
-      "body_sha256": "249ba859580915b6587f3a670e6d06197565589c1eed7101aa0ac37c7b420a62",
+      "body_sha256": "e774fcdba4d660b4a80617df8dd900920c8a02a67d41ffe0bce276385796c379",
       "claim": "Reviewed 2026-12-02 (introduced by 1dd2ca97bb): the key tested is the result of js_to_property_key, which returns a Symbol or js_nanbox_string of a heap header (a property atom for an integral Number, else js_jsvalue_to_string), never an inline string. The cast follows the STRING_TAG test, which admits family 15 and is_typed_brand_family(family_id); every other key takes own_property and the prototype's Get.",
       "rule": "mask-cast",
       "support_files": [
@@ -382,7 +382,7 @@
     {
       "path": "crates/perry-runtime/src/object/global_this/host_binary_intrinsics.rs",
       "function": "get_property",
-      "body_sha256": "249ba859580915b6587f3a670e6d06197565589c1eed7101aa0ac37c7b420a62",
+      "body_sha256": "e774fcdba4d660b4a80617df8dd900920c8a02a67d41ffe0bce276385796c379",
       "claim": "Reviewed 2026-12-02 (introduced by 1dd2ca97bb): the key tested is the result of js_to_property_key, which returns a Symbol or js_nanbox_string of a heap header (a property atom for an integral Number, else js_jsvalue_to_string), never an inline string. The cast follows the STRING_TAG test, which admits family 15 and is_typed_brand_family(family_id); every other key takes own_property and the prototype's Get.",
       "rule": "heap-tag-only",
       "support_files": [
@@ -392,7 +392,7 @@
     {
       "path": "crates/perry-runtime/src/object/host_objects.rs",
       "function": "root_native_property_key",
-      "body_sha256": "ec33ec07c10cb69d2f04c10692065848517a184c5ccd22667e218617c9a0d196",
+      "body_sha256": "b5e7e7569e2393f400813403ee8cd5ecbef70784fc458cddf712ca18f69ff4fa",
       "claim": "Reviewed 2026-12-02 (introduced by 80b8669e1d): only a STRING_TAG key is masked, after the tag test, to copy a heap property atom's bytes. An inline string carries its bytes in the value and owns no payload, so returning it rooted unchanged is the intended answer.",
       "rule": "mask-cast",
       "support_files": []
@@ -400,7 +400,7 @@
     {
       "path": "crates/perry-runtime/src/object/host_objects.rs",
       "function": "root_native_property_key",
-      "body_sha256": "ec33ec07c10cb69d2f04c10692065848517a184c5ccd22667e218617c9a0d196",
+      "body_sha256": "b5e7e7569e2393f400813403ee8cd5ecbef70784fc458cddf712ca18f69ff4fa",
       "claim": "Reviewed 2026-12-02 (introduced by 80b8669e1d): only a STRING_TAG key is masked, after the tag test, to copy a heap property atom's bytes. An inline string carries its bytes in the value and owns no payload, so returning it rooted unchanged is the intended answer.",
       "rule": "heap-tag-only",
       "support_files": []
@@ -460,6 +460,14 @@
       "support_files": [
         "crates/perry-runtime/src/object/global_this/host_string_intrinsics.rs"
       ]
+    },
+    {
+      "path": "crates/perry-ext-ws/src/lib.rs",
+      "function": "js_ws_connect_start",
+      "body_sha256": "4400fc861dc35ea17ea9140036785008f36b0f52301d7a492ad29e3a3455f99f",
+      "claim": "An inline string takes the no-connection answer. An inline string has at most five bytes, and the shortest WebSocket URL (`ws://` and a host) has six, so no URL that could connect is lost.",
+      "rule": "heap-tag-only",
+      "support_files": []
     }
   ],
   "support_files": {

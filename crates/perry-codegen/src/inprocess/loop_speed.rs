@@ -55,7 +55,7 @@ pub(super) fn apply(module: &Module<'_>) -> usize {
 
 /// Whether a cycle is reachable from the entry block. Depth first, without
 /// recursion: generated bodies reach tens of thousands of blocks.
-fn has_loop(function: FunctionValue<'_>) -> bool {
+pub(super) fn has_loop(function: FunctionValue<'_>) -> bool {
     #[derive(Clone, Copy, PartialEq)]
     enum State {
         OnPath,

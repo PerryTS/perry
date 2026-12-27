@@ -38,7 +38,7 @@ pub(super) struct ClassArtifactsCtx<'a> {
     pub module_prefix: &'a String,
     pub class_table: &'a HashMap<String, &'a perry_hir::Class>,
     pub class_ids: &'a HashMap<String, u32>,
-    pub enum_table: &'a HashMap<(String, String), perry_hir::EnumValue>,
+    pub enum_table: &'a crate::EnumTable,
     pub module_globals: &'a HashMap<u32, String>,
     pub module_global_types: &'a HashMap<u32, perry_hir::types::Type>,
     pub static_field_globals: &'a HashMap<(String, String), String>,

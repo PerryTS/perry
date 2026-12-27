@@ -98,9 +98,9 @@ pub(crate) fn hash_names(hash: u64) -> bool {
 #[inline(always)]
 pub(crate) fn may_name(key: f64) -> bool {
     let bits = key.to_bits();
-    if bits & !POINTER_MASK != crate::value::STRING_TAG {
+    if !crate::value::is_heap_string_bits(bits) {
         let bit = short_bit(bits);
-        return bits & crate::value::TAG_MASK == crate::value::SHORT_STRING_TAG
+        return crate::value::is_short_string_bits(bits)
             && SHORT_NAMES[bit >> 6].load(Relaxed) >> (bit & 63) & 1 != 0;
     }
     let text = (bits & POINTER_MASK) as *const StringHeader;

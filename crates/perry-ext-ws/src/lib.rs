@@ -912,8 +912,7 @@ pub unsafe extern "C" fn js_ws_connect(url_ptr: *const StringHeader) -> *mut per
 pub extern "C" fn js_ws_connect_start(url_nanboxed: f64) -> f64 {
     ensure_runtime_hooks_registered();
     let bits = url_nanboxed.to_bits();
-    let string_tag = 0x7FFF_0000_0000_0000u64;
-    let url = if (bits & TAG_MASK) == string_tag {
+    let url = if perry_ffi::JsValue::from_bits(bits).is_string() {
         let ptr = (bits & POINTER_MASK) as *const StringHeader;
         unsafe { read_str(ptr) }
     } else {

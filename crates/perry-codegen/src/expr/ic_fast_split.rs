@@ -81,6 +81,7 @@ pub(crate) fn emit_template_string_coerce(ctx: &mut FnCtx<'_>, v: &str) -> Strin
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(v);
         let top16 = blk.lshr(I64, &bits, "48");
+        // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
         let is_heap = blk.icmp_eq(I64, &top16, crate::nanbox::STRING_TAG_TOP16_I64);
         let is_sso = blk.icmp_eq(I64, &top16, crate::nanbox::SHORT_STRING_TAG_TOP16_I64);
         let is_str = blk.or(I1, &is_heap, &is_sso);

@@ -2128,7 +2128,7 @@ pub(crate) fn is_internal_key_name(b: &[u8]) -> bool {
 pub(crate) unsafe fn key_enum_bits(key: u64, entry: u8) -> u32 {
     let v = crate::JSValue::from_bits(key);
     let first = if v.is_short_string() {
-        (key & crate::value::SHORT_STRING_DATA_MASK) as u8
+        key as u8
     } else if v.is_string() {
         let p = v.as_string_ptr();
         if p.is_null() {

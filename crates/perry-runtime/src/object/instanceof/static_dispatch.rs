@@ -475,12 +475,12 @@ fn native_instanceof(
     }
     // Keep in sync with perry-codegen/src/expr/instance_misc1.rs.
     let classic_stream_name = match class_id {
-        0xFFFF0070 => Some("Stream"),
-        0xFFFF0071 => Some("Readable"),
-        0xFFFF0072 => Some("Writable"),
-        0xFFFF0073 => Some("Duplex"),
-        0xFFFF0074 => Some("Transform"),
-        0xFFFF0075 => Some("PassThrough"),
+        crate::native_class_ids::STREAM_CLASS_ID => Some("Stream"),
+        crate::native_class_ids::STREAM_READABLE_CLASS_ID => Some("Readable"),
+        crate::native_class_ids::STREAM_WRITABLE_CLASS_ID => Some("Writable"),
+        crate::native_class_ids::STREAM_DUPLEX_CLASS_ID => Some("Duplex"),
+        crate::native_class_ids::STREAM_TRANSFORM_CLASS_ID => Some("Transform"),
+        crate::native_class_ids::STREAM_PASS_THROUGH_CLASS_ID => Some("PassThrough"),
         _ => None,
     };
     if let Some(name) = classic_stream_name {

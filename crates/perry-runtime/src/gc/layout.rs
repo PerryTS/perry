@@ -149,7 +149,7 @@ pub(super) fn strip_nanbox_user_ptr(bits: u64) -> usize {
 #[inline]
 pub(crate) fn layout_pointer_bearing_bits(bits: u64) -> bool {
     let tag = bits & TAG_MASK;
-    if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+    if crate::value::is_heap_ref_bits(bits) {
         return bits & POINTER_MASK != 0;
     }
     if tag >= 0x7FF8_0000_0000_0000 {

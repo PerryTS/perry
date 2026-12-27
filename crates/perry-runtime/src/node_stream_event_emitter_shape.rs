@@ -321,7 +321,7 @@ pub(super) fn shape_set(target: f64, key_bits: u64, bytes: &[u8], value: f64) ->
                 return false;
             }
             // The transition cache is keyed by the interned heap string.
-            let key = if key_bits & !crate::value::POINTER_MASK == crate::value::STRING_TAG {
+            let key = if crate::value::is_heap_string_bits(key_bits) {
                 (key_bits & crate::value::POINTER_MASK) as *const crate::StringHeader
             } else {
                 match crate::string::intern_lookup_bytes(bytes) {
@@ -741,7 +741,7 @@ fn add_absent_listener(view: &EmitterView, event: f64, listener: f64) -> bool {
     let key_bits = event.to_bits();
     let key = with_string_bytes(event, |bytes| {
         // The key-add edges are keyed by the interned heap string.
-        let heap = key_bits & !crate::value::POINTER_MASK == crate::value::STRING_TAG;
+        let heap = crate::value::is_heap_string_bits(key_bits);
         let ptr = (key_bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
         // SAFETY: a heap string value's pointer names a live string header.
         if heap && unsafe { string_is_interned(ptr) } {
