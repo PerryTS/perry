@@ -1061,7 +1061,11 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
                 let made = scope.root_nanbox_f64(made);
                 for i in 0..len {
                     let (addr, receiver) = recv.live();
-                    let mapped = cb.call(uint8_get(addr, i) as f64, i as f64, receiver);
+                    let mapped = cb.call(
+                        crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32),
+                        i as f64,
+                        receiver,
+                    );
                     let out =
                         crate::typedarray_props::typed_array_addr_from_value(made.get_nanbox_f64())
                             .unwrap_or(0);
@@ -1079,7 +1083,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             let (addr, receiver) = recv.live();
             let out_addr = out.live().0;
             for i in 0..len {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let mapped = cb.call(value, i as f64, receiver);
                 uint8_set(out_addr, i, to_uint8(mapped));
             }
@@ -1094,10 +1098,10 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             let (addr, receiver) = recv.live();
             let mut kept = Vec::new();
             for i in 0..len {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let keep = cb.call(value, i as f64, receiver);
                 if crate::value::js_is_truthy(keep) != 0 {
-                    kept.push(value as u8);
+                    kept.push(value);
                 }
             }
             if let Some(c) = uint8_custom_species(recv.live().0) {
@@ -1111,13 +1115,13 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
                     let out =
                         crate::typedarray_props::typed_array_addr_from_value(made.get_nanbox_f64())
                             .unwrap_or(0);
-                    crate::typedarray_props::species_result_store(out, i, value as f64);
+                    crate::typedarray_props::species_result_store(out, i, value);
                 }
                 return Some(made.get_nanbox_f64());
             }
             let out = uint8_alloc_keep_brand(recv.live().0, kept.len());
             for (i, value) in kept.into_iter().enumerate() {
-                uint8_set(out as usize, i, value);
+                uint8_set(out as usize, i, value as u8);
             }
             pointer_value(out as usize)
         }
@@ -1129,7 +1133,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             );
             let (addr, receiver) = recv.live();
             for i in 0..len {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let keep = cb.call(value, i as f64, receiver);
                 if crate::value::js_is_truthy(keep) == 0 {
                     return Some(bool_value(false));
@@ -1145,7 +1149,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             );
             let (addr, receiver) = recv.live();
             for i in 0..len {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let keep = cb.call(value, i as f64, receiver);
                 if crate::value::js_is_truthy(keep) != 0 {
                     return Some(bool_value(true));
@@ -1171,7 +1175,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
                 Box::new((0..len).rev())
             };
             for i in indexes {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let keep = cb.call(value, i as f64, receiver);
                 if crate::value::js_is_truthy(keep) != 0 {
                     return Some(value);
@@ -1192,7 +1196,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
                 Box::new((0..len).rev())
             };
             for i in indexes {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let keep = cb.call(value, i as f64, receiver);
                 if crate::value::js_is_truthy(keep) != 0 {
                     return Some(i as f64);
@@ -1208,7 +1212,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             );
             let (addr, receiver) = recv.live();
             for i in 0..len {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let _ = cb.call(value, i as f64, receiver);
             }
             undefined()
@@ -1248,7 +1252,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             // nowhere.
             let acc = scope.root_nanbox_f64(accumulator);
             for i in indexes {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let next = cb.call(acc.get_nanbox_f64(), value, i as f64, receiver);
                 acc.set_nanbox_f64(next);
             }

@@ -33,6 +33,8 @@ pub(crate) use crate::byte_cell_support::shared_access;
 mod construct_array_source_tests;
 #[cfg(test)]
 mod fill_tests;
+#[cfg(test)]
+mod lost_element_tests;
 mod slice_ops;
 pub(crate) use slice_ops::slice_with_length;
 #[cfg(test)]
