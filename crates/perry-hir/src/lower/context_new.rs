@@ -120,6 +120,7 @@ impl LoweringContext {
             class_display_names: HashMap::new(),
             gen_param_prologue_len: HashMap::new(),
             assignment_inferred_name: None,
+            class_is_default: false,
             arrow_result_name: None,
             inferred_class_bindings: Default::default(),
             fresh_evaluation_classes: HashSet::new(),

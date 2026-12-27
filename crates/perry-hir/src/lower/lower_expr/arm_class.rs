@@ -11,6 +11,7 @@ pub(crate) fn lower_class_expr(
 ) -> Result<Expr> {
     // NamedEvaluation names this class only, nothing inside it.
     let assignment_name = ctx.assignment_inferred_name.take();
+    let is_default = std::mem::take(&mut ctx.class_is_default);
     let source_inner_name = class_expr.ident.as_ref().map(|i| i.sym.to_string());
     let at_module_top = ctx.scope_depth == 0 && ctx.inside_block_scope == 0;
     let ident_name = class_expr.ident.as_ref().map(|i| i.sym.to_string());
@@ -70,6 +71,12 @@ pub(crate) fn lower_class_expr(
                 None
             };
             match inferred {
+                // The name only: its binding does not prove which class it holds.
+                Some(name) if is_default => {
+                    let key = format!("{}__default_{}", name, ctx.fresh_class(&name));
+                    display_override = Some(name);
+                    key
+                }
                 // First class expression to claim this inferred binding name —
                 // reuse it directly as the registration key (and thus `.name`).
                 // An imported name stays the import's outside this binding's scope.
