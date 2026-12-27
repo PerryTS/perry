@@ -299,6 +299,8 @@ mod array_push_receiver_tests;
 #[cfg(test)]
 mod array_unshift_receiver_tests;
 #[cfg(test)]
+mod async_result_tests;
+#[cfg(test)]
 mod barrier1_tests;
 #[cfg(test)]
 mod barrier_stem_census_tests;
