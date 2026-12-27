@@ -2098,6 +2098,7 @@ mod ev1;
 mod evteff;
 mod f3native;
 mod f4native;
+mod hasown1;
 mod f5fpcall;
 mod fetch_body_readers;
 mod fn_number_key;
