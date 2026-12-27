@@ -283,7 +283,7 @@ fn next_request_meta_sym_key() -> usize {
     sym_key
 }
 
-unsafe fn set_symbol_property(obj_f64: f64, sym_f64: f64, value_f64: f64) -> f64 {
+unsafe fn set_symbol_property(obj_f64: f64, sym_f64: f64, value_f64: f64, strict: i32) -> f64 {
     // DEC 243(3): on an ordinary receiver a symbol store is the probe store,
     // as a string key's is: an own plain entry in place, an absent key by the
     // canonical key-add transition. Everything else takes the [[Set]] below.
@@ -395,16 +395,17 @@ unsafe fn set_symbol_property(obj_f64: f64, sym_f64: f64, value_f64: f64) -> f64
     if (obj_f64.to_bits() >> 48) == 0x7FFD {
         if let Some(gc) = crate::value::addr_class::try_read_gc_header(obj_key) {
             let flags = gc._reserved;
-            if has_own_data {
-                if flags & crate::gc::OBJ_FLAG_FROZEN != 0 {
-                    return value_f64;
+            let refused = if has_own_data {
+                flags & crate::gc::OBJ_FLAG_FROZEN != 0
+                    || get_symbol_property_attrs(obj_key, sym_key)
+                        .is_some_and(|attrs| !attrs.writable())
+            } else {
+                flags & crate::gc::OBJ_FLAG_NO_EXTEND != 0
+            };
+            if refused {
+                if strict != 0 {
+                    crate::error::throw_refused_write(obj_f64, sym_f64);
                 }
-                if let Some(attrs) = get_symbol_property_attrs(obj_key, sym_key) {
-                    if !attrs.writable() {
-                        return value_f64;
-                    }
-                }
-            } else if flags & crate::gc::OBJ_FLAG_NO_EXTEND != 0 {
                 return value_f64;
             }
         }
@@ -488,13 +489,11 @@ pub(crate) unsafe fn set_symbol_property_with_strictness(
         let scope = crate::gc::RuntimeHandleScope::new();
         let value = scope.root_nanbox_f64(value_f64);
         if !crate::typedarray_props::set_symbol(owner, sym_f64, value_f64) && strict != 0 {
-            return crate::object::property_ops::throw_type_error(
-                "Cannot assign to symbol property",
-            );
+            crate::error::throw_refused_write(obj_f64, sym_f64);
         }
         return value.get_nanbox_f64();
     }
-    set_symbol_property(obj_f64, sym_f64, value_f64)
+    set_symbol_property(obj_f64, sym_f64, value_f64, strict)
 }
 
 /// A symbol-keyed write onto a class constructor (the class arm of
@@ -521,6 +520,17 @@ unsafe fn class_ref_symbol_write(
         && !object_symbol_data_property_exists(obj_key_from_f64(obj_f64), sym_key)
     {
         return crate::proxy::js_put_value_set(obj_f64, sym_f64, value_f64, obj_f64, strict);
+    }
+    let refused = if class_static_symbol_lookup(class_id, sym_f64).is_some() {
+        symbol_property_is_non_writable(crate::object::class_value::class_value(class_id), sym_f64)
+    } else {
+        crate::value::js_is_truthy(crate::object::js_object_is_extensible(obj_f64)) == 0
+    };
+    if refused {
+        if strict != 0 {
+            crate::error::throw_refused_write(obj_f64, sym_f64);
+        }
+        return value_f64;
     }
     super::store_class_static_symbol_root(class_id, sym_key, value_f64.to_bits());
     value_f64
@@ -555,7 +565,7 @@ unsafe fn js_object_set_symbol_property_infer_name(
     sym_f64: f64,
     value_f64: f64,
 ) -> f64 {
-    let stored = set_symbol_property(obj_f64, sym_f64, value_f64);
+    let stored = set_symbol_property(obj_f64, sym_f64, value_f64, 0);
     js_object_literal_infer_computed_function_name(sym_f64, value_f64);
     stored
 }

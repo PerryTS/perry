@@ -904,19 +904,6 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                         }
                         return nanbox_false;
                     }
-                    // A Buffer / `Uint8Array` is a `%TypedArray%`, so inherited
-                    // prototype members (`subarray`, `map`, `join`, `toString`, …)
-                    // count. `typed_array_prototype_chain_has` builds the shared
-                    // prototype intrinsic on demand, so this is order-independent
-                    // (#6164).
-                    if unsafe {
-                        crate::typedarray_props::typed_array_prototype_chain_has(
-                            obj_addr as usize,
-                            name,
-                        )
-                    } {
-                        return nanbox_true;
-                    }
                     // Named keys use the same shaped bag for every byte brand.
                     let key_str = crate::value::js_get_string_pointer_unified(key)
                         as *const crate::StringHeader;
@@ -928,20 +915,24 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                     } {
                         return nanbox_true;
                     }
-                    // #6406: the Buffer-specific surface the %TypedArray% chain
-                    // above does NOT cover — a user own-property (`buf.foo = v`)
-                    // and the `Buffer.prototype` methods (`readUInt8`,
-                    // `writeInt8`, …). Perry keeps buffers outside the object
-                    // model, so both live in the buffer side tables, not on a
-                    // prototype the chain scan can reach. Without this,
-                    // `"writeInt8" in buf` and `"foo" in buf` reported false.
+                    // A user own property (`buf.foo = v`) and the
+                    // `Buffer.prototype` methods live in the buffer side
+                    // tables, not on a prototype the walk below reaches.
                     if crate::buffer::buffer_get_own_prop(obj_addr as usize, name).is_some()
                         || crate::object::buffer_dispatch::is_buffer_method_name(name)
                     {
                         return nanbox_true;
                     }
                 }
-                return nanbox_false;
+            }
+            // Every other member is on the actual prototype chain.
+            if key_val.is_any_string() || unsafe { crate::symbol::js_is_symbol(key) } != 0 {
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let key = scope.root_nanbox_f64(key);
+                let proto = crate::object::js_object_get_prototype_of(obj);
+                if proto.to_bits() != crate::value::TAG_NULL {
+                    return js_object_has_property(proto, key.get_nanbox_f64());
+                }
             }
             return nanbox_false;
         }

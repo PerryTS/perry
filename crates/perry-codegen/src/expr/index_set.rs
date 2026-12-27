@@ -1883,15 +1883,18 @@ fn lower_unguarded(
                     ctx.block().cond_br(&is_sym_bit, &sym_lbl, &nonsym_lbl);
                     // Symbol key → side-table set.
                     ctx.current_block = sym_set;
-                    let symbol_value = ctx.block().call(
-                        DOUBLE,
-                        "js_object_set_symbol_property",
-                        &[
-                            (DOUBLE, &obj_box),
-                            (DOUBLE, &idx_box),
-                            (DOUBLE, &val_double),
-                        ],
-                    );
+                    let mut symbol_args = vec![
+                        (DOUBLE, obj_box.as_str()),
+                        (DOUBLE, idx_box.as_str()),
+                        (DOUBLE, val_double.as_str()),
+                    ];
+                    let symbol_entry = if assignment_strict {
+                        symbol_args.push((I32, "1"));
+                        "js_dyn_index_set_strict"
+                    } else {
+                        "js_object_set_symbol_property"
+                    };
+                    let symbol_value = ctx.block().call(DOUBLE, symbol_entry, &symbol_args);
                     let symbol_end = ctx.current_block_label();
                     ctx.block().br(&merge_lbl);
                     // Not a symbol — recompute idx_bits in this block (LLVM SSA, no

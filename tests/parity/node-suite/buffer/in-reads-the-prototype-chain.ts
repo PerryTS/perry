@@ -1,0 +1,12 @@
+import { Buffer } from "node:buffer";
+const buffer: any = Buffer.from("ab");
+const symbol = Symbol("added");
+console.log("extra" in buffer, symbol in buffer, Reflect.has(buffer, "extra"));
+(Buffer.prototype as any).extra = 1;
+(Buffer.prototype as any)[symbol] = 1;
+(Uint8Array.prototype as any).shared = 1;
+console.log("extra" in buffer, symbol in buffer, Reflect.has(buffer, "extra"), "shared" in buffer);
+console.log("extra" in new Uint8Array(1), symbol in new Uint8Array(1), "shared" in new Uint8Array(1));
+console.log("toString" in buffer, "readUInt8" in buffer, "length" in buffer, "absent" in buffer, 0 in buffer, 5 in buffer, "0" in buffer, "5" in buffer);
+delete (Buffer.prototype as any).extra;
+console.log("extra" in buffer);

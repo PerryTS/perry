@@ -200,15 +200,17 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
             bits, index, false,
         );
     }
-    // Property access on a Symbol primitive operates on a temporary boxed
-    // receiver so inherited Symbol.prototype properties/accessors participate
-    // in ordinary Get semantics.
+    // A Symbol has no own properties. Its prototype's getters take the Symbol
+    // itself as `this`: a strict one sees the primitive.
     if unsafe { crate::symbol::js_is_symbol(value) } != 0 {
         let scope = crate::gc::RuntimeHandleScope::new();
         let symbol = scope.root_nanbox_f64(value);
-        let index = scope.root_nanbox_f64(index);
-        let boxed = crate::builtins::js_boxed_symbol_new(symbol.get_nanbox_f64());
-        return js_dyn_index_get(boxed, index.get_nanbox_f64());
+        let key = unsafe { crate::object::js_to_property_key(index) };
+        return crate::object::field_get_set::primitive_canonical_get(
+            symbol.get_nanbox_f64(),
+            key,
+            "Symbol",
+        );
     }
     let jsval = JSValue::from_bits(bits);
     if jsval.is_any_string() {
