@@ -1,6 +1,6 @@
 //! Allocate a GC cell and publish it into its frame's precise root slot.
 use crate::expr::FnCtx;
-use crate::types::{LlvmType, I64};
+use crate::types::{I64, LlvmType};
 
 pub(crate) fn mint_frame_cell(
     ctx: &mut FnCtx<'_>,

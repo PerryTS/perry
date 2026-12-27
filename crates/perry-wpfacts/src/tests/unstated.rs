@@ -319,7 +319,9 @@ fn a_module_with_undescribed_exports_keeps_its_absent_keys() {
         for import in [
             format!("import * as m from \"{module}\";"),
             format!("import m from \"{module}\";"),
-            format!("import {{ createRequire }} from \"node:module\";\nconst m = createRequire(import.meta.url)(\"{module}\");"),
+            format!(
+                "import {{ createRequire }} from \"node:module\";\nconst m = createRequire(import.meta.url)(\"{module}\");"
+            ),
             format!("const m = (process as any).getBuiltinModule(\"{module}\");"),
         ] {
             let read = |key: &str| {
@@ -402,7 +404,9 @@ fn a_symbol_member_of_a_declared_prototype_is_not_absent() {
         ),
     ] {
         let l = site(
-            &format!("{import}\nconst d: any = {read};\nif (d) console.log(({{ a: 1 }} as any).probe);\n"),
+            &format!(
+                "{import}\nconst d: any = {read};\nif (d) console.log(({{ a: 1 }} as any).probe);\n"
+            ),
             "probe",
         );
         assert!(!l.contains("verdict=dead"), "{read}: {l}");

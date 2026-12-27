@@ -4,7 +4,7 @@
 //! properties follow the effective prototype, including explicit null links.
 use crate::value::JSValue;
 
-use super::class_registry::{http_server_handle_kind_probe, HttpServerHandleKind};
+use super::class_registry::{HttpServerHandleKind, http_server_handle_kind_probe};
 use crate::feature_hooks::Hook;
 
 /// `node_stream::is_builtin_stream_method`. Filled where perry-ext-http

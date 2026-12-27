@@ -63,8 +63,9 @@
 //! running total and reports it in the GC trace.
 
 use super::page_meta::{
-    generation_page_base, register_promoted_page_headers, register_promoted_page_run,
-    retag_block_space, retag_block_space_deferring_old_page_registration, GENERATION_PAGE_SIZE,
+    GENERATION_PAGE_SIZE, generation_page_base, register_promoted_page_headers,
+    register_promoted_page_run, retag_block_space,
+    retag_block_space_deferring_old_page_registration,
 };
 use super::*;
 

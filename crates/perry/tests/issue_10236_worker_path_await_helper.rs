@@ -150,20 +150,33 @@ try {
 "#;
     let log = compile(dir.path(), source);
     assert!(log.contains("skipping candidate"), "{log}");
-    assert!(run(dir.path(), &["--missing"])
-        .contains("did not match an existing compile-time-resolved worker entry"));
+    assert!(
+        run(dir.path(), &["--missing"])
+            .contains("did not match an existing compile-time-resolved worker entry")
+    );
 }
 
 #[test]
 fn fully_opaque_and_recursive_helpers_keep_existing_warnings() {
     for (helper, warning) in [
-        ("async function target() { return opaque(); }", "opaque call target"),
-        ("async function target() { if (process.argv.length) return './worker.ts'; return await target(); }", "recursive helper call"),
+        (
+            "async function target() { return opaque(); }",
+            "opaque call target",
+        ),
+        (
+            "async function target() { if (process.argv.length) return './worker.ts'; return await target(); }",
+            "recursive helper call",
+        ),
     ] {
         let dir = fixture();
-        let source = format!("const opaque: any = process.argv[0]; {helper} async function cold() {{ const file = await target(); new Worker(file); }} console.log('cold');");
+        let source = format!(
+            "const opaque: any = process.argv[0]; {helper} async function cold() {{ const file = await target(); new Worker(file); }} console.log('cold');"
+        );
         let log = compile(dir.path(), &source);
-        assert!(log.contains("Worker path helper:") && log.contains(warning), "{log}");
+        assert!(
+            log.contains("Worker path helper:") && log.contains(warning),
+            "{log}"
+        );
         assert!(log.contains("this Worker will throw"), "{log}");
         assert_eq!(run(dir.path(), &[]), "cold\n");
     }
@@ -194,7 +207,10 @@ try {{
         run(dir.path(), &["--opaque", worker_path.to_str().unwrap()]),
         "opaque\nreply ready\n"
     );
-    assert_eq!(run(dir.path(), &["--opaque", "./missing.ts"]), "opaque\ncaught worker_threads Worker filename did not match an existing compile-time-resolved worker entry\n");
+    assert_eq!(
+        run(dir.path(), &["--opaque", "./missing.ts"]),
+        "opaque\ncaught worker_threads Worker filename did not match an existing compile-time-resolved worker entry\n"
+    );
 }
 
 #[test]

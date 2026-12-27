@@ -4,7 +4,7 @@
 //! the `ExternFuncRef` of no module to `TAG_TRUE`) and no loader looks the
 //! specifier up at run time, so it runs no code: it writes no global and the
 //! realm is not handed to unknown code.
-use crate::model::{prim, TokKind};
+use crate::model::{TokKind, prim};
 
 struct Solved {
     /// Per parameter of `f` and `h`: the token names and the primitive bits.

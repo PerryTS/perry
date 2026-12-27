@@ -66,7 +66,10 @@ fn cjs_bare_require_uses_package_require_export_condition() {
         "a package outside compilePackages must retain its bare specifier:\n{wrapped_unapproved}"
     );
     assert!(
-        !wrapped_unapproved.lines().filter(|line| line.starts_with("import ")).any(|line| line.contains("node_modules/dual-entry/index.js")),
+        !wrapped_unapproved
+            .lines()
+            .filter(|line| line.starts_with("import "))
+            .any(|line| line.contains("node_modules/dual-entry/index.js")),
         "require-condition resolution must not pull an unapproved package into native compilation:\n{wrapped_unapproved}"
     );
 }
@@ -127,7 +130,9 @@ fn require_resolve_static_files_return_canonical_filenames() {
         ("./m", "m.js"),
         ("./folder", "folder/index.js"),
     ] {
-        let source = format!("const value = require({specifier:?}); module.exports = require.resolve({specifier:?});");
+        let source = format!(
+            "const value = require({specifier:?}); module.exports = require.resolve({specifier:?});"
+        );
         let wrapped =
             wrap_commonjs_for_target(&source, &dir.path().join("main.cjs"), None, false, None);
         let expected = dir.path().join(filename).canonicalize().unwrap();

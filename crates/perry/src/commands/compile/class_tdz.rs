@@ -421,7 +421,7 @@ impl<'a> Graph<'a> {
                 Resolved::NotClass => return (Resolved::NotClass, cut),
                 Resolved::Class(origin) => match &found {
                     Some(f) if (&f.module, &f.class) != (&origin.module, &origin.class) => {
-                        return (Resolved::NotClass, cut)
+                        return (Resolved::NotClass, cut);
                     }
                     Some(_) => {}
                     None => found = Some(origin),

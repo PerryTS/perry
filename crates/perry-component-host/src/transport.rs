@@ -1,9 +1,9 @@
 //! Transactional canonical resource conversion. Newly allocated host handles
 //! are rolled back if any later aggregate member fails validation.
 use crate::host_resources::{Entry, ResourceEvent, ResourceRef};
-use crate::{wire, StoreData};
-use anyhow::{ensure, Context, Result};
-use serde_json::{json, Value};
+use crate::{StoreData, wire};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use wasmtime::component::{ResourceAny, ResourceDynamic, ResourceType, Type, Val};
 use wasmtime::{AsContextMut, StoreContextMut};

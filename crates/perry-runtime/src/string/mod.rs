@@ -233,7 +233,7 @@ pub use concat_parts::{
     js_string_concat_lit_value_box, js_string_concat_parts, js_string_concat_parts_2,
     js_string_concat_parts_3, js_string_concat_parts_4, js_string_concat_parts_5,
 };
-pub use concat_site::{js_string_concat_site_value, CONCAT_SITE_SLOTS};
+pub use concat_site::{CONCAT_SITE_SLOTS, js_string_concat_site_value};
 pub(crate) use format::ascii_char_string;
 pub(crate) use format::js_format_f64;
 
@@ -277,6 +277,8 @@ pub use html::{
     js_string_fontcolor, js_string_fontsize, js_string_italics, js_string_link, js_string_small,
     js_string_strike, js_string_sub, js_string_sup,
 };
+pub(crate) use intern::IMAGE_ATOM_FLAGS;
+pub(crate) use intern::INTERN_MAX_BYTE_LEN;
 pub(crate) use intern::discard_weak_interns;
 pub(crate) use intern::existing_property_atom;
 pub(crate) use intern::existing_property_atom_of_value;
@@ -287,8 +289,6 @@ pub(crate) use intern::property_atom_from_bytes;
 pub(crate) use intern::static_key_atom;
 #[cfg(test)]
 pub(crate) use intern::test_evict_interned;
-pub(crate) use intern::IMAGE_ATOM_FLAGS;
-pub(crate) use intern::INTERN_MAX_BYTE_LEN;
 pub(crate) use intern::{
     agent_atoms_born, atom_colour, atom_for_key, atom_lookup, program_colour_image, set_atom_colour,
 };
@@ -297,7 +297,7 @@ pub(crate) use intern::{test_clear_intern_table, test_init_string_bytes, test_in
 pub use io::{js_string_error, js_string_warn};
 pub(crate) use iter_object::dispatch_string_iterator_method_builtin;
 pub use iter_object::{
-    dispatch_string_iterator_method, string_values_iter, STRING_ITERATOR_CLASS_ID,
+    STRING_ITERATOR_CLASS_ID, dispatch_string_iterator_method, string_values_iter,
 };
 pub use locale::{
     js_string_resolve_collator_args, js_string_to_locale_lower_case, js_string_to_locale_upper_case,
@@ -1315,22 +1315,22 @@ pub(crate) fn intern_table_census() -> (usize, usize) {
 
 pub(crate) use iter_object::dispatch_string_iterator_step;
 
+#[cfg(test)]
+pub(crate) use intern::{
+    ImageStorageSabotage, sabotage_image_storage, test_atom_storage, test_atom_table_names,
+    test_move_atoms_to_image_storage,
+};
+pub(crate) use intern::{
+    KEY_WORD_MIN, key_first_atom, key_word_atom, key_word_atom_indexed, short_key_atom,
+    short_key_atom_indexed,
+};
 pub(crate) use intern::{
     is_program_atom, is_property_atom, property_atom, property_atom_from_value, property_atom_hash,
     prune_property_atoms, scan_property_atoms,
 };
-pub(crate) use intern::{
-    key_first_atom, key_word_atom, key_word_atom_indexed, short_key_atom, short_key_atom_indexed,
-    KEY_WORD_MIN,
-};
 #[cfg(feature = "external-gc")]
 pub(crate) use intern::{
     native_program_atom_directory_is_empty, reset_native_program_atom_directory,
-};
-#[cfg(test)]
-pub(crate) use intern::{
-    sabotage_image_storage, test_atom_storage, test_atom_table_names,
-    test_move_atoms_to_image_storage, ImageStorageSabotage,
 };
 
 pub(crate) mod byte_scan;

@@ -99,8 +99,8 @@ use std::collections::HashMap;
 use anyhow::Result;
 use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UnaryOp, UpdateOp};
 
-use super::i32_fast_path::exact;
 use super::FnCtx;
+use super::i32_fast_path::exact;
 use crate::types::{DOUBLE, I1, I32, I64};
 
 /// What a pair is when its bit is set.
@@ -1572,7 +1572,7 @@ pub(crate) fn number_node(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 /// local beside a pair is claimed a Number, `facts_number::operand`).
 pub(crate) fn lower_number_operand(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
     if crate::verify_facts::enabled() || sabotaged("addpair") {
-        use super::facts_canonical::{witness, Num};
+        use super::facts_canonical::{Num, witness};
         let raw = super::lower_expr(ctx, e)?;
         witness(ctx, &raw, Num::NumberOrUndefined, "add operand")?;
         if !matches!(e, Expr::LocalGet(_)) {

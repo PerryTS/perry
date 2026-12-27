@@ -45,7 +45,7 @@ pub mod exporter;
 mod nist;
 pub mod session;
 pub mod verify;
-pub use session::{needs_header, not_tls_code, TlsSession, NO_PEER_CERTIFICATE};
+pub use session::{NO_PEER_CERTIFICATE, TlsSession, needs_header, not_tls_code};
 
 use turnloop_tls::rustls::{
     self,

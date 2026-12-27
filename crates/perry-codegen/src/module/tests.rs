@@ -28,10 +28,12 @@ fn unused_private_capabilities_disappear_before_unit_promotion() {
     assert!(module.has_function("nested"));
     assert!(module.has_function("public"));
     assert!(!module.has_function("dead"));
-    assert!(!module
-        .render_codegen_units(2)
-        .iter()
-        .any(|u| u.contains("define double @dead") || u.contains("define void @dead")));
+    assert!(
+        !module
+            .render_codegen_units(2)
+            .iter()
+            .any(|u| u.contains("define double @dead") || u.contains("define void @dead"))
+    );
 }
 
 /// #10399: a `thread_local` global's cross-unit DECLARATION must keep the
@@ -329,9 +331,10 @@ fn string_constants_without_a_prefix_keep_the_bare_name() {
     let (second, _) = m.add_string_constant("b");
     assert_eq!(first, ".str.0");
     assert_eq!(second, ".str.1");
-    assert!(m
-        .to_ir()
-        .contains("@.str.1 = private unnamed_addr constant [2 x i8] c\"b\\00\""));
+    assert!(
+        m.to_ir()
+            .contains("@.str.1 = private unnamed_addr constant [2 x i8] c\"b\\00\"")
+    );
 }
 
 #[test]

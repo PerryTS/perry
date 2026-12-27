@@ -8,7 +8,7 @@
 //! existing `crate::<fn>` call sites in `lib.rs` and the sibling modules
 //! (`tls`, `classes`, `ip`, `lifecycle`, `option_setters`) are unchanged.
 
-use perry_ffi::{read_string, BufferHeader, JsString, JsValue, ObjectHeader, StringHeader};
+use perry_ffi::{BufferHeader, JsString, JsValue, ObjectHeader, StringHeader, read_string};
 
 pub(crate) unsafe fn string_from_header_i64(ptr: i64) -> Option<String> {
     unsafe {

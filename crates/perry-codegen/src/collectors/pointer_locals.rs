@@ -1,5 +1,5 @@
 use perry_hir::types::{FunctionType, Type};
-use perry_hir::{infer_expr_type, BinaryOp, Expr, HirTypeFacts};
+use perry_hir::{BinaryOp, Expr, HirTypeFacts, infer_expr_type};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]

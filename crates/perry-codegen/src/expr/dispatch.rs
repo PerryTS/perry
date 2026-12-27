@@ -7,7 +7,7 @@
 //! file only holds the outer dispatch `match`.
 use super::*;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::Expr;
 
 use crate::native_value::MaterializationReason;

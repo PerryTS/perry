@@ -1440,7 +1440,7 @@ mod prototype_identity_tests {
 #[cfg(test)]
 mod field_rep_identity_tests {
     use super::*;
-    use crate::object::field_rep::{with_slot_rep, REP_ANY, REP_F64, REP_F64_DEPRECATED};
+    use crate::object::field_rep::{REP_ANY, REP_F64, REP_F64_DEPRECATED, with_slot_rep};
 
     /// A proto serial no other test uses, so the mints are this test's own.
     const PROTO: u64 = 0x5_7E95;

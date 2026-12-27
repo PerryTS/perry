@@ -795,7 +795,7 @@ fn poll_loop(id: usize, path: &str, recursive: bool, queue: &EventQueue, active:
 mod timer_poll {
     use super::*;
     use crate::closure::{
-        js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+        ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
     };
 
     struct Walk {

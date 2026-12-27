@@ -1,5 +1,5 @@
 use super::*;
-use crate::string_decoder::{canonical_encoding_name, DecodingMode, StringDecoderHandle};
+use crate::string_decoder::{DecodingMode, StringDecoderHandle, canonical_encoding_name};
 
 /// Per-handle cipher state. `buffer` holds the input `update()` has not
 /// emitted yet: a CBC/ECB partial (or held-back) block, or the whole input
@@ -1534,10 +1534,12 @@ mod stream_step_tests {
                 ..gcm_state(true)
             };
             let (writes, last) = chunked(&mut state, &plain, &[1, 15, 16, 17, 100]);
-            assert!(writes
-                .iter()
-                .zip([1, 15, 16, 17, 100])
-                .all(|(w, n)| w.len() == n));
+            assert!(
+                writes
+                    .iter()
+                    .zip([1, 15, 16, 17, 100])
+                    .all(|(w, n)| w.len() == n)
+            );
             assert_eq!([writes.concat(), last].concat(), ct);
             assert_eq!(state.auth_tag, Some(tag));
         }

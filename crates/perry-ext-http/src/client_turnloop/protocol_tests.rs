@@ -95,9 +95,11 @@ fn upgrade_returns_binary_head_once_and_tls_remains_outside_the_parser() {
         b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: raw\r\n\r\n\0HEAD\xff");
     assert!(effects.iter().any(|effect| matches!(effect,
         Effect::Upgrade { request: 123, status: 101, head, .. } if head == b"\0HEAD\xff")));
-    assert!(!effects
-        .iter()
-        .any(|effect| matches!(effect, Effect::Push(PendingHttpEvent::ResponseHead { .. }))));
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Push(PendingHttpEvent::ResponseHead { .. })))
+    );
     assert!(!effects.iter().any(|effect| matches!(effect, Effect::Close)));
     assert!(conn.request().is_none());
     assert!(on_closed(&mut conn).is_empty());

@@ -1,6 +1,6 @@
 //! App Store management commands
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
 use std::fs;
 

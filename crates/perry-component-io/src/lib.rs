@@ -15,14 +15,14 @@
 //! joins its owner, even when resource handles remain on the calling thread.
 //! There is no process-global runtime or detached provider future.
 use futures_channel::oneshot;
-use futures_util::future::{AbortHandle, Abortable};
 use futures_util::FutureExt;
+use futures_util::future::{AbortHandle, Abortable};
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::task::{Context, Poll};
 use std::thread;
 use turnloop::backend::Platform;
@@ -166,7 +166,7 @@ impl Driver {
                             }
                             Ok(Command::Release(id)) => resources.remove(id),
                             Ok(Command::Stop) | Err(mpsc::TryRecvError::Disconnected) => {
-                                break 'drive
+                                break 'drive;
                             }
                             Err(mpsc::TryRecvError::Empty) => {
                                 queue_may_have_work = false;

@@ -1111,10 +1111,12 @@ impl Numbers<'_, '_> {
             return false;
         }
         let Some(
-            [Expr::TypedArrayNew {
-                kind,
-                arg: Some(len),
-            }],
+            [
+                Expr::TypedArrayNew {
+                    kind,
+                    arg: Some(len),
+                },
+            ],
         ) = self.scan.writes.get(&view).map(Vec::as_slice)
         else {
             return false;

@@ -3,8 +3,8 @@
 //! (`node_stream::native_hooks::tests`). Their sabotages run from
 //! `every_stream_sabotage_makes_its_witness_red` there.
 use crate::node_stream::native_hooks::tests::{
-    new_rot13, pump, rot13_bytes, FamilyReset, Rot13Opts, CREATED, DATA, DROPPED, RELEASED, STEPS,
-    STEP_JOBS_SEEN,
+    CREATED, DATA, DROPPED, FamilyReset, RELEASED, Rot13Opts, STEP_JOBS_SEEN, STEPS, new_rot13,
+    pump, rot13_bytes,
 };
 use crate::value::{JSValue, TAG_UNDEFINED};
 use std::sync::atomic::Ordering;

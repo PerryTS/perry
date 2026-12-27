@@ -17,7 +17,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use perry_ffi::{
-    alloc_string, pool, read_string, JsPromise, JsString, JsValue, Promise, StringHeader,
+    JsPromise, JsString, JsValue, Promise, StringHeader, alloc_string, pool, read_string,
 };
 
 /// Settle `promise` from one pool outcome. Every async entry point below

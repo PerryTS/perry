@@ -1,12 +1,12 @@
 //! Append callback interposition without rewriting original indices or code.
 //! Imported/nested function implementations are left untracked.
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 use wasm_encoder::{
-    reencode::{ReencodeComponent, RoundtripReencoder},
     Alias, CanonicalFunctionSection, Component, ComponentAliasSection, ComponentExportSection,
     ComponentImportSection, ComponentInstanceSection, ComponentSectionId, ComponentTypeSection,
     ExportKind, InstanceSection, ModuleArg, RawSection,
+    reencode::{ReencodeComponent, RoundtripReencoder},
 };
 use wasmparser::{
     CanonicalFunction, ComponentAlias, ComponentExternalKind as Kind, ComponentInstance,

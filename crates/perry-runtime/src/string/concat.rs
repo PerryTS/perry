@@ -1,7 +1,7 @@
 //! String concatenation: pairwise, fused with NaN-boxed value, and n-way chain.
 
 use super::intern::{
-    concat_content_matches, fnv1a_concat, intern_slot, with_intern_table, INTERN_MAX_BYTE_LEN,
+    INTERN_MAX_BYTE_LEN, concat_content_matches, fnv1a_concat, intern_slot, with_intern_table,
 };
 use super::*;
 
@@ -1473,7 +1473,7 @@ fn concat_chain_primitives<const MAX_PARTS: usize>(
                 total_blen,
                 total_u16,
                 piece_flags,
-            ))
+            ));
         }
     };
     unsafe {

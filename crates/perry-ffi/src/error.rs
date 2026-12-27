@@ -13,8 +13,8 @@
 //! through these single extern symbols keeps the registry/throw logic in
 //! the one runtime copy the dispatch path resolves to.
 
-use crate::{alloc_string, JsValue};
-use std::ffi::{c_char, CStr};
+use crate::{JsValue, alloc_string};
+use std::ffi::{CStr, c_char};
 
 unsafe extern "C" {
     /// Runtime entry: build an Error subclass with a `.code`.

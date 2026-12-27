@@ -14,7 +14,7 @@ use super::{
 };
 use crate::ir::*;
 
-use super::super::{lower_expr, LoweringContext};
+use super::super::{LoweringContext, lower_expr};
 
 /// True when `recv_ty` is a statically-known class/namespace instance type
 /// (a `Named` or `Generic` type that is not itself an array). Used to gate

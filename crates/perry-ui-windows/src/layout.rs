@@ -404,11 +404,7 @@ fn measure_intrinsic(handle: i64, kind: &WidgetKind, vertical: bool, cross_size:
                     return measure_text_height(hwnd, cross_size, vertical);
                 }
             }
-            if vertical {
-                dpi(20)
-            } else {
-                dpi(100)
-            }
+            if vertical { dpi(20) } else { dpi(100) }
         }
         WidgetKind::Button => {
             {
@@ -422,11 +418,7 @@ fn measure_intrinsic(handle: i64, kind: &WidgetKind, vertical: bool, cross_size:
                     };
                 }
             }
-            if vertical {
-                dpi(34)
-            } else {
-                dpi(100)
-            }
+            if vertical { dpi(34) } else { dpi(100) }
         }
         WidgetKind::TextField => {
             if vertical {
@@ -462,11 +454,7 @@ fn measure_intrinsic(handle: i64, kind: &WidgetKind, vertical: bool, cross_size:
         }
         WidgetKind::ScrollView | WidgetKind::LazyVStack => {
             // ScrollView/LazyVStack takes all available space
-            if vertical {
-                dpi(200)
-            } else {
-                dpi(200)
-            }
+            if vertical { dpi(200) } else { dpi(200) }
         }
         WidgetKind::SecureField => {
             if vertical {
@@ -487,11 +475,7 @@ fn measure_intrinsic(handle: i64, kind: &WidgetKind, vertical: bool, cross_size:
         }
         WidgetKind::ZStack => {
             // ZStack takes all available space
-            if vertical {
-                dpi(200)
-            } else {
-                dpi(200)
-            }
+            if vertical { dpi(200) } else { dpi(200) }
         }
         WidgetKind::Picker => {
             if vertical {
@@ -523,11 +507,7 @@ fn measure_intrinsic(handle: i64, kind: &WidgetKind, vertical: bool, cross_size:
         }
         WidgetKind::DatePicker => {
             // Compact date field — a single row, narrow like a textfield.
-            if vertical {
-                dpi(28)
-            } else {
-                dpi(160)
-            }
+            if vertical { dpi(28) } else { dpi(160) }
         }
         WidgetKind::Combobox => {
             if vertical {

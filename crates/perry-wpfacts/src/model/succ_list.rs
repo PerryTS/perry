@@ -2,8 +2,8 @@
 //! those are held in place, so the common node allocates nothing for its
 //! successors; a longer list is a `Vec`. Either way the list reads as one
 //! slice in insertion order.
-use super::id_set::NodeSet;
 use super::NodeId;
+use super::id_set::NodeSet;
 use std::ops::Deref;
 
 const INLINE: usize = 3;

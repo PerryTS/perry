@@ -109,7 +109,7 @@ mod shift_queue_tests;
 #[cfg(test)]
 mod small_capacity_tests;
 mod sort;
-pub(crate) use sort::{sort_lanes, sort_numbers, ComparatorCall, ScratchWorkspace};
+pub(crate) use sort::{ComparatorCall, ScratchWorkspace, sort_lanes, sort_numbers};
 mod sort_numeric;
 pub use sort_numeric::{js_array_sort_key_order, js_array_sort_numeric_order};
 #[cfg(test)]
@@ -245,18 +245,17 @@ pub(crate) use self::generic_object::{
     object_shift as generic_object_shift, object_sort, object_splice, restricted_array_value,
 };
 pub(crate) use self::header::canonical_raw_f64;
+pub use self::header::{
+    ArrayHeader, js_array_clear_numeric_layout, js_array_declare_all_pointer_elements,
+    js_array_is_numeric_f64_layout, js_array_mark_arguments_object,
+    js_array_mark_numeric_f64_layout, js_array_note_numeric_write,
+    js_array_note_numeric_write_value, js_tagged_template_get_or_init, js_template_raw,
+};
 pub(crate) use self::header::{
     array_has_arguments_object_flag, array_window_is_numeric_raw_f64_allow_holes,
     js_array_is_numeric_f64_layout_resolved, mark_array_as_arguments_object,
     rebuild_array_numeric_raw_f64_allow_holes, rebuild_array_numeric_raw_f64_dense_window,
     rebuild_array_numeric_raw_f64_dense_window_i32,
-};
-pub use self::header::{
-    js_array_clear_numeric_layout, js_array_declare_all_pointer_elements,
-    js_array_is_numeric_f64_layout, js_array_mark_arguments_object,
-    js_array_mark_numeric_f64_layout, js_array_note_numeric_write,
-    js_array_note_numeric_write_value, js_tagged_template_get_or_init, js_template_raw,
-    ArrayHeader,
 };
 pub use self::immutable::{
     js_array_copy_within, js_array_copy_within_value, js_array_to_reversed,
@@ -283,15 +282,15 @@ pub(crate) use self::indexing::{
     perry_array_read_cold_shared,
 };
 #[cfg(test)]
-pub(crate) use self::indexing_support::test_keys_array_slot_fallbacks;
-#[cfg(test)]
 pub(crate) use self::indexing_support::ARRAY_METHODS_MODIFIED;
+#[cfg(test)]
+pub(crate) use self::indexing_support::test_keys_array_slot_fallbacks;
 pub(crate) use self::indexing_support::{
-    array_index_fast_path_invalid_for, array_iteration_facts, invalidate_array_index_fast_path,
-    keys_array_len_capped_to_capacity, keys_array_slot, note_array_index_write,
-    note_array_methods_modified, note_object_prototype_index_write,
-    object_prototype_has_index_flag, INDEX_INVALIDATED, ITERATION_MEMBER_WRITABLE,
-    ITERATION_NEXT_REACHABLE, PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED,
+    INDEX_INVALIDATED, ITERATION_MEMBER_WRITABLE, ITERATION_NEXT_REACHABLE,
+    PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED, array_index_fast_path_invalid_for,
+    array_iteration_facts, invalidate_array_index_fast_path, keys_array_len_capped_to_capacity,
+    keys_array_slot, note_array_index_write, note_array_methods_modified,
+    note_object_prototype_index_write, object_prototype_has_index_flag,
 };
 pub use self::is_array::js_array_is_array;
 pub(crate) use self::iter_methods::{
@@ -299,16 +298,16 @@ pub(crate) use self::iter_methods::{
 };
 pub use self::iter_methods::{
     js_array_at, js_array_callback_element, js_array_every, js_array_filter, js_array_find,
-    js_array_findIndex, js_array_find_last, js_array_find_last_index, js_array_flatMap,
+    js_array_find_last, js_array_find_last_index, js_array_findIndex, js_array_flatMap,
     js_array_forEach, js_array_map, js_array_map_discard, js_array_reduce, js_array_some,
     js_array_to_locale_string, js_validate_array_callback, js_validate_array_map_callback,
 };
 pub(crate) use self::iter_object::dispatch_array_iterator_method_builtin;
 pub(crate) use self::iter_object::typed_view_iter;
 pub use self::iter_object::{
-    arguments_values_iter, array_entries_iter, array_keys_iter, array_values_iter,
-    dispatch_array_iterator_method, js_array_entries_iter_obj, js_array_keys_iter_obj,
-    js_array_values_iter_obj, ARRAY_ITERATOR_CLASS_ID,
+    ARRAY_ITERATOR_CLASS_ID, arguments_values_iter, array_entries_iter, array_keys_iter,
+    array_values_iter, dispatch_array_iterator_method, js_array_entries_iter_obj,
+    js_array_keys_iter_obj, js_array_values_iter_obj,
 };
 pub(crate) use self::iterator::iter_bt_dump;
 pub(crate) use self::iterator::{
@@ -332,18 +331,18 @@ pub use self::numeric_range::{
 pub(crate) use self::prototype_addr::birth_writes_thread_entries;
 pub use self::prototype_addr::scan_prototype_addr_cache_roots_mut;
 pub(crate) use self::prototype_addr::{
-    array_prototype_addr, array_prototype_addr_if_resolved, forget_object_prototype_intrinsic,
-    forget_unpublished_birth, function_prototype_addr, intrinsic_constructor_addr,
-    intrinsic_constructor_addr_if_bound, intrinsic_pair_addr_if_bound, intrinsic_prototype_addr,
-    intrinsic_prototype_addr_if_bound, note_object_prototype_intrinsic, note_prototype_addr_row,
-    note_realm_array_to_string, note_realm_array_values, note_realm_function,
-    note_realm_instance_layout, note_realm_intrinsic, note_realm_namespace,
+    RealmBirthScope, RealmIntrinsics, array_prototype_addr, array_prototype_addr_if_resolved,
+    forget_object_prototype_intrinsic, forget_unpublished_birth, function_prototype_addr,
+    intrinsic_constructor_addr, intrinsic_constructor_addr_if_bound, intrinsic_pair_addr_if_bound,
+    intrinsic_prototype_addr, intrinsic_prototype_addr_if_bound, note_object_prototype_intrinsic,
+    note_prototype_addr_row, note_realm_array_to_string, note_realm_array_values,
+    note_realm_function, note_realm_instance_layout, note_realm_intrinsic, note_realm_namespace,
     note_realm_restricted_callee_pair, object_prototype_addr, object_prototype_addr_if_resolved,
     object_prototype_addr_matches, object_prototype_cell, prime_prototype_addr_cache,
     primitive_wrapper_prototype_addr, primitive_wrapper_prototype_addr_if_resolved,
     realm_array_to_string_addr, realm_array_values_addr, realm_array_values_addr_inline,
     realm_array_values_unbuilt, realm_function_value, realm_instance_layout, realm_namespace_value,
-    realm_restricted_callee_pair_addr, RealmBirthScope, RealmIntrinsics,
+    realm_restricted_callee_pair_addr,
 };
 #[cfg(feature = "native-host-objects")]
 pub(crate) use self::prototype_addr::{
@@ -379,11 +378,11 @@ pub use self::jsvalue_api::{
     js_array_push_jsvalue, js_array_remove_value, js_array_set, js_array_set_jsvalue,
     js_array_set_jsvalue_extend,
 };
+#[cfg(test)]
+pub(crate) use self::push_pop::GrowInPlaceTestGuard;
 pub(crate) use self::push_pop::array_set_length_reflect;
 pub(crate) use self::push_pop::push_guard;
 pub(crate) use self::push_pop::reserve_capacity;
-#[cfg(test)]
-pub(crate) use self::push_pop::GrowInPlaceTestGuard;
 pub use self::push_pop::{
     js_array_delete, js_array_grow, js_array_grow_for_push, js_array_numeric_push_f64_unboxed,
     js_array_pop_f64, js_array_push_f64, js_array_push_f64_spec, js_array_push_hole,
@@ -410,11 +409,11 @@ pub use self::splice_slice::{
     js_array_splice_values,
 };
 pub(crate) use self::subclass::{
-    array_object_set_length, array_subclass_fast_index_get, array_subclass_fast_index_set,
-    array_subclass_fast_length, array_subclass_tail_descriptors_are_plain,
-    clear_packed_subclass_numeric_proof, drop_packed_subclass_numeric_proof_record,
-    is_array_subclass_class_id, is_array_subclass_value, note_array_subclass_index_write,
-    note_packed_subclass_spill_store, ARRAY_EXOTIC_BRAND,
+    ARRAY_EXOTIC_BRAND, array_object_set_length, array_subclass_fast_index_get,
+    array_subclass_fast_index_set, array_subclass_fast_length,
+    array_subclass_tail_descriptors_are_plain, clear_packed_subclass_numeric_proof,
+    drop_packed_subclass_numeric_proof_record, is_array_subclass_class_id, is_array_subclass_value,
+    note_array_subclass_index_write, note_packed_subclass_spill_store,
 };
 
 pub(crate) use self::alloc::array_length_from_property_value_or_throw;
@@ -428,8 +427,8 @@ pub(crate) use self::flat_clone::{
     number_prefix_resolved, plain_call_spread_source,
 };
 pub(crate) use self::header::{
-    array_byte_size, array_byte_size_within_ceiling, array_gc_header,
-    array_has_default_prototype_resolved, array_has_element_accessors_resolved,
+    MIN_ARRAY_CAPACITY, NumericArrayLayout, array_byte_size, array_byte_size_within_ceiling,
+    array_gc_header, array_has_default_prototype_resolved, array_has_element_accessors_resolved,
     array_has_element_descriptors, array_has_element_descriptors_resolved, array_has_named_layout,
     array_has_plain_shape_resolved, array_is_frozen, array_is_sealed_or_no_extend,
     array_numeric_layout_resolved, array_numeric_raw_f64_get,
@@ -444,8 +443,7 @@ pub(crate) use self::header::{
     note_array_slot_resolved_flags, rebuild_array_layout, rebuild_array_layout_exact,
     reclassify_array_numeric_layout_from_slots, refresh_array_numeric_layout,
     replay_array_growth_write_barriers, set_array_numeric_layout, store_array_slot,
-    store_array_slot_resolved, typed_array_receiver, value_bits_to_number, NumericArrayLayout,
-    MIN_ARRAY_CAPACITY,
+    store_array_slot_resolved, typed_array_receiver, value_bits_to_number,
 };
 #[cfg(test)]
 pub(crate) use self::named_props::array_has_sparse_index_properties_resolved;
@@ -462,7 +460,7 @@ pub(crate) use self::named_props::{
 // Sole caller is the regex-engine-gated `regex::perex_results`, so the helpers
 // and these re-exports are gated with it (same cross-gate shape as regex/utf16.rs).
 #[cfg(feature = "regex-engine")]
-pub(crate) use self::named_props::{array_named_props_install, NamedPropertyKeys};
+pub(crate) use self::named_props::{NamedPropertyKeys, array_named_props_install};
 
 pub(crate) use iter_object::dispatch_array_iterator_step;
 

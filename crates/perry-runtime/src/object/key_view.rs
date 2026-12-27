@@ -38,8 +38,8 @@
 
 use super::key_attrs::SUMMARY_HOLES;
 use super::{ObjectHeader, ObjectKeys};
-use crate::value::TAG_HOLE;
 use crate::JSValue;
+use crate::value::TAG_HOLE;
 
 /// Can a list or shape with attribute summary `summary` have a hole?
 #[inline(always)]

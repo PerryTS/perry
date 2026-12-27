@@ -1,12 +1,12 @@
 //! Link-routed Socket methods; every reentrant call ends its payload borrow.
 
+use super::payload_callbacks::{CallbackKind, register_callback};
 pub(crate) use super::payload_callbacks::{
     cancel_callbacks, owes_callback, take_callback, take_callback_from_state, write_callback,
 };
-use super::payload_callbacks::{register_callback, CallbackKind};
 use super::payload_delivery::chunk_value;
 pub(crate) use super::payload_delivery::data;
-use super::payload_transport::{self as p, SocketFields, SOCKET};
+use super::payload_transport::{self as p, SOCKET, SocketFields};
 use super::{payload_events as events, payload_provider as provider};
 use perry_ffi::native_payload::{self as np, OwnerLink, PayloadMiss};
 use perry_ffi::turnloop_net as tl;

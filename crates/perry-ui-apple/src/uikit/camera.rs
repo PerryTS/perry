@@ -9,7 +9,7 @@ use crate::ffi::{
 };
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2::{msg_send, Encode, Encoding, RefEncode};
+use objc2::{Encode, Encoding, RefEncode, msg_send};
 use objc2_core_foundation::CGRect;
 use objc2_ui_kit::UIView;
 use perry_ui::callback::Callback;

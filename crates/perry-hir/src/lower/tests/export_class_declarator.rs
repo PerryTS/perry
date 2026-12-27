@@ -29,10 +29,12 @@ fn exported_class_declarator_matches_forward_constructor_identity() {
             assert_eq!(class.extends_name.as_deref(), Some("Base"));
             assert!(class.fields.iter().any(|field| field.name == "types"));
             assert!(class.constructor.is_some());
-            assert!(class
-                .methods
-                .iter()
-                .any(|method| method.name == "getParser"));
+            assert!(
+                class
+                    .methods
+                    .iter()
+                    .any(|method| method.name == "getParser")
+            );
             assert!(hir.init.iter().any(|stmt| matches!(stmt,
                 crate::Stmt::Let { name, init: Some(crate::Expr::ClassRef(key)), .. }
                     if name == "Union" && key == &class.name

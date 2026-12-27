@@ -11,7 +11,7 @@
 //! into the loop with a call of the slow path. After that the functions are
 //! private again, and the usual passes decide about the calls that are left.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use inkwell::module::Module;
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::TargetMachine;

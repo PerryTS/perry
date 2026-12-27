@@ -1,19 +1,19 @@
 //! Scalar-replaced receiver method summaries.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::collections::HashMap;
 
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, UnaryOp};
 
 use crate::expr::{
-    effect_fact, emit_jsvalue_slot_store_on_block, i32_to_nanbox, lower_expr, lower_expr_as_i32,
-    nanbox_pointer_inline, FnCtx,
+    FnCtx, effect_fact, emit_jsvalue_slot_store_on_block, i32_to_nanbox, lower_expr,
+    lower_expr_as_i32, nanbox_pointer_inline,
 };
 use crate::native_value::{
     BufferAccessMode, LoweredValue, MaterializationReason, NativeFactUse, NativeRep, SemanticKind,
 };
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ScalarMethodArgKind {

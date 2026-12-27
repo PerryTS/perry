@@ -19,8 +19,8 @@ use crate::{
     closure::{ClosureHeader, JsFunctionInfo, JsThis},
     gc::RuntimeHandleScope,
     object::{
-        host_objects::HostObjectResult, js_object_alloc, js_object_get_field, js_object_set_field,
-        ObjectHeader,
+        ObjectHeader, host_objects::HostObjectResult, js_object_alloc, js_object_get_field,
+        js_object_set_field,
     },
     value::{JSValue, POINTER_MASK, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED},
 };

@@ -1,10 +1,10 @@
 //! WASI 0.2 TCP start/finish and pollable bookkeeping over owned Turnloop work.
 use crate::{
     io::poll::Pollable,
-    p2::{bindings::sockets::network::ErrorCode, SocketError, SocketResult},
+    p2::{SocketError, SocketResult, bindings::sockets::network::ErrorCode},
     sockets::tcp::{Family, TcpSocket as NativeSocket},
 };
-use futures_util::{future::BoxFuture, FutureExt};
+use futures_util::{FutureExt, future::BoxFuture};
 use std::{
     net::SocketAddr,
     sync::Arc,
@@ -128,12 +128,13 @@ impl TcpSocket {
                 };
                 self.accepting = Some(socket.accept().boxed());
             }
-            let result = std::task::ready!(self
-                .accepting
-                .as_mut()
-                .expect("accept future")
-                .as_mut()
-                .poll(cx));
+            let result = std::task::ready!(
+                self.accepting
+                    .as_mut()
+                    .expect("accept future")
+                    .as_mut()
+                    .poll(cx)
+            );
             self.accepting = None;
             self.accepted = Some(result);
         }

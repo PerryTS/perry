@@ -63,9 +63,9 @@ pub use properties::{
 pub(crate) use get::has_declared_prototype_symbol_property;
 pub use get::js_object_get_symbol_property;
 pub(crate) use get::{
-    class_instance_generator_symbol_method, has_own_symbol_property, inherited_symbol_property,
-    js_object_get_symbol_property_with_receiver, own_symbol_property, own_symbol_slot,
-    OwnSymbolSlot,
+    OwnSymbolSlot, class_instance_generator_symbol_method, has_own_symbol_property,
+    inherited_symbol_property, js_object_get_symbol_property_with_receiver, own_symbol_property,
+    own_symbol_slot,
 };
 
 // Iterator protocol, getOwnPropertySymbols, ToPrimitive.
@@ -87,8 +87,8 @@ pub(crate) use test_helpers::{
 
 use crate::string::StringHeader;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 // NaN-boxing tags (must match value.rs)
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -840,7 +840,7 @@ pub(crate) fn symbol_registry_census() -> crate::gc::census::SideTableRow {
 #[cfg(test)]
 mod symbol_identity_is_header {
     use super::*;
-    use crate::gc::{GcHeader, GC_FLAG_MARKED, GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_SYMBOL};
+    use crate::gc::{GC_FLAG_MARKED, GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_SYMBOL, GcHeader};
 
     fn header(obj_type: u8, gc_flags: u8) -> GcHeader {
         GcHeader {

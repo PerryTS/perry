@@ -3,8 +3,8 @@
 //! body that uses it; the record signature slots (VR-3b) have their own
 //! tests.
 use super::facts_with;
-use crate::records::RecordReject;
 use crate::FactsConfig;
+use crate::records::RecordReject;
 
 fn on() -> FactsConfig {
     FactsConfig {
@@ -68,7 +68,9 @@ fn the_switch_is_off_by_default() {
 
 #[test]
 fn a_value_read_and_logged_is_admitted() {
-    admitted("let s = 0;\nfor (let i = 0; i < 3; i++) { s += u.b ? u.a : i; }\nconsole.log(s, u, `${u.a}`, \"%o\", u);\n");
+    admitted(
+        "let s = 0;\nfor (let i = 0; i < 3; i++) { s += u.b ? u.a : i; }\nconsole.log(s, u, `${u.a}`, \"%o\", u);\n",
+    );
     let pf = facts_with(&format!("{U}console.log(u.a, u);\n"), on());
     let text = pf.dump_text();
     assert!(text.contains("ADMITTED fields=a:"), "{text}");
@@ -122,7 +124,9 @@ fn a_record_crosses_a_typed_call_in_a_record_slot() {
         "{r}"
     );
     assert_eq!(record_slots(&src, no_record_signatures()).0, vec![]);
-    let src = format!("{U}function use2(r: {{ a: number; b: boolean }}): number {{ return r.a; }}\nconsole.log(use2(u), use2(u));\n");
+    let src = format!(
+        "{U}function use2(r: {{ a: number; b: boolean }}): number {{ return r.a; }}\nconsole.log(use2(u), use2(u));\n"
+    );
     assert!(verdict(&src, &["a", "b"], on()).is_ok());
     let r = verdict(&src, &["a", "b"], no_record_signatures()).expect_err("an argument");
     assert!(
@@ -140,7 +144,9 @@ fn a_record_crosses_a_typed_call_in_a_record_slot() {
 /// control `vruntyped` ignores exactly that rule.
 #[test]
 fn an_untyped_call_of_a_record_rejects() {
-    let src = format!("{U}function use3(r: {{ a: number; b: boolean }}): number {{ return r.a; }}\nfunction other(r: {{ a: number; b: boolean }}): number {{ return r.b ? 1 : 2; }}\nconst fs = [use3, other];\nconsole.log(fs[u.a](u), use3(u));\n");
+    let src = format!(
+        "{U}function use3(r: {{ a: number; b: boolean }}): number {{ return r.a; }}\nfunction other(r: {{ a: number; b: boolean }}): number {{ return r.b ? 1 : 2; }}\nconst fs = [use3, other];\nconsole.log(fs[u.a](u), use3(u));\n"
+    );
     let r = verdict(&src, &["a", "b"], on()).expect_err("an untyped call");
     assert!(r.starts_with("R5UntypedCall("), "{r}");
     let sabotaged = FactsConfig {
@@ -194,9 +200,11 @@ fn a_write_after_birth_rejects() {
 #[test]
 fn a_pointer_field_rejects() {
     let src = "const o = { a: 1, b: [1] };\nconsole.log(o.a);\n";
-    assert!(verdict(src, &["a", "b"], on())
-        .unwrap_err()
-        .starts_with("R3Pointer(b:"));
+    assert!(
+        verdict(src, &["a", "b"], on())
+            .unwrap_err()
+            .starts_with("R3Pointer(b:")
+    );
 }
 
 #[test]
@@ -218,7 +226,9 @@ fn throw_rejects() {
 
 #[test]
 fn an_untyped_call_rejects() {
-    let r = rejected("function use2(r: { a: number; b: boolean }) { return r.a * 2; }\nfunction use3(r: { a: number; b: boolean }) { return r.a * 3; }\nconst hs = [use2, use3];\nlet s = 0;\nfor (let i = 0; i < 2; i++) s += hs[i](u);\nconsole.log(s);\n");
+    let r = rejected(
+        "function use2(r: { a: number; b: boolean }) { return r.a * 2; }\nfunction use3(r: { a: number; b: boolean }) { return r.a * 3; }\nconst hs = [use2, use3];\nlet s = 0;\nfor (let i = 0; i < 2; i++) s += hs[i](u);\nconsole.log(s);\n",
+    );
     assert!(
         r.starts_with("R5UntypedCall(") || r.starts_with("R5StoreHeap("),
         "{r}"
@@ -306,7 +316,9 @@ fn a_record_array_is_born_empty_at_its_holder() {
     // of its holder, have no record-array birth.
     let r = rejected("const xs: { a: number; b: boolean }[] = [u];\nconsole.log(xs.length);\n");
     assert!(r.starts_with("R6ArrayHolder(birth"), "{r}");
-    let r = rejected("function mk(): { a: number; b: boolean }[] { return []; }\nconst xs = mk();\nxs.push(u);\nconsole.log(xs.length);\n");
+    let r = rejected(
+        "function mk(): { a: number; b: boolean }[] { return []; }\nconst xs = mk();\nxs.push(u);\nconsole.log(xs.length);\n",
+    );
     assert!(r.starts_with("R6ArrayHolder(birth"), "{r}");
 }
 
@@ -318,9 +330,13 @@ fn a_record_array_receiver_is_a_binding_or_a_named_read() {
     ));
     assert!(r.starts_with("R6ArrayHolder(temporary"), "{r}");
     // A named read is typed.
-    admitted("class C { xs: { a: number; b: boolean }[] = []; }\nconst o = new C();\no.xs = [];\no.xs.push(u);\nconsole.log(o.xs.length);\n");
+    admitted(
+        "class C { xs: { a: number; b: boolean }[] = []; }\nconst o = new C();\no.xs = [];\no.xs.push(u);\nconsole.log(o.xs.length);\n",
+    );
     // An object literal's property is no birth holder.
-    let r = rejected("const o = { xs: [] as { a: number; b: boolean }[] };\no.xs.push(u);\nconsole.log(o.xs.length);\n");
+    let r = rejected(
+        "const o = { xs: [] as { a: number; b: boolean }[] };\no.xs.push(u);\nconsole.log(o.xs.length);\n",
+    );
     assert!(r.starts_with("R6ArrayHolder(birth"), "{r}");
 }
 
@@ -356,17 +372,23 @@ fn a_boundary_wrapper_is_admitted() {
 fn a_logging_helper_with_a_boxed_parameter_is_admitted() {
     // Owner ruling 2026-11-10 (§4.4): the record is materialized at the call.
     admitted("function show(x: unknown) { console.log(x); }\nshow(u);\nshow(5);\n");
-    admitted("function show(x: unknown) { console.log(x); }\nconst c = Math.random() > 2;\nshow(u);\nshow(c ? 5 : \"s\");\n");
+    admitted(
+        "function show(x: unknown) { console.log(x); }\nconst c = Math.random() > 2;\nshow(u);\nshow(c ? 5 : \"s\");\n",
+    );
 }
 
 #[test]
 fn a_retaining_helper_rejects() {
     assert_eq!(
-        rejected("const saved: unknown[] = [];\nfunction keep(x: unknown) { saved.push(x); }\nkeep(u);\nkeep(5);\nconsole.log(saved.length);\n"),
+        rejected(
+            "const saved: unknown[] = [];\nfunction keep(x: unknown) { saved.push(x); }\nkeep(u);\nkeep(5);\nconsole.log(saved.length);\n"
+        ),
         "R5RetainingHelper(keep, retain)"
     );
     assert_eq!(
-        rejected("let last: unknown;\nfunction same(x: unknown) { return x === last; }\nconsole.log(same(u), same(5));\n"),
+        rejected(
+            "let last: unknown;\nfunction same(x: unknown) { return x === last; }\nconsole.log(same(u), same(5));\n"
+        ),
         "R5RetainingHelper(same, identity)"
     );
 }
@@ -380,7 +402,9 @@ fn interpreted_code_refuses_no_record() {
         dynamic_code: Some("eval".into()),
         ..FactsConfig::default()
     };
-    let src = format!("{U}const g: any = globalThis;\nconsole.log(u.a, g[\"ev\" + \"al\"](\"1\"), eval(\"2\"));\n");
+    let src = format!(
+        "{U}const g: any = globalThis;\nconsole.log(u.a, g[\"ev\" + \"al\"](\"1\"), eval(\"2\"));\n"
+    );
     let v = verdict(&src, &["a", "b"], cfg);
     assert!(v.is_ok(), "{v:?}");
 }
@@ -449,12 +473,16 @@ fn a_captured_record_rejects() {
 #[test]
 fn a_mixed_argument_of_a_logging_helper_is_admitted() {
     // Owner ruling 2026-11-10: `show(c ? 5 : u)` materializes at the call.
-    admitted("function show(x: unknown) { console.log(x); }\nconst c = Math.random() > 2;\nshow(c ? 5 : u);\nshow(u);\nconsole.log(u.a);\n");
+    admitted(
+        "function show(x: unknown) { console.log(x); }\nconst c = Math.random() > 2;\nshow(c ? 5 : u);\nshow(u);\nconsole.log(u.a);\n",
+    );
 }
 
 #[test]
 fn a_retaining_helper_is_named_before_what_it_causes() {
-    let r = rejected("const saved: unknown[] = [];\nfunction keep(x: unknown) { saved.push(x); }\nkeep(u);\nkeep(5);\nconsole.log(saved.length, saved[0], saved[1]);\n");
+    let r = rejected(
+        "const saved: unknown[] = [];\nfunction keep(x: unknown) { saved.push(x); }\nkeep(u);\nkeep(5);\nconsole.log(saved.length, saved[0], saved[1]);\n",
+    );
     assert_eq!(r, "R5RetainingHelper(keep, retain)");
 }
 

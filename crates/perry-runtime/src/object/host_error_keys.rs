@@ -1,5 +1,5 @@
 //! Constructor-created Error keys precede later properties on the expando holder.
-use crate::error::{js_error_has_builtin_own_property, ErrorHeader};
+use crate::error::{ErrorHeader, js_error_has_builtin_own_property};
 
 pub(super) fn collect(addr: usize, expandos: Vec<String>, enumerable_only: bool) -> Vec<String> {
     let builtin =

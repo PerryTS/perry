@@ -14,7 +14,7 @@
 //! Assertions match CALL SITES (`call void @js_box_release`), never the
 //! `declare` lines, which are emitted unconditionally.
 
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
 

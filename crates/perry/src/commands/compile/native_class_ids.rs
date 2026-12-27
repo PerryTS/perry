@@ -1,6 +1,6 @@
 //! Build-coordinated ownership for separately compiled native images.
 use super::{CompilationContext, CompileArgs};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -181,10 +181,12 @@ mod tests {
         assert!(owned(&modules, 92, 200).is_err());
         assert!(owned(&modules, 91, max).is_err());
         modules.insert(PathBuf::from("collision.ts"), module);
-        assert!(owned(&modules, 91, 200)
-            .unwrap_err()
-            .to_string()
-            .contains("Duplicate native class id"));
+        assert!(
+            owned(&modules, 91, 200)
+                .unwrap_err()
+                .to_string()
+                .contains("Duplicate native class id")
+        );
     }
     #[test]
     fn apple_arm64_triples_are_64_bit_native_targets() {

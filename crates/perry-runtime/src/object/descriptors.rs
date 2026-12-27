@@ -601,7 +601,11 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
                 let method_name = match String::from_utf8(method_name_bytes.clone()) {
                     Ok(name) => name,
                     Err(_) => {
-                        return class_ref_wtf8_own_property(obj_value, class_id, &method_name_bytes)
+                        return class_ref_wtf8_own_property(
+                            obj_value,
+                            class_id,
+                            &method_name_bytes,
+                        );
                     }
                 };
                 if super::class_registry::class_static_key_deleted(class_id, &method_name) {

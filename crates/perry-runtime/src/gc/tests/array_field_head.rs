@@ -6,7 +6,7 @@
 use super::super::*;
 use super::support::*;
 use crate::object::array_field_head::{js_array_field_head_store, js_own_data_or_undefined};
-use crate::object::{js_object_alloc, js_object_set_field_by_name, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc, js_object_set_field_by_name};
 use crate::string::intern_ascii_literal;
 
 #[derive(Clone, Copy, Debug, PartialEq)]

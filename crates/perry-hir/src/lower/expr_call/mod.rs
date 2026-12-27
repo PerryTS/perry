@@ -22,7 +22,7 @@ use crate::lower_types::extract_ts_type_with_ctx;
 use crate::types::Type;
 
 use super::lower_expr::{lower_chain_reference_call, parenthesized_chain_member};
-use super::{lower_expr, LoweringContext};
+use super::{LoweringContext, lower_expr};
 
 /// A remaining qualified name does not establish an Array receiver.
 fn is_qualified_type_name(name: &str) -> bool {
@@ -300,13 +300,13 @@ pub(crate) fn lower_super_member_call(
     };
     let home = match home {
         SuperCallHome::Class(method) if spread => {
-            return Ok(Expr::SuperMethodCallSpread { method, args })
+            return Ok(Expr::SuperMethodCallSpread { method, args });
         }
         SuperCallHome::Class(method) => {
             return Ok(Expr::SuperMethodCall {
                 method,
                 args: positional(args),
-            })
+            });
         }
         SuperCallHome::Object(home) => Box::new(home),
     };

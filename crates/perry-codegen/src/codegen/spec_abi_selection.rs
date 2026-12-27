@@ -8,8 +8,8 @@ use perry_hir::Module as HirModule;
 
 use super::typed_clone_sets::record_typed_clone_rejection;
 use super::{
-    facts_int32_locals, param_guard, signature_entry, spec_abi, spec_entry_name, spec_return_proof,
-    split_regions, typed_abi, CrossModuleCtx, SpecDispatch, SpecFnPlan,
+    CrossModuleCtx, SpecDispatch, SpecFnPlan, facts_int32_locals, param_guard, signature_entry,
+    spec_abi, spec_entry_name, spec_return_proof, split_regions, typed_abi,
 };
 use crate::module::LlModule;
 

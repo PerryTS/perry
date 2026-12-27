@@ -22,7 +22,7 @@ unsafe fn define_property_on_handle(
     descriptor: &crate::object::object_ops::DescView<'_>,
 ) -> bool {
     use crate::object::descriptor_state::{
-        set_accessor_descriptor, set_property_attrs, AccessorDescriptor,
+        AccessorDescriptor, set_accessor_descriptor, set_property_attrs,
     };
     use crate::object::handle_expando as hx;
 

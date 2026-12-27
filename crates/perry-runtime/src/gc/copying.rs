@@ -1,8 +1,8 @@
 mod preflight;
-use super::copying_parent_facts::{weak_holder_fact, ParentRemembering};
+use super::copying_parent_facts::{ParentRemembering, weak_holder_fact};
 use super::copying_phase::{
-    finalize_dead_copied_minor_from_space_side_allocations, CopyingMinorPhase as Phase,
-    CopyingMinorPhaseDiag as PhaseDiag,
+    CopyingMinorPhase as Phase, CopyingMinorPhaseDiag as PhaseDiag,
+    finalize_dead_copied_minor_from_space_side_allocations,
 };
 use super::*;
 pub(super) use preflight::CopyingNurseryPreflight;

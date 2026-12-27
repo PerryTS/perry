@@ -2,7 +2,7 @@
 //! to be a String is an inline emptiness test, and a captured `let` that is
 //! only ever assigned Numbers types the closure's loop counter seeded from it.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 fn module_ir(source: &str) -> String {
     let source = source.to_string();

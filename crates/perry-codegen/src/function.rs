@@ -24,10 +24,10 @@ mod entry_allocas;
 
 mod proof_dominance;
 
-#[cfg(any(test, feature = "testing"))]
-pub(crate) use precise_roots::root_box_operand;
 #[cfg(test)]
 pub(crate) use precise_roots::ROOT_BOX;
+#[cfg(any(test, feature = "testing"))]
+pub(crate) use precise_roots::root_box_operand;
 pub(crate) use precise_roots::{
     check_root_boxes_left, lower_root_boxes_text, root_box, root_boxes_left_text,
 };
@@ -1950,14 +1950,18 @@ mod define_header_tests {
         let mut function = probe();
         function.force_inline = true;
         function.no_inline = true;
-        assert!(function
-            .define_header_with_size_attrs(false, " optsize minsize")
-            .contains(" noinline"));
+        assert!(
+            function
+                .define_header_with_size_attrs(false, " optsize minsize")
+                .contains(" noinline")
+        );
         function.no_inline = false;
         function.inline_hint = true;
-        assert!(function
-            .define_header_with_size_attrs(false, " optsize minsize")
-            .contains(" inlinehint"));
+        assert!(
+            function
+                .define_header_with_size_attrs(false, " optsize minsize")
+                .contains(" inlinehint")
+        );
     }
 
     /// The property that was actually lost, asserted directly (#7982) — in

@@ -3,11 +3,11 @@
 use crate::encoding::{State, TypeEncoder};
 use indexmap::IndexMap;
 use petgraph::{
+    Direction,
     dot::{Config, Dot},
     graph::NodeIndex,
     stable_graph::StableDiGraph,
     visit::{Dfs, EdgeRef, IntoNodeIdentifiers, Reversed, VisitMap, Visitable},
-    Direction,
 };
 use semver::Version;
 use std::{
@@ -26,8 +26,8 @@ use wasm_encoder::{
     ComponentTypeRef, ComponentValType, NameMap, TypeBounds,
 };
 use wasmparser::{
-    names::{ComponentName, ComponentNameKind},
     BinaryReaderError, Validator, WasmFeatures,
+    names::{ComponentName, ComponentNameKind},
 };
 
 /// Represents an error that can occur when defining a type in
@@ -202,7 +202,9 @@ pub enum EncodeError {
         node: NodeId,
     },
     /// An implicit import on an instantiation conflicts with an explicit import node.
-    #[error("an instantiation of package `{package}` implicitly imports an item named `{name}`, but it conflicts with an explicit import of the same name")]
+    #[error(
+        "an instantiation of package `{package}` implicitly imports an item named `{name}`, but it conflicts with an explicit import of the same name"
+    )]
     ImplicitImportConflict {
         /// The existing import node.
         import: NodeId,
@@ -214,7 +216,9 @@ pub enum EncodeError {
         name: String,
     },
     /// An error occurred while merging an implicit import type.
-    #[error("failed to merge the type definition for implicit import `{import}` due to conflicting types")]
+    #[error(
+        "failed to merge the type definition for implicit import `{import}` due to conflicting types"
+    )]
     ImportTypeMergeConflict {
         /// The name of the import.
         import: String,
@@ -1975,9 +1979,11 @@ mod test {
             .add_defined_type(DefinedType::Alias(ValueType::Primitive(
                 PrimitiveType::Bool,
             )));
-        assert!(graph
-            .define_type("foo", Type::Value(ValueType::Defined(id)))
-            .is_ok());
+        assert!(
+            graph
+                .define_type("foo", Type::Value(ValueType::Defined(id)))
+                .is_ok()
+        );
     }
 
     #[test]

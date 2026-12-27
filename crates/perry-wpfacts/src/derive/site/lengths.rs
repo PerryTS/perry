@@ -135,8 +135,14 @@ pub(in crate::derive) fn indexed_length(
                         m.tok_name(t),
                         m.is_marker(t),
                         m.escaped.get(&t).map(|r| m.reasons[*r as usize].clone()),
-                        m.hard.get(&t).map(|(k, r)| format!("{} {}", k.code(), m.reasons[*r as usize])),
-                        m.writers.get(&(tm, a)).is_some_and(|w| !w.ctor.is_empty() || !w.post.is_empty()),
+                        m.hard.get(&t).map(|(k, r)| format!(
+                            "{} {}",
+                            k.code(),
+                            m.reasons[*r as usize]
+                        )),
+                        m.writers
+                            .get(&(tm, a))
+                            .is_some_and(|w| !w.ctor.is_empty() || !w.post.is_empty()),
                         m.super_relink.contains(&t),
                         m.accessor_keys.get(&t).is_some_and(|k| !k.is_empty()),
                     );

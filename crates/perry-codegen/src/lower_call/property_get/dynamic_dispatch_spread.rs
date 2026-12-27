@@ -42,7 +42,7 @@
 use anyhow::Result;
 use perry_hir::{CallArg, Expr};
 
-use crate::expr::{unbox_to_i64, FnCtx};
+use crate::expr::{FnCtx, unbox_to_i64};
 use crate::nanbox::double_literal;
 use crate::rooting::{self, Arg, Repr};
 use crate::types::{DOUBLE, I1, I32, I64};

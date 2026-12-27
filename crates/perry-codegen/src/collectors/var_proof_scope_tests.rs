@@ -4,8 +4,8 @@
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt};
 
-use super::{collect, ProofScope};
-use crate::{compile_module, CompileOptions};
+use super::{ProofScope, collect};
+use crate::{CompileOptions, compile_module};
 
 const C: u32 = 1;
 const W: u32 = 2;

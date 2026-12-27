@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex};
 
 use perry_ext_net::listen_args;
 use perry_ffi::{
-    alloc_buffer, alloc_string, get_handle_mut, register_handle, JsClosure, JsValue, ObjectHeader,
-    RawClosureHeader, StringHeader,
+    JsClosure, JsValue, ObjectHeader, RawClosureHeader, StringHeader, alloc_buffer, alloc_string,
+    get_handle_mut, register_handle,
 };
 
 use crate::server::ensure_gc_scanner_registered;
@@ -29,7 +29,7 @@ use crate::server::http2_session_settings::Http2SettingsState;
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::server::HttpServer;
 use crate::server::types::{
-    js_value_is_closure, jsvalue_to_owned_string, PTR_MASK, STRING_TAG, TAG_NULL, TAG_UNDEFINED,
+    PTR_MASK, STRING_TAG, TAG_NULL, TAG_UNDEFINED, js_value_is_closure, jsvalue_to_owned_string,
 };
 
 unsafe extern "C" {

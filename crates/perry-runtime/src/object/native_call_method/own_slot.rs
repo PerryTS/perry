@@ -96,7 +96,7 @@ unsafe fn scan_method_slot(keys: *const ArrayHeader, key_count: u32, name: &[u8]
 mod tests {
     use super::*;
     use crate::object::{js_object_alloc_class_with_keys, object_keys};
-    use crate::{closure, gc::RuntimeHandleScope, value, JSValue};
+    use crate::{JSValue, closure, gc::RuntimeHandleScope, value};
 
     extern "C" fn method(
         _closure: *const closure::ClosureHeader,

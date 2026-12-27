@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use super::unit_locality::{
-    locality_enabled, units_by_locality, units_by_size, UnitEdge, UnitNode,
+    UnitEdge, UnitNode, locality_enabled, units_by_locality, units_by_size,
 };
 use crate::function::LlFunction;
 

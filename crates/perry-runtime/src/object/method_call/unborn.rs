@@ -11,7 +11,7 @@
 //! them a program getter, and its [[Prototype]] is the declared one. The walk
 //! continues there, at the first prototype the realm has born.
 
-use crate::object::runtime_layouts::{self as rl, declared_key, DeclaredKey, LayoutAtom};
+use crate::object::runtime_layouts::{self as rl, DeclaredKey, LayoutAtom, declared_key};
 use crate::object::{BuiltinConstructorIdentity as Identity, ObjectHeader};
 use std::sync::atomic::Ordering;
 

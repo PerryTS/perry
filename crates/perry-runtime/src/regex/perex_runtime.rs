@@ -7,6 +7,7 @@ use super::perex_owner::{
     BuildError, CellProgram, GcProgram, HostResourceError, InPlace, OwnerError,
 };
 use crate::gc::RuntimeHandleScope;
+use perex::Budget;
 use perex::binding::{
     BoundProgram, BoundProgramError, BoundResources, BoundSubject, ImmutableSubject, PairError,
     SubjectError,
@@ -19,7 +20,6 @@ use perex::executor::{
 };
 use perex::input::Position;
 use perex::span::Span;
-use perex::Budget;
 
 #[derive(Debug)]
 pub(crate) enum EngineError {
@@ -84,11 +84,7 @@ impl PieceStride {
 
     /// Account for a piece and poll when that brings the poll due.
     pub(crate) fn tick(&mut self, units: usize) -> Result<(), EngineError> {
-        if self.due(units) {
-            poll()
-        } else {
-            Ok(())
-        }
+        if self.due(units) { poll() } else { Ok(()) }
     }
 }
 

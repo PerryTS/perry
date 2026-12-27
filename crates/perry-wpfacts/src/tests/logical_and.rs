@@ -189,7 +189,7 @@ fn string_left_stays_a_string() {
 /// falsy) is dropped; a number keeps `number` (0, -0 and NaN are falsy).
 #[test]
 fn falsy_cons_passes_markers_and_falsy_kinds_only() {
-    use crate::model::{guard, prim, Cons, TokKind, TOP};
+    use crate::model::{Cons, TOP, TokKind, guard, prim};
     let mut m = super::copy_solver_model();
     let mk = m.tok(TokKind::ModNs(900));
     let o = m.tok(TokKind::ModNs(901));

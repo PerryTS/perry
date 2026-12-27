@@ -1,15 +1,15 @@
 use super::{ControlFlow, Executor, InstructionPtr};
 use crate::{
+    Error, Func, Instance, Ref, TrapCode,
     engine::{
+        EngineFunc, FuncInOut, ResumableHostTrapError,
         code_map::CompiledFuncRef,
         executor::stack::{CallFrame, FrameParams, ValueStack},
         utils::unreachable_unchecked,
-        EngineFunc, FuncInOut, ResumableHostTrapError,
     },
     func::{FuncEntity, HostFuncEntity},
-    ir::{index, Op, Slot, SlotSpan},
+    ir::{Op, Slot, SlotSpan, index},
     store::{CallHooks, PrunedStore, StoreError, StoreInner},
-    Error, Func, Instance, Ref, TrapCode,
 };
 use core::array;
 

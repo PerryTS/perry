@@ -1,5 +1,5 @@
 //! Shared Node argument-error values and Received-clause rendering.
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReceivedNativePrototype {

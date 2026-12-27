@@ -1,10 +1,10 @@
 //! The head of a grown array, back into the field the push read it from.
 
 use anyhow::Result;
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::rooting;
 use crate::types::DOUBLE;
 

@@ -5,9 +5,9 @@
 //! (split-large-files recipe). Proxy calls preserve creation-time callability.
 
 use super::{
-    closure_from, create_list_from_array_like, entry, handler_trap, lookup,
-    pin_proxy_for_native_call, reflect_value_is_object, revoked_return, throw_type_error,
-    value_display_string, POINTER_MASK, POINTER_TAG, TAG_NULL, TAG_UNDEFINED,
+    POINTER_MASK, POINTER_TAG, TAG_NULL, TAG_UNDEFINED, closure_from, create_list_from_array_like,
+    entry, handler_trap, lookup, pin_proxy_for_native_call, reflect_value_is_object,
+    revoked_return, throw_type_error, value_display_string,
 };
 use crate::closure::js_closure_call3;
 

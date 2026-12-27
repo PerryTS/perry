@@ -6,8 +6,8 @@
 //! while the callback runs.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 pub(crate) mod job_domain;

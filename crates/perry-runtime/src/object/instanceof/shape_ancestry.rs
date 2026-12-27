@@ -1,6 +1,6 @@
 //! Instance ancestry follows the prototype identities in the live shapes.
 //! Declaration metadata only supplies an absent lazy holder and generic origin.
-use crate::object::{shapes, ObjectHeader};
+use crate::object::{ObjectHeader, shapes};
 
 /// Parameter proofs use `build = false`: they allocate nothing and run no
 /// JavaScript. An unbuilt declared holder is crossed through its static

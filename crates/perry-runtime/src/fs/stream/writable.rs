@@ -5,7 +5,7 @@
 //! request is in node: the timer queue roots its closure and keeps the loop
 //! alive, and a `process.exit()` before it runs abandons it.
 
-use super::readable::{file_stream_id, file_stream_object, stream_options, StreamMethod};
+use super::readable::{StreamMethod, file_stream_id, file_stream_object, stream_options};
 use super::*;
 
 /// Parks `turn` as one fs request of the stream `id`; `values` are its captures.

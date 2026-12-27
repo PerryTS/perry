@@ -8,7 +8,7 @@
 //! `pdfium` dep) — its job is to drift-protect the `perry-ffi` API
 //! the guide teaches against, not to actually parse PDFs.
 
-use perry_ffi::{alloc_string, read_buffer_bytes, BufferHeader, StringHeader};
+use perry_ffi::{BufferHeader, StringHeader, alloc_string, read_buffer_bytes};
 
 /// `pdf.parse(buf) -> string` — stub implementation.
 ///
@@ -28,7 +28,7 @@ pub unsafe extern "C" fn js_pdf_parse(buf_ptr: i64) -> *mut StringHeader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_ffi::{alloc_buffer, read_string, JsString};
+    use perry_ffi::{JsString, alloc_buffer, read_string};
 
     #[test]
     fn parse_round_trip() {

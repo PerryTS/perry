@@ -3,9 +3,9 @@
 //! Native implementation of Node.js AsyncLocalStorage from `async_hooks`.
 //! Provides run(), getStore(), enterWith(), exit(), and disable().
 
-use crate::array::{js_array_length, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_length};
 use crate::closure::JsThis;
-use crate::closure::{is_closure_ptr, js_closure_call_array, ClosureHeader};
+use crate::closure::{ClosureHeader, is_closure_ptr, js_closure_call_array};
 use crate::native_payload::{self, NativePayloadFamily, PayloadMiss, PayloadPrototype};
 
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;

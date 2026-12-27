@@ -1,7 +1,7 @@
 //! Exact escaped-string output with native scalar planning and no scratch buffer.
 //! Invalid UTF-8 (including WTF-8 surrogates) retains the general serializer.
 
-use crate::string::{init_string_header, string_data, string_storage_alloc, StringHeader};
+use crate::string::{StringHeader, init_string_header, string_data, string_storage_alloc};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Plan {

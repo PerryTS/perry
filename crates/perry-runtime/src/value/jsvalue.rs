@@ -223,11 +223,7 @@ impl JSValue {
         if self.is_number() {
             self.as_number()
         } else if self.is_bool() {
-            if self.as_bool() {
-                1.0
-            } else {
-                0.0
-            }
+            if self.as_bool() { 1.0 } else { 0.0 }
         } else if self.is_null() {
             0.0
         } else if self.is_undefined() {

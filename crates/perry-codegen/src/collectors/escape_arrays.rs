@@ -860,7 +860,7 @@ pub(crate) const MAX_SCALAR_OBJECT_FIELDS: usize = 16;
 
 #[cfg(test)]
 mod tests {
-    use super::{scalar_candidate_allows_index, SPLIT_CANDIDATE_MARKER};
+    use super::{SPLIT_CANDIDATE_MARKER, scalar_candidate_allows_index};
     use crate::collectors::MAX_SCALAR_ARRAY_LEN;
 
     #[test]

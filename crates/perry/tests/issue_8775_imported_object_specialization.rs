@@ -264,8 +264,11 @@ fn stable_imported_object_methods_use_guarded_direct_closure_bodies() {
         let notes = record_notes(record);
         assert!(notes.contains(&"receiver_provenance=imported_object_literal_metadata"));
         assert!(notes.contains(&"generic_dispatch_fallback=js_native_call_method_by_id"));
-        assert!(notes
-            .contains(&"guards=receiver_identity,live_shape_cache,own_key_slot,function_identity"));
+        assert!(
+            notes.contains(
+                &"guards=receiver_identity,live_shape_cache,own_key_slot,function_identity"
+            )
+        );
         assert!(notes.contains(&"append_only_shape_successors=revalidated_and_cached"));
     }
     let dynamic: Vec<_> = records
@@ -280,8 +283,11 @@ fn stable_imported_object_methods_use_guarded_direct_closure_bodies() {
         let notes = record_notes(record);
         assert!(notes.contains(&"receiver_provenance=dynamic_local_with_producer_candidates"));
         assert!(notes.contains(&"generic_dispatch_fallback=js_native_call_method_by_id"));
-        assert!(notes
-            .contains(&"guards=receiver_identity,live_shape_cache,own_key_slot,function_identity"));
+        assert!(
+            notes.contains(
+                &"guards=receiver_identity,live_shape_cache,own_key_slot,function_identity"
+            )
+        );
         assert!(notes.contains(&"append_only_shape_successors=revalidated_and_cached"));
     }
 }

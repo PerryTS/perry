@@ -58,7 +58,7 @@
 //! exists precisely because #7038 fixed one such loop and left its neighbour —
 //! so they are sorted, and labelled untested rather than left implied.
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Class, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 

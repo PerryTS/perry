@@ -5,8 +5,8 @@
 //! `error.rs` with `#[cfg(test)] #[path = "error_module_frame_label_tests.rs"]
 //! mod module_frame_label_tests;`.
 
-use super::stack_frames::{encode_pcs, render_frames};
 use super::MAX_CAPTURED_FRAMES;
+use super::stack_frames::{encode_pcs, render_frames};
 
 /// Characters `encode_pcs` writes per captured address.
 const PC_CHARS: usize = 8;

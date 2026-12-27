@@ -23,8 +23,8 @@ mod sink;
 pub mod transport;
 pub use errors::NodeError;
 pub use sink::{
-    register_link_sink, register_sink, sink_installed, NetCompletion, MAX_LINK_ROUTES,
-    MAX_SUBSYSTEMS,
+    MAX_LINK_ROUTES, MAX_SUBSYSTEMS, NetCompletion, register_link_sink, register_sink,
+    sink_installed,
 };
 // The completion kinds, as the native `turnloop_net` exports them.
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
@@ -33,7 +33,7 @@ pub use sink::{
     NET_ACCEPT, NET_CLOSED, NET_CONNECT, NET_DATA, NET_EOF, NET_ERROR, NET_FLAG_HANDLE_PARTS,
     NET_FLAG_LINK, NET_FLAG_PLAINTEXT, NET_FLAG_STALE, NET_SHUTDOWN, NET_TIMER, NET_WROTE,
 };
-pub use transport::{TransportCore, TransportPayload, TRANSPORT_CORE_WORDS};
+pub use transport::{TRANSPORT_CORE_WORDS, TransportCore, TransportPayload};
 type NetResult<T> = Result<T, NodeError>;
 
 unsafe extern "C" {
@@ -709,11 +709,7 @@ pub(crate) fn next_wake_ms() -> f64 {
                 next = next.min(d.saturating_duration_since(now).as_secs_f64() * 1000.0);
             }
         }
-        if next.is_finite() {
-            next
-        } else {
-            -1.0
-        }
+        if next.is_finite() { next } else { -1.0 }
     })
 }
 fn completion(

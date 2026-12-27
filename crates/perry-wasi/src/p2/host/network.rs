@@ -1,16 +1,16 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
+use crate::p2::SocketError;
 use crate::p2::bindings::sockets::network::{
     self, ErrorCode, IpAddress, IpSocketAddress, Ipv4SocketAddress, Ipv6SocketAddress,
 };
-use crate::p2::SocketError;
 use crate::sockets::{
-    from_ipv4_addr, from_ipv6_addr, to_ipv4_addr, to_ipv6_addr, WasiSocketsCtxView,
+    WasiSocketsCtxView, from_ipv4_addr, from_ipv6_addr, to_ipv4_addr, to_ipv6_addr,
 };
 #[cfg(unix)]
 use rustix::io::Errno;
 use std::io;
-use wasmtime::component::Resource;
 use wasmtime::Error;
+use wasmtime::component::Resource;
 
 impl network::Host for WasiSocketsCtxView<'_> {
     fn convert_error_code(&mut self, error: SocketError) -> wasmtime::Result<ErrorCode> {

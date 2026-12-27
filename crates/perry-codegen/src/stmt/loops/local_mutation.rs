@@ -118,7 +118,7 @@ pub(in crate::stmt) fn expr_mutates_local(expr: &perry_hir::Expr, local_id: u32)
 
 #[cfg(test)]
 mod tests {
-    use perry_hir::{types::Type, Expr, Stmt};
+    use perry_hir::{Expr, Stmt, types::Type};
 
     fn let_of(id: u32, init: Expr) -> Stmt {
         Stmt::Let {

@@ -227,7 +227,7 @@ unsafe extern "C" fn accepted(closure: *const RawClosureHeader, _: JsThis, owner
 
 /// Node emits a server session's `'close'` from its socket's `'close'`.
 unsafe extern "C" fn socket_closed(closure: *const RawClosureHeader, this: JsThis) -> f64 {
-    use crate::server::http2_server::{emit_session_close, Http2SessionHandle};
+    use crate::server::http2_server::{Http2SessionHandle, emit_session_close};
     unsafe {
         let session = perry_ffi::closure_capture_f64(closure, 0) as i64;
         let refused = perry_ffi::get_handle::<Http2SessionHandle>(session)

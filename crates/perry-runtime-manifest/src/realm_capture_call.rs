@@ -1,5 +1,5 @@
 //! Boolean capture bindings follow existing helper calls at their owning births.
-use super::{info, tokens, Token};
+use super::{Token, info, tokens};
 use std::collections::BTreeSet;
 fn close_block(ts: &[Token<'_>], start: usize) -> Result<usize, String> {
     let mut depth = 0;

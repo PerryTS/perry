@@ -1085,10 +1085,11 @@ mod tests {
         assert!(manifest.contains("android.hardware.type.watch"));
         assert!(manifest.contains("com.google.android.wearable.standalone"));
         assert!(gradle.contains("minSdk = 30"));
-        assert!(temp
-            .path()
-            .join("app/src/main/java/com/perry/app/PerryBridge.kt")
-            .is_file());
+        assert!(
+            temp.path()
+                .join("app/src/main/java/com/perry/app/PerryBridge.kt")
+                .is_file()
+        );
     }
 
     /// `apply_wear_overlay` must transform a copy of the *real* Android template

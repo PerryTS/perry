@@ -1,7 +1,7 @@
 //! The whole-loop guard licenses bare numeric stores, so every targeted
 //! SPECIAL lane must decline while unrelated Any/F64 lanes remain usable.
 use super::*;
-use crate::object::field_rep::{with_slot_rep, REP_ANY, REP_F64, REP_SPECIAL};
+use crate::object::field_rep::{REP_ANY, REP_F64, REP_SPECIAL, with_slot_rep};
 use crate::object::shapes;
 
 extern "C" fn body(

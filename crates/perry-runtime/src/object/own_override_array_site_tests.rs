@@ -4,7 +4,7 @@
 
 use super::builtin_proto_entries::js_array_m_pop0;
 use super::own_override::{js_array_method_needs_get, js_receiver_may_own_named_method};
-use crate::array::{js_array_alloc, js_array_length, js_array_push_f64, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_alloc, js_array_length, js_array_push_f64};
 
 fn pushed(values: &[f64]) -> *mut ArrayHeader {
     let mut arr = js_array_alloc(values.len() as u32);

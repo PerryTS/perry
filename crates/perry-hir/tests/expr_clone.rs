@@ -4,7 +4,7 @@
 
 use perry_diagnostics::SourceCache;
 use perry_hir::walker::walk_expr_children_mut;
-use perry_hir::{lower_module, BinaryOp, Expr};
+use perry_hir::{BinaryOp, Expr, lower_module};
 use perry_parser::parse_typescript_with_cache;
 
 fn lower_src(src: &str) -> perry_hir::Module {

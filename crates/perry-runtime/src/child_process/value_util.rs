@@ -1,8 +1,8 @@
 use super::*;
 
-use crate::closure::{js_closure_get_capture_ptr, ClosureHeader};
-use crate::object::{js_object_get_field_by_name_f64, js_object_set_field_by_name, ObjectHeader};
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::closure::{ClosureHeader, js_closure_get_capture_ptr};
+use crate::object::{ObjectHeader, js_object_get_field_by_name_f64, js_object_set_field_by_name};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 
 #[inline]
@@ -61,11 +61,7 @@ pub(crate) fn cp_array_ptr(value: f64) -> Option<*mut crate::array::ArrayHeader>
         if crate::gc_type_is_array!(t) || t == crate::gc::GC_TYPE_LAZY_ARRAY {
             // Resolve a forwarding stub left by a grown array (#233).
             let live = crate::array::clean_arr_ptr_mut(raw as *mut crate::array::ArrayHeader);
-            if live.is_null() {
-                None
-            } else {
-                Some(live)
-            }
+            if live.is_null() { None } else { Some(live) }
         } else {
             None
         }

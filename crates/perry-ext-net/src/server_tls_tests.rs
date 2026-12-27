@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, ServerName};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject};
 use rustls::server::ProducesTickets;
 use rustls::{ClientConfig, ClientConnection, HandshakeKind, ServerConnection};
 

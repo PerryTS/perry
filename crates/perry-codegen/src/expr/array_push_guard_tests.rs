@@ -21,7 +21,7 @@
 //! are tested separately below and stay on the runtime number guard. A test
 //! that asserted the bookkeeping calls ABSENT would pin silent heap corruption.
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
     BinaryOp, Class, ClassField, CompareOp, Expr, Function, Module, ModuleInitKind, Param, Stmt,

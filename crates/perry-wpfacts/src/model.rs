@@ -5847,7 +5847,7 @@ mod key_shape;
 #[path = "model/operations.rs"]
 mod operations;
 pub use key_shape::KeyShape;
-pub(crate) use key_shape::{INSPECT_CUSTOM_SF, SF_PREFIX, SYM_ANY, SY_PREFIX};
+pub(crate) use key_shape::{INSPECT_CUSTOM_SF, SF_PREFIX, SY_PREFIX, SYM_ANY};
 pub(crate) use operations::why_act;
 
 /// A property key as one whitespace-free token for the dump and the

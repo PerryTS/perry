@@ -5,7 +5,7 @@
 //! filesystem. Imports not defined here are bound as traps by the caller, so a
 //! program that reaches an unimplemented call fails loudly.
 
-use crate::fdtable::{rights, Fd, Table};
+use crate::fdtable::{Fd, Table, rights};
 use crate::perry_net::{self, Dns};
 use std::fmt;
 use std::os::fd::{FromRawFd, OwnedFd};

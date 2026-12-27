@@ -167,7 +167,9 @@ fn r9read11_s8_reads_through_value_see_writes() {
 /// the native member.
 #[test]
 fn r9read11_s9_computed_store_kept() {
-    let pf = facts(&format!("{SLICE}(Array.prototype as any)[process.argv[3] ?? \"q\"] = function () {{ return [n]; }};\n{USE}"));
+    let pf = facts(&format!(
+        "{SLICE}(Array.prototype as any)[process.argv[3] ?? \"q\"] = function () {{ return [n]; }};\n{USE}"
+    ));
     let v = sites(&pf, "slice");
     assert!(v.iter().any(|x| x.contains("native:Array")), "slice {v:?}");
 }
@@ -257,7 +259,9 @@ fn r9read11_c4_object_prototype_kept() {
 /// KEEP c5: an accessor `ci` on the class prototype.
 #[test]
 fn r9read11_c5_accessor_kept() {
-    let pf = facts(&format!("{TRACK}Object.defineProperty(T.prototype, \"ci\", {{ get() {{ return () => 6; }}, set(v) {{}} }});\n{CI}"));
+    let pf = facts(&format!(
+        "{TRACK}Object.defineProperty(T.prototype, \"ci\", {{ get() {{ return () => 6; }}, set(v) {{}} }});\n{CI}"
+    ));
     assert!(!proven(&sites(&pf, "ci")), "ci");
 }
 

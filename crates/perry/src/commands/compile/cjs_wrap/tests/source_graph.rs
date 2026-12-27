@@ -1,4 +1,4 @@
-use super::{extract_exports_from_source, wrap_commonjs, PathBuf};
+use super::{PathBuf, extract_exports_from_source, wrap_commonjs};
 
 #[test]
 fn detects_whitespace_separated_descriptor_exports() {
@@ -31,18 +31,21 @@ Object.defineProperty(other.exports, "inner", { value: 0 });
     let ast = perry_parser::parse_typescript(&wrapped, "index.cjs").unwrap();
     let hir = perry_hir::lower_module(&ast, "index", "/tmp/descriptor/index.cjs").unwrap();
     for name in names {
-        assert!(hir
-            .exported_objects
-            .iter()
-            .any(|exported| exported == &name));
-        assert!(!hir
-            .functions
-            .iter()
-            .any(|function| function.is_exported && function.name == name));
-        assert!(!hir
-            .exported_functions
-            .iter()
-            .any(|(exported, _)| exported == &name));
+        assert!(
+            hir.exported_objects
+                .iter()
+                .any(|exported| exported == &name)
+        );
+        assert!(
+            !hir.functions
+                .iter()
+                .any(|function| function.is_exported && function.name == name)
+        );
+        assert!(
+            !hir.exported_functions
+                .iter()
+                .any(|(exported, _)| exported == &name)
+        );
     }
 }
 
@@ -99,10 +102,11 @@ fn sole_commonjs_function_default_remains_a_getter_backed_value() {
         let hir = perry_hir::lower_module(&ast, "value", "/tmp/function-default/value.js").unwrap();
         assert!(hir.is_commonjs_wrap());
         assert!(hir.exported_objects.iter().any(|name| name == "default"));
-        assert!(!hir
-            .exported_functions
-            .iter()
-            .any(|(name, _)| name == "default"));
+        assert!(
+            !hir.exported_functions
+                .iter()
+                .any(|(name, _)| name == "default")
+        );
         assert!(hir.exports.iter().any(|export| matches!(export,
             perry_hir::Export::Named { local, exported } if local == "default" && exported == "default"
         )));

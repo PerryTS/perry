@@ -3,7 +3,7 @@
 //! A failure is a value until every lock and lease is released: a JS throw
 //! leaves the frame, and a connection still locked there stays locked.
 
-use perry_ffi::{alloc_string, ErrorKind, JsValue, TransientRootScope};
+use perry_ffi::{ErrorKind, JsValue, TransientRootScope, alloc_string};
 use rusqlite::ffi;
 
 #[derive(Debug, PartialEq)]

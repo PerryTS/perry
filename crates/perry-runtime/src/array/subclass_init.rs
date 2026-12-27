@@ -1,8 +1,8 @@
 //! Array subclass initialization, independent of node:stream.
-use crate::closure::{js_closure_get_capture_ptr, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_get_capture_ptr};
 use crate::node_submodules::consumers::raw_ptr_from_value;
-use crate::object::native_method_install::{install_methods_on_existing_object, StubFn};
-use crate::object::{js_object_set_field_by_name, ObjectHeader};
+use crate::object::native_method_install::{StubFn, install_methods_on_existing_object};
+use crate::object::{ObjectHeader, js_object_set_field_by_name};
 use crate::value::JSValue;
 
 #[inline]

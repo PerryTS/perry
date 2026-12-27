@@ -77,8 +77,10 @@ fn check_counter(disabled: bool) {
         include_str!("../../../tests/parity/language/control-flow/loop-i32-versioning.ts"),
         disabled,
     );
-    assert_eq!(stdout,
-        "15 5\n12 4\n0 0\n0 0\n12 4\n9 3\n1 2147483647\n28 2147483653\n10 5\n6 4\n0 1 4\n0\n1\ncaught 2\n9 6\n15\n12\n0\n12\n1\n28\n");
+    assert_eq!(
+        stdout,
+        "15 5\n12 4\n0 0\n0 0\n12 4\n9 3\n1 2147483647\n28 2147483653\n10 5\n6 4\n0 1 4\n0\n1\ncaught 2\n9 6\n15\n12\n0\n12\n1\n28\n"
+    );
     if disabled {
         assert!(
             !ir.contains("for.iv.fast"),

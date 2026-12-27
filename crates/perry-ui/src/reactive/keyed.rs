@@ -13,7 +13,7 @@ use std::ffi::c_void;
 
 use perry_ffi::{ArrayHeader, JsValue};
 
-use super::{ops, owner, state_create, state_get, state_set, with_core, UNDEFINED_BITS};
+use super::{UNDEFINED_BITS, ops, owner, state_create, state_get, state_set, with_core};
 use std::cell::Cell;
 
 unsafe extern "C" {

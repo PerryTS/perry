@@ -4,11 +4,11 @@
 fn main() {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, NSObject};
-    use objc2::{define_class, msg_send, AnyThread, DefinedClass};
+    use objc2::{AnyThread, DefinedClass, define_class, msg_send};
     use objc2_app_kit::{NSApplication, NSPasteboard};
     use objc2_foundation::{MainThreadMarker, NSString};
     use perry_ffi::JsThis;
-    use perry_runtime::closure::{js_closure_alloc, ClosureHeader};
+    use perry_runtime::closure::{ClosureHeader, js_closure_alloc};
     use perry_ui_macos::{drag_drop, widgets};
     use std::cell::RefCell;
 

@@ -17,7 +17,7 @@
 //! through the dynamic helper would pass the first half and fail the second,
 //! and would have cost `"item_" + i` its fused single-allocation concat.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 

@@ -14,19 +14,27 @@ fn cli_capabilities_default_closed_and_do_not_inherit_environment() {
         ctx: &mut ctx.cli,
         table: &mut table,
     };
-    assert!(environment::Host::get_arguments(&mut view)
-        .unwrap()
-        .is_empty());
-    assert!(environment::Host::get_environment(&mut view)
-        .unwrap()
-        .is_empty());
+    assert!(
+        environment::Host::get_arguments(&mut view)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        environment::Host::get_environment(&mut view)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(environment::Host::initial_cwd(&mut view).unwrap(), None);
-    assert!(terminal_stdin::Host::get_terminal_stdin(&mut view)
-        .unwrap()
-        .is_none());
-    assert!(terminal_stdout::Host::get_terminal_stdout(&mut view)
-        .unwrap()
-        .is_none());
+    assert!(
+        terminal_stdin::Host::get_terminal_stdin(&mut view)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        terminal_stdout::Host::get_terminal_stdout(&mut view)
+            .unwrap()
+            .is_none()
+    );
     let input = stdin::Host::get_stdin(&mut view).unwrap();
     assert!(matches!(
         view.table.get_mut(&input).unwrap().read(1),

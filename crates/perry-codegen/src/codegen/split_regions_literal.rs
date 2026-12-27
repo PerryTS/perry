@@ -30,7 +30,7 @@ use perry_hir::types::Type;
 use perry_hir::{Expr, Module as HirModule, Stmt};
 
 use super::facts::{closure_captured_ids, let_counts, ref_counts, ref_set};
-use super::{names_of, report_enabled, sanitize_tsv, try_extract, BodyCtx, ModuleFacts, Shared};
+use super::{BodyCtx, ModuleFacts, Shared, names_of, report_enabled, sanitize_tsv, try_extract};
 
 /// Slots that never move: the birth representation word (`BirthShape::rep`,
 /// two bits per slot in a `u64`) describes slots `0..32`, and their lanes

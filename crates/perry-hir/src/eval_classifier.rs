@@ -1062,9 +1062,11 @@ mod tests {
         let path = "/app/strict_refuses_fixture.ts";
         let res = check_site(EvalSurface::Eval, Some(&body), path, span);
         assert_eq!(res.unwrap(), EvalDecision::Interpret);
-        assert!(take_deferred_eval_sites()
-            .iter()
-            .any(|s| s.location.contains(path)));
+        assert!(
+            take_deferred_eval_sites()
+                .iter()
+                .any(|s| s.location.contains(path))
+        );
         set_eval_strict_mode(false); // restore for sibling tests on this thread
     }
 

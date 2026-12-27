@@ -1,8 +1,8 @@
 use super::run;
 use crate::inprocess::{global_init, parse_ir_text};
+use inkwell::OptimizationLevel;
 use inkwell::context::Context;
 use inkwell::targets::{CodeModel, RelocMode, Target, TargetMachine, TargetTriple};
-use inkwell::OptimizationLevel;
 
 fn machine() -> TargetMachine {
     global_init(&[]);

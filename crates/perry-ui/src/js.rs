@@ -2,8 +2,8 @@
 //! so each is read again from its root after an allocation.
 
 use perry_ffi::{
-    alloc_object, alloc_string, copy_string_from_raw, js_array_alloc, js_array_get,
-    js_array_length, js_array_push, ArrayHeader, JsThis, JsValue, TransientRootScope,
+    ArrayHeader, JsThis, JsValue, TransientRootScope, alloc_object, alloc_string,
+    copy_string_from_raw, js_array_alloc, js_array_get, js_array_length, js_array_push,
 };
 use std::ffi::c_void;
 

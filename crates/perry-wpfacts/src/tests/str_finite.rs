@@ -283,20 +283,59 @@ fn other_replace_operands_read_as_before() {
         ("", "c.replace('vec', () => 'mat')", "'vec2'", "A"),
         ("", "c.replace('vec', (m: string) => m)", "'vec2'", "C"),
         ("", "new String(c).replace('vec', 'mat')", "'vec2'", "A"),
-        ("", "c.replace({ [Symbol.replace]() { return 'vec2'; } } as any, 'mat')", "'vec2'", "C"),
-        ("", "c.replace({ toString() { return '2'; } } as any, '3').replace('vec', 'mat')", "'vec2'", "B"),
-        ("", "c.replace('vec', { toString() { return 'vec'; } } as any)", "'vec2'", "C"),
+        (
+            "",
+            "c.replace({ [Symbol.replace]() { return 'vec2'; } } as any, 'mat')",
+            "'vec2'",
+            "C",
+        ),
+        (
+            "",
+            "c.replace({ toString() { return '2'; } } as any, '3').replace('vec', 'mat')",
+            "'vec2'",
+            "B",
+        ),
+        (
+            "",
+            "c.replace('vec', { toString() { return 'vec'; } } as any)",
+            "'vec2'",
+            "C",
+        ),
         // The run time refuses a store over a builtin String method (a
         // TypeError; fixture s5): the read after a caught one is the
         // builtin's.
-        ("try { (String.prototype as any).replace = function () { return 'vec2'; }; } catch (e) {}", "c.replace('vec', 'mat')", "'vec2'", "A"),
+        (
+            "try { (String.prototype as any).replace = function () { return 'vec2'; }; } catch (e) {}",
+            "c.replace('vec', 'mat')",
+            "'vec2'",
+            "A",
+        ),
         ("", "c.replace('vec', 'mat')", "'vec2', 5 as any", "A"),
-        ("", "c.replaceAll('2', '3').replace('vec', 'mat')", "'vec2'", "B"),
-        ("", "c.replace(2 as any, 3 as any).replace('vec', 'mat')", "'vec2'", "B"),
-        ("", "c.replace(undefined as any, 'mat2')", "'undefined'", "A"),
+        (
+            "",
+            "c.replaceAll('2', '3').replace('vec', 'mat')",
+            "'vec2'",
+            "B",
+        ),
+        (
+            "",
+            "c.replace(2 as any, 3 as any).replace('vec', 'mat')",
+            "'vec2'",
+            "B",
+        ),
+        (
+            "",
+            "c.replace(undefined as any, 'mat2')",
+            "'undefined'",
+            "A",
+        ),
         ("", "c.replace('\\u00e9', 'mat')", "'\\u00e92'", "A"),
     ] {
         let pf = facts(&program(pre, ["mat2", "mat3", "vec2"], expr, values));
-        assert!(sees(&pf, class), "{expr} of {values}: {class}\n{}", pf.dump_text());
+        assert!(
+            sees(&pf, class),
+            "{expr} of {values}: {class}\n{}",
+            pf.dump_text()
+        );
     }
 }

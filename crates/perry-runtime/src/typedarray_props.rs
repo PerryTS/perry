@@ -1,7 +1,7 @@
 use crate::array::ArrayHeader;
 use crate::closure::ClosureHeader;
 use crate::typedarray_hook_slots::{
-    js_typed_array_get, lookup_typed_array_kind, TypedArrayCell, TypedArrayHeader,
+    TypedArrayCell, TypedArrayHeader, js_typed_array_get, lookup_typed_array_kind,
 };
 
 #[derive(Clone)]
@@ -986,7 +986,7 @@ pub(crate) unsafe fn typed_array_index_get_dynamic(owner_bits: usize, key: f64) 
             // `classify_element_read_receiver` keeps on the typed path.
             match crate::typedarray_hook_slots::classify_element_read_receiver(owner_bits as u64) {
                 crate::typedarray_hook_slots::ElementReadReceiver::Ordinary(receiver) => {
-                    return crate::value::js_dyn_index_get(receiver, key)
+                    return crate::value::js_dyn_index_get(receiver, key);
                 }
                 // #8116: the two receiver gates are NOT the same predicate.
                 // `classify_element_read_receiver` also accepts a
@@ -1021,7 +1021,7 @@ pub(crate) unsafe fn typed_array_index_get_dynamic(owner_bits: usize, key: f64) 
                     (cell.addr(), TypedArrayOwnerKind::TypedArray)
                 }
                 crate::typedarray_hook_slots::ElementReadReceiver::Absent => {
-                    return f64::from_bits(crate::value::TAG_UNDEFINED)
+                    return f64::from_bits(crate::value::TAG_UNDEFINED);
                 }
             }
         }

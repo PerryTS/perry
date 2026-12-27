@@ -344,7 +344,9 @@ impl Session {
         };
         let ms = started.elapsed().as_millis();
         if !st.success() {
-            eprintln!("perry: CTEVAL runner failed ({st}) after {ms} ms: the program is linked without an image");
+            eprintln!(
+                "perry: CTEVAL runner failed ({st}) after {ms} ms: the program is linked without an image"
+            );
             return Ok(None);
         }
         if !out.is_file() {

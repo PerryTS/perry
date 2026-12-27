@@ -4,7 +4,7 @@
 use crate::inst::{LlInst, LoadFlavor};
 use crate::module::LlModule;
 use crate::strings::StringPool;
-use crate::types::{DOUBLE, I64, I8, PTR};
+use crate::types::{DOUBLE, I8, I64, PTR};
 use std::collections::HashMap;
 
 pub(super) fn fold(module: &mut LlModule, strings: &StringPool) {

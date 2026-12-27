@@ -1,15 +1,15 @@
 //! Lazy RegExp String Iterators. All retained values are ordinary traced
 //! fields; each next call reacquires the original subject and owns its scratch.
+use super::REGEXP_STRING_ITERATOR_CLASS_ID;
 use super::perex_api as api;
 use super::perex_dispatch as dispatch;
 use super::perex_match_search::{advance, scan_flags, subject};
 use super::perex_memory::MemoryBudget;
 use super::perex_runtime::{self as host, EngineError};
-use super::REGEXP_STRING_ITERATOR_CLASS_ID;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::object::ObjectHeader;
 use crate::string::StringHeader;
-use crate::value::{js_nanbox_pointer, js_nanbox_string, JSValue, TAG_NULL, TAG_UNDEFINED};
+use crate::value::{JSValue, TAG_NULL, TAG_UNDEFINED, js_nanbox_pointer, js_nanbox_string};
 use perex::Budget;
 
 const MATCHER: u32 = 0;

@@ -1,7 +1,7 @@
 //! Named builtin values retain their own callable and required metadata.
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::{
-    types::Type, Export, Expr, Function, Import, ImportSpecifier, Module, ModuleKind, Stmt,
+    Export, Expr, Function, Import, ImportSpecifier, Module, ModuleKind, Stmt, types::Type,
 };
 
 fn compile_lookup(module_name: &str, property: &str) -> String {

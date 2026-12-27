@@ -1,7 +1,7 @@
 //! What a class definition registers: its dynamic parent, its captures and its computed members.
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {
@@ -209,7 +209,9 @@ impl<'a> Gen<'a> {
                 publish(self);
                 self.prim_node(prim::UNDEF)
             }
-            _ => unreachable!("internal compiler error: expr_inner routed another variant to expr_class_registration"),
+            _ => unreachable!(
+                "internal compiler error: expr_inner routed another variant to expr_class_registration"
+            ),
         }
     }
 }

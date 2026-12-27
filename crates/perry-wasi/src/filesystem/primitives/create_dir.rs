@@ -2,7 +2,7 @@
 //! This defines `create_dir`, the primary entrypoint to sandboxed directory
 //! creation.
 
-use crate::filesystem::primitives::{create_dir_impl, DirOptions};
+use crate::filesystem::primitives::{DirOptions, create_dir_impl};
 use std::path::Path;
 use std::{fs, io};
 

@@ -3,7 +3,7 @@
 //! Tagged-value proofs read the header byte directly (honest pointers:
 //! `addr_class::pointer_value_header`); raw/foreign inputs keep admission.
 
-use crate::gc::{GcHeader, GC_FLAG_FORWARDED};
+use crate::gc::{GC_FLAG_FORWARDED, GcHeader};
 use crate::value::{JSValue, POINTER_MASK};
 
 /// The kind portion of the design's closed precondition vocabulary.

@@ -23,10 +23,10 @@
 use std::cell::UnsafeCell;
 use std::sync::atomic::Ordering;
 
-pub(crate) use super::shadow_layout::{ShadowEntry, SLOT_ACTIVE, SLOT_PTR_MASK};
 use super::shadow_layout::{
-    ShadowStackState, SHADOW_STACK_GROW_RESERVE, SHADOW_STACK_HEADER_SLOTS,
+    SHADOW_STACK_GROW_RESERVE, SHADOW_STACK_HEADER_SLOTS, ShadowStackState,
 };
+pub(crate) use super::shadow_layout::{SLOT_ACTIVE, SLOT_PTR_MASK, ShadowEntry};
 
 impl ShadowStackState {
     /// The live entries as a slice. Empty (and never dereferencing a null
@@ -560,11 +560,7 @@ pub extern "C" fn js_shadow_slot_get(idx: u32) -> u64 {
             return 0;
         }
         let bound = entry.bound_ptr();
-        if bound.is_null() {
-            entry.value
-        } else {
-            *bound
-        }
+        if bound.is_null() { entry.value } else { *bound }
     })
 }
 

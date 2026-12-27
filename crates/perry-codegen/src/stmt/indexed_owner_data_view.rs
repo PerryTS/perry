@@ -11,7 +11,7 @@
 //! unaligned, so shared storage keeps the ordinary loop: no LLVM atomic
 //! expresses them.
 use super::*;
-use crate::lower_call::dataview_intrinsic::{admit_cell, view_access, ViewAccess, DATA_VIEW_BRAND};
+use crate::lower_call::dataview_intrinsic::{DATA_VIEW_BRAND, ViewAccess, admit_cell, view_access};
 
 /// `PERRY_REGION_DATA_VIEW=0` admits no DataView to a region.
 fn enabled() -> bool {

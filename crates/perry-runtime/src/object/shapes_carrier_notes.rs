@@ -1,8 +1,8 @@
 //! The carrier notes that keep a shape descriptor alive: a full trace that
 //! visited a receiver, an external (compiler-owned) carrier, and a cache entry.
 use super::{
-    note_shape_carrier_candidate, ShapeDescriptor, ShapeRecord, ShapeRecordRef, ShapeSlab,
     RECORD_FLAG_CACHE_CARRIER, RECORD_FLAG_CARRIED_SEEN, RECORD_FLAG_EXTERNAL_CARRIER,
+    ShapeDescriptor, ShapeRecord, ShapeRecordRef, ShapeSlab, note_shape_carrier_candidate,
 };
 
 /// Note that a complete full trace visited a receiver carrying this shape.

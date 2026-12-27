@@ -1,6 +1,6 @@
 #![cfg(feature = "container")]
 use perry_container_compose::types::ComposeSpec;
-use perry_runtime::{js_promise_run_microtasks, js_promise_state, Promise, StringHeader};
+use perry_runtime::{Promise, StringHeader, js_promise_run_microtasks, js_promise_state};
 use perry_stdlib::container::*;
 use std::ptr;
 

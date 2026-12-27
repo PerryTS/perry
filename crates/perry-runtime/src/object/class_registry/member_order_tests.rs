@@ -75,8 +75,8 @@ fn reflection_order_keeps_definition_order_deletion_and_alias_rules() {
 #[test]
 fn a_class_record_answers_and_run_time_entries_win() {
     use super::super::declarations::{
-        register_class_declaration, ClassDeclaration, ClassMemberDecl, CLASS_DECL_DECLARED,
-        CLASS_DECL_RECORD, CLASS_MEMBER_METHOD, CLASS_MEMBER_NAME_UTF8,
+        CLASS_DECL_DECLARED, CLASS_DECL_RECORD, CLASS_MEMBER_METHOD, CLASS_MEMBER_NAME_UTF8,
+        ClassDeclaration, ClassMemberDecl, register_class_declaration,
     };
     const CID: u32 = 61_907;
     const PLAIN: u32 = 61_908;

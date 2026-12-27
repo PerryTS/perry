@@ -679,7 +679,11 @@ pub(crate) struct ClassRoleConflict {
 
 impl std::fmt::Display for ClassRoleConflict {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Perry class descriptor registration error: class id {} reused for anonymous and declared roles", self.class_id)
+        write!(
+            f,
+            "Perry class descriptor registration error: class id {} reused for anonymous and declared roles",
+            self.class_id
+        )
     }
 }
 

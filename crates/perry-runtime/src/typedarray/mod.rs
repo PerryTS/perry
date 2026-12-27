@@ -630,7 +630,7 @@ mod tests {
         assert_eq!(to_uint32_bits(7.9), 7);
         assert_eq!(to_uint32_bits(-1.0), 0xFFFF_FFFF);
         assert_eq!(to_uint32_bits(4294967296.0 + 7.0), 7); // 2^32 + 7
-                                                           // 1e21 is exactly representable; ToUint32 wraps (NOT i32::MAX saturate).
+        // 1e21 is exactly representable; ToUint32 wraps (NOT i32::MAX saturate).
         assert_eq!(to_uint32_bits(1e21) as i32, -559939584);
     }
 

@@ -69,41 +69,41 @@ pub mod walker;
 
 pub use analysis::is_builtin_function;
 pub use analysis::{
-    collect_local_refs_expr, collect_local_refs_stmt, expr_is_shape_barrier, infer_expr_type,
-    infer_refinable_expr_type, HirTypeEnv, HirTypeFacts,
+    HirTypeEnv, HirTypeFacts, collect_local_refs_expr, collect_local_refs_stmt,
+    expr_is_shape_barrier, infer_expr_type, infer_refinable_expr_type,
 };
-pub use audit::{audit_module, AuditManifest, ModuleAudit};
-pub use capability::{audit_module_capabilities, CapabilityPolicy, CapabilityViolation};
+pub use audit::{AuditManifest, ModuleAudit, audit_module};
+pub use capability::{CapabilityPolicy, CapabilityViolation, audit_module_capabilities};
 pub use class_accessors::{
-    install_imported_classes, ClassAccessorNames, ImportedClassAccessors, ImportedClassFields,
+    ClassAccessorNames, ImportedClassAccessors, ImportedClassFields, install_imported_classes,
 };
 pub use class_ids::{ClassIds, ModuleClassIds, NamedClass, TakenClassIds};
-pub use deferral::{arm_deferral_sink, disarm_deferral_sink, try_defer_refusal, DeferredRefusal};
+pub use deferral::{DeferredRefusal, arm_deferral_sink, disarm_deferral_sink, try_defer_refusal};
 pub use dynamic_import::{
+    DYNAMIC_IMPORT_PATH_CAP, ExportBindings, FlatExport, Resolution, WorkerUrl,
     collect_dynamic_import_local_candidate_literals, collect_dynamic_import_param_literals,
     collect_module_const_locals, detect_top_level_await, dynamic_import_glob_pattern,
     flatten_exports, for_each_dynamic_import, for_each_dynamic_import_mut, for_each_module_expr,
     for_each_worker_new, for_each_worker_new_mut, module_uses_worker_threads, resolve_import_path,
     resolve_import_path_with_consts, resolve_import_path_with_consts_and_params,
     resolve_import_path_with_context, resolve_worker_eval_source, resolve_worker_path,
-    worker_url_literals, ExportBindings, FlatExport, Resolution, WorkerUrl,
-    DYNAMIC_IMPORT_PATH_CAP,
+    worker_url_literals,
 };
-pub use egress::{audit_module_egress, EgressRefusalReason, EgressViolation};
+pub use egress::{EgressRefusalReason, EgressViolation, audit_module_egress};
 pub use enums::fix_imported_enums;
 pub use eval_classifier::{
-    check_unimplemented_api, classify as classify_eval_surface, has_deferred_dynamic_code_sites,
-    interpreted_source_sites, location_string, note_dynamic_function_reachable,
-    record_deferred_aot_site, set_eval_strict_mode, set_unimplemented_strict_mode,
-    take_deferred_eval_sites, DeferredEvalSite, EvalBucket, EvalClassification, EvalDecision,
-    EvalSurface, UnimplementedDecision, UNIMPLEMENTED_API_KIND,
+    DeferredEvalSite, EvalBucket, EvalClassification, EvalDecision, EvalSurface,
+    UNIMPLEMENTED_API_KIND, UnimplementedDecision, check_unimplemented_api,
+    classify as classify_eval_surface, has_deferred_dynamic_code_sites, interpreted_source_sites,
+    location_string, note_dynamic_function_reachable, record_deferred_aot_site,
+    set_eval_strict_mode, set_unimplemented_strict_mode, take_deferred_eval_sites,
 };
 pub use ir::*;
 pub use js_transform::{
-    fix_cross_module_native_instances, fix_local_native_instances, transform_js_imports,
-    ExportedNativeInstance,
+    ExportedNativeInstance, fix_cross_module_native_instances, fix_local_native_instances,
+    transform_js_imports,
 };
-pub use lockdown::{audit_module_lockdown, LockdownViolation};
+pub use lockdown::{LockdownViolation, audit_module_lockdown};
 pub use lower::{
     installs_reflect_metadata, lower_module, lower_module_full,
     lower_module_full_with_browser_context, lower_module_full_with_class_ids,
@@ -115,16 +115,15 @@ pub use module_map::ModuleMap;
 pub use monomorph::{monomorphize_module, monomorphize_modules, monomorphize_program};
 pub use native_profile::exported_native_pod_abi;
 pub use patched_builtins::proto_census::{
-    install_lowering_census as install_lowering_proto_census,
+    ProtoCensus, install_lowering_census as install_lowering_proto_census,
     install_lowering_census_linked as install_lowering_proto_census_linked,
     installed_lowering_census as installed_lowering_proto_census, scan_module as scan_proto_census,
-    ProtoCensus,
 };
 pub use patched_builtins::{
-    clear_patched_builtins, patched_prototype_methods, scan_module as scan_patched_builtins,
-    set_patched_builtins, PatchedBuiltins,
+    PatchedBuiltins, clear_patched_builtins, patched_prototype_methods,
+    scan_module as scan_patched_builtins, set_patched_builtins,
 };
-pub use type_alias_resolve::{resolve_type_aliases_in_module, AliasDef, AliasTable};
+pub use type_alias_resolve::{AliasDef, AliasTable, resolve_type_aliases_in_module};
 
 mod iterator_record;
 

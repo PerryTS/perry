@@ -227,7 +227,7 @@ pub(crate) unsafe fn dispatch_stream_method(
             "read" if !args.is_empty() => {
                 return Some(box_promise(super::byob::js_reader_read_with_view(
                     handle, arg0,
-                )))
+                )));
             }
             "read" => return Some(box_promise(js_reader_read(handle))),
             "releaseLock" => return Some(js_reader_release_lock(handle)),
@@ -350,7 +350,7 @@ pub(crate) unsafe fn dispatch_stream_property(handle: f64, name: &str) -> f64 {
         (6..=8, "desiredSize") => return js_readable_stream_controller_desired_size(handle),
         // Non-null only while a BYOB read is parked on this byte stream (#4915).
         (8, "byobRequest") => {
-            return super::byob::js_readable_stream_controller_byob_request(handle)
+            return super::byob::js_readable_stream_controller_byob_request(handle);
         }
         (2, "locked") => return js_writable_stream_locked(handle),
         (3 | 9, "closed") => return box_promise(js_reader_closed(handle)),
@@ -363,7 +363,7 @@ pub(crate) unsafe fn dispatch_stream_property(handle: f64, name: &str) -> f64 {
         (11, "signal") => {
             return super::writable::writable_controller_signal(state::writable_controller_stream(
                 handle,
-            ))
+            ));
         }
         _ => {}
     }

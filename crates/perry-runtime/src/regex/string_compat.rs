@@ -3,7 +3,7 @@
 use super::RegExpHeader;
 use crate::gc::RuntimeHandleScope;
 use crate::string::StringHeader;
-use crate::value::{js_nanbox_pointer, js_nanbox_string, TAG_UNDEFINED};
+use crate::value::{TAG_UNDEFINED, js_nanbox_pointer, js_nanbox_string};
 
 fn string_value(s: *const StringHeader) -> f64 {
     if s.is_null() {

@@ -13,9 +13,9 @@
 //! turn it into the value the declarator installs later, which is exactly the
 //! dead-zone read the check exists to catch.
 
-use anyhow::{anyhow, Result};
-use perry_hir::tdz_check::{TDZ_CHECK, TDZ_CHECK_THEN};
+use anyhow::{Result, anyhow};
 use perry_hir::Expr;
+use perry_hir::tdz_check::{TDZ_CHECK, TDZ_CHECK_THEN};
 
 use super::FnCtx;
 use crate::types::{DOUBLE, I64};

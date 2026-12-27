@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use perry_hir::Module as HirModule;
 
-use super::{namespace_member_class_key, CompileOptions};
+use super::{CompileOptions, namespace_member_class_key};
 
 /// The imported-class metadata `lower_module` builds before its dispatch
 /// tables, each field named for the local it binds.

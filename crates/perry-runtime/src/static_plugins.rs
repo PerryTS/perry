@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use crate::string::{string_as_str, StringHeader};
+use crate::string::{StringHeader, string_as_str};
 
 /// NaN-boxed undefined value
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;

@@ -54,8 +54,8 @@ pub use types::{
 };
 
 pub(crate) use crate::common::string_from_header_lossy as string_from_header;
-pub use backend::{detect_backend, ContainerBackend};
-use perry_runtime::{js_promise_new, Promise, StringHeader};
+pub use backend::{ContainerBackend, detect_backend};
+use perry_runtime::{Promise, StringHeader, js_promise_new};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -71,8 +71,8 @@ static BACKEND_INIT_MUTEX: perry_container_compose::rt::Mutex<()> =
 /// interactive TTY *and* `PERRY_NO_INSTALL_PROMPT` is unset, hand off to
 /// `BackendInstaller` so the user can pick + install a runtime. Both gates
 /// must hold; otherwise the original `NoBackendFound` error propagates.
-pub(crate) async fn get_global_backend(
-) -> Result<&'static Arc<dyn ContainerBackend>, ContainerError> {
+pub(crate) async fn get_global_backend()
+-> Result<&'static Arc<dyn ContainerBackend>, ContainerError> {
     if let Some(b) = BACKEND.get() {
         return Ok(b);
     }

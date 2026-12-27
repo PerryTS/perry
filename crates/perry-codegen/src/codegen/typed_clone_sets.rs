@@ -4,8 +4,8 @@
 use perry_hir::Module as HirModule;
 
 use super::{
-    split_regions, typed_abi, typed_f64_closure_name, typed_i1_closure_name,
-    typed_i32_closure_name, typed_string_closure_name, CrossModuleCtx,
+    CrossModuleCtx, split_regions, typed_abi, typed_f64_closure_name, typed_i1_closure_name,
+    typed_i32_closure_name, typed_string_closure_name,
 };
 
 /// The typed clone sets of a module's top-level functions, each field named

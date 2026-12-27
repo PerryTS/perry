@@ -21,7 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 
 use super::super::wasi_flavour::Flavour;
 
@@ -258,7 +258,7 @@ pub(crate) fn feature_installer(
     verbose: u8,
 ) -> Result<PathBuf> {
     use crate::commands::stdlib_installs::{
-        installer_callees, runtime_installer_callees, wasi_stdlib_installs, FeatureInstalls,
+        FeatureInstalls, installer_callees, runtime_installer_callees, wasi_stdlib_installs,
     };
     let selected = super::super::optimized_libs::auto_optimized_cross_features(
         ctx,
@@ -836,9 +836,11 @@ mod tests {
         for flavour in [Flavour::P2, Flavour::P1] {
             let args = link(flavour, true);
             assert!(!args.iter().any(|arg| arg.contains("--strip")));
-            assert!(!args
-                .iter()
-                .any(|arg| arg.contains("--compress-relocations")));
+            assert!(
+                !args
+                    .iter()
+                    .any(|arg| arg.contains("--compress-relocations"))
+            );
         }
     }
 

@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::model::guard::{self, GuardOnceSabotage as Sabotage};
-use crate::model::{prim, BuiltinNs, Cons, GuardWake, Model, NodeId, Tok, TokKind, NO_FN};
+use crate::model::{BuiltinNs, Cons, GuardWake, Model, NO_FN, NodeId, Tok, TokKind, prim};
 
 fn toks(m: &mut Model, from: u32, n: u32) -> Vec<Tok> {
     (from..from + n).map(|i| m.tok(TokKind::ModNs(i))).collect()
@@ -381,9 +381,10 @@ fn guards_among_other_rules() {
         f.m.add(f.n, &t[1..], 0);
         f.solve();
         assert_eq!(f.holds(&f.dsts), 30);
-        assert!(outs
-            .iter()
-            .all(|&d| has(&f.m, d, t[0]) && has(&f.m, d, t[1])));
+        assert!(
+            outs.iter()
+                .all(|&d| has(&f.m, d, t[0]) && has(&f.m, d, t[1]))
+        );
         state(&f.m)
     };
     assert_eq!(run(false), run(true));

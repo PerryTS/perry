@@ -28,7 +28,7 @@ use super::then::{
     store_promise_closure_slot, store_promise_jsvalue_slot, store_promise_next_slot,
 };
 use super::{
-    clear_promise_context, set_promise_callback_context, ClosurePtr, Promise, PromiseState, Task,
+    ClosurePtr, Promise, PromiseState, Task, clear_promise_context, set_promise_callback_context,
 };
 use crate::r#box::AsyncBoxActivation;
 

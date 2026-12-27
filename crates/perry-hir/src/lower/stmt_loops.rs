@@ -11,7 +11,7 @@
 //! to `lower_stmt_for_of` / `lower_stmt_for_in`.
 
 use crate::types::{LocalId, Type};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 

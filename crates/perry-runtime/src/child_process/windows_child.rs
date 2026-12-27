@@ -6,10 +6,10 @@ use std::os::windows::io::{AsRawHandle, OwnedHandle, RawHandle};
 use std::os::windows::process::ExitStatusExt;
 use std::process::{Command, ExitStatus};
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, TerminateProcess, WaitForSingleObject, INFINITE,
+    GetExitCodeProcess, INFINITE, TerminateProcess, WaitForSingleObject,
 };
 
-use super::{windows_fork, CpStdio};
+use super::{CpStdio, windows_fork};
 
 pub(crate) struct Child {
     process: Process,

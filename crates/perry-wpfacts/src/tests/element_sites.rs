@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::{prim, TmplKind, TokKind};
+use crate::model::{TmplKind, TokKind, prim};
 use crate::{ElementFacts, ElementKey, ElementOp};
 
 fn at<'a>(pf: &'a ProgramFacts, src: &str, text: &str, op: ElementOp) -> &'a ElementFacts {
@@ -90,10 +90,11 @@ fn unmodeled_global_receiver_is_explicit_top() {
     let pf = facts(src);
     let site = at(&pf, src, "recv[key]", ElementOp::Read);
     assert!(site.top, "{site:?}");
-    assert!(site
-        .receivers
-        .iter()
-        .any(|v| matches!(v.kind, TokKind::Top)));
+    assert!(
+        site.receivers
+            .iter()
+            .any(|v| matches!(v.kind, TokKind::Top))
+    );
 }
 
 #[test]
@@ -191,13 +192,14 @@ fn an_aborted_solve_publishes_no_element_proofs() {
         pf.stats.work
     );
     assert!(pf.elements.is_empty());
-    assert!(pf
-        .element(
+    assert!(
+        pf.element(
             0,
             src.find("recv[key]").unwrap() as u32 + 1,
             ElementOp::Read
         )
-        .is_none());
+        .is_none()
+    );
 }
 
 #[test]
@@ -224,10 +226,11 @@ fn optional_computed_read_keeps_its_source_identity() {
     let pf = facts(src);
     let read = at(&pf, src, "recv?.[key]", ElementOp::Read);
     assert!(!read.top);
-    assert!(read
-        .receivers
-        .iter()
-        .any(|v| matches!(v.template_kind, Some(TmplKind::Arr { .. }))));
+    assert!(
+        read.receivers
+            .iter()
+            .any(|v| matches!(v.template_kind, Some(TmplKind::Arr { .. })))
+    );
 }
 
 #[test]

@@ -15,7 +15,7 @@
 //! maps. These lookups run when the stack-map index is built and when the
 //! facts are read, never on a collection or a call path.
 
-use std::ffi::{c_void, CStr};
+use std::ffi::{CStr, c_void};
 use std::os::raw::{c_char, c_ulong};
 
 /// Present in every image that links this runtime: the section is the shape

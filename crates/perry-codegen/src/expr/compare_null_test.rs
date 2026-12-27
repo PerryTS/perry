@@ -17,7 +17,7 @@
 use anyhow::Result;
 use perry_hir::{CompareOp, Expr};
 
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 
 /// The decided compare's boxed Boolean, or `None` when the compare is not
 /// one of these.

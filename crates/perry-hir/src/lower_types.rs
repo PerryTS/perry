@@ -581,11 +581,7 @@ fn infer_type_from_expr_inner(expr: &ast::Expr, ctx: &LoweringContext) -> Type {
         ast::Expr::Cond(cond) => {
             let cons = infer_type_from_expr(&cond.cons, ctx);
             let alt = infer_type_from_expr(&cond.alt, ctx);
-            if cons == alt {
-                cons
-            } else {
-                Type::Any
-            }
+            if cons == alt { cons } else { Type::Any }
         }
 
         // Parenthesized expression

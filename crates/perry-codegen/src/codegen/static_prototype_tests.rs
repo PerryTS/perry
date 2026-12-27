@@ -1,7 +1,7 @@
 //! Admission must be live for evaluated heritage, while the family and
 //! original CommonJS syntax remain separate necessary proofs.
 use super::*;
-use crate::layout_families::{compute, ProgramLayouts};
+use crate::layout_families::{ProgramLayouts, compute};
 use perry_hir::Module;
 use std::collections::BTreeMap;
 
@@ -30,7 +30,11 @@ fn fixture() -> (Module, ProgramLayouts, u32) {
         "export class Base { constructor() { this.base = 1; } }",
         100,
     );
-    let leaf = module("/leaf", "import {Base} from '/base'; class Leaf extends Base { constructor() { super(); this.leaf = 2; } own() { return this.leaf; } }", 200);
+    let leaf = module(
+        "/leaf",
+        "import {Base} from '/base'; class Leaf extends Base { constructor() { super(); this.leaf = 2; } own() { return this.leaf; } }",
+        200,
+    );
     let layouts = compute(
         [("/base", &base), ("/leaf", &leaf)].into_iter(),
         true,
@@ -116,7 +120,11 @@ fn run_once_program_proof_is_revoked_by_loader_escape_or_repeated_structure() {
         "export class Base { constructor() { this.base = 1; } }",
         100,
     );
-    let mut leaf = module("/leaf", "import {Base} from '/base'; class Leaf extends Base { constructor() { super(); this.leaf = 2; } own() { return this.leaf; } }", 200);
+    let mut leaf = module(
+        "/leaf",
+        "import {Base} from '/base'; class Leaf extends Base { constructor() { super(); this.leaf = 2; } own() { return this.leaf; } }",
+        200,
+    );
     base.class_family_syntax = Some(perry_hir::ir::ClassFamilySyntax::default());
     leaf.class_family_syntax = Some(perry_hir::ir::ClassFamilySyntax {
         run_once_classes: ["Leaf".into()].into(),
@@ -171,7 +179,11 @@ fn run_once_program_proof_is_revoked_by_loader_escape_or_repeated_structure() {
 
 #[test]
 fn local_evaluated_heritage_keeps_its_ordinary_birth_path() {
-    let mut hir = module("/same", "class Base { constructor() { this.base = 1; } } class Leaf extends Base { constructor() { super(); this.leaf = 2; } own() { return this.leaf; } }", 300);
+    let mut hir = module(
+        "/same",
+        "class Base { constructor() { this.base = 1; } } class Leaf extends Base { constructor() { super(); this.leaf = 2; } own() { return this.leaf; } }",
+        300,
+    );
     let leaf = hir.classes.iter_mut().find(|c| c.name == "Leaf").unwrap();
     let cid = leaf.id;
     leaf.extends_expr = Some(Box::new(perry_hir::Expr::ClassRef("Base".into())));
@@ -182,9 +194,11 @@ fn local_evaluated_heritage_keeps_its_ordinary_birth_path() {
     let layouts = compute([("/same", &hir)], true, &BTreeMap::new());
     assert!(layouts.families.contains_key(&cid));
     assert!(!layouts.run_once_evaluated.contains(&cid));
-    assert!(!births(&hir, &layouts)
-        .iter()
-        .any(|b| matches!(b.shape.proto, BirthProto::Prototype(id, _) if id == cid)));
+    assert!(
+        !births(&hir, &layouts)
+            .iter()
+            .any(|b| matches!(b.shape.proto, BirthProto::Prototype(id, _) if id == cid))
+    );
 }
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
@@ -268,7 +282,9 @@ fn methods_past_slot_31_get_constfn_births() {
     );
     let leaf = module(
         "/leaf",
-        &format!("import {{Base}} from '/base'; class Leaf extends Base {{ constructor() {{ super(); this.leaf = 2; }} {methods} }}"),
+        &format!(
+            "import {{Base}} from '/base'; class Leaf extends Base {{ constructor() {{ super(); this.leaf = 2; }} {methods} }}"
+        ),
         200,
     );
     let layouts = compute(

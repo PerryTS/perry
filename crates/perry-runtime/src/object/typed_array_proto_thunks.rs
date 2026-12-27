@@ -1724,8 +1724,8 @@ pub(super) fn install_uint8array_base64_hex_proto_methods(
 
 /// Exact immutable native records reuse the current branded bodies and rest ABI.
 #[cfg(feature = "native-host-objects")]
-pub(crate) fn native_typed_array_methods(
-) -> [(&'static str, u32, &'static crate::closure::JsFunctionInfo); 30] {
+pub(crate) fn native_typed_array_methods()
+-> [(&'static str, u32, &'static crate::closure::JsFunctionInfo); 30] {
     const FLAGS: u32 =
         crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
     [
@@ -1822,8 +1822,8 @@ pub(crate) fn native_typed_array_methods(
     ]
 }
 #[cfg(feature = "native-host-objects")]
-pub(crate) fn native_uint8_codec_methods(
-) -> [(&'static str, u32, &'static crate::closure::JsFunctionInfo); 4] {
+pub(crate) fn native_uint8_codec_methods()
+-> [(&'static str, u32, &'static crate::closure::JsFunctionInfo); 4] {
     const FLAGS: u32 =
         crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
     [
@@ -1846,7 +1846,7 @@ pub(crate) fn native_uint8_codec_methods(
 mod decl_fill_position_tests {
     use super::TYPED_ARRAY_PROTO_METHODS;
     use crate::object::runtime_layouts::{
-        atom_hash, ta_proto_pos as p, TYPED_ARRAY_PROTOTYPE as L,
+        TYPED_ARRAY_PROTOTYPE as L, atom_hash, ta_proto_pos as p,
     };
 
     /// The fill writes method `i` at `FIRST_METHOD + i` and the last three

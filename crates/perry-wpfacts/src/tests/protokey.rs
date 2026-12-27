@@ -133,7 +133,9 @@ fn protokey_descriptors_keys_read_prototype() {
     assert!(holds_prototype(
         "for (const k in Object.getOwnPropertyDescriptors(any_a)) h.f = (any_a[k]).zqm;"
     ));
-    assert!(holds_prototype("for (const k of Object.keys(Object.getOwnPropertyDescriptors(any_a))) h.f = (any_a[k]).zqm;"));
+    assert!(holds_prototype(
+        "for (const k of Object.keys(Object.getOwnPropertyDescriptors(any_a))) h.f = (any_a[k]).zqm;"
+    ));
 }
 
 /// (e) RED on base: the three.js shape, an instance's `constructor` read

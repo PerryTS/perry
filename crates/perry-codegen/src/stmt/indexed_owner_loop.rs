@@ -7,9 +7,9 @@
 //! Misses enter the original loop before any body effect. Aliases are allowed:
 //! operations retain source order. Distinct receivers must have disjoint live
 //! byte spans before the region may attach its own isolated alias scopes.
-use crate::expr::byte_cell::{lane_align, shared_views, LaneMem, Owners};
 use crate::expr::FnCtx;
-use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
+use crate::expr::byte_cell::{LaneMem, Owners, lane_align, shared_views};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64};
 use anyhow::Result;
 use perry_hir::{BinaryOp, CompareOp, Expr, Stmt, UnaryOp, UpdateOp};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,7 +35,7 @@ mod number;
 use number::Number;
 #[path = "indexed_owner_window.rs"]
 mod window;
-use window::{exact_i32, scaled, static_window, Windows};
+use window::{Windows, exact_i32, scaled, static_window};
 #[path = "indexed_owner_bisect.rs"]
 mod bisect;
 #[path = "indexed_owner_storage.rs"]
@@ -1408,11 +1408,7 @@ fn expression(
                 values,
                 storage,
             );
-            if *prefix {
-                new
-            } else {
-                old
-            }
+            if *prefix { new } else { old }
         }
         Expr::LocalSet(id, value) => {
             let v = match sum::add(ctx, p, *id, value, values, storage) {

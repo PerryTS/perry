@@ -38,9 +38,9 @@ pub use layouts::*;
 pub mod realm_header;
 pub mod realm_phase;
 pub use realm_phase::{
-    realm_accessor_global, realm_core_global, realm_data_global, realm_global_position,
-    realm_rest_global, realm_value_global, REALM_CORE_GLOBALS, REALM_GLOBAL_KEYS,
-    REALM_REST_GLOBALS, REALM_REST_NAMES, REALM_UNBOUND_POISON, REALM_VALUE_GLOBALS,
+    REALM_CORE_GLOBALS, REALM_GLOBAL_KEYS, REALM_REST_GLOBALS, REALM_REST_NAMES,
+    REALM_UNBOUND_POISON, REALM_VALUE_GLOBALS, realm_accessor_global, realm_core_global,
+    realm_data_global, realm_global_position, realm_rest_global, realm_value_global,
 };
 
 /// `object::shapes::SHAPE_ID_BASE`: the first ShapeId.
@@ -404,11 +404,7 @@ pub const fn fill_birth_capacity(length: u32, reserve: u32) -> u32 {
     } else {
         MIN_ARRAY_CAPACITY
     };
-    if reserve > floor {
-        reserve
-    } else {
-        floor
-    }
+    if reserve > floor { reserve } else { floor }
 }
 
 /// The `GcHeader::_reserved` layout bits a non-empty fill birth is born with:

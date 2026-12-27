@@ -44,11 +44,13 @@ pub(super) fn receive(
             // Restrict connected streams before exposing any datagram. Limit
             // filtering work per poll so other sockets/timers keep progressing.
             for _ in 0..16 {
-                let (n, from) = std::task::ready!(direction
-                    .local
-                    .borrow_mut()
-                    .io
-                    .poll_recv_from(cx, &mut bytes))
+                let (n, from) = std::task::ready!(
+                    direction
+                        .local
+                        .borrow_mut()
+                        .io
+                        .poll_recv_from(cx, &mut bytes)
+                )
                 .map_err(Failure::from)?;
                 if remote.is_none_or(|expected| expected == from) {
                     return Poll::Ready(Ok::<_, Failure>((n, from)));

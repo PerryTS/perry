@@ -111,7 +111,9 @@ fn a_generic_reader_refuses_the_class() {
 
 #[test]
 fn a_class_with_heritage_is_refused() {
-    let src = program("class Sub extends Acc { u = 1; } const sb = new Sub(); sb.bump(3); console.log(sb.read(), sb.u);");
+    let src = program(
+        "class Sub extends Acc { u = 1; } const sb = new Sub(); sb.bump(3); console.log(sb.read(), sb.u);",
+    );
     let line = lane_line(&src, "Acc.v");
     assert!(line.contains(" at_rest=0 why=extended"), "{line}");
 }

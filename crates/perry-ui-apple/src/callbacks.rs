@@ -4,7 +4,7 @@ pub mod action;
 
 use perry_ui::callback::Callback;
 
-use crate::queue::{later_on_main, Carried};
+use crate::queue::{Carried, later_on_main};
 
 /// Call `callback` in a later turn of the main queue. The system can crash when a callback
 /// changes the view tree while it still lays it out or processes the touch that fired it.

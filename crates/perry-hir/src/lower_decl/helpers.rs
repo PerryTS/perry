@@ -8,7 +8,7 @@ use crate::types::{LocalId, Type};
 use swc_ecma_ast as ast;
 
 use crate::ir::*;
-use crate::lower::{throw_reference_error_expr, LoweringContext};
+use crate::lower::{LoweringContext, throw_reference_error_expr};
 use crate::lower_patterns::DestructuredParams;
 use crate::lower_types::*;
 use crate::walker::walk_expr_children_mut;

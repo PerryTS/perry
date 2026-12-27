@@ -32,7 +32,7 @@ impl outgoing_handler::Host for WasiHttpCtxView<'_> {
             Some(types::Scheme::Http) => "http",
             Some(types::Scheme::Https) | None => "https",
             Some(types::Scheme::Other(_)) => {
-                return Err(types::ErrorCode::HttpRequestUriInvalid.into())
+                return Err(types::ErrorCode::HttpRequestUriInvalid.into());
             }
         };
         let uri = http::Uri::builder()

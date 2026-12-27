@@ -2,9 +2,9 @@
 //! entry point. Split out of `proxy.rs` to keep that file under the size gate.
 
 use super::{
-    call_trap, entry, handler_trap, is_callable_function, js_reflect_is_extensible, lookup,
-    nanbox_bool, pin_proxy_for_native_call, reflect_target_get_prototype_of, revoked_return,
-    throw_type_error, TAG_NULL, TAG_UNDEFINED,
+    TAG_NULL, TAG_UNDEFINED, call_trap, entry, handler_trap, is_callable_function,
+    js_reflect_is_extensible, lookup, nanbox_bool, pin_proxy_for_native_call,
+    reflect_target_get_prototype_of, revoked_return, throw_type_error,
 };
 
 /// Proxy `[[SetPrototypeOf]]` (ECMA-262 §10.5.2): invoke the `setPrototypeOf`

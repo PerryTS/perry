@@ -1,8 +1,8 @@
 //! Synchronization primitives for one-time evaluation.
 
 use crate::{
-    atomic::{AtomicU8, Ordering},
     RelaxStrategy, Spin,
+    atomic::{AtomicU8, Ordering},
 };
 use core::{cell::UnsafeCell, fmt, marker::PhantomData, mem::MaybeUninit};
 
@@ -526,9 +526,9 @@ impl<'a> Drop for Finish<'a> {
 mod tests {
     use std::prelude::v1::*;
 
+    use std::sync::Arc;
     use std::sync::atomic::AtomicU32;
     use std::sync::mpsc::channel;
-    use std::sync::Arc;
     use std::thread;
 
     use super::*;
@@ -761,8 +761,8 @@ mod tests {
     #[test]
     fn call_once_test() {
         for _ in 0..20 {
-            use std::sync::atomic::AtomicUsize;
             use std::sync::Arc;
+            use std::sync::atomic::AtomicUsize;
             use std::time::Duration;
             let share = Arc::new(AtomicUsize::new(0));
             let once = Arc::new(Once::<_, Spin>::new());

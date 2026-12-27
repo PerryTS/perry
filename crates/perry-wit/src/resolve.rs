@@ -1,7 +1,7 @@
 use crate::{
-    Case, Definition, Field, Function, FunctionKind, Interface, Type, World, SCHEMA_VERSION,
+    Case, Definition, Field, Function, FunctionKind, Interface, SCHEMA_VERSION, Type, World,
 };
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use wit_parser::{Resolve, TypeDefKind, TypeId, WorldId, WorldItem};
@@ -262,8 +262,10 @@ impl Converter<'_> {
                         break;
                     }
                 }
-                ensure!(payload != Some(wit_parser::Type::Char),
-                    "type {name}: stream<char> is unsupported; use stream<u8> with an explicit encoding");
+                ensure!(
+                    payload != Some(wit_parser::Type::Char),
+                    "type {name}: stream<char> is unsupported; use stream<u8> with an explicit encoding"
+                );
                 Type::Stream(ty.map(|t| self.ty(t).map(Box::new)).transpose()?)
             }
             unsupported => bail!(

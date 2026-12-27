@@ -54,7 +54,9 @@ fn function_start_uses_direct_tables_and_real_gimli_for_unusual_encoding() {
         before + 1,
         "real gimli fallback must execute"
     );
-    eprintln!("direct lookup matched gimli; unusual 64-bit header executed exactly one real gimli fallback");
+    eprintln!(
+        "direct lookup matched gimli; unusual 64-bit header executed exactly one real gimli fallback"
+    );
 }
 
 // Two functions with FDEs and, between them, a leaf without one: what

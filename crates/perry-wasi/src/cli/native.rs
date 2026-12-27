@@ -5,9 +5,9 @@
 use super::{IsTerminal, StdinStream, StdoutStream};
 use bytes::Bytes;
 use futures_util::{
+    FutureExt,
     future::{BoxFuture, Shared},
     io::{AsyncReadExt, AsyncWriteExt},
-    FutureExt,
 };
 use perry_component_io::{Request, Submitter};
 use std::{

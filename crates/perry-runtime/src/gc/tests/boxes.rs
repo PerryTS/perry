@@ -42,12 +42,16 @@ fn gc_box_primitive_cells_move_without_tracing_payload_bits() {
     assert_ne!(done, moved_done);
     assert_eq!(crate::r#box::js_i32_box_get(moved_state), -37);
     assert_eq!(crate::r#box::js_bool_box_get(moved_done), 1);
-    assert!(test_gc_rewrite_slot_addresses(moved_state as usize)
-        .unwrap()
-        .is_empty());
-    assert!(test_gc_rewrite_slot_addresses(moved_done as usize)
-        .unwrap()
-        .is_empty());
+    assert!(
+        test_gc_rewrite_slot_addresses(moved_state as usize)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        test_gc_rewrite_slot_addresses(moved_done as usize)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

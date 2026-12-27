@@ -914,7 +914,13 @@ impl Model {
                 self.foreign.contains_key(&tm),
                 names(&mut self.accessor_keys.get(&t).into_iter().flatten().copied()),
                 names(&mut self.field_keys.get(&t).into_iter().flatten().copied()),
-                names(&mut self.proto_writers.keys().filter(|&&(w, _)| w == tm).map(|&(_, a)| a)),
+                names(
+                    &mut self
+                        .proto_writers
+                        .keys()
+                        .filter(|&&(w, _)| w == tm)
+                        .map(|&(_, a)| a)
+                ),
             );
         }
     }

@@ -49,7 +49,7 @@ pub(crate) use id_scan::compute_max_func_id;
 pub use id_scan::compute_max_local_id;
 pub(crate) use iter_result_rewrite::rewrite_stmt;
 pub(crate) use linearize::{
-    linearize_body, CatchRoute, DelegationRoute, FinallyRoute, State, StateExit,
+    CatchRoute, DelegationRoute, FinallyRoute, State, StateExit, linearize_body,
 };
 pub(crate) use lower::{
     restore_in_class_closures, transform_generator_function,

@@ -24,9 +24,9 @@
 //! no site evaluates to an object.
 
 use crate::bindings::ModuleBindings;
-use crate::builtins::members::{bobj_family, Family};
-use crate::model::{prim, Model, NodeId, TmplKind, Tok, TokKind, TOP};
+use crate::builtins::members::{Family, bobj_family};
 use crate::r#gen::Gen;
+use crate::model::{Model, NodeId, TOP, TmplKind, Tok, TokKind, prim};
 use perry_hir::ValueKinds as K;
 use std::collections::BTreeMap;
 

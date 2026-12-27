@@ -55,7 +55,7 @@ use super::*;
 use crate::codegen::{FactsArrRep, FactsElemRep, FactsRep};
 use crate::expr::index_get::branch;
 use crate::nanbox::POINTER_MASK_I64;
-use crate::types::{I1, I32, I64, I8, PTR};
+use crate::types::{I1, I8, I32, I64, PTR};
 
 /// The most elements an unrolled walk has.
 const MAX_UNROLL: usize = 8;
@@ -119,12 +119,14 @@ fn walk<'a>(cond: &Expr, then_branch: &'a [Stmt]) -> Option<Walk<'a>> {
     let (prelude, lp) = then_branch.split_at(then_branch.len().checked_sub(1)?);
     let array = match prelude {
         [] => source,
-        [Stmt::Let {
-            id,
-            mutable: false,
-            init: Some(Expr::LocalGet(from)),
-            ..
-        }] if *from == source => *id,
+        [
+            Stmt::Let {
+                id,
+                mutable: false,
+                init: Some(Expr::LocalGet(from)),
+                ..
+            },
+        ] if *from == source => *id,
         _ => return None,
     };
     let Stmt::For {

@@ -25,11 +25,11 @@
 //! * arguments are lowered inside each arm, because a diamond runs one arm.
 
 use anyhow::Result;
-use perry_hir::folded_call::{folded_call, FoldedCall, Receiver};
 use perry_hir::Expr;
+use perry_hir::folded_call::{FoldedCall, Receiver, folded_call};
 use std::cell::Cell;
 
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 use crate::lower_call::property_get::own_override_guard::{
     emit_annotated_array_branch, emit_own_override_branch,
 };
@@ -465,7 +465,7 @@ fn lower_pre_read_entry(
     call: &FoldedCall<'_>,
     entry: &str,
 ) -> Result<String> {
-    use crate::rooting::{open_rooted_group, Repr};
+    use crate::rooting::{Repr, open_rooted_group};
     let receiver_is_array = crate::type_analysis::is_array_expr(ctx, receiver_expr);
     let receiver_value = lower_expr(ctx, receiver_expr)?;
     let mut group = open_rooted_group(call.args.len() + 1);

@@ -755,7 +755,10 @@ fn real_gunzip_bomb_parks_on_pause_and_keeps_the_input_traced() {
         perry_runtime::gc::copying_minor_cycles() > copies_before,
         "copying minors actually ran"
     );
-    eprintln!("Z2 bytes={count} baseline_rss={baseline} peak_rss={peak} rss_delta={} readable_peak={readable_peak} native_peak={native_peak}", peak.saturating_sub(baseline));
+    eprintln!(
+        "Z2 bytes={count} baseline_rss={baseline} peak_rss={peak} rss_delta={} readable_peak={readable_peak} native_peak={native_peak}",
+        peak.saturating_sub(baseline)
+    );
 }
 #[test]
 fn codec_handle_close_releases_payload_without_destroying_transform() {
@@ -1114,9 +1117,12 @@ fn fifty_thousand_churn_per_codec_releases_native_bytes_and_has_flat_rss() {
                 }
                 pump();
                 assert_eq!(native_bytes(owner.get()), 0, "completion released {name}");
-                assert!(!OUTPUT.with(|v| v.borrow().is_empty()),
+                assert!(
+                    !OUTPUT.with(|v| v.borrow().is_empty()),
                     "consumed {name}, batch={batch} iteration={iteration} bytesWritten={} events={:?}",
-                    field(owner.get(), "bytesWritten"), EVENTS.with(|v| v.borrow().clone()));
+                    field(owner.get(), "bytesWritten"),
+                    EVENTS.with(|v| v.borrow().clone())
+                );
                 OUTPUT.with(|v| v.borrow_mut().clear());
                 EVENTS.with(|v| v.borrow_mut().clear());
             }

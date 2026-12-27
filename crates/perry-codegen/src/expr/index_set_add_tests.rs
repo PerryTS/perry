@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, FactsArrRep, FactsElemRep, FactsRep, ProgramFactsView};
 use crate::testing::past_stack_guard;
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const SRC: &str = "export function storeAny(a: any[], i: number, v: any): void { a[i] = v; }\n\
                    export function storeNum(a: number[], i: number, v: number): void { a[i] = v; }\n";

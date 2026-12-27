@@ -402,7 +402,7 @@ extern "C" fn writer_end_impl(
         let (phase, written) = with_writer(closure, |state| (state.phase, state.written));
         match (phase, aborted) {
             (Phase::Failed(reason), _) | (Phase::Open, Some(reason)) => {
-                return promise_rejected_fs(reason)
+                return promise_rejected_fs(reason);
             }
             (Phase::Open, None) => {}
             (Phase::Ended, _) => return promise_value_fs(written as f64),

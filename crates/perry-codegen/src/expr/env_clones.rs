@@ -4,13 +4,13 @@
 //! Pure mechanical move — match arm bodies are verbatim copies, called from
 //! `lower_expr`'s outer dispatch.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::Expr;
 
 use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I32, I64};
 
-use super::{lower_expr, nanbox_pointer_inline, nanbox_string_inline, unbox_to_i64, FnCtx};
+use super::{FnCtx, lower_expr, nanbox_pointer_inline, nanbox_string_inline, unbox_to_i64};
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     match expr {

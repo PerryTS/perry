@@ -6,7 +6,7 @@ use crate::{
     gc::{RuntimeHandle, RuntimeHandleScope},
     object::ObjectHeader,
 };
-use perex::{input::Position, span::Span, Budget};
+use perex::{Budget, input::Position, span::Span};
 
 pub(crate) const INPUT: u32 = 0;
 pub(crate) const MATCH: u32 = 1;

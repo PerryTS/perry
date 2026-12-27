@@ -1,8 +1,8 @@
 //! [`ObjectKeys`]: the one way to read a receiver's key list.
 
 use super::keys_array_dense_slots;
-use crate::array::ArrayHeader;
 use crate::JSValue;
+use crate::array::ArrayHeader;
 
 /// A receiver's ordered key list: the keys array, and how many of its entries
 /// belong to this receiver.
