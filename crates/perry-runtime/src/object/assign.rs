@@ -240,6 +240,22 @@ enum PositionalPlan {
     Keys(*mut crate::array::ArrayHeader, usize, bool),
 }
 
+/// The ordinary object that a copy can read in place of `source`, a Date, an
+/// Error, a Map, a Set, a Promise or a Temporal value: the bag of the
+/// properties a program added, when each is enumerable data. `None` for a bag
+/// with a getter or a hidden key, for no bag, and for every other source.
+///
+/// # Safety
+/// `source` is any live value. Allocates nothing.
+pub(super) unsafe fn plain_property_bag(source: f64) -> Option<f64> {
+    let (addr, kind) = super::exotic_expando::exotic_expando_kind_of_value(source)?;
+    let bag = super::exotic_expando::property_bag(addr);
+    (!bag.is_null()
+        && !matches!(positional_source_plan(bag), PositionalPlan::Refused)
+        && super::exotic_expando::bag_lists_own_enumerable_keys(kind, bag))
+    .then(|| crate::value::js_nanbox_pointer(bag as i64))
+}
+
 /// Can `Object.assign` use the positional source copy without changing the
 /// result of strict `Set(target, key, value, true)` for any string key in the
 /// plan?
@@ -1053,9 +1069,26 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     // an Error. Callable CommonJS exports (such as EventEmitter) can carry lazy
     // accessors: a raw data snapshot omits those exports and cannot observe a
     // getter deleting or redefining a later key.
-    if crate::closure::is_closure_ptr(src_raw)
-        || super::exotic_expando::exotic_expando_kind(src_raw).is_some()
-    {
+    let exotic = super::exotic_expando::exotic_expando_kind(src_raw).is_some();
+    if exotic || crate::closure::is_closure_ptr(src_raw) {
+        if exotic && super::exotic_expando::property_bag(src_raw).is_null() {
+            return target_f64;
+        }
+        // A copy of plain data runs no code of the program, unless the target's
+        // [[Set]] does.
+        if let Some(bag) = exotic.then(|| plain_property_bag(source_f64)).flatten()
+            && (define || {
+                let object = JSValue::from_bits(bag.to_bits()).as_pointer::<ObjectHeader>();
+                super::spread::proves_no_symbols(bag)
+                    && positional_assign_target_is_safe(
+                        target,
+                        target_is_array,
+                        positional_source_plan(object),
+                    )
+            })
+        {
+            return object_assign_one(target_f64, bag, define);
+        }
         let scope = crate::gc::RuntimeHandleScope::new();
         let tgt_h = scope.root_raw_mut_ptr(target);
         object_assign_enumerated_source(define, target, target_is_array, source_f64);

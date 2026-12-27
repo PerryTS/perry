@@ -73,6 +73,12 @@ fn property_name_array_index(name: &str) -> Option<u32> {
 }
 
 pub(crate) fn sort_property_names_ecma(names: &mut Vec<String>) {
+    if !names
+        .iter()
+        .any(|name| property_name_array_index(name).is_some())
+    {
+        return;
+    }
     let mut indexed = Vec::new();
     let mut rest = Vec::new();
     for name in names.drain(..) {

@@ -351,6 +351,27 @@ pub(crate) fn exotic_default_enumerable(kind: ExoticKind, name: &str) -> bool {
     !(kind == ExoticKind::Error && matches!(name, "message" | "stack"))
 }
 
+/// Is every enumerable key of the property bag `bag` an enumerable own key of
+/// its cell? The `message` or `stack` a program stored on an Error is not, and
+/// neither is the runtime's own storage.
+///
+/// # Safety
+/// `bag` is the live property bag of a cell of `kind`.
+pub(crate) unsafe fn bag_lists_own_enumerable_keys(
+    kind: ExoticKind,
+    bag: *const super::ObjectHeader,
+) -> bool {
+    let keys = super::object_keys(bag);
+    let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    (0..keys.count()).all(|i| {
+        crate::string::js_string_key_bytes(keys.get(i), &mut short).is_none_or(|name| {
+            std::str::from_utf8(name).is_ok_and(|name| {
+                exotic_default_enumerable(kind, name) && !super::is_internal_runtime_key(name)
+            })
+        })
+    })
+}
+
 /// Own expando string keys: array indices in ascending order, then data
 /// props in insertion order, then accessor-only keys. Optionally filtered to
 /// enumerable ones.
