@@ -181,7 +181,15 @@ enum PendingTlsEvent {
     SocketClose(i64),
     /// The socket was closed before a listener could hear it.
     SocketGone(i64),
-    SocketError(i64, String),
+    SocketError(i64, SocketFailure),
+}
+
+/// Why a secure connection failed.
+enum SocketFailure {
+    /// The call and the error code of the transport.
+    Net(&'static str, &'static str),
+    /// The message and the code of the TLS session.
+    Tls(String, Option<&'static str>),
 }
 
 fn undefined() -> f64 {

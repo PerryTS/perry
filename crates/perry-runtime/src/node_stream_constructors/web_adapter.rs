@@ -539,8 +539,9 @@ extern "C" fn foreign_readable_to_web_cancel(
     returned.get_nanbox_f64()
 }
 
-/// `cancel(reason)` destroys the source with the reason. The iterator keeps its
-/// listeners until the source has closed.
+/// `cancel(reason)` destroys the source with the reason, and its `_destroy`
+/// closes what it reads. The iterator keeps its listeners until the source has
+/// closed.
 extern "C" fn node_to_web_readable_cancel(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -550,7 +551,6 @@ extern "C" fn node_to_web_readable_cancel(
         let scope = crate::gc::RuntimeHandleScope::new();
         let stream = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 1));
         let reason = scope.root_nanbox_f64(reason);
-        async_iterator::call_source_iterator_return(stream.get_nanbox_f64());
         destroy_foreign_readable(stream.get_nanbox_f64(), reason.get_nanbox_f64());
     }
     f64::from_bits(TAG_UNDEFINED)

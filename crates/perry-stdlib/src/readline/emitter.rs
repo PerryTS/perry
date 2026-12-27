@@ -15,7 +15,7 @@ fn is_interface(handle: i64) -> bool {
     }
 }
 
-const METHODS: [&str; 24] = [
+const METHODS: [&str; 25] = [
     "on",
     "addListener",
     "once",
@@ -40,6 +40,7 @@ const METHODS: [&str; 24] = [
     "question",
     "write",
     "getCursorPos",
+    "@@asyncIterator",
 ];
 
 fn text(value: f64) -> *const StringHeader {
@@ -48,10 +49,7 @@ fn text(value: f64) -> *const StringHeader {
 
 fn callback(value: f64) -> i64 {
     if !is_callable(value) {
-        perry_runtime::fs::validate::throw_type_error_with_code(
-            "The \"listener\" argument must be of type function.",
-            "ERR_INVALID_ARG_TYPE",
-        );
+        perry_runtime::validators::throw_invalid_arg_type("listener", "of type function", value);
     }
     raw_ptr_from_value(value).unwrap_or_default()
 }
@@ -79,7 +77,9 @@ unsafe fn method(handle: i64, name: &str, args: &[f64]) -> Option<f64> {
         "off" | "removeListener" => listen(js_readline_off),
         "removeAllListeners" => handle_value(js_readline_remove_all_listeners(handle, arg(0))),
         "listenerCount" => js_readline_listener_count(handle, text(arg(0))),
-        "listeners" | "rawListeners" => js_readline_listeners(handle, text(arg(0))),
+        "listeners" => js_readline_listeners(handle, text(arg(0))),
+        "rawListeners" => js_readline_raw_listeners(handle, text(arg(0))),
+        "@@asyncIterator" => boxed_ptr(js_readline_iterator(handle)),
         "eventNames" => js_readline_event_names(handle),
         "emit" => {
             let event = value_to_string(arg(0));
@@ -169,7 +169,7 @@ fn emit_values(handle: i64, event: &str, args: &[f64]) -> bool {
         unsafe {
             perry_runtime::closure::js_native_call_value(
                 listener,
-                perry_runtime::closure::plain_call_receiver(),
+                events::receiver(handle),
                 args.as_ptr(),
                 args.len(),
             );
@@ -199,7 +199,7 @@ pub extern "C" fn js_readline_emit(
     bool_to_f64(emit_values(handle, &event, &args))
 }
 
-/// `rl.listeners(event)`, also for `rawListeners`.
+/// `rl.listeners(event)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_readline_listeners(handle: i64, event: *const StringHeader) -> f64 {
     let event = string_header_to_string(event);
@@ -208,6 +208,78 @@ pub extern "C" fn js_readline_listeners(handle: i64, event: *const StringHeader)
         listeners.map(|l| l.callback).collect()
     });
     listener_array_from_snapshot(listeners.unwrap_or_default())
+}
+
+/// `rl.rawListeners(event)`: a `once` listener comes in its wrapper.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_readline_raw_listeners(handle: i64, event: *const StringHeader) -> f64 {
+    let name = string_header_to_string(event);
+    let scope = RuntimeHandleScope::new();
+    let listeners: Vec<_> = with_interface(handle, |state| {
+        let listeners = state.listeners.iter().filter(|l| l.event == name.as_str());
+        let root = |l: &events::Listener| scope.root_raw_const_ptr(l.callback as *const u8);
+        listeners.map(|l| (root(l), l.once)).collect()
+    })
+    .unwrap_or_default();
+    for (listener, _) in listeners.iter().filter(|(_, once)| *once) {
+        let event = scope.root_nanbox_f64(boxed_str(name.as_bytes()));
+        let wrapper = js_closure_alloc(perry_runtime::fn_info!(once_wrapper, 1; with_rest(0)), 3);
+        let own = boxed_ptr(listener.get_raw_const_ptr::<u8>() as i64);
+        js_closure_set_capture_f64(wrapper, 0, handle_value(handle));
+        js_closure_set_capture_f64(wrapper, WRAPPED, own);
+        js_closure_set_capture_f64(wrapper, 2, event.get_nanbox_f64());
+        let wrapper = scope.root_raw_const_ptr(wrapper as *const u8);
+        let addr = wrapper.get_raw_const_ptr::<u8>() as usize;
+        perry_runtime::closure::closure_set_dynamic_prop(addr, "listener", own);
+        listener.set_raw_const_ptr(wrapper.get_raw_const_ptr::<u8>());
+    }
+    let listeners = listeners
+        .iter()
+        .map(|(l, _)| l.get_raw_const_ptr::<u8>() as i64);
+    listener_array_from_snapshot(listeners.collect())
+}
+
+/// The capture of [`once_wrapper`] that holds the listener.
+const WRAPPED: u32 = 1;
+
+/// The listener that `off()` is to remove for `callback`, which can be a wrapper
+/// out of `rawListeners()`.
+pub(super) fn unwrapped(callback: i64) -> i64 {
+    let closure = callback as *const ClosureHeader;
+    match perry_runtime::closure::closure_info(closure) {
+        Some(info) if info.code == once_wrapper as *const u8 => {
+            raw_ptr_from_value(js_closure_get_capture_f64(closure, WRAPPED)).unwrap_or(callback)
+        }
+        _ => callback,
+    }
+}
+
+/// node's `onceWrapper`: the listener goes, and is called.
+extern "C" fn once_wrapper(
+    closure: *const ClosureHeader,
+    this: perry_runtime::closure::JsThis,
+    rest: f64,
+) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let rest = scope.root_nanbox_f64(rest);
+    let listener = scope.root_nanbox_f64(js_closure_get_capture_f64(closure, WRAPPED));
+    let event = value_to_string(js_closure_get_capture_f64(closure, 2));
+    let callback = raw_ptr_from_value(listener.get_nanbox_f64()).unwrap_or_default();
+    events::remove_listener(captured_handle(closure), &event, callback, true);
+    let rest = raw_ptr_from_value(rest.get_nanbox_f64()).unwrap_or_default();
+    let rest = rest as *const perry_runtime::array::ArrayHeader;
+    let args: Vec<f64> = (0..perry_runtime::array::js_array_length(rest))
+        .map(|i| perry_runtime::array::js_array_get_f64(rest, i))
+        .collect();
+    // SAFETY: `args` outlives the call.
+    unsafe {
+        perry_runtime::closure::js_native_call_value(
+            listener.get_nanbox_f64(),
+            this,
+            args.as_ptr(),
+            args.len(),
+        )
+    }
 }
 
 /// `rl.eventNames()`.
@@ -246,6 +318,7 @@ pub extern "C" fn js_readline_get_max_listeners(handle: i64) -> f64 {
 /// `rl.setMaxListeners(n)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_readline_set_max_listeners(handle: i64, count: f64) -> i64 {
+    let count = perry_runtime::validators::validate_max_listeners(count);
     with_interface_mut(handle, |state| state.max_listeners = count);
     handle
 }

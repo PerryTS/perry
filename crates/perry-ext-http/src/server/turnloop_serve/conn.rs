@@ -1248,7 +1248,16 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
     };
     // The client may never send a body it was not told to continue.
     let body_unasked = c.active.as_ref().is_some_and(|a| a.awaits_continue);
-    let default_connection = if server_closing || body_unasked {
+    // node: a coding on a response without a body ends the connection, and
+    // HTTP/1.0 is kept only for a length the handler set.
+    let header = |name: &str| {
+        let mut headers = shape.headers.iter();
+        headers.find(|(k, _)| k.eq_ignore_ascii_case(name))
+    };
+    let unframed = matches!(shape.status, 204 | 304)
+        && header("transfer-encoding").is_some_and(|(_, v)| wire::names_chunked(v))
+        || version == 0 && (shape.auto_content_length || header("content-length").is_none());
+    let default_connection = if server_closing || body_unasked || unframed {
         Some("close".to_string())
     } else {
         connection
@@ -1358,10 +1367,12 @@ pub(crate) fn send_response_notified(
             true => head.bytes,
             false => latin1::encode_head(head.bytes),
         };
-        if !matches!(framing, Framing::NoBody) && !body.is_empty() {
+        if !matches!(framing, Framing::NoBody) {
             match head.encoder {
                 Some(mut encoder) => {
-                    let _ = encoder.body(&body, &mut out);
+                    if !body.is_empty() {
+                        let _ = encoder.body(&body, &mut out);
+                    }
                     let trailers: Vec<http1::Header> = shape
                         .trailers
                         .iter()
@@ -1374,8 +1385,6 @@ pub(crate) fn send_response_notified(
                 }
                 None => out.extend_from_slice(&body),
             }
-        } else if let Some(mut encoder) = head.encoder {
-            let _ = encoder.finish(&[], &mut out);
         }
         if let Some(active) = c.active.as_mut() {
             active.head_sent = true;
