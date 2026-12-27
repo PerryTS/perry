@@ -1891,6 +1891,7 @@ mod ek;
 mod ek_rest;
 mod extres;
 mod field_read_calls;
+mod fn_prototype_constructor;
 mod gen_next;
 mod gen_proto_lock;
 mod gen_proto_members;

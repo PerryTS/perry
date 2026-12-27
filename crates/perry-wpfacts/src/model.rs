@@ -3832,6 +3832,10 @@ pub struct Model {
     /// R-FNPROTO-NOENUM: the functions born with an own `prototype`
     /// (`Model::born_proto_fn`), by the syntactic kind gen registers.
     pub born_proto_fns: crate::pts::FxHashSet<FnIdx>,
+    /// R-FN-CTOR: the methods and accessors of the program's classes and
+    /// object literals (`Module::non_constructor_funcs`): made without
+    /// MakeConstructor (ECMA-262 15.4.4).
+    pub method_fns: crate::pts::FxHashSet<FnIdx>,
     /// R-FNPROTO-NOENUM (b): the store sites `X[k] = v` in `for (k in X)`,
     /// `X` the one binding the loop enumerates (`Gen::enum_delete_subject`):
     /// the object stored into is the object enumerated
