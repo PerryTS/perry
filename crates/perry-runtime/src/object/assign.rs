@@ -256,6 +256,26 @@ pub(super) unsafe fn plain_property_bag(source: f64) -> Option<f64> {
     .then(|| crate::value::js_nanbox_pointer(bag as i64))
 }
 
+/// The key list of the bag of `source` and its length, when that list is what
+/// [[OwnPropertyKeys]] answers for `source`: a [`plain_property_bag`] without an
+/// array index, which goes first, and without a symbol, which goes last. A
+/// later store gives the bag another list, and does not edit this one.
+///
+/// # Safety
+/// `source` is any live value. Allocates nothing.
+unsafe fn plain_bag_keys(source: f64) -> Option<(*mut crate::array::ArrayHeader, u32)> {
+    let bag = JSValue::from_bits(plain_property_bag(source)?.to_bits());
+    let bag = bag.as_pointer::<ObjectHeader>();
+    let PositionalPlan::Keys(keys, count, _) = positional_source_plan(bag) else {
+        return None;
+    };
+    let view = super::ObjectKeys::new(keys, count as u32);
+    let ordered = super::shapes::object_shape_record(bag)
+        .is_some_and(|record| record.enum_bits() & super::key_attrs::ENUM_INDEX_KEY == 0)
+        && (0..count as u32).all(|i| view.get(i).is_any_string());
+    ordered.then_some((keys, count as u32))
+}
+
 /// Can `Object.assign` use the positional source copy without changing the
 /// result of strict `Set(target, key, value, true)` for any string key in the
 /// plan?
@@ -748,14 +768,10 @@ unsafe fn copy_enumerated_source(
     // address, and its tag is what keeps the collector off it.
     let tgt_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(target as i64));
     let source_h = scope.root_nanbox_f64(source_f64);
-    // The key list of a bag of plain data is the snapshot itself: a later store
-    // replaces the list of the bag, and does not edit this one.
-    let plain_bag = plain_property_bag(source_f64)
-        .and_then(|bag| super::spread::plain_data_len(bag).map(|n| (bag, n)));
-    let from_bag = plain_bag.is_some();
-    let (arr, n) = if let Some((bag, n)) = plain_bag {
-        let bag = JSValue::from_bits(bag.to_bits()).as_pointer::<ObjectHeader>();
-        (super::object_keys(bag).arr().cast_const(), n)
+    let bag_keys = plain_bag_keys(source_f64);
+    let from_bag = bag_keys.is_some();
+    let (arr, n) = if let Some((keys, n)) = bag_keys {
+        (keys.cast_const(), n)
     } else {
         let keys_arr = crate::proxy::js_reflect_own_keys(source_h.get_nanbox_f64());
         let keys_val = JSValue::from_bits(keys_arr.to_bits());
@@ -796,11 +812,16 @@ unsafe fn copy_enumerated_source(
             .flatten()
             .and_then(|(addr, _)| {
                 let bag = super::exotic_expando::property_bag(addr);
-                super::spread::plain_data_entry(crate::value::js_nanbox_pointer(bag as i64), i)
+                match positional_source_plan(bag) {
+                    PositionalPlan::Keys(keys, count, hide) if (i as usize) < count => {
+                        positional_entry(bag, keys, count, i as usize, hide)
+                    }
+                    _ => None,
+                }
             })
-            .filter(|&(listed, _)| listed == key.bits());
+            .filter(|(listed, _)| listed.bits() == key.bits());
         let value_f64 = if let Some((_, value)) = entry {
-            f64::from_bits(value)
+            value
         } else {
             if !own_property_is_enumerable(source_f64, key_f64) {
                 continue;
