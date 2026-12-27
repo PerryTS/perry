@@ -2,7 +2,7 @@ use crate::callbacks::action::{event, on_event};
 use crate::callbacks::call_later;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
+use objc2::{AnyThread, DefinedClass, class, define_class, msg_send};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSObject;
 use objc2_ui_kit::{UIScrollView, UIView};

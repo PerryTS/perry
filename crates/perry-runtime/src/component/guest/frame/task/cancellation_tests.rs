@@ -65,10 +65,12 @@ fn cancellation_discards_c_frame_jobs_before_drop_and_preserves_the_sibling() {
         assert_ne!(before, frame(b).get(log).to_bits());
         assert_eq!(perry_component_frame_task_ready(b), 0);
         assert_eq!(perry_component_frame_task_checkpoint(b), 0);
-        assert!(JSValue::from_bits(
-            crate::array::js_array_get_f64(array(frame(b).get(log)), 0).to_bits()
-        )
-        .is_undefined());
+        assert!(
+            JSValue::from_bits(
+                crate::array::js_array_get_f64(array(frame(b).get(log)), 0).to_bits()
+            )
+            .is_undefined()
+        );
         assert_eq!(perry_component_frame_failed(b), 0);
         perry_component_frame_drop(b);
     }

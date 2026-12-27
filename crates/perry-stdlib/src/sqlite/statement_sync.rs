@@ -22,10 +22,10 @@ use perry_runtime::native_payload::{
     self, NativePayloadFamily, OpenSerial, PayloadMiss, PayloadPrototype,
 };
 use perry_runtime::{
-    buffer::bytes::{from_slice, Brand},
+    ArrayHeader, JSValue, ObjectHeader,
+    buffer::bytes::{Brand, from_slice},
     js_array_alloc, js_array_get, js_array_length, js_array_push, js_nanbox_pointer,
-    js_object_alloc_null_proto_ordinary, js_object_set_field, js_string_from_bytes, ArrayHeader,
-    JSValue, ObjectHeader,
+    js_object_alloc_null_proto_ordinary, js_object_set_field, js_string_from_bytes,
 };
 use rusqlite::ffi;
 use std::ffi::{CStr, CString};

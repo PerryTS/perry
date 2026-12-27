@@ -283,11 +283,7 @@ fn math_extremum_of(len: usize, value: impl Fn(usize) -> f64, max: bool) -> f64 
             result = n;
         }
     }
-    if saw_nan {
-        f64::NAN
-    } else {
-        result
-    }
+    if saw_nan { f64::NAN } else { result }
 }
 
 /// `Math.min`: takes its arguments in place (`FN_REST_NATIVE_ARGS`).

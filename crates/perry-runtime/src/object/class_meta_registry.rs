@@ -2,7 +2,7 @@
 //! `extends Error`, `Symbol.hasInstance` / `Symbol.toStringTag` hooks
 //! (split out of `object/mod.rs`, behavior-preserving).
 
-use crate::fast_hash::{new_ptr_hash_map, new_ptr_hash_set, PtrHashMap, PtrHashSet};
+use crate::fast_hash::{PtrHashMap, PtrHashSet, new_ptr_hash_map, new_ptr_hash_set};
 use crate::object::class_image::{self, ImageTable, PARENT_DENSE_CAP};
 use crate::registry_latch::RegistryLatch;
 use std::sync::RwLock;

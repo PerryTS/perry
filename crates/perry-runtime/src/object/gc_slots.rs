@@ -1,4 +1,4 @@
-use super::{shapes, ObjectHeader};
+use super::{ObjectHeader, shapes};
 use crate::ArrayHeader;
 
 /// The AUTHORITATIVE ordered-keys edge of a traced receiver (#8112).

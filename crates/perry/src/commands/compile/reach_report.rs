@@ -6,11 +6,11 @@ use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
 use perry_codegen::codegen::reach_report::Census;
 
-use super::{resolve::resolve_import_with_context, CompilationContext};
+use super::{CompilationContext, resolve::resolve_import_with_context};
 
 pub(super) struct Session {
     path: PathBuf,
@@ -297,19 +297,23 @@ impl Session {
             }
         }
         out.flush()?;
-        let summary = format!("metric\tbytes\nfile\t{}\ntext\t{total}\nunreachable_text\t{dead}\nonly_conservative_text\t{coarse}\nattributed_text\t{attributed}\nunattributed_padding\t{}\n",bytes.len(),total.saturating_sub(attributed));
+        let summary = format!(
+            "metric\tbytes\nfile\t{}\ntext\t{total}\nunreachable_text\t{dead}\nonly_conservative_text\t{coarse}\nattributed_text\t{attributed}\nunattributed_padding\t{}\n",
+            bytes.len(),
+            total.saturating_sub(attributed)
+        );
         std::fs::write(self.path.with_extension("summary.tsv"), summary)?;
-        eprintln!("[reach] final .text {total}; unreachable {dead} ({:.3}%); conservative-only {coarse}; report {}",100.0*dead as f64/total as f64,self.path.display());
+        eprintln!(
+            "[reach] final .text {total}; unreachable {dead} ({:.3}%); conservative-only {coarse}; report {}",
+            100.0 * dead as f64 / total as f64,
+            self.path.display()
+        );
         Ok(())
     }
 }
 
 fn yn(b: bool) -> &'static str {
-    if b {
-        "yes"
-    } else {
-        "no"
-    }
+    if b { "yes" } else { "no" }
 }
 fn cell(s: &str) -> String {
     s.replace(['\t', '\n', '\r'], " ")

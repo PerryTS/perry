@@ -3,13 +3,13 @@
 
 use crate::wide::to_wide;
 use perry_ui::{callback::Callback, dialog::answer_path};
-use windows::core::{Result, PCWSTR};
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+    CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
 };
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, FileSaveDialog, IFileDialog, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+    FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileDialog, SIGDN_FILESYSPATH,
 };
+use windows::core::{PCWSTR, Result};
 
 pub fn open_file(callback: f64) {
     answer(callback, || unsafe {

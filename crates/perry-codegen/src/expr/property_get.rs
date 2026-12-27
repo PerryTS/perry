@@ -24,10 +24,10 @@
 //! them would add temp-root traffic to close a window that does not exist.
 
 use anyhow::Result;
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::native_value::{
     BoundsState, BufferAccessMode, LoweredValue, MaterializationReason, NativeRep, SemanticKind,
 };
@@ -35,7 +35,7 @@ use crate::type_analysis::{
     is_array_expr, is_map_expr, is_set_expr, is_string_expr, is_url_search_params_expr,
     is_url_search_params_subclass_expr, receiver_class_name, receiver_is_error_type,
 };
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
 use super::property_get_names::{
     is_headers_method_name, is_http_agent_method_name, is_http_client_request_method_name,
@@ -69,10 +69,10 @@ pub(crate) use helpers::{
 };
 
 use super::{
-    emit_string_literal_global, emit_typed_feedback_register_site, import_origin_suffix_ns,
-    is_global_this_builtin_name, lower_expr, nanbox_pointer_inline, nanbox_string_inline,
-    raw_f64_layout_fact, try_lower_pod_field_get, unbox_to_i64, FnCtx, TypedFeedbackContract,
-    TypedFeedbackKind,
+    FnCtx, TypedFeedbackContract, TypedFeedbackKind, emit_string_literal_global,
+    emit_typed_feedback_register_site, import_origin_suffix_ns, is_global_this_builtin_name,
+    lower_expr, nanbox_pointer_inline, nanbox_string_inline, raw_f64_layout_fact,
+    try_lower_pod_field_get, unbox_to_i64,
 };
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
@@ -568,22 +568,22 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let recv_tag = blk.lshr(I64, &recv_bits, "48");
             let recv_tag_masked = blk.and(I64, &recv_tag, "65533"); // 0xFFFD
             let tag_ok = blk.icmp_eq(I64, &recv_tag_masked, "32765"); // 0x7FFD
-                                                                      // The tag check alone admits POINTER_TAG-boxed *handle-band*
-                                                                      // values — Web Fetch handles (Headers/Request/Response/Blob, id
-                                                                      // in [0x40000, 0xE0000)), net/http small handles, revocable-proxy
-                                                                      // ids — which are NaN-boxed registry ids, NOT heap pointers. A
-                                                                      // value statically typed Array/String/Named that actually holds
-                                                                      // such a handle at runtime (e.g. a `Response`/`Headers` reaching a
-                                                                      // `.length` site) would then `inttoptr` the bare id and load the
-                                                                      // GC-type byte at `id-8` and the length u32 at `id` — both
-                                                                      // unmapped low addresses → SIGSEGV (observed: doctor / mcp list
-                                                                      // crashing at the exact fetch-handle address). The IC-miss path
-                                                                      // (`js_object_get_field_ic_miss`) and the inline class-field guard
-                                                                      // already gate on `> HANDLE_BAND_TOP`; mirror that here so any
-                                                                      // handle-band receiver routes to the `js_value_length_f64` slow
-                                                                      // path, which classifies it by registry without dereferencing the
-                                                                      // raw id. `HANDLE_BAND_TOP` = 0x1FFFFF (addr_class::HANDLE_BAND_MAX
-                                                                      // - 1).
+            // The tag check alone admits POINTER_TAG-boxed *handle-band*
+            // values — Web Fetch handles (Headers/Request/Response/Blob, id
+            // in [0x40000, 0xE0000)), net/http small handles, revocable-proxy
+            // ids — which are NaN-boxed registry ids, NOT heap pointers. A
+            // value statically typed Array/String/Named that actually holds
+            // such a handle at runtime (e.g. a `Response`/`Headers` reaching a
+            // `.length` site) would then `inttoptr` the bare id and load the
+            // GC-type byte at `id-8` and the length u32 at `id` — both
+            // unmapped low addresses → SIGSEGV (observed: doctor / mcp list
+            // crashing at the exact fetch-handle address). The IC-miss path
+            // (`js_object_get_field_ic_miss`) and the inline class-field guard
+            // already gate on `> HANDLE_BAND_TOP`; mirror that here so any
+            // handle-band receiver routes to the `js_value_length_f64` slow
+            // path, which classifies it by registry without dereferencing the
+            // raw id. `HANDLE_BAND_TOP` = 0x1FFFFF (addr_class::HANDLE_BAND_MAX
+            // - 1).
             let above_band = blk.icmp_ugt(
                 I64,
                 &recv_handle,

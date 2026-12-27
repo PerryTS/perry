@@ -1,10 +1,10 @@
 //! Windows pipes have no write-side shutdown. Drain cooperatively before closing.
 use super::*;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use windows_sys::Win32::Foundation::{DuplicateHandle, DUPLICATE_SAME_ACCESS};
+use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle};
 use windows_sys::Win32::Storage::FileSystem::FlushFileBuffers;
-use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use windows_sys::Win32::System::IO::CancelSynchronousIo;
+use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 pub(super) fn is_pipe(driver: &turnloop::Loop, entry: &Entry) -> bool {
     matches!(

@@ -1039,11 +1039,7 @@ pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
             }
             rendered += 1;
         }
-        if rendered == 0 {
-            None
-        } else {
-            Some(out)
-        }
+        if rendered == 0 { None } else { Some(out) }
     })
     .flatten()
 }

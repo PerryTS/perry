@@ -6,11 +6,7 @@
 
 /// The angle CSS is given. A non-finite angle is the CSS default, `to bottom`.
 pub fn css_angle(angle: f64) -> f64 {
-    if angle.is_finite() {
-        angle
-    } else {
-        180.0
-    }
+    if angle.is_finite() { angle } else { 180.0 }
 }
 
 /// The nearest of the four axes as `horizontal + 2 * reversed`, which codegen

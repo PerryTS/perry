@@ -50,11 +50,11 @@ pub use platform_impl::{js_bun_pty_spawn, js_pty_spawn};
 mod platform_impl {
     use super::{native, reactor};
     use crate::child_process::{
-        cp_array_ptr, cp_box_ptr, cp_box_string, cp_build_object, cp_get_field, cp_make_error,
-        cp_object_ptr, cp_set_field, cp_this, cp_undefined, cp_value_to_bytes, cp_value_to_string,
-        CpFn,
+        CpFn, cp_array_ptr, cp_box_ptr, cp_box_string, cp_build_object, cp_get_field,
+        cp_make_error, cp_object_ptr, cp_set_field, cp_this, cp_undefined, cp_value_to_bytes,
+        cp_value_to_string,
     };
-    use crate::closure::{native_call_value_this, ClosureHeader, JsThis};
+    use crate::closure::{ClosureHeader, JsThis, native_call_value_this};
     use crate::value::JSValue;
 
     // Shape-id band kept clear of cluster (0x7FFF_FC80) and child_process
@@ -287,11 +287,7 @@ mod platform_impl {
 
     /// Best-effort i32 from a NaN-boxed numeric argument.
     fn pty_arg_i32(v: f64) -> i32 {
-        if v.is_finite() {
-            v as i32
-        } else {
-            0
-        }
+        if v.is_finite() { v as i32 } else { 0 }
     }
 
     /// Read an optional positive-i32 option field, falling back to `default`.

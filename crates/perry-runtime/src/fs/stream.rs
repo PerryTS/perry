@@ -7,10 +7,10 @@ use std::collections::HashMap as StdHashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use crate::closure::{js_closure_alloc, js_closure_get_capture_ptr, ClosureHeader};
-use crate::object::{js_object_set_field, ObjectHeader};
-use crate::value::bool_value;
+use crate::closure::{ClosureHeader, js_closure_alloc, js_closure_get_capture_ptr};
+use crate::object::{ObjectHeader, js_object_set_field};
 use crate::value::JSValue;
+use crate::value::bool_value;
 
 const READ_STREAM_DEFAULT_HWM: usize = 64 * 1024;
 /// How much of a `_writev` goes to one `write(2)`.

@@ -1227,9 +1227,10 @@ fn malloc_state_capacity_grows_once_for_heavy_threads() {
         let next = gc_malloc(16, GC_TYPE_STRING);
         MALLOC_STATE.with(|s| {
             let s = s.borrow();
-            assert!(s
-                .set
-                .contains(&(unsafe { next.sub(GC_HEADER_SIZE) } as usize)));
+            assert!(
+                s.set
+                    .contains(&(unsafe { next.sub(GC_HEADER_SIZE) } as usize))
+            );
             assert_eq!(s.set.len(), s.objects.len());
         });
     })

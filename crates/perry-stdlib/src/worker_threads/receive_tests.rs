@@ -20,10 +20,12 @@ fn synchronous_receive_checks_identity_and_accepts_runtime_closed_brand() {
         let genuine = scope.root_raw_mut_ptr(message_port::message_port_object(id));
         let impostor =
             scope.root_raw_mut_ptr(perry_runtime::messaging::message_port_object_with_id(id));
-        assert!(perry_runtime::exception::catch_js_throw(|| {
-            js_worker_threads_receive_message_on_port(object_value(impostor.get_raw_mut_ptr()))
-        })
-        .is_err());
+        assert!(
+            perry_runtime::exception::catch_js_throw(|| {
+                js_worker_threads_receive_message_on_port(object_value(impostor.get_raw_mut_ptr()))
+            })
+            .is_err()
+        );
         assert_eq!(
             js_worker_threads_receive_message_on_port(object_value(genuine.get_raw_mut_ptr()))
                 .to_bits(),

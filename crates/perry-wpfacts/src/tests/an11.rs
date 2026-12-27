@@ -12,7 +12,7 @@
 //! objects meet in one array, an `Object.assign` getter, the replaced
 //! link to an Array (`holder.o = { o: [], push: 0 }`). Unknowns from
 //! `process.argv`.
-use super::box_computed_read::{run as witness, SETUP_ARGV};
+use super::box_computed_read::{SETUP_ARGV, run as witness};
 use crate::model::TokKind;
 
 fn solved(src: &str) -> crate::r#gen::Gen<'static> {
@@ -124,10 +124,14 @@ const X: &str = "const X: any = { f: function (this: any) { ext(this); } };\n";
 /// `a` replaces the link and the next read reaches `X.f`.
 #[test]
 fn an11_keep_program_store_into_parsed_tree() {
-    let body = format!("{X}const j: any = JSON.parse(\"\" + k);\nj.a.a = X;\nconst dst: any = process.argv[3] ? j : {{}};\nfor (const kk in j.a) dst[kk] = j.a[kk];\n{BOX}");
+    let body = format!(
+        "{X}const j: any = JSON.parse(\"\" + k);\nj.a.a = X;\nconst dst: any = process.argv[3] ? j : {{}};\nfor (const kk in j.a) dst[kk] = j.a[kk];\n{BOX}"
+    );
     assert!(!witness(SETUP_ARGV, &body).0);
     // The same with the holder a nested parsed object.
-    let body2 = format!("{X}const j: any = JSON.parse(\"\" + k);\nj.b.a.a = X;\nconst dst: any = process.argv[3] ? j.b : {{}};\nconst r: any = j.b;\nfor (const kk in r.a) dst[kk] = r.a[kk];\n{BOX}");
+    let body2 = format!(
+        "{X}const j: any = JSON.parse(\"\" + k);\nj.b.a.a = X;\nconst dst: any = process.argv[3] ? j.b : {{}};\nconst r: any = j.b;\nfor (const kk in r.a) dst[kk] = r.a[kk];\n{BOX}"
+    );
     assert!(!witness(SETUP_ARGV, &body2).0);
 }
 
@@ -135,7 +139,9 @@ fn an11_keep_program_store_into_parsed_tree() {
 /// either one.
 #[test]
 fn an11_keep_two_parses_meet_in_one_array() {
-    let body = format!("{X}const j1: any = JSON.parse(\"\" + k);\nconst j2: any = JSON.parse(process.argv[5] ?? \"{{}}\");\nj2.x.a.a = X;\nconst arr: any[] = [j1, j2.x];\nconst holder: any = arr[process.argv[6] ? 0 : 1];\nconst dst: any = process.argv[3] ? holder : {{}};\nfor (const kk in holder.a) dst[kk] = holder.a[kk];\n{BOX}");
+    let body = format!(
+        "{X}const j1: any = JSON.parse(\"\" + k);\nconst j2: any = JSON.parse(process.argv[5] ?? \"{{}}\");\nj2.x.a.a = X;\nconst arr: any[] = [j1, j2.x];\nconst holder: any = arr[process.argv[6] ? 0 : 1];\nconst dst: any = process.argv[3] ? holder : {{}};\nfor (const kk in holder.a) dst[kk] = holder.a[kk];\n{BOX}"
+    );
     assert!(!witness(SETUP_ARGV, &body).0);
 }
 
@@ -143,7 +149,9 @@ fn an11_keep_two_parses_meet_in_one_array() {
 /// 3.a.iii.2.a: [[Get]] runs the getter) puts `X` into the parsed tree.
 #[test]
 fn an11_keep_object_assign_getter_source() {
-    let body = format!("{X}const j: any = JSON.parse(\"\" + k);\nObject.assign(j.a, {{ get a() {{ return X; }} }});\nconst dst: any = process.argv[3] ? j : {{}};\nfor (const kk in j.a) dst[kk] = j.a[kk];\n{BOX}");
+    let body = format!(
+        "{X}const j: any = JSON.parse(\"\" + k);\nObject.assign(j.a, {{ get a() {{ return X; }} }});\nconst dst: any = process.argv[3] ? j : {{}};\nfor (const kk in j.a) dst[kk] = j.a[kk];\n{BOX}"
+    );
     assert!(!witness(SETUP_ARGV, &body).0);
 }
 
@@ -165,6 +173,8 @@ fn an11_keep_sharp_array_link() {
 /// result into the reviver's holder may replace the link.
 #[test]
 fn an11_keep_reviver_holder() {
-    let body = format!("{X}let hold: any = {{}};\nconst j: any = JSON.parse(\"\" + k, function (this: any, key: any, v: any) {{ if (key === \"\") hold = this[\"\"]; return key === \"a\" ? {{ a: X, f: 0 }} : v; }});\nconst dst: any = process.argv[3] ? hold : {{}};\nfor (const kk in j.a) dst[kk] = j.a[kk];\n{BOX}");
+    let body = format!(
+        "{X}let hold: any = {{}};\nconst j: any = JSON.parse(\"\" + k, function (this: any, key: any, v: any) {{ if (key === \"\") hold = this[\"\"]; return key === \"a\" ? {{ a: X, f: 0 }} : v; }});\nconst dst: any = process.argv[3] ? hold : {{}};\nfor (const kk in j.a) dst[kk] = j.a[kk];\n{BOX}"
+    );
     assert!(!witness(SETUP_ARGV, &body).0);
 }

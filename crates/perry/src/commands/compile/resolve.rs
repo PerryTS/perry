@@ -27,22 +27,22 @@
 //! - `discover_extension_entries`, `compute_module_prefix` —
 //!   supporting helpers.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_hir::ModuleKind;
 use perry_parser::reads::{self, AskPath};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
-use super::types::GeneratedAssetModule;
 use super::CompilationContext;
+use super::types::GeneratedAssetModule;
 #[cfg(test)]
 use super::{NativeBackend, NativeLibraryManifest};
 
 pub(in crate::commands::compile) mod edges;
 mod native_library;
 mod solid;
-pub(super) use solid::{resolve_import_with_context, ResolveScope};
+pub(super) use solid::{ResolveScope, resolve_import_with_context};
 // pub(crate): the `check --check-deps` dependency checker (commands/deps.rs)
 // consults both resolvers so `#` subpath imports and tsconfig-aliased
 // specifiers stop reporting false R003 "not found in node_modules" errors.

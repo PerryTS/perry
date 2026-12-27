@@ -95,8 +95,8 @@
 //! site of its own. That is what keeps the invalidation matrix small enough
 //! to enumerate.
 
-use super::header::{array_elements_ptr, array_gc_header, clean_arr_ptr, clean_arr_ptr_mut};
 use super::ArrayHeader;
+use super::header::{array_elements_ptr, array_gc_header, clean_arr_ptr, clean_arr_ptr_mut};
 use crate::codegen_abi::LayoutWord;
 use crate::gc::GC_ARRAY_ELEMENT_SHAPE;
 use std::cell::RefCell;

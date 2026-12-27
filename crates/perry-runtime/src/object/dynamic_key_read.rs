@@ -155,7 +155,7 @@ enum Prepass {
 ///
 /// [`read_stub_token`]: super::read_stub::read_stub_token
 unsafe fn own_or_absent(obj_box: u64, key_bits: u64) -> Prepass {
-    use super::method_site::read_holder::{dynamic_own_or_absent, DynamicKeyVerdict};
+    use super::method_site::read_holder::{DynamicKeyVerdict, dynamic_own_or_absent};
     if obj_box >> 48 != 0x7FFD || !crate::value::is_string_bits(key_bits) {
         return Prepass::Unknown;
     }

@@ -6,13 +6,13 @@
 
 #[cfg(test)]
 pub(crate) use crate::type_analysis_facts::{
-    hir_inferred_refinable_type_from_facts, hir_inferred_refinable_type_from_locals,
-    hir_inferred_static_type_from_locals, CodegenTypeFacts,
+    CodegenTypeFacts, hir_inferred_refinable_type_from_facts,
+    hir_inferred_refinable_type_from_locals, hir_inferred_static_type_from_locals,
 };
 #[cfg(test)]
-use perry_hir::types::Type as HirType;
-#[cfg(test)]
 use perry_hir::Expr;
+#[cfg(test)]
+use perry_hir::types::Type as HirType;
 
 // Class-field layout / declared-type resolution lives in a sibling module
 // (file-size gate). Re-exported here so existing `type_analysis::*` call

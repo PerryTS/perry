@@ -3,7 +3,7 @@
 //! a process-global fallback name makes otherwise independent module objects
 //! collide at the application link.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::{Expr, Module, Stmt};
 
 fn fallback_ir(module_name: &str) -> String {

@@ -1,6 +1,6 @@
 //! Module compilation entry points and birth-shape prepass.
 use super::{
-    emit_lowered_module, ensure_layout_plan, lower_module, CompileOptions, HirModule, ModuleBirth,
+    CompileOptions, HirModule, ModuleBirth, emit_lowered_module, ensure_layout_plan, lower_module,
 };
 use anyhow::Result;
 

@@ -94,7 +94,7 @@ impl Encoder {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidInput,
                     "not a deflate-family encoder",
-                ))
+                ));
             }
         };
         Ok(Self {
@@ -212,7 +212,7 @@ impl Encoder {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     format!("deflate: {error:?}"),
-                ))
+                ));
             }
         };
         Ok((consumed, written, status))

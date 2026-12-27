@@ -580,5 +580,5 @@ fn a_modules_identity_is_its_nodes_and_which_of_them_share_a_position() {
     assert_eq!(hash, other_hash);
     assert_ne!(identity, other);
     // A node without a source position is not one with a position.
-    assert_ne!(identity, at(&[0, 20, 0]).1 .0);
+    assert_ne!(identity, at(&[0, 20, 0]).1.0);
 }

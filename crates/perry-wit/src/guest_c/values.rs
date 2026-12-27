@@ -1,6 +1,6 @@
 mod discard;
-use super::{literal, Names, Resources};
-use anyhow::{bail, Result};
+use super::{Names, Resources, literal};
+use anyhow::{Result, bail};
 use std::fmt::Write;
 use wit_parser::{Resolve, Type, TypeDefKind};
 
@@ -229,7 +229,10 @@ impl<'a> Emitter<'a> {
                     "perry_component_frame_array(f, (uint32_t){input}.len)"
                 ));
                 let i = self.name();
-                writeln!(self.source, "for (size_t {i} = 0; {i} < {input}.len && !perry_component_frame_failed(f); ++{i}) {{")?;
+                writeln!(
+                    self.source,
+                    "for (size_t {i} = 0; {i} < {input}.len && !perry_component_frame_failed(f); ++{i}) {{"
+                )?;
                 let child = self.lift(*ty, &format!("{input}.ptr[{i}]"))?;
                 writeln!(
                     self.source,
@@ -344,7 +347,10 @@ impl<'a> Emitter<'a> {
             return Ok(());
         }
         if ty == Type::String {
-            writeln!(self.source, "{dst}.len = perry_component_frame_string_len(f, {slot});\n{dst}.ptr = perry_allocate(f, &arena, {dst}.len, 1);\nif (!perry_component_frame_failed(f)) perry_component_frame_string_copy(f, {slot}, {dst}.ptr, {dst}.len);")?;
+            writeln!(
+                self.source,
+                "{dst}.len = perry_component_frame_string_len(f, {slot});\n{dst}.ptr = perry_allocate(f, &arena, {dst}.len, 1);\nif (!perry_component_frame_failed(f)) perry_component_frame_string_copy(f, {slot}, {dst}.ptr, {dst}.len);"
+            )?;
             return Ok(());
         }
         let Type::Id(id) = ty else {
@@ -388,7 +394,11 @@ impl<'a> Emitter<'a> {
                 }
             }
             TypeDefKind::Tuple(tuple) => {
-                writeln!(self.source, "if (perry_component_frame_array_len(f, {slot}) != {}) perry_bad(f, \"WIT tuple length mismatch\");", tuple.types.len())?;
+                writeln!(
+                    self.source,
+                    "if (perry_component_frame_array_len(f, {slot}) != {}) perry_bad(f, \"WIT tuple length mismatch\");",
+                    tuple.types.len()
+                )?;
                 for (i, ty) in tuple.types.iter().enumerate() {
                     let value =
                         self.slot(&format!("perry_component_frame_array_get(f, {slot}, {i})"));
@@ -398,12 +408,21 @@ impl<'a> Emitter<'a> {
             TypeDefKind::List(ty) => {
                 let byte = self.byte(*ty);
                 let length = if byte { "bytes" } else { "array" };
-                writeln!(self.source, "{dst}.len = perry_component_frame_{length}_len(f, {slot});\n{dst}.ptr = perry_allocate(f, &arena, {dst}.len, sizeof(*{dst}.ptr));")?;
+                writeln!(
+                    self.source,
+                    "{dst}.len = perry_component_frame_{length}_len(f, {slot});\n{dst}.ptr = perry_allocate(f, &arena, {dst}.len, sizeof(*{dst}.ptr));"
+                )?;
                 if byte {
-                    writeln!(self.source, "if (!perry_component_frame_failed(f)) perry_component_frame_bytes_copy(f, {slot}, {dst}.ptr, {dst}.len);")?;
+                    writeln!(
+                        self.source,
+                        "if (!perry_component_frame_failed(f)) perry_component_frame_bytes_copy(f, {slot}, {dst}.ptr, {dst}.len);"
+                    )?;
                 } else {
                     let i = self.name();
-                    writeln!(self.source, "for (size_t {i} = 0; {i} < {dst}.len && !perry_component_frame_failed(f); ++{i}) {{")?;
+                    writeln!(
+                        self.source,
+                        "for (size_t {i} = 0; {i} < {dst}.len && !perry_component_frame_failed(f); ++{i}) {{"
+                    )?;
                     let value = self.slot(&format!(
                         "perry_component_frame_array_get(f, {slot}, (uint32_t){i})"
                     ));
@@ -426,10 +445,18 @@ impl<'a> Emitter<'a> {
             TypeDefKind::Flags(flags) => {
                 let len = self.slot(&format!("perry_component_frame_array_len(f, {slot})"));
                 let i = self.name();
-                writeln!(self.source, "{dst} = 0;\nfor (uint32_t {i} = 0; {i} < {len} && !perry_component_frame_failed(f); ++{i}) {{")?;
+                writeln!(
+                    self.source,
+                    "{dst} = 0;\nfor (uint32_t {i} = 0; {i} < {len} && !perry_component_frame_failed(f); ++{i}) {{"
+                )?;
                 let value = self.slot(&format!("perry_component_frame_array_get(f, {slot}, {i})"));
                 for (n, flag) in flags.flags.iter().enumerate() {
-                    writeln!(self.source, "{}if ({}) {{\nif ((uint64_t){dst} & (UINT64_C(1) << {n})) perry_bad(f, \"Duplicate WIT flag\");\n{dst} |= UINT64_C(1) << {n};\n}}", if n == 0 { "" } else { "else " }, self.tag(&value, &flag.name))?;
+                    writeln!(
+                        self.source,
+                        "{}if ({}) {{\nif ((uint64_t){dst} & (UINT64_C(1) << {n})) perry_bad(f, \"Duplicate WIT flag\");\n{dst} |= UINT64_C(1) << {n};\n}}",
+                        if n == 0 { "" } else { "else " },
+                        self.tag(&value, &flag.name)
+                    )?;
                 }
                 if !flags.flags.is_empty() {
                     self.source.push_str("else ");
@@ -468,7 +495,11 @@ impl<'a> Emitter<'a> {
                 )?;
                 let value = self.get(slot, "value");
                 self.lower(*ty, &value, &format!("{dst}.val"))?;
-                writeln!(self.source, "}} else if ({}) {{ {dst}.is_some = false; }}\nelse perry_bad(f, \"Expected a tagged WIT option\");", self.tag(&tag, "none"))?;
+                writeln!(
+                    self.source,
+                    "}} else if ({}) {{ {dst}.is_some = false; }}\nelse perry_bad(f, \"Expected a tagged WIT option\");",
+                    self.tag(&tag, "none")
+                )?;
             }
             TypeDefKind::Result(result) => {
                 let tag = self.get(slot, "tag");

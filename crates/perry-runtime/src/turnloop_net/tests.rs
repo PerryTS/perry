@@ -11,8 +11,8 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use super::sink::{
-    NetCompletion, NET_ACCEPT, NET_CLOSED, NET_CONNECT, NET_DATA, NET_EOF, NET_ERROR, NET_SHUTDOWN,
-    NET_TIMER, NET_WROTE,
+    NET_ACCEPT, NET_CLOSED, NET_CONNECT, NET_DATA, NET_EOF, NET_ERROR, NET_SHUTDOWN, NET_TIMER,
+    NET_WROTE, NetCompletion,
 };
 use super::*;
 
@@ -974,9 +974,11 @@ fn a_write_burst_larger_than_the_operation_table_is_delivered_whole() {
         .last()
         .expect("a final write completion");
     assert_eq!(last.queued, 0, "the queue drained to zero");
-    assert!(events()
-        .iter()
-        .any(|e| e.kind == NET_SHUTDOWN && e.id == client && e.user == 7));
+    assert!(
+        events()
+            .iter()
+            .any(|e| e.kind == NET_SHUTDOWN && e.id == client && e.user == 7)
+    );
     assert!(
         !events().iter().any(|e| e.kind == NET_ERROR),
         "no write may fail: {:?}",

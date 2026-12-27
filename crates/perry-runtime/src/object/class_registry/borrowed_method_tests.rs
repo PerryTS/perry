@@ -1,7 +1,7 @@
 //! The evaluation a borrowed method names, and the frame an accessor body gets.
 
 use super::borrowed_method::*;
-use super::declarations::{js_register_class_declaration, ClassDeclaration};
+use super::declarations::{ClassDeclaration, js_register_class_declaration};
 use super::evaluation_heritage::{active_class_evaluation_value, push_active_class_evaluation};
 use std::sync::atomic::Ordering;
 

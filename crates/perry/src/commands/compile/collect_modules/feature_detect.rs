@@ -26,8 +26,8 @@ mod construct_only_tests;
 mod pruning_tests;
 
 use super::crypto_ns::module_uses_global_crypto_namespace;
-use crate::commands::compile::pass_results::{PassResult, PassResults};
 use crate::commands::compile::CompilationContext;
+use crate::commands::compile::pass_results::{PassResult, PassResults};
 use anyhow::Result;
 use computed_members::Producers;
 pub(crate) use module_features::ModuleFeatures;
@@ -140,7 +140,7 @@ fn intrinsic_view(module: &perry_hir::Module) -> Option<perry_hir::Module> {
         match expr {
             perry_hir::Expr::NamespacePatched(_) => return true,
             perry_hir::Expr::Closure { body, .. } if stmts_any_expr(body, &mut pair) => {
-                return true
+                return true;
             }
             _ => {}
         }

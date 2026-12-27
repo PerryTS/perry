@@ -2,7 +2,7 @@
 //! TLS before the secureConnection listener hands the socket to HTTP.
 use super::server::{object, object_handle, with_base_server, with_base_server_mut};
 use perry_ext_net::native_transport as net;
-use perry_ext_net::{own_options, throw_option_error, ServerOptions, ServerTls};
+use perry_ext_net::{ServerOptions, ServerTls, own_options, throw_option_error};
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
 use std::sync::Arc;
 

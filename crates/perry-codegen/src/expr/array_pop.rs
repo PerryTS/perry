@@ -28,9 +28,9 @@
 //! length word is an `i32`), so it owes no write barrier. An empty array takes
 //! the call (it answers `undefined`, and that arm is the runtime's to keep
 //! fast).
-use crate::types::{DOUBLE, I1, I16, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I16, I32, I64};
 
-use super::{unbox_to_i64, FnCtx};
+use super::{FnCtx, unbox_to_i64};
 
 /// `FROZEN | SEALED | NO_EXTEND` in the GcHeader's `_reserved` word (0x007) —
 /// the same mask `js_array_pop_f64` tests. Element descriptors (a

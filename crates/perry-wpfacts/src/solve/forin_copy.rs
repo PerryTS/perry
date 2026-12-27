@@ -204,7 +204,7 @@ impl Model {
         toks: crate::delta::Tokens<'_>,
         prim: u16,
     ) {
-        use crate::builtins::{members, Family};
+        use crate::builtins::{Family, members};
         let non_null = prim & !(prim::NULL | prim::UNDEF);
         if non_null != 0 {
             self.copy_chain_keys(o, site, None, non_null, members::prim_families(non_null));

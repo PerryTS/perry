@@ -514,7 +514,7 @@ pub unsafe extern "C" fn napi_get_all_property_names(
             output_index = match output_index.checked_add(1) {
                 Some(index) => index,
                 None => {
-                    return set_status(env, NapiStatus::GenericFailure, "too many property names")
+                    return set_status(env, NapiStatus::GenericFailure, "too many property names");
                 }
             };
         }

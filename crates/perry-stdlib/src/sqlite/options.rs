@@ -1,12 +1,12 @@
 use super::*;
 pub(crate) use crate::common::string_from_header_lossy as string_from_header;
 use perry_runtime::{
-    closure::{is_closure_ptr, ClosureHeader},
+    JSValue, ObjectHeader, StringHeader,
+    closure::{ClosureHeader, is_closure_ptr},
     gc::RuntimeHandleScope,
-    js_get_string_pointer_unified, js_object_get_field_by_name, js_string_from_bytes, JSValue,
-    ObjectHeader, StringHeader,
+    js_get_string_pointer_unified, js_object_get_field_by_name, js_string_from_bytes,
 };
-use rusqlite::{ffi, limits::Limit, Connection};
+use rusqlite::{Connection, ffi, limits::Limit};
 use std::ffi::{CStr, CString};
 
 pub(crate) fn undefined_f64() -> f64 {

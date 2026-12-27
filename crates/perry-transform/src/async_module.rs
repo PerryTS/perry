@@ -1,5 +1,5 @@
 //! Keep module bindings global while giving its TLA body the async function CPS path.
-use perry_hir::{types::Type, Expr, Function, Module, Stmt};
+use perry_hir::{Expr, Function, Module, Stmt, types::Type};
 
 pub fn lower_async_module_body(module: &mut Module) {
     if !module.has_top_level_await || module.async_init_function.is_some() {
@@ -127,10 +127,15 @@ mod tests {
         let mut declarations = Vec::new();
         lift_bindings(&mut body, &mut declarations);
         assert_eq!(declarations.len(), 4);
-        assert!(declarations
-            .iter()
-            .all(|d| matches!(d, Stmt::Let { init: None, .. })));
-        let [Stmt::Expr(Expr::LocalSet(1, seven)), Stmt::Try { body, finally, .. }] = &body[..]
+        assert!(
+            declarations
+                .iter()
+                .all(|d| matches!(d, Stmt::Let { init: None, .. }))
+        );
+        let [
+            Stmt::Expr(Expr::LocalSet(1, seven)),
+            Stmt::Try { body, finally, .. },
+        ] = &body[..]
         else {
             panic!("{body:?}");
         };

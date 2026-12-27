@@ -1,7 +1,7 @@
 //! Shape-authorized direct calls of compiled class accessors.
 //! The shared guard consumes immutable receiver/holder candidates; misses use
 //! ordinary property semantics. There is no site cache or accessor-pair load.
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 use crate::types::{DOUBLE, I32, I64};
 use anyhow::Result;
 use perry_hir::Expr;

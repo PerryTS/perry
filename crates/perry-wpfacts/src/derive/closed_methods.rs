@@ -1,10 +1,10 @@
 //! The calls a dispatch on the receiver's class alone may answer.
 
 use super::absence::instance_absent;
-use super::{lookup_holders, TemplateFacts};
+use super::{TemplateFacts, lookup_holders};
+use crate::r#gen::Gen;
 use crate::model::*;
 use crate::pts::FxHashMap;
-use crate::r#gen::Gen;
 
 /// Does every receiver of a call of `key` resolve it to the one method its class
 /// or an ancestor declares under that name (`SiteFacts::closed_methods`)?

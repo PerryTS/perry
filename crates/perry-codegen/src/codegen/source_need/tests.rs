@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::flow::{category_mask, Category, Class3, Ent, Need, Reason};
+use super::flow::{Category, Class3, Ent, Need, Reason, category_mask};
 use perry_hir::Module;
 
 fn lower(src: &str, name: &str) -> Module {
@@ -223,7 +223,9 @@ fn a_parent_class_is_reachable_from_its_subclass() {
 
 #[test]
 fn a_fresh_class_evaluation_carries_its_template() {
-    let (m, need) = run("function K() {} function f() { class K {} return K; } const a: any = f(), b: any = f(); console.log(String(a), K());");
+    let (m, need) = run(
+        "function K() {} function f() { class K {} return K; } const a: any = f(), b: any = f(); console.log(String(a), K());",
+    );
     let e = Ent::Class(0, class_id(&m, "K"));
     assert_eq!(strict(&need, e), Class3::MayStringify);
     if cfg!(feature = "native-frontend-host") {
@@ -311,9 +313,10 @@ fn a_dynamic_import_without_known_targets_publishes_every_namespace() {
         class_of(&need, e, Reason::Export.bit()),
         Class3::MayStringify
     );
-    assert!(need
-        .reasons(need.entity(e).unwrap())
-        .contains(&"namespace-object"));
+    assert!(
+        need.reasons(need.entity(e).unwrap())
+            .contains(&"namespace-object")
+    );
 }
 
 #[test]

@@ -80,17 +80,18 @@ fn wasi_http_requires_opt_in_and_exact_tcp_dns_address_grants() {
                 host.call("", "run", &[authority.into()]).unwrap(),
                 Some(expected.into())
             );
-            assert!(host
-                .live
-                .as_ref()
-                .unwrap()
-                .store
-                .data()
-                .wasi
-                .as_ref()
-                .unwrap()
-                .table
-                .is_empty());
+            assert!(
+                host.live
+                    .as_ref()
+                    .unwrap()
+                    .store
+                    .data()
+                    .wasi
+                    .as_ref()
+                    .unwrap()
+                    .table
+                    .is_empty()
+            );
             host.dispose().unwrap();
         }
         listener.set_nonblocking(true).unwrap();
@@ -141,17 +142,18 @@ fn wasi_http_requires_opt_in_and_exact_tcp_dns_address_grants() {
                 .unwrap(),
             Some(202.into())
         );
-        assert!(host
-            .live
-            .as_ref()
-            .unwrap()
-            .store
-            .data()
-            .wasi
-            .as_ref()
-            .unwrap()
-            .table
-            .is_empty());
+        assert!(
+            host.live
+                .as_ref()
+                .unwrap()
+                .store
+                .data()
+                .wasi
+                .as_ref()
+                .unwrap()
+                .table
+                .is_empty()
+        );
         host.dispose().unwrap();
         peer.join().unwrap();
         done.send(()).unwrap();

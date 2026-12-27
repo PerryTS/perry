@@ -8,9 +8,9 @@ use super::perex_runtime::{self as host, EngineError};
 use super::{RegExpData, RegExpHeader};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::string::StringHeader;
-use crate::value::{js_nanbox_pointer, js_nanbox_string, JSValue};
-use perex::binding::BoundSubject;
+use crate::value::{JSValue, js_nanbox_pointer, js_nanbox_string};
 use perex::Budget;
+use perex::binding::BoundSubject;
 
 fn string<'s>(scope: &'s RuntimeHandleScope, value: &RuntimeHandle<'_>) -> RuntimeHandle<'s> {
     let text = if JSValue::from_bits(value.get_nanbox_f64().to_bits()).is_undefined() {

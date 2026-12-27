@@ -1,13 +1,13 @@
 use super::*;
-use crate::p3::tests::{with_store, State};
+use crate::p3::tests::{State, with_store};
 use crate::pipe::{MemoryInputPipe, MemoryOutputPipe};
 use futures_lite::future::block_on;
 use std::{
     pin::Pin,
     task::{Context, Poll},
 };
-use wasmtime::component::{Accessor, FutureConsumer, Source};
 use wasmtime::StoreContextMut;
+use wasmtime::component::{Accessor, FutureConsumer, Source};
 
 type Outcome = Result<(), ErrorCode>;
 struct Receive(Option<oneshot::Sender<Outcome>>);

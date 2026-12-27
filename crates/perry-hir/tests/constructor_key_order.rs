@@ -21,10 +21,12 @@ fn constructor_stores_do_not_declare_fields() {
         ["declared"]
     );
     let child = module.classes.iter().find(|c| c.name == "Child").unwrap();
-    assert!(child
-        .fields
-        .iter()
-        .all(|f| f.origin == perry_hir::ClassFieldOrigin::ConstructorStore));
+    assert!(
+        child
+            .fields
+            .iter()
+            .all(|f| f.origin == perry_hir::ClassFieldOrigin::ConstructorStore)
+    );
     assert_eq!(child.fields[0].name, "child");
     let reserved: Vec<_> = cell
         .fields

@@ -1,4 +1,4 @@
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::Module;
 
 fn empty_opts() -> CompileOptions {

@@ -7,7 +7,7 @@
 use super::combinators::make_resolving_functions;
 use super::js_promise_new;
 use crate::closure::ClosureHeader;
-use crate::value::{js_nanbox_pointer, JSValue};
+use crate::value::{JSValue, js_nanbox_pointer};
 
 fn string_content(value: f64) -> Option<String> {
     let jv = JSValue::from_bits(value.to_bits());

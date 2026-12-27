@@ -995,8 +995,8 @@ pub(crate) fn typed_array_uint8_intrinsic_prototype_value() -> f64 {
 
 /// Shared typed native accessors keep exact declared receiver/body signatures.
 #[cfg(feature = "native-host-objects")]
-pub(crate) fn native_binary_accessors(
-) -> [(u32, &'static str, &'static crate::closure::JsFunctionInfo); 9] {
+pub(crate) fn native_binary_accessors()
+-> [(u32, &'static str, &'static crate::closure::JsFunctionInfo); 9] {
     const FLAGS: u32 =
         crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
     [

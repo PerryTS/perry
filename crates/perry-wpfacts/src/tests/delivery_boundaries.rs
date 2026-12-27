@@ -1,5 +1,5 @@
 //! Saved solver dumps cover every node, not just proven sites.
-use crate::model::{prim, Model, TokKind};
+use crate::model::{Model, TokKind, prim};
 use std::cell::RefCell;
 thread_local! {
     static DUMPS: RefCell<Option<String>> = const { RefCell::new(None) };

@@ -376,8 +376,8 @@ pub(crate) fn install_dataview_proto_methods(proto_obj: *mut ObjectHeader) {
 /// realm (binary factory kind 3), as `(name, info)`. One static info per
 /// getter: the host binary intrinsics authenticate calls by these pointers.
 #[cfg(feature = "native-host-objects")]
-pub(crate) fn native_dataview_accessors(
-) -> [(&'static str, &'static crate::closure::JsFunctionInfo); 3] {
+pub(crate) fn native_dataview_accessors()
+-> [(&'static str, &'static crate::closure::JsFunctionInfo); 3] {
     const FLAGS: u32 =
         crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
     unsafe {
@@ -393,8 +393,8 @@ pub(crate) fn native_dataview_accessors(
 /// `(name, spec length, info)`: get* take `(byteOffset, ...rest)`, set* take
 /// `(byteOffset, value, ...rest)`; `littleEndian` is the first rest element.
 #[cfg(feature = "native-host-objects")]
-pub(crate) fn native_dataview_methods(
-) -> [(&'static str, u32, &'static crate::closure::JsFunctionInfo); 22] {
+pub(crate) fn native_dataview_methods()
+-> [(&'static str, u32, &'static crate::closure::JsFunctionInfo); 22] {
     use crate::closure::{FN_BUILTIN, FN_NON_CONSTRUCTOR, FN_STRICT};
     macro_rules! get {
         ($name:literal, $f:ident) => {

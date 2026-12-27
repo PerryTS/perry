@@ -1282,7 +1282,7 @@ mod tests {
 
     #[test]
     fn young_survivors_do_not_raise_the_trace_trigger() {
-        use crate::handle_lifecycle::{trace_trigger_for_tests, MIN_TRIGGER};
+        use crate::handle_lifecycle::{MIN_TRIGGER, trace_trigger_for_tests};
         let _serial = recycle_serial();
         collect_unobserved();
         let ids: Vec<Handle> = (0..3 * MIN_TRIGGER)

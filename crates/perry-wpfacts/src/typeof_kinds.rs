@@ -42,7 +42,7 @@
 //! (`PERRY_VERIFY_FACTS=1`) compares the tag test with the classifier at
 //! each consuming site.
 
-use crate::model::{prim, Model, NodeId, TmplKind, TokKind, TOP};
+use crate::model::{Model, NodeId, TOP, TmplKind, TokKind, prim};
 
 /// `PERRY_FACTS_TYPEOF_KINDS=0` turns the fact off.
 pub fn enabled() -> bool {

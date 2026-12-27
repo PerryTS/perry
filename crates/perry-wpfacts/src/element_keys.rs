@@ -30,9 +30,9 @@
 //! non-negative; the check-mode witness at the site (`perry-codegen`
 //! `expr::index_key::witness_sign`) must catch it.
 
-use crate::bindings::{number_range, ModuleBindings};
-use crate::model::{Key, NodeId};
+use crate::bindings::{ModuleBindings, number_range};
 use crate::r#gen::Gen;
+use crate::model::{Key, NodeId};
 
 /// The key interval of one copy: a canonical index literal, or the key
 /// node's integer interval.

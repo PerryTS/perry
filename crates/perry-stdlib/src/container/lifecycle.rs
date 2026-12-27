@@ -5,8 +5,8 @@ pub use types::{
     ContainerSpec, ImageInfo, ListOrDict,
 };
 
-pub use backend::{detect_backend, ContainerBackend};
-use perry_runtime::{js_promise_new_cross_thread, Promise, StringHeader};
+pub use backend::{ContainerBackend, detect_backend};
+use perry_runtime::{Promise, StringHeader, js_promise_new_cross_thread};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::OnceLock;
@@ -257,7 +257,7 @@ pub unsafe extern "C" fn js_container_downByProject(
     crate::container::executor::spawn_for_promise_deferred(
         promise as *mut u8,
         async move {
-            use perry_container_compose::compose::{down_by_project, CleanupOptions};
+            use perry_container_compose::compose::{CleanupOptions, down_by_project};
             let opts = parse_cleanup_options(&opts_json);
             let backend = get_global_backend().await.map_err(|e| e.to_string())?;
             let report = down_by_project(backend.as_ref(), &project, &opts).await;
@@ -289,7 +289,7 @@ pub unsafe extern "C" fn js_container_downAll(opts_ptr: *const StringHeader) -> 
     crate::container::executor::spawn_for_promise_deferred(
         promise as *mut u8,
         async move {
-            use perry_container_compose::compose::{down_all, CleanupOptions};
+            use perry_container_compose::compose::{CleanupOptions, down_all};
             let opts = parse_cleanup_options(&opts_json);
             let backend = get_global_backend().await.map_err(|e| e.to_string())?;
             let report = down_all(backend.as_ref(), &opts).await;

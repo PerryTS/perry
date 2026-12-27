@@ -143,23 +143,74 @@ fn function_body<'m>(module: &'m crate::Module, name: &str) -> &'m crate::Functi
 #[test]
 fn every_var_declarator_binds_the_one_function_binding() {
     let cases = [
-        ("j", "function f(a) { let s = 0; for (let r = 0; r < 3; r++) { s = s + (j ?? 0); for (var j = 0.5; j < 2; j++) {} } return s; }"),
-        ("v", "function f(a) { let s = 0; for (let r = 0; r < 3; r++) { s = s + (v ?? 0); for (var v of a) {} } return s; }"),
-        ("p", "function f(a) { let s = ''; for (let r = 0; r < 3; r++) { s = s + (p ?? '-'); for (var p in a) {} } return s; }"),
-        ("x", "function f(a) { let s = 0; for (let r = 0; r < a.length; r++) { s = s + (x ?? 0); for (var x = a[r]; x < 0; x++) {} } return s; }"),
-        ("x", "function f(a) { let s = 0; s = s + (x ?? 0); for (let k = 0; k < a.length; k++) { var x = a[k]; } return s + (x ?? 0); }"),
-        ("c", "function f(xs) { let s = 0; for (let r = 0; r < 2; r++) { s = s + (c ?? 0); for (var { a, b: [c] } of xs) {} } return s + c; }"),
-        ("y", "function f(z) { const g = () => y; if (z) { var [x, ...y] = z; } return g(); }"),
-        ("p", "function f(c, o) { var p = 1; if (c) { var { p } = o; } return p; }"),
-        ("p", "function f(c, o) { if (c) { var { p = 2 } = o; } var p = 1; return p; }"),
-        ("p", "function f(o) { for (var { p } = o, i = 0; i < 1; i++) {} return p; }"),
-        ("k", "function f() { const fs = []; for (let r = 0; r < 3; r++) { fs.push(() => k); for (var k = r; k < r + 1; k++) {} } return fs; }"),
-        ("w", "function f(i) { switch (i) { case 1: { var w = 1; break; } default: var w = 2; } return w; }"),
-        ("t", "function f() { try { var t = 1; } catch (e) { var t = 2; } finally { var t = 3; } return t; }"),
-        ("q", "function f() { lab: { for (const z of [1]) { var q = z; break lab; } } return q; }"),
-        ("j", "function* f(n) { for (let r = 0; r < n; r++) { yield j; for (var j = 5; j < 6; j++) {} } return j; }"),
-        ("j", "async function f(n) { for (let r = 0; r < n; r++) { await null; for (var j = 2; j < 3; j++) {} } return j; }"),
-        ("u", "function f() { for (let r = 0; r < 2; r++) { for (var u of (function* () { yield 1; })()) {} } return u; }"),
+        (
+            "j",
+            "function f(a) { let s = 0; for (let r = 0; r < 3; r++) { s = s + (j ?? 0); for (var j = 0.5; j < 2; j++) {} } return s; }",
+        ),
+        (
+            "v",
+            "function f(a) { let s = 0; for (let r = 0; r < 3; r++) { s = s + (v ?? 0); for (var v of a) {} } return s; }",
+        ),
+        (
+            "p",
+            "function f(a) { let s = ''; for (let r = 0; r < 3; r++) { s = s + (p ?? '-'); for (var p in a) {} } return s; }",
+        ),
+        (
+            "x",
+            "function f(a) { let s = 0; for (let r = 0; r < a.length; r++) { s = s + (x ?? 0); for (var x = a[r]; x < 0; x++) {} } return s; }",
+        ),
+        (
+            "x",
+            "function f(a) { let s = 0; s = s + (x ?? 0); for (let k = 0; k < a.length; k++) { var x = a[k]; } return s + (x ?? 0); }",
+        ),
+        (
+            "c",
+            "function f(xs) { let s = 0; for (let r = 0; r < 2; r++) { s = s + (c ?? 0); for (var { a, b: [c] } of xs) {} } return s + c; }",
+        ),
+        (
+            "y",
+            "function f(z) { const g = () => y; if (z) { var [x, ...y] = z; } return g(); }",
+        ),
+        (
+            "p",
+            "function f(c, o) { var p = 1; if (c) { var { p } = o; } return p; }",
+        ),
+        (
+            "p",
+            "function f(c, o) { if (c) { var { p = 2 } = o; } var p = 1; return p; }",
+        ),
+        (
+            "p",
+            "function f(o) { for (var { p } = o, i = 0; i < 1; i++) {} return p; }",
+        ),
+        (
+            "k",
+            "function f() { const fs = []; for (let r = 0; r < 3; r++) { fs.push(() => k); for (var k = r; k < r + 1; k++) {} } return fs; }",
+        ),
+        (
+            "w",
+            "function f(i) { switch (i) { case 1: { var w = 1; break; } default: var w = 2; } return w; }",
+        ),
+        (
+            "t",
+            "function f() { try { var t = 1; } catch (e) { var t = 2; } finally { var t = 3; } return t; }",
+        ),
+        (
+            "q",
+            "function f() { lab: { for (const z of [1]) { var q = z; break lab; } } return q; }",
+        ),
+        (
+            "j",
+            "function* f(n) { for (let r = 0; r < n; r++) { yield j; for (var j = 5; j < 6; j++) {} } return j; }",
+        ),
+        (
+            "j",
+            "async function f(n) { for (let r = 0; r < n; r++) { await null; for (var j = 2; j < 3; j++) {} } return j; }",
+        ),
+        (
+            "u",
+            "function f() { for (let r = 0; r < 2; r++) { for (var u of (function* () { yield 1; })()) {} } return u; }",
+        ),
     ];
     for (name, src) in cases {
         let module = lower(src);
@@ -553,10 +604,12 @@ fn a_generator_only_its_own_body_and_later_statements_read_keeps_its_function() 
     let module = lower(
         "function test() { function* gen(n) { if (n) yield* gen(n - 1); } return [...gen(3)]; }",
     );
-    assert!(module
-        .functions
-        .iter()
-        .any(|f| f.name == "gen" && f.is_generator));
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|f| f.name == "gen" && f.is_generator)
+    );
 }
 
 #[test]
@@ -591,10 +644,12 @@ fn a_generator_called_early_captures_the_dead_zone_cell_of_a_later_let() {
             _ => None,
         })
         .unwrap();
-    assert!(function
-        .body
-        .iter()
-        .any(|s| matches!(s, Stmt::PreallocateTdzBoxes(ids) if ids.contains(&held))));
+    assert!(
+        function
+            .body
+            .iter()
+            .any(|s| matches!(s, Stmt::PreallocateTdzBoxes(ids) if ids.contains(&held)))
+    );
     assert!(function.body.iter().any(|s| matches!(s,
         Stmt::Let { name, init: Some(Expr::Closure { captures, .. }), .. }
             if name == "gen" && captures.contains(&held)

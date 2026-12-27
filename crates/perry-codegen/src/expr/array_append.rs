@@ -6,7 +6,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use super::FnCtx;
-use crate::types::{DOUBLE, I1, I16, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I16, I32, I64};
 
 #[cfg(test)]
 #[path = "array_append_tests.rs"]

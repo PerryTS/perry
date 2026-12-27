@@ -6,10 +6,10 @@ use std::ptr;
 
 #[path = "push_pop/growth.rs"]
 mod growth;
-use growth::initialize_growth_slack;
-pub(super) use growth::install_array_growth_forwarding_with;
 #[cfg(test)]
 pub(crate) use growth::GrowInPlaceTestGuard;
+use growth::initialize_growth_slack;
+pub(super) use growth::install_array_growth_forwarding_with;
 
 #[path = "push_pop/guards.rs"]
 mod guards;

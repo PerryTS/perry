@@ -95,8 +95,8 @@ pub struct SetStoreHeader<I, C> {
     pub compaction: Option<C>,
 }
 
-use alloc::{boxed::Box, vec};
 use SetIndexBucket as Bucket;
+use alloc::{boxed::Box, vec};
 const EMPTY: u32 = SET_INDEX_EMPTY;
 const DELETED: u32 = SET_INDEX_DELETED;
 const EMPTY_BUCKET: Bucket = SET_INDEX_EMPTY_BUCKET;

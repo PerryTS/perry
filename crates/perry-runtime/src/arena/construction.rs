@@ -93,7 +93,7 @@ impl ConstructionBatch {
     /// Only JSON cell types are admitted: Map needs an exact-start bitmap.
     #[inline]
     pub(crate) unsafe fn try_alloc(&mut self, size: usize, obj_type: u8) -> *mut u8 {
-        use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_HEADER_SIZE};
+        use crate::gc::{GC_FLAG_ARENA, GC_HEADER_SIZE, GcHeader};
         debug_assert!(matches!(
             obj_type,
             crate::gc_object_type_pat!() | crate::gc_array_type_pat!() | crate::gc::GC_TYPE_STRING

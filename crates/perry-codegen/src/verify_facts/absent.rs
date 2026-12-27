@@ -3,7 +3,7 @@
 //! instance or on its prototype chain, so the read is the constant
 //! `undefined` and nothing else of it is left in the code to check.
 
-use super::{check, covered, enabled, site_arg, tick, Fact};
+use super::{Fact, check, covered, enabled, site_arg, tick};
 use crate::expr::FnCtx;
 use crate::types::{DOUBLE, I32, I64};
 

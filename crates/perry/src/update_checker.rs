@@ -4,7 +4,7 @@
 //! Runs non-blocking background checks on CLI invocation.
 
 use crate::terminal_progress::{HumanBytes, HumanDuration, ProgressBar};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -868,9 +868,9 @@ pub fn perform_self_update(output: UpdateOutput) -> Result<()> {
                             }
                             Err(error) => {
                                 last_err = Some(format!(
-                                "{}: update server returned an invalid release version: {error}",
-                                url
-                            ));
+                                    "{}: update server returned an invalid release version: {error}",
+                                    url
+                                ));
                             }
                         }
                     }
@@ -1214,7 +1214,7 @@ fn replace_path(source: &std::path::Path, target: &std::path::Path) -> std::io::
     {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Storage::FileSystem::{
-            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+            MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
         };
         let mut source_wide: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
         let mut target_wide: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -1264,7 +1264,7 @@ fn run_windows_update_helper(
 ) -> Result<()> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
-    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, INFINITE};
+    use windows_sys::Win32::System::Threading::{INFINITE, OpenProcess, WaitForSingleObject};
     let process = unsafe { OpenProcess(SYNCHRONIZE, 0, parent_pid) };
     if process.is_null() {
         bail!(
@@ -1425,7 +1425,20 @@ fn transactional_install(
     for (target, staged) in &prepared {
         if let Err(error) = injected_install_failure(2).and_then(|_| replace_path(staged, target)) {
             let rollback = rollback_install(&journal);
-            return match rollback { Ok(()) => Err(error).with_context(|| format!("failed to install {}; restored previous version", target.display())), Err(rollback_error) => Err(anyhow::anyhow!("failed to install {}: {}; rollback also failed; recovery will run on next launch: {}", target.display(), error, rollback_error)), };
+            return match rollback {
+                Ok(()) => Err(error).with_context(|| {
+                    format!(
+                        "failed to install {}; restored previous version",
+                        target.display()
+                    )
+                }),
+                Err(rollback_error) => Err(anyhow::anyhow!(
+                    "failed to install {}: {}; rollback also failed; recovery will run on next launch: {}",
+                    target.display(),
+                    error,
+                    rollback_error
+                )),
+            };
         }
     }
     #[cfg(unix)]

@@ -43,7 +43,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::sync::{Mutex, OnceLock};
 
-use perry_ffi::{read_string, JsString, StringHeader};
+use perry_ffi::{JsString, StringHeader, read_string};
 use printpdf::{
     BuiltinFont, Color, Line, LinePoint, Op, PdfDocument, PdfFontHandle, PdfPage, PdfSaveOptions,
     PdfWarnMsg, Point, Pt, Rgb, TextItem,

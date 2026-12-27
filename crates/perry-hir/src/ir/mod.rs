@@ -31,6 +31,12 @@ mod widget;
 
 // ---- constants.rs ----
 pub use constants::{
+    ClassId, EnumId, EnvDefine, InterfaceId, ModuleInitKind, ModuleKind, NATIVE_MODULES,
+    NODE_BUILTIN_MODULES, PosixCredentialKind, TYPED_ARRAY_KIND_BIGINT64,
+    TYPED_ARRAY_KIND_BIGUINT64, TYPED_ARRAY_KIND_FLOAT16, TYPED_ARRAY_KIND_FLOAT32,
+    TYPED_ARRAY_KIND_FLOAT64, TYPED_ARRAY_KIND_INT8, TYPED_ARRAY_KIND_INT16,
+    TYPED_ARRAY_KIND_INT32, TYPED_ARRAY_KIND_UINT8, TYPED_ARRAY_KIND_UINT8_CLAMPED,
+    TYPED_ARRAY_KIND_UINT16, TYPED_ARRAY_KIND_UINT32, TypeAliasId,
     clear_allow_dynamic_stdlib_packages, clear_compile_packages_override,
     clear_current_module_source, clear_env_defines, clear_precompile_state,
     current_module_function_location, current_module_has_allow_dynamic_at, current_module_line_at,
@@ -41,12 +47,7 @@ pub use constants::{
     precompile_capture_enabled, precompile_result_at, refuse_dynamic_stdlib_dispatch_enabled,
     requires_stdlib, set_allow_dynamic_stdlib_packages, set_compile_packages_override,
     set_current_module_source, set_env_defines, set_precompile_capture, set_precompile_results,
-    set_refuse_dynamic_stdlib_dispatch, typed_array_kind_for_name, ClassId, EnumId, EnvDefine,
-    InterfaceId, ModuleInitKind, ModuleKind, PosixCredentialKind, TypeAliasId, NATIVE_MODULES,
-    NODE_BUILTIN_MODULES, TYPED_ARRAY_KIND_BIGINT64, TYPED_ARRAY_KIND_BIGUINT64,
-    TYPED_ARRAY_KIND_FLOAT16, TYPED_ARRAY_KIND_FLOAT32, TYPED_ARRAY_KIND_FLOAT64,
-    TYPED_ARRAY_KIND_INT16, TYPED_ARRAY_KIND_INT32, TYPED_ARRAY_KIND_INT8, TYPED_ARRAY_KIND_UINT16,
-    TYPED_ARRAY_KIND_UINT32, TYPED_ARRAY_KIND_UINT8, TYPED_ARRAY_KIND_UINT8_CLAMPED,
+    set_refuse_dynamic_stdlib_dispatch, typed_array_kind_for_name,
 };
 pub use constants::{is_bare_prefix_only_builtin, is_native_module_specifier};
 // Its own statement so adding it did not reflow the list above (#10894).
@@ -57,15 +58,15 @@ pub use constants::{
 
 // ---- module.rs ----
 pub use module::{
-    program_is_cjs_closed, BrowserCodeType, ClassFamilySyntax, FunctionSourceMetadata,
-    LocalSourceSpan, Module, NativeModuleFacts,
+    BrowserCodeType, ClassFamilySyntax, FunctionSourceMetadata, LocalSourceSpan, Module,
+    NativeModuleFacts, program_is_cjs_closed,
 };
 pub use source_text::SourceText;
 
 // ---- tool.rs ----
 pub use tool::{
-    tool_json_type, tool_result_nullable, tools_manifest, tools_markdown, tools_mcp_schema,
-    ToolDecl, ToolParam, APPLE_SEARCH_SCHEMA, TOOL_GENERATED_KEYS,
+    APPLE_SEARCH_SCHEMA, TOOL_GENERATED_KEYS, ToolDecl, ToolParam, tool_json_type,
+    tool_result_nullable, tools_manifest, tools_markdown, tools_mcp_schema,
 };
 
 // ---- widget.rs ----
@@ -78,12 +79,12 @@ pub use widget::{
 
 // ---- decl.rs ----
 pub use decl::{
-    is_cjs_record_export, native_parent_holder, ArgumentsObjectMeta, Class, ClassComputedMember,
-    ClassComputedMemberKind, ClassField, ClassFieldOrigin, Decorator, Enum, EnumMember, EnumValue,
-    Export, Function, Global, Import, ImportSpecifier, Interface, InterfaceMethod,
-    InterfaceProperty, Param, TypeAlias, TypeAugmentation, TypeExport, WebStreamBase,
-    ARRAY_PATTERN_PARAM_PREFIX, CJS_RECORD_EXPORT, DECLARED_KEYS_CLASS_PREFIX,
-    DECLARED_KEYS_OBJECT_CLASS_PREFIX, OBJECT_PATTERN_PARAM_PREFIX,
+    ARRAY_PATTERN_PARAM_PREFIX, ArgumentsObjectMeta, CJS_RECORD_EXPORT, Class, ClassComputedMember,
+    ClassComputedMemberKind, ClassField, ClassFieldOrigin, DECLARED_KEYS_CLASS_PREFIX,
+    DECLARED_KEYS_OBJECT_CLASS_PREFIX, Decorator, Enum, EnumMember, EnumValue, Export, Function,
+    Global, Import, ImportSpecifier, Interface, InterfaceMethod, InterfaceProperty,
+    OBJECT_PATTERN_PARAM_PREFIX, Param, TypeAlias, TypeAugmentation, TypeExport, WebStreamBase,
+    is_cjs_record_export, native_parent_holder,
 };
 
 // ---- stmt.rs ----

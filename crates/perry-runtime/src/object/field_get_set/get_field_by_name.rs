@@ -552,7 +552,7 @@ pub(crate) fn get_field_by_name_after_site_miss(
     // reading its ordinary backing would skip the live outer and its policy:
     // the settled read declines a NativeHost shape, and the host's Get answers
     // at the head of `get_field_by_name_past_data_probe`.
-    use super::super::native_get::{try_settled_get_by_name, NamedRead};
+    use super::super::native_get::{NamedRead, try_settled_get_by_name};
     match unsafe { try_settled_get_by_name(obj, key) } {
         Some(NamedRead::Value(value)) => return value,
         Some(NamedRead::InstanceAccessor { holder, position }) => unsafe {

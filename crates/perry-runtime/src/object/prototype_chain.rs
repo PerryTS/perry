@@ -1232,10 +1232,10 @@ mod tests {
         object_link_class_default_prototype(class_default as usize, crate::value::TAG_NULL);
         // The prototype is a shape fact, and a link records no flag: the
         // receiver needs no meta record at all.
-        assert!(unsafe {
-            crate::meta_read!(crate::meta_obj_runtime_born!(class_default as *mut _))
-        }
-        .is_null());
+        assert!(
+            unsafe { crate::meta_read!(crate::meta_obj_runtime_born!(class_default as *mut _)) }
+                .is_null()
+        );
         assert_eq!(
             object_static_prototype(class_default as usize),
             Some(crate::value::TAG_NULL)

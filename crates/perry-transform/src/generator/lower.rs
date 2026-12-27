@@ -17,9 +17,9 @@ mod yield_await;
 // `use super::*`) reference. Globs do not propagate transitively in this
 // repo, so spell every cross-module symbol explicitly.
 pub(crate) use abrupt::{
-    build_abrupt_routing, build_completion_resume_stmts, build_finally_run_stmts,
-    build_return_resume_stmts, build_throw_routing, build_yield_star_return_routes,
-    build_yield_star_throw_routes, wrap_dispatch_loop, PendingCompletion,
+    PendingCompletion, build_abrupt_routing, build_completion_resume_stmts,
+    build_finally_run_stmts, build_return_resume_stmts, build_throw_routing,
+    build_yield_star_return_routes, build_yield_star_throw_routes, wrap_dispatch_loop,
 };
 pub(crate) use async_step::build_async_step_driver_direct;
 pub(crate) use call_this::generator_body_uses_call_this;

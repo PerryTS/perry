@@ -9,8 +9,8 @@
 
 use crate::callback;
 use crate::jni_bridge;
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 
 unsafe extern "C" {
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;

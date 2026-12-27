@@ -99,7 +99,7 @@ pub fn live_bytes() -> usize {
 /// # Safety
 /// A non-null `ptr` came from this function with length `old_len`.
 unsafe fn backing(ptr: *mut u8, old_len: usize, new_len: usize) -> *mut u8 {
-    use std::alloc::{alloc_zeroed, dealloc, realloc, Layout};
+    use std::alloc::{Layout, alloc_zeroed, dealloc, realloc};
     if new_len > MAX_LEN {
         return std::ptr::null_mut();
     }
@@ -406,9 +406,11 @@ mod tests {
             assert!(bytes[1000..].iter().all(|b| *b == 0));
             let (ptr, len) = PayloadBuffer::shrink(&owner, ptr, len, 10);
             assert_eq!((len, owner.bytes()), (10, 10));
-            assert!(std::slice::from_raw_parts(ptr.as_ptr(), len)
-                .iter()
-                .all(|b| *b == 7));
+            assert!(
+                std::slice::from_raw_parts(ptr.as_ptr(), len)
+                    .iter()
+                    .all(|b| *b == 7)
+            );
             PayloadBuffer::release(&owner, ptr, len);
         }
         assert_eq!(owner.bytes(), 0);
@@ -473,9 +475,11 @@ mod tests {
             let (empty, zero) = PayloadBuffer::alloc(&owner, 0).unwrap();
             let (ptr, len) = PayloadBuffer::grow(&owner, empty, zero, 64).unwrap();
             assert_eq!((len, owner.bytes()), (64, 64));
-            assert!(std::slice::from_raw_parts(ptr.as_ptr(), len)
-                .iter()
-                .all(|b| *b == 0));
+            assert!(
+                std::slice::from_raw_parts(ptr.as_ptr(), len)
+                    .iter()
+                    .all(|b| *b == 0)
+            );
             PayloadBuffer::release(&owner, ptr, len);
         }
         assert_eq!(owner.bytes(), 0);

@@ -65,11 +65,7 @@ pub(crate) fn temporal_locale_string_at(
             .map(|o| get_field(o, key))
             .unwrap_or_else(undefined);
         let v = JSValue::from_bits(raw.to_bits());
-        if v.is_bool() {
-            Some(v.as_bool())
-        } else {
-            None
-        }
+        if v.is_bool() { Some(v.as_bool()) } else { None }
     };
 
     let date_style = get_opt("dateStyle");

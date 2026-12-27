@@ -3,7 +3,7 @@
 //! The host owns and roots `data`. Neither callback may unwind across Rust.
 //! `release` runs exactly once when the last queue snapshot drops the job,
 //! including cancellation by clearing the queue. It must not reenter the queue.
-use super::{Task, TASK_QUEUE};
+use super::{TASK_QUEUE, Task};
 use std::rc::Rc;
 
 pub(super) fn active() -> bool {

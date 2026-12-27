@@ -116,11 +116,7 @@ fn load_first_existing_bundle() -> Vec<String> {
 fn load_pem_file(path: &Path) -> Option<Vec<String>> {
     let contents = std::fs::read_to_string(path).ok()?;
     let certs = split_pem_certificates(&contents);
-    if certs.is_empty() {
-        None
-    } else {
-        Some(certs)
-    }
+    if certs.is_empty() { None } else { Some(certs) }
 }
 
 fn multi_cert_or_fallback(certs: Vec<String>) -> Vec<String> {

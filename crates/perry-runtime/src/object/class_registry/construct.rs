@@ -41,7 +41,7 @@ pub extern "C" fn js_new_target_value() -> f64 {
 
 mod compiled_function;
 pub(crate) use compiled_function::{
-    forget_birth_record_of_class, ordinary_compiled_function_has_instance, OrdinaryInstanceof,
+    OrdinaryInstanceof, forget_birth_record_of_class, ordinary_compiled_function_has_instance,
 };
 mod builtin;
 pub(crate) use builtin::construct_stream_family;

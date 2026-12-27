@@ -1,12 +1,12 @@
 use super::*;
 
 use super::number_format_digits::numbering_system_digits;
+use crate::StringHeader;
 use crate::array::{js_array_alloc, js_array_push_f64};
 use crate::closure::ClosureHeader;
-use crate::object::{js_object_alloc, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc};
 use crate::string::js_string_from_bytes;
-use crate::value::{js_nanbox_pointer, JSValue};
-use crate::StringHeader;
+use crate::value::{JSValue, js_nanbox_pointer};
 
 #[derive(Clone)]
 pub(crate) struct NfResolved {
@@ -1213,11 +1213,7 @@ pub(crate) fn currency_instance_parts(r: &NfResolved, value: f64) -> Vec<(&'stat
         } else {
             format!("{i}.{f}").parse().unwrap_or(abs)
         };
-        if negative {
-            -mag
-        } else {
-            mag
-        }
+        if negative { -mag } else { mag }
     } else {
         value
     };

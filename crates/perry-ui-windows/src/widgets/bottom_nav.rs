@@ -13,7 +13,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
+use super::{WidgetKind, alloc_control_id, register_widget};
 
 #[derive(Clone)]
 struct Item {
@@ -194,7 +194,7 @@ unsafe extern "system" fn nav_subclass_proc(
 
 fn item_fonts(button: HWND) -> Option<(isize, isize)> {
     use windows::Win32::Graphics::Gdi::{
-        CreateFontIndirectW, GetObjectW, GetStockObject, DEFAULT_GUI_FONT, HGDIOBJ, LOGFONTW,
+        CreateFontIndirectW, DEFAULT_GUI_FONT, GetObjectW, GetStockObject, HGDIOBJ, LOGFONTW,
     };
     ITEM_FONTS.with(|f| {
         if let Some(pair) = *f.borrow() {

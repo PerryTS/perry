@@ -64,9 +64,9 @@ use perry_hir::Expr;
 
 use crate::codegen::{FactsArrRep, FactsElementRead, FactsRep};
 use crate::nanbox::{POINTER_MASK_I64, TAG_HOLE_I64};
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
-use super::{typed_feedback_emission_enabled, FnCtx};
+use super::{FnCtx, typed_feedback_emission_enabled};
 
 /// `perry_abi::GC_FLAG_FORWARDED` in the header word's second byte.
 pub(crate) const FORWARDED_I32: &str = "32768";
@@ -917,8 +917,8 @@ fn lower_fixed(
 /// the facts say so. A miss reports the false proof and exits 86.
 fn witness(ctx: &mut FnCtx<'_>, arr_box: &str, idx_i32: &str, fact: FactsElementRead) {
     use super::guarded_array::{
-        emit_array_guard_word, emit_array_guard_word_ok, HEAP_POINTER_BAND_BASE_I64,
-        HEAP_POINTER_BAND_SPAN_I64,
+        HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_BAND_SPAN_I64, emit_array_guard_word,
+        emit_array_guard_word_ok,
     };
     let deref = ctx.new_block("parr.verify_deref");
     let miss = ctx.new_cold_block("parr.verify_miss");

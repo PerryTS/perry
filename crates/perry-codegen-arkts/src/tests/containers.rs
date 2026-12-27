@@ -428,9 +428,10 @@ fn multiple_state_decls_get_unique_ids() {
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
     assert!(r.ets_source.contains("@State text___state_0: string = '0'"));
-    assert!(r
-        .ets_source
-        .contains("@State text___state_1: string = 'Alice'"));
+    assert!(
+        r.ets_source
+            .contains("@State text___state_1: string = 'Alice'")
+    );
     assert!(r.ets_source.contains("Text(this.text___state_0)"));
     assert!(r.ets_source.contains("Text(this.text___state_1)"));
 }
@@ -446,9 +447,10 @@ fn unsupported_widget_degrades_with_comment_not_error() {
         vec![Expr::Number(100.0), Expr::Number(100.0)],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains("// unsupported perry/ui widget: Canvas"));
+    assert!(
+        r.ets_source
+            .contains("// unsupported perry/ui widget: Canvas")
+    );
     assert!(r.ets_source.contains("Text('[unsupported: Canvas]')"));
 }
 
@@ -460,9 +462,10 @@ fn image_with_src() {
         vec![Expr::String("logo.png".into())],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains("Image('logo.png').width('100%').height(200)"));
+    assert!(
+        r.ets_source
+            .contains("Image('logo.png').width('100%').height(200)")
+    );
 }
 
 #[test]
@@ -515,9 +518,10 @@ fn lazyvstack_emits_column_with_deferral_comment() {
     // Phase 2 v10: explicit-children variant (non-ArrayMap) still
     // renders eagerly as a plain Column for backwards compat. The
     // real lazy path triggers only on `LazyVStack(items.map(...))`.
-    assert!(r
-        .ets_source
-        .contains("LazyVStack with explicit children: rendered eagerly as Column"));
+    assert!(
+        r.ets_source
+            .contains("LazyVStack with explicit children: rendered eagerly as Column")
+    );
     assert!(r.ets_source.contains("Column({ space: 8 })"));
     assert!(r.ets_source.contains("Text('row 0')"));
 }
@@ -573,9 +577,10 @@ fn lazyvstack_with_array_map_emits_lazy_for_each() {
     // Inner widget body resolves item to __item.
     assert!(r.ets_source.contains("Text(__item)"));
     // IDataSource boilerplate emitted at module top.
-    assert!(r
-        .ets_source
-        .contains("class PerryListDataSource implements IDataSource"));
+    assert!(
+        r.ets_source
+            .contains("class PerryListDataSource implements IDataSource")
+    );
     // @State field decl on the page.
     assert!(r.ets_source.contains(
         "@State lazy_source_0: PerryListDataSource = new PerryListDataSource(['a', 'b'])"
@@ -617,15 +622,18 @@ fn picker_with_options_and_closure() {
         ],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains("TextPicker({ range: ['Red', 'Green', 'Blue'], value: 'Red' })"));
-    assert!(r
-        .ets_source
-        .contains(".onChange((_value: string, index: number) => {"));
-    assert!(r
-        .ets_source
-        .contains("perryEntry.invokeCallback1(0, index)"));
+    assert!(
+        r.ets_source
+            .contains("TextPicker({ range: ['Red', 'Green', 'Blue'], value: 'Red' })")
+    );
+    assert!(
+        r.ets_source
+            .contains(".onChange((_value: string, index: number) => {")
+    );
+    assert!(
+        r.ets_source
+            .contains("perryEntry.invokeCallback1(0, index)")
+    );
     assert_eq!(r.callbacks.len(), 1);
 }
 
@@ -635,12 +643,14 @@ fn wheel_picker_uses_native_looping_text_picker() {
     m.init
         .push(app_with_body(nmc("WheelPicker", vec![closure_stub()])));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains("TextPicker({ range: [], value: '' }).canLoop(true)"));
-    assert!(r
-        .ets_source
-        .contains("perryEntry.invokeCallback1(0, index)"));
+    assert!(
+        r.ets_source
+            .contains("TextPicker({ range: [], value: '' }).canLoop(true)")
+    );
+    assert!(
+        r.ets_source
+            .contains("perryEntry.invokeCallback1(0, index)")
+    );
     assert_eq!(r.callbacks.len(), 1);
 }
 
@@ -650,12 +660,14 @@ fn radio_group_falls_back_to_the_wheel_picker() {
     m.init
         .push(app_with_body(nmc("RadioGroup", vec![closure_stub()])));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains("TextPicker({ range: [], value: '' })"));
-    assert!(r
-        .ets_source
-        .contains("perryEntry.invokeCallback1(0, index)"));
+    assert!(
+        r.ets_source
+            .contains("TextPicker({ range: [], value: '' })")
+    );
+    assert!(
+        r.ets_source
+            .contains("perryEntry.invokeCallback1(0, index)")
+    );
     assert_eq!(r.callbacks.len(), 1);
 }
 
@@ -673,9 +685,10 @@ fn combobox_emits_arkui_select() {
     assert!(r.ets_source.contains("Select("));
     assert!(r.ets_source.contains(".value('Apple')"));
     assert!(r.ets_source.contains(".onSelect("));
-    assert!(r
-        .ets_source
-        .contains("perryEntry.invokeCallback1(0, value)"));
+    assert!(
+        r.ets_source
+            .contains("perryEntry.invokeCallback1(0, value)")
+    );
     // Drain is wired so showToast / setText inside the closure body
     // surface after onSelect returns.
     assert!(r.ets_source.contains("perryEntry.drainToast()"));
@@ -720,9 +733,10 @@ fn calendar_emits_arkui_calendar_picker() {
     assert!(r.ets_source.contains("new Date(2026, 4, 1)"));
     assert!(r.ets_source.contains(".onChange((value: Date) => {"));
     assert!(r.ets_source.contains("value.toISOString().split('T')[0]"));
-    assert!(r
-        .ets_source
-        .contains("perryEntry.invokeCallback1(0, __iso)"));
+    assert!(
+        r.ets_source
+            .contains("perryEntry.invokeCallback1(0, __iso)")
+    );
     assert_eq!(r.callbacks.len(), 1);
 }
 
@@ -761,9 +775,10 @@ fn date_picker_emits_arkui_date_picker() {
     assert!(r.ets_source.contains("new Date(2026, 4, 1)"));
     assert!(r.ets_source.contains(".onDateChange((value: Date) => {"));
     assert!(r.ets_source.contains("value.toISOString().split('T')[0]"));
-    assert!(r
-        .ets_source
-        .contains("perryEntry.invokeCallback1(0, __iso)"));
+    assert!(
+        r.ets_source
+            .contains("perryEntry.invokeCallback1(0, __iso)")
+    );
     assert_eq!(r.callbacks.len(), 1);
 }
 
@@ -805,9 +820,10 @@ fn progressview_with_default_value_and_total() {
     let mut m = empty_module();
     m.init.push(app_with_body(nmc("ProgressView", vec![])));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains("Progress({ value: 0, total: 100, type: ProgressType.Linear })"));
+    assert!(
+        r.ets_source
+            .contains("Progress({ value: 0, total: 100, type: ProgressType.Linear })")
+    );
 }
 
 #[test]
@@ -818,9 +834,10 @@ fn progressview_with_explicit_value() {
         vec![Expr::Number(42.0), Expr::Number(200.0)],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains("Progress({ value: 42, total: 200, type: ProgressType.Linear })"));
+    assert!(
+        r.ets_source
+            .contains("Progress({ value: 42, total: 200, type: ProgressType.Linear })")
+    );
 }
 
 #[test]
@@ -841,9 +858,10 @@ fn section_with_title_and_children() {
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
     assert!(r.ets_source.contains("Column({ space: 4 })"));
-    assert!(r
-        .ets_source
-        .contains("Text('Personal Info').fontSize(14).fontColor('#888888')"));
+    assert!(
+        r.ets_source
+            .contains("Text('Personal Info').fontSize(14).fontColor('#888888')")
+    );
     assert!(r.ets_source.contains("Text('name').fontSize(20)"));
     assert!(r.ets_source.contains("Text('email').fontSize(20)"));
 }
@@ -856,9 +874,10 @@ fn disclosure_is_an_expanded_section() {
         vec![Expr::String("More details".into())],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains("Text('More details').fontSize(14).fontColor('#888888')"));
+    assert!(
+        r.ets_source
+            .contains("Text('More details').fontSize(14).fontColor('#888888')")
+    );
 }
 
 #[test]
@@ -903,18 +922,21 @@ fn createplayer_in_init_emits_media_glue() {
         .push(app_with_body(nmc("Text", vec![Expr::String("hi".into())])));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
     // Imports.
-    assert!(r
-        .ets_source
-        .contains("import media from '@ohos.multimedia.media'"));
+    assert!(
+        r.ets_source
+            .contains("import media from '@ohos.multimedia.media'")
+    );
     // Per-instance state.
-    assert!(r
-        .ets_source
-        .contains("private mediaPlayers: Map<number, media.AVPlayer>"));
+    assert!(
+        r.ets_source
+            .contains("private mediaPlayers: Map<number, media.AVPlayer>")
+    );
     // Lifecycle pump.
     assert!(r.ets_source.contains("aboutToAppear()"));
-    assert!(r
-        .ets_source
-        .contains("setInterval(() => { this.runMediaPump(); }, 100)"));
+    assert!(
+        r.ets_source
+            .contains("setInterval(() => { this.runMediaPump(); }, 100)")
+    );
     // Three drain loops.
     assert!(r.ets_source.contains("perryEntry.drainMediaCreate()"));
     assert!(r.ets_source.contains("perryEntry.drainMediaControl()"));
@@ -959,8 +981,9 @@ fn media_call_inside_button_closure_also_triggers_glue() {
         vec![Expr::String("Play".into()), play_closure],
     )));
     let r = emit_index_ets(&mut m).unwrap().unwrap();
-    assert!(r
-        .ets_source
-        .contains("import media from '@ohos.multimedia.media'"));
+    assert!(
+        r.ets_source
+            .contains("import media from '@ohos.multimedia.media'")
+    );
     assert!(r.ets_source.contains("runMediaPump"));
 }

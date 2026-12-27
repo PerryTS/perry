@@ -51,14 +51,14 @@
 //! - [`finish`], after the rewrite: the debug info [`prepare`] created goes
 //!   again (a normal build has none).
 
-use crate::gc_map::{inline_chain_statepoint_id, INLINE_CHAIN_LINE, MAX_INLINE_CHAINS};
-use anyhow::{anyhow, Result};
+use crate::gc_map::{INLINE_CHAIN_LINE, MAX_INLINE_CHAINS, inline_chain_statepoint_id};
+use anyhow::{Result, anyhow};
 use inkwell::module::Module;
 use inkwell::values::AsValueRef;
+use llvm_sys::LLVMAttributeFunctionIndex;
 use llvm_sys::core::*;
 use llvm_sys::debuginfo::*;
 use llvm_sys::prelude::*;
-use llvm_sys::LLVMAttributeFunctionIndex;
 use std::collections::{HashMap, HashSet};
 
 /// Scope (subprogram or lexical block) -> its function's name. By name: the

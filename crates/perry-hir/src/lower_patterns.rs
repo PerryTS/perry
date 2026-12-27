@@ -5,11 +5,11 @@
 
 use crate::ir::*;
 use crate::lower::{
-    lower_expr, private_storage_property, wrap_private_guard, LoweringContext, PRIV_OP_READ,
+    LoweringContext, PRIV_OP_READ, lower_expr, private_storage_property, wrap_private_guard,
 };
 use crate::lower_types::*;
 use crate::types::{LocalId, Type};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 

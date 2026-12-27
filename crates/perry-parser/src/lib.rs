@@ -8,12 +8,12 @@
 use anyhow::Result;
 use perry_diagnostics::{Diagnostic, DiagnosticCode, Diagnostics, FileId, SourceCache, Span};
 use std::path::Path;
-use swc_common::{input::StringInput, sync::Lrc, BytePos, FileName, SourceMap};
+use swc_common::{BytePos, FileName, SourceMap, input::StringInput, sync::Lrc};
 use swc_ecma_ast::{Module, ModuleItem, Program, Script};
 use swc_ecma_parser::{
+    EsSyntax, Parser, Syntax, TsSyntax,
     error::{Error, SyntaxError},
     lexer::Lexer,
-    EsSyntax, Parser, Syntax, TsSyntax,
 };
 use swc_ecma_visit::{VisitMut, VisitMutWith};
 

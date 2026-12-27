@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use perry_hir::{CompareOp, Expr, LogicalOp, UnaryOp};
 
-use super::{lower_expr, FnCtx};
-use crate::nanbox::{double_literal, TAG_TRUE_I64};
+use super::{FnCtx, lower_expr};
+use crate::nanbox::{TAG_TRUE_I64, double_literal};
 use crate::types::{DOUBLE, I1, I32, I64};
 
 enum Operand {

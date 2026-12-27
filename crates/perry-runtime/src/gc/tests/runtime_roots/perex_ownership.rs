@@ -5,10 +5,10 @@ use crate::regex::perex_owner::{BuildError, GcProgram, HeapSubject};
 use perex::binding::{
     BoundProgram, BoundResources, BoundSubject, ImmutableProgram, ImmutableSubject, Subject,
 };
-use perex::compiler::{prepare, CompileError, Node, Range};
+use perex::compiler::{CompileError, Node, Range, prepare};
 use perex::executor::{Frame, Progress, Scratch, Search, Undo};
 use perex::input::Input;
-use perex::{span::Span, Budget};
+use perex::{Budget, span::Span};
 
 fn compile<'a>(scope: &'a RuntimeHandleScope, pattern: &str, flags: &str) -> GcProgram<'a> {
     let mut nodes = vec![Node::default(); 256];

@@ -1,5 +1,5 @@
 //! Higher-order array methods.
-use super::rooted_iter::{array_receiver_value, RootedIterArray};
+use super::rooted_iter::{RootedIterArray, array_receiver_value};
 use super::search::present_array_element;
 use super::*;
 use crate::closure::ClosureHeader;

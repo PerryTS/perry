@@ -1408,7 +1408,7 @@ pub(crate) unsafe fn private_element_set_on(
 /// receivers observe `defineProperty`, not `set`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_class_field_add(mut receiver: f64, mut key: f64, mut value: f64) -> f64 {
-    use crate::object::layout_desc::{family_define_field, DefinedFill};
+    use crate::object::layout_desc::{DefinedFill, family_define_field};
     match unsafe { family_define_field(receiver, key, value) } {
         DefinedFill::Filled => return family_holder_built(receiver, value),
         DefinedFill::MoveLast { pos, slot } => {

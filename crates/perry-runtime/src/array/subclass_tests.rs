@@ -24,11 +24,11 @@ use super::subclass::{
     js_packed_ecs_u32_loop_guard, raw_receiver_is_heap_object,
 };
 use crate::array::{
-    clean_arr_ptr, js_array_alloc, js_array_pop_f64, js_array_push_f64,
-    js_array_push_u31_with_length, ArrayHeader,
+    ArrayHeader, clean_arr_ptr, js_array_alloc, js_array_pop_f64, js_array_push_f64,
+    js_array_push_u31_with_length,
 };
 use crate::codegen_abi::LayoutWord;
-use crate::object::{js_object_alloc, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc};
 
 /// The reserved parent class id `class X extends Array` records.
 const CLASS_ID_ARRAY: u32 = 0xFFFF_0024;

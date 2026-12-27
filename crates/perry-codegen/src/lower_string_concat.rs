@@ -12,18 +12,18 @@
 //! is `pub(crate)` rather than private because three of the dispatch arms above
 //! call it.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_hir::Expr;
 
 use crate::expr::{
-    current_closure_ptr_value, emit_root_nanbox_store_on_block, lower_expr, nanbox_string_inline,
-    operand_keeps_string, unbox_str_handle, FnCtx,
+    FnCtx, current_closure_ptr_value, emit_root_nanbox_store_on_block, lower_expr,
+    nanbox_string_inline, operand_keeps_string, unbox_str_handle,
 };
 use crate::type_analysis::is_string_expr;
 use crate::types::{DOUBLE, I1, I32, I64};
 
 use crate::rooting::{
-    operand_may_collect, with_operands_rooted, with_rooted_group, EmittedValue, Repr, RootedGroup,
+    EmittedValue, Repr, RootedGroup, operand_may_collect, with_operands_rooted, with_rooted_group,
 };
 
 /// Storage used by a source-level binding that can own an appendable string.

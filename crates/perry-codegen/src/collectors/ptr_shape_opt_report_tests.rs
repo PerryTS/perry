@@ -15,7 +15,7 @@
 //!    from "fixing" a report line by changing the proof.
 
 use super::*;
-use crate::opt_report::{test_support::Session, Outcome, Position};
+use crate::opt_report::{Outcome, Position, test_support::Session};
 use perry_hir::types::Type;
 use perry_hir::{Class, ClassField, Expr, Stmt};
 

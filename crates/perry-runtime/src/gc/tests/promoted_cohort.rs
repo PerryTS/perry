@@ -14,8 +14,9 @@
 //! cohort live — feeds nothing (sabotaged twin: the parent check is skipped).
 
 use super::super::policy::{
+    GC_LAST_OLD_RECLAIM_IN_USE_BYTES, GC_MAJOR_PACING_RETAINING,
     credit_promoted_bytes_to_old_baseline, old_reclaim_pressure_due,
-    run_promoted_cohort_full_if_due, GC_LAST_OLD_RECLAIM_IN_USE_BYTES, GC_MAJOR_PACING_RETAINING,
+    run_promoted_cohort_full_if_due,
 };
 use super::super::promoted_cohort as cohort;
 use super::super::promoted_cohort::survival;

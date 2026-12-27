@@ -47,7 +47,7 @@
 
 use super::*;
 
-use crate::array::{js_array_alloc, js_array_push_f64, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_alloc, js_array_push_f64};
 use crate::value::{POINTER_MASK, SHORT_STRING_TAG, STRING_TAG, TAG_UNDEFINED};
 
 const UINT16: u8 = KIND_UINT16;

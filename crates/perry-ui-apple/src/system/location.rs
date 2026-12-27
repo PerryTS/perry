@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, NSObject};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass, Encode, Encoding};
+use objc2::{AnyThread, DefinedClass, Encode, Encoding, define_class, msg_send};
 use objc2_foundation::NSString;
 use perry_ui::callback::Callback;
 use perry_ui::js;

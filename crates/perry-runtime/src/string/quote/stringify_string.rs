@@ -3,8 +3,8 @@
 //! no intermediate JSON buffer and no second UTF-16 length scan.
 
 use crate::string::{
-    init_string_header, string_data, string_storage_alloc, StringHeader,
-    STRING_FLAG_JSON_ESCAPE_FREE,
+    STRING_FLAG_JSON_ESCAPE_FREE, StringHeader, init_string_header, string_data,
+    string_storage_alloc,
 };
 use crate::value::POINTER_MASK;
 

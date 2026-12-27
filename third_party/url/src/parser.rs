@@ -11,10 +11,10 @@ use alloc::string::String;
 use core::fmt::{self, Formatter, Write};
 use core::str;
 
-use crate::host::{Host, HostInternal};
 use crate::Url;
+use crate::host::{Host, HostInternal};
 use form_urlencoded::EncodingOverride;
-use percent_encoding::{percent_encode, utf8_percent_encode, AsciiSet, CONTROLS};
+use percent_encoding::{AsciiSet, CONTROLS, percent_encode, utf8_percent_encode};
 
 /// https://url.spec.whatwg.org/#fragment-percent-encode-set
 const FRAGMENT: &AsciiSet = &CONTROLS.add(b' ').add(b'"').add(b'<').add(b'>').add(b'`');
@@ -1448,7 +1448,7 @@ impl Parser<'_> {
             let input_before_c = input.clone();
             match input.next_utf8() {
                 Some(('?', _)) | Some(('#', _)) if self.context == Context::UrlParser => {
-                    return input_before_c
+                    return input_before_c;
                 }
                 // Perry: WHATWG URL, opaque path state, step 3: a U+0020 SPACE
                 // is appended as "%20" when the remaining input starts with
@@ -1703,11 +1703,7 @@ impl Parser<'_> {
                         }
                     }
                 }
-                if start.is_empty() {
-                    None
-                } else {
-                    Some(start)
-                }
+                if start.is_empty() { None } else { Some(start) }
             }
         }
 

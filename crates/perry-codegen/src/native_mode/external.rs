@@ -1,7 +1,7 @@
 //! The functions of C that native files declare: their declarations, and a
 //! call as C makes it.
 
-use super::{argument_type, result_type, ty, Convention, Emitter, DECLARATIONS};
+use super::{Convention, DECLARATIONS, Emitter, argument_type, result_type, ty};
 use perry_hir::native_mode::ir::{External, Machine, NativeModule, Scalar, Value};
 use std::collections::BTreeSet;
 use std::fmt::Write;

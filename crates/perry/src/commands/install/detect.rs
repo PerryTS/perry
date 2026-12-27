@@ -1,6 +1,6 @@
 //! Installer detection: pick `bun` if available, else `npm`, else error.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use std::process::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

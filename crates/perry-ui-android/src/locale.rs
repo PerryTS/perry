@@ -2,7 +2,7 @@
 
 use crate::jni_bridge::in_frame;
 use jni::objects::JString;
-use jni::{jni_sig, jni_str, Env};
+use jni::{Env, jni_sig, jni_str};
 
 pub fn language() -> Option<String> {
     in_frame(8, read).and_then(|language| perry_ui::locale::language(&language))

@@ -72,7 +72,9 @@ fn inactive(mods: &[(&str, &str)], tm: &str) -> bool {
 
 /// `s` and `d` made by `make` (the Proxy-making functions reached late).
 fn late(make: &str, own: &str) -> bool {
-    let src = format!("{TRAPS}{make}const key = String(process.argv[2]);\nconsole.log(d.x);\nconsole.log({own});\n");
+    let src = format!(
+        "{TRAPS}{make}const key = String(process.argv[2]);\nconsole.log(d.x);\nconsole.log({own});\n"
+    );
     inactive(&[("t", &src)], "t")
 }
 
@@ -96,7 +98,9 @@ fn late_walked_proxies_are_two_records() {
 // The same through an imported maker.
 #[test]
 fn late_walked_proxies_of_another_module_are_two_records() {
-    let lib = format!("{TRAPS}export function mkS(): any {{ return styleDecl(); }}\nexport function mkD(): any {{ return dataset(); }}\n");
+    let lib = format!(
+        "{TRAPS}export function mkS(): any {{ return styleDecl(); }}\nexport function mkD(): any {{ return dataset(); }}\n"
+    );
     let main = "import { mkS, mkD } from \"./tok\";\nconst s: any = mkS();\nconst d: any = mkD();\nconst key = String(process.argv[2]);\nconsole.log(d.x);\nconsole.log(Object.hasOwn(s, key));\n";
     assert!(inactive(&[("tok", &lib), ("main", main)], "tok"));
 }

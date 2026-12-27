@@ -189,9 +189,11 @@ fn compact_partials_are_traced_and_length_is_a_snapshot() {
             assert!((*bound).props.is_null());
             let children = crate::closure::bound_function_args(bound);
             assert_eq!(children.len(), count);
-            assert!(children
-                .iter()
-                .all(|v| JSValue::from_bits(v.to_bits()).is_pointer()));
+            assert!(
+                children
+                    .iter()
+                    .all(|v| JSValue::from_bits(v.to_bits()).is_pointer())
+            );
             let slots = crate::closure::closure_capture_slots_mut(bound as *mut ClosureHeader);
             let rewritten = crate::gc::test_gc_rewrite_slot_addresses(bound as usize).unwrap();
             for i in 3..3 + count {

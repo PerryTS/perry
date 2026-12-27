@@ -15,8 +15,8 @@ use perry_parser::defines::Defines;
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
-use super::super::env_fold::{eval_compare, eval_logical, Const, Env};
 use super::super::DefineValue;
+use super::super::env_fold::{Const, Env, eval_compare, eval_logical};
 
 /// The defines of this build.
 #[derive(Clone, Copy, Default)]

@@ -1,10 +1,10 @@
 use super::{
-    func_inout::{FuncFinished, FuncInOut, FuncResults},
     TrampolineEntity,
+    func_inout::{FuncFinished, FuncInOut, FuncResults},
 };
 use crate::{
+    Caller, Error, ExternRef, F32, F64, Func, FuncType, Ref, ValType,
     core::{DecodeUntypedSlice, EncodeUntypedSlice, UntypedVal},
-    Caller, Error, ExternRef, Func, FuncType, Ref, ValType, F32, F64,
 };
 use core::{array, iter::FusedIterator};
 

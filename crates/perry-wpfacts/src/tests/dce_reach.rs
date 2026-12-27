@@ -28,9 +28,10 @@ fn inactive_is_the_complement_of_reach_for_classified_bodies() {
     assert!(!pf.body_reach.inactive(&ident(live)), "live runs");
     // A new or unknown identity is active, never inactive.
     assert!(!pf.body_reach.inactive(&ident(9_999)));
-    assert!(!pf
-        .body_reach
-        .inactive(&("other.ts".to_string(), dead, String::new())));
+    assert!(
+        !pf.body_reach
+            .inactive(&("other.ts".to_string(), dead, String::new()))
+    );
 }
 
 #[test]

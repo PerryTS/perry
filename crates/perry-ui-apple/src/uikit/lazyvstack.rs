@@ -5,11 +5,11 @@ use crate::callbacks::call_later;
 use crate::widgets::keep_alive;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSObject;
 use objc2_ui_kit::{UITableViewCell, UIView};
-use perry_ui::lazy_list::{self, Row, DEFAULT_ROW_HEIGHT};
+use perry_ui::lazy_list::{self, DEFAULT_ROW_HEIGHT, Row};
 use std::cell::Cell;
 
 define_class!(

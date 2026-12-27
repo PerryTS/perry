@@ -39,8 +39,7 @@ fn unproven(src: &str, marker: &str, key: &str) {
     }
 }
 
-const SPLIT: &str =
-    "function f(s: string) { const p = s.split(/(,)?\\s+/); return (p[1] ?? \"\").length; }\n\
+const SPLIT: &str = "function f(s: string) { const p = s.split(/(,)?\\s+/); return (p[1] ?? \"\").length; }\n\
                      console.log(f(\"a b\"), f(\"c\"));\n";
 
 /// Split elements are substrings and intrinsic captures: String|undefined.

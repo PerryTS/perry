@@ -62,12 +62,14 @@ mod tests {
         let module = crate::inprocess::parse_ir_text(&context, IR, "helpers").unwrap();
         for target in ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"] {
             coalesce_helpers(&module, target);
-            assert!(module
-                .get_function("perry_birth_class")
-                .unwrap()
-                .as_global_value()
-                .get_comdat()
-                .is_none());
+            assert!(
+                module
+                    .get_function("perry_birth_class")
+                    .unwrap()
+                    .as_global_value()
+                    .get_comdat()
+                    .is_none()
+            );
         }
         coalesce_helpers(&module, "x86_64-pc-windows-msvc");
         let helper = module
@@ -78,12 +80,14 @@ mod tests {
         coalesce_helpers(&module, "x86_64-pc-windows-msvc");
         assert_eq!(helper.get_comdat(), Some(group));
         for name in ["entry", "external_helper"] {
-            assert!(module
-                .get_function(name)
-                .unwrap()
-                .as_global_value()
-                .get_comdat()
-                .is_none());
+            assert!(
+                module
+                    .get_function(name)
+                    .unwrap()
+                    .as_global_value()
+                    .get_comdat()
+                    .is_none()
+            );
         }
         module.verify().unwrap();
     }

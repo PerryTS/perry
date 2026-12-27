@@ -2,7 +2,7 @@
 //! request is dispatched once the stream has ended.
 
 use super::*;
-use perry_runtime::closure::{js_closure_alloc, js_closure_set_capture_f64, ClosureHeader};
+use perry_runtime::closure::{ClosureHeader, js_closure_alloc, js_closure_set_capture_f64};
 use perry_runtime::gc::{RuntimeHandle, RuntimeHandleScope};
 use std::cell::RefCell;
 

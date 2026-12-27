@@ -1,7 +1,7 @@
 //! The HTTP pump owns a receiver only while its decoded exchanges await work.
 //! Each exchange's moving words live on the private HTTP child. Native queues
 //! keep reusable slot numbers and scalar protocol state.
-use super::{object, object_handle, with_base_server, with_base_server_mut, HttpServer};
+use super::{HttpServer, object, object_handle, with_base_server, with_base_server_mut};
 use perry_ext_net::native_transport as net;
 use perry_ffi::{GcRootVisitor, JsValue, TransientRootScope, TransientRootedNanbox};
 use std::cell::RefCell;

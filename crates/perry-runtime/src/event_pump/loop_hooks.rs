@@ -1,5 +1,5 @@
 //! Agent-loop operations installed for programs that can wait for native IO.
-use super::{agent_loop, LoopStats};
+use super::{LoopStats, agent_loop};
 use crate::agent::AgentId;
 use crate::feature_hooks::Hook;
 use std::time::Instant;

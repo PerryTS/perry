@@ -3,7 +3,7 @@
 //! global must be a root by then, so the registration belongs to the module
 //! preparation that precedes every dependency, never to the body.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Stmt};
 

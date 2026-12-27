@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::expr::{
-    emit_typed_feedback_register_site, expr_has_numeric_pointer_free_array_layout,
-    TypedFeedbackContract, TypedFeedbackKind,
+    TypedFeedbackContract, TypedFeedbackKind, emit_typed_feedback_register_site,
+    expr_has_numeric_pointer_free_array_layout,
 };
 use crate::types::{DOUBLE, I32, I64};
 

@@ -237,14 +237,16 @@ impl<'a> Readers<'a> {
     ) -> impl Iterator<Item = (&'a str, usize)> + 'r {
         let mut seen: HashSet<&str> = names.iter().copied().collect();
         let mut next: Vec<(&str, usize)> = Vec::new();
-        std::iter::from_fn(move || loop {
-            if let Some(reader) = next.pop() {
-                if seen.insert(reader.0) {
-                    names.push(reader.0);
+        std::iter::from_fn(move || {
+            loop {
+                if let Some(reader) = next.pop() {
+                    if seen.insert(reader.0) {
+                        names.push(reader.0);
+                    }
+                    return Some(reader);
                 }
-                return Some(reader);
+                next.extend(self.0.get(names.pop()?).into_iter().flatten());
             }
-            next.extend(self.0.get(names.pop()?).into_iter().flatten());
         })
     }
 }

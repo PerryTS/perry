@@ -9,8 +9,8 @@
 use crate::types::{FuncId, GlobalId, LocalId, Type, TypeParam};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::ir::*;
 use crate::ClassAccessorNames;
+use crate::ir::*;
 
 /// Binding names whose class registration was created by the binding's own
 /// class-expression initializer (see `LoweringContext::inferred_class_bindings`).

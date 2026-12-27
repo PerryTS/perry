@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{
     http::{
-        body::{BodyReceiver, FutureTrailers, IncomingBody},
         Error,
+        body::{BodyReceiver, FutureTrailers, IncomingBody},
     },
     io::poll::Pollable,
 };

@@ -7,17 +7,17 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 
-use crate::types::{LlvmType, DOUBLE, VOID};
+use crate::types::{DOUBLE, LlvmType, VOID};
 
 use super::artifact_context::{ModuleArtifactsCtx, OptsView};
-use super::class_artifacts::{emit_class_artifacts, ClassArtifactsCtx};
+use super::class_artifacts::{ClassArtifactsCtx, emit_class_artifacts};
 use super::closure::{
     compile_closure, compile_typed_f64_closure, compile_typed_i1_closure,
     compile_typed_i32_closure, compile_typed_string_closure,
 };
 use super::ctor_arity::synthesized_ctor_param_count;
 use super::entry::compile_module_entry;
-use super::export_value_wrappers::{emit_export_value_wrappers, ExportValueWrapperCtx};
+use super::export_value_wrappers::{ExportValueWrapperCtx, emit_export_value_wrappers};
 use super::helpers::{namespace_live_getter_wrapper_symbol, unknown_func_wrapper_name};
 use super::native_namespace_exports::emit_native_namespace_reexport_getters;
 use super::spec_function_length;

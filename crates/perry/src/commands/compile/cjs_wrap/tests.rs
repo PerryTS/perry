@@ -1744,11 +1744,11 @@ fn module_reexport_specs_only_for_true_reexports() {
         vec!["./lib/index".to_string()]
     );
     assert_eq!(
-            module_reexport_specs(
-                "if (process.env.NODE_ENV === 'production') { module.exports = require('./prod'); } else { module.exports = require('./dev'); }"
-            ),
-            vec!["./prod".to_string(), "./dev".to_string()]
-        );
+        module_reexport_specs(
+            "if (process.env.NODE_ENV === 'production') { module.exports = require('./prod'); } else { module.exports = require('./dev'); }"
+        ),
+        vec!["./prod".to_string(), "./dev".to_string()]
+    );
     assert_eq!(
         module_reexport_specs("exports = require('./x');"),
         vec!["./x".to_string()]
@@ -1812,10 +1812,10 @@ fn destructured_iife_local_keeps_class_in_iife() {
     if let Some(iife_open) = wrapped.find("const _cjs = (function()") {
         if let Some(class_pos) = wrapped.find("class C ") {
             assert!(
-                    class_pos > iife_open,
-                    "class closing over destructured IIFE-local `tbl` must stay inside the IIFE; got:\n{}",
-                    wrapped
-                );
+                class_pos > iife_open,
+                "class closing over destructured IIFE-local `tbl` must stay inside the IIFE; got:\n{}",
+                wrapped
+            );
         }
     }
 }

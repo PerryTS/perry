@@ -123,12 +123,10 @@ fn suffix_cursor_skips_unpaired_continuation_bytes_like_char_code_at() {
                     expected[consumed + index] as f64
                 );
             }
-            assert!(js_string_suffix_char_code_at(
-                boxed,
-                &cursor,
-                (expected.len() - consumed) as i32
-            )
-            .is_nan());
+            assert!(
+                js_string_suffix_char_code_at(boxed, &cursor, (expected.len() - consumed) as i32)
+                    .is_nan()
+            );
             js_string_suffix_advance(boxed, &mut cursor, 1);
         }
     }

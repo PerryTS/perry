@@ -1,6 +1,6 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
-use crate::filesystem::primitives::{manually, FollowSymlinks, ImplMetadataExt, Metadata};
-use rustix::fs::{statat, AtFlags};
+use crate::filesystem::primitives::{FollowSymlinks, ImplMetadataExt, Metadata, manually};
+use rustix::fs::{AtFlags, statat};
 use std::path::Path;
 use std::{fs, io};
 

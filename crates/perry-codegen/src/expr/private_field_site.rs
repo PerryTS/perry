@@ -40,11 +40,11 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::nanbox::POINTER_MASK_I64;
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
 use super::{
-    emit_private_site_cache, emit_private_template_inert, emit_string_literal_global, lower_expr,
-    FnCtx,
+    FnCtx, emit_private_site_cache, emit_private_template_inert, emit_string_literal_global,
+    lower_expr,
 };
 
 /// The word's `F64` lane bit (runtime `PRIVATE_FIELD_SITE_F64`, `1 << 56`).

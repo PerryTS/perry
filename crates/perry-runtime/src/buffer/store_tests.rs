@@ -163,9 +163,11 @@ fn large_concat_uses_native_store_and_preserves_buffer_identity() {
         unsafe { (*concat_root.get_raw_mut_ptr::<super::super::BufferHeader>()).length },
         len as u32
     );
-    assert!(!part_root
-        .get_raw_mut_ptr::<super::super::BufferHeader>()
-        .is_null());
+    assert!(
+        !part_root
+            .get_raw_mut_ptr::<super::super::BufferHeader>()
+            .is_null()
+    );
 }
 
 #[test]

@@ -43,8 +43,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use perry_hir::{Expr, Stmt};
 
-use super::fixed_owner::{self, FixedOwner};
 use super::FnCtx;
+use super::fixed_owner::{self, FixedOwner};
 use crate::block::LlBlock;
 use crate::inst::LlInst;
 use crate::types::{DOUBLE, I32, I64};

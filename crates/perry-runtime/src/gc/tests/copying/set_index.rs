@@ -133,10 +133,10 @@ fn indexed_array_keys_survive_repeated_evacuation() {
         }
         for i in 0..12 {
             let key = crate::set::js_set_value_at(set, i);
-            assert!(unsafe {
-                crate::set::test_key_identity((key.to_bits() & POINTER_MASK) as usize)
-            }
-            .is_some());
+            assert!(
+                unsafe { crate::set::test_key_identity((key.to_bits() & POINTER_MASK) as usize) }
+                    .is_some()
+            );
         }
     }
 }
@@ -172,10 +172,12 @@ fn identity_probes_that_miss_do_not_allocate_metadata() {
         assert_eq!(crate::set::js_set_has(set, stranger), 0);
         assert_eq!(crate::set::js_set_delete(set, stranger), 0);
         unsafe {
-            assert!(crate::array::array_property_bag(
-                (stranger.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader
-            )
-            .is_null());
+            assert!(
+                crate::array::array_property_bag(
+                    (stranger.to_bits() & POINTER_MASK) as *const crate::array::ArrayHeader
+                )
+                .is_null()
+            );
         }
     }
     // Members are still found through their identities after they move.

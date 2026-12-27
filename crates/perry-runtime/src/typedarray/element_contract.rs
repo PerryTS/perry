@@ -9,7 +9,7 @@
 //! (ownership-checked header, owner role, element kind, live length) and
 //! aborts if the inline proof admitted an access the runtime would not. It
 //! reads only; it neither allocates nor collects.
-use super::{type_for_kind, KIND_UINT8};
+use super::{KIND_UINT8, type_for_kind};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_typed_element_contract(value: f64, kind: i32, index: i64) -> i32 {

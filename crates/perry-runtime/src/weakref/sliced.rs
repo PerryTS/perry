@@ -53,8 +53,8 @@
 //! at most once per registry per cycle)`.
 
 use super::{
-    dispatch_weak_holder, resolve_weak_holder_full, FullCycleLiveness, HolderDisposition,
-    ObjectHeader, CLASS_ID_FINALIZATION_REGISTRY, WEAK_HOLDERS,
+    CLASS_ID_FINALIZATION_REGISTRY, FullCycleLiveness, HolderDisposition, ObjectHeader,
+    WEAK_HOLDERS, dispatch_weak_holder, resolve_weak_holder_full,
 };
 
 /// How many times one registry's scan may restart because the mutator changed

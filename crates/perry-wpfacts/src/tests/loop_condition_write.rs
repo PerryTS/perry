@@ -62,7 +62,7 @@ console.log(s);
 
 #[test]
 fn a_numeric_sum_with_a_described_parameter_keeps_its_number_rep() {
-    use crate::model::{prim, Cons};
+    use crate::model::{Cons, prim};
     // The other operand holds only a marker beside its values (an argument
     // marker with no members yet): it is no value, so a Number on this side
     // adds no String to the sum.

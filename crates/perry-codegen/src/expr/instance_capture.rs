@@ -7,7 +7,7 @@ use perry_hir::Expr;
 use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I32, I64};
 
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 
 pub(crate) const BORROWED_METHOD_ARMED: &str = "PERRY_BORROWED_METHOD_ARMED";
 

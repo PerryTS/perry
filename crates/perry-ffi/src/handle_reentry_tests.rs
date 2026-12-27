@@ -23,14 +23,16 @@ fn handle_access_cost() {
             });
         }
         let exclusive = start.elapsed().as_nanos() as f64 / N as f64;
-        println!("ACCESS round={round} with_handle={shared:.2}ns with_handle_mut={exclusive:.2}ns sum={sum}");
+        println!(
+            "ACCESS round={round} with_handle={shared:.2}ns with_handle_mut={exclusive:.2}ns sum={sum}"
+        );
     }
     assert!(drop_handle(h));
 }
 
+use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc;
-use std::sync::Arc;
 use std::time::Duration;
 
 /// Run `body` on its own thread; a deadlock fails the test instead of hanging.

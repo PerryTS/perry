@@ -98,7 +98,7 @@ mod zero_sign;
 pub use bindings::{
     ArrRep, BindingFacts, BodyRef, ElemRep, ElementRead, Enc, ModuleBindings, RecRep, Rep,
 };
-pub use derive::dispatch::{elide_enabled, MethodCallCertificate};
+pub use derive::dispatch::{MethodCallCertificate, elide_enabled};
 pub use derive::native_calls::{
     function_member_calls_of, has_own_calls_of, has_own_methods_of, native_member_calls_of,
     pure_reads_of, url_getter_reads_of,
@@ -1392,7 +1392,7 @@ fn activation_pass<'a>(
         g.m.prof_mark(crate::model::NO_NODE, "activation end");
         g.m.prof_report();
         let mut v: Vec<_> = g.m.label_work.iter().map(|(k, v)| (*k, *v)).collect();
-        v.sort_by(|a, b| (b.1 .0 + b.1 .1).cmp(&(a.1 .0 + a.1 .1)));
+        v.sort_by(|a, b| (b.1.0 + b.1.1).cmp(&(a.1.0 + a.1.1)));
         for (k, (es, ec, pops)) in v.iter().take(25) {
             eprintln!(
                 "perry: wpfacts activation pass labelwork {k} succ={es} cons={ec} pops={pops}"
@@ -1657,7 +1657,7 @@ fn compute_act<'a>(
     }
     if cfg.profile {
         let mut v: Vec<_> = g.m.label_work.iter().map(|(k, v)| (*k, *v)).collect();
-        v.sort_by(|a, b| (b.1 .0 + b.1 .1).cmp(&(a.1 .0 + a.1 .1)));
+        v.sort_by(|a, b| (b.1.0 + b.1.1).cmp(&(a.1.0 + a.1.1)));
         for (k, (es, ec, pops)) in v.iter().take(25) {
             eprintln!("perry: wpfacts labelwork {k} succ={es} cons={ec} pops={pops}");
         }

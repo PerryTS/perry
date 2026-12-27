@@ -1,7 +1,7 @@
 //! #12485: a fact tree's `o.k.length` leaf is the string length of a bare
 //! read, so a loop summing string lengths folds to `fadd`s in F-body.
-use perry_hir::{types::Type, Function, Module, Param, UpdateOp};
 use perry_hir::{BinaryOp, CompareOp, Expr, Stmt};
+use perry_hir::{Function, Module, Param, UpdateOp, types::Type};
 
 fn bin(left: Expr, right: Expr) -> Expr {
     Expr::Binary {

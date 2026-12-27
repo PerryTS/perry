@@ -2,10 +2,10 @@
 
 use crate::wide::to_wide;
 use perry_ui::callback::Callback;
-use windows::core::PCWSTR;
 use windows::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, IDCANCEL, IDNO, MB_OK, MB_OKCANCEL, MB_YESNOCANCEL,
+    IDCANCEL, IDNO, MB_OK, MB_OKCANCEL, MB_YESNOCANCEL, MessageBoxW,
 };
+use windows::core::PCWSTR;
 
 /// A message box writes its own labels: the program chooses how many there are, up to three.
 pub fn alert(title: &str, message: &str, buttons: &[String], callback: f64) {

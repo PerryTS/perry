@@ -16,9 +16,9 @@ mod host {
     pub mod udp;
 }
 use crate::{
+    WasiView,
     clocks::{WasiClocks, WasiClocksCtxView},
     random::WasiRandom,
-    WasiView,
 };
 use wasmtime::component::{HasData, Linker, ResourceTable};
 

@@ -27,7 +27,7 @@
 use anyhow::Result;
 use perry_hir::{CompareOp, Expr};
 
-use super::{FnCtx, I32ChainEnv, I32_CHAIN_LEAF_BITS};
+use super::{FnCtx, I32_CHAIN_LEAF_BITS, I32ChainEnv};
 use crate::types::I32;
 
 pub(crate) fn enabled() -> bool {

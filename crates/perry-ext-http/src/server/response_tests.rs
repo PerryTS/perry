@@ -139,7 +139,7 @@ fn http_2_carries_no_connection_header_at_all() {
 
 #[test]
 fn buffered_end_does_not_infer_a_length_after_write_head() {
-    use crate::server::turnloop_serve::wire::{framing_for, Framing};
+    use crate::server::turnloop_serve::wire::{Framing, framing_for};
     for body in [b"".as_slice(), b"hello".as_slice()] {
         let mut implicit = empty_response();
         implicit.buffered_body.extend_from_slice(body);
@@ -167,7 +167,7 @@ fn buffered_end_does_not_infer_a_length_after_write_head() {
 
 #[test]
 fn buffered_end_preserves_explicit_framing_after_write_head() {
-    use crate::server::turnloop_serve::wire::{framing_for, Framing};
+    use crate::server::turnloop_serve::wire::{Framing, framing_for};
     for (header, value, expected) in [
         ("content-length", "5", Framing::Sized(5)),
         ("transfer-encoding", "chunked", Framing::Chunked),

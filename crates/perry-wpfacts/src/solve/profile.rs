@@ -63,7 +63,11 @@ impl Model {
         let in_pops: u64 = p.node.iter().sum();
         eprintln!(
             "perry: wpfacts work total={} in pops={in_pops} phases={ph:?} steps pop-charge={} fast-copy={} copy={} copy-extra={}",
-            self.work_total(), p.step[0], p.step[1], p.step[2], p.step[3]
+            self.work_total(),
+            p.step[0],
+            p.step[1],
+            p.step[2],
+            p.step[3]
         );
         let [sites, shaped, no_ctor] = self.key_shape_census;
         eprintln!(
@@ -119,7 +123,7 @@ impl Model {
             }
         }
         let mut ks: Vec<_> = p.kind.iter().collect();
-        ks.sort_by(|a, b| (b.1 .1 + b.1 .3).cmp(&(a.1 .1 + a.1 .3)));
+        ks.sort_by(|a, b| (b.1.1 + b.1.3).cmp(&(a.1.1 + a.1.3)));
         for (k, (n, w, rn, rw)) in ks.iter().take(25) {
             eprintln!(
                 "perry: wpfacts kindwork {k} applies={n} work={w} attach={rn} attachwork={rw}"

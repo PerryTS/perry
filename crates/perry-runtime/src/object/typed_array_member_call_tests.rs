@@ -4,7 +4,7 @@
 //! against its declared layout) and the by-name
 //! dispatcher's relinked-view arm (`relinked_byte_view_call`).
 use super::{declared_method_receiver, js_typed_array_subarray_call, subarray_method};
-use crate::typedarray::{js_typed_array_new, KIND_INT16, KIND_INT32};
+use crate::typedarray::{KIND_INT16, KIND_INT32, js_typed_array_new};
 use crate::value::JSValue;
 
 fn boxed<T>(ptr: *mut T) -> f64 {

@@ -47,8 +47,8 @@
 //! pruned like any uncarried shape otherwise — a prototype nobody creates
 //! from any more forgets its width and relearns it on its next births.
 
-use super::shapes_store::{self, ShapeRecord, RECORD_FLAG_BIRTH_OWNER, RECORD_FLAG_FACTS_INDEXED};
-use super::{ShapeObjectKind, ShapeTableInner, PROTO_ID_CLASS, PROTO_ID_DEFAULT};
+use super::shapes_store::{self, RECORD_FLAG_BIRTH_OWNER, RECORD_FLAG_FACTS_INDEXED, ShapeRecord};
+use super::{PROTO_ID_CLASS, PROTO_ID_DEFAULT, ShapeObjectKind, ShapeTableInner};
 
 use crate::codegen_abi::LayoutWord;
 /// How many births of a keyless birth shape are served while tracking.

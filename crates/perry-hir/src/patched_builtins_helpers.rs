@@ -24,7 +24,7 @@ use super::code::{is_this_param, is_type_import};
 use super::names::{Binding, Names};
 use super::node_ns::{self, NodeBindings, NsPath};
 use super::stores::wrapped_target;
-use super::{object_literal_keys, peel, prop_name_key, static_member_name, str_arg, Kept};
+use super::{Kept, object_literal_keys, peel, prop_name_key, static_member_name, str_arg};
 
 /// The name of whatever a module exports as its default.
 const DEFAULT: &str = "%default";

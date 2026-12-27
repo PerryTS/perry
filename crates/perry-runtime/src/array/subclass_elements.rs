@@ -13,7 +13,7 @@
 use crate::array::ArrayHeader;
 use crate::object::ObjectHeader;
 
-use super::subclass::{mutation_receiver_allows_plain_tail, ValidatedObjectReceiver};
+use super::subclass::{ValidatedObjectReceiver, mutation_receiver_allows_plain_tail};
 
 /// The elements store is the DEFAULT representation for `class X extends
 /// Array` instances; `PERRY_ARRAY_SUBCLASS_ELEMENTS=0` restores the

@@ -20,7 +20,7 @@ fn expression(expr: &Expr, sloppy: bool) -> bool {
         } if matches!(object.as_ref(), Expr::GlobalGet(0))
             && matches!(property.as_str(), "global" | "globalThis") =>
         {
-            return true
+            return true;
         }
         Expr::This => return sloppy,
         Expr::Closure {
@@ -58,7 +58,7 @@ fn expression(expr: &Expr, sloppy: bool) -> bool {
         | Expr::IndexUpdate { object, .. }
             if receiver(object, sloppy) =>
         {
-            return true
+            return true;
         }
         _ => {}
     }

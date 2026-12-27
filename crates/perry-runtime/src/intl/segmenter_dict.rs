@@ -23,8 +23,8 @@
 use super::static_rows::Rows;
 use perry_intl_data::full as data;
 
-use icu_properties::props::{GeneralCategory, GeneralCategoryGroup, LineBreak, Script, WordBreak};
 use icu_properties::CodePointMapData;
+use icu_properties::props::{GeneralCategory, GeneralCategoryGroup, LineBreak, Script, WordBreak};
 
 // ---------------------------------------------------------------- properties
 
@@ -883,7 +883,9 @@ mod tests {
     fn segmenter_word_without_dictionary_chars_keeps_uax29() {
         assert_eq!(
             words("Hello, world! It's 3.14."),
-            ["Hello", ",", " ", "world", "!", " ", "It's", " ", "3.14", "."]
+            [
+                "Hello", ",", " ", "world", "!", " ", "It's", " ", "3.14", "."
+            ]
         );
         // Hangul has no ICU dictionary: rule boundaries only.
         assert_eq!(words("안녕하세요 세계"), ["안녕하세요", " ", "세계"]);

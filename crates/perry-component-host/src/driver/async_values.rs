@@ -1,13 +1,13 @@
 use super::{
-    requests::{Command, Target},
     Completion,
+    requests::{Command, Target},
 };
-use crate::{async_values::Begin, asynchronous::origin, transport, StoreData};
-use anyhow::{ensure, Context, Result};
-use serde_json::{json, Value};
+use crate::{StoreData, async_values::Begin, asynchronous::origin, transport};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
 use wasmtime::{
-    component::{Accessor, Func, Val},
     AsContextMut,
+    component::{Accessor, Func, Val},
 };
 
 pub(super) async fn call(

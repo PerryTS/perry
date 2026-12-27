@@ -8,18 +8,18 @@ use anyhow::Result;
 use perry_hir::types::Type as HirType;
 use perry_hir::{BinaryOp, Expr};
 
-use crate::rooting::{operand_may_collect, with_operands_rooted, with_rooted_group, RootedGroup};
+use crate::rooting::{RootedGroup, operand_may_collect, with_operands_rooted, with_rooted_group};
 use crate::type_analysis::{map_static_type_args, string_value_is_runtime_guaranteed};
 use crate::types::{DOUBLE, F32, I1, I32, I64};
 
 use super::{
-    can_lower_expr_as_i32, imul_operand_i32_lowerable_in_current_region, lower_expr,
+    FnCtx, can_lower_expr_as_i32, imul_operand_i32_lowerable_in_current_region, lower_expr,
     lower_expr_native, lower_imul_operand_i32, lower_math_operand, nanbox_pointer_inline,
     nanbox_string_inline, record_collection_number_key_fallback,
     record_collection_number_key_selected, record_collection_string_key_fallback,
     record_collection_string_key_selected, record_collection_string_key_value_selected,
     record_collection_typed_value_fallback, record_collection_typed_value_selected,
-    unbox_collection_receiver, unbox_str_handle, unbox_to_i64, FnCtx,
+    unbox_collection_receiver, unbox_str_handle, unbox_to_i64,
 };
 
 fn is_static_string_number_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {

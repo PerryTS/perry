@@ -4,7 +4,7 @@
 use super::fixtures::*;
 use super::*;
 use crate::codegen_abi::LayoutWord;
-use crate::object::shapes::{is_layout_word, STATIC_SHAPE_ID_END};
+use crate::object::shapes::{STATIC_SHAPE_ID_END, is_layout_word};
 
 fn seed(requested: u32, names: &[&str]) -> u32 {
     seed_with_rep(requested, names, 0)
@@ -214,7 +214,7 @@ fn metadata_12015_seeded_constfn_refuses_a_different_shape_key_prefix() {
 /// interner. Production literal finalization uses the same final facts.
 #[test]
 fn constfn_static_seed_and_module_init_mint_have_identical_facts() {
-    use crate::object::field_rep::{with_slot_rep, REP_SPECIAL};
+    use crate::object::field_rep::{REP_SPECIAL, with_slot_rep};
     let _lock = crate::gc::global_side_table_test_lock();
     let info_a = crate::fn_info!(seeded_constfn_body_a, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE));
     let info_b = crate::fn_info!(seeded_constfn_body_b, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE));
@@ -343,7 +343,7 @@ fn a_seed_mints_the_requested_id_and_every_later_mint_of_those_facts_resolves_to
 /// would the lazy mint below reach it).
 #[test]
 fn a_rep_literal_seed_is_the_shape_its_lazy_mints_reach_and_keeps_its_f64_lanes() {
-    use crate::object::field_rep::{slot_rep, with_slot_rep, REP_F64};
+    use crate::object::field_rep::{REP_F64, slot_rep, with_slot_rep};
     use crate::object::shapes::object_shape_stamp;
     let _lock = crate::gc::global_side_table_test_lock();
     const REP_SEED_ANON_CLASS_ID: u32 = 0x0075_5eed;
@@ -1263,7 +1263,7 @@ fn complete_band_skips_the_walk() {
 #[test]
 fn a_desc_outside_the_rows_clears_complete() {
     use crate::object::layout_desc::{
-        layout_gc_header_word, PerryLayoutDesc, LAYOUT_DESC_TAIL_PAD,
+        LAYOUT_DESC_TAIL_PAD, PerryLayoutDesc, layout_gc_header_word,
     };
     let _lock = crate::gc::global_side_table_test_lock();
     // SAFETY: a bound layout image names its program's table.

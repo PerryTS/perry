@@ -520,7 +520,7 @@ fn decl_init_is_proxy_new(decl: &ast::VarDeclarator) -> bool {
             ast::Expr::TsTypeAssertion(a) => e = &a.expr,
             ast::Expr::TsConstAssertion(a) => e = &a.expr,
             ast::Expr::New(new_expr) => {
-                return matches!(new_expr.callee.as_ref(), ast::Expr::Ident(i) if i.sym.as_ref() == "Proxy")
+                return matches!(new_expr.callee.as_ref(), ast::Expr::Ident(i) if i.sym.as_ref() == "Proxy");
             }
             _ => return false,
         }

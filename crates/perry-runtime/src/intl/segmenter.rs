@@ -3,7 +3,7 @@ use super::*;
 use crate::array::{js_array_alloc, js_array_push_f64};
 use crate::closure::ClosureHeader;
 use crate::feature_hooks::Hook;
-use crate::object::{js_object_alloc, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc};
 use crate::value::js_nanbox_pointer;
 
 // The UAX #29 tables (`unicode-segmentation`, ~73 KB) are reached only through

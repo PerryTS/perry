@@ -1,6 +1,6 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
 use crate::filesystem::primitives::{
-    open_dir_for_reading_unchecked, stat_unchecked, DirEntryInner, FollowSymlinks, Metadata,
+    DirEntryInner, FollowSymlinks, Metadata, open_dir_for_reading_unchecked, stat_unchecked,
 };
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::Dir;

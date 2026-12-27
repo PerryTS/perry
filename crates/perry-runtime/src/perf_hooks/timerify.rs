@@ -3,9 +3,9 @@ use std::sync::Once;
 use crate::value::JSValue;
 
 use super::{
-    as_object_ptr, closure_ptr_from_value, collect_rest_args, entry_to_object, is_function_value,
-    notify_observers, option_value, perf_now, str_value, string_of, throw_type_error,
-    throw_type_error_with_code, PerfEntry, ENTRY_TYPE_FUNCTION,
+    ENTRY_TYPE_FUNCTION, PerfEntry, as_object_ptr, closure_ptr_from_value, collect_rest_args,
+    entry_to_object, is_function_value, notify_observers, option_value, perf_now, str_value,
+    string_of, throw_type_error, throw_type_error_with_code,
 };
 
 static TIMERIFY_WRAPPER_REGISTERED: Once = Once::new();

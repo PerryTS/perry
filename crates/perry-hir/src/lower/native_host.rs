@@ -1,7 +1,7 @@
 //! Browser realm reads and calls. Names select ordinary runtime operations;
 //! they never establish a DOM brand or substitute a standalone Node intrinsic.
 use super::expr_member::{static_member_prop_name, unwrap_transparent};
-use super::{lower_expr, LoweringContext};
+use super::{LoweringContext, lower_expr};
 use crate::ir::*;
 use anyhow::Result;
 use swc_ecma_ast as ast;

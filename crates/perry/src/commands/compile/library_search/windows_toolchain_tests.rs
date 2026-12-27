@@ -1,6 +1,6 @@
 use super::{
-    collect_library_candidates, msvc_vswhere_installation_path_args, xwin_sysroot_lib_paths,
-    WindowsTargetArch,
+    WindowsTargetArch, collect_library_candidates, msvc_vswhere_installation_path_args,
+    xwin_sysroot_lib_paths,
 };
 
 #[test]
@@ -66,10 +66,14 @@ fn partial_arm64_xwin_sysroot_is_rejected_instead_of_hiding_fallback() {
 #[test]
 fn arm64_target_never_falls_back_to_bare_x64_artifact_dirs() {
     let candidates = collect_library_candidates("perry_stdlib.lib", Some("windows-aarch64"));
-    assert!(!candidates
-        .iter()
-        .any(|path| path == std::path::Path::new("target/release/perry_stdlib.lib")));
-    assert!(!candidates
-        .iter()
-        .any(|path| path == std::path::Path::new("target/debug/perry_stdlib.lib")));
+    assert!(
+        !candidates
+            .iter()
+            .any(|path| path == std::path::Path::new("target/release/perry_stdlib.lib"))
+    );
+    assert!(
+        !candidates
+            .iter()
+            .any(|path| path == std::path::Path::new("target/debug/perry_stdlib.lib"))
+    );
 }

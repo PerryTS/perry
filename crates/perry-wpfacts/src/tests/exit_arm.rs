@@ -58,20 +58,62 @@ fn program(body: &str) -> String {
 
 /// The arm that completes writes `i` (1000 or more on some path).
 const ARM_WRITES: &[(&str, &str)] = &[
-    ("then leaves", "if (i >= 10) { return -1; } else { if (q > 0) { i = i + 1000; } }"),
-    ("else leaves", "if (i < 10) { if (q > 0) { i = i + 1000; } } else { return -1; }"),
-    ("throw", "if (i >= 10) { throw new Error('x'); } else { if (q > 0) { i = i + 1000; } }"),
-    ("nested if/else", "if (i >= 10) { return -1; } else { if (q > 0) { i = i + 1000; } else { if (i > 5) { i = 3; } } }"),
-    ("for in the arm", "if (i >= 10) { return -1; } else { for (let j = 0; j < q; j++) { i = i + 1000; } }"),
-    ("while in the arm", "if (i < 10) { while (q > 0) { i = i + 1000; q--; } } else { return -1; }"),
-    ("try/catch", "if (i >= 10) { return -1; } else { try { if (q > 0) throw new Error('x'); } catch { i = 2000 + i; } }"),
-    ("try/finally", "if (i >= 10) { return -1; } else { try { q = q + 1; } finally { if (q > 1) i = i + 1000; } }"),
-    ("switch", "if (i >= 10) { return -1; } else { switch (q) { case 1: i = 4096; break; default: break; } }"),
-    ("compound", "if (i >= 10) { return -1; } else { if (q > 0) { i += 1000; } }"),
-    ("two bounds", "if (i < 0 || i >= 10) { return -1; } else { if (q > 0) { i = i + 1000; } }"),
-    ("test of a copy", "const c = i; if (c >= 10) { return -1; } else { if (q > 0) { i = i + 1000; } }"),
-    ("every path writes", "if (i >= 10) { return -1; } else { i = 1000 + q; }"),
-    ("var declarator", "var j = i; if (j >= 10) { return -1; } else { if (q > 0) { var j = 1000; } } i = j;"),
+    (
+        "then leaves",
+        "if (i >= 10) { return -1; } else { if (q > 0) { i = i + 1000; } }",
+    ),
+    (
+        "else leaves",
+        "if (i < 10) { if (q > 0) { i = i + 1000; } } else { return -1; }",
+    ),
+    (
+        "throw",
+        "if (i >= 10) { throw new Error('x'); } else { if (q > 0) { i = i + 1000; } }",
+    ),
+    (
+        "nested if/else",
+        "if (i >= 10) { return -1; } else { if (q > 0) { i = i + 1000; } else { if (i > 5) { i = 3; } } }",
+    ),
+    (
+        "for in the arm",
+        "if (i >= 10) { return -1; } else { for (let j = 0; j < q; j++) { i = i + 1000; } }",
+    ),
+    (
+        "while in the arm",
+        "if (i < 10) { while (q > 0) { i = i + 1000; q--; } } else { return -1; }",
+    ),
+    (
+        "try/catch",
+        "if (i >= 10) { return -1; } else { try { if (q > 0) throw new Error('x'); } catch { i = 2000 + i; } }",
+    ),
+    (
+        "try/finally",
+        "if (i >= 10) { return -1; } else { try { q = q + 1; } finally { if (q > 1) i = i + 1000; } }",
+    ),
+    (
+        "switch",
+        "if (i >= 10) { return -1; } else { switch (q) { case 1: i = 4096; break; default: break; } }",
+    ),
+    (
+        "compound",
+        "if (i >= 10) { return -1; } else { if (q > 0) { i += 1000; } }",
+    ),
+    (
+        "two bounds",
+        "if (i < 0 || i >= 10) { return -1; } else { if (q > 0) { i = i + 1000; } }",
+    ),
+    (
+        "test of a copy",
+        "const c = i; if (c >= 10) { return -1; } else { if (q > 0) { i = i + 1000; } }",
+    ),
+    (
+        "every path writes",
+        "if (i >= 10) { return -1; } else { i = 1000 + q; }",
+    ),
+    (
+        "var declarator",
+        "var j = i; if (j >= 10) { return -1; } else { if (q > 0) { var j = 1000; } } i = j;",
+    ),
 ];
 
 /// The arm that completes leaves `i` alone: the test's interval holds.

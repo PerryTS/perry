@@ -1,11 +1,11 @@
 //! The `EventEmitter` members of the HTTP/2 objects that are handles: a
 //! session, a stream, and the compat request and response.
 
-use perry_ffi::{get_handle, get_handle_mut, JsThis, TransientRootScope};
+use perry_ffi::{JsThis, TransientRootScope, get_handle, get_handle_mut};
 
 use super::server_stream::{self, function_arg};
 use super::*;
-use crate::server::request::{self, create_im_once_wrapper, IncomingMessage, STREAM_TIMEOUT};
+use crate::server::request::{self, IncomingMessage, STREAM_TIMEOUT, create_im_once_wrapper};
 use crate::server::response::{self, ServerResponse};
 
 static METHODS: [&[u8]; 14] = [

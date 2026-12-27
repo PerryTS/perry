@@ -630,11 +630,7 @@ pub(crate) fn learned_inline_field_count(class_id: u32) -> u32 {
     let t = hot_learned_inline_fields();
     // SAFETY: as in `note_learned_inline_fields` above.
     let e = unsafe { (*t.get())[slot] };
-    if e.0 == class_id {
-        e.1
-    } else {
-        0
-    }
+    if e.0 == class_id { e.1 } else { 0 }
 }
 
 /// Store into the owner's traced spill array. Exotic expandos use their

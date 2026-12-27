@@ -13,7 +13,7 @@
 //! conditional points (H1..H7). Names are the scanner paths, as `reg_scanner!`
 //! derived them (`gc/scanner_profile.rs`).
 
-use super::roots::{MutableRootScannerEntry, MutableRootScannerSource, MUTABLE_ROOT_SCANNERS};
+use super::roots::{MUTABLE_ROOT_SCANNERS, MutableRootScannerEntry, MutableRootScannerSource};
 use super::*;
 
 macro_rules! entry {

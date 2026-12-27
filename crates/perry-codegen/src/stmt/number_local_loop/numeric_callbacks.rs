@@ -3,7 +3,7 @@
 //! values. A private pure Number body returns a Number for those inputs, so
 //! the loop's greatest fixed point can carry that contract across its phi.
 use crate::codegen::TypedParamRep;
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::types::{DOUBLE, I1, I64};
 use anyhow::Result;
 use perry_hir::Expr;

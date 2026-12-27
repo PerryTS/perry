@@ -12,14 +12,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ptr::null_mut;
 use std::sync::{
-    atomic::{AtomicPtr, Ordering},
     OnceLock, RwLock,
+    atomic::{AtomicPtr, Ordering},
 };
 
 mod async_hooks_exports;
 mod builtin_imports;
 pub(crate) use builtin_imports::{
-    builtin_esm_export, builtin_import, imported_builtins, set_builtin_import, BuiltinImport,
+    BuiltinImport, builtin_esm_export, builtin_import, imported_builtins, set_builtin_import,
 };
 mod callable_export_arity_table;
 mod callable_export_check;
@@ -40,16 +40,16 @@ pub(crate) use static_exports::selected_value as selected_native_export_value;
 // path reads one first, the value is the decorated, constructable export.
 pub(crate) use static_exports::{
     call_minted as call_minted_native_export,
-    js_native_export_617373657274_417373657274 as assert_assert_export,
-    js_native_export_617373657274_417373657274696f6e4572726f72 as assert_assertion_error_export,
-    js_native_export_63727970746f_4365727469666963617465 as crypto_certificate_export,
-    js_native_export_646e732f70726f6d69736573_5265736f6c766572 as dns_promises_resolver_export,
     js_native_export_646e73_5265736f6c766572 as dns_resolver_export,
+    js_native_export_646e732f70726f6d69736573_5265736f6c766572 as dns_promises_resolver_export,
+    js_native_export_696e73706563746f72_53657373696f6e as inspector_session_export,
+    js_native_export_696e73706563746f722f70726f6d69736573_53657373696f6e as inspector_promises_session_export,
+    js_native_export_746c73_536563757265436f6e74657874 as tls_secure_context_export,
     js_native_export_6576656e7473_4576656e74456d6974746572 as event_emitter_export_value,
     js_native_export_6576656e7473_4576656e74456d69747465724173796e635265736f75726365 as event_emitter_async_resource_export_value,
-    js_native_export_696e73706563746f722f70726f6d69736573_53657373696f6e as inspector_promises_session_export,
-    js_native_export_696e73706563746f72_53657373696f6e as inspector_session_export,
-    js_native_export_746c73_536563757265436f6e74657874 as tls_secure_context_export,
+    js_native_export_63727970746f_4365727469666963617465 as crypto_certificate_export,
+    js_native_export_617373657274_417373657274 as assert_assert_export,
+    js_native_export_617373657274_417373657274696f6e4572726f72 as assert_assertion_error_export,
     stream_export_value, with_arguments as with_native_arguments,
 };
 pub(crate) mod constants;
@@ -80,7 +80,7 @@ pub(crate) use callable_exports::minted_native_callable_export;
 #[cfg(test)]
 pub(crate) use callable_exports::test_collect_native_export_after_alloc;
 pub(crate) use callable_exports::{
-    bound_native_callable_module_and_method, bound_native_callable_value_arity,
+    BoundNativeParent, bound_native_callable_module_and_method, bound_native_callable_value_arity,
     bound_native_parent, buffer_constructor_value, buffer_intrinsic_prototype_parent,
     buffer_intrinsic_prototype_value, buffer_original_prototype_value,
     builtin_closure_is_native_non_constructor_value, builtin_closure_is_non_constructable_value,
@@ -93,7 +93,7 @@ pub(crate) use callable_exports::{
     set_bound_native_closure_metadata, set_bound_native_closure_name, set_builtin_closure_length,
     set_builtin_closure_non_constructable, timers_promises_parent_namespace,
     tls_constructor_prototype_is_instance_of, util_inspect_colors,
-    util_inspect_default_options_value, util_inspect_styles, zlib_codes_object, BoundNativeParent,
+    util_inspect_default_options_value, util_inspect_styles, zlib_codes_object,
 };
 pub(crate) use constants::{get_native_module_constant, native_module_constant_is_live};
 pub(crate) use constructor_exports::{
@@ -118,7 +118,7 @@ pub(crate) use namespace_prototype::{
 };
 use vtable_impls::vt_get_own_field;
 use vtable_impls::vt_own_keys_array;
-pub(crate) use web_locks::{worker_threads_locks_value, WebLocksState};
+pub(crate) use web_locks::{WebLocksState, worker_threads_locks_value};
 
 crate::perry_thread_local! {
     /// Every minted bound export by `"<module>\0<property>"`. Read on hot
@@ -1450,7 +1450,7 @@ unsafe fn installed_property_by_name(
             "hash" => {
                 return crate::bun_compat::decorate_bun_hash(bound_native_callable_export_value(
                     "bun", "hash",
-                ))
+                ));
             }
             "version" => return native_string_value(env!("CARGO_PKG_VERSION")),
             "isStandaloneExecutable" => return crate::embedded::is_standalone_executable_value(),

@@ -4,7 +4,7 @@ use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, Param, Stmt, UnaryOp};
 
 use crate::temp_root_coverage::main_ir_for as ir_for;
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const X: u32 = 1;
 const Y: u32 = 2;

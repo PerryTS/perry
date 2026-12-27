@@ -26,10 +26,10 @@
 //! witness must catch it). The dump prints one `# site_arr_rep` line per
 //! site that gets the rep.
 
-use crate::bindings::{arr_rep_beside, ArrRep, ModuleBindings};
+use crate::bindings::{ArrRep, ModuleBindings, arr_rep_beside};
 use crate::derive::ElementOp;
-use crate::model::{prim, NodeId};
 use crate::r#gen::Gen;
+use crate::model::{NodeId, prim};
 use std::collections::BTreeMap;
 
 /// `PERRY_FACTS_SITE_ARR_REPS=0` turns the fact off.

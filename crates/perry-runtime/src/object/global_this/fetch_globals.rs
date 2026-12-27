@@ -213,7 +213,9 @@ pub extern "C" fn js_realm_check_global_read(value: f64) {
 #[cold]
 #[inline(never)]
 fn realm_poison_seen(reader: &str) -> ! {
-    eprintln!("PERRY_FALSE_PROOF realm-phase: {reader} saw a phase-B slot of the realm global before phase B bound it");
+    eprintln!(
+        "PERRY_FALSE_PROOF realm-phase: {reader} saw a phase-B slot of the realm global before phase B bound it"
+    );
     std::process::exit(86);
 }
 
@@ -1373,12 +1375,12 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
             };
             match method.as_str() {
                 "EventEmitter" => {
-                    return crate::stream_hooks::js_event_emitter_subclass_init(this_box, options)
+                    return crate::stream_hooks::js_event_emitter_subclass_init(this_box, options);
                 }
                 "EventEmitterAsyncResource" => {
                     return crate::stream_hooks::js_event_emitter_async_resource_subclass_init(
                         this_box, options,
-                    )
+                    );
                 }
                 _ => {}
             }
@@ -1759,13 +1761,13 @@ pub unsafe extern "C-unwind" fn js_fetch_or_value_super(
     // properties; replacing it would lose derived fields and prototype identity.
     match kind {
         Some("EventTarget") => {
-            return crate::event_target_hook_slots::js_event_target_subclass_init(this_box, 0)
+            return crate::event_target_hook_slots::js_event_target_subclass_init(this_box, 0);
         }
         Some("AbortController") => {
-            return crate::event_target_hook_slots::js_event_target_subclass_init(this_box, 1)
+            return crate::event_target_hook_slots::js_event_target_subclass_init(this_box, 1);
         }
         Some("AbortSignal") => {
-            return crate::event_target_hook_slots::js_event_target_subclass_init(this_box, 2)
+            return crate::event_target_hook_slots::js_event_target_subclass_init(this_box, 2);
         }
         Some("Event") | Some("CustomEvent") => {
             let arg0 = if args_len > 0 { *args_ptr } else { undef };

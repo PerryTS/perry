@@ -283,9 +283,9 @@ pub(crate) fn boundary_admits(
                 FactBoundary::PollRefresh | FactBoundary::ColdArmRefresh,
             ) => Ok(()),
             (RegionEnder::ColdArmCall, FactBoundary::ColdArmRefresh) => Ok(()),
-            (RegionEnder::ColdArmCall, _) => {
-                deny("cached address is not reloaded after the cold arm that may have moved or replaced it")
-            }
+            (RegionEnder::ColdArmCall, _) => deny(
+                "cached address is not reloaded after the cold arm that may have moved or replaced it",
+            ),
             (RegionEnder::BackEdgePoll, _) => {
                 deny("cached address is not reloaded at the back-edge poll that may have moved it")
             }

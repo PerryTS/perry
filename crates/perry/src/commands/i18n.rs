@@ -1,6 +1,6 @@
 //! i18n CLI commands — extract localizable strings and manage locale files.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use clap::{Args, Subcommand};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

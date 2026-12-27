@@ -61,8 +61,8 @@ use perry_hir::Expr;
 use crate::nanbox::POINTER_MASK_I64;
 use crate::types::{DOUBLE, I1, I32, I64};
 
-use super::index_get::proven_array::{FieldHolder, Receiver};
 use super::FnCtx;
+use super::index_get::proven_array::{FieldHolder, Receiver};
 
 /// Where a healable receiver's word lives (module docs).
 #[derive(Clone, Debug, PartialEq, Eq)]

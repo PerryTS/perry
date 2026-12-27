@@ -4,7 +4,7 @@
 // closure-wrapper symbol (`__perry_wrap_perry_fn_<src>__<Name>`).
 
 use perry_diagnostics::SourceCache;
-use perry_hir::{lower_module, Export, Module, Stmt};
+use perry_hir::{Export, Module, Stmt, lower_module};
 use perry_parser::parse_typescript_with_cache;
 
 fn lower_result(src: &str) -> Module {

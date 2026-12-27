@@ -1,8 +1,8 @@
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use console::style;
 use dialoguer::{Confirm, Input, Password};
 
-use super::super::publish::{config_path, AndroidSavedConfig, PerryConfig};
+use super::super::publish::{AndroidSavedConfig, PerryConfig, config_path};
 
 use super::*;
 

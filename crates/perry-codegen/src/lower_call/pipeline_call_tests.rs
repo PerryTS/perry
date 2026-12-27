@@ -1,6 +1,6 @@
 //! Regression coverage for the two call-site proofs used by `pipeline`.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Param, Stmt};
 

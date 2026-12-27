@@ -1,7 +1,7 @@
 //! An unknown `perry/system` function fails the compile instead of lowering to
 //! no call at all.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::{Expr, Module, Stmt};
 
 fn compile_call(method: &str, args: Vec<Expr>) -> Result<String, String> {

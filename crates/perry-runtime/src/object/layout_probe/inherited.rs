@@ -412,7 +412,7 @@ pub(super) unsafe fn chain_loop<const ABSENT: bool>(
             Next::Unknown => {
                 return super::own_store::past_object_default::<ABSENT>(
                     dir, next, rn, key_bits, hash,
-                )
+                );
             }
         }
     }

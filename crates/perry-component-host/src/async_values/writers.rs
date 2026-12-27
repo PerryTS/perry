@@ -4,9 +4,9 @@ use super::{
     control::Operation,
     values::{Adapter, Values},
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use perry_wit::Type as Wit;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::Arc;
 use wasmtime::component::{Func, Type, Val};
 

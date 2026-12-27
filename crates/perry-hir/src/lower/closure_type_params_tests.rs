@@ -1,7 +1,7 @@
+use crate::Module;
 use crate::ir::{Expr, Stmt};
 use crate::lower_module;
 use crate::types::{Type, TypeParam};
-use crate::Module;
 use perry_diagnostics::SourceCache;
 use perry_parser::parse_typescript_with_cache;
 

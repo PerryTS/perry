@@ -7,8 +7,8 @@ use std::{
     future::Future,
     pin::pin,
     sync::{
-        atomic::{AtomicU64, Ordering},
         Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
     },
     task::Poll,
 };

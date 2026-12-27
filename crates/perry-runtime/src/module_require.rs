@@ -7,11 +7,11 @@
 mod data_import;
 
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use crate::object::{js_object_alloc, js_object_get_field_by_name, js_object_set_field_by_name};
 use crate::string::js_string_from_bytes;
-use crate::value::{js_nanbox_pointer, JSValue, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
+use crate::value::{JSValue, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED, js_nanbox_pointer};
 
 mod import_meta_resolve;
 mod import_namespace;
@@ -1075,10 +1075,10 @@ mod package_exports;
 mod path_registry;
 pub(crate) use path_registry::path_registry_census;
 pub use path_registry::{
-    adopt_path_init_image, current_path_init_image, PathInitImage, PathModuleRow,
+    PathInitImage, PathModuleRow, adopt_path_init_image, current_path_init_image,
 };
 
-use path_registry::{ModuleRef, PathModuleRequireError, MODULE_PATH_REGISTRY};
+use path_registry::{MODULE_PATH_REGISTRY, ModuleRef, PathModuleRequireError};
 
 crate::perry_thread_local! {
     static PENDING_REQUIRE_PARENT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };

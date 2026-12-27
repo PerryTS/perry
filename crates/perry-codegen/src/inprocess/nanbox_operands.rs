@@ -29,9 +29,9 @@
 //! executable), so the hidden reference always resolves.
 
 use inkwell::module::Module;
+use llvm_sys::LLVMOpcode;
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
-use llvm_sys::LLVMOpcode;
 
 /// The function attribute codegen stamps on every function whose module may
 /// read the table (`function.rs`, `LlModule::read_nanbox_operands_from_runtime`).

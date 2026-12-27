@@ -156,7 +156,7 @@ fn a_value_the_program_resumes_a_generator_with_reaches_its_body() {
 #[test]
 fn the_solver_and_the_runtime_agree_on_an_added_return() {
     use crate::builtins::{lock_key, members};
-    use perry_abi::lock::{final_on, refuses, LockKey, LockMutation};
+    use perry_abi::lock::{LockKey, LockMutation, final_on, refuses};
     for (what, locked) in [
         (members::MAP_ITERATOR, true),
         (members::SET_ITERATOR, true),

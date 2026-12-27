@@ -99,7 +99,9 @@ const TJ: &str = "class A { tj: any; constructor() { this.tj = { q: Number( proc
 // message may hold `%j` (7.1.1 ToPrimitive hint string calls user code).
 #[test]
 fn r9sites4_fk4_keep_template_object_tostring() {
-    let pf = facts(&format!("{TJ}class S {{ toString() {{ return process.argv[2]; }} }}\nconsole.warn( `T.${{ new S() }}`, a );\n"));
+    let pf = facts(&format!(
+        "{TJ}class S {{ toString() {{ return process.argv[2]; }} }}\nconsole.warn( `T.${{ new S() }}`, a );\n"
+    ));
     let r = recv_p(&pf, "tj");
     eprintln!("R9SITES4 FK4 tj recv={r:?}");
     assert!(r.contains(&"A".to_string()), "FK4 toJSON lost: {r:?}");
@@ -108,7 +110,9 @@ fn r9sites4_fk4_keep_template_object_tostring() {
 // FK5 KEEP: `Symbol.toPrimitive` returns the input (7.1.1 step 2.b).
 #[test]
 fn r9sites4_fk5_keep_template_object_to_primitive() {
-    let pf = facts(&format!("{TJ}const o = {{ [Symbol.toPrimitive]( h: string ) {{ return process.argv[2]; }} }};\nconsole.warn( `T.${{ o }}`, a );\n"));
+    let pf = facts(&format!(
+        "{TJ}const o = {{ [Symbol.toPrimitive]( h: string ) {{ return process.argv[2]; }} }};\nconsole.warn( `T.${{ o }}`, a );\n"
+    ));
     let r = recv_p(&pf, "tj");
     eprintln!("R9SITES4 FK5 tj recv={r:?}");
     assert!(r.contains(&"A".to_string()), "FK5 toJSON lost: {r:?}");
@@ -117,7 +121,9 @@ fn r9sites4_fk5_keep_template_object_to_primitive() {
 // FK6 KEEP: the operand is the input String itself.
 #[test]
 fn r9sites4_fk6_keep_template_input_string() {
-    let pf = facts(&format!("{TJ}const s = String( Math.random() ) + process.argv[2];\nconsole.warn( `T.${{ s }}`, a );\n"));
+    let pf = facts(&format!(
+        "{TJ}const s = String( Math.random() ) + process.argv[2];\nconsole.warn( `T.${{ s }}`, a );\n"
+    ));
     let r = recv_p(&pf, "tj");
     eprintln!("R9SITES4 FK6 tj recv={r:?}");
     assert!(r.contains(&"A".to_string()), "FK6 toJSON lost: {r:?}");

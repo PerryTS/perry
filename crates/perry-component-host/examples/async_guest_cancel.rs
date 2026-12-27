@@ -1,20 +1,20 @@
 //! Compose a C caller around the Perry guest and cancel one canonical call.
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use futures_channel::oneshot;
 use futures_lite::future::{block_on, poll_once};
 use perry_component_host::{
     AsyncImport, AsyncImports, Driver, Host, Import, Imports, Options, WasiOptions,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     path::Path,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
 };
-use wac_graph::{types::Package, CompositionGraph, EncodeOptions};
+use wac_graph::{CompositionGraph, EncodeOptions, types::Package};
 
 type Gates = Arc<Mutex<BTreeMap<u32, oneshot::Sender<Result<Option<Value>>>>>>;
 struct Pending(Arc<AtomicUsize>, bool);
@@ -195,6 +195,8 @@ fn main() -> Result<()> {
         }
         ensure!(!driver.is_active(), "cancelled task did not exit");
     }
-    println!("PASS: cooperative canonical cancellation, 8 rounds, 16 native children, live sibling and reusable Store");
+    println!(
+        "PASS: cooperative canonical cancellation, 8 rounds, 16 native children, live sibling and reusable Store"
+    );
     Ok(())
 }

@@ -19,7 +19,7 @@ use std::path::PathBuf;
 #[cfg(feature = "regex-engine")]
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 #[cfg(feature = "regex-engine")]
-use crate::regex::perex_glob::{js_error as glob_engine_error, GlobProgram};
+use crate::regex::perex_glob::{GlobProgram, js_error as glob_engine_error};
 
 /// The same GC-owned Perex program used by ordinary RegExp operations.
 /// Its mutable root belongs to the enclosing filesystem operation scope.
@@ -84,11 +84,7 @@ fn current_dir_slashes() -> String {
 #[cfg(feature = "regex-engine")]
 fn trim_trailing_slashes(path: &str) -> &str {
     let trimmed = path.trim_end_matches('/');
-    if trimmed.is_empty() {
-        path
-    } else {
-        trimmed
-    }
+    if trimmed.is_empty() { path } else { trimmed }
 }
 
 #[cfg(feature = "regex-engine")]
@@ -204,11 +200,7 @@ fn array_ptr_from_value(value: f64) -> Option<*const crate::array::ArrayHeader> 
         return None;
     }
     let ptr = jsval.as_pointer::<crate::array::ArrayHeader>();
-    if ptr.is_null() {
-        None
-    } else {
-        Some(ptr)
-    }
+    if ptr.is_null() { None } else { Some(ptr) }
 }
 
 fn glob_pattern_string_error(arg_name: &str, value: f64) -> f64 {

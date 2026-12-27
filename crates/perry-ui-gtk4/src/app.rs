@@ -418,7 +418,10 @@ pub fn on_terminate(callback: f64) {
 /// On Linux this is not yet supported (requires X11-specific code or Wayland portals).
 pub fn register_global_hotkey(key_ptr: *const u8, _modifiers: f64, _callback: f64) {
     let key_str = unsafe { str_from_header(key_ptr) };
-    eprintln!("[perry/ui] registerGlobalHotkey('{}') is not yet supported on Linux (requires X11/Wayland portal)", key_str);
+    eprintln!(
+        "[perry/ui] registerGlobalHotkey('{}') is not yet supported on Linux (requires X11/Wayland portal)",
+        key_str
+    );
 }
 
 /// Get the icon for an application at the given path.

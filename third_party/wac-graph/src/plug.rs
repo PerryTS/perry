@@ -1,6 +1,6 @@
 use crate::{
-    types::{are_semver_compatible, SubtypeChecker},
     CompositionGraph, PackageId,
+    types::{SubtypeChecker, are_semver_compatible},
 };
 use thiserror::Error;
 

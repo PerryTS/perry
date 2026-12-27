@@ -19,7 +19,7 @@
 //! sibling stay in this module.
 
 use crate::string::js_string_from_ascii_bytes;
-use crate::{js_string_from_bytes, JSValue, StringHeader};
+use crate::{JSValue, StringHeader, js_string_from_bytes};
 use std::cell::RefCell;
 
 mod construction_array;
@@ -102,23 +102,24 @@ pub(crate) unsafe fn test_json_stringify_record_output(bits: u64) -> Option<JSVa
 }
 use crate::codegen_abi::LayoutWord;
 pub(crate) use parse_reuse::{
-    cached_parse_string, remember_parse_object_template, remember_parse_string,
-    try_reuse_parse_object_template, ParseStringReuse,
+    ParseStringReuse, cached_parse_string, remember_parse_object_template, remember_parse_string,
+    try_reuse_parse_object_template,
 };
 #[cfg(test)]
 pub(crate) use parse_reuse::{
     test_parse_object_template_matches, test_root_scanner_slot_addresses,
     test_seed_root_scanner_slots,
 };
-pub(crate) use parser::{DirectParser, ObjectShapeHint, ParsedStr, MAX_ITERATIVE_NESTING_DEPTH};
+pub(crate) use parser::{DirectParser, MAX_ITERATIVE_NESTING_DEPTH, ObjectShapeHint, ParsedStr};
 pub(crate) use raw_json::{ptr_is_raw_json_wrapper, raw_json_text_bytes};
 #[cfg(test)]
 pub(crate) use reviver::test_apply_reviver_for_value;
 pub(crate) use simd::find_string_terminator;
 pub(crate) use stringify::{
-    arm_to_json_result_guard, check_stringify_nesting_depth, estimate_json_size, is_closure_value,
-    is_object_pointer, is_symbol_value, object_get_to_json, stringify_value, write_escaped_string,
-    write_escaped_wtf8_bytes, write_heap_string, write_number, write_short_string, ToJson,
+    ToJson, arm_to_json_result_guard, check_stringify_nesting_depth, estimate_json_size,
+    is_closure_value, is_object_pointer, is_symbol_value, object_get_to_json, stringify_value,
+    write_escaped_string, write_escaped_wtf8_bytes, write_heap_string, write_number,
+    write_short_string,
 };
 pub(crate) use stringify_api::try_stringify_lazy_array;
 pub(crate) use stringify_buffer::{
@@ -1110,7 +1111,7 @@ mod tests {
     mod nesting_depth {
         use super::*;
         use crate::json::parser::{
-            nesting_depth_exceeds, MAX_ITERATIVE_NESTING_DEPTH, MAX_RECURSIVE_NESTING_DEPTH,
+            MAX_ITERATIVE_NESTING_DEPTH, MAX_RECURSIVE_NESTING_DEPTH, nesting_depth_exceeds,
         };
 
         fn nested_arrays(depth: usize, leaf: u8) -> Vec<u8> {

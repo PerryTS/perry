@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{allocating, main_ir_for, under_both_lowerings};
-use crate::testing::temp_slots::{call_operands, slot_traffic, temp_root_slots, SlotEvent};
+use crate::testing::temp_slots::{SlotEvent, call_operands, slot_traffic, temp_root_slots};
 use perry_hir::types::{FunctionType, Type};
 use perry_hir::{Expr, Stmt};
 

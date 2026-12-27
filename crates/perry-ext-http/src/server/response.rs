@@ -8,7 +8,7 @@ use super::response_payload::{self as heap, Key as ResponseKey};
 use perry_ext_net::native_transport as net;
 use std::collections::HashMap;
 
-use perry_ffi::{alloc_string, get_handle, get_handle_mut, register_handle, JsValue, StringHeader};
+use perry_ffi::{JsValue, StringHeader, alloc_string, get_handle, get_handle_mut, register_handle};
 
 use crate::client_outgoing::pick_trailing_callback;
 use crate::server::http2_server::server_stream;
@@ -18,8 +18,8 @@ use crate::server::response_cork::{
 };
 use crate::server::response_end::call_program;
 use crate::server::types::{
-    js_json_stringify, js_node_setheaders_entries, js_value_is_closure, jsvalue_to_body_bytes,
-    read_string_header, PTR_MASK, STRING_TAG, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
+    PTR_MASK, STRING_TAG, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED, js_json_stringify,
+    js_node_setheaders_entries, js_value_is_closure, jsvalue_to_body_bytes, read_string_header,
 };
 
 /// Node's default `highWaterMark` for an HTTP `OutgoingMessage` (16 KiB).
@@ -2085,11 +2085,7 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
         heap::restate(response_root.get());
         heap::mark_header_sent(response_root.get());
     }
-    if below_hwm {
-        1
-    } else {
-        0
-    }
+    if below_hwm { 1 } else { 0 }
 }
 
 /// Invoke `socket.write(chunk)` on an arbitrary JS value through the
@@ -2129,9 +2125,8 @@ pub(crate) fn _force_link_helpers(v: f64) -> bool {
 #[path = "response_turnloop.rs"]
 mod turnloop_shape;
 pub(crate) use turnloop_shape::{
-    alloc_http1_server_response_for_turnloop, alloc_server_response_for_turnloop,
+    ResponseRoute, alloc_http1_server_response_for_turnloop, alloc_server_response_for_turnloop,
     exchange_response, limit_exchange, req_handle_of, response_route, stream_receiver_gone,
-    ResponseRoute,
 };
 pub(crate) use turnloop_shape::{retire_h2, write_interim};
 

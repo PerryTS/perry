@@ -1,5 +1,5 @@
 use super::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::sync::atomic::AtomicUsize;
 
 static FREED: AtomicUsize = AtomicUsize::new(0);

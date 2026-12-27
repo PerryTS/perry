@@ -4,7 +4,7 @@ use super::*;
 
 #[path = "global_this_webassembly.rs"]
 mod global_this_webassembly;
-pub(crate) use global_this_webassembly::{install_engine as install_wasm_engine, WasmEngine};
+pub(crate) use global_this_webassembly::{WasmEngine, install_engine as install_wasm_engine};
 pub(crate) use global_this_webassembly::{
     is_registered_wasm_module, webassembly_error_ctor_instanceof, webassembly_value_ctor_instanceof,
 };
@@ -145,9 +145,8 @@ pub(crate) use bigint_promise::{
 pub use bigint_promise::{js_bigint_as_int_n_call, js_bigint_as_uint_n_call};
 pub use builtin_thunks::js_function_ctor_from_strings;
 pub(crate) use builtin_thunks::{
-    global_this_array_thunk, global_this_error_prepare_stack_trace_thunk,
+    ARRAY_CONSTRUCTOR_INFO, global_this_array_thunk, global_this_error_prepare_stack_trace_thunk,
     global_this_parse_float_thunk, global_this_parse_int_thunk, js_math_round_value,
-    ARRAY_CONSTRUCTOR_INFO,
 };
 pub use ctor_thunks::builtin_constructor_value;
 pub use ctor_thunks::js_webcrypto_illegal_constructor;
@@ -189,7 +188,7 @@ pub(crate) use generator::{
 pub(crate) use generator::{intrinsic_sync_step_kind, resume_intrinsic_sync_step};
 pub use generator::{js_generator_attach_closure_prototype, js_generator_attach_prototype};
 pub(crate) use generator_state::{
-    fixed_generator_state, install_class_symbol_method, STEP_DONE, STEP_INNER_RESULT,
+    STEP_DONE, STEP_INNER_RESULT, fixed_generator_state, install_class_symbol_method,
 };
 pub(crate) use generator_state::{
     generator_observe_record_prototype, generator_original_prototype_key,
@@ -198,13 +197,14 @@ pub(crate) use generator_state::{
 pub use generator_state::{js_generator_create, js_generator_result, js_generator_set_slot};
 pub use install_static::js_promise_static_function_value;
 pub(crate) use install_static::{
-    builtin_species_getter_thunk, create_builtin_method, create_builtin_rest_method,
-    install_atomics_namespace_members, install_builtin_constructor_statics,
-    install_builtin_species_accessor, install_constructor_static, install_proto_method,
-    install_proto_method_alias, install_proto_method_rest, install_proto_method_rest_with_captures,
+    ConstructorStatics, builtin_species_getter_thunk, create_builtin_method,
+    create_builtin_rest_method, install_atomics_namespace_members,
+    install_builtin_constructor_statics, install_builtin_species_accessor,
+    install_constructor_static, install_proto_method, install_proto_method_alias,
+    install_proto_method_rest, install_proto_method_rest_with_captures,
     install_proto_method_rest_with_length, subtle_crypto_decapsulate_bits_thunk,
     subtle_crypto_decapsulate_key_thunk, subtle_crypto_encapsulate_bits_thunk,
-    subtle_crypto_encapsulate_key_thunk, ConstructorStatics,
+    subtle_crypto_encapsulate_key_thunk,
 };
 #[cfg(feature = "temporal")]
 pub(crate) use math_temporal::install_temporal_namespace;
@@ -220,15 +220,16 @@ pub(crate) use object_intrinsic::{
     unborn_object_prototype_lacks_hash,
 };
 pub(crate) use populate::{
-    bind_without_realm_global, birth_lazy_family, birth_unborn_family_of,
-    birth_without_realm_global, default_prepare_stack_trace_func_ptr, family_is_unborn,
-    is_unborn_lazy_constructor, namespace_without_realm_global, populate_global_this_builtins,
-    populate_realm_core, populate_realm_rest, scan_error_constructor_root_mut,
-    unborn_declared_statics_of, RealmPhases, ERROR_CONSTRUCTOR_PTR,
+    ERROR_CONSTRUCTOR_PTR, RealmPhases, bind_without_realm_global, birth_lazy_family,
+    birth_unborn_family_of, birth_without_realm_global, default_prepare_stack_trace_func_ptr,
+    family_is_unborn, is_unborn_lazy_constructor, namespace_without_realm_global,
+    populate_global_this_builtins, populate_realm_core, populate_realm_rest,
+    scan_error_constructor_root_mut, unborn_declared_statics_of,
 };
 pub(crate) use proto_methods::{
-    install_builtin_well_known_symbol_method, install_builtin_well_known_symbol_value,
-    install_error_prototype_data_properties, populate_builtin_prototype_methods, RESTRICTED_ACCESS,
+    RESTRICTED_ACCESS, install_builtin_well_known_symbol_method,
+    install_builtin_well_known_symbol_value, install_error_prototype_data_properties,
+    populate_builtin_prototype_methods,
 };
 pub(crate) use typed_array::{
     ensure_typed_array_intrinsic, install_function_has_instance_symbol,

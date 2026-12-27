@@ -281,7 +281,12 @@ mod source_tests {
         let error =
             scope.root_nanbox_f64(result.expect_err("non-string eval filename must reject"));
         let message = get_object_field_from_value(error.get_nanbox_f64(), "message");
-        assert_eq!(string_value_to_string(message).as_deref(), Some("The property 'options.eval' must be false when 'filename' is not a string. Received true"));
+        assert_eq!(
+            string_value_to_string(message).as_deref(),
+            Some(
+                "The property 'options.eval' must be false when 'filename' is not a string. Received true"
+            )
+        );
         let code = get_object_field_from_value(error.get_nanbox_f64(), "code");
         assert_eq!(
             string_value_to_string(code).as_deref(),

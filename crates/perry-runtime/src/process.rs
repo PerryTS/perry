@@ -6,11 +6,11 @@
 //! and static state, the metadata-property dispatcher, and the re-exports that
 //! preserve the existing `crate::process::*` call paths.
 
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) mod argv_once;
 mod attributes;
@@ -702,11 +702,7 @@ pub(crate) fn get_rss_bytes() -> u64 {
                 &mut count,
             )
         };
-        if ret == 0 {
-            info.resident_size
-        } else {
-            0
-        }
+        if ret == 0 { info.resident_size } else { 0 }
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {

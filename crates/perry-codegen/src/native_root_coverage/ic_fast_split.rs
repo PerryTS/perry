@@ -322,9 +322,11 @@ fn read_site_memos_preserve_leaf_and_collecting_root_contracts() {
                     !calls.is_empty(),
                     "[{target}] missing {fast} in outlined={outlined}: {body}"
                 );
-                assert!(calls
-                    .iter()
-                    .all(|line| line.contains("\"gc-leaf-function\"")));
+                assert!(
+                    calls
+                        .iter()
+                        .all(|line| line.contains("\"gc-leaf-function\""))
+                );
                 assert!(points.iter().all(|sp| sp.callee != fast));
                 let collecting = points.at(slow);
                 assert!(

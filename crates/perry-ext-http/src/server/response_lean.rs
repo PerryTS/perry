@@ -203,7 +203,7 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
             10 if name.eq_ignore_ascii_case(b"connection")
                 || name.eq_ignore_ascii_case(b"keep-alive") =>
             {
-                return None
+                return None;
             }
             17 if name.eq_ignore_ascii_case(b"transfer-encoding") => return None,
             7 if name.eq_ignore_ascii_case(b"trailer") => return None,

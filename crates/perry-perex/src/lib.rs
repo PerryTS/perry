@@ -24,7 +24,7 @@ use perex::executor::{
 };
 use perex::input::{EncodingError, Input};
 use perex::program::ProgramError;
-pub use perex::{span::Span, Budget};
+pub use perex::{Budget, span::Span};
 use std::convert::Infallible;
 use std::fmt;
 

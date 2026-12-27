@@ -186,8 +186,8 @@ fn native_browser_fetch_family_selects_no_stdlib() {
         "class C { static make() { return class extends C { r() { return new Response(\"x\"); } }; } } export { C };",
     ] {
         let ast = perry_parser::parse_typescript(source, "entry.ts").expect("parse");
-        let hir = perry_hir::lower_module(&ast, "entry", "/tmp/feature-detect/entry.ts")
-            .expect("lower");
+        let hir =
+            perry_hir::lower_module(&ast, "entry", "/tmp/feature-detect/entry.ts").expect("lower");
         // Perry's realm (the node/native targets): the fetch family is
         // perry-stdlib's `web-fetch`.
         let perry = detect_for_source(source);
@@ -789,7 +789,10 @@ fn intl_display_names_and_segmenter_gates_cover_computed_keys() {
         // The text of a dynamic-code body names it inside a longer string.
         "const l = process.argv[2]; console.log(new Function('return new Intl.DisplayNames([\"' + l + '\"], { type: \"region\" })')());\n",
     ] {
-        assert!(detect_for_source(source).uses_intl_display_names, "{source}");
+        assert!(
+            detect_for_source(source).uses_intl_display_names,
+            "{source}"
+        );
     }
     let ctx = detect_for_source("const k = 'Segmenter'; console.log(typeof (Intl as any)[k]);\n");
     assert!(ctx.uses_intl_segmenter);
@@ -899,7 +902,10 @@ fn construct_only_sloppy_this_is_not_the_global() {
         "function Edge(cfg) { this.a = 1; cfg.add(this); } function mk(c) { return new Edge(c); } console.log(mk({ add() {} }), new Edge({ add() {} }));",
     ] {
         let ctx = detect_for_source(source);
-        assert!(!ctx.uses_global_reflect && !ctx.uses_global_websocket, "{source}");
+        assert!(
+            !ctx.uses_global_reflect && !ctx.uses_global_websocket,
+            "{source}"
+        );
     }
 }
 /// Every other way to reach the function leaves its
@@ -924,7 +930,10 @@ fn construct_only_sloppy_this_escapes_when_called_otherwise() {
         "function Edge(cfg) { cfg.add(this); } function mk() { { function Edge(c) { c.add(this); } } return Edge({ add() {} }); } mk();",
     ] {
         let ctx = detect_for_source(source);
-        assert!(ctx.uses_global_reflect && ctx.uses_global_websocket, "{source}");
+        assert!(
+            ctx.uses_global_reflect && ctx.uses_global_websocket,
+            "{source}"
+        );
     }
     // The global object itself, by key or as an argument.
     for source in [
@@ -1166,14 +1175,19 @@ fn mathc4_pair_features_equal_the_final_hir() {
         include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-alias.ts"),
         include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-assign.ts"),
         include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-computed.ts"),
-        include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-escape-alias.ts"),
+        include_str!(
+            "../../../../../../../tests/parity/language/math/ns-verdict-r-escape-alias.ts"
+        ),
         include_str!("../../../../../../../tests/parity/language/math/ns-verdict-r-escape.ts"),
         "console.log(globalThis.JSON.parse(process.argv[2] ?? \"1\"), Reflect.ownKeys(new Proxy({}, {})), Math.cos(0));",
     ] {
         let ast = perry_parser::parse_typescript(source, "entry.ts").expect("parse");
         let lowered =
             perry_hir::lower_module(&ast, "entry", "/tmp/feature-detect/entry.ts").expect("lower");
-        assert!(super::intrinsic_view(&lowered).is_some(), "no pair: {source}");
+        assert!(
+            super::intrinsic_view(&lowered).is_some(),
+            "no pair: {source}"
+        );
         let path = std::path::PathBuf::from("/tmp/feature-detect/entry.ts");
         for all_generic in [true, false] {
             let mut ctx =
@@ -1193,25 +1207,48 @@ fn mathc4_pair_features_equal_the_final_hir() {
                 0
             };
             assert_eq!(kept > 0, all_generic, "{source}");
-            super::detect_kept_generic_calls(&mut ctx, &if kept > 0 { vec![path.clone()] } else { vec![] }).unwrap();
+            super::detect_kept_generic_calls(
+                &mut ctx,
+                &if kept > 0 { vec![path.clone()] } else { vec![] },
+            )
+            .unwrap();
             let mut fin =
                 crate::commands::compile::CompilationContext::new(std::path::PathBuf::from("/tmp"));
-            fin.native_modules.insert(path.clone(), ctx.native_modules[&path].clone());
+            fin.native_modules
+                .insert(path.clone(), ctx.native_modules[&path].clone());
             super::detect_program_optional_feature_usage(&mut fin).unwrap();
             // No gate the final HIR turns on is missing.
-            let dropped: Vec<_> =
-                flags(&ctx).into_iter().zip(flags(&fin)).filter(|(a, b)| b.1 && !a.1).collect();
-            assert!(dropped.is_empty(), "all_generic={all_generic}: {dropped:?}: {source}");
+            let dropped: Vec<_> = flags(&ctx)
+                .into_iter()
+                .zip(flags(&fin))
+                .filter(|(a, b)| b.1 && !a.1)
+                .collect();
+            assert!(
+                dropped.is_empty(),
+                "all_generic={all_generic}: {dropped:?}: {source}"
+            );
             // The runtime features selected are those of the final HIR (a
             // gate the view adds, `uses_json_format` of an intrinsic
             // `JSON.stringify` kept generic, is subsumed by the JSON
             // namespace its generic call selects).
             let none = std::collections::BTreeSet::new();
             let runtime = |c: &crate::commands::compile::CompilationContext| {
-                crate::commands::compile::optimized_libs::auto_optimized_cross_features(c, &none, &[])
+                crate::commands::compile::optimized_libs::auto_optimized_cross_features(
+                    c,
+                    &none,
+                    &[],
+                )
             };
-            assert_eq!(runtime(&ctx), runtime(&fin), "all_generic={all_generic}: {source}");
-            assert_eq!(imports(&ctx), imports(&fin), "all_generic={all_generic}: {source}");
+            assert_eq!(
+                runtime(&ctx),
+                runtime(&fin),
+                "all_generic={all_generic}: {source}"
+            );
+            assert_eq!(
+                imports(&ctx),
+                imports(&fin),
+                "all_generic={all_generic}: {source}"
+            );
         }
     }
     perry_hir::set_patched_builtins(std::sync::Arc::new(perry_hir::PatchedBuiltins::default()));

@@ -3,7 +3,7 @@
 //! Split out of `cjs_wrap/tests.rs` to stay under the 2,000-line cap (#10750).
 
 use super::super::detect::is_commonjs_file;
-use super::{is_commonjs, wrap_commonjs, PathBuf};
+use super::{PathBuf, is_commonjs, wrap_commonjs};
 
 #[test]
 fn detects_module_exports_assignment() {
@@ -287,11 +287,26 @@ fn a_value_read_of_exports_or_module_is_commonjs_unless_declared_esm() {
         // An `await` inside a function is not module syntax.
         "var e = exports; e.f = async function () { await 1; }; e.g = async () => { for await (const x of []) x; };",
     ] {
-        assert!(is_commonjs_file(source, &plain.path().join("a.js")), "{source}");
-        assert!(is_commonjs_file(source, &commonjs.path().join("a.js")), "{source}");
-        assert!(is_commonjs_file(source, &esm.path().join("a.cjs")), "{source}");
-        assert!(!is_commonjs_file(source, &esm.path().join("a.js")), "{source}");
-        assert!(!is_commonjs_file(source, &plain.path().join("a.mjs")), "{source}");
+        assert!(
+            is_commonjs_file(source, &plain.path().join("a.js")),
+            "{source}"
+        );
+        assert!(
+            is_commonjs_file(source, &commonjs.path().join("a.js")),
+            "{source}"
+        );
+        assert!(
+            is_commonjs_file(source, &esm.path().join("a.cjs")),
+            "{source}"
+        );
+        assert!(
+            !is_commonjs_file(source, &esm.path().join("a.js")),
+            "{source}"
+        );
+        assert!(
+            !is_commonjs_file(source, &plain.path().join("a.mjs")),
+            "{source}"
+        );
     }
 }
 

@@ -4,8 +4,8 @@
 
 use super::*;
 
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
 use crate::expr::FnCtx;
 use crate::type_analysis_facts::{function_type_from_decl, hir_inferred_static_type};
@@ -145,7 +145,7 @@ pub(crate) fn is_promise_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                                 match &m.return_type {
                                     HirType::Promise(_) => return true,
                                     HirType::Generic { base, .. } if base == "Promise" => {
-                                        return true
+                                        return true;
                                     }
                                     _ => {}
                                 }
