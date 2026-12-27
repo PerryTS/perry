@@ -163,3 +163,32 @@ fn removing_markers_keeps_each_class_on_its_first_statement() {
     assert!(!has_marker(&module));
     assert_eq!(first(&module), before);
 }
+
+/// The inliner copies a closure with its id, and one body is emitted for all
+/// the copies.
+#[test]
+fn every_copy_of_a_closure_is_checked_when_one_runs_early() {
+    for (early, checks) in [(true, 3), (false, 0)] {
+        let mut module = lower(
+            "const make = () => new C();\n\
+             class C {}\n\
+             function unused() {}\n\
+             export {};",
+        );
+        let Stmt::Let {
+            init: Some(closure),
+            ..
+        } = &module.init[0]
+        else {
+            panic!("{module:#?}")
+        };
+        let copy = Stmt::Expr(closure.clone());
+        if !early {
+            module.init.remove(0);
+        }
+        module.init.push(copy.clone());
+        module.functions[0].body.push(copy);
+        apply_local(&mut module, false);
+        assert_eq!(class_checks(&module).len(), checks, "{module:#?}");
+    }
+}
