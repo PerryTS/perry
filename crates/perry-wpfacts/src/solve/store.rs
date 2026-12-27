@@ -996,6 +996,25 @@ impl Model {
                 self.fn_touched.insert(t);
             }
         }
+        // An ordinary Receiver of `Reflect.set(target, ..)` may gain the key as
+        // its own (10.1.9.2 step 2.e), over the accessor its chain has. A Proxy
+        // Receiver forwards the definition to its target (10.5.6 step 7).
+        if matches!(self.toks[t as usize], TokKind::Obj(..))
+            && self
+                .stores
+                .get(site as usize)
+                .is_some_and(|s| s.reflect_receiver)
+        {
+            let reason = self.reason("E5 Reflect.set receiver");
+            match key {
+                Key::Named(key) => {
+                    let data = true;
+                    let define = Cons::DefineKey { key, data, reason };
+                    self.apply_define(NO_NODE, &define, Tokens::Slice(&[t]), 0);
+                }
+                Key::Any(_) => self.mark_hard_as(t, Hard::E5DefineProperty, reason, false),
+            }
+        }
         // The boundary's store for other units' code is theirs to publish.
         let theirs = self.store_at.is_some() && self.store_at == self.other_units_store;
         if let Some(s) = self.shared_of(t).filter(|_| !theirs) {
@@ -1895,6 +1914,7 @@ impl Model {
             || self.stores.get(site as usize).is_some_and(|s| {
                 s.define_attrs.is_some()
                     || s.copy_define
+                    || s.reflect_receiver
                     || s.desc.starts_with("field ")
                     || s.desc.starts_with("define ")
             })

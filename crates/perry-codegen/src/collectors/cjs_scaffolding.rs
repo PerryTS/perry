@@ -948,7 +948,7 @@ mod tests {
                 target: Box::new(Expr::LocalGet(EXPORTS_ID)),
                 key: Box::new(Expr::String(EXPORTS_KEY.to_string())),
                 value: Box::new(Expr::Bool(true)),
-                receiver: Box::new(Expr::LocalGet(EXPORTS_ID)),
+                receiver: Some(Box::new(Expr::LocalGet(EXPORTS_ID))),
             },
         ];
         for other in others {

@@ -906,13 +906,17 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
             key,
             receiver,
         } => {
-            // #2766: pass the optional receiver through; the runtime defaults
-            // an `undefined` receiver to the target and binds it as `this` for
-            // accessor getters.
-            downgrade_unknown_call_expr(ctx, target);
-            downgrade_unknown_call_expr(ctx, key);
-            downgrade_unknown_call_expr(ctx, receiver);
-            lower_boxed_operand_call(ctx, "js_reflect_get", &[target, key, receiver])
+            // The receiver is `this` for an accessor.
+            let mut operands: Vec<&Expr> = vec![target, key];
+            operands.extend(receiver.as_deref());
+            for operand in &operands {
+                downgrade_unknown_call_expr(ctx, operand);
+            }
+            with_operands_rooted(ctx, &operands, |ctx, v| {
+                let receiver = v.get(2).unwrap_or(&v[0]);
+                let args = [(DOUBLE, &*v[0]), (DOUBLE, &*v[1]), (DOUBLE, &**receiver)];
+                Ok(ctx.block().call(DOUBLE, "js_reflect_get", &args))
+            })
         }
         Expr::ReflectSet {
             target,
@@ -920,14 +924,14 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
             value,
             receiver,
         } => {
-            // Pass the optional receiver through; the runtime defaults an
-            // `undefined` receiver to the target. A receiver distinct from an
-            // Integer-Indexed target redirects the write to the receiver per
-            // OrdinarySet (test262 internals/Set/key-is-valid-index-reflect-set).
-            downgrade_unknown_call_expr(ctx, target);
-            downgrade_unknown_call_expr(ctx, key);
-            downgrade_unknown_call_expr(ctx, value);
-            downgrade_unknown_call_expr(ctx, receiver);
+            // A receiver distinct from an Integer-Indexed target redirects the
+            // write to the receiver per OrdinarySet (test262
+            // internals/Set/key-is-valid-index-reflect-set).
+            let mut operands: Vec<&Expr> = vec![target, key, value];
+            operands.extend(receiver.as_deref());
+            for operand in &operands {
+                downgrade_unknown_call_expr(ctx, operand);
+            }
             // DECISIONS 217: a literal `"__proto__"` key (`perry_hir::proto_key`)
             // runs the setter unchecked; any other key is checked by the
             // runtime after ToPropertyKey.
@@ -936,13 +940,20 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
             } else {
                 "js_reflect_set"
             };
-            with_operands_rooted(ctx, &[target, key, value, receiver], |ctx, v| {
+            with_operands_rooted(ctx, &operands, |ctx, v| {
                 super::builtin_write_guard::check(ctx, key, &v[0], &v[1], Some(&v[2]));
                 // The store lands on an explicit receiver.
-                if !matches!(receiver.as_ref(), Expr::Undefined) {
-                    super::builtin_write_guard::check(ctx, key, &v[3], &v[1], Some(&v[2]));
+                if let Some(receiver) = v.get(3) {
+                    super::builtin_write_guard::check(ctx, key, receiver, &v[1], Some(&v[2]));
                 }
-                Ok(ctx.block().call(DOUBLE, entry, &boxed_args(v)))
+                let receiver = v.get(3).unwrap_or(&v[0]);
+                let args = [
+                    (DOUBLE, &*v[0]),
+                    (DOUBLE, &*v[1]),
+                    (DOUBLE, &*v[2]),
+                    (DOUBLE, &**receiver),
+                ];
+                Ok(ctx.block().call(DOUBLE, entry, &args))
             })
         }
         Expr::PutValueSet {

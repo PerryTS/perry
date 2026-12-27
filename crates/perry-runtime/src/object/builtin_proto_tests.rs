@@ -912,9 +912,8 @@ fn reflect_reports_a_refused_write_as_false() {
             key(b"zz")
         ));
 
-        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
         let set = crate::exception::catch_js_throw(|| {
-            crate::proxy::js_reflect_set(pv, key(b"zz"), 1.0, undefined)
+            crate::proxy::js_reflect_set(pv, key(b"zz"), 1.0, pv)
         })
         .expect("Reflect.set reports, never throws, a refused write");
         assert_eq!(set.to_bits(), crate::value::TAG_FALSE);
