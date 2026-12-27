@@ -25,7 +25,7 @@
 //! independent of this file.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -41,6 +41,7 @@ use perry_runtime::string::{js_string_from_bytes, StringHeader};
 use perry_runtime::value::{js_jsvalue_to_string, JSValue};
 
 /// Singleton handle for the legacy stdin-backed readline interface.
+/// No registry hands this id out (`perry_ffi`'s `FFI_HANDLE_ID_START`).
 const STDIN_READLINE_HANDLE: i64 = 1;
 
 #[derive(Clone)]
@@ -61,6 +62,7 @@ struct ReadlineInterfaceState {
     paused: bool,
     terminal: bool,
     closed: bool,
+    max_listeners: f64,
     /// The lines of a chunk are on their way: node delivers them all, also
     /// behind a `close()` that one of their callbacks makes.
     delivering: bool,
@@ -106,6 +108,7 @@ impl ReadlineInterfaceState {
             paused: false,
             terminal,
             closed: false,
+            max_listeners: 10.0,
             delivering: false,
             release_due: false,
             cursor_cols: 0,
@@ -234,9 +237,9 @@ static STDIN_PULL_MODE: AtomicBool = AtomicBool::new(false);
 // ---------------------------------------------------------------------------
 
 thread_local! {
-    static READLINE_INTERFACES: RefCell<Vec<Option<ReadlineInterfaceState>>> =
+    /// By handle, which is an id of the common registry.
+    static READLINE_INTERFACES: RefCell<Vec<Option<Box<ReadlineInterfaceState>>>> =
         const { RefCell::new(Vec::new()) };
-    static NEXT_READLINE_HANDLE: RefCell<i64> = const { RefCell::new(2) };
 }
 
 // ---------------------------------------------------------------------------
@@ -782,25 +785,49 @@ fn call_input_method(input: f64, name: &str) {
     }
 }
 
+/// What the common registry holds of an interface over a stream. A closed one
+/// belongs to the JavaScript values that name it, and its state goes with it.
+struct Registered(AtomicI64);
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        let handle = self.0.load(Ordering::Relaxed);
+        let state = READLINE_INTERFACES.try_with(|interfaces| {
+            let mut interfaces = interfaces.try_borrow_mut().ok()?;
+            interfaces.get_mut(handle as usize)?.take()
+        });
+        drop(state);
+    }
+}
+
 fn allocate_interface(state: ReadlineInterfaceState) -> i64 {
+    let handle = if state.uses_custom_stream {
+        let handle = crate::common::handle::register_handle(Registered(AtomicI64::new(0)));
+        crate::common::handle::with_handle(handle, |registered: &Registered| {
+            registered.0.store(handle, Ordering::Relaxed);
+        });
+        handle
+    } else {
+        STDIN_READLINE_HANDLE
+    };
     READLINE_INTERFACES.with(|interfaces| {
         let mut interfaces = interfaces.borrow_mut();
-        let handle = if state.uses_custom_stream {
-            NEXT_READLINE_HANDLE.with(|next| {
-                let handle = *next.borrow();
-                *next.borrow_mut() = handle + 1;
-                handle
-            })
-        } else {
-            STDIN_READLINE_HANDLE
-        };
         let index = handle as usize;
         if interfaces.len() <= index {
             interfaces.resize_with(index + 1, || None);
         }
-        interfaces[index] = Some(state);
-        handle
-    })
+        interfaces[index] = Some(Box::new(state));
+    });
+    handle
+}
+
+/// The interface as a JavaScript value, which keeps its id from another.
+fn handle_value(handle: i64) -> f64 {
+    perry_runtime::value::js_nanbox_handle(handle)
+}
+
+fn captured_handle(closure: *const ClosureHeader) -> i64 {
+    perry_runtime::value::js_nanbox_get_handle(js_closure_get_capture_f64(closure, 0))
 }
 
 #[inline(always)]
@@ -813,7 +840,7 @@ fn with_interface_mut<R>(
         interfaces
             .get_mut(handle as usize)
             .and_then(|slot| slot.as_mut())
-            .map(f)
+            .map(|state| f(state))
     })
 }
 
@@ -823,7 +850,7 @@ fn with_interface<R>(handle: i64, f: impl FnOnce(&ReadlineInterfaceState) -> R) 
         interfaces
             .get(handle as usize)
             .and_then(|slot| slot.as_ref())
-            .map(f)
+            .map(|state| f(state))
     })
 }
 
@@ -995,7 +1022,7 @@ extern "C" fn readline_aiter_next(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    let handle = js_closure_get_capture_f64(closure, 0) as i64;
+    let handle = captured_handle(closure);
     // Decide the outcome without holding the interface borrow across the Promise
     // allocation below (GC must be free to scan READLINE_INTERFACES).
     let action = with_interface_mut(handle, |state| {
@@ -1025,7 +1052,7 @@ extern "C" fn readline_aiter_return(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    let handle = js_closure_get_capture_f64(closure, 0) as i64;
+    let handle = captured_handle(closure);
     let pending = with_interface_mut(handle, |state| {
         state.ended = true;
         state.buffered_lines.clear();
@@ -1077,7 +1104,7 @@ pub extern "C" fn js_readline_iterator(handle: i64) -> i64 {
         perry_runtime::fn_info!(readline_aiter_next, 0; with_declared(0)),
         1,
     );
-    js_closure_set_capture_f64(next_cl, 0, handle as f64);
+    js_closure_set_capture_f64(next_cl, 0, handle_value(handle));
     js_object_set_field(
         obj_handle.get_raw_mut_ptr::<ObjectHeader>(),
         0,
@@ -1087,7 +1114,7 @@ pub extern "C" fn js_readline_iterator(handle: i64) -> i64 {
         perry_runtime::fn_info!(readline_aiter_return, 0; with_declared(0)),
         1,
     );
-    js_closure_set_capture_f64(ret_cl, 0, handle as f64);
+    js_closure_set_capture_f64(ret_cl, 0, handle_value(handle));
     js_object_set_field(
         obj_handle.get_raw_mut_ptr::<ObjectHeader>(),
         1,
@@ -1126,7 +1153,7 @@ extern "C" fn custom_input_data(
     _this: perry_runtime::closure::JsThis,
     chunk: f64,
 ) -> f64 {
-    let handle = js_closure_get_capture_f64(closure, 0) as i64;
+    let handle = captured_handle(closure);
     append_custom_input(handle, chunk);
     undefined()
 }
@@ -1138,7 +1165,7 @@ extern "C" fn custom_input_end(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    let handle = js_closure_get_capture_f64(closure, 0) as i64;
+    let handle = captured_handle(closure);
     let rest = with_interface_mut(handle, |state| std::mem::take(&mut state.pending));
     let rest = rest.unwrap_or_default();
     let open = || with_interface(handle, |state| !state.closed).unwrap_or(false);
@@ -1159,7 +1186,7 @@ extern "C" fn custom_input_close(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    let handle = js_closure_get_capture_f64(closure, 0) as i64;
+    let handle = captured_handle(closure);
     close_interface(handle);
     undefined()
 }
@@ -1179,21 +1206,21 @@ fn attach_custom_input(handle: i64, input: f64) {
         perry_runtime::fn_info!(custom_input_data, 1; with_declared(1)),
         1,
     );
-    js_closure_set_capture_f64(data, 0, handle as f64);
+    js_closure_set_capture_f64(data, 0, handle_value(handle));
     let data_handle =
         scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(data as *const u8).bits()));
     let close = js_closure_alloc(
         perry_runtime::fn_info!(custom_input_close, 0; with_declared(0)),
         1,
     );
-    js_closure_set_capture_f64(close, 0, handle as f64);
+    js_closure_set_capture_f64(close, 0, handle_value(handle));
     let close_handle =
         scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(close as *const u8).bits()));
     let end = js_closure_alloc(
         perry_runtime::fn_info!(custom_input_end, 0; with_declared(0)),
         1,
     );
-    js_closure_set_capture_f64(end, 0, handle as f64);
+    js_closure_set_capture_f64(end, 0, handle_value(handle));
     let end_handle =
         scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(end as *const u8).bits()));
     let data_event = scope.root_nanbox_f64(boxed_str(b"data"));
@@ -1324,6 +1351,7 @@ pub extern "C" fn js_readline_create_interface(opts: f64) -> i64 {
     // called on this interface.
     ensure_gc_scanner_registered();
     try_register_pump();
+    emitter::install();
     let handle = create_interface_from_options(opts);
     if !with_interface(handle, |state| state.uses_custom_stream).unwrap_or(false) {
         // Node's Interface constructor calls input.resume(). This matters for
@@ -1590,6 +1618,11 @@ pub extern "C" fn js_readline_stdin_destroy() -> f64 {
 
 mod events;
 use events::{close_interface, deliver_line, deliver_lines};
+mod emitter;
+pub use emitter::{
+    js_readline_emit, js_readline_event_names, js_readline_get_max_listeners,
+    js_readline_listeners, js_readline_set_max_listeners,
+};
 pub use events::{
     js_readline_close, js_readline_listener_count, js_readline_off, js_readline_on,
     js_readline_once, js_readline_pause, js_readline_prepend, js_readline_prepend_once,

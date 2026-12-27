@@ -359,30 +359,6 @@ pub(crate) fn push_event(ev: PendingHttpEvent) {
     notify_main_thread();
 }
 
-fn map_to_js_object(map: &HashMap<String, String>) -> f64 {
-    let mut out = f64::from_bits(TAG_UNDEFINED);
-    let keys: Vec<&str> = map.keys().map(|s| s.as_str()).collect();
-    let (packed, shape_id) = perry_ffi::build_object_shape(&keys);
-    let count = keys.len() as u32;
-    let obj: *mut ObjectHeader = unsafe {
-        perry_ffi::js_object_alloc_with_shape(shape_id, count, packed.as_ptr(), packed.len() as u32)
-    };
-    if !obj.is_null() {
-        for (i, key) in keys.iter().enumerate() {
-            if let Some(val) = map.get(*key) {
-                let s = alloc_string(val);
-                let v = JsValue::from_string_ptr(s.as_raw());
-                unsafe {
-                    perry_ffi::js_object_set_field(obj, i as u32, v);
-                }
-            }
-        }
-        let v = JsValue::from_object_ptr(obj as *mut u8);
-        out = f64::from_bits(v.bits());
-    }
-    out
-}
-
 // ------------------------------------------------------------------
 // Handle types
 // ------------------------------------------------------------------
@@ -505,7 +481,8 @@ pub struct IncomingMessageHandle {
     /// fields keep-first, everything else joined with `, `) is built
     /// lazily in [`build_response_headers_object`] (#5079).
     pub headers: Vec<(String, String)>,
-    pub trailers: HashMap<String, String>,
+    /// With the names as they came.
+    pub trailers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub listeners: HashMap<String, Vec<i64>>,
     pub encoding: Option<String>,

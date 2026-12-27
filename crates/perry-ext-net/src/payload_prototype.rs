@@ -202,7 +202,9 @@ socket_getters!(
     remote_address => "remoteAddress", remote_port => "remotePort", remote_family => "remoteFamily",
     readable_state => "_readableState", writable_state => "_writableState",
     flowing => "readableFlowing", closed => "closed", writable_object_mode => "writableObjectMode",
-    readable_object_mode => "readableObjectMode", readable_length => "readableLength"
+    readable_object_mode => "readableObjectMode", readable_length => "readableLength",
+    errored => "errored", readable_aborted => "readableAborted",
+    readable_did_read => "readableDidRead"
 );
 method0!(is_paused, |owner| socket::get(owner, "isPaused"));
 unsafe extern "C" fn listening(_: *const RawClosureHeader, this: JsThis) -> f64 {
@@ -488,7 +490,8 @@ pub(crate) unsafe extern "C" fn install_socket(raw: *mut c_void) {
             "_readableState" => readable_state, "_writableState" => writable_state,
             "readableFlowing" => flowing, "closed" => closed,
             "writableObjectMode" => writable_object_mode, "readableObjectMode" => readable_object_mode,
-            "readableLength" => readable_length
+            "readableLength" => readable_length, "errored" => errored,
+            "readableAborted" => readable_aborted, "readableDidRead" => readable_did_read
         );
         if let Some(install) = SOCKET_TLS_MEMBERS.get() {
             install(&mut proto);

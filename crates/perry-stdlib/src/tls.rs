@@ -75,6 +75,17 @@ pub use socket_api::{
 /// closed server keeps its properties for as long as JavaScript names it.
 struct TlsHandle {
     owner: AgentId,
+    /// The stream state that a closed socket still tells.
+    last: OnceLock<flow::Flow>,
+}
+
+impl TlsHandle {
+    fn new(owner: AgentId) -> Self {
+        Self {
+            owner,
+            last: OnceLock::new(),
+        }
+    }
 }
 
 static TLS_SERVERS: OnceLock<Mutex<HashMap<i64, TlsServerState>>> = OnceLock::new();
@@ -307,13 +318,15 @@ fn pending_events() -> &'static Mutex<Vec<(AgentId, PendingTlsEvent)>> {
 
 fn new_tls_handle() -> i64 {
     let owner = current_agent();
-    first_use(crate::common::handle::register_handle(TlsHandle { owner }))
+    first_use(crate::common::handle::register_handle(TlsHandle::new(
+        owner,
+    )))
 }
 
 /// [`new_tls_handle`] outside JavaScript: `None` when no id is left.
 fn try_new_tls_handle() -> Option<i64> {
     let owner = current_agent();
-    crate::common::handle::try_register_handle(TlsHandle { owner }).map(first_use)
+    crate::common::handle::try_register_handle(TlsHandle::new(owner)).map(first_use)
 }
 
 /// A program can add listeners to a closed server or socket. The next one with

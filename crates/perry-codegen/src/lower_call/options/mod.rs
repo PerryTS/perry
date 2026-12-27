@@ -56,7 +56,7 @@ pub(in crate::lower_call) fn build_headers_from_object(
         let h = ctx.block().call(DOUBLE, "js_headers_new", &[]);
         let h_root = group.adopt_emitted(ctx, Repr::Boxed, &h, !props.is_empty());
         for (k, vexpr) in props {
-            // Both operands reach `js_headers_set` boxed: the value's
+            // Both operands reach `js_headers_append` boxed: the value's
             // coercion (a `toString()` is user code) runs there, with the
             // Headers object rooted, never across a raw address (#11789).
             let pair = [Expr::String(k.clone()), vexpr.clone()];
@@ -64,7 +64,7 @@ pub(in crate::lower_call) fn build_headers_from_object(
             let h = group.reread_emitted(ctx, h_root);
             ctx.block().call(
                 DOUBLE,
-                "js_headers_set",
+                "js_headers_append",
                 &[(DOUBLE, &h), (DOUBLE, &kv[0]), (DOUBLE, &kv[1])],
             );
             pair_group.release(ctx);

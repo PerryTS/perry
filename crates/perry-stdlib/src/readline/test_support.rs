@@ -113,7 +113,6 @@ pub(super) fn reset() -> MutexGuard<'static, ()> {
     RAW_MODE.store(false, Ordering::Release);
     STDIN_DATA_FLOWING.store(false, Ordering::Release);
     READLINE_INTERFACES.with(|interfaces| interfaces.borrow_mut().clear());
-    NEXT_READLINE_HANDLE.with(|next| *next.borrow_mut() = 2);
     READER_STARTED.store(false, Ordering::Release);
     // `js_readline_stdin_destroy` also latches the runtime's process-global
     // stdin detach flag, which `js_readline_has_active` consults first.

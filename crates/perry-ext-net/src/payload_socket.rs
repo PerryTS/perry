@@ -726,7 +726,10 @@ pub(crate) fn prepare_release(owner: f64, socket: OwnerLink) {
             let fields = &(*payload).ext;
             (
                 fields.bytes_read,
-                fields.bytes_written,
+                fields.did_read,
+                fields.flowing,
+                fields.encoding,
+                accepted_bytes(fields),
                 fields.read_end_emitted,
                 fields.write_ended,
                 fields.shutdown_done,
@@ -736,7 +739,34 @@ pub(crate) fn prepare_release(owner: f64, socket: OwnerLink) {
         })
     };
     let state = scope.root_nanbox(state(owner.get()));
-    if let Some((read, written, read_ended, write_ended, finished, local, peer)) = cached {
+    if let Some((
+        read,
+        did_read,
+        flowing,
+        encoding,
+        written,
+        read_ended,
+        write_ended,
+        finished,
+        local,
+        peer,
+    )) = cached
+    {
+        p::record_set(
+            state.get(),
+            "readableDidRead",
+            f64::from_bits(JsValue::from_bool(did_read).bits()),
+        );
+        let flowing = flowing.map_or(JsValue::NULL, JsValue::from_bool);
+        p::record_set(
+            state.get(),
+            "readableFlowing",
+            f64::from_bits(flowing.bits()),
+        );
+        let encoding = encoding.map_or(f64::from_bits(JsValue::NULL.bits()), |encoding| {
+            events::string(ENCODING_NAMES[encoding as usize])
+        });
+        p::record_set(state.get(), "readableEncoding", encoding);
         p::record_set(state.get(), "bytesRead", read as f64);
         p::record_set(state.get(), "bytesWritten", written as f64);
         p::record_set(
@@ -777,6 +807,9 @@ pub(crate) fn prepare_release(owner: f64, socket: OwnerLink) {
         for key in [
             "bytesRead",
             "bytesWritten",
+            "readableDidRead",
+            "readableFlowing",
+            "readableEncoding",
             "readableEnded",
             "writableEnded",
             "writableFinished",
@@ -858,6 +891,7 @@ pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
             [0; 4]
         }));
         p::record_set(record.get(), "error", error_value.get());
+        p::record_set(state.get(), "closeError", error_value.get());
         p::record_set(
             record.get(),
             "hadHandle",
@@ -1585,6 +1619,7 @@ pub(crate) fn read(owner: f64, size: f64) -> f64 {
             if count == 0 {
                 return None;
             }
+            fields.did_read = true;
             let mut bytes = buffer.drain(..count).collect::<Vec<u8>>();
             let Some(tag) = fields.encoding else {
                 return Some((bytes, None));
@@ -1708,6 +1743,12 @@ pub(crate) fn set_ref(owner: f64, referenced: bool) -> f64 {
     owner.get()
 }
 
+/// `bytesWritten`: what the transport took and what still waits for it.
+fn accepted_bytes(fields: &p::SocketFields) -> u64 {
+    let held = fields.held_tls_writes.iter().map(|write| write.0.len());
+    fields.submitted + (fields.cork_bytes.len() + held.sum::<usize>()) as u64
+}
+
 pub(crate) fn get(owner: f64, key: &str) -> f64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -1716,6 +1757,20 @@ pub(crate) fn get(owner: f64, key: &str) -> f64 {
     let state = scope.root_nanbox(state(owner.get()));
     if key == "destroyed" {
         return p::record_get(state.get(), key);
+    }
+    if key == "errored" {
+        let error = p::record_get(state.get(), "closeError");
+        return if JsValue::from_bits(error.to_bits()).is_undefined() {
+            f64::from_bits(JsValue::NULL.bits())
+        } else {
+            error
+        };
+    }
+    if key == "readableAborted" {
+        let gone = JsValue::from_bits(p::record_get(state.get(), "destroyed").to_bits()).to_bool();
+        let ended =
+            gone && JsValue::from_bits(get(owner.get(), "readableEnded").to_bits()).to_bool();
+        return f64::from_bits(JsValue::from_bool(gone && !ended).bits());
     }
     if key == "writableHighWaterMark" || key == "readableHighWaterMark" {
         return HIGH_WATER_MARK as f64;
@@ -1761,9 +1816,8 @@ pub(crate) fn get(owner: f64, key: &str) -> f64 {
                     },
                     "writableNeedDrain" => bool_value(fields.need_drain),
                     "bytesRead" => Scalar::Value(fields.bytes_read as f64),
-                    "bytesWritten" => Scalar::Value(
-                        fields.bytes_written.saturating_add(fields.queued as u64) as f64,
-                    ),
+                    "bytesWritten" => Scalar::Value(accepted_bytes(fields) as f64),
+                    "readableDidRead" => bool_value(fields.did_read),
                     "bufferSize" if !fields.opened && !fields.connecting => {
                         Scalar::Value(p::undefined())
                     }

@@ -357,6 +357,48 @@ fn an_unread_socket_leaves_the_rest_to_the_kernel() {
     close_server(server);
 }
 
+/// A program tests `writableEnded` before it writes; what it writes anyway
+/// destroys the socket.
+#[test]
+fn an_accepted_socket_tells_that_its_write_side_ended() {
+    let _owner = own_the_loop_and_the_tls_event_queue();
+    let (server, port) = listening_server();
+    let client = std::thread::spawn(move || {
+        let tcp = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let name = ServerName::try_from("localhost").unwrap();
+        let conn = rustls::ClientConnection::new(client_config(true), name).unwrap();
+        let _ = rustls::StreamOwned::new(conn, tcp).read_to_end(&mut Vec::new());
+    });
+    let mut seen = Vec::new();
+    drive(
+        &mut seen,
+        false,
+        |_| {},
+        |seen| seen.iter().any(|e| e.starts_with("secure:")),
+    );
+    let id = seen.iter().find_map(|event| event.strip_prefix("secure:"));
+    let id: i64 = id.unwrap().parse().unwrap();
+    let is = |name: &str| JSValue::from_bits(flow::property(id, name).unwrap().to_bits()).as_bool();
+    assert!(is("writable") && !is("writableEnded") && !is("destroyed"));
+    unsafe { flow::dispatch(id, "end", &[]) };
+    assert!(!is("writable") && is("writableEnded") && !is("destroyed"));
+    unsafe { flow::dispatch(id, "write", &[boxed_text("late")]) };
+    assert!(is("destroyed") && is("readableAborted"));
+    drive(
+        &mut seen,
+        false,
+        |_| {},
+        |seen| seen.iter().any(|e| e == "close"),
+    );
+    client.join().unwrap();
+    close_server(server);
+}
+
+fn boxed_text(text: &str) -> f64 {
+    let text = perry_runtime::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+    perry_runtime::value::js_nanbox_string(text as i64)
+}
+
 #[test]
 fn a_rejected_certificate_is_a_tls_client_error_not_a_connection() {
     let _owner = own_the_loop_and_the_tls_event_queue();

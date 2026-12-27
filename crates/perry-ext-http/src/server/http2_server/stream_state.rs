@@ -71,6 +71,8 @@ pub(crate) struct StreamState {
     pub(crate) writing: bool,
     /// A reset with a code dropped what `end()` left to send.
     pub(crate) cut: bool,
+    /// Closed before it opened: Node opens the stream, then resets it.
+    pub(crate) reset_due: bool,
     /// `'error'` was emitted; a stream has one.
     errored: bool,
     /// Of `session.request()`: the response comes after the request was sent.
@@ -105,6 +107,7 @@ impl StreamState {
             ended: false,
             writing: false,
             cut: false,
+            reset_due: false,
             errored: false,
             client: false,
         }

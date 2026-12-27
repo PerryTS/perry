@@ -3599,13 +3599,17 @@ js_readline_clear_screen_down_args	f64	ptr
 js_readline_close	f64	i64
 js_readline_create_interface	i64	f64
 js_readline_cursor_to_args	f64	ptr
+js_readline_emit	f64	i64,ptr,ptr
 js_readline_emit_keypress_events_args	f64	ptr
+js_readline_event_names	f64	i64
 js_readline_get_cursor_pos	i64	i64
+js_readline_get_max_listeners	f64	i64
 js_readline_get_prompt	ptr	i64
 js_readline_has_active	i32s	
 js_readline_iterator	i64	i64
 js_readline_line	ptr	i64
 js_readline_listener_count	f64	i64,ptr
+js_readline_listeners	f64	i64,ptr
 js_readline_move_cursor_args	f64	ptr
 js_readline_off	i64	i64,ptr,i64
 js_readline_on	i64	i64,ptr,i64
@@ -3619,6 +3623,7 @@ js_readline_prompt	f64	i64
 js_readline_question	f64	i64,ptr,f64,f64
 js_readline_remove_all_listeners	i64	i64,f64
 js_readline_resume	i64	i64
+js_readline_set_max_listeners	i64	i64,f64
 js_readline_set_prompt	f64	i64,ptr
 js_readline_set_raw_mode	f64	f64
 js_readline_stdin_destroy	f64	

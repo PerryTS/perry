@@ -69,7 +69,6 @@ pub(crate) fn scan_filehandle_roots_mut(visitor: &mut crate::gc::RuntimeRootVisi
             visitor.visit_nanbox_f64_slot(&mut state.signal);
         }
     });
-    writer::scan_roots_mut(visitor);
 }
 
 pub(crate) unsafe fn build_file_io_result(
@@ -351,7 +350,7 @@ fn install_filehandle_async_dispose(handle: f64, method: f64) {
     }
 }
 
-const FILEHANDLE_WEBSTREAM_LOCKED: &[u8] = b"__perry_filehandle_webstream_locked";
+const FILEHANDLE_LOCKED: &[u8] = b"__perry_filehandle_locked";
 
 fn make_filehandle_webstream_callback(
     fd: i32,
@@ -457,7 +456,7 @@ pub(crate) extern "C" fn filehandle_readable_web_stream_impl(
         throw_filehandle_invalid_state("Invalid state: The FileHandle is closed");
     }
     throw_if_locked(handle.get_nanbox_f64());
-    set_filehandle_bool_field(handle.get_nanbox_f64(), FILEHANDLE_WEBSTREAM_LOCKED, true);
+    set_filehandle_bool_field(handle.get_nanbox_f64(), FILEHANDLE_LOCKED, true);
     let auto_close = readable_webstream_auto_close(options.get_nanbox_f64());
     if !web_streams_linked() {
         throw_filehandle_invalid_state("Invalid state: ReadableStream is unavailable");
@@ -576,13 +575,11 @@ fn parse_stream_iter_options(options: f64) -> HandleStreamOptions {
 /// node's `kLocked`: a writer, an iteration of `pull()` or a web stream has the
 /// handle. A web stream keeps it for good.
 fn is_handle_locked(handle: f64) -> bool {
-    writer::holds(handle)
-        || STREAM_ITER_REGISTRY.with(|states| {
-            let states = states.borrow();
-            let mut reading = states.values().filter(|state| state.started && !state.done);
-            reading.any(|state| state.handle.to_bits() == handle.to_bits())
-        })
-        || filehandle_bool_field(handle, FILEHANDLE_WEBSTREAM_LOCKED)
+    STREAM_ITER_REGISTRY.with(|states| {
+        let states = states.borrow();
+        let mut reading = states.values().filter(|state| state.started && !state.done);
+        reading.any(|state| state.handle.to_bits() == handle.to_bits())
+    }) || filehandle_bool_field(handle, FILEHANDLE_LOCKED)
 }
 
 fn throw_if_locked(handle: f64) {

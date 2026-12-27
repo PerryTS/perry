@@ -83,7 +83,7 @@ fn chunked_trailers_come_with_the_end() {
     assert_eq!(kinds(&effects), ["head", "chunk", "retire", "end", "close"]);
     assert!(effects.iter().any(|effect| matches!(effect,
         Effect::Push(PendingHttpEvent::ResponseEnd { trailers, .. })
-            if trailers == &[("x-end".into(), "yes".into())])));
+            if trailers == &[("X-End".into(), "yes".into())])));
 }
 #[test]
 fn upgrade_returns_binary_head_once_and_tls_remains_outside_the_parser() {

@@ -64,6 +64,11 @@ pub(super) struct Flow {
     writes: VecDeque<Write>,
     /// The argument of `destroy(error)`.
     error: Option<f64>,
+    /// `'error'` was emitted with it.
+    error_emitted: bool,
+    did_read: bool,
+    received: u64,
+    accepted: u64,
     pipes: Vec<pipe::Pipe>,
 }
 
@@ -132,17 +137,24 @@ impl Flow {
             }
         }
         self.held_len -= size;
+        self.did_read = true;
         bytes
     }
 
     fn push(&mut self, id: u64, len: usize, callback: i64) {
         self.queued += len;
+        self.accepted += len as u64;
         self.writes.push_back(Write {
             id,
             len,
             callback,
             refused: None,
         });
+    }
+
+    /// `readable`: until `'end'` was emitted.
+    fn reads(&self) -> bool {
+        !self.end_emitted && !self.destroyed
     }
 
     fn refuses_bytes(&self) -> Option<Refusal> {
@@ -191,6 +203,36 @@ fn with_flow<R>(handle: i64, f: impl FnOnce(&mut Flow) -> R) -> Option<R> {
         .get_mut(&handle)
         .filter(|socket| socket.live_transport)
         .map(|socket| f(&mut socket.flow))
+}
+
+/// Read the state of a socket, which one that closed still has.
+fn view<R>(handle: i64, f: impl FnOnce(&Flow) -> R) -> Option<R> {
+    let sockets = sockets().lock().unwrap();
+    if let Some(socket) = sockets.get(&handle) {
+        return socket.live_transport.then(|| f(&socket.flow));
+    }
+    drop(sockets);
+    let last = |closed: &TlsHandle| closed.last.get().map(f);
+    crate::common::handle::with_handle(handle, last).flatten()
+}
+
+/// Keep what a closed socket tells, without the JavaScript values.
+pub(super) fn keep(handle: i64, socket: &TlsSocketState) {
+    let flow = &socket.flow;
+    let last = Flow {
+        flowing: flow.flowing,
+        end_emitted: flow.end_emitted,
+        destroyed: true,
+        ended: flow.ended,
+        finished: flow.finished,
+        did_read: flow.did_read,
+        received: flow.received,
+        accepted: flow.accepted,
+        ..Flow::default()
+    };
+    if socket.live_transport {
+        crate::common::handle::with_handle(handle, |closed: &TlsHandle| closed.last.set(last));
+    }
 }
 
 pub(super) fn with_pipes<R>(handle: i64, f: impl FnOnce(&mut Vec<pipe::Pipe>) -> R) -> Option<R> {
@@ -342,7 +384,9 @@ pub(super) unsafe fn on_data(handle: i64, bytes: Vec<u8>) {
             after_eof = true;
             return None;
         }
+        flow.received += bytes.len() as u64;
         if flow.flowing == Some(true) && flow.held.is_empty() {
+            flow.did_read = true;
             return Some(bytes);
         }
         flow.held_len += bytes.len();
@@ -584,6 +628,7 @@ fn write(handle: i64, args: &[f64]) -> f64 {
         Some((flow.last_write, flow.queued < HIGH_WATER_MARK))
     });
     let Some((id, below)) = accepted.flatten() else {
+        fail_after_end(handle);
         return boolean(false);
     };
     turnloop_server::write(handle, bytes, id);
@@ -607,7 +652,22 @@ fn end(handle: i64, args: &[f64]) -> f64 {
     if first == Some(true) {
         turnloop_server::end(handle, Some(bytes).filter(|bytes| !bytes.is_empty()));
     }
+    fail_after_end(handle);
     nanbox_handle(handle)
+}
+
+/// A write after `end()` destroys the socket at once; its callback, which gets
+/// the same error, runs later.
+fn fail_after_end(handle: i64) {
+    let late = with_flow(handle, |flow| {
+        !flow.destroyed && flow.writes.iter().any(|w| w.refused == Some(AFTER_END))
+    });
+    if late == Some(true) {
+        let (code, message) = AFTER_END;
+        destroy(handle, unsafe {
+            build_error_object_with_code(message, Some(code))
+        });
+    }
 }
 
 fn destroy(handle: i64, error: f64) -> f64 {
@@ -656,18 +716,20 @@ pub(super) unsafe fn on_finish(handle: i64) {
     notify(handle, &"finish".into(), &[]);
 }
 
-/// What came too late fails, and a `write()` after `end()` fails the socket.
+/// What came too late fails.
 pub(super) unsafe fn on_late_write(handle: i64) {
-    if let Some(error) = fail_writes(handle, |write| write.refused.is_some()) {
-        destroy(handle, error);
-    }
+    fail_writes(handle, |write| write.refused.is_some());
 }
 
 /// Before `'close'`: the writes that were not sent, and `destroy()`'s error.
 pub(super) unsafe fn on_close(handle: i64) {
     with_flow(handle, |flow| flow.destroyed = true);
     fail_writes(handle, |_| true);
-    if let Some(error) = with_flow(handle, |flow| flow.error.take()).flatten() {
+    let error = with_flow(handle, |flow| {
+        let told = std::mem::replace(&mut flow.error_emitted, true);
+        flow.error.filter(|_| !told)
+    });
+    if let Some(error) = error.flatten() {
         notify(handle, &"error".into(), &[error]);
     }
 }
@@ -677,9 +739,9 @@ pub(super) fn owes_callbacks(handle: i64) -> bool {
     with_flow(handle, |flow| !flow.writes.is_empty()) == Some(true)
 }
 
-/// Call the callbacks of these writes with their error. Returns the one of a
-/// `write()` after `end()`.
-unsafe fn fail_writes(handle: i64, which: impl Fn(&Write) -> bool) -> Option<f64> {
+/// Call the callbacks of these writes with their error, which for a `write()`
+/// after `end()` is the socket's.
+unsafe fn fail_writes(handle: i64, which: impl Fn(&Write) -> bool) {
     let scope = RuntimeHandleScope::new();
     let failed = with_flow(handle, |flow| {
         let (failed, kept) = flow.writes.drain(..).partition::<Vec<_>, _>(&which);
@@ -688,18 +750,19 @@ unsafe fn fail_writes(handle: i64, which: impl Fn(&Write) -> bool) -> Option<f64
             .iter()
             .map(|w| (scope.root_nanbox_f64(boxed(w.callback)), w.len, w.refused))
             .collect::<Vec<_>>()
-    })?;
-    let mut after_end = None;
-    for (callback, len, refused) in failed {
-        with_flow(handle, |flow| flow.queued -= len);
+    });
+    for (callback, len, refused) in failed.unwrap_or_default() {
+        let own = with_flow(handle, |flow| {
+            flow.queued -= len;
+            flow.error.filter(|_| refused == Some(AFTER_END))
+        });
         let (code, message) = refused.unwrap_or(DESTROYED);
-        let error = scope.root_nanbox_f64(build_error_object_with_code(message, Some(code)));
-        if refused == Some(AFTER_END) {
-            after_end = Some(error);
-        }
+        let error = own
+            .flatten()
+            .unwrap_or_else(|| build_error_object_with_code(message, Some(code)));
+        let error = scope.root_nanbox_f64(error);
         call(handle, callback.get_nanbox_f64(), &[error.get_nanbox_f64()]);
     }
-    after_end.map(|error| error.get_nanbox_f64())
 }
 
 fn boxed(callback: i64) -> f64 {
@@ -777,7 +840,19 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> f64 {
 }
 
 pub(super) fn property(handle: i64, name: &str) -> Option<f64> {
-    with_flow(handle, |flow| match name {
+    if name == "readyState" {
+        let sides = view(handle, |flow| {
+            (flow.reads(), flow.refuses_bytes().is_none())
+        })?;
+        // Its string is allocated without the lock, which a collection takes.
+        return Some(nanbox_str(match sides {
+            (true, true) => "open",
+            (true, false) => "readOnly",
+            (false, true) => "writeOnly",
+            (false, false) => "closed",
+        }));
+    }
+    view(handle, |flow| match name {
         "readableFlowing" => Some(match flow.flowing {
             Some(flowing) => boolean(flowing),
             None => null(),
@@ -786,7 +861,20 @@ pub(super) fn property(handle: i64, name: &str) -> Option<f64> {
         "readableLength" => Some(flow.held_len as f64),
         "writableLength" => Some(flow.queued as f64),
         "writableNeedDrain" => Some(boolean(flow.need_drain && !flow.ended && !flow.destroyed)),
-        "destroyed" => Some(boolean(flow.destroyed)),
+        "destroyed" | "closed" | "pending" => Some(boolean(flow.destroyed)),
+        "errored" => Some(flow.error.unwrap_or_else(null)),
+        "readable" => Some(boolean(flow.reads())),
+        "writable" => Some(boolean(flow.refuses_bytes().is_none())),
+        "writableEnded" => Some(boolean(flow.ended)),
+        "writableFinished" => Some(boolean(flow.finished)),
+        "readableAborted" => Some(boolean(flow.destroyed && !flow.end_emitted)),
+        "readableDidRead" => Some(boolean(flow.did_read)),
+        "readableObjectMode" | "writableObjectMode" | "connecting" => Some(boolean(false)),
+        "readableHighWaterMark" | "writableHighWaterMark" => Some(HIGH_WATER_MARK as f64),
+        "writableCorked" => Some(0.0),
+        "readableEncoding" => Some(null()),
+        "bytesRead" => Some(flow.received as f64),
+        "bytesWritten" => Some(flow.accepted as f64),
         _ => None,
     })
     .flatten()

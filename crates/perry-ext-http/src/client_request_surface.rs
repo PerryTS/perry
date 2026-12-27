@@ -249,7 +249,7 @@ fn store_header(handle: Handle, name: &str, value: f64, append: bool) {
     let scope = perry_ffi::TransientRootScope::enter();
     let value = scope.root_nanbox(value);
     client_stream::check_open_head(handle, if append { "append" } else { "set" });
-    header_values::validate(name, value.get());
+    header_values::validate(0, name, value.get());
     let old = get_handle::<ClientRequestHandle>(handle)
         .filter(|_| append)
         .and_then(|req| req.headers.get(name));
