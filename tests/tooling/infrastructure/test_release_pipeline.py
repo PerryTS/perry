@@ -107,6 +107,22 @@ where.exe() { :; }
                     'PATH': tmp + os.pathsep + os.environ['PATH']})
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
 
+    def test_stdlib_runtime_check_refuses_a_runtime_without_a_function(self):
+        runtime = '0 T _js_gc_init\n0 T _js_regexp_literal\n0 T _rust_private\n'
+        for stdlib, accepted in [(runtime + '0 T _js_fetch_with_options\n', True),
+                                 ('0 T _js_gc_init\n', False), ('', False)]:
+            with self.subTest(stdlib=stdlib), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'libperry_runtime.a').write_text(runtime)
+                (root / 'libperry_stdlib.a').write_text(stdlib)
+                llvm_nm = root / 'llvm-nm'
+                llvm_nm.write_text('#!/bin/bash\ncat "$3"\n')
+                llvm_nm.chmod(0o755)
+                result = shell('scripts/check_stdlib_runtime_build.sh "$1"', tmp, env={
+                    'PATH': tmp + os.pathsep + os.environ['PATH']})
+                self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+                self.assertEqual('_js_regexp_literal' in result.stdout, not accepted)
+
     def test_musl_target_flags_stay_out_of_the_host_analyzer_build(self):
         # A crt-static glibc host cannot build the analyzer's proc-macros.
         with tempfile.TemporaryDirectory() as tmp:
