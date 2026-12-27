@@ -1376,6 +1376,8 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
                     names.push(key);
                 }
             }
+            // An added array index precedes the builtin slots of an Error.
+            sort_property_names_ecma(&mut names);
             return names_array(&names);
         }
         if let Some(class_id) = class_ref_id(obj_value) {

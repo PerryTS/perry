@@ -351,8 +351,9 @@ pub(crate) fn exotic_default_enumerable(kind: ExoticKind, name: &str) -> bool {
     !(kind == ExoticKind::Error && matches!(name, "message" | "stack"))
 }
 
-/// Own expando string keys: data props in insertion order, then
-/// accessor-only keys. Optionally filtered to enumerable ones.
+/// Own expando string keys: array indices in ascending order, then data
+/// props in insertion order, then accessor-only keys. Optionally filtered to
+/// enumerable ones.
 pub(crate) fn exotic_own_keys(kind: ExoticKind, addr: usize, enumerable_only: bool) -> Vec<String> {
     let mut keys = value_keys(kind, addr);
     // Compiler-owned storage (a class's captured locals on an Error subclass
@@ -369,6 +370,7 @@ pub(crate) fn exotic_own_keys(kind: ExoticKind, addr: usize, enumerable_only: bo
     if kind == ExoticKind::Error && crate::gc::host_active() {
         return host_error_keys::collect(addr, keys, enumerable_only);
     }
+    super::descriptors::sort_property_names_ecma(&mut keys);
     if enumerable_only {
         keys.retain(|k| {
             super::get_property_attrs(addr, k)

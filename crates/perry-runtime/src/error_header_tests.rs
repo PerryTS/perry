@@ -126,6 +126,56 @@ fn a_set_of_an_error_message_keeps_it_non_enumerable() {
     }
 }
 
+/// The own keys of an Error are in [[OwnPropertyKeys]] order (ECMA-262
+/// 10.1.11.1): array indices ascending, then the other strings, builtin ones
+/// first. A copy takes the symbol keys too (7.3.25 CopyDataProperties).
+#[test]
+fn an_errors_keys_are_ordered_and_a_copy_takes_its_symbols() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    unsafe {
+        let _live = crate::gc::GcSuppressScope::new();
+        let err = js_error_new_with_message(crate::string::js_string_from_bytes(b"m".as_ptr(), 1));
+        let addr = err as usize;
+        let kind = crate::object::exotic_expando::ExoticKind::Error;
+        let value = crate::value::js_nanbox_pointer(err as i64);
+        for key in ["b", "10", "2"] {
+            assert!(crate::object::exotic_expando::exotic_set_property(
+                addr, kind, key, 1.0, value
+            ));
+        }
+        crate::symbol::js_object_set_symbol_property(
+            value,
+            crate::symbol::js_symbol_new_empty(),
+            5.0,
+        );
+        let keys = crate::object::exotic_expando::exotic_own_keys(kind, addr, true);
+        assert_eq!(keys, ["2", "10", "b"]);
+
+        let names = crate::value::js_nanbox_get_pointer(
+            crate::object::js_object_get_own_property_names(value),
+        ) as *const crate::array::ArrayHeader;
+        let names: Vec<String> = (0..crate::array::js_array_length(names))
+            .map(|i| {
+                let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+                let name = crate::array::js_array_get(names, i);
+                let bytes = crate::string::js_string_key_bytes(name, &mut short).unwrap();
+                String::from_utf8(bytes.to_vec()).unwrap()
+            })
+            .collect();
+        assert_eq!(names, ["2", "10", "stack", "message", "b"]);
+
+        let copy = crate::object::js_object_literal_spread(
+            crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64),
+            value,
+        );
+        let symbols = crate::symbol::js_object_get_own_property_symbols(copy);
+        assert_eq!(
+            crate::array::js_array_length(symbols as *const crate::array::ArrayHeader),
+            1
+        );
+    }
+}
+
 unsafe fn bag_of(err: *mut ErrorHeader) -> *mut crate::object::ObjectHeader {
     crate::object::cell_expando_get(err as usize).expect("the error has a property bag")
 }

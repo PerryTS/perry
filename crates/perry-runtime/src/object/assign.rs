@@ -1046,63 +1046,16 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
         return target.get_nanbox_f64();
     }
 
-    // An `Error` source. Like the buffer and closure arms around it, an
-    // `ErrorHeader` is not the JSObject keys/values layout, so it has no
-    // `keys_array` for the generic path below to walk — `{...err}` and
-    // `Object.assign({}, err)` therefore copied NOTHING and produced `{}`.
-    //
-    // Node treats an error as an ordinary property bearer here: its own
-    // ENUMERABLE properties are copied, which for a caught fs error means
-    // `code`/`errno`/`syscall`/`path`, and for any error means whatever the
-    // program assigned. `message`/`name`/`stack` stay behind because they are
-    // non-enumerable — `exotic_own_keys(.., enumerable_only = true)` encodes
-    // exactly that rule, and is the same enumeration `Object.keys` and
-    // `JSON.stringify` use, so the three cannot disagree.
-    //
-    // Every exotic-expando kind (Date, Error, Map, Set, Promise, Temporal)
-    // keeps its own properties in that one store, so one arm copies them all.
-    let exotic_kind = if src_raw >= 0x10000 && src_raw.is_multiple_of(8) {
-        let src_gc =
-            (src_raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-        let obj_type = (*src_gc).obj_type;
-        if crate::gc_type_is_object!(obj_type) || crate::gc_type_is_array!(obj_type) {
-            None
-        } else {
-            crate::object::exotic_expando::exotic_kind_of_gc_type(obj_type)
-        }
-    } else {
-        None
-    };
-    if let Some(exotic_kind) = exotic_kind {
-        use crate::object::exotic_expando::{exotic_get_own_property, exotic_own_keys};
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let tgt_h = scope.root_raw_mut_ptr(target);
-        let receiver = crate::value::js_nanbox_pointer(src_raw as i64);
-        for name in exotic_own_keys(exotic_kind, src_raw, true) {
-            let Some(value) = exotic_get_own_property(src_raw, exotic_kind, &name, receiver) else {
-                continue;
-            };
-            let value_h = scope.root_nanbox_f64(value);
-            let key_ptr = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-            tgt_h.with_mut_ptr::<ObjectHeader, _>(|tgt| {
-                object_assign_set_string_key(
-                    define,
-                    tgt,
-                    target_is_array,
-                    key_ptr,
-                    value_h.get_nanbox_f64(),
-                )
-            });
-        }
-        return tgt_h
-            .with_mut_ptr::<ObjectHeader, _>(|tgt| crate::value::js_nanbox_pointer(tgt as i64));
-    }
-
-    if crate::closure::is_closure_ptr(src_raw) {
-        // Callable CommonJS exports (such as EventEmitter) can carry lazy
-        // accessors. Copy through the same descriptor/[[Get]] path as other
-        // property bearers: a raw data snapshot omits those exports and cannot
-        // observe a getter deleting or redefining a later key.
+    // A function, a Date, an Error, a Map, a Set, a Promise or a Temporal value
+    // keeps its properties in a bag, not in an `ObjectHeader`. The
+    // descriptor-driven copy lists them all in [[OwnPropertyKeys]] order,
+    // symbols included, and skips a non-enumerable one, such as the `stack` of
+    // an Error. Callable CommonJS exports (such as EventEmitter) can carry lazy
+    // accessors: a raw data snapshot omits those exports and cannot observe a
+    // getter deleting or redefining a later key.
+    if crate::closure::is_closure_ptr(src_raw)
+        || super::exotic_expando::exotic_expando_kind(src_raw).is_some()
+    {
         let scope = crate::gc::RuntimeHandleScope::new();
         let tgt_h = scope.root_raw_mut_ptr(target);
         object_assign_enumerated_source(define, target, target_is_array, source_f64);
