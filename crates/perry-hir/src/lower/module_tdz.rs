@@ -963,8 +963,12 @@ fn strip_expr(expr: &mut Expr, rw: &Rw<'_>, at: u32) {
         }
         return;
     }
+    // A sequence that held no check keeps its shape, also with one part: a
+    // class definition holds its steps in one (`shared_first_evaluation`).
+    let mut stripped = false;
     if let Expr::Sequence(parts) = expr {
-        let last = parts.len().saturating_sub(1);
+        let whole = parts.len();
+        let last = whole.saturating_sub(1);
         let mut index = 0;
         parts.retain(|part| {
             let keep = index == last
@@ -973,10 +977,11 @@ fn strip_expr(expr: &mut Expr, rw: &Rw<'_>, at: u32) {
             index += 1;
             keep
         });
+        stripped = parts.len() < whole;
     }
     walk_expr_children_mut(expr, &mut |child| rw_expr(child, rw, at));
     if let Expr::Sequence(parts) = expr {
-        if parts.len() == 1 {
+        if stripped && parts.len() == 1 {
             *expr = parts.pop().expect("one part");
         }
     }
