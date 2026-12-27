@@ -13784,6 +13784,8 @@ object	process.config.target_defaults.defines	@@unscopables	Array.prototype["@@u
 object	process.config.target_defaults.include_dirs	@@unscopables	Array.prototype["@@unscopables"]
 object	process.config.target_defaults.libraries	@@unscopables	Array.prototype["@@unscopables"]
 object	process.moduleLoadList	@@unscopables	Array.prototype["@@unscopables"]
+prim	node:http.globalAgent	_eventsCount	number
+prim	node:https.globalAgent	_eventsCount	number
 prim	node:process	arch	string
 prim	node:process	argv0	string
 prim	node:process	execPath	string
