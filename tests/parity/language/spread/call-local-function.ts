@@ -69,6 +69,23 @@ const run = (): void => {
   // A local bound to a declaration, and a parameter that is always one function.
   const alias = named;
   console.log(alias(...([1, 2] as [number, number])), alias(...([1] as unknown as [number, number])));
+  // A `switch` can skip the declaration: the read of the local then throws.
+  const skipped = (at: number): any => {
+    switch (at) {
+      case 0:
+        const local = named;
+        return local(...([3, 4] as [number, number]));
+      default:
+        return local!(...([5, 6] as [number, number]));
+    }
+  };
+  for (const at of [0, 1]) {
+    try {
+      console.log(skipped(at));
+    } catch (e) {
+      console.log((e as Error).name);
+    }
+  }
   const apply = (cb: (...a: any[]) => any, values: any[]): any => cb(...values);
   console.log(apply(three, [1, 2]), apply(three, [1, 2, 3, 4]));
 };
