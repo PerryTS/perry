@@ -740,6 +740,14 @@ pub extern "C" fn js_typed_array_copy_within(
         let count = count.min(current - from).min(current - to).max(0) as usize;
         let from = from as usize;
         let to = to as usize;
+        // The bytes are copied as they are (23.2.3.6 step 17), and the kinds of
+        // both blocks are one: a move within the receiver's memory. Nothing
+        // above it left a conversion to run.
+        if let Some((_, size, dst)) = resolved_destination(ta, to) {
+            // GC_STORE_AUDIT(POINTER_FREE): element bytes within one data buffer.
+            std::ptr::copy(data_ptr(ta).add(from * size), dst, count * size);
+            return ta;
+        }
         // Buffer the source block first (overlap-safe).
         if bigint::is_bigint_kind(crate::typedarray::element_kind(ta)) {
             let block: Vec<u64> = (0..count)
