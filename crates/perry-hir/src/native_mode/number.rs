@@ -762,8 +762,9 @@ pub(super) fn unrounded(op: Op, left: Typed, right: Typed) -> Option<Typed> {
     has_room.then(|| Typed::int(exact_integer(op, left, right, exact), exact))
 }
 
-/// The sides of a comparison, of which one can be `unrounded`. Against an
-/// integer that no other one is rounded to, that makes no difference.
+/// The sides of a comparison, of which one can be `unrounded` or a bigint made
+/// a number. Against an integer that no other one is rounded to, that makes no
+/// difference.
 pub(super) fn sides(left: Typed, right: Typed) -> (Typed, Typed) {
     let round = |value: Typed| match value.kind {
         Kind::Int(range) if !range.is_in(Range::EXACT) => Typed::float(value.to_double()),

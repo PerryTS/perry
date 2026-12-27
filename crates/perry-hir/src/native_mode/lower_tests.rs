@@ -76,6 +76,54 @@ fn a_limit_a_loop_does_not_change_becomes_an_integer() {
 }
 
 #[test]
+fn a_bigint_made_a_number_is_compared_as_the_integer_it_is() {
+    let count = |limit: &str, test: &str| {
+        text(&format!(
+            "export function f(n: {limit}): u32 {{
+               let c: u32 = 0
+               {test} c++
+               return c
+             }}"
+        ))
+    };
+    for limit in ["i64", "u64"] {
+        let inline = count(limit, "for (let i = 0; i < Number(n); i++)");
+        assert!(!inline.contains("F64"), "{inline}");
+        let mirrored = count(limit, "for (let i = 0; Number(n) > i; i++)");
+        assert!(!mirrored.contains("F64"), "{mirrored}");
+        // The variable is a number for everything but the comparison.
+        let kept = count(
+            limit,
+            "const end = Number(n); for (let i = 0; i < end; i++)",
+        );
+        assert!(!kept.contains("ToInt64Saturating"), "{kept}");
+        assert!(!kept.contains("FLt"), "{kept}");
+    }
+}
+
+#[test]
+fn a_bigint_made_a_number_rounds_where_that_shows() {
+    let rounds = |test: &str| {
+        text(&format!(
+            "export function f(a: i64, b: i64, x: number): boolean {{
+               const end = Number(a)
+               return {test}
+             }}"
+        ))
+    };
+    for test in [
+        "Number(a) === Number(b)",
+        "end === Number(b)",
+        "end < x",
+        "end - 1 < 5",
+        "end === 9007199254740992",
+    ] {
+        let text = rounds(test);
+        assert!(text.contains("Compare(F"), "{test}: {text}");
+    }
+}
+
+#[test]
 fn only_a_type_in_the_source_is_trusted() {
     // `v` can hold more than an `i32`, though its first value is one.
     let guessed = lower("export function f(p: i32): number { let v = p; v = v * p; return v }");

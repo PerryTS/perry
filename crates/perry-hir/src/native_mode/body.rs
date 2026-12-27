@@ -655,6 +655,9 @@ pub(super) struct Body<'a> {
     next_jump: JumpId,
     /// The source position of the last node that had one.
     pub at: u32,
+    /// Constants that are a bigint made a number, as the integer from before
+    /// the rounding.
+    pub whole: HashMap<LocalId, Typed>,
     /// Locals `using` can release.
     disposable: HashSet<LocalId>,
     /// What the open `using` declarations release, the last one first.
@@ -686,6 +689,7 @@ impl<'a> Body<'a> {
             sums: Sums::default(),
             next_jump: 0,
             at,
+            whole: HashMap::new(),
             disposable: HashSet::new(),
             releases: Vec::new(),
         }
@@ -716,6 +720,7 @@ impl<'a> Body<'a> {
         self.pass += 1;
         self.has_changed = false;
         self.facts.clear();
+        self.whole.clear();
         self.slots.clear();
         self.locals.clear();
         self.sums.start_pass();
@@ -778,6 +783,10 @@ impl<'a> Body<'a> {
         if self.pass > 3 {
             new = match new {
                 Kind::Int(_) if self.pass > MAX_PASSES => Kind::Float,
+                // A counter stays below 2^53, where no other number rounds to it.
+                Kind::Int(range) if range.is_in(Range::UNIQUE) => {
+                    Kind::Int(range.widen(Range::UNIQUE))
+                }
                 Kind::Int(range) => Kind::Int(range.widen(Range::EXACT)),
                 Kind::Big(range) => Kind::Big(range.widen(Range::I64.join(Range::U64))),
                 other => other,
@@ -842,6 +851,7 @@ impl<'a> Body<'a> {
                 id,
                 name,
                 ty,
+                mutable,
                 init,
                 byte_offset,
                 ..
@@ -867,6 +877,7 @@ impl<'a> Body<'a> {
                     None | Some(hir::Expr::Undefined) => {
                         self.facts.remove(id);
                     }
+                    Some(init) if !mutable && self.set_rounded(*id, init, out)? => {}
                     Some(init) => {
                         self.assign(*id, init, out)?;
                     }
