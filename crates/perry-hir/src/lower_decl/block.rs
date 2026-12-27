@@ -533,7 +533,13 @@ fn only_makes_a_value(default: &ast::Expr) -> bool {
         ast::Expr::Lit(_) | ast::Expr::Ident(_) | ast::Expr::Arrow(_) | ast::Expr::Fn(_) => true,
         ast::Expr::Paren(e) => only_makes_a_value(&e.expr),
         ast::Expr::TsAs(e) => only_makes_a_value(&e.expr),
-        ast::Expr::Unary(e) => only_makes_a_value(&e.arg),
+        // `+`, `-` and `~` convert an object by its own methods.
+        ast::Expr::Unary(e) => match e.op {
+            ast::UnaryOp::Bang | ast::UnaryOp::TypeOf | ast::UnaryOp::Void => {
+                only_makes_a_value(&e.arg)
+            }
+            _ => matches!(&*e.arg, ast::Expr::Lit(_)),
+        },
         ast::Expr::Array(array) => array
             .elems
             .iter()

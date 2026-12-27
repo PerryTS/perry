@@ -52,6 +52,12 @@ fn a_parameter_a_running_default_can_read_has_a_dead_zone() {
         "function f(a = () => b, c = a(), b = 3) { return c; }",
         "function f(a = (() => r)(), ...r) { return a; }",
         "function f(a = () => b, [c = a()] = [], b = 3) { return c; }",
+        "function f(a = () => b, c = +a, b = 3) { return c; }",
+        "function f(a = () => b, c = -[a], b = 3) { return c; }",
+        "function f(a = () => b, c = ~a, b = 3) { return c; }",
+        "function f(a = () => b, c = `${a}`, b = 3) { return c; }",
+        "function f(a = () => b, c = a + 1, b = 3) { return c; }",
+        "function f(a = () => b, c = delete a.d, b = 3) { return c; }",
     ] {
         assert_eq!(dead_zone_cells(function), 1, "{function}");
     }
@@ -64,6 +70,8 @@ fn a_parameter_only_later_code_can_read_has_no_dead_zone() {
     for function in [
         "function f(a = () => b, b = 3) { return a(); }",
         "function f(a = () => c, b = [-1, {}], c = 3) { return a(); }",
+        "function f(a = () => c, b = [!a, typeof a, void a, +1, ~1], c = 3) { return a(); }",
+        "function f(a = -1, b = 3) { return a + b; }",
         "function f(a, b = (() => a)()) { return b; }",
         "function f(a = [1].map((b) => b), b = 3) { return a; }",
     ] {
