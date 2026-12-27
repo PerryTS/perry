@@ -2172,6 +2172,38 @@ pub struct StoreRelay {
     pub counts: FxHashMap<Tok, Box<[(u8, TmplId, Atom)]>>,
 }
 
+/// Rule R-SHARED-RELAY (reads): what a read name has (`Model::load_relays`).
+pub enum LoadRelay {
+    /// Applied once, directly.
+    First,
+    /// A reader of the whole set could not take the relay: always direct.
+    Never,
+    /// Node `x` holds the own fields of `n` different source nodes.
+    Made { x: NodeId, n: u32 },
+}
+
+/// The relay scope of one application of a read rule
+/// (`Model::load_relay_fire`): the receiver's interned set, the read node,
+/// whether the application covers the whole set, and the keys it read.
+pub struct LoadRelayFire {
+    pub set: u64,
+    pub dst: NodeId,
+    pub whole: bool,
+    pub hint: usize,
+    pub keys: Vec<LoadRelayUse>,
+}
+
+/// One key of a relay scope: the relay `x` (`NO_NODE`: direct), whether
+/// this application makes it (`n` counts its sources) or confirms it
+/// (`n` is the relay's count, `seen` the sources confirmed).
+pub struct LoadRelayUse {
+    pub key: Key,
+    pub x: NodeId,
+    pub make: bool,
+    pub n: u32,
+    pub seen: Vec<NodeId>,
+}
+
 #[derive(Default)]
 pub struct Model {
     #[cfg(test)]
@@ -3356,6 +3388,24 @@ pub struct Model {
     /// `-noregion` (6), `-nosite` (7): one condition of the rule is left
     /// out; `-held` (8): the relay is an ordinary node (`relay_node`).
     pub store_relay_sabotage: u8,
+    /// Rule R-SHARED-RELAY for reads (`solve/load_relay.rs`): the relay of
+    /// each read name (interned set of the receiver, key), the scope of the
+    /// read rule being applied, relays made and uses
+    /// (`Stats::load_relays`, `Stats::load_relay_uses`).
+    pub load_relays: FxHashMap<(u64, Key), LoadRelay>,
+    pub load_relay_fire: Option<LoadRelayFire>,
+    pub load_relay_made: u64,
+    pub load_relay_uses: u64,
+    /// `PERRY_FACTS_SABOTAGE=loadrelay` (1: every read direct),
+    /// `loadrelay-noconfirm` (2) .. `loadrelay-noclause` (5),
+    /// `loadrelay-held` (6: the relay is an ordinary node, `relay_node`):
+    /// negative controls (`solve/load_relay.rs`).
+    pub load_relay_sabotage: u8,
+    /// The sources of each relay node, sorted (`load_relay_end`), and the
+    /// uses by an application that covered a part of its receiver's set
+    /// (`Stats::load_relay_part_uses`).
+    pub load_relay_srcs: FxHashMap<NodeId, Vec<NodeId>>,
+    pub load_relay_part_uses: u64,
     /// The keys a named data descriptor created after birth on a template's
     /// objects (rule D2, ECMA-262 10.1.6.3 step 2): data under the
     /// descriptor's attributes (absent = false: non-writable, non-enumerable,
