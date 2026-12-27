@@ -244,17 +244,16 @@ unsafe fn group_by_key_string(key_val: f64) -> String {
 /// Shared grouping core for `Object.groupBy` / `Map.groupBy`.
 ///
 /// Validates `items` (nullish → TypeError) and `callback` (non-callable →
-/// TypeError), materializes `items` through the iterator protocol (so Sets,
-/// strings, and custom iterables all work), then calls
+/// TypeError), then steps `items` through the iterator protocol and calls
 /// `callback(value, index)` for each element. Returns the per-element keys and
 /// items as two parallel [`RootedValues`] — index `i` of each is one pair. The
 /// caller decides how to coalesce keys (ToPropertyKey for Object,
 /// SameValueZero for Map).
 ///
 /// #7949: the callback is user JS, so every iteration is a collection point.
-/// The materialized array, the closure, and every pair collected so far are
-/// rooted across it; the array and closure pointers are re-derived from their
-/// handles on each iteration rather than hoisted out of the loop.
+/// The source, the closure, and every pair collected so far are rooted across
+/// it; the pointers are re-derived from their handles on each iteration rather
+/// than hoisted out of the loop.
 unsafe fn group_by_collect<'scope>(
     scope: &'scope RuntimeHandleScope,
     items_value: f64,
@@ -273,38 +272,51 @@ unsafe fn group_by_collect<'scope>(
     }
 
     let callback_handle = scope.root_nanbox_f64(callback);
-    // Materialize any iterable into an Array via the iterator protocol. This
-    // can run a user iterator, so root the callback before it.
-    let array_handle = scope.root_nanbox_f64(crate::array::js_for_of_to_array(items_value));
-
-    let length = {
-        let raw = crate::value::js_nanbox_get_pointer(array_handle.get_nanbox_f64())
-            as *const ArrayHeader;
-        if raw.is_null() {
-            0
-        } else {
-            crate::array::js_array_length(raw) as usize
-        }
+    // ECMA-262 7.3.35 GroupBy: one step, one callback; a callback that throws
+    // closes the iterator.
+    use crate::collection_iter::{self as steps, ConstructorIter};
+    let source = steps::constructor_iter(items_value);
+    let (source, indexed) = match source {
+        ConstructorIter::Empty => steps::throw_not_iterable(items_value),
+        ConstructorIter::Array(array) => (scope.root_nanbox_f64(array), true),
+        ConstructorIter::Iterator(iter) => (scope.root_nanbox_f64(iter), false),
     };
+    let next = scope.root_nanbox_f64(if indexed {
+        f64::from_bits(crate::value::TAG_UNDEFINED)
+    } else {
+        steps::iterator_next_method(source.get_nanbox_f64())
+    });
 
-    let mut keys = RootedValues::with_capacity(scope, length);
-    let mut items = RootedValues::with_capacity(scope, length);
-    for i in 0..length {
-        let raw = crate::value::js_nanbox_get_pointer(array_handle.get_nanbox_f64())
-            as *const ArrayHeader;
-        // Root the item BEFORE the callback runs — `items.get(i)` below is the
-        // post-collection word, and the pair stays in sync because keys are
-        // pushed only after a successful call.
-        items.push(crate::array::js_array_get_f64(raw, i as u32));
-        let cb_ptr = crate::value::js_nanbox_get_pointer(callback_handle.get_nanbox_f64())
-            as *const crate::closure::ClosureHeader;
-        let key_val = crate::closure::js_closure_call2(
-            cb_ptr,
-            crate::closure::plain_call_receiver(),
-            items.get(i),
-            i as f64,
-        );
-        keys.push(key_val);
+    let mut keys = RootedValues::new(scope);
+    let mut items = RootedValues::new(scope);
+    loop {
+        let index = keys.len();
+        let item = if indexed {
+            steps::array_step_value(source, index as u32)
+        } else {
+            steps::iterator_next_value(source.get_nanbox_f64(), next.get_nanbox_f64())
+        };
+        let Some(item) = item else {
+            break;
+        };
+        // Rooted before the callback runs: the pair stays in sync because keys
+        // are pushed only after a successful call.
+        items.push(item);
+        let key = steps::call_capturing_throw(|| {
+            let callback = crate::value::js_nanbox_get_pointer(callback_handle.get_nanbox_f64())
+                as *const crate::closure::ClosureHeader;
+            crate::closure::js_closure_call2(
+                callback,
+                crate::closure::plain_call_receiver(),
+                items.get(index),
+                index as f64,
+            )
+        });
+        match key {
+            Ok(key) => keys.push(key),
+            Err(thrown) if indexed => crate::exception::rethrow_caught(thrown),
+            Err(thrown) => steps::iterator_close_and_rethrow(source.get_nanbox_f64(), thrown),
+        }
     }
     (keys, items)
 }

@@ -1287,95 +1287,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
         // both copies for one source and returns t. We chain the calls so
         // `target` is evaluated exactly once and threaded through each source.
         // Refs #590.
-        Expr::ObjectAssign { target, sources } => {
-            // Object model step 1: an `Object.create(P)` family's birth.
-            if let Some(site) = crate::layout_desc::create_families::site(ctx, expr) {
-                return crate::layout_desc::create_families::lower_assign(ctx, &site, expr);
-            }
-            // `Object.assign({}, s, ...)`: the empty literal (`Expr::Object`,
-            // or the keyless literal-shape class it lowers to) is visible to
-            // nothing until the first copy, so it is created after `s` is
-            // evaluated, born with room for `s`'s own keys.
-            let empty_literal = match &**target {
-                Expr::Object(props) => props.is_empty(),
-                // A literal class born on its family layout (object model
-                // case 2c) keeps that birth: the fresh object is a plain
-                // class-0 object, not the family the facts' layout (its late
-                // keys, R-LATE-SLOTS) describes.
-                Expr::New {
-                    class_name, args, ..
-                } => {
-                    args.is_empty()
-                        && ctx.classes.get(class_name).is_some_and(|c| {
-                            c.is_literal_shape()
-                                && c.fields.is_empty()
-                                && !ctx.class_ids.get(class_name).is_some_and(|&cid| {
-                                    crate::lower_call::new_alloc::class_born_on_family(ctx, c, cid)
-                                })
-                        })
-                }
-                _ => false,
-            };
-            let (acc, sources) = match sources.split_first() {
-                Some((first, rest)) if empty_literal => {
-                    let first_box = lower_expr(ctx, first)?;
-                    let acc =
-                        ctx.block()
-                            .call(DOUBLE, "js_object_assign_fresh", &[(DOUBLE, &first_box)]);
-                    (acc, rest)
-                }
-                _ => {
-                    let target_box = lower_expr(ctx, target)?;
-                    let acc = ctx.block().call(
-                        DOUBLE,
-                        "js_object_assign_validate_target",
-                        &[(DOUBLE, &target_box)],
-                    );
-                    (acc, sources.as_slice())
-                }
-            };
-            // Stash target in a temp slot if there are multiple sources, so
-            // each helper call uses the same SSA value (defensive: helper
-            // returns target_f64 unchanged, but the chain is clearer when we
-            // pass target_box explicitly each time — and side-step any LLVM
-            // SSA reordering quirks). With zero sources, we still want to
-            // return target itself (matching `Object.assign(t)` which is a
-            // valid no-op-and-return-target form).
-            if sources.is_empty() {
-                return Ok(acc);
-            }
-            // #7200: `acc` is a live object handle across every remaining
-            // source's lowering AND across every `js_object_assign_one` call —
-            // that helper reads every own key of the source, so an accessor
-            // there runs arbitrary user code inside the helper. `Expr::Object`
-            // roots its accumulator the same way (#6951).
-            //
-            // Unconditional whenever there is a source: the user-code re-entry
-            // is inside the callee, so no property of the *source expression*
-            // can rule it out. (#7198 declined the "a helper's own allocation
-            // initiates a moving collection" argument on evidence; this is the
-            // route it accepted instead.)
-            rooting::with_rooted_accumulator(
-                ctx,
-                Repr::Boxed,
-                &acc,
-                true,
-                |ctx, acc| {
-                    for src in sources {
-                        let src_box = lower_expr(ctx, src)?;
-                        // `advance`: the helper returns the post-collection
-                        // target address, so publish that back into the root
-                        // rather than keeping the pre-call one —
-                        // `Object.assign(t, a, b)` threads it into `b`'s link,
-                        // and the caller receives it.
-                        let entry = super::builtin_write_guard::assign_entry(ctx, src);
-                        acc.advance(ctx, entry, &[Arg::Plain(DOUBLE, &src_box)]);
-                    }
-                    Ok(())
-                },
-                |_ctx, acc| Ok(acc.to_string()),
-            )
-        }
+        Expr::ObjectAssign { .. } => lower_object_assign(ctx, expr),
 
         // -------- new Set(iter) --------
         // Fix #421 (v0.5.574): route through js_set_from_iterable so
@@ -1489,5 +1401,102 @@ fn lower_math_minmax_n(
         Ok(ctx
             .block()
             .phi(DOUBLE, &[(&fast, &fast_end), (&slow, &slow_end)]))
+    })
+}
+
+fn lower_object_assign(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+    let Expr::ObjectAssign { target, sources } = expr else {
+        unreachable!("called for Object.assign")
+    };
+    // Object model step 1: an `Object.create(P)` family's birth.
+    if let Some(site) = crate::layout_desc::create_families::site(ctx, expr) {
+        return crate::layout_desc::create_families::lower_assign(ctx, &site, expr);
+    }
+    // `Object.assign({}, s, ...)`: the empty literal (`Expr::Object`,
+    // or the keyless literal-shape class it lowers to) is visible to
+    // nothing until the first copy, so it is created after the sources
+    // are evaluated, born with room for `s`'s own keys.
+    let empty_literal = match &**target {
+        Expr::Object(props) => props.is_empty(),
+        // A literal class born on its family layout (object model
+        // case 2c) keeps that birth: the fresh object is a plain
+        // class-0 object, not the family the facts' layout (its late
+        // keys, R-LATE-SLOTS) describes.
+        Expr::New {
+            class_name, args, ..
+        } => {
+            args.is_empty()
+                && ctx.classes.get(class_name).is_some_and(|c| {
+                    c.is_literal_shape()
+                        && c.fields.is_empty()
+                        && !ctx.class_ids.get(class_name).is_some_and(|&cid| {
+                            crate::lower_call::new_alloc::class_born_on_family(ctx, c, cid)
+                        })
+                })
+        }
+        _ => false,
+    };
+    // ECMA-262 20.1.2.1: every argument is evaluated before
+    // ToObject(target) and before the first copy, so no source's
+    // expression sees what an earlier source copied.
+    let fresh = empty_literal && !sources.is_empty();
+    rooting::with_rooted_group(ctx, sources.len() + 1, |ctx, group| {
+        let target = if fresh {
+            None
+        } else {
+            let collects = rooting::any_operand_may_collect(ctx, sources.iter());
+            Some(group.lower(ctx, target, collects)?)
+        };
+        let mut operands = Vec::with_capacity(sources.len());
+        for (i, source) in sources.iter().enumerate() {
+            // The copies before this one run user code (a getter of an
+            // earlier source, a setter of the target).
+            let collects = i > 0 || rooting::any_operand_may_collect(ctx, sources[1..].iter());
+            operands.push(group.lower(ctx, source, collects)?);
+        }
+        let target = match target {
+            Some(target) => Some(group.reread(ctx, target)?),
+            None => None,
+        };
+        let Some((&first, rest)) = operands.split_first() else {
+            let target = target.expect("a call without sources keeps its target");
+            return Ok(ctx.block().call(
+                DOUBLE,
+                "js_object_assign_validate_target",
+                &[(DOUBLE, &target)],
+            ));
+        };
+        let first = group.reread(ctx, first)?;
+        let acc = match target {
+            Some(target) => {
+                let entry = super::builtin_write_guard::assign_entry(ctx, &sources[0]);
+                ctx.block()
+                    .call(DOUBLE, entry, &[(DOUBLE, &target), (DOUBLE, &first)])
+            }
+            None => ctx
+                .block()
+                .call(DOUBLE, "js_object_assign_fresh", &[(DOUBLE, &first)]),
+        };
+        if rest.is_empty() {
+            return Ok(acc);
+        }
+        rooting::with_rooted_accumulator(
+            ctx,
+            Repr::Boxed,
+            &acc,
+            true,
+            |ctx, acc| {
+                for (&operand, source) in rest.iter().zip(&sources[1..]) {
+                    let value = group.reread(ctx, operand)?;
+                    // `advance`: the helper returns the
+                    // post-collection target address, which goes back
+                    // into the root for the next link.
+                    let entry = super::builtin_write_guard::assign_entry(ctx, source);
+                    acc.advance(ctx, entry, &[Arg::Plain(DOUBLE, &value)]);
+                }
+                Ok(())
+            },
+            |_ctx, acc| Ok(acc.to_string()),
+        )
     })
 }

@@ -1429,6 +1429,23 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             if method_name.starts_with("__perry_") {
                 return f64::from_bits(crate::value::TAG_UNDEFINED);
             }
+            // A method the program added to a prototype of the view.
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let receiver = scope.root_nanbox_f64(buf_f64);
+            let key =
+                crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32);
+            let view = JSValue::from_bits(receiver.get_nanbox_u64()).as_pointer();
+            let member = super::js_object_get_field_by_name(view, key);
+            let member = f64::from_bits(member.bits());
+            if super::method_call::member_value_is_callable(member) {
+                let args = args.to_vec();
+                return crate::closure::native_call_value_this(
+                    member,
+                    crate::closure::JsThis::from_f64(receiver.get_nanbox_f64()),
+                    args.as_ptr(),
+                    args.len(),
+                );
+            }
             // A method neither the Buffer API nor %TypedArray%.prototype
             // implements must throw like Node (`buf.charCodeAt is not a
             // function`), not silently return undefined. The silent fallback
