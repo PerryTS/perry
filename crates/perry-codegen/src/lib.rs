@@ -185,6 +185,7 @@ pub mod workers;
 /// ONCHANGE3: the driver names a proven method body only when codegen would call it directly.
 pub use codegen::fresh_class_templates::accessor_needs_evaluation;
 pub use codegen::helpers::body_has_fixed_generator_state;
+pub use codegen::platform_number;
 pub use codegen::{
     assign_sparse_static_shape_ids, assign_static_shape_ids, cjs_class_ref_key,
     cjs_class_ref_namespace, compile_module, compile_module_owned, context_free_ctor_abi,
