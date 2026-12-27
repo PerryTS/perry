@@ -43,7 +43,7 @@
 //! `PERRY_FACTS_STOP_ON_ANYKEY_SKIP=<n>` passes the first n. Alone it stops
 //! on no ⊤ creation; with `PERRY_FACTS_STOP_ON_TOP=1` it stops on both.
 
-use crate::model::{CallId, Cons, Model, NodeId, Tok, NO_NODE, TOP};
+use crate::model::{CallId, Cons, Model, NO_NODE, NodeId, TOP, Tok};
 use crate::pts::FxHashMap;
 use std::panic::Location;
 use std::sync::Mutex;

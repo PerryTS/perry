@@ -3,8 +3,8 @@
 use super::*;
 use rsa::pkcs1v15::Pkcs1v15Encrypt;
 use rsa::sha2::digest::{
-    consts::U4, typenum::Unsigned, FixedOutput, FixedOutputReset, HashMarker, Output,
-    OutputSizeUser, Reset, Update,
+    FixedOutput, FixedOutputReset, HashMarker, Output, OutputSizeUser, Reset, Update, consts::U4,
+    typenum::Unsigned,
 };
 use rsa::sha2::{
     Digest, Sha224 as RsaSha224, Sha512_224 as RsaSha512_224, Sha512_256 as RsaSha512_256,

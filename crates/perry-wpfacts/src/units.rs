@@ -1,8 +1,8 @@
 //! Per-unit driver pieces (decision 151, design §11): what a unit
 //! publishes to the other units of the program.
 
-use crate::pts::{FxHashMap, FxHashSet};
 use crate::TemplateFacts;
+use crate::pts::{FxHashMap, FxHashSet};
 
 /// What a literal layout's own accessor key holds for the reader
 /// (`ClassContract::own_getters`).

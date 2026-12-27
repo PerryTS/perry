@@ -21,12 +21,12 @@
 //! not "slow", it is a wrong value silently returned.
 
 use super::descriptor_state::{
-    clear_accessor_descriptor, clear_object_descriptors, clear_property_attrs,
-    install_fresh_accessor_property, object_has_descriptors, set_accessor_descriptor,
-    set_builtin_accessor_descriptor, set_builtin_property_attrs, set_property_attrs,
-    set_property_attrs_batch, AccessorDescriptor, PropertyAttrs,
+    AccessorDescriptor, PropertyAttrs, clear_accessor_descriptor, clear_object_descriptors,
+    clear_property_attrs, install_fresh_accessor_property, object_has_descriptors,
+    set_accessor_descriptor, set_builtin_accessor_descriptor, set_builtin_property_attrs,
+    set_property_attrs, set_property_attrs_batch,
 };
-use super::{js_object_alloc, js_object_set_field_by_name, shapes, ObjectHeader};
+use super::{ObjectHeader, js_object_alloc, js_object_set_field_by_name, shapes};
 use crate::codegen_abi::LayoutWord;
 
 /// An ordinary, shaped, stamped object carrying `keys` as plain data
@@ -305,9 +305,11 @@ fn rule1_funnel_covers_array_property_bag_shapes() {
         assert!(!bag.is_null());
         assert!(object_has_descriptors(addr));
         assert_ne!(super::key_attrs::object_key_entry(bag, b"0"), 0);
-        assert!(!super::descriptor_state::get_property_attrs(addr, "0")
-            .unwrap()
-            .writable());
+        assert!(
+            !super::descriptor_state::get_property_attrs(addr, "0")
+                .unwrap()
+                .writable()
+        );
     }
 }
 

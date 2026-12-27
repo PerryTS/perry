@@ -68,17 +68,31 @@ const BORN: [(&str, &str); 5] = [
 /// The kinds without one.
 const NOT_BORN: [(&str, &str); 5] = [
     ("arrow", "const F: any = () => 1;\n"),
-    ("method", "const H: any = { m() { return 1; } };\nconst F: any = H.m;\n"),
-    ("getter", "const H: any = { get g() { return 1; } };\nconst F: any = Object.getOwnPropertyDescriptor(H, \"g\")!.get;\n"),
-    ("async function", "const F: any = async function () { return 1; };\n"),
-    ("bound", "const F: any = (function (this: any) { return 1; }).bind(null);\n"),
+    (
+        "method",
+        "const H: any = { m() { return 1; } };\nconst F: any = H.m;\n",
+    ),
+    (
+        "getter",
+        "const H: any = { get g() { return 1; } };\nconst F: any = Object.getOwnPropertyDescriptor(H, \"g\")!.get;\n",
+    ),
+    (
+        "async function",
+        "const F: any = async function () { return 1; };\n",
+    ),
+    (
+        "bound",
+        "const F: any = (function (this: any) { return 1; }).bind(null);\n",
+    ),
 ];
 
 /// Unit 1: the minimal program. `for (k in F) F[k] = g; new F()`: the
 /// instance's `constructor` is F alone, and nothing stored is its prototype.
 #[test]
 fn u1_a_for_in_store_into_the_function_leaves_its_prototype() {
-    let head = format!("{R}const F: any = function (this: any) {{ this.q = 1; }};\nF.a = 1;\nfor (const k in F) {{ F[k] = new Mk(); }}\n");
+    let head = format!(
+        "{R}const F: any = function (this: any) {{ this.q = 1; }};\nF.a = 1;\nfor (const k in F) {{ F[k] = new Mk(); }}\n"
+    );
     let p = v(&format!(
         "{head}const r = new R(F.prototype);\nconsole.log(r.v);\n"
     ));
@@ -211,7 +225,9 @@ fn u5_an_unknown_key_writes_prototype() {
 /// `prototype`; the listing ones do.
 #[test]
 fn u6_enumerating_readers_do_not_list_prototype() {
-    let head = format!("{R}const F: any = function (this: any) {{ this.q = 1; }};\nF.prototype = new Mk();\nF.a = 1;\n");
+    let head = format!(
+        "{R}const F: any = function (this: any) {{ this.q = 1; }};\nF.prototype = new Mk();\nF.a = 1;\n"
+    );
     for (what, read) in [
         (
             "spread",

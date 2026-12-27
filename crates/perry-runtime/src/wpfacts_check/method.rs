@@ -21,10 +21,10 @@
 //! and the prototype chain gives an accessor whose getter (setter) is
 //! exactly the proven compiled body.
 
-use super::{describe, report::Witness, CHECKS, POINTER_MASK, POINTER_TAG, SHORT_STRING_TAG};
+use super::{CHECKS, POINTER_MASK, POINTER_TAG, SHORT_STRING_TAG, describe, report::Witness};
 use super::{STRING_TAG, TAG_MASK};
-use crate::object::native_call_method::class_holder::{chain_method, ChainMethod, MethodKey};
 use crate::object::ObjectHeader;
+use crate::object::native_call_method::class_holder::{ChainMethod, MethodKey, chain_method};
 
 /// One proven direct method call: `recv` the receiver, `key` the method
 /// name (a string value), `info` the `JsFunctionInfo` of the function object

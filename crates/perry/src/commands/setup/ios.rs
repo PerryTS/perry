@@ -1,18 +1,20 @@
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use console::style;
 use dialoguer::{Confirm, Input, Select};
 use perry_http_client::{Client, Request};
 use std::process::Command;
 
 use super::super::publish::{
-    config_path, is_interactive, save_config, AppleSavedConfig, PerryConfig,
+    AppleSavedConfig, PerryConfig, config_path, is_interactive, save_config,
 };
 
 use super::*;
 
 pub fn ios_wizard(saved: &mut PerryConfig) -> Result<()> {
     println!("  {}", style("iOS Setup").bold());
-    println!("  Automates: app creation, certificate, bundle ID, and provisioning profile via App Store Connect API");
+    println!(
+        "  Automates: app creation, certificate, bundle ID, and provisioning profile via App Store Connect API"
+    );
     println!();
 
     // --- Step 1: App Store Connect API Key ---

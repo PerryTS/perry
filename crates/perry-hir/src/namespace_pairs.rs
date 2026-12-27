@@ -31,7 +31,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ir::{Expr, Module, Stmt};
-use crate::patched_builtins::{namespace_call_form, NamespaceCallForm, PatchedBuiltins};
+use crate::patched_builtins::{NamespaceCallForm, PatchedBuiltins, namespace_call_form};
 
 /// What picks a pair's arm: the proven generic-call offsets of the module,
 /// the function ids of its bodies the program never runs, and whether the

@@ -1,6 +1,6 @@
 mod canonical;
 use super::{types::*, *};
-use crate::p3::tests::{with_store, State};
+use crate::p3::tests::{State, with_store};
 use crate::sockets::{WasiSockets, WasiSocketsCtxView};
 use futures_channel::oneshot;
 use futures_lite::future::{block_on, poll_once, zip};
@@ -13,11 +13,11 @@ use std::{
     time::Duration,
 };
 use wasmtime::{
+    StoreContextMut,
     component::{
         Accessor, FutureConsumer, FutureReader, Resource, Source, StreamConsumer, StreamReader,
         StreamResult,
     },
-    StoreContextMut,
 };
 type Outcome = Result<(), ErrorCode>;
 fn borrow<T: 'static>(resource: &Resource<T>) -> Resource<T> {
@@ -380,12 +380,14 @@ fn tcp_listen_implicitly_binds_and_accepted_streams_outlive_resources() {
             sockets
                 .with(|mut s| HostTcpSocket::drop(&mut s.get(), listener))
                 .unwrap();
-            assert!(sockets
-                .with(|mut s| HostTcpSocket::get_keep_alive_enabled(
-                    &mut s.get(),
-                    borrow(&accepted)
-                ))
-                .unwrap());
+            assert!(
+                sockets
+                    .with(|mut s| HostTcpSocket::get_keep_alive_enabled(
+                        &mut s.get(),
+                        borrow(&accepted)
+                    ))
+                    .unwrap()
+            );
             let (data, received) = sockets
                 .with(|s| {
                     <WasiSockets as HostTcpSocketWithStore<State>>::receive(s, borrow(&accepted))

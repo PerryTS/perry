@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::path::Path;
-use swc_common::{Globals, Mark, SyntaxContext, GLOBALS};
+use swc_common::{GLOBALS, Globals, Mark, SyntaxContext};
 use swc_ecma_ast::{self as ast, Pass};
 use swc_ecma_transforms_base::resolver;
 use swc_ecma_visit::{Visit, VisitWith};
@@ -199,20 +199,62 @@ mod tests {
     #[test]
     fn only_lexically_sourced_file_workers_are_candidates() {
         let cases = [
-            ("const {Worker} = require('worker_threads'); new Worker('./a.cjs');", true),
-            ("const {Worker: W} = require('node:worker_threads'); new W('./a.cjs', {eval:false});", true),
-            ("const t = require('worker_threads'); new t.Worker('./a.cjs');", true),
-            ("const {Worker} = require('other'); new Worker('./a.cjs');", false),
-            ("function f(require) {const {Worker}=require('worker_threads'); new Worker('./a.cjs');}", false),
-            ("const {Worker}=require('worker_threads'); function f(Worker) {new Worker('./a.cjs');}", false),
-            ("const {Worker}=require('worker_threads'); new Worker('./a.cjs', {eval:true});", false),
-            ("const {Worker}=require('worker_threads'); new Worker('./a.cjs', options);", false),
-            ("const {Worker}=require('worker_threads'); new Worker('./a.cjs', {...options});", false),
-            ("const {Worker}=require('worker_threads'); new Worker('./a.cjs', {get eval(){return false;}});", false),
-            ("require=custom; const {Worker}=require('worker_threads'); new Worker('./a.cjs');", false),
-            ("let {Worker}=require('worker_threads'); new Worker('./a.cjs');", false),
-            ("const {Worker=Custom}=require('worker_threads'); new Worker('./a.cjs');", false),
-            ("const {Worker}=require('worker_threads'); new Worker(...args);", false),
+            (
+                "const {Worker} = require('worker_threads'); new Worker('./a.cjs');",
+                true,
+            ),
+            (
+                "const {Worker: W} = require('node:worker_threads'); new W('./a.cjs', {eval:false});",
+                true,
+            ),
+            (
+                "const t = require('worker_threads'); new t.Worker('./a.cjs');",
+                true,
+            ),
+            (
+                "const {Worker} = require('other'); new Worker('./a.cjs');",
+                false,
+            ),
+            (
+                "function f(require) {const {Worker}=require('worker_threads'); new Worker('./a.cjs');}",
+                false,
+            ),
+            (
+                "const {Worker}=require('worker_threads'); function f(Worker) {new Worker('./a.cjs');}",
+                false,
+            ),
+            (
+                "const {Worker}=require('worker_threads'); new Worker('./a.cjs', {eval:true});",
+                false,
+            ),
+            (
+                "const {Worker}=require('worker_threads'); new Worker('./a.cjs', options);",
+                false,
+            ),
+            (
+                "const {Worker}=require('worker_threads'); new Worker('./a.cjs', {...options});",
+                false,
+            ),
+            (
+                "const {Worker}=require('worker_threads'); new Worker('./a.cjs', {get eval(){return false;}});",
+                false,
+            ),
+            (
+                "require=custom; const {Worker}=require('worker_threads'); new Worker('./a.cjs');",
+                false,
+            ),
+            (
+                "let {Worker}=require('worker_threads'); new Worker('./a.cjs');",
+                false,
+            ),
+            (
+                "const {Worker=Custom}=require('worker_threads'); new Worker('./a.cjs');",
+                false,
+            ),
+            (
+                "const {Worker}=require('worker_threads'); new Worker(...args);",
+                false,
+            ),
         ];
         for (source, expected) in cases {
             assert_eq!(

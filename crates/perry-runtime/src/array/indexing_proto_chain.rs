@@ -75,7 +75,7 @@ fn array_index_present<const OWN: bool>(arr: *const ArrayHeader, index: u32) -> 
         match array_custom_prototype(arr) {
             Some(ArrayCustomProto::Null) => return false,
             Some(ArrayCustomProto::Other(bits)) => {
-                return array_object_proto_index_has(bits, index)
+                return array_object_proto_index_has(bits, index);
             }
             Some(ArrayCustomProto::Array(proto_arr)) => {
                 return array_spec_has_index(proto_arr, index);
@@ -166,11 +166,7 @@ fn pointer_bits_of_recorded_prototype(bits: u64) -> Option<usize> {
     } else {
         return None;
     };
-    if raw == 0 {
-        None
-    } else {
-        Some(raw)
-    }
+    if raw == 0 { None } else { Some(raw) }
 }
 
 /// A custom `[[Prototype]]` installed on `arr` via `Object.setPrototypeOf`

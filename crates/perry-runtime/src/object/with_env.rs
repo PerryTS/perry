@@ -6,8 +6,8 @@
 //! `Symbol.unscopables`, property reads, and strict PutValue rechecks.
 
 use super::*;
-use crate::string::{js_string_from_bytes, StringHeader};
-use crate::value::{js_is_truthy, js_nanbox_pointer, js_nanbox_string, JSValue};
+use crate::string::{StringHeader, js_string_from_bytes};
+use crate::value::{JSValue, js_is_truthy, js_nanbox_pointer, js_nanbox_string};
 
 fn throw_type_error(message: &'static [u8]) -> ! {
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);

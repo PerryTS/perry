@@ -29,8 +29,8 @@
 use super::super::barrier::satb::SATB_LOG_SABOTAGED;
 use super::super::*;
 use super::support::*;
-use crate::object::runtime_layouts as rl;
 use crate::object::BuiltinConstructorIdentity as Id;
+use crate::object::runtime_layouts as rl;
 
 fn trace_snapshot() -> GcTriggerSnapshot {
     GcTriggerSnapshot {

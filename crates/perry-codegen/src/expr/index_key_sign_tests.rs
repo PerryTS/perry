@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const SRC: &str = "export function at(a: number[], i: number): number { return a[i]; }\n\
                    export function any(a: number[], i: number): unknown { return a[i]; }\n\

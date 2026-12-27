@@ -11,11 +11,11 @@
 
 use std::sync::Once;
 
-use perry_ffi::{alloc_string, ErrorKind, Handle, JsValue, StringHeader, TransientRootScope};
+use perry_ffi::{ErrorKind, Handle, JsValue, StringHeader, TransientRootScope, alloc_string};
 
 use crate::error::Failure;
-use crate::{bits, database, iterate, settings, statement, transaction};
 use crate::{SqliteDbHandle, SqliteStmtHandle};
+use crate::{bits, database, iterate, settings, statement, transaction};
 
 unsafe extern "C" {
     fn js_register_handle_method_dispatch_extension(

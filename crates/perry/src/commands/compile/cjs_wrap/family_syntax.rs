@@ -418,24 +418,30 @@ mod tests {
             assert!(!warnings("/app/main.js", stem).is_empty(), "{stem}");
         }
         let syntax = analyze_path(source, std::path::Path::new("/app/main.ts"));
-        assert!(!syntax
-            .writes
-            .iter()
-            .any(|(source, key)| source.as_deref() == Some("") && key.is_empty()));
+        assert!(
+            !syntax
+                .writes
+                .iter()
+                .any(|(source, key)| source.as_deref() == Some("") && key.is_empty())
+        );
     }
 
     #[test]
     fn a_parse_failure_cannot_close_any_program_namespace() {
         let syntax = analyze("const =");
-        assert!(syntax
-            .writes
-            .iter()
-            .any(|(source, key)| source.as_deref() == Some("") && key.is_empty()));
+        assert!(
+            syntax
+                .writes
+                .iter()
+                .any(|(source, key)| source.as_deref() == Some("") && key.is_empty())
+        );
     }
 
     #[test]
     fn original_const_require_forms_name_the_export() {
-        let syntax = analyze("const {Base: Parent} = require('./base'); const m = require('./base'); class A extends Parent {} class B extends m.Base {}");
+        let syntax = analyze(
+            "const {Base: Parent} = require('./base'); const m = require('./base'); class A extends Parent {} class B extends m.Base {}",
+        );
         assert_eq!(syntax.parents["A"], ("./base".into(), "Base".into()));
         assert_eq!(syntax.parents["B"], syntax.parents["A"]);
         assert!(syntax.writes.is_empty(), "reads do not escape a namespace");
@@ -466,12 +472,16 @@ mod tests {
             "class Base {} module.exports.Base = Base; function mutate() { exports.Base = Other; }",
         );
         assert_eq!(syntax.writes.iter().filter(|(_, k)| k == "Base").count(), 2);
-        assert!(analyze("class Base {} if (ok) exports.Base = Base;")
-            .exports
-            .is_empty());
-        assert!(analyze("class Base {} exports.Base = Base; Base = Other;")
-            .exports
-            .is_empty());
+        assert!(
+            analyze("class Base {} if (ok) exports.Base = Base;")
+                .exports
+                .is_empty()
+        );
+        assert!(
+            analyze("class Base {} exports.Base = Base; Base = Other;")
+                .exports
+                .is_empty()
+        );
     }
 
     #[test]

@@ -226,11 +226,12 @@ mod tests {
         let mut grid = painted("你e\u{301}👩‍💻", 10);
         grid.front.clone_from_slice(&grid.back);
         grid.resize(12, 1);
-        assert!(grid
-            .front
-            .iter()
-            .chain(&grid.back)
-            .all(|entry| *entry == Cell::default()));
+        assert!(
+            grid.front
+                .iter()
+                .chain(&grid.back)
+                .all(|entry| *entry == Cell::default())
+        );
     }
 
     #[test]

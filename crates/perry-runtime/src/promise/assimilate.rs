@@ -9,10 +9,10 @@
 //! `assimilate_via_then_property` helper.
 
 use super::combinators::{
-    callable_closure_value, combinator_catch_js, PROMISE_REJECT_FN_INFO, PROMISE_RESOLVE_FN_INFO,
+    PROMISE_REJECT_FN_INFO, PROMISE_RESOLVE_FN_INFO, callable_closure_value, combinator_catch_js,
 };
 use super::*;
-use crate::object::field_get_set::runtime_read_site::{self, object_receiver, Answer, Key};
+use crate::object::field_get_set::runtime_read_site::{self, Answer, Key, object_receiver};
 
 /// `Get(resolution, "then")` (27.2.1.3.2 step 8) for an ordinary-object
 /// resolution `then_probe::definitely_no_then` could not prove, when its
@@ -628,7 +628,7 @@ mod tests {
         // `then` is classified for the thenable-job path; no own `then` keeps the
         // native promise->promise wiring.
         unsafe {
-            use crate::object::exotic_expando::{exotic_set_property, ExoticKind};
+            use crate::object::exotic_expando::{ExoticKind, exotic_set_property};
             TASK_QUEUE.with(|q| q.borrow_mut().clear());
 
             // Inner promise left PENDING: if its state were adopted (the bug),

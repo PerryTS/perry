@@ -344,13 +344,15 @@ mod tests {
         );
         assert!(super::number_argument(source, "missing", "birth", "kind").is_err());
         assert!(super::number_argument(source, "method", "birth", "missing").is_err());
-        assert!(super::number_argument(
-            &(source.to_owned() + r#"birth(owner,"method",4);"#),
-            "method",
-            "birth",
-            "kind"
-        )
-        .is_err());
+        assert!(
+            super::number_argument(
+                &(source.to_owned() + r#"birth(owner,"method",4);"#),
+                "method",
+                "birth",
+                "kind"
+            )
+            .is_err()
+        );
     }
     #[test]
     fn numeric_rows_and_references_derive_capture_words() {
@@ -396,12 +398,14 @@ mod tests {
             1_f64.to_bits()
         );
         assert!(enum_property(source, "Prop", "missing").is_err());
-        assert!(enum_property(
-            &format!(r#"{source} ("flowing", Prop::Closed)"#),
-            "Prop",
-            "flowing"
-        )
-        .is_err());
+        assert!(
+            enum_property(
+                &format!(r#"{source} ("flowing", Prop::Closed)"#),
+                "Prop",
+                "flowing"
+            )
+            .is_err()
+        );
         assert!(
             enum_property(&source.replace("Closed,", "Closed = 4,"), "Prop", "flowing").is_err()
         );

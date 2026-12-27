@@ -1,7 +1,7 @@
 //! Byte-exact compressed payload registration before JavaScript/GC startup.
 //! Only the Bun utility pack links zstd; ordinary embedding remains unchanged.
 
-use super::{push_asset, register_asset, AssetBytes};
+use super::{AssetBytes, push_asset, register_asset};
 
 /// The frame declares exactly `original_len` content bytes and occupies all of
 /// `packed` (no truncation, trailing or concatenated data). Reads frame and

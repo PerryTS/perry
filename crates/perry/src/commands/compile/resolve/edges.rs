@@ -12,7 +12,7 @@ use std::sync::RwLock;
 
 use perry_hir::ModuleKind;
 
-use super::{resolve_import_with_context, CompilationContext};
+use super::{CompilationContext, resolve_import_with_context};
 
 type Resolved = Option<(PathBuf, ModuleKind)>;
 

@@ -13,9 +13,9 @@ use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
 use super::super::super::dev_session::verify_requested;
+use super::super::ModuleWalk;
 use super::super::import_helpers::cached_resolve_import_with_lexical_base;
 use super::super::walk_io::ResolvedImports;
-use super::super::ModuleWalk;
 use super::side_effects::Contracts;
 
 #[derive(Clone, Default)]

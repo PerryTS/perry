@@ -9,7 +9,7 @@ use super::method_override::{
     POINTER_TAG_HI16,
 };
 use crate::expr::FnCtx;
-use crate::types::{I1, I32, I64, I8};
+use crate::types::{I1, I8, I32, I64};
 
 /// Emit the single-arm equivalent of the runtime `js_method_direct_shape_guard`
 /// inline: the holder shape proof, a pointer gate, then the exact

@@ -4,9 +4,9 @@
 //! lowering and it owns no root slot. A binding the facts do not prove keeps
 //! the guarded lowering and its slot.
 
-use crate::testing::root_slots::{function_slice, value_slot_binds};
 use crate::testing::NativeRootsPin;
-use crate::{compile_module, CompileOptions};
+use crate::testing::root_slots::{function_slice, value_slot_binds};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp};
 

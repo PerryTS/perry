@@ -61,9 +61,9 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::byte_cell::Owners;
 use crate::expr::FnCtx;
-use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
+use crate::expr::byte_cell::Owners;
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64};
 
 /// The offset of a BigInt's first limb (`BigIntHeader::limbs[0]`, after the
 /// limb count word); every BigInt holds it inline.

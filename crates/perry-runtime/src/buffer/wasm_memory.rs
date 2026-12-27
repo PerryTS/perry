@@ -1,5 +1,5 @@
-use super::external::{span_length, Release};
-use super::{backing::Backing, BufferHeader};
+use super::external::{Release, span_length};
+use super::{BufferHeader, backing::Backing};
 use crate::{gc::RuntimeHandleScope, native_handle::NativeHandleHeader, object::owned_state_bag};
 use std::ffi::c_void;
 

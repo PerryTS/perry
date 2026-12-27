@@ -1,7 +1,7 @@
-use crate::instructions::{rx, Format};
+use crate::instructions::{Format, rx};
 use crate::rules::Rule;
-use crate::table::{native_stems, perry_member, Class, Entry, Table};
-use anyhow::{bail, Result};
+use crate::table::{Class, Entry, Table, native_stems, perry_member};
+use anyhow::{Result, bail};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     path::Path,

@@ -1,13 +1,13 @@
 use super::{
+    ElementSegment, FuncIdx, ModuleBuilder,
     export::ExternIdx,
     global::Global,
     import::{FuncTypeIdx, Import},
     utils::FromWasmparser as _,
-    ElementSegment, FuncIdx, ModuleBuilder,
 };
 use crate::{
-    engine::{EnforcedLimitsError, EngineFunc},
     Engine, Error, FuncType, MemoryType, TableType,
+    engine::{EnforcedLimitsError, EngineFunc},
 };
 use alloc::boxed::Box;
 use core::ops::Range;

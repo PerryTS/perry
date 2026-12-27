@@ -1,9 +1,9 @@
-use super::{err_stack_overflow, StackOffsets};
+use super::{StackOffsets, err_stack_overflow};
 use crate::{
+    TrapCode,
     core::{ReadAs, UntypedVal, WriteAs},
     engine::code_map::CompiledFuncRef,
     ir::Slot,
-    TrapCode,
 };
 use alloc::vec::Vec;
 use core::{
@@ -270,8 +270,8 @@ impl ValueStack {
     #[inline(always)]
     pub fn drain(&mut self, from: FrameValueStackOffset, to: FrameValueStackOffset) -> usize {
         debug_assert!(from <= to);
-        let from = from.0 .0;
-        let to = to.0 .0;
+        let from = from.0.0;
+        let to = to.0.0;
         debug_assert!(from <= self.len());
         debug_assert!(to <= self.len());
         let len_drained = to - from;
@@ -313,7 +313,7 @@ impl FrameValueStackOffset {
 
 impl From<FrameValueStackOffset> for usize {
     fn from(offset: FrameValueStackOffset) -> usize {
-        offset.0 .0
+        offset.0.0
     }
 }
 
@@ -343,7 +343,7 @@ impl BaseValueStackOffset {
 
 impl From<BaseValueStackOffset> for usize {
     fn from(offset: BaseValueStackOffset) -> usize {
-        offset.0 .0
+        offset.0.0
     }
 }
 

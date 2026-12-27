@@ -62,10 +62,11 @@ fn native_stream_heritage_keeps_its_import_cell() {
         r#"import { Readable as Base } from 'node:stream'; class Body extends Base {} new Body();"#;
     let ast = perry_parser::parse_typescript(source, "heritage.ts").unwrap();
     let hir = super::super::lower_module(&ast, "heritage", "heritage.ts").unwrap();
-    assert!(hir.classes.iter().any(|c| c
-        .native_extends
-        .as_ref()
-        .is_some_and(|p| p.0 == "node_stream")));
+    assert!(hir.classes.iter().any(|c| {
+        c.native_extends
+            .as_ref()
+            .is_some_and(|p| p.0 == "node_stream")
+    }));
     let dump = format!("{:?}", hir.init);
     assert!(
         dump.contains("js_native_module_named_esm_export_value"),

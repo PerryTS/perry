@@ -4,17 +4,18 @@
 //! handles register no JS callbacks, so nothing here calls into JS from C.
 
 use super::*;
-use crate::common::{get_handle, register_handle, Handle};
+use crate::common::{Handle, get_handle, register_handle};
 use perry_runtime::{
-    buffer::{is_any_array_buffer, is_data_view, is_registered_buffer, BufferHeader},
+    ArrayHeader, JSValue, ObjectHeader, StringHeader,
+    buffer::{BufferHeader, is_any_array_buffer, is_data_view, is_registered_buffer},
     js_array_alloc, js_array_push, js_get_string_pointer_unified, js_object_alloc_with_shape,
-    js_object_set_field, js_string_from_bytes, ArrayHeader, JSValue, ObjectHeader, StringHeader,
+    js_object_set_field, js_string_from_bytes,
 };
-use rusqlite::{ffi, Connection};
+use rusqlite::{Connection, ffi};
 use std::collections::HashSet;
 use std::ffi::{CStr, CString};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) unsafe fn register_bun_sqlite_database(
     path: String,

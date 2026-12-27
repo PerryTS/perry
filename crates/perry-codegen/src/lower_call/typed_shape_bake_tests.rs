@@ -2,7 +2,7 @@
 //! allocation writes one header image with no object layout-state bits, for
 //! both pointer-free and pointer-bearing classes.
 
-use crate::{compile_module, AppMetadata, CompileOptions, ImportedClass};
+use crate::{AppMetadata, CompileOptions, ImportedClass, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
     BinaryOp, Class, ClassField, CompareOp, Expr, Function, Module, ModuleInitKind, Param, Stmt,

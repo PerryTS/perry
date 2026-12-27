@@ -184,7 +184,7 @@ pub fn available() -> bool {
 /// owning thread. On a non-negative outcome the runtime owns it and will invoke
 /// `run` exactly once; on a negative one the caller still owns it.
 pub unsafe fn post(run: extern "C" fn(*mut c_void), ctx: *mut c_void) -> Posted {
-    use crate::event_pump::{post_to_agent, PostToAgentError};
+    use crate::event_pump::{PostToAgentError, post_to_agent};
     let job = HostJob { run, ctx };
     let payload = turnloop::Payload::Boxed(Box::new(job));
     match post_to_agent(crate::agent::current_agent(), job_token(), payload) {

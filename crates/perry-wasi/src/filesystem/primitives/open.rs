@@ -2,7 +2,7 @@
 //! This defines `open`, the primary entrypoint to sandboxed file and directory
 //! opening.
 
-use crate::filesystem::primitives::{open_impl, OpenOptions};
+use crate::filesystem::primitives::{OpenOptions, open_impl};
 use std::path::Path;
 use std::{fs, io};
 

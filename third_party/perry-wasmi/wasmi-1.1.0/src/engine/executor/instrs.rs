@@ -1,18 +1,18 @@
 pub use self::call::dispatch_host_func;
-use super::{cache::CachedInstance, InstructionPtr, Stack};
+use super::{InstructionPtr, Stack, cache::CachedInstance};
 use crate::{
-    core::{hint, wasm, ReadAs, UntypedVal, WriteAs},
+    Error, Func, Global, Memory, Ref, Table, TrapCode,
+    core::{ReadAs, UntypedVal, WriteAs, hint, wasm},
     engine::{
+        DedupFuncType, EngineFunc,
         code_map::CodeMap,
         executor::stack::{CallFrame, FrameSlots, ValueStack},
         utils::unreachable_unchecked,
-        DedupFuncType, EngineFunc,
     },
-    ir::{index, BlockFuel, Const16, Offset64Hi, Op, ShiftAmount, Slot},
+    ir::{BlockFuel, Const16, Offset64Hi, Op, ShiftAmount, Slot, index},
     memory::DataSegment,
     store::{PrunedStore, StoreInner},
     table::ElementSegment,
-    Error, Func, Global, Memory, Ref, Table, TrapCode,
 };
 
 #[cfg(doc)]

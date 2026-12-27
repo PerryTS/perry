@@ -1,8 +1,8 @@
 use crate::array::ArrayHeader;
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use crate::node_submodules::consumers::raw_ptr_from_value;
 use crate::object::{
-    js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name, ObjectHeader,
+    ObjectHeader, js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name,
 };
 use crate::value::{JSValue, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
 
@@ -95,11 +95,7 @@ pub(crate) fn string_to_rust(value: f64) -> Option<String> {
 
 fn number_value(value: f64) -> Option<f64> {
     let jsval = JSValue::from_bits(value.to_bits());
-    if jsval.is_number() {
-        Some(value)
-    } else {
-        None
-    }
+    if jsval.is_number() { Some(value) } else { None }
 }
 
 fn bool_option(options: f64, name: &str, default: bool) -> bool {

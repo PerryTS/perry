@@ -183,7 +183,7 @@ mod tests {
 
     #[test]
     fn an_older_initializer_finishing_last_cannot_replace_a_newer_snapshot() {
-        use std::sync::{mpsc, Arc};
+        use std::sync::{Arc, mpsc};
 
         fn index_for(function: u64) -> StackMapIndex {
             let mut records = Vec::new();
@@ -1200,7 +1200,7 @@ mod sve_prologue_tests {
 #[cfg(test)]
 mod cross_check_tests {
     use super::super::{
-        build_index_from_sections, lazy, IndexMode, StackMapIndex, StackMapLocation,
+        IndexMode, StackMapIndex, StackMapLocation, build_index_from_sections, lazy,
     };
 
     fn two_function_index() -> StackMapIndex {

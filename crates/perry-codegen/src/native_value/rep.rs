@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::types::{LlvmType, DOUBLE, F32, I1, I128, I16, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64, I128, LlvmType, PTR};
 
 use super::buffer::{AliasState, BoundsState, BufferElem, BufferIndexUnit, BufferViewRep};
 

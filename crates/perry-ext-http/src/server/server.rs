@@ -9,15 +9,15 @@ use std::sync::{Arc, Mutex};
 
 use perry_ext_net::native_transport::RootedSocket;
 use perry_ffi::{
-    alloc_string, get_handle, get_handle_mut, JsClosure, JsValue, RawClosureHeader, StringHeader,
+    JsClosure, JsValue, RawClosureHeader, StringHeader, alloc_string, get_handle, get_handle_mut,
 };
 
 use crate::server::ensure_gc_scanner_registered;
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::response::{FirstChunk, ResponseShape};
 use crate::server::types::{
-    js_handle_clear_side_tables, js_promise_run_microtasks, jsvalue_to_owned_string,
-    read_string_header, PTR_MASK, TAG_NULL, TAG_UNDEFINED,
+    PTR_MASK, TAG_NULL, TAG_UNDEFINED, js_handle_clear_side_tables, js_promise_run_microtasks,
+    jsvalue_to_owned_string, read_string_header,
 };
 
 // #4728 — in-flight (async-handler) request tracking + the reaper that
@@ -1026,24 +1026,27 @@ impl ListenPlan {
         // closes → fd < 0), so it runs on its own thread for the server's
         // lifetime. It never touches the loop: each descriptor is posted to
         // the owner, which adopts it.
-        std::thread::spawn(move || loop {
-            let fd = crate::server::cluster_bind::recv_fd(key_id);
-            if fd < 0 {
-                break;
+        std::thread::spawn(move || {
+            loop {
+                let fd = crate::server::cluster_bind::recv_fd(key_id);
+                if fd < 0 {
+                    break;
+                }
+                // SAFETY: `recv_fd` returns a descriptor received over SCM_RIGHTS
+                // that nothing else in this process owns.
+                let stream = unsafe {
+                    <std::net::TcpStream as std::os::unix::io::FromRawFd>::from_raw_fd(fd)
+                };
+                if closed.load(Ordering::Acquire) {
+                    // `server.close()` ran: stop accepting. Dropping the stream
+                    // closes the connection the primary handed over.
+                    drop(stream);
+                    break;
+                }
+                // Match Node's per-connection `noDelay` (default on).
+                let _ = stream.set_nodelay(no_delay);
+                crate::server::turnloop_serve::adopt_connection(server_handle, stream.into());
             }
-            // SAFETY: `recv_fd` returns a descriptor received over SCM_RIGHTS
-            // that nothing else in this process owns.
-            let stream =
-                unsafe { <std::net::TcpStream as std::os::unix::io::FromRawFd>::from_raw_fd(fd) };
-            if closed.load(Ordering::Acquire) {
-                // `server.close()` ran: stop accepting. Dropping the stream
-                // closes the connection the primary handed over.
-                drop(stream);
-                break;
-            }
-            // Match Node's per-connection `noDelay` (default on).
-            let _ = stream.set_nodelay(no_delay);
-            crate::server::turnloop_serve::adopt_connection(server_handle, stream.into());
         });
         true
     }

@@ -19,10 +19,10 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::rooting::{any_operand_may_collect, with_rooted_accumulator, Arg, Repr};
+use crate::rooting::{Arg, Repr, any_operand_may_collect, with_rooted_accumulator};
 use crate::types::{DOUBLE, I32, I64};
 
-use super::{lower_expr, nanbox_pointer_inline, FnCtx};
+use super::{FnCtx, lower_expr, nanbox_pointer_inline};
 
 /// The flag global of `template` (an LLVM global name, with its `@`). The
 /// module prefix keeps it unique once codegen units promote it to a linker

@@ -94,13 +94,36 @@ fn an_absent_key_on_one_layout_is_proven() {
 fn a_key_something_may_write_stays_open() {
     let escaped = Verdict::No("escape: stored into a value from unmodeled code".into());
     for (what, extra, want) in [
-        ("a store after birth", "const o: Opts = { level: 2 }; o.maxDepth = 1; console.log(search(o));", Verdict::OwnDataOrAbsent),
-        ("a computed store", "const o: any = { level: 2 }; o[String(Date.now() % 2)] = 1; console.log(search(o));", Verdict::OwnDataOrAbsent),
-        ("an escape", "import \"unseen-host\"; const o: Opts = { level: 2 }; (globalThis as any).out = o; console.log(search(o));", escaped.clone()),
-        ("a store into ⊤ that may be the receiver", "import \"unseen-host\"; const o: Opts = { level: 2 }; (globalThis as any).out = o; const t: any = (globalThis as any).someHost; t.maxDepth = 3; console.log(search(o));", escaped),
+        (
+            "a store after birth",
+            "const o: Opts = { level: 2 }; o.maxDepth = 1; console.log(search(o));",
+            Verdict::OwnDataOrAbsent,
+        ),
+        (
+            "a computed store",
+            "const o: any = { level: 2 }; o[String(Date.now() % 2)] = 1; console.log(search(o));",
+            Verdict::OwnDataOrAbsent,
+        ),
+        (
+            "an escape",
+            "import \"unseen-host\"; const o: Opts = { level: 2 }; (globalThis as any).out = o; console.log(search(o));",
+            escaped.clone(),
+        ),
+        (
+            "a store into ⊤ that may be the receiver",
+            "import \"unseen-host\"; const o: Opts = { level: 2 }; (globalThis as any).out = o; const t: any = (globalThis as any).someHost; t.maxDepth = 3; console.log(search(o));",
+            escaped,
+        ),
     ] {
-        let pf = facts(&format!("{SEARCH} console.log(search({{ level: 2 }})); {extra}"));
-        assert_eq!(reads(&pf, "maxDepth"), vec![want], "{what}\n{}", pf.dump_text());
+        let pf = facts(&format!(
+            "{SEARCH} console.log(search({{ level: 2 }})); {extra}"
+        ));
+        assert_eq!(
+            reads(&pf, "maxDepth"),
+            vec![want],
+            "{what}\n{}",
+            pf.dump_text()
+        );
     }
 }
 

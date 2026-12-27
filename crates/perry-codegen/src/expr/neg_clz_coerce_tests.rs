@@ -12,7 +12,7 @@
 //! `emit_residual_coerce` back to a bare call and
 //! `residual_coerce_of_a_conditional_is_a_cold_arm` goes red.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, Param, Stmt, UnaryOp};
 

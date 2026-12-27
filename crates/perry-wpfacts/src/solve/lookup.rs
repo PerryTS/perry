@@ -1003,7 +1003,7 @@ impl Model {
     /// A builtin sync iterator (`members::Family::Iterator`, but not the
     /// async-from-sync wrapper, whose `next` settles a promise).
     fn sync_builtin_iterator(&self, t: Tok) -> bool {
-        use builtins::members::{bobj_family, Family, ASYNC_FROM_SYNC_ITERATOR};
+        use builtins::members::{ASYNC_FROM_SYNC_ITERATOR, Family, bobj_family};
         matches!(self.toks[t as usize], TokKind::Obj(tm, _)
             if matches!(self.tmpls[tm as usize].kind,
                 TmplKind::BObj { what, .. }

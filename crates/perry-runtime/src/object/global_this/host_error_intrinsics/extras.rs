@@ -95,7 +95,7 @@ mod tests {
 
     #[test]
     fn aggregate_error_is_kind_five_with_length_two() {
-        use super::super::{identity_for_kind, identity_kind, Identity};
+        use super::super::{Identity, identity_for_kind, identity_kind};
         let kind = crate::error::ERROR_KIND_AGGREGATE_ERROR;
         assert_eq!(kind, 5);
         assert_eq!(identity_for_kind(kind), Identity::AggregateError);

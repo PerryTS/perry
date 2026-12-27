@@ -3,7 +3,7 @@
 //! marks it held (codegen `demote_extracted_string_binding`), so the runtime
 //! stores mark nothing.
 
-use super::{js_string_append, js_string_from_bytes, string_data, StringHeader};
+use super::{StringHeader, js_string_append, js_string_from_bytes, string_data};
 
 /// The growth arm's result: a fresh refcount-1 accumulator with spare capacity.
 fn accumulator() -> *mut StringHeader {

@@ -131,7 +131,8 @@ fn native_map_keeps_own_method_and_getter_effects() {
         "map.delete = () => { external(payload); return false; }; map.delete(0)",
         "Object.defineProperty(map, 'has', { get() { external(payload); return () => false; } }); map.has(0)",
     ] {
-        let src = format!(r#"
+        let src = format!(
+            r#"
 declare function external(x: unknown): void;
 class Payload {{ n = 1; }}
 function run() {{
@@ -141,7 +142,8 @@ function run() {{
     console.log(payload.n); // PAYLOAD_N
 }}
 run();
-"#);
+"#
+        );
         payload_site(&src, false).unwrap();
     }
 }

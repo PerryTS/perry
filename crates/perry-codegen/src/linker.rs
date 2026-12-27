@@ -11,10 +11,10 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 
 #[path = "linker_partial.rs"]
 mod linker_partial;
@@ -24,8 +24,8 @@ mod spooled_units;
 #[cfg(not(target_os = "windows"))]
 use linker_partial::unix_partial_linker;
 use linker_temp::{
-    reap_stale_llvm_scratch_once, FailedScratch, FailureRetention, TempPathGuard,
-    PROCESS_FAILURE_RETENTION,
+    FailedScratch, FailureRetention, PROCESS_FAILURE_RETENTION, TempPathGuard,
+    reap_stale_llvm_scratch_once,
 };
 pub(crate) use spooled_units::compile_spooled_units_to_object;
 

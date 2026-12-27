@@ -53,7 +53,7 @@ unsafe fn digest(algo_bits: f64, data_bits: f64) -> *mut Promise {
     let algo = match extract_hash_algo(algo_bits.get_nanbox_u64()) {
         Some(a) => a,
         None => {
-            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name")
+            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name");
         }
     };
     let bytes = bytes_from_jsvalue(data_bits.get_nanbox_u64());

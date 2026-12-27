@@ -31,11 +31,11 @@
 //! retire of a mid-eviction id is rejected, and `retire_*` entry checks run
 //! before the allocator lock is taken.
 
-use super::state::{evict, transform_of_writable, ts_exists, writer_rec, ws_rec, WriterRef, WsRef};
-use super::{WritableState, STREAM_ALLOC_END, STREAM_HANDLE_ID_START};
+use super::state::{WriterRef, WsRef, evict, transform_of_writable, ts_exists, writer_rec, ws_rec};
+use super::{STREAM_ALLOC_END, STREAM_HANDLE_ID_START, WritableState};
 use std::collections::{HashSet, VecDeque};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub(super) const DEFAULT_QUARANTINE: usize = 16384;
 

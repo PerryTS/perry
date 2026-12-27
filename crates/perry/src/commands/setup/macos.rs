@@ -1,10 +1,10 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use console::style;
 use dialoguer::{Confirm, Select};
 use perry_http_client::{Client, Request};
 use std::process::Command;
 
-use super::super::publish::{config_path, save_config, AppleSavedConfig, PerryConfig};
+use super::super::publish::{AppleSavedConfig, PerryConfig, config_path, save_config};
 
 use super::*;
 

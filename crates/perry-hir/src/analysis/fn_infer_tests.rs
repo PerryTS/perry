@@ -1,8 +1,8 @@
 //! fninfer unit tests: signatures inferred for plain JavaScript.
 
-use super::fn_infer::{dump_module, infer_module, InferConfig};
-use crate::lower_module;
+use super::fn_infer::{InferConfig, dump_module, infer_module};
 use crate::Module;
+use crate::lower_module;
 use perry_diagnostics::SourceCache;
 use perry_parser::parse_typescript_with_cache;
 

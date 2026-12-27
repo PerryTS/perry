@@ -1,7 +1,7 @@
 //! `gradient: { angle }` with an angle that is only known at run time: native targets
 //! reduce it through `perry_ui_gradient_axis`, a page draws the exact angle.
 
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Stmt};
 

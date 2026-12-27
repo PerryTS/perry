@@ -5,7 +5,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{i32_bool_to_nanbox, i32_to_nanbox, lower_expr, FnCtx};
+use crate::expr::{FnCtx, i32_bool_to_nanbox, i32_to_nanbox, lower_expr};
 use crate::nanbox::double_literal;
 use crate::native_value::LoweredValue;
 use crate::types::{DOUBLE, I1, I32, I64, PTR};

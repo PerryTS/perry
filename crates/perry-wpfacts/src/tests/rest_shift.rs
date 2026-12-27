@@ -49,7 +49,9 @@ fn any_element(body: &str) {
 /// (a) The shifted value is the first argument only.
 #[test]
 fn a_shift_returns_index_zero() {
-    exact("function f(...p: any[]) { const m = p.shift(); use(m); return p; } f(\x27lit\x27, new A());");
+    exact(
+        "function f(...p: any[]) { const m = p.shift(); use(m); return p; } f(\x27lit\x27, new A());",
+    );
 }
 
 /// (a) After the shift, index 0 holds the second argument.
@@ -61,7 +63,9 @@ fn a_after_shift_index_zero_holds_the_next() {
 /// (b) An unknown-index store before the shift.
 #[test]
 fn b_unknown_index_store_falls_back() {
-    any_element("function f(...p: any[]) { p[process.argv.length] = new A(); use(p.shift()); } f(\x27lit\x27);");
+    any_element(
+        "function f(...p: any[]) { p[process.argv.length] = new A(); use(p.shift()); } f(\x27lit\x27);",
+    );
 }
 
 /// (c) A reordering, a second shift site, a shift in a loop.
@@ -81,7 +85,9 @@ fn c_second_shift_site_falls_back() {
 }
 #[test]
 fn c_shift_in_loop_falls_back() {
-    any_element("function f(...p: any[]) { for (let i = 0; i < 2; i++) use(p.shift()); } f(\x27lit\x27, new A());");
+    any_element(
+        "function f(...p: any[]) { for (let i = 0; i < 2; i++) use(p.shift()); } f(\x27lit\x27, new A());",
+    );
 }
 
 /// (d) The array reached a heap field or unknown code first.
@@ -128,7 +134,9 @@ fn h_reassigned_binding_recursion_falls_back() {
 /// (j) The array captured by a closure that shifts it later.
 #[test]
 fn j_closure_shift_falls_back() {
-    any_element("function f(...p: any[]) { const g = () => p.shift(); use(g()); return p; } f('lit', new A());");
+    any_element(
+        "function f(...p: any[]) { const g = () => p.shift(); use(g()); return p; } f('lit', new A());",
+    );
 }
 
 /// (k) A callee that shifts the array first: two sites.
@@ -142,7 +150,9 @@ fn k_callee_shift_falls_back() {
 /// (l) Returned from a summarized callee into the own local: confined.
 #[test]
 fn l_returned_into_own_local_is_exact() {
-    exact("function f(...p: any[]) { p = id(p); const m = p.shift(); use(m); return p; } f('lit', new A());");
+    exact(
+        "function f(...p: any[]) { p = id(p); const m = p.shift(); use(m); return p; } f('lit', new A());",
+    );
 }
 
 /// (m) An escaped function (unknown callers) plus one direct call: no
@@ -158,6 +168,8 @@ fn m_template_body_with_unknown_caller() {
 /// whatever unknown code holds.
 #[test]
 fn m_unknown_caller_value_reaches_shift() {
-    let pf = run("function f(...p: any[]) { const m = p.shift(); use(m); return p; } unknown(f); unknown(new A()); f('lit');");
+    let pf = run(
+        "function f(...p: any[]) { const m = p.shift(); use(m); return p; } unknown(f); unknown(new A()); f('lit');",
+    );
     assert!(escape_of(&pf, "a").is_some(), "{}", pf.dump_text());
 }

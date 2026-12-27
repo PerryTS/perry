@@ -9,18 +9,18 @@ mod dispatch;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fmt;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once};
 
-use anyhow::{anyhow, Context, Error};
+use anyhow::{Context, Error, anyhow};
 use perry_ffi::{
-    alloc_closure, alloc_null_proto_object, alloc_string, closure_capture_f64, drop_handle,
-    gc_register_mutable_root_scanner_named, get_handle, iter_handles_of_mut, js_array_alloc,
-    js_array_get, js_array_length, js_array_push, json_stringify, object_field_by_name,
-    read_string, register_handle, set_closure_capture_f64, with_handle, with_handle_mut,
     ArrayHeader, GcRootVisitor, Handle, JsClosure, JsPromise, JsString, JsValue, Promise,
-    RawClosureHeader, StringHeader, TransientRootScope,
+    RawClosureHeader, StringHeader, TransientRootScope, alloc_closure, alloc_null_proto_object,
+    alloc_string, closure_capture_f64, drop_handle, gc_register_mutable_root_scanner_named,
+    get_handle, iter_handles_of_mut, js_array_alloc, js_array_get, js_array_length, js_array_push,
+    json_stringify, object_field_by_name, read_string, register_handle, set_closure_capture_f64,
+    with_handle, with_handle_mut,
 };
 use serde::{Deserialize, Serialize};
 use swc_bundler::{
@@ -28,19 +28,19 @@ use swc_bundler::{
     Resolve,
 };
 use swc_common::{
-    comments::SingleThreadedComments, sync::Lrc, FileName, Globals, Mark, SourceMap, Span, Spanned,
-    GLOBALS,
+    FileName, GLOBALS, Globals, Mark, SourceMap, Span, Spanned, comments::SingleThreadedComments,
+    sync::Lrc,
 };
 use swc_ecma_ast::{
     Callee, Decl, EsVersion, ExportSpecifier, Expr, Lit, MemberProp, Module, ModuleDecl,
     ModuleExportName, ModuleItem, Pass, Pat, Program,
 };
-use swc_ecma_codegen::{text_writer::JsWriter, Config as CodegenConfig, Emitter};
+use swc_ecma_codegen::{Config as CodegenConfig, Emitter, text_writer::JsWriter};
 use swc_ecma_loader::resolve::Resolution;
-use swc_ecma_parser::{lexer::Lexer, EsSyntax, Parser, StringInput, Syntax, TsSyntax};
+use swc_ecma_parser::{EsSyntax, Parser, StringInput, Syntax, TsSyntax, lexer::Lexer};
 use swc_ecma_transforms_base::{helpers::Helpers, resolver};
-use swc_ecma_transforms_react::{react, Options as ReactOptions, Runtime as ReactRuntime};
-use swc_ecma_transforms_typescript::{tsx, typescript, Config as TypeScriptConfig, TsxConfig};
+use swc_ecma_transforms_react::{Options as ReactOptions, Runtime as ReactRuntime, react};
+use swc_ecma_transforms_typescript::{Config as TypeScriptConfig, TsxConfig, tsx, typescript};
 use swc_ecma_visit::{Visit, VisitWith};
 
 const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;

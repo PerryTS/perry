@@ -4,7 +4,7 @@ use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Stmt};
 
 use super::split_regions::{
-    is_region_function, region_param_proofs, split_large_bodies_with, Limits,
+    Limits, is_region_function, region_param_proofs, split_large_bodies_with,
 };
 
 fn lower_src(src: &str) -> Module {
@@ -285,10 +285,11 @@ fn field_initializer_closures_are_seen_by_the_cheap_exit_and_split() {
             m.functions.is_empty(),
             "fixture must have no ordinary functions"
         );
-        assert!(m
-            .init
-            .iter()
-            .all(|s| !matches!(s, Stmt::Expr(Expr::Closure { .. }))));
+        assert!(
+            m.init
+                .iter()
+                .all(|s| !matches!(s, Stmt::Expr(Expr::Closure { .. })))
+        );
         let made = split_large_bodies_with(&mut m, tiny(false));
         assert!(made > 0, "{prefix}field closure skipped");
     }
@@ -403,14 +404,16 @@ fn namespace_expansion_in_a_closure_does_not_inflate_its_parent() {
         ..tiny(false)
     };
     assert!(super::split_regions::split_large_bodies_with_cost(&mut m, limits, &|_| 2000,) > 0);
-    assert!(regions(&m)
-        .iter()
-        .all(|f| !f.name.starts_with("C::method#region_")));
+    assert!(
+        regions(&m)
+            .iter()
+            .all(|f| !f.name.starts_with("C::method#region_"))
+    );
 }
 #[cfg(feature = "native-frontend-host")]
 #[test]
 fn native_lineage_split_function_and_closure_regions_keep_exact_parent_origins() {
-    let body="let h=17; if(typeof x==='string'){const up=x.toUpperCase();const n=up.length+x.length;h=(h*31+n)%1000003;} const g=y[0]; h=(h*31+(g|0))%1000003;return h;";
+    let body = "let h=17; if(typeof x==='string'){const up=x.toUpperCase();const n=up.length+x.length;h=(h*31+n)%1000003;} const g=y[0]; h=(h*31+(g|0))%1000003;return h;";
     for closure in [false, true] {
         let source = if closure {
             format!("function outer(){{return function big(x:any,y:any){{{body}}};}}")

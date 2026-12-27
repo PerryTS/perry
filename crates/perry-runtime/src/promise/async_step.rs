@@ -1922,8 +1922,15 @@ mod tests {
         _value: f64,
         _is_error: f64,
     ) -> f64 {
-        let [captured_from, captured_to, previous_from, previous_to, step_from, step_to, rejected] =
-            RELOCATION_CASE.with(|case| case.get());
+        let [
+            captured_from,
+            captured_to,
+            previous_from,
+            previous_to,
+            step_from,
+            step_to,
+            rejected,
+        ] = RELOCATION_CASE.with(|case| case.get());
         unsafe {
             forward(captured_from as *mut u8, captured_to as *mut u8);
             forward(previous_from as *mut u8, previous_to as *mut u8);

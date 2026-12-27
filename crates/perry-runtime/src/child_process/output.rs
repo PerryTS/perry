@@ -4,7 +4,7 @@ use sync_run::{CpRun, CpRunError};
 
 use crate::buffer::StringTooLong;
 use crate::object::js_object_set_field_by_name;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 
 pub(crate) const CP_ABORT_ERROR_CLASS_ID: u32 = 0x7FFF_FDC0;

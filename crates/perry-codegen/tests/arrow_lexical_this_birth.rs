@@ -7,7 +7,7 @@
 //! by-name tower. So a flag on an arrow costs every `o.arrow()` a tower walk
 //! without changing any result, and only a census of the births can see it.
 
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 
 const CAPTURES_THIS: u64 = 0x8000_0000;
 const NO_THIS_REBIND: u64 = 0x4000_0000;

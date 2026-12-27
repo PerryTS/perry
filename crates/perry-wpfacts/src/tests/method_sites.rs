@@ -2,7 +2,7 @@
 //! a by-name method call.
 
 use crate::FactsConfig;
-use perry_hir::folded_call::{Site, SITE_TYPED_ARRAY};
+use perry_hir::folded_call::{SITE_TYPED_ARRAY, Site};
 
 const SRC: &str = r#"
 class Sub extends Float64Array { tag(): string { return "s"; } }
@@ -347,7 +347,7 @@ sets(new Map<number, number>() as any);
 /// not.
 mod direct_map {
     use crate::FactsConfig;
-    use perry_hir::folded_call::{Site, SITE_DIRECT_MAP, SITE_MAP};
+    use perry_hir::folded_call::{SITE_DIRECT_MAP, SITE_MAP, Site};
 
     const SRC: &str = r#"
 const m: any = new Map();
@@ -432,7 +432,7 @@ const h3 = owned.has("h");
 /// function object beside the Maps is not.
 mod map_arm {
     use crate::FactsConfig;
-    use perry_hir::folded_call::{Site, SITE_DIRECT_MAP, SITE_DIRECT_MAP_ARM};
+    use perry_hir::folded_call::{SITE_DIRECT_MAP, SITE_DIRECT_MAP_ARM, Site};
 
     const SRC: &str = r#"
 class St { get(k: any) { return k; } set(k: any, v: any) { return this; } }

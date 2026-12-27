@@ -367,7 +367,7 @@ mod tests {
     /// of dead objects on a recycled page.
     #[test]
     fn reinserted_object_page_never_inherits_removed_headers() {
-        use super::super::{generation_page_base, PageObjects};
+        use super::super::{PageObjects, generation_page_base};
         for keep_neighbor in [false, true] {
             let mut map = PageMap::<PageObjects, 8>::default();
             let page = 4100;

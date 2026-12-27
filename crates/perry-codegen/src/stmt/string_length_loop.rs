@@ -7,7 +7,7 @@ use super::loops::{
     emit_js_value_is_number, lower_for_after_init, lower_for_after_init_with_i32_bound,
     packed_loop_array_binding_storage_is_addressable,
 };
-use crate::expr::{lower_expr, FnCtx, StringWindowArrayFact};
+use crate::expr::{FnCtx, StringWindowArrayFact, lower_expr};
 use crate::types::{DOUBLE, I1, I32};
 
 struct Matched {

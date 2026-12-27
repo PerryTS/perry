@@ -4,7 +4,7 @@
 //! offsets, so moving GC cannot invalidate it. No substring or backing store
 //! escapes this representation; ordinary string consumers still get flat data.
 
-use super::slice_range::{advance, Boundary};
+use super::slice_range::{Boundary, advance};
 use super::*;
 
 /// Mirrors the code generator's zero-initialized `[3 x i32]` stack allocation.

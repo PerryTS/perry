@@ -540,7 +540,7 @@ pub extern "C" fn js_object_delete_named_value(
 ) -> i32 {
     if !key.is_null() && crate::value::JSValue::from_bits(obj_value.to_bits()).is_pointer() {
         let obj = crate::value::js_nanbox_get_pointer(obj_value) as *mut ObjectHeader;
-        use super::shapes::shapes_last_key_rollback::{try_delete_named_step, NamedDelete};
+        use super::shapes::shapes_last_key_rollback::{NamedDelete, try_delete_named_step};
         match unsafe { try_delete_named_step(obj, key) } {
             NamedDelete::Done(result) => return result,
             NamedDelete::Declined => {}

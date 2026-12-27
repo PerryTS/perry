@@ -7,7 +7,7 @@
 //! all get the same answers in this build names the object to reuse.
 
 use super::*;
-use perry_codegen::read_log::{changed_read, Query};
+use perry_codegen::read_log::{Query, changed_read};
 
 /// Entries kept per key: going back to an earlier state of another module
 /// finds this module's earlier object.

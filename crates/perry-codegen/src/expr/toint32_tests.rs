@@ -9,7 +9,7 @@
 //! specialized and generic clones behind a dispatcher. Every clone that
 //! converts is checked — a clone that kept the bare tower is the regression.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, UnaryOp};
 

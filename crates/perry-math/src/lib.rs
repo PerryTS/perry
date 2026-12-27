@@ -27,10 +27,10 @@ mod pow_data;
 pub mod c_abi;
 
 pub use fdlibm::{
-    acos, acosh, asin, asinh, atan, atan2, atanh, cbrt, cos, cosh, exp, expm1, log, log10, log1p,
-    log2, sin, sinh, tan, tanh,
+    acos, acosh, asin, asinh, atan, atan2, atanh, cbrt, cos, cosh, exp, expm1, log, log1p, log2,
+    log10, sin, sinh, tan, tanh,
 };
-pub use hypot::{hypot2, hypot3, hypot_n};
+pub use hypot::{hypot_n, hypot2, hypot3};
 
 /// `Math.pow(base, exponent)` / `base ** exponent` (numbers already).
 ///

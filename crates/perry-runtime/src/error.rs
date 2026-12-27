@@ -3,7 +3,7 @@
 //! Provides the built-in Error class and its subclasses.
 
 pub use crate::exception::CoreError;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 
 /// `ErrorHeader`'s own leading discriminator. It is not an `ObjectHeader` tag (#8113), only
 /// `ErrorHeader`'s first field, and NOTHING may read it off an
@@ -2041,8 +2041,8 @@ mod stack_frames;
 #[cfg(unix)]
 pub(crate) use stack_frames::native_stack;
 pub(crate) use stack_frames::{
-    capture_frames_payload, capture_ips, describe_chain, frames_payload_to_lines, join_stack,
-    materialize_error_stack, MAX_CAPTURED_FRAMES,
+    MAX_CAPTURED_FRAMES, capture_frames_payload, capture_ips, describe_chain,
+    frames_payload_to_lines, join_stack, materialize_error_stack,
 };
 
 #[path = "error_subclass_stack.rs"]

@@ -46,9 +46,5 @@ pub unsafe extern "C" fn perry_component_frame_promise_poll(
             }
         }
     });
-    if owner.is_failed() {
-        -1
-    } else {
-        status
-    }
+    if owner.is_failed() { -1 } else { status }
 }

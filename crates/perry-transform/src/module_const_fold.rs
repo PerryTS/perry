@@ -693,8 +693,8 @@ fn rewrite_expr(expr: &mut Expr, consts: &HashMap<LocalId, String>, visible: &Ha
 #[cfg(test)]
 mod string_initializer_tests {
     use super::*;
-    use perry_hir::types::Type;
     use perry_hir::BinaryOp;
+    use perry_hir::types::Type;
 
     fn let_const(id: u32, mutable: bool, init: Expr) -> Stmt {
         Stmt::Let {
@@ -776,8 +776,8 @@ mod string_initializer_tests {
 #[cfg(test)]
 mod number_initializer_tests {
     use super::*;
-    use perry_hir::types::Type;
     use perry_hir::BinaryOp;
+    use perry_hir::types::Type;
 
     fn let_const(id: u32, mutable: bool, init: Expr) -> Stmt {
         Stmt::Let {

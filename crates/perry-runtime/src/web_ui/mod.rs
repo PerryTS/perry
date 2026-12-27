@@ -4,7 +4,7 @@ use crate::ui_text_registry::{
     js_register_foreach_render_handler, js_register_set_text_handler,
     js_register_widget_hidden_handler,
 };
-use crate::{array, builtins, closure, gc, value, web_state, StringHeader};
+use crate::{StringHeader, array, builtins, closure, gc, value, web_state};
 use perry_ui_model::control_size::ControlSize;
 use std::cell::RefCell;
 use std::collections::BTreeMap;

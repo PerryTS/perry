@@ -2,7 +2,7 @@
 use super::*;
 use crate::regex::{perex_api as api, perex_dispatch as dispatch, perex_replace as replace};
 use crate::value::{
-    js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string, TAG_NULL, TAG_UNDEFINED,
+    TAG_NULL, TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string,
 };
 pub(super) fn text<'s>(scope: &'s RuntimeHandleScope, bytes: &[u8]) -> RuntimeHandle<'s> {
     scope.root_nanbox_f64(js_nanbox_string(crate::string::js_string_from_bytes(

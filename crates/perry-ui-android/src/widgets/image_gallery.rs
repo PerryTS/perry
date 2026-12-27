@@ -8,8 +8,8 @@
 
 use crate::callback;
 use crate::jni_bridge;
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 use std::cell::RefCell;
 use std::collections::HashMap;
 

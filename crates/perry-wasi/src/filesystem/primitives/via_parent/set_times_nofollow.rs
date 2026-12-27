@@ -1,6 +1,6 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
 use super::open_parent;
-use crate::filesystem::primitives::{set_times_nofollow_unchecked, MaybeOwnedFile};
+use crate::filesystem::primitives::{MaybeOwnedFile, set_times_nofollow_unchecked};
 use std::path::Path;
 use std::time::SystemTime;
 use std::{fs, io};

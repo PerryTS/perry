@@ -1,5 +1,5 @@
-use super::{RuntimeHandleSlot, RUNTIME_HANDLE_STACK_HOT_GUARD};
-use std::alloc::{alloc, dealloc, handle_alloc_error, realloc, Layout};
+use super::{RUNTIME_HANDLE_STACK_HOT_GUARD, RuntimeHandleSlot};
+use std::alloc::{Layout, alloc, dealloc, handle_alloc_error, realloc};
 use std::cell::Cell;
 
 /// Non-dropping metadata: ELF can resolve this TLS without a destructor-init

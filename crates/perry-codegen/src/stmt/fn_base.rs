@@ -36,8 +36,8 @@ use perry_hir::{Expr, Stmt};
 
 use super::field_base::{self as loop_base, Read};
 use crate::collectors::{FieldBase, RegionEnder};
-use crate::expr::index_get::field_base as emit;
 use crate::expr::FnCtx;
+use crate::expr::index_get::field_base as emit;
 use crate::types::I64;
 
 /// The planned function-level bases of one method body (`FnCtx::fn_base`).

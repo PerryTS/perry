@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use perry_hir::types::{ObjectType, PropertyInfo, Type};
 use perry_hir::{Class, Expr, Function, Module, Stmt};
 
-use super::spec_abi::{spec_ta_kind_class_name, SpecFnPlan};
+use super::spec_abi::{SpecFnPlan, spec_ta_kind_class_name};
 use crate::collectors::SpecParamRep;
 
 struct ProofCtx<'a> {
@@ -925,8 +925,8 @@ pub(crate) fn collect_proven_returns(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codegen::spec_abi::SpecParamGuard;
     use crate::codegen::SpecDispatch;
+    use crate::codegen::spec_abi::SpecParamGuard;
     use perry_hir::{Param, TypeAlias};
 
     fn function(id: u32, name: &str, body: Vec<Stmt>, payload: &Type) -> Function {

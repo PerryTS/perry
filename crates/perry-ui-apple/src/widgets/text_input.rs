@@ -1,11 +1,11 @@
 //! The text of the widgets that the user types in: fields, text areas and comboboxes.
 
 use super::graphics::color;
-use super::{get_widget, NativeView};
-use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use super::{NativeView, get_widget};
 #[cfg(target_os = "macos")]
 use objc2::ClassType;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSObjectProtocol, NSString};
 use perry_ui::js;

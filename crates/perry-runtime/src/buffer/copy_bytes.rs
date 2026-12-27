@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::value::{value_addr, JSValue};
+use crate::value::{JSValue, value_addr};
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 

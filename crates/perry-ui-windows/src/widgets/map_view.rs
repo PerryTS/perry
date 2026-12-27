@@ -10,21 +10,21 @@ use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::*;
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemServices::SS_CENTER;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::PCWSTR;
 
-use windows_xaml::core::{Interface, HSTRING};
 use windows_xaml::Devices::Geolocation::{BasicGeoposition, Geopoint};
-use windows_xaml::Win32::System::WinRT::Xaml::IDesktopWindowXamlSourceNative2;
 use windows_xaml::UI::Xaml::Controls::Maps::{MapControl, MapElement, MapIcon, MapStyle};
 use windows_xaml::UI::Xaml::Hosting::{DesktopWindowXamlSource, WindowsXamlManager};
+use windows_xaml::Win32::System::WinRT::Xaml::IDesktopWindowXamlSourceNative2;
+use windows_xaml::core::{HSTRING, Interface};
 
-use super::{alloc_control_id, register_widget, WidgetKind};
+use super::{WidgetKind, alloc_control_id, register_widget};
 
 const MAP_SUBCLASS_ID: usize = 0x5045_5252_595F_4D41;
 

@@ -34,15 +34,15 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::native_value::MaterializationReason;
-use crate::rooting::{any_operand_may_collect, with_operands_rooted, with_rooted_group, Repr};
+use crate::rooting::{Repr, any_operand_may_collect, with_operands_rooted, with_rooted_group};
 use crate::type_analysis::{is_array_expr, is_string_expr, receiver_class_name};
-use crate::types::{LlvmType, DOUBLE, I32, I64, PTR};
+use crate::types::{DOUBLE, I32, I64, LlvmType, PTR};
 
 use super::{
-    downgrade_buffer_aliases_in_expr, lower_expr, nanbox_pointer_inline, unbox_str_handle,
-    unbox_to_i64, FnCtx,
+    FnCtx, downgrade_buffer_aliases_in_expr, lower_expr, nanbox_pointer_inline, unbox_str_handle,
+    unbox_to_i64,
 };
 
 /// Runtime write-PIC flags that force the miss path. Class-vs-instance kind is
@@ -232,7 +232,7 @@ pub(crate) fn try_lower_proxy_method_call(
     downgrade_unknown_call_args(ctx, args);
     // #11910: the `get` trap runs before arguments that can observe it.
     if crate::expr::method_site::args_may_observe_lookup(ctx, args) {
-        use crate::lower_call::lookup_first::{lower, Args, Key};
+        use crate::lower_call::lookup_first::{Args, Key, lower};
         return lower(
             ctx,
             proxy,
@@ -429,7 +429,10 @@ pub(crate) fn lower_put_value_dyn_ic_inline(
     strict_i32: &str,
     named: bool,
 ) -> Result<String> {
-    let _decision = crate::fallback_diag::decision("computed-key store has no fixed key/slot; runtime layout and ordinary Set dispatch required", "runtime key coercion/layout/presence/store admission");
+    let _decision = crate::fallback_diag::decision(
+        "computed-key store has no fixed key/slot; runtime layout and ordinary Set dispatch required",
+        "runtime key coercion/layout/presence/store admission",
+    );
     // The shape directory first, as `perry_probe_get_keyed` takes it.
     let dir = crate::expr::agent_ptr::emit_agent_ptr_or(
         ctx,

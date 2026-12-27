@@ -53,7 +53,7 @@
 use super::collections::cb_call_spread_in;
 use super::*;
 use crate::pts::FxHashMap;
-use perry_hir::realm_manifest::{held_key, held_uses, HeldKey};
+use perry_hir::realm_manifest::{HeldKey, held_key, held_uses};
 use perry_hir::realm_manifest::{
     RealmCloneOf, RealmEffect, RealmEntry, RealmField, RealmFormatArgs, RealmFreshField, RealmKind,
     RealmOperand, RealmOwnValue, RealmPrim, RealmProtocol, RealmSlot, RealmSlotRoot, RealmSlotStep,
@@ -1153,7 +1153,13 @@ impl Run {
             (r, []) => self.root(m, r),
             // The values iterating a slot yields, or its own enumerable
             // properties' values: taken from the slot the step is in.
-            (r, [inner @ .., st @ (RealmSlotStep::Iterated | RealmSlotStep::OwnValues)]) => {
+            (
+                r,
+                [
+                    inner @ ..,
+                    st @ (RealmSlotStep::Iterated | RealmSlotStep::OwnValues),
+                ],
+            ) => {
                 let of = RealmSlot {
                     root: r,
                     steps: Cow::Owned(inner.to_vec()),
@@ -1194,10 +1200,12 @@ impl Run {
             // `this`.
             (
                 r,
-                [st @ (RealmSlotStep::Field(_)
-                | RealmSlotStep::FieldSymbol(_)
-                | RealmSlotStep::Internal(_)
-                | RealmSlotStep::StrKey)],
+                [
+                    st @ (RealmSlotStep::Field(_)
+                    | RealmSlotStep::FieldSymbol(_)
+                    | RealmSlotStep::Internal(_)
+                    | RealmSlotStep::StrKey),
+                ],
             ) => {
                 let key = step_key(m, st);
                 let roots = self.root(m, r).nodes;

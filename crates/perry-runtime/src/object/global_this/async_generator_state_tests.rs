@@ -2,7 +2,7 @@
 //! generator stays alive exactly while something that can resume it (a
 //! pending step promise's reaction, a queued request) is reachable.
 use super::*;
-use crate::closure::{js_closure_alloc, JsThis};
+use crate::closure::{JsThis, js_closure_alloc};
 use crate::value::TAG_UNDEFINED;
 
 crate::perry_thread_local! {

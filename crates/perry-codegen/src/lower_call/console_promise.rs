@@ -10,18 +10,18 @@
 //! normalizes them to the `util/types` / `util.types` module keys.
 
 use anyhow::Result;
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
 use crate::rooting::{
     any_operand_may_collect, operand_may_collect, with_operands_rooted, with_rooted_group,
 };
 
 use crate::expr::{
-    emit_typed_feedback_register_site, lower_expr, nanbox_pointer_inline, FnCtx,
-    TypedFeedbackContract, TypedFeedbackKind,
+    FnCtx, TypedFeedbackContract, TypedFeedbackKind, emit_typed_feedback_register_site, lower_expr,
+    nanbox_pointer_inline,
 };
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::type_analysis::{is_global_constructor_expr, receiver_class_name};
 use crate::types::{DOUBLE, I64, PTR};
 
@@ -1398,7 +1398,7 @@ pub fn try_lower_native_method_str_dispatch(
 /// MAPMIXED R-KIND-ARM: does the named call `callee(argc args)` carry
 /// `SITE_DIRECT_MAP_ARM` (wpfacts `certify`)? Facts off: no.
 fn map_kind_arm_site(ctx: &FnCtx<'_>, callee: &Expr, argc: usize) -> bool {
-    use perry_hir::folded_call::{direct_map_call, Site, SITE_DIRECT_MAP_ARM};
+    use perry_hir::folded_call::{SITE_DIRECT_MAP_ARM, Site, direct_map_call};
     let Expr::PropertyGet {
         property,
         byte_offset,

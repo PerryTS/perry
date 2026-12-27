@@ -1,6 +1,6 @@
 use super::*;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified};
-use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime, pem::PemObject};
 
 // Public test certificates only: the CA leaf was signed by a distinct issuer.
 const ISSUER: &[u8] = include_bytes!("test_data/issuer.der");
@@ -197,9 +197,11 @@ fn factory_session_rejection_and_trust_controls() {
         "wrong.example",
     );
     assert!(!completed);
-    assert!(failure
-        .unwrap()
-        .starts_with("ERR_TLS_CERT_ALTNAME_INVALID:"));
+    assert!(
+        failure
+            .unwrap()
+            .starts_with("ERR_TLS_CERT_ALTNAME_INVALID:")
+    );
     let empty = TlsClientConfigData {
         context: ClientContext {
             ca: Some(Vec::new()),
@@ -751,7 +753,7 @@ fn der(name: &str) -> Vec<u8> {
 
 /// The certificates of `getPeerCertificate(true)`, from the server's own up.
 fn reported(leaf: &str, sent: &[&str], ca: &[&str], authorized: bool) -> Vec<String> {
-    use perry_runtime::tls::certificate::{certificate_chain_object, Trusted};
+    use perry_runtime::tls::certificate::{Trusted, certificate_chain_object};
     super::lend_verifier();
     let list = |names: &[&str]| names.iter().flat_map(|name| der(name)).collect::<Vec<u8>>();
     let trusted = Trusted {

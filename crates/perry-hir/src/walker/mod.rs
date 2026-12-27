@@ -80,7 +80,7 @@ mod module_ref;
 pub use module_ref::{function_for_each_expr, module_for_each_expr};
 
 mod module_mut;
-pub use module_mut::{module_for_each_code_root_mut, CodeRoot};
+pub use module_mut::{CodeRoot, module_for_each_code_root_mut};
 
 mod writes;
 pub use writes::{expr_writes_local_itself, let_stored_value, stmt_writes_local_itself};

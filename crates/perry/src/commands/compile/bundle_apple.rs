@@ -9,6 +9,7 @@ use anyhow::Result;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::CompilationContext;
 use super::apple_codesign::{codesign_apple_bundle, read_watch_signing_config};
 use super::apple_info_plist::inject_app_group_entitlement;
 use super::i18n_emit::write_lproj_localized_strings;
@@ -16,7 +17,6 @@ use super::resources::{
     copy_bundle_resource_dirs, find_project_root_for_resources, stage_native_library_artifacts,
 };
 use super::targets::{compile_metallib_for_bundle, lookup_bundle_id_from_toml};
-use super::CompilationContext;
 
 // Public-GM DT* (SDK / Xcode toolchain marker) fallbacks, used when neither a
 // `PERRY_DT_*` env override nor the cross sysroot supplies the value (#4849).

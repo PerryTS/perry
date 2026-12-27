@@ -55,17 +55,17 @@
 
 use anyhow::Result;
 
-use crate::types::{DOUBLE, I1, I16, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I16, I32, I64};
 
 use super::index_get::guarded_array::{
-    emit_array_guard_word, ARRAY_STORE_GUARD_EXPECT_I32, ARRAY_STORE_GUARD_MASK_I32,
-    HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_STORE_BAND_SPAN_I64,
+    ARRAY_STORE_GUARD_EXPECT_I32, ARRAY_STORE_GUARD_MASK_I32, HEAP_POINTER_BAND_BASE_I64,
+    HEAP_POINTER_STORE_BAND_SPAN_I64, emit_array_guard_word,
 };
 use super::write_barrier::{
     emit_layout_note_slot_aware_on_block, emit_layout_pointer_bearing_check,
 };
 use super::{
-    emit_jsvalue_slot_store_on_block, emit_write_barrier_slot_value_and_generation_tested, FnCtx,
+    FnCtx, emit_jsvalue_slot_store_on_block, emit_write_barrier_slot_value_and_generation_tested,
 };
 
 /// The canonical element index a DOUBLE key names, as an `i32`, or `-1` when
@@ -863,7 +863,7 @@ mod append_grow_tests;
 
 #[cfg(test)]
 mod tests {
-    use perry_hir::{types::Type, Expr, Stmt};
+    use perry_hir::{Expr, Stmt, types::Type};
 
     fn abrupt_derived_class() -> perry_hir::Class {
         perry_hir::Class {

@@ -22,7 +22,7 @@
 //! against node and does fail without the fix. What is left here is the piece a
 //! unit test CAN witness: the numeric-index arm must not claim a key it cannot classify.
 
-use crate::typedarray::{typed_array_alloc, KIND_UINT8};
+use crate::typedarray::{KIND_UINT8, typed_array_alloc};
 
 /// The numeric-index arm must decline a Symbol key rather than report it
 /// handled. Pre-fix this returned `true` and the write vanished.

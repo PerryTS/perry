@@ -17,7 +17,7 @@ use crate::expr::{
     FnCtx, VersionedIndexedArrayFact, VersionedIndexedGuardMode, VersionedIndexedLoopFact,
     VersionedIndexedMethodFact,
 };
-use crate::types::{DOUBLE, I1, I128, I16, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I16, I32, I64, I128};
 
 #[derive(Clone)]
 struct Candidate {

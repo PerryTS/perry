@@ -133,7 +133,9 @@ fn ranked_case(suffix_count: usize) -> (usize, usize) {
         (prefix, excluded, suffix),
         ("fixed", !(alphabet_mask | suffix_mask), "")
     );
-    println!("COVERAGE_FACTS parts={count} prefix={prefix} excluded={excluded:032x} suffix={suffix:?} checks={work}");
+    println!(
+        "COVERAGE_FACTS parts={count} prefix={prefix} excluded={excluded:032x} suffix={suffix:?} checks={work}"
+    );
     (count, work)
 }
 #[test]
@@ -341,9 +343,11 @@ fn named_primitive_parts_are_their_texts() {
     assert!(!texts(&m, s).iter().any(|t| t == "aundefinedundefined"));
     let num = model_node(&mut m, vec![a], prim::STR | prim::UNDEF | prim::NUM);
     let (s, _) = m.plus_strs(l, num, [false; 2]);
-    assert!(texts(&m, s)
-        .iter()
-        .all(|t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom)));
+    assert!(
+        texts(&m, s)
+            .iter()
+            .all(|t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom))
+    );
 }
 
 /// The galloping union and the chunked shared-run walk give what a merge
@@ -634,9 +638,10 @@ fn product_past_the_prefix_limit_keeps_the_common_head() {
     let lost = head_product(&mut control, &["C:"], &[]);
     assert_eq!(lost.len(), entries.len());
     assert_eq!(lost.iter().filter(|e| e.0.is_none()).count(), 136);
-    assert!(lost
-        .iter()
-        .any(|e| e.0.is_none() && e.2 == Some((!ascii_mask("0a:C"), ":".into()))));
+    assert!(
+        lost.iter()
+            .any(|e| e.0.is_none() && e.2 == Some((!ascii_mask("0a:C"), ":".into())))
+    );
     // Same (E, s) parts either way: the rule only adds the head.
     assert_eq!(bare(&lost), bare(&entries));
 }
@@ -662,12 +667,14 @@ fn product_of_no_common_head_is_unchanged() {
         let (rule, control) = (run(false), run(true));
         assert_eq!(rule, control);
         // Every entry that had a suffix is a bare exclusion entry.
-        assert!(rule
-            .iter()
-            .any(|e| e.0.is_none() && e.2.as_ref().is_some_and(|x| x.1 == ":")));
-        assert!(rule
-            .iter()
-            .all(|e| e.1.as_ref().is_none_or(|(_, _, s)| s.is_empty())));
+        assert!(
+            rule.iter()
+                .any(|e| e.0.is_none() && e.2.as_ref().is_some_and(|x| x.1 == ":"))
+        );
+        assert!(
+            rule.iter()
+                .all(|e| e.1.as_ref().is_none_or(|(_, _, s)| s.is_empty()))
+        );
     }
 }
 

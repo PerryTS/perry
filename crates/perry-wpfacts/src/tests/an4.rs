@@ -151,14 +151,18 @@ const TOUCH: &str = "console.log(\"\" + result.userData.gltfExtensions, String(j
 /// KEEP: `Array.prototype.join` replaced (argv decides) before the touch.
 #[test]
 fn an4_keep_join_replaced() {
-    let pre = format!("{HIT}if (process.argv[3] === \"j\") (Array.prototype as any).join = function () {{ return hit(); }};\n");
+    let pre = format!(
+        "{HIT}if (process.argv[3] === \"j\") (Array.prototype as any).join = function () {{ return hit(); }};\n"
+    );
     assert!(hit_runs(&prog(ADD_I, true, &pre, TOUCH)));
 }
 
 /// KEEP: `Object.prototype.toString` replaced.
 #[test]
 fn an4_keep_object_tostring_replaced() {
-    let pre = format!("{HIT}if (process.argv[3] === \"t\") (Object.prototype as any).toString = function () {{ return hit(); }};\n");
+    let pre = format!(
+        "{HIT}if (process.argv[3] === \"t\") (Object.prototype as any).toString = function () {{ return hit(); }};\n"
+    );
     assert!(hit_runs(&prog(ADD_I, true, &pre, TOUCH)));
 }
 
@@ -166,7 +170,9 @@ fn an4_keep_object_tostring_replaced() {
 #[test]
 fn an4_keep_object_proto_getters() {
     for k in ["length", "0"] {
-        let pre = format!("{HIT}if (process.argv[3] === \"g\") Object.defineProperty(Object.prototype, \"{k}\", {{ get() {{ return hit(); }}, configurable: true }});\n");
+        let pre = format!(
+            "{HIT}if (process.argv[3] === \"g\") Object.defineProperty(Object.prototype, \"{k}\", {{ get() {{ return hit(); }}, configurable: true }});\n"
+        );
         assert!(hit_runs(&prog(ADD_I, true, &pre, TOUCH)), "getter {k}");
     }
 }
@@ -174,7 +180,9 @@ fn an4_keep_object_proto_getters() {
 /// KEEP: `Symbol.toPrimitive` on `Object.prototype`.
 #[test]
 fn an4_keep_to_primitive_on_object_proto() {
-    let pre = format!("{HIT}if (process.argv[3] === \"p\") (Object.prototype as any)[Symbol.toPrimitive] = function () {{ return hit(); }};\n");
+    let pre = format!(
+        "{HIT}if (process.argv[3] === \"p\") (Object.prototype as any)[Symbol.toPrimitive] = function () {{ return hit(); }};\n"
+    );
     assert!(hit_runs(&prog(ADD_I, true, &pre, TOUCH)));
 }
 

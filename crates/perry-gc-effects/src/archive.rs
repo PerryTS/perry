@@ -1,7 +1,7 @@
 //! Read archives directly; only instruction decoding crosses the LLVM C API.
-use crate::graph::{temp_label, Graph, Node};
-use crate::instructions::{analyze_node, Arch, Format, Insn};
-use anyhow::{bail, Context, Result};
+use crate::graph::{Graph, Node, temp_label};
+use crate::instructions::{Arch, Format, Insn, analyze_node};
+use anyhow::{Context, Result, bail};
 use llvm_sys::{disassembler::*, target::*};
 use object::{Object, ObjectSection, ObjectSymbol, RelocationFlags, RelocationTarget, SectionKind};
 use std::{
@@ -633,9 +633,9 @@ pub fn build_graph(archives: &[PathBuf]) -> Result<Graph> {
 /// Whether a Mach-O object's sections divide into atoms at their symbols
 /// (`MH_SUBSECTIONS_VIA_SYMBOLS`, set by LLVM on every object it writes).
 fn subsections_via_symbols(data: &[u8]) -> bool {
+    use object::Endianness;
     use object::macho::{MachHeader32, MachHeader64};
     use object::read::macho::MachHeader;
-    use object::Endianness;
     let flags = match object::FileKind::parse(data) {
         Ok(object::FileKind::MachO64) => MachHeader64::<Endianness>::parse(data, 0)
             .ok()

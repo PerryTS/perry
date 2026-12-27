@@ -51,7 +51,8 @@ use optimize_emit::optimize_and_emit;
 use std::ffi::CString;
 use std::sync::Once;
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
+use inkwell::OptimizationLevel;
 use inkwell::context::Context;
 use inkwell::memory_buffer::MemoryBuffer;
 use inkwell::passes::PassBuilderOptions;
@@ -59,7 +60,6 @@ use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple,
 };
 use inkwell::values::AsValueRef;
-use inkwell::OptimizationLevel;
 
 #[cfg(test)]
 use crate::linker::STATEPOINT_REWRITE_PASSES;
@@ -414,7 +414,7 @@ fn interpret_plan_args(
                 return Err(anyhow!(
                     "in-process backend does not understand clang arg `{other}`; \
                      refusing to silently drop it"
-                ))
+                ));
             }
         }
     }

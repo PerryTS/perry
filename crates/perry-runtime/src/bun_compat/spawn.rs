@@ -6,11 +6,11 @@
 
 use super::*;
 use crate::child_process::{
-    cp_array_ptr, cp_box_ptr, cp_box_string, cp_build_object, cp_get_field, cp_object_ptr,
-    cp_set_field, cp_undefined, CpFn, TAG_FALSE_F64, TAG_NULL_F64, TAG_TRUE_F64,
+    CpFn, TAG_FALSE_F64, TAG_NULL_F64, TAG_TRUE_F64, cp_array_ptr, cp_box_ptr, cp_box_string,
+    cp_build_object, cp_get_field, cp_object_ptr, cp_set_field, cp_undefined,
 };
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use crate::value::JSValue;
 

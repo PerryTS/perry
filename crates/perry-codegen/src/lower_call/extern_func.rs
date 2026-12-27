@@ -2,24 +2,24 @@
 //! tables, V8 fallback bridges, and generic `perry_fn_<src>__<name>` calls.
 
 use super::builtin_table_gate::callee_is_from_perry_module;
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_api_manifest::{
     NativeAbiType, NativeHandleAbi, NativeHandleOwnership, NativeHandleThreadAffinity, NativePodAbi,
 };
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
-use crate::expr::{lower_expr, nanbox_string_inline, FnCtx};
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::expr::{FnCtx, lower_expr, nanbox_string_inline};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::native_value::{
-    layout_for_manifest_pod, layout_runtime_id, llvm_type_for_native_rep, materialize_js_value,
-    materialize_native_handle_to_js_value, materialize_promise_boundary_to_js_value,
-    record_runtime_native_handle_box_transition, AliasState, BoundsState, BufferAccessMode,
-    BufferElem, BufferIndexUnit, LoweredValue, MaterializationReason, NativeAbiDirection,
-    NativeAbiTypeRecord, NativeRep, PodLayoutManifest, PodRecordViewManifest, SemanticKind,
+    AliasState, BoundsState, BufferAccessMode, BufferElem, BufferIndexUnit, LoweredValue,
+    MaterializationReason, NativeAbiDirection, NativeAbiTypeRecord, NativeRep, PodLayoutManifest,
+    PodRecordViewManifest, SemanticKind, layout_for_manifest_pod, layout_runtime_id,
+    llvm_type_for_native_rep, materialize_js_value, materialize_native_handle_to_js_value,
+    materialize_promise_boundary_to_js_value, record_runtime_native_handle_box_transition,
 };
 use crate::type_analysis::{is_array_expr, is_string_expr};
-use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8, PTR, VOID};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64, PTR, VOID};
 
 use super::{
     lower_perry_ui_table_call, perry_background_table_lookup, perry_system_table_lookup,

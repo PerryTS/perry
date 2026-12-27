@@ -7,10 +7,10 @@ use super::perex_owner::HeapSubject;
 use super::perex_runtime::{self as host, EngineError};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::string::StringHeader;
-use crate::value::{js_nanbox_pointer, js_nanbox_string, TAG_NULL, TAG_UNDEFINED};
+use crate::value::{TAG_NULL, TAG_UNDEFINED, js_nanbox_pointer, js_nanbox_string};
+use perex::Budget;
 use perex::binding::BoundSubject;
 use perex::span::{BoundSpan, ReadProgress, Span};
-use perex::Budget;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Operation {

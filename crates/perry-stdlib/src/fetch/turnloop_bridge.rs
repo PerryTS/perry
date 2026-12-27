@@ -35,9 +35,8 @@ use crate::turnloop_client::{self, ClientError, Outcome, RequestSpec, ResponseOu
 use perry_runtime::gc::RuntimeHandle;
 
 use super::{
-    alloc_fetch_handle_id, handle_to_f64,
+    FETCH_RESPONSES, FetchResponse, alloc_fetch_handle_id, handle_to_f64,
     transport_error::{FetchFailure, Rejection},
-    FetchResponse, FETCH_RESPONSES,
 };
 
 /// One fetch, as the entry points describe it.

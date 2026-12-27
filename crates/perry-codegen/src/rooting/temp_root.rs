@@ -45,8 +45,8 @@
 //! strategies an operand needs. Both helper families in this module route
 //! through it.
 
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
 use crate::types::{DOUBLE, I32, I64};
 

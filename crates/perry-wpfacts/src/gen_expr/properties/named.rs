@@ -1,7 +1,7 @@
 //! Named property reads, stores and updates (`o.k`).
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen, ReadSite};
+use crate::model::*;
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {

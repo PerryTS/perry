@@ -70,9 +70,10 @@ fn is_pattern_marks_exactly_the_destructuring_params() {
         perry_parser::parse_typescript("function h(a, b = 1, ...c) { return a; }\n", "plain.ts")
             .expect("source parses");
     let m = crate::lower::lower_module(&plain, "plain", "plain.ts").expect("source lowers");
-    assert!(m
-        .functions
-        .iter()
-        .flat_map(|f| f.params.iter())
-        .all(|p| !p.is_pattern()));
+    assert!(
+        m.functions
+            .iter()
+            .flat_map(|f| f.params.iter())
+            .all(|p| !p.is_pattern())
+    );
 }

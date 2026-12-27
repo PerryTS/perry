@@ -1,4 +1,4 @@
-use perry_hir::{lower_module, Module};
+use perry_hir::{Module, lower_module};
 use perry_parser::parse_typescript;
 
 fn lower(source: &str) -> Module {

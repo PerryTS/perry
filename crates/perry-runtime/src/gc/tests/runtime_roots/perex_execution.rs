@@ -8,7 +8,7 @@ use crate::regex::validate_and_canonicalize_flags;
 use perex::binding::{BoundProgram, BoundSubject};
 use perex::compiler::{CompileError, Node, Range};
 use perex::executor::ExecError;
-use perex::{span::Span, Budget};
+use perex::{Budget, span::Span};
 
 fn subject<'s>(scope: &'s RuntimeHandleScope, bytes: &[u8]) -> BoundSubject<HeapSubject<'s>> {
     let ptr = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
@@ -277,18 +277,20 @@ fn perex_host_running_search_survives_reentrant_receiver_recompile() {
         &mut Budget::new(100_000),
     )
     .unwrap();
-    assert!(host::find(
-        &next,
-        &input,
-        0,
-        CaptureMode::Full,
-        &mut budget,
-        &memory,
-        1,
-        &mut host::poll
-    )
-    .unwrap()
-    .is_none());
+    assert!(
+        host::find(
+            &next,
+            &input,
+            0,
+            CaptureMode::Full,
+            &mut budget,
+            &memory,
+            1,
+            &mut host::poll
+        )
+        .unwrap()
+        .is_none()
+    );
     assert_eq!(memory.live_bytes(), 0);
 }
 
@@ -489,18 +491,20 @@ fn perex_host_global_empty_matches_keep_surrogate_halves_and_share_work() {
             start = host::advance_empty(&input, index, flags.contains('u')).unwrap();
         }
         assert_eq!(start, 5);
-        assert!(host::find(
-            &program,
-            &input,
-            start,
-            CaptureMode::Full,
-            &mut budget,
-            &memory,
-            1,
-            &mut host::poll
-        )
-        .unwrap()
-        .is_none());
+        assert!(
+            host::find(
+                &program,
+                &input,
+                start,
+                CaptureMode::Full,
+                &mut budget,
+                &memory,
+                1,
+                &mut host::poll
+            )
+            .unwrap()
+            .is_none()
+        );
         assert_eq!(memory.live_bytes(), 0);
     }
     assert_eq!(host::advance_empty(&input, 1, true).unwrap(), 2);

@@ -13,7 +13,7 @@
 
 use crate::array::js_array_push_f64;
 use crate::string::js_string_from_bytes;
-use crate::value::{js_nanbox_pointer, js_nanbox_string, JSValue};
+use crate::value::{JSValue, js_nanbox_pointer, js_nanbox_string};
 
 pub const NAVIGATOR_CLASS_ID: u32 = 0x7FFF_FF22;
 

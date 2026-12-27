@@ -1,6 +1,6 @@
 //! Cache cells containing heap handles must have the same agent ownership
 //! as literal pools, even in a helper module that imports no thread API.
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::{BinaryOp, Expr, Module, Stmt};
 
 #[test]
@@ -39,9 +39,10 @@ fn concat_site_cells_and_fill_address_are_agent_local_in_worker_graphs() {
             "miss helper must receive that same table address"
         );
         assert!(ir.contains("call double @js_string_concat_site_value("));
-        assert!(!ir
-            .lines()
-            .any(|line| line.starts_with(symbol) && line.contains(" constant ")));
+        assert!(
+            !ir.lines()
+                .any(|line| line.starts_with(symbol) && line.contains(" constant "))
+        );
     }
 }
 

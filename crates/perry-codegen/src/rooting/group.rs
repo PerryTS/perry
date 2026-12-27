@@ -9,10 +9,10 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::FnCtx;
-use crate::types::{LlvmType, DOUBLE};
+use crate::types::{DOUBLE, LlvmType};
 
 use super::temp_root;
-use super::{call_void_with_roots, call_with_roots, read_slot, Arg, Repr, RootedSlot};
+use super::{Arg, Repr, RootedSlot, call_void_with_roots, call_with_roots, read_slot};
 
 // ---------------------------------------------------------------------------
 // The multi-point re-read scope (#7615 slice 6).

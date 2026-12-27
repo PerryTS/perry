@@ -3,11 +3,11 @@
 
 use super::collect_modules::ModuleWalk;
 use super::types::{CompilationContext, CompileArgs};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use object::{Object, ObjectSymbol};
 use perry_api_manifest::{NativeAbiType, NativeHandleAbi, NativeHandleThreadAffinity};
 use perry_codegen::native_mode::Sanitizer;
-use perry_hir::native_mode::{self, ir::Scalar, EntryType, Library, SourceFile};
+use perry_hir::native_mode::{self, EntryType, Library, SourceFile, ir::Scalar};
 use perry_parser::reads;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -43,9 +43,9 @@
 //! a constant condition too, so the lookup goes with the check.
 
 use inkwell::module::Module;
+use llvm_sys::LLVMIntPredicate;
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
-use llvm_sys::LLVMIntPredicate;
 use std::collections::HashMap;
 
 /// `PERRY_PROLOGUE_COST` (default on). `=0`/`off`/`false` keeps every check.

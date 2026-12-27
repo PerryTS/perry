@@ -62,11 +62,11 @@ pub(super) fn introduces_closure(function: &Function) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inline::call_inliner::inline_calls_in_stmts;
     use crate::inline::ExactReceiverFacts;
+    use crate::inline::call_inliner::inline_calls_in_stmts;
     use crate::local_occurrences::WriteCensus;
-    use perry_hir::types::Type;
     use perry_hir::BinaryOp;
+    use perry_hir::types::Type;
 
     fn function(id: FuncId, body: Vec<Stmt>) -> Function {
         Function {

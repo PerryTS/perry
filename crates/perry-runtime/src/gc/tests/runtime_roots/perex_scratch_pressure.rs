@@ -7,11 +7,11 @@
 //! until the next full: dotenv's `LINE` (42 registers, past the lent cell's old
 //! fixed 32) ran a budgeted full mark-sweep every ~250 parses on phantom bytes.
 use super::*;
-use crate::gc::policy::{external_side_live_bytes, GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL};
+use crate::gc::policy::{GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL, external_side_live_bytes};
+use crate::regex::RegExpHeader;
 use crate::regex::perex_api as api;
 use crate::regex::perex_memory::{Buffer, MemoryBudget};
 use crate::regex::perex_runtime::{EngineError, OWNED_SEARCHES};
-use crate::regex::RegExpHeader;
 use crate::string::StringHeader;
 
 fn text<'s>(scope: &'s RuntimeHandleScope, bytes: &[u8]) -> RuntimeHandle<'s> {

@@ -1,7 +1,7 @@
 //! The form of a direct built-in namespace call (`Math.max(a, b)`): the one
 //! decision of the lowering and of the namespace pairs that get no verdict.
 
-use super::{global_any_key_store, namespace_handed_on, with_set, PatchedBuiltins, ANY_MEMBER};
+use super::{ANY_MEMBER, PatchedBuiltins, global_any_key_store, namespace_handed_on, with_set};
 
 /// How a direct call `ns.member(..)` of a builtin namespace `ns` is made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

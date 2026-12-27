@@ -1,6 +1,6 @@
 //! Length/counter semantic inputs ported from removed array-region proofs.
 use super::*;
-use perry_hir::{types::Type, Function, Module, Param, UpdateOp};
+use perry_hir::{Function, Module, Param, UpdateOp, types::Type};
 
 fn bin(op: BinaryOp, left: Expr, right: Expr) -> Expr {
     Expr::Binary {

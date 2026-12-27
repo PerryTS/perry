@@ -4,7 +4,7 @@
 
 use perry_hir::Module as HirModule;
 
-use super::{arguments, static_method_registry_key, CompileOptions};
+use super::{CompileOptions, arguments, static_method_registry_key};
 
 /// The method signature tables `lower_module` builds, each field named for
 /// the local it binds.

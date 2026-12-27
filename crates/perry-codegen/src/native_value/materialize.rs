@@ -2,7 +2,7 @@ use serde::Serialize;
 
 use crate::expr::FnCtx;
 use crate::nanbox::{BIGINT_TAG_I64, POINTER_TAG_I64};
-use crate::types::{DOUBLE, F32, I1, I128, I16, I32, I64, I8};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64, I128};
 
 use super::artifact::{NativeAbiTransitionOp, NativeAbiTransitionRecord};
 use super::rep::{LoweredValue, NativeRep, SemanticKind};

@@ -20,9 +20,9 @@
 
 #![cfg(test)]
 
+use crate::Module;
 use crate::lower_module;
 use crate::types::Type;
-use crate::Module;
 use perry_diagnostics::SourceCache;
 use perry_parser::parse_typescript_with_cache;
 

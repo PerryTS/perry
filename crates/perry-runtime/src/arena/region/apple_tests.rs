@@ -1,6 +1,6 @@
 use super::*;
 use mach2::kern_return::{KERN_INVALID_ADDRESS, KERN_SUCCESS};
-use mach2::vm_region::{vm_region_extended_info, VM_REGION_EXTENDED_INFO};
+use mach2::vm_region::{VM_REGION_EXTENDED_INFO, vm_region_extended_info};
 
 unsafe fn region_for(data: *mut u8) -> Option<(u64, u64, vm_region_extended_info)> {
     let mut address = data as u64;

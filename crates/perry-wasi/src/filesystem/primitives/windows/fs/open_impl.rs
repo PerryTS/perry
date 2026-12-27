@@ -1,5 +1,5 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
-use crate::filesystem::primitives::{manually, OpenOptions};
+use crate::filesystem::primitives::{OpenOptions, manually};
 use std::ffi::OsStr;
 use std::path::Path;
 use std::{fs, io};

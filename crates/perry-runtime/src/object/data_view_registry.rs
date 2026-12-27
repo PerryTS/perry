@@ -1,5 +1,5 @@
 use super::*;
-use crate::fast_hash::{new_ptr_hash_set, PtrHashSet};
+use crate::fast_hash::{PtrHashSet, new_ptr_hash_set};
 use crate::object::class_image::ImageTable;
 use crate::object::class_meta_registry::{any_registered_ancestor, parent_edge_count_bound};
 

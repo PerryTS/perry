@@ -1,6 +1,6 @@
 //! The optional engine is registered by the link installer. All calls use its
 //! versioned table, so ordinary executables do not link Wasmtime.
-use perry_abi::component_host::{ComponentHostOps, ABI_VERSION};
+use perry_abi::component_host::{ABI_VERSION, ComponentHostOps};
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 static OPS: AtomicPtr<ComponentHostOps> = AtomicPtr::new(std::ptr::null_mut());
@@ -61,7 +61,9 @@ static KEEP_REGISTER: unsafe extern "C" fn(*const ComponentHostOps) =
 pub(super) fn ops() -> &'static ComponentHostOps {
     let ops = OPS.load(Ordering::Acquire);
     if ops.is_null() {
-        super::fail("Component host is missing or has an incompatible ABI; install matching Perry component-host and runtime archives");
+        super::fail(
+            "Component host is missing or has an incompatible ABI; install matching Perry component-host and runtime archives",
+        );
     }
     unsafe { &*ops }
 }

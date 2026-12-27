@@ -22,11 +22,11 @@
 //! declared `Error` never reaches the program, which gets a `TypeError` made
 //! here instead. Under verify-facts the same reason stops the program.
 use super::*;
+use crate::JSValue;
 use crate::gc::RuntimeHandleScope;
 use crate::object::descriptors::OwnProperty;
 use crate::promise::{Promise, PromiseState};
 use crate::value::{TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
-use crate::JSValue;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -509,12 +509,14 @@ mod tests {
             js_native_abi_promise_rejects_error(value, NAME.as_ptr(), NAME.len() as i64);
             crate::promise::js_promise_resolve(promise, 7.0);
             assert_eq!((*promise).value, 7.0);
-            assert!(!ENFORCED
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .contains_key(&(promise as usize)));
+            assert!(
+                !ENFORCED
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .unwrap()
+                    .contains_key(&(promise as usize))
+            );
         }
     }
 }

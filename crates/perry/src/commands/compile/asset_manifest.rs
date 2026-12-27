@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::{is_recognized_text_asset, CompilationContext};
+use super::{CompilationContext, is_recognized_text_asset};
 use crate::OutputFormat;
 
 #[derive(Serialize)]

@@ -3,7 +3,7 @@
 
 use perry_hir::{Expr, Function, Module, Stmt};
 
-use super::split_regions::{is_region_function, split_large_bodies_with, Limits};
+use super::split_regions::{Limits, is_region_function, split_large_bodies_with};
 
 fn lower_src(src: &str) -> Module {
     let src = src.to_string();
@@ -157,9 +157,11 @@ fn a_giant_module_literal_moves_its_tail_into_chunks_in_key_order() {
         panic!("slot 32 holds the chunk calls");
     };
     assert!(calls.len() >= 2, "more than one chunk: {}", calls.len());
-    assert!(args[33..]
-        .iter()
-        .all(|a| matches!(a, Expr::LiteralChunks(c) if c.is_empty())));
+    assert!(
+        args[33..]
+            .iter()
+            .all(|a| matches!(a, Expr::LiteralChunks(c) if c.is_empty()))
+    );
     // Every chunked slot is initialized exactly once, in source order, with
     // its own key and its own value.
     let inits = slot_inits(&m, calls);

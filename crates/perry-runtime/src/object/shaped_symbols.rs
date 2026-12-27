@@ -16,7 +16,8 @@ pub(crate) unsafe fn owner(addr: usize) -> Option<KeyTarget> {
         match descriptor_state::holder_target(addr) {
             KeyTarget::Object(bag) => bag,
             KeyTarget::Function(p) => {
-                return crate::closure::props::fn_has_key_store(p).then_some(KeyTarget::Function(p))
+                return crate::closure::props::fn_has_key_store(p)
+                    .then_some(KeyTarget::Function(p));
             }
         }
     } else {
@@ -169,7 +170,7 @@ pub(crate) unsafe fn define(addr: usize, symbol: usize, bits: u64, entry: u8) ->
     let obj = match owner(addr) {
         Some(KeyTarget::Object(o)) => o,
         Some(KeyTarget::Function(p)) => {
-            return crate::closure::props::fn_sym_define(p, symbol, bits, entry)
+            return crate::closure::props::fn_sym_define(p, symbol, bits, entry);
         }
         None => return false,
     };
@@ -351,7 +352,7 @@ pub(crate) unsafe fn entries(addr: usize, include_private: bool) -> Vec<(usize, 
     let obj = match owner(addr) {
         Some(KeyTarget::Object(o)) => o,
         Some(KeyTarget::Function(p)) => {
-            return crate::closure::props::fn_sym_entries(p, include_private)
+            return crate::closure::props::fn_sym_entries(p, include_private);
         }
         None => return Vec::new(),
     };
@@ -394,7 +395,7 @@ pub(crate) unsafe fn set_entry(addr: usize, symbol: usize, entry: u8) {
     let obj = match owner(addr) {
         Some(KeyTarget::Object(o)) => o,
         Some(KeyTarget::Function(p)) => {
-            return crate::closure::props::fn_sym_set_entry(p, symbol, entry)
+            return crate::closure::props::fn_sym_set_entry(p, symbol, entry);
         }
         None => return,
     };
@@ -418,11 +419,7 @@ pub(crate) unsafe fn set_entry_on(obj: *mut ObjectHeader, symbol: usize, entry: 
     }
     if let Some(proof) = canonical_keys::SharedLayout::of_receiver(obj) {
         let next = canonical_keys::rebuild_with_entries(&proof, keys, pos, |i, _, old| {
-            if i == pos {
-                entry
-            } else {
-                old
-            }
+            if i == pos { entry } else { old }
         });
         set_object_keys(obj, next.view());
     } else {
@@ -449,7 +446,7 @@ pub(crate) unsafe fn define_accessor(addr: usize, symbol: usize, get: u64, set: 
     let owner = match owner(addr) {
         Some(KeyTarget::Object(o)) => o,
         Some(KeyTarget::Function(p)) => {
-            return crate::closure::props::fn_sym_define_accessor(p, symbol, get, set)
+            return crate::closure::props::fn_sym_define_accessor(p, symbol, get, set);
         }
         None => return false,
     };

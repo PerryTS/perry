@@ -26,11 +26,7 @@ pub(super) unsafe fn present_array_element(elements_ptr: *const f64, index: usiz
 #[inline]
 pub(crate) fn from_index_to_integer(from: f64) -> f64 {
     let n = crate::builtins::js_number_coerce(from);
-    if n.is_nan() {
-        0.0
-    } else {
-        n.trunc()
-    }
+    if n.is_nan() { 0.0 } else { n.trunc() }
 }
 
 #[inline(always)]
@@ -681,7 +677,7 @@ pub extern "C" fn js_array_includes_jsvalue(
 mod typed_search_tests {
     use super::*;
     use crate::typedarray_hook_slots::{
-        js_typed_array_new_empty, js_typed_array_set, KIND_FLOAT64, KIND_INT32,
+        KIND_FLOAT64, KIND_INT32, js_typed_array_new_empty, js_typed_array_set,
     };
 
     /// `indexOf` / `includes` on a registered TypedArray must read the typed

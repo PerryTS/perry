@@ -8,7 +8,7 @@ use crate::types::{Type, TypeParam};
 use swc_ecma_ast as ast;
 
 use crate::ir::*;
-use crate::lower::{lower_expr, LoweringContext};
+use crate::lower::{LoweringContext, lower_expr};
 use crate::lower_patterns::lower_lit;
 
 /// Extract type parameters from SWC's TsTypeParamDecl

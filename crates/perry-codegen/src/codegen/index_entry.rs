@@ -23,7 +23,7 @@ use std::collections::HashSet;
 use perry_hir::Function;
 
 use crate::module::LlModule;
-use crate::types::{LlvmType, DOUBLE, I32};
+use crate::types::{DOUBLE, I32, LlvmType};
 
 pub(crate) fn raw_i32_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

@@ -37,7 +37,7 @@
 //! resolved its handler having never entered `routeModule.handle`, and answered
 //! with an empty 200.
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{ArgumentsObjectMeta, Class, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 

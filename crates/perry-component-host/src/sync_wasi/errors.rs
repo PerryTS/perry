@@ -1,4 +1,4 @@
-use super::{bindings::wasi::filesystem::types::ErrorCode, State};
+use super::{State, bindings::wasi::filesystem::types::ErrorCode};
 use std::io;
 use wasmtime::component::{Resource, ResourceTableError};
 

@@ -1,8 +1,8 @@
 use super::IntoLaneIdx;
 use crate::{
-    core::{simd, Typed},
-    ir::{Const32, Op, Slot},
     V128,
+    core::{Typed, simd},
+    ir::{Const32, Op, Slot},
 };
 
 pub trait SimdReplaceLane {

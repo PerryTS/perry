@@ -1,6 +1,6 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
 use super::open_parent;
-use crate::filesystem::primitives::{remove_dir_unchecked, MaybeOwnedFile};
+use crate::filesystem::primitives::{MaybeOwnedFile, remove_dir_unchecked};
 use std::path::Path;
 use std::{fs, io};
 

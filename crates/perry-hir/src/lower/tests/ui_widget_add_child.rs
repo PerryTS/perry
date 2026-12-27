@@ -7,7 +7,7 @@
 /// factory results and explicitly Widget-typed parameters.
 #[test]
 fn test_perry_ui_widget_add_child_uses_native_dispatch() {
-    use crate::ir::{clear_current_module_source, Expr, Stmt};
+    use crate::ir::{Expr, Stmt, clear_current_module_source};
 
     let source = r#"
         import { VStack, Text, type Widget } from "perry/ui";

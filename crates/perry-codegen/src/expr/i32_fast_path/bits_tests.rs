@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 
 use perry_hir::{BinaryOp, Expr, UnaryOp};
 
-use super::{i32_chain_magnitude_bits, FlatConstInfo, I32ChainEnv};
+use super::{FlatConstInfo, I32ChainEnv, i32_chain_magnitude_bits};
 
 /// An environment whose only fact is "locals 1..=4 are integer-valued".
 struct Tables {

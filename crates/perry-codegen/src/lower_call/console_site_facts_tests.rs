@@ -510,8 +510,8 @@ fn every_direct_array_form_lowers_without_a_by_name_call() {
 /// A lone spread is pushed from its operand; any other list is built first.
 #[test]
 fn a_proven_push_of_a_lone_spread_builds_no_list() {
-    use perry_hir::folded_call::SITE_ARRAY_MEMBER;
     use perry_hir::CallArg;
+    use perry_hir::folded_call::SITE_ARRAY_MEMBER;
     let compile_push = |args| {
         let call = Expr::CallSpread {
             callee: Box::new(Expr::PropertyGet {

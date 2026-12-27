@@ -4,8 +4,8 @@
 //! no behavior change.
 
 use super::{
-    call_trap, entry, handler_trap, invariants, is_callable, lookup, nanbox_bool,
-    pin_proxy_for_native_call, revoked_return, TAG_FALSE, TAG_UNDEFINED,
+    TAG_FALSE, TAG_UNDEFINED, call_trap, entry, handler_trap, invariants, is_callable, lookup,
+    nanbox_bool, pin_proxy_for_native_call, revoked_return,
 };
 
 /// `key in proxy` — if `handler.has` exists, call it; else forward to the

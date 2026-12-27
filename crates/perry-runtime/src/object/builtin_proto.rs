@@ -69,8 +69,8 @@ use super::ObjectHeader;
 /// Number of [`BuiltinProto`] families.
 pub const FAMILIES: usize = crate::codegen_abi::BUILTIN_PROTO_FAMILIES;
 
-use perry_abi::lock::{read_by_close, refuses, InstanceReads, LockHolder, LockKey, LockMutation};
 pub use perry_abi::BuiltinProto;
+use perry_abi::lock::{InstanceReads, LockHolder, LockKey, LockMutation, read_by_close, refuses};
 
 /// What a mutation funnel is about to do to the object it reports (DEC 250).
 /// Each funnel knows its kind by construction: a value store writes an
@@ -2344,7 +2344,9 @@ pub extern "C-unwind" fn js_collection_size_get(recv: f64) -> f64 {
 pub extern "C" fn js_builtin_proto_contract_check(family: u64) {
     if let Some(f) = BuiltinProto::from_index(family as usize) {
         if !pristine(f) {
-            eprintln!("[contract] Pristine({f:?}) violated: a direct builtin call ran on a modified prototype");
+            eprintln!(
+                "[contract] Pristine({f:?}) violated: a direct builtin call ran on a modified prototype"
+            );
             std::process::abort();
         }
     }

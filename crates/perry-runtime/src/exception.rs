@@ -37,7 +37,7 @@ pub(crate) use native_call::catch_native_callback;
 pub(crate) mod throw_leaf;
 use throw_leaf::ThrowKind;
 pub use throw_leaf::{
-    rethrow_caught, throw_core, throw_open, throw_program_value, Caught, CoreError, RootedCaught,
+    Caught, CoreError, RootedCaught, rethrow_caught, throw_core, throw_open, throw_program_value,
 };
 
 struct ExceptionState {
@@ -639,13 +639,7 @@ pub extern "C" fn js_get_exception() -> f64 {
 /// Check if there's an active exception
 #[unsafe(no_mangle)]
 pub extern "C" fn js_has_exception() -> i32 {
-    with_exception_state(|s| unsafe {
-        if (*s).has_exception {
-            1
-        } else {
-            0
-        }
-    })
+    with_exception_state(|s| unsafe { if (*s).has_exception { 1 } else { 0 } })
 }
 
 /// Clear the current exception
@@ -884,8 +878,8 @@ pub(crate) fn test_set_exception(value: f64) {
 mod tests {
     use super::*;
     use crate::gc::{
-        js_shadow_frame_pop, js_shadow_frame_push, js_shadow_slot_set, shadow_stack_depth,
-        RuntimeHandleScope,
+        RuntimeHandleScope, js_shadow_frame_pop, js_shadow_frame_push, js_shadow_slot_set,
+        shadow_stack_depth,
     };
 
     /// A trap restores the shadow stack it was entered with: the frames

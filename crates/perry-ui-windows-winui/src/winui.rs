@@ -132,8 +132,8 @@ pub mod bootstrap {
     #[cfg(target_os = "windows")]
     mod windows_impl {
         use super::{
-            InitStatus, DETAIL_DLL_MISSING, DETAIL_NOT_ATTEMPTED, DETAIL_NO_ENTRYPOINT,
-            DETAIL_SUCCESS,
+            DETAIL_DLL_MISSING, DETAIL_NO_ENTRYPOINT, DETAIL_NOT_ATTEMPTED, DETAIL_SUCCESS,
+            InitStatus,
         };
         use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -322,8 +322,8 @@ extern "C" fn perry_winui_startup() {
 
 #[cfg(test)]
 mod tests {
-    use super::backend::{active, RenderBackend};
-    use super::bootstrap::{initialize, InitStatus};
+    use super::backend::{RenderBackend, active};
+    use super::bootstrap::{InitStatus, initialize};
 
     #[test]
     fn initialize_is_total_and_idempotent() {
@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn describe_detail_formats_known_codes_and_raw_hresult() {
         use super::bootstrap::{
-            describe_init_detail, DETAIL_DLL_MISSING, DETAIL_NOT_ATTEMPTED, DETAIL_SUCCESS,
+            DETAIL_DLL_MISSING, DETAIL_NOT_ATTEMPTED, DETAIL_SUCCESS, describe_init_detail,
         };
         assert_eq!(describe_init_detail(DETAIL_NOT_ATTEMPTED), "not attempted");
         assert_eq!(describe_init_detail(DETAIL_SUCCESS), "ready");

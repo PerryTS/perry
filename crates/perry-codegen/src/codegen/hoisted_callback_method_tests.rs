@@ -1,6 +1,6 @@
 //! Entry-hoisted arrow callback dispatch and fail-closed fallback ratchets.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::{FunctionType, Type};
 use perry_hir::{Class, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
@@ -187,9 +187,10 @@ fn direct_parameter_call_needs_no_alias_identity_guard() {
         !body.contains("icmp eq i64"),
         "the immutable source parameter is already the resolved identity:\n{body}"
     );
-    assert!(body
-        .lines()
-        .any(|line| line.contains(" = call double %") && line.contains("i64 ")));
+    assert!(
+        body.lines()
+            .any(|line| line.contains(" = call double %") && line.contains("i64 "))
+    );
     assert!(body.contains("@js_closure_call3("));
 }
 

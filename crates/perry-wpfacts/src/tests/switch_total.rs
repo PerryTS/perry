@@ -120,7 +120,9 @@ if (j.bpp() === undefined) holder.b = { h: 1 };
     assert_eq!(arms(head), "");
     // A store of another String into a `kind` that reaches the read.
     assert_ne!(
-        arms(&format!("{head}\nconst k = new Img({{ kind: \"cmyk\" }}); if (k.bpp() === undefined) holder.c = {{ h: 1 }};")),
+        arms(&format!(
+            "{head}\nconst k = new Img({{ kind: \"cmyk\" }}); if (k.bpp() === undefined) holder.c = {{ h: 1 }};"
+        )),
         ""
     );
     assert_ne!(arms(&format!("{head}\ni.ct.kind = \"cmyk\";")), "");

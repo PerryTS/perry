@@ -8,7 +8,7 @@
 //! function and the receiver escaped.
 
 use super::*;
-use crate::model::{prim, BuiltinNs, Key, Native, Tok, TokKind};
+use crate::model::{BuiltinNs, Key, Native, Tok, TokKind, prim};
 
 fn program(src: &str) -> ProgramFacts {
     let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
@@ -103,7 +103,7 @@ fn computed_key_keeps_the_first_declaration_of_a_shadowed_key() {
 /// may name reaches the read; before it, the read holds no such value.
 #[test]
 fn computed_key_sees_a_later_prototype_write() {
-    use crate::builtins::{note_native_data_write, WriteValue};
+    use crate::builtins::{WriteValue, note_native_data_write};
     let mut m = copy_solver_model();
     let proto = emitter(&mut m);
     let computed = read(&mut m, proto, Key::any());

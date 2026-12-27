@@ -1,8 +1,8 @@
 //! Actual Perry guest: generated C scheduler, moving GC and reverse wakes.
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use futures_lite::future::{block_on, poll_once};
 use perry_component_host::{AsyncImports, Driver, DriverCall, Host, Imports, Options, WasiOptions};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
 fn tick_calls(driver: &mut Driver, calls: &mut [&mut DriverCall]) {
     if let Some(reply) = block_on(poll_once(driver)) {
@@ -79,9 +79,11 @@ fn main() -> Result<()> {
         drop(cancelled);
         let reply = block_on(poll_once(&mut driver)).expect("cancelled store must retire");
         assert!(reply.is_err());
-        assert!(block_on(poll_once(&mut sibling))
-            .expect("sibling must retire")
-            .is_err());
+        assert!(
+            block_on(poll_once(&mut sibling))
+                .expect("sibling must retire")
+                .is_err()
+        );
         assert!(!driver.is_active());
         assert!(client.call("", "status", &[]).is_err());
         println!("PASS: dropping a suspended generated guest call retires its store and sibling");
@@ -144,15 +146,21 @@ fn main() -> Result<()> {
         }
     }
     assert!(retired, "guest rejection must retire its store");
-    assert!(block_on(poll_once(&mut rejected))
-        .expect("rejection must be delivered")
-        .is_err());
-    assert!(block_on(poll_once(&mut sibling))
-        .expect("sibling must retire")
-        .is_err());
+    assert!(
+        block_on(poll_once(&mut rejected))
+            .expect("rejection must be delivered")
+            .is_err()
+    );
+    assert!(
+        block_on(poll_once(&mut sibling))
+            .expect("sibling must retire")
+            .is_err()
+    );
     assert!(!driver.is_active());
     assert!(client.call("", "status", &[]).is_err());
     println!("PASS: rejection retires the generated guest store and pending sibling");
-    println!("PASS: generated Perry async exports, 64 reverse wake pairs, pending sibling, collecting result getter, structured Unicode/bytes, immediate return, synchronous jobs, idle after every round");
+    println!(
+        "PASS: generated Perry async exports, 64 reverse wake pairs, pending sibling, collecting result getter, structured Unicode/bytes, immediate return, synchronous jobs, idle after every round"
+    );
     Ok(())
 }

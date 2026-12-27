@@ -27,7 +27,7 @@
 //! (its coercion runs user code, and the body holds raw handles) runs the
 //! builtin's rooted by-name body instead.
 
-use super::builtin_proto::{pristine, redirect_or_refresh, BuiltinProto};
+use super::builtin_proto::{BuiltinProto, pristine, redirect_or_refresh};
 use crate::string::StringHeader;
 use crate::value::{JSValue, POINTER_MASK, POINTER_TAG, TAG_UNDEFINED};
 
@@ -113,11 +113,7 @@ fn number_index(v: f64) -> Option<i32> {
 #[inline(always)]
 fn number_value(v: f64) -> Option<f64> {
     let jsval = JSValue::from_bits(v.to_bits());
-    if jsval.is_number() {
-        Some(v)
-    } else {
-        None
-    }
+    if jsval.is_number() { Some(v) } else { None }
 }
 
 /// An optional index operand on the fast path: absent is `default`.

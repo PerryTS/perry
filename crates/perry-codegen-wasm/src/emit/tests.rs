@@ -1100,7 +1100,9 @@ console.log(click("next"));
     let modified = "next=false next=false next=false next=false next=false\nnext=false\n";
     assert_eq!(
         run("http://h.test/a", "console.log('push ' + path);"),
-        format!("push http://h.test/next\nroute /a\nnext=true mail=false tel=false file=false frag=false top=false\n{modified}push http://h.test/next\nroute /a\nnext=true\nnext=false")
+        format!(
+            "push http://h.test/next\nroute /a\nnext=true mail=false tel=false file=false frag=false top=false\n{modified}push http://h.test/next\nroute /a\nnext=true\nnext=false"
+        )
     );
     for (page, push) in [
         ("file:///a/index.html", "console.log('push ' + path);"),
@@ -1108,7 +1110,9 @@ console.log(click("next"));
     ] {
         assert_eq!(
             run(page, push),
-            format!("next=false mail=false tel=false file=false frag=false top=false\n{modified}next=false\nnext=false")
+            format!(
+                "next=false mail=false tel=false file=false frag=false top=false\n{modified}next=false\nnext=false"
+            )
         );
     }
 }

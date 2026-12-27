@@ -12,7 +12,7 @@
 //! it's a leaf widget the layout engine sizes; there is no kind-specific
 //! dispatch.
 
-use super::{register_widget_with_layout, set_fixed_height, set_fixed_width, WidgetKind};
+use super::{WidgetKind, register_widget_with_layout, set_fixed_height, set_fixed_width};
 use crate::wide::to_wide;
 
 use windows::Win32::Foundation::*;

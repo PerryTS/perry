@@ -17,8 +17,8 @@ use crate::types::DOUBLE;
 use crate::collectors::{collect_closures_in_stmts, collect_let_ids, collect_ref_ids_in_stmts};
 
 // Name-mangling helpers + ImportedClass from the trunk (also via `super::*`).
-use super::thread_guard::ReadGuard;
 use super::ImportedClass;
+use super::thread_guard::ReadGuard;
 
 /// Result bundle of the module-global + static-field emission pass.
 pub(crate) struct ModuleGlobals {
@@ -44,8 +44,8 @@ pub(crate) fn module_global_runtime_type(
     init: &perry_hir::Expr,
     shared_array_buffer_is_intrinsic: bool,
 ) -> Option<perry_hir::types::Type> {
-    use perry_hir::types::Type;
     use perry_hir::Expr;
+    use perry_hir::types::Type;
     match init {
         Expr::Undefined | Expr::Void(_) => Some(Type::Void),
         Expr::Null => Some(Type::Null),
@@ -88,8 +88,8 @@ pub(crate) fn module_global_runtime_type(
 #[cfg(test)]
 mod runtime_type_tests {
     use super::module_global_runtime_type;
-    use perry_hir::types::Type;
     use perry_hir::Expr;
+    use perry_hir::types::Type;
 
     #[test]
     fn symbol_constructors_are_module_global_runtime_proofs() {

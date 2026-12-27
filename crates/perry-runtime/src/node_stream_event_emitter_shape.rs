@@ -915,7 +915,7 @@ fn preset_listener_slot(word: u32, event: &[u8]) -> Option<u32> {
 /// `this._events[type]` for an emitter whose shapes answer it: the stored
 /// listener (a function or an array of them), `Some(undefined)` when none.
 pub(super) fn listeners_of_fast(target: f64, event: f64) -> Option<f64> {
-    use crate::object::runtime_layouts::{emitter_slot, INCOMING_MESSAGE, SERVER_RESPONSE};
+    use crate::object::runtime_layouts::{INCOMING_MESSAGE, SERVER_RESPONSE, emitter_slot};
     let (obj, flags) = ordinary_object(target)?;
     // SAFETY: the live emitter needs no count. HTTP layout descendants retain its
     // own data slot even after a program adds unrelated keys.

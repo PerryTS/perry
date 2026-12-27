@@ -20,7 +20,9 @@ fn a_prototype_change_writes_no_own_field() {
         ("reflect", "Reflect.setPrototypeOf(o, p);"),
         ("dunder", "o.__proto__ = p;"),
     ] {
-        let src = format!("{R}function mk(): any {{ return {{ hi() {{ return 1; }} }}; }}\nconst o: any = {{}};\nObject.assign(o, {{ levelVal: 30 }});\nconst p: any = mk();\n{set}\nconst r = new R(o.levelVal);\nconsole.log(r.v, o.hi());\n");
+        let src = format!(
+            "{R}function mk(): any {{ return {{ hi() {{ return 1; }} }}; }}\nconst o: any = {{}};\nObject.assign(o, {{ levelVal: 30 }});\nconst p: any = mk();\n{set}\nconst r = new R(o.levelVal);\nconsole.log(r.v, o.hi());\n"
+        );
         let k = v(&src);
         eprintln!("{name} {k:?}");
         assert!(

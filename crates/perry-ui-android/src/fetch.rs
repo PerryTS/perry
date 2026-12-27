@@ -5,8 +5,8 @@
 use crate::jni_bridge;
 use jni::JValue;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 unsafe extern "C" {
     // Perry codegen expects Promise* (i64) return types

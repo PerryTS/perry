@@ -9,7 +9,7 @@
 //! therefore a precondition of facts on this target. Without it the compile
 //! stops here; it never falls back to an unknown global.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::path::PathBuf;
 
 /// Fails a native-browser compile (`--native-browser-code-type`) that runs

@@ -9,7 +9,7 @@ use perry_hir::types::FuncId;
 use crate::{
     block::LlBlock,
     module::LlModule,
-    types::{I64, I8},
+    types::{I8, I64},
 };
 
 const MIN_PATTERN_BYTES: usize = 4096;
@@ -318,7 +318,7 @@ fn record_census(
     class_source_text: &HashMap<u32, perry_hir::SourceText>,
     strings_outlive_registry: bool,
 ) {
-    use super::source_need::{source_hash, StoredEntry, StoredKey};
+    use super::source_need::{StoredEntry, StoredKey, source_hash};
     let raw_len = source_pool.decoded_len;
     let mut entries = Vec::new();
     for (symbol, text, _, fid) in user_fn_source {

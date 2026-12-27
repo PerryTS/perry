@@ -1,4 +1,4 @@
-use super::super::{emit, emit_for, Sanitizer};
+use super::super::{Sanitizer, emit, emit_for};
 use super::joined;
 use perry_hir::native_mode::ir::{
     Access, BinaryOp, Callee, Cast, Function, Machine, NativeModule, Scalar, Stmt, Value,

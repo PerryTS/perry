@@ -521,8 +521,8 @@ fn schedule_alloc_stride_zero_restores_every_poll_collection() {
 #[test]
 fn pacing_rearms_above_survivors_so_a_useless_collection_cannot_loop() {
     use super::super::schedule::{
-        note_schedule_poll_collection, reset_schedule_pacing_for_test,
-        schedule_poll_collection_due, ScheduleStrideGuard,
+        ScheduleStrideGuard, note_schedule_poll_collection, reset_schedule_pacing_for_test,
+        schedule_poll_collection_due,
     };
     let _stride = ScheduleStrideGuard::set(4096);
     reset_schedule_pacing_for_test();

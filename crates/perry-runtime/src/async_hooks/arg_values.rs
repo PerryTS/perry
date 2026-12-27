@@ -7,7 +7,7 @@
 //! resource registries, and none of it holds a GC root across an allocation.
 
 use super::{execution_async_id_u64, object_field};
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 
 #[inline]

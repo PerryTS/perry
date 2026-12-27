@@ -33,8 +33,8 @@
 use std::sync::Arc;
 
 use super::declarations::{
-    class_declaration, ClassMemberDecl, CLASS_DECLARATIONS, CLASS_MEMBER_GETTER,
-    CLASS_MEMBER_METHOD, CLASS_MEMBER_SETTER,
+    CLASS_DECLARATIONS, CLASS_MEMBER_GETTER, CLASS_MEMBER_METHOD, CLASS_MEMBER_SETTER,
+    ClassMemberDecl, class_declaration,
 };
 
 /// A computed member's evaluated property key, without heap pointers.

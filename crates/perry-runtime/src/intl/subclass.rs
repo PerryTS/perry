@@ -5,8 +5,8 @@
 //! constructor thunks it matches against.
 
 use super::{
-    canonicalize_language_tag, get_string_field, object_ptr_from_value, string_from_string_value,
-    throw_invalid_language_tag, throw_type_error, value_to_string, KEY_KIND,
+    KEY_KIND, canonicalize_language_tag, get_string_field, object_ptr_from_value,
+    string_from_string_value, throw_invalid_language_tag, throw_type_error, value_to_string,
 };
 use crate::closure::ClosureHeader;
 use crate::value::JSValue;

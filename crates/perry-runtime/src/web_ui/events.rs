@@ -1,7 +1,7 @@
 //! `perry/ui` events, keyboard and clipboard over DOM primitives.
 use super::with_text;
 use crate::web_state::{self, Control};
-use crate::{closure, gc, string, value, StringHeader};
+use crate::{StringHeader, closure, gc, string, value};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 

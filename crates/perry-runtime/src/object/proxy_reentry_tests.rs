@@ -1,5 +1,5 @@
 use super::*;
-use crate::object::{js_object_alloc, js_object_set_field_by_name, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc, js_object_set_field_by_name};
 fn key(name: &str) -> *mut crate::StringHeader {
     crate::string::canonical_key(name.as_bytes())
 }

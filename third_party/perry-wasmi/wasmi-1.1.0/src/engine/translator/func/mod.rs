@@ -21,26 +21,26 @@ use self::{
     utils::{Input, Input16, Input32, Reset, ReusableAllocations},
 };
 use crate::{
+    Engine, Error, FuncType, TrapCode, ValType,
     core::{FuelCostsProvider, IndexType, Typed, TypedVal, UntypedVal},
     engine::{
+        BlockType, CompiledFuncEntity, TranslationError,
         translator::{
+            WasmTranslator,
             comparator::{
                 CompareResult as _, LogicalizeCmpInstr, NegateCmpInstr, ReplaceCmpResult,
                 TryIntoCmpBranchInstr as _,
             },
             labels::{LabelRef, LabelRegistry},
             utils::{Instr, WasmFloat, WasmInteger, Wrap},
-            WasmTranslator,
         },
-        BlockType, CompiledFuncEntity, TranslationError,
     },
     ir::{
-        index, Address, Address32, AnyConst16, BoundedSlotSpan, BranchOffset, BranchOffset16,
-        Comparator, ComparatorAndOffset, Const16, Const32, FixedSlotSpan, IntoShiftAmount,
-        Offset16, Offset64, Offset64Lo, Op, Sign, Slot, SlotSpan,
+        Address, Address32, AnyConst16, BoundedSlotSpan, BranchOffset, BranchOffset16, Comparator,
+        ComparatorAndOffset, Const16, Const32, FixedSlotSpan, IntoShiftAmount, Offset16, Offset64,
+        Offset64Lo, Op, Sign, Slot, SlotSpan, index,
     },
     module::{FuncIdx, FuncTypeIdx, MemoryIdx, ModuleHeader, TableIdx, WasmiValueType},
-    Engine, Error, FuncType, TrapCode, ValType,
 };
 use alloc::vec::Vec;
 use core::mem;
@@ -1263,7 +1263,9 @@ impl FuncTranslator {
         }
         self.move_operands_to_temp(len, consume_fuel_instr)?;
         let Some(span) = self.try_form_regspan(len)? else {
-            unreachable!("the top-most `len` operands are now temporaries thus `SlotSpan` forming should succeed")
+            unreachable!(
+                "the top-most `len` operands are now temporaries thus `SlotSpan` forming should succeed"
+            )
         };
         Ok(span)
     }

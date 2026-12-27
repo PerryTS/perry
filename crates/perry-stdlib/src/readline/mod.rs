@@ -25,20 +25,20 @@
 //! independent of this file.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
 use perry_runtime::closure::{
-    get_valid_func_ptr, js_closure_alloc, js_closure_call0, js_closure_call1, js_closure_call2,
-    js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, get_valid_func_ptr, js_closure_alloc, js_closure_call0, js_closure_call1,
+    js_closure_call2, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use perry_runtime::object::{
-    js_object_alloc_with_shape, js_object_get_field_by_name_f64, js_object_set_field, ObjectHeader,
+    ObjectHeader, js_object_alloc_with_shape, js_object_get_field_by_name_f64, js_object_set_field,
 };
 use perry_runtime::readline_helpers::{decode_chunk, has_method, write_to_output};
-use perry_runtime::string::{js_string_from_bytes, StringHeader};
-use perry_runtime::value::{js_jsvalue_to_string, JSValue};
+use perry_runtime::string::{StringHeader, js_string_from_bytes};
+use perry_runtime::value::{JSValue, js_jsvalue_to_string};
 
 /// Singleton handle for the legacy stdin-backed readline interface.
 /// No registry hands this id out (`perry_ffi`'s `FFI_HANDLE_ID_START`).
@@ -211,7 +211,7 @@ static READABLE_CALLBACKS: StdinListeners = Mutex::new(Vec::new());
 /// A `Vec` keyed like DATA/READABLE_CALLBACKS, fired in registration order.
 static STDIN_END_CALLBACKS: StdinListeners = Mutex::new(Vec::new());
 
-pub(crate) use perry_runtime::os::{remove_fired_once, StdinListener, StdinListeners};
+pub(crate) use perry_runtime::os::{StdinListener, StdinListeners, remove_fired_once};
 
 /// True while at least one `process.stdin.on("readable", …)` listener is
 /// registered — Node's paused ("pull") mode, where bytes are buffered until the
@@ -709,11 +709,7 @@ fn raw_ptr_from_value(value: f64) -> Option<i64> {
         return None;
     }
     let raw = js.as_pointer::<u8>() as i64;
-    if raw >= 0x10000 {
-        Some(raw)
-    } else {
-        None
-    }
+    if raw >= 0x10000 { Some(raw) } else { None }
 }
 
 fn key_ptr(key: &[u8]) -> *mut StringHeader {

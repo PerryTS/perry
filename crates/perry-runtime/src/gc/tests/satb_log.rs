@@ -2,7 +2,7 @@
 //! full cycle marks, and the log keeps an object whose last snapshot path is
 //! cut after the mark passed its new holder (the lost-object case).
 
-use super::super::barrier::satb::{satb_logged_for_tests, SATB_LOG_SABOTAGED};
+use super::super::barrier::satb::{SATB_LOG_SABOTAGED, satb_logged_for_tests};
 use super::super::*;
 use super::support::*;
 

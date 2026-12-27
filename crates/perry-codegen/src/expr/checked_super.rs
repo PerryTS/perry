@@ -359,7 +359,7 @@ pub(crate) fn spread(
 
 #[cfg(test)]
 mod tests {
-    use crate::{compile_module, CompileOptions};
+    use crate::{CompileOptions, compile_module};
 
     fn ir(params: &str, statements: usize) -> String {
         let parent_body = "parentBody(value);".repeat(statements);

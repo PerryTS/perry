@@ -18,7 +18,7 @@
 //! id, and codegen passes THAT to `js_private_guard` rather than the collided
 //! `class_ids[name]`.
 
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Class, Expr, Function, Module, ModuleInitKind, Stmt};
 

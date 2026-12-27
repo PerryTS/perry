@@ -14,10 +14,10 @@
 
 use super::*;
 use crate::disposable::{
+    CLASS_ID_ASYNC_DISPOSABLE_STACK, CLASS_ID_DISPOSABLE_STACK,
     js_async_disposable_stack_dispose_async, js_async_disposable_stack_use,
     js_disposable_stack_adopt, js_disposable_stack_defer, js_disposable_stack_dispose,
     js_disposable_stack_disposed, js_disposable_stack_move, js_disposable_stack_use,
-    CLASS_ID_ASYNC_DISPOSABLE_STACK, CLASS_ID_DISPOSABLE_STACK,
 };
 
 fn throw_incompatible(proto: &str, method: &str) -> ! {

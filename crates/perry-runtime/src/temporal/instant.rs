@@ -5,10 +5,10 @@
 //! the `epochNanoseconds` getter go through the BigInt marshalling helpers.
 
 use super::dispatch::{self, bigint_from_i128, ok_or_throw, raw_arg, read_bigint_i128, string};
-use super::{alloc_temporal_cell, temporal_value_ref, TemporalValue};
+use super::{TemporalValue, alloc_temporal_cell, temporal_value_ref};
 use crate::value::JSValue;
-use temporal_rs::options::ToStringRoundingOptions;
 use temporal_rs::Instant;
+use temporal_rs::options::ToStringRoundingOptions;
 
 const TYPE_NAME: &str = "Temporal.Instant";
 

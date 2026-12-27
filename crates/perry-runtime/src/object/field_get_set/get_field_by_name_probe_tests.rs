@@ -116,11 +116,13 @@ fn by_name_inherited_and_absent_reads_follow_live_prototypes() {
             ),
             2.0,
         );
-        assert!(js_object_get_field_by_name(
-            rooted_pointer(1) as *const ObjectHeader,
-            rooted_pointer(3) as *const crate::StringHeader,
-        )
-        .is_undefined());
+        assert!(
+            js_object_get_field_by_name(
+                rooted_pointer(1) as *const ObjectHeader,
+                rooted_pointer(3) as *const crate::StringHeader,
+            )
+            .is_undefined()
+        );
     }
     crate::object::js_object_set_field_by_name(
         rooted_pointer(0) as *mut ObjectHeader,

@@ -14,7 +14,7 @@
 //! `shape_is_url_search_params` / `js_is_truthy`, or silently corrupted the
 //! async iteration ("Detected unsettled top-level await").
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Param, Stmt};
 

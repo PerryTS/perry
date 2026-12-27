@@ -35,11 +35,11 @@
 pub(crate) mod for_in_live;
 pub(crate) mod for_in_slot;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::{Expr, ObjectPart};
 
 use crate::lower_conditional::lower_logical;
-use crate::nanbox::{double_literal, TAG_UNDEFINED};
+use crate::nanbox::{TAG_UNDEFINED, double_literal};
 use crate::rooting::{self, Arg, Repr};
 use crate::type_analysis::string_value_is_runtime_guaranteed;
 use crate::types::{DOUBLE, I32, I64, PTR};
@@ -49,10 +49,10 @@ pub(super) mod array_callback_loop;
 
 use super::math_simple::{is_static_number_key_map, is_static_string_key_map};
 use super::{
-    emit_string_literal_global, lower_expr, lower_js_args_array, nanbox_pointer_inline,
+    FnCtx, emit_string_literal_global, lower_expr, lower_js_args_array, nanbox_pointer_inline,
     nanbox_string_result, record_collection_number_key_fallback,
     record_collection_number_key_selected, record_collection_string_key_fallback,
-    record_collection_string_key_selected, unbox_str_handle, unbox_to_i64, FnCtx,
+    record_collection_string_key_selected, unbox_str_handle, unbox_to_i64,
 };
 
 /// Emit one immortal identity slot for a regex optimization site.

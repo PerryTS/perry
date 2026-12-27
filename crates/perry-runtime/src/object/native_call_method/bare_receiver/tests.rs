@@ -19,8 +19,8 @@
 //! recovery makes.
 
 use super::*;
-use crate::gc::{GcHeader, GC_FLAG_FORWARDED, GC_HEADER_SIZE};
-use crate::value::{JSValue, BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
+use crate::gc::{GC_FLAG_FORWARDED, GC_HEADER_SIZE, GcHeader};
+use crate::value::{BIGINT_TAG, JSValue, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
 
 /// Encode `addr` the way a managed pointer looks when it was never NaN-boxed:
 /// the raw address, top 16 bits zero. This is the shape

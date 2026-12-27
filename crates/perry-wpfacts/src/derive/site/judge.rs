@@ -109,7 +109,7 @@ pub(in crate::derive) fn judge(
                 Verdict::NativeMember,
                 true,
                 FxHashMap::default(),
-            )
+            );
         }
         Err(why) => why,
     };
@@ -465,7 +465,14 @@ pub(in crate::derive) fn judge(
                                 "WHY_ARM @{} {} .{key} read: row={:?} unwritten={unwritten} fixed={} absent_key={} own_or_absent={}",
                                 s.byte_offset,
                                 m.tok_name(t),
-                                row.map(|f| (f.writers_ctor, f.writers_post, f.definite, f.declared, f.data_field, tf.birth_keys.contains(&f.key))),
+                                row.map(|f| (
+                                    f.writers_ctor,
+                                    f.writers_post,
+                                    f.definite,
+                                    f.declared,
+                                    f.data_field,
+                                    tf.birth_keys.contains(&f.key)
+                                )),
                                 tf.fixed_layout,
                                 absent_key(m, t, key, s.key),
                                 own_data_or_absent(m, tf, t, key, s.key)
@@ -484,7 +491,25 @@ pub(in crate::derive) fn judge(
                             }
                             for (w, k) in m.any_writers.get(tm).iter().flat_map(|w| w.post.iter()) {
                                 if m.any_store_may_name(*tm, *w, *k, s.key) {
-                                    eprintln!("WHY_ARM_W @{} any post {} fn={} m={} loop={:?} key={:?} shape={:?}", s.byte_offset, m.stores.get(*w as usize).map_or("?", |x| x.desc.as_str()), m.stores.get(*w as usize).and_then(|x| m.funcs.get(x.func as usize)).map_or("?", |f| f.name.as_str()), m.stores.get(*w as usize).map_or(0, |x| x.module), m.stores.get(*w as usize).map(|x| x.in_loop), k, match k { crate::model::Key::Any(i) => m.key_shapes.get(*i as usize).map(|x| (x.globs.clone(), x.free.len())), _ => None });
+                                    eprintln!(
+                                        "WHY_ARM_W @{} any post {} fn={} m={} loop={:?} key={:?} shape={:?}",
+                                        s.byte_offset,
+                                        m.stores.get(*w as usize).map_or("?", |x| x.desc.as_str()),
+                                        m.stores
+                                            .get(*w as usize)
+                                            .and_then(|x| m.funcs.get(x.func as usize))
+                                            .map_or("?", |f| f.name.as_str()),
+                                        m.stores.get(*w as usize).map_or(0, |x| x.module),
+                                        m.stores.get(*w as usize).map(|x| x.in_loop),
+                                        k,
+                                        match k {
+                                            crate::model::Key::Any(i) => m
+                                                .key_shapes
+                                                .get(*i as usize)
+                                                .map(|x| (x.globs.clone(), x.free.len())),
+                                            _ => None,
+                                        }
+                                    );
                                 }
                             }
                         }
@@ -850,11 +875,7 @@ pub(in crate::derive) fn judge(
                 Ok(t) => {
                     let one = t.len() == 1 && one_object_receiver(&receivers);
                     targets = t;
-                    if one {
-                        Verdict::T0Mono
-                    } else {
-                        Verdict::T0Set
-                    }
+                    if one { Verdict::T0Mono } else { Verdict::T0Set }
                 }
                 Err(why) => Verdict::No(why),
             }

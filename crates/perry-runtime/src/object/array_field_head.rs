@@ -7,8 +7,8 @@
 //! code or throws, a property that by now holds anything else keeps it, and a
 //! holder that is no ordinary object keeps the stub.
 
-use super::field_get_set::{private_field_of, private_namespace_bytes};
 use super::ObjectHeader;
+use super::field_get_set::{private_field_of, private_namespace_bytes};
 use crate::value::{JSValue, POINTER_MASK};
 
 /// The object `holder` names: a live ordinary cell, else `None` (a primitive,

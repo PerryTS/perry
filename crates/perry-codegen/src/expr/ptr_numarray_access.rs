@@ -18,7 +18,7 @@ use crate::native_value::{
 use crate::rooting;
 use crate::types::{DOUBLE, I1, I32, I64};
 
-use super::{lower_expr, lower_expr_as_i32, raw_f64_layout_fact, FnCtx};
+use super::{FnCtx, lower_expr, lower_expr_as_i32, raw_f64_layout_fact};
 
 /// Repsel Phase 4a.3: per-site in-bounds proof for a `Ptr<NumArray>` local —
 /// the index's integer range is `[0, max]` with `max <` the static allocation
