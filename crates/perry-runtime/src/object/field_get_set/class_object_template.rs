@@ -1110,8 +1110,12 @@ pub(crate) unsafe fn record_prototype_template(
         let fill = if slot == 0 && is(b"constructor") && bits == owner {
             ProtoFill::Constructor
         } else if let Some(member) = members.iter().find(|m| !m.accessor && is(&m.name)) {
+            // Each evaluation names its computed members, so no other one is
+            // born with this key.
             let Some(code) = member.at.method_index().and_then(|index| {
-                super::super::class_registry::class_method_entry_at(class_id, index)
+                super::super::class_registry::declarations::class_method_decl_at(class_id, index)
+                    .filter(|decl| !decl.name.is_null() && !decl.entry.is_null())
+                    .map(|decl| decl.entry as usize)
             }) else {
                 return;
             };

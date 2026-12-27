@@ -113,6 +113,34 @@ pub(crate) fn is_instance_of_first_evaluation(this: f64, class_id: u32) -> bool 
     false
 }
 
+/// [`is_instance_of_first_evaluation`], also for an object of no class of its
+/// own that inherits from that evaluation's prototype: a base constructor
+/// returned it.
+pub(crate) fn inherits_first_evaluation(this: f64, class_id: u32) -> bool {
+    if is_instance_of_first_evaluation(this, class_id) {
+        return true;
+    }
+    let first = crate::object::class_value::class_decl_prototype_link(class_id);
+    let mut value = crate::value::JSValue::from_bits(this.to_bits());
+    for _ in 0..32 {
+        let object = value.as_pointer::<ObjectHeader>();
+        if first.is_null()
+            || !value.is_pointer()
+            || object.is_null()
+            || unsafe { !crate::object::object_is_shaped(object) }
+        {
+            return false;
+        }
+        if object == first.cast_const() {
+            return true;
+        }
+        value = crate::value::JSValue::from_bits(unsafe {
+            crate::object::shapes::object_prototype_word(object)
+        });
+    }
+    false
+}
+
 /// Codegen FFI: does the running call of a method of `class_id` on `this` read
 /// its captures from the evaluation it named?
 #[unsafe(no_mangle)]
@@ -168,13 +196,14 @@ pub(crate) fn call_at_home(home: f64, code: usize, this: f64, run: impl FnOnce(f
             return run(this);
         };
         enter_borrowed_method(class_id, code, None, this);
-        match crate::object::private_evaluation_brand_value(this) {
-            Some(_) => {
-                let first = crate::object::class_constructor_ref_value(class_id);
-                note_borrowed_receiver(this, first);
-                first
-            }
-            None => undefined,
+        if crate::object::private_evaluation_brand_value(this).is_some()
+            || !is_instance_of_first_evaluation(this, class_id)
+        {
+            let first = crate::object::class_constructor_ref_value(class_id);
+            note_borrowed_receiver(this, first);
+            first
+        } else {
+            undefined
         }
     };
     let depth = crate::object::derived_super_binding_len();

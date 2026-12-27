@@ -55,7 +55,7 @@ pub(crate) fn static_private_owner_current() -> Option<f64> {
 /// instance receiver of its own, so on an instance the owner is of a caller.
 pub(crate) fn static_private_owner_for(receiver: f64, class_id: u32) -> Option<f64> {
     static_private_owner_current().filter(|_| {
-        !super::class_registry::borrowed_method::is_instance_of_first_evaluation(receiver, class_id)
+        !super::class_registry::borrowed_method::inherits_first_evaluation(receiver, class_id)
     })
 }
 
@@ -740,15 +740,18 @@ fn method_entry_brand(class_id: u32, this: f64, home: f64) -> f64 {
         return home;
     }
     let recorded = super::private_evaluation_brand_value(this);
-    match recorded {
-        // A method of the template's first evaluation, called on an
-        // instance another evaluation of the template built: its own
-        // class value is its home, not the receiver's evaluation.
-        Some(_) if super::class_method_home_id(home) == Some(class_id) => {
-            super::class_constructor_ref_value(class_id)
-        }
-        _ => recorded.unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED)),
+    // A method of the template's first evaluation has its own class value for
+    // home, not the receiver's evaluation. Only that evaluation's instances,
+    // which carry no brand, answer for it.
+    if super::class_method_home_id(home) == Some(class_id)
+        && (recorded.is_some()
+            || !super::class_registry::borrowed_method::is_instance_of_first_evaluation(
+                this, class_id,
+            ))
+    {
+        return super::class_constructor_ref_value(class_id);
     }
+    recorded.unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
 #[cfg(feature = "keepalive-anchors")]

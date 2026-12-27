@@ -569,6 +569,18 @@ pub(crate) fn static_lexical_brand_push(mark: usize, value: f64, this: f64, clas
     push_lexical_brand(mark, value, [this.to_bits(), 1]);
 }
 
+/// `super()` returned another object: the constructor that runs on `this` goes
+/// on with `replacement`.
+pub(crate) fn private_lexical_brand_rebind(this: f64, replacement: f64) {
+    PRIVATE_LEXICAL_BRAND_STACK.with(|stack| {
+        if let Some([_, receiver, _]) = stack.borrow_mut().last_mut() {
+            if *receiver == this.to_bits() {
+                *receiver = replacement.to_bits();
+            }
+        }
+    });
+}
+
 #[inline]
 fn push_lexical_brand(mark: usize, value: f64, [receiver, entered]: [u64; 2]) {
     let entry = [value.to_bits(), receiver, entered];
@@ -664,7 +676,7 @@ fn running_evaluation(declaring_class_id: u32, this: Option<f64>) -> Option<u64>
         receiver != 0
             && receiver != this.to_bits()
             && (private_evaluation_brand(this, declaring_class_id).is_some()
-                || super::super::class_registry::borrowed_method::is_instance_of_first_evaluation(
+                || super::super::class_registry::borrowed_method::inherits_first_evaluation(
                     this,
                     declaring_class_id,
                 ))

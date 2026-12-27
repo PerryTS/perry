@@ -133,6 +133,7 @@ fn collect(
             .chain(class.static_methods.iter())
             .chain(class.getters.iter().map(|(_, f)| f))
             .chain(class.setters.iter().map(|(_, f)| f))
+            .chain(class.computed_members.iter().map(|m| &m.function))
         {
             visit_body(&f.body, &mut out, on_expr);
         }
