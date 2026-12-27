@@ -698,7 +698,6 @@ pub fn transform_generator_function_with_extra_captures(
         .iter()
         .map(|(id, _, _)| *id)
         .filter(|id| decl_facts.tdz.contains(id))
-        .filter(|id| !fixed_state || shared_with_user.contains(id))
         .collect();
     for state in &mut states {
         strip_tdz_preallocs_in_stmts(&mut state.body, &tdz_hoisted_ids);
@@ -920,7 +919,9 @@ pub fn transform_generator_function_with_extra_captures(
     prealloc_ids.sort();
     prealloc_ids.dedup();
     if fixed_state {
-        prealloc_ids.retain(|id| shared_with_user.contains(id));
+        // A record slot starts as `undefined` and its reads are unchecked, so
+        // a binding with a dead zone needs a cell too.
+        prealloc_ids.retain(|id| shared_with_user.contains(id) || tdz_hoisted_ids.contains(id));
     }
     // The activation's TDZ-seeded cells (`tdz_hoisted`, see the state-body
     // rewrite above) are allocated by their own statement below.
