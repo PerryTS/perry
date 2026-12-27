@@ -79,7 +79,11 @@ unsafe fn object_from_entries_source(
         throw_from_entries_not_iterable(entries_value);
     }
 
-    if gc_type == Some(crate::gc::GC_TYPE_MAP) {
+    // Only a Map that reads `%Map.prototype%`'s `@@iterator` is its entries.
+    if gc_type == Some(crate::gc::GC_TYPE_MAP)
+        && crate::object::map_set_subclass::plain_collection_default_iteration(entries_value)
+            .is_some()
+    {
         return entries(crate::map::js_map_entries(
             raw as *const crate::map::MapHeader,
         ));

@@ -24,9 +24,9 @@ crates/perry-codegen/src/collectors/hir_facts.rs	2595
 # Representation-aware expression dispatch; further decomposition is tracked in #1435.
 crates/perry-codegen/src/expr/mod.rs	2906
 # Representation-aware map core; further decomposition is tracked in #1435.
-crates/perry-runtime/src/map.rs	3065
+crates/perry-runtime/src/map.rs	3066
 # Representation-aware set core; further decomposition is tracked in #1435.
-crates/perry-runtime/src/set.rs	2112
+crates/perry-runtime/src/set.rs	2113
 # Representation feedback core; further decomposition is tracked in #1435.
 crates/perry-runtime/src/typed_feedback.rs	2437
 # Snapshot census runner (instr-only, #13935); split after #14259 lands (snap census owner).

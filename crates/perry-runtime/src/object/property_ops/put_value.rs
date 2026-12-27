@@ -1080,6 +1080,12 @@ fn object_array_numeric_write_slots(
     receiver_start: u32,
     receiver_end: u32,
 ) -> Option<[u16; 4]> {
+    // SATB: the call-free clone stores numbers with no barrier, and a slot it
+    // overwrites may hold a reference. While a cycle marks, the ordinary loop
+    // (whose stores log) runs instead. The clone has no collection point.
+    if crate::gc::satb_marking() {
+        return None;
+    }
     // Reuse the process gate js_gc_init disables for typed-feedback tracing,
     // typed-layout verification, and the explicit inline-field escape hatch.
     // This loop bypasses the same observations/checks as the class-field

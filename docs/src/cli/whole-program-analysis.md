@@ -8,7 +8,7 @@ the compiler can replace a property lookup with a direct load.
 
 | Compile option | What happens |
 | --- | --- |
-| `--facts production` (default) | Perry uses the analysis only if it finishes within the budget (default: no budget). |
+| `--facts production` (default) | Perry uses the analysis only if it finishes within the budget (default: no budget) and the [memory limit](#the-memory-limit). |
 | `--facts dev` | Run without a budget and stop at the first unknown value. |
 | `--facts off` | Skip analysis entirely. You can also set `PERRY_PROGRAM_FACTS=0`. |
 
@@ -47,6 +47,39 @@ PERRY_FACTS_MAX_WORK=0 perry compile app.ts -o app
 Set `PERRY_FACTS_REPORT=1` to see how much work the analysis used and
 how long it took.
 
+## The memory limit
+
+The analysis of a few programs needs more memory than the computer has. So
+Perry stops it once the compiler holds **half of the computer's memory** (or
+of the container's, where a container or control group sets a limit), and
+builds the program without it. The build succeeds; the program is complete
+and correct, but runs slower. The warning on stderr says so:
+
+```text
+warning: perry stopped the whole-program analysis: it needed more than 8 GB of memory of the 16 GB this build can use. The program is complete and correct, but runs slower.
+  To let the analysis finish, give it more memory: --facts-memory <GB> (or unlimited). To save its time, skip it: --facts off.
+```
+
+In a container or a CI job with a memory limit, half of **that limit**
+counts, however much memory the computer has: with 4 GB the analysis stops
+at 2 GB. Give the job more memory, or set the limit yourself.
+
+Set another limit in gigabytes with `--facts-memory` or
+`PERRY_FACTS_MAX_MEMORY`; the option takes precedence, and zero means
+unlimited. The budget is a separate limit: `--facts-budget unlimited` does
+not lift this one.
+
+```bash
+perry compile app.ts -o app --facts-memory 12
+perry compile app.ts -o app --facts-memory unlimited
+```
+
+The next build of the same source with the same options and limit skips the
+analysis at once and says so. An edit, another option or another limit makes
+Perry try again.
+
+On a terminal, Perry prints a line every minute while the analysis runs.
+
 ## Finding unknown values in the compiler
 
 Use dev mode to locate the first value that Perry cannot determine.
@@ -62,8 +95,8 @@ perry compile app.ts --facts dev --facts-list-unknown
 
 The second command stops at the third unknown. The last lists all unknown
 values in discovery order and continues compiling. These options bypass
-the build cache and run without work, size or time limits. Omit
-`--facts-budget` in dev mode.
+the build cache and run without work, size, time or memory limits. Omit
+`--facts-budget` and `--facts-memory` in dev mode.
 
 The environment equivalents are `PERRY_FACTS_MODE=dev`,
 `PERRY_FACTS_STOP_AT_UNKNOWN=3` and `PERRY_FACTS_UNKNOWN_SEEDS=1`. They are

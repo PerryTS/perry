@@ -1276,6 +1276,7 @@ fn aliased_native_imports_canonicalize_class_heritage() {
 }
 
 mod ambient_declare;
+mod for_head_targets;
 mod unresolved_new_global;
 
 mod global_this_new_shadowed;

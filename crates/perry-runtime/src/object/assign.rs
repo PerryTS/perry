@@ -1030,10 +1030,11 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     // The source is already a readable receiver at this boundary (the paths
     // below inspect its header and payload). Its own Symbol magic word rules
     // out ordinary objects before the allocator admission needed by Symbols.
-    // Byte views have their own property surface. Use the existing
+    // A typed array of any kind, a Buffer, an ArrayBuffer and a DataView keep
+    // their elements and named properties outside an ObjectHeader. Use the
     // descriptor-driven copy, including symbols and accessors, instead of
     // a second string-only loop with a raw source address across stores.
-    if crate::buffer::is_registered_buffer(src_raw) {
+    if crate::buffer::header::is_owned_byte_cell(src_raw) {
         let scope = crate::gc::RuntimeHandleScope::new();
         let target = scope.root_nanbox_f64(target_f64);
         object_assign_enumerated_source(

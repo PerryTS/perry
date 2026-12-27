@@ -358,6 +358,10 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
         "# store-relays made={} uses={}",
         m.store_relay_made, m.store_relay_uses
     ));
+    v.push(format!(
+        "# load-relays made={} uses={}",
+        m.load_relay_made, m.load_relay_uses
+    ));
     // NATIVE-SITE: nodes the widened builtin runs share, and those of a run.
     let shared = m.nodes.iter().filter(|n| n.native_shared());
     let framed = shared.clone().filter(|n| n.frame != 0).count();

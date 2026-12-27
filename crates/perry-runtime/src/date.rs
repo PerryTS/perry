@@ -139,6 +139,12 @@ pub extern "C" fn js_date_new_from_value(value: f64) -> f64 {
         // `new Date(anotherDate)` copies the source's time value (and would
         // otherwise read the pointer bits as a bogus timestamp).
         date_cell_timestamp(value)
+    } else if let Some(primitive) =
+        unsafe { crate::value::to_string_array::array_to_primitive(value, 0, false) }
+    {
+        // ToPrimitive comes first (21.4.2.1 step 4.b): an array whose text
+        // is a date is parsed, as its string is.
+        return js_date_new_from_value(primitive);
     } else {
         // Any other value → ToNumber timestamp. Booleans/null coerce
         // numerically, objects run a single valueOf, and Symbol/BigInt throw
@@ -559,6 +565,11 @@ fn jsvalue_to_number(v: f64) -> f64 {
             }
             if is_date_value(v) {
                 return date_cell_timestamp(v);
+            }
+            if let Some(primitive) =
+                unsafe { crate::value::to_string_array::array_to_primitive(v, 1, false) }
+            {
+                return jsvalue_to_number(primitive);
             }
             match unsafe { crate::value::ordinary_to_primitive_number_for_add(v) } {
                 crate::value::OrdinaryToPrimitiveOutcome::Primitive(p) => jsvalue_to_number(p),

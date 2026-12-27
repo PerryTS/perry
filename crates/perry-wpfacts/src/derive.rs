@@ -79,6 +79,9 @@ pub(crate) fn derive(
         if !m.tmpls[tm as usize].kind.is_fact_unit() {
             continue;
         }
+        if m.stopped() {
+            break;
+        }
         // Another unit's class: the facts its defining unit published; what
         // this unit does beyond the contract is its census report (§11.3).
         if let Some(f) = m.foreign.get(&tm) {

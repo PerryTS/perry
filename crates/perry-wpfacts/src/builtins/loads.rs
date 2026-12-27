@@ -2693,11 +2693,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 }
             },
             Some("prototype") => {
-                let tm = m.fn_inst_template(f);
-                let p = m.tok(TokKind::Proto(tm));
-                let a = m.atom("prototype");
-                let fl = m.field_r(t, a);
-                m.add_tok(fl, p);
+                m.fn_birth_prototype(t, f);
             }
             Some("name") => m.add_prim(dst, prim::STR),
             Some("length") => m.add_prim(dst, prim::NUM),
@@ -2709,7 +2705,19 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 let Key::Named(a) = key else { unreachable!() };
                 function_chain_load(m, t, a, dst);
             }
-            None => m.add_prim(dst, prim::UNDEF),
+            None => {
+                m.add_prim(dst, prim::UNDEF);
+                // R-FN-CTOR: a computed key of a known shape that may name
+                // `prototype` (a key `Object.getOwnPropertyNames` lists)
+                // reads the object F was made with, a field like any other.
+                // An unknown String names none (premise P-PROTOKEY).
+                if !matches!(key, Key::Any(0))
+                    && m.makes_constructor(f)
+                    && m.key_may_name_str(key, "prototype")
+                {
+                    m.fn_birth_prototype(t, f);
+                }
+            }
         },
         TokKind::ClassObj(_) => match name.as_deref() {
             Some("constructor") => {

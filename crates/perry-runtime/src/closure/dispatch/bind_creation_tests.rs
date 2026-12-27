@@ -38,6 +38,32 @@ fn ordinary_object_receiver_uses_compact_birth() {
     }
 }
 
+/// A callable Proxy binds as a function does: the bound function holds the
+/// Proxy, the receiver and the arguments, and its call goes through the Proxy.
+#[test]
+fn a_proxy_of_a_function_binds_its_receiver_and_arguments() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _trigger = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let target = js_closure_alloc(&COMPILED, 0);
+    let handler = crate::object::js_object_alloc(0, 0);
+    let proxy = crate::proxy::js_proxy_new(
+        crate::value::js_nanbox_pointer(target as i64),
+        crate::value::js_nanbox_pointer(handler as i64),
+    );
+    let args = [4.0, 5.0];
+    let bound = unsafe { js_function_bind(proxy, args.as_ptr(), args.len()) };
+    assert_ne!(bound.to_bits(), proxy.to_bits());
+    let called = unsafe {
+        native_call_value_this(
+            bound,
+            crate::closure::JsThis::from_f64(100.0),
+            std::ptr::null(),
+            0,
+        )
+    };
+    assert_eq!(called, 9.0);
+}
+
 #[test]
 fn immutable_bind_birth_has_three_slots_and_no_metadata_bag() {
     // Production initializes the agent at js_gc_init, before closure births.

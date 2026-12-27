@@ -264,6 +264,9 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies) {
         }
     }
     while let Some(d) = work.pop() {
+        if m.stopped() {
+            return;
+        }
         for s in preds.of(d) {
             let node = &mut m.nodes[s as usize];
             if !node.int_demand() {

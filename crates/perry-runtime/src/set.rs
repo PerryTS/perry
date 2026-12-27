@@ -801,6 +801,8 @@ static KEEP_SET_COMPACTION_EPOCH: extern "C" fn(f64) -> f64 = js_set_compaction_
 unsafe fn compact_set_elements(set: *mut SetHeader) {
     let used = (*set).used as usize;
     let elements = elements_ptr_mut(set);
+    // SATB: live elements move down over tombstones and `used` shrinks; log the old words first.
+    crate::gc::satb_log_range(elements as *const u64, used);
     let mut out = 0usize;
     // The raw indices squeezed out, for the cursors that were walking them.
     let mut removed: Vec<u32> = Vec::with_capacity(used.saturating_sub((*set).size as usize));

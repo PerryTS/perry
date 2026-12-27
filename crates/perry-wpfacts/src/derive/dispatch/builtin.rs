@@ -106,6 +106,7 @@ fn quiet_arrays(g: &Gen<'_>) -> std::collections::HashSet<(At, String)> {
                     && node.pts.to_sorted().iter().all(|t| {
                         !m.hard.contains_key(t)
                             && !m.super_relink.contains(t)
+                            && m.birth_proto_kept(*t)
                             && m.tmpl_of(*t)
                                 .is_some_and(|tm| !m.record_arrays.contains_key(&tm))
                     })

@@ -318,6 +318,8 @@ pub(crate) unsafe fn ensure_key_attrs_slot(arr: *mut ArrayHeader) -> *mut ArrayH
         // inside its own allocation; `finish_array_dense_move_layout` below
         // translates the old array's dirty-page coverage or replays the
         // barriers for the moved survivors.
+        // SATB: the dense prefix moves up one slot; log the old words first.
+        crate::gc::satb_log_range(elems as *const u64, dense);
         std::ptr::copy(elems, elems.add(1), dense);
         (*arr).capacity -= 1;
         debug_assert_eq!(super::array_front_offset(arr), 1);

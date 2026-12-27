@@ -355,6 +355,7 @@ fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: No
         site,
         reason: r,
         accessor: false,
+        annexb: false,
         desc,
     });
     for n in [o, k, get, set] {
