@@ -63,7 +63,7 @@ impl RootWord {
 #[inline]
 pub(super) fn decode_root_word(bits: u64) -> Option<RootWord> {
     let tag = bits & TAG_MASK;
-    if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+    if crate::value::is_heap_ref_bits(bits) {
         let payload = bits & POINTER_MASK;
         // arm64_32 (ILP32 — watchOS): a real heap pointer fits in 32 bits, so
         // `payload as usize` is lossless only when the high 16 payload bits
@@ -412,7 +412,7 @@ pub(super) fn decode_nanboxed_root_word(bits: u64) -> Option<RootWord> {
 #[inline]
 fn decode_tagged_root_word(bits: u64) -> Option<RootWord> {
     match bits & TAG_MASK {
-        POINTER_TAG | STRING_TAG | BIGINT_TAG => {
+        _ if crate::value::is_heap_ref_bits(bits) => {
             let payload = bits & POINTER_MASK;
             #[cfg(not(target_pointer_width = "64"))]
             if payload > usize::MAX as u64 {

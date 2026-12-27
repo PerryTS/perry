@@ -128,8 +128,7 @@ pub extern "C" fn js_date_new_from_timestamp(timestamp: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_date_new_from_value(value: f64) -> f64 {
     let bits = value.to_bits();
-    let tag = (bits >> 48) & 0xFFFF;
-    let result = if tag == 0x7FFF || tag == 0x7FF9 {
+    let result = if crate::value::is_string_bits(bits) {
         // NaN-boxed string, heap or inline SSO (#11519) — parse its bytes.
         crate::string::with_string_value_bytes(value, |bytes| match std::str::from_utf8(bytes) {
             Ok(s) => parse_date_string(s),
@@ -522,7 +521,7 @@ fn jsvalue_to_number(v: f64) -> f64 {
     let bits = v.to_bits();
     let tag = (bits >> 48) & 0xFFFF;
     match tag {
-        0x7FFF | 0x7FF9 => {
+        _ if crate::value::is_string_bits(bits) => {
             // NaN-boxed string, heap or inline SSO (#11519).
             crate::string::with_string_value_bytes(v, |bytes| match std::str::from_utf8(bytes) {
                 Ok(s) => {

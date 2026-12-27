@@ -1188,7 +1188,7 @@ fn append_chain_all_heap_strings<const MAX_PARTS: usize>(
 
     for i in 0..n {
         let bits = unsafe { *parts.add(i) }.to_bits();
-        if bits >> 48 != 0x7FFF {
+        if !crate::value::is_heap_string_bits(bits) {
             return js_string_concat_chain(parts, n as i32);
         }
         let piece = (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
@@ -1342,7 +1342,7 @@ fn concat_chain_all_heap_strings_no_collect<const MAX_PARTS: usize>(
     // STRING_TAG = 0x7FFF; `is_valid_string_ptr` is a range test, no deref.
     for i in 0..n {
         let bits = unsafe { *parts.add(i) }.to_bits();
-        if bits >> 48 != 0x7FFF {
+        if !crate::value::is_heap_string_bits(bits) {
             return None;
         }
         let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
@@ -1400,7 +1400,7 @@ fn concat_chain_primitives<const MAX_PARTS: usize>(
     for i in 0..n {
         let bits = unsafe { *parts.add(i) }.to_bits();
         let value = crate::value::JSValue::from_bits(bits);
-        if bits >> 48 == 0x7FFF {
+        if crate::value::is_heap_string_bits(bits) {
             if !is_valid_string_ptr((bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader) {
                 return None;
             }
@@ -1419,7 +1419,7 @@ fn concat_chain_primitives<const MAX_PARTS: usize>(
     for i in 0..n {
         let raw = unsafe { *parts.add(i) };
         let value = crate::value::JSValue::from_bits(raw.to_bits());
-        let (blen, u16len) = if raw.to_bits() >> 48 == 0x7FFF {
+        let (blen, u16len) = if crate::value::is_heap_string_bits(raw.to_bits()) {
             let ptr = (raw.to_bits() & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
             let blen = unsafe { (*ptr).byte_len };
             // Empty operands contribute neither bytes nor provenance flags,
@@ -1507,7 +1507,7 @@ fn concat_primitive_rooted_copy<const MAX_PARTS: usize>(
     let mut handles = [None; MAX_PARTS];
     for i in 0..n {
         let bits = unsafe { *parts.add(i) }.to_bits();
-        if bits >> 48 == 0x7FFF && piece_lens[i] != 0 {
+        if crate::value::is_heap_string_bits(bits) && piece_lens[i] != 0 {
             handles[i] =
                 Some(scope.root_string_ptr((bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader));
         }
@@ -1573,10 +1573,9 @@ fn concat_chain_sized<const MAX_PARTS: usize>(parts: *const f64, n: usize) -> *m
     for i in 0..n {
         let value = unsafe { *parts.add(i) };
         let bits = value.to_bits();
-        let tag = bits >> 48;
 
         // STRING_TAG = 0x7FFF — heap string pointer in lower 48 bits.
-        if tag == 0x7FFF {
+        if crate::value::is_heap_string_bits(bits) {
             let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
             if is_valid_string_ptr(ptr) {
                 let blen = unsafe { (*ptr).byte_len };
@@ -1596,7 +1595,7 @@ fn concat_chain_sized<const MAX_PARTS: usize>(parts: *const f64, n: usize) -> *m
 
         // SHORT_STRING_TAG = 0x7FF9 — payload encoded inline. Materialize
         // through the slow path (rare in hot loops).
-        if tag == 0x7FF9 {
+        if crate::value::is_short_string_bits(bits) {
             let s = crate::value::js_jsvalue_to_string(value);
             if is_valid_string_ptr(s) {
                 let blen = unsafe { (*s).byte_len };

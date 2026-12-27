@@ -224,9 +224,6 @@ pub(crate) unsafe fn params_from_array(
         const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
         const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
         const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-        const STRING_TAG: u64 = 0x7FFF;
-
-        let top16 = bits >> 48;
 
         if bits == TAG_NULL || bits == TAG_UNDEFINED {
             params.push(Box::new(rusqlite::types::Null));
@@ -234,7 +231,7 @@ pub(crate) unsafe fn params_from_array(
             params.push(Box::new(1i64));
         } else if bits == TAG_FALSE {
             params.push(Box::new(0i64));
-        } else if top16 == STRING_TAG {
+        } else if perry_runtime::value::is_heap_string_bits(bits) {
             // String: extract pointer
             let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
             if let Some(s) = string_from_header(ptr) {

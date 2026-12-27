@@ -258,7 +258,7 @@ pub(crate) fn get_field_miss(obj: *const ObjectHeader, key: *const crate::String
     let mut key = key;
     if !key.is_null() {
         let obj_bits = obj as u64;
-        if (obj_bits & crate::value::TAG_MASK) == crate::value::SHORT_STRING_TAG {
+        if crate::value::is_short_string_bits(obj_bits) {
             let v = js_object_get_field_by_name(obj, key);
             return f64::from_bits(v.bits());
         }

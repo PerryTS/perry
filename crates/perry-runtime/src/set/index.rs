@@ -172,11 +172,11 @@ fn hash_value(value: f64, insert: bool) -> Option<u32> {
 #[inline(always)]
 fn string_hash(bits: u64) -> Option<u32> {
     use crate::codegen_abi::{set_string_index_hash, string_content_hash};
-    let hash = if bits >> 48 == crate::value::SHORT_STRING_TAG >> 48 {
-        let len = ((bits & crate::value::SHORT_STRING_LEN_MASK)
-            >> crate::value::SHORT_STRING_LEN_SHIFT) as usize;
-        let bytes = (bits & crate::value::SHORT_STRING_DATA_MASK).to_le_bytes();
-        string_content_hash(&bytes[..len.min(crate::value::SHORT_STRING_MAX_LEN)])
+    let hash = if crate::value::is_short_string_bits(bits) {
+        let (len, data) = crate::value::short_string_parts(bits);
+        string_content_hash(
+            &data.to_le_bytes()[..(len as usize).min(crate::value::SHORT_STRING_MAX_LEN)],
+        )
     } else {
         let ptr = extract_string_ptr_from_value(bits);
         if crate::value::addr_class::is_handle_band(ptr as usize) {

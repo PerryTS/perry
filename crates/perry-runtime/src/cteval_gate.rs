@@ -20,7 +20,7 @@
 
 use std::sync::atomic::Ordering;
 
-use crate::value::{POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
+use crate::value::{POINTER_MASK, POINTER_TAG};
 
 /// Info addresses of the builtins declared pure, sorted.
 static DECLARED: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
@@ -123,7 +123,7 @@ unsafe fn check_name(entry: &str, recv: f64, name: &[u8]) {
 
 /// [`check_name`] for a key atom: a symbol key trips.
 unsafe fn check_key(entry: &str, recv: f64, key_bits: u64) {
-    if key_bits & TAG_MASK != STRING_TAG {
+    if !crate::value::is_heap_string_bits(key_bits) {
         trip(entry, "a symbol-keyed dispatch".to_owned());
     }
     let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;

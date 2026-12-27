@@ -505,8 +505,8 @@ fn walk_pending_inline(at_birth: bool) {
 /// A census birth claimed `bits` (`perry_life_birth`).
 pub(crate) fn birth(bits: u64) {
     let _ = with(flush);
-    let tag = bits & 0xFFFF_0000_0000_0000;
-    if tag != 0x7FFD_0000_0000_0000 && tag != 0x7FFF_0000_0000_0000 {
+    let value = crate::JSValue::from_bits(bits);
+    if !value.is_pointer() && !value.is_string() {
         let _ = with(|s| s.births_other += 1);
         return;
     }

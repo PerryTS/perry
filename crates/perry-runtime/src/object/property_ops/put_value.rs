@@ -106,7 +106,7 @@ pub extern "C" fn js_put_value_set(
     }
     if target_bits == receiver.to_bits()
         && (target_bits & !POINTER_MASK) == POINTER_TAG
-        && (key_bits & !POINTER_MASK) == crate::value::STRING_TAG
+        && crate::value::is_heap_string_bits(key_bits)
     {
         let obj = (target_bits & POINTER_MASK) as *mut crate::ObjectHeader;
         let key_ptr = (key_bits & POINTER_MASK) as *const crate::StringHeader;
@@ -135,7 +135,7 @@ pub extern "C" fn js_put_value_set(
         let mut refreshed = None;
         if target_bits == receiver.to_bits()
             && (target_bits & !POINTER_MASK) == POINTER_TAG
-            && (key_bits & !POINTER_MASK) == crate::value::STRING_TAG
+            && crate::value::is_heap_string_bits(key_bits)
         {
             if let Some(stored) = unsafe {
                 crate::object::shape_store::try_warm_transition(
@@ -166,7 +166,7 @@ pub extern "C" fn js_put_value_set(
     // ToPropertyKey ran program code) is never the source literal: its
     // converted key `"__proto__"` stops a program compiled under the
     // assumption. A string key is checked by codegen at a computed site.
-    if key.to_bits() & crate::value::TAG_MASK != crate::value::STRING_TAG {
+    if !crate::value::is_heap_string_bits(key.to_bits()) {
         crate::proto_key_guard::armed_check(
             property_key,
             "a computed property key converted to \"__proto__\" in an assignment",
@@ -210,7 +210,7 @@ pub extern "C" fn js_put_value_set(
 
     let (target, property_key, value, receiver) = if target.to_bits() == receiver.to_bits()
         && target.to_bits() & !POINTER_MASK == POINTER_TAG
-        && property_key.to_bits() & !POINTER_MASK == crate::value::STRING_TAG
+        && crate::value::is_heap_string_bits(property_key.to_bits())
     {
         let mut may_move = false;
         if let Some(stored) = unsafe {
@@ -1141,7 +1141,7 @@ fn object_array_numeric_write_slots(
     // accidentally on whether some unrelated site had interned the same name.
     let decode_key = |boxed: f64| -> Option<*const crate::StringHeader> {
         let bits = boxed.to_bits();
-        if (bits & !POINTER_MASK) != crate::value::STRING_TAG {
+        if !crate::value::is_heap_string_bits(bits) {
             return None;
         }
         let ptr = (bits & POINTER_MASK) as *const crate::StringHeader;

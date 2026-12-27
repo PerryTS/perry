@@ -182,6 +182,7 @@ fn heap_string_length(ctx: &mut FnCtx<'_>, value: &str) -> String {
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(value);
     let tag = blk.lshr(I64, &bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_heap = blk.icmp_eq(I64, &tag, STRING_TAG_TOP16_I64);
     let handle = blk.and(I64, &bits, POINTER_MASK_I64);
     let handle = blk.select(I1, &is_heap, I64, &handle, "0");

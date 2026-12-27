@@ -40,7 +40,7 @@ unsafe fn eligible_key(key: *const crate::StringHeader) -> bool {
 #[inline]
 pub(crate) unsafe fn interned_heap_key(key: f64) -> Option<*const crate::StringHeader> {
     let bits = key.to_bits();
-    if bits & !crate::value::POINTER_MASK != crate::value::STRING_TAG {
+    if !crate::value::is_heap_string_bits(bits) {
         return None;
     }
     let ptr = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
@@ -59,7 +59,7 @@ pub(crate) unsafe fn interned_heap_key(key: f64) -> Option<*const crate::StringH
 pub(crate) unsafe fn interned_key_for_store(key: f64) -> Option<*const crate::StringHeader> {
     let bits = key.to_bits();
     let jv = crate::value::JSValue::from_bits(bits);
-    if bits & !crate::value::POINTER_MASK == crate::value::STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let ptr = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
         if eligible_key(ptr) {
             return Some(ptr);

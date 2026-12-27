@@ -160,7 +160,7 @@ unsafe fn trace_heap_rewrite_slots_impl<
                     );
                     break 'visit;
                 }
-                if !proxy_trace_active || (REMEMBER && bits & TAG_MASK == STRING_TAG) {
+                if !proxy_trace_active || (REMEMBER && crate::value::is_heap_string_bits(bits)) {
                     // A source string/shared word cannot invoke an observer, but
                     // its child's descriptor still has the globally active gate.
                     trace_decoded_slot::<REMEMBER, true>(
@@ -260,7 +260,7 @@ unsafe fn trace_heap_rewrite_slots_impl<
                 for i in 0..range.slot_count() {
                     let bits = *range.slot(i);
                     let tag = bits & TAG_MASK;
-                    if tag == POINTER_TAG || tag == STRING_TAG {
+                    if tag == POINTER_TAG || crate::value::is_heap_string_bits(bits) {
                         super::prefetch::prefetch_read(
                             ((bits & POINTER_MASK) as usize).wrapping_sub(GC_HEADER_SIZE),
                         );

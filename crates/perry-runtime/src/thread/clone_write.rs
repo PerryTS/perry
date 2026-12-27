@@ -20,7 +20,7 @@ use super::{
     fs_thread_codec, key_thread_codec, unsupported_transfer_type_name, SerializedValue,
     VIEW_KIND_DATA_VIEW,
 };
-use super::{BIGINT_TAG, INTERNAL_WORD_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
+use super::{BIGINT_TAG, INTERNAL_WORD_TAG, POINTER_MASK, POINTER_TAG, TAG_MASK};
 use super::{TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
 use crate::bigint::{self, BigIntHeader, BIGINT_LIMBS};
 use crate::closure::{real_capture_count, ClosureHeader};
@@ -457,8 +457,7 @@ impl Writer<'_> {
 
     #[optimize(size)]
     unsafe fn slot(&mut self, bits: u64) -> CloneSlot {
-        let tag = bits & TAG_MASK;
-        if tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG {
+        if !crate::value::is_heap_ref_bits(bits) {
             return CloneSlot::inline(bits);
         }
         match self.value(bits) {
@@ -510,7 +509,7 @@ impl Writer<'_> {
         if tag == INTERNAL_WORD_TAG {
             return SerializedValue::Inline(bits);
         }
-        if tag == STRING_TAG {
+        if crate::value::is_heap_string_bits(bits) {
             let ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
             if !crate::value::addr_class::is_above_handle_band(ptr as usize) {
                 return SerializedValue::String(Vec::new());

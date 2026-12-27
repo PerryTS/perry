@@ -405,7 +405,7 @@ pub(crate) unsafe fn build(node: *mut ChainNode, own: &[OwnKey]) -> *const Chain
 /// asking)? Exact: the hash selects, the bytes decide.
 unsafe fn own_key_is_proto(k: &OwnKey) -> bool {
     if k.hash != crate::object::layout_probe::PROTO_KEY_HASH
-        || k.key_bits & crate::value::TAG_MASK != crate::value::STRING_TAG
+        || !crate::value::is_heap_string_bits(k.key_bits)
     {
         return false;
     }

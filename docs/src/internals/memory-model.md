@@ -331,6 +331,7 @@ row of this table once pointed into a `gc.rs` that no longer exists.
 | Topic | File | Symbol to look for |
 |---|---|---|
 | NaN-boxing tags | `crates/perry-runtime/src/value/tags.rs`, `crates/perry-abi/src/lib.rs` | `POINTER_TAG`, `STRING_TAG`, `HANDLE_TAG` |
+| Is it a string, its form, its bytes, its length | `crates/perry-runtime/src/value/string_word.rs` | `is_string_bits`, `str_bytes_from_jsvalue` |
 | `GcHeader`, type/flag constants | `crates/perry-runtime/src/gc/types.rs` | `GcHeader` |
 | `gc_malloc` | `crates/perry-runtime/src/gc/malloc.rs` | `gc_malloc` |
 | Shadow frames (fallback root lowering) | `crates/perry-runtime/src/gc/roots/shadow_stack.rs` | `js_shadow_frame_push` |

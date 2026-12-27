@@ -451,7 +451,7 @@ pub(super) fn lookup_crypto_key(addr: usize) -> Option<CryptoKeyMaterial> {
 /// raw 48-bit pointer. Returns 0 for tagged primitives (undef/null/bool/int).
 pub(super) fn strip_ptr(bits: u64) -> usize {
     let top16 = (bits >> 48) as u16;
-    if top16 == 0x7FFD || top16 == 0x7FFF {
+    if top16 == 0x7FFD || perry_runtime::value::is_heap_string_bits(bits) {
         (bits & POINTER_MASK) as usize
     } else {
         0
@@ -493,9 +493,8 @@ pub(super) unsafe fn reject_unless_bytes(
 /// and TypedArrayHeader (Uint8Array allocated via the typed-array path).
 /// Any other value throws.
 pub(super) unsafe fn bytes_from_jsvalue(bits: u64) -> Vec<u8> {
-    let top16 = (bits >> 48) as u16;
     // Inline SSO short string.
-    if top16 == 0x7FF9 {
+    if perry_runtime::value::is_short_string_bits(bits) {
         // Mirror StringHeader::short_string_to_buf — but we don't have
         // direct access to it here without going through value.rs's
         // private API. Pull the bytes out of the inline payload.
@@ -513,7 +512,7 @@ pub(super) unsafe fn bytes_from_jsvalue(bits: u64) -> Vec<u8> {
     {
         return buffer_payload_copy(raw);
     }
-    if top16 == 0x7FFF {
+    if perry_runtime::value::is_heap_string_bits(bits) {
         let hdr = raw as *const StringHeader;
         let len = (*hdr).byte_len as usize;
         let data = (raw as *const u8).add(std::mem::size_of::<StringHeader>());
@@ -525,14 +524,13 @@ pub(super) unsafe fn bytes_from_jsvalue(bits: u64) -> Vec<u8> {
 /// Coerce a NaN-boxed value to a String. Returns None for non-string
 /// primitives (we want loud failures, not "undefined" → "undefined").
 pub(super) unsafe fn string_from_jsvalue(bits: u64) -> Option<String> {
-    let top16 = (bits >> 48) as u16;
-    if top16 == 0x7FF9 {
+    if perry_runtime::value::is_short_string_bits(bits) {
         let v = JSValue::from_bits(bits);
         let mut buf = [0u8; perry_runtime::value::SHORT_STRING_MAX_LEN];
         let n = v.short_string_to_buf(&mut buf);
         return std::str::from_utf8(&buf[..n]).ok().map(str::to_string);
     }
-    if top16 != 0x7FFF {
+    if !perry_runtime::value::is_heap_string_bits(bits) {
         return None;
     }
     let raw = (bits & POINTER_MASK) as *const StringHeader;
