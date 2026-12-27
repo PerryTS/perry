@@ -521,6 +521,7 @@ mod step_done;
 mod step_reason;
 mod stop_dump_names;
 mod stop_native_report;
+mod key_replay;
 mod load_relay;
 mod store_relay;
 mod storestab1;

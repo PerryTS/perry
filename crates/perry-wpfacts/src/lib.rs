@@ -355,6 +355,9 @@ pub struct Stats {
     pub load_relay_uses: u64,
     /// Of those, by an application that covered a part of its set.
     pub load_relay_part_uses: u64,
+    /// Rule KEY-REPLAY: replays of a computed read's key rule that took the
+    /// key node's kept answer.
+    pub key_replays: u64,
     /// Closure contexts made (design §14.2).
     pub contexts: u64,
     /// Rule REQLIT: summary runs of one Number literal.
@@ -867,6 +870,14 @@ fn generate<'a>(
     ) || std::env::var("PERRY_FACTS_OBS_ALL").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
     g.m.key_object_sabotage = cfg.sabotage.as_deref() == Some("keyobject");
+    g.m.key_replay_sabotage = match cfg.sabotage.as_deref() {
+        Some("keyreplay") => 1,
+        Some("keyreplay-nogeneral") => 2,
+        Some("keyreplay-noroute") => 3,
+        Some("keyreplay-noopen") => 4,
+        Some("keyreplay-stale") => 5,
+        _ => 0,
+    };
     g.m.acc_bfn_sabotage = cfg.sabotage.as_deref() == Some("accbfn");
     g.m.groups_arg_sabotage = cfg.sabotage.as_deref() == Some("groupsarg");
     g.m.args_iterator_sabotage = cfg.sabotage.as_deref() == Some("argsiterator");
@@ -2020,6 +2031,7 @@ fn compute_act<'a>(
         load_relays: g.m.load_relay_made,
         load_relay_uses: g.m.load_relay_uses,
         load_relay_part_uses: g.m.load_relay_part_uses,
+        key_replays: g.m.key_replays,
         contexts: g.m.sum.ctx_nodes.len() as u64,
         num_runs: g
             .m
