@@ -1293,6 +1293,9 @@ impl<'a> Body<'a> {
                 args.len()
             );
         }
+        if let Callee::External(index) = target {
+            return self.call_external(*index, signature, args);
+        }
         let mut values: Vec<Value> = this.into_iter().collect();
         for (arg, ty) in args.iter().zip(params) {
             values.push(self.typed(arg, *ty)?);

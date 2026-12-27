@@ -1459,10 +1459,18 @@ fn writable_backlog_is_consumed_in_place() {
     PENDING_WRITE_CALLBACK.with(|pending| *pending.borrow_mut() = None);
 }
 
-/// A flow that never yields would otherwise keep one job for each chunk.
+/// A flow that never yields would otherwise keep one job for each chunk. As in
+/// node, only a write in object mode, or one that owes a 'drain', needs one.
 #[test]
 fn synchronous_writes_without_a_callback_share_one_job() {
-    let opts = crate::object::js_object_alloc(0, 1);
+    assert_eq!(jobs_of_four_synchronous_writes(false), 0);
+    assert_eq!(jobs_of_four_synchronous_writes(true), 1);
+}
+
+fn jobs_of_four_synchronous_writes(object_mode: bool) -> usize {
+    let opts = crate::object::js_object_alloc(0, 2);
+    let mode = if object_mode { TAG_TRUE } else { TAG_FALSE };
+    js_object_set_field_by_name(opts, hidden_key(b"objectMode"), f64::from_bits(mode));
     let closure = js_closure_alloc(declared_fn!(write_capture, 3), 0);
     js_object_set_field_by_name(
         opts,
@@ -1477,7 +1485,7 @@ fn synchronous_writes_without_a_callback_share_one_job() {
     for chunk in ["a", "b", "c", "d"] {
         let _ = js_node_stream_method_write(handle, string_value(chunk), undefined, undefined);
     }
-    assert_eq!(jobs(), before + 1);
+    jobs() - before
 }
 
 #[test]

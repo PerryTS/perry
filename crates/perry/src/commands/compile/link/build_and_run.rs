@@ -1931,10 +1931,10 @@ pub(crate) fn build_and_run_link(
             .collect();
         eprintln!("[link] invoking: {} {}", program, rendered.join(" "));
     }
-    let status_result = super::super::tool_output::run_internal_tool(&mut cmd, verbose);
+    let status_result = super::super::tool_output::run_internal_tool_with_errors(&mut cmd, verbose);
     if verbose > 0 {
         match &status_result {
-            Ok(status) => eprintln!("[link] linker exited: {status}"),
+            Ok((status, _)) => eprintln!("[link] linker exited: {status}"),
             Err(e) => eprintln!("[link] linker spawn failed: {e}"),
         }
     }
@@ -1950,9 +1950,14 @@ pub(crate) fn build_and_run_link(
     if let Some(path) = embedded_info_plist_path {
         let _ = fs::remove_file(path);
     }
-    let status = status_result?;
+    let (status, linker_errors) = status_result?;
 
     if !status.success() {
+        // A name a native file declares as a C function and nothing defines.
+        if let Some(missing) = super::super::native_files::missing_c_functions(ctx, &linker_errors)
+        {
+            return Err(anyhow!("Linking failed: {missing}"));
+        }
         return Err(anyhow!("Linking failed"));
     }
 

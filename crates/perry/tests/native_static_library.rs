@@ -378,3 +378,35 @@ fn without_linking_the_object_is_written_as_for_a_shared_library() {
     let (_, member, _) = contents(&bytes);
     assert!(member.starts_with(&object));
 }
+
+const FILES: &str = include_str!("../../../packages/perry-native/test/programs/files.ts");
+const FILES_CALLER: &str = include_str!("fixtures/native_c/caller.c");
+const FILES_EXPECTED: &str = include_str!("fixtures/native_c/expected.txt");
+
+#[test]
+fn an_archive_calls_c_functions() {
+    if !has_tool("cc") {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a directory");
+    let compiled = compile(dir.path(), &[("calc.ts", FILES)], &[]);
+    assert!(compiled.status.success(), "{compiled:?}");
+    std::fs::write(dir.path().join("main.c"), FILES_CALLER).expect("write the program");
+    let warnings = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic"];
+    let built = Command::new("cc")
+        .current_dir(dir.path())
+        .args(warnings)
+        .args(["-O1", "main.c", "libcalc.a", "-lm", "-o", "main_c"])
+        .output()
+        .expect("run cc");
+    assert!(built.status.success(), "{built:?}");
+    let scratch = dir.path().join("scratch");
+    std::fs::create_dir_all(&scratch).expect("a folder for the file");
+    let ran = Command::new(dir.path().join("main_c"))
+        .arg(&scratch)
+        .output()
+        .expect("run the program");
+    assert_eq!(ran.status.code(), Some(0), "{ran:?}");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), FILES_EXPECTED);
+    assert_eq!(std::fs::read_dir(&scratch).expect("the folder").count(), 0);
+}

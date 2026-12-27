@@ -9,6 +9,8 @@ use std::fmt::Write;
 
 #[path = "native_mode/debug.rs"]
 mod debug;
+#[path = "native_mode/external.rs"]
+mod external;
 
 fn ty(machine: Machine) -> &'static str {
     match machine {
@@ -234,6 +236,7 @@ pub fn emit_watched(module: &NativeModule, triple: &str, sanitizer: Option<Sanit
         None if has_arenas => out.push_str(ARENAS),
         None => {}
     }
+    external::declare(module, Convention::of_c(triple), &mut out);
     out.push_str(DECLARATIONS);
     let frame_pointer = match frame_pointer(triple) {
         Some(kept) => format!(" \"frame-pointer\"=\"{kept}\""),
@@ -971,6 +974,7 @@ impl Emitter<'_> {
                 let function = &self.module.functions[index as usize];
                 (self.convention_of(function), function.params.as_slice())
             }
+            Callee::External(index) => return self.call_external(index, args),
             _ => (Convention::Native, &[][..]),
         };
         let mut texts = Vec::new();
@@ -1004,6 +1008,7 @@ impl Emitter<'_> {
         }
         let function = match callee {
             Callee::Function(index) => &self.module.functions[index as usize],
+            Callee::External(_) => unreachable!("a C function is called by `call_external`"),
             Callee::Allocate => {
                 let bytes = self.set(&format!("mul nuw i64 {}", texts.replace("i64 ", "")));
                 return self.set(&format!("call noalias nonnull ptr @malloc(i64 {bytes})"));

@@ -9,6 +9,19 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./c": {
+      "bun": {
+        "perry": "./src/c.node.ts",
+        "default": "./dist/c.node.js"
+      },
+      "node": {
+        "perry": "./src/c.node.ts",
+        "default": "./dist/c.node.js"
+      },
+      "perry": "./src/c.ts",
+      "types": "./dist/c.d.ts",
+      "default": "./dist/c.node.js"
+    },
     "./package.json": "./package.json"
   },
   "files": ["dist/*.js", "dist/*.d.ts", "src", "README.md", "LICENSE"],

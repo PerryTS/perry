@@ -284,7 +284,9 @@ fn compile(
     let target = target.and(Some(triple.as_str()));
     let object = perry_codegen::linker::compile_native_mode_object(ir, target, sanitizer)
         .context("compiling the native files")?;
-    check_symbols(&object, ctx.native_debug, module.has_threads, sanitizer)?;
+    let declared: Vec<&str> = module.externals.iter().map(|c| c.name.as_str()).collect();
+    let has_threads = module.has_threads;
+    check_symbols(&object, ctx.native_debug, has_threads, sanitizer, &declared)?;
     let c_functions = module.functions.into_iter().filter(|f| f.is_c_function);
     Ok(Compiled {
         object,
@@ -402,6 +404,56 @@ pub(crate) fn library_object(
     compile(ctx, target, Some(&library))
 }
 
+/// Whether the output of a linker says that nothing defines `name`: GNU ld,
+/// lld and mold, and Apple's linker, which puts `_` before a C name.
+fn is_reported_missing(linker_errors: &str, name: &str) -> bool {
+    let ends = |rest: &str| !rest.starts_with(|next: char| next.is_alphanumeric() || next == '_');
+    let after = |start: &str| {
+        let mut places = linker_errors.match_indices(start);
+        places.any(|(at, _)| ends(&linker_errors[at + start.len()..]))
+    };
+    after(&format!("undefined reference to `{name}"))
+        || after(&format!("undefined symbol: {name}"))
+        || after(&format!("\"_{name}\", referenced from"))
+}
+
+/// Where the text of a native file has `declare function name`, counted in
+/// bytes from 1 as the parser does.
+fn declaration_of(text: &str, name: &str) -> Option<u32> {
+    let start = "declare function ";
+    let mut places = text.match_indices(start);
+    let ends = |rest: &str| !rest.starts_with(|next: char| next.is_alphanumeric() || next == '_');
+    places.find_map(|(at, _)| {
+        let rest = text[at + start.len()..].trim_start();
+        let is_it = rest.starts_with(name) && ends(&rest[name.len()..]);
+        is_it.then_some(at as u32 + 1)
+    })
+}
+
+/// The C functions that native files declare and that a failed link could not
+/// find, each with the place of its declaration; `None` if the linker names
+/// none of them.
+pub(crate) fn missing_c_functions(ctx: &CompilationContext, linker_errors: &str) -> Option<String> {
+    let mut missing = Vec::new();
+    for (path, file) in &ctx.native_files {
+        for (name, ..) in &file.module.extern_funcs {
+            if !is_reported_missing(linker_errors, name) {
+                continue;
+            }
+            let text = reads::read_to_string(path).unwrap_or_default();
+            let place = match declaration_of(&text, name) {
+                Some(at) => place_in(path)(at),
+                None => path.display().to_string(),
+            };
+            missing.push(format!(
+                "`{name}` is declared as a C function at {place}, and no library the \
+                 program links has a function of that name"
+            ));
+        }
+    }
+    (!missing.is_empty()).then(|| missing.join("\n"))
+}
+
 /// What the C library or the compiler's own library may provide. LLVM makes
 /// calls of `bzero` and `memset_pattern16` out of loops on Apple systems, and
 /// Windows objects name `_fltused` when they use floating point.
@@ -454,6 +506,7 @@ fn check_symbols(
     is_debug: bool,
     has_threads: bool,
     sanitizer: Option<Sanitizer>,
+    declared: &[&str],
 ) -> Result<()> {
     let object = object::File::parse(object)?;
     let is_macho = object.format() == object::BinaryFormat::MachO;
@@ -463,7 +516,11 @@ fn check_symbols(
             true => name.strip_prefix('_').unwrap_or(name),
             false => name,
         };
-        if !is_known_symbol(name, is_debug, has_threads) && !is_of_sanitizer(name, sanitizer) {
+        // A C function is what a file declares it to be, and nothing else is.
+        if !is_known_symbol(name, is_debug, has_threads)
+            && !is_of_sanitizer(name, sanitizer)
+            && !declared.contains(&name)
+        {
             bail!("native code must not need `{name}`; this is an error in Perry");
         }
     }
@@ -472,8 +529,38 @@ fn check_symbols(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_known_symbol, is_of_sanitizer, native_triple, sanitizer_refusal, taken};
+    use super::{
+        declaration_of, is_known_symbol, is_of_sanitizer, is_reported_missing, native_triple,
+        sanitizer_refusal, taken,
+    };
     use perry_codegen::native_mode::Sanitizer;
+
+    #[test]
+    fn a_linker_names_the_c_function_nothing_defines() {
+        let gnu = "/usr/bin/ld: perry_native_files.o: in function `f':\n\
+                   (.text+0x1c): undefined reference to `pwritee'\ncollect2: error";
+        let lld = "ld.lld: error: undefined symbol: pwritee\n>>> referenced by x.o";
+        let apple = "Undefined symbols for architecture arm64:\n  \"_pwritee\", referenced from:\n";
+        for errors in [gnu, lld, apple] {
+            assert!(is_reported_missing(errors, "pwritee"), "{errors}");
+            // Not a name that only starts or ends like the missing one.
+            assert!(!is_reported_missing(errors, "pwrite"), "{errors}");
+            assert!(!is_reported_missing(errors, "writee"), "{errors}");
+        }
+        assert!(!is_reported_missing(
+            "ld: library not found for -lfoo",
+            "foo"
+        ));
+    }
+
+    #[test]
+    fn a_declaration_is_found_by_its_name() {
+        let text = "\"use native\"\ndeclare function pwrite(fd: i32): i64\n\
+                    export declare function  pwritee(fd: i32): i64\n";
+        assert_eq!(declaration_of(text, "pwrite"), Some(14));
+        assert_eq!(declaration_of(text, "pwritee"), Some(59));
+        assert_eq!(declaration_of(text, "pwrit"), None);
+    }
 
     #[test]
     fn only_a_program_with_threads_may_need_the_functions_for_them() {

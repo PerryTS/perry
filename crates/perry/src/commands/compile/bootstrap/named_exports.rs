@@ -278,6 +278,21 @@ fn check_edge<'a>(
                 .iter()
                 .any(|export| matches!(export, TypeExport::Name { exported } if exported == name))
         });
+    let is_c_function = is_native_class
+        && ctx.native_modules.get(target_path).is_some_and(|module| {
+            module
+                .extern_funcs
+                .iter()
+                .any(|(declared, ..)| declared == name)
+        });
+    if is_c_function {
+        bail!(
+            "`{name}` is a C function that the native file {target} declares, and only a native \
+             file calls it (imported as '{local}' in {}). Call it in a file that starts with \
+             \"use native\", and export a function from there.",
+            import_site(importer, source, local)
+        );
+    }
     if is_native_class {
         bail!(
             "`{name}` is a class of a native file, which regular code can only use as a type \

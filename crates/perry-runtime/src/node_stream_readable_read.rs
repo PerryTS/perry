@@ -23,6 +23,30 @@ pub(super) fn read_stream_with_size_arg(stream: f64, size: f64) -> f64 {
     chunk.get_nanbox_f64()
 }
 
+/// `read(n)` as the program calls it: node's also emits what it returns as
+/// 'data', for the listeners and pipes beside a 'readable' listener.
+pub(super) fn read_and_emit(stream: f64, size: f64) -> f64 {
+    let scope = RuntimeHandleScope::new();
+    let s = scope.root_nanbox_f64(stream);
+    let chunk = scope.root_nanbox_f64(read_stream_with_size_arg(stream, size));
+    if chunk.get_nanbox_u64() == TAG_NULL {
+        return chunk.get_nanbox_f64();
+    }
+    let [errored, closed] = read_slots(
+        s.get_nanbox_f64(),
+        [super::hidden_error_key(), Slot::CloseEmitted],
+    );
+    if errored.to_bits() == TAG_UNDEFINED && closed.to_bits() != TAG_TRUE {
+        let _ = emit_stream_event(
+            s.get_nanbox_f64(),
+            literal_string_value(b"data"),
+            &[chunk.get_nanbox_f64()],
+        );
+        write_chunk_to_pipe_destinations(s.get_nanbox_f64(), chunk.get_nanbox_f64());
+    }
+    chunk.get_nanbox_f64()
+}
+
 fn read_stream_with_size_arg_inner(stream: f64, size: f64) -> f64 {
     let size_value = JSValue::from_bits(size.to_bits());
     if size_value.is_undefined() || !size_value.is_number() {

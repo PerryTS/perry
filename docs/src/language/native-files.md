@@ -33,6 +33,7 @@ Regular files import and call `checksum` like any other function.
   threads see as a whole, as the `atomic_*` functions of C are.
 - `thread` and `join`, see [Threads](#threads).
 - Functions and classes of other native files.
+- Functions of C, see [Calling C](#calling-c).
 
 Strings, closures, regular arrays and objects, inheritance, generics, `throw` and
 `async` are compile errors for now, and so is a call of a regular function.
@@ -135,6 +136,95 @@ report when it makes a mistake.
 - The flag is for programs on macOS and Linux, one sanitizer per build, and not
   together with `--native-debug`. Clang links the program, with the sanitizer
   libraries that come with it (compiler-rt); clang 23 is the one that is tested.
+
+## Calling C
+
+`declare function` with the name and the types of a C function is that function.
+A call of it is one call instruction, as in a C program:
+
+```typescript,no-test
+"use native"
+import { alloc, type i32, type i64, type u32, type u64, u8 } from "@perryts/native"
+
+declare function pwrite(fd: i32, bytes: Uint8Array, n: u64, at: i64): i64
+
+export function writeZeros(fd: i32, n: u32): i64 {
+  using zeros = alloc(u8, n)
+  return pwrite(fd, zeros, BigInt(n), 0n)
+}
+```
+
+- A number goes as it is: `i32` is C's `int`, `u64` is `size_t`, `i64` is
+  `off_t` and `ssize_t`, `number` is `double`, `boolean` is `bool`.
+- An array of numbers goes as the address of its first element, and nothing
+  else. Where C wants the length, it is an argument that you write.
+- An object of a native class goes as its address. C sees the struct that the
+  [header of a library](c-libraries.md#the-header) shows for the class.
+- `null` goes as `NULL`, for a parameter whose type ends in `| null`.
+- The result is a number, a boolean or `void`. Declare a pointer that C returns
+  as `u64`, and make an object or an array of it with `fromAddress`.
+- A string, a function and a struct that C takes as a value have no form yet.
+  A declaration with a string or a function is a compile error. A path is its
+  bytes in a `Uint8Array` with a 0 byte after them.
+
+`export declare function` lets other native files import the function.
+
+**Nothing compares the declaration with the C function.** A wrong type or a
+missing parameter is not noticed. The call then passes the wrong values, as it
+does in a C program that declares a function by hand instead of including its
+header.
+
+The name must be a function of a library that the program links. The C library
+of the system is always one. Another library is linked as for regular files,
+with the [`perry.nativeLibrary`](../native-libraries/manifest-v1.md) entry of its
+package. If no library has a function of that name, linking fails, and Perry
+names the file and line of the declaration.
+
+Some functions of the C library take more arguments than their C declaration
+names, such as the `mode` of `open`. Some systems pass those in another way.
+Perry knows these functions by name and calls them as C does: `open`, `openat`,
+`fcntl`, `ioctl`, `printf`, `fprintf`, `dprintf`, `sprintf`, `snprintf`, `scanf`,
+`sscanf`, `fscanf`, `syscall`, `prctl`, `mremap`, `sem_open`, `mq_open`, `execl`
+and `execlp`. Declare such a function with the arguments that your calls pass,
+such as `open(path: Uint8Array, flags: i32, mode: i32): i32`. Do not declare
+another function of this kind with more arguments than C names: it would get
+them wrong, on macOS with Apple silicon in every case.
+
+With `--native-debug`, an array or an object is checked before the call, unless
+the type of its parameter ends in `| null`: it must be memory that was not
+freed. What the C function then reads and writes is not checked.
+
+### File functions
+
+`@perryts/native/c` has the declarations of some functions of the C library:
+`open`, `creat`, `close`, `read`, `write`, `pread`, `pwrite`, `fsync`,
+`ftruncate` and `unlink`. In Node.js and Bun the same names do the same thing
+with `node:fs`, so a native file that imports them gives the same results in all
+three.
+
+```typescript,no-test
+"use native"
+import { alloc, u8, type u32 } from "@perryts/native"
+import { close, creat, open, pread, pwrite } from "@perryts/native/c"
+
+// Writes four bytes to the file `path` and reads them back.
+export function roundTrip(path: Uint8Array): u32 {
+  using bytes = alloc(u8, 4)
+  bytes[0] = 200
+  const fd = creat(path, 0o644)
+  pwrite(fd, bytes, 4n, 0n)
+  close(fd)
+  bytes[0] = 0
+  const again = open(path, 0, 0)
+  pread(again, bytes, 4n, 0n)
+  close(again)
+  return bytes[0]
+}
+```
+
+A function that fails returns -1, as in C. The `flags` of `open` are the numbers
+of the system, and they differ between Linux and macOS, except 0, which opens a
+file for reading. `creat` makes a file or empties it, and is the same everywhere.
 
 ## Native objects in regular files
 

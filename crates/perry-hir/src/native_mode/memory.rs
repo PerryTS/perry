@@ -851,6 +851,59 @@ impl Body<'_> {
         Ok((Value::After(out, Box::new(result)), Some(ty)))
     }
 
+    /// A call of a C function. C gets the address of the first element of an
+    /// array and the address of an object. A debug build first checks the
+    /// memory of each one whose type has no `null`: it is there and was not
+    /// freed. What C does with it is not checked.
+    pub(super) fn call_external(
+        &mut self,
+        index: u32,
+        signature: &super::body::Signature,
+        args: &[Expr],
+    ) -> Result<(Value, Option<Scalar>)> {
+        let program = self.program;
+        let nullable = &program.externals[index as usize].1;
+        let mut out = Vec::new();
+        let mut values = Vec::new();
+        for ((arg, ty), nullable) in args.iter().zip(&signature.params).zip(nullable) {
+            let value = self.typed(arg, *ty)?;
+            if !self.is_debug() {
+                values.push(match ty.machine() {
+                    Machine::Array => data(value),
+                    _ => value,
+                });
+                continue;
+            }
+            // The arguments keep their order, whichever of them are checked.
+            let kind = Kind::of(*ty);
+            let value = self.keep(Typed { value, kind }, &mut out).value;
+            values.push(match *ty {
+                Scalar::Numbers(element) if !nullable => {
+                    let count = number::resize(length(value.clone()), Machine::I64, false);
+                    self.all(data(value), &count, element.size())
+                }
+                Scalar::Numbers(_) => data(value),
+                Scalar::Pointer(class) if !nullable => self.live(value, class),
+                _ => value,
+            });
+        }
+        let result = signature.result;
+        let call = call(Callee::External(index), result.map(Scalar::machine), values);
+        if out.is_empty() {
+            return Ok((call, result));
+        }
+        Ok(match result {
+            Some(_) => (Value::After(out, Box::new(call)), result),
+            None => {
+                out.push(ir::Stmt::Do(call));
+                (
+                    Value::After(out, Box::new(Value::Int(Machine::I1, 0))),
+                    None,
+                )
+            }
+        })
+    }
+
     /// The first of `count` elements, all of which can be used now.
     fn all(&self, first: Value, count: &Value, size: u32) -> Value {
         match self.is_debug() {

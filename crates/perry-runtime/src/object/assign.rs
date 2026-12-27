@@ -631,23 +631,64 @@ unsafe fn object_assign_enumerated_source(
     copy_enumerated_source(define, target, target_is_array, source_f64, None);
 }
 
+/// The object an object-rest pattern binds for a primitive string. A string's
+/// own properties are its code units, enumerable data properties `0` and up,
+/// and `length`, which is not enumerable. No code of the program can run, so
+/// the units go straight into the elements of the new object. A string longer
+/// than an elements store takes [`rest_by_key`].
+pub(super) unsafe fn rest_of_string(
+    source: f64,
+    excluded: *const crate::array::ArrayHeader,
+) -> *mut ObjectHeader {
+    use crate::array::plain_elements;
+    // Nothing collects before the allocation of the new object, and neither
+    // the string nor the list is read after it.
+    let units = crate::string::code_units(source);
+    if units.len() > plain_elements::PLAIN_ELEMENTS_MAX_INDEX as usize {
+        return rest_by_key(source, excluded);
+    }
+    let mut left_out = Vec::new();
+    if !excluded.is_null() {
+        let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        for i in 0..crate::array::js_array_length(excluded) {
+            let entry = crate::array::js_array_get(excluded, i);
+            let name = crate::string::js_string_key_bytes(entry, &mut short);
+            left_out.extend(name.and_then(super::canonical_array_index_bytes));
+        }
+    }
+    let kept = |index: usize| !left_out.contains(&(index as u32));
+    let rest = super::js_object_alloc_plain(0);
+    if !(0..units.len()).any(kept) {
+        return rest;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rest_h = scope.root_raw_mut_ptr(rest);
+    let (_, rest) = rest_h.across_mut::<ObjectHeader, _>(|| {
+        plain_elements::reserve(rest, units.len() as u32);
+        for (index, &unit) in units.iter().enumerate() {
+            if kept(index) {
+                // The string of a unit can collect: take the object after it.
+                let (value, rest) =
+                    rest_h.across_mut::<ObjectHeader, _>(|| crate::string::code_unit_value(unit));
+                plain_elements::fill(rest, index as u32, value);
+            }
+        }
+    });
+    let dense = (0..units.len()).take_while(|&index| kept(index)).count();
+    plain_elements::filled(rest, dense as u32);
+    rest
+}
+
 /// The object an object-rest pattern binds for a source whose properties are
 /// not all slots of its key list: CopyDataProperties without the names and
 /// symbols in `excluded` (an array, or null).
 pub(super) unsafe fn rest_by_key(
-    source: *const ObjectHeader,
+    source: f64,
     excluded: *const crate::array::ArrayHeader,
 ) -> *mut ObjectHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let excluded_h = scope.root_raw_const_ptr(excluded);
-    // A primitive string arrives as its bare address.
-    let is_string = crate::value::addr_class::try_read_gc_header(source as usize)
-        .is_some_and(|header| header.obj_type == crate::gc::GC_TYPE_STRING);
-    let source_h = scope.root_nanbox_f64(js_object_coerce(if is_string {
-        crate::value::js_nanbox_string(source as i64)
-    } else {
-        crate::value::js_nanbox_pointer(source as i64)
-    }));
+    let source_h = scope.root_nanbox_f64(js_object_coerce(source));
     let rest_h = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
     let (_, rest) = rest_h.across_mut::<ObjectHeader, _>(|| {
         rest_h.with_mut_ptr::<ObjectHeader, _>(|rest| {

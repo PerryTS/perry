@@ -88,6 +88,12 @@ pub(super) fn perry_build_id() -> u64 {
     })
 }
 
+/// The running compiler as its linker named it: read from the loaded image, so
+/// no file is opened. `None` when the image carries no such name.
+pub(super) fn linker_build_id() -> Option<String> {
+    build_id::linker_build_id().map(perry_hex::encode)
+}
+
 /// Directory holding Perry's on-disk caches for a project. Precedence:
 /// `--cache-dir` → `PERRY_CACHE_DIR` → perry.toml `[perry] cacheDir` →
 /// package.json `perry.cacheDir` → default
