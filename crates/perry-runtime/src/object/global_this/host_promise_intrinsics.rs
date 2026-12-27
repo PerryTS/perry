@@ -102,10 +102,6 @@ pub(crate) fn inherited_property(target: f64, key: f64, receiver: f64) -> f64 {
     )
 }
 
-pub(crate) fn symbol_property(target: f64, key: f64) -> f64 {
-    symbol_property_with_receiver(target, key, target)
-}
-
 pub(crate) fn symbol_property_with_receiver(target: f64, key: f64, receiver: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);

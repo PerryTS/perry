@@ -161,12 +161,6 @@ fn revoked_calls(more: &str, then: &str) -> Vec<String> {
         .collect()
 }
 
-/// The reason of a call the unknown member of the builtin chain reached:
-/// only the re-check gives the call this reason (other revocations fail it
-/// with their own, e.g. the delete's `hard: E7`), so a test that compares
-/// only proven/unproven passes without the re-check in a release build.
-const UNKNOWN_MEMBER: &str = "escape: receiver of a call of an unknown function value";
-
 /// A class event (`note_inst`, `keys_unsure`): a computed delete on the
 /// literal, reached through the call's result, may remove
 /// `createIdentifier`. The delete is a HARD mark of the literal (E7), so it

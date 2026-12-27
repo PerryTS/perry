@@ -1766,8 +1766,7 @@ impl<'a> UseWalk<'a> {
             }
             Expr::WithSet { fallback, .. } => {
                 match fallback {
-                    perry_hir::WithSetFallback::Local(id)
-                    | perry_hir::WithSetFallback::SloppyImplicit(id) => {
+                    perry_hir::WithSetFallback::Local(id) => {
                         self.disq(*id, report::ESC_BARE_REFERENCE);
                     }
                     _ => {}

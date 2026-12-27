@@ -614,7 +614,7 @@ pub(crate) fn lower_ident_assignment(
                 sloppy_global_store(name.clone(), Box::new(value_again), byte_offset),
                 &with_envs[..],
             ),
-            Some(WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id)) => {
+            Some(WithSetFallback::Local(id)) => {
                 let stored = ctx.guard_store(id, &name, value_again, byte_offset);
                 (Expr::LocalSet(id, Box::new(stored)), &with_envs[..])
             }

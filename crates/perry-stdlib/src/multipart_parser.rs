@@ -1,5 +1,4 @@
-//! Binary-safe multipart/form-data parsing shared by Web Fetch and the HTTP
-//! server framework.
+//! Binary-safe multipart/form-data parsing for Web Fetch bodies.
 
 /// A single part from a multipart/form-data body.
 #[derive(Debug, Clone, PartialEq, Eq)]

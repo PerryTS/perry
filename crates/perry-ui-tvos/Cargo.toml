@@ -20,7 +20,6 @@ perry-ffi.workspace = true
 perry-ui = { path = "../perry-ui" }
 perry-ui-apple.workspace = true
 perry-runtime = { path = "../perry-runtime", default-features = false }
-perry-base64.workspace = true
 block2 = "0.6"
 libc.workspace = true
 objc2 = "0.6"

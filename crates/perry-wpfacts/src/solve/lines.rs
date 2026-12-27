@@ -444,8 +444,4 @@ impl Model {
             _ => "value",
         }
     }
-
-    pub fn fn_tokens(&self, n: NodeId) -> Vec<Tok> {
-        self.fns_of(n)
-    }
 }

@@ -155,10 +155,13 @@ fn queue_destroy_events(stream: f64, err: f64, after_end: bool) {
         );
         return;
     }
+    let failed = err.get_nanbox_u64() != TAG_UNDEFINED && err.get_nanbox_u64() != TAG_NULL;
     if super::read_more::read_failed(stream.get_nanbox_f64())
         && super::async_iterator::loop_reads(stream.get_nanbox_f64())
+        || failed && super::async_iterator::left_by_loop(stream.get_nanbox_f64())
     {
-        // Behind the chunk that the loop got from the same `_read`.
+        // Behind the chunk that the loop got from the same `_read`, or what its
+        // own end wakes.
         crate::builtins::js_queue_next_tick(closure as i64);
     } else {
         crate::builtins::js_queue_microtask(closure as i64);

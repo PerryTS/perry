@@ -59,6 +59,8 @@ pub(super) struct Flow {
     end_emitted: bool,
     destroyed: bool,
     ended: bool,
+    /// `allowHalfOpen`.
+    half_open: bool,
     /// Everything written was sent, `end()` included.
     finished: bool,
     last_write: u64,
@@ -94,6 +96,12 @@ const DESTROYED: Refusal = (
     "ERR_STREAM_DESTROYED",
     "Cannot call write after a stream was destroyed",
 );
+const DESTROYED_END: Refusal = (
+    "ERR_STREAM_DESTROYED",
+    "Cannot call end after a stream was destroyed",
+);
+/// Node's `writeAfterFIN`.
+const ENDED_BY_PEER: Refusal = ("EPIPE", "This socket has been ended by the other party");
 
 /// What the runtime's `for await` finds in `_perryIteratorState`: the socket can
 /// still deliver, or it ended, was destroyed before its end, or failed.
@@ -103,6 +111,13 @@ pub(super) const CUT: f64 = 2.0;
 const FAILED: f64 = 3.0;
 
 impl Flow {
+    pub(super) fn new(half_open: bool) -> Self {
+        Self {
+            half_open,
+            ..Self::default()
+        }
+    }
+
     fn iterator_state(&mut self) -> f64 {
         match self {
             Flow { error: Some(_), .. } => FAILED,
@@ -165,8 +180,24 @@ impl Flow {
             Flow {
                 destroyed: true, ..
             } => Some(DESTROYED),
-            Flow { ended: true, .. } => Some(AFTER_END),
+            Flow { ended: true, .. } => Some(self.after_end()),
             _ => None,
+        }
+    }
+
+    /// Of a `write()` after `end()`.
+    fn after_end(&self) -> Refusal {
+        match self.end_emitted && !self.half_open {
+            true => ENDED_BY_PEER,
+            false => AFTER_END,
+        }
+    }
+
+    /// Of an `end()` without a chunk.
+    fn refuses_end(&self) -> Option<Refusal> {
+        match self {
+            Flow { finished: true, .. } => Some(FINISHED),
+            _ => self.destroyed.then_some(DESTROYED_END),
         }
     }
 
@@ -228,6 +259,7 @@ pub(super) fn keep(handle: i64, socket: &TlsSocketState) {
         end_emitted: flow.end_emitted,
         destroyed: true,
         ended: flow.ended,
+        half_open: flow.half_open,
         finished: flow.finished,
         did_read: flow.did_read,
         received: flow.received,
@@ -646,9 +678,9 @@ fn end(handle: i64, args: &[f64]) -> f64 {
     let (bytes, callback) = write_args(args);
     let first = with_flow(handle, |flow| {
         let refusal = match flow.refuses_bytes() {
+            Some(ENDED_BY_PEER) if !bytes.is_empty() => Some(AFTER_END),
             Some(refusal) if !bytes.is_empty() => Some(refusal),
-            _ if flow.finished => Some(FINISHED),
-            _ => flow.destroyed.then_some(DESTROYED),
+            _ => flow.refuses_end(),
         };
         match refusal {
             Some(refusal) => flow.refuse(handle, callback, refusal),
@@ -667,10 +699,11 @@ fn end(handle: i64, args: &[f64]) -> f64 {
 /// the same error, runs later.
 fn fail_after_end(handle: i64) {
     let late = with_flow(handle, |flow| {
-        !flow.destroyed && flow.writes.iter().any(|w| w.refused == Some(AFTER_END))
+        let mut refused = flow.writes.iter().filter_map(|w| w.refused);
+        let late = refused.find(|refusal| [AFTER_END, ENDED_BY_PEER].contains(refusal));
+        late.filter(|_| !flow.destroyed)
     });
-    if late == Some(true) {
-        let (code, message) = AFTER_END;
+    if let Some((code, message)) = late.flatten() {
         destroy(handle, unsafe {
             build_error_object_with_code(message, Some(code))
         });
@@ -711,7 +744,45 @@ pub(super) unsafe fn on_wrote(handle: i64, id: u64) {
             notify(handle, &"drain".into(), &[]);
             run_poll_callback_checkpoint();
         }
-        call(handle, callback.get_nanbox_f64(), &[]);
+        call(handle, callback.get_nanbox_f64(), &[null()]);
+    }
+}
+
+/// Whether `handle` is a closed connection of a server.
+pub(super) fn was_accepted(handle: i64) -> bool {
+    is_closed_tls_handle(handle) && view(handle, |_| ()).is_some()
+}
+
+/// `write()` and `end()` of a closed socket: the callback gets the error in the
+/// next tick.
+pub(super) fn after_close(handle: i64, method: &str, args: &[f64]) -> f64 {
+    let (bytes, callback) = write_args(args);
+    let ends = method == "end";
+    let scope = RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(boxed(callback));
+    let refusal = view(handle, |last| match last {
+        _ if ends && bytes.is_empty() => last.refuses_end().unwrap_or(DESTROYED_END),
+        Flow {
+            ended: false,
+            finished: false,
+            ..
+        } => DESTROYED,
+        _ if ends => AFTER_END,
+        _ => last.after_end(),
+    });
+    if is_closure_value(callback.get_nanbox_f64()) {
+        let (code, message) = refusal.unwrap_or(DESTROYED);
+        // SAFETY: both texts are live, and the tick queue roots what it is given.
+        unsafe {
+            let error = [build_error_object_with_code(message, Some(code))];
+            let callback = pointer_addr(callback.get_nanbox_f64()).unwrap_or(0) as i64;
+            perry_runtime::builtins::js_queue_next_tick_args(callback, error.as_ptr(), 1);
+        }
+    }
+    if ends {
+        nanbox_handle(handle)
+    } else {
+        boolean(false)
     }
 }
 
@@ -730,9 +801,12 @@ pub(super) unsafe fn on_late_write(handle: i64) {
 
 /// The transport failed: that destroys the socket with this error, unless the
 /// program destroyed it first.
-pub(super) unsafe fn on_error(handle: i64, message: &str) {
+pub(super) unsafe fn on_error(handle: i64, failure: &SocketFailure) {
     let scope = RuntimeHandleScope::new();
-    let error = scope.root_nanbox_f64(build_error_object(message));
+    let error = scope.root_nanbox_f64(match failure {
+        SocketFailure::Net(syscall, code) => perry_ext_net::socket_error_value(syscall, code, None),
+        SocketFailure::Tls(message, code) => build_error_object_with_code(message, *code),
+    });
     let first = with_flow(handle, |flow| {
         if std::mem::replace(&mut flow.destroyed, true) {
             return false;
@@ -747,7 +821,8 @@ pub(super) unsafe fn on_error(handle: i64, message: &str) {
 }
 
 /// Before `'close'`: the writes that were not sent, and `destroy()`'s error.
-pub(super) unsafe fn on_close(handle: i64) {
+/// The argument of `'close'`: whether the socket failed.
+pub(super) unsafe fn on_close(handle: i64) -> f64 {
     with_flow(handle, |flow| flow.destroyed = true);
     fail_writes(handle, |_| true);
     let error = with_flow(handle, |flow| {
@@ -757,6 +832,7 @@ pub(super) unsafe fn on_close(handle: i64) {
     if let Some(error) = error.flatten() {
         notify(handle, &"error".into(), &[error]);
     }
+    boolean(with_flow(handle, |flow| flow.error.is_some()) == Some(true))
 }
 
 /// Whether a listener of `'close'` wrote, whose callback is still to run.
@@ -773,15 +849,26 @@ unsafe fn fail_writes(handle: i64, which: impl Fn(&Write) -> bool) {
         flow.writes = kept.into();
         failed
             .iter()
-            .map(|w| (scope.root_nanbox_f64(boxed(w.callback)), w.len, w.refused))
+            .map(|w| {
+                let unsent = if w.id == END {
+                    DESTROYED_END
+                } else {
+                    DESTROYED
+                };
+                let callback = scope.root_nanbox_f64(boxed(w.callback));
+                // What was not sent fails with the error of the socket.
+                let own = w
+                    .refused
+                    .is_none_or(|refusal| [AFTER_END, ENDED_BY_PEER].contains(&refusal));
+                (callback, w.len, own, w.refused.unwrap_or(unsent))
+            })
             .collect::<Vec<_>>()
     });
-    for (callback, len, refused) in failed.unwrap_or_default() {
+    for (callback, len, own, (code, message)) in failed.unwrap_or_default() {
         let own = with_flow(handle, |flow| {
             flow.queued -= len;
-            flow.error.filter(|_| refused == Some(AFTER_END))
+            flow.error.filter(|_| own)
         });
-        let (code, message) = refused.unwrap_or(DESTROYED);
         let error = own
             .flatten()
             .unwrap_or_else(|| build_error_object_with_code(message, Some(code)));

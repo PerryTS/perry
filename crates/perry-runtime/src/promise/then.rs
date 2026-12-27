@@ -225,12 +225,6 @@ fn allocate_promise(parent: *mut Promise, force_malloc: bool) -> (*mut Promise, 
     (promise, parent)
 }
 
-/// Free a Promise (no-op — GC handles deallocation)
-#[unsafe(no_mangle)]
-pub extern "C" fn js_promise_free(_promise: *mut Promise) {
-    // GC handles deallocation now
-}
-
 /// Get promise state (0=pending, 1=fulfilled, 2=rejected)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_promise_state(promise: *mut Promise) -> i32 {

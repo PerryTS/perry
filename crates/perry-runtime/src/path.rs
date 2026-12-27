@@ -1455,16 +1455,6 @@ fn win32_to_namespaced_path(path_str: &str) -> String {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_path_win32_to_namespaced_path(
-    path_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    unsafe {
-        let s = string_from_header(path_ptr).unwrap_or_default();
-        string_to_js(&win32_to_namespaced_path(&s))
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn js_path_win32_to_namespaced_path_value(value: f64) -> f64 {
     string_value_to_namespaced_path(value, true)
 }
@@ -1483,16 +1473,6 @@ pub extern "C" fn js_path_win32_matches_glob(
         let _ = (path_ptr, pattern_ptr);
         0
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_path_win32_sep_get() -> *mut StringHeader {
-    string_to_js("\\")
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_path_win32_delimiter_get() -> *mut StringHeader {
-    string_to_js(";")
 }
 
 /// `path.win32.relative(from, to)` — both arguments are first resolved to

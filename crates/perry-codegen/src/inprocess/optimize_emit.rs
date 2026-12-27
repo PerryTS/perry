@@ -15,6 +15,72 @@ fn reloc_mode_for(effective_target: &str, wasm_static_opt_in: bool) -> RelocMode
     }
 }
 
+/// The processor a unit is compiled for and what it has beside that, as LLVM
+/// names them.
+fn cpu_and_features(
+    effective_target: &str,
+    mcpu_native: bool,
+    explicit_cpu: Option<&str>,
+) -> (String, String) {
+    if mcpu_native {
+        return (
+            TargetMachine::get_host_cpu_name()
+                .to_string_lossy()
+                .into_owned(),
+            TargetMachine::get_host_cpu_features()
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    let cpu = explicit_cpu.unwrap_or_else(|| default_cpu_for_triple(effective_target));
+    (cpu.to_string(), String::new())
+}
+
+/// Whether the processor that the plan's arguments name for a target has the
+/// CRC-32C instruction, as LLVM knows it.
+pub(crate) fn has_crc32c(effective_target: &str, clang_style_args: &[String]) -> Result<bool> {
+    let is_x64 = effective_target.starts_with("x86_64");
+    let is_arm64 = effective_target.starts_with("aarch64")
+        || (effective_target.starts_with("arm64") && !effective_target.starts_with("arm64_32"));
+    if !is_x64 && !is_arm64 {
+        // LLVM ends the process when it is asked for a feature it does not know.
+        return Ok(false);
+    }
+    let (_, mcpu_native, explicit_cpu, mllvm, _, _) = interpret_plan_args(clang_style_args)?;
+    global_init(&mllvm);
+    let (cpu, features) = cpu_and_features(effective_target, mcpu_native, explicit_cpu.as_deref());
+    // A Windows host links LLVM-C.dll, which cannot be asked. The table is
+    // right on every processor.
+    #[cfg(target_os = "windows")]
+    return Ok(is_x64
+        && features.is_empty()
+        && matches!(cpu.as_str(), "x86-64-v2" | "x86-64-v3" | "x86-64-v4"));
+    #[cfg(not(target_os = "windows"))]
+    {
+        let triple = TargetTriple::create(effective_target);
+        let tm = Target::from_triple(&triple)
+            .map_err(|e| anyhow!("no LLVM target for `{effective_target}`: {e}"))?
+            .create_target_machine(
+                &triple,
+                &cpu,
+                &features,
+                OptimizationLevel::None,
+                RelocMode::PIC,
+                CodeModel::Default,
+            )
+            .ok_or_else(|| anyhow!("failed to create TargetMachine for `{effective_target}`"))?;
+        unsafe extern "C" {
+            fn perry_llvm_has_features(
+                machine: *mut core::ffi::c_void,
+                features: *const core::ffi::c_char,
+            ) -> bool;
+        }
+        let feature = if is_x64 { c"+crc32" } else { c"+crc" };
+        // SAFETY: the machine is alive, and LLVM only reads the name.
+        Ok(unsafe { perry_llvm_has_features(tm.as_mut_ptr().cast(), feature.as_ptr()) })
+    }
+}
+
 /// Whether `effective_target`'s thread-locals are emulated: OpenHarmony,
 /// where rustc builds the runtime archive with `tls-model = emulated` (its
 /// target spec), so the runtime's own thread-locals exist only as
@@ -95,22 +161,8 @@ pub(super) fn optimize_and_emit(
             "generic".to_string(),
             format!("+exception-handling{tail_call}"),
         )
-    } else if mcpu_native {
-        (
-            TargetMachine::get_host_cpu_name()
-                .to_string_lossy()
-                .into_owned(),
-            TargetMachine::get_host_cpu_features()
-                .to_string_lossy()
-                .into_owned(),
-        )
-    } else if let Some(cpu) = explicit_cpu {
-        (cpu.to_string(), String::new())
     } else {
-        (
-            default_cpu_for_triple(effective_target).to_string(),
-            String::new(),
-        )
+        cpu_and_features(effective_target, mcpu_native, explicit_cpu)
     };
     let opt_level = match opt {
         '0' => OptimizationLevel::None,

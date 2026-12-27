@@ -84,7 +84,8 @@ def collect() -> dict[int, list[tuple[str, str]]]:
     """value -> [(constant name, repo-relative file:line), ...]"""
     found: dict[int, list[tuple[str, str]]] = defaultdict(list)
     for path in sorted(CRATES.rglob("*.rs")):
-        if "/target/" in str(path):
+        # A test's own `CLASS_ID` is local to it and mirrors nothing.
+        if "/target/" in str(path) or "/tests/" in str(path) or path.stem.endswith("tests"):
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="replace")

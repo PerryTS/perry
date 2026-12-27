@@ -614,8 +614,7 @@ fn binding_operands(e: &Expr) -> Vec<u32> {
         | Expr::SetAdd { set_id: id, .. }
         | Expr::AwaitSite { site: id, .. } => vec![*id],
         Expr::WithSet {
-            fallback:
-                perry_hir::WithSetFallback::Local(id) | perry_hir::WithSetFallback::SloppyImplicit(id),
+            fallback: perry_hir::WithSetFallback::Local(id),
             ..
         } => vec![*id],
         Expr::LinkGeneratorPrototype {

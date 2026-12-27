@@ -1,6 +1,5 @@
 {
   "per_file": {
-    "crates/perry-ext-http/src/client_request_surface.rs": 2,
     "crates/perry-ext-http/src/server/handle_dispatch.rs": 2,
     "crates/perry-ext-http/src/server/request.rs": 7,
     "crates/perry-ext-http/src/server/types.rs": 1,
@@ -12,7 +11,6 @@
     "crates/perry-stdlib/src/sqlite/bind.rs": 4,
     "crates/perry-stdlib/src/streams/pipe.rs": 3,
     "crates/perry-stdlib/src/streams/strategy.rs": 9,
-    "crates/perry-stdlib/src/streams/tee.rs": 2,
     "crates/perry-stdlib/src/string_decoder.rs": 3,
     "crates/perry-stdlib/src/tls.rs": 4,
     "crates/perry-stdlib/src/worker_threads.rs": 8,
@@ -20,5 +18,5 @@
     "crates/perry-stdlib/src/worker_threads/worker_surface.rs": 1
   },
   "schema_version": 3,
-  "total": 55
+  "total": 51
 }

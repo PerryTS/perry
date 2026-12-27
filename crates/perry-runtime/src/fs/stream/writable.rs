@@ -331,27 +331,27 @@ pub(super) fn write_stream_methods() -> [StreamMethod; 5] {
     [
         (
             "_construct",
-            crate::fn_info!(write_stream_construct_impl, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "node:fs.FileWriteStream.prototype._construct"; })] export crate::fs::stream::writable::write_stream_construct_impl, 1; with_declared(1)),
             1,
         ),
         (
             "_write",
-            crate::fn_info!(write_stream_write_impl, 3; with_declared(3)),
+            crate::fn_info!(#[realm(realm_decl! { "node:fs.FileWriteStream.prototype._write"; })] export crate::fs::stream::writable::write_stream_write_impl, 3; with_declared(3)),
             3,
         ),
         (
             "_writev",
-            crate::fn_info!(write_stream_writev_impl, 2; with_declared(2)),
+            crate::fn_info!(#[realm(realm_decl! { "node:fs.FileWriteStream.prototype._writev"; })] export crate::fs::stream::writable::write_stream_writev_impl, 2; with_declared(2)),
             2,
         ),
         (
             "_destroy",
-            crate::fn_info!(write_stream_destroy_impl, 2; with_declared(2)),
+            crate::fn_info!(#[realm(realm_decl! { "node:fs.FileWriteStream.prototype._destroy"; })] export crate::fs::stream::writable::write_stream_destroy_impl, 2; with_declared(2)),
             2,
         ),
         (
             "close",
-            crate::fn_info!(write_stream_close_impl, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "node:fs.FileWriteStream.prototype.close"; })] export crate::fs::stream::writable::write_stream_close_impl, 1; with_declared(1)),
             1,
         ),
     ]

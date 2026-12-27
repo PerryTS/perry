@@ -2291,11 +2291,6 @@ pub fn quiet_sites_enabled() -> bool {
     quiet_sites::enabled()
 }
 
-/// `PERRY_FACTS_TYPEOF_KINDS=0` turns rule R-TYPEOF-SET off (`typeof_kinds`).
-pub fn typeof_kinds_enabled() -> bool {
-    typeof_kinds::enabled()
-}
-
 /// `PERRY_FACTS_SITE_ARR_REPS=0` turns rule R-SITE-ARR-NULLISH off
 /// (`site_reps`).
 pub fn site_arr_reps_enabled() -> bool {
@@ -2312,12 +2307,6 @@ pub fn ta_elements_enabled() -> bool {
 /// off (`method_sites`).
 pub fn typed_array_sites_enabled() -> bool {
     method_sites::typed_array_enabled()
-}
-
-/// `PERRY_FACTS_ARRAY_METHOD_SITES=0` turns the Array-member fact off
-/// (`method_sites`).
-pub fn array_method_sites_enabled() -> bool {
-    method_sites::array_member_enabled()
 }
 
 /// `PERRY_PROGRAM_FACTS=0` turns the pass off (every fact off; digest 0).

@@ -1610,17 +1610,6 @@ pub(crate) fn build_detached_filehandle_object() -> f64 {
     build_filehandle_object(-1)
 }
 
-/// Build a minimal `fs.promises.FileHandle` object for deterministic parity.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_filehandle_open(path_value: f64, flags_value: f64) -> f64 {
-    let fd = js_fs_open_sync(
-        path_value,
-        flags_value,
-        f64::from_bits(crate::value::TAG_UNDEFINED),
-    ) as i32;
-    build_filehandle_object(fd)
-}
-
 pub(crate) unsafe fn js_fs_filehandle_open_result(
     path_value: f64,
     flags_value: f64,

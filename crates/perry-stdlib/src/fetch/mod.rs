@@ -1164,33 +1164,6 @@ pub unsafe extern "C" fn js_response_blob(handle: f64) -> *mut perry_runtime::Pr
 // Codegen passes them through as DOUBLE arg kinds — no `fptosi` needed.
 // See `lower_call.rs::module=="blob"` arm.
 
-/// blob.size — body byte length as f64.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_blob_size(handle: f64) -> f64 {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
-    let id = handle_id(handle);
-    BLOB_REGISTRY
-        .lock()
-        .unwrap()
-        .get(&id)
-        .map(|b| b.body.len() as f64)
-        .unwrap_or(0.0)
-}
-
-/// blob.type — content_type as `*mut StringHeader` (codegen NaN-boxes with STRING_TAG).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_blob_type(handle: f64) -> *mut StringHeader {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
-    let id = handle_id(handle);
-    let ct = BLOB_REGISTRY
-        .lock()
-        .unwrap()
-        .get(&id)
-        .map(|b| b.content_type.clone())
-        .unwrap_or_default();
-    js_string_from_bytes(ct.as_ptr(), ct.len() as u32)
-}
-
 /// blob.arrayBuffer() — allocates a `BufferHeader` holding the body bytes,
 /// resolves the promise with it NaN-boxed as POINTER_TAG. Mirrors
 /// `js_response_array_buffer` (closes #227 path). `new Uint8Array(buf)` and

@@ -99,17 +99,6 @@ impl MetaObj {
         MetaObj(obj)
     }
 
-    /// An object whose record is a runtime-minted shape (DESIGN §3.2): such
-    /// objects exist only in meta form.
-    ///
-    /// # Safety
-    /// `shape` is the runtime-minted shape record of `obj`.
-    #[inline(always)]
-    pub(crate) unsafe fn of_runtime_shape<S>(obj: *mut ObjectHeader, _shape: S) -> Self {
-        debug_assert!(crate::object_has_meta_word!(object_type(obj)));
-        MetaObj(obj)
-    }
-
     #[inline(always)]
     pub(crate) fn as_ptr(self) -> *mut ObjectHeader {
         self.0

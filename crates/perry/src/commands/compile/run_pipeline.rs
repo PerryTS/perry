@@ -113,11 +113,15 @@ pub fn run_in_session(
     use_color: bool,
     verbose: u8,
 ) -> Result<CompileResult> {
-    let DevSession {
-        parse_cache, walks, ..
-    } = session;
-    let walks = (!args.type_check && dev_session::is_on()).then_some(walks);
-    run(args, Some(parse_cache), walks, format, use_color, verbose)
+    let recorded = !args.type_check && dev_session::is_on();
+    let walks = recorded.then_some(&mut session.walks);
+    let parse_cache = &mut session.parse_cache;
+    let built = run(args, Some(parse_cache), walks, format, use_color, verbose);
+    // A collection that failed did not get to drop them.
+    if recorded && session.walks.has_records() {
+        session.parse_cache.finish_lowering(true);
+    }
+    built
 }
 
 fn run(

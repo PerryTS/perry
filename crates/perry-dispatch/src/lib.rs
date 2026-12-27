@@ -263,29 +263,9 @@ pub fn perry_system_lookup(method: &str) -> Option<&'static MethodRow> {
     PERRY_SYSTEM_TABLE.iter().find(|s| s.method == method)
 }
 
-/// Look up a TS method name in the perry/i18n table.
-pub fn perry_i18n_lookup(method: &str) -> Option<&'static MethodRow> {
-    PERRY_I18N_TABLE.iter().find(|s| s.method == method)
-}
-
-/// Look up a TS method name in the iOS-only platform table.
-pub fn perry_ios_lookup(method: &str) -> Option<&'static MethodRow> {
-    PERRY_IOS_TABLE.iter().find(|s| s.method == method)
-}
-
-/// Look up a TS method name in the perry/updater table.
-pub fn perry_updater_lookup(method: &str) -> Option<&'static MethodRow> {
-    PERRY_UPDATER_TABLE.iter().find(|s| s.method == method)
-}
-
 /// Look up a TS method name in the perry/media table.
 pub fn perry_media_lookup(method: &str) -> Option<&'static MethodRow> {
     PERRY_MEDIA_TABLE.iter().find(|s| s.method == method)
-}
-
-/// Look up a TS method name in the perry/background table (issue #538).
-pub fn perry_background_lookup(method: &str) -> Option<&'static MethodRow> {
-    PERRY_BACKGROUND_TABLE.iter().find(|s| s.method == method)
 }
 
 /// Look up a TS method name in the perry/audio table (issue #1867).

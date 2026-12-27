@@ -405,19 +405,6 @@ pub(crate) fn js_error_new_with_name_message_bytes(
     unsafe { alloc_error(ERROR_KIND_ERROR, name, message, true) }
 }
 
-/// Create a new Error with a message and a cause (raw f64 NaN-boxed)
-#[unsafe(no_mangle)]
-pub extern "C" fn js_error_new_with_cause(
-    message: *mut StringHeader,
-    cause: f64,
-) -> *mut ErrorHeader {
-    unsafe {
-        let ptr = alloc_error(ERROR_KIND_ERROR, b"Error", message, true);
-        error_set_cause(ptr, cause);
-        ptr
-    }
-}
-
 /// Create a new TypeError with a message
 #[unsafe(no_mangle)]
 pub extern "C" fn js_typeerror_new(message: *mut StringHeader) -> *mut ErrorHeader {

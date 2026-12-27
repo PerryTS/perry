@@ -17,7 +17,8 @@ fn run_modules_after(modules: &[(String, Module)], after: &str) -> String {
         r#"
 globalThis.window = globalThis;
 const stub = {{appendChild() {{}}, style: {{}}}};
-globalThis.document = {{createElement: () => ({{...stub}}), getElementById: () => null, head: stub, body: stub}};
+globalThis.document = {{createElement: () => ({{...stub}}), getElementById: () => null, head: stub, body: stub, adoptedStyleSheets: []}};
+globalThis.CSSStyleSheet = class {{ replaceSync() {{}} }};
 (async () => {{
 {runtime}
 const __asyncFuncImpls = {{{async_js}}};
