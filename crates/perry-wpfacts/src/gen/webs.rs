@@ -1048,7 +1048,7 @@ fn array_use(e: &Expr) -> Option<Local> {
 
 #[path = "webs_flow.rs"]
 mod flow;
-use flow::{Builder, ENTRY, VarInitRefs};
+use flow::{Builder, VarInitRefs};
 
 // ── the walk's side: PERRY_FACTS_WEBS (unset = split, 0 = off, count) ──
 

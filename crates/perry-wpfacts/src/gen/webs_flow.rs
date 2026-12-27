@@ -68,7 +68,7 @@ pub(super) struct VarInitRefs {
     pub(super) unbound: FxHashMap<usize, Vec<Local>>,
 }
 
-pub(super) const ENTRY: Blk = 0;
+const ENTRY: Blk = 0;
 
 impl Builder {
     pub(super) fn new(tracked: FxHashSet<Local>) -> Builder {

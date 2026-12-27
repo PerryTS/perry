@@ -2503,4 +2503,4 @@ fn needs_iterator_of(e: &Expr) -> Option<&Expr> {
 #[path = "narrow_implications.rs"]
 mod implications;
 pub(crate) use implications::{GLOBAL_LOCAL, THIS_LOCAL, cell_test};
-use implications::{implied, implied_w, pure_step};
+use implications::{implied, pure_step};

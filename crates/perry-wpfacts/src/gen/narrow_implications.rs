@@ -21,7 +21,7 @@ pub(super) fn implied<'p>(
 /// `implied`; `arg_writes` off is the negative control of rule ARG-WRITE
 /// (`Gen::arg_write_sabotage`): a predicate call's facts are kept past the
 /// writes of its argument list.
-pub(super) fn implied_w<'p>(
+fn implied_w<'p>(
     c: &Expr,
     positive: bool,
     subst: &dyn Fn(u32) -> Option<Bound>,
