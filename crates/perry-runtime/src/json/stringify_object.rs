@@ -52,6 +52,10 @@ pub(super) unsafe fn member_to_json(value: f64) -> ToJson<f64> {
     if crate::value::addr_class::is_handle_band(ptr as usize) {
         return ToJson::Absent(value);
     }
+    if super::stringify_tojson_probe::plain_array_lacks_to_json(ptr) {
+        TO_JSON_RESOLVED_FOR.with(|c| c.set(ptr as usize));
+        return ToJson::Absent(value);
+    }
     if crate::buffer::is_registered_buffer(ptr as usize) {
         return ToJson::Absent(value);
     }
@@ -66,6 +70,7 @@ pub(super) unsafe fn member_to_json(value: f64) -> ToJson<f64> {
         crate::gc_array_type_pat!() => match array_get_to_json(ptr as *const crate::ArrayHeader) {
             ToJson::Called(result) => ToJson::Called(result),
             ToJson::Absent(live) => {
+                TO_JSON_RESOLVED_FOR.with(|c| c.set(live as usize));
                 ToJson::Absent(f64::from_bits(make_pointer_bits(live as *const u8)))
             }
         },
@@ -188,7 +193,7 @@ unsafe fn write_member_key(buf: &mut String, key_bits: u64, f: u32) {
 /// `global_proof` is the stringify-wide `toJSON` proof that function
 /// documents; the walk clears it before anything that can run user code, and
 /// hands it to the plain members it walks.
-unsafe fn stringify_object_walk(
+pub(super) unsafe fn stringify_object_walk(
     ptr: *const u8,
     buf: &mut String,
     depth: u32,

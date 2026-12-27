@@ -824,3 +824,40 @@ fn a_declared_class_instance_without_to_json_is_answered_from_its_holders() {
         super::ToJson::Called(_)
     ));
 }
+
+/// Which values of a member skip the lookup of `toJSON`: an object and an array
+/// that nothing gave one. A value of another kind, a buffer included, answers
+/// `false` and takes the lookup.
+#[test]
+fn a_plain_member_skips_the_lookup_of_to_json() {
+    let _no_gc = crate::gc::GcSuppressScope::new();
+    let _ = crate::object::builtin_prototype_value("Object");
+    let object = |key: &[u8]| {
+        let object = crate::object::js_object_alloc_plain(1);
+        crate::object::js_object_set_field_by_name(object, crate::string::canonical_key(key), 1.0);
+        object as *const u8
+    };
+    let array = || crate::array::js_array_alloc(1);
+    let named = array();
+    crate::array::js_array_set_string_key(named, crate::string::canonical_key(b"toJSON"), 1.0);
+    let walked = |ptr: *const u8| {
+        let mut proof = false;
+        unsafe { plain_object_member(make_pointer_bits(ptr), &mut proof) }.is_some()
+    };
+    unsafe {
+        // Answers the first question about Object.prototype, which can allocate.
+        assert!(to_json_definitely_absent(object(b"a")));
+        assert!(walked(object(b"a")));
+        assert!(!walked(object(b"toJSON")));
+        assert!(plain_array_lacks_to_json(array() as *const u8));
+        assert!(!plain_array_lacks_to_json(named as *const u8));
+        for other in [
+            crate::buffer::js_buffer_alloc(2, 0) as *const u8,
+            crate::buffer::js_uint8array_alloc(2) as *const u8,
+            crate::map::js_map_alloc(0) as *const u8,
+        ] {
+            assert!(!walked(other));
+            assert!(!plain_array_lacks_to_json(other));
+        }
+    }
+}

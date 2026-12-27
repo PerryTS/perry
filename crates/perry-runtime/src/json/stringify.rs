@@ -308,6 +308,9 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     {
         return ToJson::Absent(ptr);
     }
+    if is_bagged && super::stringify_proxy::to_json_provably_absent(ptr) {
+        return ToJson::Absent(ptr);
+    }
     // #6009 fast path: when direct reads prove no `toJSON` can resolve
     // anywhere on this object's lookup chain, skip the generic
     // `js_object_get_field_by_name` dispatch (whose miss path recursively

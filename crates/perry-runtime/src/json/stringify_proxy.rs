@@ -53,6 +53,27 @@ enum Members {
     Bag,
 }
 
+/// Can the Map, the Set or the Promise at `ptr` have no `toJSON`: it has none of
+/// its own, its [[Prototype]] is the intrinsic one, and neither that prototype
+/// nor `%Object.prototype%` was written? `false` for every other cell: the
+/// lookup answers. Allocates nothing.
+///
+/// # Safety
+/// `ptr` is a live cell.
+pub(super) unsafe fn to_json_provably_absent(ptr: *const u8) -> bool {
+    use crate::object::builtin_proto::{BuiltinProto, pristine};
+    use crate::object::exotic_expando::{ExoticKind, value_lookup};
+    let (kind, family) = match gc_obj_type(ptr) {
+        crate::gc::GC_TYPE_MAP => (ExoticKind::Map, BuiltinProto::Map),
+        crate::gc::GC_TYPE_SET => (ExoticKind::Set, BuiltinProto::Set),
+        crate::gc::GC_TYPE_PROMISE => (ExoticKind::Promise, BuiltinProto::Promise),
+        _ => return false,
+    };
+    pristine(family)
+        && crate::object::prototype_chain::object_static_prototype(ptr as usize).is_none()
+        && value_lookup(kind, ptr as usize, "toJSON").is_none()
+}
+
 /// Is `obj_type` a cell whose members [`stringify_bagged`] reads?
 pub(super) fn keeps_properties_in_bag(obj_type: u8) -> bool {
     matches!(
@@ -101,6 +122,18 @@ pub(super) unsafe fn stringify_bagged(
     replacer: Replacer<'_>,
     prepared: bool,
 ) {
+    let addr = (value.to_bits() & POINTER_MASK) as usize;
+    let resolved = TO_JSON_RESOLVED_FOR.with(|c| c.replace(0)) == addr;
+    let suppressed = SUPPRESS_NEXT_TO_JSON.with(|c| c.replace(false));
+    let prepared = prepared || resolved || suppressed || to_json_provably_absent(addr as *const u8);
+    // No added property: only a list of keys can still read an inherited one.
+    if prepared
+        && !matches!(replacer, Replacer::Keys(_))
+        && crate::object::exotic_expando::property_bag(addr).is_null()
+    {
+        buf.push_str("{}");
+        return;
+    }
     stringify_members(value, Members::Bag, buf, indent, depth, replacer, prepared);
 }
 
@@ -340,3 +373,7 @@ fn newline(buf: &mut String, indent: &str, depth: usize) {
 #[cfg(test)]
 #[path = "stringify_error_tests.rs"]
 mod stringify_error_tests;
+
+#[cfg(test)]
+#[path = "stringify_bagged_tests.rs"]
+mod stringify_bagged_tests;

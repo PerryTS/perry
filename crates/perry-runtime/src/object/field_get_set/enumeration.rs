@@ -1050,10 +1050,23 @@ fn own_values_or_entries(value: f64, what: HandleEnum) -> *mut ArrayHeader {
             .with_const_ptr::<ArrayHeader, _>(|keys| crate::array::js_array_get(keys, at));
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         // SAFETY: a live key, read before anything can collect.
-        let Some(mut name) =
-            (unsafe { crate::string::js_string_key_bytes(key, &mut scratch) }).map(<[u8]>::to_vec)
-        else {
+        let Some(name) = (unsafe { crate::string::js_string_key_bytes(key, &mut scratch) }) else {
             continue;
+        };
+        // Without a getter the bag of a cell holds every value: nothing collects.
+        let held = (!has_getter)
+            .then(|| {
+                let (addr, kind) = super::super::exotic_expando::exotic_expando_kind_of_value(
+                    source.get_nanbox_f64(),
+                )?;
+                let name = std::str::from_utf8(name).ok()?;
+                super::super::exotic_expando::value_lookup(kind, addr, name)
+            })
+            .flatten();
+        let mut name = if held.is_none() {
+            name.to_vec()
+        } else {
+            Vec::new()
         };
         let length = name.len();
         let key = step.root_nanbox_u64(key.bits());
@@ -1069,13 +1082,16 @@ fn own_values_or_entries(value: f64, what: HandleEnum) -> *mut ArrayHeader {
         }
         // The read takes a name of length 0 for a C string.
         name.push(0);
-        let read = step.root_nanbox_f64(unsafe {
-            crate::value::js_dynamic_object_get_property(
-                source.get_nanbox_f64(),
-                name.as_ptr() as *const i8,
-                length,
-            )
-        });
+        let read = step.root_nanbox_f64(held.map_or_else(
+            || unsafe {
+                crate::value::js_dynamic_object_get_property(
+                    source.get_nanbox_f64(),
+                    name.as_ptr() as *const i8,
+                    length,
+                )
+            },
+            f64::from_bits,
+        ));
         match what {
             HandleEnum::Values => push(&out, read.get_nanbox_f64()),
             HandleEnum::Entries => {
