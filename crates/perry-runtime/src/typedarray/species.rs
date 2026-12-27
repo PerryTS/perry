@@ -74,15 +74,17 @@ pub(crate) unsafe fn realm_default(kind: u8) -> bool {
         return false;
     };
     let (ctor, proto) = crate::array::intrinsic_pair_addr_if_bound(identity);
-    if ctor == 0 && proto == 0 {
-        // The family is unborn: no program code has reached any of its
-        // objects, so none can have been written. Answering from here also
-        // keeps the first call from building the realm (a startup and
-        // `OWN_NAMED_PROP_EVER` cost the typed-array paths never paid).
-        return true;
-    }
     let typed_array = crate::object::TYPED_ARRAY_INTRINSIC_PTR
         .load(std::sync::atomic::Ordering::Acquire) as usize;
+    if ctor == 0 && proto == 0 {
+        // The family is unborn, so no program code has written its objects.
+        // `%TypedArray%`, which holds `@@species`, is reachable through any
+        // other kind and answers for itself. Answering here also keeps the
+        // first call from building the realm (a startup and
+        // `OWN_NAMED_PROP_EVER` cost the typed-array paths never paid).
+        return typed_array == 0
+            || runtime_object_unwritten(crate::closure::props::bag_of(typed_array));
+    }
     ctor != 0
         && typed_array != 0
         && runtime_object_unwritten(proto as *const _)
