@@ -42,6 +42,7 @@ pub(crate) mod equality;
 mod handle;
 mod jsvalue;
 mod nanbox;
+pub(crate) mod string_word;
 mod tags;
 pub(crate) mod to_string;
 pub(crate) mod to_string_array;
@@ -60,11 +61,14 @@ mod tests;
 // ----- Tag constants (load-bearing for codegen + cross-module match patterns) -----
 // `TAG_MARKER` lives in `tags.rs`, not re-exported: no in-crate consumer
 // outside it references it.
+pub use string_word::{
+    is_heap_ref_bits, is_heap_string_bits, is_short_string_bits, is_string_bits,
+};
+pub(crate) use string_word::{short_string_parts, string_value_utf16_len};
 pub(crate) use tags::{
-    BIGINT_TAG, INTERNAL_WORD_TAG, JS_HANDLE_TAG, POINTER_MASK, POINTER_TAG,
-    SHORT_STRING_DATA_MASK, SHORT_STRING_LEN_MASK, SHORT_STRING_LEN_SHIFT, SHORT_STRING_TAG,
-    STRING_TAG, TAG_FALSE, TAG_HOLE, TAG_MARKER, TAG_MASK, TAG_NULL, TAG_TDZ, TAG_TRUE,
-    TAG_UNDEFINED,
+    BIGINT_TAG, INTERNAL_WORD_TAG, JS_HANDLE_TAG, POINTER_MASK, POINTER_TAG, SHORT_STRING_LEN_MASK,
+    SHORT_STRING_LEN_SHIFT, SHORT_STRING_TAG, STRING_TAG, TAG_FALSE, TAG_HOLE, TAG_MARKER,
+    TAG_MASK, TAG_NULL, TAG_TDZ, TAG_TRUE, TAG_UNDEFINED,
 };
 pub use tags::{
     HANDLE_TAG, JS_HANDLE_CALL_METHOD, JS_HANDLE_TYPEOF, JS_NATIVE_ASYNC_HOOKS_CONSTRUCT,
@@ -114,7 +118,7 @@ pub use nanbox::{
     js_checkpoint, js_debug_val, js_ffi_arg_ptr, js_get_string_pointer_unified, js_nanbox_bigint,
     js_nanbox_get_bigint, js_nanbox_get_handle, js_nanbox_get_pointer,
     js_nanbox_get_string_pointer, js_nanbox_handle, js_nanbox_is_bigint, js_nanbox_is_pointer,
-    js_nanbox_is_string, js_nanbox_pointer, js_nanbox_string,
+    js_nanbox_pointer, js_nanbox_string,
 };
 
 // ----- Dynamic arithmetic dispatch (BigInt vs float) -----
@@ -132,8 +136,8 @@ pub use dyn_index::{js_dyn_index_get, js_dyn_index_set, js_dyn_index_set_strict}
 
 // ----- to-string conversion helpers -----
 pub use to_string::{
-    js_ensure_string_ptr, js_jsvalue_to_string, js_jsvalue_to_string_coerce,
-    js_jsvalue_to_string_method, js_jsvalue_to_string_method_box, js_value_to_str_ptr_for_ffi,
+    js_jsvalue_to_string, js_jsvalue_to_string_coerce, js_jsvalue_to_string_method,
+    js_jsvalue_to_string_method_box, js_value_to_str_ptr_for_ffi,
 };
 pub(crate) use to_string_array::{
     array_prototype_to_string, call_array_prototype_to_string_method,
@@ -164,16 +168,12 @@ pub(crate) use equality::{resolve_forwarding, resolve_value_forwarding};
 pub use truthy::js_is_truthy;
 
 // ----- Dynamic array dispatchers -----
-pub use dynamic_array::{
-    js_dynamic_array_find, js_dynamic_array_findIndex, js_dynamic_array_get,
-    js_dynamic_array_length,
-};
+pub use dynamic_array::{js_dynamic_array_get, js_dynamic_array_length};
 
 // ----- Dynamic object property / collection method / Object.keys -----
 pub use dynamic_object::{
-    js_collection_method_dispatch, js_dynamic_object_get_property, js_dynamic_object_keys,
-    js_get_property, js_value_length_f64, js_value_length_property_f64,
-    js_value_length_property_key_f64,
+    js_dynamic_object_get_property, js_dynamic_object_keys, js_get_property, js_value_length_f64,
+    js_value_length_property_f64, js_value_length_property_key_f64,
 };
 
 pub(crate) mod boxed_text;

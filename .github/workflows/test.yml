@@ -501,6 +501,7 @@ jobs:
           python3 tests/tooling/infrastructure/test_delete_retired_workflow_runs.py
           python3 scripts/check_actions_topology.py
           python3 tests/tooling/infrastructure/test_release_gate_runs.py
+          python3 tests/tooling/infrastructure/test_release_retry.py
           python3 scripts/ci_cargo_test_shard.py --self-test
           python3 scripts/ci_compile_smoke_shard.py --self-test
           python3 scripts/ci_cargo_test_shard.py --package perry \
@@ -975,6 +976,15 @@ jobs:
         run: |
           python3 scripts/check_locale_independent_io.py --self-test
           python3 scripts/check_locale_independent_io.py
+
+      # Code that compares a word with the string tags by itself reads a new
+      # string form as "not a string", with no error. value/string_word.rs is
+      # the one place that asks; the allowlist holds the exceptions.
+      - name: String-tag tests stay in value/string_word.rs
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts/check_string_tag_tests.py --self-test
+          python3 scripts/check_string_tag_tests.py
 
       # #7970. `gc_evacuation_liveness_assert.py` is the liveness gate for every
       # forced-evacuation arm, and it reads ONLY `[gc-copy-minor]` lines, which

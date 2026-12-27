@@ -458,6 +458,8 @@ def evaluate(tree: Tree, m: Mechanism, exclusions: dict[str, str] | None = None)
             for p in paths
             if not (p.count("/") == 3 and p.split("/")[2] == "tests")
             and not p.endswith("/mod.rs")
+            # A fixture is input that a suite reads, not a module of it.
+            and "/tests/fixtures/" not in p
         ]
     res.n_candidates = len(paths)
 

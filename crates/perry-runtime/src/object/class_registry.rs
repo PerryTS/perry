@@ -25,14 +25,14 @@ pub use super::class_handles::{
     js_register_handle_own_property_names_dispatch, js_register_handle_property_dispatch,
     js_register_handle_property_set_dispatch, js_register_handle_prototype_dispatch,
     js_register_http_client_handle_kind_probe, js_register_http_server_handle_kind_probe,
-    js_register_net_socket_handle_probe, js_register_stream_expando_set,
-    js_register_stream_handle_kind_probe, js_register_stream_handle_probe,
-    js_register_tls_handle_kind_probe, net_socket_handle_probe, stream_expando_set,
-    stream_handle_id, stream_handle_kind_probe, stream_handle_probe, tls_handle_kind_probe,
-    FetchHandleKindProbeFn, HandleMethodDispatchFn, HandleOwnPropertyNamesDispatchFn,
-    HandlePropertyDispatchFn, HandlePropertySetDispatchFn, HandlePrototypeDispatchFn,
-    HttpClientHandleKindProbeFn, HttpServerHandleKind, HttpServerHandleKindProbeFn,
-    NetSocketHandleProbeFn, StreamHandleKindProbeFn, StreamHandleProbeFn, TlsHandleKindProbeFn,
+    js_register_net_socket_handle_probe, js_register_stream_handle_kind_probe,
+    js_register_stream_handle_probe, js_register_tls_handle_kind_probe, net_socket_handle_probe,
+    stream_expando_set, stream_handle_id, stream_handle_kind_probe, stream_handle_probe,
+    tls_handle_kind_probe, FetchHandleKindProbeFn, HandleMethodDispatchFn,
+    HandleOwnPropertyNamesDispatchFn, HandlePropertyDispatchFn, HandlePropertySetDispatchFn,
+    HandlePrototypeDispatchFn, HttpClientHandleKindProbeFn, HttpServerHandleKind,
+    HttpServerHandleKindProbeFn, NetSocketHandleProbeFn, StreamHandleKindProbeFn,
+    StreamHandleProbeFn, TlsHandleKindProbeFn,
 };
 use super::*;
 
@@ -158,7 +158,7 @@ pub use class_meta::{
     class_source_for_id, js_compression_stream_new, js_decompression_stream_new,
     js_register_class_id, js_register_class_length, js_register_class_name,
     js_register_class_source, js_register_class_source_static, js_text_decoder_stream_new,
-    js_text_encoder_stream_new, js_text_encoding_stream_new, CLASS_LENGTHS, CLASS_NAMES,
+    js_text_encoder_stream_new, CLASS_LENGTHS, CLASS_NAMES,
 };
 pub(crate) use class_meta::{
     identify_global_builtin_constructor, report_dispatch_miss,

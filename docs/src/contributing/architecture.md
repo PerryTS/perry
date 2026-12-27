@@ -32,7 +32,7 @@ Native Executable
 | `perry-abi` | Shared compiler/runtime value and layout contract |
 | `perry-codegen` | LLVM-based native code generation |
 | `perry-codegen-wasm` | WebAssembly code generation for `--target web-legacy`, the previous browser backend (HIR → WASM bytecode + JS bridge); `--target web` links the Preview 1 module instead |
-| `perry-codegen-js` | Legacy JavaScript code generator (still present for the JS minifier; `perry-codegen-wasm` serves `--target web-legacy`) |
+| `perry-codegen-js` | The JavaScript minifier of the web output (`perry-codegen-wasm` serves `--target web-legacy`) |
 | `perry-codegen-swiftui` | SwiftUI code generation for WidgetKit extensions |
 | `perry-math` | `Math.*` as Node computes it (V8 fdlibm, glibc `pow`), shared by constant folding in `perry-hir` and the runtime |
 | `perry-x509` | OpenSSL's rules on which certificate issued which, shared by the TLS verifier in `perry-ext-net` and the certificate object in `perry-runtime` |

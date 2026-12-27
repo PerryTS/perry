@@ -306,10 +306,9 @@ pub fn clean_ta_ptr(ptr: *const TypedArrayHeader) -> *const TypedArrayHeader {
 /// POINTER-tagged, which is what `js_is_symbol` separates.
 ///
 /// The registry is the authority for "is a typed array", the same gate
-/// `js_typed_array_read_int32` and `strict_typed_array_from_raw` already
-/// use. A `GC_TYPE_TYPED_ARRAY` / `GC_TYPE_NATIVE_TYPED_VIEW` header still
-/// wins on a registry miss, so a lookup failure can only cost the diversion,
-/// never the element read.
+/// `strict_typed_array_from_raw` uses. A `GC_TYPE_TYPED_ARRAY` /
+/// `GC_TYPE_NATIVE_TYPED_VIEW` header still wins on a registry miss, so a
+/// lookup failure can only cost the diversion, never the element read.
 pub(crate) fn classify_element_read_receiver(raw: u64) -> ElementReadReceiver {
     // No hand-rolled address floor: every probe below is either a side-table
     // lookup (safe for any bit pattern) or `try_read_gc_header`, which
@@ -624,7 +623,7 @@ pub(crate) fn jsvalue_to_f64(v: f64) -> f64 {
     // Strings (heap or inline SSO, #11519): the shared StringToNumber, so
     // `"0x10"` is 16, `"inf"` is NaN and `"  "` is 0 as in every other
     // ToNumber (Rust's float parser disagrees on all three).
-    if top16 == 0x7FFF || top16 == 0x7FF9 {
+    if crate::value::is_string_bits(bits) {
         return crate::builtins::js_number_coerce(v);
     }
     // POINTER_TAG object (Symbols already threw above; BigInt handled above):

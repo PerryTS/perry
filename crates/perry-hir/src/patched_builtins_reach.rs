@@ -156,6 +156,7 @@ impl ReachScan {
 }
 
 impl Visit for ReachScan {
+    only_code!();
     fn visit_expr(&mut self, e: &ast::Expr) {
         if let Some(what) = self.holder(e) {
             self.out.insert(what);

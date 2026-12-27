@@ -1564,12 +1564,12 @@ pub(crate) fn reserved_native_parent_constructor_value(parent_id: u32) -> Option
         // G1: the classic stream bases (perry-codegen
         // `builtin_parent_reserved_class_id`), whose prototypes carry the
         // stream methods.
-        0xFFFF0070 => ("stream", "Stream"),
-        0xFFFF0071 => ("stream", "Readable"),
-        0xFFFF0072 => ("stream", "Writable"),
-        0xFFFF0073 => ("stream", "Duplex"),
-        0xFFFF0074 => ("stream", "Transform"),
-        0xFFFF0075 => ("stream", "PassThrough"),
+        crate::native_class_ids::STREAM_CLASS_ID => ("stream", "Stream"),
+        crate::native_class_ids::STREAM_READABLE_CLASS_ID => ("stream", "Readable"),
+        crate::native_class_ids::STREAM_WRITABLE_CLASS_ID => ("stream", "Writable"),
+        crate::native_class_ids::STREAM_DUPLEX_CLASS_ID => ("stream", "Duplex"),
+        crate::native_class_ids::STREAM_TRANSFORM_CLASS_ID => ("stream", "Transform"),
+        crate::native_class_ids::STREAM_PASS_THROUGH_CLASS_ID => ("stream", "PassThrough"),
         CLASS_ID_EVENT_EMITTER => ("events", "EventEmitter"),
         CLASS_ID_EVENT_EMITTER_ASYNC_RESOURCE => ("events", "EventEmitterAsyncResource"),
         crate::native_class_ids::ASYNC_LOCAL_STORAGE_LEGACY => ("async_hooks", "AsyncLocalStorage"),

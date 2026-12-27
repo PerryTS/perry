@@ -374,3 +374,24 @@ fn collection_meta_offsets_match_the_runtime() {
         [set64, set32]
     );
 }
+
+/// The runtime defines the atom of `name` too, and the link may keep that one,
+/// which has no colour. `label` is a key that only the program has.
+#[test]
+fn every_coloured_key_has_a_record_that_only_codegen_defines() {
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"] {
+        for (key, record) in [
+            ("name", "@perry_colour_atom_6e616d65 ="),
+            ("label", "@perry_colour_atom_6c6162656c ="),
+        ] {
+            assert!(
+                emit(&[key], true, target).contains(record),
+                "{target}: {key}"
+            );
+            assert!(
+                !emit(&[key], false, target).contains(record),
+                "{target}: {key}"
+            );
+        }
+    }
+}

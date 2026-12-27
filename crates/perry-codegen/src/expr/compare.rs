@@ -132,6 +132,7 @@ fn canonical_str_cmp_dispatch(
     let r_bits = ctx.block().bitcast_double_to_i64(r);
     let l_tag = ctx.block().lshr(I64, &l_bits, "48");
     let r_tag = ctx.block().lshr(I64, &r_bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let l_heap = ctx
         .block()
         .icmp_eq(I64, &l_tag, crate::nanbox::STRING_TAG_TOP16_I64);

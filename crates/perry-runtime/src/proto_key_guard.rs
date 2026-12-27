@@ -35,7 +35,7 @@ pub extern "C" fn js_proto_key_guard_arm() {
 #[inline]
 pub(crate) fn key_is_proto(key: f64) -> bool {
     let bits = key.to_bits();
-    if bits & crate::value::TAG_MASK != crate::value::STRING_TAG {
+    if !crate::value::is_heap_string_bits(bits) {
         return false;
     }
     let ptr = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;

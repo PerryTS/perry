@@ -55,23 +55,6 @@ pub unsafe extern "C" fn js_http_incoming_message_pipe(handle: Handle, dest: f64
     dest
 }
 
-/// Distinct external-client setter for stdlib fallback dispatch. The legacy
-/// `js_http_incoming_message_set_encoding` symbol is shared with perry-stdlib.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_ext_http_client_incoming_message_set_encoding(
-    handle: Handle,
-    encoding_ptr: *const StringHeader,
-) -> Handle {
-    unsafe {
-        let encoding = read_str(encoding_ptr).unwrap_or_else(|| "utf8".to_string());
-        with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
-            res.encoding = Some(encoding);
-            res.decoder_pending.clear();
-        });
-        handle
-    }
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_client_request_method(handle: Handle) -> *mut StringHeader {
     let method = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.method.clone())
@@ -307,7 +290,7 @@ pub extern "C" fn js_http_response_http_version(handle: Handle) -> *mut StringHe
     }
     if let Some(server_out) = server_incoming_property(handle, "httpVersion") {
         let bits = server_out.to_bits();
-        if bits >> 48 == 0x7FFF || bits >> 48 == 0x7FFD {
+        if JsValue::from_bits(bits).is_string() || JsValue::from_bits(bits).is_pointer() {
             return (bits & PTR_MASK) as *mut StringHeader;
         }
     }

@@ -56,7 +56,7 @@ pub(super) unsafe fn past_function_prototype(
     hash: u64,
 ) -> Option<Past> {
     if serial != crate::closure::shape::INTRINSIC_SERIAL_FUNCTION
-        || key_bits & TAG_MASK != STRING_TAG
+        || !crate::value::is_heap_string_bits(key_bits)
         || lists(
             crate::object::runtime_layouts::FUNCTION_PROTOTYPE::ATOMS,
             hash,
@@ -131,7 +131,7 @@ pub(in super::super) unsafe fn past_object_default<const ABSENT: bool>(
     }
     #[cfg(not(feature = "native-host-objects"))]
     {
-        if key_bits & TAG_MASK != STRING_TAG
+        if !crate::value::is_heap_string_bits(key_bits)
             || crate::object::OBJECT_INTRINSIC_PTR.load(std::sync::atomic::Ordering::Acquire) != 0
             || object_prototype(dir).is_some()
             || !realm_default_link(cur, rc)

@@ -1,5 +1,6 @@
 //! Bulk append of a dense element run, and the two steps of an array literal
 //! with a spread: its birth from a leading one, and the append of a value.
+//! `list.push(...a)` is the same append, for a receiver that cannot tell.
 
 use super::*;
 
@@ -24,8 +25,10 @@ pub(super) unsafe fn append_dense_run(
 }
 
 /// Append all of `source` to `arr`, growing it at most once, when `arr` is a
-/// plain extensible Array. Returns the head that holds the run, or `None`, with
-/// nothing changed, for any other receiver. May collect.
+/// plain extensible Array. For a `push` that is all it does (23.1.3.23): such an
+/// array has no setter, descriptor or integrity level that a `Set` could meet,
+/// and its length stays below 2^32. Returns the head that holds the run, or
+/// `None`, with nothing changed, for any other receiver. May collect.
 ///
 /// # Safety
 /// `source` is a live, forwarding-resolved head whose elements are what its
@@ -36,7 +39,10 @@ pub(super) unsafe fn append_if_plain(
 ) -> Option<*mut ArrayHeader> {
     let refusals =
         crate::gc::OBJ_FLAG_FROZEN | crate::gc::OBJ_FLAG_SEALED | crate::gc::OBJ_FLAG_NO_EXTEND;
-    let dest = super::push_pop::direct_plain_push_receiver(arr)?;
+    // A property still holds the head that its list had before it grew.
+    let dest = super::push_pop::direct_plain_push_receiver(arr).or_else(|| {
+        super::push_pop::direct_plain_push_receiver(clean_owned_arr_ptr(arr).cast_mut())
+    })?;
     if std::ptr::eq(dest, source) || array_object_flags_resolved(dest) & refusals != 0 {
         return None;
     }
@@ -295,4 +301,39 @@ pub unsafe extern "C" fn js_array_literal_push(
     }
     append_words(array, &value.to_bits(), 1, 0, 0);
     array
+}
+
+/// `arr.push(...source)` for a receiver proven an Array whose `push` is the
+/// realm's. The iteration is complete before the first element is pushed.
+fn push_spread(arr: *mut ArrayHeader, source: f64) -> *mut ArrayHeader {
+    if let Some(dense) = dense_spread_source(source) {
+        // SAFETY: `dense` is a live head whose elements are its iteration.
+        if let Some(head) = unsafe { append_if_plain(arr, dense) } {
+            return head;
+        }
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arr = scope.root_raw_mut_ptr(arr);
+    let (list, arr) =
+        arr.across_mut::<ArrayHeader, _>(|| super::iterator::array_from_spread_value(source));
+    js_array_push_list(arr, list)
+}
+
+crate::cteval!(pure);
+/// Returns the (possibly reallocated) head of `arr`.
+#[cfg(panic = "abort")]
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_push_spread(arr: *mut ArrayHeader, source: f64) -> *mut ArrayHeader {
+    push_spread(arr, source)
+}
+
+crate::cteval!(pure);
+/// Returns the (possibly reallocated) head of `arr`.
+#[cfg(not(panic = "abort"))]
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn js_array_push_spread(
+    arr: *mut ArrayHeader,
+    source: f64,
+) -> *mut ArrayHeader {
+    push_spread(arr, source)
 }

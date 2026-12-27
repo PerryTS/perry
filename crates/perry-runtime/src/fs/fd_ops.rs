@@ -820,6 +820,10 @@ pub(crate) fn writev_result(
                 break;
             }
         }
+        if failed.is_none() && len > 0 && out.written() == 0 {
+            // `writev(2)` of nothing still tells whether the file takes writes.
+            failed = out.write(&[]).err();
+        }
         let total = out.written();
         failed.filter(|_| total == 0).map_or(Ok(total as f64), Err)
     })
@@ -893,12 +897,6 @@ unsafe fn statfs_type(c_path: *const libc::c_char) -> u64 {
 )))]
 unsafe fn statfs_type(_c_path: *const libc::c_char) -> u64 {
     0
-}
-
-/// `fs.statfsSync(path)` — stable StatFs subset used by Node/Bun tests.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_statfs_sync(path_value: f64) -> f64 {
-    js_fs_statfs_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
 // node statfsSync: getValidatedPath, options.bigint, the StatFs record.

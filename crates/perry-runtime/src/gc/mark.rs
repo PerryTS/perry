@@ -230,8 +230,7 @@ pub(super) fn enclosing_arena_objects(addrs: &[usize], out: &mut [usize]) {
 /// inside an object (#73: runtime helpers hold `arr + 8` across callbacks).
 #[inline]
 fn conservative_candidate(word: u64) -> Option<(usize, bool)> {
-    let tag = word & TAG_MASK;
-    if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+    if crate::value::is_heap_ref_bits(word) {
         let ptr = (word & POINTER_MASK) as usize;
         return (ptr != 0).then_some((ptr, false));
     }
@@ -356,7 +355,7 @@ pub(crate) fn try_mark_value(value_bits: u64, valid_ptrs: &ValidPointerSet) -> b
     // (UNDEFINED, NULL, FALSE, TRUE, INT32, SHORT_STRING, plain f64s,
     // raw integers) is rejected with a single non-equality cascade
     // that LLVM lowers to a switch.
-    let is_heap_ptr = tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG;
+    let is_heap_ptr = crate::value::is_heap_ref_bits(value_bits);
     if !is_heap_ptr {
         // An id is not a heap address, but it owns traced native edges during
         // a full collection. Observe it before the non-pointer rejection.

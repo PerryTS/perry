@@ -134,9 +134,7 @@ pub(crate) use loop_pushed_arrays::{loop_pushed_arrays, PushedArrays};
 pub(crate) use mutation::{body_contains_closure, declares_local, has_any_mutation};
 pub(crate) use number_by_construction::collect_number_by_construction_locals;
 pub(crate) use object_create_proto::{object_create_protos, ObjectCreateProtos};
-pub(crate) use object_literal_exports::{
-    exported_object_literal_capabilities, object_literal_facts,
-};
+pub(crate) use object_literal_exports::object_literal_facts;
 pub(crate) use param_ranges::{collect_param_int_ranges, ParamIntRanges};
 pub(crate) use pointer_locals::{collect_pointer_typed_locals, ClosureWrites};
 pub(crate) use proven_args::{

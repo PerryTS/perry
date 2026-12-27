@@ -730,6 +730,7 @@ fn generate<'a>(
         Some("copyedge-late") => crate::model::CopyEdgeSabotage::Late,
         Some("copyedge-woken") => crate::model::CopyEdgeSabotage::Woken,
         Some("submemo-dropped") => crate::model::CopyEdgeSabotage::Dropped,
+        Some("submemo-size") => crate::model::CopyEdgeSabotage::Size,
         _ => crate::model::CopyEdgeSabotage::None,
     };
     g.m.assign_pairs_sabotage = cfg.sabotage.as_deref() == Some("assignpairs");
@@ -778,7 +779,17 @@ fn generate<'a>(
     g.m.del_definite_sabotage = cfg.sabotage.as_deref() == Some("delkeydefinite");
     g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
-    g.m.store_relay_sabotage = cfg.sabotage.as_deref() == Some("storerelay");
+    g.m.store_relay_sabotage = match cfg.sabotage.as_deref() {
+        Some("storerelay") => 1,
+        Some("storerelay-nogrow") => 2,
+        Some("storerelay-nojoin") => 3,
+        Some("storerelay-early") => 4,
+        Some("storerelay-anyobj") => 5,
+        Some("storerelay-noregion") => 6,
+        Some("storerelay-nosite") => 7,
+        Some("storerelay-held") => 8,
+        _ => 0,
+    };
     g.m.desckey_sabotage = cfg.sabotage.as_deref() == Some("desckey");
     g.m.desckey_wrong = cfg.sabotage.as_deref() == Some("desckey-wrong");
     g.m.desc_obj_sabotage = cfg.sabotage.as_deref() == Some("descobj");
@@ -2291,11 +2302,6 @@ pub fn quiet_sites_enabled() -> bool {
     quiet_sites::enabled()
 }
 
-/// `PERRY_FACTS_TYPEOF_KINDS=0` turns rule R-TYPEOF-SET off (`typeof_kinds`).
-pub fn typeof_kinds_enabled() -> bool {
-    typeof_kinds::enabled()
-}
-
 /// `PERRY_FACTS_SITE_ARR_REPS=0` turns rule R-SITE-ARR-NULLISH off
 /// (`site_reps`).
 pub fn site_arr_reps_enabled() -> bool {
@@ -2312,12 +2318,6 @@ pub fn ta_elements_enabled() -> bool {
 /// off (`method_sites`).
 pub fn typed_array_sites_enabled() -> bool {
     method_sites::typed_array_enabled()
-}
-
-/// `PERRY_FACTS_ARRAY_METHOD_SITES=0` turns the Array-member fact off
-/// (`method_sites`).
-pub fn array_method_sites_enabled() -> bool {
-    method_sites::array_member_enabled()
 }
 
 /// `PERRY_PROGRAM_FACTS=0` turns the pass off (every fact off; digest 0).

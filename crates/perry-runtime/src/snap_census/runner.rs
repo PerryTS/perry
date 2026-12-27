@@ -5476,7 +5476,7 @@ pub(super) fn argv_read(value: f64) {
                             .read()
                             .to_bits()
                     };
-                    let v = if e >> 48 == 0x7fff {
+                    let v = if crate::value::is_heap_string_bits(e) {
                         input_record::Value::input_value(
                             &((e & 0x0000_ffff_ffff_ffff) as *mut crate::StringHeader),
                         )
@@ -5606,7 +5606,7 @@ fn string_text(bits: u64) -> Option<String> {
         return Some(String::from_utf8_lossy(&buf[..n]).into_owned());
     }
     let p = (bits & 0x0000_ffff_ffff_ffff) as *const crate::StringHeader;
-    if bits >> 48 != 0x7fff || p.is_null() {
+    if !crate::value::is_heap_string_bits(bits) || p.is_null() {
         return None;
     }
     // The text itself, not the K2a value encoding: a short and a heap string
@@ -5619,7 +5619,7 @@ fn string_text(bits: u64) -> Option<String> {
 /// Where a string operand came from: a host value's birth (argv element,
 /// execPath) or an env read's string, else None.
 fn compare_source(st: &State, bits: u64) -> Option<String> {
-    if bits >> 48 != 0x7fff {
+    if !crate::value::is_heap_string_bits(bits) {
         return None;
     }
     let p = (bits & 0x0000_ffff_ffff_ffff) as usize;

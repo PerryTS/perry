@@ -107,11 +107,7 @@ unsafe fn copy_value(object: *mut ObjectHeader, slot: usize, bits: u64) {
         address.write(bits);
         return;
     }
-    let tag = bits & crate::value::TAG_MASK;
-    if tag == crate::value::POINTER_TAG
-        || tag == crate::value::STRING_TAG
-        || tag == crate::value::BIGINT_TAG
-    {
+    if crate::value::is_heap_ref_bits(bits) {
         // Allocate-black and old births still shade/remember their edges.
         crate::gc::runtime_store_jsvalue_slot_layout_deferred(
             object as usize,

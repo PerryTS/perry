@@ -385,7 +385,7 @@ fn rule_holders(
     let mut plain_fn: FxHashMap<FnIdx, bool> = FxHashMap::default();
     // A shared set is judged once per verdict of its holder.
     let mut seen: FxHashSet<usize> = FxHashSet::default();
-    for (n, node) in m.nodes.iter().enumerate() {
+    for (n, node) in m.value_holders() {
         let storage = node.pts.storage_id();
         if storage.is_some_and(|id| seen.contains(&id)) {
             continue;

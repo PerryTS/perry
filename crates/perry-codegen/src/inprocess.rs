@@ -41,9 +41,11 @@ mod optimize_emit;
 #[cfg(test)]
 mod parse_ir_text_tests;
 mod root_box;
+mod small_functions;
 pub(crate) mod stack_checks;
 mod tail_calls;
 mod verify_facts_copies;
+pub(crate) use optimize_emit::has_crc32c;
 use optimize_emit::optimize_and_emit;
 
 use std::ffi::CString;

@@ -1227,7 +1227,7 @@ fn collect_outer_writes_in_expr(expr: &perry_hir::Expr, out: &mut HashSet<u32>) 
             fallback,
             ..
         } => {
-            if let WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) = fallback {
+            if let WithSetFallback::Local(id) = fallback {
                 out.insert(*id);
             }
             collect_outer_writes_in_expr(object, out);
@@ -1441,7 +1441,7 @@ fn collect_write_ids_in_expr(expr: &perry_hir::Expr, out: &mut HashSet<u32>) {
             fallback,
             ..
         } => {
-            if let WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) = fallback {
+            if let WithSetFallback::Local(id) = fallback {
                 out.insert(*id);
             }
             collect_write_ids_in_expr(object, out);

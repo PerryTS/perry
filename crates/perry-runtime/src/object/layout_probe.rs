@@ -195,7 +195,7 @@ impl KeyIndex {
     }
 }
 
-const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+use crate::value::STRING_TAG;
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
 const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
@@ -320,7 +320,7 @@ fn index_layout(count: usize, buckets: usize, blocks: usize) -> std::alloc::Layo
 /// (FNV-1a of its bytes, what codegen emits for a site key), a symbol's
 /// mixed creation id; `None` for a word no site key can equal.
 unsafe fn key_word_hash(bits: u64) -> Option<u64> {
-    if bits & TAG_MASK == STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let s = (bits & POINTER_MASK) as *const crate::StringHeader;
         if s.is_null() || !crate::string::is_property_atom(s) {
             return None;
@@ -610,7 +610,7 @@ unsafe fn flagless_colour(a: *const crate::StringHeader) -> Option<(u32, u32)> {
 /// `w` is a key list word of a live list.
 #[inline]
 unsafe fn agent_key_colour(w: u64) -> Option<(u32, u32)> {
-    if w & TAG_MASK != STRING_TAG {
+    if !crate::value::is_heap_string_bits(w) {
         return None;
     }
     let a = (w & POINTER_MASK) as *const crate::StringHeader;
@@ -989,7 +989,7 @@ unsafe fn spill_slot(
 #[cold]
 #[inline(never)]
 unsafe fn text_entry_matches(word: u64, key_bits: u64) -> bool {
-    if key_bits & TAG_MASK != STRING_TAG {
+    if !crate::value::is_heap_string_bits(key_bits) {
         return false;
     }
     let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
@@ -1966,7 +1966,7 @@ pub unsafe extern "C" fn perry_probe_own_method(
 #[inline(never)]
 unsafe fn own_method_by_bytes(recv: f64, key_bits: u64) -> f64 {
     let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
-    if key_bits & TAG_MASK != STRING_TAG || key.is_null() {
+    if !crate::value::is_heap_string_bits(key_bits) || key.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     crate::object::js_object_get_own_field_or_undef(

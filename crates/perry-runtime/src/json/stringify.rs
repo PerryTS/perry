@@ -494,7 +494,7 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
     }
 
     let tag = bits & 0xFFFF_0000_0000_0000;
-    if tag == STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
         if !write_heap_string(buf, str_ptr) {
             buf.push_str("null");
@@ -502,7 +502,7 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
         return;
     }
     // SSO (v0.5.213): decode inline 5-byte string, emit escaped.
-    if tag == crate::value::SHORT_STRING_TAG {
+    if crate::value::is_short_string_bits(bits) {
         let jsval = JSValue::from_bits(bits);
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let n = jsval.short_string_to_buf(&mut scratch);
@@ -805,7 +805,7 @@ pub(crate) unsafe fn stringify_value_depth(
     }
 
     let tag = bits & 0xFFFF_0000_0000_0000;
-    if tag == STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
         if !write_heap_string(buf, str_ptr) {
             buf.push_str("null");
@@ -813,7 +813,7 @@ pub(crate) unsafe fn stringify_value_depth(
         return;
     }
     // SSO (v0.5.213): decode inline 5-byte string, emit escaped.
-    if tag == crate::value::SHORT_STRING_TAG {
+    if crate::value::is_short_string_bits(bits) {
         let jsval = JSValue::from_bits(bits);
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let n = jsval.short_string_to_buf(&mut scratch);
@@ -1194,12 +1194,12 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
 
         if elem_bits == TAG_UNDEFINED {
             buf.push_str("null");
-        } else if elem_tag == STRING_TAG {
+        } else if crate::value::is_heap_string_bits(elem_bits) {
             let str_ptr = (elem_bits & POINTER_MASK) as *const StringHeader;
             if !write_heap_string(buf, str_ptr) {
                 buf.push_str("null");
             }
-        } else if elem_tag == crate::value::SHORT_STRING_TAG {
+        } else if crate::value::is_short_string_bits(elem_bits) {
             let jsval = JSValue::from_bits(elem_bits);
             let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
             let n = jsval.short_string_to_buf(&mut scratch);

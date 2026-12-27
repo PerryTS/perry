@@ -182,12 +182,12 @@ unsafe fn apply_to_json_lookup(value: f64) -> ToJson<f64> {
 pub(super) unsafe fn write_replaced_scalar(buf: &mut String, replaced: f64) -> bool {
     let replaced_bits = replaced.to_bits();
     let replaced_tag = replaced_bits & 0xFFFF_0000_0000_0000;
-    if replaced_tag == STRING_TAG {
+    if crate::value::is_heap_string_bits(replaced_bits) {
         let str_ptr = (replaced_bits & POINTER_MASK) as *const StringHeader;
         if !write_heap_string(buf, str_ptr) {
             buf.push_str("null");
         }
-    } else if replaced_tag == crate::value::SHORT_STRING_TAG {
+    } else if crate::value::is_short_string_bits(replaced_bits) {
         let jsval = JSValue::from_bits(replaced_bits);
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let n = jsval.short_string_to_buf(&mut scratch);
@@ -542,7 +542,7 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
             let key_f64 = *keys_elements.add(f as usize);
             let key_bits = key_f64.to_bits();
             let key_tag = key_bits & 0xFFFF_0000_0000_0000;
-            if key_tag == STRING_TAG || key_tag == POINTER_TAG {
+            if crate::value::is_heap_string_bits(key_bits) || key_tag == POINTER_TAG {
                 (key_bits & POINTER_MASK) as *const StringHeader
             } else {
                 key_bits as *const StringHeader
@@ -887,7 +887,7 @@ pub(crate) unsafe fn stringify_value_pretty(
     }
 
     let tag = bits & 0xFFFF_0000_0000_0000;
-    if tag == STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
         if !write_heap_string(buf, str_ptr) {
             buf.push_str("null");
@@ -895,7 +895,7 @@ pub(crate) unsafe fn stringify_value_pretty(
         return;
     }
     // SSO (v0.5.213): decode inline 5-byte string, emit escaped.
-    if tag == crate::value::SHORT_STRING_TAG {
+    if crate::value::is_short_string_bits(bits) {
         let jsval = JSValue::from_bits(bits);
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let n = jsval.short_string_to_buf(&mut scratch);
@@ -1271,7 +1271,7 @@ pub(crate) unsafe fn stringify_object_pretty(
             let key_f64 = key_h.get_nanbox_f64();
             let key_bits = key_f64.to_bits();
             let key_tag = key_bits & 0xFFFF_0000_0000_0000;
-            let key_ptr = if key_tag == STRING_TAG || key_tag == POINTER_TAG {
+            let key_ptr = if crate::value::is_heap_string_bits(key_bits) || key_tag == POINTER_TAG {
                 (key_bits & POINTER_MASK) as *const StringHeader
             } else {
                 key_bits as *const StringHeader
@@ -1672,10 +1672,9 @@ pub unsafe extern "C" fn js_json_stringify_full(
     };
     let indent_str: String;
     let spacer_bits = spacer_f64.to_bits();
-    let spacer_tag = spacer_bits & 0xFFFF_0000_0000_0000;
     if spacer_bits == TAG_NULL || spacer_bits == TAG_UNDEFINED || spacer_bits == TAG_FALSE {
         indent_str = String::new();
-    } else if spacer_tag == STRING_TAG {
+    } else if crate::value::is_heap_string_bits(spacer_bits) {
         let sp_ptr = (spacer_bits & POINTER_MASK) as *const StringHeader;
         // Spec §25.5.2 step 7a: only first 10 UTF-16 code units of string space are used.
         // A `String` gap cannot hold a lone surrogate; it becomes U+FFFD.
@@ -1683,7 +1682,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
             .map(crate::string::wtf8::to_string_lossy)
             .unwrap_or_default();
         indent_str = truncate_to_10_utf16_units(&full);
-    } else if spacer_tag == crate::value::SHORT_STRING_TAG {
+    } else if crate::value::is_short_string_bits(spacer_bits) {
         // v0.5.213 SSO: spacer passed as inline short string
         // (e.g. `JSON.stringify(obj, null, "  ")` where "  " is 2
         // bytes — fits SSO). Decode into scratch, copy into the

@@ -1,0 +1,1 @@
+feat(native): `declare const __platform__: number` works in native files, and a branch it rules out is not compiled, so a C function that only one system has can be called there. `@perryts/native/c` gains `errno()`, `fcntl`, `fdatasync`, `rename`, the flags of `open` and `F_FULLFSYNC`.

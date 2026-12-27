@@ -76,7 +76,7 @@ pub(super) fn read_stream_default_size(stream: f64) -> f64 {
 /// The UTF-16 units of a string.
 pub(super) fn text_units(text: f64) -> usize {
     if JSValue::from_bits(text.to_bits()).is_short_string() {
-        return unsafe { crate::object::string_value_utf16_len(text) }.unwrap_or(0) as usize;
+        return unsafe { crate::value::string_value_utf16_len(text) }.unwrap_or(0) as usize;
     }
     crate::string::js_string_length(crate::value::js_get_string_pointer_unified(text) as *const _)
         as usize
@@ -598,3 +598,37 @@ pub(super) fn read_stream_object_mode_chunk(stream: f64) -> f64 {
 #[cfg(test)]
 #[path = "node_stream_rooted_gc_tests.rs"]
 mod rooted_gc_tests;
+
+/// The tag of `js_encoding_tag_from_value` for UTF-8.
+pub(super) const UTF8_TAG: i32 = 0;
+
+/// The tag of the second argument of `push()` and `unshift()`. Only a string
+/// that goes into a byte stream is converted, so only there it has to be known.
+pub(super) fn chunk_encoding_tag(stream: f64, chunk: f64, encoding: f64) -> i32 {
+    if !JSValue::from_bits(encoding.to_bits()).is_any_string()
+        || crate::value::js_is_truthy(encoding) == 0
+    {
+        return UTF8_TAG;
+    }
+    if JSValue::from_bits(chunk.to_bits()).is_any_string() && !readable_object_mode(stream) {
+        crate::validators::validate_encoding(encoding);
+    }
+    crate::buffer::js_encoding_tag_from_value(encoding)
+}
+
+/// A string that goes into a byte stream is its bytes, unless the stream gives
+/// strings of that same encoding.
+pub(super) fn readable_string_as_bytes(
+    stream: &RuntimeHandle<'_>,
+    chunk: f64,
+    encoding: i32,
+) -> f64 {
+    if !JSValue::from_bits(chunk.to_bits()).is_any_string()
+        || readable_object_mode(stream.get_nanbox_f64())
+        || readable_encoding_tag(stream.get_nanbox_f64()) == Some(encoding)
+    {
+        return chunk;
+    }
+    let text = crate::value::js_get_string_pointer_unified(chunk) as *const crate::StringHeader;
+    box_pointer(crate::buffer::js_buffer_from_string(text, encoding) as *const u8)
+}

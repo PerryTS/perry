@@ -36,6 +36,7 @@ function build(n: u32): u32 {
 | `fromAddress(u32, at, n)` | `n` numbers at an address, sharing the same memory |
 | `thread(run, job)` | Starts `run(job)` on a new thread and returns the `Thread` |
 | `join(t)` | Waits until the thread `t` has returned. A thread is joined once |
+| `crc32c(crc, bytes, from, to)` | The CRC-32C of `bytes[from]` up to and without `bytes[to]`. `crc` is 0, or the CRC of the bytes before |
 
 A struct is an ordinary class whose constructor takes no arguments.
 
@@ -59,6 +60,13 @@ Memory is kept as declared in Perry's native files, those that start with
   memory with nothing that orders them, and `--native-sanitize address` memory
   that is used after `free` or outside of what was allocated.
 
+- `crc32c` is the instruction of the processor, 8 bytes at a time, where the
+  processor the program is compiled for has it. That is the case by default on
+  x86-64 and on Macs with Apple silicon, and with a `--march` such as
+  `neoverse-n1` on other 64-bit ARM systems. Elsewhere it is a table, with the
+  same result. The range must be inside the array; `--native-debug` checks it,
+  and in Node.js, Bun and regular files a wrong one throws a `RangeError`.
+
 ## Functions of C
 
 In a native file, `declare function` with the name and the types of a C function
@@ -66,9 +74,12 @@ is that function, and a call of it is a direct call. Node.js and Bun have no
 such function, so a file that declares one runs only in Perry.
 
 `@perryts/native/c` has the declarations of `open`, `creat`, `close`, `read`,
-`write`, `pread`, `pwrite`, `fsync`, `ftruncate` and `unlink`. In Node.js and
-Bun the same names do the same thing with `node:fs`, so a file that imports them
-gives the same results in all three:
+`write`, `pread`, `pwrite`, `fsync`, `fdatasync`, `fcntl`, `ftruncate`, `unlink`
+and `rename`, the function `errno()`, and the flags of `open` (`O_CREAT` and the
+others) and `F_FULLFSYNC` with the numbers of the system. It is for Linux,
+Android and Apple's systems, not for Windows. In Node.js and Bun the
+same names do the same thing with `node:fs`, so a file that imports them gives
+the same results in all three:
 
 ```ts
 "use native"
@@ -91,9 +102,10 @@ export function roundTrip(path: Uint8Array): u32 {
 
 A path is its bytes in a `Uint8Array` with a 0 byte after them. An array goes
 to C as its address, and the length is the argument beside it. A function that
-fails returns -1. The `flags` of `open` are the numbers of the system, which
-differ between Linux and macOS, except 0 for reading; `creat` is the same
-everywhere. Nothing compares a declaration with the C function it names.
+fails returns -1, and `errno()`, read right after it, says why. `F_FULLFSYNC` is for
+`fcntl` on Apple's systems, where `fsync` does not wait for the disk itself;
+elsewhere it is -1, which `fcntl` refuses. In Node.js and Bun `fcntl` knows no
+other command. Nothing compares a declaration with the C function it names.
 
 ## Numbers
 

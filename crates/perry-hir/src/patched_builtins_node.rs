@@ -219,6 +219,7 @@ impl BindingCollector<'_> {
 }
 
 impl Visit for BindingCollector<'_> {
+    only_code!();
     fn visit_import_decl(&mut self, import: &ast::ImportDecl) {
         let Some(src) = import.src.value.as_str() else {
             return;

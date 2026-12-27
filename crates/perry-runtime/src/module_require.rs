@@ -1583,30 +1583,6 @@ pub extern "C" fn js_require_json_disk(specifier: f64) -> f64 {
     let parsed = unsafe { crate::json::js_json_parse(text_ptr) };
     f64::from_bits(parsed.bits())
 }
-/// Ambient `require` for compiled external / `compilePackages` modules (Tier 1 of
-/// #5389, fixes #5373). These modules carry no CJS ambient `require` binding, so a
-/// bare or computed `require(expr)` would otherwise lower to
-/// `js_global_get_or_throw_unresolved` and throw `ReferenceError: require is not
-/// defined`. This returns the same `createRequire`-backed closure as
-/// `js_module_create_require`, but takes no base argument (it is produced where a
-/// bare `require` identifier appears, not from an explicit `createRequire(base)`).
-/// Builtins resolve by string; unresolved package/file specifiers throw Node's
-/// `MODULE_NOT_FOUND` error code.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_module_ambient_require() -> f64 {
-    let base = crate::agent_state::cwd()
-        .unwrap_or_else(|_| std::path::PathBuf::from("."))
-        .join("__perry_ambient.cjs")
-        .to_string_lossy()
-        .into_owned();
-    make_require(string_value(&base), undefined())
-}
-
-/// Keepalive anchor for the auto-optimize whole-program build (generated-code-only
-/// callee; see project_auto_optimize_keepalive_3320).
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_JS_MODULE_AMBIENT_REQUIRE: extern "C" fn() -> f64 = js_module_ambient_require;
 
 /// Synchronous ambient `require(spec)` resolution for the #5389 Tier 2 codegen
 /// fallthrough. When a computed `require(expr)` in a compiled external module did

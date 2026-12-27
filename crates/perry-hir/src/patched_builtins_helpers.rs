@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
+use super::code::{is_this_param, is_type_import};
 use super::node_ns::{self, NodeBindings, NsPath};
 use super::{object_literal_keys, peel, prop_name_key, static_member_name, str_arg, Kept};
 
@@ -390,7 +391,11 @@ impl Collector<'_> {
     }
 
     fn plain_function(&mut self, names: Vec<String>, f: &ast::Function) {
-        let params = f.params.iter().map(|p| param_name(&p.pat));
+        let params = f
+            .params
+            .iter()
+            .filter(|p| !is_this_param(p))
+            .map(|p| param_name(&p.pat));
         self.function(names, params, |c| f.visit_children_with(c));
     }
 
@@ -420,8 +425,10 @@ impl Collector<'_> {
 }
 
 impl Visit for Collector<'_> {
+    only_code!();
+
     fn visit_import_decl(&mut self, import: &ast::ImportDecl) {
-        for s in &import.specifiers {
+        for s in import.specifiers.iter().filter(|s| !is_type_import(s)) {
             match s {
                 ast::ImportSpecifier::Default(d) => {
                     self.rename(d.local.sym.to_string(), DEFAULT.into());

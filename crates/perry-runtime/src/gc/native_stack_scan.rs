@@ -114,8 +114,7 @@ pub(super) fn run_native_stack_scan() {
         let nanboxed_addr = word & 0x0000_FFFF_FFFF_FFFF;
         let tag = word & 0xFFFF_0000_0000_0000;
         if tag == 0x7FFD_0000_0000_0000      // POINTER_TAG
-            || tag == 0x7FFF_0000_0000_0000
-        // STRING_TAG
+            || crate::value::is_heap_string_bits(word)
         {
             if let Some(slot) = check_word_as_heap_pointer(nanboxed_addr, addr) {
                 offenders.push(slot);

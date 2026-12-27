@@ -1113,32 +1113,3 @@ fn build_const_value(bytes: &[u8], pos: &mut usize) -> u64 {
         _ => undefined(),
     }
 }
-
-/// Issue #179 Phase 2: if `arr` points at a `LazyArrayHeader`
-/// (`GcHeader::obj_type == GC_TYPE_LAZY_ARRAY`), force the lazy
-/// value to materialize and return the real `ArrayHeader` pointer.
-/// Otherwise returns `arr` unchanged. Every array accessor that
-/// doesn't have a lazy-specific fast path (only `.length` does)
-/// should funnel through this so correctness is preserved under
-/// arbitrary JS code.
-// #854: lazy-array materialization accessor (issue #179 Phase 2); funnel point
-// for non-fast-path array accessors, retained for the lazy-array contract
-#[allow(dead_code)]
-#[inline]
-pub(crate) unsafe fn maybe_force_lazy(arr: *const ArrayHeader) -> *const ArrayHeader {
-    if arr.is_null() {
-        return arr;
-    }
-    if (arr as usize) < crate::gc::GC_HEADER_SIZE + 0x1000 {
-        return arr;
-    }
-    let gc_header = (arr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-    if (*gc_header).obj_type != crate::gc::GC_TYPE_LAZY_ARRAY {
-        return arr;
-    }
-    let lazy = arr as *mut crate::json_tape::LazyArrayHeader;
-    if (*lazy).magic != crate::json_tape::LAZY_ARRAY_MAGIC {
-        return arr;
-    }
-    crate::json_tape::force_materialize_lazy(lazy) as *const ArrayHeader
-}

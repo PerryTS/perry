@@ -4,9 +4,10 @@ use crate::codegen_abi::LayoutWord;
 // Public method receivers are JSValues. Unlike internal raw-address probes,
 // an ordinary positive subnormal must not be interpreted as a heap address.
 fn boxed_method_receiver_addr(bits: u64) -> usize {
-    match bits & TAG_MASK {
-        POINTER_TAG | STRING_TAG | BIGINT_TAG => normalize_raw_object_addr(bits),
-        _ => 0,
+    if crate::value::is_heap_ref_bits(bits) {
+        normalize_raw_object_addr(bits)
+    } else {
+        0
     }
 }
 

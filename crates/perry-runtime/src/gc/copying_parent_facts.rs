@@ -334,7 +334,7 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
         bits: u64,
     ) -> Option<(usize, Option<u64>, bool)> {
         let tag = bits & TAG_MASK;
-        if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+        if crate::value::is_heap_ref_bits(bits) {
             let addr = (bits & POINTER_MASK) as usize;
             if addr == 0 {
                 return None;

@@ -200,9 +200,9 @@ struct Verify {
 
 impl Verify {
     fn split(bits: u64) -> (u64, usize) {
-        use crate::value::{BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
+        use crate::value::{POINTER_MASK, TAG_MASK};
         let tag = bits & TAG_MASK;
-        if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+        if crate::value::is_heap_ref_bits(bits) {
             (tag, (bits & POINTER_MASK) as usize)
         } else {
             (0, bits as usize)

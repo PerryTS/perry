@@ -9,7 +9,9 @@
 use super::*;
 
 mod deferred;
-pub(crate) use deferred::{close_after_writes, try_start_deferred_write_file};
+pub(crate) use deferred::{
+    close_after_writes, hold_for_writer, is_closing, release_writer, try_start_deferred_write_file,
+};
 
 fn write_file_data_type_error(value: f64) -> f64 {
     let message = format!(
