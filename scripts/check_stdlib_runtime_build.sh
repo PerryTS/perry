@@ -9,12 +9,19 @@
 #   scripts/check_stdlib_runtime_build.sh target/aarch64-apple-ios/prod
 set -euo pipefail
 dir="${1:?usage: check_stdlib_runtime_build.sh <lib-dir>}"
-nm=$(command -v llvm-nm || command -v nm)
+# The nm of Xcode cannot read the objects of the LLVM that rustc uses.
+nm="${LLVM_SYS_231_PREFIX:-}/bin/llvm-nm"
+[ -x "$nm" ] || nm=$(command -v llvm-nm || command -v nm)
 exports() {
-  "$nm" -g --defined-only "$dir/$1" 2>/dev/null \
-    | awk 'NF == 3 { print $3 }' | grep -E '^_?(js|perry)_' | sort -u
+  # nm fails for a member without symbols, after it has listed the others.
+  { "$nm" -g --defined-only "$dir/$1" 2>/dev/null || true; } \
+    | awk 'NF == 3 { print $3 }' | { grep -E '^_?(js|perry)_' || true; } | sort -u
 }
 runtime=$(exports libperry_runtime.a)
+if [ -z "$runtime" ]; then
+  echo "::error::$nm lists no function of $dir/libperry_runtime.a"
+  exit 1
+fi
 missing=$(comm -23 <(echo "$runtime") <(exports libperry_stdlib.a))
 if [ -n "$missing" ]; then
   echo "::error::$dir/libperry_stdlib.a bundles a perry-runtime without $(wc -l <<<"$missing" | tr -d ' ') functions of libperry_runtime.a; build both in one cargo invocation:"

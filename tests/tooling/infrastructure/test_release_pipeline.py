@@ -115,11 +115,12 @@ where.exe() { :; }
                 root = Path(tmp)
                 (root / 'libperry_runtime.a').write_text(runtime)
                 (root / 'libperry_stdlib.a').write_text(stdlib)
-                llvm_nm = root / 'llvm-nm'
-                llvm_nm.write_text('#!/bin/bash\ncat "$3"\n')
+                llvm_nm = root / 'bin/llvm-nm'
+                llvm_nm.parent.mkdir()
+                llvm_nm.write_text('#!/bin/bash\ncat "$3"\nexit 1\n')
                 llvm_nm.chmod(0o755)
                 result = shell('scripts/check_stdlib_runtime_build.sh "$1"', tmp, env={
-                    'PATH': tmp + os.pathsep + os.environ['PATH']})
+                    'LLVM_SYS_231_PREFIX': tmp})
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
                 self.assertEqual('_js_regexp_literal' in result.stdout, not accepted)
 
