@@ -981,13 +981,19 @@ pub extern "C" fn js_data_view_new(value: f64, offset_value: f64, length_value: 
         requested
     };
 
-    // Spec step 12's second IsDetachedBuffer check: ToIndex(byteLength) above
-    // can also run user code that detaches the buffer; re-check before
-    // touching its bytes.
+    // Steps 11-14: ToIndex(byteLength) above can also run user code that
+    // detaches or shrinks the buffer, so its state is checked again.
     if super::detach::is_detached_buffer(addr) {
         crate::collection_iter::throw_type_error(
             "Cannot perform Construct on a detached ArrayBuffer",
         );
+    }
+    let total_len = unsafe { super::store::length(src as usize) } as i64;
+    if offset > total_len {
+        throw_dataview_range_error("Start offset is outside the bounds of the buffer");
+    }
+    if offset + view_len > total_len {
+        throw_dataview_range_error("Invalid DataView length");
     }
 
     // Build a registered view so the numeric accessors index
