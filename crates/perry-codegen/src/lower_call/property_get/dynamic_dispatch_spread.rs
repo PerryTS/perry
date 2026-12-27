@@ -101,6 +101,17 @@ fn stack_position(ctx: &FnCtx<'_>, args: &[CallArg]) -> Option<usize> {
     (!crate::expr::method_site::args_may_observe_lookup(ctx, &post)).then_some(k)
 }
 
+/// The slots of the source the admission proves plain: the `read` ones the
+/// parameters take. The iteration reads every element, those past the last
+/// parameter too, so a program that can give an element a getter needs all.
+fn needed_slots(read: usize) -> usize {
+    if crate::expr::array_proto_guard::program_writes_element_descriptors() {
+        i32::MAX as usize
+    } else {
+        read
+    }
+}
+
 /// A value its call evaluated before the arguments (the receiver, the method
 /// read). The producer keeps it rooted across them and hands it back re-read.
 #[derive(Clone, Copy)]
@@ -311,11 +322,11 @@ pub(super) fn emit(ctx: &mut FnCtx<'_>, s: Site<'_>) -> Result<String> {
         undefined: &undefined,
     };
     let need = stack_at.map_or(0, |k| {
-        (0..s.implementors.len())
+        let read = (0..s.implementors.len())
             .filter(|&i| direct[i])
             .map(|i| s.impl_meta[i].3.saturating_sub(k))
-            .max()
-            .unwrap_or(0)
+            .max();
+        needed_slots(read.unwrap_or(0))
     });
     let mut held = vec![Held::Root(recv_idx)];
     held.extend(pre_lookup.map(Held::Emitted));
@@ -359,7 +370,7 @@ pub(crate) fn emit_function(
     };
     if !rest && !arguments {
         let stack_at = stack_position(ctx, args);
-        let need = stack_at.map_or(0, |k| fixed.saturating_sub(k));
+        let need = stack_at.map_or(0, |k| needed_slots(fixed.saturating_sub(k)));
         let mut roots = rooting::open_rooted_group(args.len());
         let result = produce(
             ctx,
