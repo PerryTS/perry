@@ -122,7 +122,7 @@ fn births_again(
     hir: &perry_hir::Module,
     opts: &perry_codegen::CompileOptions,
 ) -> Result<ModuleBirths> {
-    let identity = module_job::ModuleIdentity::of(ctx, hir, opts);
+    let identity = module_job::ModuleIdentity::of(ctx, path, hir, opts);
     let key = compute_object_cache_key(opts, identity.object_hash, env!("CARGO_PKG_VERSION"));
     let places = identity.places;
     let told_the_same =

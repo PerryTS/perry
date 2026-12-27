@@ -426,7 +426,7 @@ fn compile_target(
         &ctx.native_modules,
         &mut exported_object_literals,
         object_literal_writes,
-    );
+    )?;
 
     let target = args.target.clone();
 
