@@ -1233,3 +1233,43 @@ fn the_nopoll_fast_copy_reads_the_healed_slot_not_the_pre_heal_value() {
     }
     assert!(reloads, "the fast copy re-loads {slot}\n{}", f.join("\n"));
 }
+
+/// The IR of `test`, where the array `SIZES` always holds 10 and 20.
+fn constant_array_ir(statements: &str) -> String {
+    let m = lower(&format!(
+        "export function test(op: number): number {{ {statements} }}\n"
+    ));
+    let mut elision = ElisionFacts::default();
+    perry_hir::tdz_check::for_each_module_stmt_list(&m, &mut |list| {
+        for stmt in list {
+            match stmt {
+                perry_hir::Stmt::Let { id, name, .. } if name == "SIZES" => {
+                    let numbers = [10.0f64, 20.0].map(f64::to_bits).to_vec();
+                    elision.const_arrays.insert(*id, numbers);
+                }
+                _ => {}
+            }
+        }
+    });
+    let opts = CompileOptions {
+        emit_ir_only: true,
+        program_facts: ProgramFactsView {
+            elision: Arc::new(elision),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let ir = String::from_utf8(compile_module(&m, opts).expect("fixture compiles")).expect("UTF-8");
+    body(&ir, "test").join("\n")
+}
+
+#[test]
+fn a_constant_element_reads_its_array_only_where_the_read_can_throw() {
+    let throwing = |ir: &str| ir.contains("@js_box_get_bits") && ir.contains("_named(");
+    let skipped = constant_array_ir(
+        "switch (op) { case 0: const SIZES = [10, 20]; return 0; default: return SIZES[1]; }",
+    );
+    assert!(throwing(&skipped), "{skipped}");
+    let declared = constant_array_ir("const SIZES = [10, 20]; return SIZES[1];");
+    assert!(!throwing(&declared), "{declared}");
+}
