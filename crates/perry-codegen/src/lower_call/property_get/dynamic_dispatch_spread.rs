@@ -15,6 +15,8 @@
 //! * **stack form**: exactly one spread operand, in any position, and every
 //!   operand after it order-free (it runs no user code, so reading the
 //!   source's elements after it is the value the drain would have read).
+//!   From the first one with an effect on, they are evaluated below the
+//!   admission, or below the drain that a refused source takes.
 //!   The source is admitted when nobody can observe its iteration: in a
 //!   program with no iteration write, the guarded element read's own guard
 //!   inline (an ordinary unforwarded Array whose needed slots lie in its
@@ -133,8 +135,53 @@ fn read_held(
         .collect()
 }
 
-/// The spread argument producer. The operands are evaluated in source order,
-/// then:
+/// Test that nobody can observe the iteration of `src` and that its first
+/// `need` slots are plain. Continues in block `hit_idx` with the array's
+/// handle, its length and, from the inline test, its capacity; a miss goes to
+/// `miss_l`. With no iteration write in the program the test is the guarded
+/// element read's own guard, inline (no call on the admitted path); otherwise
+/// it is the runtime's complete proof.
+fn admit(
+    ctx: &mut FnCtx<'_>,
+    src: &str,
+    need: usize,
+    hit_idx: usize,
+    miss_l: &str,
+) -> (String, String, Option<String>) {
+    let hit_l = ctx.block_label(hit_idx);
+    if crate::expr::array_iteration_facts(&ctx.wpfacts) == 0
+        && !crate::expr::typed_feedback_emission_enabled()
+    {
+        let (h, l, c) = crate::expr::emit_spread_stack_admission(ctx, src, need, miss_l);
+        ctx.block().br(&hit_l);
+        ctx.current_block = hit_idx;
+        return (h, l, Some(c));
+    }
+    let needs = ctx
+        .block()
+        .call(I32, "js_array_destructure_needs_iterator", &[(DOUBLE, src)]);
+    let admitted = ctx.block().icmp_eq(I32, &needs, "0");
+    ctx.block().cond_br(&admitted, &hit_l, miss_l);
+    ctx.current_block = hit_idx;
+    let h = unbox_to_i64(ctx.block(), src);
+    let l = ctx.block().call(I32, "js_array_length", &[(I64, &h)]);
+    (h, l, None)
+}
+
+/// [`rooting::any_operand_may_collect`] for order-free operands, where an
+/// update is the step of a proven Number local, which calls nothing, and
+/// `this` is the load of a slot, whose one possible call throws.
+fn late_may_collect(ctx: &FnCtx<'_>, late: &[&Expr]) -> bool {
+    late.iter().any(|e| match e {
+        Expr::Update { .. } => false,
+        // An arrow asks the runtime for its constructor's binding; code with
+        // no slot may coerce its receiver.
+        Expr::This => ctx.this_stack.is_empty() || ctx.lexical_this_uses_derived_binding.is_some(),
+        e => rooting::operand_may_collect(ctx, e),
+    })
+}
+
+/// The spread argument producer.
 ///
 /// * **stack form** (`stack_at`): the source is admitted when nobody can
 ///   observe its iteration (`need` = the slots the direct consumer reads past
@@ -143,6 +190,12 @@ fn read_held(
 ///   its `default` label is the vector form.
 /// * **vector form**: one argument array built in source order with the one
 ///   spread drain, then `vector`. The array is fresh: it is never the source.
+///
+/// The operands are evaluated in source order above the admission, up to the
+/// first one after the spread with an effect. That one and the rest, the
+/// `late` operands, must not run when the iteration throws, so each route
+/// lowers them itself: below the admission, or below the drain of a refused
+/// source. Exactly one of the two copies runs.
 fn produce<'f, 'a>(
     ctx: &mut FnCtx<'f>,
     roots: &mut rooting::RootedGroup<'a>,
@@ -157,7 +210,7 @@ fn produce<'f, 'a>(
         &str,
         &str,
     ) -> Result<Vec<(String, String)>>,
-    vector: impl FnOnce(&mut FnCtx<'f>, &[String], &str) -> Result<String>,
+    vector: impl Fn(&mut FnCtx<'f>, &[String], &str) -> Result<String>,
 ) -> Result<String> {
     let Some(k) = stack_at else {
         // Vector form: evaluating the operands in order is the drain.
@@ -168,47 +221,59 @@ fn produce<'f, 'a>(
         });
     };
     let exprs: Vec<&'a Expr> = args.iter().map(arg_expr).collect();
-    let mut idxs = Vec::with_capacity(exprs.len());
-    for (i, e) in exprs.iter().enumerate() {
-        let collects = rooting::any_operand_may_collect(ctx, exprs[i + 1..].iter().copied());
+    let late_at = exprs[k + 1..]
+        .iter()
+        .position(|e| crate::expr::method_site::writes_or_throws(e))
+        .map_or(exprs.len(), |i| k + 1 + i);
+    let late = &exprs[late_at..];
+    let mut idxs = Vec::with_capacity(late_at);
+    for (i, e) in exprs[..late_at].iter().enumerate() {
+        let collects = rooting::any_operand_may_collect(ctx, exprs[i + 1..late_at].iter().copied())
+            || late_may_collect(ctx, late);
         idxs.push(roots.lower(ctx, *e, collects)?);
     }
-    let held_v = read_held(ctx, roots, held)?;
-    let vals: Vec<String> = idxs
-        .iter()
-        .map(|&i| roots.reread(ctx, i))
-        .collect::<Result<_>>()?;
-    let src = vals[k].clone();
+    let read_vals = |ctx: &mut FnCtx<'f>, roots: &rooting::RootedGroup<'a>| {
+        idxs.iter()
+            .map(|&i| roots.reread(ctx, i))
+            .collect::<Result<Vec<String>>>()
+    };
+    let mut held_v = read_held(ctx, roots, held)?;
+    let mut vals = read_vals(ctx, roots)?;
 
     let stack_idx = ctx.new_block("sdispatch.stack");
     let vec_idx = ctx.new_block("sdispatch.vector");
     let merge_idx = ctx.new_block("sdispatch.merge");
-    let stack_l = ctx.block_label(stack_idx);
     let vec_l = ctx.block_label(vec_idx);
     let merge_l = ctx.block_label(merge_idx);
-    // Admission: with no iteration write in the program, the guarded
-    // element read's own guard, inline (no call on the admitted path);
-    // otherwise the runtime's complete proof.
-    let (src_h, len, cap) = if crate::expr::array_iteration_facts(&ctx.wpfacts) == 0
-        && !crate::expr::typed_feedback_emission_enabled()
-    {
-        let (h, l, c) = crate::expr::emit_spread_stack_admission(ctx, &src, need, &vec_l);
-        ctx.block().br(&stack_l);
-        ctx.current_block = stack_idx;
-        (h, l, Some(c))
-    } else {
-        let needs = ctx.block().call(
-            I32,
-            "js_array_destructure_needs_iterator",
-            &[(DOUBLE, &src)],
-        );
-        let admitted = ctx.block().icmp_eq(I32, &needs, "0");
-        ctx.block().cond_br(&admitted, &stack_l, &vec_l);
-        ctx.current_block = stack_idx;
-        let h = unbox_to_i64(ctx.block(), &src);
-        let l = ctx.block().call(I32, "js_array_length", &[(I64, &h)]);
-        (h, l, None)
-    };
+    // The route of a refused source while the late operands are unevaluated,
+    // with the values it starts from.
+    let refused = (!late.is_empty()).then(|| {
+        let idx = ctx.new_cold_block("sdispatch.refused");
+        (idx, held_v.clone(), vals.clone())
+    });
+    let miss_l = refused
+        .as_ref()
+        .map_or_else(|| vec_l.clone(), |(idx, ..)| ctx.block_label(*idx));
+    let (mut src_h, mut len, mut cap) = admit(ctx, &vals[k], need, stack_idx, &miss_l);
+
+    if !late.is_empty() {
+        let late_vals = rooting::with_rooted_group(ctx, late.len(), |ctx, group| {
+            for (i, e) in late.iter().enumerate() {
+                let collects = late_may_collect(ctx, &late[i + 1..]);
+                group.lower(ctx, *e, collects)?;
+            }
+            group.reread_all(ctx)
+        })?;
+        // No order-free operand changes the array, but one that collects may
+        // have moved it. Otherwise the first answer stands.
+        if late_may_collect(ctx, late) {
+            held_v = read_held(ctx, roots, held)?;
+            vals = read_vals(ctx, roots)?;
+            let again_idx = ctx.new_block("sdispatch.stack_late");
+            (src_h, len, cap) = admit(ctx, &vals[k], need, again_idx, &vec_l);
+        }
+        vals.extend(late_vals);
+    }
 
     // Admitted: the parameters come straight from the source.
     let parts = Parts {
@@ -221,12 +286,42 @@ fn produce<'f, 'a>(
     };
     let mut phi = direct(ctx, &held_v, &parts, &vec_l, &merge_l)?;
 
-    // Refused source, or an arm with no direct body: build the vector from
-    // the evaluated operands (the drain is the only collecting step, so they
-    // are rooted on this branch only).
-    ctx.current_block = vec_idx;
-    let mut fb = rooting::open_rooted_group(vals.len() + held_v.len());
-    let r_held: Vec<_> = held_v
+    let mut vector_route =
+        |ctx: &mut FnCtx<'f>, idx: usize, held: &[String], vals: &[String], late: &[&Expr]| {
+            ctx.current_block = idx;
+            let v = vector_from_values(ctx, args, k, held, vals, late, &vector)?;
+            let after = ctx.block().label.clone();
+            ctx.block().br(&merge_l);
+            phi.push((v, after));
+            anyhow::Ok(())
+        };
+    // Refused source, or an arm with no direct body, with every operand
+    // evaluated. A function's one arm leaves this block without a predecessor
+    // when the late operands kept the first answer.
+    vector_route(ctx, vec_idx, &held_v, &vals, &[])?;
+    if let Some((idx, held_v, vals)) = &refused {
+        vector_route(ctx, *idx, held_v, vals, late)?;
+    }
+
+    ctx.current_block = merge_idx;
+    let incoming: Vec<(&str, &str)> = phi.iter().map(|(v, l)| (v.as_str(), l.as_str())).collect();
+    Ok(ctx.block().phi(DOUBLE, &incoming))
+}
+
+/// The vector form from the evaluated operands `vals`, the first ones of
+/// `args`, of which `k` is the spread; `late`, the rest, are lowered below its
+/// drain. The values are rooted on this route only.
+fn vector_from_values<'f>(
+    ctx: &mut FnCtx<'f>,
+    args: &[CallArg],
+    k: usize,
+    held: &[String],
+    vals: &[String],
+    late: &[&Expr],
+    vector: impl Fn(&mut FnCtx<'f>, &[String], &str) -> Result<String>,
+) -> Result<String> {
+    let mut fb = rooting::open_rooted_group(vals.len() + held.len());
+    let r_held: Vec<_> = held
         .iter()
         .map(|v| fb.adopt_emitted(ctx, Repr::Boxed, v, true))
         .collect();
@@ -234,7 +329,7 @@ fn produce<'f, 'a>(
         .iter()
         .map(|v| fb.adopt_emitted(ctx, Repr::Boxed, v, true))
         .collect();
-    let cap = vals.len().to_string();
+    let cap = args.len().to_string();
     let acc0 = ctx.block().call(I64, "js_array_alloc", &[(I32, &cap)]);
     let v = rooting::with_rooted_accumulator(
         ctx,
@@ -250,6 +345,10 @@ fn produce<'f, 'a>(
                     acc.advance(ctx, "js_array_push_f64", &[Arg::Plain(DOUBLE, &v)]);
                 }
             }
+            for e in late {
+                let v = crate::expr::lower_expr(ctx, e)?;
+                acc.advance(ctx, "js_array_push_f64", &[Arg::Plain(DOUBLE, &v)]);
+            }
             Ok(())
         },
         |ctx, vec| {
@@ -258,13 +357,7 @@ fn produce<'f, 'a>(
         },
     )?;
     fb.release(ctx);
-    let after = ctx.block().label.clone();
-    ctx.block().br(&merge_l);
-    phi.push((v, after));
-
-    ctx.current_block = merge_idx;
-    let incoming: Vec<(&str, &str)> = phi.iter().map(|(v, l)| (v.as_str(), l.as_str())).collect();
-    Ok(ctx.block().phi(DOUBLE, &incoming))
+    Ok(v)
 }
 
 pub(super) fn emit(ctx: &mut FnCtx<'_>, s: Site<'_>) -> Result<String> {

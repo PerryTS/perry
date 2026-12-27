@@ -394,3 +394,78 @@ fn the_facts_witness_is_emitted_only_by_the_verification_build() {
         );
     }
 }
+
+const SPREAD_ORDER: &str = r#"
+    function two(a: any, b: any) { return a; }
+    function plain(list: any, value: any) { return two(...list, value); }
+    function counted(list: any) {
+        let i = 0;
+        const first = two(...list, i++);
+        return [first, i];
+    }
+    console.log(plain([1], 2), counted([1]));
+"#;
+
+/// `i++` keeps the direct read of the parameters. It runs below the test that
+/// admits the source, or below the drain of a refused one, and not again on
+/// the vector route of an admitted source.
+#[test]
+fn an_operand_with_an_effect_stays_below_the_iteration() {
+    let ir = ir(&lower(SPREAD_ORDER), ElisionFacts::default());
+    let plain = body(&ir, "plain");
+    assert!(plain.contains("\nsdispatch.stack."), "{plain}");
+    assert!(!plain.contains("sdispatch.refused"), "{plain}");
+
+    let counted = body(&ir, "counted");
+    let block = |label: &str| {
+        let at = counted
+            .find(&format!("\n{label}."))
+            .unwrap_or_else(|| panic!("no block {label} in\n{counted}"));
+        let rest = &counted[at + 1..];
+        &rest[..rest.find("\n\n").unwrap_or(rest.len())]
+    };
+    let step = |text: &str| {
+        text.lines().position(|line| {
+            line.contains("fadd ") && line.ends_with(", 1.0")
+                || line.contains(" add i32 ") && line.ends_with(", 1")
+        })
+    };
+    let entry = &counted[..counted.find("\nsdispatch.stack.").expect("a direct read")];
+    assert_eq!(step(entry), None, "{counted}");
+    assert!(step(block("sdispatch.stack")).is_some(), "{counted}");
+    assert_eq!(step(block("sdispatch.vector")), None, "{counted}");
+    let refused = block("sdispatch.refused");
+    let drain = refused
+        .lines()
+        .position(|line| line.contains("@js_array_spread_append("));
+    assert!(drain.is_some() && step(refused) > drain, "{counted}");
+}
+
+const SPREAD_TESTS: &str = r#"
+    function two(a: any, b: any) { return a; }
+    function counted(list: any) { let i = 0; return two(...list, i++); }
+    function own(list: any) { return two(...list, this); }
+    function made(list: any) { let i = 0; return two(...list, [i++]); }
+    console.log(counted([1]), own([1]), made([1]));
+"#;
+
+/// Where the program can write an iterator, the test of the source is a
+/// runtime call. Only an operand that can move the array repeats it.
+#[test]
+fn a_source_is_tested_again_only_after_an_operand_that_can_collect() {
+    let writable = perry_hir::patched_builtins::ARRAY_ITERATOR_WRITABLE;
+    crate::set_program_patched_proto_methods(vec![writable.to_string()]);
+    let ir = ir(&lower(SPREAD_TESTS), ElisionFacts::default());
+    let tests = |name: &str| {
+        let function = ir
+            .split("\ndefine ")
+            .find(|f| f.lines().next().is_some_and(|l| l.contains(name)))
+            .unwrap_or_else(|| panic!("no function {name} in\n{ir}"));
+        function
+            .matches("@js_array_destructure_needs_iterator(")
+            .count()
+    };
+    assert_eq!(tests("__counted("), 1, "{ir}");
+    assert_eq!(tests("__own$this("), 1, "{ir}");
+    assert_eq!(tests("__made("), 2, "{ir}");
+}
