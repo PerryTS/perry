@@ -534,7 +534,15 @@ pub(crate) unsafe fn member_value_is_callable(value: f64) -> bool {
     }
     bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG
         || super::value_is_callable(value)
-        || crate::proxy_hooks::proxy_wraps_callable(value)
+        || callable_without_function_header(value)
+}
+
+unsafe fn callable_without_function_header(value: f64) -> bool {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if crate::web_ffi::members::is_function(value) {
+        return true;
+    }
+    crate::proxy_hooks::proxy_wraps_callable(value)
         || super::is_function_prototype_object_value(value)
         || super::is_class_object_value(value)
 }
@@ -652,17 +660,14 @@ pub(crate) unsafe fn throw_unless_object_callable(
     if value.to_bits() & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
         && !super::value_is_callable(value)
     {
-        throw_unless_proxy_or_class_callable(value, callee_text);
+        throw_unless_other_callable(value, callee_text);
     }
 }
 
 #[cold]
 #[inline(never)]
-unsafe fn throw_unless_proxy_or_class_callable(value: f64, callee_text: *const std::ffi::c_char) {
-    if !crate::proxy_hooks::proxy_wraps_callable(value)
-        && !super::is_function_prototype_object_value(value)
-        && !super::is_class_object_value(value)
-    {
+unsafe fn throw_unless_other_callable(value: f64, callee_text: *const std::ffi::c_char) {
+    if !callable_without_function_header(value) {
         crate::closure::throw_not_callable_named(callee_text);
     }
 }
