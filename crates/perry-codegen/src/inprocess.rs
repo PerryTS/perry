@@ -28,6 +28,7 @@ mod direct_object;
 pub(crate) use direct_object::is_object;
 #[cfg(test)]
 pub(crate) use direct_object::on_the_assembly_path;
+mod early_inline;
 mod equivalent_shape_bodies;
 mod function_layout;
 mod inline_frames;
@@ -41,7 +42,6 @@ mod optimize_emit;
 #[cfg(test)]
 mod parse_ir_text_tests;
 mod root_box;
-mod small_functions;
 pub(crate) mod stack_checks;
 mod tail_calls;
 mod verify_facts_copies;
