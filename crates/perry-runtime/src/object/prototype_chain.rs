@@ -747,15 +747,25 @@ pub fn object_static_prototype(obj_ptr: usize) -> Option<u64> {
             _ => {}
         }
     }
-    unsafe {
-        let meta = crate::object::descriptor_state::owner_key_target(obj_ptr)
-            .meta(crate::object::MetaReason::PrototypeHolder, false);
-        if meta.is_null() {
-            return None;
-        }
-        let bits = (*meta).prototype;
-        (bits != 0).then_some(bits)
+    unsafe { holder_prototype(crate::object::descriptor_state::owner_key_target(obj_ptr)) }
+}
+
+/// The prototype recorded for the owner of the property holder `holder`: for a
+/// Map, Set or Date cell it is in the record of the cell's bag, not in the
+/// cell's own.
+///
+/// # Safety
+/// `holder` is a live owner's property holder.
+#[inline]
+pub(crate) unsafe fn holder_prototype(
+    holder: crate::object::descriptor_state::KeyTarget,
+) -> Option<u64> {
+    let meta = holder.meta(crate::object::MetaReason::PrototypeHolder, false);
+    if meta.is_null() {
+        return None;
     }
+    let bits = (*meta).prototype;
+    (bits != 0).then_some(bits)
 }
 
 /// Does the receiver carry an explicitly recorded prototype? A function's is

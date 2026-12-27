@@ -85,6 +85,12 @@ fn array_from_family_not_pristine(value: f64) -> bool {
     if jsv.is_any_string() {
         return crate::object::iterator_prototypes::string_iteration_not_pristine();
     }
+    collection_iteration_not_pristine(value)
+}
+
+/// [`array_from_family_not_pristine`] of a Set or a Map; false for any other
+/// value.
+fn collection_iteration_not_pristine(value: f64) -> bool {
     let raw = crate::value::js_nanbox_get_pointer(value) as usize;
     if raw == 0 {
         return false;
@@ -155,9 +161,14 @@ pub extern "C" fn js_array_from_value(boxed: f64) -> *mut ArrayHeader {
     // patched `%SetIteratorPrototype%.next` was invisible to `Array.from(set)`
     // exactly as it was to `[...set]`. `array_from_spread_value` is the one
     // implementation that declines those copies on the escape signal; delegate
-    // to it rather than restate the decision here. Every receiver this admits
-    // is iterable, so the delegation cannot turn an accepted `Array.from` into
-    // the "not iterable" throw.
+    // to it rather than restate the decision here. A Map or a Set whose
+    // `@@iterator` is nullish is array-like here and an error there, so it
+    // takes the complete algorithm.
+    if collection_iteration_not_pristine(boxed) {
+        let undefined = f64::from_bits(TAG_UNDEFINED);
+        let result = array_from_full(undefined, boxed, undefined, undefined);
+        return crate::value::js_nanbox_get_pointer(result) as *mut ArrayHeader;
+    }
     if array_from_family_not_pristine(boxed) {
         return crate::array::js_array_clone_for_spread(boxed);
     }
@@ -992,8 +1003,8 @@ pub fn array_from_full(c: f64, items: f64, mapfn: f64, this_arg: f64) -> f64 {
 
     // Array GetMethod reads the fixed member once, before Construct. Retain
     // a custom method across that call; nullish methods choose array-like
-    // access, and only the intrinsic permits the live element walk. An
-    // arguments object's own member is read the same way.
+    // access, and only the intrinsic permits the live element walk. The member
+    // of an arguments object, a Map or a Set is read the same way.
     let read_once = |value: f64| {
         let value = scope.root_nanbox_f64(value);
         let nullish = matches!(value.get_nanbox_u64(), TAG_UNDEFINED | TAG_NULL);
@@ -1018,8 +1029,9 @@ pub fn array_from_full(c: f64, items: f64, mapfn: f64, this_arg: f64) -> f64 {
             } else {
                 read_once(unsafe { super::iterator_method::read_method(&items, method) })
             }
-        } else if crate::object::is_arguments_object(arguments)
-            && !unsafe { crate::object::arguments_iterate_as_born(arguments) }
+        } else if collection_iteration_not_pristine(items.get_nanbox_f64())
+            || (crate::object::is_arguments_object(arguments)
+                && !unsafe { crate::object::arguments_iterate_as_born(arguments) })
         {
             let symbol = crate::symbol::well_known_symbol("iterator");
             read_once(unsafe {
