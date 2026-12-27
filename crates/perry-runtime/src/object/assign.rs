@@ -1354,61 +1354,8 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
             let key_count = (src_keys.count() as usize).min(
                 crate::array::keys_array_len_capped_to_capacity(src_keys.arr()),
             );
-            // Use the public [[Get]] path, not raw field slots, so accessors run
-            // and abrupt completions propagate the way Object.assign requires.
-            // A class instance's runtime-internal keys are hidden by name. A
-            // private entry (a class's `#x` field #11791, or a runtime
-            // layout's internal slot) is never a property, so a lookup by
-            // name cannot answer for it: the entry at the key's position in
-            // the shape's own list does.
-            let hide_internal = (*src).class_id != 0;
-            let holey = crate::object::key_view::object_may_have_holes(src);
-            // Until an own accessor is read no user code runs, so no key can
-            // be deleted: this is the plain loop. It stops at the first
-            // accessor key, before reading it, and the rest are copied with
-            // the re-check.
-            //
-            // [[OwnPropertyKeys]] lists the array indices first, in ascending
-            // order: a getter, or a throw, makes the order visible. The names
-            // of a boxed String are listed in that order already.
-            let may_have_index = super::shapes::object_shape_record(src)
-                .is_none_or(|record| record.enum_bits() & super::key_attrs::ENUM_INDEX_KEY != 0);
-            let order = if may_have_index {
-                ecma_own_key_order(crate::object::ObjectKeys::new(
-                    src_keys.arr(),
-                    key_count as u32,
-                ))
-            } else {
-                None
-            };
-            let order = order.as_deref();
-            for i in 0..key_count {
-                if copy_string_key::<false>(
-                    define,
-                    target_is_array,
-                    &tgt_h,
-                    &src_h,
-                    &keys_h,
-                    hide_internal,
-                    holey,
-                    order.map_or(i, |order| order[i] as usize),
-                ) {
-                    copy_string_keys_rechecking(
-                        define,
-                        target_is_array,
-                        &tgt_h,
-                        &src_h,
-                        &keys_h,
-                        hide_internal,
-                        holey,
-                        order,
-                        i,
-                        key_count,
-                    );
-                    getter_ran = true;
-                    break;
-                }
-            }
+            getter_ran =
+                copy_string_keys(define, target_is_array, &tgt_h, &src_h, &keys_h, key_count);
         }
     }
 
@@ -1657,40 +1604,76 @@ unsafe fn copy_string_key<const RECHECK: bool>(
     false
 }
 
-/// Keys `from..key_count` in `order` (the list's own when `None`) of a
-/// spread/assign source, from its first own accessor key on: each key is
-/// re-checked for own presence first, since a getter may have deleted it. Out
-/// of line so the plain loop stays main's.
+/// The own string keys of an ordinary-object spread/assign source, in
+/// [[OwnPropertyKeys]] order. Returns whether a getter ran. Out of line, since
+/// `object_assign_one` copies most sources by position instead.
 ///
 /// # Safety
-/// As [`copy_string_key`].
-#[cold]
+/// As [`copy_string_key`]; the source keys array holds `key_count` keys.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
-unsafe fn copy_string_keys_rechecking(
+unsafe fn copy_string_keys(
     define: bool,
     target_is_array: bool,
     tgt_h: &crate::gc::RuntimeHandle<'_>,
     src_h: &crate::gc::RuntimeHandle<'_>,
     keys_h: &crate::gc::RuntimeHandle<'_>,
-    hide_internal: bool,
-    holey: bool,
-    order: Option<&[u32]>,
-    from: usize,
     key_count: usize,
-) {
-    for i in from..key_count {
-        copy_string_key::<true>(
-            define,
-            target_is_array,
-            tgt_h,
-            src_h,
-            keys_h,
-            hide_internal,
-            holey,
-            order.map_or(i, |order| order[i] as usize),
-        );
+) -> bool {
+    // Use the public [[Get]] path, not raw field slots, so accessors run
+    // and abrupt completions propagate the way Object.assign requires.
+    // A class instance's runtime-internal keys are hidden by name. A
+    // private entry (a class's `#x` field #11791, or a runtime
+    // layout's internal slot) is never a property, so a lookup by
+    // name cannot answer for it: the entry at the key's position in
+    // the shape's own list does.
+    let (hide_internal, holey, may_have_index) = src_h.with_const_ptr::<ObjectHeader, _>(|src| {
+        (
+            (*src).class_id != 0,
+            crate::object::key_view::object_may_have_holes(src),
+            super::shapes::object_shape_record(src)
+                .is_none_or(|record| record.enum_bits() & super::key_attrs::ENUM_INDEX_KEY != 0),
+        )
+    });
+    // The array indices come first, in ascending order: a getter, or a throw,
+    // makes the order visible. The names of a boxed String are listed in that
+    // order already.
+    let order = if may_have_index {
+        keys_h.with_mut_ptr::<crate::array::ArrayHeader, _>(|keys| {
+            ecma_own_key_order(crate::object::ObjectKeys::new(keys, key_count as u32))
+        })
+    } else {
+        None
+    };
+    let mut getter_ran = false;
+    for at in 0..key_count {
+        let i = order.as_ref().map_or(at, |order| order[at] as usize);
+        // Until an own accessor is read no user code runs, so no key can be
+        // deleted. From the first accessor key on, each is re-checked.
+        getter_ran = getter_ran
+            || copy_string_key::<false>(
+                define,
+                target_is_array,
+                tgt_h,
+                src_h,
+                keys_h,
+                hide_internal,
+                holey,
+                i,
+            );
+        if getter_ran {
+            copy_string_key::<true>(
+                define,
+                target_is_array,
+                tgt_h,
+                src_h,
+                keys_h,
+                hide_internal,
+                holey,
+                i,
+            );
+        }
     }
+    getter_ran
 }
 
 #[cfg(test)]
