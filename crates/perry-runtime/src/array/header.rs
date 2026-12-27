@@ -1574,13 +1574,17 @@ pub extern "C" fn js_array_mark_numeric_f64_layout(arr: *mut ArrayHeader) -> i32
         return 0;
     }
     unsafe {
-        if !array_slots_are_numeric(arr) {
+        // Every caller marks a literal it just filled with ordinary values.
+        debug_assert!(!crate::layout_slot::is_i32_layout(arr));
+        // One pass checks and canonicalizes; as in
+        // `refresh_array_numeric_layout_resolved`, any slot that is not a
+        // number (a hole included) drops both numeric-layout claims.
+        let dense = rebuild_array_numeric_raw_f64(arr);
+        if !dense {
             clear_array_numeric_layout(arr);
-            return 0;
         }
-        rebuild_array_numeric_raw_f64(arr);
+        i32::from(dense)
     }
-    1
 }
 
 #[unsafe(no_mangle)]
