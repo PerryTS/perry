@@ -586,48 +586,6 @@ pub extern "C" fn js_jsvalue_to_string_coerce(value: f64) -> *mut crate::string:
     to_string_method_impl(value, /* skip_to_primitive */ false)
 }
 
-/// Ensure a value is a native string pointer.
-/// This is specifically for fetch headers where we need to handle:
-/// 1. Raw string pointers (literal strings - f64 bits ARE the pointer)
-/// 2. NaN-boxed strings (STRING_TAG)
-/// 3. JS handle strings (from process.env)
-/// Returns the string pointer as i64.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_ensure_string_ptr(value: f64) -> i64 {
-    let bits = value.to_bits();
-
-    // Check for JS handle first - these need conversion
-    if is_js_handle(value) {
-        let func_ptr = JS_HANDLE_TO_STRING.load(Ordering::SeqCst);
-        if !func_ptr.is_null() {
-            let func: JsHandleToStringFn = unsafe { std::mem::transmute(func_ptr) };
-            return func(value) as i64;
-        }
-        // Fallback - create a placeholder string
-        return crate::string::js_string_from_bytes(b"[JS Handle]".as_ptr(), 11) as i64;
-    }
-
-    // Check for NaN-boxed string (STRING_TAG)
-    if crate::value::is_heap_string_bits(bits) {
-        let ptr = (bits & POINTER_MASK) as i64;
-        if ptr != 0 {
-            let str_header = ptr as *const crate::string::StringHeader;
-            unsafe {
-                let length = (*str_header).byte_len;
-                // Make a copy of the string to ensure we have a Perry-allocated string
-                let data_ptr = (str_header as *const u8)
-                    .add(std::mem::size_of::<crate::string::StringHeader>());
-                let copy = crate::string::js_string_from_bytes(data_ptr, length);
-                return copy as i64;
-            }
-        }
-        return ptr;
-    }
-
-    // Otherwise, treat the f64 bits directly as a pointer (raw string literal)
-    bits as i64
-}
-
 #[cfg(test)]
 mod error_subclass_tostring_tests {
     use super::*;

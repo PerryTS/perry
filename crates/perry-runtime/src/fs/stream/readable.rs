@@ -229,22 +229,22 @@ fn read_stream_methods() -> [StreamMethod; 4] {
     [
         (
             "_construct",
-            crate::fn_info!(read_stream_construct_impl, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "node:fs.FileReadStream.prototype._construct"; })] export crate::fs::stream::readable::read_stream_construct_impl, 1; with_declared(1)),
             1,
         ),
         (
             "_read",
-            crate::fn_info!(read_stream_read_impl, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "node:fs.FileReadStream.prototype._read"; })] export crate::fs::stream::readable::read_stream_read_impl, 1; with_declared(1)),
             1,
         ),
         (
             "_destroy",
-            crate::fn_info!(read_stream_destroy_impl, 2; with_declared(2)),
+            crate::fn_info!(#[realm(realm_decl! { "node:fs.FileReadStream.prototype._destroy"; })] export crate::fs::stream::readable::read_stream_destroy_impl, 2; with_declared(2)),
             2,
         ),
         (
             "close",
-            crate::fn_info!(read_stream_close_impl, 1; with_declared(1)),
+            crate::fn_info!(#[realm(realm_decl! { "node:fs.FileReadStream.prototype.close"; })] export crate::fs::stream::readable::read_stream_close_impl, 1; with_declared(1)),
             1,
         ),
     ]

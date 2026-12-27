@@ -448,7 +448,7 @@ pub(crate) struct FnCtx<'a> {
     /// `Get` site, though both stand at the member's offset.
     pub compound_get: Option<*const Expr>,
     /// The for-in loops of this function: receiver local -> the entry slot
-    /// of the loop fact taken beside the snapshot (`js_for_in_loop_fact`).
+    /// of the loop fact taken beside the snapshot (`ordinary_keys::for_in_loop_fact`).
     /// Per-loop state: born zero per invocation, written at loop start.
     pub for_in_facts: std::collections::HashMap<u32, String>,
     /// The for-in snapshot locals whose deletion check this function lowered

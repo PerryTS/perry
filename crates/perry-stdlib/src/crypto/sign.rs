@@ -452,37 +452,6 @@ pub unsafe extern "C-unwind" fn js_crypto_public_decrypt(
     )
 }
 
-/// crypto.createPublicKey(key) minimal PEM-KeyObject surrogate.
-///
-/// Perry's native crypto paths accept PEM strings directly. This helper
-/// converts a public or private RSA PEM into the matching public PEM, so
-/// `createPublicKey(createPrivateKey(pem))` can be used as input to
-/// sign/verify/encrypt parity tests.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_crypto_create_public_key(
-    key_ptr: i64,
-) -> *mut perry_runtime::StringHeader {
-    let key_bytes = bytes_from_ptr(key_ptr);
-    let pem = match String::from_utf8(key_bytes) {
-        Ok(pem) => pem,
-        Err(_) => return std::ptr::null_mut(),
-    };
-    if let Some(public_key) = parse_ec_public_key_pem(&pem) {
-        if let Some(public_pem) = public_key.to_public_key_pem() {
-            return js_string_from_bytes(public_pem.as_ptr(), public_pem.len() as u32);
-        }
-    }
-    let public_key = match parse_rsa_public_key_pem(&pem) {
-        Some(key) => key,
-        None => return std::ptr::null_mut(),
-    };
-    let public_pem = match rsa_public_key_to_pem(&public_key) {
-        Some(pem) => pem,
-        None => return std::ptr::null_mut(),
-    };
-    js_string_from_bytes(public_pem.as_ptr(), public_pem.len() as u32)
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_crypto_create_private_key_value(key_bits: f64) -> f64 {
     let pem = crypto_key_input_to_private_pem(key_bits, KeyArg::CREATE_PRIVATE);

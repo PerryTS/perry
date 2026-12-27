@@ -185,9 +185,9 @@ pub(crate) use alloc::addref_heap_string_bits;
 pub(crate) use alloc::js_string_addref;
 pub(crate) use alloc::js_string_from_utf8_if_valid;
 pub use alloc::{
-    js_string_addref_if_heap_string, js_string_builder_new, js_string_from_bytes,
-    js_string_from_bytes_longlived, js_string_from_bytes_with_capacity, js_string_from_wtf8_bytes,
-    js_string_length, js_string_materialize_to_heap, js_string_new_sso,
+    js_string_addref_if_heap_string, js_string_from_bytes, js_string_from_bytes_longlived,
+    js_string_from_bytes_with_capacity, js_string_from_wtf8_bytes, js_string_length,
+    js_string_materialize_to_heap, js_string_new_sso,
 };
 pub use append::{js_string_append, js_string_append_known_heap};
 pub use base64_codec::{forgiving_base64_decode, js_atob, js_btoa};
@@ -294,7 +294,7 @@ pub(crate) use intern::{
 };
 #[cfg(test)]
 pub(crate) use intern::{test_clear_intern_table, test_init_string_bytes, test_intern_slot_ptr};
-pub use io::{js_string_error, js_string_print, js_string_warn};
+pub use io::{js_string_error, js_string_warn};
 pub(crate) use iter_object::dispatch_string_iterator_method_builtin;
 pub use iter_object::{
     dispatch_string_iterator_method, string_values_iter, STRING_ITERATOR_CLASS_ID,
@@ -302,10 +302,7 @@ pub use iter_object::{
 pub use locale::{
     js_string_resolve_collator_args, js_string_to_locale_lower_case, js_string_to_locale_upper_case,
 };
-pub use pad::{
-    js_string_alloc_space, js_string_pad_end, js_string_pad_fill, js_string_pad_start,
-    js_string_repeat,
-};
+pub use pad::{js_string_pad_end, js_string_pad_fill, js_string_pad_start, js_string_repeat};
 pub use raw::js_string_raw;
 pub(crate) use slice_ops::is_js_whitespace;
 pub use slice_ops::{

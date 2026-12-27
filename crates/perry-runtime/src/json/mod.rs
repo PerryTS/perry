@@ -87,9 +87,7 @@ pub use reviver::js_json_parse_with_reviver;
 /// allocation membership, which only the runtime can answer.
 pub use stringify::ptr_is_tracked_heap_object;
 pub use stringify_api::{
-    js_json_get_bool, js_json_get_number, js_json_get_string, js_json_is_valid, js_json_stringify,
-    js_json_stringify_bool, js_json_stringify_null, js_json_stringify_number,
-    js_json_stringify_string,
+    js_json_get_number, js_json_stringify, js_json_stringify_number, js_json_stringify_string,
 };
 
 // Crate-internal symbol surface — siblings reach these via `use super::*;`

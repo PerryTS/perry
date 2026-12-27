@@ -75,11 +75,10 @@ pub(crate) use header::buffer_payload_size;
 pub use header::{BufferHeader, BUFFER_TYPE_ID, NODE_BUFFER_CLASS_ID, SMALL_BUF_THRESHOLD};
 
 // ---- Re-exports: allocation / registry helpers ----
-pub(crate) use header::is_small_buf_slab_addr;
-// #9342: primed by `typedarray::js_u8_buffer_read_f64` (codegen slow arm).
 pub(crate) use access::{
     admitted_u8_read, admitted_u8_write, is_admitted_u8_cell, js_buffer_set_value,
 };
+pub(crate) use header::is_small_buf_slab_addr;
 // #10694: the brand is the cell's GC type byte; see `header`'s module note.
 pub use header::{
     buffer_alloc, buffer_backing_array_buffer, buffer_byte_offset, buffer_data, buffer_data_mut,
@@ -140,7 +139,7 @@ pub use from::string_bytes_in_encoding;
 pub use from::{
     js_array_buffer_new, js_array_buffer_new_value, js_buffer_alloc, js_buffer_alloc_fill_value,
     js_buffer_alloc_unsafe, js_buffer_alloc_unsafe_slow, js_buffer_concat,
-    js_buffer_concat_with_length, js_buffer_fill, js_buffer_fill_range, js_buffer_fill_value_range,
+    js_buffer_concat_with_length, js_buffer_fill_range, js_buffer_fill_value_range,
     js_buffer_from_array, js_buffer_from_arraybuffer_slice, js_buffer_from_string,
     js_buffer_from_value, js_data_view_new, js_encoding_tag_from_value, js_shared_array_buffer_new,
     js_shared_array_buffer_new_value, js_uint8array_alloc, js_uint8array_from_array,
@@ -149,8 +148,8 @@ pub use from::{
 
 // ---- Re-exports: predicates / byteLength (FFI) ----
 pub use query::{
-    js_buffer_byte_length, js_buffer_byte_length_value, js_buffer_is_ascii, js_buffer_is_buffer,
-    js_buffer_is_encoding, js_buffer_is_node_buffer, js_buffer_is_utf8, js_native_buffer_byte_len,
+    js_buffer_byte_length_value, js_buffer_is_ascii, js_buffer_is_buffer, js_buffer_is_encoding,
+    js_buffer_is_node_buffer, js_buffer_is_utf8, js_native_buffer_byte_len,
     js_native_buffer_data_ptr, js_value_buffer_or_typedarray_data, object_address,
 };
 
@@ -186,9 +185,9 @@ pub use copy_write::{js_buffer_copy, js_buffer_write, js_buffer_write_len};
 // ---- Re-exports: compare / search ----
 pub(crate) use cmp::{buffer_index_of_in, buffer_last_index_of_in, SEARCH_TO_END};
 pub use cmp::{
-    js_buffer_compare, js_buffer_compare_range, js_buffer_equals, js_buffer_includes,
-    js_buffer_includes_enc, js_buffer_index_of, js_buffer_index_of_enc, js_buffer_last_index_of,
-    js_buffer_last_index_of_enc, js_buffer_to_json, unbox_buffer_ptr,
+    js_buffer_compare, js_buffer_compare_range, js_buffer_equals, js_buffer_index_of,
+    js_buffer_index_of_enc, js_buffer_last_index_of, js_buffer_last_index_of_enc,
+    js_buffer_to_json, unbox_buffer_ptr,
 };
 
 // ---- Re-exports: random / swap mutators ----
@@ -203,14 +202,7 @@ pub use numeric::{
     js_buffer_read_int_be, js_buffer_read_int_le, js_buffer_read_uint16_be,
     js_buffer_read_uint16_le, js_buffer_read_uint32_be, js_buffer_read_uint32_le,
     js_buffer_read_uint8, js_buffer_read_uint_be, js_buffer_read_uint_le,
-    js_buffer_write_bigint64_be, js_buffer_write_bigint64_le, js_buffer_write_biguint64_be,
-    js_buffer_write_biguint64_le, js_buffer_write_double_be, js_buffer_write_double_le,
-    js_buffer_write_float_be, js_buffer_write_float_le, js_buffer_write_int16_be,
-    js_buffer_write_int16_le, js_buffer_write_int32_be, js_buffer_write_int32_le,
-    js_buffer_write_int8, js_buffer_write_int_be, js_buffer_write_int_le,
-    js_buffer_write_uint16_be, js_buffer_write_uint16_le, js_buffer_write_uint32_be,
-    js_buffer_write_uint32_le, js_buffer_write_uint8, js_buffer_write_uint_be,
-    js_buffer_write_uint_le,
+    js_buffer_write_bigint64_be, js_buffer_write_bigint64_le, js_buffer_write_uint16_le,
 };
 pub(crate) use numeric_read::dispatch_numeric_read;
 pub(crate) use numeric_write::dispatch_numeric_write;

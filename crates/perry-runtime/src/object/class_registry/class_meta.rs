@@ -434,11 +434,6 @@ pub unsafe extern "C" fn js_decompression_stream_new() -> f64 {
     text_encoding_stream_new(b"DecompressionStream", CLASS_ID_DECOMPRESSION_STREAM)
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_text_encoding_stream_new() -> f64 {
-    js_text_encoder_stream_new()
-}
-
 #[cfg(test)]
 mod class_source_tests {
     use super::*;

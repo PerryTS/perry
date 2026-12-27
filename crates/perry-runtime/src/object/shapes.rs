@@ -7310,10 +7310,6 @@ fn identity_of_published_word(word: LayoutWord) -> u32 {
     shape_record_for_word(word).map_or(0, |r| unsafe { ((*r.0.as_ptr()).shape_id).0 })
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn js_object_shape_id_for_keys(keys: u64, count: u32) -> u32 {
-    identity_of_published_word(LayoutWord(js_object_layout_for_keys(keys, count)))
-}
-#[unsafe(no_mangle)]
 pub extern "C" fn js_object_shape_id_for_class_keys(
     keys: u64,
     count: u32,
@@ -7322,18 +7318,6 @@ pub extern "C" fn js_object_shape_id_for_class_keys(
 ) -> u32 {
     identity_of_published_word(LayoutWord(js_object_layout_for_class_keys(
         keys, count, class_id, rep,
-    )))
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn js_object_shape_id_for_class_keys_live(
-    keys: u64,
-    count: u32,
-    live: u32,
-    class_id: u32,
-    rep: u64,
-) -> u32 {
-    identity_of_published_word(LayoutWord(js_object_layout_for_class_keys_live(
-        keys, count, live, class_id, rep,
     )))
 }
 

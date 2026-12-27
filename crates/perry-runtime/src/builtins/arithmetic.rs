@@ -2,7 +2,7 @@
 //!
 //! Split out of the original monolithic `builtins.rs` (#topic: split-large-files).
 //! Covers the FFI helpers the codegen lowers binary operators to (`js_add`,
-//! `js_sub`, `js_mul`, `js_div`, `js_mod`, `js_eq`/`loose_eq`, `js_lt`/`le`/
+//! `js_div`, `js_mod`, `js_eq`/`loose_eq`, `js_lt`/`le`/
 //! `gt`/`ge`) plus `js_value_typeof` (cached typeof-string returns).
 
 use super::*;
@@ -13,16 +13,6 @@ use super::*;
 pub extern "C" fn js_add(a: JSValue, b: JSValue) -> JSValue {
     // For MVP, just handle number + number
     JSValue::number(a.to_number() + b.to_number())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_sub(a: JSValue, b: JSValue) -> JSValue {
-    JSValue::number(a.to_number() - b.to_number())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_mul(a: JSValue, b: JSValue) -> JSValue {
-    JSValue::number(a.to_number() * b.to_number())
 }
 
 #[unsafe(no_mangle)]

@@ -457,7 +457,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
 
                 ctx.current_block = miss_idx;
                 let miss = match fallback {
-                    WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) => {
+                    WithSetFallback::Local(id) => {
                         let value = after_dead_zone_check(ctx, *id, &value_reg)?;
                         store_prelowered_local(ctx, *id, &value)?
                     }

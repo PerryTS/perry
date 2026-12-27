@@ -138,9 +138,6 @@ pub(crate) fn primitive_get_with_receiver(target: f64, key: f64, receiver: f64) 
         receiver.get_nanbox_f64(),
     ))
 }
-pub(crate) fn primitive_symbol_get(receiver: f64, key: f64) -> Option<f64> {
-    primitive_get_with_receiver(receiver, key, receiver)
-}
 pub(crate) unsafe fn try_call_key(
     receiver: f64,
     key: f64,

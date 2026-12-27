@@ -32,7 +32,7 @@ default = ["full"]
 # (perry-ext-net / -http / -ws / -zlib). Each is installed only for a program
 # that links its wrapper (`common::feature_hooks`), so the one prebuilt archive
 # serves routed and unrouted programs alike.
-full = ["http-server", "http-client", "database", "crypto", "compression", "email", "websocket", "scheduler", "ids", "html-parser", "net", "tls", "bundled-events", "bundled-streams", "streams-brotli", "external-ws-pump", "external-net-pump", "external-zlib-pump", "external-http-server-pump", "external-http-client-pump", "external-net-tls", "external-tls-server"]
+full = ["http-client", "database", "crypto", "compression", "email", "websocket", "scheduler", "ids", "html-parser", "net", "tls", "bundled-events", "bundled-streams", "streams-brotli", "external-ws-pump", "external-net-pump", "external-zlib-pump", "external-http-server-pump", "external-http-client-pump", "external-net-tls", "external-tls-server"]
 
 # Minimal core - just what's needed for basic programs
 core = []
@@ -40,19 +40,6 @@ core = []
 # EventEmitter — pure Rust, no extra deps. Default-on through `full`.
 bundled-events = []
 
-
-# HTTP server (the native framework's own server)
-# Note: dashmap is now always-on (used by core handle registry), no longer listed here.
-# Gates the `framework` module only. The npm `fastify` binding was removed
-# (#466); `import 'fastify'` now compiles the real npm package from source.
-#
-# turnloop: this used to be `dep:hyper` + `dep:hyper-util` + an `async-runtime`
-# (tokio) requirement, for a hyper service in `framework/server.rs`. It is
-# `perry-http-server` now — the shared HTTP/1.1 core on turnloop — and the
-# module needs no async runtime at all, so `async-runtime` is gone from this
-# gate too. The framework module is in `full`, so those were edges every
-# default build of perry-stdlib carried.
-http-server = ["dep:perry-http-server", "dep:bytes"]
 
 # Web Fetch compatibility surface. The well-known flip can strip this
 # when the external binding owns the imported surface.
@@ -302,9 +289,6 @@ rand = "0.10"  # crypto.randomBytes / randomInt
 
 # === OPTIONAL DEPENDENCIES ===
 
-# HTTP Server
-perry-http-server = { workspace = true, optional = true }
-bytes = { workspace = true, optional = true }
 # DashMap is used by the always-on handle registry (`common/handle.rs`),
 # so it must NOT be optional — every minimal-stdlib build needs it.
 dashmap.workspace = true

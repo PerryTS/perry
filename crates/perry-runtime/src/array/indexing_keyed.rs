@@ -308,23 +308,7 @@ pub extern "C" fn js_array_set_index_or_string(
     arr
 }
 
-/// Strict-mode `arr[key] = v` (dynamic index-or-string key) — `Set` with
-/// `Throw = true`. For a canonical numeric index this enforces the frozen /
-/// non-extensible guard (throwing a TypeError) before delegating; non-index
-/// keys fall through to the ordinary path unchanged. This is the assignment
-/// entry point behind `js_typed_feedback_array_set_index_or_string`; the plain
-/// `js_array_set_index_or_string` keeps its silent contract for any internal
-/// caller. test262 built-ins/Array element-write-on-frozen (string/dynamic key).
-#[unsafe(no_mangle)]
-pub extern "C" fn js_array_set_index_or_string_strict(
-    arr: *mut ArrayHeader,
-    idx: f64,
-    value: f64,
-) -> *mut ArrayHeader {
-    js_array_set_index_or_string_with_strictness(arr, idx, value, true)
-}
-
-/// [`js_array_set_index_or_string_strict`] with the assignment's own `Throw`
+/// [`js_array_set_index_or_string`] with the assignment's own `Throw`
 /// flag (#9394). A sloppy `arr[k] = v` still takes the fused element path —
 /// same key canonicalization, same inherited-descriptor walk — but a rejected
 /// write is a silent no-op instead of a TypeError.

@@ -1762,28 +1762,6 @@ pub extern "C" fn js_async_resource_bind(handle: i64, callback_value: f64, this_
     closure_handle.get_raw_mut_ptr::<ClosureHeader>() as i64
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn js_async_resource_static_bind(callback: i64, type_value: f64) -> i64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let callback_handle = scope.root_raw_const_ptr(callback as *const ClosureHeader);
-    let callback_value = if callback_handle
-        .get_raw_const_ptr::<ClosureHeader>()
-        .is_null()
-    {
-        TAG_UNDEFINED_F64
-    } else {
-        box_ptr(callback_handle.get_raw_const_ptr::<ClosureHeader>() as *const u8)
-    };
-    let callback_value_handle = scope.root_nanbox_f64(callback_value);
-    let type_handle = scope.root_nanbox_f64(type_value);
-    let bound = js_async_resource_static_bind_value(
-        callback_value_handle.get_nanbox_f64(),
-        type_handle.get_nanbox_f64(),
-        TAG_UNDEFINED_F64,
-    );
-    ptr_from_nanboxed(bound) as i64
-}
-
 pub extern "C" fn js_async_resource_static_bind_value(
     callback_value: f64,
     type_value: f64,

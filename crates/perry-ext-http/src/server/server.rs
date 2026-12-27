@@ -16,9 +16,8 @@ use crate::server::ensure_gc_scanner_registered;
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::response::{FirstChunk, ResponseShape};
 use crate::server::types::{
-    js_handle_clear_side_tables, js_promise_run_microtasks, js_promise_state,
-    jsvalue_to_owned_string, read_string_header, Promise, POINTER_TAG, PTR_MASK, TAG_NULL,
-    TAG_UNDEFINED,
+    js_handle_clear_side_tables, js_promise_run_microtasks, jsvalue_to_owned_string,
+    read_string_header, PTR_MASK, TAG_NULL, TAG_UNDEFINED,
 };
 
 // #4728 — in-flight (async-handler) request tracking + the reaper that
@@ -1836,16 +1835,6 @@ pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
 
 fn _force_link_helpers(v: f64) -> Option<String> {
     jsvalue_to_owned_string(v)
-}
-
-// _force_*_link: references js_promise_state to force its link; nothing calls it
-#[allow(dead_code)]
-fn _force_promise_link(p: *mut Promise) -> i32 {
-    unsafe { js_promise_state(p) }
-}
-
-fn _force_tag_link() -> u64 {
-    TAG_NULL | (POINTER_TAG & PTR_MASK)
 }
 
 #[cfg(test)]

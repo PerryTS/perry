@@ -39,7 +39,7 @@ pub use accessors::symbol_accessor_held_for_test;
 pub(crate) use constructors::declared_symbol;
 pub use constructors::{
     js_symbol_description, js_symbol_equals, js_symbol_for, js_symbol_key_for, js_symbol_new,
-    js_symbol_new_empty, js_symbol_to_string, js_symbol_typeof,
+    js_symbol_new_empty, js_symbol_to_string,
 };
 
 // Symbol-keyed own property operations.

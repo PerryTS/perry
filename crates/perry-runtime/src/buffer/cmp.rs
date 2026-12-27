@@ -472,30 +472,6 @@ pub(crate) fn buffer_last_index_of_in(
     )
 }
 
-/// `buf.includes(needle, start?)` — boolean i32.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_includes(buf_ptr: f64, needle: f64, start: i64) -> i32 {
-    if js_buffer_index_of(buf_ptr, needle, start) >= 0 {
-        1
-    } else {
-        0
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_includes_enc(
-    buf_ptr: f64,
-    needle: f64,
-    start: i64,
-    encoding: i32,
-) -> i32 {
-    if js_buffer_index_of_enc(buf_ptr, needle, start, encoding) >= 0 {
-        1
-    } else {
-        0
-    }
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_to_json(buf_ptr: f64) -> f64 {
     let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *const BufferHeader;

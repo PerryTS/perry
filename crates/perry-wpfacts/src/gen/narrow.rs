@@ -443,8 +443,7 @@ pub(crate) fn written_local(e: &Expr) -> Option<u32> {
     match e {
         Expr::LocalSet(l, _) | Expr::Update { id: l, .. } => Some(*l),
         Expr::WithSet {
-            fallback:
-                perry_hir::WithSetFallback::Local(l) | perry_hir::WithSetFallback::SloppyImplicit(l),
+            fallback: perry_hir::WithSetFallback::Local(l),
             ..
         } => Some(*l),
         _ => None,
