@@ -910,6 +910,13 @@ impl LoweringContext {
         self.proxy_local_ids.insert(id);
     }
 
+    /// Record that `id` is initialized with `new Map(..)`, if `init` is one.
+    pub(crate) fn note_new_map_local(&mut self, id: LocalId, init: Option<&swc_ecma_ast::Expr>) {
+        if let Some(ty) = init.and_then(|e| super::for_head::new_map_type(self, e)) {
+            self.new_map_locals.insert(id, ty);
+        }
+    }
+
     /// Is a bare `name` at THIS point in the lowering a proxy receiver?
     ///
     /// #7775: the answer is keyed on the resolved binding, not the spelling.
