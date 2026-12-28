@@ -1,4 +1,3 @@
-use super::string_methods::Dispatch;
 use super::*;
 use crate::feature_hooks::Hook;
 
@@ -115,6 +114,8 @@ pub(super) unsafe fn call_collection_member(
     )
 }
 
+type Dispatch = unsafe fn(&[crate::gc::RuntimeHandle], f64, &str) -> Option<f64>;
+
 /// perry installs collection dispatch and the constructors unless the program names no collection
 /// (`optimized_libs::features`).
 static DISPATCH: Hook<Dispatch> = Hook::empty();
@@ -131,45 +132,20 @@ pub(crate) fn install() {
 }
 
 pub(super) unsafe fn dispatch_map_set(
-    root_scope: &crate::gc::RuntimeHandleScope,
-    object_handle: &crate::gc::RuntimeHandle,
     arg_handles: &[crate::gc::RuntimeHandle],
     object: f64,
     method_name: &str,
-    method_name_ptr: *const i8,
-    method_name_len: usize,
-    args_ptr: *const f64,
-    args_len: usize,
 ) -> Option<f64> {
-    DISPATCH.get().and_then(|dispatch| {
-        dispatch(
-            root_scope,
-            object_handle,
-            arg_handles,
-            object,
-            method_name,
-            method_name_ptr,
-            method_name_len,
-            args_ptr,
-            args_len,
-        )
-    })
+    DISPATCH
+        .get()
+        .and_then(|dispatch| dispatch(arg_handles, object, method_name))
 }
 
 unsafe fn dispatch_map_set_installed(
-    root_scope: &crate::gc::RuntimeHandleScope,
-    object_handle: &crate::gc::RuntimeHandle,
     arg_handles: &[crate::gc::RuntimeHandle],
     object: f64,
     method_name: &str,
-    method_name_ptr: *const i8,
-    method_name_len: usize,
-    args_ptr: *const f64,
-    args_len: usize,
 ) -> Option<f64> {
-    let refreshed_args = || crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles);
-    let _ = (root_scope, object_handle, args_ptr, args_len);
-    let _ = (method_name_ptr, method_name_len);
     // An instance of `class X extends Map | Set` that holds its collection in a
     // field: the member its chain finds, an override or the built-in one, runs
     // with the instance as its receiver. Any other name is the class's own or
@@ -186,7 +162,7 @@ unsafe fn dispatch_map_set_installed(
             crate::object::builtin_proto::call_unknown_collection_method(
                 object,
                 member_name(is_map, method_name).as_bytes(),
-                &refreshed_args(),
+                &crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles),
                 std::ptr::null(),
             ),
         );

@@ -2068,17 +2068,7 @@ unsafe fn native_call_method_tower_keyed(
         return r;
     }
 
-    if let Some(r) = collection_methods::dispatch_map_set(
-        &root_scope,
-        &object_handle,
-        &arg_handles,
-        object(),
-        method_name,
-        method_name_ptr,
-        method_name_len,
-        args_ptr,
-        args_len,
-    ) {
+    if let Some(r) = collection_methods::dispatch_map_set(&arg_handles, object(), method_name) {
         return r;
     }
 
