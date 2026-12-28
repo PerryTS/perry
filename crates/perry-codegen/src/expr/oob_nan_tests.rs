@@ -270,12 +270,16 @@ fn the_helper_arms_of_a_read_and_an_add_are_cold() {
     if !crate::module::cold_paths_enabled() {
         return;
     }
-    let text = ir(&module(
-        "Uint8Array",
-        "Int32Array",
-        add(read(1, 3), read(2, 4)),
-    ));
-    let f = body(&text);
+    let m = module("Uint8Array", "Int32Array", add(read(1, 3), read(2, 4)));
+    for target in crate::testing::NATIVE_TARGETS {
+        let mut opts = super::class_field_barrier_tests::ir_opts();
+        opts.target = Some(target.to_string());
+        let text = String::from_utf8(compile_module(&m, opts).unwrap()).unwrap();
+        assert_cold_arms(body(&text));
+    }
+}
+
+fn assert_cold_arms(f: &str) {
     let mut arms = std::collections::BTreeSet::new();
     for stem in [
         "ta.read.any_kind",
@@ -304,9 +308,13 @@ fn the_helper_arms_of_a_read_and_an_add_are_cold() {
             .split("label %")
             .skip(1)
             .map(|s| s.split(',').next().unwrap().trim());
-        let first = arms.contains(targets.next().unwrap());
-        let second = arms.contains(targets.next().unwrap());
-        match (first, second) {
+        let first = targets.next().unwrap();
+        let second = targets.next().unwrap();
+        if first.starts_with("stack_guard.overflow.") {
+            continue;
+        }
+        let cold = |label| arms.contains(crate::testing::past_stack_guard(f, label).as_str());
+        match (cold(first), cold(second)) {
             (false, false) => continue,
             (true, true) => {
                 assert!(!br.contains("!prof"), "both successors are cold: {br}");
