@@ -421,19 +421,10 @@ impl Model {
         }
     }
 
-    /// Code the analysis does not see may run beside the program: per unit
-    /// (the other units), an unseen module, or the linked interpreter. All
-    /// three are known before the solve. Only then may a value the analysis
-    /// does not model be a built-in prototype, a built-in constructor or the
-    /// global object (premise P-N1, owner 2026-11-23: whole program, the
-    /// program reaches an intrinsic only by its name, by a declared builtin
-    /// result or by modeled reflection). Interpreted code is no foreign code
-    /// here (owner rule 2026-11-29: it never weakens a fact): an intrinsic it
-    /// hands back that the program then writes is the program's design flaw,
-    /// so a program write onto ⊤ writes no intrinsic while it may run. What
-    /// it writes itself is the DEC 150 summary node.
+    /// Only an unseen module can pass an unmodeled intrinsic back to the program.
+    /// Interpreted writes use their own summary node.
     pub(crate) fn foreign_code(&self) -> bool {
-        self.unit_mode || self.unseen_module_runs
+        self.unseen_module_runs
     }
 
     /// INTERP PREMISE (owner 2026-11-29): may code the analysis does not see
@@ -441,10 +432,10 @@ impl Model {
     /// function value? Interpreted code (DEC 150) holds the realm but writes
     /// no such member, ECMAScript intrinsic or host API alike; the runtime's
     /// natives write none (closed world, owner 2026-11-14 and 2026-11-19).
-    /// Only another unit's code or an unseen module may, with the realm held.
+    /// An unseen module may write builtins if it holds the realm.
     /// Program stores stay exact (PSTORE, `native_written`).
     pub(crate) fn unseen_builtin_writer(&self) -> bool {
-        self.realm_held && (self.unit_mode || self.unseen_module_runs)
+        self.realm_held && (self.unseen_module_runs)
     }
 
     /// Interpreted code may run: the interpreter is linked and a site may
@@ -461,7 +452,7 @@ impl Model {
     /// unknown code is the runtime, which names intrinsics only through its
     /// declared reads: a call or `new` of an unknown value holds nothing.
     pub(crate) fn realm_nameable(&self) -> bool {
-        self.unit_mode || self.unseen_module_runs || self.interp_runs
+        self.unseen_module_runs || self.interp_runs
     }
 
     /// An escape reason a builtin contract states: the builtin that holds
@@ -533,7 +524,7 @@ impl Model {
     }
 
     pub fn tok(&mut self, k: TokKind) -> Tok {
-        let k = crate::builtins::canonical_native(k, !self.unit_mode);
+        let k = crate::builtins::canonical_native(k, true);
         if let Some(&t) = self.tok_index.get(&k) {
             return t;
         }
@@ -573,15 +564,9 @@ impl Model {
     /// are reported by label).
     #[track_caller]
     pub fn node_named(&mut self, label: &'static str, name: impl FnOnce() -> String) -> NodeId {
-        let shared = self.native_site_key(std::panic::Location::caller());
-        if let Some(n) = shared.and_then(|k| self.native_site_nodes.get(&k).copied()) {
-            return n;
-        }
         let id = self.nodes.len() as NodeId;
         self.charge_step(1);
         if self.max_nodes != 0 && self.nodes.len() > self.max_nodes {
-            // Size bound of the precise solve: its owner switches to the
-            // finite fallback (`work_exceeded`).
             self.aborted = true;
         }
         self.nodes.push(Node::default());
@@ -612,79 +597,11 @@ impl Model {
         if self.relations.is_some() {
             self.node_names.push(name());
         }
-        if let Some(k) = shared {
-            self.native_site_nodes.insert(k, id);
-            self.nodes[id as usize].set_native_shared(true);
-        }
         id
     }
 
-    /// NATIVE-SITE (widened): the key of a node a builtin model makes at
-    /// code position `at` (under `builtins/`) while it runs at a call past
-    /// the work bound: (call, position, how many the run made there
-    /// before). Every key is program text (the call's chain root is, by
-    /// MADEROOT) and code of this crate, so the nodes are finite past the
-    /// switch however many receivers reach the call. A node the solver
-    /// keys elsewhere (an instance's, a field's, a walk's) is made by code
-    /// outside `builtins/`: it gets no key.
-    fn native_site_key(
-        &mut self,
-        at: &'static std::panic::Location<'static>,
-    ) -> Option<(CallId, crate::model::NativeRun, &'static str, u32, u32, u32)> {
-        let call = self.native_site.as_ref()?.0;
-        let f = at.file();
-        if !(f.contains("src/builtins/") || f.contains("src\\builtins\\")) {
-            return None;
-        }
-        let run = self.native_run(call);
-        let (_, made) = self.native_site.as_mut()?;
-        let k = made.entry((run, f, at.line(), at.column())).or_insert(0);
-        let ord = *k;
-        *k += 1;
-        Some((call, run, f, at.line(), at.column(), ord))
-    }
-
-    /// NATIVE-RUN: run `f`, whose nodes the model keys by token itself (a
-    /// memo per receiver token, finite with the tokens), outside the call's
-    /// NATIVE-SITE sharing: a node made for one receiver never takes the
-    /// rules another receiver's run attached at the same code position.
-    pub(crate) fn per_token_nodes<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
-        let site = self.native_site.take();
-        let r = f(self);
-        self.native_site = site;
-        r
-    }
-
-    /// NATIVE-RUN: the model run at `call` ([`crate::model::NativeRun`]):
-    /// the innermost native dispatched at it, and its receiver when that
-    /// is a runtime object.
-    fn native_run(&self, call: CallId) -> crate::model::NativeRun {
-        use crate::model::NO_RUN;
-        match self.native_callees.last() {
-            Some(&(c, t, recv)) if c == call => {
-                let r = recv.filter(|&r| {
-                    r != TOP
-                        && matches!(
-                            self.toks[r as usize],
-                            TokKind::ObjectProto | TokKind::NativeProto(..) | TokKind::Builtin(_)
-                        )
-                });
-                (t, r.unwrap_or(NO_RUN))
-            }
-            _ => (NO_RUN, NO_RUN),
-        }
-    }
-
-    /// A builtin model's write of `Node::frame`: a node the widened runs at
-    /// its call share (NATIVE-SITE, `Node::native_shared`) is of no run
-    /// (frame 0: a marker entering it crosses as its family), as the runs
-    /// that share it may write different runs (a receiver family's home, a
-    /// caller's run).
     pub(crate) fn set_native_frame(&mut self, n: NodeId, frame: u32) {
-        let node = &mut self.nodes[n as usize];
-        if !node.native_shared() {
-            node.frame = frame;
-        }
+        self.nodes[n as usize].frame = frame;
     }
 
     /// `n` belongs to the body generation is walking.
@@ -786,9 +703,7 @@ impl Model {
     /// realm namespace or native fn). It holds `t` and never another value
     /// (it takes no in-edge), so every run that names `t` reads the same
     /// node, as a string literal's `STRLIT` is: the node is stored on the
-    /// token, made at first use. It is of no run (frame 0) and NATIVE-SITE
-    /// never keys it. `constsrc_off`: a new node per use (the caller's
-    /// NATIVE-SITE key), as before the rule.
+    /// token, made at first use. It belongs to no run (frame 0).
     #[track_caller]
     pub fn tok_src(&mut self, t: Tok, label: &'static str) -> NodeId {
         if self.constsrc_off {
@@ -835,13 +750,11 @@ impl Model {
         n
     }
 
-    /// A constant source node holding what `fill` adds: outside every
-    /// native run's NATIVE-SITE sharing, and (as `STRLIT`) owned by no
-    /// summary packet.
+    /// Like a string literal, a constant source belongs to no summary packet.
     fn const_src(&mut self, label: &'static str, fill: impl FnOnce(&mut Self, NodeId)) -> NodeId {
         #[cfg(test)]
         let scope = self.packet_scope.take();
-        let n = self.per_token_nodes(|m| m.node_l(label));
+        let n = self.node_l(label);
         fill(self, n);
         #[cfg(test)]
         {
@@ -940,8 +853,6 @@ impl Model {
             ctor_phase_of: None,
             birth: false,
             ctor_fn: None,
-            rooted: false,
-            deep: false,
             key_value: None,
             proto_named: false,
             assign: false,
@@ -965,8 +876,6 @@ impl Model {
             ctor_phase_of: None,
             birth: true,
             ctor_fn: None,
-            rooted: false,
-            deep: false,
             key_value: None,
             proto_named: false,
             assign: false,
@@ -1317,24 +1226,6 @@ impl Model {
         self.esc_bits
             .get((t >> 6) as usize)
             .is_some_and(|w| w & (1 << (t & 63)) != 0)
-    }
-
-    /// DECISIONS 94/184: an array, or a primitive method's container of
-    /// primitives (`primbox`, array-like: split/match results; `arraybox`,
-    /// one that is an Array: own-keys results): its elements leave through
-    /// cell `arr:<name>` (`Gen::arr_leaves`).
-    pub fn is_cell_arr(&self, t: Tok) -> bool {
-        match self.toks[t as usize] {
-            TokKind::Obj(tm, _) => matches!(
-                self.tmpls[tm as usize].kind,
-                TmplKind::Arr { .. }
-                    | TmplKind::BObj {
-                        what: "primbox" | "arraybox",
-                        ..
-                    }
-            ),
-            _ => false,
-        }
     }
 
     /// DECISIONS 184: a primitive method's container (`is_cell_arr`).

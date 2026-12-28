@@ -1,9 +1,4 @@
-//! DECISIONS 210 (MBW, 2026-10-26): a constructor function another unit
-//! constructs, by the class mechanism for constructor functions: a `new` of
-//! another unit's contract function constructs its owner's `new <f>` layout; the
-//! constructing unit publishes what it passes (`ctor_runs_out`), the owner
-//! constructs with the union and publishes the layout; a broken function
-//! is constructed by unknown code (unknown arguments, escaped instance).
+//! Constructor arguments flow across module bindings into the instance layout.
 
 use super::*;
 use perry_hir::Module;
@@ -42,93 +37,19 @@ fn fninst<'a>(pf: &'a ProgramFacts, name: &str) -> &'a crate::TemplateFacts {
     t
 }
 
-fn kind_text(k: &crate::derive::KindFact) -> String {
-    if k.top {
-        return "top".into();
-    }
-    format!(
-        "prims={:#x} objs={:?} funcs={} builtins={}",
-        k.prims, k.objs, k.funcs, k.builtin_objs
-    )
-}
-
-/// The claims the per-unit template makes that the whole-program one does
-/// not (what `tdiff.py` counts): the owner's rule is that there are none.
-fn stronger(u: &crate::TemplateFacts, w: &crate::TemplateFacts) -> Vec<String> {
-    let mut out = Vec::new();
-    if u.prefix_stable && !w.prefix_stable {
-        out.push("prefix_stable".into());
-    }
-    if u.fixed_layout && !w.fixed_layout {
-        out.push("fixed_layout".into());
-    }
-    if u.escape.is_none() && w.escape.is_some() {
-        out.push(format!("escape u=none w={:?}", w.escape));
-    }
-    for fu in &u.fields {
-        let Some(fw) = w.fields.iter().find(|f| f.key == fu.key) else {
-            continue;
-        };
-        for (what, a, b) in [
-            ("readonly", fu.readonly, fw.readonly),
-            ("definite", fu.definite, fw.definite),
-            ("ta_stable", fu.ta_stable, fw.ta_stable),
-        ] {
-            if a && !b {
-                out.push(format!("{} {what}", fu.key));
-            }
-        }
-        let (ku, kw) = (&fu.kind, &fw.kind);
-        let kind_stronger = !ku.top
-            && (kw.top
-                || kw.prims & !ku.prims != 0
-                || kw.objs.iter().any(|o| !ku.objs.contains(o))
-                || (kw.funcs > 0 && ku.funcs == 0)
-                || (kw.builtin_objs > 0 && ku.builtin_objs == 0));
-        if kind_stronger {
-            out.push(format!(
-                "{} kind u={} w={}",
-                fu.key,
-                kind_text(ku),
-                kind_text(kw)
-            ));
-        }
-    }
-    out
-}
-
-/// Per unit never stronger than whole program on `new ..:name`, and the
-/// construction facts carried: `raw`, the constructor's store of its
-/// argument, holds a number in both (not nothing, not anything).
-fn constructed_alike(h: &[(String, Module)], name: &str) {
-    let (u, w) = (run(h, true), run(h, false));
-    let (tu, tw) = (fninst(&u, name), fninst(&w, name));
-    let diff = stronger(tu, tw);
+fn check_construction(h: &[(String, Module)], name: &str) {
+    let pf = run(h);
+    let t = fninst(&pf, name);
+    let raw = t
+        .fields
+        .iter()
+        .find(|f| f.key == "raw")
+        .map(|f| f.kind.clone())
+        .unwrap_or_else(|| panic!("{}.raw", t.display));
     assert!(
-        diff.is_empty(),
-        "per unit stronger: {diff:?}\nper unit:\n{}\nwhole program:\n{}",
-        u.dump_text(),
-        w.dump_text()
-    );
-    let raw = |t: &crate::TemplateFacts| {
-        t.fields
-            .iter()
-            .find(|f| f.key == "raw")
-            .map(|f| f.kind.clone())
-            .unwrap_or_else(|| panic!("{}.raw", t.display))
-    };
-    let (ru, rw) = (raw(tu), raw(tw));
-    assert!(
-        !rw.top && rw.prims & crate::model::prim::NUM != 0,
+        !raw.top && raw.prims & crate::model::prim::NUM != 0,
         "whole program proves raw a number:\n{}",
-        w.dump_text()
-    );
-    assert_eq!(
-        kind_text(&ru),
-        kind_text(&rw),
-        "the construction reaches the owner's layout per unit:\n{}\nwhole program:\n{}",
-        u.dump_text(),
-        w.dump_text()
+        pf.dump_text()
     );
 }
 
@@ -150,7 +71,7 @@ fn a_value_written_into_a_module_binding_from_a_function_unit_is_constructed_by_
         const r = new R(2);
         console.log(r.raw);
     "#;
-    constructed_alike(&hirs(&[("a", a), ("main", main)]), "Reply");
+    check_construction(&hirs(&[("a", a), ("main", main)]), "Reply");
 }
 
 #[test]
@@ -174,13 +95,13 @@ fn the_commonjs_record_of_an_unflattened_factory_is_constructed_by_another_unit_
         const r = new R(2);
         console.log(r.raw);
     "#;
-    constructed_alike(&hirs(&[("a", a), ("main", main)]), "Reply");
+    check_construction(&hirs(&[("a", a), ("main", main)]), "Reply");
 }
 
 #[test]
 fn an_exported_constructor_function_constructed_by_another_module_has_its_construction_facts() {
     // The same channel without any binding write: the function itself is
-    // the export. Before DECISIONS 210 the reader's `new` broke it per unit.
+    // the export.
     let a = r#"
         export function Reply(this: any, res: any) { this.raw = res; this.request = null; }
     "#;
@@ -189,7 +110,7 @@ fn an_exported_constructor_function_constructed_by_another_module_has_its_constr
         const r = new Reply(2);
         console.log(r.raw);
     "#;
-    constructed_alike(&hirs(&[("a", a), ("main", main)]), "Reply");
+    check_construction(&hirs(&[("a", a), ("main", main)]), "Reply");
 }
 
 #[test]
@@ -214,25 +135,18 @@ fn a_method_of_the_constructed_instance_runs_on_it_in_the_owner() {
         console.log(r.send());
     "#;
     let h = hirs(&[("a", a), ("main", main)]);
-    constructed_alike(&h, "Reply");
-    let u = run(&h, true);
+    check_construction(&h, "Reply");
+    let u = run(&h);
     let t = fninst(&u, "Reply");
     assert!(
         t.fields.iter().any(|f| f.key == "sent"),
-        "send ran on the instance per unit:\n{}",
+        "send ran on the instance:\n{}",
         u.dump_text()
     );
 }
 
-fn run(h: &[(String, Module)], unit: bool) -> ProgramFacts {
+fn run(h: &[(String, Module)]) -> ProgramFacts {
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    // The per-unit dump carries the units' outputs and reports (`# uout`).
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
-    match unit {
-        true => crate::compute(&list, &cfg),
-        false => crate::compute(&list, &cfg),
-    }
+    let cfg = FactsConfig::default();
+    crate::compute(&list, &cfg)
 }

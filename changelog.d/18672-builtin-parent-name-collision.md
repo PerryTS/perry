@@ -1,0 +1,1 @@
+Fix an imported class extending a builtin (`class H extends Map`) used in a module that declares its own class of the same name: the parent resolved to that local class, so the instance missed its private-member slots.

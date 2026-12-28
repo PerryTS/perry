@@ -196,7 +196,7 @@ pub(crate) mod builtin_chain_image;
 mod builtin_method;
 pub(crate) mod builtin_namespace;
 pub mod builtin_proto;
-mod builtin_proto_entries;
+pub(crate) mod builtin_proto_entries;
 #[cfg(feature = "native-host-objects")]
 pub mod builtin_proto_host;
 pub(crate) mod chain_desc;
@@ -446,6 +446,7 @@ pub(crate) use typed_array_define::{
 pub use util_types::*;
 // #7947: weak-wrapper method dispatch (moved out of `weakref.rs`, which is at
 // the 2000-line gate) plus the WeakRef/FinalizationRegistry arms and thunks.
+pub(crate) use weakref_proto_thunks::install_weakref_proto_methods;
 pub use weakref_proto_thunks::{
     delegate_if_not_weak_collection, dispatch_foreign_weak_receiver, is_weak_wrapper,
     try_weak_method_dispatch, weak_class_id_from_receiver, weak_wrapper_class_id,
@@ -1144,10 +1145,7 @@ pub const TRANSITION_HASH_MUL_SHAPE: u64 = 0x9E3779B97F4A7C15;
 pub const TRANSITION_HASH_MUL_KEY: u64 = 0xC6BC279692B5C323;
 pub const TRANSITION_ENTRY_SIZE: usize = 32;
 
-/// #9287 probe plumbing: the emitted hit path bumps this when compiled with
-/// `PERRY_TRANSITION_IC_PROBE=1`. A broken inline hit falls through to the
-/// miss handler and is CORRECT, only slow -- invisible to any output diff --
-/// so the fails-on-baseline proof asserts this COUNT, not program output.
+/// Exported for native callers that report transition hits via `js_transition_ic_probe_report`.
 #[unsafe(no_mangle)]
 pub static PERRY_TRANSITION_IC_HITS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);

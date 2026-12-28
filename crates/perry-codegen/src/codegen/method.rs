@@ -821,6 +821,7 @@ pub(super) fn compile_method(
         closure_captures: HashMap::new(),
         current_closure_ptr: generator_owner.then(|| "%generator_owner".into()),
         current_closure_slot,
+        step_cells: None,
         enums,
         is_async_fn: method.is_async,
         is_strict_fn: true,

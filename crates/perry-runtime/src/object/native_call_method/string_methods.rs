@@ -21,6 +21,7 @@ static DISPATCH: Hook<Dispatch> = Hook::empty();
 pub(crate) fn install() {
     crate::perry_install_once!({
         DISPATCH.set(dispatch_installed);
+        crate::object::global_this::member_slots::install_string();
     });
 }
 

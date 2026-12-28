@@ -115,7 +115,7 @@ pub(crate) mod set_methods;
 /// than inline in `global_this::populate_builtin_prototype_methods` to keep
 /// that file under the 2000-line size gate. #3662.
 #[optimize(size)]
-pub(super) fn install_collection_proto_methods(
+pub(crate) fn install_collection_proto_methods(
     builtin_name: &str,
     proto_obj: *mut ObjectHeader,
 ) -> bool {

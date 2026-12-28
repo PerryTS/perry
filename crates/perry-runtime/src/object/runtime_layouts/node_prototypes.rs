@@ -376,7 +376,7 @@ mod node_prototype_atoms {
 pub(crate) use node_prototype_atoms::*;
 
 /// `Symbol.asyncIterator` as a layout key (a well-known symbol atom).
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
@@ -392,14 +392,13 @@ pub(crate) static NP_ATOM_SYMBOL_ASYNC_ITERATOR: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: 1,
 };
-wasm_atom!(NP_ATOM_SYMBOL_ASYNC_ITERATOR);
 const _: () = assert!(
     crate::codegen_abi::WELL_KNOWN_SYMBOLS[1].len() == 13,
     "`asyncIterator` is well-known symbol 1"
 );
 
 /// `Symbol.asyncDispose` as a layout key (a well-known symbol atom).
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
@@ -415,7 +414,6 @@ pub(crate) static NP_ATOM_SYMBOL_ASYNC_DISPOSE: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: 14,
 };
-wasm_atom!(NP_ATOM_SYMBOL_ASYNC_DISPOSE);
 const _: () = assert!(
     crate::codegen_abi::WELL_KNOWN_SYMBOLS[14].len() == 12,
     "`asyncDispose` is well-known symbol 14"

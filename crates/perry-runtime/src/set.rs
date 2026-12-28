@@ -128,7 +128,7 @@ static TEST_SET_SIDE_DEALLOCATED_BYTES: std::sync::atomic::AtomicU64 =
 // test that collects on its own thread can assert exact deltas here while other
 // test threads free Sets in parallel (see the Map counterpart in `map.rs`).
 #[cfg(test)]
-std::thread_local! {
+thread_local! {
     static TEST_THREAD_SET_SIDE_DEALLOCATIONS: std::cell::Cell<(u64, u64)> =
         const { std::cell::Cell::new((0, 0)) };
 }

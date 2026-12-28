@@ -12,7 +12,7 @@ pub extern "C" fn js_promise_static_function_value(name_ptr: *const u8, name_len
     let Ok(name) = std::str::from_utf8(name_bytes) else {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     };
-    if super::bigint_promise::promise_static_function_info(name).is_none() {
+    if !super::bigint_promise::is_promise_static_function(name) {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     let ctor = crate::value::js_nanbox_get_pointer(super::builtin_constructor_value("Promise"));
@@ -460,124 +460,7 @@ pub(crate) fn install_builtin_constructor_statics(
             );
         }
         "Object" => {
-            s.method(
-                "assign",
-                crate::fn_info!(#[realm(Object.assign)] export native_args crate::object::global_this::bigint_promise::object_assign_thunk, 1; with_name("assign"), with_length(2)),
-                2,
-            );
-            s.method(
-                "getOwnPropertyDescriptor",
-                crate::fn_info!(#[realm(Object.getOwnPropertyDescriptor)] export crate::object::global_this::bigint_promise::object_get_own_property_descriptor_thunk, 2; with_name("getOwnPropertyDescriptor"), with_declared(2)),
-                2,
-            );
-            s.method(
-                "getOwnPropertyDescriptors",
-                crate::fn_info!(#[realm(Object.getOwnPropertyDescriptors)] export crate::object::global_this::bigint_promise::object_get_own_property_descriptors_thunk, 1; with_name("getOwnPropertyDescriptors"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "getOwnPropertyNames",
-                crate::fn_info!(#[realm(Object.getOwnPropertyNames)] export crate::object::global_this::bigint_promise::object_get_own_property_names_thunk, 1; with_name("getOwnPropertyNames"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "getOwnPropertySymbols",
-                crate::fn_info!(#[realm(Object.getOwnPropertySymbols)] export crate::object::global_this::bigint_promise::object_get_own_property_symbols_thunk, 1; with_name("getOwnPropertySymbols"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "hasOwn",
-                crate::fn_info!(#[realm(Object.hasOwn)] export crate::object::global_this::bigint_promise::object_hasown_thunk, 2; with_name("hasOwn"), with_declared(2)),
-                2,
-            );
-            s.method(
-                "is",
-                crate::fn_info!(#[realm(Object.is)] export crate::object::global_this::bigint_promise::object_is_thunk, 2; with_name("is"), with_declared(2)),
-                2,
-            );
-            s.method(
-                "preventExtensions",
-                crate::fn_info!(#[realm(Object.preventExtensions)] export crate::object::global_this::bigint_promise::object_prevent_extensions_thunk, 1; with_name("preventExtensions"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "seal",
-                crate::fn_info!(#[realm(Object.seal)] export crate::object::global_this::bigint_promise::object_seal_thunk, 1; with_name("seal"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "create",
-                crate::fn_info!(#[realm(Object.create)] export crate::object::global_this::bigint_promise::object_create_thunk, 2; with_name("create"), with_declared(2)),
-                2,
-            );
-            s.method(
-                "defineProperties",
-                crate::fn_info!(#[realm(Object.defineProperties)] export crate::object::global_this::bigint_promise::object_define_properties_thunk, 2; with_name("defineProperties"), with_declared(2)),
-                2,
-            );
-            s.method(
-                "defineProperty",
-                crate::fn_info!(#[realm(Object.defineProperty)] export crate::object::global_this::bigint_promise::object_define_property_thunk, 3; with_name("defineProperty"), with_declared(3)),
-                3,
-            );
-            s.method(
-                "freeze",
-                crate::fn_info!(#[realm(Object.freeze)] export crate::object::global_this::bigint_promise::object_freeze_thunk, 1; with_name("freeze"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "getPrototypeOf",
-                crate::fn_info!(#[realm(Object.getPrototypeOf)] export crate::object::global_this::bigint_promise::object_get_prototype_of_thunk, 1; with_name("getPrototypeOf"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "setPrototypeOf",
-                crate::fn_info!(#[realm(Object.setPrototypeOf)] export crate::object::global_this::bigint_promise::object_set_prototype_of_thunk, 2; with_name("setPrototypeOf"), with_declared(2)),
-                2,
-            );
-            s.method(
-                "isExtensible",
-                crate::fn_info!(#[realm(Object.isExtensible)] export crate::object::global_this::bigint_promise::object_is_extensible_thunk, 1; with_name("isExtensible"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "isFrozen",
-                crate::fn_info!(#[realm(Object.isFrozen)] export crate::object::global_this::bigint_promise::object_is_frozen_thunk, 1; with_name("isFrozen"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "isSealed",
-                crate::fn_info!(#[realm(Object.isSealed)] export crate::object::global_this::bigint_promise::object_is_sealed_thunk, 1; with_name("isSealed"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "keys",
-                crate::fn_info!(#[realm(Object.keys)] export crate::object::global_this::bigint_promise::object_keys_thunk, 1; with_name("keys"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "entries",
-                crate::fn_info!(#[realm(Object.entries)] export crate::object::global_this::bigint_promise::object_entries_thunk, 1; with_name("entries"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "fromEntries",
-                crate::fn_info!(#[realm(Object.fromEntries)] export crate::object::global_this::bigint_promise::object_from_entries_thunk, 1; with_name("fromEntries"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "values",
-                crate::fn_info!(#[realm(Object.values)] export crate::object::global_this::bigint_promise::object_values_thunk, 1; with_name("values"), with_declared(1)),
-                1,
-            );
-            s.method(
-                "groupBy",
-                crate::fn_info!(#[realm(Object.groupBy)] export crate::object::global_this::bigint_promise::object_group_by_thunk, 2; with_name("groupBy"), with_declared(2)),
-                2,
-            );
-            // Inherited methods belong to the actual prototype chain. Own
-            // compatibility copies would hide Object.prototype replacement
-            // and give Object.hasOwnProperty a different function identity.
+            super::member_slots::OBJECT_STATICS.fill(|install| install(s));
         }
         "Array" => {
             s.method(
@@ -597,30 +480,8 @@ pub(crate) fn install_builtin_constructor_statics(
             );
             #[rustfmt::skip] s.method("of", crate::fn_info!(#[realm(Array.of)] export crate::object::global_this::bigint_promise::array_of_thunk, 1; with_name("of"), with_rest(0)), 0);
         }
-        "Promise" => {
-            for static_name in [
-                "all",
-                "allSettled",
-                "any",
-                "race",
-                "resolve",
-                "reject",
-                "withResolvers",
-                "try",
-            ] {
-                if let Some((info, spec_length)) =
-                    super::bigint_promise::promise_static_function_info(static_name)
-                {
-                    s.method(static_name, info, spec_length);
-                }
-            }
-        }
-        "Map" => install_constructor_static(
-            ctor,
-            "groupBy",
-            crate::fn_info!(#[realm(Map.groupBy)] export crate::object::global_this::bigint_promise::map_group_by_thunk, 2; with_name("groupBy"), with_declared(2)),
-            2,
-        ),
+        "Promise" => crate::promise::api_hooks::install_statics(s),
+        "Map" => crate::collection_hook_slots::install_map_statics(ctor),
         "RegExp" => install_constructor_static(
             ctor,
             "escape",
@@ -631,7 +492,7 @@ pub(crate) fn install_builtin_constructor_statics(
             // `Date.now` / `Date.parse` / `Date.UTC` as real own data props
             // (thunks live in `date_proto_thunks`). The functional calls are
             // codegen intrinsics, so this only affects value reads + reflection.
-            date_proto_thunks::install_date_constructor_statics(s);
+            super::member_slots::DATE_STATICS.fill(|install| install(s));
         }
         "Number" => {
             s.method(
@@ -804,16 +665,7 @@ pub(crate) fn install_builtin_constructor_statics(
         // path uses, so the produced value is identical. `fromBase64.length` is
         // 1 (the optional opts is the 2nd, undefined-padded, ABI slot).
         "Uint8Array" => {
-            s.method(
-                "fromBase64",
-                crate::fn_info!(#[realm(Uint8Array.fromBase64)] export crate::object::global_this::install_static::uint8array_from_base64_thunk, 2; with_name("fromBase64"), with_length(1), with_declared(2)),
-                1,
-            );
-            s.method(
-                "fromHex",
-                crate::fn_info!(#[realm(Uint8Array.fromHex)] export crate::object::global_this::install_static::uint8array_from_hex_thunk, 1; with_name("fromHex"), with_declared(1)),
-                1,
-            );
+            super::member_slots::UINT8_STATICS.fill(|install| install(s));
         }
         _ => {}
     }
@@ -1290,4 +1142,169 @@ pub(crate) fn is_native_core_static_code(code: *const u8) -> bool {
         super::array_error::object_prototype_value_of_thunk as *const u8,
     ]
     .contains(&code)
+}
+
+pub(crate) fn install_map_statics(ctor: *mut crate::closure::ClosureHeader) {
+    install_constructor_static(
+        ctor,
+        "groupBy",
+        crate::fn_info!(#[realm(Map.groupBy)] export crate::object::global_this::bigint_promise::map_group_by_thunk, 2; with_name("groupBy"), with_declared(2)),
+        2,
+    );
+}
+
+/// The `promise_api` install fills the slot that holds this.
+pub(crate) fn install_promise_statics(s: &mut ConstructorStatics) {
+    for static_name in [
+        "all",
+        "allSettled",
+        "any",
+        "race",
+        "resolve",
+        "reject",
+        "withResolvers",
+        "try",
+    ] {
+        if let Some((info, spec_length)) =
+            super::bigint_promise::promise_static_function_info(static_name)
+        {
+            s.method(static_name, info, spec_length);
+        }
+    }
+}
+
+/// The `object_statics` install fills the slot that holds this.
+pub(crate) fn install_object_statics(s: &mut ConstructorStatics) {
+    s.method(
+        "assign",
+        crate::fn_info!(#[realm(Object.assign)] export native_args crate::object::global_this::bigint_promise::object_assign_thunk, 1; with_name("assign"), with_length(2)),
+        2,
+    );
+    s.method(
+        "getOwnPropertyDescriptor",
+        crate::fn_info!(#[realm(Object.getOwnPropertyDescriptor)] export crate::object::global_this::bigint_promise::object_get_own_property_descriptor_thunk, 2; with_name("getOwnPropertyDescriptor"), with_declared(2)),
+        2,
+    );
+    s.method(
+        "getOwnPropertyDescriptors",
+        crate::fn_info!(#[realm(Object.getOwnPropertyDescriptors)] export crate::object::global_this::bigint_promise::object_get_own_property_descriptors_thunk, 1; with_name("getOwnPropertyDescriptors"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "getOwnPropertyNames",
+        crate::fn_info!(#[realm(Object.getOwnPropertyNames)] export crate::object::global_this::bigint_promise::object_get_own_property_names_thunk, 1; with_name("getOwnPropertyNames"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "getOwnPropertySymbols",
+        crate::fn_info!(#[realm(Object.getOwnPropertySymbols)] export crate::object::global_this::bigint_promise::object_get_own_property_symbols_thunk, 1; with_name("getOwnPropertySymbols"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "hasOwn",
+        crate::fn_info!(#[realm(Object.hasOwn)] export crate::object::global_this::bigint_promise::object_hasown_thunk, 2; with_name("hasOwn"), with_declared(2)),
+        2,
+    );
+    s.method(
+        "is",
+        crate::fn_info!(#[realm(Object.is)] export crate::object::global_this::bigint_promise::object_is_thunk, 2; with_name("is"), with_declared(2)),
+        2,
+    );
+    s.method(
+        "preventExtensions",
+        crate::fn_info!(#[realm(Object.preventExtensions)] export crate::object::global_this::bigint_promise::object_prevent_extensions_thunk, 1; with_name("preventExtensions"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "seal",
+        crate::fn_info!(#[realm(Object.seal)] export crate::object::global_this::bigint_promise::object_seal_thunk, 1; with_name("seal"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "create",
+        crate::fn_info!(#[realm(Object.create)] export crate::object::global_this::bigint_promise::object_create_thunk, 2; with_name("create"), with_declared(2)),
+        2,
+    );
+    s.method(
+        "defineProperties",
+        crate::fn_info!(#[realm(Object.defineProperties)] export crate::object::global_this::bigint_promise::object_define_properties_thunk, 2; with_name("defineProperties"), with_declared(2)),
+        2,
+    );
+    s.method(
+        "defineProperty",
+        crate::fn_info!(#[realm(Object.defineProperty)] export crate::object::global_this::bigint_promise::object_define_property_thunk, 3; with_name("defineProperty"), with_declared(3)),
+        3,
+    );
+    s.method(
+        "freeze",
+        crate::fn_info!(#[realm(Object.freeze)] export crate::object::global_this::bigint_promise::object_freeze_thunk, 1; with_name("freeze"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "getPrototypeOf",
+        crate::fn_info!(#[realm(Object.getPrototypeOf)] export crate::object::global_this::bigint_promise::object_get_prototype_of_thunk, 1; with_name("getPrototypeOf"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "setPrototypeOf",
+        crate::fn_info!(#[realm(Object.setPrototypeOf)] export crate::object::global_this::bigint_promise::object_set_prototype_of_thunk, 2; with_name("setPrototypeOf"), with_declared(2)),
+        2,
+    );
+    s.method(
+        "isExtensible",
+        crate::fn_info!(#[realm(Object.isExtensible)] export crate::object::global_this::bigint_promise::object_is_extensible_thunk, 1; with_name("isExtensible"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "isFrozen",
+        crate::fn_info!(#[realm(Object.isFrozen)] export crate::object::global_this::bigint_promise::object_is_frozen_thunk, 1; with_name("isFrozen"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "isSealed",
+        crate::fn_info!(#[realm(Object.isSealed)] export crate::object::global_this::bigint_promise::object_is_sealed_thunk, 1; with_name("isSealed"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "keys",
+        crate::fn_info!(#[realm(Object.keys)] export crate::object::global_this::bigint_promise::object_keys_thunk, 1; with_name("keys"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "entries",
+        crate::fn_info!(#[realm(Object.entries)] export crate::object::global_this::bigint_promise::object_entries_thunk, 1; with_name("entries"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "fromEntries",
+        crate::fn_info!(#[realm(Object.fromEntries)] export crate::object::global_this::bigint_promise::object_from_entries_thunk, 1; with_name("fromEntries"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "values",
+        crate::fn_info!(#[realm(Object.values)] export crate::object::global_this::bigint_promise::object_values_thunk, 1; with_name("values"), with_declared(1)),
+        1,
+    );
+    s.method(
+        "groupBy",
+        crate::fn_info!(#[realm(Object.groupBy)] export crate::object::global_this::bigint_promise::object_group_by_thunk, 2; with_name("groupBy"), with_declared(2)),
+        2,
+    );
+    // Inherited methods belong to the actual prototype chain. Own
+    // compatibility copies would hide Object.prototype replacement
+    // and give Object.hasOwnProperty a different function identity.
+}
+
+/// The `typedarray` install fills the slot that holds this.
+pub(crate) fn install_uint8_statics(s: &mut ConstructorStatics) {
+    s.method(
+        "fromBase64",
+        crate::fn_info!(#[realm(Uint8Array.fromBase64)] export crate::object::global_this::install_static::uint8array_from_base64_thunk, 2; with_name("fromBase64"), with_length(1), with_declared(2)),
+        1,
+    );
+    s.method(
+        "fromHex",
+        crate::fn_info!(#[realm(Uint8Array.fromHex)] export crate::object::global_this::install_static::uint8array_from_hex_thunk, 1; with_name("fromHex"), with_declared(1)),
+        1,
+    );
 }

@@ -100,6 +100,17 @@ pub(crate) unsafe fn finalize_snapshot_holder(cell: *mut AsyncSnapshotHolder) {
 }
 
 impl AsyncContextSnapshot {
+    /// The snapshot of a job without entries enqueued outside any guest task.
+    #[inline(always)]
+    pub(crate) fn default_for_job() -> Self {
+        Self {
+            entries: Vec::new(),
+            job_domain: None,
+            #[cfg(perry_gc_instruments)]
+            snap_init: crate::snap_census::job_owner(),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty() && self.job_domain.is_none()
     }
@@ -198,6 +209,20 @@ fn discard_disabled_entries(snapshot: &mut AsyncContextSnapshot) {
     snapshot
         .entries
         .retain(|entry| entry.generation == entry.token.generation.load(Ordering::Acquire));
+}
+
+/// The running code has no AsyncLocalStorage entry and belongs to no guest
+/// task: [`capture_context`] would answer the default snapshot, and a job
+/// enqueued now needs no `prepare_job_enqueue`.
+#[inline(always)]
+pub(crate) fn active_is_default() -> bool {
+    ACTIVE_CONTEXT.with(|ctx| ctx.borrow().is_empty())
+}
+
+/// The running code belongs to no guest task.
+#[inline(always)]
+pub(crate) fn outside_guest_tasks() -> bool {
+    ACTIVE_CONTEXT.with(|ctx| ctx.borrow().job_domain.is_none())
 }
 
 pub fn capture_context() -> AsyncContextSnapshot {

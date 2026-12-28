@@ -1,6 +1,21 @@
 //! Shape-table housekeeping: shrinking after pruning, and the `PERRY_GC_CENSUS` rows.
 use super::*;
 
+/// `[shape-rows]` (`PERRY_GC_LOG`, after each collection's line and at
+/// the process exit sequence): this agent's dynamic rows
+/// (in use now, most ever in use, publications, its chunks) and the
+/// process's claimed chunks against the target's chunk space.
+pub(crate) fn report_dynamic_rows(at: &str) {
+    let (fresh, free, minted, chunks, limit) =
+        crate::state::state().shapes.slab().dynamic_row_usage();
+    let claimed = shapes_store::dynamic_chunks_claimed();
+    eprintln!(
+        "[shape-rows] at={at} in_use={} peak={fresh} minted={minted} agent_chunks={chunks} process_chunks={claimed}/{limit} rows_per_chunk={}",
+        fresh - free,
+        shapes_store::DYNAMIC_CHUNK_ROWS,
+    );
+}
+
 /// #9612: release the capacity that pruning left behind.
 ///
 /// hashbrown never shrinks on `remove`/`retain`, so the shape tables keep the

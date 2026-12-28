@@ -27,19 +27,11 @@ use crate::r#gen::Gen;
 use crate::model::prim;
 
 /// `PERRY_FACTS_CANONICAL_NUMBERS=0` exports nothing.
-pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_CANONICAL_NUMBERS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+pub use perry_hir::fact_flags::canonical_numbers as enabled;
 
 /// `PERRY_FACTS_INT32_READS=0` exports no `int32_element_reads`.
 pub fn int32_reads_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_INT32_READS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_INT32_READS")
 }
 
 /// Fill `ModuleBindings::number_element_reads` and `int32_element_reads`
@@ -85,10 +77,10 @@ pub(crate) fn collect(
             && node.prim & !(prim::NUM | prim::UNDEF) == 0;
         let undef = node.prim & prim::UNDEF != 0;
         let in_int32 = claim_all
-            || !node.range.is_top()
-                && !node.range.is_empty()
-                && node.range.lo >= i64::from(i32::MIN)
-                && node.range.hi <= i64::from(i32::MAX);
+            || !node.range().is_top()
+                && !node.range().is_empty()
+                && node.range().lo >= i64::from(i32::MIN)
+                && node.range().hi <= i64::from(i32::MAX);
         let all = int32.entry((mi, offset)).or_insert(true);
         *all = *all && in_int32;
         let entry = sites.entry((mi, offset)).or_insert(Some(false));

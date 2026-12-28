@@ -98,8 +98,6 @@ fn swizzle_loop_defines_all_four_letter_names() {
         &[("t.ts", &hir)],
         &cfg,
         None,
-        None,
-        None,
         crate::Hold::Midway,
         std::time::Instant::now(),
         0,

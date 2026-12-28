@@ -120,12 +120,7 @@ fn inline_width(kind_code: i32) -> Option<u32> {
 /// runtime entry.
 fn bigint_inline() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_DV_BIGINT").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_DV_BIGINT"))
 }
 
 fn lane_type(width: u32) -> crate::types::LlvmType {
@@ -161,12 +156,7 @@ enum Admission {
 /// without the lane note and without the ToInt32 operand leaf.
 pub(crate) fn lane_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_DV_LANE").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_DV_LANE"))
 }
 
 /// R-DV-LANE: `e` is `dv.getInt8/Uint8/Int16/Uint16/Int32/Uint32(..)` at a

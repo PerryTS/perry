@@ -231,6 +231,16 @@ fn typed_array_index_needs_runtime_key(ctx: &FnCtx<'_>, object: &Expr, index: &E
         && !numeric_index_has_loop_array_index_proof(ctx, object, index)
 }
 
+/// The runtime entry of `s[index]` on a string: a key proven a Number names no
+/// method, so its entry never yields a function value.
+pub(crate) fn string_index_entry(ctx: &FnCtx<'_>, index: &Expr) -> &'static str {
+    if crate::type_analysis::is_numeric_expr(ctx, index) {
+        "js_string_index_get_number"
+    } else {
+        "js_string_index_get_boxed"
+    }
+}
+
 fn is_proven_canonical_numeric_string_literal(key: &[u8]) -> bool {
     if matches!(key, b"-0" | b"NaN" | b"Infinity" | b"-Infinity") {
         return true;
@@ -1437,6 +1447,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // between the two. The group states the decision; when the
                 // index provably cannot collect (a literal, a plain local)
                 // `operand_protection` answers `Reuse` and this emits nothing.
+                let entry = string_index_entry(ctx, index);
                 return rooting::with_operands_rooted(ctx, &[object, index], |ctx, vals| {
                     let (s_box, idx_d) = (vals[0].clone(), vals[1].clone());
                     let blk = ctx.block();
@@ -1452,11 +1463,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     // the characters themselves, so the mask produced a garbage
                     // pointer and `(a + b)[0]` segfaulted on any short
                     // concatenation. The boxed entry point decides by tag.
-                    Ok(blk.call(
-                        DOUBLE,
-                        "js_string_index_get_boxed",
-                        &[(DOUBLE, &s_box), (DOUBLE, &idx_d)],
-                    ))
+                    Ok(blk.call(DOUBLE, entry, &[(DOUBLE, &s_box), (DOUBLE, &idx_d)]))
                 });
             }
             if let Some(value) = crate::try_lower!(

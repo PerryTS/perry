@@ -63,10 +63,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// `PERRY_REST_PUSH_FILL=0` turns the fill phase off.
 pub(crate) fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_REST_PUSH_FILL").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_REST_PUSH_FILL")
 }
 
 /// One push-filled field of a class.

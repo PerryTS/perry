@@ -25,10 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// overflow the runtime installed for the out-of-order add, and the key is
 /// missing from the object's enumeration.
 pub(crate) fn ctor_order() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_CTOR_ORDER").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_CTOR_ORDER")
 }
 
 #[derive(Clone, Debug, Default)]

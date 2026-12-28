@@ -87,7 +87,7 @@ pub(in crate::derive) fn accessor_one(
             if !seen.insert(p) {
                 continue;
             }
-            if p == TOP || m.is_marker(p) {
+            if p == TOP {
                 return Err("a prototype from unmodeled code".into());
             }
             if may_gain(p) {

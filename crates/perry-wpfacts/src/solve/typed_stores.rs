@@ -32,8 +32,7 @@ impl Model {
             return true;
         }
         let name = &self.atoms[a as usize];
-        !self.unit_mode
-            && !self.is_internal_atom(a)
+        !self.is_internal_atom(a)
             && !self.is_private_atom(a)
             && !self.atom_is_mark(a)
             && !name.starts_with("@@")
@@ -98,13 +97,11 @@ impl Model {
             if numeric_only {
                 return false;
             }
-            let TokKind::Obj(tm, _) = self.toks[t as usize] else {
+            let TokKind::Obj(..) = self.toks[t as usize] else {
                 return false;
             };
             if self.is_escaped(t)
-                || self.foreign.contains_key(&tm)
                 || self.unseen_builtin_writer()
-                || self.virt_protos.contains_key(&t)
                 || self
                     .hard
                     .get(&t)
