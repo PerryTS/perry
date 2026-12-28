@@ -21,7 +21,7 @@ if sys.version_info < (3, 11):
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPT_PATH = REPO_ROOT / "scripts" / "compiler_output_regression.py"
+SCRIPT_PATH = REPO_ROOT / "scripts/test" / "compiler_output_regression.py"
 
 SPEC = importlib.util.spec_from_file_location("compiler_output_regression", SCRIPT_PATH)
 assert SPEC is not None
@@ -496,7 +496,7 @@ class Consumption(unittest.TestCase):
         consumption would rewrite itself into a permanently-green gate.
         """
         source = (
-            CENSUS.REPO_ROOT / "scripts/compiler_output_harness/repsel_census.py"
+            CENSUS.REPO_ROOT / "scripts/test/compiler_output_harness/repsel_census.py"
         ).read_text(encoding="utf-8")
         self.assertIn("CONSUMPTION_INSTRUMENTED: dict[str, str] = {", source)
         baseline = json.loads(
@@ -590,7 +590,7 @@ class Consumption(unittest.TestCase):
 
     def test_the_site_registry_lives_in_code_not_the_baseline(self):
         source = (
-            CENSUS.REPO_ROOT / "scripts/compiler_output_harness/repsel_census.py"
+            CENSUS.REPO_ROOT / "scripts/test/compiler_output_harness/repsel_census.py"
         ).read_text(encoding="utf-8")
         self.assertIn("CONSUMPTION_SITES: dict[str, str] = {", source)
         baseline = json.loads(

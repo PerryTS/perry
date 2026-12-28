@@ -275,7 +275,7 @@ rather than pretending its LP64 offsets work.
 
 Runtime-owned roots do not live in generated frames. Registered scanners visit
 module globals, pending async work, caches, registries, and other side tables;
-`scripts/gc_runtime_root_holders.py` keeps the inventory complete. Runtime
+`scripts/check/gc_runtime_root_holders.py` keeps the inventory complete. Runtime
 helpers keep temporary values in `RuntimeHandleScope`/`RuntimeHandle` and must
 re-read a handle after a call that can collect.
 
@@ -474,10 +474,10 @@ as `PERRY_GC_INCREMENTAL`, `PERRY_GC_IDLE_RECLAIM`,
 `PERRY_GC_SAFEPOINT_ONLY`, and `PERRY_STACKMAP_WALKER` are accepted but are not
 additional supported collector modes.
 
-`scripts/check_gc_env_knobs.py` derives the accepted names from live
+`scripts/check/check_gc_env_knobs.py` derives the accepted names from live
 runtime/codegen/compiler parsers and rejects a current document, executable
 script, workflow, or translation catalog that names a deleted knob.
-`scripts/check_gc_doc_claims.py` does the same job for the rest of this page:
+`scripts/check/check_gc_doc_claims.py` does the same job for the rest of this page:
 every path it cites must exist, every number carries a `gc-fact` marker naming
 the constant it came from, and the marker is compared against that constant.
 Several behavioural claims above additionally carry a `gc-symbol` marker naming
@@ -490,7 +490,7 @@ neither can go quiet while this page keeps claiming the old thing.
 
 As of 2026-08-16, branch protection requires exactly one status, `pr-gate` — the
 fan-in of `test.yml`'s PR tier (see `docs/src/testing/ci-tiers.md`; the tier
-policy is `scripts/ci_plan.py`). The GC-specific coverage is split deliberately:
+policy is `scripts/ci/ci_plan.py`). The GC-specific coverage is split deliberately:
 
 | check | where it runs | required status |
 |---|---|---|
@@ -504,13 +504,13 @@ policy is `scripts/ci_plan.py`). The GC-specific coverage is split deliberately:
 Useful local preflight commands:
 
 ```bash
-python3 scripts/check_gc_env_knobs.py --self-test
-python3 scripts/check_gc_env_knobs.py
-python3 scripts/check_gc_doc_claims.py --self-test
-python3 scripts/check_gc_doc_claims.py
-python3 scripts/gc_runtime_root_holders.py --self-test
-python3 scripts/gc_runtime_root_holders.py
-python3 scripts/gc_root_dominance_check.py --self-test
+python3 scripts/check/check_gc_env_knobs.py --self-test
+python3 scripts/check/check_gc_env_knobs.py
+python3 scripts/check/check_gc_doc_claims.py --self-test
+python3 scripts/check/check_gc_doc_claims.py
+python3 scripts/check/gc_runtime_root_holders.py --self-test
+python3 scripts/check/gc_runtime_root_holders.py
+python3 scripts/gc/gc_root_dominance_check.py --self-test
 RUST_TEST_THREADS=1 cargo test -p perry-runtime --lib
 ```
 

@@ -466,11 +466,11 @@ fn the_default_runtime_order_packs_the_listed_functions_and_the_list_is_current(
     let (listed, resolved, core) = (field("listed=")[0], field("resolved=")[0], field("core="));
     // A backstop against wholesale rot (a mangling or crate-name change),
     // loose enough for any build profile of the archives; the strict gate is
-    // `scripts/hot_text_order.py check`.
+    // `scripts/build/hot_text_order.py check`.
     assert!(
         resolved * 100 >= listed * 75 && core[0] * 100 >= core[1] * 90,
         "the default hot-text order no longer names this runtime ({summary}): \
-         rebuild it (scripts/hot_text_order.py; `check` lists the missing names)"
+         rebuild it (scripts/build/hot_text_order.py; `check` lists the missing names)"
     );
     assert!(
         !off_log.contains("[hot-text]"),
@@ -811,13 +811,13 @@ fn the_default_runtime_data_order_packs_the_listed_data_and_the_list_is_current(
     };
     let (listed, resolved, core) = (field("listed=")[0], field("resolved=")[0], field("core="));
     // A backstop against wholesale rot (a key or mangling change); the strict
-    // gate is `scripts/hot_data_order.py check`. Unnamed constants are keyed
+    // gate is `scripts/build/hot_data_order.py check`. Unnamed constants are keyed
     // by their bytes, so a rebuilt runtime loses more lines than the text
     // list does.
     assert!(
         resolved * 100 >= listed * 60 && core[0] * 100 >= core[1] * 75,
         "the default hot-data order no longer names this runtime ({summary}): \
-         rebuild it (scripts/hot_data_order.py; `check` lists the missing keys)"
+         rebuild it (scripts/build/hot_data_order.py; `check` lists the missing keys)"
     );
     assert!(!off_log.contains("[hot-data]"), "{off_log}");
     assert!(

@@ -148,11 +148,11 @@ jobs:
           set -euo pipefail
           args=(--category compiler-runtime --event "$EVENT_NAME" --event-path "$EVENT_PATH" --ref "$REF")
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
+            python3 scripts/ci/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
             args+=(--changed-files changed-files.txt)
           fi
           args+=(--suite "${SUITE:-}")
-          python3 scripts/actions_plan.py "${args[@]}"
+          python3 scripts/ci/actions_plan.py "${args[@]}"
   llvm-inprocess__changes:
     if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['llvm-inprocess'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
     runs-on: ubuntu-latest
@@ -179,7 +179,7 @@ jobs:
             exit 0
           fi
           files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files"             --paginate --jq '.[].filename')
-          if echo "$files" | grep -qE '^(crates/perry-codegen/|crates/perry/src/commands/compile/|benchmarks/apps/batch\.ts$|\.github/workflows/(llvm-inprocess|compiler-runtime)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)'; then
+          if echo "$files" | grep -qE '^(crates/perry-codegen/|crates/perry/src/commands/compile/|benchmarks/apps/batch\.ts$|\.github/workflows/(llvm-inprocess|compiler-runtime)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
@@ -247,7 +247,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           set -uo pipefail
-          python3 scripts/check_llvm_corpus_currency.py
+          python3 scripts/check/check_llvm_corpus_currency.py
           newest=$(git log -1 --format=%ct -- crates/perry-codegen/tests/fixtures/llvm-corpus/*.ll)
           if [ -z "${newest}" ]; then
             echo "::error::corpus currency could not read git history — is this a"\
@@ -498,7 +498,7 @@ jobs:
           fi
           cc_files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename')
           # An empty listing must not quietly turn a requested gate green.
-          if [ -z "$cc_files" ] || grep -E '^(crates/|Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.github/workflows/cc-parity\.yml$|scripts/cc_parity_gate\.py$|tests/(test_cc_parity_gate\.py$|cc-parity/))' <<< "$cc_files" > /dev/null; then
+          if [ -z "$cc_files" ] || grep -E '^(crates/|Cargo\.(toml|lock)$|rust-toolchain|\.cargo/|\.github/workflows/cc-parity\.yml$|scripts/test/cc_parity_gate\.py$|tests/(test_cc_parity_gate\.py$|cc-parity/))' <<< "$cc_files" > /dev/null; then
             echo 'relevant=true' >> "$GITHUB_OUTPUT"
           else
             echo 'relevant=false' >> "$GITHUB_OUTPUT"
@@ -548,7 +548,7 @@ jobs:
           sudo xcrun simctl runtime delete all
           df -h /
       - name: Fetch and verify the pinned bundle
-        run: python3 scripts/cc_parity_gate.py prepare --work-dir "$CC_PARITY_WORK"
+        run: python3 scripts/test/cc_parity_gate.py prepare --work-dir "$CC_PARITY_WORK"
       - name: Install LLVM 23
         run: |
           set -euo pipefail
@@ -557,11 +557,11 @@ jobs:
           "$cc_llvm_prefix/bin/llvm-config" --version | awk -F. '$1 == 23 && $2+0 >= 1 { ok=1 } END { exit !ok }'
           echo "LLVM_SYS_231_PREFIX=$cc_llvm_prefix" >> "$GITHUB_ENV"
       - name: Build compiler, then all runtime archives together
-        run: python3 scripts/cc_parity_gate.py build --work-dir "$CC_PARITY_WORK"
+        run: python3 scripts/test/cc_parity_gate.py build --work-dir "$CC_PARITY_WORK"
       - name: Compile the pinned bundle natively
-        run: python3 scripts/cc_parity_gate.py compile --timeout 4500 --work-dir "$CC_PARITY_WORK" --perry "$GITHUB_WORKSPACE/target/perry-dev/perry"
+        run: python3 scripts/test/cc_parity_gate.py compile --timeout 4500 --work-dir "$CC_PARITY_WORK" --perry "$GITHUB_WORKSPACE/target/perry-dev/perry"
       - name: Check help and version offline against golden bytes
-        run: python3 scripts/cc_parity_gate.py check --work-dir "$CC_PARITY_WORK"
+        run: python3 scripts/test/cc_parity_gate.py check --work-dir "$CC_PARITY_WORK"
       - name: Upload compiler logs and parity results
         if: always()
         uses: ./.github/actions/perry/actions/upload-artifact
@@ -629,7 +629,7 @@ jobs:
           fi
           files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" \
             --paginate --jq '.[].filename')
-          if echo "$files" | grep -qE '^(crates/perry-runtime/src/(eh|eh_walker|eh_unwind_info|eh_unwind_info_tests|eh_windows|exception)\.rs$|crates/perry-codegen/src/stmt/|tests/fixtures/programs/test_(gap|issue)_7302_|\.cargo/config\.toml$|Cargo\.toml$|\.github/workflows/(eh-transport|compiler-runtime)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)'; then
+          if echo "$files" | grep -qE '^(crates/perry-runtime/src/(eh|eh_walker|eh_unwind_info|eh_unwind_info_tests|eh_windows|exception)\.rs$|crates/perry-codegen/src/stmt/|tests/fixtures/programs/test_(gap|issue)_7302_|\.cargo/config\.toml$|Cargo\.toml$|\.github/workflows/(eh-transport|compiler-runtime)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
@@ -835,7 +835,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 scripts/ci_ext_link_scope.py --self-test
+          python3 scripts/ci/ci_ext_link_scope.py --self-test
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             changed_files="$(gh pr view "${{ github.event.pull_request.number }}" \
               --json files --jq '.files[].path')"
@@ -843,11 +843,11 @@ jobs:
             # Manual dispatch: check everything.
             changed_files="crates/perry-runtime/src/lib.rs"
           fi
-          if printf '%s\n' "$changed_files" | grep -qE '^(scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$|\.github/workflows/(ext-link|compiler-runtime)\.yml$)'; then
+          if printf '%s\n' "$changed_files" | grep -qE '^(scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$|\.github/workflows/(ext-link|compiler-runtime)\.yml$)'; then
             # Router and caller changes can alter which ext-link suites execute.
             changed_files="crates/perry-runtime/src/lib.rs"
           fi
-          pkgs="$(printf '%s\n' "$changed_files" | python3 scripts/ci_ext_link_scope.py)"
+          pkgs="$(printf '%s\n' "$changed_files" | python3 scripts/ci/ci_ext_link_scope.py)"
           if [ -z "$pkgs" ]; then
             echo "Diff cannot change what the ext archives link — nothing to do."
             echo "pkgs=" >> "$GITHUB_OUTPUT"
@@ -934,7 +934,7 @@ jobs:
           run_link_group default "${default_args[@]}"
           run_link_group ws "${ws_args[@]}"
 
-          linked="$(python3 scripts/ci_ext_link_scope.py --count-linked /tmp/ext-link.json)"
+          linked="$(python3 scripts/ci/ci_ext_link_scope.py --count-linked /tmp/ext-link.json)"
           echo "linked test binaries: $linked"
           if [ "$linked" -eq 0 ]; then
             echo "::error::ext-link linked ZERO test binaries. The gate ran but had no subject — either the scope selected no packages or cargo built nothing. Fix the scope rather than trusting this green."
@@ -1025,11 +1025,11 @@ jobs:
           set -euo pipefail
           args=(--category compatibility --event "$EVENT_NAME" --event-path "$EVENT_PATH" --ref "$REF")
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
+            python3 scripts/ci/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
             args+=(--changed-files changed-files.txt)
           fi
           args+=(--suite "${SUITE:-}")
-          python3 scripts/actions_plan.py "${args[@]}"
+          python3 scripts/ci/actions_plan.py "${args[@]}"
   node-compat-matrix__node-compat-matrix:
     runs-on: macos-15
     timeout-minutes: 120
@@ -1072,7 +1072,7 @@ jobs:
           set -euo pipefail
           echo '### Node builtin compat matrix guard' >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          node scripts/node_compat_matrix.mjs --check \
+          node scripts/test/node_compat_matrix.mjs --check \
             | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
     needs:
@@ -1205,7 +1205,7 @@ jobs:
             read -r -a requested_apis <<< "$NODE_CORE_APIS"
             args+=(--api "${requested_apis[@]}")
           fi
-          scripts/node_core_subset.py "${args[@]}"
+          scripts/test/node_core_subset.py "${args[@]}"
       - name: Runner headroom
         if: always()
         run: |
@@ -1275,7 +1275,7 @@ jobs:
           for i in $(seq 1 "$NODE_CORE_SHARDS"); do
             reports+=("shard-reports/report-shard-${i}.json")
           done
-          scripts/node_core_subset.py \
+          scripts/test/node_core_subset.py \
             --merge "${reports[@]}" \
             --report tests/compat/node-core/report.json
       - name: Write radar summary
@@ -1407,7 +1407,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .feature-matrix
-          python3 scripts/gen_feature_matrix.py \
+          python3 scripts/generate/gen_feature_matrix.py \
             --check \
             --node-bin node \
             --perry-bin "$GITHUB_WORKSPACE/target/release/perry" \
@@ -1501,21 +1501,21 @@ jobs:
       - name: Install the WASI C compiler and sysroot
         shell: bash
         run: |
-          toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+          toolchain_env="$(./scripts/wasi/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
           eval "$toolchain_env"
           for key in WASI_SDK_PATH WASMTIME CC_wasm32_wasip2 AR_wasm32_wasip2 CFLAGS_wasm32_wasip2 CC_SHELL_ESCAPED_FLAGS; do
             printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
           done
       - name: perry-runtime builds for wasm32-wasip2
-        run: ./scripts/wasi_check.sh
+        run: ./scripts/wasi/wasi_check.sh
       - name: Runtime ABI check (self-test)
-        run: python3 scripts/runtime_abi_check.py --self-test
+        run: python3 scripts/check/runtime_abi_check.py --self-test
       - name: WASI runner rejects compile failures, stale outputs and timeouts
         run: python3 tests/tooling/infrastructure/test_wasi_run.py
       - name: Runtime ABI check (report)
-        run: python3 scripts/runtime_abi_check.py
+        run: python3 scripts/check/runtime_abi_check.py
       - name: wasm32 runtime ABI table is current
-        run: python3 scripts/runtime_abi_check.py --check-wasm-abi
+        run: python3 scripts/check/runtime_abi_check.py --check-wasm-abi
     needs:
       - route-compatibility
     env:
@@ -1572,12 +1572,12 @@ jobs:
         run: brew install coreutils
       - name: wasm32 IR matches the runtime ABI
         if: runner.os != 'Windows'
-        run: ./scripts/wasi_ir_check.sh target/perry-dev/perry
+        run: ./scripts/wasi/wasi_ir_check.sh target/perry-dev/perry
       - name: Install the WASI toolchain
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+          toolchain_env="$(./scripts/wasi/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
           eval "$toolchain_env"
           for key in WASI_SDK_PATH WASMTIME CC_wasm32_wasip2 AR_wasm32_wasip2 CFLAGS_wasm32_wasip2 CC_SHELL_ESCAPED_FLAGS; do
             printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
@@ -1586,31 +1586,31 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          . ./scripts/wasi_toolchain.ps1 "$env:RUNNER_TEMP/wasi"
+          . ./scripts/wasi/wasi_toolchain.ps1 "$env:RUNNER_TEMP/wasi"
           foreach ($key in @('WASI_SDK_PATH', 'WASMTIME', 'CC_wasm32_wasip2', 'AR_wasm32_wasip2', 'CFLAGS_wasm32_wasip2', 'CC_SHELL_ESCAPED_FLAGS')) {
             "$key=$([Environment]::GetEnvironmentVariable($key))" >> $env:GITHUB_ENV
           }
       - name: Build the runtime for wasm32-wasip2
-        run: python scripts/wasi_build_runtime.py
+        run: python scripts/wasi/wasi_build_runtime.py
       - name: WASI smoke and complete issue 11375 acceptance
         shell: bash
         run: |
           compiler=target/perry-dev/perry
           if [[ "$RUNNER_OS" == Windows ]]; then compiler="$compiler.exe"; fi
-          python scripts/wasi_run.py "$compiler" --suite smoke --output target/wasi-validation/smoke --keep-intermediates
-          python scripts/wasi_run.py "$compiler" --suite acceptance --output target/wasi-validation/acceptance --keep-intermediates
+          python scripts/wasi/wasi_run.py "$compiler" --suite smoke --output target/wasi-validation/smoke --keep-intermediates
+          python scripts/wasi/wasi_run.py "$compiler" --suite acceptance --output target/wasi-validation/acceptance --keep-intermediates
       - name: All WASI gap probes match the pinned Node oracle
         shell: bash
         run: |
           compiler=target/perry-dev/perry
           if [[ "$RUNNER_OS" == Windows ]]; then compiler="$compiler.exe"; fi
-          python scripts/wasi_run.py "$compiler" --suite gap --output target/wasi-validation/gap --keep-intermediates
+          python scripts/wasi/wasi_run.py "$compiler" --suite gap --output target/wasi-validation/gap --keep-intermediates
       - name: Typed component calls, resources, moving GC and direct composition
         if: runner.os == 'Linux'
         shell: bash
         env:
           CARGO_BUILD_JOBS: "2"
-        run: ./scripts/component_check.sh
+        run: ./scripts/wasi/component_check.sh
       - name: Retain WASI and component execution evidence
         if: always()
         uses: ./.github/actions/perry/actions/upload-artifact
@@ -1826,11 +1826,11 @@ jobs:
           set -euo pipefail
           args=(--category integration --event "$EVENT_NAME" --event-path "$EVENT_PATH" --ref "$REF")
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
+            python3 scripts/ci/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
             args+=(--changed-files changed-files.txt)
           fi
           args+=(--suite "${SUITE:-}")
-          python3 scripts/actions_plan.py "${args[@]}"
+          python3 scripts/ci/actions_plan.py "${args[@]}"
   container-tests__hermetic:
     if: ${{ needs.route-integration.result == 'success' && fromJSON(needs.route-integration.outputs.plan)['container-tests'] && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) }}
     name: container-tests / hermetic tests (layer a + b)
@@ -2308,7 +2308,7 @@ jobs:
             --target ios-simulator --enable-geisterhand \
             -o "$RUNNER_TEMP/geisterhand_demo_ios"
       - name: Run simctl doc-example verification
-        run: ./scripts/run_simctl_tests.sh
+        run: ./scripts/test/run_simctl_tests.sh
         timeout-minutes: 45
         env:
           DEVICE: ${{ fromJSON(needs.route-integration.outputs.module_inputs)['simctl-tests'].device || 'iPhone 15' }}
@@ -2494,7 +2494,7 @@ jobs:
           # `.github/actions/setup-llvm23/` is in the list because it configures
           # the LLVM the gate's compiler is built against — a change there can
           # move the generated code without touching a single line under crates/.
-          if grep -qE '^(crates/|benchmarks/apps/|scripts/auto_opt_app_patterns\.sh$|Cargo\.(toml|lock)$|\.node-version$|\.github/actions/setup-llvm23/|\.github/workflows/(auto-opt-app-patterns|compiler-runtime)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
+          if grep -qE '^(crates/|benchmarks/apps/|scripts/test/auto_opt_app_patterns\.sh$|Cargo\.(toml|lock)$|\.node-version$|\.github/actions/setup-llvm23/|\.github/workflows/(auto-opt-app-patterns|compiler-runtime)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Change can affect a compiled app; running the kernels."
           else
@@ -2535,12 +2535,12 @@ jobs:
           done
       - name: Prove the liveness matcher can still fail
         if: steps.relevance.outputs.run == 'true'
-        run: ./scripts/auto_opt_app_patterns.sh --self-test
+        run: ./scripts/test/auto_opt_app_patterns.sh --self-test
       - name: Run the app-pattern kernels through the auto-optimize link
         if: steps.relevance.outputs.run == 'true'
         env:
           PERRY_RUNTIME_DIR: ${{ github.workspace }}/target/release
-        run: ./scripts/auto_opt_app_patterns.sh
+        run: ./scripts/test/auto_opt_app_patterns.sh
     needs:
       - route-integration
     env:
@@ -2621,11 +2621,11 @@ jobs:
           set -euo pipefail
           args=(--category performance --event "$EVENT_NAME" --event-path "$EVENT_PATH" --ref "$REF")
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
+            python3 scripts/ci/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
             args+=(--changed-files changed-files.txt)
           fi
           args+=(--suite "${SUITE:-}")
-          python3 scripts/actions_plan.py "${args[@]}"
+          python3 scripts/ci/actions_plan.py "${args[@]}"
   benchmark__performance:
     runs-on: macos-15
     timeout-minutes: 100
@@ -3215,13 +3215,13 @@ jobs:
             git config http.https://github.com/.extraheader "$auth_header"
           fi
       - name: Self-test the budget verdict logic
-        run: python3 scripts/tls_budget_check.py --self-test
+        run: python3 scripts/test/tls_budget_check.py --self-test
       - name: Self-test the pre-attach liveness check
-        run: bash scripts/tls_budget_gate.sh --self-test
+        run: bash scripts/test/tls_budget_gate.sh --self-test
       - name: Self-test the thread-local policy checker
-        run: python3 scripts/check_thread_locals.py --self-test
+        run: python3 scripts/check/check_thread_locals.py --self-test
       - name: Enforce the thread-local policy ratchet
-        run: python3 scripts/check_thread_locals.py
+        run: python3 scripts/check/check_thread_locals.py
     needs:
       - route-performance
     if: ${{ needs.route-performance.result == 'success' && fromJSON(needs.route-performance.outputs.plan)['tls-budget'] }}
@@ -3282,7 +3282,7 @@ jobs:
           # hot path, and the whole point of this gate is that such a change
           # does not announce itself. The filter exists only to spare docs-only
           # PRs a compiler build.
-          if grep -qE '^(crates/|benchmarks/gates/tls-budget/|scripts/tls_budget_(gate\.sh|check\.py)$|scripts/check_thread_locals\.py$|Cargo\.(toml|lock)$|\.github/workflows/(tls-budget|compiler-runtime)\.yml$|scripts/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
+          if grep -qE '^(crates/|benchmarks/gates/tls-budget/|scripts/test/tls_budget_(gate\.sh|check\.py)$|scripts/check/check_thread_locals\.py$|Cargo\.(toml|lock)$|\.github/workflows/(tls-budget|compiler-runtime)\.yml$|scripts/ci/(actions_catalog\.json|actions_plan\.py|check_actions_topology\.py|test_actions_plan\.py)$)' changed.txt; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Change touches a path that can move thread-local access cost."
           else
@@ -3313,7 +3313,7 @@ jobs:
         env:
           PERRY_RUNTIME_DIR: ${{ github.workspace }}/target/release
           PERRY_NO_AUTO_OPTIMIZE: "1"
-        run: scripts/tls_budget_gate.sh target/release/perry "${{ runner.temp }}/tls-budget"
+        run: scripts/test/tls_budget_gate.sh target/release/perry "${{ runner.temp }}/tls-budget"
       - name: Attach the profiles
         if: always() && steps.relevance.outputs.run == 'true'
         uses: ./.github/actions/perry/actions/upload-artifact

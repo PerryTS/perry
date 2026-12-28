@@ -14,7 +14,7 @@
 //! stem needs a gate obliging it to bring a witness. [`VERIFIED_BARRIER_STEMS`] is that
 //! obligation, made machine-readable:
 //!
-//! * `scripts/gc_store_site_inventory.py` (the `lint` gate) scans every call
+//! * `scripts/check/gc_store_site_inventory.py` (the `lint` gate) scans every call
 //!   to the stem-taking emitters, resolves each stem literal, and requires
 //!   set-equality with this table in BOTH directions — a new stem with no
 //!   witness fails lint, and a stale table entry fails lint.
@@ -69,7 +69,7 @@ use perry_hir::{
 };
 
 /// How a stem's barrier is gated, i.e. which emitter shape its witness must
-/// match. Parsed by `scripts/gc_store_site_inventory.py` — keep entries on the
+/// match. Parsed by `scripts/check/gc_store_site_inventory.py` — keep entries on the
 /// `("<stem>", StemKind::<Kind>)` single-line form.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum StemKind {

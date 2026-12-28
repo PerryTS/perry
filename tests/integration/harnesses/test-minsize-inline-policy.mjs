@@ -6,7 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { prepareRequireRuntime } from '../../../scripts/test-require-runtime.mjs';
+import { prepareRequireRuntime } from '../../../scripts/test/require_runtime.mjs';
 
 // Text emission spells attributes inline; LLVM's native printer interns groups.
 function functionAttributes(ir, header) {

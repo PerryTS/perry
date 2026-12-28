@@ -18,7 +18,7 @@ fn statepoint_machine_code_and_gc_maps_scale_linearly() {
         .tempdir()
         .unwrap();
     let output = Command::new("python3")
-        .arg(workspace.join("scripts/check_statepoint_linear_size.py"))
+        .arg(workspace.join("scripts/check/check_statepoint_linear_size.py"))
         .arg("--perry")
         .arg(env!("CARGO_BIN_EXE_perry"))
         .arg("--work-dir")

@@ -93,7 +93,7 @@ fn js_gc_collect_body() {
 /// persistent shadow slot bound in the function-entry setup (#6968's
 /// `expr::scalar_slot_root`, #6951/#6972's object-literal rooting), module-level
 /// bindings are `@perry_global_*` cells registered with
-/// `js_gc_register_global_root`, and `scripts/gc_root_dominance_check.py` gates
+/// `js_gc_register_global_root`, and `scripts/gc/gc_root_dominance_check.py` gates
 /// the invariant that a root store must dominate every collection point — with
 /// an **empty** allowlist. `js_gc_collect` is a collection point by that
 /// invariant like any other; nothing about it is special. #4977's own repro

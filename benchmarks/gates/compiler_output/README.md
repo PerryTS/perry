@@ -9,7 +9,7 @@ HIR -> LLVM IR before opt -> retained object -> object disassembly -> benchmark 
 Run the primary image convolution gate:
 
 ```bash
-python3 scripts/compiler_output_regression.py capture \
+python3 scripts/test/compiler_output_regression.py capture \
   --workload image_convolution \
   --gate \
   --print-summary
@@ -66,7 +66,7 @@ The harness also captures best-effort explanation counters:
 
 ## Native ABI Evidence Packet Matrix
 
-`scripts/native_abi_evidence_packet.sh --gate` (with `--runs >= 5`) aggregates the
+`scripts/test/native_abi_evidence_packet.sh --gate` (with `--runs >= 5`) aggregates the
 `native-abi-proof` compiler-output suite into
 `native-abi-evidence.json` and `native-abi-evidence.md`. The packet is the
 representative material type-lowering gate for PRs and release sweeps.
@@ -77,7 +77,7 @@ representative material type-lowering gate for PRs and release sweeps.
 | Native-region artifact chain | retained HIR, LLVM before opt, LLVM after opt analysis, object disassembly, compile plans, and native-rep JSON | artifacts exist, structural safety checks pass, semantic checksum checks pass |
 | Explain-lowering accounting | native-rep rows summarized into boxes, unboxes/coercions, dynamic fallbacks, barrier decisions, typed native records, and runtime counter summaries | typed/control material accounting rows pass |
 | Runtime safety | `perry-runtime native_async` tests | required native async/rooting test names pass and appear in logs |
-| Release/LTO symbols | `scripts/check_runtime_symbols.sh` over the runtime archive | runtime archive defines all sentinel symbols |
+| Release/LTO symbols | `scripts/release/check_runtime_symbols.sh` over the runtime archive | runtime archive defines all sentinel symbols |
 
 The material accounting rows compare
 `native_abi_packet_typed.ts` against `native_abi_packet_control.ts`.
@@ -100,7 +100,7 @@ vectorized loop are required.
 CI uses the smoke profile to keep pull requests fast:
 
 ```bash
-python3 scripts/compiler_output_regression.py capture \
+python3 scripts/test/compiler_output_regression.py capture \
   --workload image_convolution \
   --benchmark-mode smoke \
   --runs 1 \
@@ -112,7 +112,7 @@ Local and release timing captures should omit `--runs` and select a stronger
 profile:
 
 ```bash
-python3 scripts/compiler_output_regression.py capture \
+python3 scripts/test/compiler_output_regression.py capture \
   --workload image_convolution \
   --benchmark-mode standard \
   --gate
@@ -121,7 +121,7 @@ python3 scripts/compiler_output_regression.py capture \
 Floating-point modes can be captured explicitly:
 
 ```bash
-python3 scripts/compiler_output_regression.py capture \
+python3 scripts/test/compiler_output_regression.py capture \
   --workload fma_contract \
   --fp-contract=on \
   --clang-arg=-march=haswell \
@@ -137,7 +137,7 @@ an explicit target triple is supplied.
 The no-contraction case remains a separate gate even when fast math is enabled:
 
 ```bash
-python3 scripts/compiler_output_regression.py capture \
+python3 scripts/test/compiler_output_regression.py capture \
   --workload fma_contract \
   --fast-math \
   --fp-contract=off \
@@ -149,7 +149,7 @@ python3 scripts/compiler_output_regression.py capture \
 For a compile-only smoke run:
 
 ```bash
-python3 scripts/compiler_output_regression.py capture \
+python3 scripts/test/compiler_output_regression.py capture \
   --workload loop_data_dependent \
   --skip-run \
   --gate

@@ -53,9 +53,9 @@ A program may print `ms:<n>`, its own time without its setup. Choose sizes that 
 | What | Limit | Checked by |
 |---|---|---|
 | Time and memory of 24 cases | `baseline.json`: +20 % and +30 %; blocks a release | `bench.py check` |
-| Size of small programs | `size/budget.json`: +2 % | `scripts/runtime_size_budget.py` |
+| Size of small programs | `size/budget.json`: +2 % | `scripts/check/runtime_size_budget.py` |
 | Size of the compiler and archives | `size/archive-baseline.json`: +15 %; blocks a release | `compiler-runtime.yml` |
-| `apps/` with the default driver | same output as Node | `scripts/auto_opt_app_patterns.sh` |
+| `apps/` with the default driver | same output as Node | `scripts/test/auto_opt_app_patterns.sh` |
 | Collector, generated code, thread locals, web size, kernels against C | the README or budget in each folder of `gates/` | its own script |
 
 `gates/` holds the programs of checks that look inside Perry; `bench.py` does not run them.

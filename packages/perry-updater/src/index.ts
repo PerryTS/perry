@@ -101,7 +101,7 @@ export interface InitOptions {
  * interception" and stops (1) cold.
  *
  * Loopback addresses (127.0.0.1, [::1], localhost) are allowed for local
- * smoke tests — see scripts/smoke_updater.{sh,ps1} which serve the
+ * smoke tests — see scripts/test/smoke_updater.{sh,ps1} which serve the
  * manifest from http://127.0.0.1:$PORT.
  */
 function assertSecureUrl(url: string, kind: "manifest" | "asset"): void {

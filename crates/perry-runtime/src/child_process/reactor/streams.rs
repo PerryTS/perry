@@ -1,7 +1,7 @@
 //! turnloop P2: a child's readable pipes as loop entries.
 //!
 //! Split out of `reactor.rs` only to keep that file under the repository's
-//! 2000-line cap (`scripts/check_file_size.sh`); the reader call sites are
+//! 2000-line cap (`scripts/check/check_file_size.sh`); the reader call sites are
 //! still there and this is the same subject.
 
 #[cfg(windows)]

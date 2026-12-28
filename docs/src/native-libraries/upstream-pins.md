@@ -45,26 +45,26 @@ Note that a distinct npm package served by a shared wrapper crate is **not** an
 alias — separately published and versioned packages each carry their own pin,
 even when they share a wrapper crate.
 
-## Tooling — `scripts/binding_pins.mjs`
+## Tooling — `scripts/check/binding_pins.mjs`
 
 ```sh
 # Provision or bump one pin to a specific version (default: latest stable)
-node scripts/binding_pins.mjs --set bcrypt 6.0.0
+node scripts/check/binding_pins.mjs --set bcrypt 6.0.0
 
 # Provision every currently-unpinned binding at its latest stable
-node scripts/binding_pins.mjs --backfill
+node scripts/check/binding_pins.mjs --backfill
 
 # Offline gate (CI): pins present, lock-stepped, crates exist. Exit 1 on any
 # violation. No network.
-node scripts/binding_pins.mjs --check
+node scripts/check/binding_pins.mjs --check
 
 # Advisory: additionally flag pins whose upstream has a newer stable release
 # that has soaked >= N days (default 7). Network. Run in the weekly update.
-node scripts/binding_pins.mjs --check --refresh --soak-days 7
+node scripts/check/binding_pins.mjs --check --refresh --soak-days 7
 
 # Materialize the upstream repo at the pinned ref into gitignored upstream/<name>
 # for port review (diff the old pin against a candidate new tag)
-node scripts/binding_pins.mjs --materialize bcrypt
+node scripts/check/binding_pins.mjs --materialize bcrypt
 ```
 
 Never hand-edit `version` / `sha256` / `ref` — the tarball hash can't be
