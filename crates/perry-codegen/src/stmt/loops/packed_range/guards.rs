@@ -44,6 +44,8 @@ fn emit_packed_range_receiver_forwarding_repair(ctx: &mut FnCtx<'_>, array_id: u
     let header_label = ctx.block_label(header_idx);
     let repair_label = ctx.block_label(repair_idx);
     let done_label = ctx.block_label(done_idx);
+    let heap_limit =
+        crate::target_layout::heap_addr_upper_bound_exclusive(ctx.target_triple).to_string();
     let handle = {
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(&arr0);
@@ -55,7 +57,7 @@ fn emit_packed_range_receiver_forwarding_repair(ctx: &mut FnCtx<'_>, array_id: u
             &handle,
             crate::expr::receiver_range::HANDLE_BAND_TOP_LITERAL,
         );
-        let below_limit = blk.icmp_ult(I64, &handle, "140737488355328");
+        let below_limit = blk.icmp_ult(I64, &handle, &heap_limit);
         let ok = blk.and(I1, &is_pointer, &above_band);
         let ok = blk.and(I1, &ok, &below_limit);
         blk.cond_br(&ok, &header_label, &done_label);

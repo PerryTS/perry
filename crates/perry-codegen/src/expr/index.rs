@@ -20,7 +20,7 @@ use super::index_set_head::{emit_local_head_writeback, still_holds, store_into_a
 
 use super::index_get::guarded_array::{
     ARRAY_STORE_GUARD_EXPECT_I32, ARRAY_STORE_GUARD_MASK_I32, HEAP_POINTER_BAND_BASE_I64,
-    HEAP_POINTER_STORE_BAND_SPAN_I64, emit_array_guard_word,
+    emit_array_guard_word, heap_pointer_store_band_span_i64,
 };
 
 /// Check mode, on the arm that fills a hole below `length` with the in-bounds
@@ -249,11 +249,12 @@ pub(crate) fn lower_index_set_fast(
         let deref_idx = ctx.new_block("idxset.guard.deref");
         let deref_label = ctx.block_label(deref_idx);
         {
+            let store_span = heap_pointer_store_band_span_i64(ctx.target_triple);
             let blk = ctx.block();
-            // A heap pointer iff the box, less `POINTER_TAG << 48 | 1 MiB`,
-            // lands below 2^47 - 1 MiB (`is_valid_obj_ptr`'s ceiling, #7396).
+            // A heap pointer iff the box, less `POINTER_TAG << 48 | floor`,
+            // lands below the target's `is_valid_obj_ptr` ceiling (#7396).
             let band_offset = blk.sub(I64, &arr_bits, HEAP_POINTER_BAND_BASE_I64);
-            let heap_candidate = blk.icmp_ult(I64, &band_offset, HEAP_POINTER_STORE_BAND_SPAN_I64);
+            let heap_candidate = blk.icmp_ult(I64, &band_offset, &store_span);
             blk.cond_br(&heap_candidate, &deref_label, &cold_label);
         }
         ctx.current_block = deref_idx;

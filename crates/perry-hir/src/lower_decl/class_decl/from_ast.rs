@@ -13,6 +13,15 @@ pub(crate) fn lower_class_from_ast(
     name: &str,
     is_exported: bool,
 ) -> Result<Class> {
+    ctx.in_class_code(|ctx| lower_class_from_ast_strict(ctx, class, name, is_exported))
+}
+
+fn lower_class_from_ast_strict(
+    ctx: &mut LoweringContext,
+    class: &ast::Class,
+    name: &str,
+    is_exported: bool,
+) -> Result<Class> {
     // Consume the flag before any nested class in this body is lowered.
     let fresh_class_expr = std::mem::take(&mut ctx.pending_fresh_class_expr);
     let static_this = ctx.pending_class_static_this.take();
