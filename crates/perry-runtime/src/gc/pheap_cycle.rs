@@ -268,10 +268,11 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
 
 /// THE NURSERY POLICY'S READINGS. Main's copying minor ends by telling its
 /// policy what it measured (gc/copying.rs, after its collection): the young
-/// survival (the pacing latch for fulls), the old-reclaim request, the
+/// survival (the pacing latch for fulls; not reported here, see
+/// `feed_nursery_policy_inner`), the old-reclaim request, the
 /// surviving objects' mean size (the cap's object denomination), the minor's
 /// fixed cost against the mutator interval, and the influx (the cap scale).
-/// The young collection reports the same readings, in the same order, so the
+/// The young collection reports the other readings, in the same order, so the
 /// cap that decides when the next one is due is main's value. The mapping:
 /// Eden's live bytes = the cells born since the last collection that were
 /// reached (they all stay young: one survival promotes nothing); the first
@@ -316,13 +317,15 @@ fn feed_nursery_policy(entry_cap: usize) {
 
 fn feed_nursery_policy_inner(entry_cap: usize) {
     let o = crate::pheap::young_outcome();
-    let young_at_entry = o.allocated_bytes + o.entry_survivor_bytes;
     let survived = o.new_live_bytes + o.promoted_bytes;
-    if young_at_entry != 0 {
-        super::note_copying_minor_young_survival(
-            (survived as u64).saturating_mul(1000) / young_at_entry as u64,
-        );
-    }
+    // NOT REPORTED: the young survival. Main's copying minor arms the retaining
+    // latch with it, which widens the old-growth band because a copying minor
+    // credits what it promotes to that band's baseline and a cell born old
+    // passes no minor. Here no collection credits anything: a cell that ages in
+    // place is growth of the band's reading like a cell born old, and the band
+    // prices both. A latch armed here was also never taken back by a program
+    // whose steady state gives birth to old cells and external bytes only (no
+    // young collection runs to read again).
     super::maybe_schedule_old_reclaim_after_copied_minor();
     super::tenuring::note_surviving_object_census(survived, o.new_live_cells + o.promoted_cells);
     // The page heap's rule took its reading in `pheap::finish_young`; only the inherited ladder is fed here.

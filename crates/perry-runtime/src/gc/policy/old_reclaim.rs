@@ -178,23 +178,6 @@ const OLD_RECLAIM_GROWTH_DIVISOR: usize = 2;
 /// two-predicates-collapse family).
 pub(in crate::gc) fn gc_old_reclaim_growth_band_bytes(baseline: usize) -> usize {
     let band = gc_old_gen_reclaim_growth_dyn_bytes().max(baseline / OLD_RECLAIM_GROWTH_DIVISOR);
-    // Survival-adaptive, the same signal and the same multiplier the
-    // arena-growth escalation uses (`MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER`).
-    //
-    // `credit_promoted_bytes_to_old_baseline` already exempts old-gen growth
-    // that a minor PROVED live, but a large object is allocated straight into
-    // old-gen and never passes through promotion, so its bytes are uncredited
-    // growth even when they are the program's live data. On `retain.ts` that is
-    // the element array itself: with the arena-growth escalation correctly
-    // declining, this band became the binding constraint and fired a 452 ms
-    // full that reclaimed 7.6% — the same futile-full shape one trigger over,
-    // reached by the same route. While the young generation is not dying, old
-    // growth is priced as live here too.
-    let band = if GC_MAJOR_PACING_RETAINING.with(|c| c.get()) {
-        band.saturating_mul(MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER)
-    } else {
-        band
-    };
     // #10928: the adaptive input. `update_old_reclaim_backoff` shifts this left
     // once per old-reclaim full that freed less than
     // `MAJOR_PACING_PRODUCTIVE_YIELD_PCT` of the live set it traced, and resets
@@ -220,9 +203,8 @@ pub(in crate::gc) fn gc_old_reclaim_growth_band_bytes(baseline: usize) -> usize 
 
 /// #10928: the single live old-reclaim pacing rule.
 ///
-/// It is one proportional rule with two adaptive inputs: the productivity of the
-/// preceding old-reclaim full, and whether the young generation is retaining
-/// (`GC_MAJOR_PACING_RETAINING`). There is no absolute first-crossing arm (#7937): every
+/// It is one proportional rule with one adaptive input: the productivity of the
+/// preceding old-reclaim full. There is no absolute first-crossing arm (#7937): every
 /// reclaim resets the baseline below its threshold, so such an arm re-arms and fires
 /// again on the next ~18 MiB of growth.
 #[inline]

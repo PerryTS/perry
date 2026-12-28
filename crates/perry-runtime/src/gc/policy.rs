@@ -76,13 +76,11 @@ pub(in crate::gc) use knobs::{gc_trace_enabled, gc_trace_known_off};
 
 mod major_pacing;
 use major_pacing::{
-    MAJOR_PACING_PRODUCTIVE_YIELD_PCT, MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER,
-    MAJOR_PACING_RETAINING_SURVIVAL_PERMILLE, pacing_old_in_use_bytes, update_major_pacing_backoff,
+    MAJOR_PACING_PRODUCTIVE_YIELD_PCT, pacing_old_in_use_bytes, update_major_pacing_backoff,
 };
 pub(in crate::gc) use major_pacing::{
-    arena_growth_full_escalation_due, major_pacing_live_growth_multiplier,
-    note_collection_finished_arena_occupancy, old_gen_growth_since_last_full_bytes,
-    pacing_arena_in_use_bytes,
+    arena_growth_full_escalation_due, note_collection_finished_arena_occupancy,
+    old_gen_growth_since_last_full_bytes, pacing_arena_in_use_bytes,
 };
 #[cfg(test)]
 pub(in crate::gc) use major_pacing::{
@@ -90,9 +88,7 @@ pub(in crate::gc) use major_pacing::{
     major_pacing_escalation_threshold_for,
 };
 #[cfg(any(perry_diagnostics, test))]
-pub(in crate::gc) use major_pacing::{
-    major_pacing_retaining, major_pacing_snapshot, pacing_escalation_reading_bytes,
-};
+pub(in crate::gc) use major_pacing::{major_pacing_snapshot, pacing_escalation_reading_bytes};
 #[cfg(test)]
 pub(in crate::gc) use major_pacing::{
     test_major_pacing_pre_in_use_bytes, test_note_full_cycle_reclaimed,
@@ -176,8 +172,6 @@ pub use parse_pressure::{
     gc_collect_pending_suppressed_parse, gc_schedule_parse_boundary_collection_if_pressure,
     gc_schedule_tiny_parse_boundary_collection_if_pressure,
 };
-
-pub(in crate::gc) use major_pacing::note_copying_minor_young_survival;
 
 mod rebaseline;
 #[cfg(test)]
@@ -576,15 +570,6 @@ crate::perry_thread_local! {
     /// same live set) from one that found the live set GROWING. Zero before
     /// the first full, which reads as "everything this full found is new".
     pub(super) static GC_OLD_RECLAIM_LAST_POST_IN_USE_BYTES: Cell<usize> = const { Cell::new(0) };
-    /// Survival-adaptive arm of major-GC pacing: `true` once a copying minor
-    /// has measured a young-survival ratio at or above
-    /// `MAJOR_PACING_RETAINING_SURVIVAL_PERMILLE`, cleared by any minor that
-    /// measures less. See `MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER`.
-    ///
-    /// Deliberately the LAST minor's verdict rather than a running maximum: a
-    /// heap that stops retaining must pace tightly again on its very next
-    /// collection, not after a decay window.
-    pub(super) static GC_MAJOR_PACING_RETAINING: TriggerInput<bool> = const { TriggerInput::new(false) };
     /// Re-entrancy guard for the #5476 direct old-gen reclaim driven from
     /// `gc_check_trigger`: the full collection must not recursively trigger
     /// another reclaim if a hook it runs allocates.

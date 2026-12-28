@@ -53,10 +53,6 @@ pub(crate) fn trigger_path_hot_slot_indices() -> Vec<(&'static str, u32)> {
             "GC_EXTERNAL_SIDE_LIVE_BYTES",
             GC_EXTERNAL_SIDE_LIVE_BYTES.slot_index(),
         ),
-        (
-            "GC_MAJOR_PACING_RETAINING",
-            GC_MAJOR_PACING_RETAINING.slot_index(),
-        ),
         ("GC_FLAGS", GC_FLAGS.slot_index()),
         (
             "GC_TRIGGER_WATERMARK",

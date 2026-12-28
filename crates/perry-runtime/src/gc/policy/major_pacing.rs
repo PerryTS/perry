@@ -1,27 +1,7 @@
-//! Major (full-cycle) pacing: yield backoff, the retaining-heap multiplier,
+//! Major (full-cycle) pacing: yield backoff,
 //! arena-occupancy readings and the arena-growth escalation threshold.
 
 use super::*;
-
-/// The multiplier on the byte-pacing full's mature-growth term: 1, or
-/// `MAJOR_PACING_LIVE_GROWTH_RETAINING_MULTIPLIER` while the last copying minor
-/// measured a retaining heap. The next full is due once the mature heap has
-/// grown by the last full's measured live bytes times this factor.
-pub(in crate::gc) fn major_pacing_live_growth_multiplier() -> usize {
-    if GC_MAJOR_PACING_RETAINING.with(|c| c.get()) {
-        MAJOR_PACING_LIVE_GROWTH_RETAINING_MULTIPLIER
-    } else {
-        1
-    }
-}
-
-/// Whether the last copying minor measured a retaining heap. Trace/test
-/// observability — a gate that cannot see this cannot prove which arm paced a
-/// given run.
-#[cfg(any(perry_diagnostics, test))]
-pub(in crate::gc) fn major_pacing_retaining() -> bool {
-    GC_MAJOR_PACING_RETAINING.with(|c| c.get())
-}
 
 /// Old-gen bytes the mutator placed since the last full collection finished,
 /// in the units of the post-full baseline [`finish_full_old_reclaim_baseline`]
@@ -47,45 +27,6 @@ pub(super) const MAJOR_PACING_PRODUCTIVE_YIELD_PCT: usize = 20;
 /// `growth_num << 2`, i.e. 8× with the default `growth_num` of 2. Bounded so a
 /// long run of low-yield fulls cannot disable arena-growth pacing outright.
 const MAJOR_PACING_BACKOFF_SHIFT_MAX: u32 = 2;
-
-/// Young-survival ratio (permille) at or above which the heap is treated as
-/// RETAINING, i.e. growing by data that is alive rather than by garbage.
-///
-/// Measured on the GC-benchmark corpus, this separates by two orders of
-/// magnitude rather than marginally — the two populations do not overlap:
-///
-/// | workload | young survival (permille) |
-/// |---|---|
-/// | `churn`, `churn_alloc`, `push_cls` | 0 – 4 |
-/// | `cycles` | 0 |
-/// | `shapes` | 713 – 920 |
-/// | `retain`, `retain_wide`, `deeplist` | 999 – 1000 |
-pub(super) const MAJOR_PACING_RETAINING_SURVIVAL_PERMILLE: u64 = 900;
-
-/// Extra growth allowed before escalating while the heap is RETAINING, on top
-/// of `PERRY_GC_MAJOR_PACING_GROWTH` (so 8× with the default 2).
-///
-/// This is the survival-adaptive growing factor every generational collector
-/// needs and this one lacked. `growth_num = 2` means "escalate when the arena
-/// doubles". On a heap where **everything allocated stays alive**, doubling is
-/// not evidence of garbage — it is the program working — so the fixed 2×
-/// scheduled a full mark-sweep per doubling, each of which marked a bigger
-/// all-live heap and freed almost nothing (`retain.ts` 11.9%, `retain_wide.ts`
-/// 6.8% then 9.6%, `deeplist.ts` **0.0%**; against `tree.ts` 87.8% and
-/// `tree_wide.ts` 92.3%, which run no minors at all and are therefore
-/// untouched by this).
-///
-/// It is the prospective twin of `MAJOR_PACING_PRODUCTIVE_YIELD_PCT`'s
-/// retrospective backoff, and it exists because retrospection cannot help a
-/// monotonically growing live heap: every full costs O(live) and delaying one
-/// only makes the next bigger, so the useless full has to be *predicted*, not
-/// priced after the fact.
-pub(super) const MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER: usize = 4;
-
-/// The retaining multiplier of the byte-pacing full's live-derived mature-growth
-/// term (OWNER 2026-10-29, lane GCT factor sweep: 2 keeps no pipeline gain, 4
-/// costs the most string-build RSS; 3 keeps the whole pipeline gain).
-const MAJOR_PACING_LIVE_GROWTH_RETAINING_MULTIPLIER: usize = 3;
 
 /// Record what the just-finished full reclaimed and adjust the pacing backoff.
 ///
@@ -246,7 +187,6 @@ pub(in crate::gc) fn major_pacing_snapshot() -> (usize, u32, Option<usize>) {
 pub(in crate::gc) fn test_reset_major_pacing_backoff() {
     GC_MAJOR_PACING_BACKOFF_SHIFT.with(|shift| shift.set(0));
     GC_FULL_CYCLE_PRE_OLD_IN_USE_BYTES.with(|bytes| bytes.set(0));
-    GC_MAJOR_PACING_RETAINING.with(|c| c.set(false));
 }
 
 /// The pre-full old reading `arena_growth_full_escalation_due` recorded, or 0
@@ -382,15 +322,6 @@ pub(super) fn major_pacing_escalation_threshold_bytes() -> Option<usize> {
     // escalation out (`GC_MAJOR_PACING_BACKOFF_SHIFT`). Shift the multiplier,
     // not the baseline, so one productive full restores the original pacing.
     let shift = GC_MAJOR_PACING_BACKOFF_SHIFT.with(|shift| shift.get());
-    // Survival-adaptive: fold the retaining multiplier into `growth_num` rather
-    // than adding a parameter, so `major_pacing_escalation_threshold_for` stays
-    // the single pure `(config, state) → boundary` the snapshot and the
-    // predicate both read (#7733's divergence).
-    let growth_num = if GC_MAJOR_PACING_RETAINING.with(|c| c.get()) {
-        growth_num.saturating_mul(MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER)
-    } else {
-        growth_num
-    };
     major_pacing_escalation_threshold_for(floor_bytes, growth_num, baseline, shift)
 }
 
@@ -424,24 +355,4 @@ pub(in crate::gc) fn major_pacing_escalation_threshold_for(
     // arena of `usize::MAX` escalates, which the `>` clause never would.
     let growth_boundary = baseline.checked_mul(growth)?.checked_add(1)?;
     Some(floor_bytes.max(growth_boundary))
-}
-
-/// Feed a young collection's measured survival ratio to arena-growth pacing
-/// (from the deleted `promotion_handoff.rs`; the caller is the page heap's
-/// young collection, `pheap_cycle::feed_nursery_policy_inner`).
-///
-/// * It arms/disarms `GC_MAJOR_PACING_RETAINING`, which widens the escalation
-///   growth band (see `MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER`).
-/// * While retaining, it re-baselines arena-growth pacing on the occupancy that
-///   survived this collection. The re-baseline is a ratchet (`max`), never a
-///   decrease, so a young collection cannot pull the boundary in below what
-///   the last full established.
-pub(in crate::gc) fn note_copying_minor_young_survival(survival_permille: u64) {
-    let retaining = survival_permille >= MAJOR_PACING_RETAINING_SURVIVAL_PERMILLE;
-    GC_MAJOR_PACING_RETAINING.with(|c| c.set(retaining));
-    if !retaining {
-        return;
-    }
-    let survived = pacing_old_in_use_bytes();
-    GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.set(bytes.get().max(survived)));
 }

@@ -468,59 +468,6 @@ fn test_old_reclaim_band_is_proportional_and_promotion_credits_baseline() {
     assert_eq!(gc_old_reclaim_debt_bytes(baseline + band + 1, baseline), 1);
 }
 
-/// #10928: what survives #7937 now that the absolute arm is deleted.
-///
-/// **Replaces `the_absolute_old_reclaim_arm_stands_down_on_a_retaining_heap`.**
-/// That test pinned the absolute first-crossing arm in BOTH directions: that
-/// it fires when the young generation is dying ("it is the only thing that
-/// makes the first full happen at all"), and that it stands down when the heap
-/// is retaining. The first assertion went with the arm - see
-/// `old_reclaim_pressure_is_proportional_only` for the per-trigger measurement
-/// that removed it. The premise was also wrong by then: the arm was not making
-/// "the first full" happen, it was making 96% of 412 of them happen.
-///
-/// What remains true and worth pinning is the RETAINING latch itself: while
-/// the young generation is not dying, old growth is priced as live and the
-/// band widens, and the one proportional rule still bounds the exposure past
-/// it so old-gen growth cannot run away.
-///
-/// Open item for #10928, recorded here so it is not lost: with the absolute
-/// arm gone this latch is the last inert pacing input.
-/// `MAJOR_PACING_RETAINING_SURVIVAL_PERMILLE` is 900 and the highest young
-/// survival measured anywhere in a tsc transpile is 893, so it never fires on
-/// that workload. Whether it can be given a reachable threshold, or should
-/// come out, needs a second workload and its own A/B - deliberately not
-/// bundled into this change, so that one measurement answers one question.
-#[test]
-fn the_retaining_latch_widens_the_band_and_the_rule_still_bounds_it() {
-    let _guard = GcTestIsolationGuard::new();
-    let threshold = gc_old_gen_reclaim_threshold_dyn_bytes();
-    let baseline = threshold - threshold / 4;
-
-    note_copying_minor_young_survival(0);
-    assert!(!major_pacing_retaining());
-    let dying_band = gc_old_reclaim_growth_band_bytes(baseline);
-
-    note_copying_minor_young_survival(1000);
-    assert!(major_pacing_retaining());
-    let retaining_band = gc_old_reclaim_growth_band_bytes(baseline);
-    assert!(
-        retaining_band > dying_band,
-        "a retaining heap must get a wider band, or the latch is inert"
-    );
-
-    // Deferred, not removed: the proportional rule still fires past the band,
-    // so a retaining heap cannot grow old-gen without bound.
-    assert!(!old_reclaim_pressure_due_inner(
-        baseline + retaining_band - 1,
-        baseline
-    ));
-    assert!(old_reclaim_pressure_due_inner(
-        baseline + retaining_band,
-        baseline
-    ));
-}
-
 // 2026-07-09 audit (device-blind policy): budget-scaled threshold math.
 #[test]
 fn test_budget_scaled_clamps_only_under_budget() {
@@ -1438,122 +1385,6 @@ fn the_schedule_holds_the_poll_word_armed() {
     );
 }
 
-/// The survival-adaptive arm must CHANGE a verdict, in both directions, from
-/// the same arena reading.
-///
-/// A test that only armed the retaining flag and checked the boundary grew
-/// would pass on a build where the flag never reaches the predicate — the
-/// #7024/#6942 shape this repo keeps paying for. So the assertion is on
-/// `arena_growth_full_escalation_due()` itself, at a reading chosen to sit
-/// strictly between the un-retained boundary and the retained one: today's
-/// policy escalates there, and the retaining arm is the only thing that can
-/// make it decline.
-#[test]
-fn retaining_survival_widens_the_escalation_band_and_low_survival_restores_it() {
-    use super::super::policy::{
-        arena_growth_full_escalation_due, major_pacing_config, major_pacing_retaining,
-        note_copying_minor_young_survival, test_major_pacing_pre_in_use_bytes,
-        test_reset_major_pacing_backoff, test_set_major_pacing_baseline,
-        test_set_pacing_arena_in_use,
-    };
-
-    let (floor_bytes, growth_num) = major_pacing_config();
-    if floor_bytes == 0 {
-        return; // pacing disabled outright: no boundary to widen
-    }
-
-    test_reset_major_pacing_backoff();
-    // Baseline high enough that the growth clause, not the floor, is the
-    // boundary — the floor would mask the multiplier entirely.
-    let baseline = floor_bytes;
-    let previous_baseline = test_set_major_pacing_baseline(baseline);
-    // Above `growth_num × baseline` (today's boundary), below `4 ×` that.
-    let reading = baseline * growth_num + 1;
-    let previous_reading = test_set_pacing_arena_in_use(Some(reading));
-
-    // 1. Not retaining (the OFF state): this reading escalates, as before.
-    note_copying_minor_young_survival(0);
-    let off_retaining = major_pacing_retaining();
-    let off_due = arena_growth_full_escalation_due();
-    test_reset_major_pacing_backoff();
-    test_set_major_pacing_baseline(baseline);
-
-    // 2. Retaining: the same reading no longer escalates. Re-arm the reading
-    //    first — the retaining path re-baselines from it, and `max` keeps the
-    //    baseline where it is here (reading > baseline would raise it, which is
-    //    itself part of the effect being asserted).
-    note_copying_minor_young_survival(1000);
-    let on_retaining = major_pacing_retaining();
-    let on_due = arena_growth_full_escalation_due();
-    let on_recorded = test_major_pacing_pre_in_use_bytes();
-
-    // 3. A single low-survival minor disarms it again, same reading.
-    note_copying_minor_young_survival(0);
-    let back_retaining = major_pacing_retaining();
-
-    test_set_pacing_arena_in_use(previous_reading);
-    test_set_major_pacing_baseline(previous_baseline);
-    test_reset_major_pacing_backoff();
-
-    assert!(!off_retaining, "survival 0 must not arm the retaining arm");
-    assert!(
-        off_due,
-        "the reading must escalate WITHOUT the retaining arm, or this test \
-         proves nothing about the arm"
-    );
-    assert!(on_retaining, "survival 1000 must arm the retaining arm");
-    assert!(
-        !on_due,
-        "a retaining heap must not escalate at a reading only the un-widened \
-         growth band rejects"
-    );
-    assert_eq!(
-        on_recorded, 0,
-        "a declined escalation must leave no pre-full reading behind"
-    );
-    assert!(
-        !back_retaining,
-        "one non-retaining minor must disarm the band immediately — a decayed \
-         window would keep pacing a churning heap as if it were retaining"
-    );
-}
-
-/// The retaining re-baseline is a ratchet, never a decrease: a minor must not
-/// be able to pull the boundary in below what the last full established.
-#[test]
-fn retaining_rebaseline_never_lowers_the_pacing_baseline() {
-    use super::super::policy::{
-        major_pacing_snapshot, note_copying_minor_young_survival, test_reset_major_pacing_backoff,
-        test_set_major_pacing_baseline, test_set_pacing_arena_in_use,
-    };
-
-    test_reset_major_pacing_backoff();
-    let high = 512 * 1024 * 1024;
-    let previous_baseline = test_set_major_pacing_baseline(high);
-    let previous_reading = test_set_pacing_arena_in_use(Some(1024));
-
-    note_copying_minor_young_survival(1000);
-    let (after_low, _, _) = major_pacing_snapshot();
-
-    test_set_pacing_arena_in_use(Some(high * 2));
-    note_copying_minor_young_survival(1000);
-    let (after_high, _, _) = major_pacing_snapshot();
-
-    test_set_pacing_arena_in_use(previous_reading);
-    test_set_major_pacing_baseline(previous_baseline);
-    test_reset_major_pacing_backoff();
-
-    assert_eq!(
-        after_low, high,
-        "a small post-minor occupancy must not lower the baseline"
-    );
-    assert_eq!(
-        after_high,
-        high * 2,
-        "a larger post-minor occupancy must raise it"
-    );
-}
-
 /// #7865 — arena-growth pacing must escalate on **bytes a collection could not
 /// reclaim**, not on allocation volume.
 ///
@@ -1563,10 +1394,7 @@ fn retaining_rebaseline_never_lowers_the_pacing_baseline() {
 /// nursery. `gc-handoff/bench/tree.ts` reads 37.7 MB against the 32 MB floor on
 /// every cycle, so all 40 of its collections escalated to a whole-heap
 /// mark-sweep (1.76 s of pause on the dev host) and the copying minor that
-/// would have reclaimed the same bytes was never attempted. Worse, the
-/// escalation perpetuates itself: `note_copying_minor_young_survival` is the
-/// only thing that can widen the band, and it runs only when a copying minor
-/// runs.
+/// would have reclaimed the same bytes was never attempted.
 ///
 /// Both directions are asserted, because only the pair distinguishes the fix
 /// from "escalation switched off": a heap the last collection LEFT full still

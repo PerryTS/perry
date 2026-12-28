@@ -3614,10 +3614,6 @@
     },
     {
       "file": "crates/perry-runtime/src/gc/policy.rs",
-      "name": "GC_MAJOR_PACING_RETAINING"
-    },
-    {
-      "file": "crates/perry-runtime/src/gc/policy.rs",
       "name": "GC_OLD_RECLAIM_BACKOFF_SHIFT"
     },
     {
