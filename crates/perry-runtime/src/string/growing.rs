@@ -47,7 +47,8 @@ const OPEN: u32 = 1;
 /// to a full count starts a buffer and sets the count back, so `base + a`,
 /// `base + b`, ... start one and not many.
 pub(crate) const STRING_APPENDS: u32 = 31 << APPENDS_SHIFT;
-const APPENDS_SHIFT: u32 = 3;
+/// Above the atom flags (bits 3 and 4) and below an atom's colour (from bit 16).
+const APPENDS_SHIFT: u32 = 8;
 const FIRST_APPEND: u32 = 29 << APPENDS_SHIFT;
 
 /// The count of a cell that started a buffer. A header that closes the buffer

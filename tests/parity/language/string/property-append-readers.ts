@@ -36,6 +36,11 @@ if (!isMainThread) {
   console.log(record[b.s], a.s in record, Object.keys(record)[0].slice(-5));
   const map = new Map<string, number>([[b.s, 7]]), set = new Set([b.s]);
   console.log(map.get(grown("key").s), set.has(grown("key").s), map.has(a.s));
+  // Two long keys with one text, each a fresh result of `+`.
+  const stem = "k".repeat(255) + b.s.length, keyed: any = { [stem]: 0 };
+  keyed[stem + "p"] = 1;
+  keyed[stem + "p"] += 1;
+  console.log(Object.keys(keyed).length, keyed[stem + "p"], stem + "p" in keyed, JSON.parse(JSON.stringify(keyed))[stem + "p"]);
   switch (b.s) { case grown("key").s: console.log("same case"); break; default: console.log("other case"); }
 
   const json = JSON.stringify({ text: grown('"\n').s, list: [grown("é").s] });

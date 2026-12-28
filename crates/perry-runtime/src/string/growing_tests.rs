@@ -491,3 +491,17 @@ fn a_program_that_turned_the_form_off_makes_none() {
     }
     assert_eq!(text(v).len(), 340);
 }
+
+/// An atom is compared by address and has its hash behind the text, so a plain
+/// string that looks like one loses the property it names.
+#[test]
+fn an_append_count_never_looks_like_an_atom() {
+    let is_atom = |v: f64| unsafe {
+        is_property_atom(crate::value::js_get_string_pointer_unified(v) as *const StringHeader)
+    };
+    let mut v = long(300);
+    for _ in 0..40 {
+        v = plus(v, heap("p"));
+        assert!(!is_atom(v));
+    }
+}
