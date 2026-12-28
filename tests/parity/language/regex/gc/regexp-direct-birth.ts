@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41
 // RegExp literals born INLINE around the site's matcher data (the data
 // address is read from the site's registered root word at every birth) and
 // `re.test(s)` at a fused method site that calls the builtin directly and

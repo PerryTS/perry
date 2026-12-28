@@ -1721,7 +1721,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
         };
         Some(extract_string_array(arr_ptr))
     } else {
-        None
+        property_list::proxied_property_list(replacer_f64)
     };
 
     // Check if replacer is a closure (function)

@@ -168,6 +168,12 @@ pub(crate) unsafe fn publish(
     if !target_appends(t, slot, crate::value::STRING_TAG | key as u64) {
         return;
     }
+    // The target has the slots of `s`, and one more when the new slot is past
+    // them (`step` compares the count with the object it adds to).
+    debug_assert!(
+        (*t).live_inline_slot_count <= (*s).live_inline_slot_count.max(slot + 1),
+        "a key add adds at most its own slot"
+    );
     let bytes =
         std::slice::from_raw_parts(crate::string::string_data(key), (*key).byte_len as usize);
     let flags = if shadow::key_add_mask_rejects(bytes, false) {
@@ -234,7 +240,7 @@ pub(crate) unsafe fn step(
     let slot = (*r).logical_key_count;
     if !target_appends(t, slot, key_bits)
         || slot >= (*t).live_inline_slot_count
-        || slot >= crate::object::object_inline_capacity(obj)
+        || (*t).live_inline_slot_count > crate::object::object_inline_capacity(obj)
     {
         return false;
     }

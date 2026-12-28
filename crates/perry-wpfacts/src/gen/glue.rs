@@ -357,13 +357,19 @@ impl<'a> Gen<'a> {
                         .top_val("collectionWalkIterator without its constants");
                 };
                 let of = if *set { RecordOf::Set } else { RecordOf::Map };
-                self.m
-                    .collection_walks
-                    .push((fx.module, byte_offset, v, of));
-                let mut v = self.record_entry(v, of);
+                let mut v = v;
+                // A member of the value itself may replace the view a loop
+                // calls, which `record_entry` does not look at: such a loop
+                // keeps its question and every value its call.
+                if *view == 0 {
+                    self.m
+                        .collection_walks
+                        .push((fx.module, byte_offset, v, of));
+                    v = self.record_entry(v, of);
+                }
                 let called = match view {
                     0 => None,
-                    1 => Some("entries"),
+                    1 | 4 => Some("entries"),
                     2 => Some("keys"),
                     _ => Some("values"),
                 };

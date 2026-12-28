@@ -208,11 +208,13 @@ const ARRAY_READ_GUARD_EXPECT_I32: &str = "1";
 /// The array STORE's guard mask: the read's, plus the integrity bits a
 /// write must respect, `FROZEN | SEALED | NO_EXTEND` (0x1..0x4 in `_reserved`).
 pub(in crate::expr) const ARRAY_STORE_GUARD_MASK_I32: &str = "491775"; // 0x0007_80FF
-/// The STORE's band: `is_valid_obj_ptr`'s 2^47 ceiling, less the 1 MiB the
-/// band is measured from. A store keeps the ceiling the runtime guard applies
-/// before it dereferences anything (#7396), at no extra instruction.
-pub(in crate::expr) const HEAP_POINTER_STORE_BAND_SPAN_I64: &str =
-    crate::expr::receiver_range::STORE_SPAN_LITERAL;
+/// The STORE's band: `is_valid_obj_ptr`'s ceiling for the target, less the
+/// floor the band is measured from. A store keeps the ceiling the runtime
+/// guard applies before it dereferences anything (#7396), at no extra
+/// instruction.
+pub(in crate::expr) fn heap_pointer_store_band_span_i64(target_triple: &str) -> String {
+    crate::expr::receiver_range::store_span(target_triple).to_string()
+}
 /// The masked word of a writable array (the read's expectation).
 pub(in crate::expr) const ARRAY_STORE_GUARD_EXPECT_I32: &str = ARRAY_READ_GUARD_EXPECT_I32;
 

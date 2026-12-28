@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1
+// parity-env: PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0
 // #6559 interpreter global-`this` rooting across a copying minor.
 //
 // `dyn_function_from_strings` obtained the global from
@@ -65,4 +65,9 @@ function recurse(n: number): void {
 }
 
 recurse(5000);
+// After the allocation-only probe, also retain the interpreter closures
+// across loop polls and check their captured global on a later call.
+const getters: Function[] = [];
+for (let i = 0; i < 128; i++) getters.push(Function("return this"));
+for (const get of getters) if (get() !== globalThis) bad++;
 console.log("bad", bad);

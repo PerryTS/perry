@@ -38,7 +38,6 @@ use super::{FnCtx, unbox_to_i64};
 const POP_BLOCKING_FLAGS_I16: &str = "7";
 const POINTER_TAG_HI16: &str = "32765"; // 0x7FFD
 const HANDLE_BAND_TOP: &str = crate::expr::receiver_range::HANDLE_BAND_TOP_LITERAL;
-const HEAP_LIMIT: &str = "140737488355328"; // 2^47
 const GC_FLAG_FORWARDED_I8: &str = "-128"; // 0x80 as i8
 const MAX_FAST_LENGTH_I32: &str = "100000000";
 
@@ -71,6 +70,8 @@ pub(crate) fn lower_array_pop_inline(ctx: &mut FnCtx<'_>, recv_box: &str) -> Str
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);
 
+    let heap_limit =
+        crate::target_layout::heap_addr_upper_bound_exclusive(ctx.target_triple).to_string();
     let handle = {
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(recv_box);
@@ -78,7 +79,7 @@ pub(crate) fn lower_array_pop_inline(ctx: &mut FnCtx<'_>, recv_box: &str) -> Str
         let is_ptr = blk.icmp_eq(I64, &tag, POINTER_TAG_HI16);
         let handle = unbox_to_i64(blk, recv_box);
         let above_band = blk.icmp_ugt(I64, &handle, HANDLE_BAND_TOP);
-        let below_heap = blk.icmp_ult(I64, &handle, HEAP_LIMIT);
+        let below_heap = blk.icmp_ult(I64, &handle, &heap_limit);
         let in_heap = blk.and(I1, &above_band, &below_heap);
         let heap_candidate = blk.and(I1, &is_ptr, &in_heap);
         blk.cond_br(&heap_candidate, &hdr_label, &slow_label);

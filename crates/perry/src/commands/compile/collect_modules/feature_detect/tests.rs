@@ -237,6 +237,18 @@ pub(super) fn detect_for_source(source: &str) -> crate::commands::compile::Compi
     ctx
 }
 
+#[test]
+fn cluster_forks_link_child_stdio() {
+    for source in [
+        "import * as cluster from 'node:cluster'; cluster.fork();",
+        "import { fork } from 'cluster'; fork();",
+        "require('node:cluster').fork();",
+    ] {
+        assert!(detect_for_source(source).uses_child_process, "{source}");
+    }
+    assert!(!detect_for_source("import type { Worker } from 'node:cluster';").uses_child_process);
+}
+
 /// Every way to reach a library member of the global `crypto` object links
 /// perry-stdlib's crypto; a program that only wants random bytes does not.
 #[test]

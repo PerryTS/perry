@@ -477,12 +477,16 @@ pub(crate) extern "C" fn global_this_symbol_thunk(
 }
 
 pub(crate) extern "C" fn global_this_error_capture_stack_trace_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     target: f64,
     constructor_opt: f64,
 ) -> f64 {
-    crate::error::js_error_capture_stack_trace(target, constructor_opt)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    crate::dyn_eval_hooks::interp_write_scope(
+        crate::object::builtin_proto::interp_target(closure, target),
+        || crate::error::js_error_capture_stack_trace(target, constructor_opt),
+    )
 }
 
 /// #2904: `Error.isError(value)` thunk — delegates to the runtime duck-check.

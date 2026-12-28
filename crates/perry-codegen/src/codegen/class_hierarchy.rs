@@ -80,10 +80,10 @@ impl ClassHierarchy {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn class(name: &str, parent: Option<&str>) -> perry_hir::Class {
+    pub(in crate::codegen) fn class(name: &str, parent: Option<&str>) -> perry_hir::Class {
         perry_hir::Class {
             id: 0,
             name: name.to_string(),

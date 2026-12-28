@@ -327,20 +327,7 @@ pub(crate) fn prototype_of(value: f64) -> Option<f64> {
 
 /// The fixed payload contributes only properties whose presence bit is live.
 /// Metadata data/accessor overrides are handled before this by own_property.
-pub(crate) unsafe fn builtin_own(error: *mut crate::error::ErrorHeader, name: &str) -> Option<f64> {
-    if !crate::error::js_error_has_builtin_own_property(error, name) {
-        return None;
-    }
-    Some(match name {
-        "message" => {
-            crate::value::js_nanbox_string(crate::error::js_error_get_message(error) as i64)
-        }
-        "stack" => crate::value::js_nanbox_string(crate::error::js_error_get_stack(error) as i64),
-        "cause" => (*error).cause,
-        "errors" => boxed((*error).errors),
-        _ => return None,
-    })
-}
+pub(crate) use crate::error::builtin_slot_value as builtin_own;
 
 /// A complete Error Get: a miss continues through the actual prototype, never
 /// through a process-global constructor or a payload name/message fallback.

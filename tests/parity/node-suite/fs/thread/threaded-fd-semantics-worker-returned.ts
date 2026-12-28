@@ -8,7 +8,10 @@ fs.mkdirSync(ROOT, { recursive: true });
 const path = ROOT + "/input.txt";
 fs.writeFileSync(path, "worker");
 
-const workerFd = await spawn(() => fs.openSync(path, "r"));
+function openOnWorker(filename: string) {
+  return spawn(() => fs.openSync(filename, "r"));
+}
+const workerFd = await openOnWorker(path);
 let mainFstat = "ok";
 try {
   fs.fstatSync(workerFd);

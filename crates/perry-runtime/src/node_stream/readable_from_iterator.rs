@@ -41,14 +41,14 @@ pub(super) fn attach(stream: &RuntimeHandle<'_>, source: f64, is_async: bool) {
     mark_readable_live_push(s());
 }
 
-/// The source of a new stream. One that `decodes` never starts from an array, see
-/// [`read_items_alone`].
+/// The source of a new stream. One that decodes or checks its chunks starts
+/// `item_by_item`, never from an array, see [`read_items_alone`].
 pub(super) fn normalize_readable_from_input(
     iterable: f64,
-    decodes: bool,
+    item_by_item: bool,
 ) -> NormalizedReadableInput {
     let input = normalize_readable_input(iterable);
-    if !decodes || input.source_iterator.is_some() {
+    if !item_by_item || input.source_iterator.is_some() {
         return input;
     }
     normalized_live_iterator(crate::symbol::js_get_iterator(input.chunks), false)
@@ -256,6 +256,9 @@ fn take(stream: &RuntimeHandle<'_>, value: f64) -> bool {
         }
         append_readable_output_chunk(s(), value);
     } else {
+        let Some(value) = checked_push_chunk(stream, value) else {
+            return false;
+        };
         push_value(s(), value, UTF8_TAG);
         // The `read()` around a source that is not async takes it afterwards.
         if is_async(s()) {
@@ -362,6 +365,25 @@ pub(super) fn chunk_taken(stream: f64) {
 /// drain would take the chunks before the listener reads them.
 pub(super) fn read_by_listener(stream: f64) -> bool {
     stream_listener_count_for_event(stream, literal_string_value(b"readable")) > 0
+}
+
+/// `readableFlowing` as node reports it: `false` beside a 'readable' listener,
+/// where the record holds `null` for a stream that nobody paused.
+pub(super) fn reported_flowing(stream: f64) -> f64 {
+    let flowing = readable_flowing_value(stream);
+    if flowing.to_bits() == TAG_NULL && read_by_listener(stream) {
+        return f64::from_bits(TAG_FALSE);
+    }
+    flowing
+}
+
+/// `isPaused()`: only a stream that was paused, not one that never flowed.
+pub(super) fn reported_paused(stream: f64) -> f64 {
+    f64::from_bits(if reported_flowing(stream).to_bits() == TAG_FALSE {
+        TAG_TRUE
+    } else {
+        TAG_FALSE
+    })
 }
 
 /// node's `updateReadableListening`: without its last 'readable' listener a

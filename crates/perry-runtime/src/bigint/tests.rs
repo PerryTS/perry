@@ -746,3 +746,32 @@ fn zero_dividend_and_wide_pow2_edges() {
     assert_eq!(read_as_i64(js_bigint_mod(a, b)), 12345);
     assert_eq!(read_as_i64(js_bigint_div(a, b)), 2);
 }
+
+#[test]
+fn value_hash_is_that_of_the_value_not_of_its_limb_count() {
+    // `limb_count`, then the limbs, as `all_limbs` reads them.
+    let hash = |limbs: &[u64]| {
+        let mut words = vec![limbs.len() as u64];
+        words.extend_from_slice(limbs);
+        unsafe { BigIntHeader::value_hash(words.as_ptr().cast()) }
+    };
+    let ones = u64::MAX;
+    assert_eq!(hash(&[5]), hash(&[5, 0, 0, 0]));
+    assert_eq!(hash(&[ones]), hash(&[ones, ones, ones]));
+    assert_eq!(hash(&[1 << 63]), hash(&[1 << 63, ones, ones]));
+    // Words that carry the value, not only its sign, count.
+    let different = [
+        hash(&[0]),
+        hash(&[ones]),
+        hash(&[5]),
+        hash(&[5, 1]),
+        hash(&[0, 5]),
+        hash(&[1 << 63, 0]),
+        hash(&[1 << 63]),
+        hash(&[ones, 0]),
+        hash(&[5, ones]),
+    ];
+    for (i, a) in different.iter().enumerate() {
+        assert!(different[i + 1..].iter().all(|b| a != b), "{i}");
+    }
+}

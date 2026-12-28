@@ -735,12 +735,11 @@ fn read_stream_iter_action(id: usize) -> StreamIterAction {
             let Some(file) = registry.get_mut(&fd) else {
                 return Err(crate::fs::validate::ebadf_error("read"));
             };
-            if let Some(position) = state.position {
-                if let Err(err) = file.seek(SeekFrom::Start(position)) {
-                    return Err(unsafe { fs_error_no_path(&err, "read") });
-                }
-            }
-            match file.read(&mut bytes) {
+            let read = match state.position {
+                Some(position) => file.read_at(&mut bytes, position),
+                None => file.read(&mut bytes),
+            };
+            match read {
                 Ok(n) => Ok(n),
                 Err(err) => Err(unsafe { fs_error_no_path(&err, "read") }),
             }

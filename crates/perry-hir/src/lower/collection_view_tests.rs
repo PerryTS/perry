@@ -19,6 +19,11 @@ use crate::{Module, Stmt};
 use perry_diagnostics::SourceCache;
 
 fn lower(src: &str) -> Module {
+    lower_with(src, false)
+}
+
+/// `scan`: install what the program replaces first, as the driver does.
+fn lower_with(src: &str, scan: bool) -> Module {
     let src = src.to_string();
     std::thread::Builder::new()
         .stack_size(32 * 1024 * 1024)
@@ -27,6 +32,11 @@ fn lower(src: &str) -> Module {
             let parsed =
                 perry_parser::parse_typescript_with_cache(&src, "collection_view.ts", &mut cache)
                     .expect("parse should succeed");
+            if scan {
+                let mut found = crate::patched_builtins::PatchedBuiltins::new();
+                crate::patched_builtins::scan_module(&parsed.module, &mut found);
+                crate::patched_builtins::set_patched_builtins(std::sync::Arc::new(found));
+            }
             crate::lower_module(&parsed.module, "test", "collection_view.ts")
                 .expect("lower should succeed")
         })
@@ -47,7 +57,11 @@ enum Route {
 }
 
 fn route_of(src: &str) -> Route {
-    let hir = format!("{:?}", lower(src));
+    route_in(&lower(src))
+}
+
+fn route_in(module: &Module) -> Route {
+    let hir = format!("{module:?}");
     let indexed = hir.contains("MapEntryKeyAt")
         || hir.contains("MapEntryValueAt")
         || hir.contains("SetValueAt");
@@ -62,7 +76,7 @@ fn route_of(src: &str) -> Route {
     } else if materialised {
         Route::Materialised
     } else {
-        panic!("no recognizable for-of route in lowered HIR for:\n{src}");
+        panic!("no recognizable for-of route in lowered HIR for:\n{hir}");
     }
 }
 
@@ -538,5 +552,71 @@ fn an_asked_loops_bindings_have_no_trusted_type() {
         let before = format!("{proven:?}");
         assert_eq!(crate::collection_walk::untrust_items(&mut proven), 0);
         assert_eq!(format!("{proven:?}"), before, "{src}");
+    }
+}
+
+/// A loop over a binding initialized with `new Map` / `new Set` and no
+/// annotation walks it by index, unless the program replaces the constructor.
+#[test]
+fn an_unannotated_new_collection_is_walked_by_index() {
+    const LOOPS: [&str; 9] = [
+        "const m = new Map<string, number>(); for (const [k, v] of m) console.log(k, v);",
+        "const m = new Map([['a', 1]]); function f() { for (const [, v] of m) console.log(v); }",
+        "const m = new Map(); const f = () => { for (const v of m.values()) console.log(v); };",
+        "class C { m = new Map<string, number>(); f() { for (const [k] of this.m) console.log(k); } }",
+        "function f() { for (const [k] of m) console.log(k); } const m = new Map();",
+        "let m = new Map(); function f() { for (const e of m.entries()) console.log(e); }",
+        "const m: any = new Map(); for (const k of m.keys()) console.log(k);",
+        "const m = new Set<number>(); for (const v of m) console.log(v);",
+        "const m = new Set([1]); function f() { for (const v of m) console.log(v); }",
+    ];
+    for src in LOOPS {
+        assert_eq!(route_of(src), Route::IndexFastPath, "{src}");
+    }
+    for write in [
+        "class Other {} (globalThis as any).Map = Other;",
+        "Object.defineProperty(globalThis, 'Map', { get() { return Object; } });",
+    ] {
+        for src in &LOOPS[..7] {
+            let src = format!("{src}\n{write}");
+            assert_eq!(
+                route_in(&lower_with(&src, true)),
+                Route::IteratorProtocol,
+                "{src}"
+            );
+        }
+    }
+}
+
+/// That is a hint to the loop and no type: a lookup keeps the route of a value
+/// the whole-program facts prove, and a user's own `Map` is not one.
+#[test]
+fn an_unannotated_new_map_has_no_type() {
+    let src = "const m = new Map<string, number>(); for (const e of m) console.log(e); m.get('a');";
+    let module = lower(src);
+    let ty = module.init.iter().find_map(|s| match s {
+        Stmt::Let { name, ty, .. } if name == "m" => Some(ty),
+        _ => None,
+    });
+    assert_eq!(ty, Some(&Type::Any), "{src}");
+    assert!(!format!("{module:?}").contains("MapGet"), "{src}");
+    for src in [
+        "class Map { *[Symbol.iterator]() { yield 1; } } const m = new Map(); for (const v of m) console.log(v);",
+        "function f(Map: any) { const m = new Map(); for (const v of m) console.log(v); }",
+    ] {
+        assert_ne!(route_of(src), Route::IndexFastPath, "{src}");
+    }
+}
+
+/// The entries of an array and the views of a Map in a private field.
+#[test]
+fn array_entries_and_private_maps_are_walked_by_index() {
+    for src in [
+        "class A { #m = new Map(); f() { for (const v of this.#m.values()) { console.log(v); } } }",
+        "const a: string[] = []; for (const [i, v] of a.entries()) { console.log(i, v); }",
+        "function f(a: number[]) { for (const [, v] of a.entries()) { console.log(v); } }",
+    ] {
+        let hir = format!("{:?}", lower(src));
+        assert!(hir.contains("\"collectionWalkIterator\""), "no walk: {src}");
     }
 }
