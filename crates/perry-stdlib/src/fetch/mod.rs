@@ -221,6 +221,7 @@ pub(crate) fn global_dispatcher_proxy() -> Option<(String, Option<String>)> {
 /// request is built: `Http1Connection::start` would take `expect` as "park the
 /// upload", and drops the framing headers.
 fn forbidden_header_failure(
+    method: &str,
     headers: &[(String, String)],
     body_length: Option<usize>,
 ) -> Option<transport_error::FetchFailure> {
@@ -235,8 +236,14 @@ fn forbidden_header_failure(
                 if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
                     return Some(FetchFailure::invalid_header(name));
                 }
-                // A length that overflows is no body's either.
-                if body_length.is_none_or(|body| value.parse() == Ok(body)) {
+                // A length that overflows is no body's either. A declared 0 is
+                // no length for a method without a payload: the body goes out
+                // chunked. Node never settles the other methods' `fetch` for a
+                // string longer than the declared length; Perry refuses it.
+                let length = value.parse().ok();
+                if body_length.is_none_or(|body| length == Some(body))
+                    || length == Some(0) && !crate::turnloop_client::expects_payload(method)
+                {
                     return None;
                 }
                 FetchFailure::body_length_mismatch()

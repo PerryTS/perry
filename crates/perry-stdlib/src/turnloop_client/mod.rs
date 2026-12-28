@@ -102,7 +102,7 @@ mod blocked_port_tests;
 #[cfg(test)]
 mod streaming_tests;
 
-pub(crate) use exchange::ClientError;
+pub(crate) use exchange::{ClientError, expects_payload};
 
 /// The `turnloop_net` subsystem slot this module registers.
 ///
