@@ -2051,6 +2051,12 @@
       "why": "Integer key of the Back handler in the GC-rooted callback store (callback::register/replace/get); 0 means none. The closure itself lives in that rooted store, never in this atomic."
     },
     {
+      "file": "crates/perry-runtime/src/turnloop_net/transport/accept_retry.rs",
+      "name": "RESERVE",
+      "verdict": "not_a_gc_pointer",
+      "why": "The Unix accept loop owns an optional std::fs::File for /dev/null. Its descriptor is an OS resource and contains no JS values or managed addresses."
+    },
+    {
       "file": "crates/perry-runtime/src/turnloop_net/transport.rs",
       "name": "PLANS",
       "verdict": "not_a_gc_pointer",
