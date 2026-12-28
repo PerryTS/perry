@@ -910,6 +910,10 @@ extern "C" fn node_to_web_chunk_size(
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let chunk = scope.root_nanbox_f64(chunk);
+    // A named read answers nothing for a primitive string.
+    if JSValue::from_bits(chunk.get_nanbox_u64()).is_any_string() {
+        return crate::value::js_value_length_f64(chunk.get_nanbox_f64());
+    }
     if !matches!(chunk.get_nanbox_u64(), TAG_UNDEFINED | TAG_NULL) {
         for key in [
             crate::runtime_state_key!(b"byteLength"),
