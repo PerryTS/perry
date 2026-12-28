@@ -543,11 +543,17 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
         )
     };
     // Where no section can be written for the target ([`section_applies`]),
-    // a recording body stays out of line: its physical frame names it. A
-    // module without a triple is emitted for the host.
+    // a recording body stays out of line: its physical frame names it. So
+    // does every body of a Windows target, from any host: the COFF section
+    // is written, but no linked program has read it yet. A module without a
+    // triple is emitted for the host.
     let triple = module.get_triple();
     let triple = triple.as_str().to_string_lossy();
-    let chains = triple.is_empty() || section_applies(&triple);
+    let chains = if triple.is_empty() {
+        cfg!(not(windows))
+    } else {
+        section_applies(&triple) && crate::codegen::target_os_of(&triple) != Some("windows")
+    };
     let mut not_paying = 0usize;
     for (f, calls) in &sites {
         let stack_maps = chains && carries_chain(*f);

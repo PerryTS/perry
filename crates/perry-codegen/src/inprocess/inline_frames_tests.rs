@@ -56,15 +56,16 @@ define double @caller(double %x) "perry-inline-carrier" {
   ret double %v
 }
 "#;
-    // A target without the section keeps the call; with it, the chain is
-    // recorded as on ELF.
-    let (lines, after) = chains_for(ir, "bsd_frame", "x86_64-unknown-freebsd").unwrap();
-    assert!(lines.is_empty(), "{lines}");
-    assert!(after.contains("call double @body("), "{after}");
-    let (lines, after) = chains_for(ir, "coff_frame", "x86_64-pc-windows-msvc").unwrap();
-    let carried = super::section_applies("x86_64-pc-windows-msvc");
-    assert_eq!(lines.is_empty(), !carried, "{lines}");
-    assert_eq!(after.contains("call double @body("), !carried, "{after}");
+    // A target without the section keeps the call, and so does a Windows
+    // target, whose section no linked program has read.
+    for (name, target) in [
+        ("bsd_frame", "x86_64-unknown-freebsd"),
+        ("coff_frame", "x86_64-pc-windows-msvc"),
+    ] {
+        let (lines, after) = chains_for(ir, name, target).unwrap();
+        assert!(lines.is_empty(), "{target}: {lines}");
+        assert!(after.contains("call double @body("), "{target}: {after}");
+    }
     assert!(!chains_of(ir, "elf_frame").unwrap().0.is_empty());
 }
 
@@ -460,7 +461,15 @@ fn stamped<T>(
             CodeModel::Default,
         )
         .ok_or_else(|| anyhow!("no target machine"))?;
-    module.set_triple(&triple);
+    // A Windows target records no chain ([`prepare`]), so the chains its
+    // section writer is tested with are recorded under an ELF triple; the
+    // unit is emitted for `target_name`.
+    let recorded = if target_name.contains("windows") {
+        TargetTriple::create(LINUX[0])
+    } else {
+        TargetTriple::create(target_name)
+    };
+    module.set_triple(&recorded);
     let inline = || {
         module
             .run_passes(
@@ -474,6 +483,7 @@ fn stamped<T>(
     let prepared = prepare(&module, scopes).expect("an inlinable body");
     inline()?;
     let lines = stamp(&module, &prepared, true)?;
+    module.set_triple(&triple);
     then(&tm, &module, &lines)
 }
 
