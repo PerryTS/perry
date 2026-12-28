@@ -58,7 +58,7 @@ struct Cli {
     )]
     format: OutputFormat,
 
-    /// Show the time and memory of each compile phase (-vv: every step)
+    /// Show more details, such as the time of each compile phase (-vv: every step)
     #[arg(short, long, action = clap::ArgAction::Count, global = true)]
     verbose: u8,
 
