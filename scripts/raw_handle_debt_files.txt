@@ -104,7 +104,6 @@
 2 crates/perry-runtime/src/object/meta_accessors.rs
 3 crates/perry-runtime/src/object/namespace_create.rs
 1 crates/perry-runtime/src/object/native_call_method/object_proto.rs
-4 crates/perry-runtime/src/object/native_call_method/promise_methods.rs  # moved-from: crates/perry-runtime/src/object/native_call_method/primitive_methods.rs
 7 crates/perry-runtime/src/object/native_call_method/string_methods.rs
 19 crates/perry-runtime/src/object/native_module/async_hooks_exports.rs
 1 crates/perry-runtime/src/object/native_module/callable_exports.rs
