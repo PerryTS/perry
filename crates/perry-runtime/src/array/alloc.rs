@@ -704,13 +704,23 @@ unsafe fn js_array_from_arraylike_with_missing(
     if obj.is_null() {
         return js_array_alloc(0);
     }
-    let length_key = crate::string::js_string_from_bytes(b"length".as_ptr(), 6);
-    let length_val = crate::object::js_object_get_field_by_name_f64(obj, length_key);
+    // Every read below can run a getter, so the receiver and the result are
+    // read back from their roots.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let obj_h = scope.root_raw_const_ptr(obj);
+    let length_val = obj_h.with_const_ptr(|obj| {
+        crate::object::js_object_get_field_by_name_f64(
+            obj,
+            crate::string::static_key_atom(b"length"),
+        )
+    });
     // 7.1.20 ToLength( 7.1.4 ToNumber( length ) ): an object `length` runs its
-    // `@@toPrimitive` / `valueOf` / `toString` (the receiver stays rooted).
-    let (length_val, obj) =
-        super::splice_slice::length_operand_across(obj as *const ArrayHeader, length_val);
-    let obj = obj as *const crate::object::ObjectHeader;
+    // `@@toPrimitive` / `valueOf` / `toString`.
+    let length_val = if (length_val.to_bits() & 0x7FFF_0000_0000_0000) < 0x7FF9_0000_0000_0000 {
+        length_val
+    } else {
+        crate::builtins::js_number_coerce(length_val)
+    };
     let length_bits = length_val.to_bits();
     // ToLength coercion: NaN / undefined / non-finite / negative → 0.
     let len = if length_val.is_nan()
@@ -726,37 +736,49 @@ unsafe fn js_array_from_arraylike_with_missing(
     (*arr).length = len;
     clear_array_numeric_layout(arr);
     let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
+    let missing = missing_value.to_bits();
+    for i in 0..len as usize {
+        // GC_STORE_AUDIT(POINTER_FREE): `missing` is the undefined / hole sentinel.
+        ptr::write(elements.add(i) as *mut u64, missing);
+    }
     // `length` was read above and may have run user code, so the proof that no
     // index can be found is taken now. When it holds, `HasProperty(obj, i)` is
     // false for every `i` and no per-index lookup can observe anything.
-    if arraylike_has_no_indexed_properties(obj) {
-        let missing = missing_value.to_bits();
-        for i in 0..len as usize {
-            // GC_STORE_AUDIT(POINTER_FREE): `missing` is the undefined / hole sentinel.
-            ptr::write(elements.add(i) as *mut u64, missing);
-        }
+    if obj_h.with_const_ptr(|obj| arraylike_has_no_indexed_properties(obj)) {
         rebuild_array_layout_exact(arr);
         return arr;
     }
+    let arr_h = scope.root_raw_mut_ptr(arr);
+    let key_h = scope.root_nanbox_f64(missing_value);
+    let receiver = || {
+        obj_h.with_const_ptr(|obj: *const crate::object::ObjectHeader| {
+            crate::value::js_nanbox_pointer(obj as i64)
+        })
+    };
     for i in 0..len {
         let key_str = i.to_string();
         let key = crate::string::js_string_from_bytes(key_str.as_ptr(), key_str.len() as u32);
-        let key_value = f64::from_bits(crate::value::JSValue::string_ptr(key).bits());
-        let obj_value = f64::from_bits(crate::value::JSValue::pointer(obj as *const u8).bits());
+        key_h.set_nanbox_f64(crate::value::js_nanbox_string(key as i64));
         let has_property =
-            crate::value::js_is_truthy(crate::object::js_object_has_property(obj_value, key_value))
-                != 0;
-        let v = if has_property {
-            crate::object::js_object_get_field_by_name_f64(obj, key)
-        } else {
-            missing_value
-        };
-        // GC_STORE_AUDIT(BARRIERED): arraylike element write is immediately recorded via note_array_slot.
-        *elements.add(i as usize) = v;
-        note_array_slot(arr, i as usize, v.to_bits());
+            crate::object::js_object_has_property(receiver(), key_h.get_nanbox_f64());
+        if crate::value::js_is_truthy(has_property) == 0 {
+            continue;
+        }
+        let v = obj_h.with_const_ptr(|obj| {
+            let key = crate::value::js_nanbox_get_pointer(key_h.get_nanbox_f64());
+            crate::object::js_object_get_field_by_name_f64(obj, key as *const crate::StringHeader)
+        });
+        arr_h.with_mut_ptr(|arr: *mut ArrayHeader| {
+            let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
+            // GC_STORE_AUDIT(BARRIERED): arraylike element write is immediately recorded via note_array_slot.
+            *elements.add(i as usize) = v;
+            note_array_slot(arr, i as usize, v.to_bits());
+        });
     }
-    refresh_array_numeric_layout(arr);
-    arr
+    arr_h.with_mut_ptr(|arr: *mut ArrayHeader| {
+        refresh_array_numeric_layout(arr);
+        arr
+    })
 }
 
 #[unsafe(no_mangle)]

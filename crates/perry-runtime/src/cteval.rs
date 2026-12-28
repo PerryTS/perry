@@ -141,9 +141,21 @@ fn verifying() -> bool {
     std::env::var_os("PERRY_CTEVAL_VERIFY").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
-/// Verify mode: (root index, image word) of every attached root, kept by
-/// [`js_cteval_begin`] for the cut.
-static VERIFY: std::sync::Mutex<Option<Vec<(usize, u64)>>> = std::sync::Mutex::new(None);
+crate::perry_thread_local! {
+    /// Only the runner that captured these image words may compare them at its cut.
+    static VERIFY: std::cell::Cell<Option<Vec<(usize, u64)>>> = const { std::cell::Cell::new(None) };
+}
+
+fn scan_verify_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    VERIFY.with(|slot| {
+        if let Some(mut roots) = slot.take() {
+            for (_, word) in &mut roots {
+                visitor.visit_nanbox_u64_slot(word);
+            }
+            slot.set(Some(roots));
+        }
+    });
+}
 
 /// The runner's first call. Verify mode: remembers the image value of every
 /// root whose module is attached, then clears every attach flag, so the inits
@@ -183,7 +195,8 @@ pub unsafe extern "C" fn js_cteval_begin(
         // SAFETY: as above.
         unsafe { std::ptr::write_volatile(f, 0) };
     }
-    *VERIFY.lock().unwrap_or_else(|e| e.into_inner()) = Some(saved);
+    crate::gc::gc_register_mutable_root_scanner_named_once("cteval::verify", scan_verify_roots);
+    VERIFY.with(|slot| slot.set(Some(saved)));
     false
 }
 
@@ -244,24 +257,22 @@ impl Verify {
         let mut out = Vec::new();
         // SAFETY: a live cell (an image cell or one the inits just built).
         unsafe {
-            crate::gc::image_cells::visit_cell_slots_raw(
-                header as *mut crate::gc::GcHeader,
-                &mut |slot, bits, own| {
-                    if own {
-                        out.push((slot.wrapping_sub(header), bits));
-                    }
-                },
-            );
+            crate::gc::image_cells::visit_own_slots(header, |off, bits| out.push((off, bits)));
         }
         out.sort_unstable();
         out
     }
 
     fn cell(&mut self, path: &str, ai: usize, af: usize) {
-        use crate::gc::{GC_HEADER_SIZE, GcHeader};
+        use crate::gc::{GC_HEADER_SIZE, header_from_trusted_user_ptr};
         let (hi, hf) = (ai - GC_HEADER_SIZE, af - GC_HEADER_SIZE);
         // SAFETY: both are cell user addresses (see `word`).
-        let (gi, gf) = unsafe { (&*(hi as *const GcHeader), &*(hf as *const GcHeader)) };
+        let (gi, gf) = unsafe {
+            (
+                &*header_from_trusted_user_ptr(ai as *const u8),
+                &*header_from_trusted_user_ptr(af as *const u8),
+            )
+        };
         // The runtime's own recognizers must read the attached image cell as
         // they read the fresh one: an image cell lives outside the heap, and a
         // recognizer that proves a cell by its allocator would not see it.
@@ -361,7 +372,7 @@ impl Verify {
 /// inits computed again. Exits 72 on a difference; otherwise the program goes
 /// on with the values the inits computed.
 fn verify_cut(addrs: &[*const u64], names: &[(String, String)]) {
-    let Some(saved) = VERIFY.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+    let Some(saved) = VERIFY.with(std::cell::Cell::take) else {
         return;
     };
     let mut v = Verify {

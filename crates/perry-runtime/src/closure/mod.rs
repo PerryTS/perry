@@ -95,7 +95,7 @@ pub(crate) use dispatch::{
     reify_function_method_value, reset_throw_not_callable_counter,
 };
 pub(crate) use dispatch::{
-    call_compiled_body_this, is_primitive_never_callable, native_call_value_this,
+    call_compiled_body_this, call_direct_body, is_primitive_never_callable, native_call_value_this,
 };
 pub use unbox::{
     js_closure_unbox_callee_checked, js_closure_unbox_callee_checked_rebind,

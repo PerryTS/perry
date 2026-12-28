@@ -605,9 +605,13 @@ unsafe fn event_array(
 }
 
 #[cfg(test)]
-static RECORDS_EXAMINED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+per_test_global! {
+    static RECORDS_EXAMINED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+}
 #[cfg(test)]
-static NAMED_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+per_test_global! {
+    static NAMED_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+}
 #[cfg(test)]
 use std::sync::atomic::Ordering::Relaxed;
 

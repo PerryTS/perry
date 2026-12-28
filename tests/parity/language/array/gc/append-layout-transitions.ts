@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0
 // The append guard reads the live receiver after the RHS. Layout changes,
 // string sharing and the element store precede publication of the new length.
 function append(a: any, v: any): any {

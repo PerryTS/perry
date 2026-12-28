@@ -422,7 +422,8 @@ fn map_index_external_bytes_balance_after_growth_clear_delete_and_collection() {
                 }
                 unsafe {
                     let indexes = test_map_index_bytes(map);
-                    assert!(indexes > 0, "fixture must allocate all key indexes");
+                    // Four keys a round: a map of 8 entries or fewer has no index.
+                    assert_eq!(indexes > 0, i >= 2, "round {i}: all key indexes or none");
                     assert_eq!(policy::external_side_live_bytes(), baseline + indexes);
                 }
             }

@@ -553,67 +553,30 @@ unsafe fn positional_entry(
     Some((key_val, value))
 }
 
+/// Copy a primitive string source: its own enumerable properties are its
+/// UTF-16 code units, data properties `0` and up (ECMA-262 10.4.3).
 unsafe fn object_assign_string_source(
     define: bool,
     target: *mut ObjectHeader,
     target_is_array: bool,
     source_f64: f64,
 ) {
-    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    let Some((ptr, blen)) = crate::string::str_bytes_from_jsvalue(source_f64, &mut scratch) else {
-        return;
-    };
-    if ptr.is_null() {
-        return;
-    }
-    let bytes = std::slice::from_raw_parts(ptr, blen as usize);
-    let Ok(s) = std::str::from_utf8(bytes) else {
-        return;
-    };
-    // #7214: SNAPSHOT the source before allocating anything.
-    //
-    // `str_bytes_from_jsvalue` returns a pointer INTO the source
-    // `StringHeader`'s data region for any string past the SSO limit (header
-    // and payload are one contiguous `arena_alloc_gc` block), and its own
-    // safety note says so: "Callers must not hold this pointer past a
-    // subsequent `scratch` modification or a GC cycle that could sweep the
-    // heap-backed `StringHeader`." The loop below holds it across three
-    // allocation points per character.
-    //
-    // MEASURED, because the size argument that makes this survivable is not one
-    // to rely on. An instrumented build rooted both the source and the target
-    // and counted relocations across the loop: on a 26 001-character source,
-    // `src_moves=0 tgt_moves=1` — collections DO happen inside this function
-    // (which is what makes the #7200 target rooting above load-bearing), but
-    // that source could not move because at 26 KB it is over
-    // `LARGE_OBJECT_THRESHOLD_BYTES` and `arena_alloc_gc` births it TENURED in
-    // the non-moving old generation. Shrink it under the threshold and it
-    // becomes a movable nursery string — but then one call allocates too little
-    // to reliably span a collection, and none was observed.
-    //
-    // So the exposure is real and narrow: a source in the band just under
-    // 16 KiB is both movable and long enough to allocate ~32 000 times. There
-    // is NO runtime witness for it and I am not implying otherwise; what there
-    // is, is a documented callee contract this violated and a safety margin
-    // that rests entirely on a tunable constant. One owned copy on a path that
-    // is already O(n) removes the dependence.
-    let owned: String = s.to_string();
-
-    // #7200: three allocations per iteration (`key_ptr`, `value_ptr`, and the
-    // write funnel's interning / keys-array growth) with `target` and `key_ptr`
-    // live across them. The probe above measured `tgt_moves=1`, so the target
-    // half of this is not hypothetical.
+    // A copy: every step below can collect, and a store can run user code.
+    let units = crate::string::code_units(source_f64);
     let scope = crate::gc::RuntimeHandleScope::new();
     let tgt_h = scope.root_raw_mut_ptr(target);
-    for (idx, ch) in owned.chars().enumerate() {
+    if !target_is_array && takes_index_keys(target, units.len(), define) {
+        fill_elements_with_units(&tgt_h, &units, |_| true);
+        return;
+    }
+    for (index, &unit) in units.iter().enumerate() {
         let iter_scope = crate::gc::RuntimeHandleScope::new();
-        let key = idx.to_string();
-        let key_ptr = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
-        let key_h = iter_scope.root_string_ptr(key_ptr);
-        let mut buf = [0u8; 4];
-        let ch_str = ch.encode_utf8(&mut buf);
-        let value_ptr = crate::string::js_string_from_bytes(ch_str.as_ptr(), ch_str.len() as u32);
-        let value_h = iter_scope.root_string_ptr(value_ptr);
+        let value_h = iter_scope.root_nanbox_f64(crate::string::code_unit_value(unit));
+        let key = index.to_string();
+        let key_h = iter_scope.root_string_ptr(crate::string::js_string_from_bytes(
+            key.as_ptr(),
+            key.len() as u32,
+        ));
         tgt_h.with_mut_ptr::<ObjectHeader, _>(|t| {
             key_h.with_const_ptr::<crate::StringHeader, _>(|k| {
                 object_assign_set_string_key(
@@ -621,15 +584,61 @@ unsafe fn object_assign_string_source(
                     t,
                     target_is_array,
                     k,
-                    f64::from_bits(
-                        value_h.with_mut_ptr::<crate::StringHeader, _>(|v| {
-                            JSValue::string_ptr(v).bits()
-                        }),
-                    ),
+                    value_h.get_nanbox_f64(),
                 )
             })
         });
     }
+}
+
+/// Can `target` take `count` new index keys, `0` and up, straight as elements?
+/// It holds no index key, and nothing sees the stores: a definition
+/// (`define`) never asks the prototype, and a [[Set]] finds only a pristine
+/// `Object.prototype` or none.
+unsafe fn takes_index_keys(target: *mut ObjectHeader, count: usize, define: bool) -> bool {
+    use crate::array::plain_elements;
+    if count == 0
+        || count > plain_elements::PLAIN_ELEMENTS_MAX_INDEX as usize
+        || !crate::value::addr_class::try_read_gc_header(target as usize).is_some_and(|header| {
+            crate::gc_type_is_object!(header.obj_type)
+                && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+        })
+        || !plain_elements::admits_store(target, 0)
+        || crate::process::is_process_env_ptr(target as usize)
+    {
+        return false;
+    }
+    define
+        || super::shapes::object_shape_record(target).is_some_and(|record| {
+            match record.proto_id() {
+                super::shapes::PROTO_ID_NULL => true,
+                super::shapes::PROTO_ID_DEFAULT => {
+                    !super::descriptor_state::object_proto_may_intercept_any()
+                }
+                _ => false,
+            }
+        })
+}
+
+/// Give `object`, which can take them ([`takes_index_keys`]), the code units
+/// for whose index `kept` holds as elements.
+unsafe fn fill_elements_with_units(
+    object: &crate::gc::RuntimeHandle<'_>,
+    units: &[u16],
+    kept: impl Fn(usize) -> bool,
+) {
+    use crate::array::plain_elements;
+    object.with_mut_ptr::<ObjectHeader, _>(|o| plain_elements::reserve(o, units.len() as u32));
+    for (index, &unit) in units.iter().enumerate() {
+        if kept(index) {
+            // The string of a unit can collect: take the object after it.
+            let (value, o) =
+                object.across_mut::<ObjectHeader, _>(|| crate::string::code_unit_value(unit));
+            plain_elements::fill(o, index as u32, value);
+        }
+    }
+    let dense = (0..units.len()).take_while(|&index| kept(index)).count();
+    object.with_mut_ptr::<ObjectHeader, _>(|o| plain_elements::filled(o, dense as u32));
 }
 
 /// Whether `[[GetOwnProperty]](key)` of `source` is an enumerable property. A
@@ -717,19 +726,8 @@ pub(super) unsafe fn rest_of_string(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let rest_h = scope.root_raw_mut_ptr(rest);
-    let (_, rest) = rest_h.across_mut::<ObjectHeader, _>(|| {
-        plain_elements::reserve(rest, units.len() as u32);
-        for (index, &unit) in units.iter().enumerate() {
-            if kept(index) {
-                // The string of a unit can collect: take the object after it.
-                let (value, rest) =
-                    rest_h.across_mut::<ObjectHeader, _>(|| crate::string::code_unit_value(unit));
-                plain_elements::fill(rest, index as u32, value);
-            }
-        }
-    });
-    let dense = (0..units.len()).take_while(|&index| kept(index)).count();
-    plain_elements::filled(rest, dense as u32);
+    let (_, rest) =
+        rest_h.across_mut::<ObjectHeader, _>(|| fill_elements_with_units(&rest_h, &units, kept));
     rest
 }
 

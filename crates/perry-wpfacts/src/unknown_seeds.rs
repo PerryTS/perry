@@ -168,10 +168,9 @@ fn emit(capture: bool, s: String) {
 }
 
 /// The solver module of `l` (`gen/glue` for `.../src/gen/glue.rs`).
-fn module(l: Loc) -> &'static str {
-    let f = l.file();
-    let f = f.rsplit_once("perry-wpfacts/src/").map_or(f, |(_, r)| r);
-    f.strip_suffix(".rs").unwrap_or(f)
+fn module(l: Loc) -> std::borrow::Cow<'static, str> {
+    let file = l.file();
+    crate::provenance::short(file.strip_suffix(".rs").unwrap_or(file))
 }
 
 /// A program path, short: from its last `node_modules/` on.

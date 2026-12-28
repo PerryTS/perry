@@ -816,6 +816,9 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
                 let name = crate::error::js_error_get_name(error_ptr);
                 return js_nanbox_string(name as i64);
             }
+            "stack" if !crate::error::js_error_has_builtin_own_property(error_ptr, "stack") => {
+                return f64::from_bits(TAG_UNDEFINED);
+            }
             "stack" => {
                 let stack = crate::error::js_error_get_stack(error_ptr);
                 return js_nanbox_string(stack as i64);

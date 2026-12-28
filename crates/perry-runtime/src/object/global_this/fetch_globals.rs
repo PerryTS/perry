@@ -947,12 +947,14 @@ pub(crate) extern "C" fn global_this_response_thunk(
     } else {
         super::super::global_fetch::call_global_body_init_ptr(body.get_nanbox_f64())
     };
-    super::super::global_fetch::call_global_response_new(
-        body_ptr,
-        status.get_nanbox_f64(),
-        status_text.get_raw_const_ptr(),
-        headers.get_nanbox_f64(),
-    )
+    status_text.with_const_ptr(|text| {
+        super::super::global_fetch::call_global_response_new(
+            body_ptr,
+            status.get_nanbox_f64(),
+            text,
+            headers.get_nanbox_f64(),
+        )
+    })
 }
 
 pub(crate) extern "C" fn global_this_request_thunk(
@@ -1956,12 +1958,14 @@ pub(crate) extern "C" fn global_this_response_json_thunk(
         b"statusText",
     ));
     let headers = global_this_init_headers_handle(init.get_nanbox_f64());
-    super::super::global_fetch::call_global_response_static_json(
-        value.get_nanbox_f64(),
-        status.get_nanbox_f64(),
-        status_text.get_raw_const_ptr(),
-        headers,
-    )
+    status_text.with_const_ptr(|text| {
+        super::super::global_fetch::call_global_response_static_json(
+            value.get_nanbox_f64(),
+            status.get_nanbox_f64(),
+            text,
+            headers,
+        )
+    })
 }
 
 pub(crate) extern "C" fn global_this_response_redirect_thunk(
