@@ -18,7 +18,7 @@ release.
 | Variable | Values | What it does | The same as |
 |---|---|---|---|
 | `PERRY_ALLOW_EVAL` | `1` | Compiles a program that contains `eval`, `new Function` or an `import()` whose module is known only at run time, although `perry.eval = "error"` or `perry.strict` in package.json, or `--strict-dynamic-import`, would stop it; for one build. | `perry.eval` in package.json |
-| `PERRY_ALLOW_UNIMPLEMENTED` | `1` | Compiles calls of Node APIs that Perry lacks as errors at run time, although `--strict-unimplemented` would stop the build. | `perry.unimplemented` in package.json |
+| `PERRY_ALLOW_UNIMPLEMENTED` | `1` | Compiles calls of Node APIs that Perry lacks as errors at run time, although `--strict-unimplemented` would stop the build. | `perry.strict` in package.json |
 | `PERRY_ALLOW_DYNAMIC_STDLIB` | `1` allows, `0` refuses | Decides whether the program may call a standard-library function by a name computed at run time. | `perry.allowDynamicStdlibDispatch` in package.json |
 | `PERRY_ALLOW_PERRY_FEATURES` | `1` allows, `0` refuses | Puts every package on, or takes every package off, the lists of packages that may ship native code or be compiled. | `perry.allow` in package.json |
 | `PERRY_ALLOW_COMPUTED_PROTO_WRITES` | `1` | Lets a write under a key known only at run time change an object's prototype through `__proto__`. | `--allow-computed-proto-writes` |
@@ -71,7 +71,7 @@ release.
 
 | Variable | Values | What it does | The same as |
 |---|---|---|---|
-| `PERRY_CACHE_DIR` | directory (`<project>/.perry-cache`) | Sets where Perry keeps its caches for a project. | `--cache-dir`, `[perry] cacheDir` in perry.toml |
+| `PERRY_CACHE_DIR` | directory (`<project>/node_modules/.cache/perry`) | Sets where Perry keeps its caches for a project. | `--cache-dir`, `[perry] cacheDir` in perry.toml |
 | `PERRY_NO_CACHE` | `1` | Compiles every module again and reads no cache. | `--no-cache` |
 | `PERRY_LIB_CACHE_DIR` | directory (the user's cache folder) | Sets where Perry unpacks its compressed runtime libraries. |  |
 | `PERRY_UNIT_CACHE_MAX_MB` | megabytes | Limits the size of the store of compiled LLVM units. |  |

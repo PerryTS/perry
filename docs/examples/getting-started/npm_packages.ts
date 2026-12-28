@@ -1,5 +1,5 @@
 // demonstrates: importing built-in stdlib npm packages (project-config.md)
-// docs: docs/src/getting-started/project-config.md
+// docs: docs/src/packages/porting.md
 // platforms: macos, linux, windows
 // requires: auto-optimize
 // run: false

@@ -158,7 +158,7 @@ export function relaunch(exePath: string): number;
 // the app's own `fetch()` makes the request. Doing it that way keeps an HTTP
 // stack out of every compiled binary that never checks for an update.
 //
-// See docs/src/cli/app-updates.md.
+// See docs/src/updater/overview.md.
 // ---------------------------------------------------------------------------
 
 /**

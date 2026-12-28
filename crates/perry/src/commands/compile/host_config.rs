@@ -445,7 +445,7 @@ pub(super) fn apply_pkg_and_toml_config(
                 }
                 // perry.fastMath: opt in to LLVM `reassoc` per-instruction
                 // FMF flags on f64 ops. Off by default — Perry produces
-                // bit-exact f64 with Node. See `docs/src/cli/fast-math.md`.
+                // bit-exact f64 with Node. See `docs/src/cli/performance.md`.
                 if let Some(fm) = pkg
                     .get("perry")
                     .and_then(|p| p.get("fastMath"))
@@ -582,7 +582,7 @@ pub(super) fn apply_pkg_and_toml_config(
                     }
                 }
                 // #505: per-package opt-out from the build.rs sandbox.
-                // See docs/src/cli/sandbox-buildrs.md.
+                // See docs/src/cli/security.md.
                 if let Some(arr) = pkg
                     .get("perry")
                     .and_then(|p| p.get("allowUnsandboxedBuild"))
@@ -614,7 +614,7 @@ pub(super) fn apply_pkg_and_toml_config(
                     }
                 }
                 // #504: perry.emitAttest — emit binary attestation
-                // sidecar at compile time. See docs/src/cli/emit-attest.md.
+                // sidecar at compile time. See docs/src/cli/security.md.
                 if let Some(ea) = pkg
                     .get("perry")
                     .and_then(|p| p.get("emitAttest"))
@@ -623,7 +623,7 @@ pub(super) fn apply_pkg_and_toml_config(
                     ctx.emit_attest = ea;
                 }
                 // #506 — emit kernel sandbox profile alongside the
-                // binary. See docs/src/cli/emit-sandbox.md.
+                // binary. See docs/src/cli/security.md.
                 if let Some(es) = pkg
                     .get("perry")
                     .and_then(|p| p.get("emitSandbox"))
