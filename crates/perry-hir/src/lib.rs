@@ -125,6 +125,7 @@ pub use patched_builtins::{
 };
 pub use type_alias_resolve::{AliasDef, AliasTable, resolve_type_aliases_in_module};
 
+pub mod collection_items;
 mod iterator_record;
 mod statement_lists;
 

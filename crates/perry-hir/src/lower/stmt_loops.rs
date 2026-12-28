@@ -1158,6 +1158,11 @@ pub(super) fn lower_stmt_for_of_inner(
         mutable: false,
         init: Some(arr_expr),
     });
+    let collection_types = if needs_runtime_iterator {
+        crate::lower::collection_binding_types(ctx, for_of_stmt)
+    } else {
+        Vec::new()
+    };
     // IMPORTANT: Define iteration variables BEFORE lowering the body
     // so the body can reference them
     let item_id = ctx.fresh_local();
@@ -1217,6 +1222,7 @@ pub(super) fn lower_stmt_for_of_inner(
         ast::ForHead::Pat(_) => Vec::new(),
         _ => return Err(anyhow!("Unsupported for-of left-hand side")),
     };
+    ctx.type_collection_bindings(result_id, &var_ids, collection_types);
     // `for (const x of …) { x = 1; }` → TypeError.
     ctx.mark_head_immutable(&for_of_stmt.left, &var_ids);
 

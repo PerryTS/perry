@@ -248,6 +248,7 @@ pub(super) fn run(
     for (path, module) in ctx.native_modules.iter_mut() {
         let locals = super::super::program_facts::trunc_locals(&program_facts, path);
         perry_hir::trunc_writes::wrap_trunc_writes(module, &locals);
+        perry_hir::collection_items::untrust_items(module);
     }
     // The optional-feature scan read each pair as its intrinsic arm
     // (`feature_detect::detect_program_optional_feature_usage`); a module

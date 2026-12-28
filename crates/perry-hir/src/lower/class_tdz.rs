@@ -35,9 +35,9 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use crate::statement_lists::each_list;
 use crate::destructuring::var_decl::class_expr_value_key;
 use crate::ir::*;
+use crate::statement_lists::each_list;
 use crate::tdz_check;
 use crate::types::{FuncId, LocalId, Type};
 use crate::walker::walk_expr_children_mut;
