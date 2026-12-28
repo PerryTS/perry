@@ -842,7 +842,12 @@ fn lower_instance_method_call(
                 let claimed = ctx.block().icmp_ne(I32, &selected, "0");
                 crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
                 let lookup = crate::expr::method_site::emit_method_site_lookup_unless(
-                    ctx, property, &recv, &method_id, &claimed,
+                    ctx,
+                    property,
+                    &recv,
+                    &method_id,
+                    &[],
+                    &claimed,
                 );
                 let value = lookup.value.clone();
                 let any_arg_collects = crate::rooting::any_operand_may_collect(ctx, args.iter());
@@ -1617,7 +1622,12 @@ fn lower_instance_method_call(
                     let claimed = ctx.block().icmp_ne(I32, &selected, "0");
                     crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
                     let lookup = crate::expr::method_site::emit_method_site_lookup_unless(
-                        ctx, property, &recv, &method_id, &claimed,
+                        ctx,
+                        property,
+                        &recv,
+                        &method_id,
+                        &[],
+                        &claimed,
                     );
                     let value = lookup.value.clone();
                     let value_root = roots.adopt_emitted(

@@ -301,14 +301,70 @@ pub(crate) fn set_member(base: f64, name: &str, value: f64) {
 /// R-INTERP-NS: the callee word names `callee` for the call, so a
 /// write-acting built-in knows the interpreter called it directly.
 pub(crate) fn call_function(callee: f64, this: f64, args: &[f64]) -> f64 {
-    crate::dyn_eval_hooks::with_interp_callee(callee, || unsafe {
-        crate::closure::native_call_value_this(
-            callee,
-            crate::closure::JsThis::from_f64(this),
-            args.as_ptr(),
-            args.len(),
-        )
-    })
+    let (named, receiver) = named_callee(callee, this, args);
+    let mode = match receiver {
+        Some(_) => crate::dyn_eval_hooks::ADDS_ONLY,
+        None => 0,
+    };
+    let call = || {
+        crate::dyn_eval_hooks::with_interp_callee(named, mode, || unsafe {
+            crate::closure::native_call_value_this(
+                callee,
+                crate::closure::JsThis::from_f64(this),
+                args.as_ptr(),
+                args.len(),
+            )
+        })
+    };
+    // A built-in handed its receiver explicitly may write to it
+    // (`Array.prototype.push.call(o, v)`).
+    match receiver {
+        Some(receiver) if crate::builtin_write_guard::is_builtin_function(named) => {
+            // SAFETY: an operand of the live call.
+            let holder = unsafe { crate::object::builtin_proto::interp_protected_holder(receiver) };
+            crate::dyn_eval_hooks::interp_write_scope(
+                crate::dyn_eval_hooks::holder_in_mode(holder, mode),
+                call,
+            )
+        }
+        _ => call(),
+    }
+}
+
+/// The function a call of `callee` calls for the interpreter, and the receiver
+/// it is handed explicitly: `f` for `f.call(r, ..)`, `f.apply(r, ..)`,
+/// `Reflect.apply(f, r, ..)` and `f.bind(r)(..)`, else `callee`.
+fn named_callee(callee: f64, this: f64, args: &[f64]) -> (f64, Option<f64>) {
+    let plain = (callee, None);
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let bits = callee.to_bits();
+    if bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
+        return plain;
+    }
+    let addr = (bits & crate::value::POINTER_MASK) as usize;
+    if !crate::closure::is_closure_ptr(addr) {
+        return plain;
+    }
+    let closure = addr as *mut crate::closure::ClosureHeader;
+    let Some(info) = crate::closure::closure_info(closure) else {
+        return plain;
+    };
+    if crate::object::is_reflect_apply_code(info.code) {
+        return (
+            args.first().copied().unwrap_or(callee),
+            Some(args.get(1).copied().unwrap_or(undefined)),
+        );
+    }
+    if std::ptr::eq(info.code, crate::closure::BOUND_FUNCTION_FUNC_PTR) {
+        // SAFETY: every bound layout starts with the target and the receiver.
+        let slots = unsafe { crate::closure::closure_capture_slots_mut(closure) };
+        let (target, receiver) = unsafe { (*slots, *slots.add(1)) };
+        return (f64::from_bits(target), Some(f64::from_bits(receiver)));
+    }
+    match crate::object::function_prototype_intrinsic_of(info.code) {
+        Some("call" | "apply") => (this, Some(args.first().copied().unwrap_or(undefined))),
+        _ => plain,
+    }
 }
 
 /// Method call `base.name(args…)` — the generic dispatch tower compiled code

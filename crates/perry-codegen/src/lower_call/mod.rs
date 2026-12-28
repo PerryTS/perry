@@ -41,6 +41,9 @@ pub(crate) mod birth_lanes;
 #[cfg(test)]
 mod birth_lanes_tests;
 pub(crate) mod buffer_intrinsic;
+mod buffer_numeric;
+#[cfg(test)]
+mod buffer_numeric_tests;
 mod builtin;
 mod builtin_table_gate;
 mod capture_writeback;

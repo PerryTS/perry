@@ -1362,12 +1362,16 @@ fn promise_species_constructor(receiver: f64, method_owner: f64) -> f64 {
     use crate::value::{TAG_NULL, TAG_UNDEFINED};
 
     // Step 1: Get(receiver, "constructor") — getter throws → propagate via longjmp.
-    let c = unsafe {
-        crate::value::js_dynamic_object_get_property(
-            receiver,
-            b"constructor".as_ptr() as *const i8,
-            11,
-        )
+    let c = match crate::object::field_get_set::runtime_read_site::object_receiver(receiver) {
+        // SAFETY: a live ordinary object (a subclass instance).
+        Some(obj) => unsafe { crate::runtime_state_key!(b"constructor").read_object(obj) },
+        None => unsafe {
+            crate::value::js_dynamic_object_get_property(
+                receiver,
+                b"constructor".as_ptr() as *const i8,
+                11,
+            )
+        },
     };
 
     // Step 2: undefined → use intrinsic %Promise%.
@@ -1769,6 +1773,22 @@ pub(crate) extern "C" fn promise_prototype_then_thunk(
     );
     let c_h = scope.root_nanbox_f64(c);
 
+    then_with_constructor(
+        promise_h.get_nanbox_f64(),
+        on_fulfilled_h.get_nanbox_f64(),
+        on_rejected_h.get_nanbox_f64(),
+        c_h.get_nanbox_f64(),
+    )
+}
+
+/// `Promise.prototype.then` past its SpeciesConstructor step: the reactions
+/// of the native `promise`, with a derived promise made by `c`.
+fn then_with_constructor(promise: f64, on_fulfilled: f64, on_rejected: f64, c: f64) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let promise_h = scope.root_nanbox_f64(promise);
+    let on_fulfilled_h = scope.root_nanbox_f64(on_fulfilled);
+    let on_rejected_h = scope.root_nanbox_f64(on_rejected);
+    let c_h = scope.root_nanbox_f64(c);
     if standalone_default_capability(c_h.get_nanbox_f64()) {
         // Fast path: native then.
         let promise =
@@ -1791,6 +1811,85 @@ pub(crate) extern "C" fn promise_prototype_then_thunk(
         cap.reject,
         cap.promise,
     )
+}
+
+/// How the thenable job calls the intrinsic `then` of a Promise subclass
+/// instance, whose result nobody receives.
+pub(super) enum AdoptThen {
+    /// The derived promise is not made: making it runs no code of the program
+    /// and no async hook reports it. The value is the instance's native promise.
+    Direct(f64),
+    /// The whole algorithm from its SpeciesConstructor answer on: the native
+    /// promise and the constructor.
+    With(f64, f64),
+}
+
+/// The reads of `then_action.call(thenable, ...)` when that is
+/// %Promise.prototype.then% on a subclass instance: `constructor` and its
+/// `@@species`, once each and in order (either can throw). `None`, having read
+/// nothing, for every other call.
+pub(super) fn adopt_subclass_instance(thenable: f64, then_action: f64) -> Option<AdoptThen> {
+    let backing = super::subclass::subclass_backing_promise(thenable)?;
+    let then = crate::value::JSValue::from_bits(then_action.to_bits());
+    if !then.is_pointer()
+        || crate::closure::closure_info(then.as_pointer())?.code
+            != promise_prototype_then_thunk as *const u8
+        || crate::async_hook_slots::promise_hooks_active()
+        || crate::v8::promise_hooks_active()
+    {
+        return None;
+    }
+    #[cfg(feature = "native-host-objects")]
+    if crate::gc::host_active() {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let backing = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(backing as i64));
+    let c = scope.root_nanbox_f64(promise_species_constructor(thenable, then_action));
+    let direct = standalone_default_capability(c.get_nanbox_f64())
+        || crate::object::default_derived_constructor::constructs_only_promise(c.get_nanbox_f64());
+    Some(if direct {
+        AdoptThen::Direct(backing.get_nanbox_f64())
+    } else {
+        AdoptThen::With(backing.get_nanbox_f64(), c.get_nanbox_f64())
+    })
+}
+
+impl AdoptThen {
+    pub(super) fn root(self, scope: &crate::gc::RuntimeHandleScope) -> RootedAdoptThen<'_> {
+        let (promise, constructor) = match self {
+            AdoptThen::Direct(promise) => (promise, None),
+            AdoptThen::With(promise, c) => (promise, Some(scope.root_nanbox_f64(c))),
+        };
+        RootedAdoptThen {
+            promise: scope.root_nanbox_f64(promise),
+            constructor,
+        }
+    }
+}
+
+/// An [`AdoptThen`] held across the birth of the job's resolving functions.
+pub(super) struct RootedAdoptThen<'scope> {
+    promise: crate::gc::RuntimeHandle<'scope>,
+    constructor: Option<crate::gc::RuntimeHandle<'scope>>,
+}
+
+impl RootedAdoptThen<'_> {
+    pub(super) fn run(&self, on_fulfilled: f64, on_rejected: f64) {
+        let promise = self.promise.get_nanbox_f64();
+        match &self.constructor {
+            Some(c) => {
+                then_with_constructor(promise, on_fulfilled, on_rejected, c.get_nanbox_f64());
+            }
+            None => {
+                js_promise_then(
+                    crate::value::js_nanbox_get_pointer(promise) as *mut Promise,
+                    arg_to_closure(on_fulfilled),
+                    arg_to_closure(on_rejected),
+                );
+            }
+        }
+    }
 }
 
 pub(crate) extern "C" fn promise_prototype_catch_thunk(
