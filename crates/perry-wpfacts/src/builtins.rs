@@ -144,7 +144,9 @@ pub use members::Family;
 use members::Mem;
 pub(crate) use members::{ns_ctor_lacks, realm_parent_constructor};
 pub use methods::*;
-pub(crate) use methods::{accessor_callable, accessor_receiver, annexb_define, proto_native};
+pub(crate) use methods::{
+    accessor_callable, accessor_receiver, add_locked_proto, annexb_define, proto_native,
+};
 use namespace_calls::dispatch::error_tok;
 pub(crate) use namespace_calls::dispatch::is_extensible_ops;
 pub use namespace_calls::dispatch::{

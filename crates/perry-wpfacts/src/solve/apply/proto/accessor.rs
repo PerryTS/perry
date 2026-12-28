@@ -129,7 +129,7 @@ impl Model {
                     // value; on a holder other than a program object or
                     // prototype (`num_class_holder`) it is one under a
                     // computed key, as before the rule.
-                    let key = match num_class && !self.num_class_holder(t) {
+                    let mut key = match num_class && !self.num_class_holder(t) {
                         true => star,
                         false => key,
                     };
@@ -189,7 +189,14 @@ impl Model {
                         if let (Some(dg), Some(saved)) = (self.diagnostic.as_mut(), saved) {
                             dg.cause_node = saved;
                         }
-                        continue;
+                        // On an intrinsic prototype a lookup that reaches it
+                        // runs the function with its receiver (10.1.8.1
+                        // step 8, 10.1.9.2 step 7), as a known one's: the
+                        // install goes on below. Any other holder is the
+                        // program's and left with the sink above.
+                        if !self.is_chain_proto(t) {
+                            continue;
+                        }
                     }
                     if t == TOP {
                         self.top_accessor(key);
@@ -260,7 +267,17 @@ impl Model {
                             ks.push(star);
                             self.note_proto_key_defined(t, star);
                         }
-                        continue;
+                        // The lookups that reach an intrinsic prototype run
+                        // it with their receiver, whose fields it may write:
+                        // under every key, or, where the runtime takes no
+                        // new key and no other member is replaceable (DEC
+                        // 250), under `constructor` alone.
+                        if !self.is_chain_proto(t) {
+                            continue;
+                        }
+                        if builtins::add_locked_proto(self, t) {
+                            key = self.atom("constructor");
+                        }
                     }
                     if !self.accessors.contains_key(&(t, key)) {
                         builtins::note_global_holder(self, t);
