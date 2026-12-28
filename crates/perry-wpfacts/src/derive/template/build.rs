@@ -3,7 +3,6 @@ use super::*;
 pub(in crate::derive) fn template_facts(
     writes: &crate::owner_writes::OwnerWrites<'_>,
     tm: TmplId,
-    global: &Option<String>,
     objproto_hard: &Option<String>,
     star: Atom,
 ) -> TemplateFacts {
@@ -74,7 +73,8 @@ pub(in crate::derive) fn template_facts(
     // `Object.prototype` only, an accessor under any key there stands under
     // `constructor` (the one key a program may define on it): only an open
     // miss, or a [[Set]]-born `constructor`, reaches it.
-    let chain_miss = if plain_chain(m, tm) {
+    let plain = plain_chain(m, tm);
+    let chain_miss = if plain {
         tpl.chain_miss_open
             || set_born
                 && tpl
@@ -113,15 +113,23 @@ pub(in crate::derive) fn template_facts(
                 .get_or_insert_with(|| format!("prototype {} escapes: {r}", m.tok_name(p)));
         }
         if let Some(ks) = m.accessor_keys.get(&p) {
-            let unreached = Some(p) == objproto_tok && !chain_miss;
-            accessor_keys.extend(ks.iter().copied().filter(|&k| !(unreached && k == star)));
+            // E23: an accessor on `Object.prototype` runs for a [[Get]] or
+            // [[Set]] of its own key that no object before it answers
+            // (10.1.8.1, 10.1.9.2): never on a template without a chain
+            // miss, and on a plain chain not under a key the runtime
+            // refuses to define there (`object_final_read`).
+            let objproto = Some(p) == objproto_tok;
+            accessor_keys.extend(ks.iter().copied().filter(|&k| {
+                !objproto
+                    || chain_miss
+                        && (k == star
+                            || !plain
+                            || !crate::builtins::object_final_read(&m.atoms[k as usize]))
+            }));
         }
     }
     if let Some(r) = objproto_hard {
         chain_problem.get_or_insert_with(|| format!("Object.prototype {r}"));
-    }
-    if let Some(r) = global {
-        chain_problem.get_or_insert_with(|| r.clone());
     }
     // This obligation affects every receiver sharing the chain, even when
     // a site's own token has not escaped (DEC220).
@@ -145,7 +153,6 @@ pub(in crate::derive) fn template_facts(
     if let Some(r) = native_root(m, tm) {
         chain_problem.get_or_insert(r);
     }
-    let escape = global.clone().or(escape);
     if chain_problem.is_none() {
         chain_problem = rule_m_problem(m, tm, &ts);
     }

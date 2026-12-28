@@ -3462,9 +3462,6 @@ pub struct Model {
     /// (`builtin_token_created`).
     pub native_descriptor_uses: FxHashMap<Tok, Vec<(Key, [NodeId; 3])>>,
     pub own_copies: FxHashMap<Tok, Vec<NodeId>>,
-    /// An accessor was installed on `Object.prototype` while solving: every
-    /// lookup in the program may run it. Kills every fact (derive).
-    pub objproto_accessor: bool,
     /// R-FREEZE-OBJPROTO: a freeze, seal or preventExtensions may reach
     /// `Object.prototype` (the first such mark and its reason). It writes no
     /// value and adds or removes no key (SetIntegrityLevel, ECMA-262 7.3.15),

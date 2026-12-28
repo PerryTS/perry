@@ -283,17 +283,19 @@ impl Model {
                     }
                     let objproto = matches!(self.toks[t as usize], TokKind::ObjectProto);
                     if objproto {
-                        // Every lookup reaches Object.prototype: rather than
-                        // replay them all, the derivation turns every fact
-                        // off (an accessor on Object.prototype is E23).
-                        if self.explain && !self.objproto_accessor {
+                        // E23: the lookups of this key that reached
+                        // Object.prototype run it (`accessor_installed`
+                        // replays them), and no other lookup does (10.1.8.1
+                        // OrdinaryGet, 10.1.9.2 OrdinarySet): `reshape`
+                        // revoked what the key shadowed, the derivation
+                        // judges it by key (`template_facts`).
+                        if self.explain {
                             eprintln!(
                                 "perry: wpfacts explain: E23 accessor {} on Object.prototype key {}",
                                 self.tok_name(f),
                                 self.atoms[key as usize]
                             );
                         }
-                        self.note_objproto_accessor();
                         // `ObjectProto` stands for every built-in prototype:
                         // the lookups of a primitive (`prim_load`) and of an
                         // unknown value (⊤) end there too, and no walk runs
@@ -308,7 +310,7 @@ impl Model {
                         let r = self.reason("accessor on an object the runtime reads");
                         self.escape(f, r);
                     }
-                    self.accessor_installed(t, key, f, setter, !objproto);
+                    self.accessor_installed(t, key, f, setter, true);
                 }
             }
             _ => unreachable!(),

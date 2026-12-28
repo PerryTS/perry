@@ -14,12 +14,12 @@
 //! same key value.
 //!
 //! The store made `k` own. `o` is extensible and its chain is
-//! `Object.prototype`, on which no program accessor runs where facts are
-//! claimed: no key can be added there and its members cannot be redefined
-//! (DEC 250), `constructor` aside, and an accessor the program installs on
-//! `Object.prototype` (`defineProperty`, `__defineSetter__`) is E23, which
-//! turns every fact off. So no setter intercepts the store or sees `o` as
-//! `this`; an inherited non-writable data property makes a strict store
+//! `Object.prototype`: no key can be added there and its members cannot be
+//! redefined (DEC 250), `constructor` aside. An accessor the program
+//! installs under it (`defineProperty`, `__defineSetter__`, E23) is met by
+//! the store's and the read's own chain walks (`accessor_walk`): its setter
+//! runs and the read gives its getter's result. No other setter intercepts
+//! the store or sees `o` as `this`; an inherited non-writable data property makes a strict store
 //! throw, so the read is not reached. A computed store under `__proto__`
 //! would re-prototype `o`: a computed key of unknown string never names
 //! it (owner rule 10-27), as for every computed store of the solve. An

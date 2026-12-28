@@ -330,24 +330,18 @@ fn a_store_into_top_writes_no_locked_native_member() {
     }
 }
 
-/// E23: an accessor on `Object.prototype` is a program-wide kill, but not
-/// of a final read (DEC 250): `Array.prototype.indexOf` is an image member
+/// E23: an accessor on `Object.prototype` reaches the lookups of its key
+/// only: `P` never looks one up, so it keeps its facts. `Array.prototype.indexOf` is an image member
 /// the runtime lock never lets be replaced, and the lookup finds it before
 /// `Object.prototype`, so the accessor changes no `a.indexOf`. An add on
 /// `Object.prototype` (`zz`) is refused (the define throws a TypeError);
 /// `constructor` is exempt from the lock and the accessor is installed.
 #[test]
 fn an_object_prototype_accessor_is_no_native_member() {
-    for (define, kill) in [
-        ("", false),
-        (
-            r#"Object.defineProperty(Object.prototype, "zz", { get() { return 1; } });"#,
-            true,
-        ),
-        (
-            r#"Object.defineProperty(Object.prototype, "constructor", { get() { return 1; } });"#,
-            true,
-        ),
+    for define in [
+        "",
+        r#"Object.defineProperty(Object.prototype, "zz", { get() { return 1; } });"#,
+        r#"Object.defineProperty(Object.prototype, "constructor", { get() { return 1; } });"#,
     ] {
         let pf = one(&format!(
             r#"
@@ -360,11 +354,8 @@ fn an_object_prototype_accessor_is_no_native_member() {
         ));
         let v = verdicts_in(&pf, 0, "indexOf", true);
         assert!(native(&v), "{define}: {v:?}");
-        let e = tmpl(&pf, "P").escape.clone();
-        assert_eq!(e.is_some(), kill, "{define}: {e:?}");
-        if kill {
-            assert!(e.unwrap().contains("E23"), "{define}");
-        }
+        let p = tmpl(&pf, "P");
+        assert!(p.escape.is_none() && p.fixed_layout, "{define}: {p:?}");
     }
 }
 
