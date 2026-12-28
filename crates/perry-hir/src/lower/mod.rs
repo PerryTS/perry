@@ -229,6 +229,8 @@ pub(crate) use crate::lower_patterns::*;
 pub(crate) use crate::lower_types::*;
 
 #[cfg(test)]
+mod builtin_alias_dead_zone_tests;
+#[cfg(test)]
 mod builtin_proto_alias_tests;
 #[cfg(test)]
 mod bun_sql_tests;
