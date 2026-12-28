@@ -302,17 +302,6 @@ impl ProtoWords {
         }
     }
 
-    fn for_each_word(&mut self, mut f: impl FnMut(*mut u64)) {
-        for pages in &mut self.bands {
-            for page in pages.iter_mut().flatten() {
-                for word in page.words.iter_mut() {
-                    if crate::value::JSValue::from_bits(*word).is_pointer() {
-                        f(word);
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// R-PROTO-STATIC: this agent keeps its compiled class identity words in the
@@ -515,23 +504,6 @@ pub(crate) fn scan_shape_prototype_words_mut(visitor: &mut crate::gc::RuntimeRoo
                 }
             });
         }
-    } else if visitor.is_metadata_rewrite_phase() {
-        unsafe {
-            crate::object::layout_probe::chain_glue::for_each_node_word(|slot| {
-                visitor.visit_nanbox_u64_slot(&mut *slot);
-            });
-        }
-        let mut young = Vec::new();
-        words.for_each_word(|slot| {
-            // SAFETY: a stable word of this agent's pages.
-            unsafe {
-                visitor.visit_nanbox_u64_slot(&mut *slot);
-                if bits_minor_collectible(*slot) {
-                    young.push(slot);
-                }
-            }
-        });
-        words.young = young;
     }
 }
 

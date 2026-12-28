@@ -635,7 +635,7 @@ fn promoted_shape_entry_leaves_young_log_and_remains_in_major_walk() {
     assert_eq!(walk("shapes.families+indices").kept, 0);
 
     let valid = build_valid_pointer_set();
-    let mut visitor = RuntimeRootVisitor::for_rewrite(&valid);
+    let mut visitor = RuntimeRootVisitor::for_mark(&valid);
     crate::object::shapes::scan_shape_table_rekey_mut(&mut visitor);
     let row = walk("shapes.families+indices");
     assert!(

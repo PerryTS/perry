@@ -288,17 +288,3 @@ impl Ephemerons {
     }
 }
 
-/// Currency only, just like WEAK_HOLDERS. This queue is GC work, never a
-/// strong owner: the map's meta edge is the sole source of storage liveness.
-pub(crate) fn scan_ephemeron_seeds_roots_mut(visitor: &mut RuntimeRootVisitor<'_>) {
-    if !visitor.is_metadata_rewrite_phase() {
-        return;
-    }
-    EPHEMERON_SEEDS.with(|seeds| {
-        for table in seeds.borrow_mut().iter_mut() {
-            let mut address = *table as usize;
-            visitor.visit_metadata_usize_slot(&mut address);
-            *table = address as *mut WeakStorage;
-        }
-    });
-}

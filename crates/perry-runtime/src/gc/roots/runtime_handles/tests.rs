@@ -214,7 +214,6 @@ fn late_scope_drop_resolves_os_tls_without_retaining_its_address() {
 fn native_argument_cells_are_marked_and_rewritten_in_place() {
     let nursery = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let valid = build_valid_pointer_set();
-    let destination = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     let cell = std::cell::UnsafeCell::new(f64::from_bits(POINTER_TAG | nursery as u64));
     let before = RuntimeHandleScope::active_len_for_tests();
     let scope = RuntimeHandleScope::new();
@@ -223,15 +222,9 @@ fn native_argument_cells_are_marked_and_rewritten_in_place() {
     let header = unsafe { header_from_user_ptr(nursery) as *mut GcHeader };
     unsafe {
         assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
-        set_forwarding_address(header, destination);
     }
-    scan_runtime_handle_roots_mut(&mut RuntimeRootVisitor::for_rewrite(&valid));
-    let expected = POINTER_TAG | destination as u64;
-    assert_eq!(
-        unsafe { (*cell.get()).to_bits() },
-        expected,
-        "the native constructor/replacer buffer must receive the collector rewrite"
-    );
+    let expected = POINTER_TAG | nursery as u64;
+    assert_eq!(unsafe { (*cell.get()).to_bits() }, expected);
     assert_eq!(root.get_nanbox_u64(), expected);
     root.set_nanbox_u64(43.0f64.to_bits());
     assert_eq!(unsafe { *cell.get() }, 43.0);

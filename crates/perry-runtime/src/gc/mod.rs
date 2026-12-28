@@ -99,14 +99,6 @@ pub use roots::*;
 use runtime_root_table::install_runtime_root_scanners_through;
 mod full_trace;
 pub(crate) use full_trace::*;
-#[cfg(test)]
-/// Rewrite runtime-handle roots only; this deliberately does not rewrite the
-/// installed `INLINE_TRAP`, whose scanner is exercised separately.
-pub(crate) fn test_rewrite_runtime_handles_for_forwarded_objects() {
-    let valid_ptrs = build_valid_pointer_set();
-    let mut visitor = RuntimeRootVisitor::for_rewrite(&valid_ptrs);
-    scan_runtime_handle_roots_mut(&mut visitor);
-}
 /// #7148: the census of conservative-scan fallbacks and the precise-safepoint
 /// drains that replace them. Declared next to `roots` because
 /// `ManualGcScanGuard` is what records into it.

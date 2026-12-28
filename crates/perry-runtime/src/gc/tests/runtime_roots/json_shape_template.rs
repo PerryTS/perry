@@ -280,19 +280,9 @@ fn stringify_shape_cache_keys_array_is_marked_and_rewritten() {
     crate::json::scan_parse_roots_mut(&mut RuntimeRootVisitor::for_mark(&valid_ptrs));
     assert_marked_user_ptr(keys_arr as usize, "shape-cache keys array");
 
-    // REWRITE. Marking alone is not enough: an un-rewritten cache hands out a
-    // pre-move address forever, which is the whole failure.
-    let moved = unsafe {
-        let to = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_ARRAY);
-        set_forwarding_address(header_from_user_ptr(keys_arr as *const u8), to);
-        to as usize
-    };
-    crate::json::scan_parse_roots_mut(&mut RuntimeRootVisitor::for_rewrite(&valid_ptrs));
     assert_eq!(
         crate::json::test_stringify_shape_cache_keys(),
-        vec![moved],
-        "scan_parse_roots_mut must rewrite SHAPE_CACHE's keys_array through \
-         the forwarding address"
+        vec![keys_arr as usize]
     );
 
     crate::json::test_clear_parse_roots();
@@ -316,14 +306,8 @@ fn stringify_open_objects_are_marked_and_rewritten() {
     crate::json::scan_parse_roots_mut(&mut RuntimeRootVisitor::for_mark(&valid_ptrs));
     assert_marked_user_ptr(open, "open object");
 
-    let moved = unsafe {
-        let to = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_ARRAY);
-        set_forwarding_address(header_from_user_ptr(open as *const u8), to);
-        to as usize
-    };
-    crate::json::scan_parse_roots_mut(&mut RuntimeRootVisitor::for_rewrite(&valid_ptrs));
     let entry = crate::json::STRINGIFY_STACK.with(|stack| stack.borrow_mut().pop());
-    assert_eq!(entry, Some(moved));
+    assert_eq!(entry, Some(open));
 }
 
 /// Formatting alone must root the stringify cache, even without a parser.

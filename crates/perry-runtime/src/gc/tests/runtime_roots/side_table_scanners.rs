@@ -44,37 +44,6 @@ fn test_class_side_table_scanner_marks_values_but_not_function_keys() {
     clear_mark_seeds();
 }
 
-#[test]
-fn test_runtime_root_visitor_rewrites_raw_pointer_slots() {
-    // `nursery_user` is live across the `arena_alloc_gc_old` call below.
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid_ptrs = build_valid_pointer_set();
-    let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    unsafe {
-        set_forwarding_address(
-            header_from_user_ptr(nursery_user) as *mut GcHeader,
-            old_user,
-        );
-    }
-
-    let mut mut_ptr = nursery_user;
-    let mut const_ptr = nursery_user as *const u8;
-    let mut usize_slot = nursery_user as usize;
-    let mut i64_slot = nursery_user as i64;
-
-    let mut visitor = RuntimeRootVisitor::for_rewrite(&valid_ptrs);
-    visitor.visit_raw_mut_ptr_slot(&mut mut_ptr);
-    visitor.visit_raw_const_ptr_slot(&mut const_ptr);
-    visitor.visit_usize_slot(&mut usize_slot);
-    visitor.visit_i64_slot(&mut i64_slot);
-
-    assert_eq!(mut_ptr, old_user);
-    assert_eq!(const_ptr, old_user as *const u8);
-    assert_eq!(usize_slot, old_user as usize);
-    assert_eq!(i64_slot, old_user as i64);
-}
-
 /// Issue #1790: the class static-inheritance side-tables
 /// (`CLASS_PROTOTYPE_OBJECTS`, `CLASS_PARENT_CLOSURES`) store the heap parent
 /// as a raw `usize`. `scan_class_inheritance_roots_mut` must (a) MARK each
@@ -106,8 +75,6 @@ fn test_class_inheritance_side_table_roots_mark_and_rewrite() {
     let proto_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let closure_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let valid_ptrs = build_valid_pointer_set();
-    let proto_old = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let closure_old = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     let proto_hdr = unsafe { header_from_user_ptr(proto_user) as *mut GcHeader };
     let closure_hdr = unsafe { header_from_user_ptr(closure_user) as *mut GcHeader };
 
@@ -129,83 +96,12 @@ fn test_class_inheritance_side_table_roots_mark_and_rewrite() {
         );
     }
 
-    // Simulate evacuation, then run the rewrite phase: the stored raw pointers
-    // follow the forwarding address.
-    unsafe {
-        set_forwarding_address(proto_hdr, proto_old);
-        set_forwarding_address(closure_hdr, closure_old);
-    }
-    scan_class_inheritance_roots_mut(&mut RuntimeRootVisitor::for_rewrite(&valid_ptrs));
-
-    assert_eq!(
-        test_class_prototype_object_root(PROTO_CID),
-        proto_old as usize,
-        "CLASS_PROTOTYPE_OBJECTS parent must be rewritten to the evacuated address"
-    );
-    assert_eq!(
-        test_class_parent_closure_root(CLOSURE_CID),
-        closure_old as usize,
-        "CLASS_PARENT_CLOSURES parent must be rewritten to the evacuated address"
-    );
+    assert_eq!(test_class_prototype_object_root(PROTO_CID), proto_user as usize);
+    assert_eq!(test_class_parent_closure_root(CLOSURE_CID), closure_user as usize);
 
     test_clear_class_inheritance_roots(PROTO_CID, CLOSURE_CID);
     clear_marks();
     clear_mark_seeds();
-}
-
-#[test]
-fn test_runtime_root_visitor_rewrites_cell_and_atomic_slots() {
-    // `nursery_user` is live across the `arena_alloc_gc_old` call below.
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid_ptrs = build_valid_pointer_set();
-    let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    unsafe {
-        set_forwarding_address(
-            header_from_user_ptr(nursery_user) as *mut GcHeader,
-            old_user,
-        );
-    }
-
-    let cell = Cell::new(f64::from_bits(
-        POINTER_TAG | (nursery_user as u64 & POINTER_MASK),
-    ));
-    let atomic = std::sync::atomic::AtomicPtr::new(nursery_user);
-    let atomic_i64 = std::sync::atomic::AtomicI64::new(nursery_user as i64);
-    let atomic_nanbox_u64 =
-        std::sync::atomic::AtomicU64::new(POINTER_TAG | (nursery_user as u64 & POINTER_MASK));
-
-    let mut visitor = RuntimeRootVisitor::for_rewrite(&valid_ptrs);
-    visitor.visit_cell_f64_slot(&cell);
-    visitor.visit_atomic_nanbox_u64_slot(
-        &atomic_nanbox_u64,
-        std::sync::atomic::Ordering::Acquire,
-        std::sync::atomic::Ordering::Release,
-    );
-    visitor.visit_atomic_raw_mut_ptr_slot(
-        &atomic,
-        std::sync::atomic::Ordering::Acquire,
-        std::sync::atomic::Ordering::Release,
-    );
-    visitor.visit_atomic_i64_slot(
-        &atomic_i64,
-        std::sync::atomic::Ordering::Acquire,
-        std::sync::atomic::Ordering::Release,
-    );
-
-    assert_eq!(
-        cell.get().to_bits(),
-        POINTER_TAG | (old_user as u64 & POINTER_MASK)
-    );
-    assert_eq!(
-        atomic_nanbox_u64.load(std::sync::atomic::Ordering::Acquire),
-        POINTER_TAG | (old_user as u64 & POINTER_MASK)
-    );
-    assert_eq!(atomic.load(std::sync::atomic::Ordering::Acquire), old_user);
-    assert_eq!(
-        atomic_i64.load(std::sync::atomic::Ordering::Acquire),
-        old_user as i64
-    );
 }
 
 #[test]
@@ -214,11 +110,7 @@ fn test_runtime_root_visitor_rewrites_metadata_without_marking() {
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let valid_ptrs = build_valid_pointer_set();
-    let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     let nursery_hdr = unsafe { header_from_user_ptr(nursery_user) as *mut GcHeader };
-    unsafe {
-        set_forwarding_address(nursery_hdr, old_user);
-    }
 
     let mut metadata = nursery_user as usize;
     RuntimeRootVisitor::for_mark(&valid_ptrs).visit_metadata_usize_slot(&mut metadata);
@@ -229,9 +121,7 @@ fn test_runtime_root_visitor_rewrites_metadata_without_marking() {
             "metadata-only slots must not become roots"
         );
     }
-
-    RuntimeRootVisitor::for_rewrite(&valid_ptrs).visit_metadata_usize_slot(&mut metadata);
-    assert_eq!(metadata, old_user as usize);
+    assert_eq!(metadata, nursery_user as usize);
 }
 
 #[test]

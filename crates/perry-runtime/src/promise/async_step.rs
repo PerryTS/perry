@@ -1916,34 +1916,6 @@ mod tests {
         crate::gc::set_forwarding_address(header, destination);
     }
 
-    extern "C" fn relocating_step(
-        _closure: *const crate::closure::ClosureHeader,
-        _this: crate::closure::JsThis,
-        _value: f64,
-        _is_error: f64,
-    ) -> f64 {
-        let [captured_from, captured_to, previous_from, previous_to, step_from, step_to, rejected] =
-            RELOCATION_CASE.with(|case| case.get());
-        unsafe {
-            forward(captured_from as *mut u8, captured_to as *mut u8);
-            forward(previous_from as *mut u8, previous_to as *mut u8);
-            forward(step_from as *mut u8, step_to as *mut u8);
-        }
-
-        crate::gc::test_rewrite_runtime_handles_for_forwarded_objects();
-
-        // The real promise-root scanner rewrites the currently installed trap
-        // during a copying collection. Only the saved `prev` value is outside
-        // that scanner, which is the lifetime this test isolates.
-        INLINE_TRAP.with(|slot| {
-            let mut active = slot.get();
-            active.trap_next = captured_to as *mut Promise;
-            slot.set(active);
-        });
-
-        crate::value::js_nanbox_pointer(rejected as i64)
-    }
-
     struct TrapGuard {
         original_trap: InlineTrap,
         forwarded_sources: [(*mut u8, usize); 3],
@@ -1965,93 +1937,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn resumed_step_rereads_captured_and_saved_trap_roots_after_relocation() {
-        unsafe {
-            let captured_from = js_promise_new();
-            let captured_to = copy_promise_to_old(captured_from);
-            let previous_from = js_promise_new();
-            let previous_to = copy_promise_to_old(previous_from);
-            let previous_step_from =
-                crate::closure::js_closure_alloc(crate::fn_info!(relocating_step, 2), 0);
-            let previous_step_to = copy_closure_to_old(previous_step_from);
-            let rejected = js_promise_rejected(73.0);
-
-            let step = crate::closure::js_closure_alloc(crate::fn_info!(relocating_step, 2), 0);
-            let thunk =
-                crate::closure::js_closure_alloc(crate::fn_info!(async_step_fulfill_thunk, 1), 4);
-            crate::closure::closure_set_capture_ref(thunk, 0, step as i64);
-            crate::closure::closure_set_capture_ref(thunk, 1, captured_from as i64);
-            crate::closure::closure_set_capture_word(thunk, 2, 0);
-            crate::closure::js_closure_set_capture_f64(thunk, 3, 0.0);
-
-            let original = INLINE_TRAP.with(|slot| {
-                let original = slot.get();
-                slot.set(InlineTrap {
-                    trap_next: previous_from,
-                    current_step: previous_step_from as usize,
-                    box_activation: std::ptr::null_mut(),
-                });
-                original
-            });
-            let forwarded_sources = [
-                captured_from as *mut u8,
-                previous_from as *mut u8,
-                previous_step_from as *mut u8,
-            ];
-            let forwarded_sources_with_words = forwarded_sources.map(|source| {
-                let first_word = source.cast::<usize>().read();
-                (source, first_word)
-            });
-            let guard = TrapGuard {
-                original_trap: original,
-                forwarded_sources: forwarded_sources_with_words,
-            };
-            RELOCATION_CASE.with(|case| {
-                case.set([
-                    captured_from as usize,
-                    captured_to as usize,
-                    previous_from as usize,
-                    previous_to as usize,
-                    previous_step_from as usize,
-                    previous_step_to as usize,
-                    rejected as usize,
-                ])
-            });
-
-            async_step_fulfill_thunk(thunk, crate::closure::plain_call_receiver(), 41.0);
-
-            assert_eq!(
-                (*captured_to).state,
-                PromiseState::Rejected,
-                "rejection forwarding must target the relocated activation promise"
-            );
-            let restored = INLINE_TRAP.with(|slot| slot.get());
-            assert_eq!(
-                restored.trap_next, previous_to,
-                "the restored trap promise must use its relocated address"
-            );
-            assert_eq!(
-                restored.current_step, previous_step_to as usize,
-                "the restored step closure must use its relocated address"
-            );
-
-            drop(guard);
-            for (source, first_word) in forwarded_sources_with_words {
-                assert_eq!(
-                    source.cast::<usize>().read(),
-                    first_word,
-                    "test teardown must restore the source object's first payload word"
-                );
-                let header = source.sub(crate::gc::GC_HEADER_SIZE) as *mut crate::gc::GcHeader;
-                assert_eq!(
-                    (*header).gc_flags & crate::gc::GC_FLAG_FORWARDED,
-                    0,
-                    "test teardown must clear the synthetic forwarding flag"
-                );
-            }
-        }
-    }
 }
 
 // Exact current runtime endpoints and their real allocation capture layouts.

@@ -27,7 +27,6 @@ mod json_shape_template;
 mod json_tape_owned;
 mod native_module_name;
 mod object_create_birth;
-mod old_defrag_contract;
 #[cfg(feature = "regex-engine")]
 mod perex_construction;
 #[cfg(feature = "regex-engine")]
@@ -330,57 +329,16 @@ fn test_forwarding_pointer_value_is_8_bytes_at_user_offset_zero() {
 fn test_runtime_root_visitor_marks_and_rewrites_nanbox_slot() {
     let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let valid_ptrs = build_valid_pointer_set();
-    let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
     let nursery_hdr = unsafe { header_from_user_ptr(nursery_user) as *mut GcHeader };
-    unsafe {
-        set_forwarding_address(nursery_hdr, old_user);
-    }
 
     let mut slot = f64::from_bits(POINTER_TAG | (nursery_user as u64 & POINTER_MASK));
     RuntimeRootVisitor::for_mark(&valid_ptrs).visit_nanbox_f64_slot(&mut slot);
     unsafe {
         assert_ne!(u8::from(crate::gc::mark_state::is_marked(nursery_hdr)), 0);
     }
-
-    RuntimeRootVisitor::for_rewrite(&valid_ptrs).visit_nanbox_f64_slot(&mut slot);
     assert_eq!(
         slot.to_bits(),
-        POINTER_TAG | (old_user as u64 & POINTER_MASK)
-    );
-}
-
-#[test]
-fn test_prototype_resolution_stack_rewrites_owner_for_gc_reentry() {
-    let here = crate::exception::frame_mark();
-    let nursery_owner = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let valid_ptrs = build_valid_pointer_set();
-    let relocated_owner = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    unsafe {
-        set_forwarding_address(
-            header_from_user_ptr(nursery_owner) as *mut GcHeader,
-            relocated_owner,
-        );
-    }
-
-    assert!(
-        crate::object::prototype_chain::test_resolution_stack_enter_and_forget(
-            nursery_owner as usize,
-            here,
-        )
-    );
-    crate::object::prototype_chain::scan_prototype_resolution_stack_roots_mut(
-        &mut RuntimeRootVisitor::for_rewrite(&valid_ptrs),
-    );
-    let reentry_was_blocked =
-        !crate::object::prototype_chain::test_resolution_stack_enter_and_forget(
-            relocated_owner as usize,
-            here,
-        );
-    crate::object::prototype_chain::resolution_stack_unwind_to(here + 1);
-
-    assert!(
-        reentry_was_blocked,
-        "a post-GC reentrant lookup must match the rewritten active-owner slot"
+        POINTER_TAG | (nursery_user as u64 & POINTER_MASK)
     );
 }
 

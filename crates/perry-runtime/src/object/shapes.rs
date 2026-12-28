@@ -6639,11 +6639,10 @@ fn scan_shape_table_keys_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     let mut inner = table.inner.borrow_mut();
     let carrier_notes = SHAPE_CARRIER_YOUNG_KEYS.with(|log| log.borrow_mut().take_sorted());
     inner.young_keys.extend(carrier_notes);
-    let rewrite_phase = visitor.is_metadata_rewrite_phase();
     // #9754: a minor-scoped pass visits only the young-logged keys addresses;
     // the full walk below retains and updates the writer-maintained log.
     if visitor.young_scope() {
-        scan_shape_table_young(visitor, table, &mut inner, rewrite_phase);
+        scan_shape_table_young(visitor, table, &mut inner);
         return;
     }
     // Writers already name every minor candidate. Keep that log through a
@@ -6661,7 +6660,6 @@ fn scan_shape_table_keys_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     }
     let table_len = (inner.owned_families.len() + inner.owned_indices.len()) as u64;
     let mut moved_families: Vec<(u64, u64)> = Vec::new();
-    let mut dead_descriptor_ids: Vec<(LayoutWord, u64)> = Vec::new();
     // The shared slab view is scoped to the probe loop: retirement below
     // takes the slab mutably, and nothing after the loop may still hold it.
     let slab = table.slab();
@@ -6705,13 +6703,6 @@ fn scan_shape_table_keys_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
         } else {
             visitor.visit_metadata_usize_slot(&mut addr)
         };
-        // Validate the POST-visit address. A stale shape key can follow the
-        // forwarding record of the non-array tenant that recycled its address;
-        // checking only an unmoved old address misses that case.
-        if rewrite_phase && shape_keys_address_is_recycled(addr) {
-            dead_descriptor_ids.extend(ids.as_slice().iter().map(|&id| (id, indexed)));
-            continue;
-        }
         if moved {
             for &id in ids.as_slice() {
                 if let Some(record) = slab.handle_record_ptr(id) {
@@ -6726,48 +6717,11 @@ fn scan_shape_table_keys_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
             moved_families.push((indexed, addr as u64));
         }
     }
-    for (id, indexed) in dead_descriptor_ids {
-        remove_descriptor_indexed_under(&mut inner, id, indexed);
-    }
     scan_list_families_full(visitor, table);
     for (old, new) in moved_families {
         move_shape_family(table, &mut inner, old, new);
         if new != 0 {
             relogged.push(new);
-        }
-    }
-
-    if rewrite_phase && !inner.owned_indices.is_empty() {
-        let moved: Vec<(usize, usize)> = inner
-            .owned_indices
-            .keys()
-            .filter_map(|&keys_id| {
-                let mut addr = keys_id;
-                visitor.visit_metadata_usize_slot(&mut addr);
-                (addr != keys_id).then_some((keys_id, addr))
-            })
-            .collect();
-        for (old, new) in moved {
-            if let Some(shape) = inner.owned_indices.remove(&old) {
-                inner.owned_indices.insert(new, shape);
-                relogged.push(new as u64);
-            }
-        }
-        // Drop indices entries whose keys-array address was recycled: the
-        // forwarding record at the old address points to a DIFFERENT object
-        // (not a keys array), so `visit_metadata_usize_slot` either rekeyed
-        // it to the wrong address (caught above by the type mismatch on the
-        // new address) or returned false because the forwarding walk could
-        // not classify the address. Either way the keys array is dead; remove
-        // the stale entry so property lookups don't resolve the wrong shape.
-        let recycled: Vec<usize> = inner
-            .owned_indices
-            .keys()
-            .filter(|&&keys_id| shape_keys_address_is_recycled(keys_id))
-            .copied()
-            .collect();
-        for old in recycled {
-            inner.owned_indices.remove(&old);
         }
     }
 
@@ -6945,7 +6899,6 @@ fn scan_shape_table_young(
     visitor: &mut crate::gc::RuntimeRootVisitor<'_>,
     table: &ShapeTable,
     inner: &mut ShapeTableInner,
-    rewrite_phase: bool,
 ) {
     let table_len = (inner.owned_families.len() + inner.owned_indices.len()) as u64;
     #[cfg(any(debug_assertions, test))]
@@ -6969,7 +6922,7 @@ fn scan_shape_table_young(
                 continue;
             }
             visited += 1;
-            let post = scan_shape_keys_address(visitor, table, inner, rewrite_phase, keys);
+            let post = scan_shape_keys_address(visitor, table, inner, keys);
             relog_or_retire_shape_keys(table, inner, &mut kept, post);
             // The family moves in the MARK pass (a carrier's `visit_usize_slot`
             // copies the keys array) while the slot index is re-keyed only in
@@ -7002,7 +6955,6 @@ fn scan_shape_keys_address(
     visitor: &mut crate::gc::RuntimeRootVisitor<'_>,
     table: &ShapeTable,
     inner: &mut ShapeTableInner,
-    rewrite_phase: bool,
     indexed: u64,
 ) -> u64 {
     if shape_keys_address_left_heap(indexed) {
@@ -7038,39 +6990,20 @@ fn scan_shape_keys_address(
                 } else {
                     visitor.visit_metadata_usize_slot(&mut addr)
                 };
-                if rewrite_phase && shape_keys_address_is_recycled(addr) {
-                    for id in ids {
-                        remove_descriptor_indexed_under(inner, id, indexed);
-                    }
-                } else {
-                    if moved {
-                        for &id in &ids {
-                            if let Some(record) = slab.handle_record_ptr(id) {
-                                // SAFETY: live slab record, single-threaded agent;
-                                // the store is idempotent (see the full walk).
-                                unsafe { (*record).keys = addr as u64 };
-                            }
+                if moved {
+                    for &id in &ids {
+                        if let Some(record) = slab.handle_record_ptr(id) {
+                            // SAFETY: live slab record, single-threaded agent;
+                            // the store is idempotent (see the full walk).
+                            unsafe { (*record).keys = addr as u64 };
                         }
                     }
-                    if addr as u64 != indexed {
-                        move_shape_family(table, inner, indexed, addr as u64);
-                        post = addr as u64;
-                    }
+                }
+                if addr as u64 != indexed {
+                    move_shape_family(table, inner, indexed, addr as u64);
+                    post = addr as u64;
                 }
             }
-        }
-    }
-    if rewrite_phase && inner.owned_indices.contains_key(&(indexed as usize)) {
-        let mut addr = indexed as usize;
-        visitor.visit_metadata_usize_slot(&mut addr);
-        if addr != indexed as usize {
-            if let Some(shape) = inner.owned_indices.remove(&(indexed as usize)) {
-                inner.owned_indices.insert(addr, shape);
-            }
-            post = addr as u64;
-        }
-        if shape_keys_address_is_recycled(addr) {
-            inner.owned_indices.remove(&addr);
         }
     }
     post

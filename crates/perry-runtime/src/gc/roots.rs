@@ -951,9 +951,6 @@ pub(super) enum RuntimeRootVisitMode<'a> {
     Mark {
         valid_ptrs: &'a ValidPointerSet,
     },
-    Rewrite {
-        valid_ptrs: &'a ValidPointerSet,
-    },
     Copy {
         mark: &'a mut dyn FnMut(f64),
     },
@@ -996,14 +993,6 @@ impl<'a> RuntimeRootVisitor<'a> {
             mode: RuntimeRootVisitMode::Mark { valid_ptrs },
             root_source_stats: None,
             young_scope: minor_only,
-        }
-    }
-
-    pub(crate) fn for_rewrite(valid_ptrs: &'a ValidPointerSet) -> Self {
-        Self {
-            mode: RuntimeRootVisitMode::Rewrite { valid_ptrs },
-            root_source_stats: None,
-            young_scope: false,
         }
     }
 
@@ -1060,93 +1049,47 @@ impl<'a> RuntimeRootVisitor<'a> {
     }
 
     #[inline]
-    pub(super) fn record_source_rewrite(&mut self) {
-        if let Some(stats) = self.root_source_stats {
-            unsafe {
-                (*stats).record_rewrite();
-            }
-        }
-    }
-
-    /// True during post-move fixup/verification passes where
-    /// metadata-only pointer keys can be rewritten without making those
-    /// keys roots.
-    pub fn is_metadata_rewrite_phase(&self) -> bool {
-        matches!(&self.mode, RuntimeRootVisitMode::Rewrite { .. })
-    }
-
-    #[inline]
-    pub(super) fn visit_nanbox_bits(&mut self, bits: u64) -> Option<u64> {
+    pub(super) fn visit_nanbox_bits(&mut self, bits: u64) {
         match &mut self.mode {
             RuntimeRootVisitMode::Mark { valid_ptrs } => {
                 mark_precise_root(PreciseRoot::JSValue(bits), valid_ptrs);
-                None
             }
-            // The collector forwards nothing: no slot is ever rewritten.
-            RuntimeRootVisitMode::Rewrite { .. } => None,
             RuntimeRootVisitMode::Copy { mark } => {
                 (*mark)(f64::from_bits(bits));
-                None
             }
         }
     }
 
     #[inline]
-    pub(super) fn visit_tagged_raw_addr(&mut self, addr: usize, copy_tag: u64) -> Option<usize> {
+    pub(super) fn visit_tagged_raw_addr(&mut self, addr: usize, copy_tag: u64) {
         if addr == 0 {
-            return None;
+            return;
         }
         match &mut self.mode {
             RuntimeRootVisitMode::Mark { valid_ptrs } => {
                 mark_precise_root(PreciseRoot::GcPointer(addr), valid_ptrs);
-                None
             }
-            // The collector forwards nothing: no slot is ever rewritten.
-            RuntimeRootVisitMode::Rewrite { .. } => None,
             RuntimeRootVisitMode::Copy { mark } => {
                 (*mark)(f64::from_bits(copy_tag | (addr as u64 & POINTER_MASK)));
-                None
             }
-        }
-    }
-
-    #[inline]
-    pub(super) fn visit_metadata_raw_addr(&mut self, addr: usize) -> Option<usize> {
-        if addr == 0 {
-            return None;
-        }
-        match &mut self.mode {
-            // The collector forwards nothing: no slot is ever rewritten.
-            RuntimeRootVisitMode::Rewrite { .. } => None,
-            RuntimeRootVisitMode::Mark { .. } | RuntimeRootVisitMode::Copy { .. } => None,
         }
     }
 
     /// Visit a mutable NaN-boxed JSValue stored as `f64`.
-    /// Returns true when rewrite mode changed the slot.
+    /// Nothing moves: the slot is never changed and the answer is false.
     pub fn visit_nanbox_f64_slot(&mut self, slot: &mut f64) -> bool {
         let bits = slot.to_bits();
         self.record_source_scan_bits(bits);
-        if let Some(new_bits) = self.visit_nanbox_bits(bits) {
-            *slot = f64::from_bits(new_bits);
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_nanbox_bits(bits);
+        false
     }
 
     /// Visit a mutable NaN-boxed JSValue stored as `u64` bits.
-    /// Returns true when rewrite mode changed the slot.
+    /// Nothing moves: the slot is never changed and the answer is false.
     pub fn visit_nanbox_u64_slot(&mut self, slot: &mut u64) -> bool {
         self.record_source_scan_bits(*slot);
-        if let Some(new_bits) = self.visit_nanbox_bits(*slot) {
-            *slot = new_bits;
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_nanbox_bits(*slot);
+        false
     }
 
     /// Visit an atomic root slot containing NaN-boxed JSValue bits.
@@ -1154,112 +1097,72 @@ impl<'a> RuntimeRootVisitor<'a> {
         &mut self,
         slot: &std::sync::atomic::AtomicU64,
         load_ordering: std::sync::atomic::Ordering,
-        store_ordering: std::sync::atomic::Ordering,
+        _store_ordering: std::sync::atomic::Ordering,
     ) -> bool {
         let current = slot.load(load_ordering);
         self.record_source_scan_bits(current);
-        if let Some(new_bits) = self.visit_nanbox_bits(current) {
-            slot.store(new_bits, atomic_store_ordering(store_ordering));
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_nanbox_bits(current);
+        false
     }
 
     /// Visit a raw `f64` slot address when the owner cannot hand out a
     /// Rust `&mut f64` (for example `static mut` storage).
     ///
     /// # Safety
-    /// `slot` must be valid for a read and, in rewrite mode, a write.
+    /// `slot` must be valid for a read.
     pub unsafe fn visit_nanbox_f64_raw_slot(&mut self, slot: *mut f64) -> bool {
         if slot.is_null() {
             return false;
         }
         let bits = (*slot).to_bits();
         self.record_source_scan_bits(bits);
-        if let Some(new_bits) = self.visit_nanbox_bits(bits) {
-            *slot = f64::from_bits(new_bits);
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_nanbox_bits(bits);
+        false
     }
 
     /// Visit a `Cell<f64>` that stores a NaN-boxed JSValue.
     pub fn visit_cell_f64_slot(&mut self, slot: &Cell<f64>) -> bool {
         let bits = slot.get().to_bits();
         self.record_source_scan_bits(bits);
-        if let Some(new_bits) = self.visit_nanbox_bits(bits) {
-            slot.set(f64::from_bits(new_bits));
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_nanbox_bits(bits);
+        false
     }
 
     /// Visit a root slot that stores a raw mutable heap pointer.
     pub fn visit_raw_mut_ptr_slot<T>(&mut self, slot: &mut *mut T) -> bool {
         self.record_source_scan_addr(*slot as usize);
-        if let Some(new_addr) = self.visit_tagged_raw_addr(*slot as usize, POINTER_TAG) {
-            *slot = new_addr as *mut T;
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_tagged_raw_addr(*slot as usize, POINTER_TAG);
+        false
     }
 
     /// Visit a root slot that stores a raw const heap pointer.
     pub fn visit_raw_const_ptr_slot<T>(&mut self, slot: &mut *const T) -> bool {
         self.record_source_scan_addr(*slot as usize);
-        if let Some(new_addr) = self.visit_tagged_raw_addr(*slot as usize, POINTER_TAG) {
-            *slot = new_addr as *const T;
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_tagged_raw_addr(*slot as usize, POINTER_TAG);
+        false
     }
 
     /// Visit a raw const heap pointer slot, using a specific NaN-box tag
     /// when the visitor is running in compatibility copy mode.
     pub fn visit_tagged_raw_const_ptr_slot<T>(&mut self, slot: &mut *const T, tag: u64) -> bool {
         self.record_source_scan_addr(*slot as usize);
-        if let Some(new_addr) = self.visit_tagged_raw_addr(*slot as usize, tag) {
-            *slot = new_addr as *const T;
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_tagged_raw_addr(*slot as usize, tag);
+        false
     }
 
     /// Visit a root slot that stores a raw heap pointer as `usize`.
     pub fn visit_usize_slot(&mut self, slot: &mut usize) -> bool {
         self.record_source_scan_addr(*slot);
-        if let Some(new_addr) = self.visit_tagged_raw_addr(*slot, POINTER_TAG) {
-            *slot = new_addr;
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_tagged_raw_addr(*slot, POINTER_TAG);
+        false
     }
 
     /// Visit a raw heap pointer stored as `usize`, using a specific
     /// NaN-box tag when the visitor is running in compatibility copy mode.
     pub fn visit_tagged_usize_slot(&mut self, slot: &mut usize, tag: u64) -> bool {
         self.record_source_scan_addr(*slot);
-        if let Some(new_addr) = self.visit_tagged_raw_addr(*slot, tag) {
-            *slot = new_addr;
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_tagged_raw_addr(*slot, tag);
+        false
     }
 
     /// Visit a root slot that stores a raw heap pointer as `i64`.
@@ -1268,31 +1171,21 @@ impl<'a> RuntimeRootVisitor<'a> {
         if *slot <= 0 {
             return false;
         }
-        if let Some(new_addr) = self.visit_tagged_raw_addr(*slot as usize, POINTER_TAG) {
-            *slot = new_addr as i64;
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_tagged_raw_addr(*slot as usize, POINTER_TAG);
+        false
     }
 
     /// Visit a raw `usize` slot address.
     ///
     /// # Safety
-    /// `slot` must be valid for a read and, in rewrite mode, a write.
+    /// `slot` must be valid for a read.
     pub unsafe fn visit_usize_raw_slot(&mut self, slot: *mut usize) -> bool {
         if slot.is_null() {
             return false;
         }
         self.record_source_scan_addr(*slot);
-        if let Some(new_addr) = self.visit_tagged_raw_addr(*slot, POINTER_TAG) {
-            *slot = new_addr;
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_tagged_raw_addr(*slot, POINTER_TAG);
+        false
     }
 
     /// Visit an atomic raw pointer root slot.
@@ -1300,17 +1193,12 @@ impl<'a> RuntimeRootVisitor<'a> {
         &mut self,
         slot: &std::sync::atomic::AtomicPtr<T>,
         load_ordering: std::sync::atomic::Ordering,
-        store_ordering: std::sync::atomic::Ordering,
+        _store_ordering: std::sync::atomic::Ordering,
     ) -> bool {
         let current = slot.load(load_ordering);
         self.record_source_scan_addr(current as usize);
-        if let Some(new_addr) = self.visit_tagged_raw_addr(current as usize, POINTER_TAG) {
-            slot.store(new_addr as *mut T, atomic_store_ordering(store_ordering));
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_tagged_raw_addr(current as usize, POINTER_TAG);
+        false
     }
 
     /// Visit an atomic `i64` root slot containing a raw heap pointer.
@@ -1318,81 +1206,31 @@ impl<'a> RuntimeRootVisitor<'a> {
         &mut self,
         slot: &std::sync::atomic::AtomicI64,
         load_ordering: std::sync::atomic::Ordering,
-        store_ordering: std::sync::atomic::Ordering,
+        _store_ordering: std::sync::atomic::Ordering,
     ) -> bool {
         let current = slot.load(load_ordering);
         self.record_source_scan_addr(if current > 0 { current as usize } else { 0 });
         if current <= 0 {
             return false;
         }
-        if let Some(new_addr) = self.visit_tagged_raw_addr(current as usize, POINTER_TAG) {
-            slot.store(new_addr as i64, atomic_store_ordering(store_ordering));
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
+        self.visit_tagged_raw_addr(current as usize, POINTER_TAG);
+        false
     }
 
-    /// Visit a metadata-only raw heap pointer key. The value is rewritten
-    /// if forwarded, but it is not marked as a root. Mark/copy modes emit
-    /// nothing; post-copy rewrite only follows forwarding pointers that
-    /// already exist.
-    pub fn visit_metadata_usize_slot(&mut self, slot: &mut usize) -> bool {
-        if let Some(new_addr) = self.visit_metadata_raw_addr(*slot) {
-            *slot = new_addr;
-            true
-        } else {
-            false
-        }
+    /// Visit a metadata-only raw heap pointer key: it is not a root and, as
+    /// nothing moves, it is never changed. Always false.
+    pub fn visit_metadata_usize_slot(&mut self, _slot: &mut usize) -> bool {
+        false
     }
 
     /// Visit a metadata-only raw heap pointer key stored as `i64`.
-    pub fn visit_metadata_i64_slot(&mut self, slot: &mut i64) -> bool {
-        if *slot <= 0 {
-            return false;
-        }
-        if let Some(new_addr) = self.visit_metadata_raw_addr(*slot as usize) {
-            *slot = new_addr as i64;
-            true
-        } else {
-            false
-        }
+    pub fn visit_metadata_i64_slot(&mut self, _slot: &mut i64) -> bool {
+        false
     }
 
-    /// Visit a metadata-only NaN-boxed heap pointer.
-    ///
-    /// Unlike `visit_nanbox_f64_slot`, this repairs an address only during a
-    /// rewrite pass and never marks the referent. It is used by weak identity
-    /// side tables whose entries are pruned by the referent's finalizer.
-    pub fn visit_metadata_nanbox_f64_slot(&mut self, slot: &mut f64) -> bool {
-        let bits = slot.to_bits();
-        let tag = bits & TAG_MASK;
-        if !matches!(tag, POINTER_TAG | STRING_TAG | BIGINT_TAG) {
-            return false;
-        }
-        let addr = (bits & POINTER_MASK) as usize;
-        if let Some(new_addr) = self.visit_metadata_raw_addr(addr) {
-            *slot = f64::from_bits(tag | (new_addr as u64 & POINTER_MASK));
-            true
-        } else {
-            false
-        }
-    }
-}
-
-#[inline]
-pub(super) fn atomic_store_ordering(
-    ordering: std::sync::atomic::Ordering,
-) -> std::sync::atomic::Ordering {
-    match ordering {
-        std::sync::atomic::Ordering::Relaxed => std::sync::atomic::Ordering::Relaxed,
-        std::sync::atomic::Ordering::Acquire | std::sync::atomic::Ordering::Release => {
-            std::sync::atomic::Ordering::Release
-        }
-        std::sync::atomic::Ordering::AcqRel => std::sync::atomic::Ordering::Release,
-        std::sync::atomic::Ordering::SeqCst => std::sync::atomic::Ordering::SeqCst,
-        _ => std::sync::atomic::Ordering::SeqCst,
+    /// Visit a metadata-only NaN-boxed heap pointer: never marked, never changed.
+    pub fn visit_metadata_nanbox_f64_slot(&mut self, _slot: &mut f64) -> bool {
+        false
     }
 }
 

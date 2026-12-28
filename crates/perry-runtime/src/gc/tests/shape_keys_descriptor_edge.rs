@@ -501,33 +501,6 @@ fn dead_owner_prune_rejects_a_non_forwarded_non_array_tenant() {
     shapes::test_clear_shape_table();
 }
 
-#[test]
-fn metadata_rewrite_validates_the_post_visit_non_array_address() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    shapes::test_clear_shape_table();
-
-    let from = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_CLOSURE) as usize;
-    let valid_ptrs = build_valid_pointer_set();
-    let to = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_CLOSURE) as usize;
-    let from_header = unsafe { header_from_user_ptr(from as *const u8) as *mut GcHeader };
-    unsafe { set_forwarding_address(from_header, to as *mut u8) };
-    shapes::test_seed_shape_entry(from);
-
-    shapes::scan_shape_table_rekey_mut(&mut RuntimeRootVisitor::for_rewrite(&valid_ptrs));
-
-    unsafe { (*from_header).gc_flags &= !GC_FLAG_FORWARDED };
-    assert!(
-        !shapes::test_shape_entry_exists(from) && !shapes::test_shape_entry_exists(to),
-        "the index must be dropped instead of following a closure's forwarding record"
-    );
-    assert!(
-        shapes::test_shape_id_for_keys(from).is_none()
-            && shapes::test_shape_id_for_keys(to).is_none(),
-        "the descriptor must validate the rewritten address before publishing it"
-    );
-    shapes::test_clear_shape_table();
-}
-
 fn collect_synchronous_full_trace() {
     let _ =
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));

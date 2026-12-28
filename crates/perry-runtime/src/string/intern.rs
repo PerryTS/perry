@@ -1518,7 +1518,7 @@ pub unsafe extern "C" fn js_string_register_property_atom(key: *const StringHead
 /// address alive for aliases in the agent's immutable layout probes.
 pub(crate) fn scan_property_atoms(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     #[cfg(feature = "external-gc")]
-    if crate::gc::host_active() && !visitor.is_metadata_rewrite_phase() {
+    if crate::gc::host_active() {
         let _ = ATOMS.try_with(|t| unsafe {
             for entry in (*t.get()).slots.iter_mut() {
                 if entry.native_program_root {
@@ -1526,35 +1526,9 @@ pub(crate) fn scan_property_atoms(visitor: &mut crate::gc::RuntimeRootVisitor<'_
                 }
             }
         });
-        return;
     }
-    if !visitor.is_metadata_rewrite_phase() {
-        return;
-    }
-    // Every entry is an old, image or pinned string (`mint_property_atom`
-    // mints old): a young-scoped pass moves none of them.
-    #[cfg(feature = "external-gc")]
-    let young_only = visitor.young_scope() && !crate::gc::host_active();
     #[cfg(not(feature = "external-gc"))]
-    let young_only = visitor.young_scope();
-    if young_only {
-        return;
-    }
-    // Image and heap storage alike: every slot is visited. A slot naming an
-    // image string is left as it is (`visit_metadata_raw_addr` answers only
-    // for a moved heap object).
-    let _ = ATOMS.try_with(|t| unsafe {
-        let table = &mut *t.get();
-        #[cfg(test)]
-        if sweep_skips_image_storage() && table.slots.is_image() {
-            return;
-        }
-        for entry in table.slots.iter_mut() {
-            if entry.string_ptr != 0 {
-                visitor.visit_metadata_usize_slot(&mut entry.string_ptr);
-            }
-        }
-    });
+    let _ = visitor;
 }
 
 /// Installing a host heap on an agent that already owns atoms could import

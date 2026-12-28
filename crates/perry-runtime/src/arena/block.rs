@@ -842,7 +842,7 @@ unsafe fn thread_exit_cell(header: *mut crate::gc::GcHeader) {
         crate::gc::GC_TYPE_SET_STORE => crate::set::finalize_owned_store(user, false),
         crate::gc::GC_TYPE_MAP_STORE => crate::map::finalize_owned_store(user, false),
         crate::gc::GC_TYPE_ASYNC_RESOURCE_STATE => {
-            crate::async_hook_slots::resource_state::finalize(user.cast(), false)
+            crate::async_hook_slots::resource_state::finalize_at_thread_exit(user.cast())
         }
         crate::gc::GC_TYPE_ASYNC_SNAPSHOT => {
             crate::async_context::finalize_snapshot_holder(user.cast())

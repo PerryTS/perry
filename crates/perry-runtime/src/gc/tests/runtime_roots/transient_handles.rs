@@ -12,31 +12,6 @@ fn test_transient_runtime_handle_slots_mark_and_rewrite() {
     let heap_word_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let valid_ptrs = build_valid_pointer_set();
 
-    let old_nanbox_f64 = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let old_nanbox_u64 = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let old_raw = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let old_raw_string = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_STRING);
-    let old_heap_word = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    unsafe {
-        set_forwarding_address(
-            header_from_user_ptr(nanbox_f64_user) as *mut GcHeader,
-            old_nanbox_f64,
-        );
-        set_forwarding_address(
-            header_from_user_ptr(nanbox_u64_user) as *mut GcHeader,
-            old_nanbox_u64,
-        );
-        set_forwarding_address(header_from_user_ptr(raw_user) as *mut GcHeader, old_raw);
-        set_forwarding_address(
-            header_from_user_ptr(raw_string_user) as *mut GcHeader,
-            old_raw_string,
-        );
-        set_forwarding_address(
-            header_from_user_ptr(heap_word_user) as *mut GcHeader,
-            old_heap_word,
-        );
-    }
-
     let scope = RuntimeHandleScope::new();
     let nanbox_f64 = scope.root_nanbox_f64(f64::from_bits(ptr_bits(nanbox_f64_user as usize)));
     let nanbox_u64 = scope.root_nanbox_u64(string_bits(nanbox_u64_user as usize));
@@ -69,23 +44,20 @@ fn test_transient_runtime_handle_slots_mark_and_rewrite() {
         );
     }
 
-    let mut rewriter = RuntimeRootVisitor::for_rewrite(&valid_ptrs);
-    scan_runtime_handle_roots_mut(&mut rewriter);
-
     assert_eq!(
         nanbox_f64.get_nanbox_f64().to_bits(),
-        ptr_bits(old_nanbox_f64 as usize)
+        ptr_bits(nanbox_f64_user as usize)
     );
     assert_eq!(
         nanbox_u64.get_nanbox_u64(),
-        string_bits(old_nanbox_u64 as usize)
+        string_bits(nanbox_u64_user as usize)
     );
-    assert_eq!(raw.get_raw_mut_ptr::<u8>(), old_raw);
+    assert_eq!(raw.get_raw_mut_ptr::<u8>(), raw_user);
     assert_eq!(
         raw_string.get_raw_const_ptr::<crate::StringHeader>() as *mut u8,
-        old_raw_string
+        raw_string_user
     );
-    heap_word.with_mut_ptr(|ptr: *mut u8| assert_eq!(ptr, old_heap_word));
+    heap_word.with_mut_ptr(|ptr: *mut u8| assert_eq!(ptr, heap_word_user));
 }
 
 #[test]

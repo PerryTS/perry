@@ -1113,46 +1113,6 @@ unsafe fn dispatch_weak_holder(
     }
 }
 
-/// Mutable-root scanner keeping the `WEAK_HOLDERS` addresses current across
-/// evacuation (#6182). Metadata-only: `visit_metadata_usize_slot` rewrites a
-/// forwarded address in rewrite/verify phases and emits NOTHING during mark, so
-/// registering this scanner never keeps a dead holder alive. Copied-minor
-/// currency is handled independently by `process_weak_targets_from_registry`
-/// (the GC test harness clears the scanner registry); this covers full-cycle
-/// evacuation, where the registered scanners ARE the rewrite mechanism.
-pub(crate) fn scan_weak_holders_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-    if !visitor.is_metadata_rewrite_phase() {
-        return;
-    }
-    // Derived key bits cannot survive relocation and must never be traced.
-    WEAK_HOLDERS.with(|holders| {
-        let mut holders = holders.borrow_mut();
-        if holders.is_empty() {
-            return;
-        }
-        // Rebuild only when an address actually moved — a `HashSet` can't
-        // rewrite keys in place. Mirrors `scan_descriptor_roots_mut`.
-        let needs_rebuild = holders
-            .iter()
-            .any(|&addr| rewritten_holder_addr(visitor, addr) != addr);
-        if needs_rebuild {
-            let old = std::mem::take(&mut *holders);
-            let mut rebuilt = crate::fast_hash::new_ptr_hash_set();
-            for addr in old {
-                rebuilt.insert(rewritten_holder_addr(visitor, addr));
-            }
-            *holders = rebuilt;
-        }
-    });
-}
-
-#[inline]
-fn rewritten_holder_addr(visitor: &mut crate::gc::RuntimeRootVisitor<'_>, addr: usize) -> usize {
-    let mut a = addr;
-    visitor.visit_metadata_usize_slot(&mut a);
-    a
-}
-
 /// Drop dead weak holders from the registry (#6182). Used by the full /
 /// fallback (non-copying) cycles via `dead_owner::prune_dead_owner_side_tables_post_trace`;
 /// the copied-minor path prunes inline in `process_weak_targets_from_registry`.

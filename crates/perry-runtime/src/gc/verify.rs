@@ -71,6 +71,10 @@ pub(super) unsafe fn old_young_slot_covered(
     parent_header: usize,
     slot: *mut u64,
 ) -> bool {
+    // The page heap's record is the parent's REMEMBERED flag.
+    if crate::pheap::ALL_CELLS_PAGED {
+        return (*(parent_header as *const GcHeader)).gc_flags & crate::pheap::REMEMBERED != 0;
+    }
     if old_young_external_slot_covered(snapshot, parent_header, slot) {
         return true;
     }
@@ -131,7 +135,14 @@ pub(super) unsafe fn verify_old_young_slot_covered(
         return;
     }
     let child_addr = decode_heap_addr(mutable_slot.read());
-    if child_addr == 0 || !crate::gc::barrier::remembered_child_needs_tracking(child_addr) {
+    // On the page heap only a young page-heap child needs a record.
+    if crate::pheap::ALL_CELLS_PAGED {
+        if child_addr <= GC_HEADER_SIZE
+            || !crate::pheap::is_young_cell(child_addr - GC_HEADER_SIZE)
+        {
+            return;
+        }
+    } else if child_addr == 0 || !crate::gc::barrier::remembered_child_needs_tracking(child_addr) {
         return;
     }
     stats.checked_old_to_young_edges = stats.checked_old_to_young_edges.saturating_add(1);
