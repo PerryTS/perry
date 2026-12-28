@@ -476,10 +476,9 @@ pub(crate) use descriptor_state::{
     get_property_attrs_bytes, install_fresh_accessor_property, json_object_getter_value,
     mark_all_keys, object_has_descriptors, object_proto_may_intercept_key,
     own_descriptors_skip_key, owner_has_property_descriptors, owner_may_have_descriptor_entries,
-    plain_custom_prototype_may_intercept, plain_data_write_may_intercept,
-    reflect_getter, set_accessor_descriptor, set_accessor_descriptor_bytes,
-    set_builtin_accessor_descriptor, set_builtin_property_attrs, set_property_attrs,
-    set_property_attrs_bytes,
+    plain_custom_prototype_may_intercept, plain_data_write_may_intercept, reflect_getter,
+    set_accessor_descriptor, set_accessor_descriptor_bytes, set_builtin_accessor_descriptor,
+    set_builtin_property_attrs, set_property_attrs, set_property_attrs_bytes,
 };
 pub use fetch_prototypes::register_fetch_prototypes;
 pub(crate) use field_get_set::FieldLookupCaches;
