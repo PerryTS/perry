@@ -1571,7 +1571,7 @@ fn install_declared_static_accessor_bytes(class_id: u32, name: &[u8]) {
                 true,
                 name,
                 setter_length,
-                None,
+                Some(class_value(class_id)),
             )
             .to_bits()
         }
@@ -1680,6 +1680,34 @@ pub(crate) fn class_static_accessor_names_bytes(class_id: u32) -> Vec<Vec<u8>> {
     unsafe { crate::closure::props::bag_accessor_names_bytes(ptr) }
 }
 
+/// Run a static accessor's compiled body, whose `this` is armed, with `home`
+/// as its private and capture owner. Once a class is evaluated again, `this`
+/// can be another evaluation of it, and so can the brand of the calling body:
+/// the lexical brand then names `home`.
+pub(crate) fn run_static_accessor_at(home: f64, this: f64, body: impl FnOnce() -> f64) -> f64 {
+    let mark = crate::exception::frame_mark();
+    let branded = crate::object::field_get_set::template_evaluated_again()
+        && (this.to_bits() != home.to_bits()
+            || crate::object::field_get_set::private_lexical_brand_depth() != 0);
+    if branded {
+        let class_id = if super::class_registry::is_class_object_value(home) {
+            let object = crate::JSValue::from_bits(home.to_bits()).as_pointer();
+            super::js_object_get_class_id(object)
+        } else {
+            super::class_ref_id(home).unwrap_or(0)
+        };
+        crate::object::field_get_set::static_lexical_brand_push(mark, home, this, class_id);
+    }
+    crate::object::this_binding::static_private_owner_push_at(mark, home);
+    let result = body();
+    crate::object::static_private_owner_pop();
+    if branded {
+        crate::object::field_get_set::private_lexical_brand_pop();
+    }
+    crate::object::static_this_disarm();
+    result
+}
+
 /// Run a class static accessor's getter for `receiver`. The compiled
 /// ClassBody entry takes the static convention: `this` is armed (the class
 /// the read started from — a stashed override — or `receiver`) and the
@@ -1695,12 +1723,8 @@ pub(crate) unsafe fn class_static_accessor_call_get(
     let this = crate::object::field_get_set::accessor_receiver_override_take().unwrap_or(receiver);
     if acc.static_get != 0 {
         crate::object::static_this_arm_if_unarmed(this);
-        crate::object::static_private_owner_push(receiver);
         let f = crate::closure::body_call::js_bare_body_fn!(acc.static_get as *const u8;);
-        let result = f();
-        crate::object::static_private_owner_pop();
-        crate::object::static_this_disarm();
-        return result;
+        return run_static_accessor_at(receiver, this, || f());
     }
     if acc.get != 0 {
         return f64::from_bits(crate::object::invoke_accessor_getter(acc.get, this).bits());
@@ -1719,11 +1743,8 @@ pub(crate) unsafe fn class_static_accessor_call_set(
 ) -> bool {
     if acc.static_set != 0 {
         crate::object::static_this_arm_if_unarmed(receiver);
-        crate::object::static_private_owner_push(receiver);
         let f = crate::closure::body_call::js_bare_body_fn!(acc.static_set as *const u8; value);
-        let _ = f(value);
-        crate::object::static_private_owner_pop();
-        crate::object::static_this_disarm();
+        run_static_accessor_at(receiver, receiver, || f(value));
         return true;
     }
     if acc.set != 0 {

@@ -14,17 +14,6 @@ use perry_hir::{BinaryOp, CompareOp, Expr, UnaryOp};
 
 use crate::block::LlBlock;
 
-/// A class constructor as a VALUE (#11414): the class's per-agent function
-/// object. `js_class_value` never collects (`gc_call_effects`) and the object
-/// is pinned for the agent's life, so the result needs no root.
-pub(crate) fn emit_class_value(blk: &mut LlBlock, class_id: u32) -> String {
-    blk.call(
-        DOUBLE,
-        "js_class_value",
-        &[(I32, &(class_id as i32).to_string())],
-    )
-}
-
 /// A tagged-template call site's word: a zero-initialized pointer-sized global
 /// of the image's writable data (thread-local when the program starts
 /// workers, so each agent keeps its own template object). The runtime fills
@@ -211,15 +200,12 @@ pub(crate) use channel::{
 pub(crate) use collection_receiver::{select_collection_receiver, unbox_collection_receiver};
 pub(crate) use helpers::{
     array_store_needs_layout_note, array_store_needs_write_barrier, buffer_alias_metadata_suffix,
-    emit_all_pointer_array_declaration, emit_string_addref_if_heap_string,
+    emit_all_pointer_array_declaration, emit_class_value, emit_string_addref_if_heap_string,
     expr_has_numeric_pointer_free_array_layout, expr_produces_fresh_heap_allocation,
     expr_produces_non_pointer_bits_by_construction, is_global_this_builtin_name, lend_str_handle,
     lower_expr_with_expected_type, lower_js_args_array, unbox_ffi_str_arg, unbox_pointer_or_null,
     unbox_str_handle, unbox_to_i64,
 };
-pub(crate) use i32_fast_path::clamp_calls;
-pub(crate) use i32_fast_path::exact as exact_sum;
-pub(crate) use i32_fast_path::temps as i32_temps;
 pub(crate) use i32_fast_path::{
     bind_flat_const_row, can_lower_expr_as_i32, can_lower_expr_as_i32_in_current_region,
     flat_const_index_get_target, imul_operand_i32_lowerable_in_current_region,
@@ -227,6 +213,7 @@ pub(crate) use i32_fast_path::{
     lower_imul_operand_i32, lower_packed_u32_loop_index_get, selection_lowers_as_i32,
     try_flat_const_2d_int, try_lower_flat_const_index_get,
 };
+pub(crate) use i32_fast_path::{clamp_calls, exact as exact_sum, temps as i32_temps};
 pub(crate) use index::lower_index_set_fast;
 pub(crate) use logical_collections::{
     emit_private_site_cache, emit_private_site_guard, emit_private_template_inert,
@@ -379,6 +366,7 @@ mod slice7_rooting_tests;
 #[cfg(test)]
 mod slice8_rooting_tests;
 mod slot_rep;
+pub(crate) mod step_cells;
 #[cfg(test)]
 mod tagged_template_site_tests;
 // #7128: the env-knob table and the pure `gates -> context flags` derivation.
@@ -844,6 +832,8 @@ pub(crate) struct FnCtx<'a> {
     /// read/write into a no-op. Reload through this slot at every capture
     /// access instead.
     pub current_closure_slot: Option<String>,
+    /// The iter-result pair of a plain-async step (`step_cells`).
+    pub(crate) step_cells: Option<step_cells::StepCells>,
     /// Map from (enum_name, member_name) → enum value. Built once in
     /// `compile_module` from `hir.enums`. Used by `Expr::EnumMember`
     /// to lower enum references to constants.
@@ -5463,6 +5453,7 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             operand,
         } => unary::lower_bitnot_value(ctx, operand),
         Expr::BooleanCoerce(operand) if matches!(operand.as_ref(), Expr::IterResultGetValue) => {
+            step_cells::publish(ctx);
             let value_i32 = ctx.block().call(I32, "js_iter_result_get_value_i1", &[]);
             let value = ctx.block().icmp_ne(I32, &value_i32, "0");
             let lowered = LoweredValue::i1(value);

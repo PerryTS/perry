@@ -349,6 +349,9 @@ impl<'a> Gen<'a> {
             // loop reads by index; for any other value the iterator of it,
             // or of the result of the view the loop calls (`view`).
             "collectionWalkIterator" => {
+                use perry_abi::{
+                    WALK_VIEW_ARRAY_ENTRIES, WALK_VIEW_DEFAULT, WALK_VIEW_ENTRIES, WALK_VIEW_KEYS,
+                };
                 let (Some(v), Some(Expr::Bool(set)), Some(Expr::Integer(view))) =
                     (arg(0), source_args.get(1), source_args.get(2))
                 else {
@@ -356,15 +359,22 @@ impl<'a> Gen<'a> {
                         .m
                         .top_val("collectionWalkIterator without its constants");
                 };
+                let view = *view as i32;
                 let of = if *set { RecordOf::Set } else { RecordOf::Map };
-                self.m
-                    .collection_walks
-                    .push((fx.module, byte_offset, v, of));
-                let mut v = self.record_entry(v, of);
+                let mut v = v;
+                // A member of the value itself may replace the view a loop
+                // calls, which `record_entry` does not look at: such a loop
+                // keeps its question and every value its call.
+                if view == WALK_VIEW_DEFAULT {
+                    self.m
+                        .collection_walks
+                        .push((fx.module, byte_offset, v, of));
+                    v = self.record_entry(v, of);
+                }
                 let called = match view {
-                    0 => None,
-                    1 => Some("entries"),
-                    2 => Some("keys"),
+                    WALK_VIEW_DEFAULT => None,
+                    WALK_VIEW_ENTRIES | WALK_VIEW_ARRAY_ENTRIES => Some("entries"),
+                    WALK_VIEW_KEYS => Some("keys"),
                     _ => Some("values"),
                 };
                 if let Some(name) = called {
@@ -745,14 +755,8 @@ impl<'a> Gen<'a> {
                     self.m.edge(record, linked);
                     let pa = self.m.atom("parent");
                     let (_, stand_in) = self.bobj(fx.module, "CjsParent");
-                    if self.unit_in.is_some() {
-                        self.m.add_top(stand_in, |_| {
-                            "the requiring module's record: another unit's".into()
-                        });
-                    } else {
-                        let registry = self.cjs_registry;
-                        self.m.edge(registry, stand_in);
-                    }
+                    let registry = self.cjs_registry;
+                    self.m.edge(registry, stand_in);
                     self.store(
                         fx,
                         record,
@@ -800,14 +804,8 @@ impl<'a> Gen<'a> {
                 // write and published a ⊤ write for each array it let
                 // escape (opencode: 1122 units x 3660 arrays, 54.6M writes).
                 if whole_registry {
-                    if self.unit_in.is_some() {
-                        self.m
-                            .add_top(out, |_| "a computed require: another unit's exports".into());
-                        self.m.add_prim(out, prim::ALL);
-                    } else {
-                        self.m
-                            .cons(self.cjs_registry, Cons::CjsPublish { dst: out });
-                    }
+                    self.m
+                        .cons(self.cjs_registry, Cons::CjsPublish { dst: out });
                 }
                 self.m.add_prim(out, prim::UNDEF);
                 out

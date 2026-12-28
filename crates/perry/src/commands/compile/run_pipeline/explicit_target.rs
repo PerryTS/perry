@@ -9,6 +9,17 @@ use anyhow::{Result, bail};
 /// these lists so backend target coverage cannot drift (#13717).
 pub(super) const WEB_LEGACY_TARGET_NAMES: &[&str] = &[super::super::web_target::WEB_LEGACY];
 pub(super) const WEB_PAGE_TARGET: &str = super::super::web_target::WEB;
+
+/// Which `perry-host.js` the module of a web page needs.
+#[derive(Clone, Copy)]
+pub(super) enum WebHost {
+    #[cfg_attr(not(feature = "target-wasi"), expect(dead_code))]
+    Plain,
+    /// The program draws through `perry/ui`.
+    Dom,
+    /// The program is constant output (`tiny_program`).
+    Tiny,
+}
 pub(super) const IOS_WIDGET_TARGET_NAMES: &[&str] = &["ios-widget", "ios-widget-simulator"];
 pub(super) const WATCHOS_WIDGET_TARGET_NAMES: &[&str] =
     &["watchos-widget", "watchos-widget-simulator"];

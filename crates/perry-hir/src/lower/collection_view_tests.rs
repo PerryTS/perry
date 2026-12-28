@@ -607,3 +607,16 @@ fn an_unannotated_new_map_has_no_type() {
         assert_ne!(route_of(src), Route::IndexFastPath, "{src}");
     }
 }
+
+/// The entries of an array and the views of a Map in a private field.
+#[test]
+fn array_entries_and_private_maps_are_walked_by_index() {
+    for src in [
+        "class A { #m = new Map(); f() { for (const v of this.#m.values()) { console.log(v); } } }",
+        "const a: string[] = []; for (const [i, v] of a.entries()) { console.log(i, v); }",
+        "function f(a: number[]) { for (const [, v] of a.entries()) { console.log(v); } }",
+    ] {
+        let hir = format!("{:?}", lower(src));
+        assert!(hir.contains("\"collectionWalkIterator\""), "no walk: {src}");
+    }
+}

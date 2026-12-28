@@ -89,7 +89,7 @@ pub(super) fn try_attach(promise: *mut Promise, state: PromiseAllState) -> bool 
     unsafe {
         if (*promise).reason.to_bits() != 0
             || (*state.state_arr).length < STATE_LEN
-            || crate::array::js_array_get_f64(state.state_arr, STATE_VALUES).to_bits()
+            || crate::array::private_slot(state.state_arr, STATE_VALUES).to_bits()
                 != boxed(state.results_arr).to_bits()
         {
             return false;
@@ -149,7 +149,7 @@ pub(super) fn enqueue(
         queue.enqueue_promise_job(Task::PromiseAll(
             PromiseAllState {
                 result_promise: (*promise).next,
-                results_arr: unboxed(crate::array::js_array_get_f64(state_arr, STATE_VALUES)),
+                results_arr: unboxed(crate::array::private_slot(state_arr, STATE_VALUES)),
                 state_arr,
                 index,
             },
@@ -173,7 +173,7 @@ unsafe fn read(promise: *mut Promise) -> PromiseAllState {
     let state_arr: *mut ArrayHeader = unboxed((*promise).reason);
     PromiseAllState {
         result_promise: (*promise).next,
-        results_arr: unboxed(crate::array::js_array_get_f64(state_arr, STATE_VALUES)),
+        results_arr: unboxed(crate::array::private_slot(state_arr, STATE_VALUES)),
         state_arr,
         index: ((*promise).value - 1.0) as u32,
     }

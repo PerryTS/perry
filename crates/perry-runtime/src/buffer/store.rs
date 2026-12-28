@@ -97,6 +97,7 @@ pub(crate) unsafe fn bag_holds_each<const N: usize>(
 ///
 /// # Safety
 /// `bag` is a live property bag.
+#[inline(always)]
 pub(crate) unsafe fn bag_lacks_each<const N: usize>(
     bag: *const ObjectHeader,
     keys: [&[u8]; N],
@@ -300,19 +301,36 @@ pub(super) unsafe fn subarray_length(addr: usize) -> usize {
     match checked_length(addr) {
         Ok(len) => len,
         Err(InvalidExtent::Detached) => invalid_view(),
-        Err(InvalidExtent::Offset) => {
+        Err(InvalidExtent::Offset) if !is_shrunk_node_buffer(addr) => {
             crate::byte_cell_support::throw_range_error(b"Invalid typed array offset")
         }
-        Err(InvalidExtent::Length) => 0,
+        Err(InvalidExtent::Offset | InvalidExtent::Length) => 0,
     }
 }
 
-/// Whether `addr` is a view whose buffer shrank below it.
-pub(super) unsafe fn misses_its_buffer(addr: usize) -> bool {
-    matches!(
-        checked_length(addr),
-        Err(InvalidExtent::Offset | InvalidExtent::Length)
-    )
+/// Whether `addr` is a Node `Buffer` whose store shrank below it. Its offset and
+/// its length read 0, and node's `Buffer.prototype.slice` starts from those;
+/// `%TypedArray%.prototype.subarray` starts from the view's own offset.
+unsafe fn is_shrunk_node_buffer(addr: usize) -> bool {
+    !super::is_uint8array_buffer(addr)
+        && matches!(
+            checked_length(addr),
+            Err(InvalidExtent::Offset | InvalidExtent::Length)
+        )
+}
+
+/// The byte offset in its owner that a subarray of `addr` starts from.
+pub(super) unsafe fn view_offset(addr: usize) -> u32 {
+    if is_view(addr) && !is_shrunk_node_buffer(addr) {
+        (*(addr as *const BufferHeader)).capacity
+    } else {
+        0
+    }
+}
+
+/// [`view_offset`], and the owner's bytes now.
+pub(super) unsafe fn view_window(addr: usize) -> (usize, usize) {
+    (view_offset(addr) as usize, owner_byte_length(owner(addr)))
 }
 
 enum InvalidExtent {
@@ -652,4 +670,29 @@ pub(crate) fn store_alloc_scratch(
         len,
         Init::Zero,
     )
+}
+
+/// The bytes of the cell at `addr` when it has no property bag and its owner
+/// is unshared JavaScript memory of a fixed length that is still attached.
+#[inline(always)]
+pub(super) unsafe fn plain_span(addr: usize) -> Option<(*mut u8, usize)> {
+    use crate::codegen_abi::{BYTES_DETACHED, BYTES_RESIZABLE, BYTES_TYPE_BASE};
+    let cell = &*(addr as *const BufferHeader);
+    let (owner, offset) = if !is_view(addr) {
+        if cell.link != 0 {
+            return None;
+        }
+        (addr, 0)
+    } else {
+        (cell.link, cell.capacity as usize)
+    };
+    // The link is a view's owner cell, or a property bag, which is no byte cell.
+    let owner_header = &*header(owner);
+    let plain = owner_header.obj_type & 0xe0 == BYTES_TYPE_BASE
+        && owner_header._reserved & (BYTES_RESIZABLE | BYTES_DETACHED) == 0
+        && !matches!(
+            owner_header.obj_type,
+            crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER | crate::gc::GC_TYPE_NATIVE_ARENA_OWNER
+        );
+    plain.then(|| (owner_data(owner).add(offset), cell.length as usize))
 }

@@ -30,8 +30,8 @@ pub(super) fn size(value: &RuntimeHandle<'_>) -> u32 {
 /// The member of a Set, or the key of a Map.
 fn key_at(value: &RuntimeHandle<'_>, i: u32) -> f64 {
     match backing(value) {
-        CollectionBacking::Map(map) => crate::map::js_map_entry_key_at(map, i),
-        CollectionBacking::Set(set) => crate::set::js_set_value_at(set, i),
+        CollectionBacking::Map(map) => crate::collection_hook_slots::js_map_entry_key_at(map, i),
+        CollectionBacking::Set(set) => crate::collection_hook_slots::js_set_value_at(set, i),
     }
 }
 

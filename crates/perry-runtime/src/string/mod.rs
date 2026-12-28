@@ -113,7 +113,7 @@ mod json_construction;
 pub(crate) use json_construction::string_from_json_bytes;
 mod append;
 mod base64_codec;
-mod char_ops;
+pub(crate) mod char_ops;
 mod compare;
 mod compare_value_eq;
 pub(crate) mod growing;
@@ -123,7 +123,7 @@ pub(crate) mod concat;
 mod concat_boundary;
 pub(crate) mod concat_parts;
 pub(crate) mod concat_site;
-mod format;
+pub(crate) mod format;
 mod html;
 pub(crate) mod intern;
 mod io;
@@ -427,6 +427,8 @@ pub fn is_valid_string_ptr(p: *const StringHeader) -> bool {
     // The lower bound already excludes null and every NaN-unboxed sentinel.
     (p as usize) >= 0x1000
 }
+
+pub(crate) use crate::value::string_word::with_string_value_bytes as with_string_bytes;
 
 /// Borrowed byte view for a Perry string-like dispatch key.
 ///
@@ -947,6 +949,20 @@ pub(crate) unsafe fn init_string_header(
     refcount: u32,
     flags: u32,
 ) {
+    write_string_header(ptr, utf16_len, byte_len, capacity, refcount, flags);
+    // Write first so even an unreachable allocation is safe to walk after a throw.
+    check_string_length(utf16_len as usize);
+}
+
+#[inline]
+unsafe fn write_string_header(
+    ptr: *mut StringHeader,
+    utf16_len: u32,
+    byte_len: u32,
+    capacity: u32,
+    refcount: u32,
+    flags: u32,
+) {
     debug_assert!(byte_len <= capacity);
     (*ptr).utf16_len = utf16_len;
     (*ptr).byte_len = byte_len;
@@ -958,12 +974,6 @@ pub(crate) unsafe fn init_string_header(
         & (STRING_FLAG_HAS_LONE_SURROGATES
             | STRING_FLAG_JSON_ESCAPE_FREE
             | STRING_FLAG_WTF8_VALIDATED);
-    // Every heap string is born here, so this one check bounds `.length` of
-    // every string a program can observe. It runs after the header is
-    // written: the unreachable block stays a well-formed string for any heap
-    // walk. The only direct header writers (in-place appends, join) check
-    // before they write.
-    check_string_length(utf16_len as usize);
 }
 
 /// Node's `Error [ERR_STRING_TOO_LONG]`: a byte decode (`Buffer#toString`,

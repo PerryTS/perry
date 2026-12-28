@@ -18,7 +18,7 @@
 //!   the words encoded, and every fill push site of it holds only Arrays of
 //!   that fill (else `mixed push`);
 //! - every token is a plain program Array (`bindings::arr_rep`'s refusals:
-//!   no marker, not foreign, escaped or hard, no metadata write, not in a
+//!   not foreign, escaped or hard, no metadata write, not in a
 //!   unit's cell), with an I32 element rep, a fixed length or a reserved
 //!   capacity (below), dense below a floor > 0 (its storage never grows or
 //!   moves and has no hole below the floor), and not immutable (an immutable
@@ -84,18 +84,12 @@ use crate::pts::{FxHashMap, FxHashSet};
 
 /// `PERRY_REST_ELEMS=0` turns the storage kind off.
 pub(crate) fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_REST_ELEMS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_REST_ELEMS")
 }
 
 /// `PERRY_REST_CAPACITY=0` turns the capacity reservation off.
 pub(crate) fn capacity_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_REST_CAPACITY").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_REST_CAPACITY")
 }
 
 /// The most slots an at-rest birth reserves (module docs).
@@ -113,7 +107,7 @@ pub(crate) fn reserve(m: &Model, tm: TmplId) -> Result<Option<u32>, &'static str
             continue;
         }
         let len = match m.arr_len.get(&t) {
-            Some(&n) => m.nodes[n as usize].range,
+            Some(&n) => m.nodes[n as usize].range(),
             None => match m.arr_birth_len.get(&tm) {
                 Some(&k) => crate::model::Iv::int(k, k),
                 None => crate::model::Iv::TOP,
@@ -171,17 +165,11 @@ pub(crate) fn fused_fill(m: &Model, call: crate::model::CallId) -> bool {
 
 /// Why token `t` of template `tm` cannot be stored at rest, if it cannot.
 fn tok_refusal(m: &Model, t: Tok, tm: TmplId) -> Option<&'static str> {
-    if m.is_marker(t) || m.bare_marker(t) || m.beside_values(t) {
-        return Some("marker");
-    }
-    if m.foreign.contains_key(&tm) || m.is_escaped(t) || m.hard.contains_key(&t) {
+    if m.is_escaped(t) || m.hard.contains_key(&t) {
         return Some("escaped");
     }
     if owner_metadata_written(m, tm) {
         return Some("metadata");
-    }
-    if m.cell_arrs.contains_key(&t) {
-        return Some("unit cell");
     }
     if m.arr_used.contains(&t) {
         return Some("generic reader");
@@ -281,9 +269,7 @@ fn use_of(m: &Model, c: &Cons, fill_recv: bool, reads: &FxHashSet<NodeId>) -> Op
         | Cons::Falsy { .. }
         | Cons::Objects { .. }
         | Cons::TypeofObject { .. }
-        | Cons::Brand { .. }
-        | Cons::RetInto { .. }
-        | Cons::ArgInto { .. } => true,
+        | Cons::Brand { .. } => true,
         // A callee: calling or constructing an Array throws before any
         // element is read (the `new Array` holder holds what it births).
         Cons::Call { .. } | Cons::New { .. } | Cons::NewNamed { .. } => true,
@@ -370,7 +356,6 @@ pub(crate) fn admit(g: &Gen<'_>) -> (FxHashSet<TmplId>, FxHashMap<TmplId, String
     if !m.rest_elems
         || !m.array_reps
         || m.aborted
-        || m.unit_mode
         || (m.rest_fills.is_empty() && m.push_fill_tmpls.is_empty())
     {
         return (cand, refused);
@@ -749,7 +734,7 @@ pub(crate) fn probe(m: &Model) -> Vec<String> {
             let mut len = crate::model::Iv::EMPTY;
             for t in m.tmpl_toks(tm) {
                 if let Some(&n) = m.arr_len.get(&t) {
-                    len = len.join(m.nodes[n as usize].range);
+                    len = len.join(m.nodes[n as usize].range());
                 }
             }
             let len = if len.is_top() {

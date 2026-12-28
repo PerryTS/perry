@@ -50,8 +50,18 @@ pub(crate) fn fn_bodies(files: &[String]) -> BTreeMap<String, Vec<String>> {
             if name.is_empty() {
                 continue;
             }
-            // The body: the first `{` after the signature (before any `;`).
-            let Some(open) = text[at..].find(['{', ';']).map(|k| at + k) else {
+            // Neither the semicolon nor a const block inside [T; N] ends a signature.
+            let mut brackets = 0usize;
+            let boundary = b[at..].iter().position(|byte| {
+                match byte {
+                    b'[' => brackets += 1,
+                    b']' => brackets = brackets.saturating_sub(1),
+                    b'{' | b';' if brackets == 0 => return true,
+                    _ => {}
+                }
+                false
+            });
+            let Some(open) = boundary.map(|k| at + k) else {
                 break;
             };
             if b[open] == b';' {
@@ -275,6 +285,17 @@ pub(crate) fn declares_identity(d: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn array_lengths_do_not_terminate_signatures() {
+        let bodies = fn_bodies(&["
+            fn declared(args: [u8; 4]);
+            fn defined(args: [[f64; 6]; 2]) -> [u8; { 1 + 1 }] { read(args) }
+        "
+        .into()]);
+        assert!(!bodies.contains_key("declared"));
+        assert_eq!(bodies["defined"], ["{ read(args) }"]);
+    }
 
     fn crates_root() -> std::path::PathBuf {
         Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).to_path_buf()

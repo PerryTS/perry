@@ -342,14 +342,6 @@ pub(crate) fn work_budget() -> u64 {
     env_count("PERRY_FACTS_MAX_WORK").unwrap_or(DEFAULT_WORK_BUDGET)
 }
 
-/// The solve's limits (work, points-to entries): the work budget, and no
-/// points-to limit unless one is set (owner 2026-12-12: the precise
-/// analysis runs to its fixpoint or stops; there is no fallback to switch
-/// to).
-fn precise_bounds() -> (Option<u64>, Option<u64>) {
-    (Some(work_budget()), env_count("PERRY_FACTS_MAX_PTS"))
-}
-
 /// A diagnostic activation limit can stop the pass earlier, never extend
 /// the shared budget. Zero disables only the diagnostic limit.
 fn activation_budget() -> u64 {
@@ -499,6 +491,56 @@ fn parse_count(v: &str) -> Option<u64> {
     digits.parse::<u64>().ok()
 }
 
+/// Activation and the final solve must agree on which proofs are enabled.
+fn pass_settings(stage: Stage, dynamic_code: bool) -> perry_wpfacts::FactsConfig {
+    let disabled = |name: &str| {
+        matches!(
+            std::env::var(name).as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    };
+    perry_wpfacts::FactsConfig {
+        namespace_pairs: namespace_pairs_on(),
+        no_int_ranges: disabled("PERRY_FACTS_INT_RANGES"),
+        no_array_lengths: disabled("PERRY_FACTS_ARRAY_LENGTHS"),
+        no_array_floor: disabled("PERRY_FACTS_ARRAY_FLOOR"),
+        no_array_reps: disabled("PERRY_FACTS_ARRAY_REPS"),
+        no_const_arrays: disabled("PERRY_FACTS_CONST_ARRAYS"),
+        value_records: std::env::var("PERRY_FACTS_VALUE_RECORDS").as_deref() == Ok("1"),
+        no_record_signatures: disabled("PERRY_FACTS_RECORD_SIGNATURES"),
+        no_array_fields: disabled("PERRY_FACTS_ARRAY_FIELDS"),
+        no_exact_rules: disabled("PERRY_FACTS_EXACT_RULES"),
+        no_zero_sign: disabled("PERRY_FACTS_ZERO_SIGN"),
+        no_leaving_writes: disabled("PERRY_FACTS_LEAVING_WRITES"),
+        no_version_relay: disabled("PERRY_FACTS_VERSION_RELAY"),
+        no_end_relay: disabled("PERRY_FACTS_END_RELAY"),
+        no_trip_bound: disabled("PERRY_FACTS_TRIP_BOUND"),
+        no_elem_undef: disabled("PERRY_FACTS_ELEM_UNDEF"),
+        no_const_numbers: disabled("PERRY_FACTS_CONST_NUMBERS"),
+        no_guard_ranges: disabled("PERRY_FACTS_GUARD_RANGES"),
+        no_guard_presence: disabled("PERRY_FACTS_GUARD_PRESENCE"),
+        optimistic_json_key: std::env::var("PERRY_FACTS_OPTIMISTIC_JSON_KEY").as_deref() == Ok("1"),
+        computed_proto_writes: perry_codegen::proto_guard_flag::allowed(),
+        no_json_positions: false,
+        sabotage: std::env::var("PERRY_FACTS_SABOTAGE")
+            .ok()
+            .filter(|s| !s.is_empty()),
+        profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
+        budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
+        max_work: Some(match stage {
+            Stage::Activation => activation_budget(),
+            Stage::Solve => work_budget(),
+        }),
+        stop: Some(facts_memory::flag()),
+        max_pts: env_count("PERRY_FACTS_MAX_PTS"),
+        dynamic_code: dynamic_code.then(|| {
+            "E14 the program can run interpreted code (deferred new Function/eval or node:vm)"
+                .into()
+        }),
+        ..Default::default()
+    }
+}
+
 pub(crate) fn run(
     modules: &perry_hir::ModuleMap,
     export_sources: perry_wpfacts::ExportSources,
@@ -576,7 +618,6 @@ pub(crate) fn run(
         && (std::env::var("PERRY_FACTS_RELATIONS").is_ok_and(|v| v == "1")
             || std::env::var("PERRY_FACTS_PROVENANCE").is_ok_and(|v| v == "1"));
     let cfg = perry_wpfacts::FactsConfig {
-        namespace_pairs: namespace_pairs_on(),
         verify_facts: perry_codegen::verify_facts::enabled(),
         dce_bodies: perry_codegen::verify_facts::body_classes_used(),
         roots,
@@ -590,79 +631,6 @@ pub(crate) fn run(
             }),
         birth_census: std::env::var_os("PERRY_FACTS_BIRTH_CENSUS").is_some(),
         relations,
-        no_int_ranges: matches!(
-            std::env::var("PERRY_FACTS_INT_RANGES").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_array_lengths: matches!(
-            std::env::var("PERRY_FACTS_ARRAY_LENGTHS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_array_floor: matches!(
-            std::env::var("PERRY_FACTS_ARRAY_FLOOR").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_array_reps: matches!(
-            std::env::var("PERRY_FACTS_ARRAY_REPS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_const_arrays: matches!(
-            std::env::var("PERRY_FACTS_CONST_ARRAYS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        // Off unless `=1` until VR-6.
-        value_records: std::env::var("PERRY_FACTS_VALUE_RECORDS").as_deref() == Ok("1"),
-        no_record_signatures: matches!(
-            std::env::var("PERRY_FACTS_RECORD_SIGNATURES").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_array_fields: matches!(
-            std::env::var("PERRY_FACTS_ARRAY_FIELDS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_exact_rules: matches!(
-            std::env::var("PERRY_FACTS_EXACT_RULES").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_zero_sign: matches!(
-            std::env::var("PERRY_FACTS_ZERO_SIGN").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_leaving_writes: matches!(
-            std::env::var("PERRY_FACTS_LEAVING_WRITES").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_version_relay: matches!(
-            std::env::var("PERRY_FACTS_VERSION_RELAY").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_end_relay: matches!(
-            std::env::var("PERRY_FACTS_END_RELAY").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_trip_bound: matches!(
-            std::env::var("PERRY_FACTS_TRIP_BOUND").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_elem_undef: matches!(
-            std::env::var("PERRY_FACTS_ELEM_UNDEF").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_const_numbers: matches!(
-            std::env::var("PERRY_FACTS_CONST_NUMBERS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_guard_ranges: matches!(
-            std::env::var("PERRY_FACTS_GUARD_RANGES").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_guard_presence: matches!(
-            std::env::var("PERRY_FACTS_GUARD_PRESENCE").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        optimistic_json_key: std::env::var("PERRY_FACTS_OPTIMISTIC_JSON_KEY").as_deref() == Ok("1"),
-        computed_proto_writes: perry_codegen::proto_guard_flag::allowed(),
-        no_json_positions: false,
         node_addons,
         host,
         // The STOP diagnostics name a CJS module's position by the file's
@@ -677,40 +645,13 @@ pub(crate) fn run(
                 )
             })
             .collect(),
-        sabotage: std::env::var("PERRY_FACTS_SABOTAGE")
-            .ok()
-            .filter(|s| !s.is_empty()),
-        // The worklist order: `PERRY_FACTS_ORDER` (test-only, FIFO unset).
-        wl_order: None,
-        // Past the wall budget the program gets no facts (sound).
-        budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
-        max_work: precise_bounds().0,
-        stop: Some(facts_memory::flag()),
-        profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
-        max_pts: precise_bounds().1,
         export_sources,
         explain: std::env::var("PERRY_FACTS_EXPLAIN").is_ok_and(|v| v == "1")
             || perry_codegen::fallback_diag::enabled(),
         dynamic_code_reach: dynamic_code_reach.clone(),
         data_url_import,
-        dynamic_code: dynamic_code.then(|| {
-            "E14 the program can run interpreted code (deferred new Function/eval or node:vm)"
-                .into()
-        }),
-        unit: false,
-        // Decision 32: the one unit-jobs setting (`PERRY_CODEGEN_UNIT_JOBS`,
-        // else the budget's CPU slots, else cores bounded by memory).
-        jobs: perry_codegen::workers::unit_workers(),
-        unit_io: dump.is_some(),
-        report: std::env::var("PERRY_FACTS_REPORT").is_ok_and(|v| v == "1"),
-        // The per-unit diagnostic records stream to a file beside the dump
-        // as each unit is captured (appended to the dump below).
-        diag_sidecar: dump.as_ref().map(|p| {
-            let mut d = p.clone().into_os_string();
-            d.push(".diag");
-            PathBuf::from(d)
-        }),
         native_externs,
+        ..pass_settings(Stage::Solve, dynamic_code)
     };
     // Entry outlining moves module bindings into compiler-owned functions.
     // Facts need the same logical module scope that codegen's globals and
@@ -802,16 +743,7 @@ pub(crate) fn run(
             }
         }
         let text = stable_synthetic_paths(text.into_bytes(), &synthetic);
-        let written = std::fs::write(path, text).and_then(|()| {
-            let mut f = std::fs::OpenOptions::new().append(true).open(path)?;
-            let mut w = StableDump {
-                inner: std::io::BufWriter::new(&mut f),
-                synthetic: &synthetic,
-            };
-            pf.append_streamed(&mut w)?;
-            std::io::Write::flush(&mut w)
-        });
-        if let Err(e) = written {
+        if let Err(e) = std::fs::write(path, text) {
             eprintln!("perry: wpfacts: cannot write {}: {e}", path.display());
         }
         if let Some(rel) = pf.relations_text() {
@@ -918,12 +850,8 @@ pub(crate) fn run(
             s.solve_ms,
             s.pops,
             s.work,
-            if s.widened_stop {
-                ", widened past the work bound, then OVER 1000 times it: no facts"
-            } else if s.aborted {
+            if s.aborted {
                 ", OVER the work/time bound: no facts"
-            } else if s.widened {
-                ", past the work bound: widened"
             } else {
                 ""
             },
@@ -1201,7 +1129,8 @@ fn elision_for(
     // `PERRY_FACTS_SABOTAGE=unchecked`: the negative control of decision 150
     // (every guarded or checked proof is emitted unchecked; the dynamic-code
     // gap tests must then fail).
-    let unchecked = pf.sabotage.as_deref() == Some("unchecked");
+    let control = pf.sabotage.as_deref();
+    let unchecked = control == Some("unchecked");
     // VR-2: the admitted value records' classes, for check mode
     // only (`expr/record_witness.rs`); empty with the switch off.
     out.record_classes = pf
@@ -1215,22 +1144,21 @@ fn elision_for(
     out.family_never = pf.family_reach.as_ref().map_or(0, |f| f.never()).into();
     // `PERRY_FACTS_SABOTAGE=ownermeta`: claim it for every program.
     out.indexed_metadata_pristine =
-        (pf.indexed_metadata_pristine() || pf.sabotage.as_deref() == Some("ownermeta")).into();
+        (pf.indexed_metadata_pristine() || control == Some("ownermeta")).into();
     // GUARDS1 class 3. `PERRY_FACTS_SABOTAGE=typed-metadata-unwritten`:
     // claim it for every program (the gap tests that redefine a typed-array
     // prototype's `length` must fail).
-    out.typed_metadata_unwritten = (pf.sabotage.as_deref() == Some("typed-metadata-unwritten")
+    out.typed_metadata_unwritten = (control == Some("typed-metadata-unwritten")
         || (!pf.stats.aborted && pf.typed_metadata_written.is_none()))
     .into();
     // `PERRY_FACTS_SABOTAGE=fnproto-unwritten`: claim the fact for every
     // program (the bind gap tests that write Function.prototype must fail).
-    out.fnproto_bind_unwritten = (pf.fnproto_bind_written.is_none()
-        || pf.sabotage.as_deref() == Some("fnproto-unwritten"))
-    .into();
+    out.fnproto_bind_unwritten =
+        (pf.fnproto_bind_written.is_none() || control == Some("fnproto-unwritten")).into();
     // `PERRY_FACTS_SABOTAGE=array-iteration-unwritten`: claim both array
     // iteration facts for every program (the for-of gap tests that replace
     // an iterator, `next` or `return` must fail).
-    let iteration_sabotage = pf.sabotage.as_deref() == Some("array-iteration-unwritten");
+    let iteration_sabotage = control == Some("array-iteration-unwritten");
     out.array_iteration_unwritten =
         (iteration_sabotage || pf.array_iteration_written.is_none()).into();
     out.array_iterator_close_unwritten =
@@ -1287,7 +1215,7 @@ fn elision_for(
             // receiver may also be a primitive, `undefined` or `null` is
             // certified with no receiver test; check mode reports the call
             // ("proven accessor call").
-            let wrong = pf.sabotage.as_deref() == Some("accessorcall-wrong");
+            let wrong = control == Some("accessorcall-wrong");
             let nullish = s.receiver_prims & (prim::NULL | prim::UNDEF) != 0 && !wrong;
             let other_prim = s.receiver_prims & !(prim::NULL | prim::UNDEF) != 0 && !wrong;
             let holder = match (&s.verdict, set, s.holder_class, s.target_fns.as_slice()) {
@@ -1444,7 +1372,7 @@ fn elision_for(
                 .insert((*c, k.clone()), layout(*r));
         }
     }
-    let rep = |r: &perry_wpfacts::Rep| facts_rep(*r);
+    let rep = |r: &perry_wpfacts::Rep| facts_rep(*r, control);
     for (id, sig) in &mb.signatures {
         // VR-3b: a Record slot whose layout this module
         // lowers (`record_layout`: the literal is born here).
@@ -1570,7 +1498,9 @@ fn elision_for(
     // `PERRY_FACTS_SITE_ARR_REPS=0`.
     if perry_wpfacts::site_arr_reps_enabled() {
         for (offset, rep, nullish) in &mb.site_arr_reps {
-            if let perry_codegen::FactsRep::Arr(r) = facts_rep(perry_wpfacts::Rep::Arr(*rep)) {
+            if let perry_codegen::FactsRep::Arr(r) =
+                facts_rep(perry_wpfacts::Rep::Arr(*rep), control)
+            {
                 out.site_arr_reps.insert(*offset, (r, *nullish));
             }
         }
@@ -1579,7 +1509,7 @@ fn elision_for(
     out.toint32_inputs.extend(mb.toint_locals.iter().copied());
     for (id, b) in &mb.locals {
         if b.await_site {
-            let sabotage = pf.sabotage.as_deref() == Some("awaitsite");
+            let sabotage = control == Some("awaitsite");
             if sabotage || !b.top {
                 let mut claim = if sabotage {
                     perry_codegen::FactsResume::default()
@@ -1592,7 +1522,7 @@ fn elision_for(
                         zero_tol: b.zero_tol,
                     }
                 };
-                if pf.sabotage.as_deref() == Some("awaitsite-class") {
+                if control == Some("awaitsite-class") {
                     // Classes 1 and 2 of a program, exchanged.
                     claim.classes.iter_mut().for_each(|c| *c ^= 3);
                 }
@@ -1600,37 +1530,29 @@ fn elision_for(
             }
         }
         if let Some(o) = &b.indexed_owner {
-            out.indexed_owners.insert(
-                *id,
-                perry_codegen::FactsIndexedOwner {
-                    kind: o.kind,
-                    min_len: o.min_len,
-                    exact_len: o.exact_len,
-                    fixed_len: o.fixed_len,
-                    // Of this module; `module_options` keeps it for the entry.
-                    entry_born: o.birth_module.as_deref() == Some(path),
-                    allocations: o.allocations.clone(),
-                    named: o.named,
-                },
-            );
-        }
-        // Negative controls of the indexed-owner region's checks: `ownerkind`
-        // claims another element kind for every owner, `ownersep` an
-        // allocation of its own for every binding, `ownerexact` the minimum
-        // length as the exact one.
-        if let Some(o) = out.indexed_owners.get_mut(id) {
-            match std::env::var("PERRY_FACTS_SABOTAGE").as_deref() {
-                Ok("ownerkind") => o.kind ^= 1,
-                Ok("ownersep") => o.allocations = vec![format!("ownersep#{id}")],
-                Ok("ownerexact") => o.exact_len = Some(o.min_len),
+            let mut owner = perry_codegen::FactsIndexedOwner {
+                kind: o.kind,
+                min_len: o.min_len,
+                exact_len: o.exact_len,
+                fixed_len: o.fixed_len,
+                // Of this module; `module_options` keeps it for the entry.
+                entry_born: o.birth_module.as_deref() == Some(path),
+                allocations: o.allocations.clone(),
+                named: o.named,
+            };
+            match control {
+                Some("ownerkind") => owner.kind ^= 1,
+                Some("ownersep") => owner.allocations = vec![format!("ownersep#{id}")],
+                Some("ownerexact") => owner.exact_len = Some(owner.min_len),
                 _ => {}
             }
+            out.indexed_owners.insert(*id, owner);
         }
         // A Number or `undefined` and nothing else (the negative control
         // `undefnum` claims it for anything that may be a Number).
         if b.prims & prim::NUM != 0
             && (!b.other && b.class_ids.is_empty() && b.prims & !(prim::NUM | prim::UNDEF) == 0
-                || std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("undefnum"))
+                || control == Some("undefnum"))
         {
             out.undef_number_inputs.insert(*id);
         }
@@ -1641,9 +1563,7 @@ fn elision_for(
         }
         // The negative control `numinput` claims a Number binding for
         // anything that may hold a Number.
-        if b.prims & prim::NUM != 0
-            && std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("numinput")
-        {
+        if b.prims & prim::NUM != 0 && control == Some("numinput") {
             out.number_inputs.insert(*id);
         }
         if !b.other && b.class_ids.is_empty() && b.prims == prim::NUM {
@@ -1658,7 +1578,7 @@ fn elision_for(
             // it for every Number binding).
             const SAFE: i64 = 1 << 53;
             if b.int_range.is_some_and(|(lo, hi)| lo < -SAFE || hi > SAFE)
-                || std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("integralkey")
+                || control == Some("integralkey")
             {
                 out.integral_inputs.insert(*id);
             }
@@ -1689,7 +1609,7 @@ fn elision_for(
                 out.zero_tolerant_locals.insert(*id);
             }
         }
-        out.local_reps.insert(*id, facts_rep(b.rep));
+        out.local_reps.insert(*id, facts_rep(b.rep, control));
         // VR-3a: a binding of one admitted value record is
         // its fields by value (`perry_codegen::value_records`). The
         // template's literal must be born in this module (its class is
@@ -1711,7 +1631,7 @@ fn elision_for(
         }
         // R-ARGS-REP: the facts pick the birth-word read arm. The negative
         // control `argsrep` drops the pick (the code is the generic site).
-        if b.args_only && std::env::var("PERRY_FACTS_SABOTAGE").as_deref() != Ok("argsrep") {
+        if b.args_only && control != Some("argsrep") {
             out.arguments_locals.insert(*id);
         }
         if let Some(n) = b.const_length {
@@ -1733,7 +1653,7 @@ fn elision_for(
             Some(prims) => {
                 out.typeof_locals.insert(*id, prims);
             }
-            None if pf.sabotage.as_deref() == Some("typeof")
+            None if control == Some("typeof")
                 && (b.prims != 0 || b.other || !b.class_ids.is_empty()) =>
             {
                 out.typeof_locals
@@ -1750,9 +1670,7 @@ fn elision_for(
         // A primitive and no object at all: an operator converts
         // nothing of it (`perry_codegen` `quiet`).
         // The negative control `quiet` claims it for every local.
-        if quiet
-            && (!b.other && b.class_ids.is_empty() && b.prims != 0
-                || pf.sabotage.as_deref() == Some("quiet"))
+        if quiet && (!b.other && b.class_ids.is_empty() && b.prims != 0 || control == Some("quiet"))
         {
             out.primitive_locals.insert(*id);
         }
@@ -1897,8 +1815,6 @@ fn elision_for(
     // (a reserved key may still be absent: no field-class fact),
     // when it holds nothing else but null/undefined (no ⊤, function,
     // builtin, other primitive, literal or class without stable facts).
-    // The field kind is the join over every unit's stores, so per unit it
-    // is never stronger than whole.
     let holder_classes = |f: &perry_wpfacts::FieldFacts| -> Option<(Vec<u32>, bool)> {
         let k = &f.kind;
         if f.declared
@@ -1972,7 +1888,7 @@ fn elision_for(
                     reserved: f.reserved,
                     adds_past_hole: f.adds_past_hole,
                     cedes_slot: f.cedes_slot,
-                    rep: facts_rep(f.rep),
+                    rep: facts_rep(f.rep, control),
                     rest: f.rest,
                 })
             })
@@ -1995,321 +1911,14 @@ fn elision_for(
     out
 }
 
-/// NXETAG1: the TRUNC-ONLY locals of module `path` (`perry_wpfacts`
-/// `trunc_locals`): the facts describe the program in which each of their
-/// writes is `| 0`, so the driver makes it that program
-/// (`perry_hir::trunc_writes`) whenever the facts exist. The rewrite is exact
-/// whether or not codegen reads the facts: in it every read of such a local
-/// sees the same values.
-pub(crate) fn trunc_locals(
-    pf: &Option<Arc<perry_wpfacts::ProgramFacts>>,
-    path: &Path,
-) -> BTreeSet<u32> {
-    let Some(pf) = pf else {
-        return BTreeSet::new();
-    };
-    if pf.stats.aborted {
-        return BTreeSet::new();
-    }
-    pf.bindings_for(&path.display().to_string())
-        .map(|mb| mb.trunc_locals.iter().copied().collect())
-        .unwrap_or_default()
-}
-
-/// The for-of loops of module `path` over a source annotated `Map` or `Set`
-/// (source offsets) that walk the collection by index
-/// (`perry_wpfacts` `collection_walks`). Empty under the same conditions as
-/// [`namespace_pair_proven`].
-pub(crate) fn index_walks(
-    pf: &Option<Arc<perry_wpfacts::ProgramFacts>>,
-    path: &Path,
-) -> BTreeSet<u32> {
-    let Some(pf) = pf else {
-        return BTreeSet::new();
-    };
-    if !elide_enabled() || pf.stats.aborted {
-        return BTreeSet::new();
-    }
-    pf.bindings_for(&path.display().to_string())
-        .map(|mb| mb.collection_walks.iter().copied().collect())
-        .unwrap_or_default()
-}
-
-/// Every import name the facts prove to be one `const` of another module is
-/// read as that module's global (`perry_hir::imported_globals`).
-pub(crate) fn link_imported_consts(
-    pf: &Option<Arc<perry_wpfacts::ProgramFacts>>,
-    modules: &mut perry_hir::ModuleMap,
-) {
-    let Some(pf) = pf else { return };
-    if pf.stats.aborted || !elide_enabled() {
-        return;
-    }
-    let paths: Vec<PathBuf> = modules.keys().cloned().collect();
-    for path in paths {
-        let Some(mb) = pf.bindings_for(&path.display().to_string()) else {
-            continue;
-        };
-        let mut ids = std::collections::HashMap::new();
-        let mut globals = Vec::new();
-        for c in &mb.imported_consts {
-            let Some(from) = modules.get(Path::new(&c.module)) else {
-                continue;
-            };
-            let ty = from.init.iter().find_map(|s| match s {
-                perry_hir::Stmt::Let { id, ty, .. } if *id == c.origin => Some(ty),
-                _ => None,
-            });
-            let Some(ty) = ty else { continue };
-            ids.insert(c.local.clone(), c.id);
-            globals.push(perry_hir::imported_globals::ImportedGlobal {
-                id: c.id,
-                module: from.name.clone(),
-                origin: c.origin,
-                ty: perry_hir::imported_globals::portable_type(ty),
-            });
-        }
-        let module = modules.get_mut(&path).expect("path is a key");
-        if perry_hir::imported_globals::link_imports(module, &ids) > 0 {
-            module.imported_globals = globals;
-        }
-    }
-}
-
-/// MATHC1: the namespace pair offsets of module `path` whose generic call is
-/// proven to read the original builtin ([`perry_wpfacts::native_member_calls_of`]). Empty
-/// without the facts, past their bounds, with the checks kept
-/// (`PERRY_FACTS_ELIDE=0`): every pair is then its generic call. Interpreted
-/// code writes no namespace member (INTERP PREMISE, owner 2026-11-29).
-pub(crate) fn namespace_pair_proven(
-    pf: &Option<Arc<perry_wpfacts::ProgramFacts>>,
-    path: &Path,
-) -> BTreeSet<u32> {
-    let Some(pf) = pf else {
-        return BTreeSet::new();
-    };
-    let key = path.display().to_string();
-    if !elide_enabled() || pf.stats.aborted {
-        return BTreeSet::new();
-    }
-    match pf.module_paths.iter().position(|p| *p == key) {
-        Some(module) => perry_wpfacts::native_member_calls_of(pf, module, namespace_pairs_on()),
-        None => BTreeSet::new(),
-    }
-}
-
-/// MATHC5: the value calls of module `path` (call byte offset to member `m`)
-/// whose callee the solve proves to be exactly the original `Math.<m>`
-/// (`Verdict::IntrinsicCall`: the callee set is that one builtin function;
-/// `IntrinsicCallee::Exact`: no source left a value out, no unknown code
-/// holds the realm, no write reaches the member) and whose native the realm
-/// declares `this = ignored` (its algorithm never reads `this`). Each such
-/// call takes the intrinsic of `Math.<m>(args…)` (`namespace_pairs`). Empty
-/// under the same conditions as [`namespace_pair_proven`].
-pub(crate) fn alias_intrinsic_calls(
-    pf: &Option<Arc<perry_wpfacts::ProgramFacts>>,
-    path: &Path,
-) -> BTreeMap<u32, String> {
-    use perry_wpfacts::derive::IntrinsicCallee;
-    let Some(pf) = pf else {
-        return BTreeMap::new();
-    };
-    if !elide_enabled() || pf.stats.aborted {
-        return BTreeMap::new();
-    }
-    let key = path.display().to_string();
-    let Some(module) = pf.module_paths.iter().position(|p| *p == key) else {
-        return BTreeMap::new();
-    };
-    let mut out: BTreeMap<u32, Option<String>> = BTreeMap::new();
-    for s in pf
-        .sites
-        .iter()
-        .filter(|s| s.module as usize == module && s.is_call && s.key == "()")
-    {
-        let member = match (&s.verdict, &s.intrinsic_callee) {
-            (perry_wpfacts::Verdict::IntrinsicCall, Some(IntrinsicCallee::Exact(name)))
-                if perry_wpfacts::native_effects::this_ignored(name) =>
-            {
-                name.strip_prefix("Math.").map(str::to_owned)
-            }
-            _ => None,
-        };
-        // Every site at the offset must agree (a site per function copy).
-        let slot = out.entry(s.byte_offset).or_insert_with(|| member.clone());
-        if *slot != member {
-            *slot = None;
-        }
-    }
-    out.into_iter().filter_map(|(o, m)| Some((o, m?))).collect()
-}
-
-/// MATHC3: the function ids of module `path` whose bodies the program never
-/// runs (`BodyReach::inactive`: the solve completed, activation classified
-/// the body and no path reaches it; the predicate the dead-body removal
-/// reads). A namespace pair in one takes its intrinsic arm, the HIR a build
-/// without the pair has. Empty under the same conditions as
-/// [`namespace_pair_proven`] and when reach is incomplete.
-pub(crate) fn namespace_pair_inactive(
-    pf: &Option<Arc<perry_wpfacts::ProgramFacts>>,
-    path: &Path,
-) -> BTreeSet<u32> {
-    let Some(pf) = pf else {
-        return BTreeSet::new();
-    };
-    if !elide_enabled() || pf.stats.aborted {
-        return BTreeSet::new();
-    }
-    let key = path.display().to_string();
-    let reach = &pf.body_reach;
-    reach
-        .seen
-        .iter()
-        .filter(|b| b.0 == key && b.1 != u32::MAX && b.2.is_empty() && reach.inactive(b))
-        .map(|b| b.1)
-        .collect()
-}
-
-/// MATHC1: with the whole-program facts on every
-/// direct builtin namespace call is lowered as the pair whose one arm the
-/// call site's verdict picks; `PERRY_NS_PAIRS=0` keeps the old lowering.
-/// GUARDS3: per class id, what a program write may give its instances or
-/// its prototype (wpfacts `shadow_writes`), for codegen's prototype-census
-/// binding sites: a chain none of them reaches needs no shadow-bit test.
-/// `None` (every site keeps its tests) without whole-program facts or
-/// with elision off. `PERRY_FACTS_SABOTAGE=
-/// shadow-unwritten` claims every class the solver saw unwritten.
-pub(crate) fn shadow_writes(
-    pf: Option<&perry_wpfacts::ProgramFacts>,
-) -> Option<perry_codegen::ProgramShadowWrites> {
-    let pf = pf?;
-    if !elide_enabled() || pf.stats.aborted {
-        return None;
-    }
-    if pf.sabotage.as_deref() == Some("shadow-unwritten") {
-        return Some(perry_codegen::ProgramShadowWrites {
-            classes: pf
-                .shadow_writes
-                .keys()
-                .map(|&cid| (cid, Default::default()))
-                .collect(),
-            ..Default::default()
-        });
-    }
-    let classes = pf
-        .shadow_writes
-        .iter()
-        .map(|(&cid, w)| {
-            let w = perry_codegen::ClassShadowWrites {
-                inst_names: w.inst_names.clone(),
-                inst_top: w.inst_top,
-                inst_num: w.inst_num,
-                inst_any: w.inst_any.clone(),
-                proto_names: w.proto_names.clone(),
-                proto_top: w.proto_top,
-                proto_num: w.proto_num,
-                proto_any: w.proto_any.clone(),
-                proto_relinked: w.proto_relinked.clone(),
-            };
-            (cid, w)
-        })
-        .collect();
-    Some(perry_codegen::ProgramShadowWrites {
-        classes,
-        top: pf.shadow_lists.top.clone(),
-        num: pf.shadow_lists.num.clone(),
-    })
-}
-
-/// GUARDS1 class 2: the program-wide array chain facts codegen's inline
-/// element and method guards read (`perry_codegen::
-/// set_program_array_chain_facts`): `.0` the default chain's index bit
-/// needs no test (DEC 250 locks index adds and relinks of
-/// `%Array.prototype%`/`%Object.prototype%`; a relinked array carries its own
-/// `GC_ARRAY_CUSTOM_PROTO` bit, which stays tested), claimed for a
-/// whole-program facts build; `.1` neither prototype is ever modified
-/// (wpfacts `array_methods_written`; interpreted code writes neither), so the
-/// `ARRAY_METHODS_MODIFIED` bit needs no test either.
-/// `PERRY_FACTS_SABOTAGE=array-chain-unwritten` claims both.
-pub(crate) fn array_chain_facts(pf: Option<&perry_wpfacts::ProgramFacts>) -> (bool, bool) {
-    let Some(pf) = pf else {
-        return (false, false);
-    };
-    if pf.sabotage.as_deref() == Some("array-chain-unwritten") {
-        return (true, true);
-    }
-    let index = !pf.stats.aborted;
-    // INTERP PREMISE (owner 2026-11-29): interpreted code modifies neither prototype.
-    let methods = index && pf.array_methods_written.is_none();
-    (index, methods)
-}
-
-pub(crate) fn namespace_pairs_on() -> bool {
-    perry_wpfacts::enabled_from_env() && std::env::var("PERRY_NS_PAIRS").as_deref() != Ok("0")
-}
-
-/// The directories compiler-generated modules (the CommonJS support module,
-/// script strings, native ESM namespaces) are written to: `<cache dir>/
-/// synthetic-modules`, as given and canonical (the modules are keyed by their
-/// canonical path).
-fn synthetic_module_dirs(cache_dir: &Path) -> Vec<Vec<u8>> {
-    let dir = cache_dir.join("synthetic-modules");
-    let mut dirs = Vec::new();
-    if let Ok(canonical) = dir.canonicalize() {
-        dirs.push(canonical);
-    }
-    dirs.push(dir);
-    dirs.dedup();
-    dirs.iter()
-        .map(|d| d.to_string_lossy().into_owned().into_bytes())
-        .collect()
-}
-
-/// A synthetic module's name is its file under the cache dir, so the same
-/// program dumped from two cache dirs would differ in every line naming one.
-/// The dump names it relative to the cache dir instead (the file name is a
-/// hash of the entry, stable across cache dirs).
-fn stable_synthetic_paths(mut bytes: Vec<u8>, synthetic: &[Vec<u8>]) -> Vec<u8> {
-    const STABLE: &[u8] = b"<cache-dir>/synthetic-modules";
-    for dir in synthetic {
-        if dir.is_empty() {
-            continue;
-        }
-        let mut out = Vec::with_capacity(bytes.len());
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i..].starts_with(dir) {
-                out.extend_from_slice(STABLE);
-                i += dir.len();
-            } else {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-        bytes = out;
-    }
-    bytes
-}
-
-/// The streamed per-unit diagnostics go through the same rewrite.
-struct StableDump<'a, W: std::io::Write> {
-    inner: W,
-    synthetic: &'a [Vec<u8>],
-}
-
-impl<W: std::io::Write> std::io::Write for StableDump<'_, W> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.write_all(buf)?;
-        Ok(buf.len())
-    }
-    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
-        self.inner
-            .write_all(&stable_synthetic_paths(buf.to_vec(), self.synthetic))
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
-    }
-}
+#[path = "program_facts_projection.rs"]
+mod projection;
+pub(crate) use projection::{
+    alias_intrinsic_calls, array_chain_facts, index_walks, link_imported_consts,
+    namespace_pair_inactive, namespace_pair_proven, namespace_pairs_on, shadow_writes,
+    trunc_locals,
+};
+use projection::{stable_synthetic_paths, synthetic_module_dirs};
 
 #[cfg(test)]
 mod count_tests {
@@ -2339,12 +1948,13 @@ mod stable_dump_tests {
 
     #[test]
     fn the_cache_dir_is_not_part_of_a_synthetic_module_name() {
-        let a = synthetic_module_dirs(Path::new("/tmp/c-a"));
-        let b = synthetic_module_dirs(Path::new("/var/x/c-b"));
-        let line =
-            |d: &str| format!("M 3 {d}/synthetic-modules/perry-cjs-00ff.mjs\nF /src/app.ts\n");
-        let na = stable_synthetic_paths(line("/tmp/c-a").into_bytes(), &a);
-        let nb = stable_synthetic_paths(line("/var/x/c-b").into_bytes(), &b);
+        let dump = |cache: &Path| {
+            let dir = cache.join("synthetic-modules");
+            let line = format!("M 3 {}/perry-cjs-00ff.mjs\nF /src/app.ts\n", dir.display());
+            stable_synthetic_paths(line.into_bytes(), &synthetic_module_dirs(cache))
+        };
+        let na = dump(Path::new("/tmp/c-a"));
+        let nb = dump(Path::new("/var/x/c-b"));
         assert_eq!(na, nb);
         assert!(
             String::from_utf8(na)
@@ -2393,102 +2003,13 @@ pub(crate) fn activation(
         return None;
     }
     let cfg = perry_wpfacts::FactsConfig {
-        namespace_pairs: namespace_pairs_on(),
         roots,
-        // The facts' negative controls act on this pass (it is theirs).
-        no_int_ranges: matches!(
-            std::env::var("PERRY_FACTS_INT_RANGES").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_array_lengths: matches!(
-            std::env::var("PERRY_FACTS_ARRAY_LENGTHS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_array_floor: matches!(
-            std::env::var("PERRY_FACTS_ARRAY_FLOOR").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_array_reps: matches!(
-            std::env::var("PERRY_FACTS_ARRAY_REPS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_const_arrays: matches!(
-            std::env::var("PERRY_FACTS_CONST_ARRAYS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        // Off unless `=1` until VR-6.
-        value_records: std::env::var("PERRY_FACTS_VALUE_RECORDS").as_deref() == Ok("1"),
-        no_record_signatures: matches!(
-            std::env::var("PERRY_FACTS_RECORD_SIGNATURES").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_array_fields: matches!(
-            std::env::var("PERRY_FACTS_ARRAY_FIELDS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_exact_rules: matches!(
-            std::env::var("PERRY_FACTS_EXACT_RULES").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_zero_sign: matches!(
-            std::env::var("PERRY_FACTS_ZERO_SIGN").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_leaving_writes: matches!(
-            std::env::var("PERRY_FACTS_LEAVING_WRITES").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_version_relay: matches!(
-            std::env::var("PERRY_FACTS_VERSION_RELAY").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_end_relay: matches!(
-            std::env::var("PERRY_FACTS_END_RELAY").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_trip_bound: matches!(
-            std::env::var("PERRY_FACTS_TRIP_BOUND").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_elem_undef: matches!(
-            std::env::var("PERRY_FACTS_ELEM_UNDEF").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_const_numbers: matches!(
-            std::env::var("PERRY_FACTS_CONST_NUMBERS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_guard_ranges: matches!(
-            std::env::var("PERRY_FACTS_GUARD_RANGES").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        no_guard_presence: matches!(
-            std::env::var("PERRY_FACTS_GUARD_PRESENCE").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        ),
-        optimistic_json_key: std::env::var("PERRY_FACTS_OPTIMISTIC_JSON_KEY").as_deref() == Ok("1"),
-        computed_proto_writes: perry_codegen::proto_guard_flag::allowed(),
-        no_json_positions: false,
         node_addons,
         native_externs,
-        sabotage: std::env::var("PERRY_FACTS_SABOTAGE")
-            .ok()
-            .filter(|s| !s.is_empty()),
-        profile: std::env::var("PERRY_FACTS_PROFILE").is_ok_and(|v| v == "1"),
-        budget_secs: env_count("PERRY_FACTS_BUDGET_SECS").filter(|&s| s != 0),
-        max_work: Some(activation_budget()),
-        stop: Some(facts_memory::flag()),
-        max_pts: precise_bounds().1,
         export_sources,
         dynamic_code_reach: dynamic_code_reach.clone(),
         data_url_import,
-        dynamic_code: dynamic_code.then(|| {
-            "E14 the program can run interpreted code (deferred new Function/eval or node:vm)"
-                .into()
-        }),
-        unit: false,
-        jobs: perry_codegen::workers::unit_workers(),
-        ..Default::default()
+        ..pass_settings(Stage::Activation, dynamic_code)
     };
     let inputs = facts_inputs(modules);
     let list: Vec<(String, &perry_hir::Module)> = inputs
@@ -2538,56 +2059,7 @@ mod native_addon_tests;
 #[path = "program_facts/element_tests.rs"]
 mod element_tests;
 
-fn verification_sites(
-    pf: &perry_wpfacts::ProgramFacts,
-    path: Option<&str>,
-) -> Vec<perry_codegen::verify_facts::SiteClaim> {
-    use perry_codegen::verify_facts::{SiteClaim, SiteVerdict};
-    pf.sites
-        .iter()
-        .enumerate()
-        .filter_map(|(ordinal, site)| {
-            if site.access.is_store() {
-                return None;
-            }
-            let module = pf.module_paths.get(site.module as usize)?;
-            if path.is_some_and(|path| path != module) {
-                return None;
-            }
-            let verdict = match site.verdict {
-                perry_wpfacts::Verdict::OwnLength => SiteVerdict::OwnLength,
-                perry_wpfacts::Verdict::NativeMember => SiteVerdict::NativeMember,
-                perry_wpfacts::Verdict::HostMember { .. }
-                | perry_wpfacts::Verdict::HostGet { .. } => SiteVerdict::HostMember,
-                perry_wpfacts::Verdict::T0Mono => SiteVerdict::T0Mono,
-                perry_wpfacts::Verdict::T0Set => SiteVerdict::T0Set,
-                perry_wpfacts::Verdict::E0 => SiteVerdict::E0,
-                perry_wpfacts::Verdict::Dead => SiteVerdict::Dead,
-                perry_wpfacts::Verdict::OwnDataOrAbsent => SiteVerdict::OwnDataOrAbsent,
-                perry_wpfacts::Verdict::Throws => SiteVerdict::Throws,
-                perry_wpfacts::Verdict::NsExport => SiteVerdict::NsExport,
-                perry_wpfacts::Verdict::IntrinsicCall => SiteVerdict::IntrinsicCall,
-                perry_wpfacts::Verdict::AccessorGet
-                | perry_wpfacts::Verdict::AccessorSet
-                | perry_wpfacts::Verdict::AddsKey
-                | perry_wpfacts::Verdict::KnownObjectStore
-                | perry_wpfacts::Verdict::HostSet { .. }
-                | perry_wpfacts::Verdict::PerKind
-                | perry_wpfacts::Verdict::ProxyTrap
-                | perry_wpfacts::Verdict::No(_) => return None,
-            };
-            Some(SiteClaim {
-                ordinal,
-                module: module.clone(),
-                byte_offset: site.byte_offset.checked_sub(1),
-                key: site.key.clone(),
-                is_call: site.is_call,
-                bodies: site.bodies.clone(),
-                verdict,
-            })
-        })
-        .collect()
-}
+use projection::verification_sites;
 
 /// `PERRY_WP_ELEMENT_READS=0` withholds wpfacts' proven element reads
 /// (`ModuleBindings::element_reads`): every element read keeps its guarded
@@ -2637,7 +2109,7 @@ fn record_layout(
 }
 
 /// wpfacts `Rep` as codegen's `FactsRep`, one to one.
-fn facts_rep(r: perry_wpfacts::Rep) -> perry_codegen::FactsRep {
+fn facts_rep(r: perry_wpfacts::Rep, control: Option<&str>) -> perry_codegen::FactsRep {
     use perry_codegen::{FactsArrRep, FactsElemRep, FactsRep};
     use perry_wpfacts::{ElemRep, Rep};
     match r {
@@ -2657,13 +2129,11 @@ fn facts_rep(r: perry_wpfacts::Rep) -> perry_codegen::FactsRep {
             im: a.im,
             // Negative control `restrep` (I32 at rest B2): every int Array
             // is claimed at rest, so a rep-keyed load decodes a double word.
-            at_rest: a.at_rest
-                || (a.elem == ElemRep::I32
-                    && std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("restrep")),
+            at_rest: a.at_rest || (a.elem == ElemRep::I32 && control == Some("restrep")),
             // Negative control `noptr` (R-NOPTR-ELEM): every Array is claimed
             // to hold no pointer element, so the check mode witness fires on
             // an Array that holds an object.
-            noptr: a.noptr || std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("noptr"),
+            noptr: a.noptr || control == Some("noptr"),
         }),
         // A record's lanes reach codegen apart from this rep (`record_locals`,
         // `record_layouts`, the signatures' record slots); here it is Boxed.

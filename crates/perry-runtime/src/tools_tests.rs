@@ -192,3 +192,14 @@ fn the_mcp_server_calls_tools_through_the_table() {
         None
     );
 }
+
+#[test]
+fn retiring_an_arena_removes_only_its_tool_receivers() {
+    register_calc();
+    let class = TOOLS.lock().unwrap()[0].class;
+    let addr = (class.to_bits() & crate::value::POINTER_MASK) as usize;
+    crate::arena::thread_exit::release_freed_ranges(&[(addr + 8, addr + 16)]);
+    assert_eq!(TOOLS.lock().unwrap().len(), 3);
+    crate::arena::thread_exit::release_freed_ranges(&[(addr, addr + 8)]);
+    assert!(TOOLS.lock().unwrap().is_empty());
+}

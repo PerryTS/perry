@@ -11,6 +11,10 @@ TLS opts, ALPN-negotiated HTTP/2, WebSocket upgrade dispatch — works
 unmodified, so unmodified Node servers (Express / Koa / Polka / hono via
 `@hono/node-server` / etc.) compile and run natively (issue #577).
 
+An HTTP/2 client stream interrupted by a lost session reports
+`NGHTTP2_CANCEL` in `rstCode` even if the peer sent a graceful GOAWAY.
+Streams that have already received their complete response can finish normally.
+
 ### `http.createServer(handler)`
 
 ```typescript,no-test

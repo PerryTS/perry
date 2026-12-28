@@ -123,15 +123,12 @@ unsafe fn check_name(entry: &str, recv: f64, name: &[u8]) {
 
 /// [`check_name`] for a key atom: a symbol key trips.
 unsafe fn check_key(entry: &str, recv: f64, key_bits: u64) {
-    if !crate::value::is_heap_string_bits(key_bits) {
+    // Property lookup can collect while the name is still needed for diagnostics.
+    let Some(name) = crate::string::with_string_bytes(f64::from_bits(key_bits), <[u8]>::to_vec)
+    else {
         trip(entry, "a symbol-keyed dispatch".to_owned());
-    }
-    let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
-    // SAFETY: a live interned key atom.
-    let name = unsafe {
-        std::slice::from_raw_parts(crate::string::string_data(key), (*key).byte_len as usize)
     };
-    unsafe { check_name(entry, recv, name) }
+    unsafe { check_name(entry, recv, &name) }
 }
 
 /// [`check_name`] for a static dispatch id.

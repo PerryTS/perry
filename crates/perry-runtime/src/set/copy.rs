@@ -22,24 +22,20 @@ pub(super) fn copy_elements(
     source: crate::gc::RuntimeHandle<'_>,
 ) {
     unsafe {
-        let from = source.get_raw_const_ptr::<SetHeader>();
-        if (*from).used == (*from).size {
-            copy_dense(set.get_raw_mut_ptr(), from);
+        let (used, size) =
+            source.with_const_ptr::<SetHeader, _>(|from| ((*from).used, (*from).size));
+        if used == size {
+            source.with_const_ptr(|from| set.with_mut_ptr(|dest| copy_dense(dest, from)));
             return;
         }
-        // The source has holes. A cursor may be walking it, so it stays as it
-        // is and its live elements are inserted. An insert can collect.
-        let mut i = 0;
-        loop {
-            let from = source.get_raw_const_ptr::<SetHeader>();
-            if i >= (*from).used {
-                return;
-            }
-            let element = ptr::read((*from).elements.add(i as usize));
+        // A cursor can be walking the source. Skip holes in place and reload
+        // the source for each entry because insertion can collect.
+        for i in 0..used {
+            let element = source
+                .with_const_ptr::<SetHeader, _>(|from| ptr::read((*from).elements.add(i as usize)));
             if element.to_bits() != SET_HOLE_VALUE_BITS {
-                js_set_add(set.get_raw_mut_ptr(), element);
+                set.with_mut_ptr(|set| js_set_add(set, element));
             }
-            i += 1;
         }
     }
 }

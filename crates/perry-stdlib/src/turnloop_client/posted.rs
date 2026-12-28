@@ -60,7 +60,7 @@ impl AgentJob for PostedRequest {
             (sink.on_done)(
                 sink.ctx,
                 Outcome::Err(ClientError {
-                    code: "ECONNRESET",
+                    code: "ECONNRESET".into(),
                     message: "the agent's event loop went away before the request started"
                         .to_string(),
                     syscall: None,

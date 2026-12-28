@@ -5167,7 +5167,16 @@ native	node:fs	writeFileSync	node:fs.writeFileSync
 native	node:fs	writeSync	node:fs.writeSync
 native	node:fs	writev	node:fs.writev
 native	node:fs	writevSync	node:fs.writevSync
+native	node:fs.FileReadStream.prototype	_construct	node:fs.FileReadStream.prototype._construct
+native	node:fs.FileReadStream.prototype	_destroy	node:fs.FileReadStream.prototype._destroy
+native	node:fs.FileReadStream.prototype	_read	node:fs.FileReadStream.prototype._read
+native	node:fs.FileReadStream.prototype	close	node:fs.FileReadStream.prototype.close
 native	node:fs.FileReadStream.prototype	constructor	node:fs.FileReadStream
+native	node:fs.FileWriteStream.prototype	_construct	node:fs.FileWriteStream.prototype._construct
+native	node:fs.FileWriteStream.prototype	_destroy	node:fs.FileWriteStream.prototype._destroy
+native	node:fs.FileWriteStream.prototype	_write	node:fs.FileWriteStream.prototype._write
+native	node:fs.FileWriteStream.prototype	_writev	node:fs.FileWriteStream.prototype._writev
+native	node:fs.FileWriteStream.prototype	close	node:fs.FileWriteStream.prototype.close
 native	node:fs.FileWriteStream.prototype	constructor	node:fs.FileWriteStream
 native	node:fs.Utf8Stream.prototype	constructor	node:fs.Utf8Stream
 native	node:fs.constants	__defineGetter__	Object.prototype.__defineGetter__

@@ -1004,11 +1004,8 @@ pub(crate) fn settle(handle: i64) {
     match state.transport() {
         Transport::Live => return,
         Transport::Lost if !state.client => return lose(handle),
-        Transport::Lost => {
-            let session = get_handle::<Http2StreamHandle>(handle);
-            let code = session.map(|stream| super::session::lost_code(stream.session_handle));
-            return destroy(handle, None, code);
-        }
+        // GOAWAY(NO_ERROR) ends the session without completing this stream.
+        Transport::Lost => return destroy(handle, None, Some(CANCEL)),
         Transport::Reset(code) if state.life() == Life::Open => {
             close(handle, code);
             // A write under way can no longer reach the peer.

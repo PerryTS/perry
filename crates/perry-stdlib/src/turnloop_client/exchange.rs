@@ -24,13 +24,10 @@ use super::{
 /// the message, and the `syscall` when one is known.
 #[derive(Clone, Debug)]
 pub(crate) struct ClientError {
-    /// Node's `cause.code`. `&'static str` because that is what
-    /// `register_error_code_pub` takes, and every producer on this path —
-    /// `turnloop::Error`, `turnloop_net::NodeError`, `turnloop_tls::
-    /// node_error_code` — already has one.
-    pub(crate) code: &'static str,
+    /// Native transports use static names. A page may report arbitrary strings.
+    pub(crate) code: std::borrow::Cow<'static, str>,
     pub(crate) message: String,
-    pub(crate) syscall: Option<&'static str>,
+    pub(crate) syscall: Option<std::borrow::Cow<'static, str>>,
     /// Set for an `AbortSignal` cancellation, which rejects with the
     /// signal's reason rather than a `TypeError` with a cause.
     pub(crate) aborted: bool,
@@ -40,9 +37,12 @@ pub(crate) struct ClientError {
 }
 
 impl ClientError {
-    pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(super) fn new(
+        code: impl Into<std::borrow::Cow<'static, str>>,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
-            code,
+            code: code.into(),
             message: message.into(),
             syscall: None,
             aborted: false,
@@ -52,7 +52,7 @@ impl ClientError {
 
     pub(super) fn aborted(abort_reason: usize) -> Self {
         Self {
-            code: "ABORT_ERR",
+            code: "ABORT_ERR".into(),
             message: "This operation was aborted".into(),
             syscall: None,
             aborted: true,
@@ -194,16 +194,15 @@ fn start_locked(engine: &mut Engine, id: u64) {
             cancel_idle_timer(engine, conn_id);
             let _ = tl::set_ref(conn_id, true);
             attach(engine, conn_id, id);
-            // As undici does, let the loop poll once more first: a server that
-            // ended the connection behind its response is seen then, and the
-            // request goes out on another connection. After a longer rest too,
-            // when an end that no poll has read yet is there.
+            // Poll an idle connection before sending if the peer may have closed it.
             let now = tl::check_phases();
             let mut ready = engine.conns.get(&conn_id).map_or(0, |c| c.released) + POLLED;
             if now >= ready && tl::has_unread(conn_id) {
                 ready = now + POLLED;
             }
-            if now >= ready {
+            // Preview 2 can advance check phases without polling the host and
+            // cannot peek at the socket. Hold the request until the pump reads it.
+            if !cfg!(all(target_os = "wasi", target_env = "p2")) && now >= ready {
                 send_head(engine, conn_id);
             } else if let Some(conn) = engine.conns.get_mut(&conn_id) {
                 conn.held = true;
@@ -1649,13 +1648,13 @@ pub(super) fn abort(req_id: u64, abort_reason: usize) {
 
 fn from_node_error(code: &'static str, syscall: &'static str) -> ClientError {
     ClientError {
-        code,
+        code: code.into(),
         message: if syscall.is_empty() {
             code.to_string()
         } else {
             format!("{syscall} {code}")
         },
-        syscall: (!syscall.is_empty()).then_some(syscall),
+        syscall: (!syscall.is_empty()).then_some(syscall.into()),
         aborted: false,
         abort_reason: 0,
     }

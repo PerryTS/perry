@@ -1,0 +1,1 @@
+fix(hir): a closure in a function that the inliner copied throws the ReferenceError when it reads a `let` or a `const` before its declaration, as in Node. The copies of a closure share one body, and the dead-zone check was missing from the copy that was emitted.

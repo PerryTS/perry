@@ -219,6 +219,46 @@ fn thunk_for(name: &str) -> *const crate::closure::JsFunctionInfo {
     }
 }
 
+/// The code of the builtin method `name` of `%TypedArray%.prototype` or, with
+/// `uint8`, of `Uint8Array.prototype`, when the by-name dispatcher's body for
+/// `name` is that builtin. `toLocaleString` has no by-name body.
+pub(super) fn builtin_method_code(name: &str, uint8: bool) -> Option<*const u8> {
+    match name {
+        "toLocaleString" => return None,
+        "toBase64" if uint8 => return Some(u8_to_base64_thunk as *const u8),
+        "toHex" if uint8 => return Some(u8_to_hex_thunk as *const u8),
+        "setFromBase64" if uint8 => return Some(u8_set_from_base64_thunk as *const u8),
+        "setFromHex" if uint8 => return Some(u8_set_from_hex_thunk as *const u8),
+        _ => {}
+    }
+    // SAFETY: `thunk_for` answers a static function info.
+    let code = unsafe { (*thunk_for(name)).code };
+    (code != ta_generic_thunk as *const u8).then_some(code)
+}
+
+/// The key position of the builtin method `name` in `%TypedArray%.prototype`'s
+/// declaration; no kind prototype declares a key of these names
+/// (`typed_array_method_position` proves both when it is evaluated).
+pub(super) fn method_position(name: &str) -> Option<u32> {
+    use crate::object::runtime_layouts::{atom_hash, typed_array_method_position};
+    macro_rules! positions {
+        ($($method:literal)*) => {
+            match name {
+                $($method => {
+                    const POSITION: u32 =
+                        typed_array_method_position(atom_hash($method.as_bytes()));
+                    Some(POSITION)
+                })*
+                _ => None,
+            }
+        };
+    }
+    positions!("entries" "keys" "values" "at" "copyWithin" "every" "fill" "filter" "find"
+        "findIndex" "findLast" "findLastIndex" "forEach" "includes" "indexOf" "join"
+        "lastIndexOf" "map" "reverse" "reduce" "reduceRight" "set" "slice" "some" "sort"
+        "subarray" "toReversed" "toSorted" "with")
+}
+
 /// Throw `TypeError: <fn> called on incompatible receiver` (Test262's brand
 /// checks assert only the error *type*; the wording is informational). Never
 /// returns.
@@ -894,6 +934,16 @@ pub(crate) unsafe fn uint8_slice_method(
     uint8_slice_body(addr, method, args, true, Some(cell_plain))
 }
 
+/// Is each index operand of a `slice` / `subarray` a number or undefined,
+/// whose conversion runs no program code?
+#[inline(always)]
+pub(super) fn indices_ran_no_code(args: crate::gc::RootedArgs<'_>) -> bool {
+    (0..args.len().min(2)).all(|i| {
+        let v = crate::value::JSValue::from_bits(args.at(i).to_bits());
+        v.is_number() || v.is_undefined()
+    })
+}
+
 /// The cell's half of the species proof after the operand conversions: the
 /// caller's own-key answer while neither operand could have run program code
 /// (each is a number or undefined), else a fresh walk of the cell's keys.
@@ -904,14 +954,7 @@ unsafe fn uint8_cell_plain_after(
     cell_plain: Option<bool>,
 ) -> bool {
     match cell_plain {
-        Some(plain)
-            if (0..args.len().min(2)).all(|i| {
-                let v = crate::value::JSValue::from_bits(args.at(i).to_bits());
-                v.is_number() || v.is_undefined()
-            }) =>
-        {
-            plain
-        }
+        Some(plain) if indices_ran_no_code(args) => plain,
         _ => crate::typedarray::species::cell_plain(addr),
     }
 }
@@ -956,8 +999,12 @@ unsafe fn uint8_slice_body(
         uint8_alloc_same_type(0)
     } else if method == "slice" {
         crate::buffer::copy_byte_range(source, start as u32, (end - start) as u32)
-    } else {
+    } else if indices_ran_no_code(args) {
         crate::buffer::js_buffer_slice(source, start as i32, end as i32)
+    } else {
+        let tracks = end_absent && crate::buffer::view::is_length_tracking(addr);
+        let len = len as u32;
+        crate::buffer::subarray_after_conversions(source, len, start as i32, end as i32, tracks)
     };
     // #10873 (ES2024): a subarray of a length-tracking view taken WITHOUT an
     // `end` is itself length-tracking.
@@ -1591,7 +1638,7 @@ unsafe fn uint8_codec_body(
     scope.root_nanbox_f64(f64::from_bits(this.bits()));
     let args = scope.root_args(args);
     let addr = uint8_receiver_or_throw(this, method);
-    super::buffer_dispatch::dispatch_builtin_buffer_body(addr, method, args, false)
+    crate::typedarray_hook_slots::uint8_codec()(addr, method, args, false)
         .unwrap_or_else(|| super::buffer_dispatch::throw_missing(method))
 }
 

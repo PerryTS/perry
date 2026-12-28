@@ -87,6 +87,8 @@ NON_HANDLE_TABLES = {
     # `builtins/fn_metadata.rs` used to hold `REGISTRY` and `OVERRIDES` here; #13442
     # replaced both modules' tables with stable function-metadata identity, so the
     # file declares no `static` at all and both classifications went stale.
+    # Positive reachability cache of layout word pairs, with no object addresses.
+    ("crates/perry-runtime/src/object/layout_desc.rs", "SIBLINGS"),
     # Class ids are compiler metadata ids, not native-resource handles.
     ("crates/perry-runtime/src/object/class_constructors.rs", "CLASS_CAPTURE_VALUES"),
     ("crates/perry-runtime/src/object/class_env.rs", "CLASS_ENVS"),
@@ -262,6 +264,9 @@ def scan(root: Path = ROOT) -> tuple[dict[str, int], dict[str, int], set[tuple[s
 # that file is now only a re-export. Each pair of paths shares ONE existing budget.
 # Sum both sides: restoring a registry in the old file cannot mint headroom.
 LEDGER_PATH_MOVES = {
+    # eb580e9b3f extracts the SQLite database constructor from lib.rs.
+    "crates/perry-ext-better-sqlite3/src/database.rs":
+        "crates/perry-ext-better-sqlite3/src/lib.rs",
     "crates/perry-runtime/src/buffer/header.rs":
         "crates/perry-runtime/src/buffer/store/layout.rs",
     # The shared pool lifecycle (its one orphan queue) moved from perry-stdlib into

@@ -19,8 +19,8 @@ mod hoisting_tests;
 mod switch_case_tdz;
 mod var_names;
 
-use closure_ident_scan::{cic_expr, cic_pat, class_binding_reads_stmt, expr_reads, reads_class};
-pub(crate) use closure_ident_scan::{cic_function, cic_stmt};
+use closure_ident_scan::{cic_expr, class_binding_reads_stmt, expr_reads, reads_class};
+pub(crate) use closure_ident_scan::{cic_function, cic_pat, cic_stmt};
 use early_reach::early_reached_classes;
 pub(crate) use early_reach::early_reached_decls;
 pub(crate) use forward_class_bindings::{
@@ -671,6 +671,56 @@ pub(crate) fn collect_pat_forward_idents(pat: &ast::Pat, out: &mut Vec<(String, 
     }
 }
 
+/// A `var` or function of `stmts` that has the name of a parameter is a
+/// binding of its own once a closure of the parameter list reads the name
+/// (FunctionDeclarationInstantiation, 10.2.11 step 28): the closure keeps the
+/// parameter. Such a `var` starts with the parameter's value, which the
+/// returned declarations give it at body entry. Without such a closure the
+/// two bindings cannot be told apart, and they stay one.
+pub(crate) fn separate_vars_from_parameters(
+    ctx: &mut LoweringContext,
+    stmts: &[ast::Stmt],
+    scope_start: usize,
+    byte_offset: u32,
+) -> Vec<Stmt> {
+    if ctx.closure_read_params.is_empty() {
+        return Vec::new();
+    }
+    let mut names = Vec::new();
+    for stmt in stmts {
+        collect_var_binding_names_from_stmt(stmt, &mut names);
+        if let ast::Stmt::Decl(ast::Decl::Fn(f)) = stmt {
+            if f.function.body.is_some() {
+                names.push(f.ident.sym.to_string());
+            }
+        }
+    }
+    names.sort();
+    names.dedup();
+    let mut own = Vec::new();
+    for name in names {
+        let Some(pos) = ctx.locals.lookup_index_in_scope(&name, scope_start) else {
+            continue;
+        };
+        let param = ctx.locals[pos].1;
+        if !ctx.closure_read_params.contains(&param) {
+            continue;
+        }
+        let id = ctx.define_local(name.clone(), Type::Any);
+        ctx.var_hoisted_ids.insert(id);
+        own.push(Stmt::Let {
+            lexical: false,
+            byte_offset,
+            id,
+            name,
+            ty: Type::Any,
+            mutable: true,
+            init: Some(Expr::LocalGet(param)),
+        });
+    }
+    own
+}
+
 /// Returns the (name, id) pairs newly created here (i.e. names that did not
 /// already have a binding in the current scope, like a same-named param).
 /// The caller emits an undefined-initialised `Stmt::Let` for each at body
@@ -827,6 +877,8 @@ fn lower_fn_body_block_stmt_inner(
     // capture-refresh pass (their ids are this function's locals); drain the
     // suffix at body end, truncate on the error path so nothing leaks upward.
     let body_class_expr_captures_mark = ctx.body_class_expr_captures.len();
+    let scope_start = ctx.scope_local_marks.last().copied().unwrap_or(0);
+    let mut own_vars = separate_vars_from_parameters(ctx, stmts, scope_start, span.lo.0);
     let hoisted_var_slots = predefine_var_bindings_in_function_body(ctx, stmts);
 
     // Phase 1: pre-define hoisted FnDecl locals so forward references in
@@ -1041,18 +1093,16 @@ fn lower_fn_body_block_stmt_inner(
 
     // Undefined-initialised entry slots for hoisted `var`s declared in
     // nested blocks (see predefine_var_bindings_in_function_body docs).
-    let var_slot_lets: Vec<Stmt> = hoisted_var_slots
-        .into_iter()
-        .map(|(name, id)| Stmt::Let {
-            lexical: false,
-            byte_offset: span.lo.0,
-            id,
-            name,
-            ty: Type::Any,
-            mutable: true,
-            init: Some(Expr::Undefined),
-        })
-        .collect();
+    own_vars.extend(hoisted_var_slots.into_iter().map(|(name, id)| Stmt::Let {
+        lexical: false,
+        byte_offset: span.lo.0,
+        id,
+        name,
+        ty: Type::Any,
+        mutable: true,
+        init: Some(Expr::Undefined),
+    }));
+    let var_slot_lets = own_vars;
 
     if hoisted_id_set.is_empty() && forward_boxed_ids.is_empty() {
         ctx.current_strict = parent_strict;

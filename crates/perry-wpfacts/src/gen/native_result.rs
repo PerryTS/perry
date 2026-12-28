@@ -9,7 +9,7 @@ impl<'a> Gen<'a> {
     /// `module` (`node:inspector.Session`). `None`: not such a fold, or a
     /// realm that declares no such function.
     pub(crate) fn native_construct_fold(&mut self, module: &str, method: &str) -> Option<Tok> {
-        if self.m.unit_mode || !perry_hir::folded_call::native_construct_fold(module, method) {
+        if !perry_hir::folded_call::native_construct_fold(module, method) {
             return None;
         }
         let ns = crate::builtins::node_module_ns(module)?;

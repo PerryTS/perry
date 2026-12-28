@@ -396,13 +396,17 @@ fn call_trap(handler: f64, trap: f64, args: &[f64]) -> f64 {
     let undef = f64::from_bits(TAG_UNDEFINED);
     let a = |i: usize| -> f64 { args.get(i).copied().unwrap_or(undef) };
     let this = crate::closure::JsThis::from_f64(handler.get_nanbox_f64());
-    match args.len() {
+    // R-INTERP-NS: a program trap is its own writer.
+    let word = crate::dyn_eval_hooks::suspend_write_target(closure);
+    let result = match args.len() {
         0 => crate::closure::js_closure_call0(closure, this),
         1 => crate::closure::js_closure_call1(closure, this, a(0)),
         2 => crate::closure::js_closure_call2(closure, this, a(0), a(1)),
         3 => crate::closure::js_closure_call3(closure, this, a(0), a(1), a(2)),
         _ => crate::closure::js_closure_call4(closure, this, a(0), a(1), a(2), a(3)),
-    }
+    };
+    crate::dyn_eval_hooks::resume_write_target(word);
+    result
 }
 
 /// Resolve the ultimate target when a Proxy wraps a class constructor. Used

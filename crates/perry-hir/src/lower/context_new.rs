@@ -162,6 +162,7 @@ impl LoweringContext {
             dynamic_eval_scopes: Vec::new(),
             lowering_arrow_body: false,
             var_hoisted_ids: HashSet::new(),
+            closure_read_params: HashSet::new(),
             tdz_forward_ids: HashSet::new(),
             switch_case_tdz_ids: HashSet::new(),
             early_reached_decls: HashSet::new(),

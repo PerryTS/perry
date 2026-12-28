@@ -661,10 +661,11 @@ pub(crate) fn get_field_by_name_object_tail(
                         return JSValue::from_bits(v.to_bits());
                     }
                 }
-                if !crate::error::js_error_has_own_property(
+                let own = crate::error::js_error_has_own_property(
                     err_ptr,
                     std::str::from_utf8(key_bytes).unwrap_or(""),
-                ) {
+                );
+                if !own {
                     if let Some(value) = super::super::prototype_chain::resolve_inherited_field(
                         err_ptr as usize,
                         key,
@@ -681,7 +682,7 @@ pub(crate) fn get_field_by_name_object_tail(
                         let s = crate::error::js_error_get_name(err_ptr);
                         return JSValue::from_bits(crate::js_nanbox_string(s as i64).to_bits());
                     }
-                    b"stack" => {
+                    b"stack" if own => {
                         let s = crate::error::js_error_get_stack(err_ptr);
                         return JSValue::from_bits(crate::js_nanbox_string(s as i64).to_bits());
                     }
@@ -910,7 +911,9 @@ pub(crate) fn get_field_by_name_object_tail(
                 if key_bytes == b"prototype" {
                     return super::class_object_props::class_object_prototype_value(obj);
                 }
-                if key_bytes == b"name" {
+                if key_bytes == b"name"
+                    && !crate::object::key_attrs::object_key_is_accessor(obj, key_bytes)
+                {
                     if let Some(v) = super::class_object_props::class_object_name_value(obj, key) {
                         return v;
                     }

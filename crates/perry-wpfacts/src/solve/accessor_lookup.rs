@@ -12,7 +12,7 @@ impl Model {
         setter: bool,
     ) {
         self.add_prim(dst, prim::UNDEF);
-        if holder == TOP || (self.is_marker(holder) && !self.virt_protos.contains_key(&holder)) {
+        if holder == TOP {
             self.add_top(dst, |_| {
                 "accessor descriptor on an unknown prototype".into()
             });
@@ -51,7 +51,7 @@ impl Model {
             return;
         }
         if let Some(a) = self.shadow_key(holder, key) {
-            self.note_shadowed(holder, a, act, false);
+            self.note_shadowed(holder, a, act);
             return;
         }
         if self.stops_at(holder, key) {
@@ -69,15 +69,11 @@ impl Model {
     /// holds (ECMA-262 10.1.5 [[GetOwnProperty]], 6.2.6.4
     /// FromPropertyDescriptor): `lookup_holder` at `t` alone, no
     /// prototype walk. `undefined` for a data property or an absent key;
-    /// an object whose own accessors the model does not name (a marker, an
+    /// an object whose own accessors the model does not name (an
     /// escaped holder, an unrepresented native accessor) gives ⊤ with the
     /// walk's own reasons.
     pub(crate) fn own_accessor_lookup(&mut self, t: Tok, key: Key, dst: NodeId, setter: bool) {
         self.add_prim(dst, prim::UNDEF);
-        if self.is_marker(t) && !self.virt_protos.contains_key(&t) {
-            self.add_top(dst, |_| "accessor descriptor of an unknown object".into());
-            return;
-        }
         let act = ChainAct::Lookup { dst, setter };
         if self.visit_insert(t, (t, key, act)) {
             let any = self.any_key_node(t);

@@ -81,7 +81,7 @@ fn begin(m: &mut Model, f: u32) {
 
 #[test]
 fn direct_seeds_and_store_stay_inert_until_seal() {
-    let mut m = super::marker_model();
+    let mut m = super::summary::single_function_model();
     let param = m.node_l("incoming binding");
     let constant = m.node_l("direct constant");
     let result = m.funcs[0].ret;
@@ -156,7 +156,7 @@ fn child_births_and_keys_do_not_renumber_creator_ports() {
 
 #[test]
 fn direct_escape_and_activation_wait_for_publication() {
-    let mut m = super::marker_model();
+    let mut m = super::summary::single_function_model();
     m.act = Some(Act::default());
     let token = m.funcs[0].token;
     let reason = m.reason("packet escape sentinel");
@@ -238,7 +238,7 @@ fn computed_accessors_and_synthetic_bodies_have_owned_interfaces() {
 #[test]
 fn fields_address_object_shapes_in_the_owned_packet() {
     use crate::summary::packet::{FieldPort, Operation, Term};
-    let mut m = super::marker_model();
+    let mut m = super::summary::single_function_model();
     let object = m.tok(TokKind::ModNs(150));
     let value = m.tok(TokKind::ModNs(151));
     let key = m.atom("own");
@@ -258,7 +258,7 @@ fn fields_address_object_shapes_in_the_owned_packet() {
 #[test]
 fn another_body_materializing_an_unknown_port_does_not_change_transfer() {
     fn bytes(warm: bool) -> String {
-        let mut m = super::marker_model();
+        let mut m = super::summary::single_function_model();
         m.explain = true;
         if warm {
             m.top_val("unknown external binding");
@@ -279,7 +279,7 @@ fn another_body_materializing_an_unknown_port_does_not_change_transfer() {
 #[test]
 fn another_body_materializing_a_field_port_does_not_change_transfer() {
     fn bytes(warm: bool) -> String {
-        let mut m = super::marker_model();
+        let mut m = super::summary::single_function_model();
         let object = m.tok(TokKind::ModNs(160));
         let value = m.tok(TokKind::ModNs(161));
         let key = m.atom("own");
@@ -379,7 +379,7 @@ fn function_tokens_keep_their_defining_module_with_colliding_hir_ids() {
 #[test]
 fn another_body_interning_key_shapes_does_not_change_transfer() {
     fn bytes(warm: bool) -> String {
-        let mut m = super::marker_model();
+        let mut m = super::summary::single_function_model();
         if warm {
             m.key_shape(crate::model::KeyShape::of(&perry_hir::Expr::String(
                 "unrelated".into(),
@@ -467,7 +467,7 @@ fn incoming_import_values_cannot_choose_a_body_transfer() {
 #[test]
 fn token_receiver_remains_an_explicit_call_input() {
     fn bytes(id: u32) -> String {
-        let mut m = super::marker_model();
+        let mut m = super::summary::single_function_model();
         let value = m.tok(TokKind::ModNs(id));
         let callee = m.node_l("callee");
         let ret = m.funcs[0].ret;

@@ -456,6 +456,9 @@ struct Req {
 #[derive(Default)]
 struct Engine {
     registered: bool,
+    roots_registered: bool,
+    #[cfg(target_os = "wasi")]
+    page: web::PageRequests,
     pool: Option<tlc::Pool>,
     conns: HashMap<i64, Conn>,
     requests: HashMap<u64, Req>,
@@ -491,6 +494,16 @@ thread_local! {
 }
 
 impl Engine {
+    fn register_roots(&mut self) {
+        if !self.roots_registered {
+            perry_runtime::gc::gc_register_mutable_root_scanner_named(
+                "stdlib:turnloop_client",
+                scan_abort_key_roots_mut,
+            );
+            self.roots_registered = true;
+        }
+    }
+
     fn alloc_id(&mut self) -> i64 {
         loop {
             if self.next_id < ID_BASE || self.next_id >= ID_CEILING {
@@ -522,10 +535,7 @@ fn ensure_registered(engine: &mut Engine) -> bool {
     }
     engine.registered = tl::register_sink(SUBSYSTEM, sink, no_accept);
     if engine.registered {
-        perry_runtime::gc::gc_register_mutable_root_scanner_named(
-            "stdlib:turnloop_client",
-            scan_abort_key_roots_mut,
-        );
+        engine.register_roots();
         // `PERRY_LOOP_STATS`'s P6 line. Installed here rather than at startup so
         // a program that never issues an outbound request prints nothing extra.
         perry_runtime::event_pump::register_stats_reporter(print_stats);
@@ -551,6 +561,8 @@ fn ensure_registered(engine: &mut Engine) -> bool {
 fn scan_abort_key_roots_mut(visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'_>) {
     ENGINE.with(|e| {
         let mut engine = e.borrow_mut();
+        #[cfg(target_os = "wasi")]
+        engine.page.visit_signals(visitor);
         let mut aborts: Vec<(usize, Vec<u64>)> = engine.aborts.drain().collect();
         for (key, _) in &mut aborts {
             visitor.visit_usize_slot(key);

@@ -287,8 +287,6 @@ fn dynamic_new_registers_the_property_read_as_a_binding() {
         &[("t.ts", &hir)],
         &FactsConfig::default(),
         None,
-        None,
-        None,
         crate::Hold::Midway,
         std::time::Instant::now(),
         0,

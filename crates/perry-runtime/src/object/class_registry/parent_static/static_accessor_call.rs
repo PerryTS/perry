@@ -137,8 +137,10 @@ pub(crate) unsafe fn class_static_accessor_getter_value_bytes(
         // chain, `receiver` is the class it was found on (the capture/private
         // owner); `this` is the class the read started from, stashed as the
         // accessor-receiver override (effect's `static get ast()`, #10891).
-        if let Some((acc, _, _)) =
-            crate::object::class_value::class_static_own_accessor_bytes(cid, name)
+        // An evaluation's class object owns its accessors, or deleted them.
+        if let Some((acc, _, _)) = (!evaluation_owns_statics(cid, receiver))
+            .then(|| crate::object::class_value::class_static_own_accessor_bytes(cid, name))
+            .flatten()
         {
             return Some(crate::object::class_value::class_static_accessor_call_get(
                 acc, receiver,
@@ -231,8 +233,10 @@ pub(crate) unsafe fn class_static_accessor_setter_apply_bytes(
             }
             return true;
         }
-        if let Some((acc, _, _)) =
-            crate::object::class_value::class_static_own_accessor_bytes(cid, name)
+        // An evaluation's class object owns its accessors, or deleted them.
+        if let Some((acc, _, _)) = (!evaluation_owns_statics(cid, receiver))
+            .then(|| crate::object::class_value::class_static_own_accessor_bytes(cid, name))
+            .flatten()
         {
             if !crate::object::class_value::class_static_accessor_call_set(acc, receiver, value) {
                 throw_static_getter_only_bytes(class_id, name);

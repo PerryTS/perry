@@ -555,7 +555,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
     }
     // #3662: Map/Set/WeakMap/WeakSet prototypes get brand-checking thunks
     // (own module, to keep this file under the 2000-line gate).
-    if collection_proto_thunks::install_collection_proto_methods(builtin_name, proto_obj) {
+    if crate::collection_hook_slots::install_prototype_methods(builtin_name, proto_obj) {
         // Map/Set fill their tag into its declared slot (R-DECL-FILL).
         if !unsafe { crate::object::runtime_layouts::on_declared_prototype_layout(proto_obj) } {
             set_intrinsic_to_string_tag(proto_obj, builtin_name);
@@ -565,7 +565,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
     // #7947: WeakRef / FinalizationRegistry prototypes get brand-checking
     // thunks, so `WeakRef.prototype.deref.call(wr)`, `wr.deref.bind(wr)` and
     // `typeof wr.deref` resolve instead of answering `undefined`.
-    if super::super::weakref_proto_thunks::install_weakref_proto_methods(builtin_name, proto_obj) {
+    if crate::collection_hook_slots::install_weak_prototype_methods(builtin_name, proto_obj) {
         set_intrinsic_to_string_tag(proto_obj, builtin_name);
         return;
     }
@@ -844,79 +844,8 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             );
             install_array_unscopables(proto_obj);
         }
-        "ArrayBuffer" => {
-            // node's own-key order: constructor byteLength slice maxByteLength
-            // resizable resize transfer transferToFixedLength detached
-            // @@toStringTag. `valueOf` / `toLocaleString` are Object.prototype's
-            // (the chain), not own copies.
-            install_buffer_proto_getter(proto_obj, "byteLength", crate::fn_info!(#[realm("ArrayBuffer.prototype.byteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::array_buffer_byte_length_getter_thunk, 0; with_name("get byteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
-            install_proto_method(
-                proto_obj,
-                "slice",
-                crate::fn_info!(#[realm(ArrayBuffer.prototype.slice)] export crate::object::global_this::typed_array::array_buffer_slice_thunk, 2; with_name("slice"), with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                2,
-            );
-            install_buffer_proto_getter(proto_obj, "maxByteLength", crate::fn_info!(#[realm("ArrayBuffer.prototype.maxByteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::array_buffer_max_byte_length_getter_thunk, 0; with_name("get maxByteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
-            install_buffer_proto_getter(proto_obj, "resizable", crate::fn_info!(#[realm("ArrayBuffer.prototype.resizable.<get>", provider = intrinsic_closure, effects = { returns(prim(bool)) })] export crate::object::global_this::typed_array::array_buffer_resizable_getter_thunk, 0; with_name("get resizable"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
-            // ES2024 (#10873): `resize`, `transfer`, `transferToFixedLength`.
-            install_proto_method(
-                proto_obj,
-                "resize",
-                crate::fn_info!(#[realm(ArrayBuffer.prototype.resize)] export crate::object::global_this::typed_array::array_buffer_resize_thunk, 1; with_name("resize"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                1,
-            );
-            // The transfer thunks take the optional `newLength` (call arity 1);
-            // the spec `.length` of both is 0.
-            let transfers: [(&str, *const crate::closure::JsFunctionInfo); 2] = [
-                (
-                    "transfer",
-                    crate::fn_info!(#[realm(ArrayBuffer.prototype.transfer, spec = {length = 0}, emit = metadata(realm_arraybuffer_transfer_public))] export crate::object::global_this::typed_array::array_buffer_transfer_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                ),
-                (
-                    "transferToFixedLength",
-                    crate::fn_info!(#[realm(ArrayBuffer.prototype.transferToFixedLength, spec = {length = 0}, emit = metadata(realm_arraybuffer_transfer_public))] export crate::object::global_this::typed_array::array_buffer_transfer_to_fixed_length_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                ),
-            ];
-            for (name, thunk) in transfers {
-                let installed = install_proto_method(proto_obj, name, thunk, 1);
-                let closure = crate::value::js_nanbox_get_pointer(installed) as usize;
-                if closure != 0 {
-                    super::super::native_module::set_builtin_closure_length(closure, realm_arraybuffer_transfer_public!(length));
-                }
-            }
-            install_buffer_proto_getter(proto_obj, "detached", crate::fn_info!(#[realm("ArrayBuffer.prototype.detached.<get>", provider = intrinsic_closure, effects = { returns(prim(bool)) })] export crate::object::global_this::typed_array::array_buffer_detached_getter_thunk, 0; with_name("get detached"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
-            set_intrinsic_to_string_tag(proto_obj, "ArrayBuffer");
-        }
-        "SharedArrayBuffer" => {
-            // node's own-key order: constructor byteLength slice maxByteLength
-            // growable grow @@toStringTag. The brand-checking `slice` / `grow`
-            // and getters serve `.call(notSab)`; instances dispatch through
-            // buffer_dispatch.
-            install_buffer_proto_getter(proto_obj, "byteLength", crate::fn_info!(#[realm("SharedArrayBuffer.prototype.byteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::shared_array_buffer_byte_length_getter_thunk, 0; with_name("get byteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
-            install_proto_method(
-                proto_obj,
-                "slice",
-                crate::fn_info!(#[realm(SharedArrayBuffer.prototype.slice)] export crate::object::global_this::typed_array::shared_array_buffer_slice_thunk, 2; with_name("slice"), with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                2,
-            );
-            install_buffer_proto_getter(proto_obj, "maxByteLength", crate::fn_info!(#[realm("SharedArrayBuffer.prototype.maxByteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::shared_array_buffer_max_byte_length_getter_thunk, 0; with_name("get maxByteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
-            install_buffer_proto_getter(proto_obj, "growable", crate::fn_info!(#[realm("SharedArrayBuffer.prototype.growable.<get>", provider = intrinsic_closure, effects = { returns(prim(bool)) })] export crate::object::global_this::typed_array::shared_array_buffer_growable_getter_thunk, 0; with_name("get growable"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
-            install_proto_method(
-                proto_obj,
-                "grow",
-                crate::fn_info!(#[realm(SharedArrayBuffer.prototype.grow)] export crate::object::global_this::typed_array::shared_array_buffer_grow_thunk, 1; with_name("grow"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                1,
-            );
-            set_intrinsic_to_string_tag(proto_obj, "SharedArrayBuffer");
-        }
-        "DataView" => {
-            // Install the reflectable `byteLength`/`byteOffset`/`buffer`
-            // accessors and the `get*`/`set*` numeric methods on
-            // `DataView.prototype` (own module). Instances already work via
-            // codegen / `buffer_dispatch`; these only close the reflection +
-            // `DataView.prototype.getInt32.call(dv, …)` cascade.
-            super::super::dataview_proto_thunks::install_dataview_proto_methods(proto_obj);
-            set_intrinsic_to_string_tag(proto_obj, "DataView");
+        "ArrayBuffer" | "SharedArrayBuffer" | "DataView" => {
+            super::member_slots::BYTES_PROTOTYPE.fill(|install| install(builtin_name, proto_obj));
         }
         "Object" => {
             install_proto_method(
@@ -1022,7 +951,9 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             // reflective thunks (RequireObjectCoercible + ToString) so
             // `String.prototype.slice.call(receiver, …)` works on a boxed/object
             // receiver.
-            string_proto_thunks::install_string_proto_methods("String", proto_obj);
+            super::member_slots::STRING_PROTOTYPE.fill(|install| {
+                install("String", proto_obj);
+            });
             // `toString` and `valueOf` are brand-checking thunks — they
             // must throw TypeError for non-String receivers (ECMA-262 §22.1.3.28
             // `thisStringValue`), unlike the generic coercing methods above.
@@ -1040,24 +971,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             );
         }
         "Date" => {
-            // Every method performs `thisTimeValue(this)` (TypeError on a
-            // non-Date receiver) and runs its own body.
-            date_proto_thunks::install_date_proto_getters(proto_obj);
-            // `Date.prototype.setX` brand-checks `this`, reads `[[DateValue]]`
-            // before coercing args, then mutates the cell.
-            date_proto_thunks::install_date_proto_setters(proto_obj);
-            // Intl-aware: locale/options reach temporal_locale_string.
-            date_proto_thunks::install_date_proto_to_locale_string(proto_obj);
-            install_proto_method(
-                proto_obj,
-                "toString",
-                crate::fn_info!(#[realm(Date.prototype.toString)] export crate::object::global_this::array_error::date_prototype_to_string_thunk, 0; with_name("toString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                0,
-            );
-            // `Date.prototype[Symbol.toPrimitive]` — a generic `OrdinaryToPrimitive`
-            // dispatcher (non-enumerable own method, `.name` "[Symbol.toPrimitive]",
-            // `.length` 1). test262 `built-ins/Date/prototype/Symbol.toPrimitive/*`.
-            date_proto_thunks::install_date_proto_to_primitive(proto_obj);
+            super::member_slots::DATE_PROTOTYPE.fill(|install| install(proto_obj));
         }
         "RegExp" => {
             // The regex installer owns the accessors and real methods,
@@ -1092,27 +1006,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
         // `install_web_builtin_to_string_tag` keeps
         // `Object.getOwnPropertyDescriptor(URLSearchParams.prototype,
         // Symbol.toStringTag)` reflecting a real descriptor.
-        "Promise" => {
-            install_proto_method(
-                proto_obj,
-                "catch",
-                crate::fn_info!(#[realm(Promise.prototype.catch)] export crate::promise::then::promise_prototype_catch_thunk, 1; with_name("catch"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                1,
-            );
-            install_proto_method(
-                proto_obj,
-                "finally",
-                crate::fn_info!(#[realm(Promise.prototype.finally)] export crate::promise::then::promise_prototype_finally_thunk, 1; with_name("finally"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                1,
-            );
-            install_proto_method(
-                proto_obj,
-                "then",
-                crate::fn_info!(#[realm(Promise.prototype.then)] export crate::promise::then::promise_prototype_then_thunk, 2; with_name("then"), with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                2,
-            );
-            set_intrinsic_to_string_tag(proto_obj, "Promise");
-        }
+        "Promise" => crate::promise::api_hooks::install_prototype(proto_obj),
         // #340/#341: these carried `install_noop_proto_methods` placeholders —
         // the prototype looked right to reflection while the real work went
         // through the handle-dispatch table. Instances are ordinary objects
@@ -1945,4 +1839,133 @@ pub(crate) fn realm_array_to_string() -> f64 {
     );
     crate::array::note_realm_array_to_string(closure as usize);
     crate::value::js_nanbox_pointer(closure as i64)
+}
+
+/// The `promise_api` install fills the slot that holds this.
+pub(crate) fn install_promise_prototype(proto_obj: *mut ObjectHeader) {
+    install_proto_method(
+        proto_obj,
+        "catch",
+        crate::fn_info!(#[realm(Promise.prototype.catch)] export crate::promise::then::promise_prototype_catch_thunk, 1; with_name("catch"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+        1,
+    );
+    install_proto_method(
+        proto_obj,
+        "finally",
+        crate::fn_info!(#[realm(Promise.prototype.finally)] export crate::promise::then::promise_prototype_finally_thunk, 1; with_name("finally"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+        1,
+    );
+    install_proto_method(
+        proto_obj,
+        "then",
+        crate::fn_info!(#[realm(Promise.prototype.then)] export crate::promise::then::promise_prototype_then_thunk, 2; with_name("then"), with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+        2,
+    );
+    set_intrinsic_to_string_tag(proto_obj, "Promise");
+}
+
+/// The `typedarray` install fills the slot that holds this.
+pub(crate) fn install_bytes_prototype(name: &str, proto_obj: *mut ObjectHeader) {
+    match name {
+        "ArrayBuffer" => {
+            // node's own-key order: constructor byteLength slice maxByteLength
+            // resizable resize transfer transferToFixedLength detached
+            // @@toStringTag. `valueOf` / `toLocaleString` are Object.prototype's
+            // (the chain), not own copies.
+            install_buffer_proto_getter(proto_obj, "byteLength", crate::fn_info!(#[realm("ArrayBuffer.prototype.byteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::array_buffer_byte_length_getter_thunk, 0; with_name("get byteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
+            install_proto_method(
+                proto_obj,
+                "slice",
+                crate::fn_info!(#[realm(ArrayBuffer.prototype.slice)] export crate::object::global_this::typed_array::array_buffer_slice_thunk, 2; with_name("slice"), with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                2,
+            );
+            install_buffer_proto_getter(proto_obj, "maxByteLength", crate::fn_info!(#[realm("ArrayBuffer.prototype.maxByteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::array_buffer_max_byte_length_getter_thunk, 0; with_name("get maxByteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
+            install_buffer_proto_getter(proto_obj, "resizable", crate::fn_info!(#[realm("ArrayBuffer.prototype.resizable.<get>", provider = intrinsic_closure, effects = { returns(prim(bool)) })] export crate::object::global_this::typed_array::array_buffer_resizable_getter_thunk, 0; with_name("get resizable"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
+            // ES2024 (#10873): `resize`, `transfer`, `transferToFixedLength`.
+            install_proto_method(
+                proto_obj,
+                "resize",
+                crate::fn_info!(#[realm(ArrayBuffer.prototype.resize)] export crate::object::global_this::typed_array::array_buffer_resize_thunk, 1; with_name("resize"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                1,
+            );
+            // The transfer thunks take the optional `newLength` (call arity 1);
+            // the spec `.length` of both is 0.
+            let transfers: [(&str, *const crate::closure::JsFunctionInfo); 2] = [
+                (
+                    "transfer",
+                    crate::fn_info!(#[realm(ArrayBuffer.prototype.transfer, spec = {length = 0}, emit = metadata(realm_arraybuffer_transfer_public))] export crate::object::global_this::typed_array::array_buffer_transfer_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                ),
+                (
+                    "transferToFixedLength",
+                    crate::fn_info!(#[realm(ArrayBuffer.prototype.transferToFixedLength, spec = {length = 0}, emit = metadata(realm_arraybuffer_transfer_public))] export crate::object::global_this::typed_array::array_buffer_transfer_to_fixed_length_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                ),
+            ];
+            for (name, thunk) in transfers {
+                let installed = install_proto_method(proto_obj, name, thunk, 1);
+                let closure = crate::value::js_nanbox_get_pointer(installed) as usize;
+                if closure != 0 {
+                    super::super::native_module::set_builtin_closure_length(
+                        closure,
+                        realm_arraybuffer_transfer_public!(length),
+                    );
+                }
+            }
+            install_buffer_proto_getter(proto_obj, "detached", crate::fn_info!(#[realm("ArrayBuffer.prototype.detached.<get>", provider = intrinsic_closure, effects = { returns(prim(bool)) })] export crate::object::global_this::typed_array::array_buffer_detached_getter_thunk, 0; with_name("get detached"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
+            set_intrinsic_to_string_tag(proto_obj, "ArrayBuffer");
+        }
+        "SharedArrayBuffer" => {
+            // node's own-key order: constructor byteLength slice maxByteLength
+            // growable grow @@toStringTag. The brand-checking `slice` / `grow`
+            // and getters serve `.call(notSab)`; instances dispatch through
+            // buffer_dispatch.
+            install_buffer_proto_getter(proto_obj, "byteLength", crate::fn_info!(#[realm("SharedArrayBuffer.prototype.byteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::shared_array_buffer_byte_length_getter_thunk, 0; with_name("get byteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
+            install_proto_method(
+                proto_obj,
+                "slice",
+                crate::fn_info!(#[realm(SharedArrayBuffer.prototype.slice)] export crate::object::global_this::typed_array::shared_array_buffer_slice_thunk, 2; with_name("slice"), with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                2,
+            );
+            install_buffer_proto_getter(proto_obj, "maxByteLength", crate::fn_info!(#[realm("SharedArrayBuffer.prototype.maxByteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::shared_array_buffer_max_byte_length_getter_thunk, 0; with_name("get maxByteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
+            install_buffer_proto_getter(proto_obj, "growable", crate::fn_info!(#[realm("SharedArrayBuffer.prototype.growable.<get>", provider = intrinsic_closure, effects = { returns(prim(bool)) })] export crate::object::global_this::typed_array::shared_array_buffer_growable_getter_thunk, 0; with_name("get growable"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
+            install_proto_method(
+                proto_obj,
+                "grow",
+                crate::fn_info!(#[realm(SharedArrayBuffer.prototype.grow)] export crate::object::global_this::typed_array::shared_array_buffer_grow_thunk, 1; with_name("grow"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                1,
+            );
+            set_intrinsic_to_string_tag(proto_obj, "SharedArrayBuffer");
+        }
+        "DataView" => {
+            // Install the reflectable `byteLength`/`byteOffset`/`buffer`
+            // accessors and the `get*`/`set*` numeric methods on
+            // `DataView.prototype` (own module). Instances already work via
+            // codegen / `buffer_dispatch`; these only close the reflection +
+            // `DataView.prototype.getInt32.call(dv, …)` cascade.
+            super::super::dataview_proto_thunks::install_dataview_proto_methods(proto_obj);
+            set_intrinsic_to_string_tag(proto_obj, "DataView");
+        }
+        _ => {}
+    }
+}
+
+/// The `date` install fills the slot that holds this.
+pub(crate) fn install_date_prototype(proto_obj: *mut ObjectHeader) {
+    // Every method performs `thisTimeValue(this)` (TypeError on a
+    // non-Date receiver) and runs its own body.
+    date_proto_thunks::install_date_proto_getters(proto_obj);
+    // `Date.prototype.setX` brand-checks `this`, reads `[[DateValue]]`
+    // before coercing args, then mutates the cell.
+    date_proto_thunks::install_date_proto_setters(proto_obj);
+    // Intl-aware: locale/options reach temporal_locale_string.
+    date_proto_thunks::install_date_proto_to_locale_string(proto_obj);
+    install_proto_method(
+        proto_obj,
+        "toString",
+        crate::fn_info!(#[realm(Date.prototype.toString)] export crate::object::global_this::array_error::date_prototype_to_string_thunk, 0; with_name("toString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+        0,
+    );
+    // `Date.prototype[Symbol.toPrimitive]` — a generic `OrdinaryToPrimitive`
+    // dispatcher (non-enumerable own method, `.name` "[Symbol.toPrimitive]",
+    // `.length` 1). test262 `built-ins/Date/prototype/Symbol.toPrimitive/*`.
+    date_proto_thunks::install_date_proto_to_primitive(proto_obj);
 }

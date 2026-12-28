@@ -98,6 +98,7 @@ pub(crate) const fn snap_native_index_range() -> (usize, usize) {
 /// anything unrooted is live; a growing caller keeps its receiver and values in
 /// roots and holds a no-move scope until the new store is linked.
 pub(super) unsafe fn alloc_store(capacity: usize) -> *mut MapStore {
+    crate::collection_hook_slots::map_is_born();
     alloc_store_in::<false>(capacity)
 }
 
@@ -203,6 +204,11 @@ impl StringIndex {
                 .values()
                 .map(|rest| rest.capacity() * std::mem::size_of::<u32>())
                 .sum::<usize>()
+    }
+
+    /// Room for `keys` keys. The caller notes the bytes.
+    pub(super) fn reserve(&mut self, keys: usize) {
+        self.first.reserve(keys);
     }
 
     pub(super) fn insert(&mut self, hash: u64, index: u32) {
@@ -426,9 +432,13 @@ pub(crate) const fn image_form() -> ImageForm {
 }
 
 /// Whether the store's indexes are all rebuildable from its entries: string and
-/// number keys only (no pointer-key index, no array-key index, no compaction log).
+/// number keys only (no pointer key, no array-key index, no compaction log). The
+/// entries decide: a small map has no pointer-key index whatever its keys are.
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) unsafe fn image_keys_derivable(store: *const MapStore) -> bool {
     let s = unsafe { &*store };
-    s.pointers.is_empty() && s.arrays.is_none() && s.compaction.is_none()
+    let key = |i: usize| unsafe { std::ptr::read(s.entries.add(i * 2)) }.to_bits();
+    s.arrays.is_none()
+        && s.compaction.is_none()
+        && !(0..s.used).any(|i| super::is_ptr_index_key(key(i)))
 }

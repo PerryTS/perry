@@ -358,6 +358,7 @@ pub(in crate::codegen) fn compile_static_method(
         closure_captures: HashMap::new(),
         current_closure_ptr: generator_owner.then(|| "%generator_owner".into()),
         current_closure_slot,
+        step_cells: None,
         enums,
         is_async_fn: f.is_async,
         is_strict_fn: f.is_strict,

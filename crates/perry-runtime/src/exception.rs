@@ -781,6 +781,14 @@ fn uncaught_member_text(value: f64) -> String {
 /// through the generic `js_jsvalue_to_string` (which handles strings,
 /// numbers, booleans, arrays, user `[Symbol.toPrimitive]`, etc.).
 pub(crate) fn print_uncaught(value: f64) {
+    use crate::object_value_doors::object_door;
+    if let Some(print) = object_door!(PRINT_UNCAUGHT, print_uncaught_value) {
+        print(value);
+    }
+}
+
+/// The body of [`print_uncaught`].
+pub(crate) fn print_uncaught_value(value: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(crate::builtins::key_as_text(value));
     let bits = value.get_nanbox_u64();

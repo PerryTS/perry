@@ -160,28 +160,39 @@ pub(crate) unsafe fn nm_delete_member(obj: f64, key: f64) -> Option<i32> {
 
 /// R-INTERP-NS: interpreted code writing namespace `obj` (`dyn_eval_hooks::
 /// interp_writes`) replaces or deletes no member module `module`'s tables
-/// describe (what it has before any override); `console` keeps today's
-/// treatment (CWN Q2). It may add members.
+/// describe (what it has before any override); it may add members.
+/// `console` is the other way round: its members may be replaced (CWN Q2),
+/// but like every built-in namespace object it gains none. An indirect write
+/// (`ADDS_ONLY`) may replace and delete everywhere.
 pub(crate) fn interp_refuse_nm_member(obj: usize, module: &str, name: &str, delete: bool) {
-    if !crate::dyn_eval_hooks::interp_writes(obj)
-        || module.strip_suffix(".default").unwrap_or(module) == "console"
-    {
+    if !crate::dyn_eval_hooks::interp_writes(obj) {
         return;
     }
     let Some(ops) = nm_namespace_ops() else {
         return;
     };
-    if (ops.member)(module, name).is_none() {
+    // The default-export spelling (`util.default`) is the module's own name.
+    let object = module.strip_suffix(".default").unwrap_or(module);
+    let console = object == "console";
+    let own = (ops.member)(module, name).is_some();
+    let added =
+        !own && super::native_module::native_namespace_prop_override_get(module, name).is_some();
+    // `constructor` is exempt, as on every built-in (`perry_abi::lock`).
+    if own == console
+        || console && (delete || name == "constructor")
+        || added
+        || !console && crate::dyn_eval_hooks::interp_write_is_indirect()
+    {
         return;
     }
     let member = format!(".{name}");
-    let violation = if delete {
+    let violation = if console {
+        super::builtin_proto::Violation::Add(member)
+    } else if delete {
         super::builtin_proto::Violation::Delete(member)
     } else {
         super::builtin_proto::Violation::Replace(member)
     };
-    // The default-export spelling (`util.default`) is the module's own name.
-    let object = module.strip_suffix(".default").unwrap_or(module);
     super::builtin_proto::throw_interp_violation(object, &violation)
 }
 

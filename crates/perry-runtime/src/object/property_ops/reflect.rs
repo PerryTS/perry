@@ -168,7 +168,7 @@ pub(crate) fn call_getter_with_receiver(
     let getter_bits = if unsafe { crate::symbol::js_is_symbol(property_key) } != 0 {
         unsafe { crate::symbol::reflect_symbol_getter_closure_bits(target, property_key) }
     } else {
-        crate::object::reflect_getter_closure_bits(target, property_key)
+        crate::object::reflect_getter(target, property_key)
     }?;
     if getter_bits == 0 {
         // Accessor with no getter -> undefined.
