@@ -4,7 +4,7 @@
 //! enter shapes or descriptor_state: a call with an unused string receiver
 //! must not allocate one field, descriptor, and character per code unit.
 
-use super::{ObjectHeader, PropertyAttrs};
+use super::ObjectHeader;
 use crate::{ArrayHeader, JSValue, StringHeader};
 
 /// Consult only: no allocation, string coercion, or user code. Heap strings
@@ -43,19 +43,11 @@ pub(super) unsafe fn has_index_key(owner: usize, key: *const StringHeader) -> bo
     crate::string::header_str_checked(key).is_some_and(|name| has_index(owner, name))
 }
 
-pub(super) enum Enumeration {
+#[derive(Clone, Copy)]
+pub(crate) enum Enumeration {
     Keys,
     Values,
     Entries,
-}
-
-unsafe fn is_enumerable(obj: *const ObjectHeader, key: *const StringHeader) -> bool {
-    super::own_key_present(obj as *mut ObjectHeader, key)
-        && crate::string::header_str_checked(key).is_some_and(|name| {
-            super::get_property_attrs(obj as usize, name)
-                .unwrap_or(PropertyAttrs::new(true, true, true))
-                .enumerable()
-        })
 }
 
 /// EnumerableOwnProperties over virtual indices and ordinary expando keys.
@@ -66,57 +58,127 @@ pub(super) unsafe fn enumerate(
     kind: Enumeration,
 ) -> Option<*mut ArrayHeader> {
     length(obj as usize)?;
+    let receiver = crate::value::js_nanbox_pointer(obj as i64);
+    Some(enumerate_own(receiver, kind))
+}
+
+/// EnumerableOwnProperties (ECMA-262 7.3.23) of any object, by its own names:
+/// each is asked for its enumerability when its turn comes, then read by
+/// `Get`. A getter can collect, so everything is read back from its root.
+pub(super) unsafe fn enumerate_own(receiver: f64, kind: Enumeration) -> *mut ArrayHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let obj_h = scope.root_raw_const_ptr(obj);
-    let names = obj_h.with_const_ptr(|obj: *const ObjectHeader| {
-        super::js_object_get_own_property_names(crate::value::js_nanbox_pointer(obj as i64))
-    });
-    let names_h = scope.root_nanbox_f64(names);
-    let count = crate::array::js_array_length(crate::value::js_nanbox_get_pointer(
-        names_h.get_nanbox_f64(),
-    ) as *const ArrayHeader);
-    let result = crate::array::js_array_alloc(count);
-    let result_h = scope.root_raw_mut_ptr(result);
-    for i in 0..count {
+    let receiver_h = scope.root_nanbox_f64(receiver);
+    let names_h = scope.root_nanbox_f64(super::js_object_get_own_property_names(receiver));
+    let result_h = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
+    push_enumerable(&result_h, &receiver_h, &names_h, kind);
+    result_h.with_mut_ptr(|result| result)
+}
+
+/// Append what `kind` wants of each enumerable property of `receiver_h` whose
+/// key is in the array `names_h`.
+pub(crate) unsafe fn push_enumerable(
+    result_h: &crate::gc::RuntimeHandle<'_>,
+    receiver_h: &crate::gc::RuntimeHandle<'_>,
+    names_h: &crate::gc::RuntimeHandle<'_>,
+    kind: Enumeration,
+) {
+    let names =
+        || crate::value::js_nanbox_get_pointer(names_h.get_nanbox_f64()) as *const ArrayHeader;
+    for i in 0..crate::array::js_array_length(names()) {
         let iter_scope = crate::gc::RuntimeHandleScope::new();
-        let key = crate::array::js_array_get(
-            crate::value::js_nanbox_get_pointer(names_h.get_nanbox_f64()) as *const ArrayHeader,
-            i,
-        );
-        let key_h = iter_scope.root_nanbox_u64(key.bits());
-        let key_ptr = crate::builtins::js_string_coerce(key_h.get_nanbox_f64());
-        let key_ptr_h = iter_scope.root_string_ptr(key_ptr);
-        let enumerable =
-            obj_h.with_const_ptr(|obj| key_ptr_h.with_const_ptr(|key| is_enumerable(obj, key)));
-        if !enumerable {
+        let key_h = iter_scope.root_nanbox_u64(crate::array::js_array_get(names(), i).bits());
+        if !super::assign::own_property_is_enumerable(
+            receiver_h.get_nanbox_f64(),
+            key_h.get_nanbox_f64(),
+        ) {
             continue;
         }
-        let output = match kind {
-            Enumeration::Keys => key_h.get_nanbox_u64(),
-            Enumeration::Values | Enumeration::Entries => {
-                let value = obj_h.with_const_ptr(|obj| {
-                    key_ptr_h.with_const_ptr(|key| super::js_object_get_field_by_name(obj, key))
-                });
-                if matches!(kind, Enumeration::Values) {
-                    value.bits()
-                } else {
-                    let value_h = iter_scope.root_nanbox_u64(value.bits());
-                    let pair = crate::array::js_array_alloc(2);
-                    let pair_h = iter_scope.root_raw_mut_ptr(pair);
-                    pair_h.with_mut_ptr(|pair| {
-                        crate::array::js_array_push_f64(pair, key_h.get_nanbox_f64())
-                    });
-                    pair_h.with_mut_ptr(|pair| {
-                        crate::array::js_array_push_f64(pair, value_h.get_nanbox_f64())
-                    });
-                    pair_h.with_mut_ptr(|pair: *mut ArrayHeader| JSValue::array_ptr(pair).bits())
-                }
-            }
-        };
-        result_h
-            .with_mut_ptr(|result| crate::array::js_array_push(result, JSValue::from_bits(output)));
+        let value_h = iter_scope.root_nanbox_f64(match kind {
+            Enumeration::Keys => key_h.get_nanbox_f64(),
+            Enumeration::Values | Enumeration::Entries => super::js_object_get_property_key(
+                receiver_h.get_nanbox_f64(),
+                key_h.get_nanbox_f64(),
+            ),
+        });
+        push_enumerated(result_h, &key_h, &value_h, kind);
     }
-    Some(result_h.with_mut_ptr(|result| result))
+}
+
+/// `enumerate_own` of a function. Without a getter no user code runs between two
+/// properties, so one snapshot of its bag answers for all of them.
+pub(super) unsafe fn enumerate_function(function: f64, kind: Enumeration) -> *mut ArrayHeader {
+    let addr = crate::value::js_nanbox_get_pointer(function) as usize;
+    let enumerable = |name: &str| super::get_property_attrs(addr, name).map(|a| a.enumerable());
+    if enumerable("length") == Some(true)
+        || enumerable("name") == Some(true)
+        || !super::accessor_descriptor_keys_for_obj(addr).is_empty()
+    {
+        return enumerate_own(function, kind);
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let properties: Vec<_> = crate::closure::closure_dynamic_props_snapshot(addr)
+        .into_iter()
+        .filter(|(name, _)| {
+            !matches!(name.as_str(), "length" | "name") && enumerable(name).unwrap_or(true)
+        })
+        .map(|(name, value)| (name, scope.root_nanbox_f64(value)))
+        .collect();
+    let result_h = scope.root_raw_mut_ptr(crate::array::js_array_alloc(properties.len() as u32));
+    let key_h = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
+    for (name, value_h) in &properties {
+        if !matches!(kind, Enumeration::Values) {
+            let name = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+            key_h.set_nanbox_f64(crate::value::js_nanbox_string(name as i64));
+        }
+        let value_h = if matches!(kind, Enumeration::Keys) {
+            &key_h
+        } else {
+            value_h
+        };
+        push_enumerated(&result_h, &key_h, value_h, kind);
+    }
+    result_h.with_mut_ptr(|result| result)
+}
+
+/// The values or entries of a primitive string: one property per UTF-16 unit.
+pub(super) fn enumerate_primitive(value: f64, kind: Enumeration) -> *mut ArrayHeader {
+    let units = crate::string::code_units(value);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let result_h = scope.root_raw_mut_ptr(crate::array::js_array_alloc(units.len() as u32));
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let key_h = scope.root_nanbox_f64(undefined);
+    let value_h = scope.root_nanbox_f64(undefined);
+    for (i, unit) in units.into_iter().enumerate() {
+        if matches!(kind, Enumeration::Entries) {
+            let name = i.to_string();
+            let name = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+            key_h.set_nanbox_f64(crate::value::js_nanbox_string(name as i64));
+        }
+        let unit = crate::string::string_from_code_unit(unit);
+        value_h.set_nanbox_f64(crate::value::js_nanbox_string(unit as i64));
+        push_enumerated(&result_h, &key_h, &value_h, kind);
+    }
+    result_h.with_mut_ptr(|result| result)
+}
+
+/// Append `value_h`, or the pair of `key_h` and `value_h`.
+pub(crate) fn push_enumerated(
+    result_h: &crate::gc::RuntimeHandle<'_>,
+    key_h: &crate::gc::RuntimeHandle<'_>,
+    value_h: &crate::gc::RuntimeHandle<'_>,
+    kind: Enumeration,
+) {
+    let output = if matches!(kind, Enumeration::Entries) {
+        // The pair has room for both: its pushes do not allocate.
+        let pair = crate::array::js_array_alloc(2);
+        let pair = crate::array::js_array_push_f64(pair, key_h.get_nanbox_f64());
+        let pair = crate::array::js_array_push_f64(pair, value_h.get_nanbox_f64());
+        crate::value::js_nanbox_pointer(pair as i64)
+    } else {
+        value_h.get_nanbox_f64()
+    };
+    let grown = result_h.with_mut_ptr(|result| crate::array::js_array_push_f64(result, output));
+    result_h.set_raw_mut_ptr(grown);
 }
 
 #[cfg(test)]

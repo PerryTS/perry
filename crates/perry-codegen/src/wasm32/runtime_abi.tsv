@@ -4492,6 +4492,7 @@ js_typed_feedback_array_index_get_fallback_boxed	f64	i64,f64,f64
 js_typed_feedback_array_index_set_fallback_boxed	f64	i64,f64,f64,f64,i32s
 js_typed_feedback_array_set_f64	void	i64,ptr,i32u,f64
 js_typed_feedback_array_set_f64_extend	ptr	i64,ptr,i32u,f64
+js_typed_feedback_array_set_f64_extend_sloppy	ptr	i64,ptr,i32u,f64
 js_typed_feedback_array_set_index_or_string	f64	i64,f64,f64,f64,i32s
 js_typed_feedback_array_set_string_key	void	i64,f64,ptr,f64
 js_typed_feedback_class_field_get_guard	i32s	i64,f64,i32u,i32u,ptr,i32u,i32s

@@ -1148,6 +1148,18 @@ pub(crate) fn reflect_getter_closure_bits(value: f64, key: f64) -> Option<u64> {
                 Some(0)
             };
         }
+        // A later evaluation of a class keeps no own copy of a declared static
+        // accessor: the class's function object holds it.
+        if super::class_registry::is_class_object_ptr(obj.cast())
+            && super::class_registry::class_object_own_field_bytes(obj, &name).is_none()
+        {
+            let class_id = unsafe { (*obj).class_id };
+            if let Some((accessor, ..)) =
+                super::class_value::class_static_own_accessor_bytes(class_id, &name)
+            {
+                return Some(accessor.get);
+            }
+        }
         // An own (data) property at this level shadows any inherited accessor.
         if obj_value_has_own_key(current, key_handle.get_nanbox_f64()) {
             return None;

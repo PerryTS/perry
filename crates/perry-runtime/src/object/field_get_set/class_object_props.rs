@@ -525,7 +525,8 @@ pub(crate) unsafe fn class_object_registry_serves_static(
     else {
         return false;
     };
-    if !super::super::class_registry::template_has_class_objects(owner) {
+    let evaluated = super::super::class_registry::template_has_class_objects(owner);
+    if !evaluated && (*object).class_id == owner {
         return true;
     }
     let mut holder = object;
@@ -540,13 +541,15 @@ pub(crate) unsafe fn class_object_registry_serves_static(
         let Some(parent) = super::super::class_registry::class_object_pinned_parent(holder) else {
             break;
         };
-        let parent = JSValue::from_bits(parent.to_bits());
-        if !parent.is_pointer()
-            || !super::super::class_registry::is_class_object_ptr(parent.as_pointer::<u8>())
-        {
-            break;
+        if !super::super::class_registry::is_class_object_value(parent) {
+            // The ids of a template name the parent of one evaluation; this
+            // one's own parent may be another class.
+            return crate::object::class_value::class_value_id(parent).is_none_or(|class_id| {
+                super::super::class_registry::lookup_static_method_owner(class_id, name)
+                    .is_some_and(|(found, _)| found == owner)
+            });
         }
-        holder = parent.as_pointer::<ObjectHeader>();
+        holder = JSValue::from_bits(parent.to_bits()).as_pointer::<ObjectHeader>();
     }
     // No evaluation of the declaring template is in this object's chain.
     true

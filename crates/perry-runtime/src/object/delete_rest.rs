@@ -170,17 +170,21 @@ pub extern "C" fn js_object_delete_field(
                     if !attrs.configurable() {
                         return 0;
                     }
+                } else if kind == ExoticKind::Error
+                    && crate::error::js_error_has_builtin_own_property(obj.cast(), name)
+                    && !crate::error::builtin_slot_attrs(obj.cast()).configurable()
+                {
+                    return 0;
                 }
-
                 super::exotic_expando::value_remove(kind, obj as usize, name);
+                super::clear_accessor_descriptor(obj as usize, name);
+                super::clear_property_attrs(obj as usize, name);
                 if kind == ExoticKind::Error {
                     crate::error::js_error_delete_builtin_own_property(
                         obj as *mut crate::error::ErrorHeader,
                         name,
                     );
                 }
-                super::clear_accessor_descriptor(obj as usize, name);
-                super::clear_property_attrs(obj as usize, name);
             }
             return 1;
         }

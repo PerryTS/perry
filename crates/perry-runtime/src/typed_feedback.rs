@@ -2433,11 +2433,28 @@ pub extern "C" fn js_typed_feedback_array_set_f64_extend(
     index: u32,
     value: f64,
 ) -> *mut ArrayHeader {
+    observe_array_extend(site_id, arr, index, value);
+    crate::array::js_array_set_f64_extend_strict(arr, index, value)
+}
+
+/// The same store in sloppy code, where a refused write is silent.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_typed_feedback_array_set_f64_extend_sloppy(
+    site_id: u64,
+    arr: *mut ArrayHeader,
+    index: u32,
+    value: f64,
+) -> *mut ArrayHeader {
+    observe_array_extend(site_id, arr, index, value);
+    crate::array::js_array_set_f64_extend_sloppy(arr, index, value)
+}
+
+#[inline]
+fn observe_array_extend(site_id: u64, arr: *mut ArrayHeader, index: u32, value: f64) {
     // #5094: skip the dead classify/observe block when recording is off (see
-    // `js_typed_feedback_array_get_f64`). Preserve the strict extend semantics
-    // documented below by routing straight to the same tail op.
+    // `js_typed_feedback_array_get_f64`).
     if !typed_feedback_enabled() {
-        return crate::array::js_array_set_f64_extend_strict(arr, index, value);
+        return;
     }
     let raw_addr = normalize_raw_object_addr(arr as u64);
     let (class_id, heap_type, aux, _element_kind) = classify_array(raw_addr, Some(index));
@@ -2460,10 +2477,6 @@ pub extern "C" fn js_typed_feedback_array_set_f64_extend(
     if !pass {
         record_fallback_call(site_id);
     }
-    // This wrapper is only emitted for the source-level `arr[i] = v` assignment,
-    // so it carries strict `Set`-with-`Throw` semantics: a frozen array's element
-    // is non-writable and a non-extensible array rejects a new index → TypeError.
-    crate::array::js_array_set_f64_extend_strict(arr, index, value)
 }
 
 #[unsafe(no_mangle)]
