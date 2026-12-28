@@ -259,18 +259,22 @@ fn format_function_for_console(
         return format_function_show_hidden(closure_ptr, label, depth);
     }
 
+    // The enumerable own keys, accessors included, in own-key order. Their
+    // values are read by descriptor below: an accessor shows as a label.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let user_props: Vec<_> = props
+    let function = scope.root_nanbox_f64(f64::from_bits(
+        crate::value::POINTER_TAG | closure_ptr as u64,
+    ));
+    let user_keys: Vec<String> = own_enumerable_names(function.get_nanbox_f64())
         .into_iter()
-        .filter(|(k, _)| {
+        .filter(|k| {
             !matches!(
                 k.as_str(),
                 "name" | "prototype" | "length" | "arguments" | "caller"
             )
         })
-        .map(|(k, v)| (k, scope.root_nanbox_f64(v)))
         .collect();
-    if user_props.is_empty() {
+    if user_keys.is_empty() {
         return special(label);
     }
     if let Err(back_edge) = circular::enter(closure_ptr as usize) {
@@ -279,10 +283,18 @@ fn format_function_for_console(
     if depth > inspect_settings().depth {
         return circular::finish(special("[Function]"));
     }
-    let mut parts: Vec<String> = Vec::with_capacity(user_props.len());
-    for (k, v) in user_props {
-        // Never the user's `toString` (#1203).
-        let rendered = format_jsvalue_for_json(v.get_nanbox_f64(), depth + 1);
+    let mut parts: Vec<String> = Vec::with_capacity(user_keys.len());
+    for k in user_keys {
+        let addr = crate::value::js_nanbox_get_pointer(function.get_nanbox_f64()) as usize;
+        let rendered = if let Some(acc) = crate::object::get_accessor_descriptor(addr, &k) {
+            format_accessor_property(acc, function.get_nanbox_f64(), depth)
+        } else {
+            // Never the user's `toString` (#1203).
+            format_jsvalue_for_json(
+                crate::closure::closure_get_dynamic_prop(addr, &k),
+                depth + 1,
+            )
+        };
         parts.push(format!("{}: {}", styled_property_key(&k), rendered));
     }
     circular::finish(function_props_body(label, parts, depth))
@@ -504,10 +516,21 @@ unsafe fn format_abort_object(obj_ptr: *mut crate::object::ObjectHeader) -> Opti
     })
 }
 
+/// The names Object.keys gives for `value`; no property is read.
+fn own_enumerable_names(value: f64) -> Vec<String> {
+    let keys = crate::object::js_object_keys_value(value);
+    if keys.is_null() {
+        return Vec::new();
+    }
+    (0..crate::array::js_array_length(keys))
+        .filter_map(|i| jsvalue_string_content(crate::array::js_array_get_f64(keys, i)))
+        .collect()
+}
+
 /// Node's `util.inspect` of a class constructor: `[class A extends B]`, then
 /// its enumerable own properties (static fields, runtime-added keys) as
-/// `{ k: v }` — the same decoration a plain function gets. Values are read as
-/// data (`Object.keys` lists no accessor: class accessors are non-enumerable).
+/// `{ k: v }` — the same decoration a plain function gets. An accessor
+/// shows as its label, its getter does not run.
 fn format_class_for_console(
     class_id: u32,
     closure_ptr: *const crate::closure::ClosureHeader,
@@ -516,20 +539,17 @@ fn format_class_for_console(
     // The class function object is pinned: `closure_ptr` stays valid across
     // the allocations below.
     let value = f64::from_bits(crate::value::POINTER_TAG | closure_ptr as u64);
-    let keys = crate::object::js_object_keys_value(value);
-    let mut names: Vec<String> = Vec::new();
-    if !keys.is_null() {
-        for i in 0..crate::array::js_array_length(keys) {
-            if let Some(name) = jsvalue_string_content(crate::array::js_array_get_f64(keys, i)) {
-                names.push(name);
-            }
-        }
-    }
+    let names = own_enumerable_names(value);
     if names.is_empty() {
         return special(label);
     }
     let mut parts: Vec<String> = Vec::with_capacity(names.len());
     for name in names {
+        if let Some(acc) = crate::object::get_accessor_descriptor(closure_ptr as usize, &name) {
+            let rendered = format_accessor_property(acc, value, 0);
+            parts.push(format!("{}: {}", styled_property_key(&name), rendered));
+            continue;
+        }
         let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
         let v = crate::object::js_object_get_field_by_name_f64(
             closure_ptr as *const crate::object::ObjectHeader,
