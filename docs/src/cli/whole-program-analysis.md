@@ -66,7 +66,7 @@ at 2 GB. Give the job more memory, or set the limit yourself.
 
 Where less than that is left for generating the code, that is the limit: when
 `PERRY_CODEGEN_MEMORY_MB` sets what the compiler may hold, and on Linux when
-other programs hold most of the memory.
+other programs hold most of the memory. The warning then names both causes.
 
 Set another limit in gigabytes with `--facts-memory` or
 `PERRY_FACTS_MAX_MEMORY`; the option takes precedence, and zero means

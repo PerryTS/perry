@@ -47,6 +47,8 @@ pub(super) struct Limit {
     pub(super) bytes: u64,
     /// The memory this process can get, where the system says it.
     of: Option<u64>,
+    /// What code generation may hold is the limit, not a share of `of`.
+    codegen: bool,
 }
 
 /// Gigabytes as bytes; `unlimited` and 0 are 0.
@@ -74,12 +76,18 @@ fn limit_of(set: Option<u64>, of: Option<u64>, codegen: Option<u64>) -> Option<L
     let half = of.map(|all| all / SHARE);
     let codegen = codegen.map(|limit| (limit / 16 * 15 / STEP).max(1) * STEP);
     match (set, codegen) {
-        (None, Some(bytes)) if half.is_none_or(|half| bytes < half) => {
-            Some(Limit { bytes, of: None })
-        }
+        (None, Some(bytes)) if half.is_none_or(|half| bytes < half) => Some(Limit {
+            bytes,
+            of,
+            codegen: true,
+        }),
         _ => {
             let bytes = set.or(half)?;
-            (bytes != 0).then_some(Limit { bytes, of })
+            (bytes != 0).then_some(Limit {
+                bytes,
+                of,
+                codegen: false,
+            })
         }
     }
 }
@@ -198,9 +206,13 @@ pub(super) fn take_left_out() -> bool {
 /// What the user is told: once per build, now stopped or (`earlier`) skipped
 /// because an earlier build of the same program was stopped.
 fn message(limit: Limit, earlier: bool) -> String {
-    let of = limit.of.map_or(String::new(), |all| {
-        format!(" of the {} GB this build can use", gb(all))
-    });
+    let of = match limit.of {
+        _ if limit.codegen => {
+            ", which is what PERRY_CODEGEN_MEMORY_MB or the free memory leaves it".to_string()
+        }
+        Some(all) => format!(" of the {} GB this build can use", gb(all)),
+        None => String::new(),
+    };
     let needed = format!("more than {} GB of memory{of}", gb(limit.bytes));
     let what = if earlier {
         format!(
@@ -262,7 +274,9 @@ mod tests {
         // 2,700 MB, less a sixteenth, in steps of 256 MB.
         let limit = limit_of(None, Some(48 * G), Some(2700 << 20)).unwrap();
         assert_eq!(limit.bytes, 2304 << 20);
-        assert!(message(limit, false).contains("more than 2.2 GB of memory. The program"));
+        assert!(message(limit, false).contains(
+            "more than 2.2 GB of memory, which is what PERRY_CODEGEN_MEMORY_MB or the free memory leaves it. The program"
+        ));
         assert_eq!(limit_of(None, None, Some(1)).unwrap().bytes, STEP);
         let half = limit_of(None, Some(4 * G), Some(3 * G)).unwrap();
         assert_eq!(half.bytes, 2 * G);

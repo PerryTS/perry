@@ -217,14 +217,14 @@ impl FrozenUnit {
     /// Feed the exact input of the unit into its store key: every item as the
     /// line the text transport would write. One line buffer is reused rather
     /// than materializing a second whole-unit text representation.
-    fn feed(&self, key: &mut crate::unit_cache::UnitKey) {
-        key.field(b"native");
-        key.field(self.skeleton.as_bytes());
+    fn feed(&self, mut field: impl FnMut(&[u8])) {
+        field(b"native");
+        field(self.skeleton.as_bytes());
         let mut line = String::new();
         for function in &self.functions {
-            key.field(function.name.as_bytes());
-            key.field(function.header.as_bytes());
-            key.field(&(function.body.len() as u64).to_le_bytes());
+            field(function.name.as_bytes());
+            field(function.header.as_bytes());
+            field(&(function.body.len() as u64).to_le_bytes());
             let fed = function.body.for_each::<std::convert::Infallible>(|item| {
                 use crate::function::FinalItem as FI;
                 let (kind, text) = match item {
@@ -237,8 +237,8 @@ impl FrozenUnit {
                         ("i", line.as_str())
                     }
                 };
-                key.field(kind.as_bytes());
-                key.field(text.as_bytes());
+                field(kind.as_bytes());
+                field(text.as_bytes());
                 Ok(())
             });
             let Ok(()) = fed;
@@ -569,7 +569,7 @@ fn compile_module_units_native_with_workers(
                 args.iter().map(String::as_str),
                 native_roots,
             );
-            unit.feed(&mut key);
+            unit.feed(|bytes| key.field(bytes));
             store.entry(key)
         });
         if let Some(bytes) = stored.as_ref().and_then(|entry| entry.reuse()) {
@@ -1042,6 +1042,31 @@ fn debug_dump(module: &Module<'_>, module_prefix: &str) {
 mod tests {
     use super::*;
     use crate::module::LlModule;
+
+    #[test]
+    fn a_text_body_feeds_the_unit_key_one_line_at_a_time() {
+        let text = "define void @f() {\nentry:\n  ret void\n\nnext:\n  unreachable\n}\n";
+        let unit = FrozenUnit {
+            skeleton: "declare void @f()".into(),
+            functions: vec![FrozenFunction {
+                name: "f".into(),
+                header: "define void @f() {".into(),
+                body: FrozenLines::Text(text.into()),
+            }],
+            function_count: 1,
+        };
+        let mut fields = Vec::new();
+        unit.feed(|bytes| fields.push(bytes.to_vec()));
+        let lines = ["entry:", "  ret void", "", "next:", "  unreachable"];
+        let mut want: Vec<&[u8]> = vec![b"native", b"declare void @f()", b"f"];
+        want.push(b"define void @f() {");
+        let count = (lines.len() as u64).to_le_bytes();
+        want.push(&count);
+        for line in lines {
+            want.extend([b"t".as_slice(), line.as_bytes()]);
+        }
+        assert_eq!(fields, want);
+    }
 
     #[test]
     fn default_unit_workers_are_bounded_and_platform_aware() {
