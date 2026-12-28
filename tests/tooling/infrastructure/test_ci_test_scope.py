@@ -30,6 +30,8 @@ class CargoTestScopeTests(unittest.TestCase):
             package("perry", "perry-ffi"),
             package("perry-ext-net", "perry-runtime", "perry-stdlib"),
             package("perry-parser"),
+            package("perry-wpfacts"),
+            package("perry-component-host"),
         ]}
 
     def selected(self, *paths, full=False, shard=None):
@@ -47,11 +49,17 @@ class CargoTestScopeTests(unittest.TestCase):
     def test_unit_shards_cover_each_selected_package_once(self):
         for path in ("scripts/ci_test_scope.py", "crates/perry-runtime/src/lib.rs"):
             with self.subTest(path=path):
-                parts = [self.selected(path, shard=name) for name in ("runtime", "compiler", "libraries")]
-                self.assertEqual(parts[0], {"perry-runtime"})
-                self.assertIn("perry", parts[1])
-                self.assertIn("perry-stdlib", parts[2])
-                self.assertCountEqual([p for part in parts for p in part], self.selected(path))
+                shards = ("runtime", "compiler", "libraries", "analysis", "extensions", "components", "stdlib")
+                parts = {name: self.selected(path, shard=name) for name in shards}
+                self.assertEqual(parts["runtime"], {"perry-runtime"})
+                self.assertIn("perry", parts["compiler"])
+                self.assertIn("perry-stdlib", parts["stdlib"])
+                if path.startswith("scripts/"):
+                    self.assertIn("perry-ext-net", parts["extensions"])
+                    self.assertIn("perry-wpfacts", parts["analysis"])
+                    self.assertIn("perry-component-host", parts["components"])
+                    self.assertIn("perry-parser", parts["libraries"])
+                self.assertCountEqual([p for part in parts.values() for p in part], self.selected(path))
         with self.assertRaises(SystemExit):
             self.selected("scripts/ci_test_scope.py", shard="typo")
 

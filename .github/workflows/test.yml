@@ -1557,7 +1557,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(fromJSON(needs.plan.outputs.plan).cargo_test_scope == 'pr' && '["runtime","compiler","libraries"]' || '["full"]') }}
+        shard: ${{ fromJSON(fromJSON(needs.plan.outputs.plan).cargo_test_scope == 'pr' && '["runtime","compiler","libraries","analysis","extensions","components","stdlib"]' || '["full"]') }}
     # The test scope filters out the platform UI crates, so what remains is
     # platform-independent logic and codegen that runs identically on Linux.
     runs-on: ubuntu-latest
