@@ -61,9 +61,6 @@ On Linux the shared library has the soname `libcalc.so`. On macOS its install
 name is `@rpath/libcalc.dylib`, so the program that links it says where it is
 with `-Wl,-rpath,<folder>`.
 
-The library is small because nothing comes with it. On Linux x86-64 the file
-above gives a shared library of 15,032 bytes and a static one of 3,094 bytes.
-
 ## What is exported
 
 The library exports the functions that the entry file exports, under exactly the
@@ -398,35 +395,9 @@ rustc -O main.rs -L . -l static=calc                           # static
 ## What a call costs
 
 A call into the library costs what a call into the same library written in C
-costs. There is no entry code, no check and no conversion: an exported function
-is the function.
-
-We measured it on Linux x86-64 with 27 functions, one for every row of the
-table of types, written in TypeScript and again in C
-([`benchmarks/gates/native-call-cost`](https://github.com/PerryTS/perry/tree/main/benchmarks/gates/native-call-cost)).
-Against clang 23 with `-O2 -march=x86-64-v3 -ffp-contract=off`:
-
-- All 27 functions have the same instructions as the C ones, in the shared and
-  in the static library.
-- Through the shared library, a call of a function with two or three
-  instructions took 3.5 to 3.9 ns on both sides, and the ratio of Perry's time
-  to C's was 1.000 or 1.001 for every function.
-- Linked statically, such a call took 1.8 to 2.8 ns on both sides. The ratio was
-  between 0.992 and 1.001 for 26 functions and 1.057 for one, a sum of 8
-  numbers that the linker had put at another address; the same C code moved by
-  the same amount shows the same difference.
-
-`-ffp-contract=off` makes C compute `a * b + c` as TypeScript does, with two
-roundings. Without `-march=x86-64-v3` the C compiler may not use AVX2, and
-Perry's loops over arrays were up to 1.8 times as fast as C's.
-
-On macOS with Apple silicon (an M1 with nothing else running, clang 23 with
-`-O2 -ffp-contract=off`), 25 of the 27 functions have the same instructions, and
-the other two have the same number of instructions. A call takes between 0.998
-and 1.002 times what the C library takes. Perry keeps the frame pointer where
-clang does, on 64-bit ARM in every function that calls another, so a profiler
-shows a function of the library under its caller, as it shows a C function.
-Call cost has not been measured on Linux with ARM processors yet.
+costs. There is no entry code, no check and no conversion.
+[`benchmarks/gates/native-call-cost`](https://github.com/PerryTS/perry/tree/main/benchmarks/gates/native-call-cost)
+compares the two.
 
 ## What is refused
 
@@ -434,14 +405,10 @@ Call cost has not been measured on Linux with ARM processors yet.
   A library with a regular file in it would need the runtime, so the compiler
   stops and names the file. Imports of types only are fine.
 - **An array as a result**, as described above.
-- **Windows.** `--target windows` is refused for now.
+- **Windows.** `--target windows` is refused.
 - WebAssembly and 32-bit systems, which have no native mode.
 
 ## Systems
 
-C libraries are for macOS and Linux on 64-bit ARM and x86. Callers in C, Python,
-Go and Rust are tested on Linux x86-64 and on macOS with Apple silicon, on one
-thread and on 16 threads at once. A library can be built for Linux on ARM, but
-it has not been run there. The examples on this page were run on Linux x86-64.
-
-Windows is not supported yet and not tested.
+C libraries are for macOS and Linux on 64-bit ARM and x86. They are tested on
+Linux x86-64 and on macOS with Apple silicon.

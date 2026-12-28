@@ -76,7 +76,8 @@ def resolve_perry(arg: str | None) -> list[str]:
         if path.exists() or os.sep in candidate:
             return [str((REPO_ROOT / path).resolve())]
         return [candidate]
-    for path in (REPO_ROOT / "target/release/perry", REPO_ROOT / "target/debug/perry"):
+    for profile in ("release", "perry-dev", "debug"):
+        path = REPO_ROOT / "target" / profile / "perry"
         if path.exists():
             return [str(path)]
     return ["cargo", "run", "--quiet", "-p", "perry", "--"]

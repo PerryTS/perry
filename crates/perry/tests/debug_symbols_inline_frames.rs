@@ -17,24 +17,23 @@ fn workspace_root() -> PathBuf {
 
 /// `libperry_runtime.a` of this test's own profile, beside the `perry` binary.
 fn runtime_dir() -> PathBuf {
+    let dir = Path::new(env!("CARGO_BIN_EXE_perry"))
+        .parent()
+        .expect("target directory");
+    let profile = dir.file_name().and_then(|name| name.to_str()).unwrap();
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut build = Command::new(cargo);
     build
         .current_dir(workspace_root())
-        .args(["build", "-p", "perry-runtime"]);
-    if !cfg!(debug_assertions) {
-        build.arg("--release");
-    }
+        .args(["build", "-p", "perry-runtime", "--profile"])
+        .arg(if profile == "debug" { "dev" } else { profile });
     let built = build.output().expect("run cargo build -p perry-runtime");
     assert!(
         built.status.success(),
         "cargo build -p perry-runtime failed\n{}",
         String::from_utf8_lossy(&built.stderr)
     );
-    Path::new(env!("CARGO_BIN_EXE_perry"))
-        .parent()
-        .expect("target directory")
-        .to_path_buf()
+    dir.to_path_buf()
 }
 
 #[test]
