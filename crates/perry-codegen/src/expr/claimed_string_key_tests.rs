@@ -6,6 +6,7 @@ fn body_of_run(key: &str) -> String {
         r#"
         function run(names: string[], text: string, error: any, at: number, table: any): any {{
             const read = table[{key}];
+            table[{key}] = at;
             return delete table[{key}] ? read : at;
         }}
         console.log(run(["a"], "a", new Error("a"), 0, {{ a: 1 }}));
@@ -61,4 +62,10 @@ fn a_key_that_is_a_string_by_construction_keeps_the_string_forms() {
 fn a_character_of_an_element_is_read_by_the_entry_that_tests_the_receiver() {
     let body = body_of_run("names[at][0]");
     assert!(body.contains("@js_string_index_get_boxed("), "{body}");
+}
+
+#[test]
+fn a_store_under_a_claimed_key_takes_the_keyed_store() {
+    let body = body_of_run("names[at]");
+    assert!(body.contains("@js_put_value_set_dynamic("), "{body}");
 }
