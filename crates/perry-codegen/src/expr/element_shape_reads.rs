@@ -51,7 +51,6 @@ use crate::types::{DOUBLE, I1, I32, I64};
 
 /// `STRING_TAG >> 48` — a heap `StringHeader` pointer in the low 48 bits.
 const STRING_TAG_TOP16: &str = crate::nanbox::STRING_TAG_TOP16_I64;
-/// `SHORT_STRING_TAG >> 48` — an SSO immediate.
 
 /// `TAG_TRUE` (`0x7FFC_0000_0000_0004`) as a decimal i64 literal.
 const TAG_TRUE_I64: &str = "9222246136947933188";

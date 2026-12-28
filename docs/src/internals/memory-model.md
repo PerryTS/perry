@@ -81,8 +81,20 @@ heap string. `value/string_word.rs` answers which form a word has, and
 - Emitted code never reads a cell. It sends the word to the runtime call it
   already has for the other string forms.
 
-No compiled program makes this form yet. `PERRY_GROWING_STRINGS=1`, set while
-compiling and while running, makes `+` and slices use it, so a whole test suite
+`+` makes this form when the left side has at least 256 bytes and is itself the
+result of three such appends, so a text built in a few steps stays flat. The
+buffer has room for an eighth more than the text (up to a quarter below 1 KiB).
+That room goes back to the heap with the buffer, when the last value that shows
+it is dropped. A reader that keeps no header (`js_string_lend_pointer`) leaves
+the buffer open; one that closes it before the next append makes the string
+wait for thirty appends.
+
+A program that links a native library, or can load a Perry plugin, never makes
+the form (`js_growing_strings_off`): such code may decode a value with a
+`perry-ffi` that does not know it.
+
+`PERRY_GROWING_STRINGS=1`, set while compiling and while running, makes `+` and
+slices use the form wherever it can express the result, so a whole test suite
 can run over it.
 
 ## Property atoms during realm bootstrap

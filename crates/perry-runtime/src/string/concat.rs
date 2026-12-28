@@ -195,9 +195,23 @@ fn concat_string_part(
     value: f64,
     scratch: &mut [u8; crate::value::SHORT_STRING_MAX_LEN],
 ) -> Option<ConcatPart> {
-    let (data, len, ascii) = crate::value::flat_str_bytes_ascii(value, scratch)?;
     let bits = value.to_bits();
     let owner = (bits & crate::value::POINTER_MASK) as *const StringHeader;
+    if crate::value::is_heap_string_bits(bits) && !owner.is_null() {
+        let h = unsafe { &*owner };
+        // The header proves what the scan of the general arm would find.
+        if h.flags & STRING_FLAG_WTF8_VALIDATED != 0 {
+            return Some(ConcatPart {
+                data: string_data(owner),
+                len: h.byte_len,
+                ascii: h.utf16_len == h.byte_len,
+                units: h.utf16_len,
+                flags: h.flags,
+                owner,
+            });
+        }
+    }
+    let (data, len, ascii) = crate::value::flat_str_bytes_ascii(value, scratch)?;
     if crate::value::is_heap_string_bits(bits) && !owner.is_null() {
         return Some(unsafe {
             ConcatPart {
@@ -257,13 +271,26 @@ pub extern "C" fn js_string_concat_box(l_value: f64, r_value: f64) -> f64 {
     if let Some(joined) = super::growing::switched_append(l_value, r_value) {
         return joined;
     }
+    if crate::value::is_growing_string_bits(l_value.to_bits()) {
+        return concat_to_growing(l_value, r_value);
+    }
     concat_box_general(l_value, r_value)
+}
+
+/// The append after the third long one in a row. Out of line and last, so the
+/// ordinary concat keeps no value over the call.
+#[inline(never)]
+fn start_growing(l_value: f64, r_value: f64) -> f64 {
+    // No answer took the count away, so this does not come back here.
+    super::growing::append_long(l_value, r_value)
+        .unwrap_or_else(|| concat_box_general(l_value, r_value))
 }
 
 /// The general pairwise concat of [`js_string_concat_box`]: any operand pair,
 /// including the annotation-lie arm.
 #[inline(never)]
 fn concat_box_general(l_value: f64, r_value: f64) -> f64 {
+    use super::growing::STRING_APPENDS;
     let mut scratch_l = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     let mut scratch_r = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     // A PLAIN-F64 small-integer operand next to a string operand is the
@@ -293,6 +320,9 @@ fn concat_box_general(l_value: f64, r_value: f64) -> f64 {
     let l_str = concat_string_part(l_value, &mut scratch_l);
     let r_str = concat_string_part(r_value, &mut scratch_r);
     if let (Some(l), Some(r)) = (l_str, r_str) {
+        if l.flags & STRING_APPENDS == STRING_APPENDS {
+            return start_growing(l_value, r_value);
+        }
         // Two real strings: straight to assembly, no number buffer touched
         // (the itoa scratch below would cost this path a 32-byte memset).
         return concat_byte_parts(l, r);
@@ -302,7 +332,9 @@ fn concat_box_general(l_value: f64, r_value: f64) -> f64 {
     // reads through the raw pointer.
     let mut num_buf = [0u8; 32];
     match (l_str, r_str) {
-        (Some(l), None) => {
+        // At a full count the text of the number must start the buffer: the
+        // call at the end comes back with it.
+        (Some(l), None) if l.flags & STRING_APPENDS != STRING_APPENDS => {
             if let Some(r) = itoa_operand(r_value, &mut num_buf) {
                 return concat_byte_parts(l, r);
             }
@@ -314,14 +346,30 @@ fn concat_box_general(l_value: f64, r_value: f64) -> f64 {
         }
         _ => {}
     }
-    let flat = [l_value, r_value].map(crate::value::flat_string_value);
-    if flat.map(f64::to_bits) != [l_value, r_value].map(f64::to_bits) {
-        return concat_box_general(flat[0], flat[1]);
+    let flat = crate::value::flat_string_value(r_value);
+    if flat.to_bits() != r_value.to_bits() {
+        return concat_box_general(l_value, flat);
     }
     // `concat_string_part` returns `None` for the non-string values and for a
     // growing string, so every remaining pair — number+number included — is
     // the annotation-lie arm and nothing else.
     unsafe { crate::value::js_dynamic_string_or_number_add(l_value, r_value) }
+}
+
+/// [`concat_box_general`] for a growing left side.
+#[inline(never)]
+fn concat_to_growing(l_value: f64, r_value: f64) -> f64 {
+    if !crate::value::is_string_bits(r_value.to_bits()) {
+        // Comes back with the text of `r_value`.
+        return unsafe { crate::value::js_dynamic_string_or_number_add(l_value, r_value) };
+    }
+    if let Some(joined) = super::growing::append_long(l_value, r_value) {
+        return joined;
+    }
+    if crate::string::with_string_value_bytes(r_value, |r| r.is_empty()) == Some(true) {
+        return l_value;
+    }
+    concat_box_general(crate::value::flat_string_value(l_value), r_value)
 }
 
 /// Memo for short ASCII concat results (`"field_" + j`, `"row" + i`, slug and
@@ -738,7 +786,13 @@ fn concat_byte_parts(mut l: ConcatPart, mut r: ConcatPart) -> f64 {
         let flags = combine_string_flags(l.flags, r.flags);
 
         init_string_header(ptr, utf16_len, total_blen, total_blen, 0, flags);
-        if l.len != 0 {
+        // A length test inside the arm of the long copies: short strings pay none.
+        if l.len >= 16 {
+            if l.len as usize >= perry_abi::GROWING_STRING_MIN_BYTES {
+                (*ptr).flags |= super::growing::next_append(l.flags);
+            }
+            ptr::copy_nonoverlapping(l.data, data_ptr, l.len as usize);
+        } else if l.len != 0 {
             copy_bytes_small(l.data, data_ptr, l.len as usize);
         }
         if r.len != 0 {

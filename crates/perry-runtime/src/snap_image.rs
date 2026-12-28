@@ -429,6 +429,14 @@ pub(crate) fn build_from(
         };
         let mut bytes =
             unsafe { std::slice::from_raw_parts(h as *const u8, size as usize) }.to_vec();
+        if t == crate::gc::GC_TYPE_STRING {
+            // The append that takes this mark away writes the header.
+            let at = GC_HEADER_SIZE + std::mem::offset_of!(crate::StringHeader, flags);
+            let mark = crate::string::growing::STRING_APPENDS.to_ne_bytes();
+            for (byte, mark) in bytes[at..].iter_mut().zip(mark) {
+                *byte &= !mark;
+            }
+        }
         if no_form(t) {
             img.stops.push(Stop {
                 cell: i as u32,
