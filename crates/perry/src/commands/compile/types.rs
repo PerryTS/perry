@@ -515,18 +515,13 @@ pub struct CompileArgs {
     #[arg(long, hide = true)]
     pub native_worker_image: bool,
 
-    // Accepted so that existing scripts keep working.
     /// Turn off the small runtime of programs that only print constants
     #[arg(long, hide = true)]
     pub no_auto_optimize: bool,
 
-    /// Has no effect
+    /// The same as --no-auto-optimize
     #[arg(long, hide = true)]
     pub minimal_stdlib: bool,
-
-    /// Has no effect
-    #[arg(long, hide = true)]
-    pub strict_eval: bool,
 
     /// Files whose macros are being expanded, set by the compiler itself
     #[arg(long, hide = true)]
@@ -1190,7 +1185,7 @@ pub struct CompilationContext {
     /// compiled to a value that throws a descriptive `Error` only if reached,
     /// and a visible end-of-compile notice lists every degraded site. Sources,
     /// last wins: `perry.eval = "defer" | "error"` / `perry.strict = true` in
-    /// package.json or perry.toml → CLI `--strict-eval`. `PERRY_ALLOW_EVAL=1`
+    /// package.json, then in perry.toml. `PERRY_ALLOW_EVAL=1`
     /// always forces this off (back-compat escape hatch).
     pub strict_eval: bool,
     /// #5230: strict mode for non-resolvable (runtime-computed) dynamic

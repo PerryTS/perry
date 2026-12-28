@@ -31,7 +31,6 @@ use super::{CompilationContext, is_android_target, windows_target_arch};
 /// running the full compile pipeline.
 pub fn collect_native_archives_for_lock(
     project_root: &Path,
-    _input: Option<&Path>,
     target: Option<&str>,
     format: OutputFormat,
 ) -> Result<Vec<crate::commands::perry_lock::ArchiveEntry>> {
@@ -282,7 +281,7 @@ mod lock_integration_tests {
     fn collect_archives_no_node_modules() {
         let dir = tempfile::tempdir().unwrap();
         let archives =
-            collect_native_archives_for_lock(dir.path(), None, Some("macos"), OutputFormat::Json)
+            collect_native_archives_for_lock(dir.path(), Some("macos"), OutputFormat::Json)
                 .expect("succeeds with no deps");
         assert!(archives.is_empty());
     }
@@ -315,7 +314,7 @@ mod lock_integration_tests {
         .unwrap();
 
         let archives =
-            collect_native_archives_for_lock(project, None, Some("macos"), OutputFormat::Json)
+            collect_native_archives_for_lock(project, Some("macos"), OutputFormat::Json)
                 .expect("scan");
         assert_eq!(archives.len(), 1);
         assert_eq!(archives[0].package, "@bloom/engine");
@@ -361,7 +360,7 @@ mod lock_integration_tests {
         .unwrap();
 
         let mut archives =
-            collect_native_archives_for_lock(project, None, Some("linux"), OutputFormat::Json)
+            collect_native_archives_for_lock(project, Some("linux"), OutputFormat::Json)
                 .expect("scan");
         archives.sort_by(|a, b| a.package.cmp(&b.package));
 

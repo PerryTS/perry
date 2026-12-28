@@ -34,14 +34,6 @@ pub struct CheckArgs {
     #[arg(long)]
     pub check_deps: bool,
 
-    /// Has no effect
-    #[arg(long, hide = true)]
-    pub deep_deps: bool,
-
-    /// Has no effect
-    #[arg(long, hide = true)]
-    pub all: bool,
-
     /// Fail on warnings too
     #[arg(long)]
     pub strict: bool,

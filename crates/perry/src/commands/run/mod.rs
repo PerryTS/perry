@@ -311,7 +311,6 @@ pub fn run(
         emit_attest: false,
         emit_sandbox: false,
         lockdown: false,
-        strict_eval: false,
         strict_dynamic_import: false,
         strict_unimplemented: false,
         min_windows_version: "10".to_string(),

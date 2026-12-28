@@ -45,7 +45,7 @@ PERRY_KEEP_SYMBOLS=1 PERRY_NO_CACHE=1 \
 PERRY_LL_OPT_LEVEL=2 PERRY_SPECIALIZED_ABI=1 \
   /absolute/path/to/perry compile benchmarks/runtime_size_perf/scan.ts \
   -o /absolute/path/to/scan-symbols \
-  --strict-eval --strict-dynamic-import --strict-unimplemented
+  --strict-dynamic-import --strict-unimplemented
 cp /absolute/path/to/scan-symbols /absolute/path/to/scan
 strip /absolute/path/to/scan
 # macOS: re-sign after stripping.

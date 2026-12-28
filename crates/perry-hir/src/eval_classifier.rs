@@ -39,10 +39,10 @@
 //! - **error** (strict, opt-in): the hard compile-time
 //!   refusal — every bucket-3 site fails the build with [`EvalClassification::refusal_message`].
 //!
-//! The mode is a thread-local set at compile entry from the CLI flag
-//! (`--strict-eval`) and project config (`perry.eval` / `perry.strict`).
+//! The mode is a thread-local set at compile entry from the project config
+//! (`perry.eval` / `perry.strict`).
 //! `PERRY_ALLOW_EVAL=1` is kept for back-compat: it forces non-strict
-//! (defer) mode and so overrides a strict config/flag for a one-off build,
+//! (defer) mode and so overrides a strict config for a one-off build,
 //! mirroring `#503`'s `PERRY_ALLOW_DYNAMIC_STDLIB`.
 
 use std::cell::RefCell;
@@ -171,7 +171,7 @@ impl EvalClassification {
                (#1680/#1681/#1682) — file an issue against #1677 naming the package.\n\
              - This refusal is strict-eval mode. The default (`perry.eval = \"defer\"`) \
                instead compiles the site to a runtime error that throws only if reached, \
-               and prints a compile-time notice. Drop `--strict-eval` / `perry.eval = \
+               and prints a compile-time notice. Drop `perry.eval = \
                \"error\"` (or set `PERRY_ALLOW_EVAL=1`) to use it.",
             surface = self.surface.label(),
             loc = self.location(),

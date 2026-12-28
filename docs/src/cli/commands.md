@@ -176,8 +176,6 @@ perry check src/ --fix
 | `--fix-unsafe` | Include fixes that Perry is less sure of |
 | `--target harmonyos` | Also warn about calls that do nothing on HarmonyOS |
 
-`--all` and `--deep-deps` have no effect.
-
 ## doctor
 
 Checks the linker, Perry's runtime library and the project configuration, and looks for

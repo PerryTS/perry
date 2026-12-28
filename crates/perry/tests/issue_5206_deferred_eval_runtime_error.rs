@@ -13,7 +13,7 @@
 //!      than crashing or silently no-opping; valid subset-supported source
 //!      actually runs.
 //!
-//! Strict-eval mode (CLI `--strict-eval` or `perry.eval = "error"` /
+//! Strict-eval mode (`perry.eval = "error"` /
 //! `perry.strict = true` config) restores the hard compile-time refusal.
 
 use std::path::PathBuf;
@@ -164,24 +164,6 @@ fn default_defer_compiles_prints_notice_and_runs() {
     assert!(
         !stdout2.contains("NO_THROW"),
         "the invoked deferred site must NOT silently no-op; got:\n{stdout2}"
-    );
-}
-
-#[test]
-fn strict_eval_flag_refuses_at_compile_time() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    std::fs::write(root.join("main.ts"), COLD_FIXTURE).expect("write entry");
-
-    let out = compile(root, &["--strict-eval"]);
-    assert!(
-        !out.status.success(),
-        "strict-eval mode must fail the build for a runtime-unknown site"
-    );
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("is refused at compile time"),
-        "strict-eval must print the refusal message; stderr:\n{stderr}"
     );
 }
 

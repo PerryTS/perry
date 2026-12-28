@@ -87,7 +87,7 @@ with an I/O error. These loaders do not load runtime code modules or resolve
 relative paths, package names, or network URLs. Strict mode still rejects
 runtime-computed specifiers at compile time as described below.
 
-`--strict-eval` remains accepted but does not reject bodies sent to the interpreter. `--strict-dynamic-import` still rejects unresolved asynchronous import specifiers during module collection; synchronous `require()` takes its runtime resolution path. `PERRY_ALLOW_EVAL=1` disables that strict import check.
+`--strict-dynamic-import` rejects unresolved asynchronous import specifiers during module collection; synchronous `require()` takes its runtime resolution path. `PERRY_ALLOW_EVAL=1` disables that strict import check.
 
 ## Decorators
 
