@@ -48,7 +48,7 @@ fn the_place_of_a_new_typed_array_follows_from_its_length() {
             (2 * most, true),
         ] {
             let place = |cell_ptr: usize| unsafe {
-                let header = (cell_ptr - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+                let header = crate::gc::header_from_trusted_user_ptr(cell_ptr as *const u8);
                 assert_eq!((*header).obj_type, cell, "kind {kind}");
                 (*header)._reserved & crate::codegen_abi::BYTES_OUT_OF_LINE != 0
             };
@@ -95,7 +95,7 @@ fn the_place_of_a_new_uint8_array_follows_from_its_length() {
             native
         );
         let place = |made: *mut super::super::BufferHeader| unsafe {
-            let header = (made as usize - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+            let header = crate::gc::header_from_trusted_user_ptr(made.cast());
             assert_eq!((*header).obj_type, cell);
             (*header)._reserved & crate::codegen_abi::BYTES_OUT_OF_LINE != 0
         };

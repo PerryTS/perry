@@ -190,7 +190,7 @@ pub use alloc::{
     js_string_from_bytes_with_capacity, js_string_from_wtf8_bytes, js_string_length,
     js_string_materialize_to_heap, js_string_new_sso,
 };
-pub use append::{js_string_append, js_string_append_known_heap};
+pub use append::{js_string_append, js_string_append_known_heap, js_string_append_short};
 pub use base64_codec::{forgiving_base64_decode, js_atob, js_btoa};
 #[cfg(test)]
 pub(crate) use char_ops::test_string_to_char_array_with_pre_element_alloc_hook;
@@ -427,6 +427,8 @@ pub fn is_valid_string_ptr(p: *const StringHeader) -> bool {
     // The lower bound already excludes null and every NaN-unboxed sentinel.
     (p as usize) >= 0x1000
 }
+
+pub(crate) use crate::value::string_word::with_string_value_bytes as with_string_bytes;
 
 /// Borrowed byte view for a Perry string-like dispatch key.
 ///
@@ -947,6 +949,20 @@ pub(crate) unsafe fn init_string_header(
     refcount: u32,
     flags: u32,
 ) {
+    write_string_header(ptr, utf16_len, byte_len, capacity, refcount, flags);
+    // Write first so even an unreachable allocation is safe to walk after a throw.
+    check_string_length(utf16_len as usize);
+}
+
+#[inline]
+unsafe fn write_string_header(
+    ptr: *mut StringHeader,
+    utf16_len: u32,
+    byte_len: u32,
+    capacity: u32,
+    refcount: u32,
+    flags: u32,
+) {
     debug_assert!(byte_len <= capacity);
     (*ptr).utf16_len = utf16_len;
     (*ptr).byte_len = byte_len;
@@ -958,12 +974,6 @@ pub(crate) unsafe fn init_string_header(
         & (STRING_FLAG_HAS_LONE_SURROGATES
             | STRING_FLAG_JSON_ESCAPE_FREE
             | STRING_FLAG_WTF8_VALIDATED);
-    // Every heap string is born here, so this one check bounds `.length` of
-    // every string a program can observe. It runs after the header is
-    // written: the unreachable block stays a well-formed string for any heap
-    // walk. The only direct header writers (in-place appends, join) check
-    // before they write.
-    check_string_length(utf16_len as usize);
 }
 
 /// Node's `Error [ERR_STRING_TOO_LONG]`: a byte decode (`Buffer#toString`,

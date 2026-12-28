@@ -79,14 +79,21 @@ pub fn drain_quarantined_common_handles() -> usize {
 }
 
 pub fn register_handle<T: 'static + Send + Sync>(value: T) -> Handle {
+    register_with_identity(|_| value)
+}
+
+/// Construct the payload with its final ID before it becomes visible.
+pub(crate) fn register_with_identity<T: 'static + Send + Sync>(
+    make: impl FnOnce(Handle) -> T,
+) -> Handle {
     let identity = match begin_common_registration() {
         Ok(identity) => identity,
         Err(error) => {
-            drop(value);
+            drop(make);
             throw_ids_exhausted(error)
         }
     };
-    publish_payload(value, identity)
+    publish_payload(make(identity.numeric_id()), identity)
 }
 
 /// [`register_handle`] for a caller with no JavaScript frame to throw into:

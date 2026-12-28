@@ -2041,7 +2041,11 @@ fn emit_annotated_set_extend(
             let arr_handle = blk.and(I64, &arr_bits, POINTER_MASK_I64);
             let new_handle = blk.call(
                 I64,
-                "js_typed_feedback_array_set_f64_extend",
+                if strict {
+                    "js_typed_feedback_array_set_f64_extend"
+                } else {
+                    "js_typed_feedback_array_set_f64_extend_sloppy"
+                },
                 &[
                     (I64, feedback_site_id),
                     (I64, &arr_handle),

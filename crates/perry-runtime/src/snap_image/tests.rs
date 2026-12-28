@@ -1102,14 +1102,7 @@ fn ext_guard_closure() -> (usize, u32, u32) {
     let mut traced = Vec::new();
     // SAFETY: a live closure cell.
     unsafe {
-        crate::gc::image_cells::visit_cell_slots_raw(
-            h as *mut crate::gc::GcHeader,
-            &mut |slot, _, own| {
-                if own {
-                    traced.push(slot - h);
-                }
-            },
-        );
+        crate::gc::image_cells::visit_own_slots(h, |off, _| traced.push(off));
     }
     let t = *traced
         .first()

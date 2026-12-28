@@ -97,6 +97,7 @@ pub(crate) unsafe fn bag_holds_each<const N: usize>(
 ///
 /// # Safety
 /// `bag` is a live property bag.
+#[inline(always)]
 pub(crate) unsafe fn bag_lacks_each<const N: usize>(
     bag: *const ObjectHeader,
     keys: [&[u8]; N],
@@ -644,4 +645,29 @@ pub(crate) fn store_alloc_scratch(
         len,
         Init::Zero,
     )
+}
+
+/// The bytes of the cell at `addr` when it has no property bag and its owner
+/// is unshared JavaScript memory of a fixed length that is still attached.
+#[inline(always)]
+pub(super) unsafe fn plain_span(addr: usize) -> Option<(*mut u8, usize)> {
+    use crate::codegen_abi::{BYTES_DETACHED, BYTES_RESIZABLE, BYTES_TYPE_BASE};
+    let cell = &*(addr as *const BufferHeader);
+    let (owner, offset) = if !is_view(addr) {
+        if cell.link != 0 {
+            return None;
+        }
+        (addr, 0)
+    } else {
+        (cell.link, cell.capacity as usize)
+    };
+    // The link is a view's owner cell, or a property bag, which is no byte cell.
+    let owner_header = &*header(owner);
+    let plain = owner_header.obj_type & 0xe0 == BYTES_TYPE_BASE
+        && owner_header._reserved & (BYTES_RESIZABLE | BYTES_DETACHED) == 0
+        && !matches!(
+            owner_header.obj_type,
+            crate::gc::GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER | crate::gc::GC_TYPE_NATIVE_ARENA_OWNER
+        );
+    plain.then(|| (owner_data(owner).add(offset), cell.length as usize))
 }

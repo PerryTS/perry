@@ -15,8 +15,6 @@ mod concat_reverse;
 mod custom_proto_scope_tests;
 mod dense_append;
 #[cfg(test)]
-pub(crate) use self::dense_append::js_array_push_spread;
-#[cfg(test)]
 mod dense_append_tests;
 mod element_kind;
 #[cfg(test)]
@@ -294,7 +292,8 @@ pub(crate) use self::indexing_support::{
 };
 pub use self::is_array::js_array_is_array;
 pub(crate) use self::iter_methods::{
-    array_like_to_locale_string, throw_reduce_of_empty, throw_value_not_a_function,
+    array_like_to_locale_string, render_callback_plain, throw_reduce_of_empty,
+    throw_value_not_a_function,
 };
 pub use self::iter_methods::{
     js_array_at, js_array_callback_element, js_array_every, js_array_filter, js_array_find,
@@ -334,14 +333,15 @@ pub(crate) use self::prototype_addr::{
     RealmBirthScope, RealmIntrinsics, array_prototype_addr, array_prototype_addr_if_resolved,
     forget_object_prototype_intrinsic, forget_unpublished_birth, function_prototype_addr,
     intrinsic_constructor_addr, intrinsic_constructor_addr_if_bound, intrinsic_pair_addr_if_bound,
-    intrinsic_prototype_addr, intrinsic_prototype_addr_if_bound, note_object_prototype_intrinsic,
-    note_prototype_addr_row, note_realm_array_to_string, note_realm_array_values,
-    note_realm_function, note_realm_instance_layout, note_realm_intrinsic, note_realm_namespace,
-    note_realm_restricted_callee_pair, object_prototype_addr, object_prototype_addr_if_resolved,
-    object_prototype_addr_matches, object_prototype_cell, prime_prototype_addr_cache,
-    primitive_wrapper_prototype_addr, primitive_wrapper_prototype_addr_if_resolved,
-    realm_array_to_string_addr, realm_array_values_addr, realm_array_values_addr_inline,
-    realm_array_values_unbuilt, realm_function_value, realm_instance_layout, realm_namespace_value,
+    intrinsic_prototype_addr, intrinsic_prototype_addr_if_bound, is_realm_namespace,
+    note_object_prototype_intrinsic, note_prototype_addr_row, note_realm_array_to_string,
+    note_realm_array_values, note_realm_function, note_realm_instance_layout, note_realm_intrinsic,
+    note_realm_namespace, note_realm_restricted_callee_pair, object_prototype_addr,
+    object_prototype_addr_if_resolved, object_prototype_addr_matches, object_prototype_cell,
+    prime_prototype_addr_cache, primitive_wrapper_prototype_addr,
+    primitive_wrapper_prototype_addr_if_resolved, realm_array_to_string_addr,
+    realm_array_values_addr, realm_array_values_addr_inline, realm_array_values_unbuilt,
+    realm_function_value, realm_instance_layout, realm_namespace_value,
     realm_restricted_callee_pair_addr,
 };
 #[cfg(feature = "native-host-objects")]
@@ -452,9 +452,9 @@ pub(crate) use self::named_props::{
     array_named_property_delete_by_name, array_named_property_enumeration_names,
     array_named_property_get, array_named_property_get_by_name, array_named_property_has,
     array_named_property_has_by_name, array_named_property_names, array_named_property_set,
-    array_property_bag, array_property_bag_ensure, array_property_bag_resolved,
-    array_prototype_property_bag_ensure, carry_key_attrs_reserve, ensure_key_attrs_slot,
-    key_attrs_reserve, key_attrs_slot, store_key_attrs_word,
+    array_property_bag, array_property_bag_ensure, array_property_bag_ensure_with_room,
+    array_property_bag_resolved, array_prototype_property_bag_ensure, carry_key_attrs_reserve,
+    ensure_key_attrs_slot, key_attrs_reserve, key_attrs_slot, store_key_attrs_word,
 };
 
 // Sole caller is the regex-engine-gated `regex::perex_results`, so the helpers

@@ -40,6 +40,7 @@ mod header_brand_tests;
 mod iter;
 mod mutate;
 mod numeric;
+mod numeric_direct;
 mod numeric_offset;
 mod numeric_read;
 mod numeric_write;
@@ -101,6 +102,7 @@ pub use own_props::{
     buffer_inherited_get, buffer_inherited_has, buffer_own_prop_names, buffer_read_own_prop,
     buffer_set_own_prop,
 };
+pub(crate) use transfer_view::view_as_buffer;
 // The validated detach entry point outside this crate (WHATWG byte streams).
 pub use transfer_view::{
     TransferAs, TransferRefusal, UNTRANSFERABLE_MESSAGE, is_shared_view, transfer_view,

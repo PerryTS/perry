@@ -189,7 +189,7 @@ pub(crate) unsafe fn finalize_owned_store(store: *mut u8, accounting: bool) {
 
 /// Most content hashes have exactly one entry: store its offset inline.
 /// Allocate collision vectors only for actual collisions, never per key.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct StringIndex {
     first: PtrHashMap<u64, u32>,
     collisions: PtrHashMap<u64, Vec<u32>>,
@@ -204,6 +204,11 @@ impl StringIndex {
                 .values()
                 .map(|rest| rest.capacity() * std::mem::size_of::<u32>())
                 .sum::<usize>()
+    }
+
+    /// Room for `keys` keys. The caller notes the bytes.
+    pub(super) fn reserve(&mut self, keys: usize) {
+        self.first.reserve(keys);
     }
 
     pub(super) fn insert(&mut self, hash: u64, index: u32) {
@@ -427,9 +432,13 @@ pub(crate) const fn image_form() -> ImageForm {
 }
 
 /// Whether the store's indexes are all rebuildable from its entries: string and
-/// number keys only (no pointer-key index, no array-key index, no compaction log).
+/// number keys only (no pointer key, no array-key index, no compaction log). The
+/// entries decide: a small map has no pointer-key index whatever its keys are.
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) unsafe fn image_keys_derivable(store: *const MapStore) -> bool {
     let s = unsafe { &*store };
-    s.pointers.is_empty() && s.arrays.is_none() && s.compaction.is_none()
+    let key = |i: usize| unsafe { std::ptr::read(s.entries.add(i * 2)) }.to_bits();
+    s.arrays.is_none()
+        && s.compaction.is_none()
+        && !(0..s.used).any(|i| super::is_ptr_index_key(key(i)))
 }

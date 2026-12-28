@@ -821,8 +821,24 @@ pub(crate) fn analyze_node(node: &mut Node, insns: &[Insn], arch: Arch) {
             }
         } else {
             if ["b", "bl"].contains(&mn) || starts(mn, &["b.", "cbz", "cbnz", "tbz", "tbnz"]) {
-                for (_, t) in &ins.relocs {
-                    node.calls.insert(node.fmt.norm(t));
+                for (kind, t) in &ins.relocs {
+                    if kind == "BRANCH26_X0_THUNK"
+                        && cfg
+                            .get_or_insert_with(|| {
+                                Cfg::with_tables(
+                                    insns,
+                                    arch,
+                                    &switch_at,
+                                    &switch_tables(insns, &switch_at),
+                                )
+                            })
+                            .pinned(i, "x0", arch, 0, true)
+                            .is_some()
+                    {
+                        node.calls.insert("__tlv_get_addr".into());
+                    } else {
+                        node.calls.insert(node.fmt.norm(t));
+                    }
                 }
                 continue;
             }
@@ -1057,6 +1073,27 @@ mod tests {
             assert_eq!(n.calls.contains("__tlv_get_addr"), !clobber);
         }
     }
+    #[test]
+    fn outlined_dispatch_needs_a_live_descriptor_in_the_caller() {
+        for clobber in [false, true] {
+            let mut load = ins(0, "ldr", "x0, [x0]");
+            load.relocs
+                .push(("TLVP_LOAD_PAGEOFF12".into(), "_tls".into()));
+            let mut body = vec![load];
+            if clobber {
+                body.push(ins(4, "mov", "x0, x1"));
+            }
+            let mut call = ins(8, "bl", "0x8");
+            call.relocs
+                .push(("BRANCH26_X0_THUNK".into(), "_dispatch".into()));
+            body.push(call);
+            let mut n = Node::new("fixture.o".into(), "__TEXT,__text".into(), 0, Format::MachO);
+            analyze_node(&mut n, &body, Arch::Arm64);
+            assert_eq!(n.calls.contains("__tlv_get_addr"), !clobber);
+            assert_eq!(n.calls.contains("dispatch"), clobber);
+        }
+    }
+
     /// Addresses are the indices, so `jmp 0xN` targets instruction N.
     fn fixture(body: &[(&str, &str)]) -> Vec<Insn> {
         body.iter()

@@ -400,11 +400,73 @@ unsafe fn emit_iter_result(
     )
 }
 
+/// The first `count` slots of an iterator object, when they lie in the object
+/// itself. The address is good until the next allocation.
+#[inline(always)]
+pub(crate) unsafe fn inline_iterator_slots(obj: *mut ObjectHeader, count: u32) -> Option<*mut u64> {
+    (!crate::object::overflow::has_overflow(obj)
+        && crate::object::object_live_slot_count(obj) >= count)
+        .then(|| obj.add(1).cast())
+}
+
+/// The step of an iterator that has entries left, read and advanced in its own
+/// slots. `false`, with nothing written, leaves the step to the general advance.
+unsafe fn step_in_slots(
+    obj: *mut ObjectHeader,
+    out: *mut crate::iter_result::IteratorStep,
+) -> bool {
+    let Some(slots) = inline_iterator_slots(obj, 4) else {
+        return false;
+    };
+    let backing = JSValue::from_bits(*slots);
+    if !backing.is_pointer() {
+        return false;
+    }
+    let number = |slot: usize| f64::from_bits(*slots.add(slot)) as u32;
+    let (cursor, kind, epoch) = (number(1), number(2) as i32, number(3));
+    let (next, epoch, key, value) = if (*obj).class_id == MAP_ITERATOR_CLASS_ID {
+        let map = backing.as_pointer::<MapHeader>();
+        let Some(at) = crate::map::map_cursor_next_raw(map, cursor, epoch) else {
+            return false;
+        };
+        (
+            at + 1,
+            crate::map::map_compaction_epoch(map),
+            crate::map::map_entry_key_raw(map, at),
+            crate::map::map_entry_value_raw(map, at),
+        )
+    } else {
+        let set = backing.as_pointer::<SetHeader>();
+        let Some(at) = crate::set::set_cursor_next_raw(set, cursor, epoch) else {
+            return false;
+        };
+        let item = crate::set::set_value_raw(set, at);
+        (at + 1, crate::set::set_compaction_epoch(set), item, item)
+    };
+    // GC_STORE_AUDIT(POINTER_FREE): the cursor and the epoch, a Number over a Number.
+    *slots.add(1) = JSValue::number(next as f64).bits();
+    // GC_STORE_AUDIT(POINTER_FREE): as above.
+    *slots.add(3) = JSValue::number(epoch as f64).bits();
+    // The pair is allocated last: nothing read before it is used after.
+    let item = match kind {
+        KIND_KEYS => key,
+        KIND_VALUES => value,
+        _ => make_pair_array(key, value),
+    };
+    // GC_STORE_AUDIT(STACK): the native result sink is a caller-frame local.
+    (*out).value = item;
+    (*out).done = false;
+    true
+}
+
 /// Native consumer of the same Map/Set advance used by manual next calls.
 pub(crate) unsafe fn dispatch_collection_iterator_step(
     obj: *mut ObjectHeader,
     out: *mut crate::iter_result::IteratorStep,
 ) {
+    if step_in_slots(obj, out) {
+        return;
+    }
     let target = crate::iter_result::IterResultTarget::Step(out);
     match (*obj).class_id {
         MAP_ITERATOR_CLASS_ID => {

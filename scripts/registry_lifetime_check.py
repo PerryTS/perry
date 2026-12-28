@@ -221,6 +221,10 @@ def strip_cfg_test(text: str) -> str:
                 break
             if not opened and line.rstrip().endswith(";"):
                 break
+            # A cfg-gated field can end immediately before the struct's
+            # closing brace. Keep the next declaration in the scan.
+            if not opened and re.fullmatch(r"\s*(?:pub(?:\([^)]*\))?\s+)?(?:r#)?\w+\s*:\s*[^;{}]+,\s*", line):
+                break
             # A unit enum variant is a complete cfg-gated item too. Do not
             # consume its enum's closing brace and the next TLS macro while
             # searching for a semicolon (ContextGuardAction::TestNoop).
@@ -285,6 +289,35 @@ def module_dir(rel: str) -> str:
 
 def crate_of(rel: str) -> str:
     return "/".join(rel.split("/")[:2])
+
+
+# The UI and transport registries own these maps as fields.
+# Check each field independently so clearing one cannot vouch for a sibling.
+EMBEDDED_REGISTRIES = {
+    "crates/perry-runtime/src/web_ui/mod.rs": "Widgets",
+    "crates/perry-runtime/src/web_ui/owners.rs": "Owners",
+    "crates/perry-stdlib/src/turnloop_client/web.rs": "PageRequests",
+    "crates/perry-stdlib/src/fetch/body_upload.rs": "Uploads",
+}
+
+
+def embedded_maps(rel: str, code: str, spans: list[tuple]) -> list[dict]:
+    owner = EMBEDDED_REGISTRIES.get(rel)
+    if not owner:
+        return []
+    block = re.search(rf"\bstruct\s+{owner}\s*\{{(.*?)^\}}", code, re.M | re.S)
+    if not block:
+        return []
+    found = []
+    for field in re.finditer(r"^\s*(\w+):\s*([^\n]+),", block[1], re.M):
+        name, ty = field.groups()
+        if not REGISTRY_TYPE.search(ty):
+            continue
+        direct = re.compile(rf"\.{name}\s*" + REMOVAL_CALL.pattern)
+        site = next((f"{rel}::{fn}" for fn, _, _, _, body in spans if direct.search(body)), None)
+        found.append({"file": rel, "line": code.count("\n", 0, block.start(1) + field.start(1)) + 1,
+                      "name": f"{owner}.{name}", "type": ty, "accessor": None, "removal": site})
+    return found
 
 
 def scan(root: Path) -> list[dict]:
@@ -418,6 +451,9 @@ def scan_with_sites(root: Path) -> tuple[list[dict], dict[str, bool]]:
         for fn in entries:
             if fn["removes"]:
                 sites[f"{fn['file']}::{fn['name']}"] = True
+    for rel in EMBEDDED_REGISTRIES:
+        if rel in files:
+            registries.extend(embedded_maps(rel, files[rel], spans[rel]))
     return registries, sites
 
 
@@ -675,6 +711,18 @@ def self_test() -> int:
     def check(cond: bool, message: str) -> None:
         if not cond:
             failures.append(message)
+
+    fixture = strip_cfg_test("""
+struct Widgets {
+    one: BTreeMap<u32, String>,
+    two: BTreeMap<u32, String>,
+}
+fn remove(w: &mut Widgets) { w.one.remove(&1); }
+#[cfg(test)]
+fn reset(w: &mut Widgets) { w.two.clear(); }
+""")
+    fields = embedded_maps("crates/perry-runtime/src/web_ui/mod.rs", fixture, function_spans(fixture))
+    check([bool(f["removal"]) for f in fields] == [True, False], "independent embedded lifetimes")
 
     code, regs = _run_tree(SELF_TEST_BASE, SELF_TEST_ALLOW)
     by_key = {(r["file"].split("/src/")[1], r["name"]): r for r in regs}

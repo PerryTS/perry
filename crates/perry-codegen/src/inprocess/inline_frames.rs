@@ -501,9 +501,13 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
             pays_diag,
         )
     };
+    // COFF stack maps carry roots but have no table for inlined frames.
+    let triple = module.get_triple();
+    let chains =
+        crate::codegen::target_os_of(&triple.as_str().to_string_lossy()) != Some("windows");
     let mut not_paying = 0usize;
     for (f, calls) in &sites {
-        let stack_maps = has_stack_maps(*f);
+        let stack_maps = chains && has_stack_maps(*f);
         for &(call, callee) in calls {
             let records = recording.contains(&(callee as usize));
             if judged(*f, call, callee) {

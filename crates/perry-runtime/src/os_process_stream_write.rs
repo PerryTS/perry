@@ -93,7 +93,7 @@ pub(super) fn with_write_bytes<R>(chunk: f64, encoding: f64, f: impl FnOnce(&[u8
                 unsafe { std::slice::from_raw_parts(ptr, len as usize) }
             };
             return match string_encoding_tag(encoding) {
-                0 => f(text),
+                0 => f(crate::util_usv::printable_text(text).as_bytes()),
                 tag => f(&crate::buffer::string_bytes_in_encoding(text, tag)),
             };
         }

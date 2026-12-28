@@ -388,6 +388,14 @@ pub fn lower_class_decl(
     class_decl: &ast::ClassDecl,
     is_exported: bool,
 ) -> Result<Class> {
+    ctx.in_class_code(|ctx| lower_class_decl_strict(ctx, class_decl, is_exported))
+}
+
+fn lower_class_decl_strict(
+    ctx: &mut LoweringContext,
+    class_decl: &ast::ClassDecl,
+    is_exported: bool,
+) -> Result<Class> {
     // Resolve through any active scope-local rename so a disambiguated
     // duplicate class registers (and self-references) under its unique name.
     let name = ctx.resolve_class_name(class_decl.ident.sym.as_str());
@@ -922,6 +930,10 @@ pub fn lower_class_decl(
                 .map(|v| infer_type_from_expr(v, ctx))
                 .unwrap_or(Type::Any),
         };
+        if let Some(map) = initializer.and_then(|v| crate::lower::new_map_type(ctx, v)) {
+            ctx.new_map_fields
+                .insert((name.clone(), field_name.clone()), map);
+        }
         early_field_types.push((field_name, ty));
     }
     // TypeScript constructor parameter properties (`constructor(readonly

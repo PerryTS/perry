@@ -294,7 +294,8 @@ fn never_bigint(e: &Expr) -> bool {
         Expr::Binary {
             op: BinaryOp::UShr, ..
         } => true,
-        Expr::Binary { left, right, .. } => never_bigint(left) || never_bigint(right),
+        Expr::Binary { .. } => perry_hir::walker::any_expr_child(e, |child| never_bigint(child)),
+
         Expr::Conditional {
             then_expr,
             else_expr,

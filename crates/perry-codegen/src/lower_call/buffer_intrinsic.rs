@@ -35,14 +35,14 @@ use perry_abi::BuiltinProto;
 /// is the operand proof's business: a local view is trusted only while its
 /// binding is sealed (`collectors/sealed_buffers.rs`), and a parameter read
 /// tests the receiver's property bag.
-struct BufferNumericReadSpec {
-    width_bytes: u32,
-    endian: BufferEndian,
-    signed: bool,   // signed vs unsigned JS-number materialization
-    is_float: bool, // true for readFloat*/readDouble*
+pub(super) struct BufferNumericReadSpec {
+    pub(super) width_bytes: u32,
+    pub(super) endian: BufferEndian,
+    pub(super) signed: bool,   // signed vs unsigned JS-number materialization
+    pub(super) is_float: bool, // true for readFloat*/readDouble*
 }
 
-fn classify_buffer_numeric_read(method: &str) -> Option<BufferNumericReadSpec> {
+pub(super) fn classify_buffer_numeric_read(method: &str) -> Option<BufferNumericReadSpec> {
     use BufferNumericReadSpec as S;
     Some(match method {
         "readUInt8" | "readUint8" => S {

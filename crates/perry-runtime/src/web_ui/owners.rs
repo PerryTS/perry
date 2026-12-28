@@ -6,7 +6,6 @@
 //! visits only that.
 use crate::ui_text_registry::{js_foreach_unregister_container, js_ui_owner_current};
 use crate::web_state;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 pub const TAG: u64 = 1 << 63;
@@ -20,41 +19,41 @@ struct Owner {
     cleanups: Vec<Box<dyn FnOnce()>>,
 }
 
-/// The owner of the pass on screen in a count-form host.
-struct Pass {
-    owner: u64,
+#[derive(Default)]
+pub(crate) struct Owners {
+    live: BTreeMap<u64, Owner>,
+    passes: BTreeMap<i64, u64>,
+    next: u64,
 }
 
-crate::perry_thread_local! {
-    static OWNERS: RefCell<BTreeMap<u64, Owner>> = const { RefCell::new(BTreeMap::new()) };
-    static PASSES: RefCell<BTreeMap<i64, Pass>> = const { RefCell::new(BTreeMap::new()) };
-    static NEXT: RefCell<u64> = const { RefCell::new(0) };
-}
-
-fn create() -> u64 {
-    let id = NEXT.with(|n| {
-        let mut n = n.borrow_mut();
-        *n += 1;
-        TAG | *n
-    });
-    OWNERS.with(|o| {
-        o.borrow_mut().insert(id, Owner::default());
-    });
-    id
-}
-
-/// Records that `state` holds a binding made under `owner`.
-pub(crate) fn note_binding(owner: u64, state: i64) {
-    if owner == 0 {
-        return;
-    }
-    OWNERS.with(|o| {
-        let mut owners = o.borrow_mut();
-        let bound = &mut owners.entry(owner).or_default().bound;
+impl Owners {
+    pub(crate) fn note_binding(&mut self, owner: u64, state: i64) {
+        if owner == 0 {
+            return;
+        }
+        let bound = &mut self.live.entry(owner).or_default().bound;
         if bound.last() != Some(&state) {
             bound.push(state);
         }
-    });
+    }
+}
+
+fn with_owners<T>(f: impl FnOnce(&mut Owners) -> T) -> T {
+    web_state::with_widgets(|widgets| f(&mut widgets.owners))
+}
+
+pub(super) fn on_widget_cleanup(cleanup: impl FnOnce() + 'static) {
+    let current = js_ui_owner_current();
+    if current != 0 {
+        with_owners(|owners| {
+            owners
+                .live
+                .entry(current)
+                .or_default()
+                .cleanups
+                .push(Box::new(cleanup))
+        });
+    }
 }
 
 /// Runs `cleanup` when the owner current now is disposed; false, and `cleanup` dropped
@@ -64,7 +63,7 @@ pub fn on_cleanup(cleanup: Box<dyn FnOnce()>) -> bool {
     if current & TAG == 0 {
         return false;
     }
-    OWNERS.with(|o| match o.borrow_mut().get_mut(&current) {
+    with_owners(|o| match o.live.get_mut(&current) {
         Some(owner) => {
             owner.cleanups.push(cleanup);
             true
@@ -79,7 +78,7 @@ pub fn dispose(owner: u64) {
     if owner == 0 {
         return;
     }
-    let Some(own) = OWNERS.with(|o| o.borrow_mut().remove(&owner)) else {
+    let Some(own) = with_owners(|o| o.live.remove(&owner)) else {
         return;
     };
     for host in own.hosts {
@@ -92,9 +91,8 @@ pub fn dispose(owner: u64) {
 }
 
 fn forget_host(container: i64) {
-    let pass = PASSES.with(|p| p.borrow_mut().remove(&container));
-    if let Some(pass) = pass {
-        dispose(pass.owner);
+    if let Some(owner) = with_owners(|o| o.passes.remove(&container)) {
+        dispose(owner);
     }
     js_foreach_unregister_container(container);
 }
@@ -102,32 +100,26 @@ fn forget_host(container: i64) {
 /// Whether `owner` is still the pass `container` renders; a row that sets its own count replaces
 /// the pass that is running it.
 pub(super) fn is_current(container: i64, owner: u64) -> bool {
-    PASSES.with(|p| {
-        p.borrow()
-            .get(&container)
-            .is_some_and(|pass| pass.owner == owner)
-    })
+    with_owners(|o| o.passes.get(&container) == Some(&owner))
 }
 
 /// Opens the owner for one pass of `container`'s host, ending the previous pass's; the caller
 /// pushes the returned id on the owner stack while the rows render.
 pub(super) fn begin_pass(container: i64) -> u64 {
-    let first = PASSES.with(|p| !p.borrow().contains_key(&container));
-    if first {
-        let parent = js_ui_owner_current();
-        if parent != 0 {
-            OWNERS.with(|o| {
-                o.borrow_mut()
-                    .entry(parent)
-                    .or_default()
-                    .hosts
-                    .push(container)
-            });
-        }
+    let parent = js_ui_owner_current();
+    let previous = with_owners(|o| o.passes.get(&container).copied());
+    if let Some(previous) = previous {
+        dispose(previous);
     }
-    let previous = PASSES.with(|p| p.borrow().get(&container).map_or(0, |pass| pass.owner));
-    dispose(previous);
-    let owner = create();
-    PASSES.with(|p| p.borrow_mut().insert(container, Pass { owner }));
+    let owner = with_owners(|o| {
+        if previous.is_none() && parent != 0 {
+            o.live.entry(parent).or_default().hosts.push(container);
+        }
+        o.next += 1;
+        let owner = TAG | o.next;
+        o.live.insert(owner, Owner::default());
+        o.passes.insert(container, owner);
+        owner
+    });
     owner
 }

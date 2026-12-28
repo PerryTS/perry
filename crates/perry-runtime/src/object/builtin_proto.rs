@@ -861,18 +861,20 @@ unsafe fn note_sealed_write(
             throw_locked_as(&runtime_prototype_name(obj), family, &violation);
         }
     }
-    // R-INTERP-NS (owner 2026-12-13): the interpreted write of exactly this
-    // holder (`dyn_eval_hooks::interp_writes`) meets the namespace lock;
-    // every other writer's first pre-mutation report records the image key
-    // count the check reads (`note_namespace_image`).
-    if interp_locked_family(family) && !definition && !matches!(mutation, Mutation::Publication) {
+    // R-INTERP-NS: the interpreted write of exactly this holder
+    // (`dyn_eval_hooks::interp_writes`) also meets the interpreter's lock;
+    // every other writer's first pre-mutation report of a namespace holder
+    // records the image key count that lock reads (`note_namespace_image`).
+    if !definition && !matches!(mutation, Mutation::Publication) {
         if crate::dyn_eval_hooks::interp_writes(obj as usize) {
-            if let Some(violation) =
-                locked_violation_as(obj, meta, mutation, Some(LockHolder::Namespace))
-            {
-                throw_interp_locked(family, &violation);
+            if let Some(violation) = interp_violation(obj, meta, mutation) {
+                throw_interp_violation(&interp_object_name(obj, family), &violation);
             }
-        } else {
+            // An indirect write may change an image member.
+            if namespace_family(family) && crate::dyn_eval_hooks::interp_write_is_indirect() {
+                note_namespace_image(obj, meta, mutation);
+            }
+        } else if namespace_family(family) {
             note_namespace_image(obj, meta, mutation);
         }
     }
@@ -1061,23 +1063,60 @@ unsafe fn locked_violation_as(
 }
 
 /// R-INTERP-NS: the object an interpreted write of `target` writes, when it
-/// is protected: a namespace holder (a function's statics bag for a
-/// function), the realm global (`interp_locked_family`), or a built-in node
-/// module namespace (its members live in the override table). 0 otherwise.
+/// is protected: a sealed built-in object (a function's statics bag for a
+/// function, the holder of its named members for `Array.prototype`), the
+/// realm global, a built-in the realm did not seal
+/// ([`seal_for_interpreter`]), or a built-in node module namespace (its
+/// members live in the override table). 0 otherwise. A write of a Proxy
+/// writes its target, indirectly (`dyn_eval_hooks::ADDS_ONLY` is set in the
+/// result).
 ///
 /// # Safety
 /// `target` is a live value.
 pub(crate) unsafe fn interp_protected_holder(target: f64) -> usize {
+    if crate::proxy_hooks::proxy_is_proxy(target) == 0 {
+        return protected_holder(target);
+    }
+    let mut target = target;
+    while crate::proxy_hooks::proxy_is_proxy(target) != 0 {
+        target = crate::proxy_hooks::proxy_target(target);
+    }
+    crate::dyn_eval_hooks::holder_in_mode(
+        protected_holder(target),
+        crate::dyn_eval_hooks::ADDS_ONLY,
+    )
+}
+
+/// [`interp_protected_holder`] of a `target` that is no Proxy.
+unsafe fn protected_holder(target: f64) -> usize {
     let bits = target.to_bits();
     if bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
         return 0;
     }
     let addr = (bits & crate::value::POINTER_MASK) as usize;
     let obj = if crate::closure::is_closure_ptr(addr) {
-        crate::closure::props::bag_of(addr) as usize
+        if realm_constructor(target) {
+            // Its birth, if it is a lazy family's, and a statics bag for the
+            // write to land in.
+            let _no_move = crate::gc::GcSuppressScope::new();
+            crate::closure::props::ensure_key_store(addr);
+            let bag = crate::closure::props::bag_of(addr);
+            seal_for_interpreter(bag);
+            bag as usize
+        } else {
+            crate::closure::props::bag_of(addr) as usize
+        }
     } else {
         match crate::value::addr_class::try_read_gc_header(addr) {
-            Some(h) if crate::gc_type_is_object!(h.obj_type) => addr,
+            Some(h) if crate::gc_type_is_object!(h.obj_type) => {
+                if realm_unsealed(addr as *const ObjectHeader) {
+                    seal_for_interpreter(addr as *mut ObjectHeader);
+                }
+                addr
+            }
+            Some(h) if matches!(h.obj_type, crate::gc_array_type_pat!()) => {
+                crate::array::array_property_bag(addr as *const crate::array::ArrayHeader) as usize
+            }
             _ => 0,
         }
     };
@@ -1088,37 +1127,141 @@ pub(crate) unsafe fn interp_protected_holder(target: f64) -> usize {
         return obj;
     }
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut ObjectHeader));
-    if meta.is_null()
-        || (*meta).flags & super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC == 0
-        || !interp_locked_family(sealed_family((*meta).flags))
+    if meta.is_null() || (*meta).flags & super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC == 0 {
+        return 0;
+    }
+    if runtime_family(sealed_family((*meta).flags))
+        && of_another_realm(addr, obj as *const ObjectHeader)
     {
         return 0;
     }
     obj
 }
 
+/// Is `value` a built-in constructor of this thread's realm (not a `vm`
+/// context's own)? One without an identity (`Buffer`, `Intl.NumberFormat`) is
+/// a member of the realm's global or of one of its namespaces.
+fn realm_constructor(value: f64) -> bool {
+    let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
+    if let Some(id) = crate::object::constructor_identity(value) {
+        return crate::array::intrinsic_constructor_addr_if_bound(id) == addr;
+    }
+    if !crate::builtin_write_guard::is_builtin_function(value) {
+        return false;
+    }
+    let global = crate::object::global_this::thread_realm_global();
+    // SAFETY: the function was proven a live closure; the realm global and its
+    // namespaces are live objects.
+    unsafe {
+        let bag = crate::closure::props::bag_of(addr);
+        if bag.is_null() || super::builtin_namespace::own_data(bag, b"prototype").is_none() {
+            return false;
+        }
+        (!global.is_null() && super::builtin_namespace::holds_value(global, value.to_bits()))
+            || super::GLOBAL_THIS_BUILTIN_NAMESPACES.iter().any(|name| {
+                realm_namespace(name)
+                    .is_some_and(|ns| super::builtin_namespace::holds_value(ns, value.to_bits()))
+            })
+    }
+}
+
+/// This realm's original namespace `name`, when it is an ordinary object (not
+/// a native-module namespace, whose members live in the override table).
+unsafe fn realm_namespace(name: &str) -> Option<*mut ObjectHeader> {
+    let value = crate::JSValue::from_bits(crate::array::realm_namespace_value(name).to_bits());
+    let obj = value
+        .is_pointer()
+        .then(|| value.as_pointer::<ObjectHeader>().cast_mut())?;
+    let header = crate::value::addr_class::try_read_gc_header(obj as usize)?;
+    (crate::gc_type_is_object!(header.obj_type)
+        && (*obj).class_id != crate::object::NATIVE_MODULE_CLASS_ID)
+        .then_some(obj)
+}
+
+/// Is `obj` a built-in object of this thread's realm that the realm left
+/// unsealed: the prototype object of a built-in constructor (its image
+/// `constructor` names the constructor, which names the prototype), or a
+/// namespace?
+unsafe fn realm_unsealed(obj: *const ObjectHeader) -> bool {
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut ObjectHeader));
+    if !meta.is_null() && (*meta).flags & super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC != 0
+    {
+        return false;
+    }
+    let Some(ctor) = super::builtin_namespace::own_data(obj, b"constructor") else {
+        return (*obj).class_id != crate::object::NATIVE_MODULE_CLASS_ID
+            && crate::array::is_realm_namespace(obj as usize);
+    };
+    let ctor = f64::from_bits(ctor);
+    if let Some(id) = crate::object::constructor_identity(ctor) {
+        return crate::array::intrinsic_pair_addr_if_bound(id).1 == obj as usize;
+    }
+    let own = crate::value::js_nanbox_pointer(obj as i64).to_bits();
+    realm_constructor(ctor)
+        && super::builtin_namespace::own_data(
+            crate::closure::props::bag_of((ctor.to_bits() & crate::value::POINTER_MASK) as usize),
+            b"prototype",
+        ) == Some(own)
+}
+
+/// Is the sealed runtime object `obj` a `vm` context's own: the prototype or
+/// the statics of a constructor whose realm entry names another object? Such
+/// a context's code extends its built-ins freely.
+unsafe fn of_another_realm(target: usize, obj: *const ObjectHeader) -> bool {
+    if target != obj as usize {
+        let ctor = crate::value::js_nanbox_pointer(target as i64);
+        return crate::object::constructor_identity(ctor)
+            .is_some_and(|id| crate::array::intrinsic_constructor_addr_if_bound(id) != target);
+    }
+    super::builtin_namespace::own_data(obj, b"constructor")
+        .and_then(|bits| crate::object::constructor_identity(f64::from_bits(bits)))
+        .is_some_and(|id| crate::array::intrinsic_pair_addr_if_bound(id).1 != target)
+}
+
+/// The first interpreted write of a built-in object the realm left unsealed
+/// (`TypeError.prototype`, the statics of `Map`): seal it, so the write
+/// funnels report to the interpreter's lock, which refuses the adds.
+///
+/// # Safety
+/// `obj` is a live `ObjectHeader`, or null.
+#[cold]
+unsafe fn seal_for_interpreter(obj: *mut ObjectHeader) {
+    if obj.is_null() {
+        return;
+    }
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj));
+    if !meta.is_null() && (*meta).flags & super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC != 0
+    {
+        return;
+    }
+    // The value-store hook asks a marked prototype only ([`note_value_store`]).
+    let _no_move = crate::gc::GcSuppressScope::new();
+    crate::object::proto_validity::mark_object_as_prototype(obj as usize);
+    seal_runtime_object(obj);
+}
+
 /// R-INTERP-NS: the holder the write-acting built-in `closure` writes for
-/// interpreted code (`dyn_eval_hooks::take_interp_callee`: the interpreter
-/// called it directly), or 0.
+/// interpreted code (`dyn_eval_hooks::take_interp_callee`), or 0.
 #[inline]
 pub(crate) fn interp_target(closure: *const crate::closure::ClosureHeader, target: f64) -> usize {
-    if crate::dyn_eval_hooks::take_interp_callee(closure) {
-        // SAFETY: an argument of a live call.
-        unsafe { interp_protected_holder(target) }
-    } else {
-        0
-    }
+    let Some(mode) = crate::dyn_eval_hooks::take_interp_callee(closure) else {
+        return 0;
+    };
+    // SAFETY: an argument of a live call.
+    let holder = unsafe { interp_protected_holder(target) };
+    crate::dyn_eval_hooks::holder_in_mode(holder, mode)
 }
 
 /// R-INTERP-NS: `Object.freeze` / `Object.seal` of a protected holder by
 /// interpreted code redefines every image member; the integrity transition
-/// reports no key, so the built-in asks here first (`holder` 0: nothing).
+/// reports no key, so the built-in asks here first (`holder` 0: nothing). It
+/// adds nothing, so an indirect call passes.
 ///
 /// # Safety
 /// `holder` is 0 or what [`interp_protected_holder`] returned for a live
 /// operand.
 pub(crate) unsafe fn interp_refuse_integrity(holder: usize) {
-    if holder == 0 {
+    if holder == 0 || holder & crate::dyn_eval_hooks::ADDS_ONLY != 0 {
         return;
     }
     let obj = holder as *const ObjectHeader;
@@ -1126,26 +1269,54 @@ pub(crate) unsafe fn interp_refuse_integrity(holder: usize) {
         return;
     }
     let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut ObjectHeader));
-    if meta.is_null() {
+    if meta.is_null() || !namespace_family(sealed_family((*meta).flags)) {
         return;
     }
     let keys = own_keys(obj);
     if image_key_count(meta, keys) == 0 {
         return;
     }
-    throw_interp_locked(
-        sealed_family((*meta).flags),
+    throw_interp_violation(
+        &interp_object_name(obj, sealed_family((*meta).flags)),
         &Violation::Redefine(key_display(keys, 0)),
     )
 }
 
-/// R-INTERP-NS's families: the namespace holders and constructor statics
-/// bags (`builtin_namespace::FIRST..GLOBAL_FAMILY`) and the realm global,
-/// except `console` (CWN Q2 2026-12-13).
+/// The namespace holders and constructor statics bags
+/// (`builtin_namespace::FIRST..GLOBAL_FAMILY`) and the realm global, except
+/// `console`, whose members live in the native-module override table
+/// (`nm_namespace_hooks::interp_refuse_nm_member`).
 #[inline(always)]
-pub(crate) fn interp_locked_family(family: usize) -> bool {
+fn namespace_family(family: usize) -> bool {
     use super::builtin_namespace::{CONSOLE_FAMILY, FIRST, GLOBAL_FAMILY};
     (FIRST..=GLOBAL_FAMILY).contains(&family) && family != CONSOLE_FAMILY
+}
+
+/// What the interpreter's lock refuses of `mutation` of the sealed built-in
+/// `obj`: a direct change of an image member of a namespace holder or the
+/// realm global, and an add to any built-in but the realm global. `console` keeps
+/// its members elsewhere ([`namespace_family`]).
+unsafe fn interp_violation(
+    obj: *const ObjectHeader,
+    meta: *mut super::ObjectMeta,
+    mutation: Mutation<'_>,
+) -> Option<Violation> {
+    use super::builtin_namespace::{CONSOLE_FAMILY, GLOBAL_FAMILY};
+    let family = sealed_family((*meta).flags);
+    if family == CONSOLE_FAMILY {
+        return None;
+    }
+    let refused = |holder| locked_violation_as(obj, meta, mutation, Some(holder));
+    let direct = !crate::dyn_eval_hooks::interp_write_is_indirect();
+    let changed = if direct && namespace_family(family) {
+        refused(LockHolder::Namespace)
+    } else {
+        None
+    };
+    if changed.is_some() || family == GLOBAL_FAMILY {
+        return changed;
+    }
+    refused(LockHolder::Interpreted)
 }
 
 /// A write of a namespace holder or the realm global that is not
@@ -1342,20 +1513,37 @@ fn locked_object_name(family: usize) -> String {
     }
 }
 
-/// R-INTERP-NS: the `TypeError` interpreted code meets when it replaces,
-/// deletes, redefines or relinks a built-in member of a namespace holder or
-/// the realm global.
+/// The name of the sealed built-in `obj` of `family` as a program spells it;
+/// a constructor's statics bag goes by the constructor.
 #[cold]
-fn throw_interp_locked(family: usize, violation: &Violation) -> ! {
-    throw_interp_violation(&locked_object_name(family), violation)
+unsafe fn interp_object_name(obj: *const ObjectHeader, family: usize) -> String {
+    if !runtime_family(family) {
+        return locked_object_name(family);
+    }
+    let prototype = super::builtin_namespace::own_data(obj, b"prototype")
+        .map(|bits| crate::JSValue::from_bits(bits))
+        .filter(|value| value.is_pointer());
+    match prototype {
+        Some(prototype) => {
+            let name = runtime_prototype_name(prototype.as_pointer::<ObjectHeader>());
+            name.trim_end_matches(".prototype").to_string()
+        }
+        // A namespace (`Temporal`) goes by its tag alone.
+        None if super::builtin_namespace::own_data(obj, b"constructor").is_none() => {
+            let name = runtime_prototype_name(obj);
+            name.trim_end_matches(".prototype").to_string()
+        }
+        None => runtime_prototype_name(obj),
+    }
 }
 
-/// [`throw_interp_locked`] for holder `object` (a name such as `JSON` or a
-/// node module's `util`).
+/// R-INTERP-NS: the `TypeError` interpreted code meets when it changes the
+/// built-in `object` (a name such as `JSON`, `Map.prototype` or a node
+/// module's `util`).
 #[cold]
 pub(crate) fn throw_interp_violation(object: &str, violation: &Violation) -> ! {
     const WHY: &str = "interpreted code (eval, new Function, vm) does not change built-in \
-                       objects in a compiled program (adding a new member is allowed)";
+                       objects in a compiled program";
     let message = match violation {
         Violation::Replace(member) => {
             format!("Cannot replace built-in member {object}{member}: {WHY}")
@@ -1624,8 +1812,21 @@ unsafe fn sealed_write_refused_in(owner: usize, key: f64) -> bool {
     if meta.is_null() || (*meta).flags & super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC == 0 {
         return false;
     }
-    locked_family(sealed_family((*meta).flags))
-        && super::overflow::home::ObjHome::redefine_violates(owner, meta, key)
+    let family = sealed_family((*meta).flags);
+    // An interpreted add to a prototype: `false` like the lock's own refusal
+    // there. A namespace holder's store throws (R-INTERP-NS).
+    if crate::dyn_eval_hooks::interp_writes(owner)
+        && !namespace_family(family)
+        && interp_violation(
+            owner as *const ObjectHeader,
+            meta,
+            Mutation::Redefine(Key::Value(key)),
+        )
+        .is_some()
+    {
+        return true;
+    }
+    locked_family(family) && super::overflow::home::ObjHome::redefine_violates(owner, meta, key)
 }
 
 /// Is the property key `key` an array index (a canonical decimal in
@@ -2147,9 +2348,13 @@ pub unsafe extern "C-unwind" fn js_builtin_proto_generic_call(
     let Some(family) = family else {
         // R-DECL-CALL: a typed array whose chain structure answers the `Get`.
         if let Ok(name) = std::str::from_utf8(&name) {
-            if let Some(value) =
-                super::typed_array_chain::try_declared_chain_call(recv, name, args, argc)
-            {
+            if let Some(value) = super::typed_array_chain::try_declared_chain_call(
+                recv,
+                &super::native_call_method::class_holder::MethodKey::bytes(name.as_bytes()),
+                name,
+                args,
+                argc,
+            ) {
                 return value;
             }
         }
