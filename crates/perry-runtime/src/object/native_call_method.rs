@@ -983,34 +983,38 @@ pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
 /// Uint8Array, Buffer, ArrayBuffer, DataView) whose [[Prototype]] is its own:
 /// recorded in its property bag (`prototype_chain::object_static_prototype`),
 /// so a view without a bag, or whose bag holds no link, is on its kind's
-/// default chain and answers `None` from one load. A `Get` that selects the
-/// runtime's builtin answers `None` too (`builtin_proto::redirect_call`): the
-/// by-name natives are that builtin's body.
+/// default chain. A typed array or Buffer on its default chain is answered
+/// here once that chain is written (`typed_array_chain::written`); a plain one
+/// never comes here with a written chain (`try_declared_chain_call`). `None`
+/// when the by-name natives are the selected builtin's body.
 ///
 /// # Safety
 /// `recv` is a NaN-boxed value; `args` reads the call's arguments from their
-/// roots (only when the view is relinked).
-unsafe fn relinked_byte_view_call(
+/// roots (only when the lookup is made).
+unsafe fn byte_view_member_call(
     recv: f64,
+    key: &class_holder::MethodKey<'_>,
     name: &str,
-    args: impl FnOnce() -> Vec<f64>,
+    args: impl Fn() -> Vec<f64>,
 ) -> Option<f64> {
     let v = crate::value::JSValue::from_bits(recv.to_bits());
     if !v.is_pointer() {
         return None;
     }
     let addr = v.as_pointer::<u8>() as usize;
-    if !crate::buffer::header::is_owned_byte_cell(addr) {
+    let cell_type = crate::buffer::header::byte_cell_type(addr)?;
+    // `try_declared_chain_call` has asked for a plain typed array.
+    if crate::buffer::store::bag(addr).is_null()
+        && cell_type & !crate::codegen_abi::BYTES_TYPE_VIEW != crate::gc::GC_TYPE_BUFFER
+    {
         return None;
     }
-    let bag = crate::buffer::store::bag(addr);
-    if bag.is_null()
-        || crate::buffer::store::bag_lacks_each(
-            bag,
-            [crate::buffer::store::PROTOTYPE_KEY.as_bytes()],
-        )
-        || !crate::buffer::store::bag_holds(bag, crate::buffer::store::PROTOTYPE_KEY.as_bytes())
-    {
+    use super::typed_array_chain::written;
+    let held = written::own_state(addr, name);
+    if let Some(result) = written::bagged_call(recv, addr, held, key, name, &args) {
+        return Some(result);
+    }
+    if !held.relinked {
         return None;
     }
     let args = args();
@@ -1213,9 +1217,9 @@ unsafe fn native_call_method_tower_keyed(
     // (`typed_array_chain::try_declared_chain_call`): as for the plain Buffer
     // above, no probe below claims such a receiver.
     if let (true, Some(name)) = (is_cell, key.text) {
-        if let Some(result) =
-            super::typed_array_chain::try_declared_chain_call(object, name, args_ptr, args_len)
-        {
+        if let Some(result) = super::typed_array_chain::try_declared_chain_call(
+            object, &key, name, args_ptr, args_len,
+        ) {
             return result;
         }
     }
@@ -1981,7 +1985,11 @@ unsafe fn native_call_method_tower_keyed(
     // user method and falls through to the native arms — dispatching it by
     // name again is how an earlier attempt recursed until the stack ran out.
     // A primitive has no own property to ask for.
-    if jsval().is_pointer() {
+    // Nor has a typed array or Buffer that holds nothing under the name, on a
+    // chain the program has not written (`written::view_state`).
+    use super::typed_array_chain::written::{ViewState, view_state};
+    let view = view_state(object(), method_name);
+    if jsval().is_pointer() && view != ViewState::Declared {
         if let Some(result) = crate::object::own_override::call_own_user_method(
             object,
             method_name,
@@ -1993,13 +2001,16 @@ unsafe fn native_call_method_tower_keyed(
         }
     }
 
-    // A typed array, Uint8Array or Buffer with a [[Prototype]] of its own (a
+    // A typed array or Buffer whose prototype chain the program has written, or
+    // a typed array, Uint8Array or Buffer with a [[Prototype]] of its own (a
     // subclass instance, `Reflect.construct(Uint16Array, args, F)`'s
     // `F.prototype` (OrdinaryCreateFromConstructor), a relinked view) does
     // not read its kind's builtins, and the kind dispatchers below answer by
     // NAME: the call is `Call(Get(recv, name), recv, args)`.
-    if let Some(result) = relinked_byte_view_call(object(), method_name, refreshed_args) {
-        return result;
+    if view == ViewState::Ask {
+        if let Some(result) = byte_view_member_call(object(), &key, method_name, refreshed_args) {
+            return result;
+        }
     }
 
     // (The Object.prototype names of a Promise, an Error, a typed array and a

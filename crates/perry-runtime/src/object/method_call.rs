@@ -202,7 +202,22 @@ pub unsafe extern "C-unwind" fn js_method_lookup(
 /// `id` is a dispatch id or a NaN-boxed key.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_method_prepare(recv: f64, id: i64) -> f64 {
-    prepare(recv, id)
+    builtin_before_arguments(prepare(recv, id), recv, id)
+}
+
+/// A lookup's answer for a site whose by-name call half looks the method up
+/// again after the arguments: the builtin of a typed array on its declared
+/// chain is handed over as the function it is, so that an argument that
+/// replaces the method does not change which function runs.
+///
+/// # Safety
+/// `answer` is what [`prepare`] just answered for `recv` and `method_id`.
+#[inline]
+pub(super) unsafe fn builtin_before_arguments(answer: f64, recv: f64, method_id: i64) -> f64 {
+    if answer.to_bits() != METHOD_SITE_BY_NAME_DIRECT {
+        return answer;
+    }
+    super::typed_array_chain::written::declared_builtin_value(recv, method_id).unwrap_or(answer)
 }
 
 /// [`js_method_lookup`] past the probe: the method value to call after the
@@ -216,7 +231,10 @@ pub unsafe extern "C-unwind" fn js_method_prepare(recv: f64, id: i64) -> f64 {
 ///   the value itself is returned;
 /// * a native cell (a collection, an array, a buffer) has its methods
 ///   answered by name; the one read the dispatcher performs that can run
-///   code is the receiver's OWN accessor, which is answered here;
+///   code is the receiver's OWN accessor, which is answered here. A typed
+///   array or Buffer whose prototype chain is written, or which holds the name
+///   itself, has its one [[Get]] here
+///   (`typed_array_chain::written::lookup_before_arguments`);
 /// * a primitive's chain is its wrapper prototype and `Object.prototype`:
 ///   their shapes say whether either holds the key as an accessor.
 #[inline(never)]
@@ -288,8 +306,13 @@ unsafe fn prepare(recv: f64, method_id: i64) -> f64 {
             } else {
                 own_getter_value(addr, recv, name)
             };
+            use super::typed_array_chain::written::{Lookup, lookup_before_arguments};
             match own {
                 Some(value) => value,
+                None if let Some(lookup) = lookup_before_arguments(recv, name) => match lookup {
+                    Lookup::Method(method) => method,
+                    Lookup::Declared => direct,
+                },
                 None if cell_chain_has_accessor(recv, kind, name) => spec_get(recv, name),
                 None => direct,
             }
@@ -593,7 +616,14 @@ pub unsafe extern "C-unwind" fn js_method_call_split_text(
     callee_text: *const std::ffi::c_char,
 ) -> f64 {
     match value.to_bits() {
-        METHOD_SITE_BY_NAME | METHOD_SITE_BY_NAME_DIRECT => {
+        by_name @ (METHOD_SITE_BY_NAME | METHOD_SITE_BY_NAME_DIRECT) => {
+            if by_name == METHOD_SITE_BY_NAME_DIRECT {
+                if let Some(result) = super::typed_array_chain::written::looked_up_builtin_call(
+                    recv, method_id, args_ptr, argc,
+                ) {
+                    return result;
+                }
+            }
             crate::typed_feedback::guards::native_call_method_at_site_by_id(
                 site_id,
                 recv,
