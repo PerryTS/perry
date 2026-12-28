@@ -140,6 +140,15 @@ for (const [name, c] of [["map", new Tagged([[1, 2]])], ["set", new Marked([1])]
     return [[...it.call(c)], [...c], [...c[Symbol.iterator]()], seen, Array.from(c), [...c.entries()], [...c.values()], typeof it, it.name];
   });
 }
+class TaggedMap extends Map<any, any> { entries(): any { return over(); } }
+class TaggedSet extends Set<any> { values(): any { return over(); } }
+const ownMap = pick(new Map([[1, 2]]));
+ownMap.entries = over;
+const ownSet = pick(new Set([1]));
+ownSet.values = over;
+for (const [name, c] of [["map one override", new TaggedMap([[1, 2]])], ["set one override", new TaggedSet([1])], ["map own entries", ownMap], ["set own values", ownSet]] as [string, any][]) {
+  show(name, () => { const it = c[Symbol.iterator]; return [[...it.call(c)], [...c], [...c[Symbol.iterator]()], Array.from(c), [...c.entries()], [...c.values()]]; });
+}
 show("super iterator", () => [...pick(new Deep([[3, 4]])).base()]);
 show("same iterator", () => [pick(new Tagged())[Symbol.iterator] === Map.prototype.entries, pick(new Marked())[Symbol.iterator] === Set.prototype.values]);
 show("unbound iterator", () => { const it = pick(new Tagged())[Symbol.iterator]; return it(); });
