@@ -1308,13 +1308,7 @@ impl LlModule {
             }
         }
         lit.push('"');
-        let section = if self.target_triple.contains("apple") {
-            "__TEXT,__perry_src"
-        } else if self.target_triple.contains("windows") {
-            ".rdata$perry_src"
-        } else {
-            ".perry_src"
-        };
+        let section = linkage::retained_source_section(&self.target_triple);
         self.string_constants.push(format!(
             "@{name} = private constant [{} x i8] {lit}, section \"{section}\", align 1",
             bytes.len()
