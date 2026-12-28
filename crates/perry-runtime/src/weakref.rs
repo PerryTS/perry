@@ -287,7 +287,7 @@ fn is_callable_value(value: f64) -> bool {
         return false;
     }
 
-    crate::closure::is_closure_ptr((jv.bits() & POINTER_MASK) as usize)
+    !crate::closure::extract_closure_ptr(value).is_null()
 }
 
 #[inline]

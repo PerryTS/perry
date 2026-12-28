@@ -646,9 +646,9 @@ pub unsafe extern "C" fn js_validate_event_listener(
     let value = f64::from_bits(listener_bits as u64);
     let jv = JSValue::from_bits(value.to_bits());
     if jv.is_pointer() {
-        let ptr = jv.as_pointer::<u8>() as usize;
-        if crate::closure::is_closure_ptr(ptr) {
-            return ptr as i64;
+        let callback = crate::closure::extract_closure_ptr(value);
+        if !callback.is_null() {
+            return callback as i64;
         }
     }
     let name = if name_ptr.is_null() || name_len == 0 {

@@ -772,7 +772,7 @@ fn read_file_blob_range(state: &FileBlobState, start: u64, end: u64) -> Result<V
     Ok(bytes)
 }
 
-fn not_readable_error_value() -> f64 {
+pub fn not_readable_error_value() -> f64 {
     let obj = js_object_alloc(0, 4);
     set_named_value(obj, b"name", bytes_to_text_value(b"NotReadableError"));
     set_named_value(

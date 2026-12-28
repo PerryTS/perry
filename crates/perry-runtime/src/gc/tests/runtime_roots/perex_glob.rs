@@ -161,7 +161,7 @@ extern "C" fn exclude(
     let scope = RuntimeHandleScope::new();
     let arg = scope.root_nanbox_f64(arg);
     gc_collect_minor();
-    let pattern = text(&scope, "*.txt");
+    let pattern = text(&scope, "*.*");
     assert!(crate::fs::bun_glob_matches(pattern.get_nanbox_f64(), arg.get_nanbox_f64()).unwrap());
     gc_collect_minor();
     f64::from_bits(if bytes(arg.get_nanbox_f64()) == b"skip.txt" {
@@ -188,7 +188,7 @@ fn perex_glob_filesystem_callbacks_reenter_collect_and_throw_without_lost_roots(
     super::perex_public::register_host_roots();
     let directory = Directory::new();
     let scope = RuntimeHandleScope::new();
-    let pattern = text(&scope, "*.txt");
+    let pattern = text(&scope, "**/*.txt");
     let cwd = text(&scope, directory.0.to_str().unwrap());
     let options = scope.root_nanbox_f64(js_nanbox_pointer(
         crate::object::js_object_alloc(0, 4) as i64

@@ -446,8 +446,7 @@ pub(crate) fn string_eq(value: f64, expected: &[u8]) -> bool {
 }
 
 pub(crate) fn is_callable_value(value: f64) -> bool {
-    let raw = raw_ptr_from_value(value);
-    raw >= 0x10000 && !crate::closure::get_valid_func_ptr(raw as *const ClosureHeader).is_null()
+    !crate::closure::extract_closure_ptr(value).is_null()
 }
 
 pub(crate) fn collect_args(args: *const ArrayHeader) -> Vec<f64> {
