@@ -908,11 +908,19 @@ pub extern "C" fn js_string_concat_value(
 /// The text of the operand of `+` whose other operand is a string:
 /// `ToString(ToPrimitive(value))`, so an object answers with its `valueOf`
 /// before its `toString`, and a Symbol throws a `TypeError`.
+#[inline(always)]
 pub(super) fn add_operand_to_string(value: f64) -> *mut StringHeader {
     // ToPrimitive returns a primitive as it is. A Symbol is a reference here.
-    if !crate::value::is_reference_bits(value.to_bits()) {
-        return crate::value::js_jsvalue_to_string(value);
+    if crate::value::is_reference_bits(value.to_bits()) {
+        return reference_operand_to_string(value);
     }
+    crate::value::js_jsvalue_to_string(value)
+}
+
+/// [`add_operand_to_string`] of an object or a Symbol.
+#[cold]
+#[inline(never)]
+fn reference_operand_to_string(value: f64) -> *mut StringHeader {
     let primitive = unsafe { crate::value::js_to_primitive_default_for_add(value) };
     unsafe { crate::value::js_add_throw_if_symbol(primitive) };
     crate::value::js_jsvalue_to_string(primitive)
