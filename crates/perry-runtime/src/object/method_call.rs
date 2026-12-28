@@ -135,13 +135,8 @@ pub unsafe extern "C-unwind" fn js_method_call_slow_text(
             }
         }
     }
-    let family = super::layout_probe::family_of(recv);
-    if family.is_some() {
-        if let Some(method) = builtin_value_method(recv, key_bits) {
-            return js_method_call_value(method, recv, args_ptr, argc);
-        }
-    }
-    let unborn = family.filter(|&family| super::layout_probe::family_prototype(family, false) == 0);
+    let unborn = super::layout_probe::family_of(recv)
+        .filter(|&family| super::layout_probe::family_prototype(family, false) == 0);
     let result = crate::typed_feedback::guards::native_call_method_at_site_by_id(
         site_id,
         recv,
@@ -184,37 +179,6 @@ fn birth_after(result: f64, family: super::builtin_proto::BuiltinProto) -> f64 {
     let result = scope.root_nanbox_f64(result);
     super::layout_probe::family_prototype(family, true);
     result.get_nanbox_f64()
-}
-
-/// The method the probe finds for a built-in value whose site did not ask it:
-/// a primitive, or a cell that a builtin's own entry (`js_bm_`) declined. A
-/// body that collects its arguments stays with the dispatcher: that of a
-/// String method selects the method by name again.
-unsafe fn builtin_value_method(recv: f64, key_bits: u64) -> Option<f64> {
-    if !crate::value::is_heap_string_bits(key_bits) {
-        return None;
-    }
-    let key = (key_bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
-    if !crate::string::is_property_atom(key) {
-        return None;
-    }
-    let method = super::layout_probe::perry_probe_get_value(
-        super::shapes::ordinary_dir_addr(),
-        recv.to_bits(),
-        key_bits,
-        crate::string::property_atom_hash(key),
-    );
-    let bits = method.to_bits();
-    if bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
-        return None;
-    }
-    let closure = (bits & crate::value::POINTER_MASK) as *const crate::closure::ClosureHeader;
-    crate::closure::closure_info(closure)
-        .is_some_and(|info| {
-            info.flags & crate::closure::FN_REST_MASK == 0
-                || info.flags & crate::closure::FN_BUILTIN == 0
-        })
-        .then_some(method)
 }
 
 crate::cteval!(dispatch);

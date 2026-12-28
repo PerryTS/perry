@@ -2,18 +2,18 @@
   "schema_version": 1,
   "reviews": [
     {
-      "path": "crates/perry-runtime/src/object/method_call.rs",
-      "function": "builtin_value_method",
-      "body_sha256": "30d87bccc05322a4b7bff48b06349ed85623413e3dc2944088e2770e42c9813e",
-      "claim": "Reviewed 2026-12-29: the first statement returns None for every key not tagged exactly STRING_TAG, an inline string included, before the header is read. None finds nothing: the caller goes on to the dispatcher, which reads the method by its dispatch id.",
+      "path": "crates/perry-runtime/src/object/builtin_method.rs",
+      "function": "slow",
+      "body_sha256": "afd473d03ddc07fb171ac54629ef6e00b9a137e6a2856aa42871fbe20818145e",
+      "claim": "Reviewed 2026-12-29: the header is read only for a key tagged exactly STRING_TAG. Any other key, an inline string included, goes to the dispatcher, which reads the method by its dispatch id.",
       "rule": "mask-cast",
       "support_files": []
     },
     {
-      "path": "crates/perry-runtime/src/object/method_call.rs",
-      "function": "builtin_value_method",
-      "body_sha256": "30d87bccc05322a4b7bff48b06349ed85623413e3dc2944088e2770e42c9813e",
-      "claim": "Reviewed 2026-12-29: the first statement returns None for every key not tagged exactly STRING_TAG, an inline string included, before the header is read. None finds nothing: the caller goes on to the dispatcher, which reads the method by its dispatch id.",
+      "path": "crates/perry-runtime/src/object/builtin_method.rs",
+      "function": "slow",
+      "body_sha256": "afd473d03ddc07fb171ac54629ef6e00b9a137e6a2856aa42871fbe20818145e",
+      "claim": "Reviewed 2026-12-29: the header is read only for a key tagged exactly STRING_TAG. Any other key, an inline string included, goes to the dispatcher, which reads the method by its dispatch id.",
       "rule": "heap-tag-only",
       "support_files": []
     },

@@ -1,0 +1,1 @@
+perf: a method call on a string, number, boolean or BigInt whose type the compiler does not know looks the method up at the call site, like a call on an object. It no longer goes through the slow call first.

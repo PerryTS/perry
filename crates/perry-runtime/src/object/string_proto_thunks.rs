@@ -181,8 +181,8 @@ fn install_generic_string_proto_methods(proto_obj: *mut ObjectHeader) {
 }
 
 /// Generic `String.prototype` method thunk. Performs `RequireObjectCoercible(
-/// this)` + `ToString(this)` then re-dispatches to the typed string-method
-/// tower (`js_native_call_method`) with the coerced string as the receiver, so
+/// this)` + `ToString(this)` then runs the method's native body
+/// (`builtin_proto_entries::string_by_name`) on the coerced string, so
 /// a boxed `new String("x")` / `new Boolean(false)` / `{ toString }` receiver
 /// works and a `null`/`undefined`/`Symbol` receiver throws a `TypeError`. One
 /// thunk backs every method in `GENERIC_STRING_PROTO_METHODS`; it reads its
@@ -212,20 +212,7 @@ pub(super) unsafe extern "C" fn string_proto_generic_thunk(
     let s = string_this_or_throw(this, &name);
     let s_val = f64::from_bits(crate::value::JSValue::string_ptr(s).bits());
     let args: Vec<f64> = roots.iter().map(|root| root.get_nanbox_f64()).collect();
-    let (args_ptr, args_len) = if args.is_empty() {
-        (std::ptr::null::<f64>(), 0)
-    } else {
-        (args.as_ptr(), args.len())
-    };
-    unsafe {
-        super::native_call_method::js_native_call_method(
-            s_val,
-            name.as_ptr() as *const i8,
-            name.len(),
-            args_ptr,
-            args_len,
-        )
-    }
+    super::builtin_proto_entries::string_by_name(s_val, name.as_bytes(), &args)
 }
 
 /// Install `String.prototype[Symbol.iterator]` as a real, reflectable function
