@@ -2366,7 +2366,7 @@ pub(crate) struct StablePackedLoopFact {
     /// Every read under this fact yields a Number, on its fallback path too.
     /// `numeric_elements` alone covers the direct arm: a read that failed its
     /// revalidation yields whatever the element holds by then.
-    pub numeric_reads: bool,
+    pub numeric_on_every_path: bool,
     /// The current guarded typed-array clone uses `array[counter]` as an
     /// element key. Its first source occurrence validates and canonicalizes
     /// the value to `u32`; repeated occurrences reuse those native bits.
