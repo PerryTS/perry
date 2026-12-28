@@ -2,8 +2,7 @@
 resolver = "2"
 members = [
     "crates/perry-gc-effects",
-    "crates/perry-hex",
-    "crates/perry-base64",
+    "crates/perry-codec",
     "crates/perry",
     "crates/perry-parser",
     "crates/perry-api-manifest",
@@ -46,11 +45,9 @@ members = [
     "crates/perry-wasm-host-native",
 
     "crates/perry-container-compose",
-    "crates/perry-container-e2e",
     "crates/perry-stdlib",
     "crates/perry-diagnostics",
     "crates/perry-ui",
-    "crates/perry-ui-model",
     "crates/perry-ui-macos",
     "crates/perry-ui-ios",
     "crates/perry-ui-visionos",
@@ -63,16 +60,12 @@ members = [
     "crates/perry-ui-watchos",
     "crates/perry-ui-tvos",
     "crates/perry-ui-geisterhand",
-    "crates/perry-codegen-js",
-    "crates/perry-codegen-swiftui",
+    "crates/perry-codegen-widget",
     "crates/perry-codegen-arkts",
-    "crates/perry-codegen-glance",
-    "crates/perry-codegen-wear-tiles",
     "crates/perry-codegen-wasm",
     "crates/perry-ui-test",
     "crates/perry-doc-tests",
     "crates/perry-updater",
-    "crates/perry-update-manifest",
     "crates/perry-runtime-static",
     "crates/perry-stdlib-static",
     "docs/examples/_fixtures/native-libraries/my-bindings",
@@ -457,8 +450,7 @@ unimplemented = "deny"
 not_unsafe_ptr_arg_deref = "allow"
 
 [workspace.dependencies]
-perry-hex = { path = "crates/perry-hex" }
-perry-base64 = { path = "crates/perry-base64" }
+perry-codec = { path = "crates/perry-codec" }
 # SWC for TypeScript parsing
 swc_ecma_parser = "48.0"
 swc_ecma_ast = "31.0"
@@ -675,16 +667,11 @@ perry-ext-ws = { path = "crates/perry-ext-ws" }
 perry-ext-net = { path = "crates/perry-ext-net" }
 perry-diagnostics = { path = "crates/perry-diagnostics" }
 perry-ui-apple = { path = "crates/perry-ui-apple" }
-perry-ui-model = { path = "crates/perry-ui-model" }
-perry-codegen-js = { path = "crates/perry-codegen-js" }
-perry-codegen-swiftui = { path = "crates/perry-codegen-swiftui" }
+perry-codegen-widget = { path = "crates/perry-codegen-widget" }
 perry-codegen-arkts = { path = "crates/perry-codegen-arkts" }
-perry-codegen-glance = { path = "crates/perry-codegen-glance" }
-perry-codegen-wear-tiles = { path = "crates/perry-codegen-wear-tiles" }
 perry-codegen-wasm = { path = "crates/perry-codegen-wasm" }
 perry-audio-miniaudio = { path = "crates/perry-audio-miniaudio" }
 perry-updater = { path = "crates/perry-updater" }
-perry-update-manifest = { path = "crates/perry-update-manifest" }
 
 # Release codegen with debug assertions ON, for the GC root-scanning guards
 # that only exist under `cfg(debug_assertions)` — above all

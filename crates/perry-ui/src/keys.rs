@@ -50,12 +50,12 @@ pub mod modifiers {
 }
 
 /// All `(KeyCode, name)` pairs in id order, excluding `Unknown`.
-pub const KEY_TABLE: &[(u16, &str)] = perry_ui_model::KEY_TABLE;
+pub const KEY_TABLE: &[(u16, &str)] = perry_dispatch::ui_model::KEY_TABLE;
 
 /// Lookup a canonical key name from its id. Returns `""` for unknown.
 #[inline]
 pub fn name(code: KeyCode) -> &'static str {
-    perry_ui_model::KEY_MEMBERS
+    perry_dispatch::ui_model::KEY_MEMBERS
         .get(code.0 as usize)
         .filter(|member| member.value == code.0)
         .map(|member| member.event_name)
@@ -66,7 +66,7 @@ pub fn name(code: KeyCode) -> &'static str {
 pub fn from_name(s: &str) -> KeyCode {
     // Linear scan: ~100 entries, dominated by 1-3 char compares. Faster
     // than HashMap on this size and no allocation at startup.
-    for member in perry_ui_model::KEY_MEMBERS {
+    for member in perry_dispatch::ui_model::KEY_MEMBERS {
         if member.event_name == s {
             return KeyCode(member.value);
         }

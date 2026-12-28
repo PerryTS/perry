@@ -233,6 +233,8 @@ def build_inventory(metadata, policy):
                 "path": str(package_path(package).relative_to(ROOT)),
                 "category": classification.get("category", "unclassified"),
                 "decision": classification.get("decision", "unclassified"),
+                "what": classification.get("what", ""),
+                "platforms": classification.get("platforms", ""),
                 "default_member": name in default_names,
                 "production_dependencies": sorted(
                     production_internal_dependencies(package, packages)
@@ -281,6 +283,8 @@ def audit(metadata, policy, manifest_text):
             errors.append("{} has invalid category {!r}".format(name, category))
         if decision not in ALLOWED_DECISIONS:
             errors.append("{} has invalid decision {!r}".format(name, decision))
+        if not classification.get("what"):
+            errors.append("{} does not say what it is (`what`)".format(name))
 
     default_ids = set(metadata["workspace_default_members"])
     actual_defaults = sorted(
@@ -406,9 +410,9 @@ def print_summary(data):
 def print_markdown(rows):
     print(
         "| Crate | Path | Category | Decision | Default | Rust LOC | "
-        "Internal dependencies | Internal consumers | Workspace lints |"
+        "Internal dependencies | Internal consumers | Workspace lints | What | Platforms |"
     )
-    print("|---|---|---|---|---:|---:|---|---|---:|")
+    print("|---|---|---|---|---:|---:|---|---|---:|---|---|")
     for row in rows:
         dependencies = ", ".join(
             "`{}`".format(x) for x in row["production_dependencies"]
@@ -417,7 +421,7 @@ def print_markdown(rows):
             "`{}`".format(x) for x in row["reverse_dependencies"]
         ) or "—"
         print(
-            "| `{}` | `{}` | {} | {} | {} | {} | {} | {} | {} |".format(
+            "| `{}` | `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
                 row["name"],
                 row["path"],
                 row["category"],
@@ -427,6 +431,8 @@ def print_markdown(rows):
                 dependencies,
                 consumers,
                 "yes" if row["workspace_lints"] else "no",
+                row["what"],
+                row["platforms"],
             )
         )
 
@@ -572,13 +578,14 @@ something = "1"
                 "perry_dependency_closure": ["perry", "perry-runtime"],
             },
             "crates": {
-                "perry": {"category": "product", "decision": "keep"},
+                "perry": {"category": "product", "decision": "keep", "what": "cli"},
                 "perry-runtime": {
                     "category": "runtime-core",
                     "decision": "keep",
+                    "what": "runtime",
                 },
-                "leaf-a": {"category": "tool", "decision": "keep"},
-                "leaf-b": {"category": "tool", "decision": "keep"},
+                "leaf-a": {"category": "tool", "decision": "keep", "what": "leaf"},
+                "leaf-b": {"category": "tool", "decision": "keep", "what": "leaf"},
             },
         }
         return metadata, policy, manifest
@@ -629,6 +636,16 @@ something = "1"
             )
             errors = self._audit_fixture_at(root, metadata, policy, manifest)
             self.assertTrue(any("unclassified workspace crates: new-tool" in e for e in errors))
+
+    def test_member_without_what_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            metadata, policy, manifest = self._audit_fixture(root)
+            del policy["crates"]["leaf-a"]["what"]
+            self.assertEqual(
+                self._audit_fixture_at(root, metadata, policy, manifest),
+                ["leaf-a does not say what it is (`what`)"],
+            )
 
     def test_stale_policy_entry_fails(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -290,10 +290,12 @@ impl DigestEncoding {
                     0x7FFF_0000_0000_0000u64 | ((s as u64) & 0x0000_FFFF_FFFF_FFFF),
                 );
             }
-            DigestKind::Hex => perry_hex::encode(bytes),
-            DigestKind::Base64 => perry_base64::engine::general_purpose::STANDARD.encode(bytes),
+            DigestKind::Hex => perry_codec::hex::encode(bytes),
+            DigestKind::Base64 => {
+                perry_codec::base64::engine::general_purpose::STANDARD.encode(bytes)
+            }
             DigestKind::Base64Url => {
-                perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+                perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
             }
             DigestKind::Latin1 => latin1_string(bytes),
             DigestKind::Utf8 => String::from_utf8_lossy(bytes).into_owned(),
