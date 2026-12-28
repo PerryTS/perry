@@ -62,6 +62,7 @@
 //! cross-thread usage.
 
 use super::*;
+use crate::object_value_doors::object_door;
 
 /// Post-trace deadness probe. Carries a pass-local, lazily built snapshot of
 /// the thread's malloc-tracked headers: the shared
@@ -312,6 +313,25 @@ fn owner_type_matches(header: &GcHeader, expected_obj_type: Option<u8>) -> bool 
     }
 }
 
+/// The shape tables' part of a full trace, before any side table is pruned.
+pub(crate) fn settle_shapes_after_full_trace(synchronous_full_trace: bool) {
+    // Rebuild every restamping table's ownership before consulting the
+    // complete receiver census. An evicted cache entry releases its id in
+    // this same post-trace window.
+    crate::object::shape_carriers::recompute_after_full_trace(synchronous_full_trace);
+    if synchronous_full_trace {
+        crate::object::shapes::prune_uncarried_shape_descriptors_after_full_trace();
+    }
+    // #8112: a full trace enumerated every live object, so the old-carrier
+    // notes it accumulated are exactly the shapes old objects still carry.
+    // Adopting them here is what lets the gate SHED a shape — minors only
+    // ever add notes, so without this the table's root set would grow
+    // monotonically and no keys array would ever be reclaimed again.
+    // #9726: this also clears the all-generation carried note after the
+    // synchronous prune consumed it. Budgeted traces only clear the note.
+    crate::object::shapes::rotate_old_carrier_epoch_after_full_trace();
+}
+
 /// Post-trace fan-out (full mark-sweep + fallback minor). Runs at sweep
 /// entry, before any header is finalized or freed, so deadness probes read
 /// intact headers.
@@ -322,21 +342,9 @@ pub(super) fn prune_dead_owner_side_tables_post_trace(
 ) {
     debug_assert!(!synchronous_full_trace || full_trace);
     if full_trace {
-        // Rebuild every restamping table's ownership before consulting the
-        // complete receiver census. An evicted cache entry releases its id in
-        // this same post-trace window.
-        crate::object::shape_carriers::recompute_after_full_trace(synchronous_full_trace);
-        if synchronous_full_trace {
-            crate::object::shapes::prune_uncarried_shape_descriptors_after_full_trace();
+        if let Some(settle) = object_door!(SETTLE_SHAPES, settle_shapes_after_full_trace) {
+            settle(synchronous_full_trace);
         }
-        // #8112: a full trace enumerated every live object, so the old-carrier
-        // notes it accumulated are exactly the shapes old objects still carry.
-        // Adopting them here is what lets the gate SHED a shape — minors only
-        // ever add notes, so without this the table's root set would grow
-        // monotonically and no keys array would ever be reclaimed again.
-        // #9726: this also clears the all-generation carried note after the
-        // synchronous prune consumed it. Budgeted traces only clear the note.
-        crate::object::shapes::rotate_old_carrier_epoch_after_full_trace();
     }
     let probe = PostTraceProbe::new(full_trace, malloc_swept);
     // The atom table names no young string (atoms are minted old), so only a
@@ -362,9 +370,9 @@ pub(super) fn prune_dead_owner_side_tables_post_trace(
     // entries die. The copied-minor fast path prunes inside
     // `process_weak_targets_from_registry`; this covers the full/fallback
     // (non-copying) cycles, which don't run that pass.
-    crate::weakref::prune_dead_weak_holders(&|addr| {
-        probe.owner_is_dead(addr, Some(GC_TYPE_OBJECT))
-    });
+    if let Some(prune) = object_door!(PRUNE_WEAK_HOLDERS, crate::weakref::prune_dead_weak_holders) {
+        prune(&|addr| probe.owner_is_dead(addr, Some(GC_TYPE_OBJECT)));
+    }
 }
 
 /// Copied-minor fan-out: prune entries owned by objects that died in this

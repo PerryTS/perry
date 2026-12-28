@@ -29,6 +29,15 @@ static REWRITE_HOOK: Hook<fn(u8, usize)> = Hook::empty();
 static MOVE_HOOK: Hook<fn(u8, usize, usize)> = Hook::empty();
 static FINALIZE_HOOK: Hook<unsafe fn(u8, *mut u8)> = Hook::empty();
 
+// The walks of the realm image's cells, which only a program with objects
+// stores into.
+pub(super) static IMAGE_PREFLIGHT: Hook<unsafe fn(&mut CopyingNurseryPreflight)> = Hook::empty();
+pub(super) static IMAGE_COPY: Hook<unsafe fn(&mut CopyingNurseryCollector) -> usize> =
+    Hook::empty();
+pub(super) static IMAGE_MARK: Hook<fn(&ValidPointerSet, bool) -> usize> = Hook::empty();
+pub(super) static IMAGE_REWRITE: Hook<fn(&ValidPointerSet)> = Hook::empty();
+pub(super) static IMAGE_RECONSTRUCT: Hook<fn() -> usize> = Hook::empty();
+
 /// Fill every slot. Start-up calls it before the program makes a value.
 pub(crate) fn install() {
     runtime_root_table::install_object_scanners();
@@ -41,10 +50,11 @@ pub(crate) fn install() {
     REWRITE_HOOK.set(types::rewrite_hook_body);
     MOVE_HOOK.set(types::move_hook_body);
     FINALIZE_HOOK.set(types::finalize_hook_body);
-}
-
-pub(super) fn linked() -> bool {
-    SLOT_DESCRIPTORS.get().is_some()
+    IMAGE_PREFLIGHT.set(image_cells::preflight_image_roots);
+    IMAGE_COPY.set(image_cells::visit_image_roots_copying::<false>);
+    IMAGE_MARK.set(image_cells::mark_image_roots);
+    IMAGE_REWRITE.set(image_cells::rewrite_image_roots);
+    IMAGE_RECONSTRUCT.set(image_cells::reconstruct_image_remembered_set);
 }
 
 #[cold]

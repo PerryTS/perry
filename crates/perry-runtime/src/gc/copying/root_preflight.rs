@@ -73,7 +73,12 @@ impl CopiedMinorEligibility {
             },
         );
         unsafe {
-            super::image_cells::preflight_image_roots(&mut dirty_checker);
+            if let Some(preflight) = crate::object_value_doors::object_door!(
+                in crate::gc::object_support, IMAGE_PREFLIGHT,
+                super::image_cells::preflight_image_roots
+            ) {
+                preflight(&mut dirty_checker);
+            }
             dirty_checker.drain::<DIAGNOSTICS>();
         }
         dirty_checker.fallback_reason

@@ -13,10 +13,13 @@
 
 /// `Some(body)` where the object part is linked.
 macro_rules! object_door {
-    ($slot:ident, $body:path) => {{
+    ($slot:ident, $body:expr) => {
+        $crate::object_value_doors::object_door!(in crate::object_value_doors, $slot, $body)
+    };
+    (in $($module:ident)::+, $slot:ident, $body:expr) => {{
         #[cfg(target_family = "wasm")]
         {
-            crate::object_value_doors::$slot.get()
+            $($module)::+::$slot.get()
         }
         #[cfg(not(target_family = "wasm"))]
         {
@@ -45,6 +48,10 @@ mod slots {
     pub(crate) static CONSOLE_PRINT: Hook<fn(&str, *const ArrayHeader, bool)> = Hook::empty();
     pub(crate) static RUNTIME_ATOMS: Hook<fn() -> &'static [AtomRef]> = Hook::empty();
     pub(crate) static SHAPE_SEED: Hook<fn()> = Hook::empty();
+    pub(crate) static SETTLE_SHAPES: Hook<fn(bool)> = Hook::empty();
+    pub(crate) static SHRINK_SHAPES: Hook<fn()> = Hook::empty();
+    pub(crate) static REPORT_SHAPES: Hook<fn(&str)> = Hook::empty();
+    pub(crate) static PRUNE_WEAK_HOLDERS: Hook<fn(&dyn Fn(usize) -> bool)> = Hook::empty();
     pub(crate) static EXIT_SEQUENCE: Hook<fn()> = Hook::empty();
     pub(crate) static FINALIZATION_EXIT: Hook<fn()> = Hook::empty();
     pub(crate) static ALLOC_ERROR: Hook<AllocError> = Hook::empty();
@@ -82,10 +89,16 @@ pub(crate) use slots::*;
 pub(crate) fn install() {
     #[cfg(target_family = "wasm")]
     {
+        // First: it publishes the function layouts the other parts may read.
+        let _ = crate::state::state();
         crate::gc::object_support::install();
         CONSOLE_PRINT.set(crate::builtins::console::print_with_object_support);
         RUNTIME_ATOMS.set(crate::object::runtime_layouts::atom_list::runtime_atoms);
         SHAPE_SEED.set(crate::object::static_shapes::run_static_seed);
+        SETTLE_SHAPES.set(crate::gc::settle_shapes_after_full_trace);
+        SHRINK_SHAPES.set(crate::object::shapes::shrink_shape_tables);
+        REPORT_SHAPES.set(crate::object::shapes::report_dynamic_rows);
+        PRUNE_WEAK_HOLDERS.set(crate::weakref::prune_dead_weak_holders);
         EXIT_SEQUENCE.set(crate::process::run_exit_sequence_with_listeners);
         FINALIZATION_EXIT.set(crate::process::finalization::run_finalization_exit);
         ALLOC_ERROR.set(crate::error::alloc_error_object);

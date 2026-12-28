@@ -149,7 +149,12 @@ pub(super) fn log_collection(
         counts.dead_block_bytes,
         memory_suffix(),
     );
-    crate::state::state().shapes.report_dynamic_rows("gc");
+    if let Some(report) = crate::object_value_doors::object_door!(
+        REPORT_SHAPES,
+        crate::object::shapes::report_dynamic_rows
+    ) {
+        report("gc");
+    }
 }
 
 /// wasip1 with `wasm-discard`: the linear memory's size and what the host has

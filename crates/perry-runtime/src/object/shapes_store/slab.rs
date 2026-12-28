@@ -1146,10 +1146,13 @@ impl ShapeSlab {
     #[cold]
     #[inline(never)]
     pub(super) fn unpublished_record_for_word(word: u32) -> Option<*mut ShapeRecord> {
-        crate::state::state()
-            .shapes
-            .slab()
-            .handle_record_ptr(LayoutWord(word))
+        // The object part of a wasm program creates the state at start-up, so
+        // without a state there is no record.
+        #[cfg(target_family = "wasm")]
+        let state = crate::state::existing()?;
+        #[cfg(not(target_family = "wasm"))]
+        let state = crate::state::state();
+        state.shapes.slab().handle_record_ptr(LayoutWord(word))
     }
 
     /// A live receiver's own header word, or zero for an unshaped receiver.

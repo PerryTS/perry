@@ -1867,7 +1867,12 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         }
         // WRT: remembered realm-image cells are roots (`gc::image_cells`).
         let _phase = super::pin::CopyingWalkPhaseGuard::enter("image_cells");
-        unsafe { super::image_cells::visit_image_roots_copying::<DIAGNOSTICS>(&mut collector) };
+        if let Some(visit) = crate::object_value_doors::object_door!(
+            in crate::gc::object_support, IMAGE_COPY,
+            super::image_cells::visit_image_roots_copying::<DIAGNOSTICS>
+        ) {
+            unsafe { visit(&mut collector) };
+        }
     }
     if let Some(diag) = phase_diag.as_mut().filter(|_| DIAGNOSTICS) {
         diag.record(Phase::RememberedSetYoungLogs, remembered_phase_start);
