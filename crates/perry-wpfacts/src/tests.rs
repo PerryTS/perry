@@ -254,6 +254,7 @@ mod guards3;
 mod hard_keeps_chain;
 mod held_lengths;
 mod hold_once;
+mod holder_written;
 mod host_accessor_descriptors;
 mod host_member_store;
 mod host_objects;

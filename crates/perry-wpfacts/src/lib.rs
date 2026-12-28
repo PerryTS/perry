@@ -962,6 +962,8 @@ fn generate<'a>(
     g.m.ns_tag_sabotage = sabotage_names(cfg, "nstag");
     g.m.null_end_sabotage = sabotage_names(cfg, "nullend");
     g.m.ta_len_chain_sabotage = sabotage_names(cfg, "talenchain");
+    g.m.holder_written_sabotage = sabotage_names(cfg, "holderwritten");
+    g.m.held_arrival_sabotage = sabotage_names(cfg, "heldarrival");
     g.m.ta_from_sabotage = cfg.sabotage.as_deref() == Some("tafrom");
     g.m.bytes_operand_off = !perry_hir::fact_flags::switch_on("PERRY_FACTS_BYTES_OPERAND");
     g.m.bytes_operand_sabotage = cfg.sabotage.as_deref() == Some("bytesoperand");

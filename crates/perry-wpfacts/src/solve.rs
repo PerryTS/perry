@@ -424,6 +424,14 @@ impl Model {
                 top_new |= t == TOP;
             }
         }
+        // A value given to a node from outside any set is held from here on,
+        // also one the set leaves out beside ⊤. The tokens of a delta were
+        // marked when they entered the first set.
+        if !distinct && !self.held_arrival_sabotage {
+            for &t in fresh.iter().chain(&later) {
+                self.toks.set_held(t);
+            }
+        }
         if !later.is_empty() {
             if top_new || node.pts.contains_tok(TOP) {
                 node.set_dropped(true);

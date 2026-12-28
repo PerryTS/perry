@@ -2907,6 +2907,13 @@ pub struct Model {
     /// read rule C1 answered is not answered again, and another prototype
     /// from the new target does not end rule C1.
     pub ta_len_chain_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=holderwritten`): a member a
+    /// host object inherits is answered from its declaration whatever the
+    /// program wrote onto the interface prototype that holds it.
+    pub holder_written_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=heldarrival`): a value that
+    /// arrives in a node's set is not marked as held.
+    pub held_arrival_sabotage: bool,
     /// A delete or definition through TOP can invalidate own keys only on escaped
     /// objects.
     pub top_reshaped_keys: crate::pts::FxHashSet<Atom>,

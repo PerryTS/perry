@@ -1600,7 +1600,9 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
         }
     }
     if let Some(n) = namespace_native(m, t, ns, &name) {
-        if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+        // Rule R-HOLDER-WRITTEN: the function may live on the object's
+        // interface prototype (`performance.now`).
+        if holder_written(m, t, a, NativeMiss::Load(dst)) {
             return opaque_member(m, dst);
         }
         let f = m.tok(TokKind::BuiltinFn(n));

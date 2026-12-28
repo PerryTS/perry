@@ -13,6 +13,11 @@ pub struct TokenValue {
     /// builtin model's operand naming it is (`Model::tok_src`); `NO_NODE`
     /// until first use.
     pub src: NodeId,
+    /// The program may hold the value: a rule named it as one
+    /// (`Model::tok`), or it arrived in a node's set
+    /// (`Model::add_tokens_vd`). False: a question alone names it
+    /// (`Model::tok_asked`).
+    held: bool,
 }
 
 #[derive(Default)]
@@ -41,7 +46,16 @@ impl TokenValues {
             shape,
             family,
             src: NO_NODE,
+            held: false,
         });
+    }
+
+    pub fn held(&self, t: Tok) -> bool {
+        self.0[t as usize].held
+    }
+
+    pub(crate) fn set_held(&mut self, t: Tok) {
+        self.0[t as usize].held = true;
     }
 
     pub fn shape(&self, t: Tok) -> Option<usize> {
