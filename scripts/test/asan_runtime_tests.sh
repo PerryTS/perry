@@ -8,7 +8,7 @@
 # It checks blocks of the system allocator: Rust allocations and `gc_malloc`
 # objects. The GC arena is mapped memory it knows nothing about, so a stale
 # arena pointer goes unseen; use the PERRY_GC_* knobs in
-# docs/src/internals/garbage-collector.md for those.
+# docs/src/internals/gc-rooting-checks.md for those.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 

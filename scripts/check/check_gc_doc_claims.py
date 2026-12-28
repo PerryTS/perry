@@ -50,8 +50,10 @@ REPO = Path(__file__).resolve().parents[2]
 # acquire it (their opening decisions are dated, not current).
 CURRENT_DOCS = (
     "docs/src/internals/garbage-collector.md",
+    "docs/src/internals/gc-pacing.md",
     "docs/src/internals/memory-model.md",
     "docs/src/internals/gc-rooting-invariant.md",
+    "docs/src/internals/gc-rooting-checks.md",
     "benchmarks/gc_ratchet/README.md",
     "AGENTS.md",
 )

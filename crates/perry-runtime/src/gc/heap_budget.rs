@@ -145,7 +145,7 @@ pub(crate) fn gc_block_pool_cap_bytes() -> usize {
 }
 
 /// Unconstrained-process block-pool allowance. Named rather than inline because
-/// `docs/src/internals/garbage-collector.md` documents it and
+/// `docs/src/internals/gc-pacing.md` documents it and
 /// `scripts/check/check_gc_doc_claims.py` re-derives the documented number from this
 /// definition — an inline literal is a number the page can drift away from
 /// without anything noticing.
