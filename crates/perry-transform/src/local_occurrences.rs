@@ -329,8 +329,13 @@ pub(crate) fn count_list_occurrences(stmts: &[Stmt]) -> Counts {
 /// with exceptions: the cases of a `switch` are lists of one scope, the body of
 /// a `for` is no part of the list of its head, and a `var` belongs to the whole
 /// function. A pass that removes a declaration after it rewrote the uses it
-/// found in the list must leave these alone. A local that two lists declare is
-/// one of them, and so is an exported one: its consumers are not in this HIR.
+/// found in the list must leave these alone. An exported local is one of them:
+/// its consumers are not in this HIR.
+///
+/// Two lists can declare one local. The copies of a closure that the inliner
+/// leaves do, and each reads only its own declaration. A declaration nested in
+/// the list of another, or one without a value, is a `var` again: a use may
+/// read what the other one stored.
 pub(crate) fn locals_used_outside_their_list(module: &Module) -> HashSet<LocalId> {
     let mut counter = Counter::new(false);
     counter.lists = Some(DeclaringLists::default());
@@ -474,31 +479,29 @@ impl Sharing {
 struct DeclaringLists {
     /// The locals of the lists the walk is in.
     open: HashSet<LocalId>,
-    /// The locals of every list so far.
-    declared: HashSet<LocalId>,
+    /// The locals of every list so far, and whether each declaration of one
+    /// gives it a value.
+    declared: HashMap<LocalId, bool>,
     outside: HashSet<LocalId>,
 }
 
 impl DeclaringLists {
     fn enter(&mut self, stmts: &[Stmt]) -> Vec<LocalId> {
-        let ids: HashSet<LocalId> = stmts
-            .iter()
-            .filter_map(|s| match s {
-                Stmt::Let { id, .. } => Some(*id),
-                _ => None,
-            })
-            .collect();
-        ids.into_iter()
-            .filter(|id| {
-                let first = self.declared.insert(*id);
-                if first {
-                    self.open.insert(*id);
-                } else {
-                    self.outside.insert(*id);
-                }
-                first
-            })
-            .collect()
+        let mut entered: HashMap<LocalId, bool> = HashMap::new();
+        for s in stmts {
+            if let Stmt::Let { id, init, .. } = s {
+                *entered.entry(*id).or_insert(true) &= init.is_some();
+            }
+        }
+        entered.retain(|id, has_value| {
+            let earlier = self.declared.insert(*id, *has_value);
+            let nested = !self.open.insert(*id);
+            if nested || earlier.is_some_and(|earlier| !(earlier && *has_value)) {
+                self.outside.insert(*id);
+            }
+            !nested
+        });
+        entered.into_keys().collect()
     }
 }
 
@@ -892,6 +895,18 @@ mod tests {
         assert_eq!(outside(vec![branch(vec![declare(1)]), read(1)]), [1]);
         // The declaration a `var` has at the top of its function as well.
         assert_eq!(outside(vec![declare(1), branch(vec![declare(1)])]), [1]);
+    }
+
+    #[test]
+    fn copies_of_a_closure_body_each_read_their_own_declaration() {
+        let copy = || branch(vec![declare(1), read(1)]);
+        assert!(outside(vec![copy(), copy()]).is_empty());
+        assert_eq!(outside(vec![copy(), copy(), read(1)]), [1]);
+        let mut again = declare(1);
+        if let Stmt::Let { init, .. } = &mut again {
+            *init = None;
+        }
+        assert_eq!(outside(vec![copy(), branch(vec![again, read(1)])]), [1]);
     }
 
     #[test]
