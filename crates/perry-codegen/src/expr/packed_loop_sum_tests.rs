@@ -83,20 +83,107 @@ fn no_copy_of_the_loop_tests_the_running_sum() {
                  for (let i = 0; i < {bound}; i++) {sum};\n  return s;\n}}\n"
             ));
             let mut sums = 0;
-            for line in ir.lines() {
-                let Some((dst, op)) = line.trim().split_once(" = ") else {
-                    continue;
-                };
-                if op.starts_with("fadd ") || op.starts_with("fsub ") {
-                    sums += 1;
-                    let tested = format!("bitcast double {dst} to i64");
-                    assert!(
-                        !ir.lines().any(|l| l.ends_with(&tested)),
-                        "{bound}, {sum}:\n{ir}"
-                    );
+            // A register names a value within its own function only.
+            for function in ir.split("\ndefine ").skip(1) {
+                for line in function.lines() {
+                    let Some((dst, op)) = line.trim().split_once(" = ") else {
+                        continue;
+                    };
+                    if op.starts_with("fadd ") || op.starts_with("fsub ") {
+                        sums += 1;
+                        let tested = format!("bitcast double {dst} to i64");
+                        assert!(
+                            !function.lines().any(|l| l.ends_with(&tested)),
+                            "{bound}, {sum}:\n{function}"
+                        );
+                    }
                 }
             }
             assert!(sums > 0, "{bound}, {sum}:\n{ir}");
+        }
+    }
+}
+
+/// `(s + a[i]) | 0` in the guarded copy: an int32 element adds as an integer,
+/// and only any other element takes the double sum and its ToInt32.
+#[test]
+fn an_int32_sum_in_the_guarded_copy_adds_integers() {
+    for (sum, op) in [
+        ("(s + a[i]) | 0", "add i32"),
+        ("(a[i] + s) | 0", "add i32"),
+        ("(s - a[i]) | 0", "sub i32"),
+    ] {
+        let ir = ir(&format!(
+            "export function sum(a: number[]) {{\n  let s = 0;\n  \
+             for (let i = 0; i < 1000; i++) s = {sum};\n  return s;\n}}\n"
+        ));
+        let guarded = ir
+            .find("call i32 @js_typed_feedback_packed_f64_range_loop_guard")
+            .unwrap_or_else(|| panic!("the loop has a guarded copy:\n{ir}"));
+        let start = guarded
+            + ir[guarded..]
+                .find("\nintsum.int32.")
+                .unwrap_or_else(|| panic!("{sum} has an integer arm:\n{}", &ir[guarded..]));
+        let end = start + ir[start..].find("  br ").expect("the arm ends");
+        let arm = &ir[start..end];
+        assert!(arm.contains(op) && !arm.contains("double"), "{sum}:\n{arm}");
+        // The other arm stays out of the chain: LLVM may not select between
+        // the two.
+        let start = guarded
+            + ir[guarded..]
+                .find("\nintsum.double.")
+                .expect("a double arm");
+        let end = start + ir[start..].find("  br ").expect("the arm ends");
+        let arm = &ir[start..end];
+        assert!(arm.contains("asm sideeffect"), "{sum}:\n{arm}");
+    }
+}
+
+/// A bit operator on an element the guard proved a Number needs neither a test
+/// of it nor the dynamic operator, which keeps the running value an integer.
+#[test]
+fn a_bit_operator_in_the_guarded_copy_calls_nothing() {
+    for (step, op) in [
+        ("s ^= a[i]", "xor i32"),
+        ("s = s & a[i]", "and i32"),
+        ("s = a[i] | s", "or i32"),
+    ] {
+        let ir = ir(&format!(
+            "export function sum(a: number[]) {{\n  let s = 0;\n  \
+             for (let i = 0; i < 1000; i++) {step};\n  return s;\n}}\n"
+        ));
+        let guarded = ir
+            .find("call i32 @js_typed_feedback_packed_f64_range_loop_guard")
+            .unwrap_or_else(|| panic!("the loop has a guarded copy:\n{ir}"));
+        let start = guarded
+            + ir[guarded..]
+                .find("\nfor.packed_f64_range_fast.body.")
+                .expect("the copy has a body");
+        let end = start
+            + ir[start..]
+                .find("\nfor.packed_f64_range_slow.cond.")
+                .expect("the other copy follows");
+        let copy = &ir[start..end];
+        assert!(copy.contains(op), "{step}:\n{copy}");
+        assert!(!copy.contains("js_dynamic_bit"), "{step}:\n{copy}");
+    }
+}
+
+/// Without a guarded copy, too, and with one read of the element.
+#[test]
+fn an_int32_sum_adds_integers_whatever_the_bound() {
+    for bound in ["n", "a.length"] {
+        for sum in ["(s + a[i]) | 0", "(a[i] + s) | 0", "(s - a[i]) | 0"] {
+            let ir = ir(&format!(
+                "export function sum(a: number[], n: number) {{\n  let s = 0;\n  \
+                 for (let i = 0; i < {bound}; i++) s = {sum};\n  return s;\n}}\n"
+            ));
+            let start = ir
+                .find("\nintsum.double.")
+                .unwrap_or_else(|| panic!("{bound}, {sum}:\n{ir}"));
+            let end = start + ir[start + 1..].find("\n\n").expect("the arm ends");
+            let arm = &ir[start..end];
+            assert!(!arm.contains("load double"), "{bound}, {sum}:\n{arm}");
         }
     }
 }

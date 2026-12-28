@@ -671,6 +671,16 @@ pub(crate) fn foreign_code(mut hir: perry_hir::Module) -> perry_hir::Module {
     hir
 }
 
+/// Resolve each `./name` import to the fixture module `name.ts`. Without it
+/// the import is unresolved, and binds `true`.
+pub(crate) fn resolve_siblings(hir: &mut perry_hir::Module) {
+    for imp in &mut hir.imports {
+        if let Some(n) = imp.source.strip_prefix("./") {
+            imp.resolved_path = Some(format!("{n}.ts"));
+        }
+    }
+}
+
 /// `foreign_code` for a harness that resolves `./` specifiers to its own
 /// modules after lowering: only bare specifiers are foreign.
 pub(crate) fn foreign_bare(mut hir: perry_hir::Module) -> perry_hir::Module {
