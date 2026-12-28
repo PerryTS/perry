@@ -90,3 +90,46 @@ fn activation_pass_holds_interpreted_realm_in_place() {
     crate::builtins::interpreted_code_runs(&mut m);
     assert!(m.realm_held && !m.hold_restart && !m.aborted);
 }
+
+/// The callee of the last call is the Function constructor or an unknown
+/// value. Unheld, the solve reads the constructor there and holds; held
+/// from the seed, the constructor is unknown code's and beside the unknown
+/// value it may be gone before the call reads it.
+const CTOR_OR_UNKNOWN: &str = r#"
+class P { x: number; constructor(x: number) { this.x = x; } }
+function thr(o: any) { return o.x; }
+(globalThis as any).thr = thr;
+console.log(thr(new P(1)));
+const u: any = (globalThis as any)[process.argv[2]];
+const c: any = process.argv.length > 3 ? Function : u;
+console.log(c("return globalThis.thr({ y: 5, x: 7 })")());
+"#;
+
+fn held_interp(order: crate::model::WlOrder, sabotage: Option<&str>) -> Option<String> {
+    let cfg = FactsConfig {
+        dynamic_code: Some("E14 test".into()),
+        wl_order: Some(order),
+        sabotage: sabotage.map(str::to_string),
+        ..FactsConfig::default()
+    };
+    facts_with(CTOR_OR_UNKNOWN, cfg).interp
+}
+
+fn orders() -> [crate::model::WlOrder; 4] {
+    use crate::model::WlOrder::*;
+    [Fifo, Lifo, Shuffle(1), Shuffle(2)]
+}
+
+/// R-HOLD-CAUSE: the solve that stopped at the hold had read the Function
+/// constructor's call; the seeded solve starts with that site in force, in
+/// every order, whether or not it reads the constructor there again.
+#[test]
+fn the_seeded_solve_keeps_the_site_that_held() {
+    for order in orders() {
+        let interp = held_interp(order, None);
+        assert!(
+            interp.as_deref().is_some_and(|s| s.contains("Function(...)")),
+            "{order:?}: {interp:?}"
+        );
+    }
+}
