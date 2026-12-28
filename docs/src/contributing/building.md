@@ -298,8 +298,7 @@ perry/
 │   ├── perry-transform/    # IR passes
 │   ├── perry-codegen/      # LLVM native codegen
 │   ├── perry-codegen-wasm/ # WebAssembly codegen (--target web-legacy)
-│   ├── perry-codegen-js/   # JS minifier of the web output
-│   ├── perry-codegen-swiftui/ # Widget codegen
+│   ├── perry-codegen-widget/ # Widget codegen (SwiftUI, Glance, Wear OS Tiles)
 │   ├── perry-runtime/      # Runtime library
 │   ├── perry-stdlib/       # npm package implementations
 │   ├── perry-ui/           # Shared UI types

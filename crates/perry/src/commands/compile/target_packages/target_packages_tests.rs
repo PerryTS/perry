@@ -21,7 +21,7 @@ fn touch(path: &Path) -> PathBuf {
 }
 
 fn sha(bytes: &[u8]) -> String {
-    perry_hex::encode(Sha256::digest(bytes))
+    perry_codec::hex::encode(Sha256::digest(bytes))
 }
 
 /// A package root for `triple` declaring `version`/`revision`, with one archive.

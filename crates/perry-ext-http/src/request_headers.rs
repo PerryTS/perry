@@ -7,7 +7,7 @@
 
 use crate::server::response::header_values::{self as values, Fields};
 
-use perry_base64::{Engine as _, engine::general_purpose};
+use perry_codec::base64::{Engine as _, engine::general_purpose};
 use perry_ffi::{JsValue, StringHeader, TransientRootScope, TransientRootedNanbox, alloc_string};
 
 /// Name and value of each field; the values are NaN-boxed roots of the request.

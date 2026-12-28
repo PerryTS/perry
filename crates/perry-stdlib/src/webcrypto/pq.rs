@@ -218,7 +218,7 @@ const PQ_ALGORITHMS: [KeyAlgo; 6] = [
 ];
 
 fn pem_encode(label: &str, der: &[u8]) -> String {
-    let body = perry_base64::engine::general_purpose::STANDARD.encode(der);
+    let body = perry_codec::base64::engine::general_purpose::STANDARD.encode(der);
     let mut pem = format!("-----BEGIN {label}-----\n");
     for line in body.as_bytes().chunks(64) {
         pem.push_str(std::str::from_utf8(line).unwrap_or(""));
@@ -241,7 +241,7 @@ fn pem_decode(label: &str, pem: &str) -> Option<Vec<u8>> {
             .chars()
             .filter(|c| !c.is_ascii_whitespace()),
     );
-    perry_base64::engine::general_purpose::STANDARD
+    perry_codec::base64::engine::general_purpose::STANDARD
         .decode(body.as_bytes())
         .ok()
 }

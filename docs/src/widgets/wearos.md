@@ -7,7 +7,7 @@ For full **Wear OS apps** (not glanceable Tiles), see [Wear OS](../platforms/wea
 > **Status:** the snippet on this page compile-links cleanly on the host LLVM
 > target via [`docs/examples/widgets/snippets.ts`](https://github.com/PerryTS/perry/blob/main/docs/examples/widgets/snippets.ts), so the
 > `Widget({...})` shape is verified against the codegen.
-> `--target wearos-tile` itself is wired through `crates/perry-codegen-wear-tiles`
+> `--target wearos-tile` itself is wired through `crates/perry-codegen-widget`
 > and the doc-tests harness can supply `--app-bundle-id` from its
 > `// widget-bundle-id:` banner ([#194](https://github.com/PerryTS/perry/issues/194)).
 > An end-to-end target build still needs an Android NDK and the Wear OS Gradle

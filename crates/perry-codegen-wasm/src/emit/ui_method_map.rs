@@ -2,7 +2,6 @@
 //! function names. Pure code-movement from `mod.rs`.
 
 /// Map perry/ui and perry/system method names to bridge function names.
-/// Mirrors the mapping in perry-codegen-js's emit_ui_method_call.
 pub(super) fn map_ui_method(method: &str, class_name: Option<&str>) -> &'static str {
     match method {
         // Widget creation

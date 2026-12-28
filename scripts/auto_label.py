@@ -30,16 +30,17 @@ from unittest import mock
 COMPILER = ('perry-parser', 'perry-hir', 'perry-transform', 'perry-codegen', 'perry-wpfacts')
 RUNTIME = ('perry-runtime', 'perry-abi', 'perry-realm-table', 'perry-ffi', 'perry-native-registration')
 STDLIB = ('perry-stdlib', 'perry-ext-', 'perry-ui', 'perry-http-', 'perry-tls-session', 'perry-wasm-host',
-          'perry-wasi', 'perry-component-', 'perry-wit', 'perry-updater', 'perry-update-manifest',
+          'perry-wasi', 'perry-component-', 'perry-wit', 'perry-updater',
           'perry-audio-', 'perry-container-')
 TOOLING = ('perry-doc-tests', 'perry-api-manifest')
 
-# Crate-name prefix -> platform. The first match wins.
+# Path prefix under crates/ -> platform. The first match wins.
 CRATE_PLATFORM = (
     ('perry-codegen-wasm', 'wasm'), ('perry-wasm-host', 'wasm'), ('perry-wasi', 'wasm'),
     ('perry-component-', 'wasm'), ('perry-wit', 'wasm'),
-    ('perry-ui-ios', 'ios'), ('perry-codegen-swiftui', 'ios'),
-    ('perry-ui-android', 'android'), ('perry-codegen-glance', 'android'), ('perry-codegen-wear-tiles', 'android'),
+    ('perry-ui-ios', 'ios'), ('perry-codegen-widget/src/swiftui', 'ios'),
+    ('perry-ui-android', 'android'), ('perry-codegen-widget/src/glance', 'android'),
+    ('perry-codegen-widget/src/wear_tiles', 'android'),
     ('perry-ui-windows', 'windows'), ('perry-ui-gtk4', 'linux'), ('perry-ui-macos', 'macos'),
 )
 
@@ -96,9 +97,8 @@ def classify_pr(title: str, author: str, files: list[tuple[str, int]]) -> set[st
         if area:
             # +1 so a rename or a mode change still counts.
             weight[area] = weight.get(area, 0) + changes + 1
-        crate = crate_of(path) or ''
         for prefix, platform in CRATE_PLATFORM:
-            if crate.startswith(prefix):
+            if path.startswith('crates/' + prefix):
                 labels.add('platform:' + platform)
                 break
     # A lockfile delta follows any dependency edit, so it decides only when nothing else does.

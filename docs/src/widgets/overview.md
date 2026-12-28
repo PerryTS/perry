@@ -4,8 +4,8 @@ Perry can compile TypeScript widget declarations to native widget extensions acr
 
 > **Status:** the `perry/widget` API is wired in the HIR
 > (`crates/perry-hir/src/lower.rs:try_lower_widget_decl`) and emits via
-> dedicated codegen crates (`perry-codegen-glance`, `perry-codegen-wear-tiles`,
-> the WidgetKit emitter). The snippets on the widget docs pages compile-link
+> the `perry-codegen-widget` crate (modules `swiftui`, `glance` and
+> `wear_tiles`). The snippets on the widget docs pages compile-link
 > cleanly on the host LLVM target — `Widget({...})` lowers to a no-op there —
 > and CI verifies that via [`docs/examples/widgets/snippets.ts`](https://github.com/PerryTS/perry/blob/main/docs/examples/widgets/snippets.ts).
 > The doc-tests harness accepts a `// widget-bundle-id:` banner and passes it

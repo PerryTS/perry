@@ -32,8 +32,7 @@ Native Executable
 | `perry-abi` | Shared compiler/runtime value and layout contract |
 | `perry-codegen` | LLVM-based native code generation |
 | `perry-codegen-wasm` | WebAssembly code generation for `--target web-legacy`, the previous browser backend (HIR → WASM bytecode + JS bridge); `--target web` links the Preview 1 module instead |
-| `perry-codegen-js` | The JavaScript minifier of the web output (`perry-codegen-wasm` serves `--target web-legacy`) |
-| `perry-codegen-swiftui` | SwiftUI code generation for WidgetKit extensions |
+| `perry-codegen-widget` | `perry/widget` sources for WidgetKit (SwiftUI), Android Glance and Wear OS Tiles |
 | `perry-math` | `Math.*` as Node computes it (V8 fdlibm, glibc `pow`), shared by constant folding in `perry-hir` and the runtime |
 | `perry-x509` | OpenSSL's rules on which certificate issued which, shared by the TLS verifier in `perry-ext-net` and the certificate object in `perry-runtime` |
 | `perry-runtime` | Runtime library: NaN-boxed values, GC, arena allocator, objects, arrays, strings |
@@ -41,7 +40,7 @@ Native Executable
 | `perry-ffi` | Stable interface used by native binding crates |
 | `perry-stdlib` | Runtime-coupled Node.js and Perry standard-library implementations |
 | `perry-ext-*` | Independently linked native bindings selected per program |
-| `perry-ui` / `perry-ui-model` | Shared UI interface and public model metadata |
+| `perry-ui` | Shared UI interface of the native backends |
 | `perry-ui-apple` | Code shared by the macOS, iOS, tvOS, visionOS and watchOS backends, such as the UIKit widgets, menus and pointer input, system services, media playback and microphone capture |
 | `perry-ui-macos` | macOS UI (AppKit) |
 | `perry-ui-ios` | iOS UI (UIKit) |

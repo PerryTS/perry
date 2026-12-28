@@ -715,7 +715,7 @@ pub(super) unsafe fn jwk_ec_bytes(
     let coord_len = ec_curve_private_len(curve);
     if kind == KeyKind::Private {
         let d = object_field_string(obj_bits.get_nanbox_u64(), b"d")?;
-        let bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+        let bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
             .decode(d.as_bytes())
             .ok()?;
         return if bytes.len() == coord_len {
@@ -726,10 +726,10 @@ pub(super) unsafe fn jwk_ec_bytes(
     }
     let x = object_field_string(obj_bits.get_nanbox_u64(), b"x")?;
     let y = object_field_string(obj_bits.get_nanbox_u64(), b"y")?;
-    let x_bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+    let x_bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(x.as_bytes())
         .ok()?;
-    let y_bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+    let y_bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(y.as_bytes())
         .ok()?;
     if x_bytes.len() != coord_len || y_bytes.len() != coord_len {
@@ -763,7 +763,7 @@ pub(super) unsafe fn jwk_okp_bytes(
     }
     let field = if kind == KeyKind::Private { b"d" } else { b"x" };
     let value = object_field_string(obj_bits.get_nanbox_u64(), field)?;
-    let bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+    let bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(value.as_bytes())
         .ok()?;
     let expected_len = match key_algo {
@@ -827,7 +827,7 @@ pub(super) unsafe fn jwk_akp_bytes(
         return None;
     }
     let public_value = object_field_string(obj_bits.get_nanbox_u64(), b"pub")?;
-    let public_bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+    let public_bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(public_value.as_bytes())
         .ok()?;
     if kind == KeyKind::Public {
@@ -835,7 +835,7 @@ pub(super) unsafe fn jwk_akp_bytes(
     }
 
     let private_value = object_field_string(obj_bits.get_nanbox_u64(), b"priv")?;
-    let seed_bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
+    let seed_bytes = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(private_value.as_bytes())
         .ok()?;
     let (private_der, public_der) = akp_der_pair_from_seed(key_algo, &seed_bytes)?;
@@ -895,7 +895,8 @@ pub(super) unsafe fn jwk_import_key_bytes(
             }
         }
         let k = object_field_string(obj_bits.get_nanbox_u64(), b"k")?;
-        let decoded = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(k.as_bytes());
+        let decoded =
+            perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(k.as_bytes());
         let bytes = if matches!(key_algo, KeyAlgo::Kmac128 | KeyAlgo::Kmac256) {
             decoded.unwrap_or_default()
         } else {
@@ -936,7 +937,7 @@ pub(super) unsafe fn jwk_import_key_bytes(
 }
 
 fn b64u(bytes: &[u8]) -> String {
-    perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
 pub(super) unsafe fn rsa_jwk_export_object(

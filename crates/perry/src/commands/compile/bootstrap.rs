@@ -1309,7 +1309,7 @@ pub(super) fn run_post_collect_preflight(
             }
             IntentsFormat::Markdown => tools_markdown(tools),
             #[cfg(feature = "backend-swiftui")]
-            IntentsFormat::Swift => perry_codegen_swiftui::emit_app_intents(tools)
+            IntentsFormat::Swift => perry_codegen_widget::swiftui::emit_app_intents(tools)
                 .map_err(|e| anyhow::anyhow!("--intents-format swift: {e}"))?,
             #[cfg(not(feature = "backend-swiftui"))]
             IntentsFormat::Swift => anyhow::bail!(

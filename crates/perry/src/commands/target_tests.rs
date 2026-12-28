@@ -1,7 +1,7 @@
 use super::*;
 use crate::commands::compile::target_packages::{TargetFile, TargetJson};
 use ed25519_dalek::SigningKey;
-use perry_base64::Engine as _;
+use perry_codec::base64::Engine as _;
 use sha2::{Digest, Sha256};
 
 const TRIPLE: &str = "wasm32-wasip1";
@@ -23,7 +23,8 @@ fn signing_key() -> SigningKey {
 }
 
 fn public_key() -> String {
-    perry_base64::engine::general_purpose::STANDARD.encode(signing_key().verifying_key().to_bytes())
+    perry_codec::base64::engine::general_purpose::STANDARD
+        .encode(signing_key().verifying_key().to_bytes())
 }
 
 /// The package as stage-npm.sh writes it: archive compressed, sidecar raw.
@@ -35,7 +36,7 @@ fn target_json(version: &str, triple: &str) -> TargetJson {
         target_triple: triple.into(),
         files: vec![TargetFile {
             path: "lib/libperry_runtime.a".into(),
-            sha256: perry_hex::encode(Sha256::digest(ARCHIVE)),
+            sha256: perry_codec::hex::encode(Sha256::digest(ARCHIVE)),
             size: ARCHIVE.len() as u64,
         }],
     }
@@ -68,23 +69,23 @@ fn tarball(dir: &Path, manifest: &TargetJson, archive: &[u8]) -> PathBuf {
     path
 }
 
-fn signed_manifest(tgz: &Path) -> perry_update_manifest::TargetPackageManifest {
+fn signed_manifest(tgz: &Path) -> crate::update_manifest::TargetPackageManifest {
     let bytes = fs::read(tgz).unwrap();
     let name = asset_name(PackageKind::Target, TRIPLE, ME.version);
-    let mut manifest = perry_update_manifest::TargetPackageManifest {
+    let mut manifest = crate::update_manifest::TargetPackageManifest {
         schema_version: 1,
         key_id: KEY_ID.into(),
         version: ME.version.into(),
         target_triple: TRIPLE.into(),
-        artifact: perry_update_manifest::CliUpdateArtifact {
+        artifact: crate::update_manifest::CliUpdateArtifact {
             url: format!("https://example.invalid/{name}"),
             name,
-            sha256: perry_hex::encode(Sha256::digest(&bytes)),
+            sha256: perry_codec::hex::encode(Sha256::digest(&bytes)),
             size: bytes.len() as u64,
         },
         signature: String::new(),
     };
-    perry_update_manifest::sign_target_manifest(&mut manifest, &signing_key()).unwrap();
+    crate::update_manifest::sign_target_manifest(&mut manifest, &signing_key()).unwrap();
     manifest
 }
 
@@ -148,7 +149,7 @@ fn every_failed_check_leaves_nothing_installed() {
     let mut cases: Vec<(&str, PathBuf, Vec<u8>)> = Vec::new();
 
     let mut bad_sig = good.clone();
-    bad_sig.signature = perry_base64::engine::general_purpose::STANDARD.encode([0_u8; 64]);
+    bad_sig.signature = perry_codec::base64::engine::general_purpose::STANDARD.encode([0_u8; 64]);
     cases.push((
         "bad signature",
         good_tgz.clone(),
@@ -156,7 +157,7 @@ fn every_failed_check_leaves_nothing_installed() {
     ));
 
     // A CLI-update manifest for the same bytes, signed with the same key.
-    let mut cli = perry_update_manifest::CliUpdateManifest {
+    let mut cli = crate::update_manifest::CliUpdateManifest {
         schema_version: 1,
         key_id: KEY_ID.into(),
         version: ME.version.into(),
@@ -164,7 +165,7 @@ fn every_failed_check_leaves_nothing_installed() {
         artifact: good.artifact.clone(),
         signature: String::new(),
     };
-    perry_update_manifest::sign_cli_manifest(&mut cli, &signing_key()).unwrap();
+    crate::update_manifest::sign_cli_manifest(&mut cli, &signing_key()).unwrap();
     cases.push((
         "CLI manifest",
         good_tgz.clone(),
@@ -173,7 +174,7 @@ fn every_failed_check_leaves_nothing_installed() {
 
     let mut wrong_sha = good.clone();
     wrong_sha.artifact.sha256 = "00".repeat(32);
-    perry_update_manifest::sign_target_manifest(&mut wrong_sha, &signing_key()).unwrap();
+    crate::update_manifest::sign_target_manifest(&mut wrong_sha, &signing_key()).unwrap();
     cases.push((
         "sha mismatch",
         good_tgz.clone(),
@@ -182,7 +183,7 @@ fn every_failed_check_leaves_nothing_installed() {
 
     let mut wrong_size = good.clone();
     wrong_size.artifact.size += 1;
-    perry_update_manifest::sign_target_manifest(&mut wrong_size, &signing_key()).unwrap();
+    crate::update_manifest::sign_target_manifest(&mut wrong_size, &signing_key()).unwrap();
     cases.push((
         "size mismatch",
         good_tgz.clone(),
@@ -191,7 +192,7 @@ fn every_failed_check_leaves_nothing_installed() {
 
     let mut other_version = good.clone();
     other_version.version = "0.5.1699".into();
-    perry_update_manifest::sign_target_manifest(&mut other_version, &signing_key()).unwrap();
+    crate::update_manifest::sign_target_manifest(&mut other_version, &signing_key()).unwrap();
     cases.push((
         "manifest version",
         good_tgz.clone(),
@@ -320,7 +321,7 @@ fn ext_tarball(dir: &Path, version: &str) -> PathBuf {
         target_triple: EXT_TRIPLE.into(),
         files: vec![TargetFile {
             path: "lib/libperry_ext_http.a".into(),
-            sha256: perry_hex::encode(Sha256::digest(EXT_ARCHIVE)),
+            sha256: perry_codec::hex::encode(Sha256::digest(EXT_ARCHIVE)),
             size: EXT_ARCHIVE.len() as u64,
         }],
     };
@@ -354,20 +355,20 @@ fn ext_release(dir: &Path, version: &str) -> PathBuf {
     let tgz = ext_tarball(dir, version);
     let bytes = fs::read(&tgz).unwrap();
     let name = asset_name(PackageKind::Ext, EXT_TRIPLE, ME.version);
-    let mut manifest = perry_update_manifest::TargetPackageManifest {
+    let mut manifest = crate::update_manifest::TargetPackageManifest {
         schema_version: 1,
         key_id: KEY_ID.into(),
         version: ME.version.into(),
         target_triple: EXT_TRIPLE.into(),
-        artifact: perry_update_manifest::CliUpdateArtifact {
+        artifact: crate::update_manifest::CliUpdateArtifact {
             url: format!("https://example.invalid/{name}"),
             name: name.clone(),
-            sha256: perry_hex::encode(Sha256::digest(&bytes)),
+            sha256: perry_codec::hex::encode(Sha256::digest(&bytes)),
             size: bytes.len() as u64,
         },
         signature: String::new(),
     };
-    perry_update_manifest::sign_target_manifest(&mut manifest, &signing_key()).unwrap();
+    crate::update_manifest::sign_target_manifest(&mut manifest, &signing_key()).unwrap();
     fs::write(
         dir.join(format!("{name}.update.json")),
         serde_json::to_vec(&manifest).unwrap(),

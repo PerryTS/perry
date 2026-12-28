@@ -1368,7 +1368,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 scripts/check_lean_dependencies.py
-          cargo test --locked -p perry-base64 -p perry-hex --all-features
+          cargo test --locked -p perry-codec --all-features
           # The moved perry-uuid inline tests run through perry-stdlib's crypto
           # feature; fail if the filter matched nothing.
           uuid_test_output=$(cargo test --locked -p perry-stdlib --features crypto --lib crypto::uuid 2>&1)

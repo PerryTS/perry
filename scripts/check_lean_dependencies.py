@@ -55,7 +55,7 @@ def main():
         ('perry', None, True, ['jsonwebtoken', 'chrono', 'env_logger', 'indicatif', 'dotenvy', 'regex', 'regex-automata', 'bzip2', 'ppmd-rust', 'deflate64'], ['p256']),
         ('perry', 'extended-zip', True, [], ['bzip2', 'ppmd-rust', 'deflate64']),
         ('perry-stdlib', None, False, ['uuid', 'chrono'], []),
-        ('perry-stdlib', 'crypto', False, ['uuid', 'chrono'], ['getrandom', 'perry-hex', 'perry-base64']),
+        ('perry-stdlib', 'crypto', False, ['uuid', 'chrono'], ['getrandom', 'perry-codec']),
         ('perry-runtime', None, False, ['resolv-conf', 'lazy_static'], []),
     ]
     for package, features, defaults, absent, present in cases:
@@ -65,8 +65,7 @@ def main():
             parents = graph(package, features, defaults, args.offline, parents_of='p256')
             verify_p256(parents, signing=defaults)
         print(f'OK {package} features={features or "-"} defaults={defaults}: {len(names)} package names')
-    for package in ['perry-hex', 'perry-base64']:
-        assert graph(package, offline=args.offline) == {package}, f'{package}: codec must stay dependency-free'
+    assert graph('perry-codec', offline=args.offline) == {'perry-codec'}, 'perry-codec must stay dependency-free'
     # A planted violation must be rejected (the checker cannot silently pass).
     try:
         verify({'perry-stdlib', 'getrandom'}, absent=['getrandom'])

@@ -185,7 +185,7 @@ NOT_COMPILED = (
     "*.md", "crates/*/tests/*", "crates/*/examples/*",
     "crates/perry-ui*", "crates/perry-ext-*", "crates/perry-codegen-*",
     "crates/perry-container-*", "crates/perry-doc-tests/*", "crates/perry-audio-miniaudio/*",
-    "crates/perry-updater/*", "crates/perry-update-manifest/*",
+    "crates/perry-updater/*",
     "crates/perry-component-*", "crates/perry-wasi/*", "crates/perry-wit/*",
 )
 

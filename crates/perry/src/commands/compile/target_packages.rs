@@ -479,7 +479,7 @@ pub(crate) fn verify_files(root: &Path, manifest: &TargetJson) -> Result<()> {
         };
         let (digest, size) = sha256_reader(reader)
             .with_context(|| format!("failed to read {}", stored.display()))?;
-        if size != file.size || perry_hex::encode(digest) != file.sha256 {
+        if size != file.size || perry_codec::hex::encode(digest) != file.sha256 {
             bail!(
                 "{} does not match target.json (size {size}, expected {})",
                 stored.display(),
