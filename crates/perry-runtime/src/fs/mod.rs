@@ -51,6 +51,7 @@ pub use open_as_blob::*;
 pub mod validate;
 pub use time::js_fs_to_unix_timestamp;
 mod fd_sync_ops;
+mod sync_request;
 pub(crate) use fd_sync_ops::{
     fchown_sync_inner, fdatasync_result, fstat_stats_value, fsync_result, js_fs_fchown_result,
     js_fs_ftruncate_result, js_fs_truncate_result,
@@ -59,6 +60,7 @@ pub use fd_sync_ops::{
     js_fs_fchmod_sync, js_fs_fchown_sync, js_fs_fdatasync_sync, js_fs_fstat_sync,
     js_fs_fstat_sync_options, js_fs_fsync_sync, js_fs_ftruncate_sync, js_fs_truncate_sync,
 };
+use sync_request::{filehandle_sync_promise, request_sync};
 
 pub(crate) const CLASS_ID_FS_DIR: u32 = 0xFFFF_0086;
 pub(crate) const CLASS_ID_FS_DIRENT: u32 = 0xFFFF_0087;
