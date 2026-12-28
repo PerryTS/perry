@@ -949,7 +949,7 @@ mod tests {
                     let slot = format!("%{slot}");
                     assert!(
                         roots.contains_key(&slot)
-                            || ir.contains(&format!("{slot} = alloca ptr addrspace(1)")),
+                            || ir.contains(&format!("{slot} = alloca i64")),
                         "{mode}: {field}{slot} must be a statepoint root"
                     );
                 }
@@ -1065,7 +1065,7 @@ mod tests {
             );
             assert!(
                 roots.contains_key(&slot)
-                    || body.contains(&format!("{slot} = alloca ptr addrspace(1)")),
+                    || body.contains(&format!("{slot} = alloca i64")),
                 "{mode}: receiver {slot} must be a statepoint root"
             );
         });

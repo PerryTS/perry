@@ -110,7 +110,7 @@ fn compile(dir: &Path, platform: Option<&str>) -> PathBuf {
 }
 
 /// Frames are reused only where the in-process backend roots natively
-/// (`helpers::set_native_roots_for_target`): not on ARM64 Windows.
+/// (`helpers::set_scan_target`): not on ARM64 Windows.
 const REUSES_FRAMES: bool = !cfg!(all(windows, target_arch = "aarch64"));
 
 // One test, both platforms in order: the second compile of the same source

@@ -5,7 +5,7 @@
 // deliberately unpinned. The exceptions are named at the tests themselves:
 // three here pin `NativeRootsPin::shadow()` because they assert on the
 // shadow-frame slot's own emission, and fifteen in `invalidation` pin
-// `NativeRootsPin::native()` because their module-wide "no inbounds GEP" proxy
+// `NativeRootsPin::scan()` because their module-wide "no inbounds GEP" proxy
 // collides with the shadow lowering's inline slot addressing (see that file's
 // header).
 // EVERY typed-entry guard and unbox is now inline, and the Number lane is

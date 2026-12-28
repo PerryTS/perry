@@ -1283,6 +1283,11 @@ impl IncrementalSweepState {
             }
             SweepCycleSubphase::ArenaObjects => {
                 if self.arena.step(budget) {
+                    // EXPERIMENT B STEP III: the old arenas are empty; the page
+                    // heap's hook walk and page pass run here, after the
+                    // side-table prune, the tape release and the malloc sweep.
+                    let paged = super::pheap_cycle::finish_full(self.arena.full_dead_owners_pruned());
+                    self.arena.note_paged_full(paged);
                     self.arena.maybe_print_diag();
                     self.arena.push_live_block_holes();
                     // `PERRY_GC_PROTECT_OLD_SWEEP`: no block is reset or released,

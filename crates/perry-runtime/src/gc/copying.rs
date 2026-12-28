@@ -2218,6 +2218,10 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
             None
         };
         let promotion_phase_start = PhaseDiag::start(&phase_diag);
+        if super::exp_mip_verify() && !untraced {
+            let ranges: Vec<(usize, usize)> = promotion.block_ranges().collect();
+            super::verify::exp_mip_verify_marks(&ranges);
+        }
         super::note_promoted_young_capacity(promotion.reserved_bytes());
         let promotion_stats = crate::arena::finish_in_place_promotion(
             promotion,

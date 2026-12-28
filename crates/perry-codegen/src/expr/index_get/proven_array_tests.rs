@@ -1058,6 +1058,7 @@ fn a_field_heal_lowers_its_holder_once() {
         // store's barrier address is that same pointer: one derivation.
         let slot_ptr = w
             .lines()
+            .filter(|l| !l.contains(".xnr = load i64, ptr "))
             .filter_map(|l| l.split_once("= load i64, ptr "))
             .map(|(_, p)| p.trim().to_string())
             .last()
@@ -1157,6 +1158,8 @@ fn branch_targets(lines: &[&str]) -> Vec<String> {
 /// and the copy re-loads the slot the heal stores into.
 #[test]
 fn the_nopoll_fast_copy_reads_the_healed_slot_not_the_pre_heal_value() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = heal_ir(HEAL_GROWABLE);
     let f = body(&ir, "__plain");
     let blocks = blocks_of(&f);
@@ -1197,7 +1200,7 @@ fn the_nopoll_fast_copy_reads_the_healed_slot_not_the_pre_heal_value() {
         .1
         .iter()
         .rev()
-        .find(|l| l.trim_start().starts_with("store ptr addrspace(1)"))
+        .find(|l| l.trim_start().starts_with("store double "))
         .and_then(|l| l.rsplit("ptr ").next())
         .expect("the heal stores into the slot")
         .trim()
@@ -1228,7 +1231,7 @@ fn the_nopoll_fast_copy_reads_the_healed_slot_not_the_pre_heal_value() {
                     "fast copy block {label} uses the pre-heal value %{s}\n{l}"
                 );
             }
-            reloads |= l.contains("= load ptr addrspace(1), ptr ") && l.ends_with(&slot);
+            reloads |= l.contains("= load double, ptr ") && l.ends_with(&slot);
         }
     }
     assert!(reloads, "the fast copy re-loads {slot}\n{}", f.join("\n"));

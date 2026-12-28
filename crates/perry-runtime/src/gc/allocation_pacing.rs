@@ -330,6 +330,7 @@ pub(crate) fn burst_boundary() -> bool {
     // that explicitly invokes a precise poll. Arm the same existing handoff
     // as alloc-point deferral, including the nursery arm's slack base.
     if super::policy::gc_moving_loop_polls_enabled()
+        && !crate::pheap::scan::scanning()
         && !super::policy::GC_SAFEPOINT_PENDING.with(Cell::get)
     {
         super::policy::GC_SAFEPOINT_DEFER_ARENA_BASE
@@ -482,7 +483,9 @@ fn sample_arena() {
     // Runtime helpers and generated code share the Eden offset. Every debt
     // sample must first materialize that offset, including policy questions
     // between checkpoints and the sample before a collector guard drops.
-    crate::arena::sync_inline_arena_state();
+    // GCLAY2 experiment: a byte sample resets and walks nothing; arms other
+    // than L/N keep their areas across it.
+    crate::arena::layarea::sync_for_sample();
     let (bytes, large) = crate::arena::allocation_totals();
     let (new_bytes, new_large) = ACCOUNT.with(|account| {
         let mut debt = account.0.get();

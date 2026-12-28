@@ -210,7 +210,7 @@ fn define_body<'a>(ir: &'a str, symbol: &str) -> &'a str {
 }
 
 fn root_slots(body: &str) -> usize {
-    body.matches("alloca ptr addrspace(1)").count() + body.matches("@js_shadow_slot_bind(").count()
+    body.matches("alloca i64").count() + body.matches("@js_shadow_slot_bind(").count()
 }
 
 /// [`recursive_module`] entered with a computed Number instead of an i32
@@ -538,7 +538,7 @@ fn a_promoted_define_without_the_convention_is_rejected() {
 #[cfg(feature = "llvm-inprocess")]
 #[test]
 fn the_clone_entry_is_shrink_wrapped_frameless() {
-    let _pin = crate::codegen::helpers::NativeRootsPin::native();
+    let _pin = crate::codegen::helpers::NativeRootsPin::scan();
     let ir = compile_ir_with_number_results(&recursive_module());
     assert!(
         ir.contains(CLONE_DEFINE),
@@ -551,7 +551,7 @@ fn the_clone_entry_is_shrink_wrapped_frameless() {
         &triple,
         &["-O3".to_string(), "-S".to_string()],
         "spec_preserve_none_asm",
-        crate::codegen::helpers::native_stack_roots_enabled(),
+        crate::codegen::helpers::scan_roots(),
     )
     .map(crate::inprocess::single_piece)
     .expect("in-process -O3 -S pipeline");
@@ -600,7 +600,7 @@ fn the_clone_entry_is_shrink_wrapped_frameless() {
 /// The public body has no entry proof and keeps the conservative root.
 #[test]
 fn a_guarded_number_parameter_owns_no_root_in_the_clone() {
-    let _pin = crate::codegen::helpers::NativeRootsPin::native();
+    let _pin = crate::codegen::helpers::NativeRootsPin::scan();
     let ir = compile_ir_with_number_results(&recursive_module_entered_with_a_double());
     let clone = define_body(&ir, "perry_fn_spec_preserve_none_ts__f$spec_b");
     assert_eq!(
@@ -609,7 +609,7 @@ fn a_guarded_number_parameter_owns_no_root_in_the_clone() {
         "the proven Number parameter is not a root:\n{clone}"
     );
     assert!(
-        !clone.contains("asm \"\", \"=r,0\""),
+        !clone.contains(".xnr = load i64"),
         "no read of n goes through the root reload:\n{clone}"
     );
     let public = define_body(&ir, "perry_fn_spec_preserve_none_ts__f$generic");
@@ -624,7 +624,7 @@ fn a_guarded_number_parameter_owns_no_root_in_the_clone() {
 /// both clones root it across `f(n-2)`.
 #[test]
 fn a_declared_number_return_alone_leaves_the_recursive_result_rooted() {
-    let _pin = crate::codegen::helpers::NativeRootsPin::native();
+    let _pin = crate::codegen::helpers::NativeRootsPin::scan();
     for (module, clone) in [
         (recursive_module(), CLONE_SYMBOL),
         (
@@ -647,4 +647,12 @@ fn a_declared_number_return_alone_leaves_the_recursive_result_rooted() {
             "the proven result is none:\n{proven}"
         );
     }
+}
+
+/// `root_slots` reads the scan spelling of a home and nothing else.
+#[test]
+fn root_slots_counts_homes_and_shadow_binds_only_spec_preserve() {
+    let ir = "  %a = alloca double\n  %b = alloca i64\n  %c = alloca i32\n  %d = alloca ptr\n  call void @js_shadow_slot_bind(i32 0, ptr %b)\n";
+    assert_eq!(root_slots(ir), 2);
+    assert_eq!(root_slots("  %a = alloca double\n  %c = alloca [6 x i64]\n"), 0);
 }

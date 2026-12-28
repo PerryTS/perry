@@ -489,6 +489,12 @@ pub(crate) fn old_free_bytes() -> usize {
 /// (`old_gen_reclaimable_pressure_bytes`) subtracts this, so the forget at
 /// sweep start does not move it. Allocation decisions read
 /// [`old_free_bytes`]: a forgotten hole cannot be handed out.
+/// T3b: bytes of a hole written outside a sweep: free, counted, not handed
+/// out until the next rebuild lists it.
+pub(crate) fn old_free_note_unlisted(bytes: usize) {
+    OLD_FREE_FORGOTTEN_BYTES.with(|c| c.set(c.get().saturating_add(bytes)));
+}
+
 pub(crate) fn old_free_heap_bytes() -> usize {
     #[cfg(test)]
     if FORGOTTEN_UNCOUNTED_SABOTAGED.with(Cell::get) {

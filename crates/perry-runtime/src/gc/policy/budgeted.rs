@@ -707,10 +707,20 @@ pub(in crate::gc) mod budgeted_test {
 pub(super) const GC_AUTOMATIC_WORK_UNITS_CEILING: usize = GC_MUTATOR_ASSIST_WORK_UNITS << 6;
 
 fn gc_budgeted_start_blocked() -> bool {
+    // EXPERIMENT B STEP III: no sliced cycle on the page heap (marking is one
+    // stop, SATB off): a budgeted start is always refused, as it already is
+    // in every compiled program.
+    crate::pheap::full_only()
+        || gc_start_guards_hold()
+        || registered_root_scanners_block_budgeted_gc()
+}
+
+/// EXPERIMENT B STEP III: the start guards alone (what a synchronous full at
+/// the park must also respect).
+fn gc_start_guards_hold() -> bool {
     GC_FLAGS.with(|f| f.get()) & (GC_FLAG_IN_ALLOC | GC_FLAG_SUPPRESSED) != 0
         || gc_blocked_by_unsafe_zone()
         || GC_ROOT_LOCK_DEPTH.with(|depth| depth.get() != 0)
-        || registered_root_scanners_block_budgeted_gc()
 }
 
 fn gc_budgeted_resume_blocked() -> bool {
@@ -1301,6 +1311,32 @@ pub(in crate::gc) fn gc_idle_reclaim_try_start() -> bool {
     true
 }
 
+/// EXPERIMENT B STEP III: may the idle reclaim run as one synchronous full at
+/// this park? (Full-only: no budgeted cycle exists to open.)
+pub(in crate::gc) fn gc_idle_reclaim_sync_may_start() -> bool {
+    crate::pheap::full_only()
+        && !gc_budgeted_cycle_active()
+        && !gc_start_guards_hold()
+        && !GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
+        && !crate::event_pump::main_thread_wake_pending()
+}
+
+/// EXPERIMENT B STEP III: the idle reclaim's full, synchronous, at the park
+/// (precise roots, nobody waiting). Returns the bytes it freed.
+pub(in crate::gc) fn gc_idle_reclaim_sync_full() -> u64 {
+    let _reentry = OldReclaimReentryGuard::enter();
+    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
+    GC_TRIGGER_BUMPED.with(|c| c.set(false));
+    let before = crate::pheap::old_bytes() + crate::pheap::young_bytes_since_gc();
+    super::diagnostic_hooks::site_set_full_site("park_idle_reclaim");
+    // STEP VII-3, rule NP-5: the entry of the idle full.
+    crate::pheap::scan::from_entry(|| {
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::IdleReclaim))
+    })
+    .emit_after_current();
+    before.saturating_sub(crate::pheap::old_bytes()) as u64
+}
+
 /// IDLEFULL1, rule R-PARK-OWED: at the park, open the pacer's own budgeted
 /// full (OldGenBytes, rebaselined as an old reclaim) when old reclaim is owed
 /// now (the pending flag, a byte-pacing arm, the growth band) or would be owed
@@ -1313,8 +1349,11 @@ pub(in crate::gc) fn gc_idle_reclaim_try_start() -> bool {
 /// the full or, at the owing arm's threshold, ran it synchronously
 /// (R-PARK-AT-THRESHOLD-IS-SYNC: no cycle is open then).
 pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
+    // EXPERIMENT B STEP III: full-only is not a refusal here; the owed
+    // reclaim is paid below by the synchronous full.
+    let paged_sync = crate::pheap::full_only();
     if gc_budgeted_cycle_active()
-        || gc_budgeted_start_blocked()
+        || if paged_sync { gc_start_guards_hold() } else { gc_budgeted_start_blocked() }
         || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
         || super::schedule::budgeted_old_reclaim_forced()
     {
@@ -1340,7 +1379,7 @@ pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
     };
     let _boundary = super::allocation_pacing::BurstBoundaryGuard::enter();
     let headroom = owed.headroom;
-    if !park_opens_ahead(owed) {
+    if paged_sync || !park_opens_ahead(owed) {
         return park_sync_full(why).then_some(why);
     }
     let opened = open_old_reclaim_full(why, owed);
@@ -1378,8 +1417,11 @@ fn park_sync_full(why: &'static str) -> bool {
     super::diagnostic_hooks::note_reclaim_reason(why);
     super::diagnostic_hooks::site_trigger_decision("park", "OldReclaim");
     super::diagnostic_hooks::site_set_full_site("park_old_reclaim");
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
-        .emit_after_current();
+    // STEP VII-3, rule NP-5: the entry of the park full.
+    crate::pheap::scan::from_entry(|| {
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
+    })
+    .emit_after_current();
     if super::super::telemetry::gc_log_enabled() {
         eprintln!(
             "[gc-log] kind=park-sync why={why} H=0 pause_us={}",
@@ -1555,7 +1597,19 @@ pub(super) fn defer_nursery_cap_to_precise_safepoint() {
     super::arm_precise_safepoint();
 }
 
+/// STEP VII-3, rule NP-5: the entry of every budgeted step (idle step, park,
+/// runtime safepoint, the host's step calls, an allocation's assist).
 fn gc_budgeted_step_work_units_inner_with_progress(
+    work_units: usize,
+    start_progress_kind: GcProgressKind,
+    automatic: bool,
+) -> GcStepReport {
+    crate::pheap::scan::from_entry(|| {
+        gc_budgeted_step_work_units_below_entry(work_units, start_progress_kind, automatic)
+    })
+}
+
+fn gc_budgeted_step_work_units_below_entry(
     work_units: usize,
     start_progress_kind: GcProgressKind,
     automatic: bool,
@@ -1746,6 +1800,8 @@ fn gc_budgeted_start_or_step(
         if matches!(start_progress_kind, GcProgressKind::MutatorAssist) {
             budgeted_test::MAX_ASSIST_UNITS.with(|c| c.set(c.get().max(work_units)));
         }
+        // STEP VII-1, rule NP-2: the scan origin of this step.
+        crate::pheap::scan::scan_origin!();
         let mut step = cycle.state.step(GcWorkBudget::bounded(work_units));
         // Conditional edges can require several rounds even with an unlimited
         // work budget. An unlimited request finishes this phase through the

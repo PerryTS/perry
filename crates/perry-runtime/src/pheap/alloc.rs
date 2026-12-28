@@ -1,0 +1,258 @@
+//! Small-cell allocation: one bump state per class, refilled with the next
+//! free run of a page.
+
+use super::classes::{GEOM, MAX_SMALL_BYTES, SMALL_CLASSES, cell_bytes, class_of};
+use super::large::alloc_large;
+use super::page::{F_QUEUED, Page};
+use super::region::{FINALIZE, Region, TOUCHED};
+use super::{ClassState, EMPTY, Heap, STATES, heap, state, verify, young_due};
+
+/// The allocation state for an object of `total` bytes (header included, at
+/// most `MAX_SMALL_BYTES`). `finalize`: the kind has a finalize hook.
+#[inline]
+pub fn state_of(total: usize, finalize: bool) -> usize {
+    class_of(total) as usize + if finalize { SMALL_CLASSES } else { 0 }
+}
+
+/// A new cell of state `id`, uninitialised (zero header word on finalize
+/// pages). Never fails and never collects: the caller runs its trigger first.
+#[inline]
+pub fn alloc_small(id: usize) -> *mut u8 {
+    let st = state(id);
+    let bytes = cell_bytes((id % SMALL_CLASSES) as u8);
+    unsafe {
+        if (*st).offset + bytes > (*st).limit {
+            refill_slow(id);
+        }
+        let o = (*st).offset;
+        (*st).offset = o + bytes;
+        (*st).data.add(o)
+    }
+}
+
+/// As [`alloc_small`], but null when the state is empty and the nursery
+/// budget is spent (the caller must collect first).
+#[inline]
+pub fn try_alloc_small(id: usize) -> *mut u8 {
+    let st = state(id);
+    let bytes = cell_bytes((id % SMALL_CLASSES) as u8);
+    if unsafe { (*st).offset + bytes > (*st).limit } && young_due() {
+        return std::ptr::null_mut();
+    }
+    alloc_small(id)
+}
+
+/// Give state `id` its next free run. False, with the state unchanged, when
+/// the nursery budget is spent.
+pub fn refill(id: usize) -> bool {
+    let st = state(id);
+    if unsafe { (*st).offset < (*st).limit } {
+        return true;
+    }
+    if young_due() {
+        return false;
+    }
+    refill_slow(id);
+    // EXPERIMENT B STEP III: this entry never collects; the birth that follows it asks.
+    heap().trigger_owed = true;
+    true
+}
+
+/// EXPERIMENT B STEP V-B: [`refill`] for a caller that has just seen the
+/// trigger quiet: no trigger is owed for this run.
+pub fn refill_quiet(id: usize) -> bool {
+    let st = state(id);
+    if unsafe { (*st).offset < (*st).limit } {
+        return true;
+    }
+    if young_due() {
+        return false;
+    }
+    refill_slow(id);
+    true
+}
+
+/// A cell that is old from birth: its mark and age bits are set here; the
+/// caller writes the header with `GC_FLAG_TENURED`. Legal during a collection.
+pub fn alloc_old(total: usize, finalize: bool) -> *mut u8 {
+    if total > MAX_SMALL_BYTES {
+        return alloc_large(total, true, finalize);
+    }
+    let c = alloc_small(state_of(total, finalize));
+    let pg = Page::of(c as usize);
+    let i = pg.slot_of(c as usize);
+    unsafe {
+        *pg.mark(i >> 6) |= 1u64 << (i & 63);
+        *pg.age(i >> 6) |= 1u64 << (i & 63);
+    }
+    heap().old_bytes += pg.cell_words() * 8;
+    crate::gc::trigger_watermark::retire_trigger_watermark(); // EXPERIMENT B STEP III: a trigger input moved
+    c
+}
+
+/// Record the cells bumped since the run was opened (or last closed) in `born`.
+unsafe fn close_run(st: *mut ClassState, pg: Page) {
+    unsafe {
+        if (*st).offset > (*st).run_start {
+            let g = pg.geom();
+            let (hb, bytes) = (g.hdr_words as usize * 8, g.words as usize * 8);
+            pg.set_born_run(((*st).run_start - hb) / bytes, ((*st).offset - hb) / bytes);
+        }
+        (*st).run_start = (*st).offset;
+    }
+}
+
+fn fresh_page(a: usize, class: u8, finalize: bool) -> Page {
+    let pg = Page(a);
+    pg.init(class, finalize);
+    let (r, p) = (Region::of(a), Region::page_index(a));
+    r.set(TOUCHED, p);
+    if finalize {
+        r.set(FINALIZE, p);
+    }
+    pg
+}
+
+/// The next page for state `id`: a free page of the mapped regions, then a
+/// partial page of the class, then a page of a new region (`gaps_first`
+/// swaps the first two).
+fn pick_page(h: &mut Heap, id: usize) -> Page {
+    let (class, finalize) = ((id % SMALL_CLASSES) as u8, id >= SMALL_CLASSES);
+    // STEP V, THE BIRTH RULE (1): while a collection runs a birth takes a page that
+    // was free before it began (pages are freed only by the page pass), never a
+    // free run of a used page: such a run holds the cells that died in this
+    // collection, whose hooks and weak-table entries are still to be visited.
+    let collecting = h.mode != super::Mode::Idle;
+    if !h.gaps_first || collecting {
+        if let Some(a) = h.take_free_page() {
+            return fresh_page(a, class, finalize);
+        }
+    }
+    if let Some(a) = if collecting || h.poison { None } else { h.queues[id].pop() } {
+        let pg = Page(a);
+        debug_assert!(pg.state_id() == id && pg.flags() & F_QUEUED != 0);
+        pg.set_flags(pg.flags() & !F_QUEUED);
+        Region::of(a).set(TOUCHED, Region::page_index(a));
+        return pg;
+    }
+    fresh_page(h.take_page_growing(), class, finalize)
+}
+
+/// `PHEAP_VERIFY`, EXPERIMENT B STEP IV: every cell of the open run of `st`
+/// that was handed out while a collection runs carries its mark (the birth
+/// colour, `gc::barrier::gc_cycle_birth_to_block_bits`). An unmarked one
+/// would be freed by the page pass under its owner. `begin_*` closed every
+/// run, so the open part of a run was all handed out during the collection.
+unsafe fn verify_births_marked(st: *mut ClassState) {
+    unsafe {
+        if (*st).data.is_null() {
+            return;
+        }
+        let pg = Page((*st).data as usize);
+        let g = pg.geom();
+        let (hb, bytes) = (g.hdr_words as usize * 8, g.words as usize * 8);
+        for i in ((*st).run_start - hb) / bytes..((*st).offset - hb) / bytes {
+            let (mark, _, _) = pg.bits(i);
+            if !mark {
+                panic!("pheap verify: (g) cell {:#x} was born during the collection and has no mark", pg.slot_addr(i));
+            }
+        }
+    }
+}
+
+/// [`verify_births_marked`] for every state: the end of a collection.
+pub(super) fn verify_all_births_marked() {
+    for id in 0..STATES {
+        unsafe { verify_births_marked(state(id)) };
+    }
+}
+
+fn refill_slow(id: usize) {
+    let st = state(id);
+    let h = heap();
+    h.read_env();
+    if h.verify && h.mode != super::Mode::Idle {
+        unsafe { verify_births_marked(st) };
+    }
+    let g = &GEOM[id % SMALL_CLASSES];
+    let (hb, bytes) = (g.hdr_words as usize * 8, g.words as usize * 8);
+    unsafe {
+        loop {
+            if !(*st).data.is_null() {
+                let pg = Page((*st).data as usize);
+                close_run(st, pg);
+                if let Some((s, e)) = pg.next_run(pg.scan()) {
+                    // STEP V, THE BIRTH RULE (2): while a collection runs a run is ONE cell,
+                    // so every birth comes through here and takes its mark below. The pass
+                    // then keeps it: a survivor after a young collection, old after a full
+                    // (`finish_full` writes its TENURED). Independent of main's birth colour.
+                    let birth_in_gc = h.mode != super::Mode::Idle;
+                    let e = if birth_in_gc { s + 1 } else { e };
+                    (*st).offset = hb + s * bytes;
+                    (*st).run_start = (*st).offset;
+                    (*st).limit = hb + e * bytes;
+                    pg.set_scan(e);
+                    h.young_bytes += (e - s) * bytes;
+                    // STEP V: with young collections on, the trigger reads `young_bytes`
+                    // live against its watermark; only the control arm's reading
+                    // (old + young as one number) moves here.
+                    if !super::young_enabled() {
+                        crate::gc::trigger_watermark::retire_trigger_watermark();
+                    }
+                    if h.verify {
+                        verify::structural(verify::When::Refill);
+                    }
+                    if birth_in_gc && !h.sabotage_births {
+                        *pg.mark(s >> 6) |= 1u64 << (s & 63);
+                        if h.mode == super::Mode::Full {
+                            pg.set_flags(pg.flags() | super::page::F_BIRTHS);
+                        }
+                        h.births_in_gc += 1;
+                    }
+                    return;
+                }
+                *st = EMPTY;
+            }
+            let pg = pick_page(h, id);
+            // An empty run at the page start: nothing to record, nothing to bump.
+            (*st).data = pg.0 as *mut u8;
+            (*st).offset = hb;
+            (*st).run_start = hb;
+            (*st).limit = hb;
+        }
+    }
+}
+
+/// Close every open run: the unused part of each goes back to its page, and
+/// the states are empty afterwards. Collections and heap walks start with it.
+pub fn retire_all() {
+    let h = heap();
+    for id in 0..STATES {
+        let st = state(id);
+        unsafe {
+            if (*st).data.is_null() {
+                continue;
+            }
+            let pg = Page((*st).data as usize);
+            close_run(st, pg);
+            let g = pg.geom();
+            let (hb, bytes) = (g.hdr_words as usize * 8, g.words as usize * 8);
+            let s = ((*st).offset - hb) / bytes;
+            h.young_bytes = h.young_bytes.saturating_sub((*st).limit - (*st).offset);
+            // Slots from `s` on were never handed out, so the page's cursor
+            // may go back to it.
+            pg.set_scan(s);
+            // Step v: a one-cell run of a collection that was never bumped gives its mark back.
+            if h.mode != super::Mode::Idle {
+                for i in s..((*st).limit - hb) / bytes {
+                    *pg.mark(i >> 6) &= !(1u64 << (i & 63));
+                }
+            }
+            if pg.flags() & F_QUEUED == 0 && pg.next_run(s).is_some() {
+                pg.set_flags(pg.flags() | F_QUEUED);
+                h.queues[id].push(pg.0);
+            }
+            *st = EMPTY;
+        }
+    }
+}

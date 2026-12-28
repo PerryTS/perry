@@ -1,0 +1,63 @@
+//! Large objects (total above 2 KiB): a run of whole pages each.
+//!
+//! The first page starts with a 16-byte run header, `{npages u32, state u8,
+//! pad}`; the cell's `GcHeader` follows at +16. No small cell starts at
+//! offset 16 of a page, so that offset identifies a large cell.
+
+use super::classes::PAGE;
+use super::heap;
+
+pub const LARGE_HDR: usize = 16;
+pub const L_MARK: u8 = 1;
+pub const L_AGE: u8 = 2;
+pub const L_BORN: u8 = 4;
+/// The kind has a finalize hook.
+pub const L_FINALIZE: u8 = 8;
+/// Step iii: the run's cell was pinned (see `page::F_PINNED`).
+pub const L_PINNED: u8 = 16;
+
+#[inline]
+pub fn run_pages(run: usize) -> usize {
+    unsafe { *(run as *const u32) as usize }
+}
+#[inline]
+pub fn run_state(run: usize) -> *mut u8 {
+    (run + 4) as *mut u8
+}
+
+/// A cell of `total` bytes (header included) in a page run of its own,
+/// uninitialised. `old`: old from birth (the caller writes the header with
+/// `GC_FLAG_TENURED`). Never collects.
+pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
+    let h = heap();
+    let n = (LARGE_HDR + total).div_ceil(PAGE);
+    let run = h.take_run(n);
+    let mut s = L_BORN;
+    // STEP V, THE BIRTH RULE: a run born while a collection runs is kept by its pass.
+    if h.mode != super::Mode::Idle && !h.sabotage_births {
+        s |= L_MARK;
+        h.births_in_gc += 1;
+    }
+    if finalize {
+        s |= L_FINALIZE;
+    }
+    if old {
+        s |= L_MARK | L_AGE;
+        h.old_bytes += n * PAGE;
+    } else {
+        h.young_large.push(run);
+        h.young_bytes += n * PAGE;
+    }
+    if old || !super::young_enabled() {
+        crate::gc::trigger_watermark::retire_trigger_watermark(); // a trigger input moved (old bytes; young bytes are read live)
+    }
+    unsafe {
+        *(run as *mut u64) = 0;
+        *((run + 8) as *mut u64) = 0;
+        *(run as *mut u32) = n as u32;
+        *run_state(run) = s;
+        // A finalize cell without a header yet reads as not allocated.
+        *((run + LARGE_HDR) as *mut u64) = 0;
+    }
+    (run + LARGE_HDR) as *mut u8
+}

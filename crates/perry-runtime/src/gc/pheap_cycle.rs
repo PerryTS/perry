@@ -1,0 +1,364 @@
+//! EXPERIMENT B STEP III: the page heap's part of a full collection.
+//!
+//! A full collection is main's synchronous full cycle (`GcCycleState::new_full`
+//! run to completion): `pheap::begin_full` in the constructor, the root scan
+//! and the trace through `mark_state` (a page-heap cell's mark is a bit of its
+//! page), AtomicFinalize (weak references, ephemerons), then the sweep step.
+//! The sweep step keeps main's order, and this module is its last part:
+//!
+//! 1. `dead_owner::prune_dead_owner_side_tables_post_trace` and the atom
+//!    table prune: every address-keyed table drops the entries of unmarked
+//!    owners while all headers are still intact;
+//! 2. the lazy-array tape release (`json_tape_store::release`, by registry);
+//! 3. the malloc sweep (its own list; liveness = the header mark the trace set);
+//! 4. HERE: the finalize hook of every dead cell on a FINALIZE page
+//!    (`pheap::for_each_dead_finalizable`, which zeroes the header word after
+//!    the hook so the cell is never reported again), then
+//! 5. the page pass (`pheap::finish_full`): every marked cell is old, every
+//!    other cell is free, empty pages go to the pool, empty regions are unmapped.
+//!
+//! Why hooks come after the prune: the hook releases what the dead object
+//! owns outside the heap, and the tables hold what is keyed BY its address. A
+//! table entry removed in 1 is gone when the hook runs, so the hook's own
+//! table removal (`layout_clear_after_full_prune`) only clears header bits;
+//! run the other way round, the prune would probe a header the hook walk has
+//! already zeroed, read it as "not an object" and keep the entry for the next
+//! object born at that address. Each owner is released once: 1 never frees
+//! owned memory, 2 removes the tape from its registry (the hook then finds
+//! none), 4 runs once per cell because the header word is zero afterwards.
+
+use super::{GcHeader, GC_HEADER_SIZE};
+
+/// What the page pass did, in the sweep's units.
+pub(in crate::gc) struct PagedFullStats {
+    pub(in crate::gc) freed_bytes: u64,
+    pub(in crate::gc) live_bytes: u64,
+    pub(in crate::gc) dead_objects: u64,
+}
+
+/// Steps 4 and 5 above. `full_dead_owners_pruned`: step 1 ran its complete
+/// fan-out (a synchronous full trace).
+pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
+    if !crate::pheap::collecting() {
+        return PagedFullStats { freed_bytes: 0, live_bytes: 0, dead_objects: 0 };
+    }
+    if crate::pheap::young_collecting() {
+        return finish_young(full_dead_owners_pruned);
+    }
+    if crate::pheap::verify_enabled() {
+        verify_marks_after_trace();
+    }
+    keep_unmarked_pins();
+    let mut dead_objects = 0u64;
+    crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
+        super::oldgen::finalize_dead_arena_payload(
+            cell as *mut GcHeader,
+            cell.add(GC_HEADER_SIZE),
+            full_dead_owners_pruned,
+        );
+        dead_objects += 1;
+    });
+    let before = crate::pheap::old_bytes() + crate::pheap::young_bytes_since_gc();
+    crate::pheap::finish_full();
+    super::noroots::live_line("full");
+    crate::pheap::verify_after_collection();
+    let live = crate::pheap::old_bytes();
+    PagedFullStats {
+        freed_bytes: before.saturating_sub(live) as u64,
+        live_bytes: live as u64,
+        dead_objects,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// EXPERIMENT B STEP IV: THE YOUNG COLLECTION.
+//
+// Driver: main's non-moving minor cycle (`GcCycleState::new_minor_fallback`,
+// which calls `pheap::begin_young`). Old cells carry their mark between
+// collections, so every marker of that cycle stops at them without a test.
+// Roots: main's, plus `young_roots` below (pinned young cells, remembered
+// parents). Trace: `mark::trace_one_worklist_header`; a cell it scans that is
+// old after this collection goes through `repair_after_scan`. Sweep step, in
+// main's order: dead-owner prune and tapes for young deaths, malloc marks
+// cleared (never swept), then `finish_young` here: hooks of dead young cells
+// on FINALIZE pages, `pheap::finish_young` (age' = mark; mark' = mark & age).
+//
+// SABOTAGE SWITCHES (off unless `PHEAP_SABOTAGE` names them, comma separated;
+// each must make `PHEAP_VERIFY=1` or a program fail):
+//   remembered  the remembered parents are dropped unscanned
+//   repair      no promotion repair (a promoted parent is not listed)
+//   dirty       remembered LARGE parents are dropped unscanned
+// ---------------------------------------------------------------------------
+
+fn sabotage(what: &str) -> bool {
+    static NAMED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    crate::once_init::get_or_init(&NAMED, || {
+        std::env::var("PHEAP_SABOTAGE").unwrap_or_default()
+    })
+    .split(',')
+    .any(|name| name == what)
+}
+
+/// Is the word a reference to a page-heap cell that is still young after
+/// this collection? Tag bits are dropped without a decode: a number that
+/// happens to name such a cell only keeps its parent listed.
+fn young_after(word: u64) -> bool {
+    let user = (word & 0x0000_FFFF_FFFF_FFFF) as usize;
+    user > GC_HEADER_SIZE
+        && crate::pheap::contains(user)
+        && crate::pheap::stays_young((user - GC_HEADER_SIZE) as *mut u8)
+}
+
+/// List `header` for the next young collection if a reference slot of it in
+/// `[lo, hi)` names a cell that stays young.
+unsafe fn keep_young_children(header: *mut GcHeader, lo: usize, hi: usize) {
+    let parent = header as *mut u8;
+    if let Some(target) = super::mark::forwarded_user(header) {
+        if young_after(target as u64) {
+            crate::pheap::remset_keep(parent, parent as usize);
+        }
+        return;
+    }
+    super::layout_slot_visit::visit_gc_rewrite_slots::<false>(header, |slot| {
+        let at = slot.slot as usize;
+        if at >= lo && at < hi && young_after(slot.read()) {
+            crate::pheap::remset_keep(parent, at);
+        }
+    });
+}
+
+/// Promotion repair. `header` was just scanned by a young collection's
+/// trace. If it is old after this collection (a survivor reached again:
+/// `pheap::set_mark` stamped TENURED) or a malloc object, no later young
+/// collection traces it unless it is listed: list it while it holds a cell
+/// that stays young. A second walk over the slots of promoted cells only.
+pub(super) unsafe fn repair_after_scan(header: *mut GcHeader) {
+    if !crate::pheap::young_collecting() || sabotage("repair") {
+        return;
+    }
+    let flags = (*header).gc_flags;
+    if flags & super::GC_FLAG_ARENA != 0 && flags & super::GC_FLAG_TENURED == 0 {
+        return;
+    }
+    keep_young_children(header, 0, usize::MAX);
+}
+
+/// THE ARMING WALK (`barrier_arming`): until the first reader of the
+/// remembered set the barrier records nothing, so every store made before
+/// that moment is recovered here from the heap: each old cell and each malloc
+/// object that names a cell which is not old is listed. Born-old cells
+/// (`pheap::alloc_old`) and malloc objects exist from the first allocation,
+/// so "no collection yet" does not mean "no old parent".
+pub(super) fn reconstruct_remembered() {
+    if !crate::pheap::ALL_CELLS_PAGED || crate::pheap::collection_off() {
+        return;
+    }
+    let mut parents: Vec<*mut GcHeader> = Vec::new();
+    crate::pheap::for_each_cell(&mut |cell| {
+        if cell.generation == crate::pheap::Gen::Old {
+            parents.push(cell.header as *mut GcHeader);
+        }
+    });
+    super::MALLOC_STATE.with(|m| parents.extend(m.borrow().objects.iter().copied()));
+    let young_now = |word: u64| {
+        let user = (word & 0x0000_FFFF_FFFF_FFFF) as usize;
+        user > GC_HEADER_SIZE && crate::pheap::is_young_cell(user - GC_HEADER_SIZE)
+    };
+    for header in parents {
+        let parent = header as *mut u8;
+        unsafe {
+            if let Some(target) = super::mark::forwarded_user(header) {
+                if young_now(target as u64) {
+                    crate::pheap::remset_keep(parent, parent as usize);
+                }
+                continue;
+            }
+            super::layout_slot_visit::visit_gc_rewrite_slots::<false>(header, |slot| {
+                if young_now(slot.read()) {
+                    crate::pheap::remset_keep(parent, slot.slot as usize);
+                }
+            });
+        }
+    }
+}
+
+/// The young collection's own roots, after main's root scan.
+pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
+    if !crate::pheap::young_collecting() {
+        return;
+    }
+    // The list is read below: the barrier is armed and the stores it did not
+    // record are recovered first (once per thread).
+    super::barrier_arming::arm_and_reconstruct_remembered_set_if_unarmed::<false>();
+    // A pinned young cell is held from outside the collector's view: reached
+    // here (marked AND traced, so a promoted one is repaired), whether or not
+    // the pinned-root scanner is registered.
+    crate::pheap::for_each_pinned_candidate(&mut |cell| {
+        let header = cell as *mut GcHeader;
+        let pinned = unsafe { (*header).gc_flags } & super::GC_FLAG_PINNED != 0;
+        if pinned && !crate::pheap::test_mark(cell) {
+            crate::pheap::set_mark(cell);
+            super::mark::push_mark_seed(header);
+        }
+        pinned
+    });
+    let (skip_all, skip_large) = (sabotage("remembered"), sabotage("dirty"));
+    let mut reached: Vec<*mut GcHeader> = Vec::new();
+    crate::pheap::for_each_remembered(&mut |parent, lo, hi| unsafe {
+        if skip_all || (skip_large && lo != 0) {
+            return;
+        }
+        let header = parent as *mut GcHeader;
+        // The whole parent is scanned (a large run too: marking is by the
+        // mark loop, which has no range form); the dirty range bounds only
+        // which slots keep the parent listed.
+        super::mark::trace_remembered_parent(header, valid_ptrs, &mut reached);
+        keep_young_children(header, lo, hi);
+    });
+    for header in reached {
+        super::mark::push_mark_seed(header);
+    }
+}
+
+/// THE NURSERY POLICY'S READINGS. Main's copying minor ends by telling its
+/// policy what it measured (gc/copying.rs, after its collection): the young
+/// survival (the pacing latch for fulls), the old-reclaim request, the
+/// surviving objects' mean size (the cap's object denomination), the minor's
+/// fixed cost against the mutator interval, and the influx (the cap scale).
+/// The young collection reports the same readings, in the same order, so the
+/// cap that decides when the next one is due is main's value. The mapping:
+/// Eden's live bytes = the cells born since the last collection that were
+/// reached (they all stay young: one survival promotes nothing); the first
+/// round's live bytes = the survivors reached again (promoted now).
+fn young_trace() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *crate::once_init::get_or_init(&ON, || std::env::var_os("PHEAP_YOUNG_TRACE").is_some())
+}
+
+fn feed_nursery_policy(entry_cap: usize) {
+    if !young_trace() {
+        return feed_nursery_policy_inner(entry_cap);
+    }
+    let o = crate::pheap::young_outcome();
+    let before = super::tenuring::young_trace_state();
+    feed_nursery_policy_inner(entry_cap);
+    eprintln!(
+        "[young] win={} cap={} full_window={} entry_surv={} new_live={}/{} large_new={} promoted={}/{} large_prom={} traced={}/{} remset={} pages={}/{} pool={} old={} next={} reads={}/{} | before: {before} | after: {}",
+        o.allocated_bytes,
+        entry_cap,
+        o.allocated_bytes != 0 && o.allocated_bytes >= entry_cap,
+        o.entry_survivor_bytes,
+        o.new_live_bytes,
+        o.new_live_cells,
+        o.large_new_bytes,
+        o.promoted_bytes,
+        o.promoted_cells,
+        o.large_promoted_bytes,
+        o.traced_cells,
+        o.traced_slots,
+        o.remset_len,
+        o.pages_passed,
+        o.pages_freed,
+        o.pool_pages,
+        crate::pheap::old_bytes(),
+        super::tenuring::scavenge_nursery_cap_effective_bytes(),
+        crate::pheap::young_reads()[0],
+        crate::pheap::young_reads()[1],
+        super::tenuring::young_trace_state(),
+    );
+}
+
+fn feed_nursery_policy_inner(entry_cap: usize) {
+    let o = crate::pheap::young_outcome();
+    let young_at_entry = o.allocated_bytes + o.entry_survivor_bytes;
+    let survived = o.new_live_bytes + o.promoted_bytes;
+    if young_at_entry != 0 {
+        super::note_copying_minor_young_survival(
+            (survived as u64).saturating_mul(1000) / young_at_entry as u64,
+        );
+    }
+    super::maybe_schedule_old_reclaim_after_copied_minor();
+    super::tenuring::note_surviving_object_census(survived, o.new_live_cells + o.promoted_cells);
+    // STEP XIII: the page heap's rule took its reading in `pheap::finish_young`; only the inherited ladder is fed here.
+    if crate::pheap::young_window_bytes().is_some() {
+        return;
+    }
+    // A whole allocation window: the trigger's own comparison held.
+    let full_window = o.allocated_bytes != 0 && o.allocated_bytes >= entry_cap;
+    super::tenuring::note_minor_fixed_cost(entry_cap, full_window);
+    if o.allocated_bytes != 0 {
+        super::tenuring::retune_after_scavenge(
+            o.new_live_bytes,
+            o.new_live_bytes,
+            o.promoted_bytes,
+            full_window,
+        );
+    }
+}
+
+/// The page heap's part of a young collection's sweep step.
+fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
+    if crate::pheap::verify_enabled() {
+        // Every old cell is marked, so this also checks the remembered set:
+        // an old cell that names a young cell the trace did not reach.
+        verify_marks_after_trace();
+    }
+    let mut dead_objects = 0u64;
+    crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
+        super::oldgen::finalize_dead_arena_payload(
+            cell as *mut GcHeader,
+            cell.add(GC_HEADER_SIZE),
+            dead_owners_pruned,
+        );
+        dead_objects += 1;
+    });
+    let before = crate::pheap::old_bytes() + crate::pheap::young_bytes_since_gc();
+    let entry_cap = super::tenuring::scavenge_nursery_cap_effective_bytes();
+    crate::pheap::finish_young();
+    super::noroots::live_line("young");
+    crate::pheap::verify_after_collection();
+    feed_nursery_policy(entry_cap);
+    // STEP V-C: the policy has set the next window's limit; free regions
+    // beyond what that window takes go back to the system.
+    crate::pheap::return_surplus(super::tenuring::scavenge_nursery_cap_effective_bytes());
+    // Survivors are not counted by either reading: `freed_bytes` is high by
+    // the survivors' bytes, `live_bytes` low by them.
+    let live = crate::pheap::old_bytes();
+    PagedFullStats {
+        freed_bytes: before.saturating_sub(live) as u64,
+        live_bytes: live as u64,
+        dead_objects,
+    }
+}
+
+/// Main's sweep keeps a `GC_FLAG_PINNED` cell whether or not the trace
+/// reached it (the holder is outside the collector's view). The page pass
+/// frees what has no mark, so a pinned cell the trace did not reach is marked
+/// here: kept, not traced, exactly as the sweep kept it. The pinned-root
+/// scanner (`pin::scan_pinned_object_roots_mut`) marks and traces them when it
+/// is registered, and then nothing is left to do here.
+fn keep_unmarked_pins() {
+    crate::pheap::for_each_pinned_candidate(&mut |cell| {
+        let pinned = unsafe { (*(cell as *mut GcHeader)).gc_flags } & super::GC_FLAG_PINNED != 0;
+        if pinned && !crate::pheap::test_mark(cell) {
+            crate::pheap::set_mark(cell);
+        }
+        pinned
+    });
+}
+
+/// `PHEAP_VERIFY`: marks are final and nothing is freed yet. Every reference
+/// a marked object (page heap, image, malloc) holds into the page heap names
+/// a marked cell; an unmarked one is about to be freed under it.
+fn verify_marks_after_trace() {
+    let stats = super::verify::verify_marked_heap_stats(&|child| crate::pheap::contains(child));
+    if let Some(m) = stats.first_missing {
+        let word = |user: usize| unsafe { *((user - GC_HEADER_SIZE) as *const u64) };
+        eprintln!(
+            "[pheap-verify] FATAL: live object 0x{:x} slot 0x{:x} names unmarked cell 0x{:x} (missing_edges={} checked_objects={}) parent_header=0x{:016x} child_header=0x{:016x} young={} remset_len={}",
+            m.parent, m.slot, m.child, stats.missing_edges, stats.checked_marked_objects,
+            word(m.parent), word(m.child), crate::pheap::young_collecting(), crate::pheap::remset_len()
+        );
+        std::process::abort();
+    }
+}

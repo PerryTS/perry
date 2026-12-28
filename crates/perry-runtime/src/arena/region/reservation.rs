@@ -50,6 +50,7 @@ fn space_bits(space: HeapSpace) -> u64 {
         HeapSpace::Longlived => 4,
         HeapSpace::Old => 5,
         HeapSpace::PromotedYoung => 6,
+        HeapSpace::Paged => 7,
     }) << 4
 }
 fn decode_space(word: u64) -> HeapSpace {
@@ -60,6 +61,7 @@ fn decode_space(word: u64) -> HeapSpace {
         4 => HeapSpace::Longlived,
         5 => HeapSpace::Old,
         6 => HeapSpace::PromotedYoung,
+        7 => HeapSpace::Paged,
         _ => HeapSpace::Unknown,
     }
 }
@@ -185,7 +187,8 @@ fn generation_for_space(space: HeapSpace) -> HeapGeneration {
         }
         HeapSpace::Longlived => HeapGeneration::Longlived,
         HeapSpace::Old | HeapSpace::PromotedYoung => HeapGeneration::Old,
-        HeapSpace::Unknown => HeapGeneration::Unknown,
+        // Unresolved: the cell decides (`resolve`).
+        HeapSpace::Unknown | HeapSpace::Paged => HeapGeneration::Unknown,
     }
 }
 
@@ -242,14 +245,58 @@ pub(crate) fn region_ownership(addr: usize) -> Option<RegionOwnership> {
 
 #[inline(always)]
 pub(crate) fn owned_generation(addr: usize) -> Option<HeapGeneration> {
-    let (_, word) = owned_descriptor(addr)?;
-    Some(generation_for_space(decode_space(word)))
+    let (d, word) = owned_descriptor(addr)?;
+    Some(generation_for_space(resolve(d, word, addr).0))
+}
+
+/// Kind bits of a page-heap slot (no `Kind`: the page heap maps whole slots
+/// and keeps its own header in them).
+const PAGED_KIND: u64 = 6 << 8;
+
+/// The space an address has for a caller: a block's own, or for a page-heap
+/// slot the generation of the cell slot that holds `addr` (old cell: `Old`,
+/// other cell: `NurseryEden`, page or region header and free page: `Unknown`).
+/// The flag is "large storage".
+#[inline(always)]
+fn resolve(d: &Descriptor, word: u64, addr: usize) -> (HeapSpace, bool) {
+    let space = decode_space(word);
+    if space != HeapSpace::Paged {
+        return (space, (word >> 8) & 15 == 3);
+    }
+    match crate::pheap::slot_at(d.base.load(SeqCst), addr) {
+        Some((true, large)) => (HeapSpace::Old, large),
+        Some((false, large)) => (HeapSpace::NurseryEden, large),
+        None => (HeapSpace::Unknown, false),
+    }
+}
+
+/// The page-heap mapping of the calling thread that holds `addr`: its first
+/// slot and its number of slots.
+#[inline(always)]
+pub(crate) fn paged_span(addr: usize) -> Option<(usize, usize)> {
+    let (d, word) = owned_descriptor(addr)?;
+    if decode_space(word) != HeapSpace::Paged {
+        return None;
+    }
+    let base = d.base.load(SeqCst);
+    Some((base, (d.end.load(SeqCst) - base) / ALIGN))
+}
+
+/// Map `n` whole zeroed slots for the calling thread's page heap. 0 when the
+/// reservation has no room.
+pub(crate) fn map_paged(n: usize) -> usize {
+    unsafe { map_with(PAGED_KIND | space_bits(HeapSpace::Paged), 0, n * ALIGN) as usize }
+}
+
+/// Counterpart of [`map_paged`].
+pub(crate) fn unmap_paged(base: usize, n: usize) {
+    unsafe { unmap_with(base as *mut u8, 0, n * ALIGN) }
 }
 
 #[inline(always)]
 pub(crate) fn owned_space(addr: usize) -> Option<(HeapSpace, usize, *mut u64)> {
     let (d, word) = owned_descriptor(addr)?;
-    let space = decode_space(word);
+    let space = resolve(d, word, addr).0;
     (space != HeapSpace::Unknown).then(|| {
         (
             space,
@@ -286,13 +333,13 @@ pub(crate) fn owned_storage_by(
     owner: usize,
 ) -> Option<(HeapSpace, usize, *mut u64, bool)> {
     let (d, word) = owned_descriptor_by(addr, owner)?;
-    let space = decode_space(word);
+    let (space, large) = resolve(d, word, addr);
     (space != HeapSpace::Unknown).then(|| {
         (
             space,
             d.base.load(SeqCst),
             d.starts.load(SeqCst) as *mut u64,
-            (word >> 8) & 15 == 3,
+            large,
         )
     })
 }
@@ -303,13 +350,16 @@ pub(crate) fn owned_storage_by(
 /// nor the start bits [`owned_storage_by`] hands out.
 #[inline(always)]
 pub(crate) fn owned_small_space_by(addr: usize, owner: usize) -> Option<HeapSpace> {
-    let (_, word) = owned_descriptor_by(addr, owner)?;
-    ((word >> 8) & 15 != 3).then(|| decode_space(word))
+    let (d, word) = owned_descriptor_by(addr, owner)?;
+    let (space, large) = resolve(d, word, addr);
+    (!large && space != HeapSpace::Unknown).then_some(space)
 }
 
 pub(crate) fn owned_uniform_generation(base: usize, end: usize) -> Option<HeapGeneration> {
     let (d, word) = owned_descriptor(base)?;
-    (end > base && end <= d.end.load(SeqCst)).then(|| generation_for_space(decode_space(word)))
+    // A page-heap slot has no generation of its own.
+    (decode_space(word) != HeapSpace::Paged && end > base && end <= d.end.load(SeqCst))
+        .then(|| generation_for_space(decode_space(word)))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -360,14 +410,25 @@ fn classify_between(addr: usize, between: impl FnOnce()) -> Option<Snapshot> {
     if first & (MAPPED | UPDATING) != MAPPED {
         return None;
     }
+    // EXPERIMENT B STEP V-B: one per-cell lookup for both `space` and `kind`.
+    let resolved = resolve(d, first, addr);
     let snapshot = Snapshot {
         base: d.base.load(SeqCst),
         end: d.end.load(SeqCst),
         owner: d.owner.load(SeqCst),
         thread: d.thread.load(SeqCst),
         incarnation: d.incarnation.load(SeqCst),
-        space: decode_space(first),
-        kind: ((first >> 8) & 15) as u8,
+        space: resolved.0,
+        // A page-heap slot answers per cell, as `space` does: a large run is
+        // large storage (3), an old cell lies in old storage (2), any other
+        // cell in young storage (1). Headers and free pages keep the paged
+        // kind, which no caller admits as the home of a cell.
+        kind: match resolved {
+            (_, true) => 3,
+            (HeapSpace::Old, _) if first & (15 << 8) == PAGED_KIND => 2,
+            (HeapSpace::NurseryEden, _) if first & (15 << 8) == PAGED_KIND => 1,
+            _ => ((first >> 8) & 15) as u8,
+        },
         starts: d.starts.load(SeqCst),
         payload_cells: d.payload_cells.load(SeqCst) != 0,
     };
@@ -386,6 +447,28 @@ fn classify_between(addr: usize, between: impl FnOnce()) -> Option<Snapshot> {
     let second = if sabotaged("version") { first } else { second };
     (first == second && addr >= snapshot.base && addr < snapshot.end).then_some(snapshot)
 }
+/// EXPERIMENT B STEP V-B: the end of the live mapping that holds `addr`, of
+/// any thread, if `addr` lies where a cell can: a block of a cell kind, or on
+/// the page heap a cell slot (page geometry only; the cell's bits and its
+/// generation are not read). The same publication protocol as [`classify`].
+pub(crate) fn cell_extent_end(addr: usize) -> Option<usize> {
+    let r = existing()?;
+    let d = r.descriptor(r.slot(addr)?);
+    let first = d.publication.load(SeqCst);
+    if first & (MAPPED | UPDATING) != MAPPED {
+        return None;
+    }
+    let (base, end) = (d.base.load(SeqCst), d.end.load(SeqCst));
+    if addr < base || addr >= end {
+        return None;
+    }
+    let cell = if decode_space(first) == HeapSpace::Paged {
+        crate::pheap::is_cell_slot(base, addr)
+    } else {
+        (1..=3).contains(&((first >> 8) & 15))
+    };
+    (cell && d.publication.load(SeqCst) == first).then_some(end)
+}
 pub(crate) fn contains(addr: usize, len: usize) -> bool {
     let Some(end) = addr.checked_add(len) else {
         return false;
@@ -400,6 +483,12 @@ pub(crate) fn contains(addr: usize, len: usize) -> bool {
 // allocator each carry the same body, as the refill alone did before leaves.
 #[inline(always)]
 pub(super) unsafe fn map(kind: Kind, mapped: usize) -> *mut u8 {
+    map_with(kind_bits(kind), META, mapped)
+}
+
+/// Map `mapped` bytes of whole slots; the extent's usable start is `meta`
+/// bytes in. `bits`: the kind (and for the page heap the space) of the slots.
+unsafe fn map_with(bits: u64, meta: usize, mapped: usize) -> *mut u8 {
     let Some(r) = initialized() else {
         return std::ptr::null_mut();
     };
@@ -468,7 +557,7 @@ pub(super) unsafe fn map(kind: Kind, mapped: usize) -> *mut u8 {
         }
         // The descriptor names the usable start: the in-band metadata
         // (`META` bytes at `base`) belongs to the block, not to its space.
-        let data = (base + META) as *mut u8;
+        let data = (base + meta) as *mut u8;
         let incarnation = serial();
         for index in first..first + count {
             let d = r.descriptor(index);
@@ -485,8 +574,7 @@ pub(super) unsafe fn map(kind: Kind, mapped: usize) -> *mut u8 {
             if sabotaged("publish") {
                 continue;
             }
-            d.publication
-                .store(serial() | kind_bits(kind) | MAPPED, SeqCst);
+            d.publication.store(serial() | bits | MAPPED, SeqCst);
         }
         #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
         crate::snap_census::region_mapped(base, mapped);
@@ -521,6 +609,10 @@ pub(crate) fn for_each_mapped(mut f: impl FnMut(usize, usize)) {
 }
 
 pub(super) unsafe fn unmap(data: *mut u8, mapped: usize) {
+    unmap_with(data, META, mapped)
+}
+
+unsafe fn unmap_with(data: *mut u8, meta: usize, mapped: usize) {
     let r = existing().expect("region reservation missing");
     let _guard = r.allocation.lock().unwrap_or_else(|e| e.into_inner());
     let first = r.slot(data as usize).expect("foreign region free");
@@ -538,7 +630,7 @@ pub(super) unsafe fn unmap(data: *mut u8, mapped: usize) {
         d.remembered.store(0, SeqCst);
         d.publication.store(serial(), SeqCst);
     }
-    let base = data.sub(META);
+    let base = data.sub(meta);
     let replacement = libc::mmap(
         base.cast(),
         mapped,

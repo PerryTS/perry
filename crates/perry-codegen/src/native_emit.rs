@@ -119,7 +119,7 @@ fn stream_functions<'ctx>(
         let header = synth_define_header(f, force_external);
         let mut stream = crate::dialect::FnStream::begin(context, module, metadata, &header)
             .map_err(|e| anyhow!("native IR construction failed in @{}: {:#}", f.name, e))?;
-        if f.personality.is_some() || f.stack_map_requested() {
+        if f.personality.is_some() || f.has_homes() {
             // Invoke-EH phi predecessors and precise-root lowering both need
             // whole-function analysis. The latter turns shadow-slot binds
             // into addrspace(1) roots before RS4GC; streaming the pre-lowered
@@ -238,7 +238,7 @@ fn freeze_function(
             )));
         }
         let mut items = Vec::new();
-        if f.stack_map_requested() {
+        if f.has_homes() {
             // `to_ir` is where precise roots are lowered. Freeze its body as
             // owned lines so worker threads still receive an immutable payload
             // and the module-scale text graph is never retained.
@@ -513,7 +513,7 @@ fn compile_module_units_native_with_workers(
     // Root lowering was selected while the module was produced. Preserve that
     // exact backend choice across the worker boundary instead of re-reading
     // fresh thread-local defaults in each LLVM thread (#8070).
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
+    let native_roots = crate::codegen::helpers::scan_roots();
     if show_progress {
         eprintln!(
             "[perry] codegen: {module_prefix}: {unit_total} codegen units frozen for worker threads"
@@ -527,8 +527,6 @@ fn compile_module_units_native_with_workers(
     // signatures already live in each part's filtered `pre`.
     let llvm_started = std::time::Instant::now();
     let unit_store = crate::unit_cache::current();
-    #[cfg(test)]
-    let test_budget = crate::inprocess::test_rs4gc_budget_cap();
     let compile_one = |i: usize, unit: FrozenUnit| -> Result<Vec<u8>> {
         let started = std::time::Instant::now();
         let (effective_target, args) = crate::linker::native_plan_args(target, native_roots);
@@ -578,9 +576,6 @@ fn compile_module_units_native_with_workers(
                 stats_out,
             )
         };
-        #[cfg(test)]
-        let optimized = crate::inprocess::with_inherited_test_rs4gc_budget(test_budget, optimize);
-        #[cfg(not(test))]
         let optimized = optimize();
         let unit_bytes = optimized.with_context(|| format!("unit {i}"))?;
         // Assembly finishing and partial linking need only the emitted bytes.
@@ -936,7 +931,7 @@ fn compile_module_native_input(
     target: Option<&str>,
     module_prefix: &str,
 ) -> Result<Vec<u8>> {
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
+    let native_roots = crate::codegen::helpers::scan_roots();
     let (effective_target, args) = plan_for(target, native_roots);
     {
         let context = Context::create();
@@ -1101,80 +1096,6 @@ mod tests {
         entry.ret(I64, &observed);
     }
 
-    fn assert_dynamic_root_survives_rs4gc(module: &LlModule, label: &str) {
-        let target = crate::codegen::default_target_triple();
-        let text_ir = module.to_ir();
-        let context = Context::create();
-        let native_ir = build_native_module(&context, module)
-            .expect("native root witness constructs")
-            .print_to_string()
-            .to_string();
-        for (arm, ir) in [("text", text_ir), ("native", native_ir)] {
-            let rewritten = crate::inprocess::statepoint_rewritten_ir(
-                &ir,
-                &target,
-                &format!("{label}_{arm}_root_witness"),
-            )
-            .unwrap_or_else(|e| panic!("{arm} root witness must run RS4GC: {e:#}"));
-            assert!(
-                rewritten.contains("\"gc-live\"(ptr addrspace(1)"),
-                "{arm} arm lost the positive dynamic root before RS4GC:\n{rewritten}"
-            );
-            assert!(
-                rewritten.contains("gc.relocate"),
-                "{arm} arm did not relocate the live dynamic root:\n{rewritten}"
-            );
-        }
-    }
-
-    /// #8583: `optnone` stamped BEFORE `rewrite-statepoints-for-gc` is not a
-    /// compile-time escape hatch, it is a rooting bug. The new pass manager
-    /// skips `mem2reg`/`sccp` on an `optnone` function while RS4GC (a module
-    /// pass keyed on the `gc` attribute) still runs, so the root allocas are
-    /// never promoted and the collector never sees them: no `gc-live` operand
-    /// bundle, no relocation. A size policy must therefore run AFTER the rewrite.
-    #[test]
-    fn optnone_before_rs4gc_hides_every_root_from_the_collector() {
-        let _native = crate::codegen::helpers::NativeRootsPin::native();
-        let module = precise_root_fixture(false);
-        let target = crate::codegen::default_target_triple();
-        let text_ir = module.to_ir();
-        assert!(
-            text_ir.contains("gc \"statepoint-example\" {"),
-            "fixture must carry the GC strategy:\n{text_ir}"
-        );
-        // Control: the same fixture without optnone roots and relocates.
-        assert_dynamic_root_survives_rs4gc(&module, "optnone_control");
-
-        // LLVM forbids optnone with optsize/minsize. Remove size policy only
-        // from this deliberate negative fixture; keep it on the real control.
-        let demoted = text_ir
-            .replace(" optsize", "")
-            .replace(" minsize", "")
-            .replace(
-                "gc \"statepoint-example\" {",
-                "optnone noinline gc \"statepoint-example\" {",
-            );
-        let rewritten =
-            crate::inprocess::statepoint_rewritten_ir(&demoted, &target, "optnone_before_rs4gc")
-                .expect("optnone fixture must still run RS4GC");
-        assert!(
-            !rewritten.contains("\"gc-live\"(ptr addrspace(1)"),
-            "an optnone function kept its roots visible to RS4GC, so the pre-rewrite \
-             demotion would be sound after all and this test (and the knob's removal) \
-             needs revisiting:\n{rewritten}"
-        );
-        assert!(
-            rewritten.contains("= alloca ptr addrspace(1)"),
-            "the root allocas should survive unpromoted under optnone:\n{rewritten}"
-        );
-    }
-
-    /// #8121, emission half. The sibling pair in `inprocess::tests` proves the
-    /// LLVM mechanism (RS4GC breaks an unmarked inline-asm barrier, and
-    /// `gc-leaf-function` stops it) using hand-written IR, so it would still
-    /// pass if Perry stopped emitting the attribute. This asserts the emission
-    /// itself, on both paths.
     #[test]
     fn perry_emits_the_loop_barrier_as_a_gc_leaf() {
         let mut module = LlModule::new(crate::codegen::default_target_triple());
@@ -1255,7 +1176,7 @@ mod tests {
     /// both forms must leave `pure_generated` direct and wrap `may_collect`.
     #[test]
     fn transitive_generated_leaf_calls_match_text_and_native_construction() {
-        let _native = crate::codegen::helpers::NativeRootsPin::native();
+        let _native = crate::codegen::helpers::NativeRootsPin::scan();
         let mut module = LlModule::new(crate::codegen::default_target_triple());
         module.declare_function("js_shadow_slot_bind", VOID, &[I32, PTR]);
         module.declare_function("may_collect", VOID, &[]);
@@ -1301,26 +1222,6 @@ mod tests {
             units.join("\n--- unit ---\n")
         );
 
-        let target = crate::codegen::default_target_triple();
-        for (arm, ir) in [("text", text_ir), ("native", native_ir)] {
-            let rewritten = crate::inprocess::statepoint_rewritten_ir(
-                &ir,
-                &target,
-                &format!("transitive_leaf_{arm}"),
-            )
-            .unwrap_or_else(|e| panic!("{arm} transitive-leaf witness failed RS4GC: {e:#}"));
-            assert!(
-                rewritten.contains("call void @pure_generated()"),
-                "{arm} path statepointed a proven leaf call:\n{rewritten}"
-            );
-            assert!(
-                rewritten.lines().any(|line| {
-                    line.contains("@llvm.experimental.gc.statepoint")
-                        && line.contains("@may_collect")
-                }),
-                "{arm} path failed to statepoint the collecting control:\n{rewritten}"
-            );
-        }
     }
 
     fn compact_gc_map_section_name() -> &'static [u8] {
@@ -1384,7 +1285,7 @@ mod tests {
 
     #[test]
     fn owned_native_construction_matches_borrowed_object() {
-        let _native = crate::codegen::helpers::NativeRootsPin::native();
+        let _native = crate::codegen::helpers::NativeRootsPin::scan();
         let mut borrowed = precise_root_fixture(false);
         let expected = compile_module_native(&mut borrowed, None, "owned_native_fixture")
             .expect("borrowed input emits");
@@ -1397,87 +1298,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn instruction_budget_never_switches_the_rooting_backend() {
-        let _native = crate::codegen::helpers::NativeRootsPin::native();
-        let mut module = precise_root_fixture(false);
-        let before = module.to_ir();
-        let error = crate::inprocess::with_test_rs4gc_budget(1, || {
-            compile_module_native(&mut module, None, "statepoint_budget_fixture")
-        })
-        .expect_err("the instruction budget must fail closed");
-        assert!(error.to_string().contains("mandatory statepoint rooting"));
-        assert_eq!(
-            before,
-            module.to_ir(),
-            "a budget refusal must not mutate root lowering"
-        );
-        assert!(before.contains("gc \"statepoint-example\""));
-        assert!(!before.contains("call ptr @js_shadow_frame_enter"));
-    }
-
-    #[test]
-    fn native_construction_lowers_precise_roots_before_rs4gc() {
-        let _native = crate::codegen::helpers::NativeRootsPin::native();
-        let mut module = precise_root_fixture(false);
-
-        let text_ir = module.to_ir();
-        assert!(
-            text_ir.contains("alloca ptr addrspace(1)"),
-            "control arm must demonstrably lower a precise root:\n{text_ir}"
-        );
-        assert!(
-            !text_ir.contains("call void @js_shadow_slot_bind"),
-            "native-root lowering must consume the shadow-stack bind:\n{text_ir}"
-        );
-        assert_dynamic_root_survives_rs4gc(&module, "direct");
-
-        let text = crate::linker::compile_ll_to_object(&text_ir, None)
-            .expect("trusted text arm emits an object");
-        let native = compile_module_native(&mut module, None, "native_root_diff_fixture")
-            .expect("direct native arm emits an object");
-        assert_eq!(
-            native, text,
-            "a mapped function must be byte-identical after both arms run RS4GC; \
-             a behavior-only check is vacuous until a collection"
-        );
-    }
-
-    #[test]
-    fn split_native_construction_lowers_precise_roots_before_rs4gc() {
-        let _native = crate::codegen::helpers::NativeRootsPin::native();
-        let text_module = precise_root_fixture(true);
-        assert_dynamic_root_survives_rs4gc(&text_module, "split");
-        let units = text_module.render_codegen_units(2);
-        assert_eq!(units.len(), 2, "fixture must exercise two real units");
-        // Compile the trusted units sequentially on this pinned producer
-        // thread. Going through compile_units_to_object here made the control
-        // machine-dependent: on a high-core host it spawned workers too, both
-        // arms lost the same thread-local decision, and byte equality passed
-        // while BOTH objects omitted the map (#8070).
-        let text = compile_text_units_on_producer(&units);
-        assert_compact_gc_map(&text, "trusted text");
-
-        let mut native_module = precise_root_fixture(true);
-        let native = compile_module_units_native(
-            &mut native_module,
-            2,
-            None,
-            "split_native_root_diff_fixture",
-        )
-        .expect("direct native units emit and partial-link");
-        assert_compact_gc_map(&native, "split native");
-        assert_eq!(
-            native, text,
-            "split native units must freeze finalized precise-root IR, not \
-             pre-lowered shadow-slot calls"
-        );
-    }
-
-    /// Native construction builds the same numbered metadata as the text
-    /// path: buffer `!alias.scope`/`!noalias` lists, a latch's `!llvm.loop`
-    /// region ID, the byte-view admission mark: dropping them would cost a big split
-    /// module (native by default) its alias facts and its region loops.
     #[test]
     fn native_construction_builds_the_text_paths_numbered_metadata() {
         let mut module = LlModule::new(crate::codegen::default_target_triple());
@@ -1597,7 +1417,7 @@ mod tests {
     #[test]
     fn native_and_text_arms_agree_on_an_elf_target() {
         const ELF_TRIPLE: &str = "x86_64-unknown-linux-gnu";
-        let _native = crate::codegen::helpers::NativeRootsPin::native();
+        let _native = crate::codegen::helpers::NativeRootsPin::scan();
         let mut module = precise_root_fixture_for(ELF_TRIPLE, false);
 
         let text = crate::linker::compile_ll_to_object(&module.to_ir(), Some(ELF_TRIPLE))
@@ -1691,7 +1511,7 @@ mod tests {
     /// at a time on this thread.
     #[test]
     fn split_units_merge_identically_for_any_worker_count() {
-        let _native = crate::codegen::helpers::NativeRootsPin::native();
+        let _native = crate::codegen::helpers::NativeRootsPin::scan();
         let text_module = uneven_units_fixture();
         let units = text_module.render_codegen_units(6);
         assert_eq!(units.len(), 6, "fixture must exercise six real units");
@@ -1783,7 +1603,7 @@ fn compile_module_diff_once(
     let text = llmod.to_ir();
     let ctx_text = Context::create();
     let m_text = crate::inprocess::parse_ir_text(&ctx_text, &text, "perry_native_module")?;
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
+    let native_roots = crate::codegen::helpers::scan_roots();
     let (effective_target, args) = plan_for(target, native_roots);
 
     let ctx_native = Context::create();

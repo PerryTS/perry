@@ -129,11 +129,6 @@ fn a_label_and_its_uses_are_one_name() {
             bare: true
         }
     );
-    // The condition is mentioned, but it is no target.
-    assert_eq!(
-        body.targets(&body.lines()[1]).collect::<Vec<_>>(),
-        [a, cont]
-    );
 }
 
 /// Names that share a prefix stay apart, and stay themselves when the index

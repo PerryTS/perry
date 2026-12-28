@@ -51,7 +51,7 @@
 //! - [`finish`], after the rewrite: the debug info [`prepare`] created goes
 //!   again (a normal build has none).
 
-use crate::gc_map::{inline_chain_statepoint_id, INLINE_CHAIN_LINE, MAX_INLINE_CHAINS};
+use crate::gc_map::{INLINE_CHAIN_LINE, MAX_INLINE_CHAINS};
 use anyhow::{anyhow, Result};
 use inkwell::module::Module;
 use inkwell::values::AsValueRef;
@@ -221,10 +221,18 @@ fn owns_frame(f: LLVMValueRef) -> bool {
     }
 }
 
-fn has_stack_maps(f: LLVMValueRef) -> bool {
+/// Whether `f` can carry an inlined body that records frames: the front end
+/// marked it (a function with value homes).
+fn carries_chain(f: LLVMValueRef) -> bool {
+    let key = "perry-inline-carrier";
     unsafe {
-        let gc = LLVMGetGC(f);
-        !gc.is_null() && std::ffi::CStr::from_ptr(gc).to_bytes() == b"statepoint-example"
+        !LLVMGetStringAttributeAtIndex(
+            f,
+            LLVMAttributeFunctionIndex,
+            key.as_ptr().cast(),
+            key.len() as u32,
+        )
+        .is_null()
     }
 }
 
@@ -260,7 +268,7 @@ pub(super) fn inline_forwarders(
         .collect();
     let (forwarders, bodies): (Vec<LLVMValueRef>, Vec<LLVMValueRef>) = inlinable
         .iter()
-        .partition(|&&f| !owns_frame(f) && !has_stack_maps(f));
+        .partition(|&&f| !owns_frame(f) && !carries_chain(f));
     let held: HashSet<usize> = bodies.iter().map(|&f| f as usize).collect();
     // Only a forwarder that calls a body changes where a site is judged.
     let routes = forwarders.iter().any(|&f| {
@@ -470,7 +478,7 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
         !limits.all
             && chained.contains(&(callee as usize))
             && has_string_attr(call, Some(callee), INLINE_PAYS)
-            && has_stack_maps(caller)
+            && carries_chain(caller)
             && holds_body(callee as usize, &frames, &callee_map, &mut HashSet::new())
     };
     let (admitted, verdicts) = {
@@ -503,7 +511,7 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
     };
     let mut not_paying = 0usize;
     for (f, calls) in &sites {
-        let stack_maps = has_stack_maps(*f);
+        let stack_maps = carries_chain(*f);
         for &(call, callee) in calls {
             let records = recording.contains(&(callee as usize));
             if judged(*f, call, callee) {
@@ -735,7 +743,10 @@ fn frame_function(module: &Module<'_>, name: &str) -> Option<String> {
 /// Directly before `rewrite-statepoints-for-gc`: stamp each inlined call that
 /// can record frames with its chain. Returns the chain lines the compact-map
 /// rewrite reads (empty when nothing was stamped).
-pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, emit_asm: bool) -> Result<String> {
+///
+/// Package 4a: no chain has a carrier, so nothing is stamped and the table
+/// stays empty; package 4b gives each chained call its location here.
+pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, _emit_asm: bool) -> Result<String> {
     // One table for the module, not per function: the optimizer after the
     // rewrite may still inline a body whose calls are statepoints into
     // another function (a callee whose only collecting calls the leaf
@@ -744,11 +755,10 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, emit_asm: bool) ->
     // wherever the call ends up; the compact-map rewrite gives each function
     // only the chains its own records name.
     let mut lines = String::new();
-    let mut stamped = 0usize;
+    let stamped = 0usize;
     // Inlined functions that own no frame, for the stats line.
     let mut frameless: std::collections::BTreeSet<String> = Default::default();
-    let mut table: Vec<Vec<String>> = Vec::new();
-    let mut index: HashMap<Vec<String>, u32> = HashMap::new();
+    let table: Vec<Vec<String>> = Vec::new();
     for f in functions(module) {
         if !is_definition(f) {
             continue;
@@ -848,43 +858,9 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, emit_asm: bool) ->
                 // Every frame of this call is physical.
                 continue;
             }
-            if !has_stack_maps(f) || !emit_asm {
-                return Err(anyhow!(
-                    "R-INLINE-FRAMES: `{fname}` holds an inlined call that can record frames \
-                     (in `{}`) but has no stack-map record to name its chain; such a body \
-                     must not be inlined here",
-                    chain[0]
-                ));
-            }
-            let id = match index.get(&chain) {
-                Some(&id) => id,
-                None => {
-                    table.push(chain.clone());
-                    let id = table.len() as u32;
-                    if id > MAX_INLINE_CHAINS {
-                        return Err(anyhow!(
-                            "R-INLINE-FRAMES: this module needs more than {MAX_INLINE_CHAINS} \
-                             inline chains (the inliner should have been refused)"
-                        ));
-                    }
-                    index.insert(chain, id);
-                    id
-                }
-            };
-            let key = "statepoint-id";
-            let value = inline_chain_statepoint_id(id).to_string();
-            unsafe {
-                let ctx = LLVMGetModuleContext(module.as_mut_ptr());
-                let attr = LLVMCreateStringAttribute(
-                    ctx,
-                    key.as_ptr().cast(),
-                    key.len() as u32,
-                    value.as_ptr().cast(),
-                    value.len() as u32,
-                );
-                LLVMAddCallSiteAttribute(inst, LLVMAttributeFunctionIndex, attr);
-            }
-            stamped += 1;
+            // No carrier for the chain yet (package 4b writes the section):
+            // the inlined frames of this call are missing from a stack trace.
+            let _ = chain;
         }
     }
     for (i, chain) in table.iter().enumerate() {

@@ -117,14 +117,6 @@ pub mod nanbox;
 #[cfg(feature = "llvm-inprocess")]
 pub mod native_emit;
 pub mod native_mode;
-/// Coverage for the native-roots (RS4GC statepoint) lowering that ships —
-/// #7502. Test-only; see the module docs for what it asserts and why the
-/// shadow-pinned suites are not a substitute.
-///
-/// Gated on `llvm-inprocess` as well as `test`: two of its three vantages run
-/// the statepoint rewrite and emit assembly through that pipeline, so under
-/// `--no-default-features` (the text path, kept for bisection) there is nothing
-/// for it to assert against.
 #[cfg(all(test, feature = "llvm-inprocess"))]
 mod native_root_coverage;
 pub(crate) mod native_value;
@@ -143,7 +135,6 @@ pub(crate) mod root_reload;
 pub mod rooting;
 pub mod runtime_decls;
 pub mod scope_env;
-pub mod statepoint_report;
 pub(crate) mod stmt;
 pub mod strings;
 pub mod stubs;

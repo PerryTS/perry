@@ -111,14 +111,9 @@ unsafe fn rewrite_with(module: LLVMModuleRef, builder: LLVMBuilderRef) -> Result
                 while !call.is_null() {
                     let next = LLVMGetNextInstruction(call);
                     if !LLVMIsACallInst(call).is_null() || !LLVMIsAInvokeInst(call).is_null() {
-                        let mut callee = LLVMGetCalledValue(call);
-                        let mut first = 0;
-                        let mut count = LLVMGetNumArgOperands(call);
-                        if name(callee).starts_with("llvm.experimental.gc.statepoint") {
-                            callee = LLVMGetOperand(call, 2);
-                            count = LLVMConstIntGetZExtValue(LLVMGetOperand(call, 3)) as u32;
-                            first = 5;
-                        }
+                        let callee = LLVMGetCalledValue(call);
+                        let first = 0;
+                        let count = LLVMGetNumArgOperands(call);
                         if matches!(
                             name(callee).as_str(),
                             "perry_verify_facts_field"

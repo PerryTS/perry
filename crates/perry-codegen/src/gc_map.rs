@@ -142,6 +142,7 @@ const STATEPOINT_ID_CHAIN_SHIFT: u32 = 32;
 /// would need more is refused the inlining, never wrapped.
 pub(crate) const MAX_INLINE_CHAINS: u32 = 0x7fff;
 /// Tag and home bit; OR in the words and keep the chain bits.
+#[allow(dead_code)] // this file goes whole in package 4b
 pub(crate) const HOME_RANGE_ID: u64 = STATEPOINT_ID_TAG | STATEPOINT_ID_HOME_BIT;
 
 /// The chain bits of `id` (an ID without the tag has none).
@@ -154,6 +155,7 @@ pub(crate) fn statepoint_id_chain_bits(id: u64) -> u64 {
 }
 
 /// The ID of a call whose record names inline chain `chain` (1-based).
+#[allow(dead_code)] // this file goes whole in package 4b
 pub(crate) fn inline_chain_statepoint_id(chain: u32) -> u64 {
     debug_assert!(chain != 0 && chain <= MAX_INLINE_CHAINS);
     STATEPOINT_ID_TAG | (u64::from(chain) << STATEPOINT_ID_CHAIN_SHIFT)
@@ -1502,7 +1504,6 @@ pub(crate) fn compact_map_for_object(
         stats.records,
         stats.roots,
     );
-    crate::statepoint_report::note_gc_map(stats.functions, stats.records, stats.roots);
     Ok(map)
 }
 
@@ -1873,7 +1874,6 @@ pub fn compact_and_assemble(
         // else. Perry does not choose which calls become safepoints — RS4GC
         // does, inside LLVM — so this parse of the emitted assembly is the
         // only place the real numbers exist.
-        crate::statepoint_report::note_gc_map(stats.functions, stats.records, stats.roots);
     }
     if let Some(text) = &text {
         fs::write(asm_path, text).with_context(|| {

@@ -332,6 +332,8 @@ pub(crate) fn finish_in_place_promotion(
     // behind the run this walk appends.
     super::page_meta::flush_deferred_old_page_registrations();
 
+    let mip = crate::gc::exp_mip();
+    let mip_before = mip_snapshot();
     let mut moved_blocks: Vec<ArenaBlock> = Vec::with_capacity(promotion.blocks.len());
     for block in &promotion.blocks {
         let taken = take_block(*block);
@@ -347,6 +349,23 @@ pub(crate) fn finish_in_place_promotion(
         if taken.offset > 0 && live_objects == 0 {
             stats.dead_blocks += 1;
             stats.dead_block_bytes += taken.offset;
+        }
+        if mip {
+            mip_add(MIP_YOUNG_BYTES, taken.offset);
+            if live_objects == 0 {
+                // No survivor: the block is not promoted. It goes back to the
+                // young arena it came from and is reset with it below.
+                mip_add(MIP_BLOCKS_FREED, 1);
+                stats.objects -= objects;
+                stats.bytes -= taken.offset;
+                mip_return_dead_block(*block, taken);
+                continue;
+            }
+            mip_add(MIP_BLOCKS_KEPT, 1);
+            mip_add(MIP_KEPT_BLOCK_BYTES, taken.offset);
+            mip_add(MIP_KEPT_BLOCK_PAGES, taken.offset.div_ceil(GENERATION_PAGE_SIZE));
+            mip_add(MIP_SURV_OBJS, live_objects);
+            mip_add(MIP_SURV_BYTES, live_bytes);
         }
         moved_blocks.push(taken);
     }
@@ -381,7 +400,194 @@ pub(crate) fn finish_in_place_promotion(
     // the inline bump allocator; the survivor flip keeps the semispace
     // alternation the copying path maintains.
     reset_young_after_promotion();
+    if mip {
+        mip_after_collection(mip_before);
+    }
     stats
+}
+
+// ---- GCLAY3 / T3 experiment: counters, dead-block return, state check ----
+use std::sync::atomic::{AtomicU64, Ordering as MipOrd};
+const MIP_COLLECTIONS: usize = 0;
+const MIP_YOUNG_BYTES: usize = 1;
+const MIP_BLOCKS_FREED: usize = 2;
+const MIP_BLOCKS_KEPT: usize = 3;
+const MIP_KEPT_BLOCK_BYTES: usize = 4;
+const MIP_KEPT_BLOCK_PAGES: usize = 5;
+const MIP_SURV_OBJS: usize = 6;
+const MIP_SURV_BYTES: usize = 7;
+const MIP_PAGES_WITH_SURV: usize = 8;
+const MIP_VERIFY_RUNS: usize = 9;
+const MIP_VERIFY_OBJS: usize = 10;
+const MIP_VERIFY_EDGES: usize = 11;
+const MIP_PAGES_FREED: usize = 12;
+const MIP_RUNS: usize = 13;
+const MIP_RUN1: usize = 14;
+const MIP_RUN2_15: usize = 15;
+const MIP_RUN16: usize = 16;
+const MIP_HOLE_BYTES: usize = 17;
+const MIP_TAIL_PAGES: usize = 18;
+const MIP_SMALL_DEAD_BYTES: usize = 19;
+const MIP_PAGE_PASS_NS: usize = 20;
+const MIP_N: usize = 21;
+static MIP: [AtomicU64; MIP_N] = [const { AtomicU64::new(0) }; MIP_N];
+#[inline]
+fn mip_add(i: usize, v: usize) {
+    MIP[i].fetch_add(v as u64, MipOrd::Relaxed);
+}
+fn mip_snapshot() -> [u64; MIP_N] {
+    std::array::from_fn(|i| MIP[i].load(MipOrd::Relaxed))
+}
+pub(crate) fn mip_verify_note(objects: u64, edges: u64) {
+    MIP[MIP_VERIFY_RUNS].fetch_add(1, MipOrd::Relaxed);
+    MIP[MIP_VERIFY_OBJS].fetch_add(objects, MipOrd::Relaxed);
+    MIP[MIP_VERIFY_EDGES].fetch_add(edges, MipOrd::Relaxed);
+}
+fn mip_line(tag: &str, d: &[u64; MIP_N]) {
+    let page = GENERATION_PAGE_SIZE as u64;
+    let pages_free = d[MIP_KEPT_BLOCK_PAGES].saturating_sub(d[MIP_PAGES_WITH_SURV]);
+    let free_in_kept_pages = (d[MIP_PAGES_WITH_SURV] * page).saturating_sub(d[MIP_SURV_BYTES]);
+    eprintln!(
+        "[{tag}] n={} young_bytes={} surv_objs={} surv_bytes={} blocks_freed={} blocks_kept={} kept_block_bytes={} pages_with_surv={} pages_free_in_kept_blocks={} free_bytes_in_surv_pages={} gap_bytes={} old_in_use={} verify_runs={} verify_objs={} verify_edges={}",
+        d[MIP_COLLECTIONS], d[MIP_YOUNG_BYTES], d[MIP_SURV_OBJS], d[MIP_SURV_BYTES],
+        d[MIP_BLOCKS_FREED], d[MIP_BLOCKS_KEPT], d[MIP_KEPT_BLOCK_BYTES],
+        d[MIP_PAGES_WITH_SURV], pages_free, free_in_kept_pages,
+        d[MIP_KEPT_BLOCK_BYTES].saturating_sub(d[MIP_SURV_BYTES]),
+        super::stats::old_gen_in_use_bytes(),
+        d[MIP_VERIFY_RUNS], d[MIP_VERIFY_OBJS], d[MIP_VERIFY_EDGES],
+    );
+    if crate::gc::exp_mip_pages() {
+        let old_page_bytes = d[MIP_KEPT_BLOCK_BYTES].saturating_sub(d[MIP_HOLE_BYTES]);
+        eprintln!(
+            "[{tag}-pages] n={} pages_freed={} runs={} run1={} run2_15={} run16={} hole_bytes={} tail_pages={} small_dead_bytes={} old_bytes_kept={} gap_in_old={} page_pass_us={} old_free_heap={} old_pressure={}",
+            d[MIP_COLLECTIONS], d[MIP_PAGES_FREED], d[MIP_RUNS], d[MIP_RUN1], d[MIP_RUN2_15], d[MIP_RUN16],
+            d[MIP_HOLE_BYTES], d[MIP_TAIL_PAGES], d[MIP_SMALL_DEAD_BYTES], old_page_bytes,
+            old_page_bytes.saturating_sub(d[MIP_SURV_BYTES]), d[MIP_PAGE_PASS_NS] / 1000,
+            crate::gc::old_free_heap_bytes(),
+            super::stats::old_gen_in_use_bytes().saturating_sub(crate::gc::old_free_heap_bytes()),
+        );
+    }
+}
+fn mip_after_collection(before: [u64; MIP_N]) {
+    mip_add(MIP_COLLECTIONS, 1);
+    if crate::gc::exp_mip_verify() {
+        // No allocation state may point into a block that was just promoted.
+        super::layarea::mip_verify_states();
+        INLINE_STATE.with(|s| unsafe {
+            let inline = &*s.get();
+            if !inline.data.is_null()
+                && super::classify_heap_generation(inline.data as usize + inline.offset.min(inline.size.saturating_sub(1)))
+                    != HeapGeneration::Nursery
+            {
+                eprintln!("[mip-verify] FATAL: shared allocation state points at 0x{:x}+{} outside the young generation", inline.data as usize, inline.offset);
+                std::process::abort();
+            }
+        });
+    }
+    if crate::gc::exp_mip_stat() {
+        let now = mip_snapshot();
+        let d: [u64; MIP_N] = std::array::from_fn(|i| if i == MIP_COLLECTIONS { now[i] } else { now[i] - before[i] });
+        mip_line("mip", &d);
+    }
+}
+pub(crate) fn mip_report_at_exit() {
+    if crate::gc::exp_mip() && (crate::gc::exp_mip_stat() || crate::gc::exp_mip_verify()) {
+        mip_line("mip-total", &mip_snapshot());
+    }
+}
+/// T3b arm M1r: the dead regions of a kept block that hold whole pages become
+/// one hole cell each; their whole pages go back to the OS.
+fn mip_free_dead_regions(
+    block: &ArenaBlock,
+    regions: &[(usize, usize)],
+    survivors: &[(usize, u32)],
+    verify: bool,
+) {
+    const PAGE: usize = GENERATION_PAGE_SIZE;
+    let data = block.data as usize;
+    let mut holes: Vec<(usize, usize)> = Vec::new();
+    for &(s, h) in regions {
+        let (start, end) = (data + s, data + h);
+        let lo = (start + 32 + PAGE - 1) & !(PAGE - 1);
+        let hi = end & !(PAGE - 1);
+        if hi <= lo {
+            mip_add(MIP_SMALL_DEAD_BYTES, h - s);
+            continue;
+        }
+        unsafe {
+            super::page_meta::clear_arena_object_starts(start, h - s);
+            let header = start as *mut crate::gc::GcHeader;
+            (*header).obj_type = 0;
+            (*header).gc_flags = 0;
+            (*header)._reserved = 0;
+            (*header).size = (h - s) as u32;
+            libc::madvise(lo as *mut libc::c_void, hi - lo, libc::MADV_DONTNEED);
+        }
+        let n = (hi - lo) / PAGE;
+        mip_add(MIP_PAGES_FREED, n);
+        mip_add(MIP_RUNS, 1);
+        mip_add(if n == 1 { MIP_RUN1 } else if n < 16 { MIP_RUN2_15 } else { MIP_RUN16 }, 1);
+        mip_add(MIP_HOLE_BYTES, h - s);
+        crate::gc::old_free_note_unlisted(h - s);
+        if verify {
+            holes.push((start, end));
+        }
+    }
+    let lo = (data + block.offset + PAGE - 1) & !(PAGE - 1);
+    let hi = (data + block.size) & !(PAGE - 1);
+    if hi > lo {
+        unsafe { libc::madvise(lo as *mut libc::c_void, hi - lo, libc::MADV_DONTNEED) };
+        mip_add(MIP_TAIL_PAGES, (hi - lo) / PAGE);
+    }
+    if verify {
+        let fatal = |msg: String| -> ! {
+            eprintln!("[mip-verify] FATAL: {msg}");
+            std::process::abort()
+        };
+        let mut k = 0usize;
+        for &(addr, size) in survivors {
+            while k < holes.len() && holes[k].1 <= addr {
+                k += 1;
+            }
+            if k < holes.len() && addr + size as usize > holes[k].0 {
+                fatal(format!("survivor 0x{addr:x}+{size} overlaps freed region 0x{:x}..0x{:x}", holes[k].0, holes[k].1));
+            }
+            let now = unsafe { (*(addr as *const crate::gc::GcHeader)).size };
+            if now != size {
+                fatal(format!("survivor 0x{addr:x} header size {size} became {now} after the page pass"));
+            }
+        }
+        let mut at = 0usize;
+        while at < block.offset {
+            let total = unsafe { (*((data + at) as *const crate::gc::GcHeader)).size } as usize;
+            if total < crate::gc::GC_HEADER_SIZE || total > block.offset - at {
+                fatal(format!("kept block 0x{data:x} does not parse at +{at} (size {total}, offset {})", block.offset));
+            }
+            at += total;
+        }
+    }
+}
+
+fn mip_return_dead_block(block: PromotedBlock, taken: ArenaBlock) {
+    let base = taken.data as usize;
+    let size = taken.size;
+    let pages: Vec<usize> =
+        (generation_page_for_addr(base)..=generation_page_for_addr(base + size - 1)).collect();
+    super::page_meta::unregister_old_block_pages(&pages);
+    let space = match block.source {
+        PromotionSource::Eden => HeapSpace::NurseryEden,
+        PromotionSource::Survivor(0) => HeapSpace::Survivor0,
+        PromotionSource::Survivor(_) => HeapSpace::Survivor1,
+    };
+    retag_block_space(base, size, HeapGeneration::Nursery, space);
+    match block.source {
+        PromotionSource::Eden => {
+            ARENA.with(|arena| install_block_into(unsafe { &mut *arena.get() }, taken))
+        }
+        PromotionSource::Survivor(idx) => {
+            with_survivor_arena_mut(idx, |arena| install_block_into(arena, taken))
+        }
+    }
 }
 
 /// Detach the block from its owning arena, leaving the `data = null, size = 0`
@@ -453,6 +659,7 @@ fn flush_page_run(
     headers: &[usize],
     bytes: usize,
 ) {
+    mip_add(MIP_PAGES_WITH_SURV, 1);
     if describe {
         register_promoted_page_run(page, first, last, count, bytes);
     } else {
@@ -503,6 +710,11 @@ fn stamp_and_index_block(block: &ArenaBlock, liveness: PromotionLiveness) -> (us
 
     // Every header of the walk is in this block: its mark bits once.
     let marks = Some(super::MarkBits::of(block.data as usize));
+    let mip_pages = crate::gc::exp_mip_pages() && matches!(liveness, PromotionLiveness::Marked);
+    let mip_verify = mip_pages && crate::gc::exp_mip_verify();
+    let mut mip_dead_start: Option<usize> = None;
+    let mut mip_regions: Vec<(usize, usize)> = Vec::new();
+    let mut mip_survivors: Vec<(usize, u32)> = Vec::new();
     let mut offset = 0usize;
     while offset < block.offset {
         let aligned = (offset + 7) & !7;
@@ -542,6 +754,18 @@ fn stamp_and_index_block(block: &ArenaBlock, liveness: PromotionLiveness) -> (us
             }
             PromotionLiveness::AssumeAllLive => true,
         };
+        if mip_pages {
+            if flags & (crate::gc::GC_FLAG_MARKED | crate::gc::GC_FLAG_PINNED) != 0 {
+                if let Some(s) = mip_dead_start.take() {
+                    mip_regions.push((s, aligned));
+                }
+                if mip_verify {
+                    mip_survivors.push((header_ptr as usize, total as u32));
+                }
+            } else if mip_dead_start.is_none() {
+                mip_dead_start = Some(aligned);
+            }
+        }
         if live && crate::gc::gc_type_is_arena_walkable(obj_type) {
             live_objects += 1;
             live_bytes += total;
@@ -601,6 +825,14 @@ fn stamp_and_index_block(block: &ArenaBlock, liveness: PromotionLiveness) -> (us
     }
     // #10241: a cohort full at this safepoint measures what survives of the
     // bytes promoted here (`promotion_record`); only a whole parse counts.
+    if mip_pages && live_objects > 0 && offset == block.offset {
+        if let Some(s) = mip_dead_start {
+            mip_regions.push((s, block.offset));
+        }
+        let t0 = std::time::Instant::now();
+        mip_free_dead_regions(block, &mip_regions, &mip_survivors, mip_verify);
+        mip_add(MIP_PAGE_PASS_NS, t0.elapsed().as_nanos() as usize);
+    }
     if offset == block.offset {
         crate::gc::promotion_record::note_promoted_block(
             block.data as usize,
@@ -659,6 +891,7 @@ fn reset_young_after_promotion() {
             .position(ArenaBlock::bump_target)
             .unwrap_or(0);
         arena.set_current(first_live);
+        super::layarea::epoch_end();
         INLINE_STATE.with(|s| {
             let inline = &mut *s.get();
             if !inline.data.is_null() {

@@ -128,6 +128,7 @@ fn js_gc_collect_body() {
 /// that it must not be *deferred* to a safepoint stands, because
 /// `gc(); assertFreed()` is the shape every test and every ratchet probe uses.
 /// This changes the root set, not the timing.
+#[inline(never)]
 pub(super) fn manual_gc_collect_now() {
     // NOTE: pending finalization jobs are NOT delivered here. A cleanup
     // callback is its own later job (spec: HostEnqueueFinalizationRegistry
@@ -171,13 +172,18 @@ pub(super) fn manual_gc_collect_now() {
     //
     // Default-off knob, so nothing about an ordinary `gc()` changes.
     if super::gc_force_evacuate_enabled() {
-        super::gc_collect_forced_evacuating_minor(GcTriggerSnapshot::capture(
-            GcTriggerKind::Manual,
-        ))
+        crate::pheap::scan::from_entry(|| {
+            super::gc_collect_forced_evacuating_minor(GcTriggerSnapshot::capture(
+                GcTriggerKind::Manual,
+            ))
+        })
         .emit_after_current();
     }
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual))
-        .emit_after_current();
+    // STEP VII-3, rule NP-5: the entry of a manual `gc()`.
+    crate::pheap::scan::from_entry(|| {
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual))
+    })
+    .emit_after_current();
 }
 
 /// `perry/gc` `collect()` — explicit full collection, same semantics as the
@@ -221,6 +227,10 @@ pub extern "C" fn js_gc_module_idle_hint() -> f64 {
 }
 
 pub(in crate::gc) fn gc_blocked_by_unsafe_zone() -> bool {
+    // EXPERIMENT B STEP II: collection off (see `pheap::COLLECTION_OFF`).
+    if crate::pheap::collection_off() {
+        return true;
+    }
     #[cfg(test)]
     if let Some(blocked) = unsafe_zone_test_override::OVERRIDE.with(std::cell::Cell::get) {
         return blocked;
@@ -269,6 +279,9 @@ pub(in crate::gc) fn manual_gc_blocked_by_unsafe_zone() -> bool {
 }
 
 pub(in crate::gc) fn unsafe_zone_manual_gc_warning() {
+    if crate::pheap::collection_off() {
+        return;
+    }
     if !GC_UNSAFE_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         // One-shot warning — user likely has `setInterval(() => gc(), N)`
         // in a server; we don't want to print every 30s.

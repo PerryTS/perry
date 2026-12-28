@@ -96,6 +96,7 @@ unsafe fn object_space(header: *mut GcHeader, user: usize) -> &'static str {
         space if space == crate::arena::inactive_survivor_space() => "nursery_to",
         crate::arena::HeapSpace::Old | crate::arena::HeapSpace::Longlived => "old_page",
         crate::arena::HeapSpace::Unknown
+        | crate::arena::HeapSpace::Paged
         | crate::arena::HeapSpace::Survivor0
         | crate::arena::HeapSpace::Survivor1 => "old_page",
     }

@@ -5,23 +5,18 @@ use super::*;
 /// may defer it because the large-allocation counter must retain its meaning.
 #[inline(always)]
 pub fn arena_alloc(size: usize, align: usize) -> *mut u8 {
-    #[cfg(feature = "external-gc")]
-    assert!(
-        !crate::gc::host_active(),
-        "standalone arena operation under external GC"
-    );
-    let raw = try_inline_bump(size, align);
-    if !raw.is_null() {
-        return raw;
-    }
-    arena_alloc_slow(size, align)
+    #[cfg(test)]
+    crate::test_support::bootstrap_test_thread();
+    let _ = align;
+    paged_raw(size)
 }
 
 /// No TLS arena borrow, collector, or reservation is reachable on success.
 /// Sampling retains the original runtime path so bytes are charged once and
 /// retain their runtime object type rather than being sampled as class births.
 #[inline(always)]
-fn try_inline_bump(size: usize, align: usize) -> *mut u8 {
+#[allow(dead_code)] // experiment B: the block bump is bypassed
+pub(super) fn try_inline_bump(size: usize, align: usize) -> *mut u8 {
     if size >= 16 * 1024 || align > 8 || !super::alloc_sample::runtime_bump_permitted() {
         return std::ptr::null_mut();
     }
@@ -55,6 +50,7 @@ fn try_inline_bump(size: usize, align: usize) -> *mut u8 {
 /// has room, so `arena_cell_alloc` would not reach its refill
 /// `gc_check_trigger`. A request past the block's end pays there instead.
 #[inline]
+#[allow(dead_code)] // experiment B: the block bump is bypassed
 pub(super) fn quantum_tripped(offset: usize, size: usize, limit: usize, bump_end: usize) -> bool {
     let next = offset.saturating_add(size).saturating_add(7) & !7;
     limit < bump_end && next > limit && next <= bump_end
@@ -62,6 +58,7 @@ pub(super) fn quantum_tripped(offset: usize, size: usize, limit: usize, bump_end
 
 #[cold]
 #[inline(never)]
+#[allow(dead_code)] // experiment B: the block bump is bypassed
 fn arena_alloc_slow(size: usize, align: usize) -> *mut u8 {
     #[cfg(test)]
     crate::test_support::bootstrap_test_thread();
@@ -141,34 +138,25 @@ fn arena_alloc_slow(size: usize, align: usize) -> *mut u8 {
 /// memory `arena_alloc_gc` would have handed back identically.
 #[inline(always)]
 pub(crate) fn arena_alloc_gc_no_collect(size: usize, align: usize, obj_type: u8) -> *mut u8 {
-    #[cfg(feature = "external-gc")]
-    if crate::gc::host_active() {
-        return std::ptr::null_mut();
-    }
+    #[cfg(test)]
+    crate::test_support::bootstrap_test_thread();
     let total = gc_padded_total_size(size, align);
     super::alloc_sample::note(total, obj_type);
-    // Old-gen birth walks page lists and can reserve — outside the contract.
     if crate::gc::is_large_object_total_size_for_type(total, obj_type) {
-        #[cfg(perry_gc_instruments)]
-        life_refused(total, obj_type);
         return std::ptr::null_mut();
     }
-    // The free-list arm of `arena_alloc_gc` cannot collect either, but nothing
-    // in the tree ever sets this latch, so serving it here would be untested
-    // code on a hot path. Refuse and let the caller take the rooted path.
-    if crate::gc::hot_arena_free_list_nonempty().get() {
-        #[cfg(perry_gc_instruments)]
-        life_refused(total, obj_type);
-        return std::ptr::null_mut();
-    }
-
-    let raw = arena_alloc_no_collect(total, align);
+    let finalize = hook_kind(obj_type);
+    // Null only where a collection is owed first (the nursery budget).
+    let raw = if total <= crate::pheap::MAX_SMALL_BYTES {
+        crate::pheap::try_alloc_small(crate::pheap::state_of(total, finalize))
+    } else if crate::pheap::young_due() {
+        std::ptr::null_mut()
+    } else {
+        crate::pheap::alloc_large(total, false, finalize)
+    };
     if raw.is_null() {
-        #[cfg(perry_gc_instruments)]
-        life_refused(total, obj_type);
-        return std::ptr::null_mut();
+        return raw;
     }
-
     unsafe { init_young_header(raw, total, obj_type) }
 }
 
@@ -180,6 +168,7 @@ pub(crate) fn arena_alloc_gc_no_collect(size: usize, align: usize, obj_type: u8)
 /// leaves every offset exactly where it was, so the caller's fallback through
 /// `arena_alloc` behaves as if this had never been called.
 #[inline(always)]
+#[allow(dead_code)] // experiment B: the block bump is bypassed
 fn arena_alloc_no_collect(size: usize, align: usize) -> *mut u8 {
     let raw = try_inline_bump(size, align);
     if !raw.is_null() {
@@ -193,6 +182,7 @@ fn arena_alloc_no_collect(size: usize, align: usize) -> *mut u8 {
 // allocation contract, accounting and sampling behavior on a refusal.
 #[cold]
 #[inline(never)]
+#[allow(dead_code)] // experiment B: the block bump is bypassed
 fn arena_alloc_no_collect_slow(size: usize, align: usize) -> *mut u8 {
     unsafe {
         let inline_ptr = crate::arena::hot_inline_state();
@@ -229,7 +219,9 @@ fn arena_alloc_no_collect_slow(size: usize, align: usize) -> *mut u8 {
 /// (`js_string_from_bytes_longlived`, `js_array_alloc_with_length_longlived`),
 /// not hot-path `new ClassName()` bump allocations.
 pub fn arena_alloc_longlived(size: usize, align: usize) -> *mut u8 {
-    LONGLIVED_ARENA.with(|a| unsafe { crate::arena::arena_cell_alloc(a.get(), size, align) })
+    // Experiment B: the longlived generation folds into old.
+    let _ = align;
+    crate::pheap::alloc_old((size + 7) & !7, false)
 }
 
 /// Allocate a GcHeader-prefixed object from the longlived arena (issue #179).
@@ -242,33 +234,8 @@ pub fn arena_alloc_longlived(size: usize, align: usize) -> *mut u8 {
 /// (the cache's root scanner keeps them marked), so there's nothing to
 /// re-add to the free list.
 pub fn arena_alloc_gc_longlived(size: usize, align: usize, obj_type: u8) -> *mut u8 {
-    #[cfg(feature = "external-gc")]
-    if let Some(payload) = crate::gc::host_allocate(size, align, obj_type) {
-        return payload;
-    }
-    use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_HEADER_SIZE};
-
-    // Same alignment-preservation rationale as `arena_alloc_gc`: pad
-    // `total` to a multiple of `max(align, 8)` so the next caller's
-    // bumped offset stays aligned. The codegen inline fast path
-    // assumes this invariant.
-    let pad = align.max(8);
-    let total = (GC_HEADER_SIZE + size + pad - 1) & !(pad - 1);
-    super::alloc_sample::note(total, obj_type);
-    let raw = arena_alloc_longlived(total, align);
-
-    unsafe {
-        let header = raw as *mut GcHeader;
-        (*header).obj_type = obj_type;
-        (*header).gc_flags = GC_FLAG_ARENA | crate::gc::gc_birth_extra_flags();
-        (*header)._reserved = 0;
-        (*header).size = crate::gc::gc_header_size_word(total);
-        crate::gc::gc_note_cycle_birth(header);
-    }
-    record_arena_object_start(raw as usize, obj_type);
-    #[cfg(perry_gc_instruments)]
-    super::alloc_sample::placed(raw, total, obj_type);
-    unsafe { raw.add(GC_HEADER_SIZE) }
+    super::alloc_sample::note(gc_padded_total_size(size, align), obj_type);
+    paged_old_birth(size, align, obj_type)
 }
 
 /// Allocate from the old-generation arena (gen-GC Phase B).
@@ -283,7 +250,8 @@ pub fn arena_alloc_gc_longlived(size: usize, align: usize, obj_type: u8) -> *mut
 /// touch) so codegen's hot bump-pointer loop on `new ClassName()`
 /// stays exclusively pinned to the nursery.
 pub fn arena_alloc_old(size: usize, align: usize) -> *mut u8 {
-    OLD_ARENA.with(|a| unsafe { crate::arena::arena_cell_alloc(a.get(), size, align) })
+    let _ = align;
+    crate::pheap::alloc_old((size + 7) & !7, false)
 }
 
 pub(crate) fn arena_alloc_old_excluding_pages(
@@ -315,20 +283,7 @@ pub(crate) fn arena_alloc_old_excluding_pages(
 /// for it, so an untenured old parent would lose its young children at the
 /// next minor whenever its page happened not to be dirty already.
 pub fn arena_alloc_gc_old(size: usize, align: usize, obj_type: u8) -> *mut u8 {
-    #[cfg(feature = "external-gc")]
-    if let Some(payload) = crate::gc::host_allocate(size, align, obj_type) {
-        return payload;
-    }
-    let user = arena_alloc_gc_old_registered(
-        size,
-        align,
-        obj_type,
-        |total| crate::gc::old_free_take(total, None),
-        |header, total| defer_old_object_page_registration(header, total),
-    );
-    #[cfg(perry_gc_instruments)]
-    life_old_birth(user, gc_padded_total_size(size, align), obj_type);
-    user
+    paged_old_birth(size, align, obj_type)
 }
 
 /// [`arena_alloc_gc_old`] for the copying minor's promotion of a live young
@@ -359,6 +314,7 @@ pub(crate) fn arena_alloc_gc_promoted(
 }
 
 #[inline(always)]
+#[allow(dead_code)] // experiment B: the block bump is bypassed
 fn arena_alloc_gc_old_registered(
     size: usize,
     align: usize,
@@ -410,37 +366,8 @@ fn arena_alloc_gc_old_registered(
 /// O1 collecting-holder class: old from birth, never selected for relocation.
 /// A full trace reclaims it through the same ordinary object sweeper.
 pub(crate) fn arena_alloc_gc_collecting_holder(size: usize, align: usize, obj_type: u8) -> *mut u8 {
-    #[cfg(feature = "external-gc")]
-    if let Some(payload) = crate::gc::host_allocate(size, align, obj_type) {
-        return payload;
-    }
-    use crate::gc::{GcHeader, GC_HEADER_SIZE};
-    let pad = align.max(8);
-    let total = (GC_HEADER_SIZE + size + pad - 1) & !(pad - 1);
-    let user = if let Some(user) = crate::gc::old_free_take_collecting_holder(total) {
-        OLD_ARENA.with(|a| unsafe { (&mut *a.get()).note_allocation(total, total >= 16 * 1024) });
-        user as *mut u8
-    } else {
-        OLD_ARENA.with(|a| unsafe {
-            super::block::arena_cell_alloc_collecting_holder(a.get(), total, align)
-                .add(GC_HEADER_SIZE)
-        })
-    };
-    unsafe {
-        let header = user.sub(GC_HEADER_SIZE).cast::<GcHeader>();
-        (*header).obj_type = obj_type;
-        (*header).gc_flags = crate::gc::GC_FLAG_ARENA
-            | crate::gc::GC_FLAG_TENURED
-            | crate::gc::gc_birth_extra_flags();
-        (*header)._reserved = 0;
-        (*header).size = crate::gc::gc_header_size_word(total);
-        crate::gc::gc_note_cycle_birth(header);
-        record_arena_object_start(header as usize, obj_type);
-        defer_old_object_page_registration(header as usize, total);
-    }
-    #[cfg(perry_gc_instruments)]
-    life_old_birth(user, total, obj_type);
-    user
+    // Old from birth and legal during a collection (`pheap::alloc_old`).
+    paged_old_birth(size, align, obj_type)
 }
 
 /// A runtime-metadata birth with no ECMAScript creation realm: a canonical
@@ -632,10 +559,6 @@ pub(crate) fn arena_alloc_gc_large_young_no_collect(
     align: usize,
     obj_type: u8,
 ) -> *mut u8 {
-    #[cfg(feature = "external-gc")]
-    if crate::gc::host_active() {
-        return std::ptr::null_mut();
-    }
     let total = gc_padded_total_size(size, align);
     if !crate::gc::is_large_object_total_size_for_type(total, obj_type)
         || !crate::gc::young_large_storage_admits(obj_type)
@@ -643,15 +566,11 @@ pub(crate) fn arena_alloc_gc_large_young_no_collect(
         return std::ptr::null_mut();
     }
     super::alloc_sample::note(total, obj_type);
-    let raw = super::young_large::allocate_no_collect(total, align);
-    if raw.is_null() {
-        #[cfg(perry_gc_instruments)]
-        life_refused(total, obj_type);
-        return raw;
+    if crate::pheap::young_due() {
+        return std::ptr::null_mut();
     }
-    let user = unsafe { init_young_header(raw, total, obj_type) };
-    crate::gc::allocation_pacing::arm_young_after_large_birth();
-    user
+    let raw = paged_young(total, hook_kind(obj_type));
+    unsafe { init_young_header(raw, total, obj_type) }
 }
 
 /// Allocate from arena with a GcHeader prepended.
@@ -666,19 +585,13 @@ pub(crate) fn arena_alloc_gc_large_young_no_collect(
 /// behind a cold branch.
 #[inline(always)]
 pub fn arena_alloc_gc(size: usize, align: usize, obj_type: u8) -> *mut u8 {
-    #[cfg(feature = "external-gc")]
-    if let Some(payload) = crate::gc::host_allocate(size, align, obj_type) {
-        return payload;
-    }
+    #[cfg(test)]
+    crate::test_support::bootstrap_test_thread();
     let total = gc_padded_total_size(size, align);
     super::alloc_sample::note(total, obj_type);
-    if !crate::gc::is_large_object_total_size_for_type(total, obj_type)
-        && !crate::gc::hot_arena_free_list_nonempty().get()
-    {
-        let raw = try_inline_bump(total, align);
-        if !raw.is_null() {
-            return unsafe { init_young_header(raw, total, obj_type) };
-        }
+    if total <= crate::pheap::MAX_SMALL_BYTES {
+        let raw = small_collecting(crate::pheap::state_of(total, hook_kind(obj_type)));
+        return unsafe { init_young_header(raw, total, obj_type) };
     }
     arena_alloc_gc_slow(size, align, obj_type, total)
 }
@@ -703,22 +616,15 @@ pub(crate) unsafe fn arena_alloc_gc_object_word_offering(
 ) -> *mut u8 {
     use crate::gc::GC_TYPE_OBJECT;
     let size = crate::object::header::meta_form_alloc_bytes(slots as usize);
-    #[cfg(feature = "external-gc")]
-    if crate::gc::host_active() {
-        let _offer = origin.as_ref().map(crate::gc::EntryWalkOrigin::enter);
-        return crate::gc::host_allocate(size, 8, GC_TYPE_OBJECT).unwrap();
-    }
     let total = gc_padded_total_size(size, 8);
     debug_assert_eq!(total, (*word >> 32) as usize);
     super::alloc_sample::note(total, GC_TYPE_OBJECT);
-    if !crate::gc::is_large_object_total_size_for_type(total, GC_TYPE_OBJECT)
-        && !crate::gc::hot_arena_free_list_nonempty().get()
-    {
-        let raw = try_inline_bump(total, 8);
-        if !raw.is_null() {
-            // Read only here: the large and slow arms never need the image.
-            return init_young_header_word(raw, *word, GC_TYPE_OBJECT);
-        }
+    if total <= crate::pheap::MAX_SMALL_BYTES {
+        #[cfg(test)]
+        crate::test_support::bootstrap_test_thread();
+        let raw = small_collecting(crate::pheap::state_of(total, hook_kind(GC_TYPE_OBJECT)));
+        // Read only here: the large arm never needs the image.
+        return init_young_header_word(raw, *word, GC_TYPE_OBJECT);
     }
     match origin {
         Some(origin) => arena_alloc_gc_slow_offering(size, total, origin),
@@ -740,17 +646,12 @@ pub(crate) unsafe fn arena_alloc_gc_object_word_offering(
 #[inline(always)]
 pub(crate) unsafe fn try_bump_young_object(image: u64) -> *mut u8 {
     use crate::gc::GC_TYPE_OBJECT;
-    #[cfg(feature = "external-gc")]
-    if crate::gc::host_active() {
-        return std::ptr::null_mut();
-    }
     let total = (image >> 32) as usize;
-    if crate::gc::is_large_object_total_size_for_type(total, GC_TYPE_OBJECT)
-        || crate::gc::hot_arena_free_list_nonempty().get()
-    {
+    if total > crate::pheap::MAX_SMALL_BYTES {
         return std::ptr::null_mut();
     }
-    let raw = try_inline_bump(total, 8);
+    let raw =
+        crate::pheap::try_alloc_small(crate::pheap::state_of(total, hook_kind(GC_TYPE_OBJECT)));
     if raw.is_null() {
         return raw;
     }
@@ -824,126 +725,18 @@ unsafe fn init_young_header_word(raw: *mut u8, idle_image: u64, obj_type: u8) ->
 fn arena_alloc_gc_slow(size: usize, align: usize, obj_type: u8, total: usize) -> *mut u8 {
     #[cfg(test)]
     crate::test_support::bootstrap_test_thread();
-    use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_HEADER_SIZE};
-
-    // Size chooses storage independently of age. A leaf or a container the
-    // young large space admits gets a dedicated block that stays young until
-    // a minor traces it, so a producer filling it births its children young
-    // too. Both existing cutoffs and the scoped JSON container exception stay
-    // put.
+    // Size chooses storage independently of age, as before: a large object of
+    // a kind the young large space does not admit is old from birth.
     if crate::gc::is_large_object_total_size_for_type(total, obj_type)
         && !crate::gc::json_wide_birth_permits(total, obj_type)
+        && !crate::gc::young_large_storage_admits(obj_type)
     {
-        if crate::gc::young_large_storage_admits(obj_type) {
-            let raw = super::young_large::allocate(total, align);
-            let user = unsafe { init_young_header(raw, total, obj_type) };
-            #[cfg(test)]
-            if YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED.with(std::cell::Cell::get) {
-                unsafe { super::MarkBits::of(raw as usize).clear(raw as usize) };
-            }
-            crate::gc::allocation_pacing::arm_young_after_large_birth();
-            return user;
-        }
         return arena_alloc_gc_old(size, align, obj_type);
     }
-
-    // Hot path: bump-allocate from the current arena block, skipping the
-    // free-list walk entirely. The free-list-nonempty `Cell` is a single
-    // unboxed load (no `RefCell::borrow_mut` cost) and is `false` for the
-    // first GC cycle of every benchmark — which is when allocation-heavy
-    // micro-benchmarks like object_create / binary_trees run their tight
-    // loops. Walking an empty Vec was costing ~10ns per alloc (borrow,
-    // iterate, drop) for nothing; this `Cell` check is ~1ns.
-    let reused = if crate::gc::hot_arena_free_list_nonempty().get() {
-        {
-            let mut fl = crate::gc::hot_arena_free_list().borrow_mut();
-            // Exact-fit only: a best-fit reuse into a larger slot would
-            // leave `GcHeader.size` equal to the SLOT size (set below),
-            // but the arena block walker steps by `size`, so a mismatch
-            // would either skip the padding and misalign the walk, or —
-            // if we kept the stale larger size — break the fixed-layout
-            // invariant `plausible_gc_header` relies on. Exact match
-            // makes both correct: `size == total`, and the walker steps
-            // to the next real object. Mirrors `arena_alloc_gc_old`'s
-            // `old_free_take`.
-            let mut found_idx = None;
-            for (idx, &(_, slot_size)) in fl.iter().enumerate() {
-                if slot_size == total {
-                    found_idx = Some(idx);
-                    break;
-                }
-            }
-            if let Some(idx) = found_idx {
-                let (ptr, _slot_size) = fl.swap_remove(idx);
-                if fl.is_empty() {
-                    crate::gc::hot_arena_free_list_nonempty().set(false);
-                }
-                Some(ptr)
-            } else {
-                None
-            }
-        }
-    } else {
-        None
-    };
-
-    if let Some(user_ptr) = reused {
-        crate::snap_census::birth_user(user_ptr as usize, total);
-        ARENA.with(|a| unsafe { (&mut *a.get()).note_allocation(total, total >= 16 * 1024) });
-        // Reusing a free-list slot: the GcHeader is already in place (before user_ptr)
-        // Just update it
-        unsafe {
-            let header = user_ptr.sub(GC_HEADER_SIZE) as *mut GcHeader;
-            (*header).obj_type = obj_type;
-            (*header).gc_flags = GC_FLAG_ARENA | crate::gc::gc_birth_extra_flags();
-            (*header)._reserved = 0;
-            (*header).size = total as u32;
-            crate::gc::gc_note_cycle_birth(header);
-        }
-        record_arena_object_start(user_ptr as usize - GC_HEADER_SIZE, obj_type);
-        #[cfg(perry_gc_instruments)]
-        super::alloc_sample::placed(
-            (user_ptr as usize - GC_HEADER_SIZE) as *mut u8,
-            total,
-            obj_type,
-        );
-        return user_ptr;
-    }
-
-    // Pad `total` up to a multiple of 8 so the arena's offset stays
-    // 8-aligned after each GC alloc. The codegen inline bump-allocator
-    // fast path in `crates/perry-codegen/src/lower_call.rs` reads the
-    // current offset, adds `total_size`, and stores back without
-    // re-aligning — its "every allocation is a multiple of 8"
-    // invariant is only valid if every `arena_alloc_gc` caller
-    // honors it. Strings (`StringHeader=20` bytes + N-byte payload)
-    // routinely allocate odd sizes, which left the offset misaligned
-    // for the next inline class allocation. Symptoms: `new World()`
-    // returned a misaligned user_ptr; `arena_walk_objects` (which
-    // walks at 8-aligned positions) skipped the World object;
-    // `build_valid_pointer_set` therefore never inserted World;
-    // `try_mark_value` rejected the World pointer found in the
-    // shadow stack; mark phase missed every reachable Map / Array
-    // hanging off World; sweep freed the archetype's componentData
-    // entries buffer; the next allocation reused that slab and the
-    // first componentData key drifted to a denormal (~1.086e-311),
-    // throwing "Component type 1 is not in this archetype" on the
-    // next query.
-    let raw = arena_alloc(total, align);
-
-    unsafe {
-        let header = raw as *mut GcHeader;
-        (*header).obj_type = obj_type;
-        (*header).gc_flags = GC_FLAG_ARENA | crate::gc::gc_birth_extra_flags();
-        (*header)._reserved = 0;
-        (*header).size = total as u32;
-        crate::gc::gc_note_cycle_birth(header);
-    }
-    record_arena_object_start(raw as usize, obj_type);
-    #[cfg(perry_gc_instruments)]
-    super::alloc_sample::placed(raw, total, obj_type);
-
-    unsafe { raw.add(GC_HEADER_SIZE) }
+    // A large birth is an allocation point of its own (as `young_large` was).
+    refill_trigger();
+    let raw = paged_young(total, hook_kind(obj_type));
+    unsafe { init_young_header(raw, total, obj_type) }
 }
 
 /// Allocate an object of known size from the arena
@@ -951,4 +744,70 @@ fn arena_alloc_gc_slow(size: usize, align: usize, obj_type: u8, total: usize) ->
 #[unsafe(no_mangle)]
 pub extern "C" fn js_arena_alloc(size: u32) -> *mut u8 {
     arena_alloc(size as usize, 8)
+}
+
+// ===== Experiment B: every arena cell is a page-heap cell (`crate::pheap`) =====
+
+/// Does a dead object of this kind owe per-object work (a finalize hook)?
+/// Such kinds live on FINALIZE pages (`pheap::state_of`).
+#[inline(always)]
+fn hook_kind(obj_type: u8) -> bool {
+    crate::gc::GC_TYPE_PER_OBJECT_SWEEP_BITS[(obj_type >> 3) as usize] >> (obj_type & 7) & 1 != 0
+}
+
+/// EXPERIMENT B STEP III: THE ALLOCATION-POINT TRIGGER. A collecting entry
+/// whose state needs a refill (and every large birth) asks main's trigger
+/// ladder first (`gc::gc_check_trigger`), as the block allocator did when a
+/// block was full. The ladder reads the page heap (`old_gen_in_use_bytes`).
+#[inline(always)]
+pub(super) fn small_collecting(id: usize) -> *mut u8 {
+    if crate::pheap::needs_refill(id) {
+        refill_trigger();
+    }
+    crate::pheap::alloc_small(id)
+}
+
+#[cold]
+#[inline(never)]
+fn refill_trigger() {
+    crate::pheap::trigger_asked();
+    crate::gc::gc_check_trigger();
+}
+
+/// A young cell of `total` bytes (header included, a multiple of 8),
+/// uninitialised: its header address. Never collects.
+#[inline(always)]
+fn paged_young(total: usize, finalize: bool) -> *mut u8 {
+    if total <= crate::pheap::MAX_SMALL_BYTES {
+        crate::pheap::alloc_small(crate::pheap::state_of(total, finalize))
+    } else {
+        crate::pheap::alloc_large(total, false, finalize)
+    }
+}
+
+/// A young cell of `size` bytes whose header the caller writes (generated
+/// births through the shared state, `arena_alloc`).
+#[inline(always)]
+pub(super) fn paged_raw(size: usize) -> *mut u8 {
+    paged_young((size + 7) & !7, false)
+}
+
+/// A cell that is old from birth, with its header (`ARENA | TENURED`): the
+/// payload address.
+fn paged_old_birth(size: usize, align: usize, obj_type: u8) -> *mut u8 {
+    use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_FLAG_TENURED, GC_HEADER_SIZE};
+    #[cfg(test)]
+    crate::test_support::bootstrap_test_thread();
+    let total = gc_padded_total_size(size, align);
+    let raw = crate::pheap::alloc_old(total, hook_kind(obj_type));
+    unsafe {
+        let header = raw as *mut GcHeader;
+        (*header).obj_type = obj_type;
+        (*header).gc_flags = GC_FLAG_ARENA | GC_FLAG_TENURED | crate::gc::gc_birth_extra_flags();
+        (*header)._reserved = 0;
+        (*header).size = crate::gc::gc_header_size_word(total);
+        crate::gc::gc_note_cycle_birth(header);
+        record_arena_object_start(raw as usize, obj_type);
+        raw.add(GC_HEADER_SIZE)
+    }
 }

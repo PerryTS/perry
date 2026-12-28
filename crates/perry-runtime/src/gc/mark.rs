@@ -55,10 +55,13 @@ pub(super) fn classifier_valid_object_start(addr: usize) -> bool {
         return false;
     }
     let header = unsafe { header_from_user_ptr(addr as *const u8) };
+    // EXPERIMENT B STEP III: a page-heap address is an object only at the
+    // start of an allocated cell (exact, from the page); a word that names a
+    // free cell or the inside of one is not marked.
     let arena_page = !matches!(
         crate::arena::classify_heap_generation(addr),
         crate::arena::HeapGeneration::Unknown
-    );
+    ) && (!crate::pheap::contains(addr) || crate::pheap::is_cell_start(addr - GC_HEADER_SIZE));
     if arena_page && unsafe { super::barrier::plausible_arena_user_ptr_header(header).is_some() } {
         return true;
     }
@@ -191,6 +194,27 @@ pub(super) fn enclosing_arena_objects(addrs: &[usize], out: &mut [usize]) {
     debug_assert!(addrs.windows(2).all(|pair| pair[0] < pair[1]));
     if addrs.is_empty() {
         return;
+    }
+    // EXPERIMENT B STEP III: every arena cell is a page-heap cell; the cell
+    // that holds a word is found from its page (`pheap::cell_of`), not by
+    // parsing a block. A free cell, a page header or an unwritten finalize
+    // cell resolves to no object.
+    for (i, &addr) in addrs.iter().enumerate() {
+        if !crate::pheap::contains(addr) {
+            continue;
+        }
+        let Some(cell) = crate::pheap::cell_of(addr) else {
+            continue;
+        };
+        let header = cell.header as *const GcHeader;
+        let user = cell.header as usize + GC_HEADER_SIZE;
+        let (total, obj_type) = unsafe { ((*header).size as usize, (*header).obj_type) };
+        if addr >= user
+            && addr < cell.header as usize + total.max(GC_HEADER_SIZE + 1)
+            && crate::gc::gc_type_is_arena_walkable(obj_type)
+        {
+            out[i] = user;
+        }
     }
     let mut cursor = crate::arena::ArenaObjectCursor::new(crate::arena::ArenaWalkOrder::Address);
     while let Some((_block_idx, data, offset, size)) = cursor.next_whole_block() {
@@ -729,6 +753,7 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
     sticky: Option<&mut StickyRememberedSet>,
 ) {
     unsafe {
+        crate::pheap::note_traced_cell();
         let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
         // #6228: a FORWARDED header (array growth installs PERMANENT
         // forwarding stubs — types.rs set_forwarding_address — so stale
@@ -750,6 +775,11 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
                     worklist.push(new_header);
                 }
             }
+            if minor_only {
+                // EXPERIMENT B STEP IV: a stub that is old after this young
+                // collection keeps its young target through the list.
+                super::pheap_cycle::repair_after_scan(header);
+            }
             return;
         }
         // C3b/C4 generational skip: in minor mode, an object
@@ -769,7 +799,13 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
             // hold pointers to young-gen children, and skipping their
             // fields without a write barrier on every store leaves those
             // children unmarked.
-            let is_old_arena = crate::arena::pointer_in_old_gen(user_ptr as usize);
+            // EXPERIMENT B STEP IV: a page-heap cell on this worklist was
+            // unmarked when the young collection reached it, so it was young
+            // (an old cell carries its mark and is never queued). If it has
+            // TENURED now, `pheap::set_mark` promoted it a moment ago and it
+            // owes its one scan. Only non-arena headers take main's test.
+            let paged = (*header).gc_flags & crate::gc::GC_FLAG_ARENA != 0;
+            let is_old_arena = !paged && crate::arena::pointer_in_old_gen(user_ptr as usize);
             let is_tenured = (*header).gc_flags & GC_FLAG_TENURED != 0;
             if is_tenured && is_old_arena {
                 return;
@@ -782,7 +818,39 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
         } else {
             trace_heap_rewrite_slots::<DIAGNOSTICS>(header, valid_ptrs, worklist);
         }
+        if minor_only {
+            // EXPERIMENT B STEP IV: promotion repair (see the callee).
+            super::pheap_cycle::repair_after_scan(header);
+        }
     }
+}
+
+/// EXPERIMENT B STEP IV: the user address a forwarding stub names, if
+/// `header` is one.
+pub(super) unsafe fn forwarded_user(header: *mut GcHeader) -> Option<usize> {
+    ((*header).gc_flags & GC_FLAG_FORWARDED != 0).then(|| forwarding_address(header) as usize)
+}
+
+/// EXPERIMENT B STEP IV: scan a remembered parent of a young collection with
+/// the mark loop itself (weak slots, ephemeron storage and handle observers
+/// keep their rules): every unmarked child is marked and pushed. A stub's
+/// one edge is its target.
+pub(super) unsafe fn trace_remembered_parent(
+    header: *mut GcHeader,
+    valid_ptrs: &ValidPointerSet,
+    worklist: &mut Vec<*mut GcHeader>,
+) {
+    if let Some(new_user) = forwarded_user(header) {
+        if new_user >= 0x1000 && valid_ptrs.contains(&new_user) {
+            let new_header = header_from_user_ptr(new_user as *const u8);
+            if !crate::gc::mark_state::is_marked(new_header) {
+                crate::gc::mark_state::set_marked(new_header);
+                worklist.push(new_header);
+            }
+        }
+        return;
+    }
+    trace_heap_rewrite_slots::<false>(header, valid_ptrs, worklist);
 }
 
 /// Trace from marked objects: follow references iteratively using a worklist.
@@ -1032,6 +1100,11 @@ pub(super) fn clear_marks() {
     crate::arena::arena_walk_objects(|header_ptr| {
         let header = header_ptr as *mut GcHeader;
         unsafe {
+            // EXPERIMENT B STEP III: a page-heap cell's mark is its page's
+            // bit; only a collection clears it (`pheap::begin_full`).
+            if (*header).gc_flags & GC_FLAG_ARENA != 0 {
+                return;
+            }
             crate::gc::mark_state::clear_marked(header);
         }
     });

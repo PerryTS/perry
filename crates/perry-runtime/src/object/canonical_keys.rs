@@ -1031,10 +1031,11 @@ impl Appended {
             Appended::Slot(value) if value.is_string() => value.as_string_ptr(),
             _ => return,
         };
-        if !key.is_null() && crate::arena::pointer_in_nursery(key as usize) {
-            let header = crate::gc::header_from_trusted_user_ptr(key.cast()).cast_mut();
-            (*header).gc_flags |= crate::gc::GC_FLAG_TENURED;
-        }
+        // EXPERIMENT B STEP III: no request. Nothing is evacuated, so there is
+        // no "first evacuation" to tenure at, and `GC_FLAG_TENURED` on a
+        // page-heap cell means exactly "old" (the store gate and the verifier
+        // read it so). The key ages in place like every other cell.
+        let _ = key;
     }
 
     /// The same slot, spelled with its text's ATOM when one exists — the one

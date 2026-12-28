@@ -243,7 +243,8 @@ pub(crate) use dead_owner::{died_in_this_minor, owner_is_dead_copied_minor_from_
 mod old_free;
 use old_free::*;
 pub(crate) use old_free::{
-    old_free_bytes, old_free_filter_range, old_free_take, old_free_take_collecting_holder,
+    old_free_bytes, old_free_filter_range, old_free_heap_bytes, old_free_note_unlisted, old_free_take,
+    old_free_take_collecting_holder,
     old_free_take_promoted,
 };
 mod tenuring;
@@ -309,6 +310,7 @@ mod native_stack_scan;
 /// mechanism is `arena/promote.rs`; this decides when to use it.
 mod promote_in_place;
 use promote_in_place::*;
+pub(crate) use promote_in_place::{exp_mip, exp_mip_pages, exp_mip_stat, exp_mip_verify};
 /// #10182: full collections paced by the bytes promoted since the last full.
 mod promoted_cohort;
 #[cfg(test)]
@@ -351,6 +353,9 @@ pub(crate) mod census;
 mod census_field_repr;
 mod heap_snapshot;
 mod heap_stats;
+mod pheap_cycle;
+mod noroots;
+pub(crate) use noroots::image_has_root_records;
 #[cfg(perry_gc_instruments)]
 pub(crate) mod life_why;
 mod regex_census;
@@ -360,11 +365,18 @@ pub(crate) use heap_snapshot::{gc_build_v8_heap_snapshot_json_with_format, HeapS
 pub(crate) use heap_stats::{heap_stats, memory_usage_external};
 
 pub fn gc_collect_minor() -> u64 {
+    // EXPERIMENT B STEP II: collection off.
+    if crate::pheap::collection_off() {
+        return 0;
+    }
     if defer_gc_request(DeferredGcRequest::DirectMinor) {
         return 0;
     }
-    gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct))
-        .emit_after_current()
+    // STEP VII-3, rule NP-5: the entry of a direct minor.
+    crate::pheap::scan::from_entry(|| {
+        gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct))
+    })
+    .emit_after_current()
 }
 
 /// Synchronous full collection for the default-off native payload acceptance census.
@@ -492,6 +504,27 @@ fn gc_collect_minor_with_trigger_inner(
     copying: CopyingFastPath,
     moves: FallbackMoves,
 ) -> GcCollectOutcome {
+    // EXPERIMENT B STEP II: every request is answered before it gets here.
+    // STEP VII-1, rule NP-2: the scan origin of this collection.
+    crate::pheap::scan::scan_origin!();
+    if crate::pheap::collection_off() {
+        crate::pheap::collector_only("gc_collect_minor_with_trigger_inner");
+    }
+    // EXPERIMENT B STEP III: THE ONE PLACE A MINOR REQUEST BECOMES A FULL
+    // COLLECTION. No young collection exists yet (step iv replaces this arm
+    // with the page heap's young collection); every minor, whatever asked for
+    // it, is the stop-the-world full on the page heap.
+    // EXPERIMENT B STEP IV: a minor request is the page heap's young
+    // collection, run by the non-moving minor cycle below
+    // (`GcCycleState::new_minor_fallback`). Two requests stay fulls: young
+    // collections switched off (`PHEAP_NO_YOUNG`), and a request whose malloc
+    // sweep is due, because a young collection never sweeps malloc objects
+    // (no old-to-malloc record exists; the page heap's list names parents of
+    // young CELLS).
+    if !crate::pheap::young_enabled() || oldgen::copied_minor_malloc_sweep_due(trigger.kind) {
+        let _ = (escalation, copying, moves);
+        return gc_collect_full_mark_sweep_with_trigger(trigger);
+    }
     if let Some(run) = diagnostic_hooks::MINOR_COLLECTION.get() {
         run(trigger, escalation, copying, moves)
     } else {
@@ -615,8 +648,9 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     // opens a budgeted cycle (`FallbackMoves::LowPause`); an imprecise point
     // still vetoes every move. The allowance is recorded in the cycle trace
     // and read back by the evacuation-policy tests.
-    let move_veto = evacuation_veto(moves == FallbackMoves::LowPause);
-    let evacuation_policy_allowed = move_veto.is_none();
+    let move_veto = evacuation_veto(moves == FallbackMoves::LowPause || exp_mip());
+    // EXPERIMENT B STEP IV: a page-heap cell never moves.
+    let evacuation_policy_allowed = move_veto.is_none() && !crate::pheap::full_only();
     let force_evacuation = evacuation_policy_allowed && gc_force_evacuate_enabled();
     // MARK_SEEDS persists across GC cycles. Clear before any try_mark
     // call so trace sees only this cycle's freshly-marked headers. Inside an
@@ -624,7 +658,12 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     if open_full.is_none() {
         clear_mark_seeds();
     }
-    let copying_outcome = match copying {
+    // EXPERIMENT B STEP IV: nothing is copied on the page heap; the copying
+    // minor and its eligibility preflight are not asked.
+    // A run-time word, not a constant (see `PERRY_PHEAP_COLLECTION_OFF`): a
+    // constant deletes the copying minor and the native stack scan from the
+    // archive and the GC effects seeds then match no node (build 9a).
+    let copying_outcome = if crate::pheap::full_only() { None } else { match copying {
         CopyingFastPath::Allowed => {
             #[cfg(perry_gc_instruments)]
             if DIAGNOSTICS {
@@ -654,7 +693,7 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
                 moves == FallbackMoves::LowPause,
             )
         }
-    };
+    } };
     if copying_outcome.is_none() && open_full.is_some() {
         // Rule (e): the copying minor declined, so the fallback runs, and it
         // never runs beside a full: hand the young space back, finish the full.
@@ -973,6 +1012,10 @@ fn gc_collect_inner() -> u64 {
 }
 
 fn gc_collect_inner_with_trigger(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
+    // EXPERIMENT B STEP II: every request is answered before it gets here.
+    if crate::pheap::collection_off() {
+        crate::pheap::collector_only("gc_collect_inner_with_trigger");
+    }
     // Issue #745: clear the per-cycle bytes-bump flag so the next
     // gc-suppressed parse can rebaseline the trigger again. Done at
     // the top so all entry points — full GC, minor GC, manual
@@ -992,6 +1035,12 @@ pub(crate) fn test_collect_synchronous_full_trace() {
 }
 
 fn gc_collect_full_mark_sweep_with_trigger(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
+    // EXPERIMENT B STEP II: every request is answered before it gets here.
+    // STEP VII-1, rule NP-2: the scan origin of this collection.
+    crate::pheap::scan::scan_origin!();
+    if crate::pheap::collection_off() {
+        crate::pheap::collector_only("gc_collect_full_mark_sweep_with_trigger");
+    }
     #[cfg(feature = "external-gc")]
     if let Some(outcome) = host_collect() {
         return outcome;
@@ -1079,7 +1128,8 @@ pub(crate) fn gc_try_emergency_reclaim() -> bool {
     // Make the emergency full return those mappings before the one retry.
     crate::arena::request_block_pool_drain();
     let _scan = roots::ManualGcScanGuard::force_full_scan(ConservativeScanSite::EmergencyReclaim);
-    let _ = gc_collect_emergency_full();
+    // STEP VII-3, rule NP-5: the entry of the emergency full (the allocator's frames lie above it).
+    let _ = crate::pheap::scan::from_entry(gc_collect_emergency_full);
     IN_EMERGENCY.with(|c| c.set(false));
     true
 }
@@ -1216,6 +1266,7 @@ pub fn gc_init() {
     #[cfg(feature = "alloc-census")]
     crate::alloc_census::alloc_census_init();
     crate::arena::alloc_sample::init_from_env();
+    crate::arena::layarea::init_from_env();
     // The runtime's own mutable root scanners are one link-time table
     // (`gc/runtime_root_table.rs`, in this function's former registration
     // order). Each install makes the table present up to the next conditional
@@ -1417,6 +1468,10 @@ pub unsafe extern "C" fn js_gc_init_with_layouts(
 /// See `emit_schedule_liveness_verdict`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_gc_release_current_thread_collection_side_allocations() {
+    crate::arena::layarea::report_at_exit();
+    #[cfg(target_os = "linux")]
+    crate::pheap::report_at_exit();
+    crate::arena::mip_report_at_exit();
     // A UI host that runs `main()` on its UI thread and keeps dispatching
     // callbacks there afterwards (Android) is not exiting: keep the thread's
     // loop and tapes, which those callbacks still use.

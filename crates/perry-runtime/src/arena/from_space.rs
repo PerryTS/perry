@@ -92,6 +92,15 @@ pub(crate) fn invalidate_sealed_young_bytes() {
 /// Bytes currently allocated in Eden plus the active survivor from-space.
 #[inline]
 pub(crate) fn copying_from_space_in_use_bytes() -> usize {
+    // EXPERIMENT B STEP IV: THE YOUNG OCCUPANCY. No Eden block exists on the
+    // page heap; what the nursery arms of the trigger ladder compare against
+    // main's cap is the bytes handed to the allocation states (and to young
+    // large runs) since the last collection. With young collections switched
+    // off the old-growth rule reads those bytes instead
+    // (`old_gen_in_use_bytes`), so the nursery arms read nothing.
+    if crate::pheap::ALL_CELLS_PAGED {
+        return if crate::pheap::young_enabled() { crate::pheap::young_bytes_since_gc() } else { 0 };
+    }
     let current_bytes = synced_current_eden_block_bytes();
     let generation = crate::gc::heap_generation::heap_generation();
     let cached = SEALED_YOUNG_BYTES.with(Cell::get);
@@ -115,6 +124,11 @@ pub(crate) fn copying_from_space_in_use_bytes() -> usize {
 /// an invalid cache) leaves through the cold walk.
 #[inline(always)]
 pub(crate) fn copying_from_space_in_use_bytes_and_leaf_free() -> (usize, bool) {
+    // EXPERIMENT B STEP IV: see `copying_from_space_in_use_bytes`. A young
+    // large run is counted in the same figure, so no leaf window applies.
+    if crate::pheap::ALL_CELLS_PAGED {
+        return (copying_from_space_in_use_bytes(), true);
+    }
     let current_bytes = synced_current_eden_block_bytes();
     let generation = crate::gc::heap_generation::heap_generation();
     let cached = SEALED_YOUNG_BYTES.with(Cell::get);
@@ -177,7 +191,7 @@ fn walk_and_store(generation: u64, current_bytes: usize) -> usize {
 
 /// The O(blocks) sum the cache stands in for. The source of truth.
 pub(crate) fn copying_from_space_in_use_bytes_walked() -> usize {
-    sync_inline_arena_state();
+    super::inline::sync_inline_arena_state_keep_areas();
     let eden = ARENA.with(|arena| {
         let arena = unsafe { &*arena.get() };
         arena

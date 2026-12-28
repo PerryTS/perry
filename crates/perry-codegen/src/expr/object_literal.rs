@@ -853,7 +853,7 @@ mod by_name_method_closure_tests {
         let releases: Vec<usize> = tail
             .lines()
             .enumerate()
-            .filter(|(_, l)| l.starts_with("store ptr addrspace(1) null, ptr %"))
+            .filter(|(_, l)| l.starts_with("%xnr.b") && l.ends_with("= bitcast double 0.0 to i64"))
             .map(|(i, _)| i)
             .collect();
         assert_eq!(

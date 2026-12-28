@@ -778,6 +778,19 @@ impl Drop for Arena {
             // an address in these blocks (see `arena::thread_exit`).
             super::thread_exit::release_freed_ranges(&ranges);
         }
+        if self.space == HeapSpace::NurseryEden {
+            // Experiment B: this thread's cells live in the page heap.
+            crate::pheap::for_each_cell(&mut |cell| unsafe {
+                thread_exit_cell(cell.header.cast())
+            });
+            for (start, end) in crate::pheap::mapped_ranges() {
+                crate::typedarray_hook_slots::invalidate_caches_in_range(start, end);
+            }
+            if !cfg!(test) {
+                super::thread_exit::release_freed_ranges(&crate::pheap::mapped_ranges());
+                crate::pheap::thread_exit();
+            }
+        }
         for block in &self.blocks {
             // Skip tombstoned slots (gen-GC Phase C4b-δ): C4b-δ
             // releases fully-idle nursery blocks through the pool/allocator
@@ -787,32 +800,7 @@ impl Drop for Arena {
             if block.data.is_null() {
                 continue;
             }
-            super::walk::for_each_block_header(block, |header| unsafe {
-                // Every kind with thread-exit work (byte cells, native-owning
-                // holders) has an id at or above the first holder id, so an
-                // ordinary object, array, string or closure leaves after one
-                // compare.
-                let kind = (*header).obj_type;
-                if kind < OWNED_HOLDER_KIND_FIRST {
-                    return;
-                }
-                crate::buffer::drop_owned_backing_at_thread_exit(header);
-                if kind > OWNED_HOLDER_KIND_LAST {
-                    return;
-                }
-                let user = header.cast::<u8>().add(crate::gc::GC_HEADER_SIZE);
-                match kind {
-                    crate::gc::GC_TYPE_SET_STORE => crate::set::finalize_owned_store(user, false),
-                    crate::gc::GC_TYPE_MAP_STORE => crate::map::finalize_owned_store(user, false),
-                    crate::gc::GC_TYPE_ASYNC_RESOURCE_STATE => {
-                        crate::async_hook_slots::resource_state::finalize(user.cast(), false)
-                    }
-                    crate::gc::GC_TYPE_ASYNC_SNAPSHOT => {
-                        crate::async_context::finalize_snapshot_holder(user.cast())
-                    }
-                    _ => {}
-                }
-            });
+            super::walk::for_each_block_header(block, |header| unsafe { thread_exit_cell(header) });
             // #11463: a typed-array cache hit must not survive reuse of this
             // block as another thread's nursery (e.g. a fresh Promise). This
             // only touches atomics, so it is safe during TLS destruction.
@@ -829,6 +817,37 @@ impl Drop for Arena {
                 }
             }
         }
+    }
+}
+
+/// The thread-exit work a cell owes (byte cells, native-owning holders).
+///
+/// # Safety
+/// `header` is the header of an initialised cell of the exiting thread.
+unsafe fn thread_exit_cell(header: *mut crate::gc::GcHeader) {
+    // Every kind with thread-exit work (byte cells, native-owning
+    // holders) has an id at or above the first holder id, so an
+    // ordinary object, array, string or closure leaves after one
+    // compare.
+    let kind = (*header).obj_type;
+    if kind < OWNED_HOLDER_KIND_FIRST {
+        return;
+    }
+    crate::buffer::drop_owned_backing_at_thread_exit(header);
+    if kind > OWNED_HOLDER_KIND_LAST {
+        return;
+    }
+    let user = header.cast::<u8>().add(crate::gc::GC_HEADER_SIZE);
+    match kind {
+        crate::gc::GC_TYPE_SET_STORE => crate::set::finalize_owned_store(user, false),
+        crate::gc::GC_TYPE_MAP_STORE => crate::map::finalize_owned_store(user, false),
+        crate::gc::GC_TYPE_ASYNC_RESOURCE_STATE => {
+            crate::async_hook_slots::resource_state::finalize(user.cast(), false)
+        }
+        crate::gc::GC_TYPE_ASYNC_SNAPSHOT => {
+            crate::async_context::finalize_snapshot_holder(user.cast())
+        }
+        _ => {}
     }
 }
 

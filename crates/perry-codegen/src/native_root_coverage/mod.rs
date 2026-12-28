@@ -93,14 +93,6 @@ use crate::{compile_module, AppMetadata, CompileOptions};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
-mod array_birth;
-mod derived_pointers;
-mod harness_self_tests;
-mod ic_fast_split;
-mod inline_birth;
-mod mechanics;
-mod specialized_calls;
-mod string_method_coercion;
 
 /// The two targets native roots ship on, one per object format and
 /// architecture. Pinned rather than host-derived — see the module docs.
@@ -387,7 +379,7 @@ pub(crate) fn console_log(args: Vec<Expr>) -> Stmt {
 ///
 /// The test-only pin isolates shared platform-rooting fixture state.
 pub(crate) fn native_ir(module: &Module, target: &str, is_entry: bool) -> String {
-    let _pin = NativeRootsPin::native();
+    let _pin = NativeRootsPin::scan();
     let bytes = compile_module(module, ir_opts(target, is_entry))
         .unwrap_or_else(|e| panic!("codegen failed for {}: {e}", module.name));
     String::from_utf8(bytes).expect("LLVM IR should be UTF-8")
@@ -412,171 +404,6 @@ pub(crate) fn function_slice<'a>(ir: &'a str, name: &str) -> &'a str {
     &ir[start..end]
 }
 
-/// Root slots codegen ASKED for in this function: allocas it retyped to
-/// `ptr addrspace(1)` so RS4GC will treat their contents as GC references.
-pub(crate) fn root_allocas(fn_ir: &str) -> usize {
-    fn_ir.matches("alloca ptr addrspace(1)").count()
-}
-
-/// Entry-block slots codegen left as plain scalars — a local it decided can
-/// never hold a collectable value.
-pub(crate) fn scalar_allocas(fn_ir: &str) -> usize {
-    fn_ir.matches("= alloca double").count() + fn_ir.matches("= alloca i64").count()
-}
-
-// ---------------------------------------------------------------------------
-// Post-RS4GC IR: safepoints and their live sets
-// ---------------------------------------------------------------------------
-
-/// One `gc.statepoint`: the call it wraps, and the GC values LLVM recorded as
-/// live across it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Statepoint {
-    /// Direct callee name (no `@`), or `<indirect>`.
-    pub callee: String,
-    /// SSA registers in the `"gc-live"` bundle, in printed order.
-    pub live: Vec<String>,
-}
-
-/// Every safepoint in one function, in program order.
-#[derive(Debug, Clone)]
-pub(crate) struct Statepoints {
-    function: String,
-    points: Vec<Statepoint>,
-}
-
-impl Statepoints {
-    pub fn len(&self) -> usize {
-        self.points.len()
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &Statepoint> {
-        self.points.iter()
-    }
-
-    /// Every safepoint whose callee is `callee`.
-    ///
-    /// **Panics when there are none.** That is the point: a mechanic asserted
-    /// about "the safepoint at `js_object_alloc`" must not quietly become a
-    /// claim about the empty set because the call was inlined, renamed, or
-    /// classified `gc-leaf-function`.
-    pub fn at(&self, callee: &str) -> Vec<&Statepoint> {
-        let hits: Vec<&Statepoint> = self
-            .points
-            .iter()
-            .filter(|sp| sp.callee == callee)
-            .collect();
-        assert!(
-            !hits.is_empty(),
-            "no `{callee}` safepoint in @{} — this assertion has no subject. \
-             Safepoints present: {:?}",
-            self.function,
-            self.points.iter().map(|sp| &sp.callee).collect::<Vec<_>>()
-        );
-        hits
-    }
-}
-
-/// Run the production statepoint rewrite over `ir` and read back every
-/// safepoint in `function`.
-pub(crate) fn statepoints_of(ir: &str, target: &str, function: &str) -> Statepoints {
-    let rewritten = crate::inprocess::statepoint_rewritten_ir(ir, target, "native_root_coverage")
-        .unwrap_or_else(|e| panic!("statepoint rewrite failed for {target}: {e:#}"));
-    let body = function_slice(&rewritten, function);
-    let points = body
-        .lines()
-        .filter(|line| line.contains("llvm.experimental.gc.statepoint"))
-        .map(parse_statepoint)
-        .collect();
-    Statepoints {
-        function: function.to_string(),
-        points,
-    }
-}
-
-/// Parse one printed `gc.statepoint` call/invoke line.
-///
-/// Two facts about LLVM's printer make this a line-at-a-time job: it prints one
-/// instruction per line, and it prints the live set as a `"gc-live"` operand
-/// bundle after the argument list.
-///
-/// The callee is the operand after the `elementtype(...)` attribute, and
-/// finding it needs paren MATCHING, not a substring search — the statepoint
-/// intrinsic's own signature `(i64, i32, ptr, i32, i32, ...)` and the wrapped
-/// callee's type `elementtype(i64 (i32))` both contain `) @`, and the first one
-/// belongs to `@llvm.experimental.gc.statepoint.p0`. Reading that as the callee
-/// makes every safepoint in every function look identical, which is exactly how
-/// [`Statepoints::at`] would then find no subject anywhere — the self-test
-/// `the_statepoint_parser_reads_callee_and_live_set` is what caught it.
-fn parse_statepoint(line: &str) -> Statepoint {
-    let callee = callee_after_elementtype(line).unwrap_or_else(|| "<indirect>".to_string());
-
-    let live = match group_after(line, "\"gc-live\"(") {
-        None => Vec::new(),
-        Some(operands) => operands
-            .split(',')
-            .filter_map(|operand| {
-                operand
-                    .trim()
-                    .rsplit_once(' ')
-                    .map(|(_, reg)| reg.trim().to_string())
-            })
-            .filter(|reg| reg.starts_with('%'))
-            .collect(),
-    };
-
-    Statepoint { callee, live }
-}
-
-/// The contents of the parenthesised group opened by `marker`, honouring
-/// nesting.
-///
-/// The nesting is not hypothetical and reading to the first `)` is not a near
-/// miss: **every operand of a live set is spelled `ptr addrspace(1) %r`**, so a
-/// first-paren scan truncates the list to `"ptr addrspace(1"`, drops it for
-/// having no `%`, and reports an EMPTY LIVE SET for every statepoint in every
-/// program. Half this module's assertions are "nothing is live here"; all of
-/// them would have passed. `the_statepoint_parser_reads_callee_and_live_set` is
-/// what caught it.
-fn group_after<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
-    let open = line.find(marker)? + marker.len();
-    let rest = &line[open..];
-    let mut depth = 1usize;
-    let close = rest.char_indices().find_map(|(index, ch)| match ch {
-        '(' => {
-            depth += 1;
-            None
-        }
-        ')' => {
-            depth -= 1;
-            (depth == 0).then_some(index)
-        }
-        _ => None,
-    })?;
-    Some(&rest[..close])
-}
-
-/// The `@name` immediately after the balanced `elementtype(…)` attribute, or
-/// `None` for an indirect callee (a `%reg` there instead).
-fn callee_after_elementtype(line: &str) -> Option<String> {
-    let group = group_after(line, "elementtype(")?;
-    let after =
-        line[line.find("elementtype(")? + "elementtype(".len() + group.len() + 1..].trim_start();
-    // LLVM quotes names containing the specialized-entry separator `$`.
-    let after_at = after.strip_prefix('@')?;
-    let name: String = after_at
-        .strip_prefix('"')
-        .unwrap_or(after_at)
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '$'))
-        .collect();
-    (!name.is_empty()).then_some(name)
-}
-
-// ---------------------------------------------------------------------------
-// The emitted stack map
-// ---------------------------------------------------------------------------
-
 /// Emit `ir` as assembly for `target`, through the production emission path.
 ///
 /// `-O0` on purpose. The claim under test is about the root SET, and at `-O3`
@@ -598,38 +425,4 @@ pub(crate) fn assembly_for(ir: &str, target: &str) -> String {
     .map(crate::inprocess::single_piece)
     .unwrap_or_else(|e| panic!("assembly emission failed for {target}: {e:#}"));
     String::from_utf8(bytes).expect("assembler text should be UTF-8")
-}
-
-/// Per-safepoint root lists for `symbol` from the compact map the binary ships.
-///
-/// **Panics if the function is absent from the map.** A missing function and a
-/// function with no roots are the two answers this whole module exists to tell
-/// apart.
-pub(crate) fn map_records_for(asm: &str, target: &str, symbol: &str) -> Vec<Vec<(u16, i32)>> {
-    let functions = crate::gc_map::decode_stack_map_roots(asm, target)
-        .unwrap_or_else(|e| panic!("stack map for {target} did not decode: {e}"));
-    // Mach-O prefixes global symbols with `_`; ELF does not.
-    let underscored = format!("_{symbol}");
-    functions
-        .iter()
-        .find(|(name, _)| name == symbol || name == &underscored)
-        .map(|(_, records)| records.clone())
-        .unwrap_or_else(|| {
-            panic!(
-                "`{symbol}` has no stack-map entry for {target} — the collector \
-                 would find no roots in it at all. Functions in the map: {:?}",
-                functions.iter().map(|(n, _)| n).collect::<Vec<_>>()
-            )
-        })
-}
-
-/// The most roots any one safepoint of `symbol` records.
-pub(crate) fn map_max_roots(asm: &str, target: &str, symbol: &str) -> usize {
-    let records = map_records_for(asm, target, symbol);
-    assert!(
-        !records.is_empty(),
-        "`{symbol}` is in the {target} stack map with zero safepoints — nothing \
-         was measured"
-    );
-    records.iter().map(|r| r.len()).max().unwrap_or(0)
 }

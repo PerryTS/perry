@@ -291,7 +291,7 @@ pub(in crate::gc) fn stack_maps_initialized() -> bool {
 /// answer is cached because it cannot change for a process once its images are
 /// loaded. An inspection error answers `true`, so an unreadable loader makes
 /// the assert stricter rather than weaker.
-fn image_has_stack_map_sections() -> bool {
+pub(crate) fn image_has_stack_map_sections() -> bool {
     static CACHED: OnceLock<bool> = OnceLock::new();
     *crate::once_init::get_or_init(&CACHED, || {
         loaded_stack_map_sections()
@@ -1835,6 +1835,8 @@ use fp_chain as fast_walk;
 /// The walk `Fast` mode runs before (if it fails closed) the system unwinder.
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 use frame_walk as fast_walk;
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+pub(in crate::gc) use frame_walk::{diag_frames, diag_function_slots};
 
 // The compact-map decoder. Its own file because this one is close to the
 // 2000-line cap; the re-export is named rather than a glob because a glob does

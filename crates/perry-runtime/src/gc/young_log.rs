@@ -203,7 +203,7 @@ pub(crate) fn addr_is_minor_relevant(addr: usize) -> bool {
         | HeapSpace::Survivor1
         | HeapSpace::Longlived
         | HeapSpace::PromotedYoung => true,
-        HeapSpace::Unknown => {
+        HeapSpace::Unknown | HeapSpace::Paged => {
             addr > GC_HEADER_SIZE
                 && super::malloc::gc_malloc_header_is_tracked(
                     (addr - GC_HEADER_SIZE) as *const super::GcHeader,
@@ -230,7 +230,7 @@ pub(crate) fn addr_is_minor_collectible(addr: usize) -> bool {
         | HeapSpace::Survivor1
         | HeapSpace::PromotedYoung => true,
         HeapSpace::Old | HeapSpace::Longlived => false,
-        HeapSpace::Unknown => {
+        HeapSpace::Unknown | HeapSpace::Paged => {
             addr > GC_HEADER_SIZE
                 && super::malloc::gc_malloc_header_is_tracked(
                     (addr - GC_HEADER_SIZE) as *const super::GcHeader,

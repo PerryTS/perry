@@ -43,6 +43,7 @@ pub(crate) use young_large::{
 mod region;
 pub(crate) use construction::ConstructionBatch;
 mod inline;
+pub(crate) mod layarea;
 mod page_meta;
 pub(crate) use page_meta::GENERATION_PAGE_SIZE;
 mod pinned;
@@ -141,6 +142,10 @@ pub(crate) use page_meta::page_meta_census;
 pub(crate) use region::contains as region_contains;
 #[cfg(target_os = "linux")]
 pub(crate) use region::reservation::classify as region_classify;
+#[cfg(target_os = "linux")]
+pub(crate) use region::reservation::cell_extent_end as region_cell_extent_end;
+#[cfg(target_os = "linux")]
+pub(crate) use region::reservation::{map_paged, paged_span, unmap_paged};
 pub(crate) use stats::arena_free_list_bytes;
 pub(crate) use walk::arena_space_census;
 
@@ -206,7 +211,8 @@ pub use reset::{arena_reset_all_blocks_to_zero, arena_reset_empty_blocks};
 #[cfg(debug_assertions)]
 pub(crate) use promote::young_in_use_bytes_after_retag;
 pub(crate) use promote::{
-    finish_in_place_promotion, retag_young_for_in_place_promotion, undo_in_place_promotion_retag,
+    finish_in_place_promotion, mip_report_at_exit, mip_verify_note,
+    retag_young_for_in_place_promotion, undo_in_place_promotion_retag,
     InPlacePromotion, InPlacePromotionStats, PromotionLiveness,
 };
 

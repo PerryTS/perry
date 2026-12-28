@@ -170,6 +170,7 @@ pub(in crate::gc) fn moving_defer_within_slack(
 /// depth, active budgeted cycle), true otherwise, including when it was handled
 /// and nothing was due. A blocked safepoint consumes no schedule slot, so the
 /// caller must not charge it a pacing stride either.
+#[inline(never)]
 pub(crate) fn gc_safepoint_moving_minor() -> bool {
     gc_safepoint_moving_minor_for(safepoint_due_trigger)
 }
@@ -222,7 +223,8 @@ fn gc_safepoint_moving_minor_for(due: impl FnOnce() -> Option<BudgetedGcTrigger>
     if super::host_active() {
         return super::external::host_precise_safepoint();
     }
-    let handled = gc_safepoint_moving_minor_collect(due);
+    // STEP VII-3, rule NP-5: the entry of a safepoint collection (poll, microtask and event-loop boundary).
+    let handled = crate::pheap::scan::from_entry(|| gc_safepoint_moving_minor_collect(due));
     // The releases collections queued (`native_handle::finalize_native_handle_for_gc`)
     // run here, after this safepoint's own collection: on the owning thread,
     // outside every collection. The host arm above drains at the same point
@@ -534,6 +536,12 @@ pub(crate) fn arm_precise_safepoint() {
 /// transitions move it, so the count is threads-with-a-deferral rather than
 /// deferral-events.
 pub(crate) fn set_safepoint_pending(pending: bool) {
+    // EXPERIMENT B STEP II: collection off (see `pheap::collection_off`). A
+    // deferral that no poll can ever drain would leave the back-edge poll
+    // armed for the rest of the run (every iteration takes the armed call).
+    if pending && crate::pheap::collection_off() {
+        return;
+    }
     GC_SAFEPOINT_PENDING.with(|flag| {
         if flag.get() == pending {
             return;

@@ -308,7 +308,6 @@ pub fn run(
         typed_feedback_profile: None,
         typed_feedback_sites: None,
         opt_report: None,
-        statepoint_report: None,
         emit_attest: false,
         emit_sandbox: false,
         lockdown: false,

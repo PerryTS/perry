@@ -92,10 +92,6 @@ fn compile(dir: &std::path::Path, spill_threshold: &str) -> (PathBuf, String) {
         .into_iter()
         .map(|path| std::fs::read_to_string(path).unwrap())
         .collect::<String>();
-    assert!(
-        text.contains("gc \"statepoint-example\""),
-        "native rooting must be visible in saved IR"
-    );
     for call in [
         "call ptr @js_shadow_frame_enter",
         "call i64 @js_shadow_frame_push",

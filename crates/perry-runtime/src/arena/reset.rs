@@ -38,6 +38,7 @@ pub fn arena_reset_all_blocks_to_zero() {
         crate::gc::ARENA_FREE_LIST.with(|fl| fl.borrow_mut().clear());
         crate::gc::ARENA_FREE_LIST_NONEMPTY.with(|c| c.set(false));
         // Resync inline state to the bump block (offset 0, full size).
+        super::layarea::epoch_end();
         INLINE_STATE.with(|s| {
             let inline = &mut *s.get();
             if !inline.data.is_null() {
@@ -253,6 +254,7 @@ pub(crate) fn copying_reset_from_spaces_and_flip() -> ArenaResetStats {
         point_eden_at_first_mapped_block(arena);
         crate::gc::ARENA_FREE_LIST.with(|fl| fl.borrow_mut().clear());
         crate::gc::ARENA_FREE_LIST_NONEMPTY.with(|c| c.set(false));
+        super::layarea::epoch_end();
         INLINE_STATE.with(|s| {
             let inline = &mut *s.get();
             if !inline.data.is_null() {
@@ -632,6 +634,7 @@ pub fn arena_reset_empty_blocks(block_has_live: &[bool]) -> ArenaResetStats {
                 arena.set_current(new_current);
             }
             let _ = (n_live, n_total);
+            super::layarea::epoch_end();
             INLINE_STATE.with(|s| {
                 let inline = &mut *s.get();
                 if !inline.data.is_null() {
@@ -953,6 +956,7 @@ impl ArenaResetEmptyBlocksState {
             {
                 arena.set_current(new_current);
             }
+            super::layarea::epoch_end();
             INLINE_STATE.with(|s| {
                 let inline = &mut *s.get();
                 if !inline.data.is_null() {

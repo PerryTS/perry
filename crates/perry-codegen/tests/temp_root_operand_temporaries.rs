@@ -1092,7 +1092,7 @@ fn wtf8_literal_operand_is_rooted_under_shadow_lowering() {
 /// The native-roots arm of the WTF-8 test above; see its doc comment.
 #[test]
 fn wtf8_literal_operand_is_re_derived_under_native_lowering() {
-    let _pin = NativeRootsPin::native();
+    let _pin = NativeRootsPin::scan();
     let ir = wtf8_operand_ir();
     let f = init_ir(&ir);
 

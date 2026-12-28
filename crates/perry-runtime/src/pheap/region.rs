@@ -1,0 +1,428 @@
+//! Region: 2 MiB of 512 pages; page 0 is the region header.
+//!
+//! ```text
+//! 0    u64      magic | owner
+//! 8    u8[512]  page kind: 0 free, 1 small, 2 large head, 3 large tail, 4 header
+//! 520  u16[512] head page of a large tail page
+//! 1544 u64[8]   touched: small page allocated into since the last collection
+//! 1608 u64[8]   small page holds a survivor (age set, mark clear)
+//! 1672 u64[8]   dirty: page of a remembered large run that may hold a young reference
+//! 1736 u64[8]   finalize: small page of kinds with a finalize hook
+//! 1800 u32 free pages, u32 small pages, u32 large pages
+//! ```
+//! A large run of more than 511 pages has a mapping of its own that spans
+//! several regions; only its first region has a header, and the run starts at
+//! page 1 of it.
+
+use super::Heap;
+use super::classes::PAGE;
+use super::page::Page;
+
+pub const REGION: usize = 2 << 20;
+pub const PAGES: usize = REGION / PAGE;
+
+pub const K_FREE: u8 = 0;
+pub const K_SMALL: u8 = 1;
+pub const K_LHEAD: u8 = 2;
+pub const K_LTAIL: u8 = 3;
+pub const K_HEADER: u8 = 4;
+/// STEP IX, `PHEAP_POISON`: a freed page that is never used again; its memory is inaccessible.
+pub const K_QUAR: u8 = 5;
+
+const OFF_KIND: usize = 8;
+const OFF_HEAD: usize = 520;
+pub const TOUCHED: usize = 1544;
+pub const SURVIVOR: usize = 1608;
+pub const DIRTY: usize = 1672;
+pub const FINALIZE: usize = 1736;
+const OFF_COUNTS: usize = 1800;
+pub const C_FREE: usize = 0;
+pub const C_SMALL: usize = 1;
+pub const C_LARGE: usize = 2;
+/// Step v: 1 while the region's pages have been returned to the system
+/// (`Heap::return_surplus`) and none was claimed since.
+pub const C_RETURNED: usize = 3;
+const _: () = assert!(OFF_COUNTS + 16 <= PAGE);
+unsafe extern "C" {
+    fn madvise(addr: *mut core::ffi::c_void, len: usize, advice: i32) -> i32;
+}
+/// `MADV_DONTNEED` (Linux).
+const MADV_DONTNEED: i32 = 4;
+/// `MADV_FREE` (Linux): the lazy form, test variant `PHEAP_RETURN=lazy` only.
+const MADV_FREE: i32 = 8;
+const _: () = assert!(OFF_COUNTS + 12 <= PAGE && OFF_HEAD == OFF_KIND + PAGES);
+const _: () = assert!(TOUCHED == OFF_HEAD + 2 * PAGES && OFF_COUNTS == FINALIZE + 64);
+
+const MAGIC: u64 = 0x5048 << 48;
+const OWNER_MASK: u64 = (1 << 48) - 1;
+
+/// One mapping of the heap: `n` regions starting at `base`. `n > 1` only for
+/// a large run that does not fit one region.
+#[derive(Clone, Copy, Debug)]
+pub struct Span {
+    pub base: usize,
+    pub n: usize,
+}
+
+/// Where an address of the heap lies.
+pub enum Loc {
+    Small(Page),
+    /// First page of the large run.
+    Large(usize),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Region(pub usize);
+
+impl Region {
+    #[inline]
+    pub fn of(addr: usize) -> Region {
+        Region(addr & !(REGION - 1))
+    }
+    #[inline]
+    pub fn page_index(addr: usize) -> usize {
+        (addr & (REGION - 1)) / PAGE
+    }
+    #[inline]
+    pub fn page_addr(self, p: usize) -> usize {
+        self.0 + p * PAGE
+    }
+    #[inline]
+    pub fn magic(self) -> u64 {
+        unsafe { *(self.0 as *const u64) }
+    }
+    #[inline]
+    pub fn kind(self, p: usize) -> u8 {
+        unsafe { *((self.0 + OFF_KIND + p) as *const u8) }
+    }
+    #[inline]
+    pub fn set_kind(self, p: usize, k: u8) {
+        unsafe { *((self.0 + OFF_KIND + p) as *mut u8) = k }
+    }
+    #[inline]
+    pub fn head(self, p: usize) -> usize {
+        unsafe { *((self.0 + OFF_HEAD + 2 * p) as *const u16) as usize }
+    }
+    #[inline]
+    pub fn set_head(self, p: usize, h: usize) {
+        unsafe { *((self.0 + OFF_HEAD + 2 * p) as *mut u16) = h as u16 }
+    }
+    /// Word `w` of the page bitmap at offset `map`.
+    #[inline]
+    pub fn word(self, map: usize, w: usize) -> *mut u64 {
+        (self.0 + map + 8 * w) as *mut u64
+    }
+    #[inline]
+    pub fn test(self, map: usize, p: usize) -> bool {
+        unsafe { *self.word(map, p >> 6) & (1u64 << (p & 63)) != 0 }
+    }
+    #[inline]
+    pub fn set(self, map: usize, p: usize) {
+        unsafe { *self.word(map, p >> 6) |= 1u64 << (p & 63) }
+    }
+    #[inline]
+    pub fn clear(self, map: usize, p: usize) {
+        unsafe { *self.word(map, p >> 6) &= !(1u64 << (p & 63)) }
+    }
+    #[inline]
+    pub fn count(self, which: usize) -> *mut u32 {
+        (self.0 + OFF_COUNTS + 4 * which) as *mut u32
+    }
+    #[inline]
+    pub fn free(self) -> usize {
+        unsafe { *self.count(C_FREE) as usize }
+    }
+}
+
+/// Map `n` regions of zeroed memory, aligned to a region.
+///
+/// The only place the heap obtains address space. Step ii redirects this to
+/// the runtime's reservation (`arena::region::map`) and publishes the
+/// descriptor there.
+pub fn map(n: usize) -> usize {
+    super::heap().map_calls += 1;
+    crate::gc::trigger_watermark::retire_trigger_watermark(); // the mapped bytes moved
+    let base = crate::arena::map_paged(n);
+    assert!(base != 0, "pheap: heap exhausted (the reservation has no room for {n} more region(s))");
+    base
+}
+
+/// Counterpart of [`map`].
+pub fn unmap(base: usize, n: usize) {
+    super::heap().unmap_calls += 1;
+    crate::gc::trigger_watermark::retire_trigger_watermark();
+    crate::arena::unmap_paged(base, n);
+}
+
+impl Heap {
+    /// The mapping that holds `addr`, if this thread's heap owns it.
+    ///
+    /// Step ii answers this from the reservation's descriptor.
+    #[inline]
+    pub fn span_of(&self, addr: usize) -> Option<Span> {
+        let (base, n) = crate::arena::paged_span(addr)?;
+        debug_assert!(self.owner_matches(Region(base)));
+        Some(Span { base, n })
+    }
+
+    /// The small page or large run that holds `addr`.
+    pub fn locate(&self, addr: usize) -> Option<Loc> {
+        let s = self.span_of(addr)?;
+        if addr - s.base >= REGION {
+            return Some(Loc::Large(s.base + PAGE));
+        }
+        let r = Region(s.base);
+        let p = Region::page_index(addr);
+        match r.kind(p) {
+            K_SMALL => Some(Loc::Small(Page::of(addr))),
+            K_LHEAD => Some(Loc::Large(addr & !(PAGE - 1))),
+            K_LTAIL => Some(Loc::Large(r.page_addr(r.head(p)))),
+            _ => None,
+        }
+    }
+
+    fn insert_span(&mut self, base: usize, n: usize) -> Region {
+        let r = Region(base);
+        unsafe {
+            *(base as *mut u64) = MAGIC | (self as *mut Heap as u64 & OWNER_MASK);
+        }
+        r.set_kind(0, K_HEADER);
+        let i = self.regions.partition_point(|s| s.base < base);
+        self.regions.insert(i, Span { base, n });
+        self.committed += n * REGION;
+        r
+    }
+
+    pub fn owner_matches(&self, r: Region) -> bool {
+        r.magic() == MAGIC | (self as *const Heap as u64 & OWNER_MASK)
+    }
+
+    fn add_region(&mut self) -> Region {
+        let base = map(1);
+        let r = self.insert_span(base, 1);
+        unsafe { *r.count(C_FREE) = (PAGES - 1) as u32 };
+        self.pool_hint = self.pool_hint.min(base + PAGE);
+        r
+    }
+
+    /// Lowest free page of the mapped regions, claimed as a small page.
+    pub fn take_free_page(&mut self) -> Option<usize> {
+        let hint = self.pool_hint;
+        let mut i = self.regions.partition_point(|s| s.base + REGION <= hint);
+        while i < self.regions.len() {
+            let s = self.regions[i];
+            let r = Region(s.base);
+            if s.n == 1 && r.free() > 0 {
+                let from = if hint > s.base { Region::page_index(hint) } else { 1 };
+                // EXPERIMENT B STEP V-B: 8 kind bytes at a time (K_FREE = 0: the
+                // lowest zero byte of an aligned word).
+                let mut p = from.max(1);
+                while p < PAGES {
+                    if p % 8 == 0 {
+                        let w = unsafe { *((r.0 + OFF_KIND + p) as *const u64) };
+                        let z = w.wrapping_sub(0x0101_0101_0101_0101) & !w & 0x8080_8080_8080_8080;
+                        if z == 0 {
+                            p += 8;
+                            continue;
+                        }
+                        p += (z.trailing_zeros() / 8) as usize;
+                    } else if r.kind(p) != K_FREE {
+                        p += 1;
+                        continue;
+                    }
+                    {
+                        r.set_kind(p, K_SMALL);
+                        unsafe {
+                            *r.count(C_FREE) -= 1;
+                            *r.count(C_SMALL) += 1;
+                            *r.count(C_RETURNED) = 0;
+                        }
+                        let a = r.page_addr(p);
+                        self.pool_hint = a + PAGE;
+                        self.pool_taken += 1;
+                        return Some(a);
+                    }
+                }
+            }
+            i += 1;
+        }
+        self.pool_hint = usize::MAX;
+        None
+    }
+
+    /// As [`Heap::take_free_page`], mapping a new region when none is free.
+    pub fn take_page_growing(&mut self) -> usize {
+        if let Some(a) = self.take_free_page() {
+            return a;
+        }
+        self.add_region();
+        self.take_free_page().expect("a new region has free pages")
+    }
+
+    /// STEP IX: the `n` pages at `a` leave the heap for good (`which`: the count they were in).
+    fn quarantine(&mut self, a: usize, n: usize, which: usize) {
+        let r = Region::of(a);
+        let p = Region::page_index(a);
+        for q in p..p + n {
+            r.set_kind(q, K_QUAR);
+            r.clear(TOUCHED, q);
+            r.clear(SURVIVOR, q);
+            r.clear(FINALIZE, q);
+        }
+        unsafe { *r.count(which) -= n as u32 };
+        super::poison::quarantine(a, n, which == C_LARGE);
+    }
+
+    pub fn free_page(&mut self, a: usize) {
+        if self.poison {
+            return self.quarantine(a, 1, C_SMALL);
+        }
+        let r = Region::of(a);
+        let p = Region::page_index(a);
+        r.set_kind(p, K_FREE);
+        r.clear(TOUCHED, p);
+        r.clear(SURVIVOR, p);
+        r.clear(FINALIZE, p);
+        unsafe {
+            *r.count(C_FREE) += 1;
+            *r.count(C_SMALL) -= 1;
+        }
+        self.pool_hint = self.pool_hint.min(a);
+    }
+
+    fn claim_run(r: Region, p: usize, n: usize) -> usize {
+        r.set_kind(p, K_LHEAD);
+        for q in p + 1..p + n {
+            r.set_kind(q, K_LTAIL);
+            r.set_head(q, p);
+        }
+        unsafe {
+            *r.count(C_FREE) -= n as u32;
+            *r.count(C_LARGE) += n as u32;
+            *r.count(C_RETURNED) = 0;
+        }
+        r.page_addr(p)
+    }
+
+    /// `n` consecutive pages for a large run: first fit over the free runs of
+    /// the mapped regions in address order, else a new region, else (more
+    /// than 511 pages) a mapping of its own.
+    pub fn take_run(&mut self, n: usize) -> usize {
+        if n > PAGES - 1 {
+            let k = (n + 1).div_ceil(PAGES);
+            let r = self.insert_span(map(k), k);
+            unsafe { *r.count(C_FREE) = (PAGES - 1) as u32 };
+            return Self::claim_run(r, 1, PAGES - 1);
+        }
+        self.pool_taken += n;
+        for i in 0..self.regions.len() {
+            let s = self.regions[i];
+            let r = Region(s.base);
+            if s.n != 1 || r.free() < n {
+                continue;
+            }
+            let mut p = 1;
+            while p + n <= PAGES {
+                if r.kind(p) != K_FREE {
+                    p += 1;
+                    continue;
+                }
+                let mut q = p + 1;
+                while q < p + n && r.kind(q) == K_FREE {
+                    q += 1;
+                }
+                if q == p + n {
+                    return Self::claim_run(r, p, n);
+                }
+                p = q + 1;
+            }
+        }
+        let r = self.add_region();
+        Self::claim_run(r, 1, n)
+    }
+
+    /// Return the pages of the large run that starts at page `run`.
+    pub fn free_run(&mut self, run: usize, n: usize) {
+        let s = self.span_of(run).expect("large run is owned");
+        if self.poison {
+            if s.n == 1 {
+                return self.quarantine(run, n, C_LARGE);
+            }
+            // A mapping of its own stays listed: a zombie (a full collection finds it dead again).
+            if unsafe { *super::large::run_state(run) } & super::poison::L_ZOMBIE == 0 {
+                super::poison::zombify(run, s.n * REGION - 2 * PAGE);
+                self.zombies.push(run);
+            }
+            return;
+        }
+        if s.n > 1 {
+            let i = self.regions.partition_point(|x| x.base < s.base);
+            self.regions.remove(i);
+            self.committed -= s.n * REGION;
+            unmap(s.base, s.n);
+            return;
+        }
+        let r = Region(s.base);
+        let p = Region::page_index(run);
+        for q in p..p + n {
+            r.set_kind(q, K_FREE);
+        }
+        unsafe {
+            *r.count(C_FREE) += n as u32;
+            *r.count(C_LARGE) -= n as u32;
+        }
+        self.pool_hint = self.pool_hint.min(run);
+    }
+
+    /// STEP V-C: after a young collection, the pages of a wholly free region go
+    /// back to the system (one `madvise` per region; the region stays mapped,
+    /// its header page stays) only when the next allocation window cannot
+    /// reach it. The pool hands out the lowest free page first, so a window
+    /// takes the first `keep` free pages in address order: `keep` is the larger
+    /// of the nursery limit that window runs under (`limit_bytes`, in pages)
+    /// and the pages the window that just ended took from the pool. A wholly
+    /// free region with `keep` free pages below it is returned; every other
+    /// free page stays resident and is written again without a page fault.
+    /// (STEP V returned every wholly free region at every young collection:
+    /// the next window faulted the same pages in again.)
+    pub fn return_surplus(&mut self, limit_bytes: usize) {
+        if self.madvise_off {
+            return;
+        }
+        let keep = if self.return_all { 0 } else { limit_bytes.div_ceil(PAGE).max(self.outcome.pool_pages) };
+        let advice = if self.return_lazy { MADV_FREE } else { MADV_DONTNEED };
+        let mut below = 0usize;
+        for i in 0..self.regions.len() {
+            let s = self.regions[i];
+            if s.n != 1 {
+                continue;
+            }
+            let r = Region(s.base);
+            let free = r.free();
+            if free == PAGES - 1 && below >= keep && unsafe { *r.count(C_RETURNED) } == 0 {
+                unsafe {
+                    madvise((s.base + PAGE) as *mut core::ffi::c_void, REGION - PAGE, advice);
+                    *r.count(C_RETURNED) = 1;
+                }
+                self.madvise_calls += 1;
+                self.madvise_bytes += (REGION - PAGE) as u64;
+            }
+            below += free;
+        }
+    }
+
+    /// Unmap every region whose 511 pages are free.
+    pub fn release_empty(&mut self) {
+        let mut freed = 0;
+        self.regions.retain(|s| {
+            if s.n == 1 && Region(s.base).free() == PAGES - 1 {
+                unmap(s.base, 1);
+                freed += REGION;
+                false
+            } else {
+                true
+            }
+        });
+        self.committed -= freed;
+    }
+}

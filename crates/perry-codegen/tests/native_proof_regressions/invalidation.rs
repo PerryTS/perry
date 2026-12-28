@@ -1,6 +1,6 @@
 //! LOWERING (#7505): nothing here is pinned any more, and that is the point.
 //!
-//! Fifteen tests used to pin `NativeRootsPin::native()` because their subject —
+//! Fifteen tests used to pin `NativeRootsPin::scan()` because their subject —
 //! buffer/length fact invalidation — is lowering-independent but their
 //! *assertion* was not: `assert_buffer_store_uses_dynamic_fallback` proved the
 //! absence of a native buffer GEP with a MODULE-WIDE
@@ -42,7 +42,7 @@ fn the_native_buffer_gep_detector_fires_on_a_proven_store() {
     };
 
     let native = {
-        let _pin = NativeRootsPin::native();
+        let _pin = NativeRootsPin::scan();
         compile_ir("proven_buffer_store_native.ts", proven())
     };
     assert_native_buffer_element_access(probe_body(&native), "proven store, native roots");
@@ -76,7 +76,7 @@ fn the_native_buffer_gep_detector_fires_on_a_proven_store() {
     ] {
         let ir = {
             let _pin = if pin_native {
-                NativeRootsPin::native()
+                NativeRootsPin::scan()
             } else {
                 NativeRootsPin::shadow()
             };

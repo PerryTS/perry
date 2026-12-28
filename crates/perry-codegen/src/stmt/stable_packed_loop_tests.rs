@@ -20,7 +20,7 @@ fn compile(source: &str) -> String {
 fn simplify(ir: &str) -> String {
     // Only remove unreachable CFG and dead instructions: no inlining or
     // runtime knowledge may hide an otherwise executable admission call.
-    crate::inprocess::statepoint_rewritten_ir_with_passes(
+    crate::inprocess::ir_after_passes(
         ir,
         "aarch64-apple-darwin",
         "packed_admission",

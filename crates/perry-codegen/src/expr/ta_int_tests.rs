@@ -261,6 +261,8 @@ export function same(a: any, b: any, start: number, end: number): number {
 /// their loads unconditionally.
 #[test]
 fn counted_copy_tests_its_range_once() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = ir(LOOP, 5);
     let f = body(&ir, "same");
     assert!(f.contains("nopoll.ranged"), "no entry range test:\n{f}");

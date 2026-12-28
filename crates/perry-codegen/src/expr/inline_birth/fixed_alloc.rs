@@ -28,16 +28,23 @@ pub(super) fn eligible(target: &str, size: u64) -> bool {
 fn allocate(
     ctx: &mut FnCtx<'_>,
     size: u64,
+    area: Option<String>,
     admitted: Option<&str>,
     written: bool,
     initialize: impl FnOnce(&mut FnCtx<'_>, &str) -> String,
     slow: impl FnOnce(&mut FnCtx<'_>) -> String,
 ) -> (String, Option<String>) {
     let arena = crate::target_layout::inline_arena_layout(ctx.target_triple);
-    let state = crate::expr::load_inline_arena_state(ctx);
+    // GCLAY2 experiment: the layout's own bump state when the switch is on.
+    let lay = crate::expr::layout_arena_state(ctx, area.unwrap_or_default(), size);
+    let state = match &lay {
+        Some(state) => state.clone(),
+        None => crate::expr::load_inline_arena_state(ctx),
+    };
+    let bump = crate::expr::arena_bump_bytes(ctx.target_triple, size);
     let blk = ctx.block();
     let (offset_ptr, offset) = super::arena_load(blk, &arena, &state, arena.offset);
-    let next = blk.add(I64, &offset, &size.to_string());
+    let next = blk.add(I64, &offset, &bump.to_string());
     let (_, limit) = super::arena_load(blk, &arena, &state, arena.limit);
     // The runtime's canonical bump bound is zero during allocate-black.
     // Only descriptor admission remains a separate condition.
@@ -47,6 +54,7 @@ fn allocate(
         limit
     };
     let fits = blk.icmp_ule(I64, &next, &limit);
+    let entry_pred = blk.label.clone();
     let fast = ctx.new_block("fixed_birth.fast");
     let refused = ctx.new_cold_block("fixed_birth.runtime");
     let merge = ctx.new_block("fixed_birth.ready");
@@ -54,7 +62,43 @@ fn allocate(
     let refused_label = ctx.block_label(refused);
     let merge_label = ctx.block_label(merge);
     ctx.block().cond_br(&fits, &fast_label, &refused_label);
+    // EXPERIMENT B STEP V-B: with a class state the refused arm asks for the
+    // next run (non-collecting) and tries the emitted arm once more; only a
+    // state that stays closed (a trigger is due, the budget is spent, the
+    // descriptor is not admitted) takes the runtime birth.
+    let mut retry: Option<(String, String, String)> = None;
+    if let Some(lay) = &lay {
+        ctx.current_block = refused;
+        ctx.block()
+            .call_void("js_layarea_refill", &[(PTR, lay), (I64, &size.to_string())]);
+        let blk = ctx.block();
+        let (_, offset2) = super::arena_load(blk, &arena, &state, arena.offset);
+        let next2 = blk.add(I64, &offset2, &bump.to_string());
+        let (_, limit2) = super::arena_load(blk, &arena, &state, arena.limit);
+        let limit2 = if let Some(admitted) = admitted {
+            blk.select(I1, admitted, I64, &limit2, "0")
+        } else {
+            limit2
+        };
+        let fits2 = blk.icmp_ule(I64, &next2, &limit2);
+        let retry_pred = blk.label.clone();
+        let runtime = ctx.new_cold_block("fixed_birth.runtime_birth");
+        let runtime_label = ctx.block_label(runtime);
+        ctx.block().cond_br(&fits2, &fast_label, &runtime_label);
+        retry = Some((offset2, next2, retry_pred));
+        ctx.current_block = runtime;
+    }
+    let runtime_block = ctx.current_block;
     ctx.current_block = fast;
+    let (offset, next) = match &retry {
+        Some((offset2, next2, retry_pred)) => {
+            let blk = ctx.block();
+            let o = blk.phi(I64, &[(&offset, &entry_pred), (offset2, retry_pred)]);
+            let n = blk.phi(I64, &[(&next, &entry_pred), (next2, retry_pred)]);
+            (o, n)
+        }
+        None => (offset, next),
+    };
     let blk = ctx.block();
     // The existing nursery cursor, no new allocator state.
     super::arena_store(blk, &arena, &next, &offset_ptr);
@@ -63,7 +107,7 @@ fn allocate(
     let fast_value = initialize(ctx, &raw);
     let fast_pred = ctx.block().label.clone();
     ctx.block().br(&merge_label);
-    ctx.current_block = refused;
+    ctx.current_block = if lay.is_some() { runtime_block } else { refused };
     let slow_value = slow(ctx);
     let slow_pred = ctx.block().label.clone();
     ctx.block().br(&merge_label);
@@ -97,6 +141,7 @@ pub(crate) fn closure(
     allocate(
         ctx,
         size,
+        Some(format!("f:{size}")),
         None,
         false,
         |ctx, raw| closure_image(ctx, raw, size, true, info, header, words, own_slots),
@@ -338,6 +383,7 @@ pub(crate) fn layout_with(
     allocate(
         ctx,
         size,
+        registered.is_none().then(|| format!("d:{desc}")),
         registered.as_deref(),
         fields.is_some(),
         |ctx, raw| {

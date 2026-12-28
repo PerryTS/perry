@@ -246,7 +246,6 @@ fn build_eligibility(
         || args.native_sanitize.is_some()
         || args.opt_report.is_some()
         || args.emit_types.is_some()
-        || args.statepoint_report.is_some()
         || args.explain_lowering
         || args.verify_native_regions
         || args.typed_feedback_profile.is_some()

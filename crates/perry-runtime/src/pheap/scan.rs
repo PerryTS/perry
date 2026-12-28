@@ -1,0 +1,625 @@
+//! EXPERIMENT B STEP VII-1: the conservative scan of the native stack and the
+//! callee-saved registers, BESIDE the precise roots (NOROOTS_DESIGN.md).
+//!
+//! `PHEAP_ROOTS=compare` (an environment word read at run time, per thread):
+//! every collection runs its precise roots and its trace as before, then this
+//! scan; `gc/noroots.rs` checks that every cell a stack-map root names is
+//! among the cells the scan names, and marks and counts what only the scan
+//! names. Unset, nothing here runs but the origin capture at a collection's
+//! entry (seven stores).
+//!
+//! RULE NP-2 (scan origin). A collection entry captures `rsp` and the six
+//! callee-saved registers on its own frame ([`scan_origin`]) and publishes the
+//! address for as long as it runs; the outermost entry wins. The scan reads
+//! the six registers and every 8-byte word of `[origin.rsp, stack top)`. A
+//! caller-saved register is dead across the call that reached the collector,
+//! so a live value of a suspended frame is in that frame's memory or in a
+//! callee-saved register, which is either still in the register at the
+//! origin or was pushed by a frame above `origin.rsp`.
+//!
+//! RULE NP-3 (decoding a word). A POINTER/STRING/BIGINT boxed word names the
+//! cell whose start (header + 8) is its payload. A raw word `w` in
+//! `[0x1000, 2^48)` is a candidate address twice: `w`, and `w` plus the
+//! receiver bias (`perry_abi::RECEIVER_HANDLE_FLOOR`).
+//!
+//! RULE NP-4 (resolving a candidate). `cells_named(a)`: the cell whose slot
+//! holds `a` (header address and interior included) and the cell that ends
+//! at `a`.
+
+use core::cell::{Cell as Tls, UnsafeCell};
+
+use super::{Cell, cells_named};
+
+/// What a collection entry saw: its stack pointer and rbx, rbp, r12..r15.
+#[repr(C)]
+pub struct ScanOrigin {
+    pub rsp: usize,
+    pub regs: [usize; 6],
+}
+
+#[thread_local]
+static ORIGIN: Tls<*const ScanOrigin> = Tls::new(core::ptr::null());
+
+/// Publishes an origin while the entry that captured it runs. An entry
+/// reached from another entry leaves the outer origin in place: the outer
+/// frame is the one all mutator frames lie above.
+pub struct OriginGuard(bool, *const ScanOrigin);
+
+impl OriginGuard {
+    /// The capture of a collection's own entry: used only when no origin is
+    /// published (a path that passed no early entry).
+    #[inline]
+    pub fn enter(origin: &ScanOrigin) -> Self {
+        if ORIGIN.get().is_null() {
+            ORIGIN.set(origin);
+            Self(true, core::ptr::null())
+        } else {
+            Self(false, core::ptr::null())
+        }
+    }
+
+    /// The capture of an early entry ([`from_entry`]): it replaces a published
+    /// origin while it runs. An entry reached below another one lies deeper
+    /// in the stack, so its range contains the outer one's: code that ran
+    /// below the outer entry and asks for a collection is scanned.
+    #[inline]
+    pub fn enter_early(origin: &ScanOrigin) -> Self {
+        Self(true, ORIGIN.replace(origin))
+    }
+}
+
+impl Drop for OriginGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if self.0 {
+            ORIGIN.set(self.1);
+            if self.1.is_null() {
+                wipe_below();
+            }
+        }
+    }
+}
+
+/// Capture the scan origin on the frame of the function this is written in
+/// and publish it to the end of the enclosing block. In the function itself,
+/// not in a callee: a callee's frame is gone when the scan runs.
+macro_rules! scan_origin {
+    () => {
+        let mut __scan_origin = $crate::pheap::scan::ScanOrigin { rsp: 0, regs: [0; 6] };
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            core::arch::asm!(
+                "mov qword ptr [rax], rsp",
+                "mov qword ptr [rax + 8], rbx",
+                "mov qword ptr [rax + 16], rbp",
+                "mov qword ptr [rax + 24], r12",
+                "mov qword ptr [rax + 32], r13",
+                "mov qword ptr [rax + 40], r14",
+                "mov qword ptr [rax + 48], r15",
+                in("rax") &mut __scan_origin as *mut $crate::pheap::scan::ScanOrigin,
+                options(nostack, preserves_flags),
+            );
+        }
+        let _scan_origin_guard = $crate::pheap::scan::OriginGuard::enter(&__scan_origin);
+    };
+}
+pub(crate) use scan_origin;
+
+/// RULE NP-5 (early origin, STEP VII-3). In scan mode the scan origin is
+/// captured on THIS frame, which holds the origin record and nothing else,
+/// at every point where code outside the collector asks it for a decision or
+/// a collection; `f` (the trigger evaluation, the collection) runs in frames
+/// below it, which are therefore not scanned. Everything that called the
+/// entry, compiled or runtime, lies above and is scanned. Not in scan mode:
+/// `f` runs as before and the collection's own entry captures the origin.
+#[inline(never)]
+pub fn from_entry<R>(f: impl FnOnce() -> R) -> R {
+    if !scanning() {
+        return below_entry(f);
+    }
+    let mut origin = ScanOrigin { rsp: 0, regs: [0; 6] };
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        core::arch::asm!(
+            "mov qword ptr [rax], rsp",
+            "mov qword ptr [rax + 8], rbx",
+            "mov qword ptr [rax + 16], rbp",
+            "mov qword ptr [rax + 24], r12",
+            "mov qword ptr [rax + 32], r13",
+            "mov qword ptr [rax + 40], r14",
+            "mov qword ptr [rax + 48], r15",
+            in("rax") &mut origin as *mut ScanOrigin,
+            options(nostack, preserves_flags),
+        );
+    }
+    let _published = OriginGuard::enter_early(&origin);
+    below_entry(f)
+}
+
+/// Its own frame, so that nothing of `f` is inlined into [`from_entry`]'s.
+#[inline(never)]
+fn below_entry<R>(f: impl FnOnce() -> R) -> R {
+    f()
+}
+
+const PRECISE: u8 = 1;
+const COMPARE: u8 = 2;
+const SCAN: u8 = 3;
+
+/// `PHEAP_KEEPS` words (STEP VII-2 diagnostics, read with the mode).
+/// `class`: in compare mode, what only the scan names is seeded one group at
+/// a time by where the word was (register, compiled frame, runtime frame) and
+/// each group's reach is counted; `rev`: the same in the opposite order;
+/// `form`: grouped by form; `live`: one `[live]` line after every collection.
+pub const KEEPS_CLASS: u8 = 1;
+pub const KEEPS_REV: u8 = 2;
+pub const KEEPS_FORM: u8 = 4;
+pub const KEEPS_LIVE: u8 = 8;
+/// `who` (scan mode): the stack scan's cells are seeded after the trace of
+/// the other roots, one group per (owning frame, form), outer frames first,
+/// and each group's reach is counted (`[keeps] class=form_* detail=<pc>`).
+pub const KEEPS_WHO: u8 = 32;
+
+/// `PHEAP_SABOTAGE` words of the scan (each must be caught by a test).
+pub const NOREGS: u8 = 1;
+pub const HALFSTACK: u8 = 2;
+pub const NOHEADER: u8 = 4;
+pub const NOBIAS: u8 = 8;
+pub const NOEND: u8 = 16;
+/// STEP IX: no stack word at all (registers only) / not the half of the range next to the origin.
+pub const NOSTACK: u8 = 32;
+pub const LOWHALF: u8 = 64;
+/// Package 3c, evidence word: the bias form names a cell only by its start (`word + floor == start`),
+/// not by `[header, end]`. A run that needs a derived biased value (`biased + in-object offset`) fails under it.
+pub const STARTBIAS: u8 = 128;
+// STEP IX: cells seeded by a register word (read last: no stack word named them) and by a word of the upper half.
+#[thread_local]
+pub static REG_ONLY: Tls<u64> = Tls::new(0);
+#[thread_local]
+pub static UPPER_ONLY: Tls<u64> = Tls::new(0);
+
+/// The address `halfstack` stops at and `lowhalf` starts at; 0 without an origin.
+pub fn half_mark() -> usize {
+    let origin = ORIGIN.get();
+    if origin.is_null() {
+        return 0;
+    }
+    let rsp = unsafe { (*origin).rsp };
+    rsp + ((stack_top().saturating_sub(rsp) / 2) & !7)
+}
+
+// 0 = the environment has not been read on this thread.
+#[thread_local]
+static MODE: Tls<u8> = Tls::new(0);
+#[thread_local]
+static SABOTAGE: Tls<u8> = Tls::new(0);
+#[thread_local]
+static KEEPS: Tls<u8> = Tls::new(0);
+// `PHEAP_WIPE=<bytes>` (diagnostic): bytes of dead stack zeroed below a collection entry when it returns.
+#[thread_local]
+static WIPE: Tls<usize> = Tls::new(0);
+
+#[cold]
+#[inline(never)]
+fn read_env() -> u8 {
+    // STEP VII-3: the mode follows the image. An image without root records
+    // (compiled without roots) has the scan as its only stack root source.
+    let records = cfg!(test) || crate::gc::image_has_root_records();
+    let mode = match std::env::var("PHEAP_ROOTS").as_deref() {
+        Ok("scan") => SCAN,
+        Ok("") | Err(_) => {
+            if records {
+                PRECISE
+            } else {
+                SCAN
+            }
+        }
+        Ok("compare") if records => COMPARE,
+        Ok("precise") if records => PRECISE,
+        Ok(other @ ("compare" | "precise")) => fatal(&format!(
+            "PHEAP_ROOTS={other}: this image has no root records (compiled without roots); only the scan finds its stack roots"
+        )),
+        Ok(other) => fatal(&format!("PHEAP_ROOTS={other}: not a mode (precise|compare|scan)")),
+    };
+    let mut sabotage = 0u8;
+    if let Ok(words) = std::env::var("PHEAP_SABOTAGE") {
+        for word in words.split(',') {
+            sabotage |= match word {
+                "noregs" => NOREGS,
+                "halfstack" => HALFSTACK,
+                "noheader" => NOHEADER,
+                "nobias" => NOBIAS,
+                "noend" => NOEND,
+                "nostack" => NOSTACK,
+                "lowhalf" => LOWHALF,
+                "startbias" => STARTBIAS,
+                _ => 0,
+            };
+        }
+    }
+    SABOTAGE.set(sabotage);
+    let mut keeps = 0u8;
+    if let Ok(words) = std::env::var("PHEAP_KEEPS") {
+        for word in words.split(',') {
+            keeps |= match word {
+                "class" => KEEPS_CLASS,
+                "rev" => KEEPS_CLASS | KEEPS_REV,
+                "form" => KEEPS_FORM,
+                "live" => KEEPS_LIVE,
+                "who" => KEEPS_WHO,
+                _ => 0,
+            };
+        }
+    }
+    KEEPS.set(keeps);
+    WIPE.set(std::env::var("PHEAP_WIPE").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) & !7);
+    MODE.set(mode);
+    mode
+}
+
+#[inline]
+fn mode() -> u8 {
+    match MODE.get() {
+        0 => read_env(),
+        m => m,
+    }
+}
+
+/// `PHEAP_ROOTS=compare` on this thread.
+#[inline]
+pub fn comparing() -> bool {
+    mode() == COMPARE
+}
+
+/// `PHEAP_ROOTS=scan` on this thread: the scan is the only stack root source.
+#[inline]
+pub fn scanning() -> bool {
+    mode() == SCAN
+}
+
+/// `PHEAP_KEEPS=who` in scan mode.
+#[inline]
+pub fn who() -> bool {
+    scanning() && KEEPS.get() & KEEPS_WHO != 0
+}
+
+/// Unit tests: this thread runs in scan mode.
+#[cfg(test)]
+pub fn test_force_scan() {
+    read_env();
+    MODE.set(SCAN);
+}
+
+#[inline]
+pub fn keeps() -> u8 {
+    mode();
+    KEEPS.get()
+}
+
+/// `PHEAP_WIPE`: zero `len` bytes of dead stack below this point (the frames
+/// the collection that just ended used). Inline asm in the caller's frame: a
+/// callee's own frame would lie in the range.
+#[inline(always)]
+fn wipe_below() {
+    mode();
+    let len = WIPE.get();
+    if len == 0 {
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        core::arch::asm!(
+            "lea rdi, [rsp - 256]",
+            "sub rdi, rcx",
+            "shr rcx, 3",
+            "xor eax, eax",
+            "rep stosq",
+            inout("rcx") len => _,
+            out("rdi") _,
+            out("rax") _,
+            options(nostack),
+        );
+    }
+}
+
+/// One row of the `PHEAP_KEEPS=class|rev|form` table: what the cells only the
+/// scan names keep, by where the naming word was.
+#[derive(Clone, Copy, Default)]
+pub struct KeepRow {
+    pub class: u8,
+    pub detail: usize,
+    /// Words of this group that name a cell (marked or not).
+    pub words: u64,
+    /// Cells of this group that were seeded (not marked before its round).
+    pub roots: u64,
+    pub young_cells: u64,
+    pub young_bytes: u64,
+    pub old_cells: u64,
+    pub old_bytes: u64,
+}
+
+pub const CLASS_NAMES: [&str; 14] = [
+    "reg", "js_live_slot", "js_dead_spill", "js_other", "rt_inner", "rt_outer", "collector", "unwalked",
+    "form_boxed", "form_start", "form_header", "form_interior", "form_end", "form_bias",
+];
+
+struct RowsCell(UnsafeCell<Vec<KeepRow>>);
+unsafe impl Sync for RowsCell {}
+
+#[thread_local]
+static ROWS: RowsCell = RowsCell(UnsafeCell::new(Vec::new()));
+
+pub fn keep_row(class: u8, detail: usize) -> &'static mut KeepRow {
+    let rows = unsafe { &mut *ROWS.0.get() };
+    let at = match rows.iter().position(|r| r.class == class && r.detail == detail) {
+        Some(at) => at,
+        None => {
+            rows.push(KeepRow { class, detail, ..KeepRow::default() });
+            rows.len() - 1
+        }
+    };
+    &mut rows[at]
+}
+
+fn report_keeps() {
+    let rows = unsafe { &*ROWS.0.get() };
+    if rows.is_empty() {
+        return;
+    }
+    // The address of a named function, to turn the frame pcs below into symbols offline.
+    eprintln!("[keeps-anchor] pheap::scan::fatal=0x{:x}", fatal as usize);
+    for r in rows {
+        eprintln!(
+            "[keeps] class={} detail=0x{:x} words={} roots={} young_cells={} young_bytes={} old_cells={} old_bytes={}",
+            CLASS_NAMES[r.class as usize], r.detail, r.words, r.roots, r.young_cells, r.young_bytes, r.old_cells, r.old_bytes
+        );
+    }
+}
+
+#[inline]
+pub fn sabotage() -> u8 {
+    mode();
+    SABOTAGE.get()
+}
+
+#[cold]
+#[inline(never)]
+pub fn fatal(what: &str) -> ! {
+    eprintln!("[noroots] FATAL: {what}");
+    std::process::abort();
+}
+
+/// How a word names a cell. The order is the order of preference when several
+/// words name one cell.
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Form {
+    /// A boxed value whose payload is the cell start.
+    Boxed = 0,
+    /// A raw word equal to the cell start (header + 8).
+    Start = 1,
+    /// A raw word equal to the header address.
+    Header = 2,
+    /// A raw word inside the slot.
+    Interior = 3,
+    /// A raw word equal to the first byte after the slot.
+    End = 4,
+    /// A raw word that names the cell only after the receiver bias is added.
+    Bias = 5,
+}
+
+pub const FORM_NAMES: [&str; 6] = ["boxed", "start", "header", "interior", "end", "bias"];
+
+fn stack_top() -> usize {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        crate::native_stack::stack_top()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        0
+    }
+}
+
+/// Call `f(word, where)` for the six captured registers (`where` = 0..6) and
+/// for every word of `[origin.rsp, stack top)` (`where` = its address).
+/// Returns that range. No origin or no stack bound is fatal: a scan that
+/// silently reads less is a collector that frees live cells.
+pub fn for_each_word(f: &mut dyn FnMut(u64, usize)) -> (usize, usize) {
+    let origin = ORIGIN.get();
+    if origin.is_null() {
+        fatal("a collection reached the stack scan without a scan origin (an entry that does not capture one)");
+    }
+    let at = origin as usize;
+    let origin = unsafe { &*origin };
+    let top = stack_top();
+    if top == 0 {
+        fatal("the stack bound of this thread is unknown");
+    }
+    if origin.rsp == 0 || origin.rsp & 7 != 0 || origin.rsp >= top || top & 7 != 0 {
+        fatal(&format!("scan origin rsp=0x{:x} does not lie below the stack top 0x{top:x}", origin.rsp));
+    }
+    let sabotage = sabotage();
+    let mid = origin.rsp + (((top - origin.rsp) / 2) & !7);
+    let end = if sabotage & NOSTACK != 0 {
+        origin.rsp
+    } else if sabotage & HALFSTACK != 0 {
+        mid
+    } else {
+        top
+    };
+    // The origin record lies in the range; its words are the registers, read above.
+    let record = at..at + core::mem::size_of::<ScanOrigin>();
+    let mut a = if sabotage & LOWHALF != 0 { mid } else { origin.rsp };
+    while a < end {
+        if !record.contains(&a) {
+            f(unsafe { *(a as *const u64) }, a);
+        }
+        a += 8;
+    }
+    // STEP IX: the registers last, so a cell they seed was named by no stack word.
+    if sabotage & NOREGS == 0 {
+        for (i, &reg) in origin.regs.iter().enumerate() {
+            f(reg as u64, i);
+        }
+    }
+    (origin.rsp, top)
+}
+
+fn raw(a: usize, bias: bool, sabotage: u8, f: &mut dyn FnMut(Cell, Form)) {
+    let (holds, ends) = cells_named(a);
+    if bias && sabotage & STARTBIAS != 0 {
+        if let Some(cell) = holds {
+            if a == cell.header as usize + 8 {
+                f(cell, Form::Bias);
+            }
+        }
+        return;
+    }
+    if let Some(cell) = holds {
+        let header = cell.header as usize;
+        if !(sabotage & NOHEADER != 0 && a < header + 8) {
+            let form = if bias {
+                Form::Bias
+            } else if a == header + 8 {
+                Form::Start
+            } else if a == header {
+                Form::Header
+            } else {
+                Form::Interior
+            };
+            f(cell, form);
+        }
+    }
+    if let Some(cell) = ends {
+        if sabotage & NOEND == 0 {
+            f(cell, if bias { Form::Bias } else { Form::End });
+        }
+    }
+}
+
+/// Rules NP-3 and NP-4: call `f` for every cell of this thread's page heap
+/// that `word` names (none, or up to four for a raw word).
+pub fn named(word: u64, f: &mut dyn FnMut(Cell, Form)) {
+    let tag = word & 0xFFFF_0000_0000_0000;
+    if tag == crate::value::POINTER_TAG || tag == crate::value::STRING_TAG || tag == crate::value::BIGINT_TAG {
+        let a = (word & 0x0000_FFFF_FFFF_FFFF) as usize;
+        if let Some(cell) = super::cell_of(a) {
+            if cell.header as usize + 8 == a {
+                f(cell, Form::Boxed);
+            }
+        }
+        return;
+    }
+    if !(0x1000..1u64 << 48).contains(&word) {
+        return;
+    }
+    let sabotage = sabotage();
+    raw(word as usize, false, sabotage, f);
+    if sabotage & NOBIAS == 0 {
+        raw(word as usize + perry_abi::RECEIVER_HANDLE_FLOOR, true, sabotage, f);
+    }
+}
+
+/// Sums and maxima over the collections of this thread (compare mode).
+#[derive(Clone, Copy)]
+pub struct Stats {
+    pub collections: u64,
+    pub young: u64,
+    /// Collections at which build 14 would have run its own stack scan.
+    pub alloc_point: u64,
+    pub words_sum: u64,
+    pub words_max: u64,
+    /// Words that named a cell or a malloc object.
+    pub cand_sum: u64,
+    pub cand_max: u64,
+    /// Distinct cells named.
+    pub named_sum: u64,
+    pub precise_slots: u64,
+    pub precise_cells: u64,
+    /// Stack-map slots outside `[origin.rsp, top)` (a register location).
+    pub precise_outside: u64,
+    /// Stack-map roots into the page heap that name no allocated cell.
+    pub precise_no_cell: u64,
+    /// Cells only the scan named, by form.
+    pub extra_roots: [u64; 6],
+    pub extra_malloc_roots: u64,
+    /// Named cells without a usable header (not marked).
+    pub no_header: u64,
+    /// Cells and bytes the second trace marked: young after the collection / old after it.
+    pub extra_young_cells: u64,
+    pub extra_young_bytes: u64,
+    pub extra_old_cells: u64,
+    pub extra_old_bytes: u64,
+    pub extra_young_bytes_max: u64,
+    pub extra_old_bytes_max: u64,
+    /// The same bytes at collections where build 14 has precise roots only.
+    pub extra_bytes_precise_point: u64,
+    /// Raw words inside a malloc object but not at its start or header (fulls).
+    pub malloc_interior: u64,
+    pub scan_ns: u64,
+    pub scan_ns_max: u64,
+    pub maps_ns: u64,
+    pub maps_ns_max: u64,
+}
+
+struct StatsCell(UnsafeCell<Stats>);
+unsafe impl Sync for StatsCell {}
+
+#[thread_local]
+static STATS: StatsCell = StatsCell(UnsafeCell::new(Stats {
+    collections: 0,
+    young: 0,
+    alloc_point: 0,
+    words_sum: 0,
+    words_max: 0,
+    cand_sum: 0,
+    cand_max: 0,
+    named_sum: 0,
+    precise_slots: 0,
+    precise_cells: 0,
+    precise_outside: 0,
+    precise_no_cell: 0,
+    extra_roots: [0; 6],
+    extra_malloc_roots: 0,
+    no_header: 0,
+    extra_young_cells: 0,
+    extra_young_bytes: 0,
+    extra_old_cells: 0,
+    extra_old_bytes: 0,
+    extra_young_bytes_max: 0,
+    extra_old_bytes_max: 0,
+    extra_bytes_precise_point: 0,
+    malloc_interior: 0,
+    scan_ns: 0,
+    scan_ns_max: 0,
+    maps_ns: 0,
+    maps_ns_max: 0,
+}));
+
+#[inline]
+pub fn stats() -> &'static mut Stats {
+    unsafe { &mut *STATS.0.get() }
+}
+
+/// The line of `PHEAP_EXIT_REPORT` (compare mode only).
+pub fn report() {
+    if !comparing() && !scanning() {
+        return;
+    }
+    report_keeps();
+    let s = stats();
+    let r = s.extra_roots;
+    eprintln!(
+        "[noroots-exit] collections={} young={} alloc_point={} words_sum={} words_max={} cand_sum={} cand_max={} named_sum={} \
+         precise_slots={} precise_cells={} precise_outside_stack={} precise_no_cell={} \
+         extra_roots={} by_form=boxed:{},start:{},header:{},interior:{},end:{},bias:{} extra_malloc_roots={} no_header={} \
+         extra_young_cells={} extra_young_bytes={} extra_old_cells={} extra_old_bytes={} extra_young_bytes_max={} extra_old_bytes_max={} \
+         extra_bytes_precise_point={} malloc_interior={} scan_ns={} scan_ns_max={} maps_ns={} maps_ns_max={} sabotage={} reg_only={} upper_only={}",
+        s.collections, s.young, s.alloc_point, s.words_sum, s.words_max, s.cand_sum, s.cand_max, s.named_sum,
+        s.precise_slots, s.precise_cells, s.precise_outside, s.precise_no_cell,
+        r.iter().sum::<u64>(), r[0], r[1], r[2], r[3], r[4], r[5], s.extra_malloc_roots, s.no_header,
+        s.extra_young_cells, s.extra_young_bytes, s.extra_old_cells, s.extra_old_bytes, s.extra_young_bytes_max, s.extra_old_bytes_max,
+        s.extra_bytes_precise_point, s.malloc_interior, s.scan_ns, s.scan_ns_max, s.maps_ns, s.maps_ns_max, sabotage(), REG_ONLY.get(), UPPER_ONLY.get()
+    );
+}

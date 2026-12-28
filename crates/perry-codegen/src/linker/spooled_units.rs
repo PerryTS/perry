@@ -9,7 +9,7 @@ pub(crate) fn compile_spooled_units_to_object(
     if units.is_empty() {
         return compile_ll_to_object("", target);
     }
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
+    let native_roots = crate::codegen::helpers::scan_roots();
     let jobs = crate::workers::unit_workers().min(units.len()).max(1);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let slots: Vec<std::sync::Mutex<Option<Result<Vec<u8>>>>> = (0..units.len())

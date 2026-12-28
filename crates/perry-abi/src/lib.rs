@@ -33,6 +33,7 @@ pub use realm_cells::*;
 pub mod builtin_records;
 pub mod facts;
 pub mod layouts;
+pub mod pheap_classes;
 pub mod shape_record;
 pub use layouts::*;
 pub mod realm_header;

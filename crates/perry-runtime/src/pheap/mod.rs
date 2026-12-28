@@ -1,0 +1,933 @@
+//! Page heap: a non-moving heap of 4 KiB pages with one size class per page,
+//! whose cells age in place (experiment B, step i: standalone, not yet used
+//! by the runtime's allocators).
+//!
+//! A cell is new, then a survivor after one young collection, then old after
+//! a second. Its generation is two bits in the page header (`mark`, `age`);
+//! nothing is copied. Objects above 2 KiB get a run of whole pages.
+//!
+//! The module knows the 8-byte `GcHeader` at a cell start and three of its
+//! flag bits, and nothing else of the runtime: object layouts, roots and
+//! finalize hooks come in through [`Host`] or through the phase functions
+//! (`begin_young`, `set_mark`, `for_each_remembered`, `remset_keep`,
+//! `for_each_dead_finalizable`, `finish_young`, and the same for a full
+//! collection), which a collector that owns its own trace calls directly.
+//!
+//! All state is per thread. "Header" below is the address of a cell's
+//! `GcHeader`, which is the cell start.
+
+mod alloc;
+mod classes;
+mod large;
+mod page;
+mod pass;
+mod poison;
+mod region;
+mod remset;
+pub mod scan;
+#[cfg(test)]
+mod tests;
+mod verify;
+
+use std::cell::UnsafeCell;
+
+use crate::gc::{GC_FLAG_ARENA, GC_FLAG_HAS_SURVIVED, GC_FLAG_TENURED};
+
+pub use alloc::{alloc_old, alloc_small, refill, refill_quiet, retire_all, state_of, try_alloc_small};
+pub use pass::{for_each_pinned_candidate, note_pinned};
+pub use classes::{CLASS_WORDS, MAX_SMALL_BYTES, PAGE, SMALL_CLASSES, cell_bytes, class_of};
+pub use large::alloc_large;
+pub use pass::{
+    Marked, begin_full, begin_young, collect_full, collect_young, died, finish_full, finish_young,
+    for_each_dead_finalizable, set_mark, test_mark,
+};
+pub use remset::{
+    for_each_remembered, record_store, remember, remember_all, remset_keep, remset_len,
+    remset_moved, remset_retain,
+};
+pub use verify::{When, verify};
+
+use large::{L_AGE, L_FINALIZE, L_MARK, LARGE_HDR, run_pages, run_state};
+use page::Page;
+use region::{K_LHEAD, K_SMALL, Loc, PAGES, Region, Span};
+
+/// Allocation states: one per size class, then one per class for kinds with
+/// a finalize hook.
+pub const STATES: usize = 2 * SMALL_CLASSES;
+/// Header flag: the parent is on the remembered list.
+pub const REMEMBERED: u8 = GC_FLAG_HAS_SURVIVED;
+
+/// Bump state of one class. The first three words have the layout generated
+/// code bumps (`data + offset`, compared against `limit`); an empty state has
+/// limit 0.
+#[repr(C)]
+pub struct ClassState {
+    /// Page being filled, or null.
+    pub data: *mut u8,
+    /// Byte offset in the page of the next cell.
+    pub offset: usize,
+    /// Byte offset in the page where the current free run ends.
+    pub limit: usize,
+    /// Byte offset where the cells not yet recorded in `born` start.
+    run_start: usize,
+    _spare: [usize; 4],
+}
+const _: () = assert!(std::mem::size_of::<ClassState>() == 64);
+const _: () = assert!(std::mem::offset_of!(ClassState, offset) == 8);
+const _: () = assert!(std::mem::offset_of!(ClassState, limit) == 16);
+
+const EMPTY: ClassState =
+    ClassState { data: std::ptr::null_mut(), offset: 0, limit: 0, run_start: 0, _spare: [0; 4] };
+
+#[repr(transparent)]
+pub struct States(UnsafeCell<[ClassState; STATES]>);
+unsafe impl Sync for States {}
+
+#[unsafe(no_mangle)]
+#[thread_local]
+pub static PERRY_PHEAP_STATES: States = States(UnsafeCell::new([EMPTY; STATES]));
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Mode {
+    Idle,
+    Young,
+    Full,
+}
+
+struct Heap {
+    /// Every mapping, by address.
+    regions: Vec<Span>,
+    /// Per state: pages with free cells that no state is filling.
+    queues: [Vec<usize>; STATES],
+    /// Large runs that are not old (first page of each).
+    young_large: Vec<usize>,
+    /// Headers of old or malloc parents that may hold a young reference.
+    remset: Vec<usize>,
+    mode: Mode,
+    /// No page below this address is free.
+    pool_hint: usize,
+    young_bytes: usize,
+    young_budget: usize,
+    /// EXPERIMENT B STEP III: a state was refilled by an entry that never
+    /// collects (`js_layarea_refill`); the next collecting entry asks the
+    /// trigger (`needs_refill`).
+    trigger_owed: bool,
+    old_bytes: usize,
+    old_after_full: usize,
+    committed: usize,
+    /// Step v-b (exit report): at the collection start with the most mapped
+    /// bytes: mapped, free-page, small-page and large-run bytes, young and old bytes.
+    peak: [usize; 6],
+    gaps_first: bool,
+    verify: bool,
+    env_read: bool,
+    /// Step iii: calls of `region::map` / `region::unmap` and full collections
+    /// finished (the exit report prints them).
+    map_calls: u64,
+    unmap_calls: u64,
+    fulls: u64,
+    /// EXPERIMENT B STEP IV: young collections finished, the longest
+    /// remembered list one of them began with, and what the last one measured.
+    youngs: u64,
+    remset_max: usize,
+    outcome: YoungOutcome,
+    old_at_begin: usize,
+    /// Step v: cells born while a collection ran; the sabotage switch of the
+    /// birth rule (`PHEAP_SABOTAGE=births`); `madvise` calls and bytes of
+    /// `return_empty`, and its off switch (`PHEAP_NO_MADVISE`).
+    births_in_gc: u64,
+    sabotage_births: bool,
+    madvise_calls: u64,
+    madvise_bytes: u64,
+    madvise_off: bool,
+    /// STEP XIII: which rule sizes the young window (`PHEAP_YOUNG`), and the rule's two state words:
+    /// `new_live_cells` of the last young collection and of the one before it.
+    young_rule: YoungRule,
+    young_reads: [usize; 2],
+    /// Step v-c: pages claimed from the pool (small pages and large runs)
+    /// since the last collection; test variants of `return_surplus`
+    /// (`PHEAP_RETURN=all`: every wholly free region as in step v; `lazy`:
+    /// `MADV_FREE`).
+    pool_taken: usize,
+    return_all: bool,
+    return_lazy: bool,
+    /// STEP IX, `PHEAP_POISON`: freed cells are overwritten or made inaccessible and never
+    /// handed out again (pheap/poison.rs); the zombie runs; counters for the exit line.
+    poison: bool,
+    zombies: Vec<usize>,
+    poison_stats: [u64; 6],
+}
+
+/// EXPERIMENT B STEP IV: what a young collection measured (the readings
+/// main's nursery policy takes from its copying minor).
+#[derive(Clone, Copy)]
+pub struct YoungOutcome {
+    /// Bytes handed to the allocation states and young large runs between
+    /// the previous collection and this one (what the trigger compared).
+    pub allocated_bytes: usize,
+    /// Bytes of the survivors the previous young collection left (they were
+    /// young, with one survival, when this one began).
+    pub entry_survivor_bytes: usize,
+    /// Cells born since the previous collection that this one reached: the
+    /// survivors it leaves.
+    pub new_live_bytes: usize,
+    pub new_live_cells: usize,
+    /// Survivors this collection reached again: old now.
+    pub promoted_bytes: usize,
+    pub promoted_cells: usize,
+    /// Step v-c: pages the window before this collection took from the pool.
+    pub pool_pages: usize,
+    /// STEP XII: what the collection did, in counts. Cells the trace drained from its worklist and
+    /// slots it read (remembered parents' slots included); remembered entries at its begin; pages the
+    /// page pass visited and pages it freed (small pages, and the pages of young large runs); the
+    /// bytes of large runs among `new_live_bytes` and among `promoted_bytes`.
+    pub traced_cells: usize,
+    pub traced_slots: usize,
+    pub remset_len: usize,
+    pub pages_passed: usize,
+    pub pages_freed: usize,
+    pub large_new_bytes: usize,
+    pub large_promoted_bytes: usize,
+}
+
+/// STEP XII: the trace drained one cell / read one slot.
+#[inline]
+pub fn note_traced_cell() {
+    heap().outcome.traced_cells += 1;
+}
+#[inline]
+pub fn note_traced_slot() {
+    heap().outcome.traced_slots += 1;
+}
+
+impl YoungOutcome {
+    const NONE: Self = Self {
+        allocated_bytes: 0,
+        entry_survivor_bytes: 0,
+        new_live_bytes: 0,
+        new_live_cells: 0,
+        promoted_bytes: 0,
+        promoted_cells: 0,
+        pool_pages: 0,
+        traced_cells: 0,
+        traced_slots: 0,
+        remset_len: 0,
+        pages_passed: 0,
+        pages_freed: 0,
+        large_new_bytes: 0,
+        large_promoted_bytes: 0,
+    };
+}
+
+/// STEP XIII: the rule that sizes the young window (`PHEAP_YOUNG`: unset or `trace`, `inherited`, `<n>`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum YoungRule {
+    /// R-YOUNG-TRACE ([`trace_window_bytes`]).
+    Trace,
+    /// Main's ladder (gc/tenuring.rs).
+    Inherited,
+    /// A fixed number of regions (measurement dial).
+    Regions(usize),
+}
+
+/// STEP XIII, THE YOUNG-SIZE RULE (R-YOUNG-TRACE). A young collection pays one unit per page it passes
+/// and one per cell it traces. The page part is the same per allocated byte at any window; the trace
+/// part repeats per collection. So the next window gets as many pages as the collection had cells to
+/// trace that were born in the window that just ended (`YoungOutcome::new_live_cells`; a large run is
+/// one cell): little survives -> a small window, much survives -> a larger one (more time to die
+/// before the next look).
+/// R2: `reads` holds the last two readings and the smaller one counts, so one burst (a stage load,
+/// one set-up phase) does not set the window by itself.
+/// R3: never below one region (the unit in which the heap takes and returns memory), never above
+/// `old_bytes` (the bytes of the old generation as the heap counts them: promotions add, a full
+/// collection recounts): the young generation is never larger than the old one. Where the two bounds
+/// cross (an old generation below one region) the lower bound holds.
+/// No constants beyond the page and the region size, no times, no survivor bytes.
+pub fn trace_window_bytes(reads: [usize; 2], old_bytes: usize) -> usize {
+    reads[0].min(reads[1]).saturating_mul(PAGE).min(old_bytes).max(region::REGION)
+}
+
+/// The young window in bytes handed out (`Heap::young_bytes`), by the rule in force.
+/// `None`: main's ladder decides (`PHEAP_YOUNG=inherited`).
+pub fn young_window_bytes() -> Option<usize> {
+    let h = heap();
+    h.read_env();
+    match h.young_rule {
+        YoungRule::Trace => Some(trace_window_bytes(h.young_reads, h.old_bytes)),
+        YoungRule::Inherited => None,
+        YoungRule::Regions(n) => Some(n * region::REGION),
+    }
+}
+
+/// STEP XIII: the two readings the rule holds (trace line).
+pub fn young_reads() -> [usize; 2] {
+    heap().young_reads
+}
+
+/// What the last young collection measured.
+pub fn young_outcome() -> YoungOutcome {
+    heap().outcome
+}
+
+/// Step v-c: after a young collection, return the free regions the next
+/// window (nursery limit `limit_bytes`) cannot reach (`Heap::return_surplus`).
+pub fn return_surplus(limit_bytes: usize) {
+    let h = heap();
+    h.read_env();
+    h.return_surplus(limit_bytes);
+}
+
+/// Regions returned to the system so far (`madvise` calls).
+pub fn returned_regions() -> u64 {
+    heap().madvise_calls
+}
+
+struct HeapCell(UnsafeCell<Heap>);
+unsafe impl Sync for HeapCell {}
+
+#[thread_local]
+static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
+    regions: Vec::new(),
+    queues: [const { Vec::new() }; STATES],
+    young_large: Vec::new(),
+    remset: Vec::new(),
+    mode: Mode::Idle,
+    pool_hint: 0,
+    young_bytes: 0,
+    young_budget: usize::MAX,
+    trigger_owed: false,
+    old_bytes: 0,
+    old_after_full: 0,
+    committed: 0,
+    peak: [0; 6],
+    gaps_first: false,
+    verify: false,
+    env_read: false,
+    map_calls: 0,
+    unmap_calls: 0,
+    fulls: 0,
+    youngs: 0,
+    remset_max: 0,
+    outcome: YoungOutcome::NONE,
+    old_at_begin: 0,
+    births_in_gc: 0,
+    sabotage_births: false,
+    madvise_calls: 0,
+    madvise_bytes: 0,
+    madvise_off: false,
+    young_rule: if cfg!(test) { YoungRule::Inherited } else { YoungRule::Trace },
+    young_reads: [0; 2],
+    pool_taken: 0,
+    return_all: false,
+    return_lazy: false,
+    poison: false,
+    zombies: Vec::new(),
+    poison_stats: [0; 6],
+}));
+
+/// This thread's heap. Callers keep the borrow short: never across a callback.
+#[inline]
+fn heap() -> &'static mut Heap {
+    unsafe { &mut *HEAP.0.get() }
+}
+
+#[inline]
+fn state(id: usize) -> *mut ClassState {
+    unsafe { (PERRY_PHEAP_STATES.0.get() as *mut ClassState).add(id) }
+}
+
+#[inline]
+fn flags_of(header: *mut u8) -> *mut u8 {
+    unsafe { header.add(1) }
+}
+
+impl Heap {
+    fn read_env(&mut self) {
+        if !self.env_read {
+            self.env_read = true;
+            self.gaps_first |= std::env::var_os("PHEAP_GAPS_FIRST").is_some();
+            self.verify |= std::env::var_os("PHEAP_VERIFY").is_some();
+            self.sabotage_births |= std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "births"));
+            self.madvise_off |= std::env::var_os("PHEAP_NO_MADVISE").is_some();
+            if let Ok(v) = std::env::var("PHEAP_YOUNG") {
+                self.young_rule = match (v.as_str(), v.parse::<usize>()) {
+                    ("trace", _) => YoungRule::Trace,
+                    ("inherited", _) | (_, Ok(0)) => YoungRule::Inherited,
+                    (_, Ok(n)) => YoungRule::Regions(n),
+                    _ => self.young_rule,
+                };
+            }
+            self.poison |= std::env::var_os("PHEAP_POISON").is_some_and(|v| v != "0" && !v.is_empty());
+            if let Ok(v) = std::env::var("PHEAP_RETURN") {
+                self.return_all |= v.split(',').any(|n| n == "all");
+                self.return_lazy |= v.split(',').any(|n| n == "lazy");
+            }
+        }
+    }
+}
+
+/// Generation of a cell.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Gen {
+    /// Allocated since the last collection.
+    New,
+    /// Lived through one young collection.
+    Survivor,
+    Old,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Cell {
+    pub header: *mut u8,
+    /// Bytes of the cell from its header (the object's own size is in the header).
+    pub bytes: usize,
+    /// Meaningful between collections; during one, a reached new cell reads as `New`.
+    pub generation: Gen,
+    pub large: bool,
+    /// The cell is of a kind with a finalize hook.
+    pub finalize: bool,
+}
+
+/// Which collection is asking for roots.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Young,
+    Full,
+}
+
+/// What [`collect_young`] and [`collect_full`] need from the runtime.
+pub trait Host {
+    /// Report every root value. A value that is not a header of this heap is ignored.
+    fn roots(&mut self, kind: Kind, visit: &mut dyn FnMut(usize));
+    /// Report `(slot address, value)` for every reference slot of `cell` whose
+    /// address lies in `[lo, hi)`. `cell` is a header of this heap or a
+    /// remembered parent outside it.
+    fn trace(&mut self, cell: *mut u8, lo: usize, hi: usize, visit: &mut dyn FnMut(usize, usize));
+    /// A cell of a finalize kind died. Called once per cell, before its memory is reused.
+    fn finalize(&mut self, cell: *mut u8);
+}
+
+fn generation(mark: bool, age: bool) -> Gen {
+    match (mark, age) {
+        (true, true) => Gen::Old,
+        (false, true) => Gen::Survivor,
+        _ => Gen::New,
+    }
+}
+
+fn large_cell(run: usize) -> Cell {
+    let s = unsafe { *run_state(run) };
+    Cell {
+        header: (run + LARGE_HDR) as *mut u8,
+        bytes: run_pages(run) * PAGE - LARGE_HDR,
+        generation: generation(s & L_MARK != 0, s & L_AGE != 0),
+        large: true,
+        finalize: s & L_FINALIZE != 0,
+    }
+}
+
+/// EXPERIMENT B, STEP II: THE COLLECTOR IS OFF. This is the one switch: every
+/// trigger and every explicit collection request tests it and does nothing
+/// (`gc::policy::manual_collect::gc_blocked_by_unsafe_zone`, the collection
+/// entry points of `gc/mod.rs`), the old-to-young record is dropped
+/// (`gc::barrier::remember_old_to_young_slot`), and code that only a
+/// collection may run ends in [`collector_only`]. Step iii turns it off.
+///
+/// The switch is an exported word read at run time, not a constant: a
+/// constant lets the optimizer delete the whole collector from the archive,
+/// and the GC effects table (`scripts/gc_call_effects`) would then describe a
+/// runtime in which no call can collect. Programs compiled against this build
+/// keep the polls and frame roots that the step-iii build needs.
+#[unsafe(no_mangle)]
+pub static PERRY_PHEAP_COLLECTION_OFF: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+#[inline(always)]
+pub fn collection_off() -> bool {
+    PERRY_PHEAP_COLLECTION_OFF.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// EXPERIMENT B, STEP III: ONLY FULL COLLECTIONS. Read where a request for a
+/// young (minor) or sliced collection is turned into the stop-the-world full
+/// (`gc::gc_collect_minor_with_trigger_inner`, `gc_budgeted_start_blocked`),
+/// where the block-persistence pass is skipped, and where the trigger input
+/// is the whole page heap (`arena::old_gen_in_use_bytes`). Step iv turns it
+/// off. A run-time word for the reason given at `PERRY_PHEAP_COLLECTION_OFF`.
+#[unsafe(no_mangle)]
+pub static PERRY_PHEAP_FULL_ONLY: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(true);
+
+#[inline(always)]
+pub fn full_only() -> bool {
+    PERRY_PHEAP_FULL_ONLY.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+/// EXPERIMENT B STEP IV: YOUNG COLLECTIONS ARE ON. A minor request is the
+/// page heap's young collection (`gc::gc_collect_minor_with_trigger_inner`)
+/// and the old-growth rule reads `old_bytes` alone
+/// (`arena::old_gen_in_use_bytes`). `PHEAP_NO_YOUNG=1` in the environment
+/// gives the step-iii behaviour back (every minor request is a full): the
+/// switch for telling a young-collection bug from anything else.
+/// `full_only()` keeps its other meaning: no sliced cycle, no block
+/// persistence, park and idle reclaim are synchronous fulls.
+pub fn young_enabled() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    !*crate::once_init::get_or_init(&OFF, || std::env::var_os("PHEAP_NO_YOUNG").is_some())
+}
+
+/// A young collection is between `begin_young` and `finish_young`.
+pub fn young_collecting() -> bool {
+    heap().mode == Mode::Young
+}
+
+/// EXPERIMENT B STEP IV: is `header` an allocated cell of this heap that is
+/// not old after the collection now running (or, at idle, not old now)? Its
+/// age bit decides, and a trace never changes an age bit: a new cell that is
+/// reached becomes a survivor, which is still young.
+pub fn stays_young(header: *mut u8) -> bool {
+    is_cell_start(header as usize) && !pass::age_bit(header)
+}
+
+/// EXPERIMENT B STEP IV: a collection cycle was dropped before its page pass.
+/// A young collection cannot be undone (a reached survivor already carries
+/// TENURED and its mark), a full neither once survivors exist (`begin_full`
+/// cleared the marks that told old from survivor). So this is fatal, unless
+/// the thread is already unwinding.
+pub fn close_abandoned() {
+    let h = heap();
+    if h.mode == Mode::Idle {
+        return;
+    }
+    if std::thread::panicking() {
+        h.mode = Mode::Idle;
+        return;
+    }
+    eprintln!("[pheap] FATAL: a collection was abandoned before its page pass");
+    std::process::abort();
+}
+
+/// Experiment B: every arena cell is a page-heap cell. The shared inline bump
+/// state stays closed (`arena::inline::allocation_limit`).
+pub const ALL_CELLS_PAGED: bool = true;
+
+/// A path that parses the old block heap or its side metadata, which no cell
+/// lives in any more. Reaching it means a user of block internals was missed.
+#[cold]
+#[inline(never)]
+pub fn collector_only(what: &str) -> ! {
+    panic!("pheap step ii: `{what}` reached with the collector off (old block mechanism)");
+}
+
+/// The index of the allocation state at `state`, if it is one of
+/// [`PERRY_PHEAP_STATES`] (generated code passes its state to the slow arm).
+#[inline]
+pub fn state_index(state: *const u8) -> Option<usize> {
+    let off = (state as usize).wrapping_sub(PERRY_PHEAP_STATES.0.get() as usize);
+    (off < STATES * 64).then_some(off / 64)
+}
+
+/// `(old, large)` for the cell slot that holds `addr`, in the mapping whose
+/// first region is `base` (the reservation's descriptor names it). None for
+/// region and page headers, page tails and free pages. Reads heap memory
+/// only, never this thread's state: the descriptor may belong to another
+/// thread's heap. A slot is answered whether or not a cell is allocated in it.
+pub fn slot_at(base: usize, addr: usize) -> Option<(bool, bool)> {
+    let large = |run: usize| {
+        let s = unsafe { *run_state(run) };
+        (addr >= run + LARGE_HDR).then_some((s & L_MARK != 0 && s & L_AGE != 0, true))
+    };
+    if addr - base >= region::REGION {
+        return large(base + PAGE);
+    }
+    let r = Region(base);
+    let p = Region::page_index(addr);
+    match r.kind(p) {
+        K_SMALL => {
+            let pg = Page::of(addr);
+            let g = pg.geom();
+            if addr - pg.0 < g.hdr_words as usize * 8 {
+                return None;
+            }
+            let i = pg.slot_of(addr);
+            if i >= g.nslots as usize {
+                return None;
+            }
+            let (mark, age, _) = pg.bits(i);
+            Some((mark && age, false))
+        }
+        K_LHEAD => large(addr & !(PAGE - 1)),
+        region::K_LTAIL => large(r.page_addr(r.head(p))),
+        _ => None,
+    }
+}
+
+/// EXPERIMENT B STEP V-B: `slot_at(base, addr).is_some()` without the cell's
+/// bits: is `addr` inside a cell slot of the mapping whose first region is
+/// `base`? Heap memory only, as `slot_at`.
+#[inline]
+pub fn is_cell_slot(base: usize, addr: usize) -> bool {
+    if addr - base >= region::REGION {
+        return addr >= base + PAGE + LARGE_HDR;
+    }
+    match Region(base).kind(Region::page_index(addr)) {
+        K_SMALL => {
+            let pg = Page::of(addr);
+            let g = pg.geom();
+            addr - pg.0 >= g.hdr_words as usize * 8 && pg.slot_of(addr) < g.nslots as usize
+        }
+        K_LHEAD => addr & (PAGE - 1) >= LARGE_HDR,
+        region::K_LTAIL => true,
+        _ => false,
+    }
+}
+
+/// EXPERIMENT B STEP V-B: the barrier reads a parent's generation from its
+/// header. With the verifier on, a parent that is not the start of an
+/// allocated cell is fatal.
+#[inline]
+pub fn check_barrier_parent(header: usize) {
+    if heap().verify && !is_cell_start(header) {
+        eprintln!("[pheap-verify] FATAL: barrier parent header {header:#x} is not a cell start");
+        std::process::abort();
+    }
+}
+
+/// Does this thread's heap own `addr`?
+#[inline]
+pub fn contains(addr: usize) -> bool {
+    heap().span_of(addr).is_some()
+}
+
+/// The allocated cell that holds `addr` (interior addresses included).
+/// None for free cells, page and region headers and unused page tails.
+pub fn cell_of(addr: usize) -> Option<Cell> {
+    match heap().locate(addr)? {
+        Loc::Small(pg) => {
+            let g = pg.geom();
+            let (hb, bytes) = (g.hdr_words as usize * 8, g.words as usize * 8);
+            if addr - pg.0 < hb {
+                return None;
+            }
+            let i = pg.slot_of(addr);
+            if i >= g.nslots as usize {
+                return None;
+            }
+            let (mark, age, born) = pg.bits(i);
+            if !(mark || age || born) {
+                // Without a bit only a cell of the open run is allocated.
+                let st = state(pg.state_id());
+                let o = hb + i * bytes;
+                let open = unsafe {
+                    (*st).data as usize == pg.0 && o >= (*st).run_start && o < (*st).offset
+                };
+                if !open {
+                    return None;
+                }
+            }
+            Some(Cell {
+                header: pg.slot_addr(i) as *mut u8,
+                bytes,
+                generation: generation(mark, age),
+                large: false,
+                finalize: pg.finalize(),
+            })
+        }
+        Loc::Large(run) => {
+            (addr >= run + LARGE_HDR && unsafe { *run_state(run) } & poison::L_ZOMBIE == 0).then(|| large_cell(run))
+        }
+    }
+}
+
+/// STEP VII-1, rule NP-4: the cells an address names. `.0`: the allocated cell
+/// whose slot holds `a` (its header address and every interior address
+/// included; `cell_of`). `.1`: the allocated cell that ENDS at `a` (`a` is the
+/// first byte after its slot: the next slot, the page tail, or the first byte
+/// after a large run). A free slot, a page or region header and an address
+/// in another thread's heap name nothing.
+pub fn cells_named(a: usize) -> (Option<Cell>, Option<Cell>) {
+    let ends = cell_of(a.wrapping_sub(8)).filter(|c| c.header as usize + c.bytes == a);
+    (cell_of(a), ends)
+}
+
+/// Is `addr` the header of an allocated cell?
+pub fn is_cell_start(addr: usize) -> bool {
+    cell_of(addr).is_some_and(|c| c.header as usize == addr)
+}
+
+/// Is `addr` inside a cell that is not old? False outside the heap.
+pub fn is_young_cell(addr: usize) -> bool {
+    cell_of(addr).is_some_and(|c| c.generation != Gen::Old)
+}
+
+/// Is the cell with this header old? Valid for any `GcHeader`.
+#[inline]
+pub fn is_old(header: *mut u8) -> bool {
+    unsafe { *flags_of(header) & GC_FLAG_TENURED != 0 }
+}
+
+/// The first page of the large run whose cell has this header, if it is one.
+fn large_run_of(header: *mut u8) -> Option<usize> {
+    let a = header as usize;
+    let candidate = a & (PAGE - 1) == LARGE_HDR && unsafe { *flags_of(header) } & GC_FLAG_ARENA != 0;
+    (candidate && contains(a)).then(|| a - LARGE_HDR)
+}
+
+/// Call `f` for every allocated cell. Closes the open runs first. `f` must
+/// not allocate or collect.
+pub fn for_each_cell(f: &mut dyn FnMut(Cell)) {
+    retire_all();
+    let spans = heap().regions.clone();
+    for s in spans {
+        let r = Region(s.base);
+        if s.n > 1 {
+            if unsafe { *run_state(s.base + PAGE) } & poison::L_ZOMBIE == 0 {
+                f(large_cell(s.base + PAGE));
+            }
+            continue;
+        }
+        let mut p = 1;
+        while p < PAGES {
+            match r.kind(p) {
+                K_SMALL => {
+                    let pg = Page(r.page_addr(p));
+                    let g = pg.geom();
+                    for w in 0..g.bw as usize {
+                        let mut bits = unsafe { *pg.mark(w) | *pg.age(w) | *pg.born(w) };
+                        while bits != 0 {
+                            let i = w * 64 + bits.trailing_zeros() as usize;
+                            bits &= bits - 1;
+                            let (mark, age, _) = pg.bits(i);
+                            f(Cell {
+                                header: pg.slot_addr(i) as *mut u8,
+                                bytes: g.words as usize * 8,
+                                generation: generation(mark, age),
+                                large: false,
+                                finalize: pg.finalize(),
+                            });
+                        }
+                    }
+                }
+                K_LHEAD => {
+                    let run = r.page_addr(p);
+                    f(large_cell(run));
+                    p += run_pages(run) - 1;
+                }
+                _ => {}
+            }
+            p += 1;
+        }
+    }
+}
+
+/// Bytes handed to the allocation states (and to young large runs) since the
+/// last collection.
+pub fn young_bytes_since_gc() -> usize {
+    heap().young_bytes
+}
+
+/// Bytes of old cells (cell sizes; whole pages for large runs).
+pub fn old_bytes() -> usize {
+    heap().old_bytes
+}
+
+/// [`old_bytes`] as it was after the last full collection.
+pub fn old_bytes_after_full() -> usize {
+    heap().old_after_full
+}
+
+/// Bytes of address space mapped.
+pub fn committed_bytes() -> usize {
+    heap().committed
+}
+
+/// Is a collection running on this thread's heap?
+#[inline]
+pub fn collecting() -> bool {
+    heap().mode != Mode::Idle
+}
+
+/// Would the next birth of state `id` need a refill? The runtime's collecting
+/// entries run their trigger first when it would (step iii).
+#[inline(always)]
+pub fn needs_refill(id: usize) -> bool {
+    let st = state(id);
+    heap().trigger_owed
+        || unsafe { (*st).offset + classes::cell_bytes((id % classes::SMALL_CLASSES) as u8) > (*st).limit }
+}
+
+/// EXPERIMENT B STEP III: the trigger is being asked now.
+#[inline]
+pub fn trigger_asked() {
+    heap().trigger_owed = false;
+}
+
+/// Run the structural checks after a collection when the verifier is on.
+pub fn verify_after_collection() {
+    heap().read_env();
+    if heap().verify {
+        verify(When::AfterCollection, None);
+    }
+}
+
+/// Is the verifier on (`PHEAP_VERIFY`)?
+pub fn verify_enabled() -> bool {
+    heap().read_env();
+    heap().verify
+}
+
+/// The nursery budget: once [`young_bytes_since_gc`] reaches it, [`refill`]
+/// and [`try_alloc_small`] decline until a collection.
+pub fn set_young_budget(bytes: usize) {
+    heap().young_budget = bytes;
+}
+
+/// Step v-b (exit report): keep the page census of the collection start with
+/// the most mapped bytes. Reads three counters per region.
+pub(crate) fn note_peak() {
+    let h = heap();
+    if h.committed < h.peak[0] {
+        return;
+    }
+    let (mut free, mut small, mut large) = (0usize, 0usize, 0usize);
+    for s in h.regions.iter() {
+        if s.n == 1 {
+            let r = Region(s.base);
+            unsafe {
+                free += *r.count(region::C_FREE) as usize;
+                small += *r.count(region::C_SMALL) as usize;
+            }
+        }
+    }
+    large += h.committed / classes::PAGE - free - small - h.regions.len();
+    h.peak = [
+        h.committed,
+        free * classes::PAGE,
+        small * classes::PAGE,
+        large * classes::PAGE,
+        h.young_bytes,
+        h.old_bytes,
+    ];
+}
+
+/// Is the nursery budget spent?
+#[inline]
+pub fn young_due() -> bool {
+    let h = heap();
+    h.young_bytes >= h.young_budget
+}
+
+/// Refill order: free runs inside used pages before whole free pages
+/// (default: whole free pages first). Also set by `PHEAP_GAPS_FIRST`.
+pub fn set_gaps_first(on: bool) {
+    heap().gaps_first = on;
+}
+
+/// Step v, tests: switch the birth rule off (`PHEAP_SABOTAGE=births`).
+pub fn set_sabotage_births(on: bool) {
+    heap().sabotage_births = on;
+}
+
+/// Tests: `PHEAP_POISON`.
+pub fn set_poison(on: bool) {
+    heap().poison = on;
+}
+
+/// Run the verifier after every collection and at every refill; a failure
+/// panics. Also set by `PHEAP_VERIFY`.
+pub fn set_verify(on: bool) {
+    heap().verify = on;
+}
+
+/// `[start, end)` of every mapping of this thread's heap.
+pub fn mapped_ranges() -> Vec<(usize, usize)> {
+    heap().regions.iter().map(|s| (s.base, s.base + s.n * region::REGION)).collect()
+}
+
+/// `PHEAP_VERIFY` or `PHEAP_EXIT_REPORT`: at thread exit run the structural checks and the header
+/// contract of every cell (step ii: `ARENA` on every cell, `TENURED` exactly
+/// on old cells, the object no larger than its cell), and print one line.
+pub fn report_at_exit() {
+    let h = heap();
+    h.read_env();
+    poison::report();
+    // `PHEAP_EXIT_REPORT` alone checks at exit only (the refill-time checks
+    // of `PHEAP_VERIFY` walk the whole heap at every refill).
+    if !h.verify && std::env::var_os("PHEAP_EXIT_REPORT").is_none() {
+        return;
+    }
+    verify(When::Mutator, None);
+    let (mut cells, mut old, mut large, mut bytes) = (0usize, 0usize, 0usize, 0usize);
+    let (mut unwritten, mut no_arena, mut tenured_wrong, mut oversize) = (0usize, 0, 0, 0);
+    let (mut young_tenured, mut samples) = (0usize, Vec::new());
+    for_each_cell(&mut |c| {
+        cells += 1;
+        bytes += c.bytes;
+        old += (c.generation == Gen::Old) as usize;
+        large += c.large as usize;
+        let word = unsafe { *(c.header as *const u64) };
+        if word == 0 {
+            // A finalize cell whose header was never written.
+            unwritten += 1;
+            return;
+        }
+        let flags = unsafe { *flags_of(c.header) };
+        no_arena += (flags & GC_FLAG_ARENA == 0) as usize;
+        if (flags & GC_FLAG_TENURED != 0) != (c.generation == Gen::Old) {
+            tenured_wrong += 1;
+            // (object type, flags, cell bytes) of the first few, for the report.
+            if samples.len() < 8 {
+                samples.push((unsafe { *(c.header as *const u8) }, flags, c.bytes));
+            }
+            young_tenured += (c.generation != Gen::Old) as usize;
+        }
+        oversize += ((word >> 32) as usize > c.bytes) as usize;
+    });
+    eprintln!(
+        "[pheap-exit] verify=ok cells={cells} old={old} large={large} cell_bytes={bytes} \
+         committed={} unwritten={unwritten} no_arena_flag={no_arena} \
+         tenured_mismatch={tenured_wrong} size_over_cell={oversize} \
+         young_tenured={young_tenured} mismatch_type_flags_bytes={samples:x?} \
+         fulls={} map_calls={} unmap_calls={} youngs={} remset_max={} births_in_gc={} madvise_calls={} madvise_bytes={} \
+         peak_mapped={} peak_free_pages={} peak_small_pages={} peak_large={} peak_young={} peak_old={}",
+        committed_bytes(),
+        heap().fulls,
+        heap().map_calls,
+        heap().unmap_calls,
+        heap().youngs,
+        heap().remset_max,
+        heap().births_in_gc,
+        heap().madvise_calls,
+        heap().madvise_bytes,
+        heap().peak[0],
+        heap().peak[1],
+        heap().peak[2],
+        heap().peak[3],
+        heap().peak[4],
+        heap().peak[5]
+    );
+    scan::report();
+}
+
+/// Give back everything this thread's heap holds. No cell may be used after.
+pub fn thread_exit() {
+    let h = heap();
+    for s in std::mem::take(&mut h.regions) {
+        region::unmap(s.base, s.n);
+    }
+    for q in h.queues.iter_mut() {
+        *q = Vec::new();
+    }
+    h.young_large = Vec::new();
+    h.zombies = Vec::new();
+    h.remset = Vec::new();
+    h.mode = Mode::Idle;
+    h.pool_hint = 0;
+    h.young_bytes = 0;
+    h.young_reads = [0; 2];
+    h.old_bytes = 0;
+    h.old_after_full = 0;
+    h.committed = 0;
+    for id in 0..STATES {
+        unsafe { *state(id) = EMPTY };
+    }
+}

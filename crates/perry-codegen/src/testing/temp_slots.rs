@@ -66,6 +66,23 @@ impl SlotEvent {
     }
 }
 
+/// The scan spelling of a store into a typed home is `%xnr.bN = bitcast double
+/// <v> to i64` + `store i64 %xnr.bN, ptr %s`: the value stored is `<v>`
+/// (`"0"` for the zero that seeds and releases a pooled slot). `None` for any
+/// other stored word, and for a constant other than zero.
+fn home_store_source(defs: &BTreeMap<&str, &str>, stored: &str) -> Option<String> {
+    let source = defs
+        .get(stored)?
+        .strip_prefix("bitcast double ")?
+        .strip_suffix(" to i64")?
+        .trim();
+    if source == "0.0" {
+        Some("0".to_string())
+    } else {
+        source.starts_with('%').then(|| source.to_string())
+    }
+}
+
 fn operand_before(text: &str, sep: &str) -> Option<String> {
     let (value, _) = text.split_once(sep)?;
     let value = value.trim();
@@ -88,6 +105,8 @@ pub fn slot_traffic(fn_ir: &str) -> BTreeMap<String, Vec<SlotEvent>> {
         if let Some(rest) = line.strip_prefix("store i64 ") {
             if let Some((value, slot)) = rest.split_once(", ptr ") {
                 let slot = slot.split(',').next().unwrap_or(slot).trim().to_string();
+                let home = home_store_source(&defs, value.trim());
+                let value = home.as_deref().unwrap_or(value);
                 if slot.starts_with('%') {
                     if value.trim() == "0" {
                         // The entry seed and a release are the same instruction;
@@ -127,10 +146,6 @@ pub fn slot_traffic(fn_ir: &str) -> BTreeMap<String, Vec<SlotEvent>> {
                 } else if let Some(source) = defs.get(value).and_then(|def| {
                     def.strip_prefix("inttoptr i64 ")
                         .and_then(|rest| operand_before(rest, " to ptr addrspace(1)"))
-                        .or_else(|| {
-                            crate::function::root_box_operand(def)
-                                .and_then(|bits| bits.starts_with('%').then(|| bits.to_string()))
-                        })
                 }) {
                     // The retype interposed a root box; the VALUE is what
                     // fed it, which is the same register the shadow lowering
@@ -178,7 +193,8 @@ pub fn slot_traffic(fn_ir: &str) -> BTreeMap<String, Vec<SlotEvent>> {
                 let slot = rest.split(',').next().unwrap_or(rest).trim().to_string();
                 if slot.starts_with('%') {
                     out.entry(slot).or_default().push(SlotEvent::Load {
-                        into: dst.to_string(),
+                        // A typed home's load is `%d.xnr`; `%d` is its bitcast.
+                        into: dst.strip_suffix(".xnr").unwrap_or(dst).to_string(),
                         line: line_no,
                     });
                 }
@@ -547,11 +563,17 @@ pub fn derives_from_slot_load(fn_ir: &str, reg: &str, depth: usize) -> bool {
 pub fn zero_seeded_slots(fn_ir: &str) -> std::collections::BTreeSet<String> {
     let mut touched: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut seeded: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let defs = defs(fn_ir);
     for line in fn_ir.lines().map(str::trim) {
+        let home_seed = line.strip_prefix("store i64 ").and_then(|rest| {
+            let (value, slot) = rest.split_once(", ptr ")?;
+            (home_store_source(&defs, value.trim()).as_deref() == Some("0")).then_some(slot)
+        });
         let seed = line
             .strip_prefix("store i64 0, ptr ")
             .or_else(|| line.strip_prefix("store double 0.0, ptr "))
-            .or_else(|| line.strip_prefix("store ptr addrspace(1) null, ptr "));
+            .or_else(|| line.strip_prefix("store ptr addrspace(1) null, ptr "))
+            .or(home_seed);
         if let Some(rest) = seed {
             let slot = rest.split(',').next().unwrap_or(rest).trim().to_string();
             if slot.starts_with('%') && !touched.contains(&slot) {

@@ -45,8 +45,7 @@ const SMALL_FUNCTION_MAX_IR_BYTES: usize = 8 * 1024;
 /// never inlined. `PERRY_INLINE_FRAMES=0` turns it off (measurement arm).
 pub(crate) fn inline_frames_supported(target: &str) -> bool {
     inline_frames_target(target)
-        && super::helpers::rs4gc_enabled()
-        && super::helpers::native_stack_roots_enabled()
+        && super::helpers::scan_roots()
         && !super::helpers::ilp32_target()
 }
 
@@ -68,7 +67,7 @@ fn inline_frames_target(target: &str) -> bool {
         && os
         && !target.contains("wasm")
         && !target.contains("windows")
-        && super::helpers::native_roots_for_target(target)
+        && super::helpers::scan_target(target)
         && !crate::target_layout::target_is_ilp32(target)
         && std::env::var("PERRY_INLINE_FRAMES").as_deref() != Ok("0")
 }

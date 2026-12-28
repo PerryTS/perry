@@ -145,6 +145,7 @@ unsafe fn trace_heap_rewrite_slots_impl<
                     };
                     record_trace_slot_read();
                 }
+                crate::pheap::note_traced_slot();
                 let bits = slot.read();
                 // Keys have an exact raw-array descriptor, unlike an unknown
                 // payload word. A marked shared array has already discharged

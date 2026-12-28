@@ -233,6 +233,8 @@ fn method(ir: &str, name: &str) -> String {
 
 #[test]
 fn a_loop_whose_every_iteration_reads_the_board_holds_its_base() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = ir(FactsRep::Arr(GROWABLE));
     let f = method(&ir, "ray");
     // N2: the loop is the body's whole held suffix, so the function-level

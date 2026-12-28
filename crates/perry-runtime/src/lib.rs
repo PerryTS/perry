@@ -189,6 +189,8 @@ pub unsafe extern "C" fn perry_alloc_census_dump_v1(label: *const u8, len: usize
 }
 pub mod app_group;
 pub mod arena;
+#[cfg(target_os = "linux")]
+pub mod pheap;
 pub mod array;
 pub mod async_context;
 pub mod async_hooks;

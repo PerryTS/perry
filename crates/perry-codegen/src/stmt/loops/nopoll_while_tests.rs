@@ -114,6 +114,8 @@ export function scan(u: Uint32Array, key: number): number {
 /// loop keeps its poll.
 #[test]
 fn a_bisection_runs_in_a_call_free_copy_behind_its_entry_test() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = ir(BISECT);
     let f = func(&ir, "bisect");
     assert_eq!(labels(f, "nopoll.fast"), 1, "a copy:\n{f}");
@@ -151,6 +153,8 @@ fn while_copy_off_switch() {
 /// tests the arming word and leaves for the ordinary loop.
 #[test]
 fn an_unbounded_while_copy_counts_its_stride() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = ir(SCAN);
     let f = func(&ir, "scan");
     assert_eq!(labels(f, "nopoll.fast"), 1, "a copy:\n{f}");
@@ -181,6 +185,8 @@ fn an_unbounded_while_copy_counts_its_stride() {
 /// midpoint that is not `(lo + hi) >>> 1`.
 #[test]
 fn only_the_bisection_shape_drops_the_stride() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = ir(r#"
 export function inclusive(u: Uint32Array, key: number): number {
   let lo = 0, hi = u.length;
@@ -298,6 +304,8 @@ export function below(u: Uint32Array, x: number): number {
 /// compare's slow arm.
 #[test]
 fn a_strided_copy_compares_through_its_hoisted_receiver() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = ir(SCAN_CMP);
     let f = func(&ir, "below");
     assert_eq!(labels(f, "nopoll.stride.check"), 1, "strided copy:\n{f}");
@@ -323,6 +331,8 @@ fn nopoll_declared_off_switch() {
 /// with the value `h` had at entry.
 #[test]
 fn a_private_clone_leaves_the_copy_through_its_write_back() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = ir(r#"
 export function hash(u: Uint8Array, n: number, z: any, key: any): any {
   let h: any = z;
@@ -413,6 +423,8 @@ export function mix(u: Uint8Array, n: number, z: any): any {
 /// from that slot, not from the init's literal (which restarted the loop).
 #[test]
 fn the_counter_copy_resumes_the_ordinary_loop_where_it_left() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = ir(r#"
 export function flip(b: Uint8Array, n: number): number {
   let a = 225;

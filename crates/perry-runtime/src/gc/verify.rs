@@ -974,6 +974,24 @@ pub(super) fn verify_marked_heap_no_unmarked_children() -> MarkInvariantVerifySt
 
 /// The marked heap (arena, image cells, malloc) checked for unmarked children
 /// the cycle would reclaim; the walk behind the `PERRY_GC_VERIFY_MARK` report.
+/// GCLAY3 (`PERRY_EXP_MIP_VERIFY`): marks are final, nothing is stamped or reset
+/// yet. Every reference held by a marked object (arena, image, malloc) into a
+/// young block of this collection must name a marked cell: an unmarked one is
+/// freed (its block reset, or the cell left as a gap).
+pub(super) fn exp_mip_verify_marks(ranges: &[(usize, usize)]) {
+    let stats = verify_marked_heap_stats(&|child| {
+        ranges.iter().any(|&(b, s)| child >= b && child < b + s)
+    });
+    if let Some(m) = stats.first_missing {
+        eprintln!(
+            "[mip-verify] FATAL: live object 0x{:x} slot 0x{:x} names unmarked cell 0x{:x} in a young block (missing_edges={} checked_objects={})",
+            m.parent, m.slot, m.child, stats.missing_edges, stats.checked_marked_objects
+        );
+        std::process::abort();
+    }
+    crate::arena::mip_verify_note(stats.checked_marked_objects as u64, stats.checked_edges as u64);
+}
+
 pub(super) fn verify_marked_heap_stats(
     reclaims: &dyn Fn(usize) -> bool,
 ) -> MarkInvariantVerifyStats {

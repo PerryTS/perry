@@ -104,7 +104,7 @@ fn young_offset_limit_is_the_cap_less_the_sealed_bytes() {
     let (_, young_offset_limit) = publish();
     assert_eq!(
         young_offset_limit,
-        in_use + headroom - sealed,
+        in_use + headroom - if crate::pheap::ALL_CELLS_PAGED { 0 } else { sealed },
         "the bound must be the cap re-expressed as a current-block offset"
     );
     assert!(nothing_due());

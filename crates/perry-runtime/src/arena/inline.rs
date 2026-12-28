@@ -125,62 +125,26 @@ extern "C" fn js_inline_arena_slow_alloc_from(
     js_inline_arena_slow_alloc_body(state, size, align)
 }
 
+/// GCLAY2 experiment: the original slow path on the shared state.
+pub(super) fn slow_alloc_shared(size: usize, align: usize) -> *mut u8 {
+    js_inline_arena_slow_alloc_body(super::block::hot_inline_state(), size, align)
+}
+
 fn js_inline_arena_slow_alloc_body(
     state: *mut InlineArenaState,
     size: usize,
     align: usize,
 ) -> *mut u8 {
-    #[cfg(feature = "external-gc")]
-    assert!(
-        !crate::gc::host_active(),
-        "standalone arena operation under external GC"
-    );
-    // The nursery arena through the hot cache (`hot_arena`), not
-    // `ARENA.with`: std's `LocalKey::with` reads the arena through the key's
-    // accessor *pointer*, and wherever rustc leaves that instantiation out of
-    // line (prod's 16 codegen units do) the GC call-effects analyzer sees an
-    // indirect call that may reach JS — this AllocOnly entry and every
-    // generated allocation site would pay statepoints for it.
-    let arena_ptr = super::block::hot_arena();
-    unsafe {
-        // Sync inline-state offset back to underlying block (so
-        // arena_walk_objects and the slow-path GC trigger see the
-        // post-burst offset). Borrows stay short-lived: the GC inside
-        // `arena_cell_alloc` mutates this same arena (#7022).
-        let offset = (*state).offset;
-        let quantum_trip = {
-            let arena = &mut *arena_ptr;
-            let current = arena.current;
-            arena.note_allocation(offset.saturating_sub(arena.blocks[current].offset), false);
-            super::alloc_sample::note_inline_sync(arena.blocks[current].offset, offset);
-            arena.blocks[current].offset = offset;
-            super::allocators::quantum_tripped(
-                offset,
-                size,
-                super::alloc_sample::quantum_trip_limit((*state).data as usize, (*state).size),
-                arena.blocks[current].bump_end,
-            )
-        };
-        if quantum_trip {
-            super::alloc_sample::quantum_trip_taken();
-            crate::gc::gc_assist_quantum_trip();
-        }
-        // Allocate via existing path (may push a new block + run GC).
-        let ptr = crate::arena::arena_cell_alloc(arena_ptr, size, align);
-        #[cfg(perry_gc_instruments)]
-        super::alloc_sample::inline_slow_alloc(ptr, size);
-        // Resync inline state to the (possibly new) current block.
-        let (data, block_offset, bump_end) = {
-            let arena = &*arena_ptr;
-            let block = &arena.blocks[arena.current];
-            (block.data, block.offset, block.bump_end)
-        };
-        let state_ref = &mut *state;
-        state_ref.data = data;
-        state_ref.offset = block_offset;
-        state_ref.size = super::inline::allocation_limit(data, block_offset, bump_end);
-        ptr
+    let _ = align;
+    // Generated code passes the state it bumps: a class state of the page
+    // heap, or the shared state (sizes without a class). Step iii: the
+    // collection trigger goes here.
+    if let Some(id) = crate::pheap::state_index(state as *const u8) {
+        debug_assert_eq!(id, crate::pheap::state_of((size + 7) & !7, false));
+        return super::allocators::small_collecting(id);
     }
+    crate::gc::gc_check_trigger();
+    super::allocators::paged_raw(size)
 }
 
 /// Sync the inline arena state's offset back to the underlying arena
@@ -191,6 +155,14 @@ fn js_inline_arena_slow_alloc_body(
 /// Cheap when no inline allocs have happened yet (state.data is null);
 /// otherwise it's a thread-local read + a single store.
 pub fn sync_inline_arena_state() {
+    // GCLAY2 experiment: no layout state keeps a chunk across a walk/reset.
+    super::layarea::retire_all();
+    sync_inline_arena_state_keep_areas();
+}
+
+/// GCLAY2 experiment: the sync alone, for callers that only read offsets.
+pub(crate) fn sync_inline_arena_state_keep_areas() {
+    super::layarea::note_keep_sync();
     INLINE_STATE.with(|s| unsafe {
         let state = &*s.get();
         if !state.data.is_null() {
@@ -253,6 +225,11 @@ pub fn arena_start_fresh_general_block() {
 /// extent and the existing coloring/seeding path.
 #[inline(always)]
 pub(crate) fn allocation_limit(data: *mut u8, offset: usize, bump_end: usize) -> usize {
+    // Experiment B: the shared inline state never bumps (limit 0 for ever);
+    // generated code bumps the page heap's class states instead.
+    if crate::pheap::ALL_CELLS_PAGED {
+        return 0;
+    }
     if crate::snap_census::inline_bump_closed() {
         return 0;
     }
@@ -296,6 +273,9 @@ pub(crate) fn note_cycle_entry(data: *mut u8, offset: usize) {
 /// Update the existing bump bound at a birth-color transition. Never
 /// initialize an unused arena here, allocate, or synchronize a stale offset.
 pub(crate) fn refresh_inline_allocation_limit() {
+    if crate::snap_census::inline_bump_closed() {
+        super::layarea::retire_all();
+    }
     // A dropped incremental cycle can run during TLS teardown, after the
     // arena has gone. There is no mutator then and no bound to reopen.
     let _ = INLINE_STATE.try_with(|s| unsafe {

@@ -4,7 +4,7 @@
 // toolkit stays whole.
 //
 // LOWERING (#7493): one test here — `loop_length_bound_does_not_prove_
-// multibyte_buffer_read_inbounds` — pins `NativeRootsPin::native()`. It proves
+// multibyte_buffer_read_inbounds` — pins `NativeRootsPin::scan()`. It proves
 // the absence of a native buffer GEP with a module-wide
 // `!ir.contains("getelementptr inbounds i8")`, and the shadow-stack lowering's
 // own inline slot addressing emits that instruction for unrelated reasons, so
@@ -783,7 +783,7 @@ fn loop_length_bound_does_not_prove_multibyte_buffer_read_inbounds() {
     ] {
         let ir = {
             let _pin = if pin_native {
-                NativeRootsPin::native()
+                NativeRootsPin::scan()
             } else {
                 NativeRootsPin::shadow()
             };

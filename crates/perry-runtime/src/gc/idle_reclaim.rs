@@ -703,6 +703,18 @@ pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
     let Some(reason) = start_reason(now) else {
         return ParkVerdict::Park(deadline.saturating_sub(now));
     };
+    // EXPERIMENT B STEP III: full-only, the attempt is one synchronous full.
+    if crate::pheap::full_only() {
+        if !policy::gc_idle_reclaim_sync_may_start() {
+            START_BLOCKED.fetch_add(1, Ordering::Relaxed);
+            return ParkVerdict::Park(deadline.saturating_sub(now));
+        }
+        note_started(now, reason);
+        let freed = policy::gc_idle_reclaim_sync_full();
+        note_cycle_completed(freed);
+        park_purge("park-sync");
+        return ParkVerdict::Resume;
+    }
     if !policy::gc_idle_reclaim_try_start() {
         START_BLOCKED.fetch_add(1, Ordering::Relaxed);
         return ParkVerdict::Park(deadline.saturating_sub(now));

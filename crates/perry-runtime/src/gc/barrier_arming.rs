@@ -171,6 +171,9 @@ pub(super) fn arm_and_reconstruct_remembered_set_if_unarmed<const DIAGNOSTICS: b
     // The realm image's half: its stores before arming were not recorded
     // either, and its entries are cells, not pages (`gc::image_cells`).
     super::image_cells::reconstruct_image_remembered_set();
+    // EXPERIMENT B STEP IV: the page heap's half (no old block exists for the
+    // walk above to visit).
+    super::pheap_cycle::reconstruct_remembered();
 
     RECONSTRUCT_CENSUS.with(|cell| {
         let mut census = cell.get();

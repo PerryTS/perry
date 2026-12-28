@@ -189,7 +189,6 @@ fn compile_target(
         _unit_objects,
         trace_hir,
         opt_report_format,
-        statepoint_report_format,
     } = session_knobs::configure(&mut args, format)?;
 
     let context::ProgramContext {
@@ -1162,7 +1161,6 @@ fn compile_target(
         reach_report,
         cteval,
         source_need,
-        statepoint_report_format,
         target,
         typed_feedback,
         use_color,

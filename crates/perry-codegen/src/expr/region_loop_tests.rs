@@ -234,6 +234,8 @@ fn split_loop_has_poll(ir: &str) -> bool {
 
 #[test]
 fn noncollecting_numeric_own_store_split_loop_omits_poll() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = loop_ir_with_bound(
         "region_numeric_own_store_poll",
         vec![put("y", Expr::LocalGet(I)), accumulated(&["x"], 1)],
@@ -252,6 +254,8 @@ fn noncollecting_numeric_own_store_split_loop_omits_poll() {
 
 #[test]
 fn allocating_own_store_split_loop_keeps_poll() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = loop_ir_with_bound(
         "region_allocating_own_store_poll",
         vec![
@@ -793,6 +797,8 @@ fn a_region_number_local_is_admitted_only_in_f() {
 /// Literal-bound flow through temp must receive the same R/5L proof as direct reads.
 #[test]
 fn flow_derived_number_local_constant_bound_avoids_recheck() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     const TEMP: u32 = 6;
     let body = vec![
         Stmt::Let {
@@ -874,6 +880,8 @@ fn flow_derived_number_local_constant_bound_avoids_recheck() {
 /// retains coercions and polls for objects, strings and other nonnumbers.
 #[test]
 fn invariant_boxed_bound_has_strict_entry_and_generic_fallback() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     const TEMP: u32 = 6;
     let body = vec![
         Stmt::Let {
@@ -948,6 +956,8 @@ fn invariant_boxed_bound_has_strict_entry_and_generic_fallback() {
 
 #[test]
 fn a_written_bound_retains_collecting_comparison_and_recheck() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = loop_ir_with_return(
         "region_written_boxed_bound",
         vec![
@@ -972,6 +982,8 @@ fn a_written_bound_retains_collecting_comparison_and_recheck() {
 
 #[test]
 fn a_bound_that_is_also_the_receiver_keeps_its_generic_comparison() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = loop_ir_with_bound(
         "region_receiver_bound",
         vec![accumulated(&["x"], 1)],

@@ -608,6 +608,8 @@ pub(crate) fn incremental_mark_barrier_globally_idle() -> bool {
 /// with respect to this thread's mutator (no allocation/safepoint intervenes).
 pub(crate) fn set_birth_extra_flags(flags: u8) {
     GC_BIRTH_EXTRA_FLAGS.with(|cell| cell.set(flags));
+    // GCLAY2 experiment: a chunk carved before the color change is below TAMS.
+    crate::arena::layarea::retire_all();
     crate::arena::refresh_inline_allocation_limit();
 }
 
@@ -649,15 +651,12 @@ fn gc_cycle_birth_to_block_bits(header: *mut GcHeader) {
         let flags = (*header).gc_flags;
         if flags & GC_FLAG_ARENA != 0 {
             (*header).gc_flags = flags & !GC_FLAG_MARKED;
-            if crate::arena::MarkBits::of(header as usize).set(header as usize)
-                && crate::arena::classify_heap_generation(header as usize)
-                    == crate::arena::HeapGeneration::Old
-            {
-                // R-BASELINE-MARKED: an old birth below TAMS (a hole, a
-                // promoted copy, an old or large runtime birth) is marked like
-                // the snapshot's survivors; the full's baseline leaves it out.
-                CYCLE_OLD_BIT_BIRTH_BYTES
-                    .with(|c| c.set(c.get().saturating_add((*header).size as usize)));
+            // EXPERIMENT B STEP III: a cell born while the full collection
+            // runs (a finalize hook, a weak pass) takes its mark on its page;
+            // the page pass then keeps it as an old cell. Without the mark the
+            // pass would free it. Outside a collection the colour is dropped.
+            if crate::pheap::collecting() {
+                crate::pheap::set_mark(header as *mut u8);
             }
         }
     }
@@ -1549,6 +1548,22 @@ pub(crate) enum RememberingParent {
 
 #[inline]
 pub(crate) fn barrier_remembering_parent(parent_addr: usize) -> Option<RememberingParent> {
+    // EXPERIMENT B STEP V-B: a parent in this thread's page heap is a cell
+    // start (the record below writes its header: `paged_remember`), and its
+    // header answers: TENURED = old now or after the running collection
+    // (`pheap::set_mark`), exactly what `pheap::remember` tests. No page lookup.
+    #[cfg(target_os = "linux")]
+    if crate::pheap::ALL_CELLS_PAGED
+        && parent_addr >= GC_HEADER_SIZE
+        && crate::arena::paged_span(parent_addr - GC_HEADER_SIZE).is_some()
+    {
+        let header = parent_addr - GC_HEADER_SIZE;
+        crate::pheap::check_barrier_parent(header);
+        let flags = unsafe { (*(header as *const GcHeader)).gc_flags };
+        if flags & GC_FLAG_ARENA != 0 {
+            return (flags & GC_FLAG_TENURED != 0).then_some(RememberingParent::Old);
+        }
+    }
     match crate::arena::classify_heap_generation(parent_addr) {
         // #7511: generated code skips the barrier call when the parent's header
         // is neither TENURED nor outside the arenas
@@ -1726,6 +1741,9 @@ pub(super) fn remember_old_arena_slot(
 /// parent's block yet. A parent outside the old arena (malloc, image) has no
 /// bitmap: its slots take the owner form.
 pub(super) fn remember_old_to_young_slot(parent_addr: usize, slot_addr: usize) -> bool {
+    if let Some(recorded) = paged_remember(parent_addr, slot_addr) {
+        return recorded;
+    }
     match crate::arena::remembered_bits_for_old(parent_addr) {
         Some(bits) => remember_old_arena_slot(bits, parent_addr, slot_addr),
         None if slot_addr != 0 => remember_old_to_young_external_slot(parent_addr, slot_addr),
@@ -1733,11 +1751,41 @@ pub(super) fn remember_old_to_young_slot(parent_addr: usize, slot_addr: usize) -
     }
 }
 
+/// EXPERIMENT B STEP IV: THE OLD-TO-YOUNG RECORD. Every runtime barrier that
+/// has decided "this parent owes an entry for this child" ends in one of the
+/// three functions around this one; on the page heap they record the PARENT
+/// in the page heap's list (`pheap::remember`: deduplicated by the REMEMBERED
+/// header bit; a large run also gets the slot's page dirty). The old
+/// structures (slot bitmaps of old blocks, `EXTERNAL_DIRTY_SLOT_PAGES`) take
+/// no entry. `None`: an image parent, which keeps its own record.
+#[inline]
+fn paged_remember(parent_addr: usize, slot_addr: usize) -> Option<bool> {
+    if !crate::pheap::ALL_CELLS_PAGED || super::image_cells::is_image_cell(parent_addr) {
+        return None;
+    }
+    if crate::pheap::collection_off() {
+        return Some(true);
+    }
+    if !(crate::pheap::contains(parent_addr) || malloc_gc_parent_addr(parent_addr)) {
+        return Some(false);
+    }
+    let header = (parent_addr - GC_HEADER_SIZE) as *mut u8;
+    if slot_addr == 0 {
+        crate::pheap::remember_all(header);
+    } else {
+        crate::pheap::remember(header, slot_addr);
+    }
+    Some(true)
+}
+
 /// Owner entries for every page of the parent's span: the opaque barrier
 /// (`js_write_barrier`, no slot address) names the parent, not a slot.
 pub(super) fn remember_parent_span_owner(parent_addr: usize) -> bool {
     if parent_addr < GC_HEADER_SIZE {
         return false;
+    }
+    if let Some(recorded) = paged_remember(parent_addr, 0) {
+        return recorded;
     }
     let header_addr = parent_addr - GC_HEADER_SIZE;
     let header = header_addr as *const GcHeader;
@@ -1757,6 +1805,9 @@ pub(super) fn remember_parent_span_owner(parent_addr: usize) -> bool {
 pub(super) fn remember_old_to_young_external_slot(parent_addr: usize, slot_addr: usize) -> bool {
     if slot_addr == 0 || parent_addr < GC_HEADER_SIZE {
         return false;
+    }
+    if let Some(recorded) = paged_remember(parent_addr, slot_addr) {
+        return recorded;
     }
     let header_addr = parent_addr - GC_HEADER_SIZE;
     mark_dirty_external_slot_page(

@@ -59,6 +59,10 @@ pub(crate) enum HeapSpace {
     /// [`HeapSpace::Old`] before the mutator runs again, so no mutator-visible
     /// classification ever observes this variant.
     PromotedYoung,
+    /// A 2 MiB slot of the page heap (`crate::pheap`). Only the reservation's
+    /// descriptor carries it: every query resolves it to the generation of the
+    /// cell that holds the address, so no caller sees this variant.
+    Paged,
 }
 
 impl HeapSpace {
@@ -1074,6 +1078,12 @@ pub(crate) fn record_arena_object_start(header_addr: usize, obj_type: u8) {
     if obj_type == crate::gc::GC_TYPE_NATIVE_HANDLE {
         super::region::reservation::note_payload_cell(header_addr);
     }
+    // Experiment B: the cell is a page-heap cell. Its page records the start
+    // (`pheap::is_cell_start`) and whether the kind has a hook (FINALIZE
+    // pages), so the block's start bitmap and facts word are not written.
+    if crate::pheap::contains(header_addr) {
+        return;
+    }
     if facts & BIRTH_SWEEPS_PER_OBJECT != 0 {
         // SAFETY: `header_addr` was just allocated in a live arena block.
         unsafe { super::MarkBits::of(header_addr).note_per_object_sweep() };
@@ -1181,7 +1191,11 @@ pub(crate) fn arena_header_is_object_start(
     range_base: usize,
     bitmap: *mut u64,
 ) -> bool {
-    if bitmap.is_null() || header_addr < range_base {
+    if bitmap.is_null() {
+        // No start bitmap: a page-heap slot, whose page says which cells exist.
+        return crate::pheap::is_cell_start(header_addr);
+    }
+    if header_addr < range_base {
         return false;
     }
     let relative = header_addr - range_base;

@@ -19,9 +19,6 @@ pub(crate) use assemble::assemble_text;
 mod branch;
 mod coff;
 mod cold_paths;
-mod constant_relocates;
-#[cfg(test)]
-mod dead_statepoint_tests;
 #[cfg(test)]
 mod debug_level_tests;
 mod direct_object;
@@ -36,11 +33,9 @@ mod loop_alignment;
 mod loop_interrupt;
 mod loop_speed;
 mod nanbox_operands;
-mod native_homes;
 mod optimize_emit;
 #[cfg(test)]
 mod parse_ir_text_tests;
-mod root_box;
 pub(crate) mod stack_checks;
 mod tail_calls;
 mod verify_facts_copies;
@@ -57,79 +52,12 @@ use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple,
 };
-use inkwell::values::AsValueRef;
 use inkwell::OptimizationLevel;
 
+/// Test seam: parse `ll_text`, run `passes` for `effective_target` with the
+/// machine and data layout `optimize_and_emit` uses, verify, and return the IR.
 #[cfg(test)]
-use crate::linker::STATEPOINT_REWRITE_PASSES;
-
-/// Test seam (#7502): parse `ll_text`, run [`STATEPOINT_REWRITE_PASSES`] for
-/// `effective_target`, and return the rewritten IR.
-///
-/// Everything about the target machine — triple, CPU, data layout — comes from
-/// the same helpers `optimize_and_emit` uses, so an assertion here is about the
-/// lowering that ships rather than about a pipeline assembled for the test.
-/// Both verifies are load-bearing: the first rejects IR codegen should never
-/// have emitted, the second rejects a statepoint form LLVM would refuse to
-/// codegen (that is how the Itanium landing-pad shape was found).
-#[cfg(test)]
-pub(crate) fn statepoint_rewritten_ir(
-    ll_text: &str,
-    effective_target: &str,
-    module_name: &str,
-) -> Result<String> {
-    statepoint_rewritten_ir_with_passes(
-        ll_text,
-        effective_target,
-        module_name,
-        STATEPOINT_REWRITE_PASSES,
-    )
-}
-
-#[cfg(test)]
-thread_local! {
-    /// The module as the statepoint rewrite left it, when a test asked
-    /// ([`rewritten_ir_for_tests`]).
-    static REWRITTEN: std::cell::RefCell<Option<Option<String>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(test)]
-pub(crate) fn capture_rewritten(module: &inkwell::module::Module<'_>) {
-    REWRITTEN.with(|c| {
-        if let Some(slot) = c.borrow_mut().as_mut() {
-            *slot = Some(module.print_to_string().to_string());
-        }
-    });
-}
-
-/// Test seam: run the production pipeline (`optimize_and_emit`, native roots,
-/// `opt_flag`) over `ll_text` and return the module as the statepoint rewrite
-/// left it (root boxes lowered), before Perry's post-rewrite edits and the
-/// backend.
-#[cfg(test)]
-pub(crate) fn rewritten_ir_for_tests(
-    ll_text: &str,
-    effective_target: &str,
-    opt_flag: &str,
-) -> Result<String> {
-    global_init(&[]);
-    let context = Context::create();
-    let module = parse_ir_text(&context, ll_text, "rewritten_ir")?;
-    REWRITTEN.with(|c| *c.borrow_mut() = Some(None));
-    let emitted = optimize_and_emit_module(
-        &module,
-        effective_target,
-        &[opt_flag.to_string(), "-S".to_string()],
-        true,
-    );
-    let captured = REWRITTEN.with(|c| c.borrow_mut().take()).flatten();
-    emitted?;
-    captured.ok_or_else(|| anyhow!("the pipeline ran no statepoint rewrite"))
-}
-
-#[cfg(test)]
-pub(crate) fn statepoint_rewritten_ir_with_passes(
+pub(crate) fn ir_after_passes(
     ll_text: &str,
     effective_target: &str,
     module_name: &str,
@@ -155,24 +83,13 @@ pub(crate) fn statepoint_rewritten_ir_with_passes(
     set_gc_data_layout(&module, &tm);
     module
         .verify()
-        .map_err(|e| anyhow!("LLVM verifier rejected pre-statepoint module:\n{}", e))?;
+        .map_err(|e| anyhow!("LLVM verifier rejected the module:\n{}", e))?;
     module
         .run_passes(passes, &tm, PassBuilderOptions::create())
         .map_err(|e| anyhow!("`{passes}` failed:\n{}", e))?;
-    // As in `optimize_and_emit`: the boxes end with the rewrite.
-    // The seam is strict in every build: a box left behind is an error.
-    if passes.contains("rewrite-statepoints-for-gc") {
-        let left = root_box::lower(&module);
-        if !left.is_empty() {
-            return Err(anyhow!(
-                "root boxes left after the rewrite in: {}",
-                left.join(", ")
-            ));
-        }
-    }
     module
         .verify()
-        .map_err(|e| anyhow!("LLVM verifier rejected the statepoint module:\n{}", e))?;
+        .map_err(|e| anyhow!("LLVM verifier rejected the module after `{passes}`:\n{}", e))?;
     Ok(module.print_to_string().to_string())
 }
 
@@ -198,6 +115,15 @@ static ANNOUNCE: Once = Once::new();
 fn global_init(mllvm: &[String]) {
     LLVM_GLOBAL_INIT.call_once(|| {
         let mut mllvm = mllvm.to_vec();
+        // Whatever plan the first unit of the process came with: a plan for a scan target names
+        // `-disable-lsr` (`linker::base_rewrite_off_options`), and then the aarch64 option goes
+        // with it. Both backends are linked.
+        let keep = !mllvm.iter().any(|flag| flag == "-disable-lsr");
+        for option in crate::linker::base_rewrite_off_options(keep, true) {
+            if !mllvm.iter().any(|flag| flag == option) {
+                mllvm.push(option.to_string());
+            }
+        }
         // #12633: the options of the loop interrupt poll placement.
         mllvm.extend(loop_interrupt::PLACE_SAFEPOINTS_OPTIONS.map(String::from));
         // These options affect only the WebAssembly backend. Initialize
@@ -276,15 +202,6 @@ pub fn compile_ll_to_object_inprocess(
 ) -> Result<Vec<Vec<u8>>> {
     let (opt, mcpu_native, explicit_cpu, mllvm, emit_asm, sanitizer) =
         interpret_plan_args(clang_style_args)?;
-    // Same guard as the external `opt` path (`linker::rs4gc_funclet_refusal`):
-    // rewrite-statepoints-for-gc crashes on WinEH funclet pads, and here the
-    // pass runs inside THIS process — the crash would take the compiler down
-    // with it, not just a child.
-    if native_roots {
-        if let Some(refusal) = crate::linker::rs4gc_funclet_refusal(ll_text.as_ref()) {
-            return Err(anyhow!(refusal));
-        }
-    }
     let context = Context::create();
     let module = parse_ir_text(&context, ll_text.as_ref(), module_name)?;
     drop(ll_text);
@@ -525,7 +442,7 @@ pub(crate) fn single_piece(mut pieces: Vec<Vec<u8>>) -> Vec<u8> {
 }
 
 /// Per-unit facts the backend learns while it works: instruction totals and
-/// the widest function before and after `rewrite-statepoints-for-gc`, and the
+/// the widest function before and after the early inlining, and the
 /// time each phase took. `native_emit` prints one line per unit from these
 /// under `PERRY_CODEGEN_UNIT_TIMINGS`, so a build that is stuck in LLVM names
 /// the function it is stuck on instead of a unit number (#8583).
@@ -576,313 +493,7 @@ fn module_instruction_census(
     (functions, total, widest)
 }
 
-/// Instruction budget for ONE function after `rewrite-statepoints-for-gc`.
-///
-/// This fail-closed backstop stops pathological IR before optimization.
-/// Exceeding it never changes the rooting backend or optimization level.
-///
-/// Calibrated between the two measured points of #8128 on the Next 16.3.0
-/// production bundle: the largest post-rewrite function that finished
-/// comfortably at `-Os` was ~413k instructions, and the one that ran more
-/// than 65 CPU-minutes without finishing was ~2.1M. 1.5 Mi sits between them
-/// with margin on both sides. `PERRY_LL_RS4GC_MAX_INSTRS=<n>` raises or
-/// lowers it, `warn:<n>` only warns, and `0`/`off` disables the check.
-const DEFAULT_RS4GC_MAX_INSTRS: usize = 1_572_864;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RewriteBudget {
-    Off,
-    Error(usize),
-    Warn(usize),
-}
-
-/// One function whose rewritten IR exceeds the fail-closed compile budget.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Rs4gcBudgetCause {
-    /// RS4GC finished, but its relocation fan-out made the rewritten body too
-    /// large for the normal optimization pipeline.
-    PostRewrite { post_instructions: usize },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Rs4gcBudgetViolation {
-    /// LLVM symbol whose optimization is refused.
-    pub name: String,
-    /// Instruction count before RS4GC, when the caller requested a census.
-    pub pre_instructions: Option<usize>,
-    /// Actual post-rewrite size that exceeded the budget.
-    pub cause: Rs4gcBudgetCause,
-    /// Active limit for the cause's estimate.
-    pub cap: usize,
-}
-
-/// A compile error before optimization of an oversized rewritten function.
-/// Rooting remains statepoints; callers never re-lower onto another backend.
-#[derive(Debug)]
-struct Rs4gcBudgetExceeded {
-    violations: Vec<Rs4gcBudgetViolation>,
-}
-
-impl std::fmt::Display for Rs4gcBudgetExceeded {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for (index, violation) in self.violations.iter().enumerate() {
-            if index != 0 {
-                writeln!(f)?;
-            }
-            write!(f, "{}", rewrite_budget_message(violation, true))?;
-        }
-        Ok(())
-    }
-}
-
-impl std::error::Error for Rs4gcBudgetExceeded {}
-
-fn parse_rewrite_budget(value: Option<&str>) -> RewriteBudget {
-    match value.map(str::trim) {
-        None | Some("") => RewriteBudget::Error(DEFAULT_RS4GC_MAX_INSTRS),
-        Some("0") | Some("off") | Some("false") => RewriteBudget::Off,
-        Some(v) => {
-            if let Some(n) = v.strip_prefix("warn:") {
-                match n.trim().parse::<usize>() {
-                    Ok(0) => RewriteBudget::Off,
-                    Ok(n) => RewriteBudget::Warn(n),
-                    Err(_) => RewriteBudget::Warn(DEFAULT_RS4GC_MAX_INSTRS),
-                }
-            } else {
-                match v.parse::<usize>() {
-                    Ok(n) => RewriteBudget::Error(n),
-                    Err(_) => RewriteBudget::Error(DEFAULT_RS4GC_MAX_INSTRS),
-                }
-            }
-        }
-    }
-}
-
-fn rs4gc_instruction_budget() -> RewriteBudget {
-    #[cfg(test)]
-    if let Some(budget) = TEST_RS4GC_BUDGET.with(std::cell::Cell::get) {
-        return budget;
-    }
-    parse_rewrite_budget(std::env::var("PERRY_LL_RS4GC_MAX_INSTRS").ok().as_deref())
-}
-
-#[cfg(test)]
-thread_local! {
-    static TEST_RS4GC_BUDGET: std::cell::Cell<Option<RewriteBudget>> = const {
-        std::cell::Cell::new(None)
-    };
-}
-
-/// Thread-local budget seam for native-construction tests. Unlike mutating
-/// `PERRY_LL_RS4GC_MAX_INSTRS`, this cannot make concurrently-running LLVM
-/// tests spuriously fail.
-#[cfg(test)]
-pub(crate) fn with_test_rs4gc_budget<T>(cap: usize, run: impl FnOnce() -> T) -> T {
-    struct Restore(Option<RewriteBudget>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            TEST_RS4GC_BUDGET.set(self.0);
-        }
-    }
-    let old = TEST_RS4GC_BUDGET.replace(Some(RewriteBudget::Error(cap)));
-    let _restore = Restore(old);
-    run()
-}
-
-#[cfg(test)]
-/// Return the producer thread's test-only error budget for worker inheritance.
-pub(crate) fn test_rs4gc_budget_cap() -> Option<usize> {
-    TEST_RS4GC_BUDGET.with(|budget| match budget.get() {
-        Some(RewriteBudget::Error(cap)) => Some(cap),
-        _ => None,
-    })
-}
-
-#[cfg(test)]
-/// Install the producer's test budget around one worker-thread backend call.
-pub(crate) fn with_inherited_test_rs4gc_budget<T>(
-    cap: Option<usize>,
-    run: impl FnOnce() -> T,
-) -> T {
-    match cap {
-        Some(cap) => with_test_rs4gc_budget(cap, run),
-        None => run(),
-    }
-}
-
-/// Names of functions that actually entered RS4GC. The budget applies to
-/// rewritten managed code, not unrelated ordinary functions in the module.
-fn rs4gc_functions(module: &inkwell::module::Module<'_>) -> std::collections::HashSet<String> {
-    let mut names = std::collections::HashSet::new();
-    let mut function = module.get_first_function();
-    while let Some(f) = function {
-        if f.count_basic_blocks() > 0 {
-            let gc = unsafe { llvm_sys::core::LLVMGetGC(f.as_value_ref()) };
-            if !gc.is_null()
-                && unsafe { std::ffi::CStr::from_ptr(gc) }.to_bytes() == b"statepoint-example"
-            {
-                names.insert(f.get_name().to_string_lossy().into_owned());
-            }
-        }
-        function = f.get_next_function();
-    }
-    names
-}
-
-/// The two constructed-IR factors that bound RS4GC relocation fan-out.
-///
-/// Count only allocas whose payload is a managed pointer and call sites which
-/// are not explicitly marked as GC leaves. LLVM intrinsics are also leaves:
-/// they cannot enter Perry's runtime or collect. This is deliberately the
-/// same conservative model as the statepoint rewrite — each
-/// safepoint can leave one additional pointer result live across later calls —
-/// but it observes the calls codegen actually emitted. That closes estimator
-/// holes where one source expression expands into several collecting helpers.
-fn rs4gc_call_may_collect(i: inkwell::values::InstructionValue<'_>) -> bool {
-    if !matches!(
-        i.get_opcode(),
-        inkwell::values::InstructionOpcode::Call
-            | inkwell::values::InstructionOpcode::CallBr
-            | inkwell::values::InstructionOpcode::Invoke
-    ) {
-        return false;
-    }
-    let call = unsafe { inkwell::values::CallSiteValue::new(i.as_value_ref()) };
-    let leaf = call
-        .get_string_attribute(
-            inkwell::attributes::AttributeLoc::Function,
-            "gc-leaf-function",
-        )
-        .is_some();
-    let callee_leaf = call.get_called_fn_value().is_some_and(|callee| {
-        callee.get_intrinsic_id() != 0
-            || callee
-                .get_string_attribute(
-                    inkwell::attributes::AttributeLoc::Function,
-                    "gc-leaf-function",
-                )
-                .is_some()
-    });
-    !leaf && !callee_leaf
-}
-
-fn rs4gc_preflight_factors(function: inkwell::values::FunctionValue<'_>) -> (usize, usize) {
-    let mut root_allocas = 0usize;
-    let mut safepoints = 0usize;
-    for bb in function.get_basic_blocks() {
-        let mut inst = bb.get_first_instruction();
-        while let Some(i) = inst {
-            match i.get_opcode() {
-                inkwell::values::InstructionOpcode::Alloca => {
-                    if matches!(
-                        i.get_allocated_type(),
-                        Ok(inkwell::types::BasicTypeEnum::PointerType(ptr))
-                            if ptr.get_address_space() == inkwell::AddressSpace::from(1u16)
-                    ) {
-                        root_allocas += 1;
-                    }
-                }
-                inkwell::values::InstructionOpcode::Call
-                | inkwell::values::InstructionOpcode::CallBr
-                | inkwell::values::InstructionOpcode::Invoke => {
-                    // Call, invoke and callbr are all LLVM CallBase values, so
-                    // the call-site attribute API is valid for each opcode.
-                    if rs4gc_call_may_collect(i) {
-                        safepoints += 1;
-                    }
-                }
-                _ => {}
-            }
-            inst = i.get_next_instruction();
-        }
-    }
-    (root_allocas, safepoints)
-}
-
-/// Every RS4GC-participating function whose post-rewrite body exceeds `cap`.
-fn rs4gc_budget_violations(
-    module: &inkwell::module::Module<'_>,
-    cap: usize,
-    rewritten_functions: &std::collections::HashSet<String>,
-) -> Vec<(String, usize)> {
-    let mut over = Vec::new();
-    let mut function = module.get_first_function();
-    while let Some(f) = function {
-        if f.count_basic_blocks() > 0 {
-            let name = f.get_name().to_string_lossy().into_owned();
-            let n = function_instruction_count(f);
-            if n > cap && rewritten_functions.contains(&name) {
-                over.push((name, n));
-            }
-        }
-        function = f.get_next_function();
-    }
-    over
-}
-
-fn rewrite_budget_message(violation: &Rs4gcBudgetViolation, fatal: bool) -> String {
-    let outcome = if fatal {
-        "compilation stops while preserving mandatory statepoint rooting"
-    } else {
-        "the warning-only budget override leaves the function for LLVM to optimize"
-    };
-    match &violation.cause {
-        Rs4gcBudgetCause::PostRewrite { post_instructions } => {
-            let before = violation
-                .pre_instructions
-                .map(|n| format!(" (it was {n} before the rewrite)"))
-                .unwrap_or_default();
-            format!(
-                "rewrite-statepoints-for-gc grew `{}` to {post_instructions} \
-                 instructions{before}; the per-function budget is {}. LLVM's optimizer is \
-                 super-linear on statepoint relocation fan-out of this size; {outcome} (#8679). \
-                 Override with PERRY_LL_RS4GC_MAX_INSTRS=<n> (raise), =warn:<n> (warn only) or \
-                 =0 (disable).",
-                violation.name, violation.cap
-            )
-        }
-    }
-}
-
-/// Apply [`RewriteBudget`] to a rewritten module. `pre` gives each function's
-/// pre-rewrite size for the message, when the caller took a census.
-fn enforce_rs4gc_instruction_budget(
-    module: &inkwell::module::Module<'_>,
-    budget: RewriteBudget,
-    pre: &std::collections::HashMap<String, usize>,
-    rewritten_functions: &std::collections::HashSet<String>,
-) -> Result<()> {
-    let (cap, fatal) = match budget {
-        RewriteBudget::Off => return Ok(()),
-        RewriteBudget::Error(cap) => (cap, true),
-        RewriteBudget::Warn(cap) => (cap, false),
-    };
-    let over = rs4gc_budget_violations(module, cap, rewritten_functions);
-    if over.is_empty() {
-        return Ok(());
-    }
-    let violations: Vec<Rs4gcBudgetViolation> = over
-        .into_iter()
-        .map(|(name, post_instructions)| Rs4gcBudgetViolation {
-            pre_instructions: pre.get(&name).copied(),
-            name,
-            cause: Rs4gcBudgetCause::PostRewrite { post_instructions },
-            cap,
-        })
-        .collect();
-    if fatal {
-        return Err(anyhow::Error::new(Rs4gcBudgetExceeded { violations }));
-    }
-    for violation in &violations {
-        eprintln!(
-            "perry: warning: {}",
-            rewrite_budget_message(violation, false)
-        );
-    }
-    Ok(())
-}
-
-/// Per-function pre-rewrite sizes, for the budget message. Only the names
+/// Per-function sizes before the early inlining, for the per-unit report. Only the names
 /// are retained, so this is a few bytes per function, not per instruction.
 fn pre_rewrite_sizes(
     module: &inkwell::module::Module<'_>,

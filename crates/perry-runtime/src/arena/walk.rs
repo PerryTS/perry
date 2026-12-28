@@ -603,7 +603,8 @@ pub(crate) fn arena_block_snapshots() -> Vec<ArenaBlockSnapshot> {
 /// gc-trigger hot path.
 #[inline]
 pub fn arena_total_bytes() -> usize {
-    ARENA_TOTAL_BYTES.with(|t| t.get())
+    // EXPERIMENT B STEP III: plus the page heap's mapped bytes.
+    ARENA_TOTAL_BYTES.with(|t| t.get()) + crate::pheap::committed_bytes()
 }
 
 /// Get allocation high-water bytes (sum of `block.offset` across blocks).
@@ -614,7 +615,9 @@ pub fn arena_total_bytes() -> usize {
 /// [`arena_live_allocated_bytes`](super::arena_live_allocated_bytes).
 pub fn arena_in_use_bytes() -> usize {
     sync_inline_arena_state();
-    let mut used: usize = 0;
+    // EXPERIMENT B STEP III: the page heap's bytes: old cells plus what the
+    // allocation states were handed since the last collection.
+    let mut used: usize = crate::pheap::old_bytes() + crate::pheap::young_bytes_since_gc();
     ARENA.with(|arena| {
         let arena = unsafe { &*arena.get() };
         for block in &arena.blocks {
@@ -824,6 +827,17 @@ pub fn arena_walk_objects_addr_sorted(mut callback: impl FnMut(*mut u8)) {
 /// Objects are discovered by their `size` field (hop from one to the next).
 pub fn arena_walk_objects(mut callback: impl FnMut(*mut u8)) {
     use crate::gc::GcHeader;
+
+    // EXPERIMENT B STEP III: every allocated page-heap cell with a written
+    // header of a walkable kind (the old blocks below are empty).
+    crate::pheap::for_each_cell(&mut |cell| unsafe {
+        let header = cell.header as *const GcHeader;
+        if *(cell.header as *const u64) != 0
+            && crate::gc::gc_type_is_arena_walkable((*header).obj_type)
+        {
+            callback(cell.header);
+        }
+    });
 
     // Sync inline state's offset back to the underlying block first,
     // so the walk sees objects that the inline allocator has emitted

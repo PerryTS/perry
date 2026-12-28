@@ -51,6 +51,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_CODEGEN_UNITS",
     "PERRY_CODEGEN_UNIT_BYTES",
     "PERRY_CODEGEN_UNIT_LOCALITY",
+    "PERRY_CODEGEN_UNIT_SABOTAGE",
     "PERRY_CODEGEN_UNIT_SIZE",
     "PERRY_COERCED_STORE",
     "PERRY_COLD_ARM_SABOTAGE",
@@ -295,7 +296,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_GC_MOVING_LOOP_POLLS",
     "PERRY_GC_PROTECT_FROMSPACE",
     "PERRY_GC_PROTECT_OLD_SWEEP",
-    "PERRY_GC_SAFEPOINT_ONLY",
     "PERRY_GC_SCHEDULE_SEED",
     "PERRY_GC_TRACE",
     "PERRY_GC_VERIFY_CLASSIFIER",
@@ -346,6 +346,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_IOS_SYSROOT",
     "PERRY_ISUM_DUMP",
     "PERRY_JSCVT",
+    "PERRY_KEEP_LSR",
     "PERRY_KEEP_SYMBOLS",
     "PERRY_LAYOUT_DESCS",
     "PERRY_LAYOUT_DIAG",
@@ -382,7 +383,6 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_LLVM_OBJCOPY",
     "PERRY_LLVM_OPT",
     "PERRY_LL_OPT_LEVEL",
-    "PERRY_LL_RS4GC_MAX_INSTRS",
     "PERRY_LL_SIZE_OPT",
     "PERRY_LOCKDOWN",
     "PERRY_LOOP_BISECT_BOUND",
@@ -1142,10 +1142,6 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     ),
     (
         "PERRY_SPLIT_REPORT",
-        "Writes IR/report files or diagnostic output without changing emitted objects.",
-    ),
-    (
-        "PERRY_STATEPOINT_REPORT",
         "Writes IR/report files or diagnostic output without changing emitted objects.",
     ),
     (

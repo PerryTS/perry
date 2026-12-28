@@ -528,7 +528,7 @@ mod tests {
     }
     #[test]
     fn iterator_cleanup_ir_keeps_unwind_edge_without_hot_push_or_pop() {
-        let _pin = crate::codegen::helpers::NativeRootsPin::native();
+        let _pin = crate::codegen::helpers::NativeRootsPin::scan();
         let mut module = perry_hir::Module::new("iterret_cleanup");
         module.init.push(perry_hir::Stmt::Try {
             byte_offset: 0,
@@ -583,7 +583,7 @@ mod tests {
     /// continues. A `throw` with no handler in its function is transported.
     #[test]
     fn a_throw_under_its_own_handler_branches_to_it() {
-        let _pin = crate::codegen::helpers::NativeRootsPin::native();
+        let _pin = crate::codegen::helpers::NativeRootsPin::scan();
         let mut module = perry_hir::Module::new("local_throw");
         module.init.push(perry_hir::Stmt::Try {
             byte_offset: 0,
@@ -657,7 +657,7 @@ mod tests {
     /// entry only takes the exception.
     #[test]
     fn try_entry_is_free_and_the_pad_restores_by_stack_pointer() {
-        let _pin = crate::codegen::helpers::NativeRootsPin::native();
+        let _pin = crate::codegen::helpers::NativeRootsPin::scan();
         let mut module = perry_hir::Module::new("free_try");
         module.init.push(perry_hir::Stmt::Try {
             byte_offset: 0,
@@ -705,7 +705,7 @@ mod tests {
     #[test]
     fn a_pending_throw_is_reloaded_from_its_root_after_the_finally() {
         use perry_hir::{Expr, Stmt};
-        let _pin = crate::codegen::helpers::NativeRootsPin::native();
+        let _pin = crate::codegen::helpers::NativeRootsPin::scan();
         let user_code = || {
             Stmt::Expr(Expr::NativeMethodCall {
                 byte_offset: 0,
@@ -787,7 +787,7 @@ mod tests {
                 assert!(
                     lines
                         .iter()
-                        .any(|l| l.starts_with(&format!("{slot} = alloca ptr addrspace(1)"))),
+                        .any(|l| l.starts_with(&format!("{slot} = alloca i64"))),
                     "{slot} is a root slot: {main}"
                 );
                 slots.insert(slot);

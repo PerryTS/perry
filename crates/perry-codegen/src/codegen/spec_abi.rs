@@ -89,7 +89,7 @@ fn preserve_none_env_allows(value: Option<&str>) -> bool {
 
 /// Whether `preserve_nonecc` is usable on this target (#8175).
 ///
-/// Same predicate family as `helpers::set_native_roots_for_target` (the
+/// Same predicate family as `helpers::set_scan_target` (the
 /// RS4GC target-awareness): aarch64/arm64 and x86-64 have the convention
 /// implemented in LLVM's backends; watchOS `arm64_32` (ILP32) and ARM64
 /// Windows are excluded — the exact pair whose frame model the rest of the

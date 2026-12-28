@@ -2988,6 +2988,68 @@ pub(crate) fn emit_versioned_loop_callback_deopt(ctx: &mut FnCtx<'_>) {
 /// every other function lazily emits the ordinary entry accessor when its
 /// first inline allocation site is lowered.
 pub(crate) fn load_inline_arena_state(ctx: &mut FnCtx<'_>) -> String {
+    load_inline_arena_state_impl(ctx)
+}
+
+/// GCLAY2 experiment: `PERRY_EXP_LAYAREA=1` at compile time.
+pub(crate) fn layarea_enabled() -> bool {
+    layarea_mode() != 0
+}
+
+/// 0 = off, 1 = one state per layout key, 2 = every site uses state 0.
+pub(crate) fn layarea_mode() -> u8 {
+    static S: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *S.get_or_init(|| match std::env::var("PERRY_EXP_LAYAREA").as_deref() {
+        Ok("1") => 1,
+        Ok("2") => 2,
+        _ => 0,
+    })
+}
+
+/// Experiment B: does a cell of `size` bytes (header included) have a size
+/// class whose state generated code can address? The state is a constant TLS
+/// offset, so the target needs executable TLS.
+pub(crate) fn pheap_class_of(target: &str, size: u64) -> Option<u8> {
+    (size <= perry_abi::pheap_classes::MAX_SMALL_BYTES as u64
+        && size % 8 == 0
+        && agent_ptr::executable_tls(target))
+    .then(|| perry_abi::pheap_classes::class_of(size as usize))
+}
+
+/// Experiment B: what a birth of `size` bytes adds to its bump state: the
+/// cell size of its class (`PERRY_PHEAP_STATES[class]` hands out whole
+/// cells), or `size` itself where the shared state is used. That state's
+/// limit is 0 for ever, so its site always takes the runtime call.
+pub(crate) fn arena_bump_bytes(target: &str, size: u64) -> u64 {
+    match pheap_class_of(target, size) {
+        Some(class) => perry_abi::pheap_classes::cell_bytes(class) as u64,
+        None => size,
+    }
+}
+
+/// Experiment B: the bump state of the size class of `size`
+/// (`PERRY_PHEAP_STATES[class]`, 64 bytes each, same first three words as
+/// the shared `InlineArenaState`), or `None`: the shared state. The layout
+/// key of the GCLAY2 experiment is not used.
+pub(crate) fn layout_arena_state(ctx: &mut FnCtx<'_>, _key: String, size: u64) -> Option<String> {
+    let class = pheap_class_of(ctx.target_triple, size)?;
+    let base = ctx.func.entry_tls_address("PERRY_PHEAP_STATES");
+    Some(ctx.block().gep(
+        crate::types::I8,
+        &base,
+        &[(I64, &(u64::from(class) * 64).to_string())],
+    ))
+}
+
+/// [`load_inline_arena_state`] or the layout's own state (GCLAY2 experiment).
+pub(crate) fn load_arena_state_for(ctx: &mut FnCtx<'_>, key: String, size: u64) -> String {
+    match layout_arena_state(ctx, key, size) {
+        Some(state) => state,
+        None => load_inline_arena_state(ctx),
+    }
+}
+
+fn load_inline_arena_state_impl(ctx: &mut FnCtx<'_>) -> String {
     if agent_ptr::executable_tls(ctx.target_triple) && ctx.arena_state_slot.is_none() {
         // ThreadHeap is established by gc_init on the main thread and every
         // worker before compiled code enters. One address per activation;

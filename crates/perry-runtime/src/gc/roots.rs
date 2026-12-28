@@ -13,7 +13,10 @@ mod shadow_layout;
 mod shadow_stack;
 mod stack_maps;
 pub(crate) use stack_maps::inline_chain_sections;
+pub(crate) use stack_maps::image_has_stack_map_sections;
 pub(super) use stack_maps::install_verify_walker;
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+pub(super) use stack_maps::{diag_frames, diag_function_slots};
 mod stack_roots;
 pub(crate) use stack_maps::census_rows::stack_map_index_census;
 mod temp_roots;
@@ -1509,7 +1512,12 @@ pub(super) fn visit_shadow_stack_root_slots(
         let _phase = super::pin::CopyingWalkPhaseGuard::enter(
             MutableRootSlotKind::NativeStack.walk_phase_name(),
         );
-        stack_maps::visit_stack_map_root_slots(&mut visit)
+        if crate::pheap::scan::scanning() {
+            // STEP VII-2: no precise stack roots; the scan names them.
+            stack_maps::NativeStackWalkStats::default()
+        } else {
+            stack_maps::visit_stack_map_root_slots(&mut visit)
+        }
     };
     #[cfg(any(test, not(perry_native_stack_maps)))]
     SHADOW.with(|cell| unsafe {

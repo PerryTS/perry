@@ -55,7 +55,7 @@ const CORPUS: [(&str, &str); 3] = [
 ];
 
 fn corpus_ir(target: &str) -> Vec<(String, String)> {
-    let _native = crate::testing::NativeRootsPin::native();
+    let _native = crate::testing::NativeRootsPin::scan();
     CORPUS
         .iter()
         .map(|(name, source)| {
@@ -119,28 +119,6 @@ fn every_declaration_with_a_memory_attribute_is_a_gc_leaf() {
                 );
             }
         }
-    }
-}
-
-#[test]
-fn root_identities_carry_no_memory_attribute() {
-    for target in NATIVE_TARGETS {
-        let mut seen = 0usize;
-        for (program, ir) in corpus_ir(target) {
-            for line in ir.lines() {
-                if !(line.contains("asm \"\", \"=r,0\"") && line.contains("addrspace(1)")) {
-                    continue;
-                }
-                seen += 1;
-                assert_eq!(memory_attribute(line), None, "{program}: {line}");
-                // An attribute group could carry one out of sight.
-                assert!(
-                    !line.split_whitespace().any(|t| t.starts_with('#')),
-                    "{program}: root identity with an attribute group: {line}"
-                );
-            }
-        }
-        assert!(seen > 0, "{target}: the corpus has no root identity");
     }
 }
 

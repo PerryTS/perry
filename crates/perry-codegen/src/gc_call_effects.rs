@@ -254,19 +254,15 @@ impl GcEffects {
         effect_of_class(self.runtime_class(name))
     }
 
-    /// Whether a direct external call is a Perry-GC leaf in this compile.
+    /// Whether a direct external call can never reach the collector.
     ///
-    /// `AllocNoReentry` is deliberately conditional: without the strict
-    /// safepoint-only contract those helpers may collect synchronously at
-    /// their allocation site, so every caller frame on the stack still needs a
-    /// statepoint at the edge that reached them.
+    /// An `AllocNoReentry` helper may collect at its allocation site, so it
+    /// is not one.
     pub(crate) fn external_callee_cannot_collect(&self, name: &str) -> bool {
         name.starts_with("llvm.")
             || match self.classify_direct_callee(name) {
                 GcCallEffect::CannotCollect => true,
-                GcCallEffect::AllocNoReentry => {
-                    crate::codegen::helpers::gc_safepoint_only_contract_enabled()
-                }
+                GcCallEffect::AllocNoReentry => false,
                 GcCallEffect::Unknown => false,
             }
     }
@@ -996,7 +992,7 @@ mod tests {
     /// discriminating control and must remain unmarked for RS4GC to rewrite.
     #[test]
     fn module_marks_only_transitively_noncollecting_generated_calls() {
-        let _native = crate::codegen::helpers::NativeRootsPin::native();
+        let _native = crate::codegen::helpers::NativeRootsPin::scan();
         let mut module = crate::module::LlModule::new(crate::codegen::default_target_triple());
         module.declare_function("js_array_alloc", crate::types::I64, &[crate::types::I32]);
         module.declare_function(
@@ -1039,30 +1035,9 @@ mod tests {
         assert!(
             ir.contains("call void @allocating_generated()")
                 && !ir.contains("call void @allocating_generated() \"gc-leaf-function\""),
-            "allocating generated callee must remain a statepoint edge:\n{ir}"
+            "allocating generated callee must stay unmarked:\n{ir}"
         );
 
-        #[cfg(feature = "llvm-inprocess")]
-        {
-            let target = crate::codegen::default_target_triple();
-            let rewritten = crate::inprocess::statepoint_rewritten_ir(
-                &ir,
-                &target,
-                "transitive_leaf_generated_calls",
-            )
-            .expect("module-wide leaf witness must survive RS4GC");
-            assert!(
-                rewritten.contains("call void @pure_generated()"),
-                "proven leaf call was unexpectedly rewritten:\n{rewritten}"
-            );
-            assert!(
-                rewritten.lines().any(|line| {
-                    line.contains("@llvm.experimental.gc.statepoint")
-                        && line.contains("@allocating_generated")
-                }),
-                "collecting generated call did not become a statepoint:\n{rewritten}"
-            );
-        }
     }
 
     /// The no-table fallback: nothing proven, overrides kept.

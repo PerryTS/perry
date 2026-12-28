@@ -238,6 +238,36 @@ pub(super) fn take_promoted_young_capacity_credit() -> usize {
 /// evacuation on every cycle. Bisection escape hatch for a change that alters
 /// where every surviving object lives; its OFF state is asserted by
 /// `gc::tests::promote_in_place::promote_in_place_knob_parses_both_states`.
+/// GCLAY3 / T3 experiment. `PERRY_EXP_MIP=1`: every young collection marks in
+/// place and promotes the young blocks where they are; nothing is copied.
+pub(crate) fn exp_mip() -> bool {
+    static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *crate::once_init::get_or_init(&CACHED, || {
+        std::env::var_os("PERRY_EXP_MIP").is_some_and(|v| v != "0")
+    })
+}
+/// T3b: `PERRY_EXP_MIP=2` (arm M1r): M0 plus page-granular retention.
+pub(crate) fn exp_mip_pages() -> bool {
+    static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *crate::once_init::get_or_init(&CACHED, || {
+        std::env::var_os("PERRY_EXP_MIP").is_some_and(|v| v == "2")
+    })
+}
+/// `PERRY_EXP_MIP_VERIFY=1`: heap check at every young collection (fatal).
+pub(crate) fn exp_mip_verify() -> bool {
+    static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *crate::once_init::get_or_init(&CACHED, || {
+        std::env::var_os("PERRY_EXP_MIP_VERIFY").is_some_and(|v| v != "0")
+    })
+}
+/// `PERRY_EXP_MIP_STAT=1`: one `[mip]` line per collection, totals at exit.
+pub(crate) fn exp_mip_stat() -> bool {
+    static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *crate::once_init::get_or_init(&CACHED, || {
+        std::env::var_os("PERRY_EXP_MIP_STAT").is_some_and(|v| v != "0")
+    })
+}
+
 pub(super) fn promote_in_place_enabled() -> bool {
     parse_promote_in_place(std::env::var("PERRY_GC_PROMOTE_IN_PLACE").ok().as_deref())
 }
@@ -383,6 +413,9 @@ pub(super) fn test_set_old_holes_bytes(bytes: Option<usize>) -> Option<usize> {
 /// [`first_cycle_promotion_holds_up`] — see `gc::copying` for the rollback and
 /// the proof that it restores the pre-cycle state exactly.
 pub(super) fn should_attempt_first_cycle_promotion() -> bool {
+    if exp_mip() {
+        return false;
+    }
     if LAST_YOUNG_SURVIVAL_PERMILLE.with(Cell::get).is_some() {
         return false;
     }
@@ -392,6 +425,9 @@ pub(super) fn should_attempt_first_cycle_promotion() -> bool {
 /// The pending parent-mortality probe may use its own trace instead of the
 /// previous minor's survival. It shares all ordinary promotion exclusions.
 pub(super) fn should_attempt_parent_probe_promotion(policy: tenuring::PromotionPolicy) -> bool {
+    if exp_mip() {
+        return false;
+    }
     policy.parent_probe_active() && in_place_promotion_admissible()
 }
 
@@ -441,6 +477,9 @@ pub fn first_cycle_promotion_rollbacks() -> u64 {
 
 /// Should this copying minor promote the young generation whole, in place?
 pub(super) fn should_promote_young_in_place() -> bool {
+    if exp_mip() {
+        return true;
+    }
     if !in_place_promotion_admissible() {
         return false;
     }
@@ -461,6 +500,9 @@ pub(super) fn should_promote_young_in_place() -> bool {
 /// see `gc::copying`'s `untraced` binding for the enumeration and the
 /// gates that go with it. This half answers only the policy question.
 pub(super) fn should_promote_young_untraced() -> bool {
+    if exp_mip() {
+        return false;
+    }
     // In test builds this path is opt-in per thread, for the same reason
     // `should_promote_young_in_place` is: the unit suite drives
     // `gc_collect_minor` directly and asserts what a TRACING cycle does with
@@ -488,6 +530,9 @@ pub(super) fn should_promote_young_untraced() -> bool {
 /// roll back it is a probe: it keeps its promotion only if its own trace
 /// measures the steady-state criterion ([`parent_probe_promotion_holds_up`]).
 pub(super) fn untraced_run_spent() -> bool {
+    if exp_mip() {
+        return false;
+    }
     let bytes = UNTRACED_PROMOTED_BYTES.with(Cell::get);
     bytes > 0 && bytes >= untraced_promotion_budget_bytes()
 }

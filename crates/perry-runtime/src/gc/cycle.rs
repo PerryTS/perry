@@ -392,7 +392,14 @@ impl RootScanCycleState {
                 if budget == 0 {
                     return false;
                 }
-                let conservative_scan_decision = conservative_stack_scan_decision();
+                // STEP VII-1: in compare mode the scan runs after the precise trace.
+                let conservative_scan_decision =
+                    super::noroots::scan_decision(conservative_stack_scan_decision());
+                // STEP VII-2 (`PHEAP_ROOTS=scan`): the scan is the stack root
+                // source of every collection.
+                if crate::pheap::scan::scanning() {
+                    super::noroots::scan_roots(valid_ptrs);
+                }
                 // #5029: minors retain old-gen conservative discoveries
                 // pin-only (no trace) — see try_mark_conservative_word.
                 let conservative_root_stats = mark_stack_roots_for_decision(
@@ -499,6 +506,11 @@ impl RootScanCycleState {
                 // DEAD old objects point at. The snapshot is still taken (it
                 // arms the write barrier) — see `new_with_marking`.
                 let mark_from_set = self.minor_only;
+                if self.minor_only && self.remembered_set.is_none() {
+                    // EXPERIMENT B STEP IV: pinned young cells and the page
+                    // heap's remembered parents are roots of a young collection.
+                    super::pheap_cycle::young_roots(valid_ptrs);
+                }
                 let state = self.remembered_set.get_or_insert_with(|| {
                     RememberedSetRootMarkState::new_for_cycle::<DIAGNOSTICS>(mark_from_set)
                 });
@@ -721,6 +733,11 @@ impl GcCycleState {
         let start = Instant::now();
         crate::arena::discard_previously_idle_eden_pages();
         crate::arena::old_pages_begin_gc_cycle();
+        // EXPERIMENT B STEP III: the page heap closes its runs, clears every
+        // mark and forgets its remembered parents. From here to the page pass
+        // (`pheap_cycle::finish_full`, in the sweep step) a mark bit means
+        // "reached by this trace".
+        crate::pheap::begin_full();
         // #10182: promoted page runs are NOT expanded here any more. The sweep
         // expands a run only on a page where it is about to invalidate a dead
         // header (`PendingOldUnregister::defer`), and a block it reclaims whole
@@ -755,7 +772,10 @@ impl GcCycleState {
             block_persist: None,
             atomic_finalize: None,
             minor: None,
-            live_old_to_young_sticky: Some(StickyRememberedSet::default()),
+            // EXPERIMENT B STEP III: every survivor of a full is old, so no
+            // old-to-young edge exists after it (the page heap's remembered
+            // list is emptied by the pass).
+            live_old_to_young_sticky: None,
             pre_clear_dirty_snapshot: None,
             sweep_state: None,
             reclaim_state: None,
@@ -786,7 +806,14 @@ impl GcCycleState {
     ) -> Self {
         // Same invariant as `new_full`; see the note there.
         super::roots::ensure_stack_maps_built();
-        let malloc_sweep_due = copied_minor_malloc_sweep_due(trigger.kind);
+        // EXPERIMENT B STEP IV: THE YOUNG COLLECTION BEGINS HERE. The page
+        // heap closes its runs; from here to `pheap_cycle::finish_full` (the
+        // sweep step, which runs `pheap::finish_young`) an old cell is a
+        // marked leaf and a mark on any other cell means "reached". A young
+        // collection never sweeps malloc objects (their marks are cleared).
+        let malloc_sweep_due =
+            copied_minor_malloc_sweep_due(trigger.kind) && !crate::pheap::ALL_CELLS_PAGED;
+        crate::pheap::begin_young();
         let trigger_kind = trigger.kind;
         // Allocate-black for the WHOLE cycle — see `new_full` above for why the
         // barrier window alone is not enough, and `gc_note_black_birth` for why
@@ -1029,7 +1056,19 @@ impl GcCycleState {
                 self.step_build_valid_pointer_set::<DIAGNOSTICS>(budget)
             }
             GcCyclePhase::RootScan => self.step_root_scan::<DIAGNOSTICS>(budget),
-            GcCyclePhase::MarkPropagation => self.step_mark_propagation::<DIAGNOSTICS>(budget),
+            GcCyclePhase::MarkPropagation => {
+                // EXPERIMENT B STEP IV: a young collection's trace is survivor
+                // work, not fixed cost (`tenuring::note_fixed_cost_drain`, as
+                // the copying minor times its drain).
+                let drain_started = if crate::pheap::young_collecting() {
+                    super::tenuring::thread_cpu_ns()
+                } else {
+                    None
+                };
+                let done = self.step_mark_propagation::<DIAGNOSTICS>(budget);
+                super::tenuring::note_fixed_cost_drain(drain_started);
+                done
+            }
             GcCyclePhase::BlockPersistence => self.step_block_persistence::<DIAGNOSTICS>(budget),
             GcCyclePhase::AtomicFinalize => self.step_atomic_finalize::<DIAGNOSTICS>(budget),
             GcCyclePhase::Sweep => {
@@ -1271,12 +1310,18 @@ impl GcCycleState {
         let trace_worklist = self
             .trace_worklist
             .get_or_insert_with(|| TraceWorklistCycleState::new(minor_only));
-        if trace_worklist.step::<DIAGNOSTICS>(
+        let mut traced = trace_worklist.step::<DIAGNOSTICS>(
             valid_ptrs,
             budget.work_units,
             self.live_old_to_young_sticky.as_mut(),
             &mut self.ephemerons,
-        ) {
+        );
+        // STEP VII-1 (`PHEAP_ROOTS=compare`): the precise trace is complete;
+        // scan, compare, and trace once more what only the scan names.
+        if traced && (crate::pheap::scan::comparing() || crate::pheap::scan::who()) {
+            traced = super::noroots::after_trace(valid_ptrs);
+        }
+        if traced {
             // GCCOUNT1: the drain advances its cursor once per object it
             // traces, so the final cursor is the marked-object count.
             self.counts.marked_objects = self
@@ -1355,7 +1400,8 @@ impl GcCycleState {
         // window, which made garbage there immortal — dead Maps/Sets kept
         // multi-MB external buffers for the life of the process (#6010:
         // 1.4 GB RSS on a Map-churn benchmark whose live heap was ~1 MB).
-        if self.block_persistence_is_redundant() {
+        // EXPERIMENT B STEP III: no block, no persistence window.
+        if crate::pheap::full_only() || self.block_persistence_is_redundant() {
             if DIAGNOSTICS {
                 self.log_block_persistence(false)
             };
@@ -1954,6 +2000,9 @@ impl Drop for GcCycleState {
         // Both kinds enable the barrier now (minor cycles too); never let the
         // raw valid-ptrs pointer dangle past the cycle that owns the set.
         if self.phase != GcCyclePhase::Complete {
+            // EXPERIMENT B STEP IV: a page-heap collection has to reach its
+            // page pass; see `pheap::close_abandoned`.
+            crate::pheap::close_abandoned();
             if self.minor.is_none() {
                 super::full_trace::abort_full_trace();
             }

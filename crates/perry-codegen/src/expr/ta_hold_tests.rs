@@ -124,6 +124,8 @@ fn held(module: &Module) -> bool {
 
 #[test]
 fn a_proven_loop_holds_and_refreshes_after_every_collecting_call() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     // A read keyed by the parameter `n`, which may be any value, keeps its
     // runtime exit; one keyed by the counter misses inline (R-TA-KEY-EXACT).
     let extra = vec![Stmt::Expr(read_at(READ_A, 2))];
@@ -276,6 +278,8 @@ fn blocks<'a>(f: &'a str, prefix: &str) -> Vec<&'a str> {
 /// past the end (`undefined`, R-TA-OOB-QUIET).
 #[test]
 fn every_copy_of_a_loop_computes_the_hold_its_miss_path_reads() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     let ir = ir(&counted());
     let f = body(&ir, "scan");
     let slow = blocks(f, "indexed.owner.slow.");
@@ -290,6 +294,8 @@ fn every_copy_of_a_loop_computes_the_hold_its_miss_path_reads() {
 /// computation back where the loop starts (`ta_hold::restore_entry`).
 #[test]
 fn an_uncovered_read_puts_the_computation_back_at_the_entry() {
+    // Loop polls exist only in the shadow lowering.
+    let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();
     crate::expr::ta_hold::SKIP_COPY_ENTRY.with(|c| c.set(true));
     let ir = ir(&counted());
     crate::expr::ta_hold::SKIP_COPY_ENTRY.with(|c| c.set(false));

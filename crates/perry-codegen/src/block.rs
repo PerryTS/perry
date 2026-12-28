@@ -109,14 +109,16 @@ impl LlBlock {
     }
 
     fn keep_byte_owners_after_call(&mut self, callee: Option<&str>) {
-        #[cfg(test)]
-        if std::env::var("PERRY_B4_SABOTAGE").ok().as_deref() == Some("owner_call_edge") {
-            return;
-        }
         if callee.is_some_and(|name| never_collects(&self.counter, name)) {
             return;
         }
         let slots = self.counter.byte_owner_root_slots();
+        // Negative control: no marker behind any call.
+        if slots.is_empty()
+            || std::env::var("PERRY_B4_SABOTAGE").ok().as_deref() == Some("owner_call_edge")
+        {
+            return;
+        }
         self.keep_byte_owners(&slots);
     }
 

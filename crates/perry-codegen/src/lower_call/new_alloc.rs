@@ -18,7 +18,7 @@
 
 use perry_hir::Class;
 
-use crate::expr::{load_inline_arena_state, FnCtx};
+use crate::expr::FnCtx;
 use crate::types::{I32, I64, I8, PTR};
 
 /// An imported constructor can add slots the local keys image cannot describe.
@@ -651,11 +651,14 @@ fn emit_instance_alloc_inner(
                 crate::target_layout::class_instance_form(class_name),
                 field_count,
             );
-            let total_size_str = total_size.to_string();
-
             // Inline bump-allocator IR.
             let arena = crate::target_layout::inline_arena_layout(ctx.target_triple);
-            let state_ptr = load_inline_arena_state(ctx);
+            let state_ptr = crate::expr::load_arena_state_for(
+                ctx,
+                format!("c:{class_name}:{cid}:{total_size}"),
+                total_size,
+            );
+            let bump = crate::expr::arena_bump_bytes(ctx.target_triple, total_size).to_string();
             let blk = ctx.block();
 
             // offset = state.offset (at byte offset 8 in InlineArenaState).
@@ -671,7 +674,7 @@ fn emit_instance_alloc_inner(
             let aligned_off = offset_val.clone();
 
             // new_offset = aligned + total_size
-            let new_offset = blk.add(I64, &aligned_off, &total_size_str);
+            let new_offset = blk.add(I64, &aligned_off, &bump);
 
             // size = state.size (at byte offset 16)
             let (_, size_val) =

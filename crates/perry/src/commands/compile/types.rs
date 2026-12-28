@@ -829,18 +829,6 @@ pub struct CompileArgs {
     #[arg(long, value_enum, num_args = 0..=1, default_missing_value = "text")]
     pub opt_report: Option<OptReportFormat>,
 
-    /// Report native-stack GC root pressure for the stack-map/statepoint
-    /// research backends. Shows calls with live roots, audited calls that
-    /// cannot collect, statepoint relocation counts, plain stack-map
-    /// fallbacks, and the live-root-width distribution.
-    ///
-    /// Available on supported native statepoint targets.
-    /// `--statepoint-report=json` emits a stable machine-readable schema.
-    /// Observational only; cache reuse is disabled for the reporting run so
-    /// codegen executes and produces records.
-    #[arg(long, value_enum, num_args = 0..=1, default_missing_value = "text")]
-    pub statepoint_report: Option<StatepointReportFormat>,
-
     /// The global `--quiet`: silences the compile warnings that honour it.
     #[arg(skip)]
     pub quiet: bool,
@@ -850,15 +838,6 @@ pub struct CompileArgs {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum OptReportFormat {
     /// Human-readable, ranked, grouped by actionability tier.
-    Text,
-    /// Stable JSON schema for tooling.
-    Json,
-}
-
-/// Output format for `--statepoint-report`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-pub enum StatepointReportFormat {
-    /// Human-readable root-pressure summary and ranked callees.
     Text,
     /// Stable JSON schema for tooling.
     Json,

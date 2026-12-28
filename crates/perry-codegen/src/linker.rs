@@ -29,33 +29,11 @@ use linker_temp::{
 };
 pub(crate) use spooled_units::compile_spooled_units_to_object;
 
-/// The shared pass string that inserts every statepoint, relocation and
-/// downstream-use rewrite after codegen retypes root allocas to
-/// `ptr addrspace(1)`.
-///
-/// `always-inline` must run first. Once RS4GC rewrites a call to a statepoint,
-/// LLVM's normal optimization pipeline can no longer honor the callee's
-/// `alwaysinline` attribute. The function passes are also load-bearing:
-/// `mem2reg` exposes root allocas as SSA values for RS4GC, while SCCP converges
-/// textual and native-C-API constant folding before root liveness is assigned.
-///
-/// Both the external and in-process backends consume this constant so their
-/// native-roots correctness pipelines cannot drift.
-pub(crate) const STATEPOINT_REWRITE_PASSES: &str =
-    "always-inline,function(mem2reg,sccp,dce),rewrite-statepoints-for-gc";
-
-/// [`STATEPOINT_REWRITE_PASSES`] in two runs, for the in-process pass that
-/// works on inlined bodies before their calls become statepoints
-/// (`inprocess/stack_checks.rs`). Same passes, same order.
-pub(crate) const STATEPOINT_INLINE_PASS: &str = "always-inline";
-#[cfg(test)]
-pub(crate) const STATEPOINT_REWRITE_AFTER_INLINE: &str =
-    "function(mem2reg,sccp,dce),rewrite-statepoints-for-gc";
-/// [`STATEPOINT_REWRITE_AFTER_INLINE`] in two runs, so the inline-chain
-/// stamps (`inprocess/inline_frames.rs`) are the last change before the
-/// rewrite. Same passes, same order.
-pub(crate) const STATEPOINT_PRE_REWRITE_CLEANUP: &str = "function(mem2reg,sccp,dce)";
-pub(crate) const STATEPOINT_REWRITE_ONLY: &str = "rewrite-statepoints-for-gc";
+/// The inlining perry runs before LLVM's own pipeline on a scan target, and
+/// the cleanup after it. Two strings because perry's passes work between
+/// them (`inprocess/stack_checks.rs`, `inprocess/inline_frames.rs`).
+pub(crate) const EARLY_INLINE_PASS: &str = "always-inline";
+pub(crate) const EARLY_CLEANUP_PASSES: &str = "function(mem2reg,sccp,dce)";
 
 /// Cached result of the pre-flight clang probe — evaluated once per process.
 /// `Some(default_triple)` if the probe succeeded, `None` if it failed.
@@ -439,6 +417,39 @@ impl ClangCompilePlan {
     }
 }
 
+/// Code compiled for a scan target is found by the collector's scan of the machine
+/// stack, which names an object only by a word inside `[header, end]` of it.
+/// The LLVM passes whose job is to replace an address base by another value
+/// are therefore off for every function perry emits: loop strength reduction
+/// (it steps a pointer `a - 8k` for `a[i - k]`, and keeps `q - p` beside `p`
+/// in place of `q`), and on aarch64 the backend's GEP split (it hoists
+/// `base + c * 8` with a negative `c`). Both are codegen-pipeline options of
+/// the process (`inprocess::global_init`), and clang arguments on the external
+/// path. Not a proof that no other pass makes such a value: the pipeline test
+/// below pins the pass list so that a new LLVM cannot add one unseen.
+///
+/// `keep` is true for a shadow target (its roots are precise), and under
+/// `PERRY_KEEP_LSR=1`, the test word of the pipeline assertion below.
+pub(crate) fn base_rewrite_off_options(keep: bool, aarch64: bool) -> Vec<&'static str> {
+    let mut options = Vec::new();
+    if !keep {
+        options.push("-disable-lsr");
+        if aarch64 {
+            options.push("-aarch64-enable-gep-opt=false");
+        }
+    }
+    options
+}
+
+pub(crate) fn keeps_base_rewrites(effective_target: &str) -> bool {
+    !crate::codegen::helpers::scan_target(effective_target)
+        || std::env::var_os("PERRY_KEEP_LSR").is_some()
+}
+
+pub(crate) fn targets_aarch64(effective_target: &str) -> bool {
+    effective_target.starts_with("aarch64") || effective_target.starts_with("arm64")
+}
+
 fn build_clang_compile_plan(
     clang: PathBuf,
     ll_path: PathBuf,
@@ -481,6 +492,12 @@ fn build_clang_compile_plan(
         clang_args.push("-g".to_string());
     }
     clang_args.push("-fno-math-errno".to_string());
+    for option in base_rewrite_off_options(
+        keeps_base_rewrites(&effective_target),
+        targets_aarch64(&effective_target),
+    ) {
+        clang_args.extend(["-mllvm".to_string(), option.to_string()]);
+    }
     // Inline-hot-small (#6850 follow-up): raise LLVM's `-inlinehint-threshold`
     // so `inlinehint`-marked callees (Perry stamps that ONLY on small functions
     // with an in-loop call site — see codegen/function.rs) actually inline into
@@ -547,126 +564,6 @@ fn build_clang_compile_plan(
     }
 }
 
-/// Compile LLVM IR text to an object file using the system `clang`, returning
-/// the object file bytes.
-///
-/// We write the `.ll` to a temp file (LLVM text is big and clang reads it
-/// more reliably from disk than from stdin), invoke `clang -c`, read the
-/// resulting `.o`, and clean up both on success. On failure the temp files
-/// are left behind for debugging — the caller can `grep /tmp/perry_llvm_*`.
-/// #7174 research pipe: run `opt -passes='function(mem2reg),
-/// rewrite-statepoints-for-gc'` over the module before clang when
-/// mandatory native statepoints. mem2reg promotes the retyped `ptr addrspace(1)` root
-/// allocas into SSA (their only uses are the surgery's loads/stores, so
-/// promotion always succeeds), and RS4GC then owns every statepoint,
-/// relocation, and downstream-use rewrite. Fails the compile loudly when no
-/// `opt` is available or the pass pipeline errors — a silent skip would be a
-/// vacuous mode.
-/// The refusal for a module whose EH lowered to WinEH funclet pads under
-/// RS4GC, or `None` when the module is safe to pipe through the pass.
-///
-/// windows-msvc `try` lowers to `catchswitch`/`catchpad` funclets (#7302), and
-/// LLVM's `rewrite-statepoints-for-gc` does not support funclet EH: it crashes
-/// outright — measured on opt 22.1.3 as an access violation (0xC0000005) with
-/// a symbol-less stack dump, reproducible from an eight-line module carrying
-/// one `invoke` that unwinds to a `catchswitch` (#7354). Detect the shape
-/// BEFORE spawning the pass and name the actual limitation; the alternative on
-/// the external path is a crash pointing at LLVM's bug tracker, and on the
-/// in-process path it would take the whole compiler process down.
-///
-/// Matched on the ` within ` instruction syntax rather than the bare opcode
-/// names so a user string literal containing "catchpad" cannot trip it.
-pub(crate) fn rs4gc_funclet_refusal(ll_text: &str) -> Option<String> {
-    [
-        "catchswitch within ",
-        "catchpad within ",
-        "cleanuppad within ",
-    ]
-    .iter()
-    .any(|needle| ll_text.contains(needle))
-    .then(|| {
-        "native statepoints: this module contains a `try`/`catch` that lowered to \
-             WinEH funclet pads (catchswitch/catchpad — the windows-msvc EH \
-             shape), and LLVM's rewrite-statepoints-for-gc pass does not \
-             support funclet EH: it crashes with an access violation rather \
-             than reporting anything. Refusing before the pass runs. \
-             This WinEH shape cannot currently be compiled for native \
-             modules on Windows. Tracked in #7354."
-            .to_string()
-    })
-}
-
-fn maybe_rs4gc_preprocess(ll_text: &str, native_roots: bool) -> Result<Option<String>> {
-    if !native_roots {
-        return Ok(None);
-    }
-    if let Some(refusal) = rs4gc_funclet_refusal(ll_text) {
-        return Err(anyhow!(refusal));
-    }
-    // The in-process backend runs RS4GC itself, against the same LLVM that
-    // emits the object (see `inprocess::optimize_and_emit`). Shelling out to a
-    // separate `opt` here as well would both duplicate the rewrite and
-    // reintroduce the version skew the in-process path exists to remove.
-    #[cfg(feature = "llvm-inprocess")]
-    if inprocess_requested(native_roots) {
-        return Ok(None);
-    }
-    let opt = find_opt().context(
-        "native statepoints require an LLVM `opt` binary: set PERRY_LLVM_OPT, \
-             install Homebrew LLVM, or put `opt` on PATH",
-    )?;
-    // The same non-integral GC address space the in-process compile declares.
-    let gc_text = with_gc_data_layout(ll_text, &opt);
-    let ll_text: &str = &gc_text;
-    let passes_arg = format!("-passes={STATEPOINT_REWRITE_PASSES}");
-    let mut child = Command::new(&opt)
-        .arg(&passes_arg)
-        .args(["-S", "-"])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .with_context(|| format!("failed to spawn {}", opt.display()))?;
-    use std::io::Write as _;
-    child
-        .stdin
-        .take()
-        .expect("piped stdin")
-        .write_all(ll_text.as_bytes())?;
-    let output = child.wait_with_output()?;
-    if !output.status.success() {
-        // The IR went to `opt` through a pipe, so unlike a failed clang
-        // compile nothing was on disk to debug from — an `opt` crash (probe
-        // 09 on Windows: access violation inside rewrite-statepoints-for-gc)
-        // left only a symbol-less stack dump. Write the exact input next to
-        // the other failure artifacts and name it, so the crash is
-        // reproducible with one command.
-        let ir_path = env::temp_dir().join(format!("perry_rs4gc_failed_{}.ll", std::process::id()));
-        let ir_note = match fs::write(&ir_path, ll_text) {
-            Ok(()) => format!("input IR left at: {}", ir_path.display()),
-            Err(error) => format!("(could not write input IR: {error})"),
-        };
-        return Err(anyhow!(
-            "native statepoints: opt pipeline failed ({}).\n{}\n\
-             reproduce: {} -passes='{}' -S {}\n\
-             \n\
-             stderr:\n{}",
-            output.status,
-            ir_note,
-            opt.display(),
-            STATEPOINT_REWRITE_PASSES,
-            ir_path.display(),
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    // The rewrite has placed every relocation; the root boxes go back to
-    // plain casts before clang optimizes (`inprocess/root_box.rs`). A box
-    // the lowering leaves (an `invoke`) is reported as in-process.
-    let lowered = crate::function::lower_root_boxes_text(&String::from_utf8(output.stdout)?);
-    crate::function::check_root_boxes_left(&crate::function::root_boxes_left_text(&lowered))?;
-    Ok(Some(lowered))
-}
-
 /// The target machine's datalayout with the GC address space declared
 /// non-integral (`ni:1`): a `ptr addrspace(1)` is a GC reference whose bits
 /// may change at any safepoint, so no pass may invent an integer round trip
@@ -680,58 +577,6 @@ pub(crate) fn gc_data_layout(layout: &str) -> String {
         None => parts.push("ni:1".to_string()),
     }
     parts.join("-")
-}
-
-/// `ll_text` with its datalayout declaring the GC address space non-integral
-/// ([`gc_data_layout`]), for the external `opt`. Front-end text names only
-/// its triple; the layout `opt` would infer for it is read from `opt` itself
-/// (an empty module with that triple). Unchanged when neither is available.
-fn with_gc_data_layout<'a>(ll_text: &'a str, opt: &Path) -> std::borrow::Cow<'a, str> {
-    use std::borrow::Cow;
-    const LAYOUT: &str = "target datalayout = \"";
-    const TRIPLE: &str = "target triple = \"";
-    let quoted = |line: &str, prefix: &str| -> Option<String> {
-        Some(line.strip_prefix(prefix)?.split_once('"')?.0.to_string())
-    };
-    let header = |prefix: &str| ll_text.lines().find(|l| l.starts_with(prefix));
-    if let Some(line) = header(LAYOUT) {
-        let Some(layout) = quoted(line, LAYOUT) else {
-            return Cow::Borrowed(ll_text);
-        };
-        let fixed = gc_data_layout(&layout);
-        if fixed == layout {
-            return Cow::Borrowed(ll_text);
-        }
-        return Cow::Owned(ll_text.replacen(line, &format!("{LAYOUT}{fixed}\""), 1));
-    }
-    let Some(triple_line) = header(TRIPLE) else {
-        return Cow::Borrowed(ll_text);
-    };
-    let inferred = (|| -> Option<String> {
-        let mut child = Command::new(opt)
-            .args(["-S", "-"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .ok()?;
-        child
-            .stdin
-            .take()?
-            .write_all(format!("{triple_line}\n").as_bytes())
-            .ok()?;
-        let output = child.wait_with_output().ok()?;
-        let text = String::from_utf8(output.stdout).ok()?;
-        text.lines().find_map(|l| quoted(l, LAYOUT))
-    })();
-    match inferred {
-        Some(layout) => Cow::Owned(ll_text.replacen(
-            triple_line,
-            &format!("{LAYOUT}{}\"\n{triple_line}", gc_data_layout(&layout)),
-            1,
-        )),
-        None => Cow::Borrowed(ll_text),
-    }
 }
 
 /// The LLVM `opt` the statepoint rewrite runs: `PERRY_LLVM_OPT`, then
@@ -809,7 +654,7 @@ fn which_in_path(name: &str) -> Option<PathBuf> {
 }
 
 pub fn compile_ll_to_object(ll_text: &str, target_triple: Option<&str>) -> Result<Vec<u8>> {
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
+    let native_roots = crate::codegen::helpers::scan_roots();
     compile_ll_to_object_with_native_roots(ll_text, target_triple, native_roots)
 }
 
@@ -818,7 +663,7 @@ pub(crate) fn compile_owned_ll_to_object(
     ll_text: String,
     target_triple: Option<&str>,
 ) -> Result<Vec<u8>> {
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
+    let native_roots = crate::codegen::helpers::scan_roots();
     compile_owned_ll_with_native_roots(ll_text, target_triple, native_roots)
 }
 
@@ -831,9 +676,6 @@ fn compile_owned_ll_with_native_roots(
     reap_stale_llvm_scratch_once(&tmp_dir);
     if let Some(debug) = crate::debug_info::attach_line_tables(&ll_text) {
         ll_text = debug;
-    }
-    if let Some(rewritten) = maybe_rs4gc_preprocess(&ll_text, native_roots)? {
-        ll_text = rewritten;
     }
     compile_input_to_object_in_with_retention(
         &tmp_dir,
@@ -856,8 +698,6 @@ fn compile_ll_to_object_with_native_roots(
     // metadata. Only markers present means `--debug-symbols` emitted them.
     let debug_ll = crate::debug_info::attach_line_tables(ll_text);
     let ll_text: &str = debug_ll.as_deref().unwrap_or(ll_text);
-    let rs4gc_ll = maybe_rs4gc_preprocess(ll_text, native_roots)?;
-    let ll_text: &str = rs4gc_ll.as_deref().unwrap_or(ll_text);
     compile_ll_to_object_in_with_retention(
         &tmp_dir,
         ll_text,
@@ -1557,7 +1397,7 @@ pub fn compile_units_to_object(units: &[String], target_triple: Option<&str>) ->
     // Unit workers must receive it explicitly: fresh threads start with the
     // thread-local target/override cells unset and would otherwise silently
     // compile precise-root IR without RS4GC or a compact map (#8070).
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
+    let native_roots = crate::codegen::helpers::scan_roots();
     let mut compiled: Vec<Option<Result<Vec<u8>>>> = (0..units.len()).map(|_| None).collect();
     if jobs <= 1 {
         for (i, unit) in units.iter().enumerate() {
@@ -1621,7 +1461,7 @@ pub(crate) fn compile_streamed_units_to_object(
         return compile_owned_ll_to_object(String::new(), target_triple);
     }
     let jobs = crate::workers::unit_workers().max(1).min(total);
-    let native_roots = crate::codegen::helpers::native_stack_roots_enabled();
+    let native_roots = crate::codegen::helpers::scan_roots();
     let (sender, receiver) = std::sync::mpsc::sync_channel::<(usize, String)>(jobs);
     let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
     let (results, completed) = std::sync::mpsc::channel();
@@ -2229,3 +2069,263 @@ mod tests;
 #[cfg(test)]
 #[path = "linker_temp_lifecycle_tests.rs"]
 mod linker_temp_lifecycle_tests;
+
+#[cfg(test)]
+mod base_rewrite_pipeline_tests {
+    use super::*;
+
+    const CHILD: &str = "PERRY_BASE_REWRITE_PIPELINE_CHILD";
+    const NAME: &str = "linker::base_rewrite_pipeline_tests::codegen_pipeline_has_no_base_rewriting_pass";
+    const LOOP_IR: &str = "define void @walk(ptr %p, i64 %n) {\nentry:\n  br label %loop\nloop:\n  %i = phi i64 [ 3, %entry ], [ %next, %loop ]\n  %back = sub i64 %i, 3\n  %from = getelementptr i64, ptr %p, i64 %back\n  %v = load i64, ptr %from\n  %to = getelementptr i64, ptr %p, i64 %i\n  store i64 %v, ptr %to\n  %next = add i64 %i, 1\n  %more = icmp ult i64 %next, %n\n  br i1 %more, label %loop, label %done\ndone:\n  ret void\n}\n";
+
+    /// The IR-level passes of the codegen pipeline (everything LLVM runs on
+    /// IR after perry's own pipeline and before instruction selection), as
+    /// `-debug-pass=Structure` prints them, for one target.
+    fn ir_passes_before_selection(triple: &str) -> Vec<String> {
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(exe)
+            .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
+            .env(CHILD, triple)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "the child compile failed for {triple}:\n{text}");
+        let mut passes = Vec::new();
+        let mut inside = false;
+        for line in text.lines() {
+            let name = line.trim();
+            if name == "ModulePass Manager" {
+                inside = true;
+                passes.clear();
+                continue;
+            }
+            if inside {
+                if name.contains("Instruction Selection") {
+                    return passes;
+                }
+                passes.push(name.to_string());
+            }
+        }
+        panic!("no pass structure up to instruction selection in the child's output for {triple}:\n{text}");
+    }
+
+    fn child(triple: &str) {
+        let dir = std::env::temp_dir();
+        let plan = build_clang_compile_plan(
+            PathBuf::from("clang"),
+            dir.join("perry_base_rewrite_pipeline.ll"),
+            dir.join("perry_base_rewrite_pipeline.o"),
+            Some(triple),
+            false,
+            false,
+        );
+        let mut args = plan.clang_args.clone();
+        args.extend(["-mllvm".to_string(), "-debug-pass=Structure".to_string()]);
+        crate::inprocess::compile_ll_to_object_inprocess(
+            LOOP_IR,
+            &plan.effective_target,
+            &args,
+            "perry_base_rewrite_pipeline",
+            false,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn the_options_name_both_passes() {
+        assert_eq!(base_rewrite_off_options(false, false), ["-disable-lsr"]);
+        assert_eq!(
+            base_rewrite_off_options(false, true),
+            ["-disable-lsr", "-aarch64-enable-gep-opt=false"]
+        );
+        assert!(base_rewrite_off_options(true, true).is_empty());
+        assert!(targets_aarch64("aarch64-unknown-linux-gnu") && targets_aarch64("arm64-apple-macosx"));
+        assert!(!targets_aarch64("x86_64-unknown-linux-gnu"));
+    }
+
+    /// Compiled in a child process through the real plan and the real
+    /// process-global option setup, without roots. The pass list is pinned: a
+    /// pass that a new LLVM adds before instruction selection fails here and
+    /// has to be judged (can it replace an address base?) before the list
+    /// moves.
+    #[test]
+    fn codegen_pipeline_has_no_base_rewriting_pass() {
+        if let Ok(triple) = std::env::var(CHILD) {
+            return child(&triple);
+        }
+        for (triple, pinned) in [
+            ("x86_64-unknown-linux-gnu", PINNED_X86_64),
+            ("aarch64-unknown-linux-gnu", PINNED_AARCH64),
+        ] {
+            let passes = ir_passes_before_selection(triple);
+            for banned in [
+                "Loop Strength Reduction",
+                "Split GEPs to a variable base and a constant offset",
+            ] {
+                assert!(
+                    !passes.iter().any(|p| p == banned),
+                    "{triple}: `{banned}` runs on code compiled without roots:\n{}",
+                    passes.join("\n")
+                );
+            }
+            let pinned: Vec<&str> = pinned.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            assert_eq!(
+                passes, pinned,
+                "{triple}: the IR-level codegen passes changed; the list now is:\n{}",
+                passes.join("\n")
+            );
+        }
+    }
+
+    const PINNED_X86_64: &str = "
+        FunctionPass Manager
+        Dominator Tree Construction
+        Basic Alias Analysis (stateless AA impl)
+        Function Alias Analysis Results
+        ObjC ARC contraction
+        Pre-ISel Intrinsic Lowering
+        FunctionPass Manager
+        Expand IR instructions
+        Expand Atomic instructions
+        Lower AMX intrinsics
+        Lower AMX type for load/store
+        Dominator Tree Construction
+        Basic Alias Analysis (stateless AA impl)
+        Lower Garbage Collection Instructions
+        Shadow Stack GC Lowering
+        Remove unreachable blocks from the CFG
+        Natural Loop Information
+        Post-Dominator Tree Construction
+        Branch Probability Analysis
+        Block Frequency Analysis
+        Constant Hoisting
+        Replace intrinsics with calls to vector library
+        Lazy Branch Probability Analysis
+        Lazy Block Frequency Analysis
+        Optimization Remark Emitter
+        Partially inline calls to library functions
+        Instrument function entry/exit with calls to e.g. mcount() (post inlining)
+        Scalarize Masked Memory Intrinsics
+        Expand reduction intrinsics
+        Interleaved Access Pass
+        X86 Partial Reduction
+        Expand indirectbr instructions
+        Natural Loop Information
+        Post-Dominator Tree Construction
+        Branch Probability Analysis
+        Block Frequency Analysis
+        CodeGen Prepare
+        Dominator Tree Construction
+        Exception handling preparation
+        Prepare inline asm insts
+        Safe Stack instrumentation pass
+        Insert stack protectors
+        Basic Alias Analysis (stateless AA impl)
+        Function Alias Analysis Results
+        Natural Loop Information
+        Post-Dominator Tree Construction
+        Branch Probability Analysis
+        Assignment Tracking Analysis
+        Lazy Branch Probability Analysis
+        Lazy Block Frequency Analysis
+    ";
+    const PINNED_AARCH64: &str = "
+        FunctionPass Manager
+        Dominator Tree Construction
+        Basic Alias Analysis (stateless AA impl)
+        Function Alias Analysis Results
+        ObjC ARC contraction
+        Pre-ISel Intrinsic Lowering
+        FunctionPass Manager
+        Expand IR instructions
+        Expand Atomic instructions
+        SVE intrinsics optimizations
+        FunctionPass Manager
+        Dominator Tree Construction
+        FunctionPass Manager
+        Simplify the CFG
+        Dominator Tree Construction
+        Natural Loop Information
+        Canonicalize natural loops
+        Lazy Branch Probability Analysis
+        Lazy Block Frequency Analysis
+        Optimization Remark Emitter
+        Scalar Evolution Analysis
+        Loop Data Prefetch
+        Falkor HW Prefetch Fix
+        Basic Alias Analysis (stateless AA impl)
+        Lower Garbage Collection Instructions
+        Shadow Stack GC Lowering
+        Remove unreachable blocks from the CFG
+        Natural Loop Information
+        Post-Dominator Tree Construction
+        Branch Probability Analysis
+        Block Frequency Analysis
+        Constant Hoisting
+        Replace intrinsics with calls to vector library
+        Lazy Branch Probability Analysis
+        Lazy Block Frequency Analysis
+        Optimization Remark Emitter
+        Partially inline calls to library functions
+        Instrument function entry/exit with calls to e.g. mcount() (post inlining)
+        Scalarize Masked Memory Intrinsics
+        Expand reduction intrinsics
+        Stack Safety Analysis
+        FunctionPass Manager
+        Dominator Tree Construction
+        Natural Loop Information
+        Scalar Evolution Analysis
+        Stack Safety Local Analysis
+        FunctionPass Manager
+        Dominator Tree Construction
+        Basic Alias Analysis (stateless AA impl)
+        Function Alias Analysis Results
+        AArch64 Stack Tagging
+        Natural Loop Information
+        Loop Pass Manager
+        SVE Shuffle Optimizations
+        Complex Deinterleaving Pass
+        Function Alias Analysis Results
+        Memory SSA
+        Interleaved Load Combine Pass
+        Dominator Tree Construction
+        Interleaved Access Pass
+        Natural Loop Information
+        Type Promotion
+        Post-Dominator Tree Construction
+        Branch Probability Analysis
+        Block Frequency Analysis
+        CodeGen Prepare
+        Dominator Tree Construction
+        Exception handling preparation
+        AArch64 Promote Constant
+        FunctionPass Manager
+        Dominator Tree Construction
+        FunctionPass Manager
+        Merge internal globals
+        Prepare inline asm insts
+        Safe Stack instrumentation pass
+        Insert stack protectors
+        Analysis containing CSE Info
+        Dominator Tree Construction
+        Natural Loop Information
+        Post-Dominator Tree Construction
+        Branch Probability Analysis
+        Basic Alias Analysis (stateless AA impl)
+        Function Alias Analysis Results
+        IRTranslator
+        AArch64O0PreLegalizerCombiner
+        Localizer
+        Analysis containing CSE Info
+        Analysis for ComputingKnownBits
+        Legalizer
+        AArch64PostLegalizerLowering
+        RegBankSelect
+        Analysis for ComputingKnownBits
+        Lazy Branch Probability Analysis
+        Lazy Block Frequency Analysis
+        InstructionSelect
+        ResetMachineFunction
+        Assignment Tracking Analysis
+    ";
+}

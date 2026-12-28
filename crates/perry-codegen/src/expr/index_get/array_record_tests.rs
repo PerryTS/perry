@@ -747,7 +747,7 @@ fn array_stack_record_uses_one_range_and_one_cold_dispatch() {
             "the shared dispatcher owns next release; a proven loop has no next spill");
     }
     assert!(
-        ll.contains("alloca [6 x ptr addrspace(1)]"),
+        ll.contains("alloca [6 x i64]"),
         "one whole native GC home owns the record"
     );
     let calls = ll
@@ -868,7 +868,7 @@ fn array_stack_record_entry_publishes_its_sole_source_home() {
         consumers += 1;
         let record = function
             .lines()
-            .find(|l| l.contains("alloca [6 x ptr addrspace(1)]"))
+            .find(|l| l.contains("alloca [6 x i64]"))
             .expect("entry must own a six-word native root range")
             .trim()
             .split(" = ")

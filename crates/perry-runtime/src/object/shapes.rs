@@ -6904,7 +6904,7 @@ fn shape_keys_entry_is_minor_relevant(
         // `relog_or_retire_shape_keys` retires its entries. Dropping it while
         // it is still collectible would leave its entries for good once the
         // sweep frees it (#12098).
-        crate::arena::HeapSpace::Unknown => {
+        crate::arena::HeapSpace::Unknown | crate::arena::HeapSpace::Paged => {
             return crate::gc::young_log::addr_is_minor_collectible(addr);
         }
         crate::arena::HeapSpace::Longlived => {}

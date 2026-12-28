@@ -11,7 +11,8 @@ pub(in crate::gc) use budgeted::test_start_budgeted_minor_fallback_state_with_tr
 use budgeted::GC_BUDGETED_CYCLE_ACTIVE;
 pub(in crate::gc) use budgeted::{
     ask_open_full_limit, gc_budgeted_full_cycle_active, gc_budgeted_full_holds_young_out,
-    gc_drain_active_budgeted_cycle, gc_idle_reclaim_step, gc_idle_reclaim_try_start,
+    gc_drain_active_budgeted_cycle, gc_idle_reclaim_step, gc_idle_reclaim_sync_full,
+    gc_idle_reclaim_sync_may_start, gc_idle_reclaim_try_start,
     gc_park_try_start_old_reclaim, pace_open_full_after_minor, BudgetedGcTrigger, LimitAsk,
 };
 #[cfg(test)]
@@ -724,6 +725,14 @@ pub fn gc_check_trigger() {
     gc_check_trigger_inlined();
 }
 
+/// EXPERIMENT B STEP V-B: does the published "nothing is due" hold? Asked by
+/// the refill entry of generated code before it opens a run without a
+/// runtime birth.
+#[inline]
+pub(crate) fn birth_trigger_quiet() -> bool {
+    super::trigger_watermark::nothing_due()
+}
+
 /// A budgeted minor holds IN_ALLOC for the whole cycle, including mutator
 /// windows. Exclude only actual collector work from allocation debt.
 #[inline(always)]
@@ -740,7 +749,7 @@ pub(super) fn gc_check_trigger_inlined() {
         super::trigger_watermark::verify_nothing_due();
         return;
     }
-    gc_check_trigger_evaluate();
+    gc_check_trigger_evaluate_from();
 }
 
 #[cfg(test)]
@@ -792,6 +801,15 @@ fn allocation_point_may_collect() -> bool {
         return false;
     }
     !defer_gc_request(DeferredGcRequest::CheckTrigger)
+}
+
+/// STEP VII-3, rule NP-5: the entry of every allocation-point request (arena
+/// and page-heap slow paths, `gc_malloc`, JSON, the suppress scope's owed
+/// trigger, the idle hint). The frames of the trigger evaluation and of the
+/// collection lie below the scan origin.
+#[inline(always)]
+fn gc_check_trigger_evaluate_from() {
+    crate::pheap::scan::from_entry(gc_check_trigger_evaluate);
 }
 
 #[inline(never)]
@@ -953,7 +971,7 @@ fn gc_check_trigger_evaluate() {
             // an explicit PERRY_GC_HEAP_LIMIT "a trigger is due" and "the
             // deferral is allowed" became exact complements and this branch was
             // dead — see `GC_MOVING_DEFER_SLACK_BYTES`.
-            if gc_moving_loop_polls_enabled() {
+            if gc_moving_loop_polls_enabled() && !crate::pheap::scan::scanning() {
                 let arena_total = crate::arena::arena_total_bytes();
                 let already_deferred = GC_SAFEPOINT_PENDING.with(Cell::get);
                 let deferred_at =
@@ -1058,6 +1076,7 @@ fn gc_check_trigger_evaluate() {
     // point itself only assists: a minor here would scan conservatively,
     // decline the copy and finish the full.
     if gc_moving_loop_polls_enabled()
+        && !crate::pheap::scan::scanning()
         && !GC_SAFEPOINT_PENDING.with(Cell::get)
         && gc_budgeted_full_holds_young_out()
         && young_pressure_beside_open_full()

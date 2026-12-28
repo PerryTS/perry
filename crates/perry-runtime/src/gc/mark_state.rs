@@ -17,93 +17,71 @@ use super::{GcHeader, GC_FLAG_ARENA, GC_FLAG_MARKED};
 /// The block mark bits of `header` when it is an arena object.
 #[inline(always)]
 unsafe fn arena_bits(header: *const GcHeader) -> Option<crate::arena::MarkBits> {
-    if (*header).gc_flags & GC_FLAG_ARENA == 0 {
-        return None;
-    }
-    Some(crate::arena::MarkBits::of(header as usize))
+    // EXPERIMENT B STEP III: an arena cell's mark is a bit of its page
+    // (`pheap`); no block bitmap exists. Every `_in` form below goes through
+    // the page bitmap for an arena cell and ignores `bits`.
+    let _ = header;
+    None
 }
 
 /// Is the object marked by the current (or last unswept) collection?
 ///
 /// # Safety
 /// `header` is a readable GC header.
+/// Experiment B: every `GC_FLAG_ARENA` cell is a page-heap cell, whose mark is
+/// a bit of its page (`pheap::test_mark`). Between collections that bit is set
+/// exactly on old cells.
 #[inline(always)]
 pub(crate) unsafe fn is_marked(header: *const GcHeader) -> bool {
-    match arena_bits(header) {
-        Some(bits) => {
-            // No arena header carries the header bit: a writer that missed
-            // this module would leave a mark nothing reads.
-            #[cfg(test)]
-            assert!(
-                (*header).gc_flags & GC_FLAG_MARKED == 0,
-                "arena header {header:p} carries GC_FLAG_MARKED"
-            );
-            bits.test(header as usize)
-        }
-        None => (*header).gc_flags & GC_FLAG_MARKED != 0,
+    if (*header).gc_flags & GC_FLAG_ARENA != 0 {
+        return crate::pheap::test_mark(header as *mut u8);
     }
+    (*header).gc_flags & GC_FLAG_MARKED != 0
 }
 
-/// The header's flags byte with `GC_FLAG_MARKED` standing for the object's
-/// mark state (the bitmap bit for an arena object). For code that tests
-/// several flags of one snapshot; never write this value back unmasked.
-///
-/// # Safety
-/// As for [`is_marked`].
+/// The header flags with `GC_FLAG_MARKED` reflecting the object's mark.
 #[inline(always)]
 pub(crate) unsafe fn flags(header: *const GcHeader) -> u8 {
     let flags = (*header).gc_flags;
-    match arena_bits(header) {
-        Some(bits) if bits.test(header as usize) => flags | GC_FLAG_MARKED,
-        Some(_) => flags & !GC_FLAG_MARKED,
-        None => flags,
+    if flags & GC_FLAG_ARENA == 0 {
+        return flags;
+    }
+    if crate::pheap::test_mark(header as *mut u8) {
+        flags | GC_FLAG_MARKED
+    } else {
+        flags & !GC_FLAG_MARKED
     }
 }
 
-/// Marked, or pinned (a pin keeps an object live without a mark).
-///
-/// # Safety
-/// As for [`is_marked`].
 #[inline(always)]
 pub(crate) unsafe fn is_marked_or_pinned(header: *const GcHeader) -> bool {
     (*header).gc_flags & super::GC_FLAG_PINNED != 0 || is_marked(header)
 }
 
-/// Mark the object; `true` when it was not marked before.
-///
-/// # Safety
-/// `header` is a writable GC header.
+/// Marks the object; true when it was unmarked. A page-heap cell is marked
+/// only by a collection's trace (`pheap::set_mark`, which also ages it).
 #[inline(always)]
 pub(crate) unsafe fn set_marked(header: *mut GcHeader) -> bool {
-    match arena_bits(header) {
-        Some(bits) => bits.set(header as usize),
-        None => {
-            let flags = (*header).gc_flags;
-            (*header).gc_flags = flags | GC_FLAG_MARKED;
-            flags & GC_FLAG_MARKED == 0
+    if (*header).gc_flags & GC_FLAG_ARENA != 0 {
+        if crate::pheap::collection_off() {
+            crate::pheap::collector_only("mark_state::set_marked");
         }
+        return !crate::pheap::set_mark(header as *mut u8).was_set;
     }
+    let flags = (*header).gc_flags;
+    (*header).gc_flags = flags | GC_FLAG_MARKED;
+    flags & GC_FLAG_MARKED == 0
 }
 
-/// Unmark the object.
-///
-/// # Safety
-/// As for [`set_marked`].
+/// A page-heap cell's mark is cleared by the page pass, never per object.
 #[inline(always)]
 pub(crate) unsafe fn clear_marked(header: *mut GcHeader) {
-    match arena_bits(header) {
-        Some(bits) => bits.clear(header as usize),
-        None => (*header).gc_flags &= !GC_FLAG_MARKED,
+    if (*header).gc_flags & GC_FLAG_ARENA != 0 {
+        crate::pheap::collector_only("mark_state::clear_marked");
     }
+    (*header).gc_flags &= !GC_FLAG_MARKED;
 }
 
-/// The block mark bits that hold `header`'s mark (`None`: the header bit).
-/// For a caller that reads and writes one object's mark: it resolves the
-/// block once. A per-block loop resolves it once per block with
-/// `arena::MarkBits::of(block data)` instead.
-///
-/// # Safety
-/// As for [`is_marked`].
 #[inline(always)]
 pub(crate) unsafe fn bits_of(header: *const GcHeader) -> Option<crate::arena::MarkBits> {
     arena_bits(header)
@@ -116,17 +94,8 @@ pub(crate) unsafe fn bits_of(header: *const GcHeader) -> Option<crate::arena::Ma
 /// that holds `header`.
 #[inline(always)]
 pub(crate) unsafe fn flags_in(bits: Option<crate::arena::MarkBits>, header: *const GcHeader) -> u8 {
-    let flags = (*header).gc_flags;
-    match bits {
-        Some(bits) if flags & GC_FLAG_ARENA != 0 => {
-            if bits.test(header as usize) {
-                flags | GC_FLAG_MARKED
-            } else {
-                flags & !GC_FLAG_MARKED
-            }
-        }
-        _ => flags,
-    }
+    let _ = bits;
+    flags(header)
 }
 
 /// [`set_marked`] with the block's mark bits already resolved.
@@ -138,14 +107,8 @@ pub(crate) unsafe fn set_marked_in(
     bits: Option<crate::arena::MarkBits>,
     header: *mut GcHeader,
 ) -> bool {
-    let flags = (*header).gc_flags;
-    match bits {
-        Some(bits) if flags & GC_FLAG_ARENA != 0 => bits.set(header as usize),
-        _ => {
-            (*header).gc_flags = flags | GC_FLAG_MARKED;
-            flags & GC_FLAG_MARKED == 0
-        }
-    }
+    let _ = bits;
+    set_marked(header)
 }
 
 /// [`clear_marked`] with the block's mark bits already resolved.
@@ -154,8 +117,6 @@ pub(crate) unsafe fn set_marked_in(
 /// As for [`set_marked_in`].
 #[inline(always)]
 pub(crate) unsafe fn clear_marked_in(bits: Option<crate::arena::MarkBits>, header: *mut GcHeader) {
-    match bits {
-        Some(bits) if (*header).gc_flags & GC_FLAG_ARENA != 0 => bits.clear(header as usize),
-        _ => (*header).gc_flags &= !GC_FLAG_MARKED,
-    }
+    let _ = bits;
+    clear_marked(header)
 }

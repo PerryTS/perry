@@ -1750,10 +1750,10 @@ pub unsafe fn set_forwarding_address(header: *mut GcHeader, new_user_addr: *mut 
     FORWARDING_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
     let flags = (*header).gc_flags;
     (*header).gc_flags = flags | GC_FLAG_FORWARDED;
-    // A dead stub owes the sweep its layout-record removal.
-    if flags & GC_FLAG_ARENA != 0 {
-        crate::arena::MarkBits::of(header as usize).note_per_object_sweep();
-    }
+    // A dead stub owes the sweep its layout-record removal. Experiment B: a
+    // page-heap cell has no block facts word to note that in; step iii's page
+    // pass has to find dead stubs (GC_FLAG_FORWARDED) on pages without the
+    // FINALIZE flag.
 }
 
 /// Per-instance builtin constructability. Kind-disjoint from byte-owner

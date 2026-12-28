@@ -16,6 +16,10 @@ use crate::types::{DOUBLE, I32, I64};
 /// predicate): a mismatch either defers collections that never drain, or emits
 /// `policy::moving_loop_polls_enabled_from_env` carries the full argument for the default.
 fn moving_safepoint_polls_enabled() -> bool {
+    // A scan target emits no poll.
+    if crate::codegen::helpers::scan_roots() {
+        return false;
+    }
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
     *CACHED.get_or_init(|| {

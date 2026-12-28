@@ -1,0 +1,1705 @@
+//! Unit tests of the page heap: a model checker that runs random programs
+//! against a reference model of reachability and ageing, and targeted tests
+//! for the edge cases.
+//!
+//! Test objects: `GcHeader` (size = the object's total bytes), one word with
+//! the object's id, then reference slots (a header address or 0) to the end.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use super::classes::GEOM;
+use super::region::REGION;
+use super::*;
+
+const ARENA: u8 = GC_FLAG_ARENA;
+const TENURED: u8 = GC_FLAG_TENURED;
+
+fn put_header(c: usize, total: usize, flags: u8) {
+    unsafe { *(c as *mut u64) = 7 | (flags as u64) << 8 | (total as u64) << 32 }
+}
+fn total_of(c: usize) -> usize {
+    unsafe { (*(c as *const u64) >> 32) as usize }
+}
+fn flags(c: usize) -> u8 {
+    unsafe { *((c + 1) as *const u8) }
+}
+fn id_of(c: usize) -> u64 {
+    unsafe { *((c + 8) as *const u64) }
+}
+fn slots(total: usize) -> usize {
+    (total - 16) / 8
+}
+fn slot(c: usize, i: usize) -> usize {
+    c + 16 + 8 * i
+}
+fn read(c: usize, i: usize) -> usize {
+    unsafe { *(slot(c, i) as *const usize) }
+}
+fn init_obj(c: usize, total: usize, flags: u8, id: u64) {
+    put_header(c, total, flags);
+    unsafe {
+        *((c + 8) as *mut u64) = id;
+        std::ptr::write_bytes(slot(c, 0) as *mut u8, 0, slots(total) * 8);
+    }
+}
+
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+fn fresh_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// A new young object.
+fn young(total: usize, finalize: bool) -> usize {
+    let c = if total > MAX_SMALL_BYTES {
+        alloc_large(total, false, finalize)
+    } else {
+        alloc_small(state_of(total, finalize))
+    } as usize;
+    init_obj(c, total, ARENA, fresh_id());
+    c
+}
+/// A new object that is old from birth.
+fn born_old(total: usize, finalize: bool) -> usize {
+    let c = alloc_old(total, finalize) as usize;
+    init_obj(c, total, ARENA | TENURED, fresh_id());
+    c
+}
+/// An object outside the heap (a malloc object) with `n` reference slots.
+fn outside(n: usize) -> usize {
+    let c = Box::leak(vec![0u64; n + 2].into_boxed_slice()).as_mut_ptr() as usize;
+    init_obj(c, 16 + 8 * n, 0, fresh_id());
+    c
+}
+fn store(parent: usize, i: usize, child: usize) {
+    unsafe { *(slot(parent, i) as *mut usize) = child };
+    record_store(parent as *mut u8, slot(parent, i), child);
+}
+fn generation_of(c: usize) -> Option<Gen> {
+    cell_of(c).filter(|x| x.header as usize == c).map(|x| x.generation)
+}
+fn remembered(c: usize) -> bool {
+    flags(c) & REMEMBERED != 0
+}
+
+#[derive(Default)]
+struct TestHost {
+    roots: Vec<usize>,
+    /// Objects outside the heap: not traced by a young collection.
+    outside: Vec<usize>,
+    finalized: Vec<u64>,
+    /// `(parent, lo, hi)` of every partial scan asked for.
+    ranges: Vec<(usize, usize, usize)>,
+    /// Allocate an old cell of this size from inside the next finalize hook.
+    birth: Option<(usize, bool)>,
+    births: Vec<usize>,
+    /// Step v: allocate YOUNG cells of these sizes from inside the next finalize hook.
+    fresh: Vec<(usize, bool)>,
+}
+
+impl Host for TestHost {
+    fn roots(&mut self, kind: Kind, visit: &mut dyn FnMut(usize)) {
+        for &r in &self.roots {
+            visit(r);
+        }
+        if kind == Kind::Full {
+            for &e in &self.outside {
+                for i in 0..slots(total_of(e)) {
+                    if read(e, i) != 0 {
+                        visit(read(e, i));
+                    }
+                }
+            }
+        }
+    }
+    fn trace(&mut self, cell: *mut u8, lo: usize, hi: usize, visit: &mut dyn FnMut(usize, usize)) {
+        let c = cell as usize;
+        if hi != usize::MAX {
+            self.ranges.push((c, lo, hi));
+        }
+        for i in 0..slots(total_of(c)) {
+            let s = slot(c, i);
+            if s >= lo && s < hi && read(c, i) != 0 {
+                visit(s, read(c, i));
+            }
+        }
+    }
+    fn finalize(&mut self, cell: *mut u8) {
+        self.finalized.push(id_of(cell as usize));
+        for (total, finalize) in std::mem::take(&mut self.fresh) {
+            self.births.push(young(total, finalize));
+        }
+        if let Some((total, finalize)) = self.birth.take() {
+            self.births.push(born_old(total, finalize));
+        }
+    }
+}
+
+/// `PHEAP_TEST_NO_VERIFY` runs the tests on their own assertions alone
+/// (used to show that they catch a broken heap without the verifier).
+fn verifying() -> bool {
+    std::env::var_os("PHEAP_TEST_NO_VERIFY").is_none()
+}
+fn check_now(h: &mut TestHost) {
+    if verifying() {
+        verify(When::Mutator, Some(h));
+    }
+}
+
+fn host(roots: &[usize]) -> TestHost {
+    set_verify(verifying());
+    TestHost { roots: roots.to_vec(), ..TestHost::default() }
+}
+
+// ---------------------------------------------------------------------------
+// Model checker
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+struct Obj {
+    addr: usize,
+    total: usize,
+    /// Bytes of the cell from its header.
+    extent: usize,
+    /// Bytes the heap counts for it when old.
+    counted: usize,
+    finalize: bool,
+    generation: Gen,
+    /// Non-null slots: `(index, child id)`.
+    refs: Vec<(usize, u64)>,
+    outside: bool,
+}
+
+struct Model {
+    objs: HashMap<u64, Obj>,
+    by_addr: BTreeMap<usize, u64>,
+    roots: Vec<u64>,
+    outside: Vec<u64>,
+    dead_finalizable: HashSet<u64>,
+    rng: Rng,
+    host: TestHost,
+    collections: usize,
+    promoted: usize,
+}
+
+impl Model {
+    fn new(seed: u64) -> Model {
+        let mut m = Model {
+            objs: HashMap::new(),
+            by_addr: BTreeMap::new(),
+            roots: Vec::new(),
+            outside: Vec::new(),
+            dead_finalizable: HashSet::new(),
+            rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
+            host: host(&[]),
+            collections: 0,
+            promoted: 0,
+        };
+        for _ in 0..4 {
+            let c = outside(16);
+            let id = id_of(c);
+            m.objs.insert(
+                id,
+                Obj {
+                    addr: c,
+                    total: total_of(c),
+                    extent: 0,
+                    counted: 0,
+                    finalize: false,
+                    generation: Gen::Old,
+                    refs: Vec::new(),
+                    outside: true,
+                },
+            );
+            m.outside.push(id);
+        }
+        m
+    }
+
+    fn alloc(&mut self) -> u64 {
+        let r = self.rng.below(1000);
+        let total = if r < 2 {
+            REGION + self.rng.below(2 * REGION)
+        } else if r < 40 {
+            MAX_SMALL_BYTES + 1 + self.rng.below(60_000)
+        } else {
+            let c = self.rng.below(SMALL_CLASSES) as u8;
+            let lo = if c == 0 { 16 } else { cell_bytes(c - 1) + 1 };
+            lo + self.rng.below(cell_bytes(c) - lo + 1)
+        };
+        let finalize = self.rng.below(100) < 15;
+        let old = self.rng.below(100) < 5;
+        let c = if old {
+            alloc_old(total, finalize)
+        } else if total > MAX_SMALL_BYTES {
+            alloc_large(total, false, finalize)
+        } else {
+            alloc_small(state_of(total, finalize))
+        } as usize;
+        let (extent, counted) = if total > MAX_SMALL_BYTES {
+            let n = (16 + total).div_ceil(PAGE);
+            (n * PAGE - 16, n * PAGE)
+        } else {
+            let b = cell_bytes(class_of(total));
+            (b, b)
+        };
+        if let Some((&a, id)) = self.by_addr.range(..c + extent).next_back() {
+            assert!(a + self.objs[id].extent <= c, "allocation {c:#x} lands on the cell at {a:#x}");
+        }
+        let id = fresh_id();
+        init_obj(c, total, if old { ARENA | TENURED } else { ARENA }, id);
+        self.by_addr.insert(c, id);
+        self.objs.insert(
+            id,
+            Obj {
+                addr: c,
+                total,
+                extent,
+                counted,
+                finalize,
+                generation: if old { Gen::Old } else { Gen::New },
+                refs: Vec::new(),
+                outside: false,
+            },
+        );
+        id
+    }
+
+    /// A reachable object: a root or outside object, or one a few references away.
+    fn pick(&mut self) -> u64 {
+        let k = self.rng.below(self.roots.len() + self.outside.len());
+        let mut id =
+            if k < self.roots.len() { self.roots[k] } else { self.outside[k - self.roots.len()] };
+        for _ in 0..self.rng.below(4) {
+            let n = self.objs[&id].refs.len();
+            if n == 0 {
+                break;
+            }
+            id = self.objs[&id].refs[self.rng.below(n)].1;
+        }
+        id
+    }
+
+    fn store(&mut self) {
+        let p = self.pick();
+        let n = slots(self.objs[&p].total);
+        if n == 0 {
+            return;
+        }
+        let i = if self.rng.below(2) == 0 { self.rng.below(n) } else { self.rng.below(n.min(8)) };
+        let child = if self.rng.below(3) == 0 { self.alloc() } else { self.pick() };
+        store(self.objs[&p].addr, i, self.objs[&child].addr);
+        let refs = &mut self.objs.get_mut(&p).unwrap().refs;
+        refs.retain(|&(j, _)| j != i);
+        refs.push((i, child));
+    }
+
+    fn store_null(&mut self) {
+        let p = self.pick();
+        let n = self.objs[&p].refs.len();
+        if n == 0 {
+            return;
+        }
+        let k = self.rng.below(n);
+        let (i, _) = self.objs.get_mut(&p).unwrap().refs.swap_remove(k);
+        store(self.objs[&p].addr, i, 0);
+    }
+
+    fn sync_host(&mut self) {
+        self.host.roots = self.roots.iter().map(|id| self.objs[id].addr).collect();
+        self.host.outside = self.outside.iter().map(|id| self.objs[id].addr).collect();
+    }
+
+    fn collect(&mut self, kind: Kind) {
+        // What must be live afterwards. A young collection frees no old cell
+        // and treats every old cell and outside object as a root.
+        let mut work: Vec<u64> = self.roots.iter().chain(self.outside.iter()).copied().collect();
+        if kind == Kind::Young {
+            work.extend(
+                self.objs.iter().filter(|(_, o)| o.generation == Gen::Old).map(|(&id, _)| id),
+            );
+        }
+        let mut live: HashSet<u64> = work.iter().copied().collect();
+        while let Some(id) = work.pop() {
+            for &(_, ch) in &self.objs[&id].refs {
+                if live.insert(ch) {
+                    work.push(ch);
+                }
+            }
+        }
+        let dead: Vec<u64> = self.objs.keys().filter(|id| !live.contains(id)).copied().collect();
+        for id in dead {
+            let o = self.objs.remove(&id).unwrap();
+            self.by_addr.remove(&o.addr);
+            if o.finalize {
+                self.dead_finalizable.insert(id);
+            }
+        }
+        for o in self.objs.values_mut().filter(|o| !o.outside) {
+            if o.generation != Gen::Old && (kind == Kind::Full || o.generation == Gen::Survivor) {
+                self.promoted += 1;
+            }
+            o.generation = match (kind, o.generation) {
+                (Kind::Young, Gen::New) => Gen::Survivor,
+                _ => Gen::Old,
+            };
+        }
+        self.sync_host();
+        match kind {
+            Kind::Young => collect_young(&mut self.host),
+            Kind::Full => collect_full(&mut self.host),
+        }
+        self.collections += 1;
+        self.check();
+    }
+
+    /// The heap holds exactly the model's objects, in the model's generations.
+    fn check(&mut self) {
+        let mut cells: HashMap<usize, Cell> = HashMap::new();
+        for_each_cell(&mut |c| {
+            assert!(cells.insert(c.header as usize, c).is_none());
+        });
+        let mut old = 0;
+        let mut inside = 0;
+        for (id, o) in &self.objs {
+            for &(i, ch) in &o.refs {
+                assert_eq!(read(o.addr, i), self.objs[&ch].addr, "slot {i} of object {id}");
+            }
+            if o.outside {
+                continue;
+            }
+            inside += 1;
+            let c = cells
+                .get(&o.addr)
+                .unwrap_or_else(|| panic!("live object {id} at {:#x} was freed", o.addr));
+            assert_eq!(c.generation, o.generation, "object {id} at {:#x}", o.addr);
+            assert_eq!((c.bytes, c.finalize, c.large), (o.extent, o.finalize, o.total > MAX_SMALL_BYTES));
+            assert_eq!((id_of(o.addr), total_of(o.addr)), (*id, o.total), "object {id} was overwritten");
+            assert_eq!(flags(o.addr) & TENURED != 0, o.generation == Gen::Old, "TENURED of {id}");
+            assert_eq!(is_old(o.addr as *mut u8), o.generation == Gen::Old);
+            assert_eq!(is_young_cell(o.addr), o.generation != Gen::Old);
+            let inner = o.addr + (*id as usize * 7919) % o.total;
+            assert_eq!(cell_of(inner).map(|c| c.header as usize), Some(o.addr));
+            if o.generation == Gen::Old {
+                old += o.counted;
+            }
+        }
+        assert_eq!(cells.len(), inside, "the heap holds cells the model freed");
+        assert_eq!(old_bytes(), old);
+        assert_eq!(young_bytes_since_gc(), 0);
+        let seen: HashSet<u64> = self.host.finalized.iter().copied().collect();
+        assert_eq!(seen.len(), self.host.finalized.len(), "a finalize hook ran twice");
+        assert_eq!(seen, self.dead_finalizable, "finalize hooks do not match the dead cells");
+    }
+
+    fn run(&mut self, steps: usize) {
+        for step in 0..steps {
+            match self.rng.below(100) {
+                0..45 => {
+                    let id = self.alloc();
+                    self.roots.push(id);
+                }
+                45..62 => self.store(),
+                62..67 => self.store_null(),
+                67..92 => {
+                    if !self.roots.is_empty() {
+                        let k = self.rng.below(self.roots.len());
+                        self.roots.swap_remove(k);
+                    }
+                }
+                92..99 => self.collect(Kind::Young),
+                _ => self.collect(Kind::Full),
+            }
+            while self.roots.len() > 150 {
+                let k = self.rng.below(self.roots.len());
+                self.roots.swap_remove(k);
+            }
+            if step % 512 == 511 {
+                self.sync_host();
+                check_now(&mut self.host);
+            }
+        }
+    }
+
+    /// Drop everything: the heap must end with no cell and no mapped region.
+    fn finish(mut self) -> (usize, usize) {
+        self.roots.clear();
+        for id in self.outside.clone() {
+            for (i, _) in std::mem::take(&mut self.objs.get_mut(&id).unwrap().refs) {
+                store(self.objs[&id].addr, i, 0);
+            }
+        }
+        self.collect(Kind::Full);
+        assert_eq!(self.objs.len(), self.outside.len());
+        assert_eq!((committed_bytes(), old_bytes(), remset_len()), (0, 0, 0));
+        thread_exit();
+        (self.collections, self.promoted)
+    }
+}
+
+fn model(seeds: std::ops::Range<u64>, gaps_first: bool) {
+    for seed in seeds {
+        let mut m = Model::new(seed);
+        set_gaps_first(gaps_first);
+        m.run(6000);
+        let (collections, promoted) = m.finish();
+        assert!(collections > 200 && promoted > 100, "seed {seed}: {collections} collections, {promoted} promoted");
+    }
+}
+
+#[test]
+fn model_free_pages_first() {
+    model(1..7, false);
+}
+
+#[test]
+fn model_gaps_first() {
+    model(11..17, true);
+}
+
+// ---------------------------------------------------------------------------
+// Targeted tests
+
+#[test]
+fn class_table_and_page_geometry() {
+    let of = |bytes: usize| GEOM[class_of(bytes) as usize];
+    assert_eq!((of(16).hdr_words as usize * 8, of(16).nslots, of(16).bw), (104, 249, 4));
+    assert_eq!((of(32).hdr_words as usize * 8, of(32).nslots, of(32).bw), (56, 126, 2));
+    assert_eq!((of(256).hdr_words as usize * 8, of(256).nslots, of(256).bw), (32, 15, 1));
+    assert_eq!(STATES, 62);
+    for c in 0..SMALL_CLASSES {
+        let g = GEOM[c];
+        let (hb, bytes, n) = (g.hdr_words as usize * 8, cell_bytes(c as u8), g.nslots as usize);
+        assert_eq!(bytes, g.words as usize * 8);
+        assert!(1 + 3 * g.bw as usize <= g.hdr_words as usize && n <= g.bw as usize * 64);
+        assert!(hb + n * bytes <= PAGE && hb + (n + 1) * bytes > PAGE && hb <= 104);
+        // A cell never starts at offset 16, which marks a large cell.
+        assert!(hb >= 32);
+        let pg = page::Page(alloc_small(c) as usize & !(PAGE - 1));
+        for off in hb..hb + n * bytes {
+            assert_eq!(pg.slot_of(pg.0 + off), (off - hb) / bytes);
+        }
+    }
+    thread_exit();
+}
+
+#[test]
+fn headers_have_the_documented_layout() {
+    let mut h = host(&[]);
+    let a = young(32, false);
+    let f = young(32, true);
+    let rd8 = |x: usize| unsafe { *(x as *const u8) };
+    let rd16 = |x: usize| unsafe { *(x as *const u16) };
+    let rd32 = |x: usize| unsafe { *(x as *const u32) };
+    let rd64 = |x: usize| unsafe { *(x as *const u64) };
+    let region = a & !(REGION - 1);
+    let (pa, pf) = (a & !(PAGE - 1), f & !(PAGE - 1));
+    // Small page: u16 cell words, u8 class, u8 flags, u16 nslots, u8 header words, u8 scan.
+    assert_eq!((rd16(pa), rd8(pa + 2), rd8(pa + 3), rd16(pa + 4), rd8(pa + 6), rd8(pa + 7)), (4, 2, 0, 126, 7, 126));
+    assert_eq!(rd8(pf + 3), 1);
+    assert_eq!((a - pa, f - pf), (56, 56));
+    // Region header.
+    assert_eq!(rd64(region) >> 48, 0x5048);
+    let (ia, i_f) = ((pa - region) / PAGE, (pf - region) / PAGE);
+    assert_eq!((rd8(region + 8), rd8(region + 8 + ia), rd8(region + 8 + i_f)), (4, 1, 1));
+    let bit = |map: usize, p: usize| rd64(region + map + 8 * (p / 64)) >> (p % 64) & 1;
+    assert_eq!((bit(1544, ia), bit(1544, i_f), bit(1736, ia), bit(1736, i_f)), (1, 1, 0, 1));
+    assert_eq!((rd32(region + 1800), rd32(region + 1804), rd32(region + 1808)), (509, 2, 0));
+    // Large run: {npages u32, state u8}, cell at +16; tails name the head page.
+    let l = young(3 * PAGE, false);
+    let run = l - 16;
+    let il = (run - region) / PAGE;
+    assert_eq!((run % PAGE, rd32(run), rd8(run + 4)), (0, 4, 4));
+    assert_eq!((rd8(region + 8 + il), rd8(region + 8 + il + 3)), (2, 3));
+    assert_eq!((rd16(region + 520 + 2 * (il + 1)) as usize, rd16(region + 520 + 2 * (il + 3)) as usize), (il, il));
+    assert_eq!((rd32(region + 1800), rd32(region + 1808)), (505, 4));
+    // Survivor bit (1608) after one collection, dirty bit (1672) after a store into an old run.
+    h.roots = vec![a, l];
+    collect_young(&mut h);
+    assert_eq!((bit(1608, ia), bit(1544, ia), rd8(run + 4)), (1, 0, 2));
+    collect_young(&mut h);
+    assert_eq!((bit(1608, ia), rd8(run + 4), rd64(pa + 8), rd64(pa + 8 + 16)), (0, 3, 1, 1));
+    let c = young(32, false);
+    store(l, PAGE / 8, c);
+    assert_eq!(bit(1672, il + 1), 1);
+    thread_exit();
+}
+
+#[test]
+fn cells_age_new_survivor_old() {
+    let (a, b, dead) = (young(40, false), young(40, false), young(40, false));
+    let mut h = host(&[a, b]);
+    assert_eq!(generation_of(a), Some(Gen::New));
+    collect_young(&mut h);
+    assert_eq!((generation_of(a), generation_of(b), generation_of(dead)), (Some(Gen::Survivor), Some(Gen::Survivor), None));
+    assert!(!is_old(a as *mut u8) && old_bytes() == 0);
+    h.roots = vec![a];
+    collect_young(&mut h);
+    assert_eq!((generation_of(a), generation_of(b)), (Some(Gen::Old), None));
+    assert!(is_old(a as *mut u8) && old_bytes() == 40);
+    // An old cell is not freed by a young collection, only by a full one.
+    h.roots.clear();
+    collect_young(&mut h);
+    assert_eq!(generation_of(a), Some(Gen::Old));
+    collect_full(&mut h);
+    assert_eq!((generation_of(a), committed_bytes(), old_bytes()), (None, 0, 0));
+    // A full collection makes every reached cell old at once.
+    let n = young(40, false);
+    h.roots = vec![n];
+    collect_full(&mut h);
+    assert_eq!((generation_of(n), is_old(n as *mut u8), old_bytes_after_full()), (Some(Gen::Old), true, 40));
+    thread_exit();
+}
+
+fn refill_stays_off_live_cells(gaps_first: bool) {
+    let mut h = host(&[]);
+    set_gaps_first(gaps_first);
+    let per_page = GEOM[class_of(48) as usize].nslots as usize;
+    let mut live: HashSet<usize> = HashSet::new();
+    let mut pages: HashSet<usize> = HashSet::new();
+    for round in 0..4 {
+        let mut reused = 0;
+        for i in 0..3 * per_page {
+            let c = young(48, false);
+            assert!(!live.contains(&c), "round {round}: allocation on live cell {c:#x}");
+            reused += pages.contains(&(c & !(PAGE - 1))) as usize;
+            // Keep a scattered third: single cells, pairs and longer gaps between them.
+            if i % 3 == round % 3 || i % 17 == 0 {
+                h.roots.push(c);
+                live.insert(c);
+            }
+        }
+        if gaps_first && round > 0 {
+            assert!(reused > per_page, "round {round}: gaps in used pages were not refilled");
+        }
+        check_now(&mut h);
+        collect_young(&mut h);
+        pages = live.iter().map(|c| c & !(PAGE - 1)).collect();
+        for &c in &live {
+            assert!(generation_of(c).is_some() && id_of(c) != 0 && total_of(c) == 48);
+        }
+    }
+    thread_exit();
+}
+
+#[test]
+fn refill_stays_off_live_cells_gaps_first() {
+    refill_stays_off_live_cells(true);
+}
+
+#[test]
+fn refill_stays_off_live_cells_free_pages_first() {
+    refill_stays_off_live_cells(false);
+}
+
+#[test]
+fn old_parent_keeps_its_young_child() {
+    let p = young(64, false);
+    let mut h = host(&[p]);
+    collect_young(&mut h);
+    collect_young(&mut h);
+    assert_eq!(generation_of(p), Some(Gen::Old));
+    let c = young(64, false);
+    store(p, 0, c);
+    assert!(remembered(p) && remset_len() == 1);
+    store(p, 1, c);
+    assert_eq!(remset_len(), 1);
+    collect_young(&mut h);
+    // The child is a survivor, so the parent stays remembered.
+    assert_eq!((generation_of(c), remembered(p), remset_len()), (Some(Gen::Survivor), true, 1));
+    collect_young(&mut h);
+    assert_eq!((generation_of(c), remembered(p), remset_len()), (Some(Gen::Old), false, 0));
+    // A parent whose young child was overwritten leaves the list at the next collection.
+    let c2 = young(64, false);
+    store(p, 2, c2);
+    store(p, 2, 0);
+    assert_eq!(remset_len(), 1);
+    collect_young(&mut h);
+    assert_eq!((generation_of(c2), remembered(p), remset_len()), (None, false, 0));
+    // A store of an old child or into a young parent records nothing.
+    let y = young(64, false);
+    h.roots.push(y);
+    store(p, 3, c);
+    store(y, 0, young(64, false));
+    assert_eq!(remset_len(), 0);
+    thread_exit();
+}
+
+#[test]
+fn promotion_repairs_parents_of_young_children() {
+    let s = young(64, false);
+    let mut h = host(&[s]);
+    collect_young(&mut h);
+    let n = young(64, false);
+    store(s, 0, n);
+    assert_eq!((generation_of(s), remset_len()), (Some(Gen::Survivor), 0));
+    // `s` becomes old while `n` is only a survivor: `s` must be remembered now,
+    // because the next collection stops at `s` without scanning it.
+    collect_young(&mut h);
+    assert_eq!((generation_of(s), generation_of(n)), (Some(Gen::Old), Some(Gen::Survivor)));
+    assert!(remembered(s) && remset_len() == 1);
+    collect_young(&mut h);
+    assert_eq!((generation_of(n), id_of(n) != 0, remset_len()), (Some(Gen::Old), true, 0));
+    // The same through a large parent: only the page of the slot is dirty.
+    let big = young(6 * PAGE, false);
+    h.roots = vec![big];
+    collect_young(&mut h);
+    let k = young(64, false);
+    store(big, 2 * PAGE / 8, k);
+    collect_young(&mut h);
+    assert_eq!((generation_of(big), generation_of(k), remset_len()), (Some(Gen::Old), Some(Gen::Survivor), 1));
+    h.ranges.clear();
+    collect_young(&mut h);
+    let page = slot(big, 2 * PAGE / 8) & !(PAGE - 1);
+    assert_eq!(h.ranges, vec![(big, page, page + PAGE)]);
+    assert_eq!((generation_of(k), remset_len()), (Some(Gen::Old), 0));
+    thread_exit();
+}
+
+#[test]
+fn large_parents_are_rescanned_by_dirty_page() {
+    let big = born_old(10 * PAGE - 16, false);
+    let run = big - 16;
+    let mut h = host(&[big]);
+    let (c0, c3) = (young(64, false), young(64, false));
+    store(big, 5, c0);
+    store(big, 3 * PAGE / 8 + 1, c3);
+    store(big, 3 * PAGE / 8 + 2, c3);
+    assert_eq!(remset_len(), 1);
+    for expected in [Gen::Survivor, Gen::Old] {
+        h.ranges.clear();
+        collect_young(&mut h);
+        assert_eq!(h.ranges, vec![(big, run, run + PAGE), (big, run + 3 * PAGE, run + 4 * PAGE)]);
+        assert_eq!((generation_of(c0), generation_of(c3)), (Some(expected), Some(expected)));
+    }
+    assert_eq!(remset_len(), 0);
+    h.ranges.clear();
+    collect_young(&mut h);
+    assert!(h.ranges.is_empty());
+    // A run that spans regions: a store past the first 2 MiB.
+    let huge = born_old(3 * REGION, false);
+    h.roots.push(huge);
+    let far = (2 * REGION + 5 * PAGE) / 8;
+    let c = young(64, false);
+    store(huge, far, c);
+    h.ranges.clear();
+    collect_young(&mut h);
+    let page = slot(huge, far) & !(PAGE - 1);
+    assert!(h.ranges.iter().any(|&(p, lo, hi)| p == huge && lo <= page && page < hi));
+    assert!(h.ranges.iter().map(|&(_, lo, hi)| hi - lo).sum::<usize>() <= 8 * PAGE);
+    assert_eq!((generation_of(c), cell_of(slot(huge, far)).map(|x| x.header as usize)), (Some(Gen::Survivor), Some(huge)));
+    collect_young(&mut h);
+    assert_eq!((generation_of(c), remset_len()), (Some(Gen::Old), 0));
+    h.roots.clear();
+    collect_full(&mut h);
+    assert_eq!(committed_bytes(), 0);
+    thread_exit();
+}
+
+#[test]
+fn finalize_hooks_run_once_for_dead_cells() {
+    let dead_new = young(48, true);
+    let dead_survivor = young(48, true);
+    let dead_old = young(48, true);
+    let live = young(48, true);
+    let dead_large = young(5 * PAGE, true);
+    let dead_old_large = young(5 * PAGE, true);
+    let plain = young(48, false);
+    let (i_new, i_survivor, i_old, i_large, i_old_large) =
+        (id_of(dead_new), id_of(dead_survivor), id_of(dead_old), id_of(dead_large), id_of(dead_old_large));
+    let _ = plain;
+    let mut h = host(&[dead_survivor, dead_old, live, dead_old_large]);
+    let seen = |h: &TestHost| h.finalized.iter().copied().collect::<HashSet<u64>>();
+    collect_young(&mut h);
+    assert_eq!(seen(&h), HashSet::from([i_new, i_large]));
+    h.roots = vec![dead_old, live, dead_old_large];
+    collect_young(&mut h);
+    assert_eq!(seen(&h), HashSet::from([i_new, i_large, i_survivor]));
+    // Old cells die only in a full collection; young ones in between do not repeat a hook.
+    h.roots = vec![live];
+    collect_young(&mut h);
+    collect_young(&mut h);
+    assert_eq!(h.finalized.len(), 3);
+    collect_full(&mut h);
+    assert_eq!(seen(&h), HashSet::from([i_new, i_large, i_survivor, i_old, i_old_large]));
+    collect_full(&mut h);
+    collect_young(&mut h);
+    assert_eq!(h.finalized.len(), 5);
+    assert_eq!(generation_of(live), Some(Gen::Old));
+    // The freed cells are handed out again with a zero header word.
+    set_gaps_first(true);
+    for _ in 0..200 {
+        let c = alloc_small(state_of(48, true)) as usize;
+        assert_eq!(unsafe { *(c as *const u64) }, 0);
+        init_obj(c, 48, ARENA, fresh_id());
+    }
+    h.roots.clear();
+    collect_full(&mut h);
+    assert_eq!((h.finalized.len(), committed_bytes()), (206, 0));
+    thread_exit();
+}
+
+#[test]
+fn large_runs_return_their_pages() {
+    let mut h = host(&[]);
+    let a = young(10 * PAGE - 16, false);
+    let b = young(100 * PAGE - 16, false);
+    let c = young(600 * PAGE, false);
+    assert_eq!(committed_bytes(), REGION + 2 * REGION);
+    for (x, pages) in [(a, 10), (b, 100), (c, 601)] {
+        let cell = cell_of(x + pages * PAGE - 17).unwrap();
+        assert_eq!((cell.header as usize, cell.bytes, cell.large, cell.generation), (x, pages * PAGE - 16, true, Gen::New));
+        assert!(is_cell_start(x) && !is_cell_start(x + 8) && cell_of(x - 8).is_none());
+    }
+    // First fit: a smaller run goes into the hole of the freed one.
+    h.roots = vec![b];
+    collect_young(&mut h);
+    assert_eq!(committed_bytes(), REGION);
+    let d = young(8 * PAGE - 16, false);
+    assert_eq!(d, a);
+    let e = young(3 * PAGE - 16, false);
+    assert!(e > b && cell_of(a + 9 * PAGE).is_none());
+    // A second collection: the kept run is old, with TENURED.
+    collect_young(&mut h);
+    assert_eq!((generation_of(b), is_old(b as *mut u8), old_bytes()), (Some(Gen::Old), true, 100 * PAGE));
+    h.roots.clear();
+    collect_young(&mut h);
+    assert_eq!(committed_bytes(), REGION);
+    collect_full(&mut h);
+    assert_eq!(committed_bytes(), 0);
+    thread_exit();
+}
+
+#[test]
+fn queries_tell_cells_from_free_space() {
+    let mut h = host(&[]);
+    let a = young(48, false);
+    let page = a & !(PAGE - 1);
+    let region = a & !(REGION - 1);
+    let g = GEOM[class_of(48) as usize];
+    let first = page + g.hdr_words as usize * 8;
+    assert!(contains(a) && contains(region) && !contains(&h as *const _ as usize) && !contains(0));
+    // Open run: the bumped cell is a cell, the slot after it is not yet.
+    assert!(is_cell_start(a) && !is_cell_start(a + 8) && cell_of(a + 47).unwrap().header as usize == a);
+    assert!(cell_of(a + 48).is_none() && !is_young_cell(a + 48) && is_young_cell(a + 40));
+    retire_all();
+    assert!(is_cell_start(a) && cell_of(a + 48).is_none());
+    // Page header, region header, free pages and the unused tail of a page hold no cell.
+    assert!(cell_of(page).is_none() && cell_of(first - 1).is_none() && cell_of(region + 100).is_none());
+    assert!(cell_of(page + PAGE).is_none());
+    let tail = first + g.nslots as usize * 48;
+    assert!(tail < page + PAGE && cell_of(tail).is_none() && cell_of(page + PAGE - 1).is_none());
+    h.roots = vec![a];
+    collect_young(&mut h);
+    assert!(is_young_cell(a) && !is_old(a as *mut u8));
+    collect_young(&mut h);
+    assert!(!is_young_cell(a) && is_old(a as *mut u8) && is_cell_start(a));
+    let mut n = 0;
+    for_each_cell(&mut |c| {
+        n += 1;
+        assert_eq!((c.header as usize, c.bytes, c.generation), (a, 48, Gen::Old));
+    });
+    assert_eq!(n, 1);
+    thread_exit();
+}
+
+#[test]
+fn nursery_budget_stops_refills_not_allocation() {
+    let mut h = host(&[]);
+    set_young_budget(3 * PAGE);
+    let id = state_of(64, false);
+    let mut n = 0;
+    loop {
+        let c = try_alloc_small(id) as usize;
+        if c == 0 {
+            break;
+        }
+        init_obj(c, 64, ARENA, fresh_id());
+        n += 1;
+    }
+    assert!(young_due() && !refill(id) && young_bytes_since_gc() >= 3 * PAGE);
+    assert!(n >= 3 * (PAGE / 64) - 6 && n <= 4 * (PAGE / 64));
+    // The collecting path still allocates; other classes are refused a run too.
+    assert!(!alloc_small(id).is_null() && try_alloc_small(state_of(200, false)).is_null());
+    collect_young(&mut h);
+    assert!(!young_due() && young_bytes_since_gc() == 0 && refill(id));
+    assert!(!try_alloc_small(id).is_null());
+    set_young_budget(usize::MAX);
+    thread_exit();
+}
+
+#[test]
+fn old_births_during_a_collection_survive_it() {
+    for kind in [Kind::Young, Kind::Full] {
+        let keep = young(64, false);
+        let mut h = host(&[keep]);
+        set_gaps_first(true);
+        // Fill a page of the class the hook will allocate from, half of it live.
+        for i in 0..60 {
+            let c = young(64, false);
+            if i % 2 == 0 {
+                h.roots.push(c);
+            }
+        }
+        young(64, true);
+        h.birth = Some((64, false));
+        match kind {
+            Kind::Young => collect_young(&mut h),
+            Kind::Full => collect_full(&mut h),
+        }
+        let born = h.births[0];
+        assert_eq!((h.finalized.len(), generation_of(born), is_old(born as *mut u8)), (1, Some(Gen::Old), true));
+        assert!(!h.roots.contains(&born));
+        for &r in &h.roots {
+            assert!(generation_of(r).is_some() && r != born);
+        }
+        check_now(&mut h);
+        h.roots.clear();
+        collect_full(&mut h);
+        assert_eq!((generation_of(born), committed_bytes()), (None, 0));
+        thread_exit();
+    }
+}
+
+/// Step v-c: a young collection returns only the wholly free regions the
+/// next window cannot reach; the rest stay resident.
+#[test]
+fn only_regions_beyond_the_next_window_are_returned() {
+    let mut h = host(&[]);
+    for _ in 0..120_000 {
+        young(64, false);
+    }
+    let mapped = committed_bytes();
+    assert!(mapped >= 4 * REGION);
+    collect_young(&mut h);
+    let n = returned_regions();
+    // The window took every page below the last region: the next reaches them all.
+    return_surplus(0);
+    assert_eq!(returned_regions(), n);
+    // A window of less than one region under a limit of one region (512
+    // pages): the first region has 511 free pages, so the second is kept too.
+    for _ in 0..10_000 {
+        young(64, false);
+    }
+    collect_young(&mut h);
+    return_surplus(REGION);
+    let regions = (mapped / REGION) as u64;
+    assert_eq!(returned_regions(), n + regions - 2);
+    // A returned region is not returned twice, and stays the heap's.
+    return_surplus(REGION);
+    assert_eq!((returned_regions(), committed_bytes()), (n + regions - 2, mapped));
+    for _ in 0..120_000 {
+        young(64, false);
+    }
+    assert_eq!(committed_bytes(), mapped);
+    collect_young(&mut h);
+    // That window took them all again: nothing more goes back.
+    return_surplus(0);
+    assert_eq!(returned_regions(), n + regions - 2);
+    collect_full(&mut h);
+    assert_eq!(committed_bytes(), 0);
+    thread_exit();
+}
+
+#[test]
+fn freed_pages_go_back_to_the_pool() {
+    let mut h = host(&[]);
+    for i in 0..40_000 {
+        let c = young(64, i % 7 == 0);
+        if i < 10_000 && i % 1000 == 0 {
+            h.roots.push(c);
+        }
+    }
+    assert!(committed_bytes() >= 2 * REGION);
+    collect_young(&mut h);
+    // A young collection keeps its regions mapped (their pages go back to the
+    // pool, and to the system when the whole region is free); a full unmaps.
+    let mapped = committed_bytes();
+    assert!(mapped >= 2 * REGION);
+    assert_eq!(h.finalized.len(), 40_000 / 7 + 1 - 2);
+    // The next allocations reuse the lowest free pages instead of mapping more.
+    let before = h.roots.iter().copied().max().unwrap();
+    for _ in 0..10_000 {
+        young(64, false);
+    }
+    assert_eq!(committed_bytes(), mapped);
+    assert!(young(64, false) < before + REGION);
+    h.roots.clear();
+    collect_young(&mut h);
+    assert_eq!(committed_bytes(), mapped);
+    collect_full(&mut h);
+    assert_eq!(committed_bytes(), 0);
+    thread_exit();
+}
+
+#[test]
+fn parents_outside_the_heap_are_remembered() {
+    let e = outside(4);
+    let mut h = host(&[]);
+    h.outside = vec![e];
+    let c = young(64, false);
+    store(e, 1, c);
+    assert!(remembered(e) && remset_len() == 1);
+    collect_young(&mut h);
+    assert_eq!((generation_of(c), remembered(e)), (Some(Gen::Survivor), true));
+    collect_young(&mut h);
+    assert_eq!((generation_of(c), remembered(e), remset_len()), (Some(Gen::Old), false, 0));
+    // A parent that its own sweep frees is taken off the list first.
+    let c2 = young(64, false);
+    store(e, 2, c2);
+    remset_retain(&mut |p| p as usize != e);
+    assert_eq!(remset_len(), 0);
+    store(e, 2, 0);
+    collect_young(&mut h);
+    assert_eq!(generation_of(c2), None);
+    thread_exit();
+}
+
+#[test]
+fn thread_exit_gives_everything_back() {
+    let _ = host(&[]);
+    let a = young(64, false);
+    young(9 * PAGE, false);
+    young(3 * REGION, false);
+    assert_eq!(committed_bytes(), 5 * REGION);
+    thread_exit();
+    assert_eq!((committed_bytes(), young_bytes_since_gc(), contains(a)), (0, 0, false));
+    let b = young(64, false);
+    assert!(is_cell_start(b) && committed_bytes() == REGION);
+    thread_exit();
+}
+
+/// Step v, the birth rule: a cell born by a finalize hook while a collection
+/// runs (small and large, with and without a hook of its own) is kept by that
+/// collection's pass, then lives and dies like any other cell.
+fn births_in_a_collection(kind: Kind) -> (TestHost, Vec<usize>) {
+    let keep = young(64, false);
+    let mut h = host(&[keep]);
+    for _ in 0..300 {
+        young(64, false);
+    }
+    young(64, true);
+    h.fresh = vec![(64, false), (64, true), (3 * PAGE, false), (3 * PAGE, true)];
+    match kind {
+        Kind::Young => collect_young(&mut h),
+        Kind::Full => collect_full(&mut h),
+    }
+    let born = h.births.clone();
+    (h, born)
+}
+
+#[test]
+fn births_during_a_collection_are_kept_by_its_pass() {
+    for kind in [Kind::Young, Kind::Full] {
+        let (mut h, born) = births_in_a_collection(kind);
+        assert_eq!((h.finalized.len(), born.len()), (1, 4));
+        let want = if kind == Kind::Young { Gen::Survivor } else { Gen::Old };
+        for &b in &born {
+            assert_eq!(generation_of(b), Some(want), "{kind:?}: cell born in the collection");
+            assert_eq!(is_old(b as *mut u8), kind == Kind::Full);
+            assert!(total_of(b) == 64 || total_of(b) == 3 * PAGE);
+        }
+        h.roots.extend(&born);
+        check_now(&mut h);
+        collect_young(&mut h);
+        for &b in &born {
+            assert_eq!(generation_of(b), Some(Gen::Old));
+        }
+        h.roots.clear();
+        collect_full(&mut h);
+        for &b in &born {
+            assert_eq!(generation_of(b), None);
+        }
+        assert_eq!((h.finalized.len(), committed_bytes()), (3, 0));
+        thread_exit();
+    }
+}
+
+/// Without the rule the pass frees those cells (the tests' own assertions,
+/// verifier off: check (g) would stop the collection first).
+#[test]
+fn sabotaged_birth_rule_frees_the_cells_born_in_a_collection() {
+    for kind in [Kind::Young, Kind::Full] {
+        set_sabotage_births(true);
+        let keep = young(64, false);
+        let mut h = host(&[keep]);
+        set_verify(false);
+        young(64, true);
+        h.fresh = vec![(64, false), (3 * PAGE, false)];
+        match kind {
+            Kind::Young => collect_young(&mut h),
+            Kind::Full => collect_full(&mut h),
+        }
+        for &b in &h.births {
+            assert_eq!(generation_of(b), None, "{kind:?}: freed without the rule");
+        }
+        set_sabotage_births(false);
+        thread_exit();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// STEP VII-1: the conservative scan (`pheap::scan`, rules NP-2..NP-4).
+//
+// Each test holds ONE word made from a cell's address across a collection, in
+// r12 or in a stack slot of a naked trampoline, and nowhere else: the test
+// only ever has the address xor-ed with `MASK` (the trampoline undoes it), and
+// the dead stack below the test is overwritten before the call. The control
+// of every test collects without the word and expects the cell freed, so a
+// stray copy of the address anywhere in the scanned range fails the test.
+// `PHEAP_SABOTAGE=noregs|noheader|nobias|noend` must each fail a test here.
+// ---------------------------------------------------------------------------
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+mod scan_tests {
+    use super::*;
+    use crate::pheap::scan::{self, Form, ScanOrigin};
+
+    const MASK: usize = 0xA5A5_0000_0000_0000;
+    const FLOOR: usize = perry_abi::RECEIVER_HANDLE_FLOOR;
+
+    type Body = extern "C" fn(usize, *const ScanOrigin);
+
+    /// r12 = `(disguised ^ mask) + delta` across `body(arg, origin)`. The scan
+    /// origin is captured here, so the word is in the captured r12 and in no
+    /// scanned stack word (the r12 pushed here is the caller's).
+    #[unsafe(naked)]
+    extern "C" fn hold_in_r12(disguised: usize, mask: usize, body: Body, arg: usize, delta: usize) {
+        core::arch::naked_asm!(
+            "push r12",
+            "sub rsp, 64",
+            "xor rdi, rsi",
+            "add rdi, r8",
+            "mov r12, rdi",
+            "mov qword ptr [rsp], rsp",
+            "mov qword ptr [rsp + 8], rbx",
+            "mov qword ptr [rsp + 16], rbp",
+            "mov qword ptr [rsp + 24], r12",
+            "mov qword ptr [rsp + 32], r13",
+            "mov qword ptr [rsp + 40], r14",
+            "mov qword ptr [rsp + 48], r15",
+            "mov rdi, rcx",
+            "mov rsi, rsp",
+            "call rdx",
+            "xor r12d, r12d",
+            "add rsp, 64",
+            "pop r12",
+            "ret",
+        )
+    }
+
+    /// The word in a stack slot of this frame (above the origin record), in no register.
+    #[unsafe(naked)]
+    extern "C" fn hold_in_slot(disguised: usize, mask: usize, body: Body, arg: usize, delta: usize) {
+        core::arch::naked_asm!(
+            "sub rsp, 88",
+            "xor rdi, rsi",
+            "add rdi, r8",
+            "mov qword ptr [rsp + 64], rdi",
+            "mov qword ptr [rsp], rsp",
+            "mov qword ptr [rsp + 8], rbx",
+            "mov qword ptr [rsp + 16], rbp",
+            "mov qword ptr [rsp + 24], r12",
+            "mov qword ptr [rsp + 32], r13",
+            "mov qword ptr [rsp + 40], r14",
+            "mov qword ptr [rsp + 48], r15",
+            "mov rdi, rcx",
+            "mov rsi, rsp",
+            "call rdx",
+            "mov qword ptr [rsp + 64], 0",
+            "add rsp, 88",
+            "ret",
+        )
+    }
+
+    /// The word in r12, no origin: `body` captures its own with `scan_origin!`,
+    /// as the collector's entries do.
+    #[unsafe(naked)]
+    extern "C" fn hold_in_r12_plain(disguised: usize, mask: usize, body: Body, arg: usize, delta: usize) {
+        core::arch::naked_asm!(
+            "push r12",
+            "xor rdi, rsi",
+            "add rdi, r8",
+            "mov r12, rdi",
+            "mov rdi, rcx",
+            "xor esi, esi",
+            "call rdx",
+            "xor r12d, r12d",
+            "pop r12",
+            "ret",
+        )
+    }
+
+    /// The word in a stack slot of this frame, in no register; no origin (`body` or a caller captures one).
+    #[unsafe(naked)]
+    extern "C" fn hold_in_slot_plain(disguised: usize, mask: usize, body: Body, arg: usize, delta: usize) {
+        core::arch::naked_asm!(
+            "sub rsp, 24",
+            "xor rdi, rsi",
+            "add rdi, r8",
+            "mov qword ptr [rsp + 8], rdi",
+            "mov rdi, rcx",
+            "xor esi, esi",
+            "call rdx",
+            "mov qword ptr [rsp + 8], 0",
+            "add rsp, 24",
+            "ret",
+        )
+    }
+
+    /// A host whose roots are the test host's and what the scan names.
+    struct Ctx {
+        kind: Kind,
+        host: TestHost,
+        /// (cell, form) of everything the scan named.
+        named: Vec<(usize, Form)>,
+        /// Cells the scan handed to the collection as roots.
+        visited: Vec<usize>,
+        /// Calls of `roots` so far (the verifier asks again; only the collection's own call is recorded).
+        calls: usize,
+    }
+
+    impl Host for Ctx {
+        fn roots(&mut self, kind: Kind, visit: &mut dyn FnMut(usize)) {
+            self.host.roots(kind, visit);
+            let first = self.calls == 0;
+            self.calls += 1;
+            let (named, visited) = (&mut self.named, &mut self.visited);
+            scan::for_each_word(&mut |word, _| {
+                scan::named(word, &mut |cell, form| {
+                    if first {
+                        named.push((cell.header as usize, form));
+                    }
+                    // An old target in a young collection is left alone.
+                    if kind == Kind::Young && cell.generation == Gen::Old {
+                        return;
+                    }
+                    if first {
+                        visited.push(cell.header as usize);
+                    }
+                    visit(cell.header as usize);
+                });
+            });
+        }
+        fn trace(&mut self, cell: *mut u8, lo: usize, hi: usize, visit: &mut dyn FnMut(usize, usize)) {
+            self.host.trace(cell, lo, hi, visit);
+        }
+        fn finalize(&mut self, cell: *mut u8) {
+            self.host.finalize(cell);
+        }
+    }
+
+    #[inline(never)]
+    fn run(ctx: &mut Ctx) {
+        match ctx.kind {
+            Kind::Young => collect_young(ctx),
+            Kind::Full => collect_full(ctx),
+        }
+    }
+
+    extern "C" fn collect(arg: usize, origin: *const ScanOrigin) {
+        let ctx = unsafe { &mut *(arg as *mut Ctx) };
+        if origin.is_null() {
+            scan::scan_origin!();
+            run(ctx);
+        } else {
+            let _published = scan::OriginGuard::enter(unsafe { &*origin });
+            run(ctx);
+        }
+    }
+
+    /// Rule NP-5: the collection is asked for through an early entry.
+    extern "C" fn collect_entered(arg: usize, _origin: *const ScanOrigin) {
+        let ctx = unsafe { &mut *(arg as *mut Ctx) };
+        scan::from_entry(|| run(ctx));
+    }
+
+    /// A new young cell: its address xor `MASK`, and its slot's bytes.
+    #[inline(never)]
+    fn make(total: usize) -> (usize, usize) {
+        let c = young(total, false);
+        (c ^ MASK, cell_of(c).unwrap().bytes)
+    }
+
+    /// Overwrite the dead stack below the caller.
+    #[inline(never)]
+    fn wipe() {
+        let mut pad = [0usize; 4096];
+        for word in pad.iter_mut() {
+            unsafe { core::ptr::write_volatile(word, 0) };
+        }
+        std::hint::black_box(&pad);
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Hold {
+        Reg,
+        Slot,
+        RegPlain,
+        Nothing,
+        /// In a slot; the collection's own entry captures the origin (below the slot).
+        SlotPlain,
+        /// In a slot of a frame BELOW an early entry.
+        SlotBelowEntry,
+        /// In a slot / in r12 of a frame that calls the early entry.
+        SlotAboveEntry,
+        RegAboveEntry,
+        /// In a slot between an outer early entry and an inner one.
+        SlotBetweenEntries,
+    }
+
+    struct Seen {
+        /// The forms under which the scan named the cell `d ^ MASK`.
+        forms: Vec<Form>,
+        /// Was that cell handed to the collection as a root?
+        visited: bool,
+    }
+
+    /// One collection while `(d ^ MASK) + delta` is held as `hold` says.
+    /// The caller has called `wipe()` after the last call that saw the plain address: this
+    /// frame and the ones below it lie where that call's frames were.
+    #[inline(never)]
+    fn collect_holding(hold: Hold, kind: Kind, d: usize, delta: usize) -> Seen {
+        let mut ctx = Ctx { kind, host: host(&[]), named: Vec::new(), visited: Vec::new(), calls: 0 };
+        let arg = &mut ctx as *mut Ctx as usize;
+        match hold {
+            Hold::Reg => hold_in_r12(d, MASK, collect, arg, delta),
+            Hold::Slot => hold_in_slot(d, MASK, collect, arg, delta),
+            Hold::RegPlain => hold_in_r12_plain(d, MASK, collect, arg, delta),
+            Hold::Nothing => hold_in_r12(MASK, MASK, collect, arg, 0),
+            Hold::SlotPlain => hold_in_slot_plain(d, MASK, collect, arg, delta),
+            Hold::SlotBelowEntry => scan::from_entry(|| hold_in_slot_plain(d, MASK, collect, arg, delta)),
+            Hold::SlotAboveEntry => hold_in_slot_plain(d, MASK, collect_entered, arg, delta),
+            Hold::RegAboveEntry => hold_in_r12_plain(d, MASK, collect_entered, arg, delta),
+            Hold::SlotBetweenEntries => scan::from_entry(|| hold_in_slot_plain(d, MASK, collect_entered, arg, delta)),
+        }
+        let c = d ^ MASK;
+        Seen {
+            forms: ctx.named.iter().filter(|e| e.0 == c).map(|e| e.1).collect(),
+            visited: ctx.visited.contains(&c),
+        }
+    }
+
+    /// The held word keeps the cell and is named as `want`; without the word the cell is freed.
+    fn held(hold: Hold, total: usize, delta: impl Fn(usize) -> usize, want: Form) {
+        for kind in [Kind::Young, Kind::Full] {
+            let (d, bytes) = make(total);
+            wipe();
+            let seen = collect_holding(hold, kind, d, delta(bytes));
+            assert!(seen.forms.contains(&want), "{hold:?} {kind:?}: the scan named the cell as {:?}, not as {want:?}", seen.forms);
+            assert!(generation_of(d ^ MASK).is_some(), "{hold:?} {kind:?}: the held cell was freed");
+            let (d, _) = make(total);
+            wipe();
+            let seen = collect_holding(Hold::Nothing, kind, d, 0);
+            assert!(seen.forms.is_empty(), "control {kind:?}: a word names the cell nobody holds: {:?}", seen.forms);
+            assert!(cell_of(d ^ MASK).is_none(), "control {kind:?}: the cell nobody holds survived");
+        }
+    }
+
+    #[test]
+    fn scan_finds_register_only_reference() {
+        held(Hold::Reg, 64, |_| 8, Form::Start);
+    }
+
+    #[test]
+    fn scan_origin_macro_captures_the_registers() {
+        held(Hold::RegPlain, 64, |_| 8, Form::Start);
+    }
+
+    #[test]
+    fn scan_finds_header_address() {
+        held(Hold::Slot, 64, |_| 0, Form::Header);
+    }
+
+    #[test]
+    fn scan_finds_interior() {
+        held(Hold::Slot, 64, |_| 24, Form::Interior);
+        held(Hold::Slot, 64, |_| 29, Form::Interior);
+    }
+
+    #[test]
+    fn scan_finds_end_address() {
+        held(Hold::Slot, 64, |bytes| bytes, Form::End);
+    }
+
+    #[test]
+    fn scan_finds_biased_receiver() {
+        held(Hold::Slot, 64, |_| 8usize.wrapping_sub(FLOOR), Form::Bias);
+    }
+
+    /// Package 3c: the bias form is the raw rule moved down by the floor, not "start only". Compiled code
+    /// forms addresses as `biased + (floor + offset)` and `biased + (floor + store) + (index << k)`
+    /// (`fixed_owner::data_base`); the optimizer may keep `biased + in-object offset` in a register over a
+    /// call, exactly as it may keep `handle + in-object offset`. So `word + floor` in `[header, end]` names
+    /// the cell. `PHEAP_SABOTAGE=startbias` (start only) fails this test.
+    #[test]
+    fn scan_finds_a_value_derived_from_the_biased_receiver() {
+        held(Hold::Slot, 64, |_| 24usize.wrapping_sub(FLOOR), Form::Bias);
+        held(Hold::Slot, 64, |_| 0usize.wrapping_sub(FLOOR), Form::Bias);
+        held(Hold::Slot, 64, |bytes| bytes.wrapping_sub(FLOOR), Form::Bias);
+    }
+
+    /// The floor is added once: a word two floors below the start, or one floor above it, is not the bias
+    /// form of this cell.
+    #[test]
+    fn scan_bias_form_adds_the_floor_exactly_once() {
+        let (d, _) = make(64);
+        let c = d ^ MASK;
+        let mut n = 0;
+        for word in [(c + 8).wrapping_sub(2 * FLOOR), c + 8 + FLOOR, (c + 8).wrapping_sub(FLOOR - 4096), (c + 8).wrapping_sub(FLOOR + 4096)] {
+            scan::named(word as u64, &mut |cell, _| n += (cell.header as usize == c) as usize);
+        }
+        assert_eq!(n, 0, "a word that is not `cell address - floor` named the cell through the bias form");
+        let mut forms = Vec::new();
+        scan::named((c + 8).wrapping_sub(FLOOR) as u64, &mut |cell, form| {
+            if cell.header as usize == c {
+                forms.push(form as u8);
+            }
+        });
+        assert_eq!(forms, [Form::Bias as u8]);
+    }
+
+    #[test]
+    fn scan_finds_boxed_start() {
+        held(Hold::Slot, 64, |_| 8 + 0x7FFD_0000_0000_0000, Form::Boxed);
+        // A boxed word names a start only.
+        let (d, _) = make(64);
+        wipe();
+        let seen = collect_holding(Hold::Slot, Kind::Young, d, 24 + 0x7FFD_0000_0000_0000);
+        assert!(seen.forms.is_empty() && cell_of(d ^ MASK).is_none(), "a boxed interior word kept a cell");
+    }
+
+    #[test]
+    fn scan_finds_large_run_interior() {
+        let total = MAX_SMALL_BYTES + 4 * PAGE;
+        held(Hold::Slot, total, |_| 3 * PAGE + 5, Form::Interior);
+        held(Hold::Slot, total, |bytes| bytes, Form::End);
+    }
+
+    #[test]
+    fn free_slot_word_keeps_nothing() {
+        let (d, bytes) = make(64);
+        wipe();
+        let seen = collect_holding(Hold::Nothing, Kind::Young, d, 0);
+        assert!(seen.forms.is_empty() && cell_of(d ^ MASK).is_none());
+        for delta in [0, 8, 24, bytes - 1, 8usize.wrapping_sub(FLOOR), 8 + 0x7FFD_0000_0000_0000] {
+            for kind in [Kind::Young, Kind::Full] {
+                let seen = collect_holding(Hold::Slot, kind, d, delta);
+                assert!(seen.forms.is_empty(), "a word into a free slot named it: {:?}", seen.forms);
+                assert!(cell_of(d ^ MASK).is_none(), "a word into a free slot made it a cell");
+            }
+        }
+    }
+
+    #[test]
+    fn foreign_heap_word_is_ignored() {
+        let _own = young(64, false);
+        let (cell_tx, cell_rx) = std::sync::mpsc::channel::<usize>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let other = std::thread::spawn(move || {
+            cell_tx.send(young(64, false)).unwrap();
+            done_rx.recv().unwrap();
+            thread_exit();
+        });
+        let c = cell_rx.recv().unwrap();
+        // The cell is allocated in the other thread's heap for as long as it waits.
+        for a in [c, c + 8, c + 24, c + 64] {
+            let (holds, ends) = cells_named(a);
+            assert!(holds.is_none() && ends.is_none(), "a cell of another heap answered");
+            assert!(!contains(a));
+        }
+        let mut n = 0;
+        for word in [c, c + 8, c + 24, c + 64, (c + 8).wrapping_sub(FLOOR), c + 8 + 0x7FFD_0000_0000_0000] {
+            // The biased word may fall into this thread's own heap; it must not name the foreign cell.
+            scan::named(word as u64, &mut |cell, _| n += (cell.header as usize == c) as usize);
+        }
+        assert_eq!(n, 0, "a word into another thread's heap named a cell");
+        done_tx.send(()).unwrap();
+        other.join().unwrap();
+    }
+
+    /// One collection of `kind` with a fresh young cell held as `hold` says: was it kept?
+    #[inline(never)]
+    fn kept_when(hold: Hold, kind: Kind) -> bool {
+        let (d, _) = make(64);
+        wipe();
+        let seen = collect_holding(hold, kind, d, 8);
+        let alive = generation_of(d ^ MASK).is_some();
+        assert_eq!(seen.visited, alive, "{hold:?} {kind:?}: named {:?}, visited {}, alive {alive}", seen.forms, seen.visited);
+        alive
+    }
+
+    #[test]
+    fn early_origin_frees_a_cell_held_only_below_it() {
+        scan::test_force_scan();
+        for kind in [Kind::Young, Kind::Full] {
+            assert!(!kept_when(Hold::SlotBelowEntry, kind), "{kind:?}: a frame below the early entry was scanned");
+            // Control: the same holder with no early entry above it is scanned.
+            assert!(kept_when(Hold::SlotPlain, kind), "{kind:?}: the holder's slot was not scanned from the collection's own entry");
+        }
+    }
+
+    #[test]
+    fn early_origin_keeps_a_cell_held_in_a_caller_slot() {
+        scan::test_force_scan();
+        for kind in [Kind::Young, Kind::Full] {
+            assert!(kept_when(Hold::SlotAboveEntry, kind), "{kind:?}: a slot of the entry's caller was not scanned");
+        }
+    }
+
+    #[test]
+    fn early_origin_keeps_a_cell_held_in_a_callee_saved_register() {
+        scan::test_force_scan();
+        for kind in [Kind::Young, Kind::Full] {
+            assert!(kept_when(Hold::RegAboveEntry, kind), "{kind:?}: r12 of the entry's caller was not scanned");
+        }
+    }
+
+    #[test]
+    fn inner_early_entry_takes_over_from_an_outer_one() {
+        scan::test_force_scan();
+        for kind in [Kind::Young, Kind::Full] {
+            assert!(kept_when(Hold::SlotBetweenEntries, kind), "{kind:?}: a frame between two early entries was not scanned");
+        }
+    }
+
+    #[test]
+    fn early_entry_outside_scan_mode_captures_nothing() {
+        // Not in scan mode the collection's own entry is the origin: a holder below `from_entry` is scanned.
+        for kind in [Kind::Young, Kind::Full] {
+            assert!(kept_when(Hold::SlotBelowEntry, kind), "{kind:?}: from_entry captured an origin outside scan mode");
+        }
+    }
+
+    #[test]
+    fn old_target_in_young_is_left_alone() {
+        let old = born_old(64, false);
+        let before = flags(old);
+        let seen = collect_holding(Hold::Slot, Kind::Young, old ^ MASK, 8);
+        assert!(seen.forms.contains(&Form::Start), "the scan did not name the old cell: {:?}", seen.forms);
+        assert!(!seen.visited, "an old cell was made a root of a young collection");
+        assert_eq!(generation_of(old), Some(Gen::Old));
+        assert_eq!(flags(old), before, "the old cell's flags changed (pinned or remembered)");
+        // A full collection takes the same word as a root.
+        let seen = collect_holding(Hold::Slot, Kind::Full, old ^ MASK, 8);
+        assert!(seen.visited && generation_of(old).is_some());
+    }
+}
+
+/// STEP IX, `PHEAP_POISON`.
+mod poison_tests {
+    use super::super::poison::{HEADER, L_ZOMBIE, WORD};
+    use super::super::region::{K_QUAR, Region};
+    use super::*;
+
+    fn word(a: usize) -> u64 {
+        unsafe { *(a as *const u64) }
+    }
+    fn kind(a: usize) -> u8 {
+        Region::of(a).kind(Region::page_index(a))
+    }
+
+    #[test]
+    fn a_freed_cell_on_a_kept_page_holds_the_pattern_and_is_not_handed_out_again() {
+        set_poison(true);
+        let (a, dead, b) = (young(40, false), young(40, false), young(40, false));
+        let mut h = host(&[a, b]);
+        collect_young(&mut h);
+        assert_eq!(generation_of(dead), None);
+        assert_eq!((word(dead), word(dead + 8), word(dead + 32)), (HEADER, WORD, WORD));
+        for _ in 0..300 {
+            let n = young(40, false);
+            assert!(n & !(PAGE - 1) != a & !(PAGE - 1), "the page of a freed cell was refilled");
+        }
+        // The next passes find the pattern intact; a full collection keeps a and b.
+        collect_young(&mut h);
+        collect_full(&mut h);
+        assert_eq!((word(dead), word(dead + 8)), (HEADER, WORD));
+        assert_eq!((generation_of(a), generation_of(b)), (Some(Gen::Old), Some(Gen::Old)));
+        thread_exit();
+    }
+
+    #[test]
+    fn a_page_or_run_without_a_reached_cell_is_quarantined() {
+        set_poison(true);
+        let keep = young(40, false);
+        let mut h = host(&[keep]);
+        let small = young(200, false);
+        let fin = young(72, true);
+        let run = young(10 * PAGE - 16, false);
+        let own = young(600 * PAGE, false);
+        let mapped = committed_bytes();
+        collect_young(&mut h);
+        assert_eq!(h.finalized.len(), 1);
+        assert_eq!((kind(small), kind(fin), kind(run), kind(run + 9 * PAGE)), (K_QUAR, K_QUAR, K_QUAR, K_QUAR));
+        assert!(cell_of(small).is_none() && cell_of(run).is_none() && cell_of(own).is_none() && cell_of(own + 300 * PAGE).is_none());
+        // The run with a mapping of its own is a zombie: listed, first page overwritten.
+        assert_eq!(unsafe { *super::super::large::run_state(own - 16) }, L_ZOMBIE);
+        assert_eq!((word(own), word(own + 8), committed_bytes()), (HEADER, WORD, mapped));
+        // Nothing comes back: a new run does not take the freed one's pages.
+        let again = young(8 * PAGE - 16, false);
+        assert!(again != run && kind(again) != K_QUAR);
+        collect_young(&mut h);
+        collect_full(&mut h);
+        collect_full(&mut h);
+        assert_eq!(generation_of(keep), Some(Gen::Old));
+        thread_exit();
+    }
+
+    #[test]
+    #[should_panic(expected = "was written after it was freed: word 2")]
+    fn a_store_through_a_stale_reference_is_fatal_at_the_next_pass() {
+        set_poison(true);
+        let (a, dead) = (young(40, false), young(40, false));
+        let mut h = host(&[a]);
+        collect_young(&mut h);
+        unsafe { *((dead + 16) as *mut u64) = 1 };
+        collect_young(&mut h);
+    }
+
+    #[test]
+    #[should_panic(expected = "was written after it was freed: word 3")]
+    fn a_store_into_a_zombie_is_fatal_at_the_next_pass() {
+        set_poison(true);
+        let own = young(600 * PAGE, false);
+        let mut h = host(&[]);
+        collect_young(&mut h);
+        unsafe { *((own + 24) as *mut u64) = 1 };
+        collect_young(&mut h);
+    }
+}
+
+/// STEP XIII, R-YOUNG-TRACE.
+mod young_rule_tests {
+    use super::*;
+
+    const MB: usize = 1 << 20;
+
+    fn rule_on() {
+        heap().read_env();
+        heap().young_rule = YoungRule::Trace;
+    }
+    fn feed(cells: usize) {
+        heap().young_reads = [cells, heap().young_reads[0]];
+    }
+    fn window() -> usize {
+        young_window_bytes().unwrap()
+    }
+
+    #[test]
+    fn r1_window_pages_are_the_cells_the_collection_traced() {
+        // Old generation large enough not to bound; both readings equal.
+        assert_eq!(trace_window_bytes([1000, 1000], 1 << 40), 1000 * PAGE);
+        assert_eq!(trace_window_bytes([27_000, 27_000], 1 << 40), 27_000 * PAGE);
+        rule_on();
+        heap().old_bytes = 1 << 40;
+        feed(3000);
+        feed(3000);
+        assert_eq!(window(), 3000 * PAGE);
+        heap().old_bytes = 0;
+        thread_exit();
+    }
+
+    #[test]
+    fn r2_the_smaller_of_the_last_two_readings_counts() {
+        rule_on();
+        heap().old_bytes = 1 << 40;
+        feed(2000);
+        // One reading only: the one before it is "nothing traced".
+        assert_eq!(window(), REGION);
+        feed(2000);
+        assert_eq!(window(), 2000 * PAGE);
+        // One burst does not set the window ...
+        feed(47_000);
+        assert_eq!(window(), 2000 * PAGE);
+        // ... and the reading after it does not either.
+        feed(1500);
+        assert_eq!(window(), 1500 * PAGE);
+        // Two large readings in a row do.
+        feed(40_000);
+        feed(30_000);
+        assert_eq!(window(), 30_000 * PAGE);
+        assert_eq!(young_reads(), [30_000, 40_000]);
+        heap().old_bytes = 0;
+        thread_exit();
+        assert_eq!(young_reads(), [0, 0]);
+    }
+
+    #[test]
+    fn r3_never_below_one_region() {
+        assert_eq!(trace_window_bytes([0, 0], 0), REGION);
+        assert_eq!(trace_window_bytes([0, 0], 1 << 40), REGION);
+        assert_eq!(trace_window_bytes([5, 9], 1 << 40), REGION);
+        assert_eq!(trace_window_bytes([REGION / PAGE, REGION / PAGE], 1 << 40), REGION);
+        assert_eq!(trace_window_bytes([REGION / PAGE + 1, REGION / PAGE + 7], 1 << 40), REGION + PAGE);
+        // Nothing promoted yet: one region, whatever was traced.
+        assert_eq!(trace_window_bytes([50_000, 50_000], 0), REGION);
+        assert_eq!(trace_window_bytes([50_000, 50_000], REGION - 8), REGION);
+    }
+
+    #[test]
+    fn r3_never_above_the_old_generation() {
+        assert_eq!(trace_window_bytes([50_000, 50_000], 3 * MB), 3 * MB);
+        assert_eq!(trace_window_bytes([50_000, 60_000], 25 * MB + 40), 25 * MB + 40);
+        assert_eq!(trace_window_bytes([usize::MAX, usize::MAX], 64 * MB), 64 * MB);
+        // The window grows as the old generation grows and follows it down after a full collection.
+        rule_on();
+        feed(50_000);
+        feed(50_000);
+        for old in [0, MB, 2 * MB, 5 * MB, 80 * MB, 195 * MB, 400 * MB, 6 * MB] {
+            heap().old_bytes = old;
+            let w = window();
+            assert_eq!(w, (50_000 * PAGE).min(old).max(REGION));
+            assert!(w <= old.max(REGION));
+        }
+        heap().old_bytes = 0;
+        thread_exit();
+    }
+
+    #[test]
+    fn a_young_collection_records_the_cells_born_in_its_window() {
+        rule_on();
+        let (a, b, _dead) = (young(40, false), young(40, false), young(40, false));
+        let big = young(3 * PAGE, false);
+        let mut h = host(&[a, b, big]);
+        collect_young(&mut h);
+        // Two small cells and one large run (one cell, whatever its pages).
+        assert_eq!(young_reads(), [3, 0]);
+        let c = young(40, false);
+        h.roots = vec![a, c];
+        collect_young(&mut h);
+        // `a` was a survivor (promoted now): only `c` was born in this window.
+        assert_eq!(young_reads(), [1, 3]);
+        assert_eq!(window(), REGION);
+        h.roots.clear();
+        collect_young(&mut h);
+        assert_eq!(young_reads(), [0, 1]);
+        collect_full(&mut h);
+        // A full collection takes no reading.
+        assert_eq!(young_reads(), [0, 1]);
+        thread_exit();
+    }
+
+    #[test]
+    fn the_env_word_values_keep_the_other_rules() {
+        heap().read_env();
+        heap().young_rule = YoungRule::Inherited;
+        assert_eq!(young_window_bytes(), None);
+        heap().young_rule = YoungRule::Regions(4);
+        heap().young_reads = [100_000, 100_000];
+        heap().old_bytes = 1 << 40;
+        assert_eq!(young_window_bytes(), Some(4 * REGION));
+        heap().old_bytes = 0;
+        thread_exit();
+    }
+}
