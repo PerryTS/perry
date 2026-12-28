@@ -115,6 +115,10 @@ pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [ModuleBindings], sabotage: bo
         };
         for n in std::iter::once(n).chain(g.copies.of(n).iter().copied()) {
             *kinds |= node_kinds(m, n);
+            #[cfg(test)]
+            if crate::provenance::env("PERRY_FACTS_WHY_VALUE").as_deref() == Some(key.as_str()) {
+                m.why_values(n);
+            }
         }
     }
     for ((mi, offset, key), kinds) in sites {

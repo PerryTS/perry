@@ -136,5 +136,29 @@ fn a_loop_over_a_collection_reads_no_member_of_its_prototype() {
             }
         }
     }
+    if !wrong.is_empty() {
+        print_how_values_arrive();
+    }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// How each value reaches the loop variable, for a Map, a Set and an Array of
+/// the same item under the same store.
+fn print_how_values_arrive() {
+    let store = "(Map.prototype as any)[String(Math.random())] = Math.max;";
+    for (ty, init) in [
+        ("Map<any, any>", "new Map<any, any>([[1, 2]])"),
+        ("Set<any>", "new Set<any>([[1, 2]])"),
+        ("any[]", "[[1, 2]]"),
+    ] {
+        for head in ["x", "[x]", "[, x]"] {
+            let s = format!("{store}\n{}", src(ty, init, "", head, ""));
+            eprintln!("=== const {head} of {ty}");
+            let k = crate::provenance::with_env(
+                &[("PERRY_FACTS_WHY", "1"), ("PERRY_FACTS_WHY_VALUE", "v")],
+                || kinds(&s, "v"),
+            );
+            eprintln!("=== kinds {k:#x}");
+        }
+    }
 }
