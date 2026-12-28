@@ -468,8 +468,8 @@ pub(super) fn rsa_public_key_to_pem(public_key: &RsaPublicKey) -> Option<String>
 }
 
 pub(crate) use crate::webcrypto::pq::{
-    PqAlgorithm, pq_decapsulate, pq_encapsulate, pq_private_key_from_pem, pq_public_key_from_pem,
-    pq_public_pem, pq_sign, pq_verify,
+    PqAlgorithm, pq_decapsulate, pq_encapsulate, pq_private_key_from_pem, pq_private_pem,
+    pq_public_key_from_pem, pq_public_pem, pq_sign, pq_verify,
 };
 
 pub(super) const ED25519_PRIVATE_PREFIX: &str = "PERRY-ED25519-PRIVATE:";
