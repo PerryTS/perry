@@ -24,7 +24,7 @@ crates/perry-codegen/src/collectors/hir_facts.rs	2673
 # Representation-aware expression dispatch; further decomposition is tracked in #1435.
 crates/perry-codegen/src/expr/mod.rs	3267
 # Representation-aware map core; further decomposition is tracked in #1435.
-crates/perry-runtime/src/map.rs	2984
+crates/perry-runtime/src/map.rs	2957
 # Representation-aware set core; further decomposition is tracked in #1435.
 # Representation feedback core; further decomposition is tracked in #1435.
 crates/perry-runtime/src/typed_feedback.rs	2433

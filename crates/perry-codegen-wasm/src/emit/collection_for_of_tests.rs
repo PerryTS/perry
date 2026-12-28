@@ -1,10 +1,8 @@
-//! `for...of` over a value typed `Set` or `Map` on the web target (the slot-cursor
-//! fast path and its host cursors, `collection_cursor_next`).
+//! `for...of` over a value typed `Set` or `Map` on the web target.
 
-use super::{STUB_DOM, run_web_source, run_web_source_then, run_web_source_with_dom};
+use super::{STUB_DOM, run_web_source, run_web_source_with_dom};
 
-// A `for...of` over a value typed `Set` or `Map` takes the slot-cursor fast path. It visits
-// each entry once, sees entries deleted or added during the loop as Node does, and works
+// A `for...of` over a value typed `Set` or `Map` visits each entry once, sees entries deleted or added during the loop as Node does, and works
 // nested, after a `break`, and in an async body.
 #[test]
 fn for_of_over_a_typed_set_or_map_visits_every_entry() {
@@ -31,13 +29,13 @@ inAsync(new Set([4, 5]), ab()).then((v) => console.log(v));
     );
 }
 
-// Each Set/Map `for...of` owns its cursor: an inner loop over the same collection cannot
-// move the outer one, a frozen collection iterates, a `continue` in the async body's JS
-// fallback still advances the loop, and a loop left early releases its cursor.
+// Each Set/Map `for...of` owns its iterator: an inner loop over the same collection cannot
+// move the outer one, a `continue` in the async body's JS fallback still advances the loop,
+// and a loop after one left early starts from the first entry.
 #[test]
-fn for_of_over_a_typed_set_or_map_keeps_a_cursor_per_loop() {
+fn for_of_over_a_typed_set_or_map_keeps_an_iterator_per_loop() {
     assert_eq!(
-        run_web_source_then(
+        run_web_source(
             r#"
 function nestedDelete(s: Set<number>) { let r = ""; for (const a of s) { r += a; for (const b of s) r += ""; s.delete(a); } return r; }
 function mapNested(m: Map<string, number>) { let r = ""; for (const [k] of m) { for (const [j] of m) r += k + j; m.delete(k); r += " "; } return r; }
@@ -47,21 +45,11 @@ async function skippingAsync(s: Set<number>, m: Map<string, number>) { let r = "
 const ab = () => new Map<string, number>([["a", 1], ["b", 2], ["c", 3]]);
 console.log(nestedDelete(new Set([1, 2, 3])) + " " + mapNested(ab()) + "| " + values(new Set([1, 2])) + " " + skipping(new Set([1, 2, 3])));
 skippingAsync(new Set([1, 2, 3]), ab()).then((v) => console.log(v));
-const exited = new Set([1, 2, 3]);
-(globalThis as any).exited = exited;
-function leave(s: Set<number>) { for (const v of s) if (v === 2) break; for (const v of s) if (v === 2) return v; try { for (const v of s) throw v; } catch (e) {} return 0; }
-leave(exited);
-"#,
-            // `Object.freeze` has no web lowering, so the frozen case drives the bridges.
-            r#"
-const loops = __collectionCursors.get(globalThis.exited);
-console.log(loops ? loops.size : "none");
-const frozen = Object.freeze(new Set([7]));
-const slot = __memDispatch.collection_cursor_next(frozen, 0, 0);
-console.log(__memDispatch.set_value_at(frozen, slot));
+function leave(s: Set<number>) { for (const v of s) if (v === 2) break; try { for (const v of s) throw v; } catch (e) {} for (const v of s) return v; return 0; }
+console.log(leave(new Set([1, 2, 3])));
 "#
         ),
-        "123 aaabac bbbc cc | 12 13\n13ac\nnone\n7"
+        "123 aaabac bbbc cc | 12 13\n1\n13ac"
     );
 }
 
@@ -161,8 +149,7 @@ console.log(out + " " + g.closeLog);
     );
 }
 
-// A module-level loop's step local is a WASM global; the body's error leaves the loop
-// through it unchanged. The boot's rejection is the program's uncaught error.
+// The body's error leaves a module-level loop unchanged. The boot's rejection is the program's uncaught error.
 #[test]
 fn a_module_level_set_for_of_rethrows_its_body_error() {
     let report = format!(
@@ -186,9 +173,9 @@ for (var v of s) if (v === 2) throw new Error("top");
 }
 
 // User code in an iterator's `next` can step another loop over the same collection; the
-// loop whose `next` it was keeps its own cursor and does not close the other one.
+// loop whose `next` it was keeps its own iterator and does not close the other one.
 #[test]
-fn a_set_for_of_ends_without_taking_a_nested_loops_cursor() {
+fn a_set_for_of_ends_without_closing_a_nested_loops_iterator() {
     let nesting = format!(
         "{STUB_DOM}{}",
         r#"
