@@ -2,8 +2,6 @@
 //! unpadded decoding, and optional padding for source maps. No JS allocation.
 //! Node Buffer's permissive codecs remain in perry-runtime.
 
-#![forbid(unsafe_code)]
-
 use std::fmt;
 
 pub mod alphabet {
@@ -21,8 +19,8 @@ pub mod engine {
         Indifferent,
     }
     pub mod general_purpose {
+        use super::super::alphabet;
         use super::DecodePaddingMode;
-        use crate::alphabet;
         #[derive(Clone, Copy)]
         pub struct GeneralPurposeConfig {
             pub(crate) padding: DecodePaddingMode,

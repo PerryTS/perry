@@ -140,7 +140,7 @@ pub fn minify_js(input: &str) -> String {
 
     // The output is valid UTF-8 because we only remove ASCII whitespace/comments
     // and copy everything else byte-for-byte from valid UTF-8 input
-    unsafe { String::from_utf8_unchecked(out) }
+    String::from_utf8(out).expect("the minifier only drops whole characters")
 }
 
 /// Copy a template literal body (after the opening backtick) to output.

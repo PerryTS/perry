@@ -1,11 +1,9 @@
 //! Shared Perry UI constants and public model metadata.
 //!
-//! This crate is intentionally tiny: it holds stable values that are consumed by
+//! This module holds stable values that are consumed by
 //! both runtime UI backends and HIR lowering. Keeping the public enum numbers in
 //! one place prevents `types/perry/ui/index.d.ts`, compiler lowering, and the
 //! event runtime from drifting silently.
-
-#![forbid(unsafe_code)]
 
 pub mod control_size;
 pub mod scroll_end;

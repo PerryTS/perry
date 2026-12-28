@@ -5,7 +5,7 @@
 //! re-stamps identical archives on every codegen edit. This checks the list
 //! against the runtime's local dependency closure from `cargo metadata`.
 //!
-//! Sabotage check: drop `crates/perry-hex/src` from the list, or add
+//! Sabotage check: drop `crates/perry-codec/src` from the list, or add
 //! `crates/perry-hir/src` to it, and this fails.
 
 use std::collections::{BTreeSet, HashMap};

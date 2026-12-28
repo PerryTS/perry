@@ -6,7 +6,7 @@
 use perry_hir::ir::*;
 use std::fmt::Write;
 
-use crate::emit::kotlin_default_value;
+use super::emit::kotlin_default_value;
 
 /// Emit the JNI bridge Kotlin class for the native provider (Wear OS tile)
 pub fn emit_bridge(widget: &WidgetDecl, name: &str, package: &str) -> String {

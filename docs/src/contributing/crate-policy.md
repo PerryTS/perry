@@ -42,6 +42,9 @@ Every member is classified in `workspace-architecture.json`:
 Its `decision` records the reviewed direction: `keep`, `merge`, `externalize`,
 `remove`, or `review`. Decisions describe the architecture roadmap; they do not
 authorize deleting compatibility without the relevant migration and tests.
+Its `what` says in a sentence what the crate is and why it is one, and
+`platforms`, where the crate names platforms, what really works on each: a stub
+that returns nothing is missing, not supported.
 Binding entries also carry a `migration` that refines the general decision:
 `core-runtime`, `compile-source`, `external-package`, or `remove`. The native
 [binding governance policy](../native-libraries/governance.md) defines those
@@ -131,7 +134,7 @@ release matrices; changing `default-members` does not remove that coverage.
 ## Inventory and baseline
 
 The audit joins `cargo metadata` with the reviewed policy. Its JSON and Markdown
-views reproduce each crate's category, decision, source path, Rust LOC,
+views reproduce each crate's category, decision, purpose, source path, Rust LOC,
 production dependencies, internal consumers, default membership, and workspace
 lint inheritance. LOC is reported live and is deliberately not committed.
 

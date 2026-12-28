@@ -412,7 +412,7 @@ fn verify_addon_payload(root: &Path, addon: &ManifestAddon) -> Result<PathBuf, S
                 path.display()
             ));
         }
-        let actual = perry_hex::encode(hash.finalize());
+        let actual = perry_codec::hex::encode(hash.finalize());
         if actual != file.sha256 {
             return Err(format!(
                 "Node-API sidecar payload {} failed its SHA-256 check",
@@ -896,7 +896,7 @@ mod request_tests {
             entry: "addon.node".into(),
             files: vec![ManifestFile {
                 path: "addon.node".into(),
-                sha256: perry_hex::encode(Sha256::digest(&bytes)),
+                sha256: perry_codec::hex::encode(Sha256::digest(&bytes)),
                 size: bytes.len() as u64,
             }],
         };

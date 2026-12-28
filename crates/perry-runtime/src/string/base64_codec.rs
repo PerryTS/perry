@@ -37,7 +37,7 @@ fn is_base64_alphabet(byte: u8) -> bool {
 /// Inline: `atob` stays one function in every program, which links it.
 #[inline]
 pub fn forgiving_base64_decode(input: &[u8]) -> Option<Vec<u8>> {
-    use perry_base64::Engine as _;
+    use perry_codec::base64::Engine as _;
 
     let mut cleaned = Vec::with_capacity(input.len());
     for &byte in input {
@@ -55,7 +55,7 @@ pub fn forgiving_base64_decode(input: &[u8]) -> Option<Vec<u8>> {
     if cleaned.len() % 4 == 1 || cleaned.iter().any(|&byte| !is_base64_alphabet(byte)) {
         return None;
     }
-    perry_base64::engine::general_purpose::STANDARD_NO_PAD
+    perry_codec::base64::engine::general_purpose::STANDARD_NO_PAD
         .decode(&cleaned)
         .ok()
 }
@@ -88,7 +88,7 @@ pub extern "C" fn js_atob(value: f64) -> *const StringHeader {
 /// btoa(string) — base64-encode a binary string.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_btoa(value: f64) -> *const StringHeader {
-    use perry_base64::Engine as _;
+    use perry_codec::base64::Engine as _;
 
     let input = value_to_string_bytes(value);
     let mut bytes = Vec::with_capacity(input.len());
@@ -104,6 +104,6 @@ pub extern "C" fn js_btoa(value: f64) -> *const StringHeader {
         }
         Err(_) => bytes.extend_from_slice(input),
     }
-    let encoded = perry_base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let encoded = perry_codec::base64::engine::general_purpose::STANDARD.encode(&bytes);
     js_string_from_bytes(encoded.as_ptr(), encoded.len() as u32)
 }

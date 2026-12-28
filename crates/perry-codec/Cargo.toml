@@ -1,9 +1,9 @@
 [package]
-name = "perry-base64"
+name = "perry-codec"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Strict base64 codecs for Perry"
+description = "Strict hexadecimal and base64 codecs for Perry"
 
 [lints]
 workspace = true

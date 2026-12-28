@@ -1,7 +1,7 @@
-//! Phase D: End-to-end test harness for `perry/container`.
+//! End-to-end tests of `perry/container`.
 //!
-//! Each test under `tests/` invokes the perry CLI to compile a real
-//! `.e2e.ts` file under `<workspace>/tests/e2e/`, runs the resulting
+//! Each test invokes the perry CLI to compile a real
+//! `.e2e.ts` file under `<workspace>/tests/integration/e2e/`, runs the resulting
 //! binary, and asserts the stdout contract (`[e2e] PASS` on success,
 //! `[e2e] FAIL: ...` on failure). The full TS → HIR → codegen → FFI
 //! → engine → backend → docker chain is exercised.
@@ -12,17 +12,15 @@
 //! ```text
 //! PERRY_E2E_TESTS=1 \
 //! PERRY_CONTAINER_BACKEND=docker \
-//! cargo test -p perry-container-e2e -- --test-threads=1
+//! cargo test -p perry-container-compose --test e2e_container -- --test-threads=1
 //! ```
-
-#![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 /// Where the workspace root lives (parent of this crate's manifest dir).
-pub fn workspace_root() -> PathBuf {
+fn workspace_root() -> PathBuf {
     let manifest_dir: PathBuf = env!("CARGO_MANIFEST_DIR").into();
     manifest_dir
         .parent() // crates/
@@ -32,14 +30,14 @@ pub fn workspace_root() -> PathBuf {
 }
 
 /// Are e2e tests opted in via env?
-pub fn e2e_enabled() -> bool {
+fn e2e_enabled() -> bool {
     std::env::var("PERRY_E2E_TESTS").as_deref() == Ok("1")
 }
 
 /// Locate the released `perry` binary. Prefers the workspace's
 /// `target/release/perry` (built by CI before invoking these tests);
 /// falls back to a development build.
-pub fn perry_binary() -> PathBuf {
+fn perry_binary() -> PathBuf {
     let root = workspace_root();
     for profile in ["release", "perry-dev", "debug"] {
         let p = root.join("target").join(profile).join("perry");
@@ -55,19 +53,18 @@ pub fn perry_binary() -> PathBuf {
 }
 
 /// Result of running an e2e program.
-pub struct E2eResult {
-    pub exit_code: i32,
-    pub stdout: String,
-    pub stderr: String,
+struct E2eResult {
+    exit_code: i32,
+    stdout: String,
+    stderr: String,
 }
 
 /// Compile + run a `.e2e.ts` file under `tests/integration/e2e/`. Honors a
 /// per-test `extra_env` to set `PERRY_E2E_PORT` etc.
-pub fn run_e2e(name: &str, extra_env: &[(&str, &str)]) -> E2eResult {
+fn run_e2e(name: &str, extra_env: &[(&str, &str)]) -> E2eResult {
     let root = workspace_root();
     let src = root
-        .join("tests")
-        .join("e2e")
+        .join("tests/integration/e2e")
         .join(format!("{}.e2e.ts", name));
     assert!(src.exists(), "missing e2e source: {}", src.display());
 
@@ -144,7 +141,7 @@ fn run_with_timeout(
 }
 
 /// Assert the standard `[e2e] PASS` contract on stdout + exit 0.
-pub fn assert_e2e_pass(name: &str, result: &E2eResult) {
+fn assert_e2e_pass(name: &str, result: &E2eResult) {
     assert_eq!(
         result.exit_code, 0,
         "e2e test `{}` exited with {} \n--- stdout ---\n{}\n--- stderr ---\n{}",
@@ -157,4 +154,35 @@ pub fn assert_e2e_pass(name: &str, result: &E2eResult) {
         result.stdout,
         result.stderr
     );
+}
+
+#[test]
+fn e2e_redis_smoke() {
+    if !e2e_enabled() {
+        eprintln!("[skipped] PERRY_E2E_TESTS=1 not set");
+        return;
+    }
+    let port = std::process::id().to_string()[..5]
+        .parse::<u16>()
+        .unwrap_or(57399);
+    let port_str = port.to_string();
+    let result = run_e2e("redis-smoke", &[("PERRY_E2E_PORT", port_str.as_str())]);
+    assert_e2e_pass("redis-smoke", &result);
+}
+
+#[test]
+fn e2e_forgejo_stack() {
+    if !e2e_enabled() {
+        eprintln!("[skipped] PERRY_E2E_TESTS=1 not set");
+        return;
+    }
+    if std::env::var("PERRY_E2E_FORGEJO").as_deref() != Ok("1") {
+        // Forgejo deploy pulls ~250MB of images; off by default even
+        // when PERRY_E2E_TESTS=1 is set. Set PERRY_E2E_FORGEJO=1 to
+        // include this in the run.
+        eprintln!("[skipped] PERRY_E2E_FORGEJO=1 not set");
+        return;
+    }
+    let result = run_e2e("forgejo-stack", &[]);
+    assert_e2e_pass("forgejo-stack", &result);
 }
