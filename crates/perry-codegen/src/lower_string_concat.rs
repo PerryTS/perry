@@ -19,7 +19,7 @@ use crate::expr::{
     FnCtx, current_closure_ptr_value, emit_root_nanbox_store_on_block, lower_expr,
     nanbox_string_inline, operand_keeps_string, unbox_str_handle,
 };
-use crate::type_analysis::is_string_expr;
+use crate::type_analysis::{reads_as_string, string_value_is_runtime_guaranteed};
 use crate::types::{DOUBLE, I1, I32, I64};
 
 use crate::rooting::{
@@ -439,7 +439,7 @@ fn lower_tag_dispatched_str_self_append(
         SHORT_STRING_TAG_TOP16_I64 as TAG_SSO_STR, STRING_TAG_TOP16_I64 as TAG_HEAP_STR,
     };
 
-    if !is_string_expr(ctx, rhs) {
+    if !reads_as_string(ctx, rhs) {
         // Snapshot lhs before evaluating rhs, as compound assignment requires.
         // Test the destination tag (and the rhs object-pointer tag) before any
         // ToString call. A pointer rhs needs Add's default-hint ToPrimitive, so
@@ -522,7 +522,8 @@ fn lower_tag_dispatched_str_self_append(
         });
     }
 
-    // Proven-string rhs. Compound assignment still snapshots lhs before rhs;
+    // A string rhs, proven or only declared: its tag is tested below.
+    // Compound assignment still snapshots lhs before rhs;
     // a collecting rhs therefore gets a temporary root for that old value.
     //
     // Arm layout — the load-bearing property is that a HEAP destination
@@ -604,6 +605,10 @@ fn lower_tag_dispatched_str_self_append(
         ctx.block().br(&merge_label);
 
         ctx.current_block = dynamic_idx;
+        // The conversion of an object can run code that appends to `s`.
+        if !string_value_is_runtime_guaranteed(ctx, rhs) {
+            crate::expr::emit_string_addref_if_heap_string(ctx, &lhs_box);
+        }
         let box_dynamic = ctx.block().call(
             DOUBLE,
             "js_dynamic_string_or_number_add",

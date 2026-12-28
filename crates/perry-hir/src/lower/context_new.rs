@@ -99,6 +99,7 @@ impl LoweringContext {
             current_class_inner_name: None,
             pending_class_inner_name: None,
             enclosing_class_inner_names: Vec::new(),
+            class_bodies: HashMap::new(),
             class_expr_self_bindings: Vec::new(),
             class_decl_self_binding_wanted: false,
             class_decl_self_binding: None,

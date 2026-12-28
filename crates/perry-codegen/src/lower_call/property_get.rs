@@ -203,7 +203,7 @@ fn try_lower_tag_guarded_string_method(
 }
 
 /// `recv` carries a heap or short string tag.
-fn emit_is_string_tag(ctx: &mut FnCtx<'_>, recv_box: &str) -> String {
+pub(crate) fn emit_is_string_tag(ctx: &mut FnCtx<'_>, recv_box: &str) -> String {
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(recv_box);
     let tag = blk.lshr(I64, &bits, "48");

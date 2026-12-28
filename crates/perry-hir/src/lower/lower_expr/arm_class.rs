@@ -36,8 +36,8 @@ pub(crate) fn lower_class_expr(
     // fresh unique name so it gets its own ClassId; the value
     // position (object property / `new` site) holds the resulting
     // ClassRef directly, so the original name is not needed at module
-    // scope. The `current_class` guard avoids renaming the rare
-    // self-referential `class C { … new C() … }` expression form.
+    // scope. The enclosing class is no exception: an expression of its name
+    // inside its body (`class C { static C = class C {…} }`) is another class.
     let (ident_name, named_display_override) = match ident_name {
         Some(n)
             if (ctx.module_class_decl_names.contains(&n)
@@ -47,8 +47,7 @@ pub(crate) fn lower_class_expr(
                 // its ClassBody.  When the surrounding binding has a different
                 // name (or there is no inferred binding), never publish that
                 // inner identifier as the registry key visible to outer code.
-                || assignment_name.as_deref() != Some(n.as_str()))
-                && ctx.current_class.as_deref() != Some(n.as_str()) =>
+                || assignment_name.as_deref() != Some(n.as_str())) =>
         {
             let synthetic = format!("{}__class_expr_{}", n, ctx.fresh_class(&n));
             (Some(synthetic), Some(n))
