@@ -3,6 +3,9 @@
 
   bench.py list [WHAT...]             the cases
   bench.py run [WHAT...]              compile and measure them, beside Node
+  bench.py run --history DIR          the same; keeps the result in DIR, writes the page
+                                      DIR/README.md and prints only what got slower
+  bench.py page DIR                   write that page again
   bench.py check RESULT.json          compare a result with the limits of baseline.json
 
 WHAT is a subject (strings), a case (strings/concat) or a path; none means all.
@@ -25,6 +28,8 @@ import threading
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import page  # noqa: E402
 ROOT = HERE.parent
 BASELINE = HERE / "baseline.json"
 SKIP_DIRS = {"gates"}
@@ -207,6 +212,21 @@ def compile_case(perry, source, exe):
     }, None
 
 
+def compile_only(source, perry, work):
+    exe = work / "compile-only"
+    built, problem = compile_case(perry, source, exe)
+    exe.unlink(missing_ok=True)
+    return {"status": "failed", "why": problem} if problem else {"status": "ok", "perry": built}
+
+
+def lower(first, second):
+    """Two measurements of one case: the lower number of each kind, because noise only adds."""
+    if first["status"] != "ok" or second["status"] != "ok":
+        return second
+    perry = {k: v if second["perry"].get(k) is None else min(v, second["perry"][k]) for k, v in first["perry"].items() if v is not None}
+    return {**first, "perry": perry}
+
+
 def run_case(source, engines, runs, work):
     try:
         sizes, peer = header(source)
@@ -274,6 +294,8 @@ def row(name, case, others):
     if case["status"] != "ok":
         return f"| {name} | {case['status']} |" + " |" * (4 + len(others))
     perry = case["perry"]
+    if "ms" not in perry:
+        return f"| {name} | - | - | - | - | {perry['compile_ms'] / 1000:.1f} s |" + " - |" * len(others)
     cells = [f"{perry['instructions'] / 1e6:,.0f} M" if perry.get("instructions") else "-",
              f"{perry['ms']:,.0f} ms", f"{max(perry.get('instructions_spread_pct', 0), 0) if perry.get('instructions') else perry['ms_spread_pct']:.1f} %",
              f"{perry['rss_kb'] / 1024:,.0f} MB", f"{perry['compile_ms'] / 1000:.1f} s"]
@@ -301,24 +323,50 @@ def command_run(args):
             sys.exit(f"bench.py: no {name} at '{binary}'" + ("; build it, or set PERRY_BIN" if name == "perry" else ""))
         engines[name] = found if name in ("node", "bun") else str(Path(found).resolve())
     others = [n for n in engines if n != "perry"]
+    extra = {}
+    for item in args.compile:
+        name, _, path = item.partition("=")
+        if not Path(path).is_file():
+            sys.exit(f"bench.py: --compile takes NAME=FILE; no file '{path}'")
+        extra[f"compile/{name}"] = Path(path).resolve()
     result = {
         "schema": 1, "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
         "commit": args.commit or text_of("git", "rev-parse", "HEAD"), "machine": machine(), "runs": args.runs,
+        "build": Path(engines["perry"]).parent.name,
         "engines": {n: text_of(b, "--version") for n, b in engines.items()},
         # A run that stops half way leaves these, and `check` refuses them.
-        "cases": {n: {"status": "failed", "why": "not measured"} for n in cases},
+        "cases": {n: {"status": "failed", "why": "not measured"} for n in [*cases, *extra]},
     }
-    print(table_head(others), flush=True)
-    with tempfile.TemporaryDirectory(prefix="perry-bench-") as work:
-        for name, source in cases.items():
-            case = result["cases"][name] = run_case(source, engines, args.runs, Path(work))
-            print(row(name, case, others), flush=True)
-            args.out.parent.mkdir(parents=True, exist_ok=True)
-            args.out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+    out = args.out
+    if args.history:
+        out = args.history / f"{result['date'][:16].replace(':', '')}-{(result['commit'] or 'unknown')[:10]}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    def keep(name, case):
+        result["cases"][name] = case
+        out.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8")
+
+    with tempfile.TemporaryDirectory(prefix="perry-bench-") as folder:
+        work = Path(folder)
+        steps = {n: lambda s=s: run_case(s, engines, args.runs, work) for n, s in cases.items()}
+        steps |= {n: lambda s=s: compile_only(s, engines["perry"], work) for n, s in extra.items()}
+        if not args.history:
+            print(table_head(others), flush=True)
+        for name, step in steps.items():
+            keep(name, step())
+            if not args.history:
+                print(row(name, result["cases"][name], others), flush=True)
+        if args.history:
+            # A second measurement decides: only what is slower twice is slower.
+            earlier = page.like(page.load(args.history), result)
+            for name in page.worse(page.compare(earlier, result)):
+                keep(name, lower(result["cases"][name], steps[name]()))
+            summary_text, where = page.write(args.history)
+            print(f"{summary_text}\n\nThe page: {where}")
     bad = {n: c for n, c in result["cases"].items() if c["status"] != "ok"}
     for name, case in bad.items():
         print(f"\n{name}: {case['status']}: {case['why']}")
-    print(f"\n{len(cases) - len(bad)} of {len(cases)} cases measured; {args.out}")
+    print(f"\n{len(steps) - len(bad)} of {len(steps)} cases measured; {out}")
     return 1 if any(c["status"] != "skipped" for c in bad.values()) else 0
 
 
@@ -378,6 +426,10 @@ def main():
     p.add_argument("--runs", type=int, default=3, help="runs per case; the median counts (default: 3)")
     p.add_argument("--commit", help="the commit of that perry (default: HEAD)")
     p.add_argument("--out", type=Path, default=ROOT / ".bench-results/latest.json")
+    p.add_argument("--history", type=Path, metavar="DIR", help="keep the result there, write the page and print only what got slower")
+    p.add_argument("--compile", action="append", default=[], metavar="NAME=FILE", help="also compile a program from anywhere, without running it")
+    p = commands.add_parser("page", help="write the page of a history again")
+    p.add_argument("history", type=Path)
     p = commands.add_parser("check", help="compare a result with the limits of baseline.json")
     p.add_argument("result", type=Path)
     p.add_argument("--baseline", type=Path, default=BASELINE)
@@ -386,6 +438,9 @@ def main():
     args = parser.parse_args()
     if args.command == "list":
         print("\n".join(find_cases(args.what)))
+        return 0
+    if args.command == "page":
+        print(page.write(args.history)[1])
         return 0
     return command_run(args) if args.command == "run" else command_check(args)
 

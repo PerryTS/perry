@@ -15,6 +15,17 @@ The table goes to the terminal and the numbers to `.bench-results/latest.json` (
 the commit, the machine, the versions and the spread of the runs. `packages/` needs
 `npm ci --ignore-scripts` in that folder once.
 
+## See what got slower
+
+```bash
+python3 benchmarks/bench.py run --history ~/perry-benchmarks
+```
+
+It keeps every result in that folder and prints only what got worse since the last run of the same
+machine and build, with the commits between the two. `README.md` in the folder is the page with the
+newest numbers, the trend of each case, and compile time and peak memory. `--compile NAME=FILE`
+adds a program from anywhere that is only compiled.
+
 ## Add or change a case
 
 Put `benchmarks/<subject>/<name>.ts` there; nothing else lists it. Name it for what it does. It
@@ -30,8 +41,10 @@ A program may print `ms:<n>`, its own time without its setup. Choose sizes that 
 
 - **Instructions** decide wherever the machine counts them (macOS on real hardware, Linux with
   `perf`). They repeat within about 1 %, also on a busy machine. **Time** does not.
-- **Spread** is the highest minus the lowest run, in percent of the median. A change smaller than
-  the spread is noise.
+- **Spread** is the highest minus the lowest run, in percent of the median.
+- **Slower** means: more than the spread and more than 3 % of instructions (10 % of time, 20 % of memory,
+  5 % of the instructions of a compile, 1 % of the size), in two measurements. The rest is noise.
+  Steps too small for that show up in "Slower little by little".
 - **Perry / Node** below 1 means that Perry needs less. It compares instructions where counted.
   A case without `// sizes:` includes the start, about 0.6 G instructions for Node.
 
