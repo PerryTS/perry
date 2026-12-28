@@ -26,15 +26,76 @@
 //! throws: `cell.t` is read as
 //! `cell.t === undefined ? <throw this-before-super> : cell.t`.
 //!
-//! An arrow that calls `super(...)` itself keeps its own `this`, which that
-//! call binds, and stores it in the cell for the others.
+//! When an arrow calls `super(...)`, it can run at any later point, or never.
+//! The cell is then declared first in the constructor, every arrow reads
+//! `this` from it, and every `super(...)` stores the `this` it bound:
+//!
+//! ```text
+//! const cell = {};
+//! const f = () => { super(..), cell.t = this; cell.t.x = 1; };
+//! f();
+//! this.y = 1;
+//! ```
+//!
+//! The constructor's own code keeps `this`: codegen loads what the arrow bound
+//! (`perry-codegen` `expr::this_super_call`), and refuses a second `super(...)`
+//! of an arrow by the cell, which outlives the constructor.
 
 use crate::ir::*;
 use crate::iterator_record::walk_stmt;
 use crate::lower::LoweringContext;
 use crate::types::{LocalId, Type};
 
-pub(super) fn bind_super_argument_arrows(ctx: &mut LoweringContext, stmts: &mut Vec<Stmt>) {
+/// The name of the cell of a constructor whose arrows call `super(...)`.
+const ARROW_SUPER_CELL: &str = "__perry_arrow_super_this";
+
+/// The cell the arrows of this constructor body read `this` from, when one of
+/// them calls `super(...)`.
+pub fn arrow_super_cell(body: &[Stmt]) -> Option<LocalId> {
+    body.iter().find_map(|stmt| match stmt {
+        Stmt::Let { id, name, .. } if name == ARROW_SUPER_CELL => Some(*id),
+        _ => None,
+    })
+}
+
+/// What `super(...)` bound, `undefined` before that.
+pub fn arrow_super_cell_read(cell: LocalId) -> Expr {
+    cell_read(cell)
+}
+
+/// `params` are the constructor's: `body` starts with a copy of their default
+/// values, and both name the same closures.
+pub(super) fn bind_constructor_arrows(
+    ctx: &mut LoweringContext,
+    params: &mut [Param],
+    body: &mut Vec<Stmt>,
+) {
+    if !arrow_calls_super(body) {
+        bind_super_argument_arrows(ctx, body);
+        return;
+    }
+    let cell = ctx.fresh_local();
+    let read = checked_cell_read(cell);
+    for stmt in body.iter_mut() {
+        read_cell_in_stmt(stmt, cell, &read, true);
+        store_cell_in_stmt(stmt, cell);
+    }
+    for default in params.iter_mut().filter_map(|p| p.default.as_mut()) {
+        read_cell_in_expr(default, cell, &read, true);
+        store_cell_in_expr(default, cell);
+    }
+    body.insert(0, cell_decl(cell, ARROW_SUPER_CELL.to_string()));
+}
+
+fn arrow_calls_super(body: &[Stmt]) -> bool {
+    let mut found = false;
+    crate::tdz_check::for_each_stmts_expr(body, &mut |e| {
+        found |= is_this_arrow(e) && calls_super(e)
+    });
+    found
+}
+
+fn bind_super_argument_arrows(ctx: &mut LoweringContext, stmts: &mut Vec<Stmt>) {
     let mut i = 0;
     while i < stmts.len() {
         match &mut stmts[i] {
@@ -92,16 +153,16 @@ fn bind_before_super(ctx: &mut LoweringContext, stmts: &mut Vec<Stmt>, at: usize
         return false;
     }
     before.iter_mut().for_each(|s| store_cell_in_stmt(s, cell));
-    args.iter_mut().for_each(|a| store_cell_in_expr(a, cell));
     stmts.splice(..at, before);
     stmts[at] = Stmt::Expr(Expr::SuperCall(args, super_offset));
     stmts.insert(at + 1, Stmt::Expr(cell_store(cell, super_offset)));
-    stmts.insert(0, cell_decl(cell));
+    stmts.insert(0, cell_decl(cell, format!("__perry_super_this_{cell}")));
     true
 }
 
-/// Replaces each `this` with `read`, a read of `cell`. An arrow that calls
-/// `super(...)` keeps its own `this`; the arrows inside it do not.
+/// Replaces each `this` with `read`, a read of `cell`; with `keep`, only those
+/// in arrows. An arrow that calls `super(...)` still captures `this`, the
+/// instance its call constructs.
 fn read_cell_in_stmt(stmt: &mut Stmt, cell: LocalId, read: &Expr, keep: bool) {
     walk_stmt(stmt, &mut |e| read_cell_in_expr(e, cell, read, keep));
 }
@@ -120,10 +181,10 @@ fn read_cell_in_expr(expr: &mut Expr, cell: LocalId, read: &Expr, keep: bool) {
             ..
         } => {
             for default in params.iter_mut().filter_map(|p| p.default.as_mut()) {
-                read_cell_in_expr(default, cell, read, true);
+                read_cell_in_expr(default, cell, read, false);
             }
             for stmt in body {
-                read_cell_in_stmt(stmt, cell, read, true);
+                read_cell_in_stmt(stmt, cell, read, false);
             }
             capture_used_cell(expr, cell);
         }
@@ -184,7 +245,8 @@ fn capture_used_cell(closure: &mut Expr, cell: LocalId) {
     }
 }
 
-fn calls_super(expr: &Expr) -> bool {
+/// Does this expression call `super(...)`, the closures in it included?
+pub fn calls_super(expr: &Expr) -> bool {
     let mut found = false;
     crate::tdz_check::for_each_expr_in(expr, &mut |e| {
         found |= matches!(e, Expr::SuperCall(..) | Expr::SuperCallSpread(_))
@@ -253,12 +315,12 @@ fn is_this_arrow(expr: &Expr) -> bool {
     )
 }
 
-fn cell_decl(cell: LocalId) -> Stmt {
+fn cell_decl(cell: LocalId, name: String) -> Stmt {
     Stmt::Let {
         lexical: false,
         byte_offset: 0, /*HPOS*/
         id: cell,
-        name: format!("__perry_super_this_{cell}"),
+        name,
         ty: Type::Any,
         mutable: false,
         init: Some(Expr::Object(Vec::new())),

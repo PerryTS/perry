@@ -657,6 +657,7 @@ static KEEP_JS_PARAM_OR_CLASS_CAPTURE_VALUE: extern "C" fn(f64, u32, u32) -> f64
 /// `args_array` (dynamic count; the inline-super path needs a static arg
 /// list). The ancestor's trailing `__perry_cap_*` params are filled from
 /// its decl-site snapshot, mirroring `replay_registered_class_constructor`.
+/// Returns what that constructor returned: an object replaces `this`.
 ///
 /// # Safety
 /// `this_value`/`args_array` must be valid NaN-boxed heap pointers.
@@ -698,22 +699,24 @@ pub unsafe extern "C-unwind" fn js_super_construct_apply(
             if !parent_ptr.is_null() {
                 let parent_cid = super::js_object_get_class_id(parent_ptr);
                 if parent_cid != 0 {
-                    let _ = replay_class_object_super_constructor(
+                    return replay_class_object_super_constructor(
                         parent_value,
                         parent_cid,
                         this_raw as *mut ObjectHeader,
                         args.as_ptr(),
                         args.len(),
                     );
-                    return undef;
                 }
             }
         }
         let parent_cid = crate::object::class_registry::dynamic_value_class_id(parent_value);
         if parent_cid != 0 {
-            let _ =
-                run_class_constructor_on_this_flat(parent_cid, this_raw, args.as_ptr(), args.len());
-            return undef;
+            return run_class_constructor_on_this_flat(
+                parent_cid,
+                this_raw,
+                args.as_ptr(),
+                args.len(),
+            );
         }
     }
     let mut cur = crate::object::get_parent_class_id(child_cid).unwrap_or(0);
@@ -795,7 +798,7 @@ pub unsafe extern "C-unwind" fn js_super_construct_apply(
                 }
                 (fa, false, false)
             };
-            let _ = call_vtable_method(
+            return call_vtable_method(
                 ctor_ptr,
                 this_raw,
                 final_args.as_ptr(),
@@ -804,7 +807,6 @@ pub unsafe extern "C-unwind" fn js_super_construct_apply(
                 call_synth,
                 call_rest,
             );
-            return undef;
         }
         // A spread super call must initialize the same receiver as a direct
         // call. Only the terminal native constructor owns this initialization;

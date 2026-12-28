@@ -53,3 +53,37 @@ fn a_value_is_this() {
         "{body:?}"
     );
 }
+
+#[test]
+fn an_arrow_calling_super_shares_a_cell() {
+    let body = constructor("const f = () => { super(); this.x = 1; }; f(); this.y = 1;");
+    let cell = crate::arrow_super_cell(&body).expect("the cell");
+    let mut stores = 0;
+    let mut receivers = Vec::new();
+    crate::tdz_check::for_each_stmts_expr(&body, &mut |e| match e {
+        Expr::PropertySet {
+            object, property, ..
+        } if property == "t" => {
+            assert!(matches!(**object, Expr::LocalGet(id) if id == cell));
+            stores += 1;
+        }
+        Expr::PutValueSet { target, key, .. } => {
+            let Expr::String(key) = &**key else {
+                panic!("{key:?}")
+            };
+            receivers.push((key.clone(), matches!(**target, Expr::This)));
+        }
+        _ => {}
+    });
+    assert_eq!(stores, 1, "{body:?}");
+    assert_eq!(
+        receivers,
+        [("x".to_string(), false), ("y".to_string(), true)]
+    );
+}
+
+#[test]
+fn an_arrow_beside_super_declares_no_shared_cell() {
+    let body = constructor("const f = () => this; super(); f();");
+    assert_eq!(crate::arrow_super_cell(&body), None);
+}
