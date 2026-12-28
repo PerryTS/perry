@@ -166,8 +166,7 @@ impl StrKey {
     ///
     /// # Safety
     /// `entry_bits` comes from a live StringIndex candidate's bounded entry
-    /// slot with the query's full `map_content_hash`. This is not valid for
-    /// an arbitrary linear-scan entry or a candidate from another digest.
+    /// slot. This is not valid for an arbitrary linear-scan entry.
     #[inline(always)]
     pub(super) unsafe fn matches_indexed(self, key_bits: u64, entry_bits: u64) -> bool {
         if entry_bits == key_bits {
@@ -184,11 +183,7 @@ impl StrKey {
             if stored_len != query_len {
                 return false;
             }
-            // At a fixed length <= one word, the complete digest contains
-            // every byte injectively (including overlapping short words).
-            // Full-digest membership plus equal length proves equality;
-            // different lengths can collide and were rejected above.
-            return query_len <= 8 || self.eq_heap(data, stored_len);
+            return self.eq_heap(data, stored_len);
         }
         // SSO keeps masked-tail equality; legacy pointer strings and Symbols
         // retain the generic representation and identity guards.
@@ -209,48 +204,71 @@ impl StrKey {
     }
 }
 
+/// What a lookup of a string key leaves for the insert that follows a miss.
+/// Two words of 32 bits: it returns in one register.
+#[derive(Clone, Copy)]
+pub(super) struct Found {
+    index: i32,
+    hash: u32,
+}
+
+/// `Found::index` of a miss the general path decided, without a hash.
+const MISS_WITHOUT_HASH: i32 = -2;
+
+impl Found {
+    /// The entry offset, or -1.
+    #[inline(always)]
+    pub(super) fn entry(self) -> i32 {
+        self.index.max(-1)
+    }
+
+    /// After a miss: the key's bucket hash, unless the general path decided.
+    #[inline(always)]
+    pub(super) fn hash(self) -> Option<u32> {
+        (self.index != MISS_WITHOUT_HASH).then_some(self.hash)
+    }
+}
+
 /// Lookup for an admitted canonical string in an existing large Map. The
 /// query is validated once; indexed candidates carry their insertion proof.
 /// A missing layout or invalid query is still decided by the general path.
 #[inline(never)]
-pub(super) unsafe fn find_indexed(map: *const super::MapHeader, key_bits: u64) -> i32 {
-    let Some(key) = StrKey::decode(key_bits) else {
-        return super::find_key_index_cold(map, f64::from_bits(key_bits));
-    };
-    let Some(store) = (*map).store.as_ref() else {
-        return super::find_key_index_cold(map, f64::from_bits(key_bits));
+pub(super) unsafe fn find_indexed(map: *const super::MapHeader, key_bits: u64) -> Found {
+    let (Some(key), Some(store)) = (StrKey::decode(key_bits), (*map).store.as_ref()) else {
+        let index = match super::find_key_index_cold(map, f64::from_bits(key_bits)) {
+            miss if miss < 0 => MISS_WITHOUT_HASH,
+            index => index,
+        };
+        return Found { index, hash: 0 };
     };
     let used = (*map).used;
     let entries = super::entries_ptr(map);
-    let hash = key.content_hash();
-    // The query representation is fixed before checking any candidate. Each
-    // callback carries only that representation's real fields.
-    match key {
-        StrKey::Heap { ptr, len } => store
-            .strings
-            .find(
-                hash,
-                #[inline(always)]
-                |i| {
-                    i < used
-                        && (StrKey::Heap { ptr, len })
-                            .matches_indexed(key_bits, entries.add(i as usize * 2).read().to_bits())
-                },
-            )
-            .map_or(-1, |i| i as i32),
-        StrKey::Short { len, data } => store
-            .strings
-            .find(
-                hash,
-                #[inline(always)]
-                |i| {
-                    i < used
-                        && (StrKey::Short { len, data })
-                            .matches_indexed(key_bits, entries.add(i as usize * 2).read().to_bits())
-                },
-            )
-            .map_or(-1, |i| i as i32),
-    }
+    let hash = super::string_bucket_hash(key.content_hash());
+    let index = store
+        .strings
+        .find(
+            hash,
+            #[inline(always)]
+            |i| {
+                if i >= used {
+                    return false;
+                }
+                let entry_bits = entries.add(i as usize * 2).read().to_bits();
+                entry_bits == key_bits || same_text(key, key_bits, entry_bits)
+            },
+        )
+        .map_or(-1, |i| i as i32);
+    Found { index, hash }
+}
+
+/// The comparison of a candidate that is not the very same value. Out of line:
+/// its calls would make every lookup save and restore a frame of registers.
+///
+/// # Safety
+/// As [`StrKey::matches_indexed`].
+#[inline(never)]
+unsafe fn same_text(key: StrKey, key_bits: u64, entry_bits: u64) -> bool {
+    key.matches_indexed(key_bits, entry_bits)
 }
 
 #[cfg(test)]
