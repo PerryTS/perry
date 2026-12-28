@@ -935,6 +935,7 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     };
     crate::object::TYPED_ARRAY_INTRINSIC_PTR.store(ctor as i64, Ordering::Release);
     crate::object::TYPED_ARRAY_INTRINSIC_PROTO_PTR.store(proto as i64, Ordering::Release);
+    crate::object::typed_array_chain::cells::note_shared_prototype(proto as usize);
     // Built after the realm's `Array` (phase B of a two-phase realm, or a
     // reader that asks for the intrinsic on its own between the phases): its
     // `toString` is `Array.prototype.toString` from this moment, as the
