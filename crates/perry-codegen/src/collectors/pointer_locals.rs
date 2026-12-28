@@ -1100,6 +1100,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }];
 
@@ -1210,6 +1211,7 @@ mod tests {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }];
             let object = Box::new(Expr::LocalGet(0));
@@ -1329,6 +1331,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         };
         let callback_param = Param {
@@ -1339,6 +1342,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         };
         let callback = Expr::Closure {
@@ -1464,6 +1468,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }];
         let stmts = vec![Stmt::Let {

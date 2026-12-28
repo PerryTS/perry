@@ -105,6 +105,17 @@ pub fn intrinsic_selected(offset: u32, proven: &BTreeSet<u32>) -> bool {
     offset != 0 && proven.contains(&offset)
 }
 
+/// True when a call through `callee` calls the value an expression holds. A
+/// declaration, an import binding or a closure expression names its function,
+/// and a call the compiler built (a dead-zone check) names a runtime function;
+/// such a call can start where a value call does.
+pub fn is_value_callee(callee: &Expr) -> bool {
+    !matches!(
+        callee,
+        Expr::FuncRef(_) | Expr::ExternFuncRef { .. } | Expr::Closure { .. }
+    )
+}
+
 /// MATHC5: `callee(args…)` as `(callee, <intrinsic of Math.<member>(args…)>)`
 /// when the intrinsic reads exactly the call's arguments (one operand per
 /// argument), else `None` and the call is unchanged.
@@ -123,7 +134,8 @@ fn pick(e: &mut Expr, proven: Arms<'_>) {
         ..
     } = e
     {
-        if *byte_offset != 0 {
+        // `aliases` names value calls, and only their offsets.
+        if *byte_offset != 0 && is_value_callee(callee) {
             if let Some(member) = proven.aliases.get(byte_offset) {
                 if let Some(rewritten) = alias_call(member, callee, args) {
                     *e = rewritten;
@@ -565,5 +577,38 @@ mod tests {
             })
             .collect();
         assert_eq!(shapes, ["intrinsic", "call", "call", "call"]);
+    }
+
+    /// The dead-zone check of `max` in `max(1, 2)` starts where the call does
+    /// and has two arguments as well: it stays the check.
+    #[test]
+    fn mathc5_the_dead_zone_check_of_the_alias_is_not_the_call() {
+        let check = crate::tdz_check::check(7, "max", 40);
+        let call = Expr::Call {
+            callee: Box::new(Expr::LocalGet(7)),
+            args: vec![Expr::Number(1.0), Expr::Number(2.0)],
+            type_args: Vec::new(),
+            byte_offset: 40,
+            byte_end: 0,
+            callee_text: None,
+        };
+        let mut m = module();
+        m.functions[0].body = vec![Stmt::Expr(Expr::Sequence(vec![check, call]))];
+        let aliases = BTreeMap::from([(40, "max".to_string())]);
+        pick_namespace_pair_arms(&mut m, &BTreeSet::new(), &BTreeSet::new(), &aliases);
+        let [Stmt::Expr(Expr::Sequence(parts))] = &m.functions[0].body[..] else {
+            panic!("{:#?}", m.functions[0].body);
+        };
+        let [check, Expr::Sequence(call)] = &parts[..] else {
+            panic!("{parts:#?}");
+        };
+        assert!(crate::tdz_check::is_read_check(check), "{check:#?}");
+        let [Expr::LocalGet(7), Expr::MathMax(operands)] = &call[..] else {
+            panic!("{call:#?}");
+        };
+        assert!(
+            matches!(operands[..], [Expr::Number(1.0), Expr::Number(2.0)]),
+            "{operands:#?}"
+        );
     }
 }

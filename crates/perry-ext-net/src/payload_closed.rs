@@ -63,6 +63,30 @@ pub(crate) fn record(parts: [u32; 4]) -> f64 {
     record.get()
 }
 
+const BEFORE_CLOSE: &str = "callbacksBeforeClose";
+const AFTER_CLOSE: &str = "callbacksAfterClose";
+
+/// Leave the `job` of a [`cancel_job`](super::payload_callbacks::cancel_job)
+/// for the moment this record's 'close' is emitted.
+pub(crate) fn owe_callbacks(record: f64, job: i64, after: bool) {
+    let key = if after { AFTER_CLOSE } else { BEFORE_CLOSE };
+    p::own_set(record, key, p::boxed_addr(job));
+}
+
+/// The owed job, and whether it runs after 'close'.
+pub(crate) fn take_callbacks(record: f64) -> Option<(f64, bool)> {
+    let scope = TransientRootScope::enter();
+    let record = scope.root_nanbox(record);
+    for (key, after) in [(BEFORE_CLOSE, false), (AFTER_CLOSE, true)] {
+        let job = scope.root_nanbox(p::record_get(record.get(), key));
+        if JsValue::from_bits(job.get().to_bits()).is_pointer() {
+            p::own_set(record.get(), key, p::undefined());
+            return Some((job.get(), after));
+        }
+    }
+    None
+}
+
 pub(crate) fn peek(state: f64, capability: [u32; 4]) -> f64 {
     let scope = TransientRootScope::enter();
     let state = scope.root_nanbox(state);

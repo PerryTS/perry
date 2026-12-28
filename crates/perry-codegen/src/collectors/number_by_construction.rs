@@ -812,6 +812,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }];
         collect_number_at_read_after_undefined(

@@ -1345,17 +1345,16 @@ fn render_from_async_callback(value: f64) -> String {
     string_header_to_owned(crate::value::js_jsvalue_to_string(value))
 }
 
-fn resolve_from_async_map_fn(map_fn: f64) -> Result<Option<*const crate::ClosureHeader>, f64> {
-    if map_fn.to_bits() == crate::value::TAG_UNDEFINED {
-        return Ok(None);
+/// The refusal of a `mapFn` that is neither `undefined` nor callable.
+fn invalid_from_async_map_fn(map_fn: f64) -> Option<f64> {
+    if map_fn.to_bits() == crate::value::TAG_UNDEFINED
+        || super::spec_combinators::is_callable_value(map_fn)
+    {
+        return None;
     }
-    let raw = crate::value::js_nanbox_get_pointer(map_fn) as usize;
-    if raw >= 0x10000 && crate::closure::is_closure_ptr(raw) {
-        return Ok(Some(raw as *const crate::ClosureHeader));
-    }
-    Err(type_error_value(&format!(
+    Some(type_error_value(&format!(
         "{} is not a function",
-        render_from_async_callback(map_fn)
+        crate::array::render_callback_plain(map_fn)
     )))
 }
 
@@ -1438,11 +1437,9 @@ pub(crate) fn array_from_async_full(c: f64, input: f64, map_fn: f64, this_arg: f
     if let Some(rejected) = array_from_async_nullish_error(input) {
         return rejected;
     }
-    let map_fn = match resolve_from_async_map_fn(map_fn) {
-        Ok(Some(_)) => map_fn,
-        Ok(None) => undefined_value(),
-        Err(reason) => return boxed_promise(js_promise_rejected(reason)),
-    };
+    if let Some(reason) = invalid_from_async_map_fn(map_fn) {
+        return boxed_promise(js_promise_rejected(reason));
+    }
 
     // The iterator probes and `Construct(C)` run user code.
     let scope = crate::gc::RuntimeHandleScope::new();

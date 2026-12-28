@@ -540,6 +540,7 @@ fn lazyvstack_with_array_map_emits_lazy_for_each() {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let inner_text = nmc("Text", vec![Expr::LocalGet(99)]);

@@ -1525,10 +1525,10 @@ pub(crate) fn lower_module_decl(
                 }
                 // export namespace X { ... } — a plain object, as tsc emits it
                 ast::Decl::TsModule(ts_module) => {
-                    // `export declare namespace N` (and a body-less one)
+                    // `export declare namespace N` (and one of types only)
                     // lowers to nothing; the name still exists for tsc.
                     if let ast::TsModuleName::Ident(id) = &ts_module.id {
-                        if ts_module.declare || ts_module.body.is_none() {
+                        if crate::patched_builtins::code::is_erased_namespace(ts_module) {
                             module.type_exports.push(TypeExport::Name {
                                 exported: id.sym.to_string(),
                             });
@@ -1559,7 +1559,7 @@ pub(crate) fn lower_module_decl(
                 for spec in &export_named.specifiers {
                     match spec {
                         ast::ExportSpecifier::Named(named) => {
-                            // Skip individual type-only specifiers (export { type Foo, Bar })
+                            // Skip individual type-only specifiers (export { type Foo, Bar }),
                             if named.is_type_only {
                                 push_type_export(module, Some(&source), spec);
                                 continue;
@@ -1712,8 +1712,11 @@ pub(crate) fn lower_module_decl(
                 // Local export: export { foo, bar as baz }
                 for spec in &export_named.specifiers {
                     if let ast::ExportSpecifier::Named(named) = spec {
-                        // Skip individual type-only specifiers (export { type Foo, Bar })
-                        if named.is_type_only {
+                        // Skip individual type-only specifiers (export { type Foo, Bar }),
+                        // or the name of a namespace that holds only types.
+                        let types = matches!(&named.orig, ast::ModuleExportName::Ident(id)
+                            if ctx.type_only_namespaces.contains(&*id.sym));
+                        if named.is_type_only || types {
                             push_type_export(module, None, spec);
                             continue;
                         }
@@ -2113,6 +2116,12 @@ pub(crate) fn lower_module_decl(
             // `export default T` of a type is `export { T as default }`, which
             // `Module::is_type_only_export_binding` keeps out of the exports.
             if let ast::Expr::Ident(name) = &*export_default_expr.expr {
+                if ctx.type_only_namespaces.contains(&*name.sym) {
+                    module.type_exports.push(TypeExport::Name {
+                        exported: "default".to_string(),
+                    });
+                    return Ok(());
+                }
                 if ctx.type_only_names.contains(&*name.sym) {
                     module.exports.push(Export::Named {
                         local: name.sym.to_string(),
@@ -2249,4 +2258,4 @@ fn push_type_export(module: &mut Module, source: Option<&str>, spec: &ast::Expor
 
 #[path = "module_decl/import_equals.rs"]
 mod import_equals;
-pub(crate) use import_equals::rewrite_import_equals_aliases;
+pub(crate) use import_equals::{import_alias_as_var, rewrite_import_equals_aliases};

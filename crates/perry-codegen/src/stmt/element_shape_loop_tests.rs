@@ -182,6 +182,7 @@ fn assigning_ctor(fields: &[ClassField]) -> perry_hir::Function {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         })
         .collect();
@@ -1713,6 +1714,7 @@ fn element_binding_form_through_a_parameter_gets_the_clone() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Number,

@@ -779,7 +779,7 @@ pub(super) unsafe fn verify_array_pointer_slots_enumerated_for(
                 index,
                 length: (*arr).length,
                 reserved: (*header)._reserved,
-                child: (bits & POINTER_MASK) as usize,
+                child: crate::value::heap_ref_addr(bits),
             });
         }
     }

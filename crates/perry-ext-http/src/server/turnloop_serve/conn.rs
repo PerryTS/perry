@@ -1235,10 +1235,11 @@ fn owns(c: &Conn, seq: u64) -> bool {
 
 /// Decide the response's `Connection` / `Keep-Alive` headers and whether the
 /// connection survives it.
-fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
-    let (version, connection) = {
+fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> Prepared {
+    let (version, connection, method) = {
         let active = c.active.as_ref().expect("an active request");
-        (active.version, active.connection.clone())
+        let method = active.method.clone();
+        (active.version, active.connection.clone(), method)
     };
     let server_closing = match c.server {
         ServerOwner::Http(link) => !net::is_listening(link),
@@ -1257,6 +1258,12 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
     let unframed = matches!(shape.status, 204 | 304)
         && header("transfer-encoding").is_some_and(|(_, v)| wire::names_chunked(v))
         || version == 0 && (shape.auto_content_length || header("content-length").is_none());
+    // With both framing headers removed the body has no end but the connection's.
+    let framed = |name: &str| header(name).is_some();
+    let endless = shape.removed.transfer_encoding
+        && !framed("content-length")
+        && !framed("transfer-encoding")
+        && !wire::body_forbidden(shape.status, &method);
     let default_connection = if server_closing || body_unasked || unframed {
         Some("close".to_string())
     } else {
@@ -1284,10 +1291,25 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
             *value = "close".to_string();
         }
     }
-    if let Some(active) = c.active.as_mut() {
-        active.keep_alive = keep_alive;
+    if shape.removed.connection && !explicit {
+        shape
+            .headers
+            .retain(|h| !is_connection(h) && !h.0.eq_ignore_ascii_case("keep-alive"));
     }
-    keep_alive
+    if let Some(active) = c.active.as_mut() {
+        active.keep_alive = keep_alive && !endless;
+    }
+    Prepared {
+        keep_alive,
+        endless,
+    }
+}
+
+struct Prepared {
+    /// What the head tells the client.
+    keep_alive: bool,
+    /// The connection closes after this response, whatever the head says.
+    endless: bool,
 }
 
 /// `res.end()` on a fully buffered response. `notify` builds a callback that
@@ -1303,7 +1325,10 @@ pub(crate) fn send_response_notified(
         if !owns(c, seq) {
             return None;
         }
-        let keep_alive = prepare_headers(c, &mut shape);
+        let Prepared {
+            keep_alive,
+            endless,
+        } = prepare_headers(c, &mut shape);
         let (method, version) = {
             let a = c.active.as_ref().expect("an active request");
             (a.method.clone(), a.version)
@@ -1312,7 +1337,7 @@ pub(crate) fn send_response_notified(
         // An HTTP/1.0 response that will close the connection is close-delimited
         // in Node, with no length header — but only when the length was Perry's
         // own synthesis; a handler that set `Content-Length` keeps it.
-        let eof_framed = version == 0 && !keep_alive && shape.auto_content_length;
+        let eof_framed = version == 0 && !keep_alive && shape.auto_content_length || endless;
         let framing = wire::framing_for(
             &shape.headers,
             shape.status,
@@ -1323,7 +1348,7 @@ pub(crate) fn send_response_notified(
             None,
             eof_framed,
         );
-        if framing == Framing::UntilClose {
+        if framing == Framing::UntilClose && !endless && !shape.removed.connection {
             shape.headers.retain(|(name, _)| {
                 !name.eq_ignore_ascii_case("connection") && !name.eq_ignore_ascii_case("keep-alive")
             });
@@ -1504,13 +1529,19 @@ pub(crate) fn begin_stream(
         if !owns(c, seq) {
             return None;
         }
-        prepare_headers(c, &mut shape);
+        let endless = prepare_headers(c, &mut shape).endless;
         let (method, version) = {
             let a = c.active.as_ref().expect("an active request");
             (a.method.clone(), a.version)
         };
-        let framing =
-            wire::framing_for(&shape.headers, shape.status, &method, version, None, false);
+        let framing = wire::framing_for(
+            &shape.headers,
+            shape.status,
+            &method,
+            version,
+            None,
+            endless,
+        );
         wire::align_headers(&mut shape.headers, framing, shape.auto_content_length);
         let head = match wire::encode_head(
             shape.status,
@@ -1914,8 +1945,25 @@ fn fail(conn_id: &RootedSocket, code: &str, kind: ClientErrorKind, read_ended: b
         return;
     }
     cancel_deadline(conn_id);
+    let request = with_conn(conn_id, |c| c.active.as_ref().map(|a| a.request_handle))
+        .flatten()
+        .unwrap_or(0);
     drop_exchange(conn_id);
-    queue_client_error(conn_id, server.address(), code, kind, read_ended, head_sent);
+    let sent = Received {
+        read_ended,
+        head_sent,
+        request,
+    };
+    queue_client_error(conn_id, server.address(), code, kind, sent);
+}
+
+/// How far the exchange of a connection got before its failure.
+#[derive(Default)]
+struct Received {
+    read_ended: bool,
+    head_sent: bool,
+    /// The request without its whole body, or 0.
+    request: i64,
 }
 
 fn queue_client_error(
@@ -1923,8 +1971,7 @@ fn queue_client_error(
     server_handle: i64,
     code: &str,
     kind: ClientErrorKind,
-    read_ended: bool,
-    head_sent: bool,
+    received: Received,
 ) {
     use crate::server::server::{exchanges, object, object_handle};
     let scope = TransientRootScope::enter();
@@ -1933,7 +1980,11 @@ fn queue_client_error(
         exchanges::save(
             owner,
             conn_id.value(),
-            f64::from_bits(JsValue::UNDEFINED.bits()),
+            if received.request == 0 {
+                f64::from_bits(JsValue::UNDEFINED.bits())
+            } else {
+                crate::server::request::handle_to_pointer_f64(received.request)
+            },
         )
     });
     let error = ClientError {
@@ -1945,8 +1996,8 @@ fn queue_client_error(
         },
         code: code.to_string(),
         kind,
-        read_ended,
-        head_sent,
+        read_ended: received.read_ended,
+        head_sent: received.head_sent,
     };
     with_base_server_mut(object_handle(owner.get()), move |server| {
         server.with_client_errors(|errors| errors.push_back(error));
@@ -2131,17 +2182,6 @@ fn on_timer(id: &RootedSocket) {
         with_conn(id, |c| c.next_check = Instant::now() + interval);
     }
     match with_conn(id, |c| conn_deadline(c)) {
-        // node's `socketOnError`: no 408 once the request's response has
-        // started or finished; the connection is destroyed instead.
-        Some((Clock::Receiving(_), Some(left)))
-            if left.is_zero()
-                && with_conn(id, |c| {
-                    c.feed.is_some() && c.active.as_ref().is_none_or(|a| a.head_sent)
-                })
-                .unwrap_or(false) =>
-        {
-            destroy_connection(id)
-        }
         Some((Clock::Receiving(_), Some(left))) if left.is_zero() => {
             with_conn(id, |c| {
                 c.paused = true;
@@ -2180,7 +2220,7 @@ fn on_error(id: &RootedSocket, code: Option<&str>, syscall: Option<&str>, termin
         let kind = ClientErrorKind::Transport {
             syscall: syscall.unwrap_or("read").to_string(),
         };
-        queue_client_error(id, server_handle, code, kind, false, false);
+        queue_client_error(id, server_handle, code, kind, Received::default());
     }
     destroy_connection(id);
 }

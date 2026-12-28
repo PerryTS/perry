@@ -26,6 +26,7 @@ fn push_ir(owned: bool) -> String {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }]
     };

@@ -30,7 +30,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ir::*;
 use crate::tdz_check;
-use crate::types::{FuncId, LocalId, Type};
+use crate::types::{LocalId, Type};
 use crate::walker::walk_expr_children_mut;
 
 use super::module_tdz::{ModuleTdzFacts, function_positions};
@@ -127,9 +127,9 @@ pub fn apply_local(module: &mut Module, in_cycle: bool) {
         return;
     }
     let marks = markers(module);
-    if marks.is_empty() {
+    let Some(last) = marks.iter().map(|(index, ..)| *index).max() else {
         return;
-    }
+    };
     let positions: HashMap<String, usize> = marks
         .iter()
         .map(|(index, _, class)| (class.clone(), *index))
@@ -154,13 +154,13 @@ pub fn apply_local(module: &mut Module, in_cycle: bool) {
         .collect();
     let guard = |threshold: usize, own: Option<String>| Local {
         decl: &decl,
-        reach: &reach,
         threshold,
         own,
     };
-    // A body that runs too late to need a check can hold a copy of a closure
-    // that runs early, so every body is visited.
     for (index, stmt) in module.init.iter_mut().enumerate() {
+        if index >= last {
+            break;
+        }
         let own = own_statements
             .iter()
             .find(|(start, end, _)| (*start..*end).contains(&index))
@@ -168,13 +168,18 @@ pub fn apply_local(module: &mut Module, in_cycle: bool) {
         rw_stmt(stmt, &guard(index + 1, own));
     }
     for function in &mut module.functions {
-        let position = reach.get(&function.id).copied().unwrap_or(usize::MAX);
-        rw_function(function, &guard(position, None));
+        if let Some(&position) = reach.get(&function.id) {
+            if position <= last {
+                rw_function(function, &guard(position, None));
+            }
+        }
     }
     for class in &mut module.classes {
         let position = positions.get(&class.name).copied().unwrap_or(0);
-        let own = Some(class.name.clone());
-        rw_class(class, &guard(position, own));
+        if position <= last {
+            let own = Some(class.name.clone());
+            rw_class(class, &guard(position, own));
+        }
     }
 }
 
@@ -320,11 +325,6 @@ pub fn strip_unused_markers(module: &mut Module) {
 trait Guard {
     /// The check an access `expr` takes, when `expr` reads a guarded class.
     fn check_for(&self, expr: &Expr) -> Option<Expr>;
-
-    /// The guard of the body of closure `id`, when it is another one.
-    fn in_closure(&self, _id: FuncId) -> Option<Box<dyn Guard + '_>> {
-        None
-    }
 }
 
 /// Records the optional-chain temporaries bound to a namespace; rewrites nothing.
@@ -362,8 +362,6 @@ fn class_named(expr: &Expr) -> Option<&str> {
 }
 
 struct Local<'a> {
-    /// The closures' reach positions (`function_positions`).
-    reach: &'a HashMap<FuncId, usize>,
     decl: &'a HashMap<String, (usize, LocalId)>,
     /// A class declared at index `>= threshold` may be uninitialized here.
     threshold: usize,
@@ -379,15 +377,6 @@ impl Guard for Local<'_> {
         }
         let (index, id) = self.decl.get(class)?;
         (*index >= self.threshold).then(|| tdz_check::check(*id, class, 0))
-    }
-
-    fn in_closure(&self, id: FuncId) -> Option<Box<dyn Guard + '_>> {
-        let threshold = *self.reach.get(&id).filter(|at| **at < self.threshold)?;
-        Some(Box::new(Local {
-            threshold,
-            own: self.own.clone(),
-            ..*self
-        }))
     }
 }
 
@@ -593,15 +582,7 @@ fn rw_class(class: &mut Class, g: &dyn Guard) {
 }
 
 fn rw_expr(expr: &mut Expr, g: &dyn Guard) {
-    if let Expr::Closure {
-        func_id,
-        params,
-        body,
-        ..
-    } = expr
-    {
-        let inner = g.in_closure(*func_id);
-        let g = inner.as_deref().unwrap_or(g);
+    if let Expr::Closure { params, body, .. } = expr {
         for param in params.iter_mut() {
             if let Some(default) = &mut param.default {
                 rw_expr(default, g);

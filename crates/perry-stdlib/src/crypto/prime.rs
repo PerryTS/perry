@@ -171,8 +171,7 @@ pub unsafe extern "C-unwind" fn js_crypto_check_prime_sync(
 
 /// The options, when given, and the callback of `(value[, options], callback)`.
 fn options_and_callback(options: f64, callback: f64) -> (Option<f64>, f64) {
-    let pointer = perry_runtime::value::js_nanbox_get_pointer(options);
-    let (options, callback) = if perry_runtime::closure::is_closure_ptr(pointer as usize) {
+    let (options, callback) = if js_is_function(options) {
         (None, options)
     } else {
         (Some(options), callback)

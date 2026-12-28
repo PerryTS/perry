@@ -101,6 +101,7 @@ pub use own_props::{
     buffer_inherited_get, buffer_inherited_has, buffer_own_prop_names, buffer_read_own_prop,
     buffer_set_own_prop,
 };
+pub(crate) use transfer_view::view_as_buffer;
 // The validated detach entry point outside this crate (WHATWG byte streams).
 pub use transfer_view::{
     TransferAs, TransferRefusal, UNTRANSFERABLE_MESSAGE, is_shared_view, transfer_view,
@@ -140,10 +141,10 @@ pub use from::{
     js_array_buffer_new, js_array_buffer_new_value, js_buffer_alloc, js_buffer_alloc_fill_value,
     js_buffer_alloc_unsafe, js_buffer_alloc_unsafe_slow, js_buffer_concat,
     js_buffer_concat_with_length, js_buffer_fill_range, js_buffer_fill_value_range,
-    js_buffer_from_array, js_buffer_from_arraybuffer_slice, js_buffer_from_string,
-    js_buffer_from_value, js_data_view_new, js_encoding_tag_from_value, js_shared_array_buffer_new,
+    js_buffer_from_args, js_buffer_from_array, js_buffer_from_string, js_buffer_from_value,
+    js_data_view_new, js_encoding_tag_from_value, js_shared_array_buffer_new,
     js_shared_array_buffer_new_value, js_uint8array_alloc, js_uint8array_from_array,
-    js_uint8array_new, js_uint8array_view,
+    js_uint8array_new, js_uint8array_view, view_over_array_buffer,
 };
 
 // ---- Re-exports: predicates / byteLength (FFI) ----

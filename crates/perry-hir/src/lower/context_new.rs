@@ -198,6 +198,7 @@ impl LoweringContext {
             native_namespace_imports: HashSet::new(),
             type_only_import_names: HashSet::new(),
             type_only_names: HashSet::new(),
+            type_only_namespaces: HashSet::new(),
             import_declaration_names: HashSet::new(),
             fetch_call_response_locals: HashSet::new(),
             namespace_import_sources: std::collections::HashMap::new(),

@@ -321,3 +321,71 @@ fn an_overload_or_abstract_member_is_no_code() {
         "class C {}",
     );
 }
+
+/// Bodies of a namespace that TypeScript makes no object for.
+const TYPE_BODIES: &[&str] = &[
+    "",
+    "type T = 1;",
+    "export type T = number;",
+    "export interface I {}",
+    "namespace M { type T = 1; }",
+    "export namespace M { export type T = 1; }",
+    "export namespace M.K { export type T = 1; }",
+    "declare namespace M { type T = 1; }",
+    "import a = q.c;",
+    "import type a = q.c;",
+    "import a = q.c; export type T = a;",
+];
+
+/// Bodies it makes one for.
+const VALUE_BODIES: &[&str] = &[
+    "export const a = 1;",
+    "f();",
+    "enum E { A }",
+    "export const enum E { A }",
+    "namespace M { export const a = 1; }",
+    "export import a = q.c;",
+    "export import type a = q.c;",
+    "namespace M { export import a = q.c; }",
+    "type T = 1; export const a = 1;",
+    "export declare const a: number;",
+    "declare function g(): void;",
+    "declare class C {}",
+    "declare enum E { A }",
+    "declare namespace M { const a: number; }",
+];
+
+#[test]
+fn a_namespace_of_types_is_no_declaration() {
+    let writes = |src: &str| static_written_in(&scan(src), "Buffer", "byteLength");
+    let store = "Buffer.byteLength = f;";
+    for body in TYPE_BODIES {
+        for head in [
+            "namespace Buffer",
+            "export namespace Buffer",
+            "namespace Buffer.B",
+        ] {
+            let src = format!("{head} {{ {body} }}");
+            assert!(writes(&format!("{src} {store}")), "{src}");
+            assert!(writes(&format!("{store} {src}")), "{src}");
+        }
+    }
+    for body in VALUE_BODIES {
+        for head in [
+            "namespace Buffer",
+            "export namespace Buffer",
+            "namespace Buffer.B",
+        ] {
+            let src = format!("{head} {{ {body} }}");
+            assert!(!writes(&format!("{src} {store}")), "{src}");
+        }
+    }
+    // The block with code declares the name, whichever comes first.
+    let (types, code) = (
+        "namespace Buffer { export type T = 1; }",
+        "namespace Buffer { export const a = 1; }",
+    );
+    assert!(!writes(&format!("{types} {code} {store}")));
+    assert!(!writes(&format!("{code} {types} {store}")));
+    assert!(writes(&format!("{types} {types} {store}")));
+}

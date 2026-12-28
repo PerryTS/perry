@@ -903,11 +903,14 @@ unsafe fn native_transform_write(
             native_text_decoder_drain(decoder, readable_id, false)
         }
         NativeTransformKind::Compression { chunks, .. } => {
-            let bytes = read_bytes_from_chunk(chunk.to_bits()).ok_or_else(|| {
-                make_type_error_with_code(
-                    "The \"chunk\" argument must be an instance of Buffer, TypedArray, DataView, or ArrayBuffer",
-                    "ERR_INVALID_ARG_TYPE",
-                )
+            let bytes = body_chunk_bytes(chunk.to_bits()).ok_or_else(|| {
+                if JSValue::from_bits(chunk.to_bits()).is_null() {
+                    return make_type_error_with_code(
+                        "May not write null values to stream",
+                        "ERR_STREAM_NULL_VALUES",
+                    );
+                }
+                native::not_a_chunk(chunk)
             })?;
             chunks.extend_from_slice(&bytes);
             Ok(())

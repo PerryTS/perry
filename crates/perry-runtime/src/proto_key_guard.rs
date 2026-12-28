@@ -30,13 +30,16 @@ pub extern "C" fn js_proto_key_guard_arm() {
 }
 
 /// Is `key` (a NaN-boxed value) the string `"__proto__"`? A short string
-/// holds at most `SHORT_STRING_MAX_LEN` (5) bytes, so only a heap string can
-/// spell it: its tag, then its length, then its bytes. GC leaf.
+/// holds at most `SHORT_STRING_MAX_LEN` (5) bytes, so only a heap or a growing
+/// string can spell it: its tag, then its length, then its bytes. GC leaf.
 #[inline]
 pub(crate) fn key_is_proto(key: f64) -> bool {
     let bits = key.to_bits();
     if !crate::value::is_heap_string_bits(bits) {
-        return false;
+        return crate::string::growing::view(bits).is_some_and(|(data, len, _)| {
+            // SAFETY: the bytes live until the next allocation.
+            unsafe { std::slice::from_raw_parts(data, len as usize) == b"__proto__" }
+        });
     }
     let ptr = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
     if ptr.is_null() {

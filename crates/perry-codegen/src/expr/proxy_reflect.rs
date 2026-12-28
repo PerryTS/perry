@@ -31,6 +31,9 @@
 //! * `Reflect.construct`'s capture write-back reads the call's own result, so
 //!   it needs no operand root — it is below every lowering.
 
+#[cfg(test)]
+mod constant_key_store_tests;
+
 use anyhow::Result;
 use perry_hir::Expr;
 
@@ -465,6 +468,25 @@ pub(crate) fn static_string_write_key(ctx: &FnCtx<'_>, key: &Expr) -> Option<Str
             .filter(|p| super::proto_key_guard::const_key_admitted(p))
             .cloned(),
         _ => None,
+    }
+}
+
+/// The value operand of the store `o[key] = value` that a
+/// [`static_write_key`] turned into a store by name. The key is evaluated
+/// after the receiver and before the value, so the dead-zone check of a key
+/// whose read can throw stands in front of the value.
+pub(crate) fn value_after_static_key<'a>(
+    ctx: &FnCtx<'_>,
+    key: &Expr,
+    value: &'a Expr,
+) -> std::borrow::Cow<'a, Expr> {
+    match key {
+        Expr::LocalGet(id) if super::tdz_module_check::read_can_throw(ctx, *id) => {
+            let name = &ctx.strings.tdz_binding_names[id];
+            let check = perry_hir::tdz_check::check(*id, name, 0);
+            std::borrow::Cow::Owned(Expr::Sequence(vec![check, value.clone()]))
+        }
+        _ => std::borrow::Cow::Borrowed(value),
     }
 }
 
@@ -1109,9 +1131,11 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
             // reshapes the receiver is handled by order, not refused. A
             // computed key never reaches here (`static_write_key` admits only
             // a literal, an immutable `const` string local, or an integer
-            // literal — none of which has evaluation-order side effects).
+            // literal; the read of a local that can throw is kept in its
+            // place by `value_after_static_key`).
             if let Some(property) = static_write_key(ctx, key) {
                 if same_put_value_receiver_expr(target, receiver) {
+                    let value = value_after_static_key(ctx, key, value);
                     // CLS D3: a receiver the facts prove (prefix-stable
                     // classes, a definite data birth field, no accessor)
                     // stores into the proven slot; the proven store is the
@@ -1129,7 +1153,7 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
                             &Expr::PropertySet {
                                 object: target.clone(),
                                 property,
-                                value: value.clone(),
+                                value: Box::new(value.into_owned()),
                                 byte_offset: 0,
                                 byte_end: 0,
                             },
@@ -1137,10 +1161,10 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> R
                         );
                     }
                     downgrade_unknown_call_expr(ctx, target);
-                    downgrade_unknown_call_expr(ctx, value);
+                    downgrade_unknown_call_expr(ctx, &value);
                     downgrade_unknown_call_expr(ctx, receiver);
                     return super::property_set::lower_put_value_property_set_by_name(
-                        ctx, target, &property, value, *strict,
+                        ctx, target, &property, &value, *strict,
                     );
                 }
             }

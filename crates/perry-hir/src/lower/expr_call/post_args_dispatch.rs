@@ -70,22 +70,24 @@ pub(super) fn try_object_static_alias_call(
             if let ast::Expr::Ident(ident) = callee_expr.as_ref() {
                 let name = ident.sym.to_string();
                 if let Some(id) = ctx.lookup_local(&name) {
-                    if let Some(method) = ctx.object_static_method_aliases.get(&id).cloned() {
-                        if let Some(method) = method.strip_prefix("Response.") {
-                            return Ok(Expr::NativeMethodCall {
-                                byte_offset: crate::lower::call_token(call),
+                    if let Some(method) = ctx.object_static_method_aliases.get(&id) {
+                        let byte_offset = crate::lower::call_token(call);
+                        let access = if let Some(method) = method.strip_prefix("Response.") {
+                            Expr::NativeMethodCall {
+                                byte_offset,
                                 module: "fetch".to_string(),
                                 class_name: None,
                                 object: None,
                                 method: method.to_string(),
                                 args,
-                            });
-                        }
-                        if method == "Array.isArray" {
+                            }
+                        } else if method == "Array.isArray" {
                             let value = args.first().cloned().unwrap_or(Expr::Undefined);
-                            return Ok(Expr::ArrayIsArray(Box::new(value)));
-                        }
-                        return Ok(build_object_static_method_call(&method, args));
+                            Expr::ArrayIsArray(Box::new(value))
+                        } else {
+                            build_object_static_method_call(method, args)
+                        };
+                        return Ok(ctx.guard_builtin_alias(id, &name, access, byte_offset));
                     }
                 }
             }

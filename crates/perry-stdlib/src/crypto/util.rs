@@ -776,9 +776,7 @@ pub(super) fn js_bool(b: bool) -> f64 {
 }
 
 pub(super) fn js_is_function(value: f64) -> bool {
-    let js = JSValue::from_bits(value.to_bits());
-    js.is_pointer()
-        && perry_runtime::closure::is_closure_ptr((js.bits() & 0x0000_FFFF_FFFF_FFFF) as usize)
+    !perry_runtime::closure::extract_closure_ptr(value).is_null()
 }
 
 pub(super) fn js_truthy(v: f64) -> bool {
@@ -880,6 +878,7 @@ pub(super) unsafe fn name_argument(ptr: i64, name: &str) -> Vec<u8> {
 /// The stored bytes of a string value: UTF-8, except that a lone surrogate
 /// keeps its own three bytes. `None` for any other value.
 pub(super) unsafe fn js_string_bytes(bits: u64) -> Option<Vec<u8>> {
+    let bits = perry_runtime::value::flat_string_bits(bits);
     if perry_runtime::value::is_short_string_bits(bits) {
         let v = JSValue::from_bits(bits);
         let mut buf = [0u8; perry_runtime::value::SHORT_STRING_MAX_LEN];

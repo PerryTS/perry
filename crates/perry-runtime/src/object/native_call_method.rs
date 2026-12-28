@@ -752,7 +752,11 @@ unsafe fn is_module_instance_inherited(recv: f64, name: &[u8]) -> bool {
 /// `<callee> is not a function` for a member call the dispatch tower could not
 /// resolve: the call site's callee text when it passed one, else the method
 /// name (behind the primitive's `kind` label when there is one).
-fn throw_member_not_a_function(key: &class_holder::MethodKey<'_>, kind: &str, name: &str) -> ! {
+pub(super) fn throw_member_not_a_function(
+    key: &class_holder::MethodKey<'_>,
+    kind: &str,
+    name: &str,
+) -> ! {
     // SAFETY: a call site's callee text is a static NUL-terminated string.
     if let Some(text) = unsafe { key.callee_text() } {
         crate::error::js_throw_type_error_not_a_function(
@@ -1200,7 +1204,7 @@ unsafe fn native_call_method_tower_keyed(
     // below claims such a receiver, and each costs more than the method.
     if let (true, Some(name)) = (is_cell, key.text) {
         if let Some(result) =
-            super::buffer_dispatch::try_plain_buffer_method(object, name, args_ptr, args_len)
+            super::buffer_dispatch::try_plain_buffer_method(object, &key, name, args_ptr, args_len)
         {
             return result;
         }

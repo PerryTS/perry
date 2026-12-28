@@ -828,6 +828,9 @@ pub struct Param {
     pub decorators: Vec<Decorator>,
     /// True if this is a rest parameter (...args)
     pub is_rest: bool,
+    /// True for `x?: T`. TypeScript erases the marker, so the `undefined` in
+    /// `default` is no initializer of the source and does not end `length`.
+    pub optional: bool,
     /// Metadata for the hidden raw-arguments binding used to materialize the
     /// ECMAScript `arguments` object in the callee prologue.
     pub arguments_object: Option<ArgumentsObjectMeta>,
@@ -843,4 +846,19 @@ impl Param {
         self.name.starts_with(ARRAY_PATTERN_PARAM_PREFIX)
             || self.name.starts_with(OBJECT_PATTERN_PARAM_PREFIX)
     }
+}
+
+/// A function's `length` (ECMA-262 ExpectedArgumentCount): its parameters
+/// before the first one with an initializer or the rest. The `arguments`
+/// binding and a class's capture parameters are not parameters of the source.
+pub fn expected_argument_count(params: &[Param]) -> u32 {
+    params
+        .iter()
+        .take_while(|p| {
+            (p.default.is_none() || p.optional)
+                && !p.is_rest
+                && p.arguments_object.is_none()
+                && !crate::cap_fields::is_cap_field_name(&p.name)
+        })
+        .count() as u32
 }

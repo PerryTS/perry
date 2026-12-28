@@ -60,6 +60,7 @@ mod gc_counts;
 mod gc_log_direct;
 mod global_bootstrap;
 mod global_sink_isolation;
+mod growing_string;
 mod handle_bound_method_name;
 mod heap_accounting;
 mod heap_generation;

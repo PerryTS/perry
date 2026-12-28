@@ -896,6 +896,9 @@ pub struct LoweringContext {
     pub(crate) type_only_import_names: HashSet<String>,
     /// Names whose `export default` exports a type (`type_only_names::find`).
     pub(crate) type_only_names: HashSet<String>,
+    /// Names of the module that are only namespaces of types
+    /// (`type_only_names::find`): an export of one exports nothing.
+    pub(crate) type_only_namespaces: HashSet<String>,
     /// Local names the module's `import` declarations bind to a value, native
     /// modules included; see `LoweringContext::import_is_shadowed`.
     pub(crate) import_declaration_names: HashSet<String>,

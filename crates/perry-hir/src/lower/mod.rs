@@ -99,6 +99,7 @@ pub(crate) fn native_host_builds_web_object(
     }
 }
 
+pub use expr_member::is_native_dispatch_member;
 pub(crate) use expr_member::{
     PRIV_OP_READ, PRIV_OP_WRITE, is_classic_stream_getter_name, is_fetch_response_getter_name,
     is_http_incoming_message_runtime_property_name, is_http_server_response_runtime_property_name,
@@ -228,6 +229,8 @@ pub(crate) use crate::lower_patterns::*;
 pub(crate) use crate::lower_types::*;
 
 #[cfg(test)]
+mod builtin_alias_dead_zone_tests;
+#[cfg(test)]
 mod builtin_proto_alias_tests;
 #[cfg(test)]
 mod bun_sql_tests;
@@ -245,6 +248,8 @@ mod for_of_counter_tests;
 mod late_assigned_client_request_tests;
 #[cfg(test)]
 mod module_lexical_ids_tests;
+#[cfg(test)]
+mod new_builtin_class_dead_zone_tests;
 #[cfg(test)]
 mod optional_delete_tests;
 #[cfg(test)]

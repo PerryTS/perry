@@ -505,6 +505,8 @@ impl Writer<'_> {
             }
             _ => {}
         }
+        // The reader gets bytes: a buffer that grows stays on this thread.
+        let bits = crate::value::flat_string_bits(bits);
         let tag = bits & TAG_MASK;
         if tag == INTERNAL_WORD_TAG {
             return SerializedValue::Inline(bits);

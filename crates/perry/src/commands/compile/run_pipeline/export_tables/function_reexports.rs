@@ -1,109 +1,25 @@
 //! Re-export propagation of exported function signature facts: parameter
-//! counts, rest parameters, return types and async-ness.
+//! counts, rest parameters and what the function does with `arguments` and
+//! `this`.
 
 use super::super::*;
-use super::of_module;
+use super::edges::{Edge, ModuleEdges};
+use super::{Tables, of_module};
 
-pub(super) fn propagate_return_types<'a>(
-    ctx: &CompilationContext,
-    native_modules: &'a perry_hir::ModuleMap,
-    exported_func_return_types: &mut BTreeMap<(String, String), perry_hir::types::Type>,
-) {
-    // Propagate exported_func_return_types through ExportAll/ReExport/Named chains.
-    loop {
-        let mut new_func_entries: Vec<((String, String), perry_hir::types::Type)> = Vec::new();
-        for (path, hir_module) in native_modules {
-            let path_str = path.to_string_lossy().to_string();
-            for export in &hir_module.exports {
-                match export {
-                    perry_hir::Export::ExportAll { source } => {
-                        if let Some((resolved_source, _)) =
-                            resolve_import_with_context(source, path, &ctx)
-                        {
-                            let source_path_str = resolved_source.to_string_lossy().to_string();
-                            for (func_name, return_type) in
-                                of_module(exported_func_return_types, &source_path_str)
-                            {
-                                let key = (path_str.clone(), func_name.clone());
-                                if !exported_func_return_types.contains_key(&key) {
-                                    new_func_entries.push((key, return_type.clone()));
-                                }
-                            }
-                        }
-                    }
-                    perry_hir::Export::ReExport {
-                        source,
-                        imported,
-                        exported,
-                    } => {
-                        if let Some((resolved_source, _)) =
-                            resolve_import_with_context(source, path, &ctx)
-                        {
-                            let source_path_str = resolved_source.to_string_lossy().to_string();
-                            let source_key = (source_path_str, imported.clone());
-                            if let Some(return_type) = exported_func_return_types.get(&source_key) {
-                                let key = (path_str.clone(), exported.clone());
-                                if !exported_func_return_types.contains_key(&key) {
-                                    new_func_entries.push((key, return_type.clone()));
-                                }
-                            }
-                        }
-                    }
-                    perry_hir::Export::Named { local, exported } => {
-                        for import in &hir_module.imports {
-                            for spec in &import.specifiers {
-                                let (matches, imported_name) = match spec {
-                                    perry_hir::ImportSpecifier::Named { local: l, imported } => {
-                                        (l == local, imported.clone())
-                                    }
-                                    perry_hir::ImportSpecifier::Default { local: l } => {
-                                        (l == local, "default".to_string())
-                                    }
-                                    _ => (false, String::new()),
-                                };
-                                if matches {
-                                    if let Some((resolved_source, _)) =
-                                        resolve_import_with_context(&import.source, path, &ctx)
-                                    {
-                                        let source_path_str =
-                                            resolved_source.to_string_lossy().to_string();
-                                        let key_src = (source_path_str, imported_name);
-                                        if let Some(return_type) =
-                                            exported_func_return_types.get(&key_src)
-                                        {
-                                            let key = (path_str.clone(), exported.clone());
-                                            if !exported_func_return_types.contains_key(&key) {
-                                                new_func_entries
-                                                    .push((key.clone(), return_type.clone()));
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if new_func_entries.is_empty() {
-            break;
-        }
-        for (key, return_type) in new_func_entries {
-            exported_func_return_types.insert(key, return_type);
-        }
-    }
-}
+/// What a key comes to hold: the parameter count, whether there is a rest
+/// parameter, the key it was copied from, and whether an explicit binding
+/// named it.
+type Signature = (usize, bool, (String, String), bool);
 
-pub(super) fn propagate_signatures<'a>(
-    ctx: &CompilationContext,
-    native_modules: &'a perry_hir::ModuleMap,
-    exported_func_has_rest: &mut BTreeMap<(String, String), bool>,
-    exported_func_param_counts: &mut BTreeMap<(String, String), usize>,
-    exported_func_synthetic_arguments: &mut BTreeSet<(String, String)>,
-    exported_func_rest_and_arguments: &mut BTreeSet<(String, String)>,
-    exported_func_receivers: &mut BTreeMap<(String, String), perry_codegen::ExportReceiver>,
-) {
+pub(super) fn propagate_signatures(modules: &[ModuleEdges], tables: &mut Tables) {
+    let Tables {
+        exported_func_param_counts,
+        exported_func_has_rest,
+        exported_func_synthetic_arguments,
+        exported_func_rest_and_arguments,
+        exported_func_receivers,
+        ..
+    } = tables;
     // Also propagate exported_func_param_counts AND exported_func_has_rest
     // through ExportAll/ReExport/Named chains.
     //
@@ -129,108 +45,51 @@ pub(super) fn propagate_signatures<'a>(
     // from the one source it resolves to.
     let mut star_keys: BTreeSet<(String, String)> = BTreeSet::new();
     loop {
-        // key -> (param count, has_rest, source key, explicit binding)
-        let mut new_func_entries: BTreeMap<
-            (String, String),
-            (usize, bool, (String, String), bool),
-        > = BTreeMap::new();
-        for (path, hir_module) in native_modules {
-            let path_str = path.to_string_lossy().to_string();
-            for export in &hir_module.exports {
-                match export {
-                    perry_hir::Export::ExportAll { source } => {
-                        if let Some((resolved_source, _)) =
-                            resolve_import_with_context(source, path, &ctx)
-                        {
-                            let source_path_str = resolved_source.to_string_lossy().to_string();
-                            for (func_name, &param_count) in
-                                of_module(exported_func_param_counts, &source_path_str)
-                            {
-                                let key = (path_str.clone(), func_name.clone());
-                                if !exported_func_param_counts.contains_key(&key) {
-                                    let source_key = (source_path_str.clone(), func_name.clone());
-                                    let has_rest = exported_func_has_rest
-                                        .get(&source_key)
-                                        .copied()
-                                        .unwrap_or(false);
-                                    new_func_entries.entry(key).or_insert((
-                                        param_count,
-                                        has_rest,
-                                        source_key,
-                                        false,
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                    perry_hir::Export::ReExport {
-                        source,
-                        imported,
-                        exported,
+        let mut new_func_entries: BTreeMap<(String, String), Signature> = BTreeMap::new();
+        for module in modules {
+            let has_rest = |source_key: &(String, String)| {
+                let has_rest = exported_func_has_rest.get(source_key);
+                has_rest.copied().unwrap_or(false)
+            };
+            for edge in &module.exports {
+                match edge {
+                    Edge::Star {
+                        target: Some(source),
                     } => {
-                        if let Some((resolved_source, _)) =
-                            resolve_import_with_context(source, path, &ctx)
+                        for (func_name, &param_count) in
+                            of_module(exported_func_param_counts, source)
                         {
-                            let source_path_str = resolved_source.to_string_lossy().to_string();
-                            let source_key = (source_path_str, imported.clone());
-                            if let Some(&param_count) = exported_func_param_counts.get(&source_key)
+                            let key = (module.path.clone(), func_name.clone());
+                            if !exported_func_param_counts.contains_key(&key) {
+                                let source_key = (source.clone(), func_name.clone());
+                                let has_rest = has_rest(&source_key);
+                                new_func_entries.entry(key).or_insert((
+                                    param_count,
+                                    has_rest,
+                                    source_key,
+                                    false,
+                                ));
+                            }
+                        }
+                    }
+                    Edge::From { exported, .. } | Edge::Named { exported, .. } => {
+                        for (source, imported) in edge.sources() {
+                            let source_key = (source.clone(), imported.clone());
+                            let Some(&param_count) = exported_func_param_counts.get(&source_key)
+                            else {
+                                continue;
+                            };
+                            let key = (module.path.clone(), exported.clone());
+                            if !exported_func_param_counts.contains_key(&key)
+                                || star_keys.contains(&key)
                             {
-                                let key = (path_str.clone(), exported.clone());
-                                if !exported_func_param_counts.contains_key(&key)
-                                    || star_keys.contains(&key)
-                                {
-                                    let has_rest = exported_func_has_rest
-                                        .get(&source_key)
-                                        .copied()
-                                        .unwrap_or(false);
-                                    new_func_entries
-                                        .insert(key, (param_count, has_rest, source_key, true));
-                                }
+                                let has_rest = has_rest(&source_key);
+                                new_func_entries
+                                    .insert(key, (param_count, has_rest, source_key, true));
                             }
                         }
                     }
-                    perry_hir::Export::Named { local, exported } => {
-                        for import in &hir_module.imports {
-                            for spec in &import.specifiers {
-                                let (matches, imported_name) = match spec {
-                                    perry_hir::ImportSpecifier::Named { local: l, imported } => {
-                                        (l == local, imported.clone())
-                                    }
-                                    perry_hir::ImportSpecifier::Default { local: l } => {
-                                        (l == local, "default".to_string())
-                                    }
-                                    _ => (false, String::new()),
-                                };
-                                if matches {
-                                    if let Some((resolved_source, _)) =
-                                        resolve_import_with_context(&import.source, path, &ctx)
-                                    {
-                                        let source_path_str =
-                                            resolved_source.to_string_lossy().to_string();
-                                        let key_src = (source_path_str, imported_name);
-                                        if let Some(&param_count) =
-                                            exported_func_param_counts.get(&key_src)
-                                        {
-                                            let key = (path_str.clone(), exported.clone());
-                                            if !exported_func_param_counts.contains_key(&key)
-                                                || star_keys.contains(&key)
-                                            {
-                                                let has_rest = exported_func_has_rest
-                                                    .get(&key_src)
-                                                    .copied()
-                                                    .unwrap_or(false);
-                                                new_func_entries.insert(
-                                                    key,
-                                                    (param_count, has_rest, key_src.clone(), true),
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
+                    Edge::Star { target: None } | Edge::Namespace { .. } => {}
                 }
             }
         }

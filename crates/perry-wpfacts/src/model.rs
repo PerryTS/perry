@@ -771,6 +771,9 @@ pub struct DefineAny {
     pub annexb: bool,
     /// The descriptor node of a value call (`NO_NODE`: the direct call).
     pub desc: NodeId,
+    /// The node of the direct call's descriptor's `enumerable` (`NO_NODE`:
+    /// not known; a value call reads it from `desc`).
+    pub en: NodeId,
 }
 
 impl Model {
@@ -791,7 +794,8 @@ impl Model {
             at: if d.accessor { d.reason } else { d.site },
             accessor: d.accessor,
             annexb: d.annexb,
-            desc: d.desc,
+            by_value: d.desc != NO_NODE,
+            desc: if d.desc != NO_NODE { d.desc } else { d.en },
         }
     }
 
@@ -806,6 +810,7 @@ impl Model {
             at,
             accessor,
             annexb,
+            by_value,
             desc,
         } = *c
         else {
@@ -825,7 +830,8 @@ impl Model {
             reason,
             accessor,
             annexb,
-            desc,
+            desc: if by_value { desc } else { NO_NODE },
+            en: if by_value { NO_NODE } else { desc },
         })
     }
 }
@@ -1214,6 +1220,14 @@ pub enum NativeMiss {
     /// accessor (`builtins::getter_only`) and wrote nothing: once the key
     /// may be written natively (the accessor replaced), it is stored again.
     Store(NodeId, SiteId),
+}
+
+impl NativeMiss {
+    /// Is the answer made only of the accessors the reaching writes
+    /// installed (`NativeWrite::{accessor, getters, setters}`)?
+    pub(crate) fn reads_accessors_only(self) -> bool {
+        matches!(self, NativeMiss::Lookup(..) | NativeMiss::ShapedLookup(..))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -4113,6 +4127,43 @@ pub struct Model {
     /// Shared chain unions that stopped at a declared member: resumed when
     /// that prototype is mutated.
     pub stopped_shared: FxHashMap<Tok, Vec<(Key, NodeId, bool)>>,
+    /// R-STOP-OWN: class prototypes a HARD mark other than a definition
+    /// reached. A definition (ECMA-262 10.1.6.3
+    /// ValidateAndApplyPropertyDescriptor) creates or changes a property and
+    /// removes none, so a prototype outside this set still has every member
+    /// it was born with (`stopping_members`).
+    pub stop_lost: crate::pts::FxHashSet<Tok>,
+    /// Wrong-fact control `stopown`: no HARD mark loses the stop.
+    pub stopown_sabotage: bool,
+    /// R-STOP-OWN: lookups that ended at an own member of this prototype
+    /// (`Model::stop_visit`). An accessor installed there later runs for
+    /// them (`visits_of_key`), as for the lookups of `visits`; apart from
+    /// `visits` because no walk starts again behind a stop
+    /// (`deferred_walks`).
+    pub stop_visits: FxHashMap<Tok, crate::pts::FxHashSet<(Tok, Key, ChainAct)>>,
+    /// Wrong-fact control `stopvisit`: a stopped lookup is not recorded.
+    pub stopvisit_sabotage: bool,
+    /// The definitions under a named key of class prototype `t`, by (`t`,
+    /// key): the node of each descriptor's `enumerable` (`NO_NODE`:
+    /// not known). Asked when needed (`Model::member_enumerable`): a value
+    /// the node gets later counts.
+    pub member_defs: FxHashMap<(Tok, Atom), Vec<NodeId>>,
+    /// The definitions whose descriptor held no true `enumerable` when they
+    /// were met: (token, key, the node of `enumerable`), looked at again in
+    /// `settle_enum_defs`.
+    pub enum_defs: crate::pts::FxHashSet<(Tok, Atom, NodeId)>,
+    /// Wrong-fact control `enumdefine`: no definition makes a key enumerable.
+    pub enumdefine_sabotage: bool,
+    /// `Model::define_enumerable`.
+    pub define_en: FxHashMap<(NodeId, Atom), NodeId>,
+    /// Wrong-fact control `forininst`: a member of a class prototype is
+    /// taken as not enumerable whatever was done to the prototype.
+    pub forininst_sabotage: bool,
+    /// The descriptors of R-DESCS-KEYED (map, key) whose `enumerable` is
+    /// `false` alone so far.
+    pub descs_hidden: crate::pts::FxHashSet<(Tok, Atom)>,
+    /// Wrong-fact control `namesdefine`: `proto_keys` lacks the defined names.
+    pub namesdefine_sabotage: bool,
     /// Keys some accessor may be defined under (known at generation): only
     /// lookups of these keys walk the chain per receiver.
     pub accessor_atoms: crate::pts::FxHashSet<Atom>,
@@ -4617,6 +4668,10 @@ pub struct Model {
     /// answer it may change (`builtins::native_protocol::reached`).
     /// `native_missing` holds the lookups no replay has seen yet.
     pub native_parked: std::collections::BTreeMap<(Atom, Tok), Vec<NativeMiss>>,
+    /// The accessor queries among them (`NativeMiss::reads_accessors_only`):
+    /// a plain store or a delete never answers one, so its replay leaves
+    /// them.
+    pub native_parked_accessors: std::collections::BTreeMap<(Atom, Tok), Vec<NativeMiss>>,
     /// The keys of [`Model::native_answer_nodes`], by (key, native
     /// prototype), with the same node: what a write may refill.
     pub native_answer_keys: std::collections::BTreeMap<(Atom, Tok), NodeId>,

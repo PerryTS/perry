@@ -26,6 +26,8 @@ mod get;
 mod inherited_accessor_tests;
 mod iterator;
 mod properties;
+#[cfg(test)]
+mod refused_write_tests;
 mod space;
 #[cfg(test)]
 mod test_helpers;

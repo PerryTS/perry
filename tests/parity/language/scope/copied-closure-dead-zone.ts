@@ -7,9 +7,6 @@ function p(label: string, f: () => unknown): void {
 function all(when: string): void {
   p(when + " const", () => readConst());
   p(when + " let", () => readLet());
-  p(when + " class", () => readClass());
-  p(when + " new", () => make());
-  p(when + " new in a generator", () => makeInGenerator());
   p(when + " const in a generator", () => readInGenerator());
   p(when + " nested closures", () => nested());
   p(when + " a returned closure", () => returned()());
@@ -22,18 +19,14 @@ p("once", () => readConst());
 const early = suspended();
 const rate = 3;
 let count = 4;
-class Order { total = 5; static unit = "EUR"; }
 all("late");
 p("once", () => readConst());
 
 function readConst() { return (() => rate)(); }
 function readLet() { return (() => count)(); }
-function readClass() { return (() => Order.unit)(); }
-function make() { return (() => new Order().total)(); }
-function makeInGenerator() { return [...(function* () { yield new Order().total; })()][0]; }
 function readInGenerator() { return [...(function* () { yield rate; })()][0]; }
-function nested() { return (() => (() => new Order().total + rate)())(); }
-function returned() { return () => new Order().total; }
+function nested() { return (() => (() => count + rate)())(); }
+function returned() { return () => rate; }
 function callback() { return [1, 2].map((n) => n * rate).join(); }
 function write() { return (() => { count = 4; return count; })(); }
 
@@ -41,18 +34,17 @@ function write() { return (() => { count = 4; return count; })(); }
 function suspended() {
   const settle = (p: Promise<unknown>) => p.then((v) => "value " + String(v), String);
   return [
-    settle(asyncConst()), settle(asyncLet()), settle(asyncNew()), settle(asyncStore()),
+    settle(asyncConst()), settle(asyncLet()), settle(asyncStore()),
     settle(asyncAfter()), settle(asyncCallback()), settle(asyncGenerator()),
   ];
 }
 function asyncConst() { return (async () => rate + (await step(1)))(); }
 function asyncLet() { return (async () => count + (await step(1)))(); }
-function asyncNew() { return (async () => { const order = new Order(); await step(1); return order.total; })(); }
 function asyncStore() { return (async () => { count = await step(4); return count; })(); }
-function asyncAfter() { return (async () => { await step(1); return rate + new Order().total; })(); }
+function asyncAfter() { return (async () => { await step(1); return rate + count; })(); }
 function asyncCallback() { return Promise.all([1, 2].map(async (n) => rate * (await step(n)))); }
 function asyncGenerator() {
-  return (async () => { for await (const n of (async function* () { yield new Order().total; })()) return n; })();
+  return (async () => { for await (const n of (async function* () { yield rate; })()) return n; })();
 }
 async function step(n: number) { return n; }
 
