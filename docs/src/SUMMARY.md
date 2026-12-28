@@ -179,6 +179,7 @@
 
 - [Commands](cli/commands.md)
 - [Compiler Flags](cli/flags.md)
+- [Environment Variables](cli/environment.md)
 - [Watch Mode (`perry dev`)](cli/dev.md)
 - [Build-time Values and Paths](cli/build-values.md)
 - [Embedding Files (`--embed`)](cli/embedding.md)
@@ -237,5 +238,6 @@
 - [Architecture](contributing/architecture.md)
 - [Crate policy](contributing/crate-policy.md)
 - [Building from Source](contributing/building.md)
+- [Environment Variables for Work on Perry](contributing/environment-variables.md)
 - [Linux agent build storage](contributing/build-storage.md)
 - [Releasing Perry](contributing/releasing.md)

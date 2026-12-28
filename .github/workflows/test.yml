@@ -896,6 +896,14 @@ jobs:
           python3 scripts/check_gc_env_knobs.py --self-test
           python3 scripts/check_gc_env_knobs.py
 
+      # Every PERRY_* variable the code reads has its row on the page for users
+      # or the page for developers, and no page names one that is gone.
+      - name: Environment variable pages
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts/env_variables.py --self-test
+          python3 scripts/env_variables.py --check
+
       # An embedded agent (`perry_embedded_agent_run_v2`) owns its cwd, env and
       # stdio through `perry_runtime::agent_state`; a direct std::env / std::io
       # standard-stream use would read or change the host process's instead.

@@ -26,10 +26,6 @@ Only a `State` that a widget reads is kept.
 
 ## Settings
 
-| Variable | What it does |
-|---|---|
-| `PERRY_LL_OPT_LEVEL` | Optimize the program; `s` is the level of a normal build. |
-| `PERRY_DEV_SESSION=0` | Reuse nothing in memory between two builds. |
-| `PERRY_DEV_SESSION_MB=<N>` | Memory that the reused modules may take (default: a quarter of the computer's). Above it, Perry drops them and reads all again. |
-| `PERRY_DEV_VERBOSE=1` | Show how much each build reused. |
-| `PERRY_DEV_VERIFY=1` | Compare every build with a full one, and fail if they differ. |
+[Environment variables](environment.md#perry-dev) lists the variables that change
+`perry dev`. `PERRY_LL_OPT_LEVEL` there optimizes the program; `s` is the level of a
+normal build.

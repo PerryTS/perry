@@ -71,4 +71,4 @@ enabled = false                  # all telemetry off
 compatibility_reports = "off"    # optional; master opt-out already wins
 ```
 
-See also the [`PERRY_NO_TELEMETRY` row in the perry.toml reference](perry-toml.md).
+See also [Environment variables](environment.md#perry-itself).

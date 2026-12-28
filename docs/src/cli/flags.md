@@ -223,20 +223,9 @@ Perry's runtime.
 
 ## Environment variables
 
-| Variable | What it does |
-|---|---|
-| `PERRY_NO_CACHE=1` | The same as `--no-cache`. |
-| `PERRY_CACHE_DIR` | The same as `--cache-dir`. |
-| `PERRY_TARGET_CPU` | The same as `--march`. |
-| `PERRY_DEBUG_BUILD=1` | The same as `--debug`. |
-| `PERRY_CODEGEN_MEMORY_MB` | Memory in megabytes that the compiler tries to stay within (default: from the free memory). |
-| `PERRY_FACTS_MODE`, `PERRY_FACTS_MAX_WORK`, `PERRY_FACTS_MAX_MEMORY` | The same as `--facts`, `--facts-budget` and `--facts-memory`; `0` means unlimited. |
-| `PERRY_LICENSE_KEY` | License key for `perry publish`. |
-| `PERRY_APPLE_CERTIFICATE_PASSWORD` | Password of the `.p12` certificate for `perry publish`. |
-| `PERRY_NO_UPDATE_CHECK=1` | Never look for a new version. See [Updates](updates.md). |
-
-A flag wins over its variable, and the variable wins over `perry.toml` and
-`package.json`.
+Many of these flags also have a variable. [Environment variables](environment.md) lists
+them all, with the flag that does the same. A flag wins over its variable, and the
+variable wins over `perry.toml` and `package.json`.
 
 ## See also
 
