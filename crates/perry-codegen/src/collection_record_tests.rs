@@ -217,6 +217,20 @@ fn views_step_inline_without_iterator_objects() {
     assert!(has_block(&entries, "apattern.entry"), "{entries}");
 }
 
+/// The indexed head binds `a[i]`. The value of an `entries()` loop is the pair
+/// of the index and the element, so its array arm steps through the record.
+#[test]
+fn an_entries_loop_has_no_indexed_head() {
+    for head in ["e", "[i, v]", "[, v]", "[i, v = 1]"] {
+        for source in ["a.entries()", "[1, 2, 3].entries()"] {
+            let f = ir(&format!(
+                "export function f(a: any): any {{ let t = 0; for (const {head} of {source}) t += 1; return t; }}\n"
+            ));
+            assert!(!has_block(&f, "record.indexed"), "{head} of {source}: {f}");
+        }
+    }
+}
+
 /// The LP64 offsets the runtime pins with `offset_of!(<header>, <field>) == N`.
 #[test]
 fn the_header_offsets_are_the_runtimes() {
