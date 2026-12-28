@@ -29,6 +29,12 @@ impl<'a> Gen<'a> {
         };
         let binding = c.extends_name.as_deref().filter(|_| !member);
         let parent = binding.and_then(|n| self.resolve_class_name(mi, n));
+        // Rule R-VALUE-PARENT-KEYS: a heritage that reads a local which holds
+        // one class whenever the read succeeds.
+        let parent = parent.or_else(|| {
+            let e = c.extends_expr.as_deref()?;
+            self.heritage_class(mi, tm, e)
+        });
         let builtin_parent =
             binding.filter(|n| parent.is_none() && crate::builtins::native_parent_summarized(n));
         if let Some(p) = parent {
