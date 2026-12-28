@@ -1774,7 +1774,7 @@ impl Model {
                 let th = self.proxy_this_to(p);
                 self.add_tok(th, origin);
             }
-            Cons::New { call } | Cons::NewProgram { call } => {
+            Cons::New { call } | Cons::NewProgram { call, .. } => {
                 self.proxy_construct(p, call, NO_NODE)
             }
             Cons::NewViewSpecies { call, view } => {

@@ -66,13 +66,17 @@ fn date_constructor_define_creates_no_top() {
 
 /// `constructor` read off a Date is the defined wrapper or the realm's
 /// `Date`; a Date method read after the define stays the realm's method;
-/// nothing unknown.
+/// nothing unknown. What a `map` made is not in that list: the chain of an
+/// Array is read through the collapsed builtin prototype, so its species is
+/// the wrapper too, whose `@@species` unknown code may have written (it is
+/// stored on a builtin prototype: E20), and `new` of that is unknown
+/// (10.4.2.3 step 8). The Array itself stays one of the results.
 #[test]
 fn date_constructor_define_reads_its_value() {
     let pf = facts(&format!(
         "{PATCH}h.c = new Date(0).constructor;\nh.g = new Date(0).getTime;\nh.a = [1].map((x) => x);\nconsole.log(h.c, h.g, h.a);\n"
     ));
-    for f in ["c", "g", "a"] {
+    for f in ["c", "g"] {
         let v = field(tmpl(&pf, "H"), f);
         assert!(!v.kind.top, "{f}: {:?}\n{}", v.kind, pf.dump_text());
     }
