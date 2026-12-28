@@ -46,8 +46,9 @@ pub const CLASS_BINDING_PREFIX: &str = "__perry_class_binding_";
 /// Prefix of the statement that starts a class declaration's evaluation.
 const CLASS_START_PREFIX: &str = "__perry_class_start_";
 
-/// Prefix of the statement a nested class reads its superclass at.
-const CLASS_HERITAGE_PREFIX: &str = "__perry_class_heritage_";
+/// Prefix of the statement a nested class reads its superclass at. The space
+/// keeps it apart from every name a program can declare.
+const CLASS_HERITAGE_PREFIX: &str = "class heritage ";
 
 /// The marker binding's name for class `class`.
 pub fn binding_name(class: &str) -> String {
@@ -108,15 +109,64 @@ fn heritage_parent(stmt: &Stmt) -> Option<&str> {
     }
 }
 
-/// Class -> the superclass its definition reads by name alone: no expression
-/// of the class holds that read.
+/// Nested class -> the superclass its definition reads by name alone: no
+/// expression of the class holds that read.
 fn named_parents(module: &Module) -> HashMap<String, String> {
     module
         .classes
         .iter()
-        .filter(|class| class.extends_expr.is_none() && class.native_extends.is_none())
+        .filter(|class| {
+            class.is_nested && class.extends_expr.is_none() && class.native_extends.is_none()
+        })
         .filter_map(|class| Some((class.name.clone(), class.extends_name.clone()?)))
         .collect()
+}
+
+/// Class nested in a class of `marks` -> the classes of `marks` around it. Its
+/// body sees their inner bindings, which are initialized while a static element
+/// of theirs runs. A nested class that the body of a module-level class uses
+/// is defined there.
+fn surrounding_classes(
+    module: &Module,
+    marks: &[(usize, LocalId, String)],
+) -> HashMap<String, Vec<String>> {
+    let nested: HashMap<&str, &Class> = module
+        .classes
+        .iter()
+        .filter(|class| class.is_nested)
+        .map(|class| (class.name.as_str(), class))
+        .collect();
+    let mut around: HashMap<String, Vec<String>> = HashMap::new();
+    if nested.is_empty() {
+        return around;
+    }
+    for (.., outer) in marks {
+        let mut bodies: Vec<&Class> = module
+            .classes
+            .iter()
+            .filter(|class| class.name == *outer)
+            .collect();
+        while let Some(class) = bodies.pop() {
+            tdz_check::for_each_class_expr(class, &mut |expr| {
+                let used = match expr {
+                    Expr::ClassExprFresh { template, .. } => Some(template.as_str()),
+                    Expr::RegisterClassParentDynamic { class_name, .. }
+                    | Expr::New { class_name, .. } => Some(class_name.as_str()),
+                    Expr::ClassRef(name) => Some(name.as_str()),
+                    _ => None,
+                };
+                let Some(inner) = used.and_then(|name| nested.get(name).copied()) else {
+                    return;
+                };
+                let classes = around.entry(inner.name.clone()).or_default();
+                if !classes.contains(outer) {
+                    classes.push(outer.clone());
+                    bodies.push(inner);
+                }
+            });
+        }
+    }
+    around
 }
 
 /// `(init index, binding id, class name)` of every marker in `module`.
@@ -194,7 +244,8 @@ pub fn apply_local(module: &mut Module, in_cycle: bool) {
         .filter_map(|(class, start)| Some((start, positions.get(&class).copied()?, class)))
         .collect();
     let parents = named_parents(module);
-    let guard = |threshold: usize, own: Option<String>| Local {
+    let around = surrounding_classes(module, &marks);
+    let guard = |threshold: usize, own: Vec<String>| Local {
         decl: &decl,
         parents: &parents,
         threshold,
@@ -207,20 +258,23 @@ pub fn apply_local(module: &mut Module, in_cycle: bool) {
         let own = own_statements
             .iter()
             .find(|(start, end, _)| (*start..*end).contains(&index))
-            .map(|(.., class)| class.clone());
+            .map(|(.., class)| class.clone())
+            .into_iter()
+            .collect();
         rw_stmt(stmt, &guard(index + 1, own));
     }
     for function in &mut module.functions {
         if let Some(&position) = reach.get(&function.id) {
             if position <= last {
-                rw_function(function, &guard(position, None));
+                rw_function(function, &guard(position, Vec::new()));
             }
         }
     }
     for class in &mut module.classes {
         let position = positions.get(&class.name).copied().unwrap_or(0);
         if position <= last {
-            let own = Some(class.name.clone());
+            let mut own = around.get(&class.name).cloned().unwrap_or_default();
+            own.push(class.name.clone());
             rw_class(class, &guard(position, own));
         }
     }
@@ -428,7 +482,9 @@ fn class_named<'a>(expr: &'a Expr, parents: &'a HashMap<String, String>) -> Opti
         // So does `new (class extends C {})()`, which is one `New` or, after
         // its computed names, the last of a sequence (which has its own check
         // by now, after the names).
-        Expr::New { class_name, .. } if is_defined_in_place(class_name) => {
+        Expr::New { class_name, .. }
+            if is_defined_in_place(class_name) && parents.contains_key(class_name) =>
+        {
             parents.get(class_name).map(String::as_str)
         }
         Expr::Sequence(parts) => {
@@ -460,14 +516,14 @@ struct Local<'a> {
     parents: &'a HashMap<String, String>,
     /// A class declared at index `>= threshold` may be uninitialized here.
     threshold: usize,
-    /// The class whose own body this is: it reads the inner binding.
-    own: Option<String>,
+    /// The classes whose own body this is: it reads their inner bindings.
+    own: Vec<String>,
 }
 
 impl Guard for Local<'_> {
     fn check_for(&self, expr: &Expr) -> Option<Expr> {
         let class = class_named(expr, self.parents)?;
-        if self.own.as_deref() == Some(class) {
+        if self.own.iter().any(|own| own == class) {
             return None;
         }
         let (index, id) = self.decl.get(class)?;

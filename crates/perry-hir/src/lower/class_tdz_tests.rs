@@ -186,7 +186,7 @@ fn a_nested_class_reads_its_superclass_where_it_is_evaluated() {
             apply_local(&mut module, false);
             assert!(class_checks(&module).is_empty(), "{module:#?}");
             strip_unused_markers(&mut module);
-            assert!(!format!("{module:?}").contains("__perry_class_heritage_"));
+            assert!(!format!("{module:?}").contains("class heritage "));
         }
     }
 }
@@ -219,4 +219,57 @@ fn the_superclass_is_read_before_computed_names_and_after_a_comma() {
         let key = body.find("FuncRef(").expect("a call of key");
         assert_eq!(key < check, before, "{body}");
     }
+}
+
+/// The body of a class sees its inner binding, which is initialized while the
+/// static elements run, and so does a class nested in it at any depth.
+#[test]
+fn a_class_nested_in_a_class_reads_its_inner_binding() {
+    for name in ["class C"] {
+        for used in [
+            "new C()",
+            "C.n",
+            "class extends C {}",
+            "new (class extends C {})()",
+        ] {
+            let mut module = lower(&format!(
+                "{name} {{\n\
+                 static n = 1;\n\
+                 static make() {{\n\
+                 class D {{ static go() {{\n\
+                 class E {{ static go() {{ return {used}; }} }}\n\
+                 return E.go(); }} }}\n\
+                 return D.go(); }}\n\
+                 static x = C.make();\n\
+                 }}\n\
+                 export {{}};"
+            ));
+            apply_local(&mut module, false);
+            assert!(class_checks(&module).is_empty(), "{module:#?}");
+        }
+    }
+}
+
+#[test]
+fn a_name_of_the_program_is_no_marker_and_no_class_defined_in_place() {
+    let mut module = lower(
+        "new __anon_class_User();\n\
+         let __perry_class_heritage_User = make();\n\
+         class User {}\n\
+         class __anon_class_User extends User {}\n\
+         function make() { class D extends User {} return D; }\n\
+         export {};",
+    );
+    apply_local(&mut module, false);
+    strip_unused_markers(&mut module);
+    let checks = class_checks(&module);
+    assert_eq!(checks, ["__anon_class_User", "User"], "{module:#?}");
+    assert!(
+        module
+            .init
+            .iter()
+            .any(|stmt| matches!(stmt, Stmt::Let { name, init: Some(_), .. }
+            if name == "__perry_class_heritage_User")),
+        "{module:#?}"
+    );
 }
