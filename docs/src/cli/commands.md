@@ -131,7 +131,8 @@ Compiling  [#############-----------]  58%  optimizing 9/15  1:12
 ```
 
 The percentage appears once every file is read, and it stands still during the
-whole-program analysis, which has no count: there only the time runs. Warnings,
+whole-program analysis, whose length nobody knows before it ends: there the line
+counts the steps of the analysis, which rise as long as it works. Warnings,
 errors and the result are printed above the line, a repeated warning once, and
 the line goes away at the end. `perry run` and `perry dev` show the same line
 while they compile.

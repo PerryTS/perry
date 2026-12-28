@@ -43,6 +43,10 @@ mod reflect_construct;
 mod shared;
 mod this_bind;
 use crate::delta::Tokens;
+
+/// Steps between two updates of `Model::progress`: some ten updates a second
+/// where the solver is slowest.
+const PROGRESS_EVERY: u64 = 1 << 16;
 use crate::model::*;
 
 mod apply;
@@ -208,8 +212,22 @@ impl Model {
     /// never read (`compute_act`, `activation_pass` claim nothing then).
     #[inline]
     pub(crate) fn stopped(&self) -> bool {
+        // Read in every long loop, so here the count moves in all of them.
+        if self.progress.is_some() && self.work.get() - self.progress_told.get() >= PROGRESS_EVERY {
+            self.tell_progress();
+        }
         self.stop
             .is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    #[cold]
+    pub(crate) fn tell_progress(&self) {
+        self.progress_told.set(self.work.get());
+        if let Some(progress) = self.progress {
+            progress
+                .steps
+                .store(self.phase_work(), std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     pub(crate) fn work_exceeded(&self) -> bool {

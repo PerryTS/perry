@@ -139,6 +139,12 @@ pub enum Event {
         callables: usize,
         analysed: bool,
     },
+    /// The solver of the analysis did so many steps; how many it needs is not
+    /// known before it ends.
+    Analysis {
+        steps: u64,
+        solved: bool,
+    },
     /// The analysis is over; the code of these modules follows. A module's
     /// number is its size, in any unit.
     Modules(Vec<u64>),
@@ -205,6 +211,7 @@ enum Step {
     #[default]
     Reading,
     Analysing,
+    FinishingAnalysis,
     Generating,
     Linking,
 }
@@ -214,6 +221,8 @@ enum Step {
 struct Progress {
     step: Step,
     files: usize,
+    /// Of the analysis.
+    steps: u64,
     /// Unknown until every file is read.
     shares: Option<Shares>,
     jobs: Vec<Job>,
@@ -236,6 +245,12 @@ impl Progress {
             } => {
                 self.shares = Some(Shares::of(callables, analysed));
                 self.step = Step::Analysing;
+            }
+            Event::Analysis { steps, solved } => {
+                self.steps = self.steps.max(steps);
+                if solved {
+                    self.step = Step::FinishingAnalysis;
+                }
             }
             Event::Modules(sizes) => {
                 let all: f64 = sizes.iter().map(|size| *size as f64).sum::<f64>().max(1.0);
@@ -293,7 +308,7 @@ impl Progress {
         let analysed = shares.read + shares.analyse;
         Some(match self.step {
             Step::Reading => 0.0,
-            Step::Analysing => shares.read,
+            Step::Analysing | Step::FinishingAnalysis => shares.read,
             Step::Generating => analysed + self.generated,
             Step::Linking => analysed + shares.lower + shares.optimize,
         })
@@ -307,7 +322,16 @@ impl Progress {
         match self.step {
             Step::Reading if self.files > 1 => format!("reading files {}", self.files),
             Step::Reading => "reading files".into(),
+            Step::Analysing if self.steps > 0 => {
+                // Three digits at most: the bar fits in 80 columns.
+                let decimals = usize::from(self.steps < 99_950_000);
+                format!(
+                    "analysing, {:.decimals$} million steps",
+                    self.steps as f64 / 1e6
+                )
+            }
             Step::Analysing => "analysing the program".into(),
+            Step::FinishingAnalysis => "finishing the analysis".into(),
             Step::Generating if self.lowered == self.jobs.len() && self.units > 1 => {
                 format!("optimizing {}/{}", self.done, self.units)
             }
@@ -733,6 +757,30 @@ mod tests {
             };
             assert!(after.unwrap() - before.unwrap() <= 1, "{seen:?}");
         }
+    }
+
+    #[test]
+    fn the_analysis_shows_its_steps_and_no_percentage_of_them() {
+        let mut p = Progress::default();
+        p.apply(Event::Program {
+            callables: 2800,
+            analysed: true,
+        });
+        let percent = p.percent();
+        assert_eq!(p.step(), "analysing the program");
+        let analysis = |steps, solved| Event::Analysis { steps, solved };
+        p.apply(analysis(52_340_000, false));
+        assert_eq!(p.step(), "analysing, 52.3 million steps");
+        p.apply(analysis(152_340_000, false));
+        assert_eq!(p.step(), "analysing, 152 million steps");
+        // A second pass starts to count again.
+        p.apply(analysis(0, false));
+        assert_eq!(p.step(), "analysing, 152 million steps");
+        p.apply(analysis(278_400_000, true));
+        assert_eq!(p.step(), "finishing the analysis");
+        assert_eq!(p.percent(), percent);
+        p.apply(Event::Modules(vec![1]));
+        assert_eq!(p.step(), "generating code");
     }
 
     #[test]

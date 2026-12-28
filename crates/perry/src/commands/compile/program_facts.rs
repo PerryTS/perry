@@ -532,6 +532,7 @@ fn pass_settings(stage: Stage, dynamic_code: bool) -> perry_wpfacts::FactsConfig
             Stage::Solve => work_budget(),
         }),
         stop: Some(facts_memory::flag()),
+        progress: Some(facts_memory::progress()),
         max_pts: env_count("PERRY_FACTS_MAX_PTS"),
         dynamic_code: dynamic_code.then(|| {
             "E14 the program can run interpreted code (deferred new Function/eval or node:vm)"
