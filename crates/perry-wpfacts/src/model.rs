@@ -2436,6 +2436,9 @@ pub struct Model {
     pub late_esc_cost: u64,
     pub reasons: Vec<String>,
     pub reason_index: FxHashMap<String, u32>,
+    /// The reason of a call of an undescribed built-in namespace, per
+    /// namespace token: its text and its id in `reasons`.
+    pub(crate) ns_call_why: FxHashMap<Tok, (std::rc::Rc<str>, u32)>,
     pub all_prim_node: NodeId,
     /// The new targets of the program's `Reflect.construct` calls.
     pub reflect_new_targets: NodeId,

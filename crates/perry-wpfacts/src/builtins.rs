@@ -85,7 +85,7 @@ use call_effects::site_births::{
 };
 use call_effects::unknown::{
     Recv, implicit_args, unknown_method, unknown_method_at, unknown_method_proto,
-    unknown_ns_method, unknown_prim_method,
+    unknown_method_reason, unknown_ns_method, unknown_prim_method,
 };
 pub(crate) use collections::construct_into;
 pub(crate) use collections::name_fold_own;
