@@ -61,7 +61,9 @@ console.log(message(() => {
 // A prototype of its own, and the members of %Object.prototype%.
 const relinked = pick(Promise.resolve(1));
 Object.setPrototypeOf(relinked, { then: () => "relinked", __proto__: Promise.prototype });
-console.log(relinked.then(), typeof relinked.catch(() => 0));
+const none: any[] = [];
+const then = pick("then");
+console.log(relinked.then(), relinked.then(...none), relinked[then](), relinked.then(pick(() => 0)()));
 const plain = pick(Promise.resolve(1));
 console.log(plain.toString(), plain.hasOwnProperty("then"), plain.valueOf() === plain, plain.toLocaleString());
 
