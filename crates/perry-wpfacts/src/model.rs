@@ -1829,6 +1829,9 @@ pub struct Model {
     /// realm declaration makes is an opaque object of its prototype (rule
     /// R-BORN-ITER off).
     pub born_iter_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=iterown`): a builtin
+    /// iterator's own properties are not in the model (rule R-ITER-OWN off).
+    pub iter_own_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=copylen`): a copy is born
     /// one longer than its source (rule COPY-LEN).
     pub copy_len_sabotage: bool,
