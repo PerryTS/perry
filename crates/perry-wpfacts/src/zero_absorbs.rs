@@ -123,7 +123,7 @@ pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [ModuleBindings]) -> (u32, u32
             }
             pairs.retain(|&(x, _)| {
                 x != NO_NODE && {
-                    let r = m.nodes[x as usize].range;
+                    let r = m.nodes[x as usize].range();
                     !r.is_empty() && r.has_zero()
                 }
             });
@@ -137,12 +137,12 @@ pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [ModuleBindings]) -> (u32, u32
                             "n{x}->n{o} claim={} tol={} x=[{},{}]top={} out=[{},{}]top={}",
                             claim(x, o) as u8,
                             nx.zs_tol() as u8,
-                            { nx.range.lo },
-                            { nx.range.hi },
-                            nx.range.is_top() as u8,
-                            { no.range.lo },
-                            { no.range.hi },
-                            no.range.is_top() as u8
+                            { nx.range().lo },
+                            { nx.range().hi },
+                            nx.range().is_top() as u8,
+                            { no.range().lo },
+                            { no.range().hi },
+                            no.range().is_top() as u8
                         )
                     })
                     .collect();

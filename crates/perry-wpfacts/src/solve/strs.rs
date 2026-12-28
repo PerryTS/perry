@@ -1744,7 +1744,7 @@ impl Model {
             (
                 nd.prim,
                 nd.pts.to_sorted(),
-                nd.range,
+                nd.range(),
                 nd.frac(),
                 nd.crange.iv(),
             )
@@ -1973,7 +1973,7 @@ impl Model {
             return Some(None);
         }
         let num = x.prim & prim::NUM != 0;
-        let mut iv = if num { x.range } else { Iv::EMPTY };
+        let mut iv = if num { x.range() } else { Iv::EMPTY };
         if num && iv.is_top() {
             return Some(None);
         }

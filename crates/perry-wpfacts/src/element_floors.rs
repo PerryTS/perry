@@ -37,7 +37,7 @@ fn copy_floor(g: &Gen<'_>, recv: NodeId, idx: NodeId) -> Option<u32> {
         if m.elem_in_floor(t, idx) != Some(true) {
             return None;
         }
-        let lo = u32::try_from(m.nodes[ln as usize].range.lo).ok()?;
+        let lo = u32::try_from(m.nodes[ln as usize].range().lo).ok()?;
         floor = floor.min(lo);
     }
     Some(floor)

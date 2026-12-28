@@ -1200,7 +1200,7 @@ impl Model {
                 }
             } else if !d.ruled() {
                 d.set_ruled(true);
-                d.range = Iv::EMPTY;
+                d.set_range(Iv::EMPTY);
                 d.rsteps = 0;
             }
         }

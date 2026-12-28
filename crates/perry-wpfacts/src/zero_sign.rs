@@ -54,7 +54,7 @@ fn record_absorbs(m: &mut Model) {
     let mut absorbs = std::collections::HashSet::new();
     let mut kinds = [0u32; 3];
     for (src, node) in m.nodes.iter().enumerate() {
-        if !node.range.nz || node.zsign() {
+        if !node.range().nz || node.zsign() {
             continue;
         }
         for c in node.cons.iter() {
@@ -150,7 +150,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
             | RangeOp::Gate
             | RangeOp::Integral
             | RangeOp::ToNumber => {
-                let r = m.nodes[dst as usize].range;
+                let r = m.nodes[dst as usize].range();
                 if r.nz || (r.is_top() && !m.zero_sign_top_sabotage) {
                     Use::To(dst)
                 } else {
@@ -500,7 +500,7 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies, slots: bool) 
         if nd.param() || nd.result() {
             known.push(i as NodeId);
         }
-        if nd.range.nz {
+        if nd.range().nz {
             signed.push(i as NodeId);
         }
         for c in nd.cons.iter() {
@@ -651,9 +651,9 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies, slots: bool) 
     for i in signed {
         let nd = &mut m.nodes[i as usize];
         if nd.zsign() {
-            nd.range = crate::model::Iv::TOP;
+            nd.set_range(crate::model::Iv::TOP);
         } else {
-            nd.range = nd.range.strip();
+            nd.set_range(nd.range().strip());
             nd.set_zs_tol(true);
             tolerated += (nd.prim & prim::NUM != 0 && !nd.shared_relay()) as u32;
         }

@@ -98,7 +98,7 @@ impl Model {
                 let alternatives = |n: NodeId| {
                     let node = &self.nodes[n as usize];
                     let objects = !node.pts.is_empty();
-                    (node.prim, objects, node.range)
+                    (node.prim, objects, node.range())
                 };
                 let (a, a_objects, ai) = alternatives(left);
                 let (b, b_objects, bi) = alternatives(right);
@@ -175,7 +175,7 @@ impl Model {
                     out |= prim::BOOL;
                 }
                 if prim & prim::NUM != 0 {
-                    let iv = self.nodes[n as usize].range;
+                    let iv = self.nodes[n as usize].range();
                     let k = i64::from(value);
                     if !iv.is_empty() {
                         if iv.lo <= k && k <= iv.hi {
@@ -221,13 +221,14 @@ impl Model {
                         out |= prim::TRUE;
                     }
                     if shared & prim::NUM != 0
-                        && a.range.lo <= b.range.hi
-                        && b.range.lo <= a.range.hi
+                        && a.range().lo <= b.range().hi
+                        && b.range().lo <= a.range().hi
                     {
                         out |= prim::TRUE;
                     }
-                    let one_number =
-                        shared == prim::NUM && a.range.lo == a.range.hi && a.range == b.range;
+                    let one_number = shared == prim::NUM
+                        && a.range().lo == a.range().hi
+                        && a.range() == b.range();
                     let one_constant = shared.count_ones() == 1
                         && shared & (prim::UNDEF | prim::NULL | prim::BOOL) != 0;
                     if a.prim != b.prim || !(one_number || one_constant) {

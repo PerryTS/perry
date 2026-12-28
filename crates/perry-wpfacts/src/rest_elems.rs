@@ -107,7 +107,7 @@ pub(crate) fn reserve(m: &Model, tm: TmplId) -> Result<Option<u32>, &'static str
             continue;
         }
         let len = match m.arr_len.get(&t) {
-            Some(&n) => m.nodes[n as usize].range,
+            Some(&n) => m.nodes[n as usize].range(),
             None => match m.arr_birth_len.get(&tm) {
                 Some(&k) => crate::model::Iv::int(k, k),
                 None => crate::model::Iv::TOP,
@@ -734,7 +734,7 @@ pub(crate) fn probe(m: &Model) -> Vec<String> {
             let mut len = crate::model::Iv::EMPTY;
             for t in m.tmpl_toks(tm) {
                 if let Some(&n) = m.arr_len.get(&t) {
-                    len = len.join(m.nodes[n as usize].range);
+                    len = len.join(m.nodes[n as usize].range());
                 }
             }
             let len = if len.is_top() {

@@ -139,7 +139,7 @@ impl Model {
             None => {
                 let past_end = self.is_arr(t) && {
                     let n = self.arr_len(t);
-                    let iv = self.nodes[n as usize].range;
+                    let iv = self.nodes[n as usize].range();
                     !iv.is_top() && !iv.is_empty() && k as i64 >= iv.hi
                 };
                 if !past_end {
@@ -177,8 +177,8 @@ impl Model {
         if nd.prim & prim::NUM == 0 {
             return Some(0);
         }
-        let (lo, hi) = (nd.range.lo, nd.range.hi);
-        if nd.range.is_top() || lo != hi || (nd.prim & prim::UNDEF != 0 && lo != 0) {
+        let (lo, hi) = (nd.range().lo, nd.range().hi);
+        if nd.range().is_top() || lo != hi || (nd.prim & prim::UNDEF != 0 && lo != 0) {
             return None;
         }
         u32::try_from(lo).ok()
@@ -234,7 +234,7 @@ impl Model {
                 return ANY;
             }
             let n = self.arr_len(t);
-            let iv = self.nodes[n as usize].range;
+            let iv = self.nodes[n as usize].range();
             let (lo, hi) = match iv.is_top() || iv.is_empty() {
                 true => ANY,
                 false => (iv.lo.max(0), iv.hi),

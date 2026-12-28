@@ -1799,14 +1799,14 @@ impl Model {
         let n = self.node_named("NUMLIT", || format!("NUMLIT{i}"));
         let nd = &mut self.nodes[n as usize];
         nd.set_ruled(true);
-        nd.range = crate::model::Iv::literal(i as f64);
+        nd.set_range(crate::model::Iv::literal(i as f64));
         self.add_prim(n, prim::NUM);
         n
     }
 
     pub(crate) fn num_literal_index(&self, key: NodeId) -> Option<u32> {
         let k = &self.nodes[key as usize];
-        let (lo, hi) = (k.range.lo, k.range.hi);
+        let (lo, hi) = (k.range().lo, k.range().hi);
         (self.labels[key as usize] == "NUMLIT" && lo == hi && (0..=u32::MAX as i64).contains(&lo))
             .then_some(lo as u32)
     }

@@ -77,10 +77,10 @@ pub(crate) fn collect(
             && node.prim & !(prim::NUM | prim::UNDEF) == 0;
         let undef = node.prim & prim::UNDEF != 0;
         let in_int32 = claim_all
-            || !node.range.is_top()
-                && !node.range.is_empty()
-                && node.range.lo >= i64::from(i32::MIN)
-                && node.range.hi <= i64::from(i32::MAX);
+            || !node.range().is_top()
+                && !node.range().is_empty()
+                && node.range().lo >= i64::from(i32::MIN)
+                && node.range().hi <= i64::from(i32::MAX);
         let all = int32.entry((mi, offset)).or_insert(true);
         *all = *all && in_int32;
         let entry = sites.entry((mi, offset)).or_insert(Some(false));

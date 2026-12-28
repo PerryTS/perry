@@ -651,7 +651,7 @@ pub struct Node {
     /// holds): a value entering it reaches no run (DECISIONS 44 (b)).
     pub sink: bool,
     /// The integer interval of the Numbers it holds (`range::Iv`).
-    pub range: range::Iv,
+    pub(super) bounds: range::Bounds,
     /// Growths of `range` so far (widening, `range::WIDEN_STEPS`).
     pub rsteps: u8,
     /// The code interval of the Strings it holds (`range::CHAR_ANY`: each
@@ -664,9 +664,9 @@ pub struct Node {
     flags: u32,
 }
 
-// The node record stays at 144 bytes (it is the solve's largest array).
+// The node record stays at 128 bytes (it is the solve's largest array).
 #[cfg(all(not(test), target_pointer_width = "64"))]
-const _: () = assert!(std::mem::size_of::<Node>() == 144);
+const _: () = assert!(std::mem::size_of::<Node>() == 128);
 
 /// One-bit fields of a node, stored as bits of `Node::flags`: `f()` reads
 /// one, `set_f(v)` writes it.
@@ -701,6 +701,8 @@ node_flags! {
     /// `syms` grew since the node was last popped.
     2 dsyms set_dsyms;
     3 in_wl set_in_wl;
+    /// Whether the numeric interval also admits negative zero.
+    4 range_nz set_range_nz;
     /// R-CONST-SRC: a constant source node (`Model::tok_src`,
     /// `Model::prim_src`). It holds its one value and takes no in-edge;
     /// the checked builds assert that. A call other callers join takes
