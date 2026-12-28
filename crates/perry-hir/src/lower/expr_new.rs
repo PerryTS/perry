@@ -1903,6 +1903,10 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         class_name = key.to_string();
                         class_binding = Some(local_id);
                     }
+                    // The own name of a class expression, in the body of the
+                    // class that `const B = class Named {}` registers as `B`.
+                    None if is_current_class_self && ctx.module_lexical_ids.contains(&local_id) => {
+                    }
                     None => {
                         return Ok(Expr::NewDynamic {
                             cjs_class_ref: None,
