@@ -252,12 +252,7 @@ fn int_operand<'e>(ctx: &FnCtx<'_>, e: &'e Expr) -> Option<IntOperand<'e>> {
 /// compare (the element is then compared as a double).
 fn int_cmp_ranged() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_INT_CMP_RANGED").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_INT_CMP_RANGED"))
 }
 
 /// R-TA-INT-CMP: a compare whose operands are integer-kind element reads, or
@@ -345,24 +340,14 @@ pub(crate) fn try_branch_int_compare<'f>(
 /// receiver the copy admitted at its entry.
 fn hoisted_declared() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_NOPOLL_DECLARED").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_NOPOLL_DECLARED"))
 }
 
 /// `PERRY_INT_CMP_BRANCH=0`: an `if` over an integer element compare tests
 /// the joined bit (the lowering before R-TA-INT-CMP-BRANCH).
 fn int_cmp_branch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_INT_CMP_BRANCH").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_INT_CMP_BRANCH"))
 }
 
 /// The two arms of an integer element compare, both left open: the inline

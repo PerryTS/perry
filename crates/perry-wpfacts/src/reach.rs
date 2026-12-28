@@ -9,128 +9,27 @@ use crate::model::{
 };
 use perry_hir::Expr;
 
-/// `PERRY_FACTS_REACH_FOLDS=0`: a name-keyed fold (`Expr::WeakRefDeref`,
-/// `Expr::FinalizationRegistryRegister` / `Unregister`) is its intrinsic
-/// only, not also the ordinary method call its runtime helper makes on a
-/// receiver of another kind (`Gen::name_fold_call`).
-pub(crate) fn name_folds() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_REACH_FOLDS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+pub(crate) fn configure(g: &mut Gen<'_>, sabotage: Option<&str>) {
+    let enabled = |name: &str, disable: &str| {
+        sabotage != Some(disable)
+            && perry_hir::fact_flags::enabled_value(std::env::var(name).as_deref().ok())
+    };
 
-/// `PERRY_FACTS_REACH_NEW_TARGET=0`: `Reflect.construct(T, args, N)` whose
-/// result the model holds as unknown (a built-in `T`, a function `N`)
-/// leaves what `N.prototype` holds where it is
-/// (`Model::new_target_unknown`).
-pub(crate) fn new_target() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_REACH_NEW_TARGET").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
-/// `PERRY_FACTS_REACH_STEP_DONE=0`: an iteration consumer reads only the
-/// value of a step result, not its `done` first (`Model::step_done`).
-pub(crate) fn step_done() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_REACH_STEP_DONE").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+    // A name-based fold can dispatch to an ordinary method on another receiver.
+    g.name_folds = enabled("PERRY_FACTS_REACH_FOLDS", "noreachfolds");
+    let m = &mut g.m;
+    // Reflect.construct can use N.prototype even when the result is unknown.
+    m.reach_new_target = enabled("PERRY_FACTS_REACH_NEW_TARGET", "noreachnewtarget");
+    m.reach_step_done = enabled("PERRY_FACTS_REACH_STEP_DONE", "noreachstepdone");
+    m.reach_gen_members = enabled("PERRY_FACTS_REACH_GEN_MEMBERS", "noreachgenmembers");
+    m.reach_thenable = enabled("PERRY_FACTS_REACH_THENABLE", "noreachthenable");
+    m.reach_iter_close = enabled("PERRY_FACTS_REACH_ITER_CLOSE", "noreachiterclose");
+    m.reach_spread_args = enabled("PERRY_FACTS_REACH_SPREAD_ARGS", "noreachspreadargs");
+    m.reach_json_replacer = enabled("PERRY_FACTS_REACH_JSON_REPLACER", "noreachjsonreplacer");
+    m.reach_proto_accessors = enabled("PERRY_FACTS_REACH_PROTO_ACCESSORS", "noreachprotoaccessors");
 
-/// `PERRY_FACTS_REACH_SPREAD_ARGS=0`: a hand-written built-in rule reads
-/// its arguments by position among the direct arguments only; what a
-/// spread argument supplies reaches no position (`Model::builtin_args_view`
-/// returns the call as it is).
-pub(crate) fn spread_args() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_REACH_SPREAD_ARGS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
-
-/// `PERRY_FACTS_REACH_ITER_CLOSE=0`: a consumer that can stop before its
-/// iterator is done (`Array.from` with a mapper, a collection constructor,
-/// `Object.fromEntries`, `groupBy`, `Promise.all` ...) never calls the
-/// iterator's `return` (`Gen::iterate_closed`, `builtins::iterate`).
-pub(crate) fn iter_close() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_REACH_ITER_CLOSE").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
-
-/// `PERRY_FACTS_REACH_GEN_MEMBERS=0`: a generator object has `next`,
-/// `return` and `throw` only; `[Symbol.iterator]`, the iterator helpers
-/// and a value read of any of them find nothing
-/// (`builtins::gen_members`).
-pub(crate) fn gen_members() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_REACH_GEN_MEMBERS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
-
-/// `PERRY_FACTS_REACH_THENABLE=0`: a promise's resolve function, `await`
-/// and an adoption (`Promise.resolve`, a then-callback's result) copy a
-/// thenable as it is; the resolve function calls no `then`
-/// (`Cons::Fulfil`, `builtins::resolver`, `Gen::awaited`).
-pub(crate) fn thenable() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_REACH_THENABLE").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
-
-/// `PERRY_FACTS_REACH_JSON_REPLACER=0`: a `JSON.stringify` replacer
-/// function is only escaped (called by unknown code with unknown
-/// arguments); the values it is called with, and `this` = their holders,
-/// are not its arguments (`Model::json_replacer_calls`). The sabotage
-/// `noreachjsonreplacer` is the same.
-pub(crate) fn json_replacer(sabotage: Option<&str>) -> bool {
-    sabotage != Some("noreachjsonreplacer")
-        && !matches!(
-            std::env::var("PERRY_FACTS_REACH_JSON_REPLACER").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-}
-
-/// `PERRY_FACTS_REACH_HELD_KEYS=0`: a function a host object that is no
-/// node module holds (`Temporal.Duration`, `Intl.NumberFormat`,
-/// `WebAssembly.Module`) declares no own key: its `prototype` and its
-/// statics read as absent, so what the program stores or defines through
-/// `F.prototype` has no receiver and goes nowhere (the realm table's `held`
-/// rows, `Declarations::build`). The sabotage `noreachheldkeys` is the
-/// same.
-pub(crate) fn held_keys(sabotage: Option<&str>) -> bool {
-    sabotage != Some("noreachheldkeys")
-        && !matches!(
-            std::env::var("PERRY_FACTS_REACH_HELD_KEYS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-}
-
-/// `PERRY_FACTS_REACH_PROTO_ACCESSORS=0`: an accessor the program installs
-/// on a built-in prototype runs only for the receivers whose lookup the
-/// solve walks; a read or a write on a primitive or on an unknown value
-/// calls none (`Cons::Accessor` on `ObjectProto`). The sabotage
-/// `noreachprotoaccessors` is the same.
-pub(crate) fn proto_accessors(sabotage: Option<&str>) -> bool {
-    sabotage != Some("noreachprotoaccessors")
-        && !matches!(
-            std::env::var("PERRY_FACTS_REACH_PROTO_ACCESSORS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-}
-
-/// The switches a model reads during the solve, set before generation.
-/// Without the `held` rows the realm table is rebuilt as it was before
-/// them.
-pub(crate) fn configure(m: &mut Model, sabotage: Option<&str>) {
-    m.reach_json_replacer = json_replacer(sabotage);
-    m.reach_proto_accessors = proto_accessors(sabotage);
-    if !held_keys(sabotage) {
+    // Declarations already include the realm's held functions and their keys.
+    if !enabled("PERRY_FACTS_REACH_HELD_KEYS", "noreachheldkeys") {
         m.declarations = crate::builtins::realm_shapes::Declarations::build(false);
     }
 }

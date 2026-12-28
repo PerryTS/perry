@@ -521,6 +521,14 @@ fn print_static_request(path: &str, requested: u32, got: u32) {
 ///   per link, the same for every image linked into the binary.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_shape_run_static_seed() {
+    if let Some(seed) = crate::object_value_doors::object_door!(SHAPE_SEED, run_static_seed) {
+        seed();
+    }
+}
+
+/// The body of [`js_shape_run_static_seed`]: a program without objects reads
+/// no shape record.
+pub(crate) fn run_static_seed() {
     if !crate::state::state().shapes.claim_static_seed() {
         return;
     }

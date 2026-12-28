@@ -84,7 +84,7 @@ unsafe fn object_from_entries_source(
         && crate::object::map_set_subclass::plain_collection_default_iteration(entries_value)
             .is_some()
     {
-        return entries(crate::map::js_map_entries(
+        return entries(crate::collection_hook_slots::js_map_entries(
             raw as *const crate::map::MapHeader,
         ));
     }

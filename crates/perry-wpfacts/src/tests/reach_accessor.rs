@@ -1,16 +1,4 @@
-//! A getter of another unit's class runs where a unit reads it. The whole
-//! program runs the getter on every read under its key, including a read
-//! that lets the path escape (a callee leaking what its parameter reaches
-//! under the key), so what it returns leaves with the read. Per unit the
-//! reader's stand-in had no member under the key: a read found `undefined`
-//! only, and the getter's owner published its result as a value the next
-//! unit reads through its owner's contract, which no reader did. Per unit
-//! was stronger than whole. Now the class contract names its getters
-//! (`ClassContract::getters`): the reader runs the owner's getter, which
-//! returns an unknown value, and the owner lets what its getters return
-//! leave beyond any contract (DECISIONS 203/212). Module a defines the
-//! functions (their parameters are bare markers), module m calls them;
-//! every top-level statement of m is its own unit.
+//! An imported getter runs on reads that let its result escape.
 
 use super::*;
 
@@ -59,16 +47,13 @@ export function escDeep(s: any): void { (globalThis as any).e = s.host; }
 export function bindDeep(s: any): any { const host = s.host; return host.get2.bind(host); }
 "#;
 
-/// `key` is proven in neither mode: the value leaves in the whole program,
-/// and per unit is never stronger.
 /// The leaks store into globals an unseen module can read.
 fn leaves(m: &str, key: &str) {
     let m = &unseen(m);
-    assert!(!proven(&run(m, false), key), "whole program .{key}");
-    let u = run(m, true);
+    let u = run(m);
     assert!(
         !proven(&u, key),
-        "per unit .{key} never stronger than whole\n{}",
+        ".{key} must remain unproven\n{}",
         u.dump_text()
     );
 }
@@ -136,9 +121,6 @@ console.log(pl.lm);
     );
 }
 
-// Node: prints `7`. What a field holds per unit covers what it holds in
-// the whole program: the field stores what another unit's getter returns,
-// which the reader read as `undefined` only (kind num|undef, no object).
 #[test]
 fn a_getter_read_by_another_unit_holds_what_it_returns() {
     let m = r#"
@@ -149,25 +131,15 @@ const b = new Box();
 b.f = new Getter().host;
 console.log(b.f.lm);
 "#;
-    let w = run(m, false);
+    let w = run(m);
     let wk = &field(tmpl(&w, "Box"), "f").kind;
     assert!(wk.objs.iter().any(|d| d == "m.ts:Plain"), "whole {wk:?}");
-    let u = run(m, true);
-    let uk = &field(tmpl(&u, "Box"), "f").kind;
-    assert!(
-        uk.top || (uk.objs.iter().any(|d| d == "m.ts:Plain") && uk.prims & wk.prims == wk.prims),
-        "per unit Box.f {uk:?} covers whole {wk:?}\n{}",
-        u.dump_text()
-    );
 }
 
-fn run(m: &str, units: bool) -> ProgramFacts {
+fn run(m: &str) -> ProgramFacts {
     let mods = [("a", A), ("m", &format!("{CLASSES}{m}")[..])];
     let hirs = hirs(&mods);
     let list: Vec<(String, &perry_hir::Module)> =
         hirs.iter().map(|(p, h)| (p.clone(), h)).collect();
-    match units {
-        true => crate::compute(&list, &FactsConfig::default()),
-        false => crate::compute(&list, &FactsConfig::default()),
-    }
+    crate::compute(&list, &FactsConfig::default())
 }

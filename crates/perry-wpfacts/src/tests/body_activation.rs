@@ -3,9 +3,7 @@
 //! the escape of `make` it would make never happens, so `make`'s only caller
 //! is the module body and `base.mk` is proven. Every way the body can run
 //! (a call, a closure, a getter, a field initializer, an escape to a global
-//! or to unknown code, eval, `new Function`) keeps it refused. Per unit the
-//! sites of bodies the whole program proves dead are exempt from the
-//! per-unit <= whole residual, and only those.
+//! or to unknown code, eval, `new Function`) keeps it refused.
 
 use super::*;
 use crate::SiteFacts;
@@ -73,31 +71,6 @@ fn mk(pf: &ProgramFacts) -> Vec<&SiteFacts> {
         .iter()
         .filter(|s| s.key == "mk" && s.is_call)
         .collect()
-}
-
-/// The per-unit <= whole site residual: what a view of `u` proves that no
-/// view of `w` proves. A site `w`'s activation proved can never run is
-/// exempt (any fact about it is vacuously true there); a site of an active
-/// body never is.
-pub(super) fn stronger_sites(u: &ProgramFacts, w: &ProgramFacts) -> Vec<String> {
-    let mut out = Vec::new();
-    for s in u.sites.iter().filter(|s| proven(s)) {
-        let path = &u.module_paths[s.module as usize];
-        let whole_proves = w.sites.iter().any(|x| {
-            &w.module_paths[x.module as usize] == path
-                && x.byte_offset == s.byte_offset
-                && x.key == s.key
-                && x.is_call == s.is_call
-                && proven(x)
-        });
-        if !whole_proves && !w.dead_site(path, s) {
-            out.push(format!(
-                "{path}@{} .{} {:?}",
-                s.byte_offset, s.key, s.verdict
-            ));
-        }
-    }
-    out
 }
 
 #[test]

@@ -41,6 +41,7 @@ module_features! {
     uses_bun_file_capability,
     uses_child_process,
     uses_collections,
+    uses_object_statics,
     uses_computed_member_keys,
     uses_crypto_builtins,
     uses_date,

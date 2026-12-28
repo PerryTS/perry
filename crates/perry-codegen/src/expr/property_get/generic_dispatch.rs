@@ -284,6 +284,11 @@ pub(crate) fn lower_generic_property_get(
     property: &str,
     byte_offset: u32,
 ) -> Result<String> {
+    // The layout probe of a `length` site names the object part of the runtime,
+    // which a wasm module of strings and numbers links without.
+    if property == "length" && crate::target_layout::wasm32_lowering(ctx.target_triple) {
+        return crate::expr::string_length::lower_string_first(ctx, object);
+    }
     lower_property_site(ctx, object, property, byte_offset, None)
 }
 

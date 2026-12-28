@@ -361,6 +361,8 @@ fn prebuilt_installs(
                 "iterator-helpers",
                 "string-dispatch",
                 "collection-dispatch",
+                "object-statics",
+                "object-values",
                 "native-globals",
             ])
             .map(str::to_string)

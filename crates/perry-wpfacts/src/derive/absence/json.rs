@@ -15,8 +15,7 @@ pub(in crate::derive) fn json_own_or_absent(m: &Model, t: Tok, key: &str, a: Ato
     matches!(
         m.tmpls[tm as usize].kind,
         TmplKind::BObj { what: "json", .. }
-    ) && !m.is_marker(t)
-        && own_data_or_absent_tok(m, t, key, a)
+    ) && own_data_or_absent_tok(m, t, key, a)
 }
 
 /// JSON-RELINK-CLOSED (ECMA-262 10.1.2 OrdinarySetPrototypeOf, 10.1.8.1
@@ -131,8 +130,7 @@ fn json_own_or_absent_obj(m: &Model, t: Tok) -> bool {
     matches!(
         m.tmpls[tm as usize].kind,
         TmplKind::BObj { what: "json", .. }
-    ) && !m.is_marker(t)
-        && !m.is_escaped(t)
+    ) && !m.is_escaped(t)
         && !m.hard.contains_key(&t)
         && m.accessor_keys.get(&t).is_none_or(|k| k.is_empty())
         && m.tmpls[tm as usize].accessor_keys.is_empty()

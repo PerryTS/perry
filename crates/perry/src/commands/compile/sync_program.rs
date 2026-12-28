@@ -209,6 +209,9 @@ const SYNC_NAMES: &[&str] = &[
     "Delete",
     "Void",
     "StringCoerce",
+    "TemplateStringCoerce",
+    // `NumberLit(NaN)` and `NumberLit(inf)`: the first is spelled as a name.
+    "NaN",
     "NumberCoerce",
     "BooleanCoerce",
     "ObjectLiteral",

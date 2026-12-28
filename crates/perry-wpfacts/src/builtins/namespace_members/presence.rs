@@ -22,7 +22,7 @@ use crate::builtins::*;
 /// (owner rule 2026-11-29, `PROGRAM_GLOBAL_KEY`). Whole-program solves only.
 pub(crate) fn global_declared_unwritten(m: &Model, t: Tok, a: Atom) -> bool {
     use perry_hir::realm_manifest::RealmOwnValue;
-    if m.unit_mode || m.unseen_module_runs || m.is_private_atom(a) || !global_object(m, t) {
+    if m.unseen_module_runs || m.is_private_atom(a) || !global_object(m, t) {
         return false;
     }
     let name = m.atoms[a as usize].as_str();
@@ -90,7 +90,7 @@ pub(crate) fn global_declared_unwritten(m: &Model, t: Tok, a: Atom) -> bool {
 /// An unseen module may define any global: refused. Whole-program solves only.
 pub(crate) fn global_declared_accessor_unreplaced(m: &Model, t: Tok, a: Atom) -> bool {
     use perry_hir::realm_manifest::RealmOwnValue;
-    if m.unit_mode || m.unseen_module_runs || m.is_private_atom(a) || !global_object(m, t) {
+    if m.unseen_module_runs || m.is_private_atom(a) || !global_object(m, t) {
         return false;
     }
     let name = m.atoms[a as usize].as_str();
@@ -137,7 +137,7 @@ pub(crate) fn global_declared_accessor_unreplaced(m: &Model, t: Tok, a: Atom) ->
 /// holding the realm or interpreted code may add the key: refused.
 /// 10.1.8.1 OrdinaryGet: `undefined`. Whole-program solves only.
 pub(crate) fn builtin_value_absent(m: &Model, t: Tok, a: Atom) -> bool {
-    if m.unit_mode || m.unseen_builtin_writer() || m.is_private_atom(a) {
+    if m.unseen_builtin_writer() || m.is_private_atom(a) {
         return false;
     }
     let name = m.atoms[a as usize].as_str();
@@ -160,7 +160,7 @@ pub(crate) fn builtin_value_absent(m: &Model, t: Tok, a: Atom) -> bool {
 /// refuses any store that reaches the key on the token. Unknown code
 /// holding the realm and interpreted code refuse.
 pub(crate) fn builtin_fn_own_length(m: &Model, t: Tok, a: Atom) -> bool {
-    if m.unit_mode || m.unseen_builtin_writer() || m.is_private_atom(a) {
+    if m.unseen_builtin_writer() || m.is_private_atom(a) {
         return false;
     }
     let name = m.atoms[a as usize].as_str();
@@ -197,7 +197,7 @@ pub(crate) fn builtin_fn_own_length(m: &Model, t: Tok, a: Atom) -> bool {
 /// prototype is written under `a`. Unknown code holding the realm and
 /// interpreted code refuse.
 pub(crate) fn builtin_fn_proto_method(m: &Model, t: Tok, a: Atom) -> bool {
-    if m.unit_mode || m.unseen_builtin_writer() || m.is_private_atom(a) {
+    if m.unseen_builtin_writer() || m.is_private_atom(a) {
         return false;
     }
     let name = m.atoms[a as usize].as_str();
@@ -229,7 +229,7 @@ pub(crate) fn builtin_fn_proto_method(m: &Model, t: Tok, a: Atom) -> bool {
 /// (an own key, a touched value, unknown code holding the realm,
 /// interpreted code).
 pub(crate) fn program_fn_chain_member(m: &Model, t: Tok, a: Atom) -> Option<bool> {
-    if m.unit_mode || m.unseen_builtin_writer() || m.is_private_atom(a) {
+    if m.unseen_builtin_writer() || m.is_private_atom(a) {
         return None;
     }
     let root = bound_root(m, t);
@@ -276,7 +276,7 @@ pub(crate) fn program_fn_chain_member(m: &Model, t: Tok, a: Atom) -> Option<bool
 /// written under `a` (`object_proto_unwritten`, `builtin_protos_unwritten`).
 /// Unknown code holding the realm and interpreted code refuse.
 pub(crate) fn fn_object_proto_member(m: &Model, t: Tok, a: Atom) -> bool {
-    if m.unit_mode || m.unseen_builtin_writer() || m.is_private_atom(a) {
+    if m.unseen_builtin_writer() || m.is_private_atom(a) {
         return false;
     }
     let name = m.atoms[a as usize].as_str();

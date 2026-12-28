@@ -14,7 +14,7 @@ mod trace;
 
 pub(crate) use capture::{Capture, recorded};
 pub(crate) use census::BirthCensus;
-pub(crate) use collect::{collect, why_json};
+pub(crate) use collect::collect;
 pub(crate) use keyread::keyread;
 pub use keysnap::KeySnap;
 pub(crate) use keysnap::keysnap_plan;

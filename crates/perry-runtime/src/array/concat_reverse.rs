@@ -43,7 +43,8 @@ pub extern "C" fn js_array_concat(
     let kind = unsafe { crate::value::addr_class::try_read_tracked_gc_header(src as usize) }
         .map(|header| unsafe { header.as_ref().obj_type });
     if kind == Some(crate::gc::GC_TYPE_SET) && crate::set::is_registered_set(src as usize) {
-        let arr = crate::set::js_set_to_array(src as *const crate::set::SetHeader);
+        let arr =
+            crate::collection_hook_slots::js_set_to_array(src as *const crate::set::SetHeader);
         return js_array_concat(dest, arr);
     }
     // Same treatment for Maps — `[...map]` materializes [key, value]
@@ -53,7 +54,7 @@ pub extern "C" fn js_array_concat(
     // companion `Array.from(map)` path goes through `js_array_clone`
     // which already has the matching Map arm.
     if kind == Some(crate::gc::GC_TYPE_MAP) && crate::map::is_registered_map(src as usize) {
-        let arr = crate::map::js_map_entries(src as *const crate::map::MapHeader);
+        let arr = crate::collection_hook_slots::js_map_entries(src as *const crate::map::MapHeader);
         return js_array_concat(dest, arr);
     }
     // Issue #578: typed-array source — materialize through the per-kind

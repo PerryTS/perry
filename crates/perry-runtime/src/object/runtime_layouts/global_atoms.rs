@@ -9,7 +9,7 @@ use super::*;
 
 macro_rules! global_atom {
     ($string:ident, $atom:ident, $name:literal, $image_export:literal, $atom_export:literal) => {
-        #[used(linker)]
+        #[cfg_attr(not(target_family = "wasm"), used(linker))]
         #[cfg_attr(
             target_vendor = "apple",
             unsafe(link_section = "__TEXT,__perry_strings")
@@ -22,11 +22,10 @@ macro_rules! global_atom {
         #[unsafe(export_name = $image_export)]
         static $string: ImageString<{ $name.len() + 1 }> =
             image_bytes(concat!($name, "\0").as_bytes());
-        wasm_string_image!($string);
         // Not in the atom section: the static seed never walks it. The
         // GLOBAL_OBJECT layout index (compile-time placed) is where the
         // agent's atom table finds it (`builtin_global_atom` at a miss).
-        #[used(linker)]
+        #[cfg_attr(not(target_family = "wasm"), used(linker))]
         #[unsafe(export_name = $atom_export)]
         pub(crate) static $atom: StaticAtom = StaticAtom {
             hash: atom_hash($name.as_bytes()),

@@ -20,9 +20,8 @@
 //! the rule applied to the source's values there (`Cons::JsonCopy`, per
 //! arriving value: monotone). The source's values under keys no store
 //! named (`field_any`, shaped computed stores) go to the copy's any-key
-//! node. A value whose own properties the model does not hold (⊤, a
-//! marker, a Proxy, an opaque builtin object, an escaped object's unknown
-//! writes) has unknown content: the site's any-JSON value (the tree
+//! node. A Proxy, an opaque builtin object, TOP or an escaped object with unknown
+//! writes has unknown content: the any-JSON value (the tree
 //! `gen/glue.rs` `json_value` makes for a text of unknown origin).
 //! No positions: this is not the JSON position model (`json_pos`).
 use super::*;
@@ -80,7 +79,6 @@ impl Model {
         }
         for &t in toks {
             let unknown = t == TOP
-                || self.is_marker(t)
                 || matches!(self.toks[t as usize], TokKind::Proxy(_))
                 || !self.own_props_modelled(t);
             if unknown {

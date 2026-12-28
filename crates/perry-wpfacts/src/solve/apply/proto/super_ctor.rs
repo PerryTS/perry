@@ -146,7 +146,6 @@ impl Model {
                         // construction, whose prototype chain is NewTarget's.
                         TokKind::BuiltinFn(Native::Member { identity, .. })
                             if origin != TOP
-                                && !self.unit_mode
                                 && builtins::declared_super_construct(identity).is_some() =>
                         {
                             let e = builtins::declared_super_construct(identity).expect("guarded");
