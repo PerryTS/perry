@@ -137,6 +137,7 @@ fn a_repeated_read_keeps_its_value_only_where_no_store_can_reach_the_row() {
         "s ^= row[j]; s ^= row[j];",
         "s += row[j]; if (j > 2) s += 1; s += row[j];",
         "s ^= row[j]; bytes[j] = 1; s ^= row[j];",
+        "s += Math.abs(row[j]); if (j > 2 && other.on) s = other.f; s -= row[j] * 2;",
         "cx[row[j]] = cy[row[j]]; cy[row[j]] = cx[row[j]];",
     ] {
         assert!(kept_reads(body) > 0, "{body}");
@@ -150,6 +151,7 @@ fn a_repeated_read_keeps_its_value_only_where_no_store_can_reach_the_row() {
         "s ^= row[j]; switch (j) { case 3: row[j] = 2.5; } s ^= row[j];",
         "s ^= row[j]; j > 2 && (row[j] = 2.5); s ^= row[j];",
         "s ^= row[j]; if (j > 2) row[j]++; s ^= row[j];",
+        "s ^= row[j]; if (j > 2) row.pop(); s ^= row[j];",
     ] {
         assert_eq!(kept_reads(body), 0, "{body}");
     }

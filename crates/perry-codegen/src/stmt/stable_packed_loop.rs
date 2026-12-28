@@ -267,52 +267,77 @@ fn body_target_read_count(body: &[Stmt], array_id: u32, counter_id: u32) -> usiz
         .sum()
 }
 
-/// Whether `expr` can write the cached Array without a runtime call. A call
-/// dirties the proof and with it the cached value; an inline store does not,
-/// and only a receiver proven a TypedArray cannot be the Array itself.
-fn expr_blocks_repeated_read_cache(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
-    if matches!(
-        expr,
-        Expr::PropertySet { .. }
-            | Expr::PropertyUpdate { .. }
-            | Expr::SuperPropertySet { .. }
-            | Expr::ObjectSuperPropertySet { .. }
-            | Expr::ObjectAssign { .. }
-            | Expr::ObjectDefineProperty(..)
-            | Expr::ObjectDefineProperties(..)
-            | Expr::ObjectSetPrototypeOf(..)
-            | Expr::ArrayPush { .. }
-            | Expr::ArrayPushSpread { .. }
-            | Expr::ArrayPop(..)
-            | Expr::ArrayShift(..)
-            | Expr::ArrayUnshift { .. }
-            | Expr::ArraySplice { .. }
-            | Expr::ArraySort { .. }
-            | Expr::ArrayReverseValue { .. }
-            | Expr::ArrayCopyWithin { .. }
-            | Expr::ArrayCopyWithinValue { .. }
-    ) {
-        return true;
-    }
-    let stored_into = match expr {
-        Expr::IndexSet { object, .. } | Expr::IndexUpdate { object, .. } => Some(object),
-        Expr::PutValueSet { target, .. } => Some(target),
-        _ => None,
+/// Whether nothing in `expr` can write the cached Array without a runtime call.
+/// A call dirties the proof and with it the cached value; an inline store does
+/// not. An expression absent from this list counts as such a store.
+fn expr_keeps_repeated_read_cache(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
+    let harmless = match expr {
+        Expr::Closure { .. } => return true,
+        // Only a receiver proven a TypedArray cannot be the Array itself.
+        Expr::IndexSet { object, .. }
+        | Expr::IndexUpdate { object, .. }
+        | Expr::PutValueSet { target: object, .. } => {
+            crate::type_analysis::is_typed_array_expr(ctx, object)
+        }
+        // A method can be lowered inline, a function value cannot.
+        Expr::Call { callee, .. } => matches!(
+            callee.as_ref(),
+            Expr::FuncRef(_) | Expr::ExternFuncRef { .. } | Expr::LocalGet(_)
+        ),
+        Expr::Undefined
+        | Expr::Null
+        | Expr::Bool(_)
+        | Expr::Number(_)
+        | Expr::Integer(_)
+        | Expr::String(_)
+        | Expr::LocalGet(_)
+        | Expr::LocalSet(..)
+        | Expr::GlobalGet(_)
+        | Expr::FuncRef(_)
+        | Expr::ExternFuncRef { .. }
+        | Expr::Update { .. }
+        | Expr::Binary { .. }
+        | Expr::Unary { .. }
+        | Expr::Compare { .. }
+        | Expr::Logical { .. }
+        | Expr::Conditional { .. }
+        | Expr::Sequence(_)
+        | Expr::PropertyGet { .. }
+        | Expr::IndexGet { .. }
+        | Expr::RegionOut { .. }
+        | Expr::TypeOf(_)
+        | Expr::Void(_)
+        | Expr::NumberCoerce(_)
+        | Expr::StringCoerce(_)
+        | Expr::BooleanCoerce(_)
+        | Expr::NumberIsNaN(_)
+        | Expr::NumberIsFinite(_)
+        | Expr::NumberIsInteger(_)
+        | Expr::MathFloor(_)
+        | Expr::MathCeil(_)
+        | Expr::MathRound(_)
+        | Expr::MathTrunc(_)
+        | Expr::MathSign(_)
+        | Expr::MathAbs(_)
+        | Expr::MathSqrt(_)
+        | Expr::MathPow(..)
+        | Expr::MathMin(_)
+        | Expr::MathMax(_)
+        | Expr::MathImul(..)
+        | Expr::MathFround(_) => true,
+        _ => false,
     };
-    if stored_into.is_some_and(|object| !crate::type_analysis::is_typed_array_expr(ctx, object)) {
-        return true;
-    }
-    if matches!(expr, Expr::Closure { .. }) {
-        return false;
-    }
-    perry_hir::walker::any_expr_child(expr, |child| expr_blocks_repeated_read_cache(ctx, child))
+    harmless
+        && perry_hir::walker::all_expr_children(expr, |child| {
+            expr_keeps_repeated_read_cache(ctx, child)
+        })
 }
 
-/// Whether any body statement, at any depth, can directly invalidate the cache.
-fn body_blocks_repeated_read_cache(ctx: &FnCtx<'_>, body: &[Stmt]) -> bool {
-    body.iter().any(|stmt| {
+/// The same for every statement of the body, at any depth.
+fn body_keeps_repeated_read_cache(ctx: &FnCtx<'_>, body: &[Stmt]) -> bool {
+    !body.iter().any(|stmt| {
         perry_hir::walker::stmt_any_expr(stmt, &mut |expr| {
-            expr_blocks_repeated_read_cache(ctx, expr)
+            !expr_keeps_repeated_read_cache(ctx, expr)
         })
     })
 }
@@ -556,7 +581,7 @@ fn match_candidate(
     // The admission of the columns proves every store of the body a TypedArray's.
     let cache_repeated_index_reads = nested_requires_access_revalidation
         && body_target_read_count(body, array_id, counter_id) > 1
-        && (typed_array_columns.is_some() || !body_blocks_repeated_read_cache(ctx, body));
+        && (typed_array_columns.is_some() || body_keeps_repeated_read_cache(ctx, body));
     Some(Candidate {
         counter_id,
         array_id,
