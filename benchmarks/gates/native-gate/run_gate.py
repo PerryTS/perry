@@ -32,7 +32,7 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 C_SRC = os.path.join(HERE, "kernels.c")
 TS_SRC = os.path.join(HERE, "kernels.ts")
 RUST_SRC = os.path.join(HERE, "kernels.rs")

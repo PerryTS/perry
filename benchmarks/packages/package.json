@@ -8,7 +8,6 @@
     "commander": "15.0.0",
     "date-fns": "4.4.0",
     "dayjs": "1.11.23",
-    "decimal.js": "10.6.0",
     "fastify": "5.12.10",
     "jsonwebtoken": "9.0.3",
     "lru-cache": "11.5.3",
