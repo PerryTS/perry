@@ -451,11 +451,8 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
     let actual_fields = keys_len;
     let use_pretty = !indent.is_empty();
     let inner_depth = depth + 1;
-    // A function replacer only sees own ENUMERABLE keys (EnumerableOwnProperty
-    // Names); gated for the common no-descriptor case.
-    // A per-object attribute (a builtin accessor installs no process gate)
-    // must filter too: an accessor key's slot holds its accessor pair
-    // (`accessor_pair.rs`), never a value to serialize.
+    // Only own ENUMERABLE keys are serialized. SerializeJSONObject takes the keys
+    // once, so hiding one later does not count.
     let filter_non_enum =
         crate::object::key_attrs::object_summary(ptr as *const crate::ObjectHeader)
             & crate::object::key_attrs::SUMMARY_KEY_BITS
@@ -481,6 +478,11 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
             member_scope.root_nanbox_f64(nanbox_string_f64(fallback_ptr))
         });
         let obj = obj_root.get_raw_const_ptr::<crate::ObjectHeader>();
+        // An accessor key's slot holds its accessor pair (`accessor_pair.rs`),
+        // never a value. Asked per member: user code can give a later one a getter.
+        let has_key_attrs = crate::object::key_attrs::object_summary(obj)
+            & crate::object::key_attrs::SUMMARY_KEY_BITS
+            != 0;
         let keys_elements = keys_root
             .with_const_ptr::<crate::ArrayHeader, _>(|keys_root_ptr| {
                 crate::object::keys_array_dense_slots(keys_root_ptr)
@@ -572,7 +574,7 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         } else {
             f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, at).bits())
         };
-        if filter_non_enum && f < keys_len {
+        if has_key_attrs && f < keys_len {
             if let Some(gv) = crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64()) {
                 field_val = gv;
             }
@@ -587,8 +589,8 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         );
         let replaced_bits = replaced.to_bits();
 
-        // Omit the property if the replacer returns undefined or a function.
-        if replaced_bits == TAG_UNDEFINED || is_closure_value(replaced_bits) {
+        // Omit the property if the replacer returns a value without a JSON text.
+        if !serializable_member(replaced) {
             continue;
         }
 
@@ -1153,10 +1155,8 @@ pub(crate) unsafe fn stringify_object_pretty(
     // Iterate keys_len, not min(...): ≥9-field objects keep overflow values in
     // OVERFLOW_FIELDS (see the function-replacer walk above / plain #307 fix).
     let actual_fields = keys_len;
-    // Only own ENUMERABLE keys are serialized (gated for the common case).
-    // A per-object attribute (a builtin accessor installs no process gate)
-    // must filter too: an accessor key's slot holds its accessor pair
-    // (`accessor_pair.rs`), never a value to serialize.
+    // Only own ENUMERABLE keys are serialized. SerializeJSONObject takes the keys
+    // once, so hiding one later does not count.
     let filter_non_enum =
         crate::object::key_attrs::object_summary(ptr as *const crate::ObjectHeader)
             & crate::object::key_attrs::SUMMARY_KEY_BITS
@@ -1175,6 +1175,11 @@ pub(crate) unsafe fn stringify_object_pretty(
     for j in 0..actual_fields {
         let f = key_order.as_ref().map_or(j, |order| order[j as usize]);
         let obj = obj_root.get_raw_const_ptr::<crate::ObjectHeader>();
+        // An accessor key's slot holds its accessor pair (`accessor_pair.rs`),
+        // never a value. Asked per member: user code can give a later one a getter.
+        let has_key_attrs = crate::object::key_attrs::object_summary(obj)
+            & crate::object::key_attrs::SUMMARY_KEY_BITS
+            != 0;
         let keys_elements = keys_root
             .with_const_ptr::<crate::ArrayHeader, _>(|keys_root_ptr| {
                 crate::object::keys_array_dense_slots(keys_root_ptr)
@@ -1239,7 +1244,7 @@ pub(crate) unsafe fn stringify_object_pretty(
             f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, at).bits())
         };
         // Own accessor properties: serialize the getter's return value.
-        if filter_non_enum && f < keys_len {
+        if has_key_attrs && f < keys_len {
             if let Some(gv) = crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64()) {
                 field_val = gv;
             }
@@ -1253,11 +1258,7 @@ pub(crate) unsafe fn stringify_object_pretty(
         let field_val = match apply_to_json_lookup(field_val) {
             ToJson::Called(v) | ToJson::Absent(v) => v,
         };
-        let field_bits = field_val.to_bits();
-        if field_bits == TAG_UNDEFINED
-            || is_closure_value(field_bits)
-            || super::stringify::is_symbol_value(field_bits)
-        {
+        if !serializable_member(field_val) {
             continue;
         }
         let key_name: Vec<u8> = if f < keys_len {
@@ -1361,11 +1362,7 @@ unsafe fn stringify_elements_backed_pretty(
                 )
             });
         }
-        let bits = value.to_bits();
-        if bits == TAG_UNDEFINED
-            || is_closure_value(bits)
-            || super::stringify::is_symbol_value(bits)
-        {
+        if !serializable_member(value) {
             continue;
         }
         let _value_h = iter_scope.root_nanbox_f64(value);
@@ -1385,7 +1382,7 @@ unsafe fn stringify_elements_backed_pretty(
             None => stringify_value_pretty(value, TYPE_UNKNOWN, buf, indent, inner_depth),
             Some(r) => {
                 if !write_replaced_scalar(buf, value) {
-                    let inner_ptr = extract_pointer(bits).unwrap();
+                    let inner_ptr = extract_pointer(value.to_bits()).unwrap();
                     r.with_const_ptr(|replacer| {
                         dispatch_pointer_with_replacer(
                             inner_ptr,
@@ -1509,6 +1506,7 @@ pub(crate) unsafe fn stringify_array_pretty(
 #[path = "replacer/property_list.rs"]
 mod property_list;
 pub(crate) use property_list::extract_string_array;
+pub(super) use property_list::serializable_member;
 #[cfg(test)]
 pub(crate) use property_list::stringify_object_with_array_replacer;
 pub(crate) use property_list::stringify_value_with_array_replacer;

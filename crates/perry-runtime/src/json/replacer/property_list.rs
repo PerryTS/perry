@@ -112,7 +112,7 @@ pub(crate) unsafe fn stringify_object_with_array_replacer(
 
 /// A member with no JSON text: `undefined`, a function, a symbol, or a proxy
 /// that wraps a callable. Shared with the root, which serializes to `undefined`.
-pub(super) unsafe fn serializable_member(value: f64) -> bool {
+pub(in crate::json) unsafe fn serializable_member(value: f64) -> bool {
     let bits = value.to_bits();
     !(bits == TAG_UNDEFINED
         || is_closure_value(bits)

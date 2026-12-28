@@ -328,6 +328,63 @@ fn close_element(buf: &mut String, start: usize) {
     buf.push('}');
 }
 
+/// Write the heap-valued field `f` of an element, its prefix already in `buf` from
+/// `start` on. A plain object that no `toJSON` can reach is walked at once, as in
+/// the member loop of an object. For any other value SerializeJSONProperty step 2
+/// comes first, and a result without a JSON text takes the prefix out again.
+///
+/// # Safety
+/// `keys` is the template's live key list. Runs user code.
+#[inline(never)]
+unsafe fn emit_reference_field(
+    keys: *mut crate::ArrayHeader,
+    f: usize,
+    value: f64,
+    start: usize,
+    buf: &mut String,
+    depth: u32,
+) {
+    let mut proof = false;
+    if let Some((ptr, member)) =
+        super::stringify_tojson_probe::plain_object_member(value.to_bits(), &mut proof)
+    {
+        super::stringify_object::stringify_object_walk(
+            ptr,
+            buf,
+            depth,
+            true,
+            Some(member),
+            &mut proof,
+        );
+        return;
+    }
+    set_to_json_key_for_template_field(keys, f);
+    let Some(value) = super::stringify_object::resolve_member(value) else {
+        buf.truncate(start);
+        return;
+    };
+    stringify_value_depth(value, TYPE_UNKNOWN, buf, depth);
+    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+    super::TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
+}
+
+/// The field at position `at` of the element, which user code gave another shape:
+/// what its getter returns when it has one now, else `bits`, the slot.
+///
+/// # Safety
+/// `elem` roots a live object with a key at `at`. Runs user code.
+#[cold]
+#[inline(never)]
+unsafe fn field_or_getter(elem: &crate::gc::RuntimeHandle<'_>, at: usize, bits: u64) -> u64 {
+    let key = elem.with_const_ptr(|obj: *const crate::ObjectHeader| {
+        (crate::object::key_attrs::object_summary(obj) & crate::object::key_attrs::SUMMARY_ACCESSOR
+            != 0)
+            .then(|| f64::from_bits(crate::object::object_keys(obj).get(at as u32).bits()))
+    });
+    key.and_then(|key| elem.with_const_ptr(|obj| crate::object::json_object_getter_value(obj, key)))
+        .map_or(bits, f64::to_bits)
+}
+
 /// Fast emission path for an object element that matches the cached shape
 /// template. Returns `true` when the element was emitted via the template;
 /// `false` when the element diverges (different shape, skippable field, or
@@ -486,46 +543,26 @@ pub(crate) unsafe fn try_emit_shape_element(
     };
     let mut moved = None;
 
+    // Whether the element has another shape than it had: user code gave a member
+    // a getter, or deleted or added one. With the same shape every position holds.
+    let shape_now =
+        || elem_handle.with_const_ptr(|obj: *const crate::ObjectHeader| (*obj).shape_word());
+    let mut reshaped = false;
+
     // Where the element starts. The first prefix opens the object, and each
     // other one starts with a comma, so a first member that is left out leaves
     // a comma here (`close_element`).
     let save_pos = buf.len();
-    // A heap-valued field, its prefix already written from `start` on. A plain
-    // object that no `toJSON` can reach is walked at once, as in the member
-    // loop of an object. For any other value SerializeJSONProperty step 2 comes
-    // first, and a result without a JSON text takes the prefix out again.
-    let emit_reference = |f: usize, field_val: f64, start: usize, buf: &mut String| {
-        let mut proof = false;
-        if let Some((ptr, member)) =
-            super::stringify_tojson_probe::plain_object_member(field_val.to_bits(), &mut proof)
-        {
-            super::stringify_object::stringify_object_walk(
-                ptr,
-                buf,
-                depth + 1,
-                true,
-                Some(member),
-                &mut proof,
-            );
-            return;
+    // The shape before the first field that can run user code, or 0.
+    let first_shape = std::cell::Cell::new(0);
+    let before_call = || {
+        if first_shape.get() == 0 {
+            first_shape.set(shape_now());
+            // The element had a shape record on entry, and no layout id is 0.
+            debug_assert_ne!(first_shape.get(), 0);
         }
-        set_to_json_key_for_template_field(cur_keys(), f);
-        let value = match super::stringify_object::member_to_json(field_val) {
-            ToJson::Called(result) => {
-                let bits = result.to_bits();
-                if bits == TAG_UNDEFINED || is_closure_value(bits) || is_symbol_value(bits) {
-                    buf.truncate(start);
-                    return;
-                }
-                arm_to_json_result_guard(result);
-                result
-            }
-            ToJson::Absent(live) => live,
-        };
-        stringify_value_depth(value, TYPE_UNKNOWN, buf, depth + 1);
-        SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-        super::TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
     };
+    let reshaped_now = || shape_now() != first_shape.get();
 
     // Primitive-only fast path (common case for JSON.parse output): skip
     // the undefined/closure pre-scan and trust that the sampled element 0
@@ -539,7 +576,11 @@ pub(crate) unsafe fn try_emit_shape_element(
             let Some(at) = position(f, moved) else {
                 continue;
             };
-            let fb = field_bits_at(at);
+            let mut fb = field_bits_at(at);
+            if reshaped {
+                fb = field_or_getter(&elem_handle, at, fb);
+                moved = moved_now();
+            }
             let field_val = f64::from_bits(fb);
             // UNDEFINED desyncs comma placement → roll back and let the
             // slow object path emit this element correctly.
@@ -568,7 +609,6 @@ pub(crate) unsafe fn try_emit_shape_element(
                 buf.truncate(save_pos);
                 return false;
             }
-            let start = buf.len();
             buf.push_str(&prefixes[f]);
             let vtag = fb & 0xFFFF_0000_0000_0000;
             if fb == TAG_NULL {
@@ -592,23 +632,32 @@ pub(crate) unsafe fn try_emit_shape_element(
                     buf.push_str("null");
                 }
             } else if crate::value::is_reference_bits(vtag) {
-                emit_reference(f, field_val, start, buf);
+                before_call();
+                let start = buf.len() - prefixes[f].len();
+                emit_reference_field(cur_keys(), f, field_val, start, buf, depth + 1);
                 called_out = true;
-                moved = moved_now();
+                reshaped = reshaped_now();
+                moved = if reshaped { moved_now() } else { None };
             } else {
                 // A BigInt field reaches `serialize_bigint` via `write_number`,
                 // which reads the pending `toJSON` key — record it first (#5909).
                 if vtag == BIGINT_TAG {
+                    before_call();
                     set_to_json_key_for_template_field(cur_keys(), f);
                     called_out = true;
                 }
                 write_number(buf, field_val);
                 if vtag == BIGINT_TAG {
-                    moved = moved_now();
+                    reshaped = reshaped_now();
+                    moved = if reshaped { moved_now() } else { None };
                 }
             }
         }
-        close_element(buf, save_pos);
+        if called_out {
+            close_element(buf, save_pos);
+        } else {
+            buf.push('}');
+        }
         // No callback ran, so the stringify-wide proof still holds for the
         // next element.
         *data_record_global_proof = !called_out;
@@ -657,14 +706,23 @@ pub(crate) unsafe fn try_emit_shape_element(
         }
         moved = moved_now();
     }
+    // The lookup of the element's own `toJSON` ran no user code: an element with a
+    // getter is declined above, and one with a function by the pre-scan.
+    let mut called_out = false;
     for f in 0..shape_fields as usize {
         let Some(at) = position(f, moved) else {
             continue;
         };
-        let fb = field_bits_at(at);
+        let mut fb = field_bits_at(at);
+        if reshaped {
+            fb = field_or_getter(&elem_handle, at, fb);
+            moved = moved_now();
+        }
+        if called_out && (fb == TAG_UNDEFINED || is_closure_value(fb) || is_symbol_value(fb)) {
+            continue;
+        }
         let field_val = f64::from_bits(fb);
         let vtag = fb & 0xFFFF_0000_0000_0000;
-        let start = buf.len();
         buf.push_str(&prefixes[f]);
         if fb == TAG_NULL {
             buf.push_str("null");
@@ -687,21 +745,32 @@ pub(crate) unsafe fn try_emit_shape_element(
                 buf.push_str("null");
             }
         } else if crate::value::is_reference_bits(vtag) {
-            emit_reference(f, field_val, start, buf);
-            moved = moved_now();
+            before_call();
+            let start = buf.len() - prefixes[f].len();
+            emit_reference_field(cur_keys(), f, field_val, start, buf, depth + 1);
+            called_out = true;
+            reshaped = reshaped_now();
+            moved = if reshaped { moved_now() } else { None };
         } else {
             // A BigInt field reaches `serialize_bigint` via `write_number`,
             // which reads the pending `toJSON` key — record it first (#5909).
             if vtag == BIGINT_TAG {
+                before_call();
                 set_to_json_key_for_template_field(cur_keys(), f);
+                called_out = true;
             }
             write_number(buf, field_val);
             if vtag == BIGINT_TAG {
-                moved = moved_now();
+                reshaped = reshaped_now();
+                moved = if reshaped { moved_now() } else { None };
             }
         }
     }
-    close_element(buf, save_pos);
+    if called_out {
+        close_element(buf, save_pos);
+    } else {
+        buf.push('}');
+    }
     true
 }
 
