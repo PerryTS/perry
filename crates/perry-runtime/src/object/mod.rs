@@ -477,7 +477,7 @@ pub(crate) use descriptor_state::{
     mark_all_keys, object_has_descriptors, object_proto_may_intercept_key,
     own_descriptors_skip_key, owner_has_property_descriptors, owner_may_have_descriptor_entries,
     plain_custom_prototype_may_intercept, plain_data_write_may_intercept,
-    reflect_getter_closure_bits, set_accessor_descriptor, set_accessor_descriptor_bytes,
+    reflect_getter, set_accessor_descriptor, set_accessor_descriptor_bytes,
     set_builtin_accessor_descriptor, set_builtin_property_attrs, set_property_attrs,
     set_property_attrs_bytes,
 };
