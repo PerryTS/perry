@@ -873,8 +873,6 @@ pub struct LoweringContext {
     /// `Expr::WeakRefDeref`). Pragmatic tracking — populated when lowering
     /// `let/const x = new WeakRef(...)`. Cleared on scope exit.
     pub(crate) weakref_locals: HashSet<String>,
-    /// The names the module only gives a `new Map` to, a hint for its loops.
-    pub(crate) map_names: super::pre_scan::MapNames,
     /// Local names whose value is a `FinalizationRegistry` instance (so
     /// `x.register(...)` / `x.unregister(...)` route to the dedicated HIR variants).
     pub(crate) finreg_locals: HashSet<String>,
@@ -965,6 +963,12 @@ pub struct LoweringContext {
     /// was silent — a plain `const a = { v: 42 }; a.v` read `undefined` merely
     /// because some never-called function elsewhere also named a proxy `a`.
     pub(crate) proxy_local_ids: HashSet<LocalId>,
+    /// Locals whose initializer is `new Map(..)`, with the `Map` type it
+    /// names. No type of the local (see `for_head::new_map_type`): only a
+    /// loop, which asks the value itself, reads it.
+    pub(crate) new_map_locals: HashMap<LocalId, Type>,
+    /// The same for instance fields, by class and field name.
+    pub(crate) new_map_fields: HashMap<(String, String), Type>,
     /// #809: locals whose initializer is an object literal or
     /// `Object.create(...)` — i.e. provably a plain object, never a Date.
     /// Consulted by `static_receiver_class` so `obj.toJSON()` /

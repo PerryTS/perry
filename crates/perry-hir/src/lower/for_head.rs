@@ -351,10 +351,60 @@ pub(crate) fn resolve_for_of_iterable_type(
     subject: &ast::Expr,
 ) -> Option<Type> {
     match declared_iterable_type(ctx, subject) {
-        // Every loop over a source typed Map asks the value at its entry, so a
-        // name the module only gives a `new Map` to may stand for the type.
-        known @ (None | Some(Type::Any)) => ctx.map_names.type_of(subject).or(known),
+        None | Some(Type::Any) => new_map_source(ctx, subject).cloned(),
         known => known,
+    }
+}
+
+/// The `Map` type `new Map(..)` names. `new Map` reads the live global and may
+/// construct anything (#11869), so this types no binding: it tells a loop which
+/// walk to try, and the loop asks the value at entry (`collection_walk`).
+pub(crate) fn new_map_type(ctx: &LoweringContext, init: &ast::Expr) -> Option<Type> {
+    let ast::Expr::New(new_expr) = init else {
+        return None;
+    };
+    let ast::Expr::Ident(callee) = new_expr.callee.as_ref() else {
+        return None;
+    };
+    if callee.sym.as_ref() != "Map"
+        || ctx.classes_index.contains_key("Map")
+        || ctx.shadows_unqualified_global("Map")
+        || crate::lower::constructs_written_global(ctx, new_expr)
+    {
+        return None;
+    }
+    let of = new_expr.type_args.iter().flat_map(|args| &args.params);
+    Some(Type::Generic {
+        base: "Map".to_string(),
+        type_args: of
+            .map(|t| crate::lower_types::extract_ts_type_with_ctx(t, Some(ctx)))
+            .collect(),
+    })
+}
+
+/// The type of the `new Map(..)` that `subject`, a local or an instance field
+/// of no known type, was initialized with.
+fn new_map_source<'a>(ctx: &'a LoweringContext, subject: &ast::Expr) -> Option<&'a Type> {
+    match subject {
+        ast::Expr::Ident(ident) => ctx
+            .new_map_locals
+            .get(&ctx.lookup_local(ident.sym.as_ref())?),
+        ast::Expr::Member(member) => {
+            let field = match &member.prop {
+                ast::MemberProp::Ident(field) => field.sym.to_string(),
+                ast::MemberProp::PrivateName(field) => format!("#{}", field.name),
+                ast::MemberProp::Computed(_) => return None,
+            };
+            let class = match member.obj.as_ref() {
+                ast::Expr::This(_) => ctx.current_class.clone()?,
+                object => match crate::lower_types::infer_type_from_expr(object, ctx) {
+                    Type::Named(class) => class,
+                    _ => return None,
+                },
+            };
+            ctx.new_map_fields.get(&(class, field))
+        }
+        _ => None,
     }
 }
 

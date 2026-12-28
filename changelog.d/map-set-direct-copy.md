@@ -1,0 +1,1 @@
+- `new Map(map)` and `new Set(set)` copy the entries and their index at once instead of one insert per entry: more than 6 times faster for 6 entries and more than 28 times for 60, when none was deleted from the source.

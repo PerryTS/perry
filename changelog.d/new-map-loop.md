@@ -1,0 +1,1 @@
+- `for (… of m)` over a `const m = new Map(…)` without a type annotation is as fast as over an annotated one (about 14 times faster): the loop walks the entries and makes no iterator results.

@@ -854,7 +854,6 @@ pub fn lower_module_full_with_class_ids(
     // method-call lowering (`x.deref()`, `x.register(...)`, `x.unregister(...)`) can
     // route via the dedicated HIR variants without relying on type inference.
     pre_scan_weakref_locals(ast_module, &mut ctx);
-    pre_scan_map_names(ast_module, &mut ctx);
 
     // Pre-scan for mixin functions: a function whose body is exactly
     // `return class extends <param> { ... };`. Lets `const Mixed = MixinFn(SomeClass)`
@@ -1159,6 +1158,7 @@ pub fn lower_module_full_with_class_ids(
                         if ctx.proxy_locals.contains(&name) && decl_init_is_proxy_new(decl) {
                             ctx.register_proxy_local(pre_id);
                         }
+                        ctx.note_new_map_local(pre_id, decl.init.as_deref());
                         ctx.pre_registered_module_vars.insert(name);
                         if var_decl.kind == ast::VarDeclKind::Var {
                             // A nested `var` of the name writes this binding

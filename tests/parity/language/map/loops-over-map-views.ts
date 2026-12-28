@@ -140,6 +140,43 @@ for (const bad of [undefined, 5, {}] as any[]) {
   }
 }
 
+// Without an annotation: a view of the Map's own, of a subclass, in a field.
+const bareOwn = new Map([[1, 2]]);
+Object.assign(bareOwn, { keys: () => ["bare own"], values: () => ["bare value"] });
+for (const k of bareOwn.keys()) console.log(k);
+for (const v of bareOwn.values()) console.log(v);
+let later2 = new Map<any, any>([["first", 1]]);
+const viewKeys = () => {
+  let out = "";
+  for (const k of later2.keys()) out += k + ";";
+  for (const [k, v] of later2.entries()) out += k + v + ";";
+  return out;
+};
+console.log(viewKeys());
+later2 = counted;
+console.log(viewKeys());
+class Fields {
+  open = new Map<string, number>([["o", 1]]);
+  #shut = new Map<string, number>([["s", 2]]);
+  swap(m: any) {
+    this.open = m;
+    this.#shut = m;
+  }
+  read() {
+    let out = "";
+    for (const k of this.open.keys()) out += k + ";";
+    for (const k of this.#shut.keys()) out += k + ";";
+    for (const [k, v] of this.#shut) out += k + v + ";";
+    return out;
+  }
+}
+const fields = new Fields();
+console.log(fields.read());
+fields.swap(counted);
+console.log(fields.read());
+fields.swap({ keys: () => "xy", *[Symbol.iterator]() { yield ["z", 0]; } });
+console.log(fields.read());
+
 const caught: Array<() => string> = [];
 for (const [k, v] of new Map([["p", 1], ["q", 2]])) caught.push(() => k + v);
 console.log(caught.map((f) => f()).join());
