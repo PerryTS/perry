@@ -1,0 +1,1 @@
+- perf: `for...of` over a `Map` or a `Set` steps the collection directly, without an iterator object, when the source has no declared type too, and a loop over `entries()`, `keys()` or `values()` steps the iterator that the call returns in place; a head that takes an entry apart, such as `[k, v]`, also makes no pair array

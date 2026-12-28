@@ -733,8 +733,8 @@ fn array_stack_record_fuses_only_the_generated_next_value() {
         .count();
     assert_eq!(
         calls,
-        consumers * 3,
-        "next, the array arm's Get and finish share the record ABI; entry already captured the method"
+        consumers * 4,
+        "next, a collection's slow step, the array arm's Get and finish share the record ABI; entry already captured the method"
     );
     crate::testing::verify_ir(&ll, "fused_array_stack_record").unwrap();
 }

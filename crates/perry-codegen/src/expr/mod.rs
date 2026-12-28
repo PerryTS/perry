@@ -1230,6 +1230,8 @@ pub(crate) struct FnCtx<'a> {
     /// Entry-proved source, scoped to the existing length-property lowering.
     pub array_record_length_local: Option<u32>,
     pub array_stack_records: std::collections::HashMap<u32, crate::array_record_stack::Record>,
+    /// The for-of loop being lowered, if it may walk a `Map` or a `Set`.
+    pub(crate) collection_loop: Option<crate::collection_record::CollectionLoop>,
     pub pending_declares: Vec<(String, crate::types::LlvmType, Vec<crate::types::LlvmType>)>,
 
     /// LocalIds that are provably integer-valued — i.e., initialized from
@@ -3603,8 +3605,6 @@ mod await_site;
 pub(crate) mod booleans;
 #[cfg(test)]
 mod const_read_binding_tests;
-#[cfg(test)]
-mod packed_loop_sum_tests;
 pub(crate) mod exact_local;
 pub(crate) mod fixed_owner;
 pub(crate) mod heal_holder;
@@ -3629,6 +3629,8 @@ pub(crate) mod masked_window;
 #[cfg(test)]
 mod null_default_numeric_add_tests;
 pub(crate) mod number_shadow;
+#[cfg(test)]
+mod packed_loop_sum_tests;
 pub(crate) mod string_length;
 pub(crate) mod string_window;
 pub(crate) mod suffix_cursor;
@@ -3660,8 +3662,8 @@ mod unary_bigint_tests;
 mod unary_bitnot_tests;
 pub(crate) use index_get::{
     affine_counter_occurrences, affine_index_fits_i64, emit_affine_index_i64_with,
-    lower_record_index, lower_record_next, numeric_index_has_integer_array_index_proof,
-    packed_f64_loop_index_parts,
+    lower_live_element, lower_record_index, lower_record_next,
+    numeric_index_has_integer_array_index_proof, packed_f64_loop_index_parts,
 };
 pub(crate) use masked_window::masked_window_fact_for_index;
 pub(crate) mod builtin_write_guard;

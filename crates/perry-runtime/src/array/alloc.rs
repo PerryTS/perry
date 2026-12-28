@@ -998,28 +998,33 @@ pub extern "C" fn js_array_alloc_literal(capacity: u32) -> *mut ArrayHeader {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_from_values(values: *const f64, n: u32) -> *mut ArrayHeader {
     let arr = js_array_alloc_literal(n);
-    if values.is_null() || n == 0 {
-        return arr;
+    if !values.is_null() && n != 0 {
+        unsafe { fill_newborn_array(arr, values, n) };
     }
-    let elems = unsafe { crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64 };
+    arr
+}
+
+/// Write the elements of `arr`, a newborn from [`js_array_alloc_literal`] of
+/// length `n`, and publish them.
+///
+/// # Safety
+/// `values` holds `n` values, and no collection ran since the birth of `arr`.
+pub(crate) unsafe fn fill_newborn_array(arr: *mut ArrayHeader, values: *const f64, n: u32) {
+    let elems = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
     // The birth row of EK §3.1: P = the leading run of non-hole values.
     let mut run = n;
     for i in 0..n as usize {
-        let v = unsafe { *values.add(i) };
+        let v = *values.add(i);
         if run == n && v.to_bits() == crate::value::TAG_HOLE {
             run = i as u32;
         }
-        let slot = unsafe { elems.add(i) };
         // GC_STORE_AUDIT(BARRIERED): newborn element stores, published below
         // by `publish_newborn_elements` (one layout decision and the newborn
         // barrier) before anything can allocate.
-        unsafe { core::ptr::write(slot, v) };
+        core::ptr::write(elems.add(i), v);
     }
-    unsafe {
-        publish_newborn_elements(arr, n as usize);
-        super::ek_set_prefix(arr, (*arr).ek_prefix, run)
-    };
-    arr
+    publish_newborn_elements(arr, n as usize);
+    super::ek_set_prefix(arr, (*arr).ek_prefix, run);
 }
 
 /// The layout and barrier of elements `0..n` of `arr`, a newborn from

@@ -7,13 +7,13 @@ use perry_hir::{CompareOp, Expr, Stmt};
 
 #[derive(Clone)]
 pub(crate) struct Record {
-    base: String,
-    fields: Vec<String>,
+    pub(crate) base: String,
+    pub(crate) fields: Vec<String>,
     source: u32,
     payload: u32,
     next: u32,
-    value: u32,
-    mode: u32,
+    pub(crate) value: u32,
+    pub(crate) mode: u32,
     fused: bool,
     /// The source holds only sync generator objects on their birth layout
     /// whose protocol is the intrinsic one (`ElisionFacts::generator_sources`):
@@ -21,6 +21,8 @@ pub(crate) struct Record {
     /// then has a seventh rooted word, the generator's home while its body
     /// runs (the payload word is clear then, as the dispatcher clears it).
     generator: bool,
+    /// `Some`: a fused loop, which steps a `Map` or a `Set` itself.
+    pub(crate) collection: Option<crate::collection_record::Slots>,
 }
 fn runtime<'a>(e: &'a Expr, method: &str) -> Option<&'a [Expr]> {
     match e {
@@ -129,12 +131,12 @@ pub(crate) fn prepare(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
         // does not declare (a region parameter: the splitter cut between the
         // declaration and its loop) keeps its own binding, and the loop takes
         // the generic entry; adopting it would read the unpublished word.
-        if !stmts[..i]
-            .iter()
-            .any(|s| matches!(s, Stmt::Let { id, .. } if id == source))
-        {
+        let Some(source_init) = stmts[..i].iter().find_map(|s| match s {
+            Stmt::Let { id, init, .. } if id == source => Some(init.as_ref()),
+            _ => None,
+        }) else {
             continue;
-        }
+        };
         let Some((payload, next, value, _state, fused)) = bound(&stmts[i + 1..], *id) else {
             continue;
         };
@@ -144,6 +146,14 @@ pub(crate) fn prepare(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
         let (base, fields) = ctx
             .func
             .alloca_entry_root_record(if generator { 7 } else { 6 });
+        let is_array = crate::expr::index_get::proven_array::receiver_is_proven_array(
+            ctx,
+            &Expr::LocalGet(*source),
+        );
+        let view = source_init.and_then(crate::view_record::View::called_by);
+        let collection = (fused && !generator && !is_array)
+            .then(|| crate::collection_record::Slots::new(ctx, view))
+            .flatten();
         let r = Record {
             base,
             fields,
@@ -154,6 +164,7 @@ pub(crate) fn prepare(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
             mode: *id,
             fused,
             generator,
+            collection,
         };
         for local in [*source, *id, payload, next, value] {
             ctx.array_stack_records.insert(local, r.clone());
@@ -243,13 +254,27 @@ pub(crate) fn write_local(ctx: &mut FnCtx<'_>, id: u32, value: &str, expr: &Expr
     if !matches!(expr, Expr::Undefined) || (id == r.payload && id != r.source) {
         ctx.block().store_volatile(DOUBLE, value, &r.fields[field]);
     }
+    // The same release ends the custody of the last entry's key and value.
+    let holds_entry = r.collection.is_some_and(|slots| slots.holds_entry);
+    if holds_entry && id == r.payload && matches!(expr, Expr::Undefined) {
+        for word in [2, 5] {
+            ctx.block().store_volatile(DOUBLE, value, &r.fields[word]);
+        }
+    }
     true
 }
-fn dispatch(ctx: &mut FnCtx<'_>, r: &Record, op: &str) -> String {
+/// Record whether the loop of `r` leaves entries in the record's words.
+pub(crate) fn mark_entry_holder(ctx: &mut FnCtx<'_>, r: &Record, holds_entry: bool) {
+    let payload = ctx.array_stack_records.get_mut(&r.payload);
+    if let Some(slots) = payload.and_then(|r| r.collection.as_mut()) {
+        slots.holds_entry = holds_entry;
+    }
+}
+pub(crate) fn dispatch(ctx: &mut FnCtx<'_>, r: &Record, op: u32) -> String {
     ctx.block().call(
         DOUBLE,
         "js_array_record_stack_dispatch",
-        &[(PTR, &r.base), (I32, op)],
+        &[(PTR, &r.base), (I32, &op.to_string())],
     )
 }
 /// Byte offset of control `i` of a fixed-state record (a `ClosureHeader`
@@ -501,16 +526,30 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
             let value = lower_expr(ctx, input)?;
             ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);
             let counted = matches!(args.get(1), Some(Expr::Bool(true)));
+            let mut flags = if counted {
+                perry_abi::RECORD_ENTER_COUNTED
+            } else {
+                0
+            };
+            if r.collection.as_ref().is_some_and(|slots| slots.of_view()) {
+                flags |= perry_abi::RECORD_ENTER_ITERATOR_KIND;
+            }
+            let flags = flags.to_string();
             let writable = crate::expr::array_iteration_facts(&ctx.wpfacts).to_string();
-            let verdict = ctx.block().call(
-                I32,
-                "js_array_record_stack_enter",
-                &[
-                    (PTR, &r.base),
-                    (I32, &writable),
-                    (I32, if counted { "1" } else { "0" }),
-                ],
-            );
+            let enter = |ctx: &mut FnCtx<'_>| {
+                ctx.block().call(
+                    I32,
+                    "js_array_record_stack_enter",
+                    &[(PTR, &r.base), (I32, &writable), (I32, &flags)],
+                )
+            };
+            let (verdict, kind) = match &r.collection {
+                Some(slots) => crate::collection_record::lower_entry(ctx, &r, slots, &value, enter),
+                None => {
+                    let verdict = enter(ctx);
+                    (verdict.clone(), verdict)
+                }
+            };
             let needs = if counted {
                 let admission = ctx
                     .record_packed_admissions
@@ -523,7 +562,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
                 ctx.record_packed_admissions.insert(*source, admission);
                 ctx.block().and(I32, &verdict, "1")
             } else {
-                verdict
+                kind
             };
             return Ok(Some(crate::expr::i32_bool_to_nanbox(ctx.block(), &needs)));
         }
@@ -584,7 +623,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
                         crate::facts_consumed::used();
                         generator_step(ctx, &r)
                     } else {
-                        let done = dispatch(ctx, &r, "1");
+                        let done = dispatch(ctx, &r, perry_abi::RECORD_OP_STEP);
                         (done, ctx.block().load_volatile(DOUBLE, &r.fields[5]))
                     };
                     let Expr::LocalSet(value_id, output_expr) = &args[2] else {
@@ -627,9 +666,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
                 } else {
                     crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
                 };
-                let flag = lower_expr(ctx, &Expr::LocalGet(r.mode))?;
-                let bits = ctx.block().bitcast_double_to_i64(&flag);
-                let protocol = ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64);
+                let protocol = match &r.collection {
+                    Some(slots) => slots.walks_an_iterator(ctx),
+                    None => {
+                        let flag = lower_expr(ctx, &Expr::LocalGet(r.mode))?;
+                        let bits = ctx.block().bitcast_double_to_i64(&flag);
+                        ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64)
+                    }
+                };
                 let close_idx = ctx.new_block("arec.close");
                 let join_idx = ctx.new_block("arec.closed");
                 let (close_label, join_label) =
@@ -657,13 +701,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
                 ctx.block().store(DOUBLE, &closed, &r.fields[3]);
             }
             let op = if method == "arrayRecordAbrupt" {
-                "3"
+                perry_abi::RECORD_OP_ABRUPT
             } else if matches!(args[6], Expr::Bool(true)) {
                 let error = lower_expr(ctx, &args[5])?;
                 ctx.block().store_volatile(DOUBLE, &error, &r.fields[5]);
-                "4"
+                perry_abi::RECORD_OP_FINISH_THROW
             } else {
-                "2"
+                perry_abi::RECORD_OP_FINISH
             };
             let value = dispatch(ctx, &r, op);
             if method == "arrayRecordAbrupt" {
@@ -743,18 +787,14 @@ pub(crate) fn next_test(ctx: &mut FnCtx<'_>, args: &[Expr]) -> Result<Option<Str
         crate::expr::bind_lowered_value_to_local(ctx, r.value, &value, &Expr::LocalGet(r.value))?;
         return Ok(Some(ready));
     }
+    let Expr::LocalGet(counter) = args[2] else {
+        return Ok(None);
+    };
     let array = lower_expr(ctx, &Expr::LocalGet(r.payload))?;
     let index = lower_expr(ctx, &args[2])?;
     let protocol = crate::lower_conditional::lower_test(ctx, &args[0])?;
-    let (value, ready) = crate::expr::lower_record_next(
-        ctx,
-        &array,
-        &index,
-        &protocol,
-        &r.base,
-        &r.fields[2],
-        &r.fields[5],
-    )?;
+    let (value, ready) =
+        crate::expr::lower_record_next(ctx, &array, (counter, &index), &protocol, &r)?;
     crate::expr::invalidate_local_write_facts(ctx, r.value);
     crate::expr::bind_lowered_value_to_local(ctx, r.value, &value, &Expr::LocalGet(r.value))?;
     Ok(Some(ready))
@@ -768,18 +808,23 @@ pub(crate) fn has_fused_value(ctx: &FnCtx<'_>, id: u32) -> bool {
         .is_some_and(|r| r.fused && r.value == id)
 }
 
-pub(crate) fn fused_condition(ctx: &FnCtx<'_>, condition: Option<&Expr>) -> bool {
-    let Some(Expr::Compare {
+pub(crate) fn fused_record(ctx: &FnCtx<'_>, condition: Option<&Expr>) -> Option<Record> {
+    let Expr::Compare {
         op: CompareOp::Lt,
         right,
         ..
-    }) = condition
+    } = condition?
     else {
-        return false;
+        return None;
     };
     runtime(right, "arrayRecordForBound")
         .and_then(|args| args.first())
         .and_then(mode)
         .and_then(|id| ctx.array_stack_records.get(&id))
-        .is_some_and(|r| r.fused)
+        .filter(|r| r.fused)
+        .cloned()
+}
+
+pub(crate) fn fused_condition(ctx: &FnCtx<'_>, condition: Option<&Expr>) -> bool {
+    fused_record(ctx, condition).is_some()
 }
