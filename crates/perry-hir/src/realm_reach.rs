@@ -159,9 +159,10 @@ fn scan_resolved(module: &ast::Module, entries: &[RealmEntry], out: &mut RealmRe
     // An ambient declaration that HIR lowering erases binds nothing: references
     // to its names resolve exactly as if the line were absent (`declare
     // function require` keeps `require` the loader; `declare var x` reads the
-    // global). The resolver must not see it as a binding. Nor a type-only import,
-    // a `declare class` or a function without a body: each names a type or a
-    // host value, and the resolver binds all three.
+    // global). The resolver must not see it as a binding. A type-only import
+    // binds no value either. HIR lowering may bind a `declare class` or another
+    // function without a body (an FFI import), but its value can still be the
+    // global of that name, so the reach keeps the global for those too.
     struct Ambient;
     fn erased(decl: &ast::Decl) -> bool {
         match decl {
