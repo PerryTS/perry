@@ -12,8 +12,9 @@ use perry_hir::Expr;
 
 use crate::array_record_stack::Record;
 use crate::collection_record::{KIND_ITERATOR, KIND_MAP, KIND_VIEWED_ARRAY, Slots, test_plain};
+use crate::expr::array_proto_guard::emit_plain_array_method_branch;
 use crate::expr::{FnCtx, lower_expr};
-use crate::types::{DOUBLE, I1, I16, I32};
+use crate::types::{DOUBLE, I16, I32, I64};
 
 /// What the called method iterates, by its name.
 #[derive(Clone, Copy, PartialEq)]
@@ -106,16 +107,21 @@ pub(crate) fn lower_source(
     if let Some(array_idx) = array_idx {
         ctx.current_block = array_idx;
         let plain_idx = ctx.new_block("view.source.plain_array");
+        let held_idx = ctx.new_block("view.source.held_array");
         let plain_label = ctx.block_label(plain_idx);
-        let blk = ctx.block();
-        let (is_plain, reserved) = crate::expr::emit_plain_array_test(blk, &plain.handle);
+        let held_label = ctx.block_label(held_idx);
+        emit_plain_array_method_branch(ctx, &value, &plain_label, &call_label);
+        ctx.current_block = plain_idx;
         // An arguments object is an array that has none of the three methods.
+        let blk = ctx.block();
+        let reserved_addr = blk.sub(I64, &plain.handle, "6");
+        let reserved_ptr = blk.inttoptr(I64, &reserved_addr);
+        let reserved = blk.load(I16, &reserved_ptr);
         let bit = perry_abi::GC_ARRAY_ARGUMENTS_OBJECT.to_string();
         let bit = blk.and(I16, &reserved, &bit);
         let has_methods = blk.icmp_eq(I16, &bit, "0");
-        let is_plain = blk.and(I1, &is_plain, &has_methods);
-        blk.cond_br(&is_plain, &plain_label, &call_label);
-        ctx.current_block = plain_idx;
+        blk.cond_br(&has_methods, &held_label, &call_label);
+        ctx.current_block = held_idx;
         hold(ctx, KIND_VIEWED_ARRAY, &value);
     }
 

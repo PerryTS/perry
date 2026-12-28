@@ -1334,23 +1334,6 @@ pub(crate) fn lower_record_next(
     Ok((value, ready))
 }
 
-/// Whether the cell at `handle` is an unforwarded Array with no named layout, on
-/// the default prototype chain with no index on it. Also returns the header's
-/// `_reserved` bits.
-pub(crate) fn emit_plain_array_test(
-    blk: &mut crate::block::LlBlock,
-    handle: &str,
-) -> (String, String) {
-    let word = emit_array_guard_word(blk, handle);
-    let safe = emit_array_guard_word_ok(blk, &word, handle);
-    // A hole can be canonicalized inline only on a pristine default chain.
-    // A custom receiver prototype is independent of the global protector.
-    let reserved = blk.lshr(I32, &word, "16");
-    let reserved = blk.trunc(I32, &reserved, crate::types::I16);
-    let clear = crate::expr::array_proto_guard::emit_array_default_prototype_chain(blk, &reserved);
-    (blk.and(I1, &safe, &clear), reserved)
-}
-
 /// The element at `index` of the array at `handle`, below its live length.
 /// Leaves for `exhausted` at or past that length, and for `cold` when only the
 /// runtime can read the element.
@@ -1367,7 +1350,15 @@ pub(crate) fn lower_live_element(
     let bl = ctx.block_label(bounds);
     let ul = ctx.block_label(unloadable);
     let ll = ctx.block_label(load);
-    let (safe, _) = emit_plain_array_test(ctx.block(), handle);
+    let word = emit_array_guard_word(ctx.block(), handle);
+    let safe = emit_array_guard_word_ok(ctx.block(), &word, handle);
+    // A hole can be canonicalized inline only on a pristine default chain.
+    // A custom receiver prototype is independent of the global protector.
+    let reserved = ctx.block().lshr(I32, &word, "16");
+    let reserved = ctx.block().trunc(I32, &reserved, crate::types::I16);
+    let clear =
+        crate::expr::array_proto_guard::emit_array_default_prototype_chain(ctx.block(), &reserved);
+    let safe = ctx.block().and(I1, &safe, &clear);
     ctx.block().cond_br(&safe, &bl, cold);
     ctx.current_block = bounds;
     let i = ctx.block().fptoui(DOUBLE, index, I32);
