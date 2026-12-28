@@ -14,17 +14,6 @@ use perry_hir::{BinaryOp, CompareOp, Expr, UnaryOp};
 
 use crate::block::LlBlock;
 
-/// A class constructor as a VALUE (#11414): the class's per-agent function
-/// object. `js_class_value` never collects (`gc_call_effects`) and the object
-/// is pinned for the agent's life, so the result needs no root.
-pub(crate) fn emit_class_value(blk: &mut LlBlock, class_id: u32) -> String {
-    blk.call(
-        DOUBLE,
-        "js_class_value",
-        &[(I32, &(class_id as i32).to_string())],
-    )
-}
-
 /// A tagged-template call site's word: a zero-initialized pointer-sized global
 /// of the image's writable data (thread-local when the program starts
 /// workers, so each agent keeps its own template object). The runtime fills
@@ -211,7 +200,7 @@ pub(crate) use channel::{
 pub(crate) use collection_receiver::{select_collection_receiver, unbox_collection_receiver};
 pub(crate) use helpers::{
     array_store_needs_layout_note, array_store_needs_write_barrier, buffer_alias_metadata_suffix,
-    emit_all_pointer_array_declaration, emit_string_addref_if_heap_string,
+    emit_all_pointer_array_declaration, emit_class_value, emit_string_addref_if_heap_string,
     expr_has_numeric_pointer_free_array_layout, expr_produces_fresh_heap_allocation,
     expr_produces_non_pointer_bits_by_construction, is_global_this_builtin_name, lend_str_handle,
     lower_expr_with_expected_type, lower_js_args_array, unbox_ffi_str_arg, unbox_pointer_or_null,

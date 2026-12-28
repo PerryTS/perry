@@ -1634,7 +1634,7 @@
       "sources": {
         "crates/perry-runtime/src/string/intern.rs": "f40f502713e6db10e3076416be90d6d2dae74000f16b697c463f30ae00ae006a",
         "crates/perry-runtime/src/gc/heap_generation.rs": "8344c9995c62342714b40a947dd20338a56fcd1cb8f031356e865b9121d6ee2f",
-        "crates/perry-runtime/src/string/concat.rs": "dcf583cf1bd11b6ec919e485160b547eb2e8730db4fcc06490d2037beb526307",
+        "crates/perry-runtime/src/string/concat.rs": "4348a1f8fce1d418b2ee8dcf5688e2066ef24d23c4b2a36825ba6768232a7e33",
         "crates/perry-runtime/src/gc/malloc.rs": "a20380b343595fc00e8aa8fa0484bb86022fa0a910e0e9549f3867e46b89df38"
       }
     },
