@@ -19,14 +19,31 @@ use std::cell::Cell;
 
 /// The chain node of each family's prototype, null until a read has asked for
 /// the born prototype. A node's address is stable for its life, which is the
-/// prototype's ([`forget_node`]).
+/// prototype's ([`forget_node`]). Named only by [`nodes`] and
+/// [`nodes_hot_addr`].
 #[thread_local]
-static NODES: [Cell<*mut ChainNode>; FAMILIES] =
-    [const { Cell::new(std::ptr::null_mut()) }; FAMILIES];
+static NODES: Nodes = [const { Cell::new(std::ptr::null_mut()) }; FAMILIES];
+
+type Nodes = [Cell<*mut ChainNode>; FAMILIES];
+
+/// This thread's [`NODES`], without a TLV call on Darwin
+/// ([`crate::native_tls_addr`]).
+#[inline(always)]
+fn nodes() -> &'static Nodes {
+    let addr = crate::native_tls_addr!(NODES, Nodes, |hot| hot.builtin_prototype_nodes);
+    // SAFETY: this thread's const-initialised, non-dropping static (or the
+    // cache's copy of its address), valid for the thread's life.
+    unsafe { &*addr }
+}
+
+/// [`NODES`]'s address on this thread, for `HotTls::fill`.
+pub(crate) fn nodes_hot_addr() -> *mut u8 {
+    std::ptr::addr_of!(NODES) as *mut u8
+}
 
 /// `node` is about to be freed with its prototype.
 pub(super) fn forget_node(node: *mut ChainNode) {
-    for cell in NODES.iter().filter(|cell| cell.get() == node) {
+    for cell in nodes().iter().filter(|cell| cell.get() == node) {
         cell.set(std::ptr::null_mut());
     }
 }
@@ -62,7 +79,7 @@ pub(crate) fn family_of(value: f64) -> Option<BuiltinProto> {
 #[cold]
 #[inline(never)]
 pub(crate) fn family_prototype(family: BuiltinProto, birth: bool) -> usize {
-    let node = NODES[family as usize].get();
+    let node = nodes()[family as usize].get();
     if !node.is_null() {
         // SAFETY: a kept node lives as long as its prototype.
         return unsafe { chain_glue::obj_of(node) } as usize;
@@ -81,7 +98,7 @@ pub(crate) fn family_prototype(family: BuiltinProto, birth: bool) -> usize {
 /// chain leads to, holds; the hole when none does or the prototype is unborn.
 #[inline(always)]
 unsafe fn family_read(family: BuiltinProto, dir: *const u8, key_bits: u64, hash: u64) -> f64 {
-    let node = NODES[family as usize].get();
+    let node = nodes()[family as usize].get();
     if node.is_null() {
         return first_read(family, dir, key_bits, hash);
     }
@@ -97,7 +114,7 @@ unsafe fn first_read(family: BuiltinProto, dir: *const u8, key_bits: u64, hash: 
     if proto.is_null() {
         return hole();
     }
-    NODES[family as usize].set(chain_glue::node_of(proto));
+    nodes()[family as usize].set(chain_glue::node_of(proto));
     chain_from::<false>(dir, std::ptr::null(), proto, key_bits, hash)
 }
 
