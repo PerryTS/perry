@@ -963,6 +963,7 @@ fn generate<'a>(
     g.m.bytes_operand_off = !perry_hir::fact_flags::switch_on("PERRY_FACTS_BYTES_OPERAND");
     g.m.bytes_operand_sabotage = cfg.sabotage.as_deref() == Some("bytesoperand");
     g.m.ta_birth_len_sabotage = cfg.sabotage.as_deref() == Some("tabirthlen");
+    g.m.owner_props_sabotage = cfg.sabotage.as_deref() == Some("ownermeta");
     g.m.abuf_len_off = std::env::var("PERRY_FACTS_ABUF_LEN").is_ok_and(|v| v == "0");
     g.m.abuf_view_sabotage = cfg.sabotage.as_deref() == Some("abufview");
     g.m.arr_cap_sabotage = matches!(cfg.sabotage.as_deref(), Some("arrcap" | "densebirth"));

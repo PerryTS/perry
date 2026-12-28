@@ -3120,6 +3120,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=tabirthlen`): that interval is
     /// taken as the length.
     pub ta_birth_len_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=ownermeta`): a typed array
+    /// stays a proven owner whatever its own properties and prototype became.
+    pub owner_props_sabotage: bool,
     /// Rule R-ABUF-LEN off (`PERRY_FACTS_ABUF_LEN=0`): a buffer constructor
     /// called through a value shares its argument's bytes, as before the
     /// rule (`builtins::constructors::new_builtin_ns`).
