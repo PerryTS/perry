@@ -158,7 +158,8 @@ fn check_prepared(
         constructor_contracts,
         program_layouts,
     );
-    let key = |opts| compute_object_cache_key(opts, 0, env!("CARGO_PKG_VERSION"));
+    let key =
+        |opts| compute_object_cache_key(env.ctx.object_env(), opts, 0, env!("CARGO_PKG_VERSION"));
     // The key leaves out what the module asks for by name.
     if key(opts) == key(&anew)
         && opts.type_aliases == anew.type_aliases
