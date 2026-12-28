@@ -989,9 +989,16 @@ fn closed_world(g: &crate::r#gen::Gen, dynamic_code: Option<&str>) -> Verdicts {
     }
 }
 
+/// `PERRY_FACTS_FAMILY_REACH=closed`, read once: every unbounded ⊤ origin
+/// asks.
+fn closed_env() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("PERRY_FACTS_FAMILY_REACH").as_deref() == Ok("closed"))
+}
+
 /// The closed-world diagnostic is asked for.
 fn closed_requested(m: &Model) -> bool {
-    m.explain || std::env::var("PERRY_FACTS_FAMILY_REACH").as_deref() == Ok("closed")
+    m.explain || closed_env()
 }
 
 /// Derive family reach after the fixpoint.
@@ -1252,9 +1259,12 @@ fn top_origin_slow(
                 0
             };
             let s = &mut m.family_reach;
+            if s.top_unbounded.len() >= max {
+                return;
+            }
             let file = at.file().rsplit_once("src/").map_or(at.file(), |(_, f)| f);
             let w = format!("{file}:{}", at.line());
-            if s.top_unbounded.len() < max && !s.top_unbounded.contains(&w) {
+            if !s.top_unbounded.contains(&w) {
                 s.top_unbounded.push(w);
             }
         }
@@ -1264,9 +1274,7 @@ fn top_origin_slow(
 /// Whether an unbounded origin's reason is recorded (the closed-world
 /// diagnostic).
 pub(crate) fn want_unbounded_why(m: &Model, bound: Option<TopBound>) -> bool {
-    bound.is_none()
-        && m.family_reach.on
-        && std::env::var("PERRY_FACTS_FAMILY_REACH").as_deref() == Ok("closed")
+    bound.is_none() && m.family_reach.on && closed_env()
 }
 
 /// Record the reason of an unbounded origin at `at` (diagnostic).
