@@ -84,11 +84,7 @@ pub(super) fn return_freed() {
         // SAFETY: only frees pages nothing is allocated in.
         unsafe { mi_collect(true) };
     }
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: only frees pages nothing is allocated in.
-    unsafe {
-        libc::malloc_trim(0);
-    }
+    perry_codegen::workers::return_freed_c_heap();
 }
 
 #[cfg(unix)]

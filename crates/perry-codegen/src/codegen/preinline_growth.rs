@@ -4,8 +4,10 @@
 //! The per-body admission limit alone also misses a small adapter whose early
 //! inline callee is large. This is a local admission bound, not a module-wide
 //! cap: distinct admitted adapters can multiply a shared callee transitively.
-//! Inspect the existing lowered instructions directly;
-//! no call-graph table, memoization, or emitted runtime state is needed.
+//! The call sites are counted once for the module: a scan of every
+//! instruction for each guarded body is quadratic in the module's size.
+
+use std::collections::HashMap;
 
 use crate::{function::LlFunction, inst::LlInst, module::LlModule};
 
@@ -74,7 +76,32 @@ fn expanded_bytes(module: &LlModule, function: &LlFunction, depth: usize, limit:
     bytes
 }
 
-fn within_growth_budget(module: &LlModule, function: &LlFunction) -> bool {
+fn guarded(function: &LlFunction) -> bool {
+    function.pre_statepoint_inline && function.guarded_preinline && !function.no_inline
+}
+
+/// How many direct calls the module has to each guarded body.
+fn guarded_call_sites(module: &LlModule) -> HashMap<String, usize> {
+    let mut sites: HashMap<String, usize> = module
+        .diagnostic_functions()
+        .filter(|function| guarded(function))
+        .map(|function| (function.name.clone(), 0))
+        .collect();
+    if !sites.is_empty() {
+        for callee in module.diagnostic_functions().flat_map(callees) {
+            if let Some(n) = sites.get_mut(callee) {
+                *n += 1;
+            }
+        }
+    }
+    sites
+}
+
+fn within_growth_budget(
+    module: &LlModule,
+    function: &LlFunction,
+    sites: &HashMap<String, usize>,
+) -> bool {
     let limit = guarded_specialization_source_small_max_ir_bytes()
         .max(GUARDED_SPECIALIZATION_PREINLINE_MAX_IR_BYTES);
     let bytes = expanded_bytes(module, function, MAX_EXPANSION_DEPTH, limit);
@@ -88,14 +115,7 @@ fn within_growth_budget(module: &LlModule, function: &LlFunction) -> bool {
     if bytes > limit {
         return false;
     }
-    let max_sites = limit / bytes;
-    let sites = module
-        .diagnostic_functions()
-        .flat_map(callees)
-        .filter(|callee| *callee == function.name)
-        .take(max_sites + 1)
-        .count();
-    sites <= max_sites
+    sites[&function.name] <= limit / bytes
 }
 
 pub(in crate::codegen) fn apply(module: &mut LlModule) {
@@ -104,15 +124,13 @@ pub(in crate::codegen) fn apply(module: &mut LlModule) {
     // bound in the final graph. This is not an aggregate copy-count bound. A
     // different declaration order may conservatively reject an additional
     // adapter; it cannot restore a rejected large callee or increase copying.
+    // Admissions change below, call sites do not: one count serves the loop.
+    let sites = guarded_call_sites(module);
     for index in 0..module.function_count() {
         let Some(function) = module.diagnostic_functions().nth(index) else {
             continue;
         };
-        if function.pre_statepoint_inline
-            && function.guarded_preinline
-            && !function.no_inline
-            && !within_growth_budget(module, function)
-        {
+        if guarded(function) && !within_growth_budget(module, function, &sites) {
             module.function_mut(index).unwrap().pre_statepoint_inline = false;
         }
     }
@@ -217,11 +235,13 @@ mod tests {
             assert!(leaf_bytes > GUARDED_SPECIALIZATION_PREINLINE_MAX_IR_BYTES);
             assert!(leaf_bytes * 4 > limit);
             apply(&mut module);
+            let sites = guarded_call_sites(&module);
             for name in ["leaf", "left", "right"] {
                 assert!(admitted(&module, name), "{name}");
                 assert!(within_growth_budget(
                     &module,
-                    module.function_named(name).unwrap()
+                    module.function_named(name).unwrap(),
+                    &sites
                 ));
             }
         }
@@ -256,8 +276,9 @@ mod tests {
             caller(&mut module, "also_large", "large", 4);
             apply(&mut module);
             assert!(!admitted(&module, "large"));
+            let sites = guarded_call_sites(&module);
             for function in module.diagnostic_functions() {
-                assert!(!function.pre_statepoint_inline || within_growth_budget(&module, function));
+                assert!(!guarded(function) || within_growth_budget(&module, function, &sites));
             }
             // The earlier adapter can be conservatively rejected while its
             // large callee was still admitted. The other order may retain

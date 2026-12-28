@@ -837,8 +837,8 @@ fn compile_target(
         if !codegen_progress_enabled {
             return;
         }
-        let resident = perry_codegen::workers::resident_bytes()
-            .map(|(rss, _)| format!(" (resident {:.0} MiB)", rss as f64 / 1_048_576.0))
+        let resident = super::host_memory::resident()
+            .map(|rss| format!(" (resident {:.0} MiB)", rss as f64 / 1_048_576.0))
             .unwrap_or_default();
         match started {
             None => eprintln!("[perry] codegen: {label}{resident}"),
