@@ -779,14 +779,16 @@ fn retained_source_ranges_preserve_registrations_and_ownership() {
                 continue;
             }
             let source_offset = raw_blob.find(source).unwrap();
-            let pointer = if source_offset == 0 {
-                base.to_owned()
-            } else {
-                format!("getelementptr (i8, ptr {base}, i64 {source_offset})")
-            };
+            let pointer = format!("{base}${}", symbol.strip_suffix("$info").unwrap());
             assert!(
                 info.contains(&format!("ptr {pointer} to i64")),
-                "range offset: {info}"
+                "range symbol: {info}"
+            );
+            assert!(
+                emitted.contains(&format!(
+                    "{pointer} = private alias [0 x i8], getelementptr (i8, ptr {base}, i64 {source_offset})\n"
+                )),
+                "range offset of {symbol}"
             );
         }
         // #11501: class source follows the same output-kind spelling as
@@ -809,22 +811,13 @@ fn retained_source_ranges_preserve_registrations_and_ownership() {
             class_calls[0]
         );
         let class_offset = raw_blob.find(class.as_str()).unwrap();
-        let class_pointer = if class_offset == 0 {
-            base.to_owned()
-        } else {
-            emitted
-                .lines()
-                .find(|line| {
-                    line.contains(" = getelementptr")
-                        && line.contains(&format!("ptr {base}, i64 {class_offset}"))
-                })
-                .expect("class registration must compute the retained source slice")
-                .trim()
-                .split(" = ")
-                .next()
-                .unwrap()
-                .to_owned()
-        };
+        let class_pointer = format!("{base}$class.3");
+        assert!(
+            emitted.contains(&format!(
+                "{class_pointer} = private alias [0 x i8], getelementptr (i8, ptr {base}, i64 {class_offset})\n"
+            )),
+            "class registration must name the retained source slice"
+        );
         assert!(
             class_calls[0].contains(&format!(
                 "(i32 3, ptr {}, i32 {})",
@@ -874,11 +867,11 @@ fn retained_source_raw_cutoff_is_the_functions_own_length() {
     let raw = info("__short$info");
     let framed = info("__long$info");
     assert!(
-        raw.contains(".perry.retained_source to i64") && raw.contains("i32 512, i16"),
+        raw.contains(".perry.retained_source$") && raw.contains("i32 512, i16"),
         "{raw}"
     );
     assert!(
-        framed.contains(".perry.retained_source.deflate to i64") && framed.contains("i32 513, i16"),
+        framed.contains(".perry.retained_source.deflate$") && framed.contains("i32 513, i16"),
         "{framed}"
     );
 }
