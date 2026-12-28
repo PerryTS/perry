@@ -11,7 +11,7 @@
 //! `exit` or by returning from `main` runs none, so no destructor ran here with
 //! `std::thread_local!` either.
 
-use super::{value_of, AccessError, HotKey, HotResolve, SLOT_UNASSIGNED};
+use super::{AccessError, HotKey, HotResolve, SLOT_UNASSIGNED, value_of};
 use std::cell::{Cell, UnsafeCell};
 
 /// The storage of a `const`-initialized declaration.

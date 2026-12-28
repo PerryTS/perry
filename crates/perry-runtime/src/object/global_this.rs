@@ -230,8 +230,8 @@ pub(crate) use populate::{
 };
 pub(crate) use proto_methods::{
     RESTRICTED_ACCESS, install_builtin_well_known_symbol_method,
-    install_builtin_well_known_symbol_value, install_error_prototype_data_properties, install_promise_prototype,
-    populate_builtin_prototype_methods,
+    install_builtin_well_known_symbol_value, install_error_prototype_data_properties,
+    install_promise_prototype, populate_builtin_prototype_methods,
 };
 pub(crate) use typed_array::{
     ensure_typed_array_intrinsic, install_function_has_instance_symbol,
