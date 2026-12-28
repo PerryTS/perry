@@ -1717,9 +1717,9 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "wac-graph"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0418130ea1c8f995ac51fd495080942604bca6455e6fb11f110aa1cefd3f549"
+checksum = "952fe782837c9034ab680ebabd5fff8a9ebf7b41c3baeae361a125a400860e19"
 dependencies = [
  "anyhow",
  "id-arena",
@@ -1736,9 +1736,9 @@ dependencies = [
 
 [[package]]
 name = "wac-types"
-version = "0.12.0"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5580726576266490359b1457abbc0393e1780295e48a6892500f2b7e68edc74d"
+checksum = "4126af9f3eccb42507ca9a83dd11f8b2e4ce0ee8f5a878259c9f613cee95875c"
 dependencies = [
  "anyhow",
  "id-arena",
