@@ -34,6 +34,7 @@ pub mod builtin_records;
 pub mod facts;
 pub mod layouts;
 pub mod shape_record;
+pub mod spread_table;
 pub use layouts::*;
 pub mod realm_header;
 pub mod realm_phase;
@@ -228,7 +229,10 @@ pub const fn well_known_symbol_atom_hash(number: u32) -> u64 {
 }
 
 /// `agent_ptrs::PERRY_AGENT_PTRS`: the number of per-agent pointer slots.
-pub const AGENT_PTR_SLOTS: usize = 5 + INTRINSIC_FAMILIES;
+pub const AGENT_PTR_SLOTS: usize = 6 + INTRINSIC_FAMILIES;
+/// The slot after them: this agent's table of the object spreads it made
+/// (`object::spread::Spreads`), null before the first.
+pub const AGENT_PTR_SPREADS: usize = 5 + INTRINSIC_FAMILIES;
 /// Slot 1: this agent's realm global (the raw object address) once phase A
 /// of its population has bound the core names (`realm_phase`); null before.
 /// A compiled read of a declared data global of [`REALM_CORE_GLOBALS`] loads
@@ -236,7 +240,7 @@ pub const AGENT_PTR_SLOTS: usize = 5 + INTRINSIC_FAMILIES;
 /// null takes the read's ordinary path. A root the collector rewrites when
 /// the global moves (`perry-runtime` `agent_ptrs.rs`).
 pub const AGENT_PTR_GLOBAL_CORE: usize = 1;
-/// The last slot: this agent's realm global once every declared slot is bound
+/// This agent's realm global once every declared slot is bound
 /// (the realm is complete); null before. A compiled read of a
 /// [`REALM_REST_GLOBALS`] name loads its binding object from here.
 pub const AGENT_PTR_GLOBAL_WHOLE: usize = 4 + INTRINSIC_FAMILIES;
@@ -474,6 +478,8 @@ pub const OBJ_FLAG_PLAIN_ORDINARY: u16 = 0x0200;
 // identity (`PROTO_ID_NULL`), not a header bit. The bit is free.
 /// At least one own property carries non-default descriptor attributes.
 pub const OBJ_FLAG_HAS_DESCRIPTORS: u16 = 0x800;
+/// A shaped object with keys deleted in place: its layout lists them still.
+pub const OBJ_FLAG_STABLE_TOMBSTONES: u16 = 0x400;
 /// An array has one front-reserve pointer to its key-attribute array.
 pub const GC_ARRAY_KEY_ATTRS: u16 = 0x100;
 

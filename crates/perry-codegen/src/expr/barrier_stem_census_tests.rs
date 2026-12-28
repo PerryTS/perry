@@ -121,6 +121,7 @@ pub(super) const VERIFIED_BARRIER_STEMS: &[(&str, StemKind)] = &[
     ("private_field_set", StemKind::PointerTestedStore),
     ("put.pic", StemKind::ObligationsCall),
     ("scope_set", StemKind::ValueAndGenerationTested),
+    ("spread.after", StemKind::PointerTestedStore),
 ];
 
 #[path = "barrier_frame_slot_probe.rs"]
@@ -1871,6 +1872,7 @@ fn probe_ir(stem: &str) -> String {
         "private_field_set" => private_field_set_ir(),
         "put.pic" => super::region_loop_tests::census_put_pic_ir(),
         "scope_set" => crate::scope_env::pointer_scope_store_ir(),
+        "spread.after" => super::hit_path_tests::spread_after_ir(),
         other => panic!(
             "VERIFIED_BARRIER_STEMS entry {other:?} has no probe in \
              barrier_stem_census_tests::probe_ir — a registry entry without a \

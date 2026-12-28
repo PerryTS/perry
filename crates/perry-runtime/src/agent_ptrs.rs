@@ -254,3 +254,15 @@ pub extern "C" fn perry_shape_dir_cell() -> *const u8 {
     publish(AGENT_PTR_SHAPE_DIR, dir);
     dir
 }
+
+/// The accessor of slot [`AGENT_PTR_SPREADS`](crate::codegen_abi::AGENT_PTR_SPREADS)
+/// for targets where emitted code cannot read the block inline.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_spreads_cell() -> *const u8 {
+    read(crate::codegen_abi::AGENT_PTR_SPREADS)
+}
+
+/// This agent's spread table lives at `table` from now on.
+pub(crate) fn publish_spreads(table: *const u8) {
+    publish(crate::codegen_abi::AGENT_PTR_SPREADS, table);
+}

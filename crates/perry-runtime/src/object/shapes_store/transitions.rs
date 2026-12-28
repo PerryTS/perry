@@ -1,6 +1,6 @@
 //! Scalar weak edges owned by the shape: reverse key-add and forward integrity.
 //! Neither kind roots a target. Every publisher resolves the live IDs.
-use super::extras::{SPREAD_EDGES, SpreadEdge, SpreadStep};
+use super::extras::{SpreadEdges, SpreadStep, SpreadTarget};
 use super::*;
 
 use crate::codegen_abi::LayoutWord;
@@ -175,48 +175,82 @@ impl ShapeRecord {
         steps.fill_last[position as usize].store(target.0, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// The word of the weak spread edge (`ShapeSteps::spreads`).
+    /// This record's own spread edges (`ShapeSteps::spreads`).
     #[inline]
-    pub(in super::super) fn spread_target(&self, step: SpreadStep) -> Option<LayoutWord> {
+    fn spread_edges(&self) -> Option<&SpreadEdges> {
         if !self.has_boxed_extras() {
             return None;
         }
         // SAFETY: this live record owns the extension.
         let steps = unsafe { &*self.extras_ptr() }.steps.as_ref()?;
-        steps
-            .spreads
-            .iter()
-            .find(|edge| edge.owner == self.layout_word.0 && edge.step == step)
-            .map(|edge| LayoutWord(edge.target))
+        (steps.spreads.owner == self.layout_word.0).then_some(&steps.spreads)
     }
 
-    /// Write the weak spread edge. Edges whose layouts are gone make room.
+    #[inline]
+    pub(in super::super) fn spread_target(&self, step: SpreadStep) -> Option<SpreadTarget> {
+        self.spread_edges()?.targets.get(&step).copied()
+    }
+
+    /// The layouts the spread edges without a prefix keep, as
+    /// [`Self::owned_handles`].
+    pub(in super::super) fn spread_targets(&self) -> impl Iterator<Item = LayoutWord> + '_ {
+        self.spread_steps()
+            .filter(|(prefix, _)| prefix.0 == 0)
+            .map(|(_, target)| target)
+    }
+
+    /// The prefix layout and the target of every spread edge. Only an object
+    /// on the prefix can take the step, so the edge keeps its target while the
+    /// prefix layout lives.
+    pub(in super::super) fn spread_steps(
+        &self,
+    ) -> impl Iterator<Item = (LayoutWord, LayoutWord)> + '_ {
+        self.spread_edges()
+            .into_iter()
+            .flat_map(|edges| &edges.targets)
+            .map(|(step, target)| (LayoutWord(step.prefix), target.layout))
+    }
+
+    /// Forget the spread edges that a prune left without an end.
+    pub(in super::super) fn drop_dead_spread_edges(&mut self) {
+        if self
+            .spread_edges()
+            .is_none_or(|edges| edges.targets.is_empty())
+        {
+            return;
+        }
+        // SAFETY: the edges found above are in this record's extension.
+        let extras = unsafe { &mut *self.extras_ptr() };
+        if let Some(steps) = extras.steps.as_mut() {
+            let targets = &mut steps.spreads.targets;
+            let present = |word| ShapeSlab::agent_record_for_word_present(word).is_some();
+            targets.retain(|step, target| {
+                present(target.layout) && (step.prefix == 0 || present(LayoutWord(step.prefix)))
+            });
+            if targets.len() * 4 < targets.capacity() {
+                targets.shrink_to_fit();
+            }
+        }
+    }
+
+    /// Write a spread edge.
     #[cold]
     #[inline(never)]
-    pub(in super::super) fn note_spread_target(&mut self, step: SpreadStep, target: LayoutWord) {
+    pub(in super::super) fn note_spread_target(&mut self, step: SpreadStep, target: SpreadTarget) {
+        self.note_handle_carrier(target.layout);
         if !self.has_boxed_extras() {
             let parent = self.rollback_parent();
             self.extras = new_extras(&[], &[]);
             self.note_rollback_parent(parent);
         }
-        let present = |word| ShapeSlab::agent_record_for_word_present(LayoutWord(word)).is_some();
         // SAFETY: this live record owns the extension.
         let extras = unsafe { &mut *self.extras_ptr() };
-        let owner = self.layout_word.0;
-        let spreads = &mut extras.steps.get_or_insert_with(Box::default).spreads;
-        spreads.retain(|edge| {
-            edge.owner == owner
-                && present(edge.target)
-                && (edge.step.prefix == 0 || present(edge.step.prefix))
-                && edge.step != step
-        });
-        if spreads.len() < SPREAD_EDGES {
-            spreads.push(SpreadEdge {
-                owner,
-                step,
-                target: target.0,
-            });
+        let edges = &mut extras.steps.get_or_insert_with(Box::default).spreads;
+        if edges.owner != self.layout_word.0 {
+            edges.owner = self.layout_word.0;
+            edges.targets.clear();
         }
+        edges.targets.insert(step, target);
     }
 
     pub(in super::super) fn integrity_target(&self, level: usize) -> LayoutWord {

@@ -1850,7 +1850,7 @@ pub(crate) const GC_BUFFER_FOREIGN_DATA: u16 = 0x80;
 /// and the access must take the ordinary lookup path.
 ///
 /// Bit 10; only meaningful for `GC_TYPE_OBJECT`.
-pub const OBJ_FLAG_STABLE_TOMBSTONES: u16 = 0x400;
+pub const OBJ_FLAG_STABLE_TOMBSTONES: u16 = perry_abi::OBJ_FLAG_STABLE_TOMBSTONES;
 // #5054: a property/accessor descriptor (or builtin attrs) has been installed
 // on this specific object — the dynamic-write fast path must take the full
 // descriptor-aware OrdinarySet walk. Bit 11; only meaningful for

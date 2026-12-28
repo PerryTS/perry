@@ -6,7 +6,9 @@ use crate::types::{I8, I64};
 mod shared;
 pub(crate) use shared::{class, empty_array};
 mod fixed_alloc;
-pub(crate) use fixed_alloc::{closure, closure_frame, frame_eligible, layout, layout_with};
+pub(crate) use fixed_alloc::{
+    closure, closure_frame, eligible, frame_eligible, layout, layout_with,
+};
 mod fixed;
 pub(crate) use fixed::{compact_slots, fixed_class};
 

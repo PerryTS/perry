@@ -2855,6 +2855,7 @@ js_object_literal_prototype_birth	f64
 js_object_literal_set_computed	f64	f64,f64,f64
 js_object_literal_set_prototype	f64	f64,f64
 js_object_literal_spread	f64	f64,f64
+js_object_literal_store	void	f64,f64,f64,i32u
 js_object_literal_store_accessor	void	ptr,i32u,f64,f64
 js_object_literal_to_property_key	f64	f64
 js_object_live_slot_count	i32u	ptr
@@ -2889,6 +2890,7 @@ js_object_shape_id_for_class_keys	i32u	i64,i32u,i32u,i64
 js_object_shape_id_for_class_keys_static	i32u	i64,i32u,i32u,i32u,i32u,i64
 js_object_spread_fresh	f64	f64,f64,i32u
 js_object_spread_fresh_leading	f64	f64,f64,i32u
+js_object_spread_keys	f64	f64,f64,ptr,ptr,ptr
 js_object_super_call	f64	f64,f64,f64,ptr,usize
 js_object_super_get	f64	f64,f64,f64
 js_object_super_put_value_set	f64	f64,f64,f64,f64,i32s
@@ -5566,6 +5568,7 @@ perry_runtime_widget_init	void
 perry_safe_area_insets_make	f64	f64,f64,f64,f64
 perry_set_wake_callback	void	ptr,ptr
 perry_shape_dir_cell	ptr	
+perry_spreads_cell	ptr	
 perry_store_or_put	f64	ptr,i64,i64,i64,f64,i32s
 perry_string_header_abi_revision	i32u	
 perry_stub_warn_ffi	void	ptr,ptr,ptr

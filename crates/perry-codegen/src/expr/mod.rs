@@ -161,6 +161,7 @@ mod native_memory;
 mod native_record;
 pub(crate) mod numeric_order;
 mod object_literal;
+mod object_spread;
 mod pod_layout_constants;
 mod pod_record;
 mod property_get_names;

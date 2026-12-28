@@ -90,6 +90,13 @@ pub(crate) fn recompute_after_full_trace(exact: bool) {
             }
         }
     });
+    if exact {
+        waiting.extend(shapes::prefixed_spread_steps());
+    } else {
+        // Keeping the target of every step instead would keep a layout that
+        // steps to itself for as long as no trace is complete.
+        super::spread::forget_copies();
+    }
     shapes::recompute_record_handle_carriers();
     shapes::arm_targets_of_live_predecessors(waiting);
 }

@@ -22,36 +22,118 @@ pub(in crate::object) struct ShapeSteps {
     /// The key-add edges S --key--> T (`key_add_edge`): structure, no heap
     /// pointer, released with the record.
     pub(in crate::object) key_adds: super::key_add_edge::KeyAddEdges,
-    /// Weak spread edges, at most [`SPREAD_EDGES`]: the layouts that copies
-    /// of this shape's keys in an object literal are born on. Same rules as
-    /// `delete`.
-    pub(in crate::object) spreads: Vec<SpreadEdge>,
+    /// The spread edges: the layouts that copies of
+    /// this shape's keys in an object literal are born on. Each keeps its
+    /// target for as long as this shape lives (`spread_targets`), so a row
+    /// that remembers one (`spread::Spreads`) needs no check of its own:
+    /// it answers only for a source on this shape.
+    pub(in crate::object) spreads: SpreadEdges,
 }
 
-/// What the layout of `{ prefix, ...source, tail keys }` depends on besides
-/// the source's shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The static keys of a literal that belong to one spread of it, named by
+/// their constant in the program: `packed` is the address of a [`SpreadNames`],
+/// or 0 for a spread without a constant.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SpreadKeys {
+    pub(crate) packed: usize,
+    /// How many further keys the literal defines (bits 0-15), the keys before
+    /// (16-23) and after the spread (24-31), the bytes of the names (32-47) and
+    /// bits of a hash of them (48-63).
+    pub(crate) counts: u64,
+}
+
+/// The constant of one spread of the program.
+#[repr(C)]
+pub struct SpreadNames {
+    /// The names, each ended by a zero byte, the keys before the spread first.
+    pub(crate) names: *const u8,
+    pub(crate) counts: u64,
+}
+
+impl SpreadKeys {
+    /// No key of its own, and `room` keys to come.
+    pub(crate) fn room_for(room: u32) -> Self {
+        SpreadKeys {
+            packed: 0,
+            counts: u64::from(room.min(u32::from(u16::MAX))),
+        }
+    }
+
+    /// The keys before the spread alone, with room for the others.
+    pub(crate) fn only_before(self) -> Self {
+        let room = u64::from((self.after() + self.room()).min(u32::from(u16::MAX)));
+        SpreadKeys {
+            counts: self.counts & !0xff00_ffff | room,
+            ..self
+        }
+    }
+
+    #[inline]
+    pub(crate) fn room(self) -> u32 {
+        self.counts as u32 & 0xffff
+    }
+
+    #[inline]
+    pub(crate) fn before(self) -> u32 {
+        (self.counts >> 16) as u32 & 0xff
+    }
+
+    #[inline]
+    pub(crate) fn after(self) -> u32 {
+        (self.counts >> 24) as u32 & 0xff
+    }
+
+    /// The names, those before the spread first.
+    ///
+    /// # Safety
+    /// `packed` is the program's constant.
+    pub(crate) unsafe fn names(self) -> Vec<&'static [u8]> {
+        if self.packed == 0 {
+            return Vec::new();
+        }
+        let constant = &*(self.packed as *const SpreadNames);
+        let len = (constant.counts >> 32) as usize & 0xffff;
+        if len == 0 {
+            return Vec::new();
+        }
+        crate::object::packed_key_names(std::slice::from_raw_parts(constant.names, len))
+    }
+}
+
+/// What the layout of `{ prefix, ...source, keys }` depends on besides the
+/// source's shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SpreadStep {
-    /// The layout of the keys before the spread, 0 when there are none.
+    /// The layout of the object the literal is so far, 0 when it is not born.
     pub(crate) prefix: u32,
-    /// The number of keys after it.
-    pub(crate) tail: u32,
+    pub(crate) keys: SpreadKeys,
     /// Bit `i`: the source lacks key `i` of its shape.
     pub(crate) absent: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(in crate::object) struct SpreadEdge {
-    /// The layout word of the shape the step leaves from. An extension that
-    /// moves to another record (a rekey keeps the box) does not carry it.
-    pub(in crate::object) owner: u32,
-    pub(in crate::object) step: SpreadStep,
-    pub(in crate::object) target: u32,
+/// Where a spread step leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SpreadTarget {
+    pub(crate) layout: LayoutWord,
+    /// The slot of the source's first key when the others follow it in order,
+    /// `u32::MAX` when the keys have to be found by name.
+    pub(crate) base: u32,
+    /// Byte `i`: the slot of the `i`th key after the spread, 255 for none.
+    pub(crate) after: u64,
 }
 
-/// The most spread edges of one shape. A further combination builds its key
-/// list at every copy.
-pub(in crate::object) const SPREAD_EDGES: usize = 8;
+/// A step names a place in the program, the layout of a live prefix, and the
+/// optional keys a source lacks. The prune after a full trace drops the steps
+/// that no live object can take.
+#[derive(Debug, Default)]
+pub(in crate::object) struct SpreadEdges {
+    /// The layout word of the shape the steps leave from. An extension that
+    /// moves to another record (a rekey keeps the box) does not carry them.
+    pub(in crate::object) owner: u32,
+    pub(in crate::object) targets:
+        std::collections::HashMap<SpreadStep, SpreadTarget, crate::fast_hash::FastKeyHasher>,
+}
 
 impl ShapeRecord {
     /// Native allocations owned by this record, observed only by the heap
@@ -76,7 +158,7 @@ impl ShapeRecord {
                 + std::mem::size_of_val(t.delete.as_ref())
                 + std::mem::size_of_val(t.fill_last.as_ref())
                 + t.key_adds.bytes()
-                + t.spreads.capacity() * std::mem::size_of::<SpreadEdge>()
+                + t.spreads.targets.capacity() * std::mem::size_of::<(SpreadStep, SpreadTarget)>()
         });
         (usize::from(!image), bytes, 0, 0)
     }
