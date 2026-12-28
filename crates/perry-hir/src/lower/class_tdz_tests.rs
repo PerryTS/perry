@@ -329,6 +329,41 @@ fn the_superclass_is_read_before_computed_names_and_after_a_comma() {
     }
 }
 
+#[test]
+fn a_default_value_that_carries_a_check_stays_one_assignment() {
+    for default in ["new C().x", "C.n", "keys({ a: 1 }).length"] {
+        let module = lower(&format!(
+            "f();\nclass C {{ static n = 1; x = 2; }}\nconst keys = Object.keys;\n\
+             function f(n = {default}) {{ return n; }}\nexport {{}};"
+        ));
+        let f = module.functions.iter().find(|f| f.name == "f").unwrap();
+        let Some(Stmt::If { then_branch, .. }) = f.body.first() else {
+            panic!("no default: {f:#?}");
+        };
+        let [Stmt::Expr(Expr::LocalSet(id, value))] = then_branch.as_slice() else {
+            panic!("not one assignment: {then_branch:#?}");
+        };
+        assert_eq!(*id, f.params[0].id);
+        assert!(format!("{value:?}").contains(tdz_check::TDZ_CHECK));
+    }
+}
+
+#[test]
+fn an_evaluated_class_is_stored_after_the_check() {
+    let module = lower(
+        "make(1);\n() => make(2);\nclass C {}\n\
+         function make(k) { return class extends C { y = k; }; }\nexport {};",
+    );
+    assert_eq!(class_checks(&module), ["C"], "{module:#?}");
+    let mut stored = 0;
+    tdz_check::for_each_module_expr(&module, &mut |expr| {
+        if let Expr::LocalSet(_, value) = expr {
+            stored += usize::from(matches!(value.as_ref(), Expr::ClassExprFresh { .. }));
+        }
+    });
+    assert_eq!(stored, 1, "{module:#?}");
+}
+
 /// The body of a class sees its inner binding, which is initialized while the
 /// static elements run, and so does a class nested in it at any depth.
 #[test]

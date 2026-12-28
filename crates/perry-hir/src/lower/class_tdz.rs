@@ -797,17 +797,25 @@ fn rw_expr(expr: &mut Expr, g: &dyn Guard) {
 }
 
 /// `(guard, C).p` becomes `(guard, C.p)`, and likewise for a call, `new`,
-/// `instanceof` or assignment to a local whose class operand carries the guard:
-/// the class operand is evaluated first, and the access keeps the shape later
-/// passes recognize (a static member read, a static call, a class
-/// `instanceof`).
+/// `instanceof` or store of an evaluated class whose class operand carries the
+/// guard: the class operand is evaluated first, and the access keeps the shape
+/// later passes recognize (a static member read, a static call, a class
+/// `instanceof`, a class in its owner). Any other assignment keeps the guard in
+/// its value: that is the shape of a parameter's default.
 fn lift(expr: &mut Expr) {
     let operand = match expr {
         Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. } => object.as_mut(),
         Expr::Call { callee, .. }
         | Expr::CallSpread { callee, .. }
         | Expr::NewDynamic { callee, .. } => callee.as_mut(),
-        Expr::LocalSet(_, value) => value.as_mut(),
+        Expr::LocalSet(_, value)
+            if matches!(
+                tdz_check::without_checks(value),
+                Expr::ClassExprFresh { .. }
+            ) =>
+        {
+            value.as_mut()
+        }
         // An impure left operand runs before the guard, which stays on the class.
         Expr::InstanceOf {
             expr: left,
