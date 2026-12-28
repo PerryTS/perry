@@ -1354,6 +1354,16 @@ pub const BUFFER_NUMERIC_SIGNED: i32 = 1 << 5;
 pub const BUFFER_NUMERIC_FLOAT: i32 = 1 << 6;
 pub const BUFFER_NUMERIC_WRITE: i32 = 1 << 7;
 
+/// What a `for-of` over a collection iterates, the `view` operand of
+/// `collectionWalkIterator`: the collection itself, the result of its
+/// `entries()` / `keys()` / `values()`, or that of an array's `entries()`.
+/// `wasm_runtime.js` (perry-codegen-wasm) repeats these.
+pub const WALK_VIEW_DEFAULT: i32 = 0;
+pub const WALK_VIEW_ENTRIES: i32 = 1;
+pub const WALK_VIEW_KEYS: i32 = 2;
+pub const WALK_VIEW_VALUES: i32 = 3;
+pub const WALK_VIEW_ARRAY_ENTRIES: i32 = 4;
+
 /// Whether `new TA(len)` of a byte-cell type gets a native block
 /// ([`BYTES_OUT_OF_LINE`]). Compiled code relies on it (codegen
 /// `expr::fixed_owner`), so the allocator may not decide otherwise; a small

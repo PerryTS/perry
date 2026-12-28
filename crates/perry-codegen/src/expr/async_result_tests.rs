@@ -40,9 +40,11 @@ fn the_step_keeps_its_result_in_its_own_activation() {
 #[test]
 fn a_proven_number_settles_as_a_raw_double_with_no_conversion() {
     let ir = ir("Math.sqrt(i)");
-    let (_, rest) = ir
-        .split_once("@llvm.sqrt.f64(double %")
+    let step = ir
+        .split("\ndefine ")
+        .find(|f| f.contains("@llvm.sqrt.f64(double %"))
+        .and_then(|f| f.split("\n}").next())
         .unwrap_or_else(|| panic!("a native square root:\n{ir}"));
-    let block = &rest[..rest.find("\n\n").unwrap_or(rest.len()).min(400)];
-    assert!(!block.contains("@js_number_coerce("), "{block}");
+    // The one conversion of the step is that of the operand `i`.
+    assert_eq!(step.matches("@js_number_coerce(").count(), 1, "{step}");
 }

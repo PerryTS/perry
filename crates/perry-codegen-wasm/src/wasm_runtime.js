@@ -2301,6 +2301,19 @@ const __missingWellKnownSymbols = Object.create(null);
 // typed array, whose own method then runs with the typed array's semantics.
 const __arrayOrTyped = (v) => Array.isArray(v) || (ArrayBuffer.isView(v) && !(v instanceof DataView));
 
+// What a `for...of` over a collection iterates (perry-abi `WALK_VIEW_*`).
+const WALK_VIEW_DEFAULT = 0;
+const WALK_VIEW_ENTRIES = 1;
+const WALK_VIEW_KEYS = 2;
+const WALK_VIEW_VALUES = 3;
+const WALK_VIEW_ARRAY_ENTRIES = 4;
+const __walkViewMethods = {
+  [WALK_VIEW_ENTRIES]: "entries",
+  [WALK_VIEW_KEYS]: "keys",
+  [WALK_VIEW_VALUES]: "values",
+  [WALK_VIEW_ARRAY_ENTRIES]: "entries",
+};
+
 const __memDispatch = {
   __proto__: null,
   // `()` asks only whether array iteration is patched; `(value[, packed])` whether
@@ -2318,9 +2331,9 @@ const __memDispatch = {
   // walks the collection with its cursor, which steps the collection's own iterator; any
   // other value is iterated by the protocol.
   rt_collectionWalkIterator: (v, isSet, view) => {
-    const name = ["", "entries", "keys", "values", "entries"][view];
-    const kind = view === 4 ? Array : isSet ? Set : Map;
-    if (!name) return v instanceof kind ? undefined : __memDispatch.rt_getIterator(v);
+    const kind = view === WALK_VIEW_ARRAY_ENTRIES ? Array : isSet ? Set : Map;
+    if (view === WALK_VIEW_DEFAULT) return v instanceof kind ? undefined : __memDispatch.rt_getIterator(v);
+    const name = __walkViewMethods[view];
     const own = v[name];
     if (v instanceof kind && own === kind.prototype[name]) return undefined;
     return __memDispatch.rt_getIterator(__isPerryClosure(own) ? __callClosureMethod(own, v, []) : v[name]());

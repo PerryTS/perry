@@ -160,20 +160,11 @@ pub(super) fn leave(list: &RuntimeHandle<'_>, held: Option<CountSlot>) {
 /// [`own_count`] of a list whose bag still has the layout of `held`.
 fn count_at(list: f64, held: CountSlot) -> Option<(*mut crate::object::ObjectHeader, u32, f64)> {
     let bag = bag_of(list)?;
-    // SAFETY: a live bag; its unchanged word pins the slot, inline.
-    unsafe {
-        if (*bag).parent_class_id != held.word
-            || crate::value::addr_class::honest_header(bag as usize)._reserved
-                & crate::gc::OBJ_FLAG_FROZEN
-                != 0
-        {
-            return None;
-        }
-        let count = f64::from_bits(
-            crate::object::object_field_at_with_live(bag, held.slot, held.slot + 1).bits(),
-        );
-        (!count.is_nan()).then_some((bag, held.slot, count))
-    }
+    // SAFETY: a live bag; `enter` found the slot under this word.
+    let bits =
+        unsafe { crate::object::shaped_symbols::held_writable_slot(bag, held.word, held.slot) }?;
+    let count = f64::from_bits(bits);
+    (!count.is_nan()).then_some((bag, held.slot, count))
 }
 
 /// `pair[kEmitting] = 0` on a fresh Array.
