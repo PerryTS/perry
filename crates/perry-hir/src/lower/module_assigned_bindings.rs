@@ -12,7 +12,8 @@
 //! `let`/`const`/`class`/`function` directly in a block, a catch parameter,
 //! a `for` head declaration, the name of a function or class expression, a
 //! namespace's own declarations). Every other case counts, so the answer can
-//! only over-approximate.
+//! only over-approximate. A direct eval of a text known only at run time can
+//! store into every binding it sees.
 
 use std::collections::HashSet;
 use swc_ecma_ast as ast;
@@ -36,12 +37,16 @@ pub(crate) struct AssignedBindings {
 }
 
 pub(super) fn collect_assigned_bindings(module: &ast::Module) -> AssignedBindings {
-    let mut scan = Scan::default();
+    let mut scan = Scan {
+        module_decls: module_declarations(module),
+        ..Scan::default()
+    };
     module.visit_with(&mut scan);
     let Scan {
         mut out,
         writes,
         class_values,
+        eval_scopes,
         ..
     } = scan;
     out.class_expr_names = class_values
@@ -50,9 +55,39 @@ pub(super) fn collect_assigned_bindings(module: &ast::Module) -> AssignedBinding
         .collect();
     out.rebound_class_exprs = class_values
         .into_iter()
-        .filter(|(_, binding)| writes.get(binding).is_some_and(|&count| count > 1))
+        .filter(|(_, binding)| {
+            eval_scopes.contains(&binding.0) || writes.get(binding).is_some_and(|&count| count > 1)
+        })
         .map(|(span, _)| span)
         .collect();
+    out
+}
+
+/// The names of the module's own function and class declarations.
+fn module_declarations(module: &ast::Module) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for item in &module.body {
+        let ident = match item {
+            ast::ModuleItem::Stmt(ast::Stmt::Decl(decl))
+            | ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(ast::ExportDecl {
+                decl,
+                ..
+            })) => match decl {
+                ast::Decl::Fn(f) => Some(&f.ident),
+                ast::Decl::Class(c) => Some(&c.ident),
+                _ => None,
+            },
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDefaultDecl(export)) => {
+                match &export.decl {
+                    ast::DefaultDecl::Fn(f) => f.ident.as_ref(),
+                    ast::DefaultDecl::Class(c) => c.ident.as_ref(),
+                    ast::DefaultDecl::TsInterfaceDecl(_) => None,
+                }
+            }
+            _ => None,
+        };
+        out.extend(ident.map(|ident| ident.sym.to_string()));
+    }
     out
 }
 
@@ -93,6 +128,9 @@ struct Scan {
     deferred: u32,
     /// Bindings that module code constructs above their first value.
     constructed_early: HashSet<Binding>,
+    module_decls: HashSet<String>,
+    /// The scopes that a direct eval of an unknown text can write.
+    eval_scopes: HashSet<u32>,
     out: AssignedBindings,
 }
 
@@ -241,6 +279,22 @@ impl Scan {
         self.out.module.insert(name.to_string());
     }
 
+    fn record_unknown_eval(&mut self) {
+        self.eval_scopes.insert(0);
+        self.eval_scopes.extend(self.scopes.iter().map(|s| s.id));
+        let mut declared: HashSet<&String> = HashSet::new();
+        for scope in self.scopes.iter().rev() {
+            for (name, span) in &scope.classes {
+                if !declared.contains(name) && !scope.names.contains(name) {
+                    self.out.nested_classes.insert(*span);
+                }
+            }
+            declared.extend(scope.classes.keys().chain(&scope.names));
+        }
+        let visible = self.module_decls.iter().filter(|n| !declared.contains(n));
+        self.out.module.extend(visible.cloned());
+    }
+
     fn record_pat(&mut self, pat: &ast::Pat) {
         match pat {
             ast::Pat::Ident(ident) => self.record(&ident.id.sym),
@@ -387,6 +441,13 @@ impl Visit for Scan {
             }
         }
         decl.visit_children_with(self);
+    }
+
+    fn visit_call_expr(&mut self, call: &ast::CallExpr) {
+        if super::dynamic_eval::evaluates_unknown_text(call) {
+            self.record_unknown_eval();
+        }
+        call.visit_children_with(self);
     }
 
     fn visit_new_expr(&mut self, new: &ast::NewExpr) {
