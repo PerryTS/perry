@@ -3605,8 +3605,6 @@ mod await_site;
 pub(crate) mod booleans;
 #[cfg(test)]
 mod const_read_binding_tests;
-#[cfg(test)]
-mod packed_loop_sum_tests;
 pub(crate) mod exact_local;
 pub(crate) mod fixed_owner;
 pub(crate) mod heal_holder;
@@ -3631,6 +3629,8 @@ pub(crate) mod masked_window;
 #[cfg(test)]
 mod null_default_numeric_add_tests;
 pub(crate) mod number_shadow;
+#[cfg(test)]
+mod packed_loop_sum_tests;
 pub(crate) mod string_length;
 pub(crate) mod string_window;
 pub(crate) mod suffix_cursor;
