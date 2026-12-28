@@ -994,7 +994,9 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                     Some(("perry/ui", None))
                 )
             {
-                if let Some(members) = perry_ui_model::const_enum_members(enum_ident.sym.as_ref()) {
+                if let Some(members) =
+                    perry_dispatch::ui_model::const_enum_members(enum_ident.sym.as_ref())
+                {
                     let name = prop_ident.sym.as_ref();
                     return match members.iter().find(|m| m.name == name) {
                         Some(m) => Ok(Expr::Number(m.value as f64)),

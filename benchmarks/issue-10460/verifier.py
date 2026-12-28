@@ -48,7 +48,7 @@ version="0.1.0"
 edition="2021"
 [dependencies]
 sha2="=0.11.0"
-perry-hex={{path="{repo / 'crates/perry-hex'}"}}
+perry-codec={{path="{repo / 'crates/perry-codec'}"}}
 [[bin]]
 name="baseline"
 path="baseline.rs"

@@ -732,7 +732,6 @@ them: `PERRY_REJECTION_DIAG`, `PERRY_MT_PROFILE`, `PERRY_FAMILY_DIAG`, `PERRY_BI
 | `PERRY_UI_TEST_MODE` | `1` | Runs an app only until its screenshot is taken. |
 | `PERRY_UI_SCREENSHOT_PATH` | file | Writes that screenshot here. |
 | `PERRY_UI_TEST_EXIT_AFTER_MS` | milliseconds (1000) | Waits this long before the screenshot. |
-| `PERRY_E2E_TESTS` | `1` | Runs the container tests that need a container program. |
 
 ## Runtime: switches
 

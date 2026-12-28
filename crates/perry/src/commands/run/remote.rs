@@ -22,7 +22,7 @@ pub fn remote_build_and_launch(
         auto_register_license, create_project_tarball_with_filters, load_config, save_config,
     };
     use crate::terminal_progress::ProgressBar;
-    use perry_base64::Engine;
+    use perry_codec::base64::Engine;
     use perry_http_client::ws::Message;
     use perry_http_client::{Form, Request, WebSocket};
     use serde::Deserialize;
@@ -162,7 +162,7 @@ pub fn remote_build_and_launch(
         std::io::stdout().flush().ok();
     }
 
-    let tarball_b64 = perry_base64::engine::general_purpose::STANDARD.encode(&tarball);
+    let tarball_b64 = perry_codec::base64::engine::general_purpose::STANDARD.encode(&tarball);
 
     // `reqwest::Client::new()` had no timeout here and a remote build upload is
     // a whole project tarball, so the budget is generous rather than default.
@@ -435,7 +435,7 @@ pub fn remote_build_and_launch(
                     || b == b'\n'
                     || b == b'\r'
             }) {
-            perry_base64::engine::general_purpose::STANDARD
+            perry_codec::base64::engine::general_purpose::STANDARD
                 .decode(&bytes)
                 .unwrap_or(bytes)
         } else {

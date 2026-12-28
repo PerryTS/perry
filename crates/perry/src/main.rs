@@ -16,6 +16,7 @@ mod telemetry;
 #[cfg(test)]
 mod test_env_lock;
 mod update_checker;
+mod update_manifest;
 mod update_policy;
 
 use crate::cli::{compile_line, dotenv, help, logger, terminal_progress, utc};

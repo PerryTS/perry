@@ -4,7 +4,7 @@
 //! derived alias must NOT silently shadow it and bind the import straight to
 //! the FFI symbol.
 //!
-//! The documented convention (`docs/src/plugins/native-extensions.md`) is an
+//! The documented convention (`docs/src/native-libraries/authoring-guide.md`) is an
 //! ambient `declare function js_<pkg>_speak(...)` for the raw FFI symbol PLUS
 //! a real `export function speak(...)` that transforms arguments and calls
 //! the native function. When `<pkg>` happens to make the manifest symbol

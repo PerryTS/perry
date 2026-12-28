@@ -1,113 +1,50 @@
-# Authoring a native binding
+# Write a Native Binding
 
-Step-by-step guide to writing and publishing a Rust binding that
-Perry programs can `import` like any npm package.
+This page shows how to make a Rust library, or an API of a system, usable from TypeScript.
+You need Rust and `perry`.
 
-For the architectural picture this fits into, see
-[Native bindings — overview](overview.md).
+## Start
 
-## Prerequisites
-
-- A Rust crate you want to expose to TypeScript (e.g. `pdfium-render`,
-  `image`, your own internal library).
-- Rust toolchain installed.
-- `perry` on your `PATH` (the [`perry native`](../cli/commands.md#native)
-  subcommand ships with the install).
-- A GitHub account if you want the prebuild release-CI scaffold to
-  Just Work.
-
-## 1. Scaffold
-
-```sh
+```bash
 perry native init my-bindings \
-  --description "Native bindings for <upstream crate>" \
-  --upstream-dep '<crate-name> = "<version>"' \
-  --github-owner <your-handle>
-
+  --description "PDF text for Perry" \
+  --upstream-dep 'pdfium-render = "0.8"' \
+  --github-owner your-name
 cd my-bindings
 ```
 
-This creates:
+This makes a package with one example function:
 
-```
-my-bindings/
-├── Cargo.toml                           # perry-ffi dep + your upstream
-├── src/
-│   ├── lib.rs                           # one example #[unsafe(no_mangle)] fn
-│   └── index.ts                         # TS surface user code imports
-├── package.json                         # perry.nativeLibrary block
-├── README.md
-├── LICENSE                              # MIT, swap if needed
-├── .gitignore
-└── .github/workflows/release.yml        # multi-target prebuild on tag
-```
+| File | What it holds |
+|---|---|
+| `src/lib.rs` | The functions in Rust |
+| `src/index.ts` | What other programs import |
+| `package.json` | The list of the functions, under `perry.nativeLibrary` |
+| `Cargo.toml` | The dependency on `perry-ffi` and on your library |
+| `.github/workflows/release.yml` | Builds the library for macOS, Linux and Windows when you push a tag |
 
-## 2. Add bindings
+A function appears in three places, always under the same name.
 
-Each TypeScript-visible function should forward to one `extern "C"` Rust export.
-
-### `src/lib.rs`
-
-The example template starts with one `js_<name>_hello` function.
-Replace it with your bindings — one `#[unsafe(no_mangle)] pub extern "C" fn`
-per TypeScript-visible call, using **only** types from `perry_ffi`:
+### Rust
 
 ```rust
 use perry_ffi::{alloc_string, StringHeader};
 
-/// `pdf.parse(buf) -> string` — extract text from a PDF buffer.
-///
 /// # Safety
-///
-/// `buf_ptr` must be null or valid for `buf_len` bytes. Perry passes
-/// this pair from a `buffer+len` manifest parameter.
+/// `buf` must be null or valid for `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_pdf_parse(buf_ptr: *const u8, buf_len: usize) -> *mut StringHeader {
-    let bytes = if buf_ptr.is_null() {
-        &[]
-    } else {
-        unsafe { std::slice::from_raw_parts(buf_ptr, buf_len) }
-    };
-    match pdfium_render::Pdfium::default().load_pdf_from_byte_slice(bytes, None) {
-        Ok(doc) => {
-            let text = doc.pages().iter().map(|p| p.text().unwrap()).collect::<String>();
-            alloc_string(&text).as_raw()
-        }
+pub unsafe extern "C" fn js_pdf_parse(buf: *const u8, len: usize) -> *mut StringHeader {
+    let bytes = if buf.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(buf, len) } };
+    match extract_text(bytes) {
+        Ok(text) => alloc_string(&text).as_raw(),
         Err(_) => std::ptr::null_mut(),
     }
 }
 ```
 
-Key rules:
-- **Don't `use perry_runtime::*`**. perry-runtime's internals (NaN-box
-  tags, struct layouts) change between Perry releases. perry-ffi is
-  the stable contract.
-- **Use `unsafe extern "C"` for any function that takes pointer args**.
-  `*const StringHeader` etc. require unsafe at the call site.
-- **Document `# Safety` for unsafe fns** — at minimum say "the
-  pointer must be null or a Perry-runtime `<Header>`".
-- **Async returns `*mut Promise`**. Pattern: `JsPromise::new()` →
-  `perry_ffi::pool::submit(work, deliver)` (bounded CPU work; `deliver` settles
-  the promise on the owning thread) or `spawn_blocking(move || { …; promise.resolve_with(...) })`
-  → return `promise.as_raw()`. There is no tokio runtime to `block_on`: Perry
-  runs on turnloop, and socket I/O goes through `perry_ffi::turnloop_net`.
-
-### `src/index.ts`
-
-Declare the FFI symbol from your manifest, then export the TypeScript
-surface user code imports. Perry's FFI dispatch keys on the call-site
-identifier, so the wrapper body must explicitly call the `js_*` symbol
-listed in `perry.nativeLibrary.functions[]`.
-
-```typescript
-{{#include ../../examples/_fixtures/native-libraries/my-bindings/src/index.ts}}
-```
+Use only [`perry_ffi`](abi.md), never `perry_runtime`: its types change without notice.
 
 ### `package.json`
-
-The `perry.nativeLibrary` block tells Perry's compiler about every
-`extern "C"` export plus the build config. Schema details in
-[`manifest-v1.md`](manifest-v1.md).
 
 ```json
 {
@@ -119,257 +56,102 @@ The `perry.nativeLibrary` block tells Perry's compiler about every
     "nativeLibrary": {
       "abiVersion": "0.5",
       "functions": [
-        {
-          "name": "js_pdf_parse",
-          "params": [{ "kind": "buffer+len" }],
-          "returns": "string"
-        }
+        { "name": "js_pdf_parse", "params": ["buffer+len"], "returns": "string" }
       ],
       "targets": {
-        "macos":   { "crate": "native", "lib": "perry_ext_my_bindings" },
-        "linux":   { "crate": "native", "lib": "perry_ext_my_bindings" },
-        "windows": { "crate": "native", "lib": "perry_ext_my_bindings" }
+        "macos":   { "crate": ".", "lib": "libperry_ext_my_bindings.a" },
+        "linux":   { "crate": ".", "lib": "libperry_ext_my_bindings.a" },
+        "windows": { "crate": ".", "lib": "perry_ext_my_bindings.lib" }
       }
     }
   }
 }
 ```
 
-Every entry in `functions[]` must:
-- have a `name` matching exactly the symbol the staticlib exports
-  (Perry's `perry native validate` verifies this for you)
-- declare `params` and `returns` so codegen knows the calling convention
+`params` and `returns` say how each value is passed. [The manifest](manifest-v1.md) lists all
+types. A wrong type is not noticed: the function then gets wrong values.
 
-Manifest descriptors are native ABI descriptors, not TypeScript
-surface types. Existing strings such as `"string"`, `"number"`,
-`"i64"`, and `"void"` still work. Use the explicit vocabulary when
-you need native precision or metadata: `"f32"`, `"u32"`, `"u64"`,
-`"usize"`, `"buffer_len"`, `{ "kind": "buffer+len" }`,
-`{ "kind": "handle", "type": "MyThing" }`, and
-`{ "kind": "promise", "result": "jsvalue" }`.
+### TypeScript
 
-Handles are opaque Perry native handle objects in JavaScript, not raw
-numbers. Legacy `"handle"` and `"handle<T>"` descriptors still parse
-as borrowed handles; structured descriptors can add ownership,
-nullability, thread affinity, debug names, and an owned-return
-finalizer:
-
-```json
-{
-  "kind": "handle",
-  "type": "MyThing",
-  "ownership": "owned",
-  "thread": "creator",
-  "finalizer": "my_thing_free",
-  "debugName": "MyThing"
-}
+```typescript
+{{#include ../../examples/_fixtures/native-libraries/my-bindings/src/index.ts}}
 ```
 
-The finalizer symbol must use `void(ptr, ptr)` ABI and must only free
-native resources. It can run from GC finalization, so it must not call
-Perry JS APIs or allocate JS values. Use `"ptr"` when an API
-intentionally accepts a raw pointer payload instead of a managed
-handle.
+The wrapper must call the `js_…` function by its name.
 
-## 3. Verify
+If `index.ts` only declares a function `js_<package>_<name>`, programs can also import it under
+its short name: `js_webgpu_request_adapter` of `@perryts/webgpu` as `requestAdapter`. A function
+that you write yourself under that name comes first.
 
-```sh
+## Check
+
+```bash
 perry native validate
 ```
 
-This runs `cargo build --release`, locates the resulting `.a`,
-walks `nm -gP` over its symbols, and diffs against the manifest's
-`functions[]`. The output flags two failure modes:
+This builds the library and compares its functions with `package.json`. It fails if a declared
+function does not exist, and names each `js_…` function that is not declared. It needs `nm`, so
+it does not run on Windows without one.
 
-- **❌ declared function has NO matching symbol** — your manifest
-  lists a function the staticlib doesn't export. Either you typo'd
-  the name, or you forgot `#[unsafe(no_mangle)]`.
-- **⚠ `js_*` symbol NOT in the manifest** — your staticlib exports
-  a function user code can't reach. Either add it to `functions[]`,
-  rename it (drop the `js_` prefix), or remove it.
+## Try it in a program
 
-A green run looks like:
+In another directory:
 
-```text
-perry native validate
-======================
-  package:    my-bindings
-  abiVersion: 0.5
-  staticlib:  ./target/release/libperry_ext_my_bindings.a
-  declared functions:           1
-  exported `js_*` symbols:      1
-  ✅ manifest matches the staticlib.
+```bash
+perry init test-app && cd test-app
+npm install ../my-bindings
 ```
 
-## 4. Test in a Perry program
-
-In a separate directory:
-
-```sh
-mkdir test-app && cd test-app
-perry init
-bun add file:../my-bindings   # or any path your tooling supports
-```
-
-Add to your TS:
+Add `"my-bindings"` to `perry.allow.nativeLibrary` in the `package.json` of the program, and import
+it:
 
 ```typescript
 {{#include ../../examples/_fixtures/native-libraries/my-bindings/test-app.ts}}
 ```
 
-Then `perry compile main.ts -o main && ./main`.
+## Publish
 
-## 5. Publish
+A package can ship its source, ready-made libraries, or both:
 
-### Tag a release
-
-```sh
-git tag v0.1.0
-git push --tags
-```
-
-The scaffolded `.github/workflows/release.yml` builds prebuilt
-staticlibs for x86_64 + aarch64 macOS/Linux + Windows on tag and
-attaches them to the GitHub release. Add or remove targets in the
-workflow's `matrix` block as needed.
-
-### npm publish
-
-```sh
-npm publish
-```
-
-The scaffolded `package.json` includes the right `files: [...]` list
-to bundle `src/` + `Cargo.toml` + the README. If you also vendor the
-prebuilt artifacts in the npm tarball, add them to the `files` block.
-
-### Two distribution models
-
-There are two ways your users get the staticlib:
-
-| Model | What ships in the npm tarball | Trade-off |
-|---|---|---|
-| **Vendor prebuilts** | `src/`, `Cargo.toml`, AND `prebuilt/<target>/lib<name>.a` for every target | Bigger npm tarball; install is fast (no compile); user doesn't need a Rust toolchain |
-| **Source-only** | `src/`, `Cargo.toml`, no prebuilts | Tiny tarball; first `perry compile` runs `cargo build --release` (slow); user needs Rust |
-
-Vendoring is the friendlier default for npm consumers. Source-only
-makes sense if your matrix is too big for one tarball or if you're
-publishing a private wrapper to a small audience.
-
-The manifest's `targets.<target>.prebuilt` field tells Perry where to
-find a prebuilt for the user's compile target:
+| | What the user needs |
+|---|---|
+| Source: `crate` and `lib` in the manifest | Rust; the first build is slow |
+| Ready-made: `prebuilt` in the manifest | nothing; the package is larger |
 
 ```json
-{
-  "perry": {
-    "nativeLibrary": {
-      "targets": {
-        "macos":   { "prebuilt": "./prebuilt/macos/libperry_ext_my_bindings.a" },
-        "linux":   { "prebuilt": "./prebuilt/linux/libperry_ext_my_bindings.a" },
-        "windows": { "prebuilt": "./prebuilt/windows/perry_ext_my_bindings.lib" }
-      }
-    }
-  }
+"targets": {
+  "macos":   { "prebuilt": "./prebuilt/macos/libperry_ext_my_bindings.a" },
+  "windows": { "prebuilt": "./prebuilt/windows/perry_ext_my_bindings.lib" }
 }
 ```
 
-If a `prebuilt` field is present, Perry treats the archive as required
-for that target and fails with a diagnostic when it cannot be resolved
-or linked. Omit `prebuilt` and provide `crate` / `lib` when the target
-should build from source instead.
+Push a tag such as `v0.1.0` to build the libraries on GitHub. The workflow attaches them to the
+release; copy them into the package yourself, and add their directory to `files` in `package.json`.
+If `prebuilt` names a file that is missing, the build of the user stops.
 
-### Backend-aware packaging
+Pin `perry-ffi` in `Cargo.toml` to a tag or commit of Perry that you tested, not to `main`.
 
-Graphics or compute wrappers can describe backend-owned artifacts
-without adding app-specific APIs to Perry. Put backend metadata under
-the target that can actually use it:
+## Common cases
 
-```json
-{
-  "perry": {
-    "nativeLibrary": {
-      "targets": {
-        "ios": {
-          "prebuilt": "./prebuilt/ios/libdemo.a",
-          "backends": {
-            "metal": {
-              "frameworks": ["Metal", "QuartzCore"],
-              "shaderSources": ["shaders/default.metal"],
-              "shaderOutputs": ["prebuilt/default.metallib"],
-              "resources": ["resources/metal"]
-            }
-          }
-        },
-        "linux": {
-          "prebuilt": "./prebuilt/linux/libdemo.a",
-          "backends": {
-            "vulkan": {
-              "libs": ["vulkan"],
-              "shaderOutputs": ["prebuilt/default.spv"]
-            }
-          }
-        },
-        "windows": {
-          "prebuilt": "./prebuilt/windows/demo.lib",
-          "backends": {
-            "d3d12": {
-              "libs": ["d3d12", "dxgi", "dxguid"],
-              "shaderOutputs": ["prebuilt/default.dxil"]
-            }
-          }
-        }
-      }
-    }
-  }
-}
-```
+### Work that takes long
 
-Perry validates the backend/target pairing early: Metal is Apple-only,
-Vulkan is available on macOS/Linux/Windows/Android/HarmonyOS, and D3D12
-is Windows-only. Precompiled shader outputs and resources are copied
-under `NativeLibraries/<package>/<backend>/` in app bundles.
-
-## 6. Update over time
-
-- **A new perry-ffi feature lands**: bump your `Cargo.toml`'s
-  `perry-ffi` version, rebuild prebuilts, tag a new release. Users
-  `bun update` to pick it up. Perry's manifest spec stays at v1
-  unless the schema changes.
-- **A new Perry minor**: same — `perry-ffi`'s semver moves with
-  Perry's minor. The git-URL consumption (v0.5.x) means rebuilding
-  against `main` picks it up automatically.
-- **Breaking change to the `js_*` surface you exported**: bump your
-  package's major version (`1.0.0` → `2.0.0`). Users who pin a
-  major aren't affected.
-
-## Common patterns
-
-### Async one-shot (hashing, compression, a blocking client call)
+Do it on another thread and return a `Promise`. Declare `"returns": "promise"`.
 
 ```rust
 use perry_ffi::{pool, read_string, JsPromise, JsString, Promise, StringHeader};
 
-/// Stand-in for your real CPU-bound work. Owned Rust data in, owned out.
-fn my_digest(input: &str) -> Result<String, String> {
-    Ok(format!("{:08x}", input.len()))
-}
-
 /// # Safety
-/// `input_ptr` must be null or a Perry-runtime `StringHeader`.
+/// `input` must be null or a Perry string.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_my_digest(input_ptr: *mut StringHeader) -> *mut Promise {
+pub unsafe extern "C" fn js_my_digest(input: *mut StringHeader) -> *mut Promise {
     let promise = JsPromise::new();
     let raw = promise.as_raw();
-    // Copy the argument out of the JS heap before crossing threads.
-    let input = read_string(JsString::from_raw(input_ptr))
-        .unwrap_or_default()
-        .to_owned();
+    // Copy the argument: the other thread must not touch JavaScript values.
+    let input = read_string(unsafe { JsString::from_raw(input) }).unwrap_or_default().to_owned();
 
-    // `work` runs on a pool thread with owned Rust data only; `deliver` runs
-    // on the thread that owns the JS heap, where the promise is settled.
     let _ = pool::submit(
-        move || my_digest(&input),
-        move |outcome| match outcome {
+        move || digest(&input),            // on a worker thread
+        move |outcome| match outcome {     // on the thread of the program
             pool::Outcome::Done(Ok(hex)) => promise.resolve_string(&hex),
             pool::Outcome::Done(Err(e)) => promise.reject_string(&e),
             pool::Outcome::Cancelled => promise.reject_string("cancelled"),
@@ -380,121 +162,84 @@ pub unsafe extern "C" fn js_my_digest(input_ptr: *mut StringHeader) -> *mut Prom
 }
 ```
 
-Perry has no tokio runtime (it runs on turnloop), so there is nothing for
-`Handle::current().block_on` to find. Network I/O belongs on
-`perry_ffi::turnloop_net`; the old `spawn_async` / `spawn_blocking_with_reactor`
-entry points were retired with tokio (see the ABI reference).
+Use `spawn_blocking` for work that waits for a long time, and `turnloop_net` for sockets. There is
+no Tokio runtime in Perry, so a library that needs one must bring and start its own.
 
-`reject_string(message)` rejects with a real JavaScript `Error`: consumers can
-use `error instanceof Error`, `error.message`, and `error.stack`. Use
-`reject(value)` only when the API intentionally rejects with a non-Error value,
-or `reject_with(...)` when the Error needs structured fields built on the main
-thread.
+### An object that stays in Rust
 
-### Sync handle-based class
-
-Use a `handle` descriptor for synchronous resource-style APIs. The
-native function receives or returns the raw resource pointer as `i64`,
-while TypeScript callers see only the opaque handle object.
+Give the program a handle to it:
 
 ```rust
 use perry_ffi::{get_handle, register_handle, Handle};
 
-pub struct MyThing { val: u64 }
+pub struct Counter { value: u64 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_my_thing_new() -> Handle {
-    register_handle(MyThing { val: 0 })
+pub extern "C" fn js_counter_new() -> Handle {
+    register_handle(Counter { value: 0 })
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_my_thing_get(h: Handle) -> f64 {
-    get_handle::<MyThing>(h).map(|t| t.val as f64).unwrap_or(0.0)
+pub extern "C" fn js_counter_get(handle: Handle) -> f64 {
+    get_handle::<Counter>(handle).map(|c| c.value as f64).unwrap_or(0.0)
 }
 ```
 
-### Event listeners (`.on(event, cb)`)
+Declare the type as `{ "kind": "handle", "type": "Counter" }`. JavaScript sees an object without
+fields. [Handles](manifest-v1.md#handles) can also name a function that frees them.
+
+### A callback that you keep
+
+The garbage collector does not see a function that only your Rust code holds: it would free or move
+it, and the next call would crash. Register a scanner that shows it every function you keep:
 
 ```rust
-use perry_ffi::{
-    gc_register_root_scanner, get_handle_mut, iter_handles_of, register_handle,
-    Handle, JsClosure, RawClosureHeader, StringHeader,
-};
+use perry_ffi::{gc_register_mutable_root_scanner, iter_handles_of_mut, GcRootVisitor};
 
-pub struct EventEmitter {
-    listeners: Vec<i64>,  // closure pointers, kept alive by the GC scanner below
-}
+pub struct Emitter { listeners: Vec<i64> }   // closure pointers
 
-static SCANNER_REGISTERED: std::sync::Once = std::sync::Once::new();
-
-fn ensure_scanner() {
-    SCANNER_REGISTERED.call_once(|| {
-        gc_register_root_scanner(|mark| {
-            iter_handles_of::<EventEmitter, _>(|emitter| {
-                for &cb in &emitter.listeners {
-                    if cb != 0 {
-                        let nan_boxed = f64::from_bits(0x7FFD_0000_0000_0000 | (cb as u64 & 0x0000_FFFF_FFFF_FFFF));
-                        mark(nan_boxed);
-                    }
-                }
-            });
-        });
+fn scan(visitor: &mut GcRootVisitor<'_>) {
+    iter_handles_of_mut::<Emitter, _>(|emitter| {
+        for listener in &mut emitter.listeners {
+            visitor.visit_i64_slot(listener);
+        }
     });
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn js_emitter_on(h: Handle, cb: i64) -> Handle {
-    ensure_scanner();
-    if let Some(e) = get_handle_mut::<EventEmitter>(h) {
-        e.listeners.push(cb);
-    }
-    h
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_emitter_emit(h: Handle, arg: f64) -> bool {
-    if let Some(e) = get_handle_mut::<EventEmitter>(h) {
-        for &cb in e.listeners.clone().iter() {
-            let closure = unsafe { JsClosure::from_raw(cb as *const RawClosureHeader) };
-            let _ = unsafe { closure.call1(arg) };
-        }
-        true
-    } else {
-        false
-    }
+fn ensure_scanner() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| gc_register_mutable_root_scanner(scan));
 }
 ```
 
-The GC scanner is **load-bearing**: without it, a malloc-triggered
-GC between `.on(cb)` and `.emit()` will sweep the closure and the
-next emit calls freed memory. Always register a scanner if your
-handles store closure pointers.
+Call `ensure_scanner()` before you store the first callback. To call one, use
+`JsClosure::from_raw(pointer).call1(argument)`.
 
-## When to extend the perry-ffi surface
+## Phones and other Apple systems
 
-If your binding genuinely needs something perry-ffi doesn't expose,
-file an issue against
-[`PerryTS/perry`](https://github.com/PerryTS/perry/issues) describing:
+Each target can have a crate of its own, so one package can use Swift on iOS and Java on Android:
 
-- the binding you're writing,
-- the perry-runtime function/type you'd otherwise reach into,
-- why a higher-level perry-ffi entry would generalize.
+```json
+"targets": {
+  "ios":     { "crate": "crate-ios", "lib": "libreview.a", "frameworks": ["StoreKit"] },
+  "macos":   { "crate": "crate-ios", "lib": "libreview.a", "frameworks": ["StoreKit"] },
+  "android": { "crate": "crate-android", "lib": "libreview.a" },
+  "linux":   { "crate": "crate-stub", "lib": "libreview.a" }
+}
+```
 
-The bar for adding to perry-ffi is high — every helper is a forever
-commitment — but real wrappers driving real needs is exactly the
-right input. The recent additions (BigInt + Buffer in v0.5.556,
-JSON-stringify + event-pump in v0.5.567 followups) all came from
-specific wrappers needing them.
+- **Swift**: write functions with `@_cdecl("name")`, compile them with `swiftc` in `build.rs`, and
+  call them from Rust as `extern "C"`.
+- **Java**: use the `jni` crate. `com.perry.app.PerryBridge.getActivity()` returns the activity. A
+  Java library must also be in the Gradle file of the app, so tell your users.
+- **Other systems**: a crate that returns an error, so that the program still builds.
 
-Don't reach into `perry_runtime::*` directly to "unblock" your
-wrapper today — it'll break the next time those internals change.
+You need the Rust target, for example `rustup target add aarch64-apple-ios`, and the SDK of the
+system. [`perry-appstore-review`](https://github.com/PerryTS/appstorereview) is a complete example;
+[`tursodb-bindings`](https://github.com/PerryTS/tursodb-bindings) and
+[`iroh-bindings`](https://github.com/PerryTS/iroh-bindings) are examples for desktop and server.
 
-## See also
+## If something is missing
 
-- [`overview.md`](overview.md) — the architectural picture.
-- [`abi.md`](abi.md) — perry-ffi reference.
-- [`manifest-v1.md`](manifest-v1.md) — the manifest schema in full.
-- [`PerryTS/tursodb-bindings`](https://github.com/PerryTS/tursodb-bindings)
-  and
-  [`PerryTS/iroh-bindings`](https://github.com/PerryTS/iroh-bindings)
-  for end-to-end real-world examples.
+If `perry-ffi` does not have what you need, [open an issue](https://github.com/PerryTS/perry/issues/new)
+that says what the binding does and what is missing.
