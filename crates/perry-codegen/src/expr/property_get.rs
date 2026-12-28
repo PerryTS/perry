@@ -133,17 +133,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             }
         ) {
             let receiver = lower_expr(ctx, object)?;
-            let key_idx = ctx.strings.intern(property);
-            let key_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
-            let blk = ctx.block();
-            let receiver_bits = blk.bitcast_double_to_i64(&receiver);
-            let key = blk.load(DOUBLE, &key_global);
-            let key_bits = blk.bitcast_double_to_i64(&key);
-            let key_raw = blk.and(I64, &key_bits, POINTER_MASK_I64);
-            return Ok(blk.call(
-                DOUBLE,
-                "js_object_get_field_by_name_f64",
-                &[(I64, &receiver_bits), (I64, &key_raw)],
+            return Ok(super::private_field_site::emit_private_member_get(
+                ctx, &receiver, property,
             ));
         }
     }

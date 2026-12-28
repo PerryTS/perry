@@ -524,7 +524,7 @@ extern "C" fn ns_writable_finish_microtask(
         );
         mark_writable_finished(stream);
         if let Some(callback) = take_pending_writable_finish_callback(stream) {
-            call_listener_args(stream, callback, &[]);
+            call_listener_args(stream, callback, &[f64::from_bits(TAG_NULL)]);
         }
         let finish = literal_string_value(b"finish");
         emit_stream_event_via_method(rooted.get_nanbox_f64(), finish);
@@ -729,11 +729,7 @@ extern "C" fn ns_pause0(closure: *const ClosureHeader, this: crate::closure::JsT
 }
 
 extern "C" fn ns_is_paused0(closure: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
-    f64::from_bits(if readable_is_paused(this_value(closure, this)) {
-        TAG_TRUE
-    } else {
-        TAG_FALSE
-    })
+    readable_from_iterator::reported_paused(this_value(closure, this))
 }
 
 extern "C" fn ns_async_dispose(closure: *const ClosureHeader, this: crate::closure::JsThis) -> f64 {
@@ -773,8 +769,7 @@ fn push_chunk_as(stream: f64, chunk: f64, encoding: i32) -> f64 {
         return f64::from_bits(TAG_FALSE);
     }
     let answered = note_push(stream);
-    let jsval = JSValue::from_bits(chunk.to_bits());
-    if jsval.is_null() || jsval.is_undefined() {
+    if JSValue::from_bits(chunk.to_bits()).is_null() {
         if !read_more::read_failed(stream) {
             flush_readable_decoder(stream);
         }
@@ -820,15 +815,21 @@ fn push_chunk_as(stream: f64, chunk: f64, encoding: i32) -> f64 {
     if read_more::read_failed(stream) {
         return f64::from_bits(TAG_FALSE);
     }
-    let [ended, reader] = state_record::read_slots(stream, [hidden_ended_key(), Slot::SourceRead]);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let Some(chunk) = checked_push_chunk(&stream, chunk) else {
+        return f64::from_bits(TAG_FALSE);
+    };
+    let [ended, reader] = state_record::read_slots(
+        stream.get_nanbox_f64(),
+        [hidden_ended_key(), Slot::SourceRead],
+    );
     if ended.to_bits() == TAG_TRUE {
-        if readable_object_mode(stream) || chunk_byte_len(chunk) > 0 {
-            proto_methods::push_after_eof(stream);
+        if readable_object_mode(stream.get_nanbox_f64()) || chunk_byte_len(chunk) > 0 {
+            proto_methods::push_after_eof(stream.get_nanbox_f64());
         }
         return f64::from_bits(TAG_FALSE);
     }
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
     let total = push_value(stream.get_nanbox_f64(), chunk, encoding);
     if reader.to_bits() != TAG_UNDEFINED {
         // A loop that waits for its source takes what was pushed from outside.
@@ -1168,13 +1169,18 @@ fn unshift_chunk(stream: f64, chunk: f64, encoding: i32) -> f64 {
     if stream_destroyed(stream) {
         return f64::from_bits(TAG_FALSE);
     }
-    let jsval = JSValue::from_bits(chunk.to_bits());
-    if jsval.is_null() || jsval.is_undefined() {
+    if JSValue::from_bits(chunk.to_bits()).is_null() {
         return push_chunk(stream, chunk);
     }
     if read_more::read_failed(stream) {
         return f64::from_bits(TAG_FALSE);
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64(stream);
+    let Some(chunk) = checked_push_chunk(&rooted, chunk) else {
+        return f64::from_bits(TAG_FALSE);
+    };
+    let stream = rooted.get_nanbox_f64();
     if has_truthy_hidden(stream, hidden_end_emitted_key()) {
         destroy_stream(stream, readable_unshift_after_end_error());
         return f64::from_bits(TAG_FALSE);
@@ -1629,6 +1635,15 @@ fn normalize_writable_write_chunk(stream: f64, chunk: f64, encoding: f64) -> (f6
         let buf = scope.root_nanbox_f64(box_pointer(buf as *const u8));
         let name = literal_string_value(b"buffer");
         return (buf.get_nanbox_f64(), name);
+    }
+    if is_plain_chunk(chunk.get_nanbox_f64()) {
+        let name = literal_string_value(b"buffer");
+        return (chunk.get_nanbox_f64(), name);
+    }
+    if !has_truthy_hidden(stream.get_nanbox_f64(), hidden_writable_object_mode_key())
+        && let Ok(bytes) = byte_chunk(chunk.get_nanbox_f64())
+    {
+        chunk.set_nanbox_f64(bytes);
     }
     let raw = raw_ptr_from_value(chunk.get_nanbox_f64());
     if raw >= 0x10000 && crate::buffer::is_registered_buffer(raw) {
@@ -2136,18 +2151,12 @@ pub extern "C" fn js_node_stream_method_pause(stream_handle: i64) -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_is_paused(stream_handle: i64) -> f64 {
-    f64::from_bits(
-        if readable_is_paused(stream_value_from_handle(stream_handle)) {
-            TAG_TRUE
-        } else {
-            TAG_FALSE
-        },
-    )
+    readable_from_iterator::reported_paused(stream_value_from_handle(stream_handle))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_method_readable_flowing(stream_handle: i64) -> f64 {
-    readable_flowing_value(stream_value_from_handle(stream_handle))
+    readable_from_iterator::reported_flowing(stream_value_from_handle(stream_handle))
 }
 
 #[unsafe(no_mangle)]

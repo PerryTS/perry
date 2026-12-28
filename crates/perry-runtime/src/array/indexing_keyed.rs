@@ -272,10 +272,11 @@ pub extern "C" fn js_array_set_index_or_string(
         let scope = crate::gc::RuntimeHandleScope::new();
         let arr_handle = scope.root_raw_mut_ptr(arr);
         let ((), arr) = arr_handle.across_mut::<ArrayHeader, _>(|| unsafe {
-            crate::symbol::js_object_set_symbol_property(
+            crate::symbol::set_symbol_property_with_strictness(
                 crate::value::js_nanbox_pointer(arr as i64),
                 idx,
                 value,
+                0,
             );
         });
         return arr;

@@ -1,0 +1,1 @@
+A generator that reads a `let`, `const` or `class` of a `switch` whose `case` did not run throws the `ReferenceError`, also when a `yield` lies between the declaration and the read. It read `undefined`, and an element or method read of such a binding could crash.

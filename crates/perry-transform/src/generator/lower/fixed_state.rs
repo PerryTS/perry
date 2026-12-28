@@ -367,4 +367,79 @@ mod tests {
         ];
         assert!(state_local_ids(&states, &HashSet::new(), &[], &[], &[]).is_empty());
     }
+
+    #[test]
+    fn generator_binding_with_a_dead_zone_across_a_yield_lives_in_a_checked_cell() {
+        const SKIPPED: LocalId = 1;
+        const PLAIN: LocalId = 2;
+        let declare = |id| Stmt::Let {
+            lexical: true,
+            byte_offset: 0,
+            id,
+            name: format!("local{id}"),
+            ty: Type::Number,
+            mutable: false,
+            init: Some(Expr::Number(7.0)),
+        };
+        let yielded = |value| {
+            Stmt::Expr(Expr::Yield {
+                byte_offset: 0,
+                value: Some(Box::new(value)),
+                delegate: false,
+            })
+        };
+        let mut func = Function {
+            byte_offset: 0,
+            id: 1,
+            name: "steps".to_string(),
+            type_params: Vec::new(),
+            params: Vec::new(),
+            return_type: Type::Any,
+            body: vec![
+                declare(PLAIN),
+                Stmt::PreallocateTdzBoxes(vec![SKIPPED]),
+                Stmt::If {
+                    condition: Expr::GlobalGet(0),
+                    then_branch: vec![declare(SKIPPED), yielded(Expr::LocalGet(SKIPPED))],
+                    else_branch: None,
+                },
+                yielded(Expr::LocalGet(PLAIN)),
+                yielded(Expr::LocalGet(SKIPPED)),
+                yielded(Expr::LocalGet(PLAIN)),
+            ],
+            is_async: false,
+            is_generator: true,
+            is_strict: false,
+            is_exported: false,
+            captures: Vec::new(),
+            decorators: Vec::new(),
+            was_plain_async: false,
+            was_unrolled: false,
+            construct_only: false,
+        };
+        transform_generator_function(&mut func, &mut 3, &mut 2);
+
+        // The wrapper seeds the one binding with a dead zone, and only that one.
+        let seeded: Vec<_> = func
+            .body
+            .iter()
+            .filter_map(|stmt| match stmt {
+                Stmt::PreallocateTdzBoxes(ids) => Some(ids.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seeded, [vec![SKIPPED]]);
+        for stmt in &func.body {
+            if let Stmt::PreallocateBoxes(ids) = stmt {
+                assert!(!ids.contains(&PLAIN), "PLAIN stays in a record slot");
+            }
+        }
+        // The resume body does not seed a second cell.
+        let body = format!("{:?}", func.body);
+        assert_eq!(
+            body.matches(&format!("PreallocateTdzBoxes([{SKIPPED}])"))
+                .count(),
+            1
+        );
+    }
 }

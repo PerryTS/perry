@@ -200,12 +200,17 @@ fn promise_try_call(
     args_ptr: *const f64,
     args_len: usize,
 ) -> Result<f64, f64> {
-    let Some(closure) = promise_try_closure_ptr(callback) else {
+    if let Some(closure) = promise_try_closure_ptr(callback) {
+        return crate::exception::catch_js_throw(|| unsafe {
+            crate::closure::js_closure_call_array(closure as i64, this, args_ptr, args_len as i64)
+        });
+    }
+    // A Proxy around a function.
+    if !super::spec_combinators::is_callable_value(callback) {
         return Err(promise_try_type_error_value(callback));
-    };
-
+    }
     crate::exception::catch_js_throw(|| unsafe {
-        crate::closure::js_closure_call_array(closure as i64, this, args_ptr, args_len as i64)
+        crate::promise::host_calls::call_value_this(callback, this, args_ptr, args_len)
     })
 }
 

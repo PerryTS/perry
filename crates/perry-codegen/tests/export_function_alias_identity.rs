@@ -49,6 +49,7 @@ fn dollar_export_aliases_resolve_function_identity_not_sanitized_spelling() {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             })
             .collect();

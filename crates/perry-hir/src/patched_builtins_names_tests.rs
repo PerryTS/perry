@@ -607,9 +607,10 @@ fn a_namespace_of_types_hides_nothing() {
         "namespace $ { interface I { a: number } export type T = I; } REF",
         "namespace $ {} REF",
         "namespace $.A { export type T = number; } REF",
-        "namespace $ { export declare const a: number; } REF",
         "namespace N { export namespace $ { export type T = number; } } namespace N { REF }",
     ]);
+    // TypeScript makes an object for one with an ambient value.
+    is_bound(&["namespace $ { export declare const a: number; } REF"]);
 }
 
 #[test]
@@ -710,4 +711,109 @@ fn an_exported_alias_is_handed_on() {
     ] {
         assert!(!hands_on(src, "Buffer"), "{src}");
     }
+}
+
+/// `import B = X` is the `var B = X` the lowering makes of it.
+#[test]
+fn an_import_alias_is_followed() {
+    for src in [
+        "import B = Buffer; B.byteLength = 1;",
+        "import B = globalThis.Buffer; B.byteLength = 1;",
+        "import B = Buffer; (B as any).byteLength = 1;",
+        "B.byteLength = 1; import B = Buffer;",
+        "import B = Buffer; function f() { B.byteLength = 1; }",
+        "import g = globalThis; g.Buffer.byteLength = 1;",
+        "namespace N { import B = Buffer; B.byteLength = 1; }",
+    ] {
+        assert!(writes_buffer(src), "{src}");
+        assert!(!hands_on(src, "Buffer"), "{src}");
+    }
+    for src in [
+        "import B = Buffer; function f(B: any) { B.byteLength = 1; }",
+        "import type B = Buffer; B.byteLength = 1;",
+        "import * as M from 'm'; import B = M.Buffer; B.byteLength = 1;",
+        "import B = require('m'); B.byteLength = 1;",
+    ] {
+        assert!(!writes_buffer(src), "{src}");
+        assert!(!hands_on(src, "Buffer"), "{src}");
+    }
+}
+
+/// Each reader of values takes the alias for that `var`.
+#[test]
+fn an_import_alias_is_the_var_it_declares() {
+    for (alias, var, rest) in [
+        ("import M = Math;", "var M = Math;", "M.abs = f;"),
+        (
+            "import P = Array.prototype;",
+            "var P = Array.prototype;",
+            "P.at = f;",
+        ),
+        (
+            "import g = globalThis;",
+            "var g = globalThis;",
+            "g.parseInt = f;",
+        ),
+        ("import g = globalThis;", "var g = globalThis;", "g[k] = f;"),
+        (
+            "import d = Object.defineProperty;",
+            "var d = Object.defineProperty;",
+            "d(Buffer, 'a', v);",
+        ),
+        ("import p = process;", "var p = process;", "p.cwd = f;"),
+        (
+            "import B = Buffer; import C = B;",
+            "var B = Buffer; var C = B;",
+            "C.byteLength = f;",
+        ),
+        (
+            "export import B = Buffer;",
+            "export var B = Buffer;",
+            "B.byteLength = f;",
+        ),
+        (
+            "export import g = globalThis;",
+            "export var g = globalThis;",
+            "",
+        ),
+    ] {
+        let (a, v) = (
+            scan(&format!("{alias} {rest}")),
+            scan(&format!("{var} {rest}")),
+        );
+        // The name may also be a global one, so the alias can only have more.
+        let missing: Vec<_> = v.iter().filter(|e| !a.contains(e)).collect();
+        assert!(missing.is_empty(), "{alias} {rest}: {missing:?}");
+        assert!(
+            v.static_unresolved.iter().all(|m| named_anywhere(&a, m)),
+            "{alias} {rest}"
+        );
+        assert_ne!(a, scan(rest), "{alias} {rest}");
+    }
+    assert!(hands_on(
+        "import B = Buffer; import C = B; C.byteLength = 1;",
+        "Buffer"
+    ));
+    assert!(hands_on("export import B = Buffer;", "Buffer"));
+    assert!(hands_on("import B = Buffer; export { B };", "Buffer"));
+}
+
+/// A member of a node module, under a name of its own.
+#[test]
+fn an_import_alias_of_a_node_namespace_is_followed() {
+    let writes = |src: &str| {
+        let set = scan(src);
+        set.iter()
+            .any(|(ns, member)| ns.starts_with("node:path") && member.ends_with("join"))
+    };
+    let import = "import * as path from 'node:path';";
+    assert!(writes(&format!(
+        "{import} const p: any = path.posix; p.join = f;"
+    )));
+    assert!(writes(&format!(
+        "{import} import p = path.posix; p.join = f;"
+    )));
+    assert!(!writes(&format!(
+        "{import} import type p = path.posix; p.join = f;"
+    )));
 }

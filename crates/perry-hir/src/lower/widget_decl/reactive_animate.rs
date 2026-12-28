@@ -225,6 +225,7 @@ pub(crate) fn try_desugar_reactive_animate(
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         };
 

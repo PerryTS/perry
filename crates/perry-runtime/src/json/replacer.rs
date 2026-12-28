@@ -1619,7 +1619,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
     // A function replacer sees the root property first (SerializeJSONProperty
     // step 3 runs before the undefined / function / symbol check of step 10),
     // so an unserializable root reaches it.
-    let replacer_is_function = is_closure_value(replacer_bits);
+    let replacer_is_function = !crate::closure::extract_closure_ptr(replacer_f64).is_null();
 
     // JSON.stringify(undefined) returns undefined per spec
     if value_bits == TAG_UNDEFINED && !replacer_is_function {
@@ -1721,21 +1721,12 @@ pub unsafe extern "C" fn js_json_stringify_full(
         };
         Some(extract_string_array(arr_ptr))
     } else {
-        None
+        property_list::proxied_property_list(replacer_f64)
     };
 
     // Check if replacer is a closure (function)
-    let closure_replacer =
-        if !is_null_replacer && array_replacer.is_none() && is_closure_value(replacer_bits) {
-            let ptr = if (replacer_bits & 0xFFFF_0000_0000_0000) == POINTER_TAG {
-                (replacer_bits & POINTER_MASK) as *const crate::closure::ClosureHeader
-            } else {
-                replacer_bits as *const crate::closure::ClosureHeader
-            };
-            Some(ptr)
-        } else {
-            None
-        };
+    let closure_replacer = (replacer_is_function && array_replacer.is_none())
+        .then(|| crate::closure::extract_closure_ptr(replacer_f64));
 
     // Non-reentrant fast path (issue #67): same depth-counter trick as
     // js_json_stringify — skip shape_cache save for the outermost call.

@@ -8,6 +8,8 @@
 use super::*;
 
 mod glob;
+#[cfg(feature = "regex-engine")]
+mod glob_walk;
 mod opendir;
 mod watch;
 mod watch_backend;

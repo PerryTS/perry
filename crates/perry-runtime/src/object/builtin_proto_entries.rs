@@ -97,6 +97,37 @@ unsafe fn fast_recv(recv: f64) -> Option<*const StringHeader> {
     None
 }
 
+/// [`fast_recv`] for a body that only reads the receiver: a growing string
+/// lends its header and keeps growing (`string::growing::lend`).
+#[inline(always)]
+unsafe fn read_recv(recv: f64) -> Option<*const StringHeader> {
+    let bits = recv.to_bits();
+    if crate::value::is_heap_string_bits(bits) {
+        return Some((bits & POINTER_MASK) as *const StringHeader);
+    }
+    if crate::value::is_string_bits(bits) {
+        return Some(crate::string::growing::js_string_lend_pointer(recv) as *const StringHeader);
+    }
+    None
+}
+
+/// Receiver and operand of a body that only reads both. An inline operand
+/// takes the by-name body, except beside a growing receiver, whose buffer that
+/// body would close.
+#[inline(always)]
+unsafe fn read_pair(recv: f64, other: f64) -> Option<(*const StringHeader, *const StringHeader)> {
+    if let Some(other) = heap_string(other) {
+        return Some((read_recv(recv)?, other));
+    }
+    if crate::value::is_growing_string_bits(recv.to_bits()) && is_string(other) {
+        // The operand's header is a fresh allocation: nothing may move `recv`.
+        let _no_collection = crate::gc::GcSuppressScope::new();
+        let other = js_get_string_pointer_unified(other) as *const StringHeader;
+        return Some((read_recv(recv)?, other));
+    }
+    None
+}
+
 /// `ToIntegerOrInfinity` clamped to `i32` for an int32 or a plain number
 /// (exactly `js_string_index_to_i32` on those); `None` for any value whose
 /// conversion may allocate, run user code or throw.
@@ -303,7 +334,7 @@ unsafe fn slice_fast(
     end: Option<f64>,
     substring: bool,
 ) -> Option<f64> {
-    let h = fast_recv(recv)?;
+    let h = read_recv(recv)?;
     let len = *(h as *const i32);
     let end_index = match end {
         Some(e) if e.to_bits() == TAG_UNDEFINED => Some(len),
@@ -319,8 +350,7 @@ unsafe fn slice_fast(
 
 #[inline(always)]
 unsafe fn index_of_fast(recv: f64, needle: f64, from: Option<f64>) -> Option<f64> {
-    let h = fast_recv(recv)?;
-    let n = heap_string(needle)?;
+    let (h, n) = read_pair(recv, needle)?;
     Some(f64::from(match from {
         None => js_string_index_of(h, n),
         Some(f) => js_string_index_of_from(h, n, number_index(f)?),
@@ -329,8 +359,7 @@ unsafe fn index_of_fast(recv: f64, needle: f64, from: Option<f64>) -> Option<f64
 
 #[inline(always)]
 unsafe fn last_index_of_fast(recv: f64, needle: f64, pos: Option<f64>) -> Option<f64> {
-    let h = fast_recv(recv)?;
-    let n = heap_string(needle)?;
+    let (h, n) = read_pair(recv, needle)?;
     Some(f64::from(match pos {
         None => js_string_last_index_of(h, n),
         Some(p) => js_string_last_index_of_from(h, n, number_value(p)?, 1),
@@ -339,8 +368,7 @@ unsafe fn last_index_of_fast(recv: f64, needle: f64, pos: Option<f64>) -> Option
 
 #[inline(always)]
 unsafe fn includes_fast(recv: f64, needle: f64, pos: Option<f64>) -> Option<f64> {
-    let h = fast_recv(recv)?;
-    let n = heap_string(needle)?;
+    let (h, n) = read_pair(recv, needle)?;
     let from = match pos {
         None => 0,
         Some(p) => {
@@ -353,8 +381,7 @@ unsafe fn includes_fast(recv: f64, needle: f64, pos: Option<f64>) -> Option<f64>
 
 #[inline(always)]
 unsafe fn starts_ends_fast(recv: f64, other: f64, pos: Option<f64>, ends: bool) -> Option<f64> {
-    let h = fast_recv(recv)?;
-    let o = heap_string(other)?;
+    let (h, o) = read_pair(recv, other)?;
     let r = match (pos, ends) {
         (Some(p), false) => js_string_starts_with_at(h, o, number_index(p)?),
         (Some(p), true) => js_string_ends_with_at(h, o, number_index(p)?),
@@ -375,7 +402,7 @@ enum CharOp {
 
 #[inline(always)]
 unsafe fn char_fast(recv: f64, idx: Option<f64>, op: CharOp) -> Option<f64> {
-    let h = fast_recv(recv)?;
+    let h = read_recv(recv)?;
     let i = opt_index(idx, 0)?;
     Some(match op {
         CharOp::CharAt => boxed(js_string_char_at(h, i)),
@@ -430,10 +457,10 @@ string_entries! {
     js_string_m_substring1 / js_string_b_substring1 = b"substring", own, recv(a) => slice_fast(recv, Some(a), None, true);
     js_string_m_substring2 / js_string_b_substring2 = b"substring", own, recv(a, b) => slice_fast(recv, Some(a), Some(b), true);
     js_string_m_substr1 / js_string_b_substr1 = b"substr", own, recv(a) => {
-        numbers_or_undefined(&[a]).and_then(|()| Some(js_string_substr_value(fast_recv(recv)?, a, UNDEFINED)))
+        numbers_or_undefined(&[a]).and_then(|()| Some(js_string_substr_value(read_recv(recv)?, a, UNDEFINED)))
     };
     js_string_m_substr2 / js_string_b_substr2 = b"substr", own, recv(a, b) => {
-        numbers_or_undefined(&[a, b]).and_then(|()| Some(js_string_substr_value(fast_recv(recv)?, a, b)))
+        numbers_or_undefined(&[a, b]).and_then(|()| Some(js_string_substr_value(read_recv(recv)?, a, b)))
     };
     js_string_m_indexOf0 / js_string_b_indexOf0 = b"indexOf", own, recv() => None;
     js_string_m_indexOf1 / js_string_b_indexOf1 = b"indexOf", own, recv(a) => index_of_fast(recv, a, None);
@@ -487,7 +514,7 @@ string_entries! {
     };
     js_string_m_localeCompare0 / js_string_b_localeCompare0 = b"localeCompare", own, recv() => None;
     js_string_m_localeCompare1 / js_string_b_localeCompare1 = b"localeCompare", own, recv(a) => {
-        fast_recv(recv).and_then(|h| Some(js_string_locale_compare(h, heap_string(a)?)))
+        read_pair(recv, a).map(|(h, a)| js_string_locale_compare(h, a))
     };
     js_string_m_normalize0 / js_string_b_normalize0 = b"normalize", own, recv() => {
         Some(boxed(js_string_normalize(fast_recv(recv)?, UNDEFINED)))

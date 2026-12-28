@@ -402,6 +402,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -3709,6 +3710,7 @@ fn masked_window_dense_store_rejects_unproven_rhs() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         Type::Number,
@@ -7952,6 +7954,7 @@ fn boxed_param_capture_module(name: &str) -> Module {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: true,
+                optional: false,
                 arguments_object: Some(ArgumentsObjectMeta {
                     strict: false,
                     simple_parameters: true,
@@ -8705,12 +8708,9 @@ fn compiler_private_async_iter_result_annotated_numeric_payload_stays_generic() 
     )
     .unwrap();
 
-    // The subject is the word "unguarded". An annotation is still not a proof:
-    // the body reached by an unvalidated caller must keep the live JSValue.
-    // (#8094) A guarded clone may hold a raw slot, but only behind the entry
-    // guard that established it, so the negative moves from "nowhere in the
-    // module" to "nowhere on the unguarded path" — and gains a positive that
-    // pins where the raw slot IS allowed to appear.
+    // An annotation is no proof: the slot takes the live JSValue in the body
+    // that an unvalidated caller reaches, and in the guarded clone too, whose
+    // parameter is no canonical double by construction.
     let symbol = "perry_fn_compiler_private_async_iter_result_annotated_numeric_param_ts__probe";
     let body = body_ir_section(&ir, symbol);
     assert!(
@@ -8723,20 +8723,20 @@ fn compiler_private_async_iter_result_annotated_numeric_payload_stays_generic() 
     );
     let clone = spec_clone_ir_section(&ir, symbol).expect("guarded clone");
     assert!(
-        clone.contains("call double @js_iter_result_set_f64")
-            && !clone.contains("call double @js_iter_result_set("),
-        "the guarded clone should consume its descriptor proof:\n{clone}"
+        clone.contains("call double @js_iter_result_set(")
+            && !clone.contains("call double @js_iter_result_set_f64"),
+        "the guarded clone stores the parameter as its JSValue:\n{clone}"
     );
     let entry = function_ir_section(&ir, symbol);
     // (#8079) A scalar (Number) descriptor is decided by the typed-abi leaf
     // guard — same predicate as the validator's OP_NUMBER, no interpretive
-    // per-call cost. The invariant is unchanged: the raw-f64 clone is only
-    // reachable through the entry guard, with the generic body as fallback.
+    // per-call cost. The clone is only reachable through the entry guard, with
+    // the generic body as fallback.
     assert!(
         guards_number_arg(&entry)
             && !entry.contains("call i32 @js_param_type_guard(")
             && entry.contains(&format!("@{symbol}$generic(")),
-        "the raw-f64 clone must be reachable only through the entry guard, with the generic body as fallback:\n{entry}"
+        "the clone must be reachable only through the entry guard, with the generic body as fallback:\n{entry}"
     );
 }
 

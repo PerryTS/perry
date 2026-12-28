@@ -971,6 +971,7 @@ fn dynamic_key_read_ir(name: &str, key_type: Type) -> String {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let mut module = Module::new(name);

@@ -291,11 +291,25 @@ impl Model {
         // A class prototype defines its declared members at class creation:
         // the lookup ends there (resumed if the prototype is later mutated).
         if self.stops_at(p, key) {
-            self.accessor_hit(origin, p, key, act);
+            self.stop_visit(origin, p, key, act);
             self.stopped.entry(p).or_default().push((origin, key, act));
             return;
         }
         self.chain_from(origin, p, key, act);
+    }
+
+    /// A lookup from `origin` ends at `q`'s own property `key`. What it gives
+    /// is what that property holds (ECMA-262 10.1.8.1 OrdinaryGet steps 3-7):
+    /// the accessors `q` holds now, and those a definition under this key or
+    /// under an unknown one that may name it gives the property later in the
+    /// solve (10.1.6.3; `accessor_installed`).
+    pub(super) fn stop_visit(&mut self, origin: Tok, q: Tok, key: Key, act: ChainAct) {
+        if !self.stopvisit_sabotage {
+            self.charge_step(1);
+            let at = self.stop_visits.entry(q).or_default();
+            at.insert((origin, key, act));
+        }
+        self.accessor_hit(origin, q, key, act);
     }
 
     /// The class-id holders of a lookup on `q` for `of` (the receiver, or
@@ -447,7 +461,8 @@ impl Model {
         }
     }
 
-    /// A prototype became HARD or escaped: lookups that stopped at it go on.
+    /// A prototype escaped or may have lost an own key (`stop_lost`): the
+    /// lookups that stopped at it go on.
     pub(super) fn resume_stopped(&mut self, p: Tok) {
         if let Some(v) = self.stopped.remove(&p) {
             for (origin, key, act) in v {

@@ -1788,14 +1788,14 @@ fn lower_closure_call_rooted<'a>(
     // is lowered. Rooting a finished list afterwards is worse than doing
     // nothing: by then an earlier operand may already have been swept and the
     // push publishes a dangling pointer into a slot the collector scans.
-    let static_private = crate::expr::private_field_site::static_field_callee(ctx, callee);
+    let private = crate::expr::private_field_site::private_callee(ctx, callee);
     let prelowered_recv: Option<(String, String)> =
         if let Expr::PropertyGet {
             object, property, ..
         } = callee
         {
-            if let Some(site) = &static_private {
-                Some((lower_expr(ctx, site.receiver)?, property.clone()))
+            if let Some(private) = &private {
+                Some((lower_expr(ctx, private.receiver())?, property.clone()))
             } else if member.is_some() || receiver_must_eval_once(object.as_ref()) {
                 Some((lower_expr(ctx, object)?, property.clone()))
             } else {
@@ -1844,8 +1844,8 @@ fn lower_closure_call_rooted<'a>(
     let recv_slot = method_recv.as_ref().map(|_| 0usize);
     let callee_slot = if recv_slot.is_some() { 1 } else { 0 };
 
-    let recv_box = if let (Some(site), Some((obj_v, _))) = (&static_private, &prelowered_recv) {
-        crate::expr::private_field_site::lower_static_get_operands(ctx, site, obj_v)?
+    let recv_box = if let (Some(private), Some((obj_v, _))) = (&private, &prelowered_recv) {
+        private.read(ctx, obj_v)?
     } else if let (Some(member), Some((obj_v, _))) = (member, &prelowered_recv) {
         // A getter or a nullish receiver throws from the read.
         crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);

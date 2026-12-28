@@ -71,7 +71,13 @@ pub(super) fn start(
     UPLOADS.with(|uploads| uploads.borrow_mut().insert(id, upload));
     let stream = crate::streams::RsRef::from_value(stream.get_nanbox_f64());
     read.with_mut_ptr(|read| unsafe {
-        crate::streams::collect_body(stream, read, id.to_string(), send)
+        crate::streams::collect_body(
+            stream,
+            read,
+            id.to_string(),
+            crate::streams::upload_chunk,
+            send,
+        )
     });
 }
 
@@ -95,7 +101,10 @@ extern "C" fn upload_failed(
 ) -> f64 {
     let id = perry_runtime::closure::js_closure_get_capture_f64(closure, 0) as u64;
     if let Some(upload) = take(id) {
-        let error = transport_error::fetch_failed_bits(reason);
+        let scope = RuntimeHandleScope::new();
+        let reason = scope.root_nanbox_f64(reason);
+        unsafe { crate::streams::cancel_body(crate::streams::RsRef::from_bits(upload.stream)) };
+        let error = transport_error::fetch_failed_bits(reason.get_nanbox_f64());
         queue_promise_resolution(upload.promise, false, error);
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -134,7 +143,13 @@ mod tests {
         let source = || crate::streams::RsRef::from_value(stream.get_nanbox_f64());
         let read = scope.root_raw_mut_ptr(perry_runtime::js_promise_new());
         read.with_mut_ptr(|read| unsafe {
-            crate::streams::collect_body(source(), read, String::new(), send);
+            crate::streams::collect_body(
+                source(),
+                read,
+                String::new(),
+                crate::streams::upload_chunk,
+                send,
+            );
             crate::streams::native_enqueue(source(), b"before");
         });
         assert_eq!(crate::streams::collected_len(source()), Some(6));

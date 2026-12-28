@@ -2,7 +2,8 @@
 //! constant contents (wpfacts fact IM, `ElisionFacts::const_arrays`): each
 //! is an immutable program Array born from Number literals, so index `i`
 //! below its length holds the same Number for the whole program. The read
-//! is that Number: no receiver, no load.
+//! is that Number: no receiver, no load. A local whose read can throw is
+//! still read (`tdz_module_check::lower_read_of_known_local`).
 //!
 //! An index outside `[0, length)` is no element and keeps the read it had.
 //! A local the codegen keeps in scalar slots is not asked. Check mode
@@ -56,6 +57,7 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
         || serde_json::json!({ "local": id, "index": i }),
     );
     crate::facts_consumed::used();
+    crate::expr::tdz_module_check::lower_read_of_known_local(ctx, *id)?;
     if crate::verify_facts::enabled() {
         let recv = super::lower_expr(ctx, object)?;
         witness(ctx, &recv, *id, i, bits);

@@ -1,6 +1,7 @@
 //! What node's `EventEmitter` gives an interface, and the members of one that
 //! the compiler does not know for an interface, such as one in an `any`.
 
+use super::events::is_closed;
 use super::*;
 use perry_runtime::gc::RuntimeHandleScope;
 
@@ -41,6 +42,10 @@ const METHODS: [&str; 25] = [
     "write",
     "getCursorPos",
     "@@asyncIterator",
+];
+
+const PROPERTIES: [&str; 7] = [
+    "line", "terminal", "input", "output", "closed", "paused", "cursor",
 ];
 
 fn text(value: f64) -> *const StringHeader {
@@ -116,7 +121,7 @@ unsafe fn property(handle: i64, name: &str) -> Option<f64> {
         fn js_class_method_bind(instance: f64, name: *const u8, len: usize) -> f64;
     }
     let method = METHODS.iter().find(|method| **method == name);
-    let known = method.is_some() || matches!(name, "line" | "terminal" | "input" | "output");
+    let known = method.is_some() || PROPERTIES.contains(&name);
     if !known || !is_interface(handle) {
         return None;
     }
@@ -130,6 +135,21 @@ unsafe fn property(handle: i64, name: &str) -> Option<f64> {
         "line" => Some(string_value(js_readline_line(handle))),
         "terminal" => Some(js_readline_terminal(handle)),
         "input" => with_interface(handle, |state| state.input),
+        "closed" if is_closed(handle) => Some(bool_to_f64(true)),
+        // close() pauses the interface, whose state may be gone by now.
+        "paused" if is_closed(handle) => Some(bool_to_f64(true)),
+        "paused" => with_interface(handle, |state| {
+            state.paused.map_or_else(undefined, bool_to_f64)
+        }),
+        "closed" => Some(undefined()),
+        // A line is only ever written at its end.
+        "cursor" => with_interface(handle, |state| {
+            if state.terminal {
+                state.typed().encode_utf16().count() as f64
+            } else {
+                undefined()
+            }
+        }),
         _ => with_interface(handle, |state| state.output),
     }
 }

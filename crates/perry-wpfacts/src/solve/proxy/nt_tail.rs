@@ -325,10 +325,21 @@ impl Model {
                 region,
             } if self.define_site(site) => self.proxy_define_value(p, key, src, site, region),
             // Rule PXDEFP: the definition's key class, the target's.
-            Cons::DefineKey { key, data, reason } => {
+            Cons::DefineKey {
+                key, data, reason, ..
+            } => {
                 if !self.proxy_made(p, ProxyOp::DefineKey(key, data)) {
                     let t = self.proxy_forward(p, "defineProperty", None);
-                    self.cons(t, Cons::DefineKey { key, data, reason });
+                    // Made once per (key, kind), whatever the descriptor.
+                    self.cons(
+                        t,
+                        Cons::DefineKey {
+                            key,
+                            data,
+                            reason,
+                            en: NO_NODE,
+                        },
+                    );
                 }
             }
             // Rule PXDEFP: an accessor the definition installs.

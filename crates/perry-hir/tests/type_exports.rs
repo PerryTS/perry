@@ -74,6 +74,27 @@ fn value_exports_record_no_type_export() {
     .is_empty());
 }
 
+#[test]
+fn a_namespace_of_types_is_a_type_export() {
+    assert_eq!(
+        type_exports("export namespace N { export type T = 1; }"),
+        ["N"]
+    );
+    let namespace = "namespace N { export type T = 1; }";
+    assert_eq!(type_exports(&format!("{namespace} export {{ N }};")), ["N"]);
+    assert_eq!(
+        type_exports(&format!("export {{ N as M }}; {namespace}")),
+        ["M"]
+    );
+    assert_eq!(
+        type_exports(&format!("{namespace} export default N;")),
+        ["default"]
+    );
+    let value = "namespace N { export const a = 1; }";
+    assert!(type_exports(&format!("{namespace} {value} export {{ N }};")).is_empty());
+    assert!(type_exports(&format!("{namespace} {value} export default N;")).is_empty());
+}
+
 /// `declare module "./m" { ... }` (module augmentation) adds every name its
 /// body declares to `./m`'s exports for tsc; `declare global` adds none.
 #[test]
