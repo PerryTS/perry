@@ -446,3 +446,30 @@ fn fused_key_checks_accept_nonindices_and_marker_neighbours() {
         }
     }
 }
+
+/// After a collection the addresses of a cached record can belong to others:
+/// here its string gets new bytes in place, as a new string there would.
+#[test]
+fn cached_output_does_not_outlive_a_collection() {
+    unsafe {
+        clear_key_prefix_cache();
+        REPEATED_OUTPUT_HITS.with(|count| count.set(0));
+        let record = parse(r#"{"id":1,"text":"first text"}"#);
+        let _no_movement = crate::gc::GcSuppressScope::new();
+        for _ in 0..32 {
+            assert_eq!(output_bytes(record), br#"{"id":1,"text":"first text"}"#);
+            if REPEATED_OUTPUT_HITS.with(std::cell::Cell::get) != 0 {
+                break;
+            }
+        }
+        assert_eq!(REPEATED_OUTPUT_HITS.with(std::cell::Cell::get), 1);
+
+        let obj = (record.bits() & POINTER_MASK) as *const crate::ObjectHeader;
+        let text = crate::object::js_object_get_field(obj, 1).as_string_ptr();
+        let bytes = crate::string::string_data(text) as *mut u8;
+        std::ptr::copy_nonoverlapping(b"other".as_ptr(), bytes, 5);
+        crate::object::prop_plan::prop_plan_gc_epoch_bump();
+        assert_eq!(output_bytes(record), br#"{"id":1,"text":"other text"}"#);
+        assert_eq!(REPEATED_OUTPUT_HITS.with(std::cell::Cell::get), 1);
+    }
+}

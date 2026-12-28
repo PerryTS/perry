@@ -51,8 +51,8 @@ pub(crate) struct ShapeTemplate {
 /// malformed key strings) or if the cache is full and missed.
 ///
 /// Returns a raw pointer because lifetimes can't survive the TLS borrow.
-/// The pointer stays valid until the next `take_shape_cache` (top-level
-/// entry/exit) — within one stringify traversal we only `push`, and
+/// The pointer stays valid until the call ends (`stringify_exit`) — within one
+/// stringify traversal we only `push`, and
 /// `Box`'s heap address is stable across `Vec` growth.
 #[inline]
 pub(crate) unsafe fn shape_template_for(obj_ptr: *const u8) -> Option<*const ShapeTemplate> {
