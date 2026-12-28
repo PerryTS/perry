@@ -1,0 +1,1 @@
+- `indexOf(undefined, from)` and `lastIndexOf(undefined, from)` of a typed array return -1 when the conversion of `from` detaches or shrinks the buffer. `NativeMemory.fillU32` writes only the elements that the array still has after the conversion of the value.
