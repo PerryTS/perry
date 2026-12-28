@@ -277,6 +277,7 @@ fn is_incoming_message_property(name: &str) -> bool {
                 | "readableEnded"
                 | "closed"
                 | "destroyed"
+                | "errored"
         )
 }
 
@@ -464,7 +465,7 @@ unsafe extern "C" fn http_client_property_dispatch_ext(
                 );
                 js_class_method_bind(receiver, name.as_ptr(), name.len())
             }
-            "readable" | "readableEnded" | "closed" | "destroyed" => {
+            "readable" | "readableEnded" | "closed" | "destroyed" | "errored" => {
                 crate::client_incoming_read::state_property(handle, name)
             }
             "statusCode" => im::js_http_status_code(handle),

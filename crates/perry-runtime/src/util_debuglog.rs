@@ -30,11 +30,7 @@ fn nanbox_closure(closure: *const ClosureHeader) -> f64 {
 }
 
 fn is_callable_closure(value: f64) -> bool {
-    let bits = value.to_bits();
-    if (bits & TAG_MASK) != POINTER_TAG {
-        return false;
-    }
-    crate::closure::is_closure_ptr((bits & POINTER_MASK) as usize)
+    !crate::closure::extract_closure_ptr(value).is_null()
 }
 
 fn closure_ptr(value: f64) -> Option<*const ClosureHeader> {

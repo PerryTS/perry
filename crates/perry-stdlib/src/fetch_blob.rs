@@ -63,13 +63,27 @@ fn object_url_uuid(n: u64) -> String {
     format!("{group1:08x}-{group2:04x}-{group3:04x}-{group4:04x}-{group5:012x}")
 }
 
-/// The bytes and the type of a blob of `fs.openAsBlob`, which is an object of
+/// A copy of a blob of `fs.openAsBlob` or of a `Bun.file`, which are objects of
 /// the runtime and not in [`BLOB_REGISTRY`]. Throws the read error of its file.
-fn object_blob(value: f64) -> Option<(Vec<u8>, String)> {
-    match perry_runtime::node_submodules::blob::object_blob_contents(value)? {
-        Ok(contents) => Some(contents),
-        Err(error) => perry_runtime::exception::throw_open(error),
-    }
+fn object_blob(value: f64) -> Option<BlobData> {
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let rooted = scope.root_nanbox_f64(value);
+    let error = match perry_runtime::node_submodules::blob::object_blob_contents(value) {
+        Some(Ok((body, content_type))) => return Some(BlobData::blob(body, content_type)),
+        Some(Err(error)) => error,
+        None => {
+            let file = perry_runtime::bun_compat::bun_file_body(rooted.get_nanbox_f64())?;
+            match file.bytes {
+                Ok(bytes) => {
+                    let mut blob = BlobData::blob(bytes, file.mime.to_string());
+                    blob.file_name = Some(file.path);
+                    return Some(blob);
+                }
+                Err(errno) => perry_runtime::bun_compat::bun_file_read_error(&file.path, errno),
+            }
+        }
+    };
+    perry_runtime::exception::throw_open(error)
 }
 
 /// `value`, or a registry copy of it when it is an [`object_blob`].
@@ -77,7 +91,7 @@ pub(crate) fn registry_blob(value: f64) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let rooted = scope.root_nanbox_f64(value);
     match object_blob(value) {
-        Some((body, content_type)) => handle_to_f64(alloc_blob(BlobData::blob(body, content_type))),
+        Some(blob) => handle_to_f64(alloc_blob(blob)),
         None => rooted.get_nanbox_f64(),
     }
 }
@@ -164,8 +178,8 @@ unsafe fn append_one_blob_part(part: f64, out: &mut Vec<u8>, native_endings: boo
     }
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let rooted = scope.root_nanbox_f64(part);
-    if let Some((body, _)) = object_blob(part) {
-        out.extend_from_slice(&body);
+    if let Some(blob) = object_blob(part) {
+        out.extend_from_slice(&blob.body);
         return;
     }
     let part = rooted.get_nanbox_f64();

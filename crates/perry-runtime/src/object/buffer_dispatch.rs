@@ -153,7 +153,7 @@ pub(crate) fn fill_encoding_tag(fill: f64, encoding: f64) -> i32 {
 /// Throw `TypeError [ERR_UNKNOWN_ENCODING]: Unknown encoding: <name>` with
 /// the offending encoding name spelled out, matching node's message. `value`
 /// is the rejected encoding argument (a string).
-fn throw_unknown_encoding(value: f64) -> ! {
+pub(crate) fn throw_unknown_encoding(value: f64) -> ! {
     let name = encoding_name(value);
     let message = format!("Unknown encoding: {name}");
     crate::fs::validate::throw_type_error_with_code(&message, "ERR_UNKNOWN_ENCODING");
@@ -481,7 +481,7 @@ pub(crate) unsafe fn buffer_to_string_call(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let buffer = scope.root_raw_mut_ptr(buf_ptr);
-    let len = crate::buffer::store::raw_length(buf_ptr as usize) as f64;
+    let len = crate::buffer::store::length(buf_ptr as usize) as f64;
     let empty = || string(crate::string::js_get_empty_string().cast_mut());
     // Each comparison and Math.trunc in lib/buffer.js performs its own
     // conversion. A valueOf can change the next result, throw, or collect.
@@ -1048,9 +1048,11 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             // #10873 (ES2024 %TypedArray%.prototype.subarray): a subarray of a
             // length-tracking view taken WITHOUT an `end` is itself
             // length-tracking; with an `end` it is fixed-length (the default
-            // every view over a resizable buffer is registered with).
+            // every view over a resizable buffer is registered with). Node's
+            // `Buffer.prototype.subarray` always passes one.
             if method_name == "subarray"
                 && (args.len() < 2 || JSValue::from_bits(args.at(1).to_bits()).is_undefined())
+                && !crate::buffer::is_node_buffer(addr)
                 && crate::buffer::view::is_length_tracking(addr)
             {
                 crate::buffer::view::mark_length_tracking(result as usize);
@@ -1091,7 +1093,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             let source_end = if args.len() >= 4 {
                 arg_i32(3)
             } else {
-                crate::buffer::store::raw_length(buf_ptr as usize) as i32
+                crate::buffer::store::length(buf_ptr as usize) as i32
             };
             crate::buffer::js_buffer_copy(buf_ptr, dst_ptr, target_start, source_start, source_end)
                 as f64
@@ -1104,7 +1106,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
         "asciiSlice" | "base64Slice" | "base64urlSlice" | "hexSlice" | "latin1Slice"
         | "ucs2Slice" | "utf8Slice" => {
             let enc = fixed_slice_write_encoding(method_name).unwrap_or(0);
-            let len = crate::buffer::store::raw_length(buf_ptr as usize) as i32;
+            let len = crate::buffer::store::length(buf_ptr as usize) as i32;
             let start = if !args.is_empty() { arg_i32(0) } else { 0 };
             let end = if args.len() >= 2 { arg_i32(1) } else { len };
             let str_ptr = crate::buffer::js_buffer_to_string_range(buf_ptr, enc, start, end);
@@ -1123,7 +1125,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             let max_len = if args.len() >= 3 {
                 arg_i32(2)
             } else {
-                crate::buffer::store::raw_length(buf_ptr as usize) as i32 - offset
+                crate::buffer::store::length(buf_ptr as usize) as i32 - offset
             };
             // Read after the conversions above: they can collect.
             let str_ptr = buffer_dispatch_string_ptr(args.at(0));
@@ -1141,7 +1143,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                 );
             }
             let (offset, max_len, enc) = buffer_write_args(
-                crate::buffer::store::raw_length(buf_ptr as usize) as i32,
+                crate::buffer::store::length(buf_ptr as usize) as i32,
                 args.tail(1),
             );
             // Read after the conversions above: they can collect.
@@ -1186,7 +1188,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                 .and_then(|i| args.get(i))
                 .map_or(0, |name| fill_encoding_tag(args.at(0), name));
             // Read after the encoding, whose `toString` may resize the buffer.
-            let len = crate::buffer::store::raw_length(buf_ptr as usize) as f64;
+            let len = crate::buffer::store::length(buf_ptr as usize) as f64;
             let (start, end) = if no_offset || encoding == Some(1) {
                 (0.0, len)
             } else {
@@ -1241,9 +1243,9 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                 let target_len = if other.is_null() {
                     0
                 } else {
-                    crate::buffer::store::raw_length(other as usize) as i32
+                    crate::buffer::store::length(other as usize) as i32
                 };
-                let source_len = crate::buffer::store::raw_length(buf_ptr as usize) as i32;
+                let source_len = crate::buffer::store::length(buf_ptr as usize) as i32;
                 let arg_i32_or = |i: usize, default: i32| -> i32 {
                     if i < args.len() {
                         let value = JSValue::from_bits(args.at(i).to_bits());
@@ -1313,16 +1315,16 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                     // properties for Buffer/Uint8Array.
                     std::str::from_utf8(bytes)
                         .ok()
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .is_some_and(|idx| idx < crate::buffer::store::raw_length(buf_ptr as usize))
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .is_some_and(|idx| idx < crate::buffer::store::length(buf_ptr as usize))
                 }) {
                     own
                 } else if !(0x7FF8..=0x7FFF).contains(&(key_bits >> 48)) {
                     // raw f64 numeric key (NaN-boxing tags occupy 0x7FF8..=0x7FFF)
                     let n = args.at(0);
                     if n.is_finite() && n.fract() == 0.0 && n >= 0.0 {
-                        let idx = n as u32;
-                        let buf_len = crate::buffer::store::raw_length(buf_ptr as usize);
+                        let idx = n as usize;
+                        let buf_len = crate::buffer::store::length(buf_ptr as usize);
                         idx < buf_len
                     } else {
                         false
@@ -1345,15 +1347,15 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                     // properties for Buffer/Uint8Array.
                     std::str::from_utf8(bytes)
                         .ok()
-                        .and_then(|s| s.parse::<u32>().ok())
-                        .is_some_and(|idx| idx < crate::buffer::store::raw_length(buf_ptr as usize))
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .is_some_and(|idx| idx < crate::buffer::store::length(buf_ptr as usize))
                 }) {
                     own
                 } else if !args.at(0).is_nan() {
                     let n = args.at(0);
                     if n.is_finite() && n.fract() == 0.0 && n >= 0.0 {
-                        let idx = n as u32;
-                        let buf_len = crate::buffer::store::raw_length(buf_ptr as usize);
+                        let idx = n as usize;
+                        let buf_len = crate::buffer::store::length(buf_ptr as usize);
                         idx < buf_len
                     } else {
                         false

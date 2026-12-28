@@ -110,6 +110,7 @@ pub(super) fn start(
         trailers: Vec::new(),
         body: Vec::new(),
         auto_content_length: false,
+        removed: state.removed,
         first: FirstChunk::Other,
     };
     state.headers_sent = true;

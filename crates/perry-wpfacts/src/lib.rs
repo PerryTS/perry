@@ -794,6 +794,8 @@ fn generate<'a>(
     g.m.ns_own_acc_sabotage = cfg.sabotage.as_deref() == Some("nsownacc");
     g.m.stopown_sabotage = cfg.sabotage.as_deref() == Some("stopown");
     g.m.stopvisit_sabotage = cfg.sabotage.as_deref() == Some("stopvisit");
+    g.m.forininst_sabotage = cfg.sabotage.as_deref() == Some("forininst");
+    g.m.enumdefine_sabotage = cfg.sabotage.as_deref() == Some("enumdefine");
     g.m.namesdefine_sabotage = cfg.sabotage.as_deref() == Some("namesdefine");
     g.m.nsinherit_sabotage = cfg.sabotage.as_deref() == Some("nsinherit");
     g.m.defcls_sabotage = cfg.sabotage.as_deref() == Some("defcls");

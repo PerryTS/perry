@@ -355,7 +355,8 @@ pub extern "C" fn js_buffer_from_value(value: i64, encoding: i32) -> *mut Buffer
     // ArrayBuffer / SharedArrayBuffer inputs create a Buffer view over the
     // same backing storage. TypedArray and Buffer inputs still copy below.
     if is_any_array_buffer(ptr) {
-        return js_buffer_from_arraybuffer_slice(value, 0, -1);
+        let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+        return from_array_buffer(value_f64, undefined, undefined);
     }
 
     // A DataView has a `buffer` and no `length`: Node takes it as empty.
@@ -479,44 +480,80 @@ fn buffer_from_array_with_brand(
     }
 }
 
-/// `Buffer.from(arrayBuffer, byteOffset, length?)`.
-///
-/// Perry models ArrayBuffer and SharedArrayBuffer storage as BufferHeader
-/// allocations. Node returns a Buffer view over that storage, not a detached
-/// copy, so this allocates a header-only view over the selected byte window.
+/// `Buffer.from(value, encodingOrOffset, length)`, with `undefined` for what
+/// the call leaves out: over an ArrayBuffer the second argument is an offset,
+/// for every other value an encoding, and one that is not a String is ignored.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_from_arraybuffer_slice(
-    value_bits: i64,
-    byte_offset: i32,
-    length: i32,
-) -> *mut BufferHeader {
-    let bits = value_bits as u64;
-    let raw = if bits >> 48 >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if super::header_is_owned(bits as usize) {
-        // #10694: a raw word must be allocator-owned before the brand read.
-        bits as usize
+pub extern "C" fn js_buffer_from_args(value: f64, second: f64, length: f64) -> *mut BufferHeader {
+    let jsval = crate::JSValue::from_bits(value.to_bits());
+    let owner = jsval
+        .is_pointer()
+        .then(|| jsval.as_pointer::<u8>() as usize);
+    if owner.is_some_and(is_any_array_buffer) {
+        return from_array_buffer(value, second, length);
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let second = scope.root_nanbox_f64(second);
+    let is_string = |v: f64| crate::JSValue::from_bits(v.to_bits()).is_any_string();
+    // Only a string is decoded, and the empty name stands for utf8.
+    if is_string(value.get_nanbox_f64())
+        && is_string(second.get_nanbox_f64())
+        && super::js_buffer_is_encoding(second.get_nanbox_f64()) == 0
+        && crate::value::js_is_truthy(second.get_nanbox_f64()) != 0
+    {
+        crate::object::throw_unknown_encoding(second.get_nanbox_f64());
+    }
+    let encoding = js_encoding_tag_from_value(second.get_nanbox_f64());
+    js_buffer_from_value(value.get_nanbox_u64() as i64, encoding)
+}
+
+/// A Buffer over the storage of an ArrayBuffer. Without a length it follows a
+/// resizable one, as node's `FastBuffer` does.
+fn from_array_buffer(value: f64, offset: f64, length: f64) -> *mut BufferHeader {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    let length = scope.root_nanbox_f64(length);
+    let is_undefined = |v: f64| v.to_bits() == crate::value::TAG_UNDEFINED;
+    let integer = |v: f64| if v.is_nan() { 0.0 } else { v.trunc() };
+    let offset = if is_undefined(offset) {
+        0.0
     } else {
-        0
+        integer(crate::builtins::js_number_coerce(offset))
     };
-    if raw < 0x1000 || !is_registered_buffer(raw) {
-        return super::pool::copy(0);
+    let tracking = is_undefined(length.get_nanbox_f64());
+    let owner = || crate::value::js_nanbox_get_pointer(value.get_nanbox_f64()) as usize;
+    // `byteLength` of a detached ArrayBuffer is 0.
+    let available = unsafe { super::store::length(owner()) } as f64 - offset;
+    if available < 0.0 {
+        super::numeric::throw_buffer_argument_out_of_bounds("offset");
     }
-    unsafe {
-        let src = raw as *const BufferHeader;
-        let src_len = super::store::validated_length(src as usize) as i32;
-        let start = byte_offset.max(0).min(src_len);
-        let available = src_len - start;
-        let take = if length < 0 {
-            available
-        } else {
-            length.max(0).min(available)
-        };
-        let take = take as u32;
-        let start = start as u32;
-        let dst = super::view::alloc(src, start, take);
-        dst
+    let length = if tracking {
+        available
+    } else {
+        integer(crate::builtins::js_number_coerce(length.get_nanbox_f64())).max(0.0)
+    };
+    if length > available {
+        super::numeric::throw_buffer_argument_out_of_bounds("length");
     }
+    let owner = owner();
+    // The conversion of the length can have resized it since.
+    if offset < 0.0 || offset + length > unsafe { super::store::validated_length(owner) } as f64 {
+        crate::typedarray_hook_slots::throw_range_error(
+            b"Start offset is outside the bounds of the buffer",
+        );
+    }
+    let view = view_over_array_buffer(owner, offset as u32, length as u32);
+    if tracking {
+        super::view::mark_length_tracking(view as usize);
+    }
+    view
+}
+
+/// A Buffer of `length` bytes at `offset` of the ArrayBuffer cell `owner`,
+/// which holds that window.
+pub fn view_over_array_buffer(owner: usize, offset: u32, length: u32) -> *mut BufferHeader {
+    super::view::alloc(owner as *const BufferHeader, offset, length)
 }
 
 /// `new Uint8Array(arr)` — same as `js_buffer_from_array` but additionally
@@ -1167,8 +1204,12 @@ pub(crate) unsafe fn fill_value_range(
         let bits = crate::value::dyn_to_int32(number);
         return target.with_mut_ptr(|buf| unsafe { fill_byte_range(buf, bits, start, end) });
     };
+    // Nothing to fill, also where the memory of the view is gone.
+    if unsafe { super::store::length(buf as usize) } == 0 {
+        return buf;
+    }
     if source.is_empty() {
-        if start < end && unsafe { super::store::validated_length(buf as usize) } != 0 {
+        if start < end {
             crate::validators::throw_invalid_arg_value_inspected("value", "is invalid", fill_value);
         }
         return buf;

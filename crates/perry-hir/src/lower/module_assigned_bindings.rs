@@ -19,6 +19,7 @@ use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
 use crate::lower_decl::{collect_var_binding_names_from_pat, collect_var_binding_names_from_stmt};
+use crate::patched_builtins::code::is_erased_namespace;
 
 #[derive(Debug, Default)]
 pub(crate) struct AssignedBindings {
@@ -136,6 +137,7 @@ fn decl_names(decl: &ast::Decl, lexical_only: bool, out: &mut HashSet<String>) {
         ast::Decl::TsEnum(e) => {
             out.insert(e.id.sym.to_string());
         }
+        ast::Decl::TsModule(m) if is_erased_namespace(m) => {}
         ast::Decl::TsModule(m) => {
             if let ast::TsModuleName::Ident(id) = &m.id {
                 out.insert(id.sym.to_string());

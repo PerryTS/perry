@@ -771,6 +771,9 @@ pub struct DefineAny {
     pub annexb: bool,
     /// The descriptor node of a value call (`NO_NODE`: the direct call).
     pub desc: NodeId,
+    /// The node of the direct call's descriptor's `enumerable` (`NO_NODE`:
+    /// not known; a value call reads it from `desc`).
+    pub en: NodeId,
 }
 
 impl Model {
@@ -791,7 +794,8 @@ impl Model {
             at: if d.accessor { d.reason } else { d.site },
             accessor: d.accessor,
             annexb: d.annexb,
-            desc: d.desc,
+            by_value: d.desc != NO_NODE,
+            desc: if d.desc != NO_NODE { d.desc } else { d.en },
         }
     }
 
@@ -806,6 +810,7 @@ impl Model {
             at,
             accessor,
             annexb,
+            by_value,
             desc,
         } = *c
         else {
@@ -825,7 +830,8 @@ impl Model {
             reason,
             accessor,
             annexb,
-            desc,
+            desc: if by_value { desc } else { NO_NODE },
+            en: if by_value { NO_NODE } else { desc },
         })
     }
 }
@@ -3059,6 +3065,25 @@ pub struct Model {
     pub stop_visits: FxHashMap<Tok, crate::pts::FxHashSet<(Tok, Key, ChainAct)>>,
     /// Wrong-fact control `stopvisit`: a stopped lookup is not recorded.
     pub stopvisit_sabotage: bool,
+    /// The definitions under a named key of class prototype `t`, by (`t`,
+    /// key): the node of each descriptor's `enumerable` (`NO_NODE`:
+    /// not known). Asked when needed (`Model::member_enumerable`): a value
+    /// the node gets later counts.
+    pub member_defs: FxHashMap<(Tok, Atom), Vec<NodeId>>,
+    /// The definitions whose descriptor held no true `enumerable` when they
+    /// were met: (token, key, the node of `enumerable`), looked at again in
+    /// `settle_enum_defs`.
+    pub enum_defs: crate::pts::FxHashSet<(Tok, Atom, NodeId)>,
+    /// Wrong-fact control `enumdefine`: no definition makes a key enumerable.
+    pub enumdefine_sabotage: bool,
+    /// `Model::define_enumerable`.
+    pub define_en: FxHashMap<(NodeId, Atom), NodeId>,
+    /// Wrong-fact control `forininst`: a member of a class prototype is
+    /// taken as not enumerable whatever was done to the prototype.
+    pub forininst_sabotage: bool,
+    /// The descriptors of R-DESCS-KEYED (map, key) whose `enumerable` is
+    /// `false` alone so far.
+    pub descs_hidden: crate::pts::FxHashSet<(Tok, Atom)>,
     /// Wrong-fact control `namesdefine`: `proto_keys` lacks the defined names.
     pub namesdefine_sabotage: bool,
     /// Keys some accessor may be defined under (known at generation): only

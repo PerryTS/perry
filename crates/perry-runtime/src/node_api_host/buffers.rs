@@ -373,11 +373,7 @@ pub unsafe extern "C" fn node_api_create_buffer_from_arraybuffer(
         );
     };
     // Nothing has allocated since the owner was read from its live handle.
-    let view = crate::buffer::js_buffer_from_arraybuffer_slice(
-        JSValue::pointer(owner as *const u8).bits() as i64,
-        offset,
-        length,
-    );
+    let view = crate::buffer::view_over_array_buffer(owner as usize, offset as u32, length as u32);
     write_pointer_handle(env, view.cast(), result)
 }
 

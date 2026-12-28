@@ -167,6 +167,8 @@ pub struct ResponseState {
     pub writable_ended: bool,
     pub writable_finished: bool,
     pub send_date: bool,
+    /// What `removeHeader()` keeps the head from getting by itself.
+    pub removed: RemovedHeaders,
     pub strict_content_length: bool,
     /// The body bytes that `strict_content_length` has let through.
     pub strict_written: u64,
@@ -243,6 +245,14 @@ pub enum FirstChunk {
     Other,
 }
 
+/// node's `_removedContLen`, `_removedTE` and `_removedConnection`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RemovedHeaders {
+    pub content_length: bool,
+    pub transfer_encoding: bool,
+    pub connection: bool,
+}
+
 /// Owned shape produced by `.end()` (or by `begin_streaming` for the head
 /// alone) and handed to the connection's encoder.
 pub struct ResponseShape {
@@ -256,6 +266,7 @@ pub struct ResponseShape {
     /// True when Perry synthesized Content-Length for a fully buffered body,
     /// rather than the application setting it explicitly.
     pub auto_content_length: bool,
+    pub removed: RemovedHeaders,
     pub first: FirstChunk,
 }
 
@@ -324,6 +335,7 @@ impl ResponseState {
             writable_ended: false,
             writable_finished: false,
             send_date: true,
+            removed: RemovedHeaders::default(),
             strict_content_length: false,
             strict_written: 0,
             req_handle: 0,
@@ -416,7 +428,8 @@ impl ResponseState {
         ) {
             return false;
         }
-        if !self.native_headers.contains_key("content-length")
+        if !self.removed.content_length
+            && !self.native_headers.contains_key("content-length")
             && !self.native_headers.contains_key("transfer-encoding")
         {
             self.remember_header("content-length");
@@ -574,6 +587,12 @@ pub unsafe extern "C" fn js_node_http_res_remove_header(
     }
     header_values::remove(response_root.get(), &name);
     if let Some(sr) = response_state_mut(response_root.get()) {
+        match name.as_str() {
+            "content-length" => sr.removed.content_length = true,
+            "transfer-encoding" => sr.removed.transfer_encoding = true,
+            "connection" => sr.removed.connection = true,
+            _ => {}
+        }
         if !sr.headers_sent {
             sr.native_headers.remove(&name);
             sr.native_header_value_lists.remove(&name);
@@ -1467,6 +1486,7 @@ pub(crate) fn finalize_buffered_end(
         trailers,
         body,
         auto_content_length,
+        removed: sr.removed,
         first: sr.first,
     };
     let turnloop = sr.turnloop;
@@ -1580,6 +1600,7 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
         trailers: Vec::new(),
         body: Vec::new(),
         auto_content_length: false,
+        removed: sr.removed,
         first: sr.first,
     };
     let conn = conn.root(response_socket(response_root.get()));

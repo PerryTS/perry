@@ -1,0 +1,1 @@
+Whole-program facts: a key that `Object.defineProperty`, `Object.defineProperties`, `Reflect.defineProperty` or `__defineGetter__` makes enumerable on a class or function prototype, and an accessor with neither getter nor setter, is among the keys a `for...in` loop stores under. Reading back what the loop stored under such a key gave `undefined`.
