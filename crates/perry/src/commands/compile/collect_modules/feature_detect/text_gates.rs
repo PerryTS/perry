@@ -117,19 +117,12 @@ pub(super) fn debug_hir_uses_url_engine(hir_debug: &str) -> bool {
         || hir_debug.contains(r#"String("module")"#)
 }
 
-/// The Debug text of every piece of lowered code in `hir_module`: module
-/// init, top-level functions, AND class bodies (methods, accessors, static
-/// blocks, field initializers), which live under `classes`.
 /// Whether `hir_debug` names the global `name` of the fetch surface. A class,
 /// function or import of the module that binds the name is what the name
 /// means there. A type that an import or declaration of the module names,
 /// and a member `fetch` of an object of the program, are not the global either.
 /// In a module that names the global object, each can be a member of it.
-pub(super) fn names_fetch_global(
-    module: &perry_hir::Module,
-    hir_debug: &str,
-    name: &str,
-) -> bool {
+pub(super) fn names_fetch_global(module: &perry_hir::Module, hir_debug: &str, name: &str) -> bool {
     let quoted = format!("\"{name}\"");
     let count = |form: String| hir_debug.matches(&form).count();
     // `this` is the global object in a sloppy function.
@@ -159,7 +152,10 @@ pub(super) fn names_fetch_global(
     };
     if imports(true)
         || module.classes.iter().any(|class| class.name == name)
-        || module.functions.iter().any(|function| function.name == name)
+        || module
+            .functions
+            .iter()
+            .any(|function| function.name == name)
     {
         return false;
     }
@@ -183,6 +179,9 @@ pub(super) fn names_fetch_global(
     count(quoted) > not_the_global
 }
 
+/// The Debug text of every piece of lowered code in `hir_module`: module
+/// init, top-level functions, AND class bodies (methods, accessors, static
+/// blocks, field initializers), which live under `classes`.
 pub(super) fn module_hir_debug(hir_module: &perry_hir::Module) -> String {
     format!(
         "{:?}{:?}{:?}",

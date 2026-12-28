@@ -1104,8 +1104,9 @@ fn module_features(
         // there, so a `new Blob()` or `x instanceof File` selects nothing.
         // With the global object used as a value, any of these names can be
         // a key of it (`ModuleFeatures::add_to`).
-        const FETCH_NAMES: [&str; 7] =
-            ["Headers", "Request", "Response", "Blob", "File", "FormData", "fetch"];
+        const FETCH_NAMES: [&str; 7] = [
+            "Headers", "Request", "Response", "Blob", "File", "FormData", "fetch",
+        ];
         found.names_fetch_surface = FETCH_NAMES
             .iter()
             .any(|name| hir_debug.contains(&format!("\"{name}\"")));

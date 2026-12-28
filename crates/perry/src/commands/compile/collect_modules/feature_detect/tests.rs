@@ -201,8 +201,6 @@ fn native_browser_fetch_family_selects_no_stdlib() {
     }
 }
 
-/// A name of the fetch family that the program binds itself, a member called
-/// `fetch` and the word in a string are not the globals of perry-stdlib.
 /// A name of the fetch surface that the program binds, a type it declares and
 /// a member `fetch` of its own objects select no perry-stdlib; the globals do.
 #[test]
