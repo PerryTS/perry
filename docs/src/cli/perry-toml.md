@@ -83,6 +83,7 @@ The update notice of your own app. The fields are in
 | `minimum_os` | macOS | The same for macOS. |
 | `distribute` | all | How to publish, see below. |
 | `encryption_exempt` | all | `true` answers Apple's question about encryption with "none". |
+| `app_group` | all | The name of the store that the app shares with its [widgets](../widgets/data-fetching.md#shared). |
 | `info_plist` | all but macOS | More keys for `Info.plist`, as a table of texts. |
 | `signing_identity`, `team_id` | all | |
 | `certificate`, `provisioning_profile` | macOS, iOS, visionOS | Paths of the `.p12` and `.mobileprovision` files. |
