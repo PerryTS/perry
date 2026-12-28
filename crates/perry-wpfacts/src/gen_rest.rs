@@ -163,7 +163,6 @@ impl<'a> Gen<'a> {
                 object,
                 method,
                 args,
-                byte_offset,
                 ..
             } => {
                 if let Some(result) =
@@ -240,7 +239,7 @@ impl<'a> Gen<'a> {
                 } else if let Some(r) = process_ret {
                     r
                 } else if module == "__perry_runtime" {
-                    let r = self.runtime_glue(fx, method, o, a, args, *byte_offset);
+                    let r = self.runtime_glue(fx, method, o, a, args);
                     if let Some(p) = outer {
                         self.step_out = p;
                     }

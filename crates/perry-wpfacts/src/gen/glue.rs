@@ -326,7 +326,6 @@ impl<'a> Gen<'a> {
         object: Option<NodeId>,
         args: Vec<NodeId>,
         source_args: &[Expr],
-        byte_offset: u32,
     ) -> NodeId {
         let arg = |i: usize| args.get(i).copied();
         match method {
