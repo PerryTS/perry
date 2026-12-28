@@ -966,6 +966,7 @@ fn generate<'a>(
     g.m.desc_class_proto_sabotage = sabotage_names(cfg, "descclassproto");
     g.m.static_callee_sabotage = sabotage_names(cfg, "staticcallee");
     g.m.ns_default_name_sabotage = sabotage_names(cfg, "nsdefaultname");
+    g.m.err_proto_sabotage = sabotage_names(cfg, "errproto");
     g.m.holder_written_sabotage = sabotage_names(cfg, "holderwritten");
     g.m.held_arrival_sabotage = sabotage_names(cfg, "heldarrival");
     g.m.ta_from_sabotage = cfg.sabotage.as_deref() == Some("tafrom");
