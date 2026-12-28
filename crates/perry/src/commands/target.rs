@@ -42,65 +42,61 @@ pub struct TargetArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum TargetCommand {
-    /// Install a cross target's libraries, or one host kind selected with
-    /// --ui, --wasm-host or --ext, into ~/.perry. A compile fetches missing
-    /// packages automatically unless PERRY_NO_AUTO_FETCH=1.
-    ///
-    /// Downloads this perry version's package from its GitHub release and
-    /// verifies the signed manifest and every archive before installation.
+    /// Install the libraries of a platform
     Add(AddArgs),
-    /// List the installed library packages (npm and ~/.perry) and their status.
+    /// List the installed libraries
     List(ListArgs),
-    /// Remove a library package from ~/.perry (never from node_modules).
+    /// Remove the libraries of a platform
     Remove(RemoveArgs),
 }
 
 #[derive(Args, Debug)]
+#[command(after_help = "\
+Example:
+  perry target add android")]
 pub struct AddArgs {
-    /// A perry `--target` name (android, ios-simulator, wasi, ...) or a Rust
-    /// triple. With --ui, --wasm-host or --ext it defaults to this perry's own platform.
+    /// Platform, such as android, ios-simulator or wasi
     #[arg(required_unless_present_any = ["ext", "ui", "wasm_host"])]
     pub target: Option<String>,
-    /// Install native extensions (node:http, ws, zlib, ...) instead of target libraries.
+    /// Install the native extensions (node:http, ws, zlib and others) instead
     #[arg(long)]
     pub ext: bool,
-    /// Select this host's UI libraries.
+    /// Install the UI libraries of this computer instead
     #[arg(long, conflicts_with_all = ["ext", "wasm_host"])]
     pub ui: bool,
-    /// Select this host's WebAssembly host library.
+    /// Install the WebAssembly library of this computer instead
     #[arg(long, conflicts_with_all = ["ext", "ui"])]
     pub wasm_host: bool,
-    /// Install this tarball instead of downloading it (offline).
+    /// Install this file instead of downloading it
     #[arg(long, requires = "manifest", value_name = "TGZ")]
     pub from: Option<PathBuf>,
-    /// The signed `.update.json` manifest of the `--from` tarball.
+    /// Signed manifest of the --from file
     #[arg(long, requires = "from", value_name = "JSON")]
     pub manifest: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]
 pub struct ListArgs {
-    /// Re-hash every archive against its target.json.
+    /// Also check that no file has changed
     #[arg(long)]
     pub verify: bool,
 }
 
 #[derive(Args, Debug)]
 pub struct RemoveArgs {
-    /// A perry `--target` name or a Rust triple. With --ui, --wasm-host or --ext it defaults to
-    /// this perry's own platform.
+    /// Platform, such as android, ios-simulator or wasi
     #[arg(required_unless_present_any = ["ext", "ui", "wasm_host"])]
     pub target: Option<String>,
-    /// Remove native extensions instead of target libraries.
+    /// Remove the native extensions (node:http, ws, zlib and others) instead
     #[arg(long)]
     pub ext: bool,
-    /// Select this host's UI libraries.
+    /// Remove the UI libraries of this computer instead
     #[arg(long, conflicts_with_all = ["ext", "wasm_host"])]
     pub ui: bool,
-    /// Select this host's WebAssembly host library.
+    /// Remove the WebAssembly library of this computer instead
     #[arg(long, conflicts_with_all = ["ext", "ui"])]
     pub wasm_host: bool,
-    /// Remove the package for every perry version, not only this one.
+    /// Remove them for every version of Perry
     #[arg(long)]
     pub all_versions: bool,
 }

@@ -11,8 +11,8 @@ use crate::OutputFormat;
 
 #[derive(Args, Debug)]
 pub struct LoginArgs {
-    /// Dashboard server URL
-    #[arg(long, default_value = "https://app.perryts.com")]
+    /// Address of the dashboard
+    #[arg(long, default_value = "https://app.perryts.com", value_name = "URL")]
     pub server: Option<String>,
 }
 

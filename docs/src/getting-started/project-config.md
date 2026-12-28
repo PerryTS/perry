@@ -3,8 +3,8 @@
 Perry projects use `perry.toml` and `package.json` for configuration. No special config file is required for basic usage, but larger projects benefit from Perry-specific settings.
 
 Build-time identifier substitutions can also be configured in `perry.json`'s
-`define` map. See [build-time defines](../cli/flags.md#build-time-defines) for
-expression syntax, CLI overrides, and the OpenCode build harness.
+`define` map. See [build-time values](../cli/build-values.md) for
+the syntax and the command-line flag.
 
 > **Looking for the full perry.toml reference?** See [perry.toml Reference](../cli/perry-toml.md) for every field, section, platform option, and environment variable.
 
@@ -363,7 +363,7 @@ perry src/index.ts -o build/app --target ios-simulator
 perry src/index.ts --print-hir
 ```
 
-See [CLI Commands](../cli/commands.md) for all options.
+See [Compiler Flags](../cli/flags.md) for all options.
 
 ## Next Steps
 

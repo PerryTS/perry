@@ -881,9 +881,14 @@ fn a_module_global_is_not_a_reload_source() {
         "a mutable module global must not be re-read"
     );
     assert_eq!(body(&f), before);
-    assert!(!is_string_handle_global("perry_global_m__14"));
-    assert!(!is_string_handle_global("m_.str.x.handle"));
-    assert!(is_string_handle_global("m_.str.5.handle"));
+    assert!(!crate::strings::is_string_handle_global(
+        "perry_global_m__14"
+    ));
+    assert!(!crate::strings::is_string_handle_global("m_.str..handle"));
+    assert!(crate::strings::is_string_handle_global(
+        "m_.str.0aZ81x3.handle"
+    ));
+    assert!(crate::strings::is_string_handle_global("m_.str.5.handle"));
 }
 
 /// `__perry_init_strings_*` is the one function that writes a handle

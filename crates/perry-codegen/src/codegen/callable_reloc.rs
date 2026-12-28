@@ -6,12 +6,10 @@ pub(crate) struct Relocations {
     pub(crate) symbols: HashMap<String, String>,
     ic_base: u32,
     alias_base: u32,
-    string_base: u32,
     site_hash: u64,
-    prefix: String,
 }
 impl Relocations {
-    pub(crate) fn new(prefix: &str, ic_base: u32, alias_base: u32, string_base: u32) -> Self {
+    pub(crate) fn new(prefix: &str, ic_base: u32, alias_base: u32) -> Self {
         let mut hash = 0x811c9dc5u32;
         for b in prefix.bytes() {
             hash ^= u32::from(b);
@@ -21,32 +19,7 @@ impl Relocations {
             symbols: HashMap::new(),
             ic_base,
             alias_base,
-            string_base,
             site_hash: u64::from(hash & 0x7fff_ffff) << 32,
-            prefix: prefix.into(),
-        }
-    }
-    /// A string literal of the worker's pool, by its definition line.
-    pub(crate) fn add_literal(&self, line: &str, map: &mut HashMap<String, String>) {
-        let Some(name) = line
-            .strip_prefix('@')
-            .and_then(|s| s.split_whitespace().next())
-        else {
-            return;
-        };
-        let raw_string = if self.prefix.is_empty() {
-            ".str.".to_string()
-        } else {
-            format!("{}_.str.", self.prefix)
-        };
-        if let Some(num) = name
-            .strip_prefix(&raw_string)
-            .and_then(|s| s.parse::<u32>().ok())
-        {
-            map.insert(
-                name.into(),
-                format!("{raw_string}{}", self.string_base + num),
-            );
         }
     }
     /// A site global of the worker (`LlModule::add_site_global`), by name.
@@ -154,7 +127,7 @@ mod tests {
     use super::*;
     #[test]
     fn relocation_keeps_quoted_bytes_and_integer_literals() {
-        let mut r = Relocations::new("module", 100, 7, 5);
+        let mut r = Relocations::new("module", 100, 7);
         r.symbols.insert(
             "module_.str.1.handle".into(),
             "module_.str.10.handle".into(),
@@ -174,20 +147,5 @@ mod tests {
         let mut site = "__perry_callable_site_3".into();
         r.text(&mut site);
         assert_eq!(site, (r.site_hash | 103).to_string());
-    }
-}
-
-#[cfg(test)]
-mod empty_prefix_tests {
-    use super::*;
-    #[test]
-    fn callable_raw_constants_with_empty_prefix_are_relocated() {
-        let r = Relocations::new("", 0, 0, 8);
-        let mut symbols = HashMap::new();
-        r.add_literal(
-            "@.str.3 = private unnamed_addr constant [2 x i8] c\"x\\00\"",
-            &mut symbols,
-        );
-        assert_eq!(symbols.get(".str.3").map(String::as_str), Some(".str.11"));
     }
 }

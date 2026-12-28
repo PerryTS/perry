@@ -112,7 +112,7 @@ fn render_codegen_units_partitions_and_links() {
     let mut m = LlModule::new("x86_64-pc-windows-msvc");
     m.declare_function("js_console_log_number", VOID, &[DOUBLE]);
     m.add_internal_global("perry_global_x", DOUBLE, "0.0");
-    let (_s, _l) = m.add_string_constant("hi");
+    let (name, _) = m.add_string_constant("hi");
 
     // f() calls g()
     let f = m.define_function("perry_fn_m__f", DOUBLE, vec![]);
@@ -162,7 +162,7 @@ fn render_codegen_units_partitions_and_links() {
     assert_eq!(global_defs, 1, "global must be defined in exactly one unit");
     let str_defs = units
         .iter()
-        .filter(|u| u.contains("@.str.0 = hidden unnamed_addr constant"))
+        .filter(|u| u.contains(&format!("@{name} = hidden unnamed_addr constant")))
         .count();
     assert_eq!(str_defs, 1, "string must be defined in exactly one unit");
 
@@ -260,10 +260,9 @@ fn split_modules_do_not_export_colliding_string_constants() {
     let (name_a, units_a) = split_module("app_page_runtime_prod_js", "alpha");
     let (name_b, units_b) = split_module("route_js", "beta");
 
-    // The name is module-unique (both would have been `.str.0`), and it
-    // is what the functions reference.
-    assert_eq!(name_a, "app_page_runtime_prod_js_.str.0");
-    assert_eq!(name_b, "route_js_.str.0");
+    // The name is module-unique, and it is what the functions reference.
+    assert!(name_a.starts_with("app_page_runtime_prod_js_.str."));
+    assert!(name_b.starts_with("route_js_.str."));
     assert_ne!(name_a, name_b);
     for (prefix, name, literal, units) in [
         ("app_page_runtime_prod_js", &name_a, "alpha", &units_a),
@@ -289,7 +288,7 @@ fn split_modules_do_not_export_colliding_string_constants() {
             );
         }
         // The bare per-module names never leak into a link-visible symbol.
-        assert!(!units.iter().any(|u| u.contains("@.str.0")));
+        assert!(!units.iter().any(|u| u.contains("@.str.")));
         assert!(!units.iter().any(
             |u| u.contains("@perry_null_guard_zero ") || u.contains("@perry_null_guard_zero,")
         ));
@@ -324,17 +323,26 @@ fn split_modules_do_not_export_colliding_string_constants() {
 
 #[test]
 fn string_constants_without_a_prefix_keep_the_bare_name() {
-    // Single-module fixtures never set a prefix; their `@.str.N` spelling
-    // stays exactly as before so nothing downstream shifts.
+    // Single-module fixtures never set a prefix.
     let mut m = LlModule::new("x86_64-unknown-linux-gnu");
     let (first, _) = m.add_string_constant("a");
     let (second, _) = m.add_string_constant("b");
-    assert_eq!(first, ".str.0");
-    assert_eq!(second, ".str.1");
-    assert!(
-        m.to_ir()
-            .contains("@.str.1 = private unnamed_addr constant [2 x i8] c\"b\\00\"")
-    );
+    let name = |value: &[u8]| {
+        let hash = crate::strings::fnv1a(value);
+        format!(
+            ".str.{}",
+            crate::strings::ContentNames::default().name(hash)
+        )
+    };
+    assert_eq!(first, name(b"a"));
+    assert_eq!(second, name(b"b"));
+    assert_eq!(m.add_string_constant("a").0, first);
+    let ir = m.to_ir();
+    let definition = |of: &str, text: &str| {
+        format!("@{of} = private unnamed_addr constant [2 x i8] c\"{text}\\00\"")
+    };
+    assert_eq!(ir.matches(&definition(&first, "a")).count(), 1);
+    assert_eq!(ir.matches(&definition(&second, "b")).count(), 1);
 }
 
 #[test]
@@ -927,8 +935,7 @@ fn external_decl_keeps_hidden_visibility_of_closure_info() {
 #[test]
 fn string_constant_escapes_nonprintable() {
     let mut m = LlModule::new("arm64-apple-macosx15.0.0");
-    let (name, len) = m.add_string_constant("a\nb");
-    assert_eq!(name, ".str.0");
+    let (_, len) = m.add_string_constant("a\nb");
     assert_eq!(len, 3);
     let ir = m.to_ir();
     // "a" then \0A then "b" then \00

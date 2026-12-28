@@ -48,20 +48,14 @@ use super::publish::{is_interactive, load_config, save_config};
 
 #[derive(Args, Debug)]
 pub struct SetupArgs {
-    /// Platform to configure: android, ios, visionos, macos, tvos, watchos, windows, harmonyos
+    /// ios, macos, visionos, tvos, watchos, android, windows or harmonyos (default: ask)
     pub platform: Option<String>,
 
-    /// (windows only) Accept the Microsoft Visual Studio Build Tools redistributable
-    /// license required to download CRT + Windows SDK via xwin. Equivalent to
-    /// answering "yes" at the interactive prompt; enables non-interactive / CI use.
+    /// For windows, accept the Microsoft license without asking
     #[arg(long)]
     pub accept_license: bool,
 
-    /// (ios only) Provision the currently-connected device for on-device
-    /// *development* instead of App Store distribution: register the device's
-    /// UDID and mint an "iOS App Development" provisioning profile via the App
-    /// Store Connect API (saved to ~/.perry/<bundle>_dev.mobileprovision).
-    /// Requires a prior `perry setup ios` to store API credentials.
+    /// For ios, set up the connected device for development instead of the App Store
     #[arg(long)]
     pub development: bool,
 }

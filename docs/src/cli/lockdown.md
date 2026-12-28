@@ -16,12 +16,11 @@ SwiftUI / JS) inherits the protection from one choke point.
 
 | Surface                                  | Detected via                                      |
 |------------------------------------------|----------------------------------------------------|
-| `perry-jsruntime` (QuickJS) in graph     | `ctx.needs_js_runtime` flipped during collection. |
 | `perry.nativeLibrary` archive reference  | `ctx.native_libraries` non-empty after resolution. |
 | `child_process.*` call sites             | HIR walker covers every `ChildProcess*` variant + the general-shape `NativeMethodCall { module: "child_process", … }` fallback, in top-level code, functions, nested closures and every class member (constructor, accessors, static members, field initializers). |
 | Dynamic stdlib dispatch (`fs[runtimeVar]`) | HIR lowering re-arms the `#503` refusal (`error[U006]`). Allowed by default since [#5263](https://github.com/PerryTS/perry/issues/5263); lockdown turns it back on. |
 
-The `child_process`/jsruntime/nativeLibrary checks run together as a
+The `child_process` and `nativeLibrary` checks run together as a
 combined post-collect diagnostic; the dynamic-dispatch refusal is enforced
 during HIR lowering (it re-arms the always-existing `#503` pass). The failure
 lists every offending surface so the reviewer can address it at once.
@@ -48,9 +47,6 @@ Precedence: package.json → env → CLI (last wins, mirrors `--fast-math`).
 ```text
 Error: `--lockdown` refused the build because the following
 arbitrary-code-execution surfaces are reachable:
-  - perry-jsruntime (QuickJS-based eval-equivalent) is reachable
-    from the module graph — see #499 docs for the matching opt-in
-    gate
   - `perry.nativeLibrary` archives referenced by: @bloomengine/engine
   - `child_process.*` reached from 2 call site(s):
       - /repo/src/main.ts: child_process.execSync
@@ -72,9 +68,6 @@ series ([`#495`–`#506`](https://github.com/PerryTS/perry/issues?q=is%3Aissue+l
   members); lockdown re-arms the refusal. An explicit
   `perry.allowDynamicStdlibDispatch: false` / `PERRY_ALLOW_DYNAMIC_STDLIB=0`
   re-arms just this check without the rest of lockdown.
-- [`#499`](https://github.com/PerryTS/perry/issues/499) — gates
-  `perry-jsruntime` behind explicit host opt-in. Lockdown forces the
-  gate to its strict default.
 - [`#497`](https://github.com/PerryTS/perry/issues/497) — host
   allowlist for `perry.nativeLibrary` / `compilePackages`. Lockdown
   refuses *any* nativeLibrary reference, no allow-list needed.

@@ -44,142 +44,117 @@ pub struct UpdaterArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum UpdaterCommand {
-    /// Generate a fresh Ed25519 keypair for signing release manifests.
-    ///
-    /// Output: JSON with base64-encoded `public_key` and `secret_key`.
-    /// Save the secret key to a file with mode 0600 (or equivalent) and
-    /// never commit it. The public key gets baked into your app via
-    /// `UpdaterOptions.bundledPublicKey`.
+    /// Create a pair of signing keys
     Keygen(KeygenArgs),
 
-    /// Sign a binary for a v2 manifest entry.
-    ///
-    /// Computes `Ed25519(sha256(binary) || version_utf8)` and emits a JSON
-    /// object containing the manifest fields you need: `sha256`,
-    /// `signature`, `size`. Pipe through `jq` to compose the final
-    /// manifest.
+    /// Sign a program for an update
     Sign(SignArgs),
 
-    /// Verify a v2 signature against a binary + version (sanity check).
-    ///
-    /// Same logic the runtime `perry_updater_verify_signature_v2` runs.
-    /// Use this in CI before uploading the manifest to catch
-    /// version-mismatch / wrong-key / corrupted-binary issues early.
+    /// Check the signature of a program
     Verify(VerifyArgs),
 
-    /// Sign the authenticated manifest consumed by `perry update`.
+    /// Sign a release of Perry itself
     SignCliManifest(SignCliManifestArgs),
 
-    /// Sign the authenticated manifest consumed by `perry target add` (and
-    /// the compile-time ext fetch).
-    ///
-    /// Same key as `sign-cli-manifest`, its own signing domain: the result
-    /// can never pass as a CLI update manifest.
+    /// Sign a library package of Perry itself
     SignTargetManifest(SignTargetManifestArgs),
 }
 
 #[derive(Debug, clap::Args)]
 pub struct KeygenArgs {
-    /// Optional path to write the keypair JSON. If omitted, prints to stdout.
-    #[arg(short, long)]
+    /// File for the keys (default: print them)
+    #[arg(short, long, value_name = "FILE")]
     pub output: Option<PathBuf>,
 }
 
 #[derive(Debug, clap::Args)]
 pub struct SignArgs {
-    /// Path to the binary to sign.
-    #[arg(short, long)]
+    /// Program to sign
+    #[arg(short, long, value_name = "FILE")]
     pub binary: PathBuf,
 
-    /// Version string to bind into the signature. MUST match the
-    /// `version` field of the manifest entry that will reference this
-    /// signature.
+    /// Version of the update, as written in its manifest
     #[arg(short, long)]
     pub version: String,
 
-    /// Path to the secret-key file. Reads the JSON keypair produced by
-    /// `keygen` and uses the `secret_key` field. As an alternative,
-    /// pass a base64-encoded 32-byte seed via `--secret-key-b64`.
-    #[arg(short = 'k', long)]
+    /// File that perry updater keygen wrote
+    #[arg(short = 'k', long, value_name = "FILE")]
     pub secret_key: Option<PathBuf>,
 
-    /// Inline base64-encoded 32-byte secret key seed (alternative to
-    /// `--secret-key`). Useful for CI where the secret comes from a
-    /// repository secret.
-    #[arg(long, conflicts_with = "secret_key")]
+    /// The secret key itself, as base64
+    #[arg(long, conflicts_with = "secret_key", value_name = "KEY")]
     pub secret_key_b64: Option<String>,
 }
 
 #[derive(Debug, clap::Args)]
 pub struct SignCliManifestArgs {
-    /// Release archive to hash and describe.
-    #[arg(long)]
+    /// Release archive to sign
+    #[arg(long, value_name = "FILE")]
     pub artifact: PathBuf,
-    /// Exact release artifact filename (for example `perry-linux-x86_64.tar.gz`).
+    /// File name of the release archive
     #[arg(long)]
     pub platform: String,
-    /// HTTPS URL from which the artifact will be downloaded.
+    /// Address the archive is downloaded from
     #[arg(long)]
     pub url: String,
-    /// Version bound into the signed manifest.
-    #[arg(long = "release-version")]
+    /// Version of the release
+    #[arg(long = "release-version", value_name = "VERSION")]
     pub release_version: String,
-    /// Stable identifier for the trusted public key; used for key rotation.
-    #[arg(long)]
+    /// Name of the public key
+    #[arg(long, value_name = "ID")]
     pub key_id: String,
-    /// Base64-encoded 32-byte secret-key seed from protected release CI.
-    #[arg(long)]
+    /// Secret key, as base64
+    #[arg(long, value_name = "KEY")]
     pub secret_key_b64: String,
 }
 
 #[derive(Debug, clap::Args)]
 pub struct SignTargetManifestArgs {
-    /// The package tarball (`perry-target-<triple>-<version>.tgz`, or
-    /// `perry-ext-...` with `--ext`), byte-identical to the npm tarball.
-    #[arg(long)]
+    /// Package to sign (.tgz)
+    #[arg(long, value_name = "FILE")]
     pub artifact: PathBuf,
-    /// The tarball is the triple's ext package (`@perryts/perry-ext-<triple>`).
+    /// The package holds native extensions
     #[arg(long)]
     pub ext: bool,
-    /// Sign a UI package.
+    /// The package holds UI libraries
     #[arg(long, conflicts_with_all = ["ext", "wasm_host"])]
     pub ui: bool,
-    /// Sign a WebAssembly host package.
+    /// The package holds the WebAssembly library
     #[arg(long, conflicts_with_all = ["ext", "ui"])]
     pub wasm_host: bool,
-    /// The Rust triple the package holds libraries for.
+    /// Rust target of the package
     #[arg(long)]
     pub triple: String,
-    /// HTTPS URL from which the tarball will be downloaded.
+    /// Address the package is downloaded from
     #[arg(long)]
     pub url: String,
-    /// The perry version the package belongs to.
-    #[arg(long = "release-version")]
+    /// Version of Perry the package is for
+    #[arg(long = "release-version", value_name = "VERSION")]
     pub release_version: String,
-    /// Stable identifier for the trusted public key; used for key rotation.
-    #[arg(long)]
+    /// Name of the public key
+    #[arg(long, value_name = "ID")]
     pub key_id: String,
-    /// Base64-encoded 32-byte secret-key seed from protected release CI.
-    #[arg(long)]
+    /// Secret key, as base64
+    #[arg(long, value_name = "KEY")]
     pub secret_key_b64: String,
 }
 
 #[derive(Debug, clap::Args)]
 pub struct VerifyArgs {
-    /// Path to the binary to verify.
-    #[arg(short, long)]
+    /// Program to check
+    #[arg(short, long, value_name = "FILE")]
     pub binary: PathBuf,
 
-    /// Version string the signature was produced over.
+    /// Version that was signed
     #[arg(short, long)]
     pub version: String,
 
-    /// Base64-encoded 64-byte Ed25519 signature.
+    /// Signature, as base64
     #[arg(short, long)]
     pub signature: String,
 
-    /// Base64-encoded 32-byte Ed25519 public key.
-    #[arg(short = 'k', long)]
+    /// Public key, as base64
+    #[arg(short = 'k', long, value_name = "KEY")]
     pub pubkey: String,
 }
 

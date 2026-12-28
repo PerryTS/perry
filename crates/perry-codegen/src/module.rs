@@ -91,7 +91,9 @@ pub struct LlModule {
     /// keeps one definition and rejects a different one under the same name.
     coalesced_definitions: HashMap<String, String>,
     string_constants: Vec<String>,
-    string_counter: u32,
+    /// The names of the `add_string_constant` literals, by content.
+    literal_names: HashMap<String, String>,
+    literal_name_digits: crate::strings::ContentNames,
     /// Module symbol prefix folded into every anonymous rodata constant this
     /// module mints (`add_string_constant` → `@<prefix>_.str.N`). Empty (the
     /// bare `@.str.N`) only for modules that never call
@@ -227,7 +229,8 @@ impl LlModule {
             used_globals: BTreeSet::new(),
             coalesced_definitions: HashMap::new(),
             string_constants: Vec::new(),
-            string_counter: 0,
+            literal_names: HashMap::new(),
+            literal_name_digits: Default::default(),
             symbol_prefix: String::new(),
             metadata_lines: Vec::new(),
             module_asm: Vec::new(),
@@ -1319,7 +1322,8 @@ impl LlModule {
         (name, bytes.len())
     }
 
-    /// Add a UTF-8 string constant to the module's constant pool. Returns
+    /// Add a UTF-8 string constant to the module's constant pool, once per
+    /// content. Returns
     /// `(global_name, byte_length)` — the byte length is what Perry passes as
     /// the `len` argument to `js_string_from_bytes`.
     ///
@@ -1329,15 +1333,12 @@ impl LlModule {
     /// name must already be unique across the whole program — see the
     /// `symbol_prefix` field.
     pub fn add_string_constant(&mut self, value: &str) -> (String, usize) {
-        let name = if self.symbol_prefix.is_empty() {
-            format!(".str.{}", self.string_counter)
-        } else {
-            format!("{}_.str.{}", self.symbol_prefix, self.string_counter)
-        };
-        self.string_counter += 1;
-
         let bytes = value.as_bytes();
         let len = bytes.len();
+        let (name, new) = self.literal_name(value, crate::strings::fnv1a(bytes));
+        if !new {
+            return (name, len);
+        }
         let array_type = format!("[{} x i8]", len + 1);
 
         // Encode as an LLVM IR C-style string: printable ASCII pass through,
@@ -1360,6 +1361,23 @@ impl LlModule {
             name, array_type, lit
         ));
         (name, len)
+    }
+
+    /// The name of the literal `value`, and whether this call made it. Equal
+    /// contents have one name, and the content alone chooses it
+    /// ([`crate::strings::ContentNames`]).
+    pub(crate) fn literal_name(&mut self, value: &str, content_hash: u64) -> (String, bool) {
+        if let Some(name) = self.literal_names.get(value) {
+            return (name.clone(), false);
+        }
+        let content = self.literal_name_digits.name(content_hash);
+        let name = if self.symbol_prefix.is_empty() {
+            format!(".str.{content}")
+        } else {
+            format!("{}_.str.{content}", self.symbol_prefix)
+        };
+        self.literal_names.insert(value.to_string(), name.clone());
+        (name, true)
     }
 
     /// Functions to emit, each symbol AT MOST ONCE (first occurrence wins).

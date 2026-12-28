@@ -8,39 +8,34 @@ use std::path::{Path, PathBuf};
 use crate::OutputFormat;
 
 #[derive(Args, Debug)]
+#[command(after_help = "\
+Example:
+  perry native init my-lib --upstream-dep 'libfoo = \"1.0\"'")]
 pub struct InitArgs {
-    /// Package name (also the directory created and the npm
-    /// package name unless `--npm-name` is set). For scoped names
-    /// like `@perryts/iroh`, pass the scope and the directory will
-    /// be named after the bare segment.
+    /// Name of the package, and of the directory to create
     pub name: String,
 
-    /// Override the npm package name (defaults to `name`).
-    #[arg(long)]
+    /// Name on npm (default: the package name)
+    #[arg(long, value_name = "NAME")]
     pub npm_name: Option<String>,
 
-    /// One-line description for package.json + README + LICENSE.
-    #[arg(long)]
+    /// One line about the package
+    #[arg(long, value_name = "TEXT")]
     pub description: Option<String>,
 
-    /// GitHub `<owner>` for the README + Cargo.toml repository links.
-    /// Defaults to `your-github-handle` (placeholder).
-    #[arg(long)]
+    /// GitHub account for the links to the repository
+    #[arg(long, value_name = "NAME")]
     pub github_owner: Option<String>,
 
-    /// Upstream Rust crate to wrap, e.g. `tokio-tungstenite = "0.24"`
-    /// or `mongodb = { version = "3.5", features = [...] }`. Pasted
-    /// verbatim into the new Cargo.toml's `[dependencies]` block.
-    #[arg(long)]
+    /// Rust crate to wrap, as a line of Cargo.toml
+    #[arg(long, value_name = "LINE")]
     pub upstream_dep: Option<String>,
 
-    /// Copyright holder for the LICENSE file. Defaults to the
-    /// `github_owner` value.
-    #[arg(long)]
+    /// Name in the license (default: the GitHub account)
+    #[arg(long, value_name = "NAME")]
     pub copyright_holder: Option<String>,
 
-    /// Overwrite an existing directory of the same name (default:
-    /// abort to avoid clobbering work).
+    /// Replace a directory that exists
     #[arg(long)]
     pub force: bool,
 }

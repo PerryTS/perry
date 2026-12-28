@@ -11,21 +11,16 @@ use crate::update_checker;
 
 #[derive(Args, Debug)]
 pub struct DoctorArgs {
-    /// Run checks silently and only report failures
+    /// Show only the checks that fail
     #[arg(long)]
     pub quiet: bool,
 
-    /// #849: print queued opt-in compatibility reports (the redacted
-    /// payloads that would be sent on next compile) and exit. Lets
-    /// users inspect what compat telemetry would look like before
-    /// opting in.
-    #[arg(long)]
+    /// Show the compatibility reports that wait to be sent
+    #[arg(long, help_heading = "Compatibility reports")]
     pub show_pending_reports: bool,
 
-    /// #849: clear the local 30-day dedup cache at
-    /// `~/.perry/.report-cache`. Next time a previously-suppressed
-    /// gap fires, it'll be reported again.
-    #[arg(long)]
+    /// Forget which problems were already reported
+    #[arg(long, help_heading = "Compatibility reports")]
     pub clear_report_cache: bool,
 }
 

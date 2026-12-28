@@ -3003,7 +3003,7 @@ GLOBAL_ROOT_RE = re.compile(r"@perry_global_[\w.$]+")
 # One definition, both modes, so the next reader cannot re-derive half of it.
 REWRITTEN_LOAD_RE = re.compile(
     r"load\s+(?:volatile\s+)?\S+,\s*ptr\s+@(?:"
-    r"(?P<strhandle>[\w.$]*_\.str\.\d+\.handle)"   # string-literal handles
+    r"(?P<strhandle>[\w.$]*_\.str\.[0-9A-Za-z]+\.handle)"   # string-literal handles
     r"|(?P<global>perry_global_[\w.$]+)"           # module-level variables
     r"|(?P<classkeys>perry_class_keys_[\w.$]+)"    # class keys (old-gen, C4b movable)
     r")"
