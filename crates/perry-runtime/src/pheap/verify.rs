@@ -17,10 +17,10 @@ use std::collections::HashSet;
 
 use super::classes::{GEOM, PAGE, SMALL_CLASSES};
 use super::large::{L_AGE, L_MARK, LARGE_HDR, run_pages, run_state};
-use super::page::{F_QUEUED, Page};
+use super::page::{F_PINNED, F_QUEUED, Page};
 use super::region::{
     C_FREE, C_LARGE, C_SMALL, DIRTY, FINALIZE, K_FREE, K_HEADER, K_LHEAD, K_LTAIL, K_SMALL, Loc,
-    PAGES, REGION, Region, SURVIVOR, TOUCHED,
+    PAGES, PINNED, REGION, Region, SURVIVOR, TOUCHED,
 };
 use super::{
     GC_FLAG_TENURED, Gen, Heap, Host, Kind, Mode, REMEMBERED, STATES, contains, flags_of,
@@ -75,6 +75,7 @@ fn small_page(r: Region, p: usize, when: When, idle: bool) {
         pg.0
     );
     check!(r.test(FINALIZE, p) == pg.finalize(), "(e) page {:#x}: finalize bit", pg.0);
+    check!(pg.flags() & F_PINNED == 0 || r.test(PINNED, p), "(e) page {:#x}: pin note without its region bit", pg.0);
     let n = g.nslots as usize;
     let mut survivors = false;
     for w in 0..g.bw as usize {

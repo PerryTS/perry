@@ -125,7 +125,7 @@ impl Page {
         self.0 + g.hdr_words as usize * 8 + i * g.words as usize * 8
     }
     /// (mark, age, born) of slot `i`.
-    #[inline]
+    #[inline(always)]
     pub fn bits(self, i: usize) -> (bool, bool, bool) {
         let (w, b) = (i >> 6, 1u64 << (i & 63));
         unsafe { (*self.mark(w) & b != 0, *self.age(w) & b != 0, *self.born(w) & b != 0) }

@@ -725,6 +725,30 @@ pub(super) fn heap_word_candidate_addr(bits: u64) -> Option<usize> {
     decode_root_word(bits).map(RootWord::addr)
 }
 
+/// The gate [`plausible_arena_user_ptr_header`] and
+/// [`plausible_forwarded_arena_stub`] share, evaluated once for a header that
+/// is not null: alignment, a known `obj_type`, a size in range and
+/// `GC_FLAG_ARENA`. `Some(flags)` when it holds; the two tests differ only in
+/// what they ask of `GC_FLAG_FORWARDED` in those flags.
+#[inline(always)]
+pub(super) unsafe fn plausible_arena_header_flags(header: *mut GcHeader) -> Option<u8> {
+    if !(header as usize).is_multiple_of(std::mem::align_of::<GcHeader>()) {
+        return None;
+    }
+    let obj_type = (*header).obj_type;
+    let size = (*header).size as usize;
+    let flags = (*header).gc_flags;
+    if gc_type_info(obj_type).is_none()
+        || size < GC_HEADER_SIZE
+        || size as u64 > (1u64 << 34)
+        || flags & GC_FLAG_ARENA == 0
+    {
+        None
+    } else {
+        Some(flags)
+    }
+}
+
 #[inline]
 pub(super) unsafe fn plausible_arena_user_ptr_header(
     header: *mut GcHeader,

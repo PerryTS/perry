@@ -20,7 +20,9 @@
 //! RULE NP-3 (decoding a word). A POINTER/STRING/BIGINT boxed word names the
 //! cell whose start (header + 8) is its payload. A raw word `w` in
 //! `[0x1000, 2^48)` is a candidate address twice: `w`, and `w` plus the
-//! receiver bias (`perry_abi::RECEIVER_HANDLE_FLOOR`).
+//! receiver bias (`perry_abi::RECEIVER_HANDLE_FLOOR`). The biased candidate
+//! names a cell only when it is that cell's exact start (header + header
+//! size): a biased receiver is a handle, and a handle is a cell start.
 //!
 //! RULE NP-4 (resolving a candidate). `cells_named(a)`: the cell whose slot
 //! holds `a` (header address and interior included) and the cell that ends
@@ -169,9 +171,9 @@ pub const NOEND: u8 = 16;
 /// STEP IX: no stack word at all (registers only) / not the half of the range next to the origin.
 pub const NOSTACK: u8 = 32;
 pub const LOWHALF: u8 = 64;
-/// Package 3c, evidence word: the bias form names a cell only by its start (`word + floor == start`),
-/// not by `[header, end]`. A run that needs a derived biased value (`biased + in-object offset`) fails under it.
-pub const STARTBIAS: u8 = 128;
+/// A/B word, TO BE DELETED BEFORE THE LANDING: the bias form reads as the raw form does (`word + floor`
+/// anywhere in `[header, end]` names the cell), which was the default before the exact-start rule.
+pub const LOOSEBIAS: u8 = 128;
 // STEP IX: cells seeded by a register word (read last: no stack word named them) and by a word of the upper half.
 #[thread_local]
 pub static REG_ONLY: Tls<u64> = Tls::new(0);
@@ -232,7 +234,7 @@ fn read_env() -> u8 {
                 "noend" => NOEND,
                 "nostack" => NOSTACK,
                 "lowhalf" => LOWHALF,
-                "startbias" => STARTBIAS,
+                "loosebias" => LOOSEBIAS,
                 _ => 0,
             };
         }
@@ -468,9 +470,9 @@ pub fn for_each_word(f: &mut dyn FnMut(u64, usize)) -> (usize, usize) {
 
 fn raw(a: usize, bias: bool, sabotage: u8, f: &mut dyn FnMut(Cell, Form)) {
     let (holds, ends) = cells_named(a);
-    if bias && sabotage & STARTBIAS != 0 {
+    if bias && sabotage & LOOSEBIAS == 0 {
         if let Some(cell) = holds {
-            if a == cell.header as usize + 8 {
+            if a == cell.header as usize + crate::gc::GC_HEADER_SIZE {
                 f(cell, Form::Bias);
             }
         }

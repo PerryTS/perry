@@ -10,7 +10,10 @@ mod mark_slots;
 pub(crate) use mark_slots::{
     full_mark_decode_sabotage, mark_hoist_sabotage, remembered_mark_sabotage,
 };
-pub(super) use mark_slots::{trace_heap_rewrite_slots, trace_heap_rewrite_slots_remembering};
+pub(super) use mark_slots::{
+    trace_heap_rewrite_slots, trace_heap_rewrite_slots_in, trace_heap_rewrite_slots_keeping,
+    trace_heap_rewrite_slots_remembering,
+};
 
 
 #[cold]
@@ -53,6 +56,41 @@ pub(super) fn classifier_valid_object_start(addr: usize) -> bool {
         return false;
     }
     let header = unsafe { header_from_user_ptr(addr as *const u8) };
+    // One page-heap lookup answers for every address inside this thread's
+    // page heap: an object only at the start of an allocated cell (exact,
+    // from the page) whose header is an arena object's or a forwarding
+    // stub's. A malloc object is never inside a page-heap mapping (the
+    // mapping is the reservation's own), so the registry is not asked there.
+    match crate::pheap::place_of(header as usize) {
+        crate::pheap::Place::Outside => classifier_outside_page_heap(addr, header),
+        crate::pheap::Place::NoCell => false,
+        crate::pheap::Place::Cell(_) => unsafe { paged_cell_header_is_object(header) },
+    }
+}
+
+/// The header test of [`classifier_valid_object_start`] for the start of an
+/// allocated page-heap cell: a plausible arena header, or an array-growth
+/// forwarding stub (#9717, see the general form below).
+///
+/// The two tests share one gate and differ only in `GC_FLAG_FORWARDED`, so
+/// the gate is evaluated once. Their null test is the caller's: both callers
+/// return before the lookup for an address below `GC_HEADER_SIZE + 0x1000`.
+#[inline(always)]
+unsafe fn paged_cell_header_is_object(header: *mut GcHeader) -> bool {
+    match super::barrier::plausible_arena_header_flags(header) {
+        None => false,
+        Some(flags) => {
+            if flags & GC_FLAG_FORWARDED != 0 {
+                note_forwarded_stub_membership_recovery();
+            }
+            true
+        }
+    }
+}
+
+/// [`classifier_valid_object_start`] for an address whose header is outside
+/// this thread's page heap: main's union, unchanged.
+fn classifier_outside_page_heap(addr: usize, header: *mut GcHeader) -> bool {
     // EXPERIMENT B STEP III: a page-heap address is an object only at the
     // start of an allocated cell (exact, from the page); a word that names a
     // free cell or the inside of one is not marked.
@@ -477,21 +515,130 @@ pub(super) unsafe fn mark_decoded_field_into_worklist(
     worklist: &mut Vec<*mut GcHeader>,
     proxy_trace_active: bool,
 ) -> bool {
+    mark_decoded_field_edge(ptr_val, valid_ptrs, worklist, proxy_trace_active).newly_marked
+}
+
+/// What [`mark_decoded_field_edge`] found at the end of an edge.
+#[derive(Clone, Copy)]
+pub(super) struct EdgeMark {
+    /// The child was unmarked and is marked now.
+    pub(super) newly_marked: bool,
+    /// The word names the start of an allocated page-heap cell whose age bit
+    /// is clear: a cell that is still young after a young collection
+    /// (`pheap::stays_young`). A parent that is old after it stays listed.
+    pub(super) stays_young: bool,
+}
+
+/// What one drain step, or one walked object outside a drain, reads once and
+/// keeps in registers for every cell and edge.
+///
+/// `handles_active`, `full_trace` and `layout_scan_trace` are the three trace
+/// flags the slot walk read per object. They are set where a trace begins and
+/// cleared where it ends (`full_trace::begin`/`end`, `full_trace.rs`;
+/// `telemetry::begin_layout_scan_trace`/its end) and nowhere in between, so a
+/// step of the drain sees one value. The edge facts are `pheap::EdgeFacts`.
+#[derive(Clone, Copy)]
+pub(super) struct TraceFacts {
+    pub(super) edge: crate::pheap::EdgeFacts,
+    pub(super) handles_active: bool,
+    pub(super) full_trace: bool,
+    pub(super) layout_scan_trace: bool,
+}
+
+impl TraceFacts {
+    #[inline]
+    pub(super) fn read() -> Self {
+        Self {
+            edge: crate::pheap::EdgeFacts::read(),
+            handles_active: super::full_trace::handle_trace_active(),
+            full_trace: full_trace_active(),
+            layout_scan_trace: layout_scan_trace_active(),
+        }
+    }
+}
+
+/// [`mark_decoded_field_edge_in`] for a caller outside the slot walk: the edge
+/// facts are read here.
+#[inline(always)]
+pub(super) unsafe fn mark_decoded_field_edge(
+    ptr_val: usize,
+    valid_ptrs: &ValidPointerSet,
+    worklist: &mut Vec<*mut GcHeader>,
+    proxy_trace_active: bool,
+) -> EdgeMark {
+    mark_decoded_field_edge_in(
+        &crate::pheap::EdgeFacts::read(),
+        ptr_val,
+        valid_ptrs,
+        worklist,
+        proxy_trace_active,
+    )
+}
+
+/// THE EDGE STEP. A word that names a cell of this thread's page heap takes
+/// one page lookup (`pheap::place_of_in`): "allocated cell start", the age bit
+/// and the test-and-set of the mark all read the place it returns. Only an
+/// address outside the page heap asks the general classifier.
+///
+/// A cell whose mark is already set owes nothing (the answer below is the one
+/// the header test, the pin test and `Start::mark_in` each gave for it), so
+/// its header is not read: the header test runs only where a mark is about to
+/// be set. A marked forwarding stub is therefore no longer counted as a
+/// membership recovery each time another edge names it; the edge that marked
+/// it was.
+#[inline(always)]
+pub(super) unsafe fn mark_decoded_field_edge_in(
+    facts: &crate::pheap::EdgeFacts,
+    ptr_val: usize,
+    valid_ptrs: &ValidPointerSet,
+    worklist: &mut Vec<*mut GcHeader>,
+    proxy_trace_active: bool,
+) -> EdgeMark {
+    const NO_EDGE: EdgeMark = EdgeMark { newly_marked: false, stays_young: false };
     // Range gate + exact lookup. No enclosing_object fallback:
     // trace-phase field words always store user pointers at object
     // starts, not interior pointers (those only arise in conservative
     // stack scanning, which uses `try_mark_value_or_raw`).
-    if !valid_ptrs.contains(&ptr_val) {
-        return false;
+    if ptr_val < GC_HEADER_SIZE + 0x1000 {
+        return NO_EDGE;
     }
-
     let header = header_from_user_ptr(ptr_val as *const u8);
-    let bits = crate::gc::mark_state::bits_of(header);
-    let flags = crate::gc::mark_state::flags_in(bits, header);
-    if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
-        return false;
-    }
-    crate::gc::mark_state::set_marked_in(bits, header);
+    let (flags, stays_young) = match crate::pheap::place_of_in(facts, header as usize) {
+        crate::pheap::Place::NoCell => return NO_EDGE,
+        crate::pheap::Place::Cell(start) => {
+            let stays_young = !start.aged();
+            if start.marked() {
+                return EdgeMark { newly_marked: false, stays_young };
+            }
+            if !paged_cell_header_is_object(header) {
+                return EdgeMark { newly_marked: false, stays_young };
+            }
+            let flags = (*header).gc_flags;
+            if super::pin::pinned_counts_as_marked(flags) {
+                return EdgeMark { newly_marked: false, stays_young };
+            }
+            if facts.collection_off {
+                crate::pheap::collector_only("mark_state::set_marked");
+            }
+            if start.mark_in(facts, header as *mut u8).was_set {
+                return EdgeMark { newly_marked: false, stays_young };
+            }
+            (flags, stays_young)
+        }
+        crate::pheap::Place::Outside => {
+            let _ = valid_ptrs;
+            if !classifier_outside_page_heap(ptr_val, header) {
+                return NO_EDGE;
+            }
+            let bits = crate::gc::mark_state::bits_of(header);
+            let flags = crate::gc::mark_state::flags_in(bits, header);
+            if flags & GC_FLAG_MARKED != 0 || super::pin::pinned_counts_as_marked(flags) {
+                return NO_EDGE;
+            }
+            crate::gc::mark_state::set_marked_in(bits, header);
+            (flags, false)
+        }
+    };
     #[cfg(perry_gc_instruments)]
     super::life_why::marked(header as usize);
     // #10182: tracing a pointer-free object that is not a forwarding stub does
@@ -519,7 +666,7 @@ pub(super) unsafe fn mark_decoded_field_into_worklist(
             || ((!proxy_gate || !super::full_trace::object_words_may_name_handles(header))
                 && gc_object_yields_no_child_slots(header)))
     {
-        return true;
+        return EdgeMark { newly_marked: true, stays_young };
     }
     // Push directly onto the caller's worklist. No MARK_SEEDS push —
     // that's only needed for root-phase callers that don't own a
@@ -527,7 +674,7 @@ pub(super) unsafe fn mark_decoded_field_into_worklist(
     // mark_remembered_set_roots, mark_stack_roots). The trace drain
     // already owns and consumes this worklist.
     worklist.push(header);
-    true
+    EdgeMark { newly_marked: true, stays_young }
 }
 
 /// Sabotage switches for the zero-slot skip (#10362). Test builds only.
@@ -717,6 +864,10 @@ fn drain_trace_worklist_step_impl<const DIAGNOSTICS: bool, const REMEMBER: bool>
     mut sticky: Option<&mut StickyRememberedSet>,
 ) -> bool {
     let mut remaining = budget;
+    // Read once per step: nothing a step runs begins or ends a trace, changes
+    // the heap's mode or moves the reservation (see `TraceFacts`).
+    let facts = TraceFacts::read();
+    let first = *cursor;
     while remaining > 0 && *cursor < worklist.len() {
         let header = worklist[*cursor];
         // #10182: the drain visits headers in queue order and each one is a
@@ -730,6 +881,7 @@ fn drain_trace_worklist_step_impl<const DIAGNOSTICS: bool, const REMEMBER: bool>
         #[cfg(perry_gc_instruments)]
         super::life_why::parent(header as usize);
         trace_one_worklist_header::<DIAGNOSTICS, REMEMBER>(
+            &facts,
             header,
             valid_ptrs,
             worklist,
@@ -740,10 +892,13 @@ fn drain_trace_worklist_step_impl<const DIAGNOSTICS: bool, const REMEMBER: bool>
         super::life_why::parent(0);
         remaining -= 1;
     }
+    // STEP XII: one cell per header taken (`pheap::note_traced_cell`).
+    facts.edge.note_traced_cells(*cursor - first);
     *cursor >= worklist.len()
 }
 
 fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
+    facts: &TraceFacts,
     header: *mut GcHeader,
     valid_ptrs: &ValidPointerSet,
     worklist: &mut Vec<*mut GcHeader>,
@@ -751,7 +906,6 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
     sticky: Option<&mut StickyRememberedSet>,
 ) {
     unsafe {
-        crate::pheap::note_traced_cell();
         let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
         // #6228: a FORWARDED header (array growth installs PERMANENT
         // forwarding stubs — types.rs set_forwarding_address — so stale
@@ -811,10 +965,25 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
         }
         if REMEMBER {
             trace_heap_rewrite_slots_remembering::<DIAGNOSTICS>(
-                header, valid_ptrs, worklist, sticky,
+                facts, header, valid_ptrs, worklist, sticky,
             );
+        } else if minor_only && super::pheap_cycle::owes_repair(header) {
+            // EXPERIMENT B STEP IV: promotion repair in the scan itself: a
+            // cell that is old after this collection is listed by the slot
+            // that reaches a cell which stays young. The kinds the walk
+            // cannot answer for (it says so) take the second walk.
+            if !trace_heap_rewrite_slots_keeping::<DIAGNOSTICS>(
+                facts,
+                header,
+                valid_ptrs,
+                worklist,
+                (0, usize::MAX),
+            ) {
+                super::pheap_cycle::keep_young_children(header, 0, usize::MAX);
+            }
+            return;
         } else {
-            trace_heap_rewrite_slots::<DIAGNOSTICS>(header, valid_ptrs, worklist);
+            trace_heap_rewrite_slots_in::<DIAGNOSTICS>(facts, header, valid_ptrs, worklist);
         }
         if minor_only {
             // EXPERIMENT B STEP IV: promotion repair (see the callee).
@@ -833,11 +1002,19 @@ pub(super) unsafe fn forwarded_user(header: *mut GcHeader) -> Option<usize> {
 /// the mark loop itself (weak slots, ephemeron storage and handle observers
 /// keep their rules): every unmarked child is marked and pushed. A stub's
 /// one edge is its target.
+///
+/// A reference slot with an address in `[lo, hi)` that holds a cell which
+/// stays young lists the parent again, in the same walk. False: the walk did
+/// not answer that (a stub, a weak holder, ephemeron storage, an active
+/// handle observer) and the caller asks `pheap_cycle::keep_young_children`.
 pub(super) unsafe fn trace_remembered_parent(
+    facts: &TraceFacts,
     header: *mut GcHeader,
     valid_ptrs: &ValidPointerSet,
     worklist: &mut Vec<*mut GcHeader>,
-) {
+    lo: usize,
+    hi: usize,
+) -> bool {
     if let Some(new_user) = forwarded_user(header) {
         if new_user >= 0x1000 && valid_ptrs.contains(&new_user) {
             let new_header = header_from_user_ptr(new_user as *const u8);
@@ -846,9 +1023,9 @@ pub(super) unsafe fn trace_remembered_parent(
                 worklist.push(new_header);
             }
         }
-        return;
+        return false;
     }
-    trace_heap_rewrite_slots::<false>(header, valid_ptrs, worklist);
+    trace_heap_rewrite_slots_keeping::<false>(facts, header, valid_ptrs, worklist, (lo, hi))
 }
 
 /// Trace from marked objects: follow references iteratively using a worklist.

@@ -14,11 +14,11 @@ use super::alloc::retire_all;
 use super::classes::PAGE;
 use super::large::{L_AGE, L_FINALIZE, L_MARK, L_PINNED, LARGE_HDR, run_pages, run_state};
 use super::page::{F_BIRTHS, F_PINNED, F_QUEUED, Page};
-use super::region::{FINALIZE, K_LHEAD, K_SMALL, PAGES, Region, SURVIVOR, TOUCHED};
+use super::region::{FINALIZE, K_LHEAD, K_SMALL, PAGES, PINNED, REGION, Region, SURVIVOR, TOUCHED};
 use super::verify::{When, verify};
 use super::{
     GC_FLAG_TENURED, Heap, Host, Kind, Mode, contains, flags_of, for_each_remembered, heap,
-    is_cell_start, remset, remset_keep,
+    is_cell_start, remset, remset_keep, state,
 };
 
 /// Result of [`set_mark`].
@@ -31,38 +31,44 @@ pub struct Marked {
     pub aged: bool,
 }
 
-/// Mark the cell with this header as reached. When this promotes it (a
-/// reached survivor in a young collection, any cell in a full one) the header
-/// gets `GC_FLAG_TENURED`. The caller scans the cell if `was_set` is false.
+/// [`set_mark`] for a large run.
 #[inline]
-pub fn set_mark(header: *mut u8) -> Marked {
-    let a = header as usize;
+fn mark_large(run: usize, header: *mut u8) -> Marked {
     let h = heap();
     unsafe {
-        if a & (PAGE - 1) == LARGE_HDR {
-            let run = a - LARGE_HDR;
-            let sp = run_state(run);
-            let s = *sp;
-            let (was_set, aged) = (s & L_MARK != 0, s & L_AGE != 0);
-            if !was_set {
-                *sp = s | L_MARK;
-                if aged || h.mode == Mode::Full {
-                    *flags_of(header) |= GC_FLAG_TENURED;
-                }
-                if aged && h.mode == Mode::Young {
-                    h.old_bytes += run_pages(run) * PAGE;
-                    h.outcome.promoted_cells += 1;
-                    h.outcome.large_promoted_bytes += run_pages(run) * PAGE;
-                }
+        let sp = run_state(run);
+        let s = *sp;
+        let (was_set, aged) = (s & L_MARK != 0, s & L_AGE != 0);
+        if !was_set {
+            if aged && h.sabotage_edge && h.mode == Mode::Young {
+                return Marked { was_set: true, aged };
             }
-            return Marked { was_set, aged };
+            *sp = s | L_MARK;
+            if aged || h.mode == Mode::Full {
+                *flags_of(header) |= GC_FLAG_TENURED;
+            }
+            if aged && h.mode == Mode::Young {
+                h.old_bytes += run_pages(run) * PAGE;
+                h.outcome.promoted_cells += 1;
+                h.outcome.large_promoted_bytes += run_pages(run) * PAGE;
+            }
         }
-        let pg = Page::of(a);
-        let i = pg.slot_of(a);
+        Marked { was_set, aged }
+    }
+}
+
+/// [`set_mark`] for slot `i` of a small page.
+#[inline(always)]
+fn mark_small(pg: Page, i: usize, header: *mut u8) -> Marked {
+    let h = heap();
+    unsafe {
         let (w, b) = (i >> 6, 1u64 << (i & 63));
         let m = *pg.mark(w);
         let (was_set, aged) = (m & b != 0, *pg.age(w) & b != 0);
         if !was_set {
+            if aged && h.sabotage_edge && h.mode == Mode::Young {
+                return Marked { was_set: true, aged };
+            }
             *pg.mark(w) = m | b;
             if aged || h.mode == Mode::Full {
                 *flags_of(header) |= GC_FLAG_TENURED;
@@ -73,6 +79,195 @@ pub fn set_mark(header: *mut u8) -> Marked {
             }
         }
         Marked { was_set, aged }
+    }
+}
+
+/// Mark the cell with this header as reached. When this promotes it (a
+/// reached survivor in a young collection, any cell in a full one) the header
+/// gets `GC_FLAG_TENURED`. The caller scans the cell if `was_set` is false.
+#[inline]
+pub fn set_mark(header: *mut u8) -> Marked {
+    let a = header as usize;
+    if a & (PAGE - 1) == LARGE_HDR {
+        return mark_large(a - LARGE_HDR, header);
+    }
+    let pg = Page::of(a);
+    mark_small(pg, pg.slot_of(a), header)
+}
+
+/// What the edge step reads that one collector step cannot change: the
+/// page-heap probe of the reservation, this thread's heap (its mode and
+/// sabotage word are set before the trace starts and its counters are only
+/// added to), and `collection_off`. Read once per drain step or per walked
+/// object and kept in registers; `place_of` reads them per call.
+#[derive(Clone, Copy)]
+pub struct EdgeFacts {
+    probe: crate::arena::PagedProbe,
+    heap: *mut Heap,
+    /// [`super::collection_off`].
+    pub collection_off: bool,
+}
+
+impl EdgeFacts {
+    #[inline(always)]
+    pub fn read() -> Self {
+        Self {
+            probe: crate::arena::PagedProbe::read(),
+            heap: heap(),
+            collection_off: super::collection_off(),
+        }
+    }
+
+    /// The trace read `n` slots (`note_traced_slot`, once per object).
+    #[inline(always)]
+    pub fn note_traced_slots(&self, n: usize) {
+        unsafe { (*self.heap).outcome.traced_slots += n }
+    }
+
+    /// The trace drained `n` cells (`note_traced_cell`, once per drain step).
+    #[inline(always)]
+    pub fn note_traced_cells(&self, n: usize) {
+        unsafe { (*self.heap).outcome.traced_cells += n }
+    }
+}
+
+/// Where the bits of an allocated cell live, and for a small cell what its
+/// mark and age bits were when [`place_of`] looked: the lookup reads the three
+/// bit rows anyway, so the caller tests and sets the mark without reading the
+/// page's class or the rows again. The two bits are a reading, not the page:
+/// use a `Start` before anything else marks, allocates or passes the page.
+#[derive(Clone, Copy)]
+pub enum Start {
+    /// Slot of a small page.
+    Small { pg: Page, slot: usize, marked: bool, aged: bool },
+    /// First page of a large run.
+    Large(usize),
+}
+
+impl Start {
+    /// The cell's age bit: it is old after the collection now running.
+    #[inline(always)]
+    pub fn aged(self) -> bool {
+        match self {
+            Start::Small { aged, .. } => aged,
+            Start::Large(run) => unsafe { *run_state(run) & L_AGE != 0 },
+        }
+    }
+
+    /// [`test_mark`] of the cell.
+    #[inline(always)]
+    pub fn marked(self) -> bool {
+        match self {
+            Start::Small { marked, .. } => marked,
+            Start::Large(run) => unsafe { *run_state(run) & L_MARK != 0 },
+        }
+    }
+
+    /// [`set_mark`] of the cell whose header is `header` (`mark_small`'s body
+    /// on the bits the lookup read).
+    #[inline(always)]
+    pub fn mark_in(self, facts: &EdgeFacts, header: *mut u8) -> Marked {
+        match self {
+            Start::Small { pg, slot, marked, aged } => {
+                if !marked {
+                    let h = facts.heap;
+                    unsafe {
+                        if aged && (*h).sabotage_edge && (*h).mode == Mode::Young {
+                            return Marked { was_set: true, aged };
+                        }
+                        *pg.mark(slot >> 6) |= 1u64 << (slot & 63);
+                        if aged || (*h).mode == Mode::Full {
+                            *flags_of(header) |= GC_FLAG_TENURED;
+                        }
+                        if aged && (*h).mode == Mode::Young {
+                            (*h).old_bytes += pg.cell_words() * 8;
+                            (*h).outcome.promoted_cells += 1;
+                        }
+                    }
+                }
+                Marked { was_set: marked, aged }
+            }
+            Start::Large(run) => mark_large(run, header),
+        }
+    }
+}
+
+/// What an address is to this thread's heap.
+#[derive(Clone, Copy)]
+pub enum Place {
+    /// Not in a mapping of this heap.
+    Outside,
+    /// In this heap, and not the header of an allocated cell: a free slot,
+    /// the inside of a cell, a page or region header, an unused page tail.
+    NoCell,
+    /// The header of an allocated cell.
+    Cell(Start),
+}
+
+#[inline(always)]
+fn large_place(run: usize, header: usize) -> Place {
+    if header == run + LARGE_HDR && unsafe { *run_state(run) } & super::poison::L_ZOMBIE == 0 {
+        Place::Cell(Start::Large(run))
+    } else {
+        Place::NoCell
+    }
+}
+
+/// THE EDGE STEP'S LOOKUP: one walk from an address to the bits of the cell
+/// it is the header of. The answer is `contains(header)` and
+/// `is_cell_start(header)` together (the tests of `Heap::locate` and
+/// `cell_of`, for a header address only), and the [`Start`] it returns marks
+/// the cell without locating it again. Inlined into the mark loop's edge step:
+/// the place stays in registers from the lookup to the mark.
+#[inline(always)]
+pub fn place_of(header: usize) -> Place {
+    place_of_in(&EdgeFacts::read(), header)
+}
+
+/// [`place_of`] with the per-step facts already read.
+#[inline(always)]
+pub fn place_of_in(facts: &EdgeFacts, header: usize) -> Place {
+    let Some(base) = facts.probe.paged_base(header) else {
+        return Place::Outside;
+    };
+    if header - base >= REGION {
+        return large_place(base + PAGE, header);
+    }
+    match Region(base).kind(Region::page_index(header)) {
+        K_SMALL => {
+            let pg = Page::of(header);
+            let g = pg.geom();
+            let (hb, bytes) = (g.hdr_words as usize * 8, g.words as usize * 8);
+            let off = header - pg.0;
+            if off < hb {
+                return Place::NoCell;
+            }
+            let i = pg.slot_of(header);
+            if i >= g.nslots as usize || hb + i * bytes != off {
+                return Place::NoCell;
+            }
+            // The slot's word of the three rows (`Page::bits`), read once: the
+            // mark and age bits go to the caller with the place.
+            let (w, b) = (i >> 6, 1u64 << (i & 63));
+            let bw = g.bw as usize;
+            let (mark, age, born) = unsafe {
+                let row = (pg.0 + 8 + 8 * w) as *const u64;
+                (*row, *row.add(bw), *row.add(2 * bw))
+            };
+            if (mark | age | born) & b == 0 {
+                // Without a bit only a cell of the open run is allocated.
+                let st = state(pg.state_id());
+                let open = unsafe {
+                    (*st).data as usize == pg.0 && off >= (*st).run_start && off < (*st).offset
+                };
+                if !open {
+                    return Place::NoCell;
+                }
+            }
+            Place::Cell(Start::Small { pg, slot: i, marked: mark & b != 0, aged: age & b != 0 })
+        }
+        K_LHEAD => large_place(header & !(PAGE - 1), header),
+        _ => Place::NoCell,
     }
 }
 
@@ -437,57 +632,68 @@ pub fn note_pinned(header: *mut u8) {
             let pg = Page::of(a);
             pg.set_flags(pg.flags() | F_PINNED);
         }
+        // The row the walk below reads: the page of the note (a run: its first page).
+        Region::of(a).set(PINNED, Region::page_index(a));
     }
 }
 
 /// Every allocated cell with a written header on a page or run noted by
 /// [`note_pinned`]. `f` answers whether the cell is still pinned; a page on
 /// which none is loses its note. Closes the open runs first.
+///
+/// The noted pages are read from the region's PINNED row, a word at a time
+/// (as the page pass reads TOUCHED and SURVIVOR): a page is visited only if
+/// its bit is set. The bit is set with the note of the page or run and
+/// cleared here with it; a bit left on a page that was freed since (the note
+/// went with the page) is cleared here too.
 pub fn for_each_pinned_candidate(f: &mut dyn FnMut(*mut u8) -> bool) {
     retire_all();
-    let spans = heap().regions.clone();
-    let mut large = |run: usize, f: &mut dyn FnMut(*mut u8) -> bool| unsafe {
+    let large = |run: usize, f: &mut dyn FnMut(*mut u8) -> bool| unsafe {
         let sp = run_state(run);
         if *sp & L_PINNED != 0 {
             let c = (run + LARGE_HDR) as *mut u64;
-            if !(*c != 0 && f(c as *mut u8)) {
-                *sp &= !L_PINNED;
+            if *c != 0 && f(c as *mut u8) {
+                return true;
             }
+            *sp &= !L_PINNED;
         }
+        false
     };
-    for s in spans {
+    let n = heap().regions.len();
+    for si in 0..n {
+        // `f` neither maps nor unmaps: the list is the same at every step.
+        let s = heap().regions[si];
         let r = Region(s.base);
-        if s.n > 1 {
-            large(s.base + PAGE, f);
-            continue;
-        }
-        let mut p = 1;
-        while p < PAGES {
-            match r.kind(p) {
-                K_SMALL => {
-                    let pg = Page(r.page_addr(p));
-                    if pg.flags() & F_PINNED != 0 {
+        for rw in 0..PAGES / 64 {
+            let mut noted = unsafe { *r.word(PINNED, rw) };
+            while noted != 0 {
+                let p = rw * 64 + noted.trailing_zeros() as usize;
+                noted &= noted - 1;
+                let keep = match r.kind(p) {
+                    K_SMALL => {
+                        let pg = Page(r.page_addr(p));
                         let mut any = false;
-                        for i in 0..pg.nslots() {
-                            let (mark, age, born) = pg.bits(i);
-                            let c = pg.slot_addr(i) as *mut u64;
-                            if (mark || age || born) && unsafe { *c } != 0 {
-                                any |= f(c as *mut u8);
+                        if pg.flags() & F_PINNED != 0 {
+                            for i in 0..pg.nslots() {
+                                let (mark, age, born) = pg.bits(i);
+                                let c = pg.slot_addr(i) as *mut u64;
+                                if (mark || age || born) && unsafe { *c } != 0 {
+                                    any |= f(c as *mut u8);
+                                }
+                            }
+                            if !any {
+                                pg.set_flags(pg.flags() & !F_PINNED);
                             }
                         }
-                        if !any {
-                            pg.set_flags(pg.flags() & !F_PINNED);
-                        }
+                        any
                     }
+                    K_LHEAD => large(r.page_addr(p), f),
+                    _ => false,
+                };
+                if !keep {
+                    r.clear(PINNED, p);
                 }
-                K_LHEAD => {
-                    let run = r.page_addr(p);
-                    large(run, f);
-                    p += run_pages(run).min(PAGES) - 1;
-                }
-                _ => {}
             }
-            p += 1;
         }
     }
 }

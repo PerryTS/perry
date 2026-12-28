@@ -823,8 +823,13 @@ pub(crate) fn test_evict_interned(bytes: &[u8]) {
 /// Called at collection scope entry and before a tracked string realloc.
 /// Unrelated reallocations cannot invalidate a StringHeader address. No entry
 /// keeps its string alive, and no heap-change scope may publish an entry.
+///
+/// A collection opens several heap-change scopes in a row and nothing is
+/// published while one is open: the table is written only when an entry was
+/// published since it was last emptied (`publish_intern_entry` is its one
+/// writer of a non-empty entry, and counts each into an empty slot).
 pub(crate) fn discard_weak_interns() {
-    let _ = INTERN_TABLE.try_with(|c| c.clear());
+    let _ = INTERN_TABLE.try_with(|c| c.clear_counted());
 }
 
 /// This agent's full cycle starts (`marking`) or ends its mark: the window in

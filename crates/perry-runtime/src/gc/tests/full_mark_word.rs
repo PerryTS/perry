@@ -125,7 +125,7 @@ fn malloc_ephemeron_words_are_not_unconditional_remembered_edges() {
 unsafe fn fold(header: *mut GcHeader, valid: &ValidPointerSet) -> StickyRememberedSet {
     let mut sticky = StickyRememberedSet::default();
     let mut worklist = Vec::new();
-    mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
+    mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(&mark::TraceFacts::read(),
         header,
         valid,
         &mut worklist,
@@ -179,7 +179,7 @@ fn remembered_inline_ranges_still_mark_children_and_cover_later_pages() {
                     }
                     let valid = valid_set(classifier);
                     let mut worklist = Vec::new();
-                    mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
+                    mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(&mark::TraceFacts::read(),
                         header,
                         &valid,
                         &mut worklist,
@@ -538,7 +538,7 @@ fn string_decode_keeps_the_child_descriptor_observer_gate() {
             let _control = negative.then(mark::zero_slot_skip_sabotage::Guard::arm);
             let mut sticky = StickyRememberedSet::default();
             let mut worklist = Vec::new();
-            mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
+            mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(&mark::TraceFacts::read(),
                 parent,
                 &valid_set(false),
                 &mut worklist,
@@ -589,7 +589,7 @@ fn shared_scalar_storage_skips_handle_words_but_ordinary_arrays_keep_observers()
             let valid = valid_set(false);
             let mut sticky = StickyRememberedSet::default();
             let mut worklist = Vec::new();
-            mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
+            mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(&mark::TraceFacts::read(),
                 parent,
                 &valid,
                 &mut worklist,
@@ -599,7 +599,7 @@ fn shared_scalar_storage_skips_handle_words_but_ordinary_arrays_keep_observers()
             assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
             assert_eq!(worklist.contains(&header), !shared);
             if !shared {
-                mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(
+                mark::trace_heap_rewrite_slots_remembering::<{ cfg!(test) }>(&mark::TraceFacts::read(),
                     header,
                     &valid,
                     &mut Vec::new(),

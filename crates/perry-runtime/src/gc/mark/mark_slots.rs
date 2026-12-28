@@ -7,7 +7,43 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots<const DIAGNOSTICS: bool>(
     valid_ptrs: &ValidPointerSet,
     worklist: &mut Vec<*mut GcHeader>,
 ) {
-    trace_heap_rewrite_slots_impl::<DIAGNOSTICS, false, false>(header, valid_ptrs, worklist, None);
+    trace_heap_rewrite_slots_in::<DIAGNOSTICS>(&TraceFacts::read(), header, valid_ptrs, worklist);
+}
+
+/// [`trace_heap_rewrite_slots`] inside a drain step, whose facts are read.
+pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_in<const DIAGNOSTICS: bool>(
+    facts: &TraceFacts,
+    header: *mut GcHeader,
+    valid_ptrs: &ValidPointerSet,
+    worklist: &mut Vec<*mut GcHeader>,
+) {
+    trace_heap_rewrite_slots_impl::<DIAGNOSTICS, false, false>(
+        facts, header, valid_ptrs, worklist, None, KEEP_OFF,
+    );
+}
+
+/// No parent is listed by the walk.
+const KEEP_OFF: (usize, usize) = (0, 0);
+
+/// EXPERIMENT B STEP IV: [`trace_heap_rewrite_slots`] for a parent that is
+/// old after the young collection now running (a promoted cell, a remembered
+/// parent, a malloc object). A slot with an address in `keep` = `[lo, hi)`
+/// whose word names a page-heap cell that stays young lists the parent
+/// (`pheap::remset_keep`), from the edge step's own answer: the parent's
+/// slots are read once. False when the walk did not take that duty: weak
+/// holders, ephemeron storage and a trace with an active handle observer
+/// skip or reorder slots, so their parent is listed by the caller's walk
+/// over every slot (`pheap_cycle::keep_young_children`).
+pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_keeping<const DIAGNOSTICS: bool>(
+    facts: &TraceFacts,
+    header: *mut GcHeader,
+    valid_ptrs: &ValidPointerSet,
+    worklist: &mut Vec<*mut GcHeader>,
+    keep: (usize, usize),
+) -> bool {
+    trace_heap_rewrite_slots_impl::<DIAGNOSTICS, false, false>(
+        facts, header, valid_ptrs, worklist, None, keep,
+    )
 }
 
 /// Only full-cycle drains pass a buffer. The parent's generation and its
@@ -15,6 +51,7 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots<const DIAGNOSTICS: bool>(
 /// Specialize at the object boundary so minors and young parents keep their
 /// existing mark loop, without a remembering branch at every slot.
 pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_remembering<const DIAGNOSTICS: bool>(
+    facts: &TraceFacts,
     header: *mut GcHeader,
     valid_ptrs: &ValidPointerSet,
     worklist: &mut Vec<*mut GcHeader>,
@@ -25,10 +62,12 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_remembering<const DIAGNOSTI
         match crate::gc::barrier::barrier_remembering_parent(user) {
             Some(crate::gc::barrier::RememberingParent::Old) => {
                 trace_heap_rewrite_slots_impl::<DIAGNOSTICS, true, true>(
+                    facts,
                     header,
                     valid_ptrs,
                     worklist,
                     Some(sticky),
+                    KEEP_OFF,
                 );
                 return;
             }
@@ -37,7 +76,7 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_remembering<const DIAGNOSTI
                 // Reuse the ordinary mark loop, then record their descriptor's
                 // post-observer words through one shared cold helper. This
                 // avoids emitting a third copy of the complete mark loop.
-                trace_heap_rewrite_slots::<DIAGNOSTICS>(header, valid_ptrs, worklist);
+                trace_heap_rewrite_slots_in::<DIAGNOSTICS>(facts, header, valid_ptrs, worklist);
                 remember_malloc_mark_slots::<DIAGNOSTICS>(header, sticky);
                 return;
             }
@@ -47,10 +86,12 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_remembering<const DIAGNOSTI
             // malloc children now, as an old parent's.
             None if crate::arena::is_young_large_owner(user) => {
                 trace_heap_rewrite_slots_impl::<DIAGNOSTICS, true, true>(
+                    facts,
                     header,
                     valid_ptrs,
                     worklist,
                     Some(sticky),
+                    KEEP_OFF,
                 );
                 return;
             }
@@ -59,7 +100,7 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_remembering<const DIAGNOSTI
             Some(crate::gc::barrier::RememberingParent::Image) | None => {}
         }
     }
-    trace_heap_rewrite_slots::<DIAGNOSTICS>(header, valid_ptrs, worklist);
+    trace_heap_rewrite_slots_in::<DIAGNOSTICS>(facts, header, valid_ptrs, worklist);
 }
 
 #[cold]
@@ -95,16 +136,18 @@ unsafe fn trace_heap_rewrite_slots_impl<
     const REMEMBER: bool,
     const OLD_PARENT: bool,
 >(
+    facts: &TraceFacts,
     header: *mut GcHeader,
     valid_ptrs: &ValidPointerSet,
     worklist: &mut Vec<*mut GcHeader>,
     mut sticky: Option<&mut StickyRememberedSet>,
-) {
+    keep: (usize, usize),
+) -> bool {
     #[cfg(test)]
     if (*header).obj_type == GC_TYPE_NATIVE_HANDLE
         && crate::native_payload::callback_sabotage("mark")
     {
-        return;
+        return false;
     }
     // #10182: two per-object facts read once instead of once per slot —
     // whether the proxy registry observes this trace (it changes only when a
@@ -115,9 +158,9 @@ unsafe fn trace_heap_rewrite_slots_impl<
     // dynamic callback.
     if (*header).obj_type == GC_TYPE_WEAK_STORAGE {
         crate::gc::ephemeron::discover(header);
-        return; // Neither word is an unconditional strong edge.
+        return false; // Neither word is an unconditional strong edge.
     }
-    let handles_active = super::full_trace::handle_trace_active();
+    let handles_active = facts.handles_active;
     let shared_key_words =
         handles_active && !super::full_trace::object_words_may_name_handles(header);
     let proxy_trace_active = handles_active && !shared_key_words;
@@ -128,6 +171,12 @@ unsafe fn trace_heap_rewrite_slots_impl<
     #[cfg(test)]
     let weak_holder =
         crate::weakref::is_weak_holder_header(header) && !mark_hoist_sabotage::forgetting_weak();
+    // The parent is listed by this walk (see `trace_heap_rewrite_slots_keeping`)
+    // only where the walk reads every reference slot as a plain strong edge.
+    let keep = if weak_holder || handles_active { KEEP_OFF } else { keep };
+    let keeps = keep.1 != 0;
+    // STEP XII's count of slots read, added to the heap's once per object.
+    let mut slots_read = 0usize;
     // The per-slot visit, expanded at each of its three call sites rather than
     // called: the plan walk hands it two slots per object, and the call
     // (spilled captures, a six-register prologue) cost as much as the visit.
@@ -145,19 +194,35 @@ unsafe fn trace_heap_rewrite_slots_impl<
                     };
                     record_trace_slot_read();
                 }
-                crate::pheap::note_traced_slot();
+                slots_read += 1;
                 let bits = slot.read();
                 // Keys have an exact raw-array descriptor, unlike an unknown
                 // payload word. A marked shared array has already discharged
                 // its trace, including any active handle observer.
                 if slot.shared_keys_already_marked(bits) {
+                    // Marked is not old: a keys array that stays young
+                    // still lists the parent.
+                    if keeps
+                        && (keep.0..keep.1).contains(&(slot.slot as usize))
+                        && crate::gc::pheap_cycle::young_after(bits)
+                    {
+                        crate::pheap::remset_keep(header as *mut u8, slot.slot as usize);
+                    }
                     break 'visit;
                 }
                 if !handles_active {
                     // Preserve the collector's observer-free specialization: the
                     // child descriptor can omit its handle gate too.
                     trace_decoded_slot::<REMEMBER, false>(
-                        header, slot, bits, valid_ptrs, worklist, sticky, OLD_PARENT,
+                        &facts.edge,
+                        header,
+                        slot,
+                        bits,
+                        valid_ptrs,
+                        worklist,
+                        sticky,
+                        OLD_PARENT,
+                        keep,
                     );
                     break 'visit;
                 }
@@ -165,7 +230,15 @@ unsafe fn trace_heap_rewrite_slots_impl<
                     // A source string/shared word cannot invoke an observer, but
                     // its child's descriptor still has the globally active gate.
                     trace_decoded_slot::<REMEMBER, true>(
-                        header, slot, bits, valid_ptrs, worklist, sticky, OLD_PARENT,
+                        &facts.edge,
+                        header,
+                        slot,
+                        bits,
+                        valid_ptrs,
+                        worklist,
+                        sticky,
+                        OLD_PARENT,
+                        KEEP_OFF,
                     );
                     break 'visit;
                 }
@@ -231,14 +304,36 @@ unsafe fn trace_heap_rewrite_slots_impl<
     }
     // An object on a family layout is walked straight from its descriptor's
     // static plan (`static_scan`); every other object takes the generic walk.
-    if super::super::static_scan::static_scan_admissible(header) && !layout_scan_trace_active() {
-        if let Some(scan) =
-            super::super::static_scan::static_scan(header, Some(full_trace_active()))
-        {
-            super::super::static_scan::for_each_mark_slot(&scan, |slot| {
-                visit_slot!(slot, &mut sticky);
-            });
-            return;
+    if super::super::static_scan::static_scan_admissible(header) && !facts.layout_scan_trace {
+        if let Some(scan) = super::super::static_scan::static_scan(header, Some(facts.full_trace)) {
+            // The two explicit edges (few objects have one) share one visit.
+            if scan.prototype.is_some() || scan.meta_edge.is_some() {
+                super::super::static_scan::for_each_mark_prefix_slot(&scan, |slot| {
+                    visit_slot!(slot, &mut sticky);
+                });
+            }
+            // The payload slots of the plan's mask, ascending, with the visit
+            // expanded in the loop: no call, the object's facts in registers.
+            // The header read of the next slot's child is started while this
+            // slot's child is marked (a prefetch cannot fault, so the word
+            // need not be proven a pointer yet).
+            let mut word = scan.mask;
+            while word != 0 {
+                let index = word.trailing_zeros() as usize;
+                word &= word - 1;
+                if word != 0 {
+                    prefetch_child(*scan.payload.add(word.trailing_zeros() as usize));
+                }
+                visit_slot!(
+                    GcMutableSlot::new(
+                        scan.payload.add(index),
+                        Some(HeapChildSlotReadKind::Masked)
+                    ),
+                    &mut sticky
+                );
+            }
+            facts.edge.note_traced_slots(slots_read);
+            return keeps;
         }
     }
     visit_gc_rewrite_slot_descriptors::<DIAGNOSTICS>(header, |descriptor| unsafe {
@@ -259,13 +354,7 @@ unsafe fn trace_heap_rewrite_slots_impl<
                 // mark would otherwise take one at a time. A prefetch cannot
                 // fault, so the candidate need not be proven a pointer yet.
                 for i in 0..range.slot_count() {
-                    let bits = *range.slot(i);
-                    let tag = bits & TAG_MASK;
-                    if tag == POINTER_TAG || tag == STRING_TAG {
-                        super::prefetch::prefetch_read(
-                            ((bits & POINTER_MASK) as usize).wrapping_sub(GC_HEADER_SIZE),
-                        );
-                    }
+                    prefetch_child(*range.slot(i));
                 }
                 for i in 0..range.slot_count() {
                     visit_slot!(GcMutableSlot::new(range.slot(i), layout_kind), &mut sticky);
@@ -273,6 +362,20 @@ unsafe fn trace_heap_rewrite_slots_impl<
             }
         }
     });
+    facts.edge.note_traced_slots(slots_read);
+    keeps
+}
+
+/// Start the read of the header a slot word may name (pointer and string
+/// tags; the address is not checked, a prefetch cannot fault).
+#[inline(always)]
+unsafe fn prefetch_child(bits: u64) {
+    let tag = bits & TAG_MASK;
+    if tag == POINTER_TAG || tag == STRING_TAG {
+        super::prefetch::prefetch_read(
+            ((bits & POINTER_MASK) as usize).wrapping_sub(GC_HEADER_SIZE),
+        );
+    }
 }
 
 /// The no-observer and active-child cases share decoding and custody. The
@@ -280,6 +383,7 @@ unsafe fn trace_heap_rewrite_slots_impl<
 /// gate in the no-observer case, as it did before sharing string decoding.
 #[inline(always)]
 unsafe fn trace_decoded_slot<const REMEMBER: bool, const HANDLES: bool>(
+    edge_facts: &crate::pheap::EdgeFacts,
     header: *mut GcHeader,
     slot: GcMutableSlot,
     bits: u64,
@@ -287,9 +391,17 @@ unsafe fn trace_decoded_slot<const REMEMBER: bool, const HANDLES: bool>(
     worklist: &mut Vec<*mut GcHeader>,
     sticky: &mut Option<&mut StickyRememberedSet>,
     old_parent: bool,
+    keep: (usize, usize),
 ) {
     if let Some(word) = FieldWord::decode(bits) {
-        let _marked = mark_decoded_field_into_worklist(word.addr(), valid_ptrs, worklist, HANDLES);
+        let edge =
+            mark_decoded_field_edge_in(edge_facts, word.addr(), valid_ptrs, worklist, HANDLES);
+        let _marked = edge.newly_marked;
+        // EXPERIMENT B STEP IV: the parent is old after this young collection
+        // and the child is not: the slot keeps the parent listed.
+        if edge.stays_young && (keep.0..keep.1).contains(&(slot.slot as usize)) {
+            crate::pheap::remset_keep(header as *mut u8, slot.slot as usize);
+        }
         #[cfg(test)]
         if !_marked && full_mark_decode_sabotage::requiring_new_mark() {
             return;

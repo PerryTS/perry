@@ -282,6 +282,76 @@ pub(crate) fn paged_span(addr: usize) -> Option<(usize, usize)> {
     Some((base, (d.end.load(SeqCst) - base) / ALIGN))
 }
 
+/// [`paged_span`] without the length: the first slot of the calling thread's
+/// page-heap mapping that holds `addr` (the collector's edge step, which
+/// needs only "inside one region or beyond it").
+#[inline(always)]
+pub(crate) fn paged_base(addr: usize) -> Option<usize> {
+    let (d, word) = owned_descriptor(addr)?;
+    if decode_space(word) != HeapSpace::Paged {
+        return None;
+    }
+    Some(d.base.load(SeqCst))
+}
+
+/// What [`paged_base`] reads that is the same for every address: the
+/// reservation's bounds and descriptor table (fields of the one `Reservation`,
+/// written once when it is reserved and never again) and the calling thread's
+/// identity. A collector step reads them once and probes every edge with them
+/// in registers; the descriptor's publication word, owner thread and base are
+/// still read per address.
+#[derive(Clone, Copy)]
+pub(crate) struct PagedProbe {
+    base: usize,
+    len: usize,
+    descriptors: usize,
+    owner: usize,
+}
+
+impl PagedProbe {
+    #[inline(always)]
+    pub(crate) fn read() -> Self {
+        let owner = crate::tls_hot::thread_identity();
+        match existing() {
+            Some(r) => Self { base: r.base, len: r.len, descriptors: r.descriptors, owner },
+            None => Self { base: 0, len: 0, descriptors: 0, owner },
+        }
+    }
+
+    /// [`paged_base`] of `addr`, the same tests in the same order. A probe
+    /// read before the reservation existed (`len == 0`) asks `paged_base`.
+    #[inline(always)]
+    pub(crate) fn paged_base(&self, addr: usize) -> Option<usize> {
+        let relative = addr.wrapping_sub(self.base);
+        if relative >= self.len {
+            return if self.len == 0 { paged_base_unprobed(addr) } else { None };
+        }
+        // In range of the reservation: the slot's descriptor is mapped (see
+        // `Reservation::descriptor`).
+        let d = unsafe {
+            &*((self.descriptors + (relative >> 21) * std::mem::size_of::<Descriptor>())
+                as *const Descriptor)
+        };
+        let word = d.publication.load(SeqCst);
+        if word & (MAPPED | UPDATING) != MAPPED {
+            return None;
+        }
+        if d.thread.load(SeqCst) != self.owner {
+            return None;
+        }
+        if decode_space(word) != HeapSpace::Paged {
+            return None;
+        }
+        Some(d.base.load(SeqCst))
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn paged_base_unprobed(addr: usize) -> Option<usize> {
+    paged_base(addr)
+}
+
 /// Map `n` whole zeroed slots for the calling thread's page heap. 0 when the
 /// reservation has no room.
 pub(crate) fn map_paged(n: usize) -> usize {

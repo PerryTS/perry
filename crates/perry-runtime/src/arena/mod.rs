@@ -134,7 +134,7 @@ pub(crate) use region::reservation::classify as region_classify;
 #[cfg(target_os = "linux")]
 pub(crate) use region::reservation::cell_extent_end as region_cell_extent_end;
 #[cfg(target_os = "linux")]
-pub(crate) use region::reservation::{map_paged, paged_span, unmap_paged};
+pub(crate) use region::reservation::{PagedProbe, map_paged, paged_span, unmap_paged};
 pub(crate) use stats::arena_free_list_bytes;
 pub(crate) use walk::arena_space_census;
 

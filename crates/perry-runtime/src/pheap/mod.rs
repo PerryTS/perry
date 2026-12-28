@@ -38,8 +38,8 @@ pub use pass::{for_each_pinned_candidate, note_pinned};
 pub use classes::{CLASS_WORDS, MAX_SMALL_BYTES, PAGE, SMALL_CLASSES, cell_bytes, class_of};
 pub use large::alloc_large;
 pub use pass::{
-    Marked, begin_full, begin_young, collect_full, collect_young, died, finish_full, finish_young,
-    for_each_dead_finalizable, set_mark, test_mark,
+    EdgeFacts, Marked, Place, Start, begin_full, begin_young, collect_full, collect_young, died, finish_full,
+    finish_young, for_each_dead_finalizable, place_of, place_of_in, set_mark, test_mark,
 };
 pub use remset::{
     for_each_remembered, record_store, remember, remember_all, remset_keep, remset_len,
@@ -137,6 +137,10 @@ struct Heap {
     /// `return_empty`, and its off switch (`PHEAP_NO_MADVISE`).
     births_in_gc: u64,
     sabotage_births: bool,
+    /// `PHEAP_SABOTAGE=edge`: a young collection's mark stops at a survivor
+    /// as if it were old (the cell is neither marked nor scanned). Read only
+    /// where a survivor is promoted, never on the path of another edge.
+    sabotage_edge: bool,
     madvise_calls: u64,
     madvise_bytes: u64,
     madvise_off: bool,
@@ -219,11 +223,16 @@ impl YoungOutcome {
     };
 }
 
-/// STEP XIII: the rule that sizes the young window (`PHEAP_YOUNG`: unset or `trace`, `inherited`, `<n>`).
+/// The rule that sizes the young window. Default: [`YoungRule::Trace3`] (unit tests: `Inherited`).
+/// `PHEAP_YOUNG=trace3|trace|trace2|inherited|<n>` selects one by word.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum YoungRule {
     /// R-YOUNG-TRACE ([`trace_window_bytes`]).
     Trace,
+    /// STEP XIV: the same readings with no upper bound ([`trace2_window_bytes`]).
+    Trace2,
+    /// THE DEFAULT. The smallest space-time product ([`trace3_window_bytes`]).
+    Trace3,
     /// Main's ladder (gc/tenuring.rs).
     Inherited,
     /// A fixed number of regions (measurement dial).
@@ -247,6 +256,35 @@ pub fn trace_window_bytes(reads: [usize; 2], old_bytes: usize) -> usize {
     reads[0].min(reads[1]).saturating_mul(PAGE).min(old_bytes).max(region::REGION)
 }
 
+/// Main's ladder sizes the young window (`PHEAP_YOUNG=inherited`; `young_window_bytes` is `None`):
+/// the one rule that reads the collector's fixed-cost clock (`gc::tenuring::note_minor_fixed_cost`).
+pub fn young_rule_inherited() -> bool {
+    let h = heap();
+    h.read_env();
+    h.young_rule == YoungRule::Inherited
+}
+
+/// STEP XIV, `PHEAP_YOUNG=trace2`: R1 and R2 of [`trace_window_bytes`] and the lower bound; NO upper bound.
+/// The window is what the cells ask for. Time never asks for less; what this costs is memory.
+pub fn trace2_window_bytes(reads: [usize; 2]) -> usize {
+    reads[0].min(reads[1]).saturating_mul(PAGE).max(region::REGION)
+}
+
+/// THE DEFAULT RULE (also `PHEAP_YOUNG=trace3`): the window with the smallest space-time product.
+/// Per window the collector passes W pages and reaches c cells (R1's units: one page = one cell), so its
+/// work per page allocated is 1 + c/W. The heap holds `held` pages of data plus the window. The product
+/// (held + W)(1 + c/W) = held + W + c + held*c/W has one minimum, at W = sqrt(held * c): a smaller window
+/// re-traces the young cells too often, a larger one holds more garbage than the tracing it saves.
+/// c = the smaller of the last two readings (R2). `held_bytes` = old bytes + the bytes of the survivors
+/// the last young collection left; never below one region, the unit in which the heap takes memory.
+/// The window itself is never below one region. No constants beyond the page and the region size.
+pub fn trace3_window_bytes(reads: [usize; 2], held_bytes: usize) -> usize {
+    let cells = reads[0].min(reads[1]);
+    let held_pages = held_bytes.max(region::REGION) / PAGE;
+    let pages = (cells as f64 * held_pages as f64).sqrt() as usize;
+    pages.saturating_mul(PAGE).max(region::REGION)
+}
+
 /// The young window in bytes handed out (`Heap::young_bytes`), by the rule in force.
 /// `None`: main's ladder decides (`PHEAP_YOUNG=inherited`).
 pub fn young_window_bytes() -> Option<usize> {
@@ -254,6 +292,8 @@ pub fn young_window_bytes() -> Option<usize> {
     h.read_env();
     match h.young_rule {
         YoungRule::Trace => Some(trace_window_bytes(h.young_reads, h.old_bytes)),
+        YoungRule::Trace2 => Some(trace2_window_bytes(h.young_reads)),
+        YoungRule::Trace3 => Some(trace3_window_bytes(h.young_reads, h.old_bytes + h.outcome.new_live_bytes)),
         YoungRule::Inherited => None,
         YoungRule::Regions(n) => Some(n * region::REGION),
     }
@@ -312,10 +352,11 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     old_at_begin: 0,
     births_in_gc: 0,
     sabotage_births: false,
+    sabotage_edge: false,
     madvise_calls: 0,
     madvise_bytes: 0,
     madvise_off: false,
-    young_rule: if cfg!(test) { YoungRule::Inherited } else { YoungRule::Trace },
+    young_rule: if cfg!(test) { YoungRule::Inherited } else { YoungRule::Trace3 },
     young_reads: [0; 2],
     pool_taken: 0,
     return_all: false,
@@ -348,10 +389,13 @@ impl Heap {
             self.gaps_first |= std::env::var_os("PHEAP_GAPS_FIRST").is_some();
             self.verify |= std::env::var_os("PHEAP_VERIFY").is_some();
             self.sabotage_births |= std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "births"));
+            self.sabotage_edge |= std::env::var("PHEAP_SABOTAGE").is_ok_and(|v| v.split(',').any(|n| n == "edge"));
             self.madvise_off |= std::env::var_os("PHEAP_NO_MADVISE").is_some();
             if let Ok(v) = std::env::var("PHEAP_YOUNG") {
                 self.young_rule = match (v.as_str(), v.parse::<usize>()) {
                     ("trace", _) => YoungRule::Trace,
+                    ("trace2", _) => YoungRule::Trace2,
+                    ("trace3", _) => YoungRule::Trace3,
                     ("inherited", _) | (_, Ok(0)) => YoungRule::Inherited,
                     (_, Ok(n)) => YoungRule::Regions(n),
                     _ => self.young_rule,

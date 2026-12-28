@@ -108,10 +108,15 @@ unsafe fn static_scan_body<const BASE: usize, const META: bool>(
     Some(scan)
 }
 
-/// The edges of a [`StaticScan`] for the full mark, with the layout kinds the
-/// generic walk labels them with (the trace statistics count by kind).
+/// The two explicit edges of a [`StaticScan`] for the mark loop, with the
+/// layout kind the generic walk labels them with (the trace statistics count
+/// by kind). The payload slots of the mask are walked by the mark loop itself
+/// (`mark::mark_slots`, kind `Masked`), which expands its visit in that loop.
 #[inline(always)]
-pub(super) unsafe fn for_each_mark_slot(scan: &StaticScan, mut visit: impl FnMut(GcMutableSlot)) {
+pub(super) unsafe fn for_each_mark_prefix_slot(
+    scan: &StaticScan,
+    mut visit: impl FnMut(GcMutableSlot),
+) {
     if let Some(slot) = scan.prototype {
         let mut slot = GcMutableSlot::runtime_root(slot);
         slot.layout_kind = Some(HeapChildSlotReadKind::Prefix);
@@ -121,30 +126,6 @@ pub(super) unsafe fn for_each_mark_slot(scan: &StaticScan, mut visit: impl FnMut
         let mut slot = GcMutableSlot::pointer(slot.cast());
         slot.layout_kind = Some(HeapChildSlotReadKind::Prefix);
         visit(slot);
-    }
-    // The generic walk hands an all-`Any` payload over as one range, whose
-    // pointer children are prefetched before the first is marked: each is a
-    // cold header read the mark would otherwise take one at a time.
-    let mut word = scan.mask;
-    while word != 0 {
-        let index = word.trailing_zeros() as usize;
-        word &= word - 1;
-        let bits = *scan.payload.add(index);
-        let tag = bits & TAG_MASK;
-        if tag == POINTER_TAG || tag == STRING_TAG {
-            super::prefetch::prefetch_read(
-                ((bits & POINTER_MASK) as usize).wrapping_sub(GC_HEADER_SIZE),
-            );
-        }
-    }
-    let mut word = scan.mask;
-    while word != 0 {
-        let index = word.trailing_zeros() as usize;
-        word &= word - 1;
-        visit(GcMutableSlot::new(
-            scan.payload.add(index),
-            Some(HeapChildSlotReadKind::Masked),
-        ));
     }
 }
 

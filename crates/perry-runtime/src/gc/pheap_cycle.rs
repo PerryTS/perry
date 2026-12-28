@@ -88,21 +88,38 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
 //   remembered  the remembered parents are dropped unscanned
 //   repair      no promotion repair (a promoted parent is not listed)
 //   dirty       remembered LARGE parents are dropped unscanned
+//   edge        (`pheap::pass`) the mark stops at a survivor as if it were old
 // ---------------------------------------------------------------------------
 
-fn sabotage(what: &str) -> bool {
-    static NAMED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    crate::once_init::get_or_init(&NAMED, || {
-        std::env::var("PHEAP_SABOTAGE").unwrap_or_default()
-    })
-    .split(',')
-    .any(|name| name == what)
+const SABOTAGE_REMEMBERED: u8 = 1;
+const SABOTAGE_REPAIR: u8 = 2;
+const SABOTAGE_DIRTY: u8 = 4;
+
+/// The switches `PHEAP_SABOTAGE` names, decoded once per process into bits.
+#[inline]
+fn sabotage(what: u8) -> bool {
+    static NAMED: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *crate::once_init::get_or_init(&NAMED, || {
+        let mut bits = 0u8;
+        if let Ok(words) = std::env::var("PHEAP_SABOTAGE") {
+            for word in words.split(',') {
+                bits |= match word {
+                    "remembered" => SABOTAGE_REMEMBERED,
+                    "repair" => SABOTAGE_REPAIR,
+                    "dirty" => SABOTAGE_DIRTY,
+                    _ => 0,
+                };
+            }
+        }
+        bits
+    }) & what
+        != 0
 }
 
 /// Is the word a reference to a page-heap cell that is still young after
 /// this collection? Tag bits are dropped without a decode: a number that
 /// happens to name such a cell only keeps its parent listed.
-fn young_after(word: u64) -> bool {
+pub(super) fn young_after(word: u64) -> bool {
     let user = (word & 0x0000_FFFF_FFFF_FFFF) as usize;
     user > GC_HEADER_SIZE
         && crate::pheap::contains(user)
@@ -111,7 +128,7 @@ fn young_after(word: u64) -> bool {
 
 /// List `header` for the next young collection if a reference slot of it in
 /// `[lo, hi)` names a cell that stays young.
-unsafe fn keep_young_children(header: *mut GcHeader, lo: usize, hi: usize) {
+pub(super) unsafe fn keep_young_children(header: *mut GcHeader, lo: usize, hi: usize) {
     let parent = header as *mut u8;
     if let Some(target) = super::mark::forwarded_user(header) {
         if young_after(target as u64) {
@@ -131,16 +148,26 @@ unsafe fn keep_young_children(header: *mut GcHeader, lo: usize, hi: usize) {
 /// trace. If it is old after this collection (a survivor reached again:
 /// `pheap::set_mark` stamped TENURED) or a malloc object, no later young
 /// collection traces it unless it is listed: list it while it holds a cell
-/// that stays young. A second walk over the slots of promoted cells only.
+/// that stays young. The mark loop does that in its one walk over the slots
+/// (`mark::trace_heap_rewrite_slots_keeping`) when [`owes_repair`] says so;
+/// this second walk is for the scans that walk does not answer for (a stub,
+/// a weak holder, ephemeron storage, a remembering drain).
 pub(super) unsafe fn repair_after_scan(header: *mut GcHeader) {
-    if !crate::pheap::young_collecting() || sabotage("repair") {
-        return;
+    if owes_repair(header) {
+        keep_young_children(header, 0, usize::MAX);
+    }
+}
+
+/// Is `header`, scanned by a young collection's trace, owed the promotion
+/// repair? Read before or after its scan: `pheap::set_mark` stamped TENURED
+/// when the cell was reached, before it was queued.
+#[inline]
+pub(super) unsafe fn owes_repair(header: *mut GcHeader) -> bool {
+    if !crate::pheap::young_collecting() || sabotage(SABOTAGE_REPAIR) {
+        return false;
     }
     let flags = (*header).gc_flags;
-    if flags & super::GC_FLAG_ARENA != 0 && flags & super::GC_FLAG_TENURED == 0 {
-        return;
-    }
-    keep_young_children(header, 0, usize::MAX);
+    !(flags & super::GC_FLAG_ARENA != 0 && flags & super::GC_FLAG_TENURED == 0)
 }
 
 /// THE ARMING WALK (`barrier_arming`): until the first reader of the
@@ -202,8 +229,10 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
         }
         pinned
     });
-    let (skip_all, skip_large) = (sabotage("remembered"), sabotage("dirty"));
+    let (skip_all, skip_large) = (sabotage(SABOTAGE_REMEMBERED), sabotage(SABOTAGE_DIRTY));
     let mut reached: Vec<*mut GcHeader> = Vec::new();
+    // Read once for every remembered parent (see `mark::TraceFacts`).
+    let facts = super::mark::TraceFacts::read();
     crate::pheap::for_each_remembered(&mut |parent, lo, hi| unsafe {
         if skip_all || (skip_large && lo != 0) {
             return;
@@ -211,9 +240,11 @@ pub(super) fn young_roots(valid_ptrs: &super::mark::ValidPointerSet) {
         let header = parent as *mut GcHeader;
         // The whole parent is scanned (a large run too: marking is by the
         // mark loop, which has no range form); the dirty range bounds only
-        // which slots keep the parent listed.
-        super::mark::trace_remembered_parent(header, valid_ptrs, &mut reached);
-        keep_young_children(header, lo, hi);
+        // which slots keep the parent listed. The scan lists it itself; where
+        // it does not answer for the slots, the second walk does.
+        if !super::mark::trace_remembered_parent(&facts, header, valid_ptrs, &mut reached, lo, hi) {
+            keep_young_children(header, lo, hi);
+        }
     });
     for header in reached {
         super::mark::push_mark_seed(header);

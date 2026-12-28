@@ -36,6 +36,10 @@ pub const SURVIVOR: usize = 1608;
 pub const DIRTY: usize = 1672;
 pub const FINALIZE: usize = 1736;
 const OFF_COUNTS: usize = 1800;
+/// Pages that carry a pin note (`page::F_PINNED`, `large::L_PINNED` on a
+/// run's first page): the row `pass::for_each_pinned_candidate` reads.
+pub const PINNED: usize = 1816;
+const _: () = assert!(PINNED == OFF_COUNTS + 16 && PINNED + PAGES / 8 <= PAGE);
 pub const C_FREE: usize = 0;
 pub const C_SMALL: usize = 1;
 pub const C_LARGE: usize = 2;
@@ -268,6 +272,7 @@ impl Heap {
             r.clear(TOUCHED, q);
             r.clear(SURVIVOR, q);
             r.clear(FINALIZE, q);
+            r.clear(PINNED, q);
         }
         unsafe { *r.count(which) -= n as u32 };
         super::poison::quarantine(a, n, which == C_LARGE);
@@ -283,6 +288,7 @@ impl Heap {
         r.clear(TOUCHED, p);
         r.clear(SURVIVOR, p);
         r.clear(FINALIZE, p);
+        r.clear(PINNED, p);
         unsafe {
             *r.count(C_FREE) += 1;
             *r.count(C_SMALL) -= 1;
@@ -364,6 +370,7 @@ impl Heap {
         }
         let r = Region(s.base);
         let p = Region::page_index(run);
+        r.clear(PINNED, p);
         for q in p..p + n {
             r.set_kind(q, K_FREE);
         }

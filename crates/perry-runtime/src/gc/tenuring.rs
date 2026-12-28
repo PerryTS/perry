@@ -1459,9 +1459,24 @@ pub(super) fn thread_cpu_ns() -> Option<u64> {
     None
 }
 
+/// Does anything complete a fixed-cost reading on this thread? Only
+/// [`note_minor_fixed_cost`] reads the clock, and it has two callers: the
+/// copying minor (`copying.rs`), which runs only when `pheap::full_only()` is
+/// off, and the page heap's young collection under the inherited rule
+/// (`pheap_cycle::feed_nursery_policy_inner`, which returns before the call
+/// when `pheap::young_window_bytes()` is `Some`). Without a reader the begin
+/// and drain readings of a minor are not taken (three `clock_gettime` per
+/// young collection).
+pub(super) fn fixed_cost_has_reader() -> bool {
+    !crate::pheap::full_only() || crate::pheap::young_rule_inherited()
+}
+
 /// A minor collection begins on this thread (copying or not; only a copying
 /// minor completes the reading).
 pub(super) fn fixed_cost_minor_begin() {
+    if !fixed_cost_has_reader() {
+        return;
+    }
     let begin_ns = thread_cpu_ns();
     FIXED_COST_CLOCK.with(|c| {
         c.set(FixedCostClock {
@@ -1502,7 +1517,12 @@ pub(super) fn fixed_cost_restart_mutator() {
 /// The copying minor's worklist drain ran from `started` (a [`thread_cpu_ns`]
 /// reading) until now: survivor work, not fixed cost.
 pub(super) fn note_fixed_cost_drain(started: Option<u64>) {
-    if let (Some(started), Some(now)) = (started, thread_cpu_ns()) {
+    // No start, no reading: the clock is not asked (the tuple below asked it
+    // before looking at `started`).
+    let Some(started) = started else {
+        return;
+    };
+    if let (Some(started), Some(now)) = (Some(started), thread_cpu_ns()) {
         FIXED_COST_CLOCK.with(|c| {
             let mut clock = c.get();
             clock.drain_ns = clock.drain_ns.saturating_add(now.saturating_sub(started));

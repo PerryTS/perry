@@ -32,8 +32,30 @@
 /// independently (a live address of this very stack lies below the mapping end
 /// by less than the stack size); anything that fails the check, or a missing
 /// `AT_EXECFN`, keeps asking pthread, exactly as before.
+///
+/// A thread's stack bound does not change: it is looked up at the first call
+/// on the thread and read from the thread's own slot afterwards (the lookup
+/// is system calls: the collector asked again at every collection).
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) fn stack_bounds() -> Option<(usize, usize)> {
+    // One raw const slot (no lazy initialiser, no destructor): callers run
+    // inside the hot-TLS fill and at thread teardown.
+    thread_local! {
+        static BOUNDS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    }
+    if let Ok((low, size)) = BOUNDS.try_with(std::cell::Cell::get) {
+        if size != 0 {
+            return Some((low, size));
+        }
+    }
+    let bounds = lookup_stack_bounds()?;
+    let _ = BOUNDS.try_with(|slot| slot.set(bounds));
+    Some(bounds)
+}
+
+/// The lookup behind [`stack_bounds`].
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn lookup_stack_bounds() -> Option<(usize, usize)> {
     #[cfg(target_os = "linux")]
     if let Some(bounds) = main_thread_bounds() {
         return Some(bounds);

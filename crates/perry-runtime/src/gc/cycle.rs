@@ -1015,7 +1015,9 @@ impl GcCycleState {
                 // EXPERIMENT B STEP IV: a young collection's trace is survivor
                 // work, not fixed cost (`tenuring::note_fixed_cost_drain`, as
                 // the copying minor times its drain).
-                let drain_started = if crate::pheap::young_collecting() {
+                let drain_started = if crate::pheap::young_collecting()
+                    && super::tenuring::fixed_cost_has_reader()
+                {
                     super::tenuring::thread_cpu_ns()
                 } else {
                     None
