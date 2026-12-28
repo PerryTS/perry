@@ -14,10 +14,16 @@
 //! byte a cell shows is ever written again, so the value cannot change under a
 //! reader, whoever appends meanwhile. [`flatten`] closes the buffer.
 //!
-//! No compiled program makes this form. Tests make it, and so does
-//! `PERRY_GROWING_STRINGS=1` in the instrumented archives. Set it while
-//! compiling too: emitted code asks for a growing string where it compares a
-//! literal only from `perry_abi::GROWING_STRING_MIN_BYTES` on.
+//! `+` makes this form at the fourth long append in a row ([`append_long`]):
+//! the first three count in the flags of their results ([`STRING_APPENDS`]), so
+//! a text built in a few steps pays for no cell and no room, and one that each
+//! read closes waits longer. A program that links native code of a package makes
+//! none ([`js_growing_strings_off`]).
+//!
+//! `PERRY_GROWING_STRINGS=1` in the instrumented archives makes it wherever it
+//! can express a result. Set it while compiling too: emitted code asks for a
+//! growing string where it compares a literal only from
+//! `perry_abi::GROWING_STRING_MIN_BYTES` on.
 
 use super::*;
 use crate::value::{heap_ref_addr, is_growing_string_bits};
@@ -35,6 +41,40 @@ pub struct GrowingString {
 
 /// The `refcount` of an open buffer.
 const OPEN: u32 = 1;
+
+/// The append count of a flat string that `+` built from a left side of at
+/// least `GROWING_STRING_MIN_BYTES`. It starts at [`FIRST_APPEND`]; an append
+/// to a full count starts a buffer and sets the count back, so `base + a`,
+/// `base + b`, ... start one and not many.
+pub(crate) const STRING_APPENDS: u32 = 31 << APPENDS_SHIFT;
+/// Above the atom flags (bits 3 and 4) and below an atom's colour (from bit 16).
+const APPENDS_SHIFT: u32 = 8;
+const FIRST_APPEND: u32 = 29 << APPENDS_SHIFT;
+
+/// The count of a cell that started a buffer. A header that closes the buffer
+/// before the next append carries it, and the string waits longer for the next
+/// buffer: this one gained nothing.
+const UNUSED_BUFFER: u32 = 1 << APPENDS_SHIFT;
+
+/// The count of the result of an append to a string with these `flags`.
+#[inline(always)]
+pub(crate) fn next_append(flags: u32) -> u32 {
+    match flags & STRING_APPENDS {
+        0 => FIRST_APPEND,
+        n => (n + (1 << APPENDS_SHIFT)).min(STRING_APPENDS),
+    }
+}
+
+static OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The entry of a program that links native code of a package calls this
+/// first. Such code may decode a value with a `perry-ffi` that does not know
+/// this form, and gets values as arguments and results of functions, where the
+/// runtime cannot replace them.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_growing_strings_off() {
+    OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+}
 
 #[inline(always)]
 fn cell_of(bits: u64) -> *mut GrowingString {
@@ -131,8 +171,33 @@ pub(crate) fn flatten(bits: u64) -> *const StringHeader {
     }
 }
 
-#[cfg(any(test, perry_gc_instruments))]
+/// A header for a call that reads the text and neither keeps nor returns the
+/// pointer: the buffer stays open when this string is all of it. The header
+/// changes at the next append, so take it after every operand is evaluated.
+#[cold]
+#[inline(never)]
+pub(crate) fn lend(bits: u64) -> *const StringHeader {
+    unsafe {
+        let c = cell_of(bits);
+        if (*c).start == 0 && (*(*c).buffer).byte_len == (*c).byte_len {
+            return (*c).buffer;
+        }
+    }
+    flatten(bits)
+}
+
+/// The receiver's or an operand's header under the contract of [`lend`].
+#[unsafe(no_mangle)]
+pub extern "C" fn js_string_lend_pointer(value: f64) -> i64 {
+    let bits = value.to_bits();
+    if is_growing_string_bits(bits) {
+        return lend(bits) as i64;
+    }
+    crate::value::js_get_string_pointer_unified(value)
+}
+
 mod make;
+pub(crate) use make::append_long;
 #[cfg(any(test, perry_gc_instruments))]
 pub(crate) use make::{append, suffix};
 

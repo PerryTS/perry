@@ -520,6 +520,14 @@ fn compute_object_cache_key_with_env(
             "0"
         },
     );
+    h.field(
+        "growing_strings_off",
+        if perry_codegen::program_growing_strings_off() {
+            "1"
+        } else {
+            "0"
+        },
+    );
     // `--record-function-order` instruments every function and
     // `--function-order` moves listed ones into ranked sections; both change
     // the emitted object (`perry_codegen::function_order`).
@@ -1683,4 +1691,5 @@ impl ObjectCache {
 #[cfg(test)]
 mod object_cache_tests;
 mod reads;
+pub(crate) use reads::KeptEntries;
 pub use reads::{ToldEntry, check_key_slice};

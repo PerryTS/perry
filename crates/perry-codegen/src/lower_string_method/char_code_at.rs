@@ -27,9 +27,8 @@ const STRING_HEADER_SIZE: &str = "20";
 /// Bit offset of an SSO string's length byte; must match
 /// `perry-runtime::value::tags::SHORT_STRING_LEN_SHIFT`.
 const SHORT_STRING_LEN_SHIFT: &str = "40";
-/// The high bit of each of an SSO string's five payload bytes. Clear in all
-/// five means the payload is ASCII.
-/// Bit 7 of the five payload bytes, and bit 47 (a growing string).
+/// The high bit of each of the five payload bytes, and bit 47, which only a
+/// growing string has. All clear: an inline string whose text is ASCII.
 const SHORT_STRING_HIGH_BITS: &str = "141289400074368"; // 0x8080_8080_8080
 
 /// Inline `s.charCodeAt(i)` for a heap-tagged, all-ASCII receiver.

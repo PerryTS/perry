@@ -370,3 +370,138 @@ fn a_string_window_with_a_growing_string_keeps_the_general_loop() {
     assert_eq!(guard(window(heap("another one")), 0, 2), 1);
     assert_eq!(guard(window(grown(&["another", " one"])), 0, 2), 0);
 }
+
+fn long(n: usize) -> f64 {
+    heap(&"x".repeat(n))
+}
+
+fn plus(l: f64, r: f64) -> f64 {
+    js_string_concat_box(l, r)
+}
+
+fn is_growing(v: f64) -> bool {
+    is_growing_string_bits(v.to_bits())
+}
+
+/// A flat string of `n` bytes after three long appends: the next one starts a
+/// buffer.
+fn appended(n: usize) -> f64 {
+    let v = ["x", "y", "z"]
+        .iter()
+        .fold(long(n - 3), |v, p| plus(v, heap(p)));
+    assert!(!is_growing(v), "a few appends leave no spare room");
+    v
+}
+
+/// The emitted `===` with a shorter literal and the `__proto__` check never ask
+/// for the form, so `+` must not make it below the limit.
+#[test]
+fn plus_makes_the_form_at_the_fourth_append_past_the_limit() {
+    let min = perry_abi::GROWING_STRING_MIN_BYTES;
+    let v = plus(appended(min + 3), heap("b"));
+    assert!(is_growing(v));
+    assert_eq!(text(v).len(), min + 4);
+
+    let v = plus(appended(min + 2), heap("b"));
+    assert!(!is_growing(v), "the left side of the first was short");
+    assert!(is_growing(plus(v, heap("c"))));
+}
+
+#[test]
+fn many_appends_to_one_base_start_one_buffer() {
+    // The same for a flat base and for one that is growing itself.
+    for base in [appended(300), plus(appended(300), heap("base"))] {
+        let len = text(base).len();
+        assert!(is_growing(plus(base, heap("0"))));
+        for i in 1..4 {
+            let v = plus(base, heap(&i.to_string()));
+            assert!(!is_growing(v));
+            assert_eq!(text(v), format!("{}{i}", &text(base)));
+            assert_eq!(text(v).len(), len + 1);
+        }
+    }
+}
+
+/// A program that appends once between two reads that take a header must not
+/// pay for a buffer at every fourth append.
+#[test]
+fn a_buffer_closed_before_it_helped_delays_the_next() {
+    let appends_until_growing = |mut v: f64| {
+        (1..100)
+            .find(|_| {
+                v = plus(v, heap("m"));
+                is_growing(v)
+            })
+            .unwrap()
+    };
+    let unused = plus(appended(300), heap("a"));
+    let closed = f64::from_bits(crate::value::flat_string_bits(unused.to_bits()));
+    assert_eq!(appends_until_growing(closed), 31);
+
+    let used = plus(plus(appended(300), heap("a")), heap("b"));
+    let closed = f64::from_bits(crate::value::flat_string_bits(used.to_bits()));
+    assert_eq!(appends_until_growing(closed), 4);
+}
+
+#[test]
+fn a_number_and_an_empty_string_keep_the_buffer() {
+    let v = plus(appended(300), heap("ab"));
+    let add = |l, r| unsafe { crate::value::js_dynamic_string_or_number_add(l, r) };
+    let longer = add(add(v, 7.0), 1.5);
+    assert_eq!(buffer_of(longer), buffer_of(v));
+    assert!(text(longer).ends_with("ab71.5"));
+    assert_eq!(plus(longer, heap("")).to_bits(), longer.to_bits());
+}
+
+/// A read that keeps no header leaves the buffer open; an older value of the
+/// same buffer gets a copy and its own text.
+#[test]
+fn a_lent_header_does_not_close_the_buffer() {
+    let old = plus(plus(appended(300), heap("\u{f1}")), heap("b"));
+    let v = plus(old, heap("cd"));
+    let h = js_string_lend_pointer(v) as *const StringHeader;
+    assert_eq!(h, buffer_of(v).cast_const());
+    unsafe {
+        assert_eq!((*h).utf16_len, 304);
+        assert_eq!(((*h).byte_len, (*h).refcount), (305, OPEN));
+        assert_eq!(js_string_char_code_at(h, 300), 0xf1 as f64);
+    }
+    let short = js_string_lend_pointer(old) as *const StringHeader;
+    unsafe { assert_eq!((*short).utf16_len, 302) };
+    assert_eq!(buffer_of(plus(v, heap("e"))), buffer_of(v));
+}
+
+#[test]
+fn spare_room_is_at_most_a_quarter_of_the_text() {
+    let mut v = appended(300);
+    for _ in 0..2000 {
+        v = plus(v, heap("some more text"));
+        let b = buffer_of(v);
+        unsafe { assert!((*b).capacity - (*b).byte_len <= (*b).byte_len / 4) };
+    }
+}
+
+#[test]
+fn a_program_that_turned_the_form_off_makes_none() {
+    js_growing_strings_off();
+    let mut v = long(300);
+    for _ in 0..10 {
+        v = plus(v, heap("more"));
+        assert!(!is_growing(v));
+    }
+    assert_eq!(text(v).len(), 340);
+}
+
+/// An atom is compared by address and has its hash behind the text, so a plain
+/// string that looks like one loses the property it names.
+#[test]
+fn an_append_count_never_looks_like_an_atom() {
+    let is_atom = |v: f64| unsafe {
+        is_property_atom(crate::value::js_get_string_pointer_unified(v) as *const StringHeader)
+    };
+    let mut v = long(300);
+    for _ in 0..40 {
+        v = plus(v, heap("p"));
+        assert!(!is_atom(v));
+    }
+}
