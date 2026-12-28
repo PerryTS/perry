@@ -75,6 +75,34 @@ fn an_item_of_an_own_iterator_reaches_the_loop_variable() {
     }
 }
 
+/// The step of a loop runs the `next` of an own iterator, so the body reads
+/// what that call wrote.
+#[test]
+fn a_write_of_an_own_iterators_next_is_seen_in_the_loop() {
+    for (ty, init) in [
+        ("Set<any>", "new Set<any>([1])"),
+        ("Map<any, any>", "new Map<any, any>([[1, 2]])"),
+    ] {
+        for ty in [ty, "any"] {
+            for head in ["x", "[x]", "[, x]"] {
+                for (write, seen) in [("o.f = \"written\";", true), ("", false)] {
+                    let s = format!(
+                        "const o: any = {{ f: 1 }};\n\
+                         function mk(): any {{ const c: any = {init}; \
+                         Object.defineProperty(c, Symbol.iterator, {{ value: () => {{ let n = 0; \
+                         return {{ next: (): any => {{ {write} return {{ done: n++ > 0, value: [1, 1] }}; }} }}; }} }}); \
+                         return c; }}\n\
+                         function run(c: {ty}) {{ for (const {head} of c) console.log(x, o.f); }}\n\
+                         run(mk());\n"
+                    );
+                    let k = kinds(&s, "f");
+                    assert_eq!(k & K::STRING != 0, seen, "{k:#x}\n{s}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn an_item_of_a_subclass_reaches_the_loop_variable() {
     for (ty, class, args, head) in [
