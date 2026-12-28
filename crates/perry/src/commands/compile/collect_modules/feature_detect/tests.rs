@@ -287,6 +287,17 @@ fn global_crypto_and_its_member_are_found_across_modules() {
     }
 }
 
+/// `memory.buffer` is an ArrayBuffer the program never names.
+#[test]
+fn a_webassembly_memory_selects_typed_arrays() {
+    for source in [
+        "console.log(new WebAssembly.Memory({ initial: 1 }).buffer.byteLength);",
+        "WebAssembly.instantiate(bytes).then((r) => console.log(r.instance.exports));",
+    ] {
+        assert!(detect_for_source(source).uses_typedarray, "{source}");
+    }
+}
+
 /// A `createRequire` specifier selects the byte group as its import does: the
 /// module's results are Buffers the program never names.
 #[test]
