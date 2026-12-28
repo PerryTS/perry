@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use super::deps::{
-    CompatibilityIssue, DependencyResolver, IssueKind, check_node_builtin_imports,
+    CompatibilityIssue, DependencyResolver, check_node_builtin_imports,
     compatibility_to_diagnostics, scan_project_file_for_issues, unresolved_imports_to_diagnostics,
 };
 use super::fix_applier::FixApplier;
@@ -663,15 +663,6 @@ fn scan_imports_for_stubs(
 
 /// Convert a CompatibilityIssue to a Diagnostic
 fn issue_to_diagnostic(issue: &CompatibilityIssue) -> Diagnostic {
-    let code = match issue.kind {
-        IssueKind::DynamicCode => DiagnosticCode::EvalUsage,
-        IssueKind::DynamicImport => DiagnosticCode::DynamicImport,
-        IssueKind::AnyType => DiagnosticCode::AnyTypeUsage,
-        IssueKind::DynamicPropertyAccess => DiagnosticCode::DynamicPropertyAccess,
-        IssueKind::UnsupportedSyntax => DiagnosticCode::UnsupportedFeature,
-        IssueKind::MissingTypes => DiagnosticCode::MissingTypeAnnotation,
-    };
-
     let severity_fn = if issue.kind.severity() == "error" {
         Diagnostic::error
     } else {
@@ -684,7 +675,7 @@ fn issue_to_diagnostic(issue: &CompatibilityIssue) -> Diagnostic {
         String::new()
     };
 
-    severity_fn(code, format!("{}{}", issue.message, location)).build()
+    severity_fn(issue.kind.code(), format!("{}{}", issue.message, location)).build()
 }
 
 #[cfg(test)]
@@ -704,6 +695,21 @@ mod tests {
         assert!(!is_checkable_ts_file(Path::new("src/types.d.cts")));
         assert!(!is_checkable_ts_file(Path::new("src/data.json")));
         assert!(!is_checkable_ts_file(Path::new("src/no_extension")));
+    }
+
+    /// Perry compiles both calls and interprets the text, so neither may fail the check.
+    #[test]
+    fn eval_and_new_function_are_warnings_with_their_own_codes() {
+        for (source, code) in [("eval(text);", "D002"), ("new Function(text)();", "D003")] {
+            let issues = scan_project_file_for_issues(Path::new("main.ts"), source);
+            assert_eq!(issues.len(), 1, "{source}");
+            let diagnostic = issue_to_diagnostic(&issues[0]);
+            assert_eq!(diagnostic.code.as_str(), code);
+            assert!(diagnostic.message.contains("Perry's interpreter"));
+            let mut found = Diagnostics::new();
+            found.push(diagnostic);
+            assert_eq!((found.error_count(), found.warning_count()), (0, 1));
+        }
     }
 
     /// `perry check src/main.mts` must check exactly that file; a file input must not
