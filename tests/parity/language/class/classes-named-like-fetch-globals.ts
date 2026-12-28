@@ -1,5 +1,5 @@
-// A program whose own classes and methods have the names of the fetch globals,
-// and which uses none of the globals: perry links it without perry-stdlib.
+// Classes and methods of the program that have the names of the fetch globals
+// are what the names mean, in a program that uses none of the globals.
 import { FormData, Response } from "./fixtures/classes_named_like_fetch_globals.ts";
 
 class Headers {
