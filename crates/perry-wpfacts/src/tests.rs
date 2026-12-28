@@ -348,6 +348,7 @@ mod named_native_delete;
 mod names_define;
 mod namespace_own_members;
 mod namespace_own_static;
+mod namespace_tag;
 mod narrow_else;
 mod native_accessor_get;
 mod native_array_proto;
