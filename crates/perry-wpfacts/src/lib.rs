@@ -782,6 +782,9 @@ fn generate<'a>(
     g.m.del_definite_sabotage = cfg.sabotage.as_deref() == Some("delkeydefinite");
     g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
+    g.var_map_sabotage =
+        ["varmap1", "varmap2", "varmap3", "varmap4"].map(|name| sabotage_names(cfg, name));
+    g.m.acc_replay_sabotage = sabotage_names(cfg, "accreplay");
     g.m.nogetter_sabotage = cfg.sabotage.as_deref() == Some("nogetter");
     g.m.store_relay_sabotage = match cfg.sabotage.as_deref() {
         Some("storerelay") => 1,

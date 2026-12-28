@@ -101,7 +101,9 @@ impl Model {
             }
         }
         self.numeric_index_walks(a);
-        self.deferred_walks(a);
+        if !self.acc_replay_sabotage {
+            self.deferred_walks(a);
+        }
     }
 
     /// Numeric reads registered before the first numeric accessor start
@@ -756,6 +758,7 @@ impl Model {
         setter: bool,
         replay: bool,
     ) {
+        let replay = replay && !self.acc_replay_sabotage;
         let k = Key::Named(key);
         let wildcard = self.atoms[key as usize] == crate::STAR_KEY;
         let visits = self.visits_of_key(holder, key);
