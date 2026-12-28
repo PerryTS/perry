@@ -109,6 +109,7 @@ fn apply_lexical(
                 direct_throws: true,
                 strip: false,
                 placeholders: false,
+                reach: None,
             },
             0,
         );
@@ -436,8 +437,10 @@ impl Accessed {
 
 // ─── Reach positions ────────────────────────────────────────────────────────
 
-/// The reach position of every function that can run at all. A function
-/// without an entry is never referred to, exported or global: it never runs.
+/// The reach position of every function and closure that can run at all. A
+/// function without an entry is never referred to, exported or global: it never
+/// runs. The inliner copies closures and their copies share one body in the
+/// executable, so a closure's position is that of its earliest copy.
 pub(super) fn function_positions(
     module: &Module,
     facts: &ModuleTdzFacts<'_>,
@@ -493,23 +496,31 @@ pub(super) fn function_positions(
             lower(id, pos, &mut reach, &mut work);
         }
     }
-    let bodies: HashMap<FuncId, &Function> = module.functions.iter().map(|f| (f.id, f)).collect();
-    while let Some(id) = work.pop() {
-        let Some(function) = bodies.get(&id) else {
-            continue;
-        };
-        let pos = reach[&id];
+    // What each body refers to; a closure's, over all its copies.
+    let mut bodies: HashMap<FuncId, Vec<FuncId>> = HashMap::new();
+    for function in &module.functions {
         let mut refs = Refs::new(&by_name);
         refs.function(function);
-        for callee in refs.out {
-            lower(callee, pos, &mut reach, &mut work);
+        bodies.entry(function.id).or_default().extend(refs.out);
+    }
+    tdz_check::for_each_module_expr(module, &mut |expr| {
+        if let Expr::Closure { func_id, body, .. } = expr {
+            let mut refs = Refs::new(&by_name);
+            refs.stmts(body);
+            bodies.entry(*func_id).or_default().extend(refs.out);
+        }
+    });
+    while let Some(id) = work.pop() {
+        let pos = reach[&id];
+        for callee in bodies.get(&id).into_iter().flatten() {
+            lower(*callee, pos, &mut reach, &mut work);
         }
     }
     reach
 }
 
-/// Every function a piece of HIR refers to, including through the bodies of
-/// the closures it creates.
+/// Every function a piece of HIR refers to and every closure it creates, not
+/// what the closures' own bodies refer to.
 struct Refs<'a> {
     by_name: &'a HashMap<&'a str, Vec<FuncId>>,
     out: Vec<FuncId>,
@@ -533,7 +544,7 @@ impl<'a> Refs<'a> {
         match expr {
             Expr::FuncRef(id) => self.out.push(*id),
             Expr::ExternFuncRef { name, .. } => self.name(name),
-            Expr::Closure { body, .. } => self.stmts(body),
+            Expr::Closure { func_id, .. } => self.out.push(*func_id),
             _ => {}
         }
         walk_expr_children(expr, &mut |child| self.expr(child));
@@ -684,6 +695,8 @@ struct Rw<'a> {
     /// access throws, also in a synthesized closure, which must not capture
     /// the placeholder.
     placeholders: bool,
+    /// The closures' reach positions, once the inliner may have copied them.
+    reach: Option<&'a HashMap<FuncId, usize>>,
 }
 
 /// The accesses to the placeholder locals of `lower::dead_zone`, each of which
@@ -729,6 +742,7 @@ impl<'a> Rw<'a> {
             direct_throws: false,
             strip: false,
             placeholders: false,
+            reach: None,
         }
     }
 
@@ -739,12 +753,15 @@ impl<'a> Rw<'a> {
         }
     }
 
-    fn in_function(&self) -> Self {
+    fn in_closure(&self, id: FuncId) -> Self {
+        let earliest = self.reach.and_then(|reach| reach.get(&id).copied());
         Rw {
+            threshold: earliest.map_or(self.threshold, |at| at.min(self.threshold)),
+            reach: self.reach,
             strip: self.strip,
             direct_throws: self.placeholders,
             placeholders: self.placeholders,
-            ..Rw::checks(self.decl, self.threshold)
+            ..Rw::checks(self.decl, 0)
         }
     }
 
@@ -911,6 +928,7 @@ fn rw_class(class: &mut Class, rw: &Rw<'_>, at: u32) {
 fn rw_expr(expr: &mut Expr, rw: &Rw<'_>, at: u32) {
     let at = innermost(expr.byte_offset(), at);
     if let Expr::Closure {
+        func_id,
         params,
         body,
         captures,
@@ -920,7 +938,7 @@ fn rw_expr(expr: &mut Expr, rw: &Rw<'_>, at: u32) {
     {
         // A closure body runs when the closure is called, not where it is
         // created: it is checked, never a static throw.
-        let inner = rw.in_function();
+        let inner = rw.in_closure(*func_id);
         if rw.placeholders {
             captures.retain(|id| !rw.decl.contains_key(id));
             mutable_captures.retain(|id| !rw.decl.contains_key(id));
@@ -1066,7 +1084,11 @@ pub fn apply_outside_cycles(module: &mut Module) {
     );
     for function in &mut module.functions {
         let threshold = reach.get(&function.id).copied().unwrap_or(usize::MAX);
-        rw_function(function, &Rw::strips(&decl, threshold));
+        let strips = Rw {
+            reach: Some(&reach),
+            ..Rw::strips(&decl, threshold)
+        };
+        rw_function(function, &strips);
     }
 }
 

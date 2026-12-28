@@ -657,3 +657,19 @@ fn a_class_with_one_computed_name_keeps_the_sequence_of_its_first_evaluation() {
     });
     assert_eq!(steps, [(1, 1)]);
 }
+
+/// The inliner copies a closure with its id, and one body is emitted for all
+/// the copies: a function that never runs keeps the checks of its copy.
+#[test]
+fn a_copy_of_a_closure_that_runs_early_keeps_its_checks() {
+    let read = |id| closure(id, vec![ret(guarded(X, "x", Expr::LocalGet(X)))]);
+    let checks_kept = |copied: FuncId| {
+        let mut module = Module::new("m");
+        module.init = vec![Stmt::Expr(read(50)), let_stmt(X, "x", Expr::Integer(1))];
+        module.functions = vec![function(1, "unused", vec![Stmt::Expr(read(copied))])];
+        super::apply_outside_cycles(&mut module);
+        dbg(&module.functions[0].body).contains(tdz_check::TDZ_CHECK)
+    };
+    assert!(checks_kept(50));
+    assert!(!checks_kept(51));
+}
