@@ -1821,7 +1821,7 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
     if declared || crate::object::is_builtin_set_add_value(adder) {
         if let Some(source) = copy::plain_source(value_handle.get_nanbox_f64()) {
             let (_, result) = set_handle.across_mut(|| {
-                copy::copy_elements(set_handle, scope.root_raw_const_ptr(source));
+                copy::copy_elements(&set_handle, &scope.root_raw_const_ptr(source));
             });
             return result;
         }

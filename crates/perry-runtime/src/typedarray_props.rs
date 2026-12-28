@@ -1378,9 +1378,9 @@ pub(crate) unsafe fn named_keys(owner: usize) -> *mut ArrayHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let result = scope.root_raw_mut_ptr(crate::array::js_array_alloc(names.len() as u32));
     for name in names {
-        crate::object::push_name(result, name.as_bytes());
+        crate::object::push_name(&result, name.as_bytes());
     }
-    crate::value::js_nanbox_get_pointer(crate::object::names_value(result)) as *mut ArrayHeader
+    crate::value::js_nanbox_get_pointer(crate::object::names_value(&result)) as *mut ArrayHeader
 }
 
 pub(crate) unsafe fn typed_array_own_property_names(

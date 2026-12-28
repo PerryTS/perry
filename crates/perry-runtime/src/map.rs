@@ -2931,7 +2931,7 @@ fn copy_map_into_new(src: *const MapHeader) -> *mut MapHeader {
     }
     let src_handle = scope.root_raw_const_ptr(src);
     let map_handle = scope.root_raw_mut_ptr(js_map_alloc(4));
-    copy::copy_entries(map_handle, src_handle);
+    copy::copy_entries(&map_handle, &src_handle);
     map_handle.get_raw_mut_ptr::<MapHeader>()
 }
 
@@ -3072,7 +3072,7 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
 
     if declared || crate::object::is_builtin_map_set_value(adder) {
         if let Some(source) = copy::plain_source(value_handle.get_nanbox_f64()) {
-            copy::copy_entries(map_handle, scope.root_raw_const_ptr(source));
+            copy::copy_entries(&map_handle, &scope.root_raw_const_ptr(source));
             return map_handle.get_raw_mut_ptr::<MapHeader>();
         }
     }

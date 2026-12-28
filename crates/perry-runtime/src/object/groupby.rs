@@ -296,7 +296,7 @@ unsafe fn group_by_collect<'scope>(
     loop {
         let index = keys.len();
         let item = if indexed {
-            steps::array_step_value(source, index as u32)
+            steps::array_step_value(&source, index as u32)
         } else {
             steps::iterator_next_value(source.get_nanbox_f64(), next.get_nanbox_f64())
         };
