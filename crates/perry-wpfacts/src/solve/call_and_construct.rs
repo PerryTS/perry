@@ -226,7 +226,9 @@ impl Model {
             }
             TokKind::Builtin(ns) => self.with_b(|m| {
                 let prev = std::mem::replace(&mut m.cur_this, this_tok);
-                m.native_frame(call, Some(t), |m| builtins::call_builtin_ns(m, ns, call));
+                m.native_frame(call, Some(t), |m| {
+                    builtins::call_builtin_tok(m, t, ns, call)
+                });
                 m.cur_this = prev;
             }),
             // The intrinsic Function prototype has [[Call]] and returns

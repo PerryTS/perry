@@ -146,7 +146,7 @@ pub(crate) use methods::{accessor_callable, accessor_receiver, annexb_define, pr
 use namespace_calls::dispatch::error_tok;
 pub(crate) use namespace_calls::dispatch::is_extensible_ops;
 pub use namespace_calls::dispatch::{
-    MODULE_INSTANCE_REQUIRE, call_builtin_ns, module_instance_require,
+    MODULE_INSTANCE_REQUIRE, call_builtin_ns, call_builtin_tok, module_instance_require,
 };
 pub(crate) use namespace_calls::host_calls::ns_is_ordinary;
 use namespace_calls::host_calls::{console_args, host_call, stream_write};

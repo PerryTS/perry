@@ -693,6 +693,16 @@ pub(crate) fn namespace(m: &mut Model, ns: BuiltinNs, name: Option<&str>) {
     observe_tok(m, t, key);
 }
 
+/// `namespace(m, ns, None)` for the token `t` of `ns`, which the caller
+/// holds: a kind has one token.
+#[inline]
+pub(crate) fn namespace_tok(m: &mut Model, t: Tok) {
+    if m.family_reach.on {
+        debug_assert_eq!(m.tok_index.get(&m.toks[t as usize]), Some(&t));
+        observe_named(m, t, "");
+    }
+}
+
 /// `observe_tok` for a member name that is no atom of the model.
 fn observe_named(m: &mut Model, t: Tok, name: &str) {
     if matches!(
