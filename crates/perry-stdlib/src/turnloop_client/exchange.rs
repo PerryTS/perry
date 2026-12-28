@@ -194,14 +194,15 @@ fn start_locked(engine: &mut Engine, id: u64) {
             cancel_idle_timer(engine, conn_id);
             let _ = tl::set_ref(conn_id, true);
             attach(engine, conn_id, id);
-            // As undici does, let the loop poll once more first: a server that
-            // ended the connection behind its response is seen then, and the
-            // request goes out on another connection.
-            let ready = engine.conns.get(&conn_id).map_or(0, |c| c.released) + POLLED;
-            // Preview 2 can advance check phases without polling the host
-            // while JavaScript is active. Probe the socket with the request
-            // still held, even when the phase count has caught up.
-            if !cfg!(all(target_os = "wasi", target_env = "p2")) && tl::check_phases() >= ready {
+            // Poll an idle connection before sending if the peer may have closed it.
+            let now = tl::check_phases();
+            let mut ready = engine.conns.get(&conn_id).map_or(0, |c| c.released) + POLLED;
+            if now >= ready && tl::has_unread(conn_id) {
+                ready = now + POLLED;
+            }
+            // Preview 2 can advance check phases without polling the host and
+            // cannot peek at the socket. Hold the request until the pump reads it.
+            if !cfg!(all(target_os = "wasi", target_env = "p2")) && now >= ready {
                 send_head(engine, conn_id);
             } else if let Some(conn) = engine.conns.get_mut(&conn_id) {
                 conn.held = true;

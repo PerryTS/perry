@@ -580,6 +580,10 @@ pub fn wake_at_phase(id: i64, subsystem: u8, phase: u64) {
     initialize();
     STATE.with(|s| s.borrow_mut().wakes.push((phase, subsystem, id)));
 }
+/// Whether the peer sent something unread: this transport cannot ask.
+pub fn has_unread(_id: i64) -> bool {
+    false
+}
 pub fn set_ref(id: i64, referenced: bool) -> NetResult<()> {
     with_handle(id, "ref", |h| {
         h.referenced = referenced;

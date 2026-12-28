@@ -393,7 +393,7 @@ fn to_length(value: f64) -> usize {
     number.floor().min(MAX_SAFE_INTEGER) as usize
 }
 
-unsafe fn json_is_array(value: f64) -> bool {
+pub(super) unsafe fn json_is_array(value: f64) -> bool {
     let mut current = value;
     for _ in 0..64 {
         if crate::proxy_hooks::proxy_is_proxy(current) != 0 {

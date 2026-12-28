@@ -528,6 +528,50 @@ fn a_native_arena_disposed_in_the_conversion_is_a_type_error() {
 }
 
 #[test]
+fn a_data_view_is_checked_against_the_buffer_that_the_conversion_left() {
+    // `mutating_value_of` answers 9: the view of 9 bytes fits the 64 bytes from
+    // before the conversion of byteLength.
+    let _lock = crate::gc::global_side_table_test_lock();
+    let scope = RuntimeHandleScope::new();
+    let length = value_with_mutating_value_of(&scope);
+    let construct = |offset: f64, mutate: fn()| {
+        let buf = crate::buffer::alloc_resizable_array_buffer(64, 64) as usize;
+        MUTATED_CELL.with(|c| c.set(buf));
+        MUTATE_ON_VALUE_OF.with(|m| m.set(Some(mutate)));
+        let made = crate::exception::catch_js_throw(|| {
+            crate::buffer::js_data_view_new(
+                crate::value::js_nanbox_pointer(buf as i64),
+                offset,
+                length.get_nanbox_f64(),
+            )
+        });
+        MUTATE_ON_VALUE_OF.with(|m| m.set(None));
+        made.map(|_| "a view").unwrap_or_else(|error| {
+            let error =
+                crate::value::js_nanbox_get_pointer(error) as *const crate::error::ErrorHeader;
+            crate::error::error_kind_constructor_name(unsafe { (*error).error_kind })
+        })
+    };
+    let shrink: fn() = || {
+        crate::buffer::array_buffer_resize(MUTATED_CELL.with(Cell::get), &[16.0]);
+    };
+    let detach: fn() = || crate::buffer::detach_array_buffer(MUTATED_CELL.with(Cell::get));
+
+    assert_eq!(construct(0.0, shrink), "a view", "9 bytes at 0 fit in 16");
+    assert_eq!(construct(8.0, shrink), "RangeError", "the end is past 16");
+    assert_eq!(
+        construct(17.0, shrink),
+        "RangeError",
+        "the start is past 16"
+    );
+    assert_eq!(
+        construct(0.0, detach),
+        "TypeError",
+        "the buffer is detached"
+    );
+}
+
+#[test]
 fn a_collection_between_two_element_stores_moves_nothing_the_witness_names() {
     // A moving collection inside the first store's valueOf: the cell is
     // rooted across the conversion and admitted again at its post-collection
