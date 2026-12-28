@@ -28,6 +28,7 @@
 //! builtin's rooted by-name body instead.
 
 use super::builtin_proto::{BuiltinProto, pristine, redirect_or_refresh};
+use crate::object_value_doors::object_door;
 use crate::string::StringHeader;
 use crate::value::{JSValue, POINTER_MASK, POINTER_TAG, TAG_UNDEFINED};
 
@@ -164,7 +165,7 @@ fn opt_index(v: Option<f64>, default: i32) -> Option<i32> {
 #[cold]
 #[inline(never)]
 #[optimize(size)]
-unsafe fn string_by_name(recv: f64, name: &[u8], args: &[f64]) -> f64 {
+pub(crate) unsafe fn string_by_name(recv: f64, name: &[u8], args: &[f64]) -> f64 {
     // SAFETY: every name below is an ASCII literal.
     let name_str = std::str::from_utf8_unchecked(name);
     // Only a primitive string reads `String.prototype` by kind. A `String`
@@ -190,6 +191,64 @@ unsafe fn string_by_name(recv: f64, name: &[u8], args: &[f64]) -> f64 {
         args.as_ptr(),
         args.len(),
     )
+}
+
+/// The receiver and operands of `name` converted to what its fast path takes,
+/// for a program without objects: every conversion is of a primitive, so it
+/// runs no program code. The fast path accepts the result, so a body that
+/// calls itself with it does not come back here.
+#[cold]
+#[inline(never)]
+unsafe fn primitive_operands<const N: usize>(
+    recv: f64,
+    name: &[u8],
+    args: [f64; N],
+) -> (f64, [f64; N]) {
+    if !is_string(recv) {
+        let value = JSValue::from_bits(recv.to_bits());
+        if value.is_undefined() || value.is_null() {
+            crate::error::js_throw_type_error_property_access(
+                value.is_null() as u32,
+                name.as_ptr(),
+                name.len(),
+            );
+        }
+        crate::error::js_throw_type_error_not_a_function(
+            std::ptr::null(),
+            0,
+            name.as_ptr(),
+            name.len(),
+        );
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let recv = scope.root_nanbox_f64(recv);
+    let mut positions = 0..N;
+    let args = args.map(|value| {
+        let position = positions.next().unwrap_or(N);
+        scope.root_nanbox_f64(primitive_operand(name, position, value))
+    });
+    (recv.get_nanbox_f64(), args.map(|arg| arg.get_nanbox_f64()))
+}
+
+unsafe fn primitive_operand(name: &[u8], position: usize, value: f64) -> f64 {
+    let undefined = value.to_bits() == TAG_UNDEFINED;
+    let text = match name {
+        b"indexOf" | b"lastIndexOf" | b"includes" | b"startsWith" | b"endsWith"
+        | b"localeCompare" | b"concat" => position == 0,
+        b"padStart" | b"padEnd" => position == 1,
+        _ => false,
+    };
+    match (text, name) {
+        (true, b"padStart" | b"padEnd") if undefined => value,
+        (true, _) => {
+            let text = crate::value::js_jsvalue_to_string_coerce(value);
+            f64::from_bits(JSValue::string_ptr(text).bits())
+        }
+        // An absent end or length reaches the end of the string.
+        (false, b"slice" | b"substring" | b"substr") if undefined && position == 1 => value,
+        (false, b"endsWith") if undefined => f64::INFINITY,
+        _ => crate::builtins::js_number_coerce(value),
+    }
 }
 
 /// The failed proof: `Call(Get(recv, name), recv, args)`. `false` when the
@@ -220,6 +279,17 @@ type Body2 = unsafe extern "C-unwind" fn(f64, f64, f64) -> f64;
 #[inline(never)]
 #[optimize(size)]
 unsafe fn miss(array: bool, recv: &mut f64, name: &'static [u8], args: &mut [f64]) -> Option<f64> {
+    // Without objects nothing replaces a builtin.
+    object_door!(BUILTIN_REDIRECT, redirect_by_name)
+        .and_then(|redirect| redirect(array, recv, name, args))
+}
+
+pub(crate) unsafe fn redirect_by_name(
+    array: bool,
+    recv: &mut f64,
+    name: &'static [u8],
+    args: &mut [f64],
+) -> Option<f64> {
     let mut out = UNDEFINED;
     let redirected = if array {
         array_slow(recv, name, args, &mut out)
@@ -298,7 +368,7 @@ macro_rules! string_entries {
     ($( $m:ident / $b:ident = $name:literal, $mode:ident, $recv:ident($($a:ident),*) => $body:expr_2021; )*) => {$(
         #[unsafe(no_mangle)]
         pub unsafe extern "C-unwind" fn $b($recv: f64 $(, $a: f64)*) -> f64 {
-            string_entries!(@body $mode, $name, $recv, [$($a),*], $body)
+            string_entries!(@body $mode, $b, $name, $recv, [$($a),*], $body)
         }
 
         #[unsafe(no_mangle)]
@@ -306,23 +376,32 @@ macro_rules! string_entries {
             if !pristine(BuiltinProto::String) {
                 return cold!(false, $recv, [$($a),*], $name, $b);
             }
-            string_entries!(@body $mode, $name, $recv, [$($a),*], $body)
+            string_entries!(@body $mode, $b, $name, $recv, [$($a),*], $body)
         }
     )*};
     // The body returns `Some(value)` from its fast path, `None` for the rooted
     // by-name body.
-    (@body own, $name:literal, $recv:ident, [$($a:ident),*], $body:expr_2021) => {
+    (@body own, $b:ident, $name:literal, $recv:ident, [$($a:ident),*], $body:expr_2021) => {
         #[allow(clippy::redundant_closure_call)]
         match (|| -> Option<f64> { $body })() {
             Some(value) => value,
-            None => string_by_name($recv, $name, &[$($a),*]),
+            None => string_entries!(@general $b, $name, $recv, [$($a),*]),
         }
     };
-    (@body any, $name:literal, $recv:ident, [$($a:ident),*], $body:expr_2021) => {
+    (@body any, $b:ident, $name:literal, $recv:ident, [$($a:ident),*], $body:expr_2021) => {
         if is_string($recv) {
             $body
         } else {
-            string_by_name($recv, $name, &[$($a),*])
+            string_entries!(@general $b, $name, $recv, [$($a),*])
+        }
+    };
+    (@general $b:ident, $name:literal, $recv:ident, [$($a:ident),*]) => {
+        match object_door!(STRING_BY_NAME, string_by_name) {
+            Some(call) => call($recv, $name, &[$($a),*]),
+            None => {
+                let ($recv, [$($a),*]) = primitive_operands($recv, $name, [$($a),*]);
+                $b($recv $(, $a)*)
+            }
         }
     };
 }

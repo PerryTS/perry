@@ -204,6 +204,8 @@ mod copying_parent_facts;
 mod copying_phase;
 mod copying_pointer_set;
 mod diag_sites;
+#[cfg(target_family = "wasm")]
+pub(crate) mod object_support;
 mod static_scan;
 pub(crate) use diagnostic_hooks::site_primitive_dispatch as diag_primitive_dispatch;
 /// #8174: shared validation for the TARGET of a forwarding pointer.
@@ -239,6 +241,8 @@ pub(crate) use oldgen::malloc_sweep_frees;
 #[cfg(test)]
 pub(crate) use copying::MAX_YOUNG_MOVE_BYTES;
 mod dead_owner;
+#[cfg(target_family = "wasm")]
+pub(crate) use dead_owner::settle_shapes_after_full_trace;
 pub(crate) use dead_owner::{died_in_this_minor, owner_is_dead_copied_minor_from_space_of_type};
 mod old_free;
 use old_free::*;
@@ -1198,7 +1202,10 @@ pub fn gc_init() {
     if GC_INIT_DONE.with(|c| c.replace(true)) {
         return;
     }
-    // Publish this agent's intrinsic function layouts before any JS birth.
+    // Publish this agent's intrinsic function layouts before any JS birth. On
+    // wasm the object part does it (`object_value_doors::install`): a program
+    // without objects has no layouts.
+    #[cfg(not(target_family = "wasm"))]
     let _ = crate::state::state();
     crate::perf_clock::init_time_origin();
     // One environment pass answers both knob checks on the process's first
@@ -1802,7 +1809,7 @@ pub(crate) use ephemeron::weak_collection_store_barrier;
 /// Run before a fixture allocates JS objects or enters a destructive GC window.
 #[doc(hidden)]
 pub fn initialize_runtime_fixture() {
-    std::thread_local! {
+    thread_local! {
         static FIXTURE_BORN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
     // Idempotent per thread, like gc_init: the birth allocates, and a test

@@ -10,7 +10,6 @@ mod keyed;
 mod loads;
 mod ops;
 mod proto;
-mod store_out;
 mod strings;
 
 impl Model {
@@ -89,13 +88,7 @@ impl Model {
             | Cons::HandRaise { .. }
             | Cons::InterpRuns { .. }
             | Cons::TopSink { .. }
-            | Cons::RuntimeStore { .. }
-            | Cons::OwnOnly { .. }
-            | Cons::CallerValue { .. }
-            | Cons::HandOver { .. } => self.apply_invoke(n, c, toks, prim),
-            Cons::StoreOut { .. } | Cons::ContractThis { .. } | Cons::OverrideThis { .. } => {
-                self.apply_store_out(c, toks, prim)
-            }
+            | Cons::RuntimeStore { .. } => self.apply_invoke(n, c, toks, prim),
             Cons::GreaterThan { .. }
             | Cons::IntegerEqual { .. }
             | Cons::PrimEqual { .. }
@@ -137,7 +130,6 @@ impl Model {
             | Cons::TopIfTop { .. } => self.apply_truthy(n, c, toks, prim),
             Cons::DeleteKey { .. }
             | Cons::Hard { .. }
-            | Cons::Miss { .. }
             | Cons::DefineKey { .. }
             | Cons::DefineAll { .. }
             | Cons::DefineDesc { .. }
@@ -225,15 +217,12 @@ impl Model {
             | Cons::ConvBufferWatch { .. } => self.apply_strings(n, c, toks, prim),
             Cons::ThisTo { .. }
             | Cons::CallArgs { .. }
-            | Cons::RetInto { .. }
-            | Cons::ArgInto { .. }
             | Cons::Spread { .. }
             | Cons::JsonCopy { .. }
             | Cons::SpreadFrom { .. }
             | Cons::OwnComputedKey { .. }
             | Cons::OwnProtoKey { .. }
             | Cons::NativeThis { .. } => self.apply_args(n, c, toks, prim),
-            Cons::WalkLive => self.walk_live(n),
             Cons::ThisInst { .. }
             | Cons::ProxyCallee { .. }
             | Cons::BuiltinCallee { .. }

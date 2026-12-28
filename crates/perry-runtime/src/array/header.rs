@@ -89,6 +89,14 @@ pub(crate) fn array_has_named_layout(arr: *const ArrayHeader) -> bool {
     !live.is_null() && unsafe { !(*live).named.is_null() }
 }
 
+/// Is `length` past the dense store? The elements out there live in the named
+/// layout, so a walk of `0..length` visits up to 2^32 - 1 absent indices.
+pub(crate) fn array_is_sparse(arr: *const ArrayHeader) -> bool {
+    let live = clean_arr_ptr(arr);
+    // SAFETY: `clean_arr_ptr` returned the live head or null.
+    !live.is_null() && unsafe { (*live).length > (*live).capacity }
+}
+
 /// The element-kind fact of an array's layout (object model step 7): do its
 /// elements or `length` carry a descriptor — an accessor or non-default
 /// attributes on an index key, or on `length`? Those live as keys of the

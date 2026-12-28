@@ -182,6 +182,17 @@ impl LoweringContext {
         self.strict_mode_stack.pop();
     }
 
+    /// Run `lower` as class code: all parts of a class are strict (11.2.2),
+    /// its field initializers and computed names too.
+    pub(crate) fn in_class_code<T>(&mut self, lower: impl FnOnce(&mut Self) -> T) -> T {
+        let outer_strict = std::mem::replace(&mut self.current_strict, true);
+        self.enter_strict_mode(true);
+        let lowered = lower(self);
+        self.exit_strict_mode();
+        self.current_strict = outer_strict;
+        lowered
+    }
+
     /// If `ast_arg` is a bare `Boolean`, `Number`, or `String` identifier, wrap the
     /// already-lowered callback `cb` in a synthetic closure that calls the corresponding
     /// coerce expression.  Otherwise return `cb` unchanged.  This is needed because

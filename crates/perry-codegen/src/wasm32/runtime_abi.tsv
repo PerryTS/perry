@@ -673,11 +673,14 @@ js_buffer_keys	f64	f64
 js_buffer_last_index_of	i64	f64,f64,i64
 js_buffer_last_index_of_enc	i64	f64,f64,i64,i32s
 js_buffer_length	i32s	ptr
+js_buffer_numeric_builtin	f64	f64,f64,f64,i32s
+js_buffer_numeric_plain	i32s	f64
 js_buffer_print	void	ptr
 js_buffer_read_bigint64_be	f64	f64,i32s
 js_buffer_read_bigint64_le	f64	f64,i32s
 js_buffer_read_biguint64_be	f64	f64,i32s
 js_buffer_read_biguint64_le	f64	f64,i32s
+js_buffer_read_direct	f64	f64,f64,i32s
 js_buffer_read_double_be	f64	f64,i32s
 js_buffer_read_double_le	f64	f64,i32s
 js_buffer_read_float_be	f64	f64,i32s
@@ -714,6 +717,7 @@ js_buffer_values	f64	f64
 js_buffer_write	i32s	ptr,ptr,i32s,i32s
 js_buffer_write_bigint64_be	void	f64,f64,i32s
 js_buffer_write_bigint64_le	void	f64,f64,i32s
+js_buffer_write_direct	f64	f64,f64,f64,i32s
 js_buffer_write_len	i32s	ptr,ptr,i32s,i32s,i32s
 js_buffer_write_uint16_le	void	f64,f64,i32s
 js_build_class_keys_array	ptr	i32u,i32u,ptr,i32u,i64
@@ -1007,6 +1011,8 @@ js_compose_start	ptr	f64,ptr
 js_compose_stop	ptr	f64,ptr
 js_compose_up	ptr	ptr
 js_compression_stream_new	f64	
+js_console_args_alloc	ptr	i32u
+js_console_args_push	void	ptr,f64
 js_console_assert	void	f64,ptr
 js_console_assert_spread	void	f64,i64
 js_console_clear	void	
@@ -2436,7 +2442,7 @@ js_node_http_create_server_with_options	f64	f64,f64
 js_node_http_im_aborted	i32s	i64
 js_node_http_im_add_header_line	void	i64,f64,f64,f64
 js_node_http_im_complete	i32s	i64
-js_node_http_im_destroy	f64	i64,f64
+js_node_http_im_destroy	f64	i64,f64,f64
 js_node_http_im_destroyed	i32s	i64
 js_node_http_im_headers_distinct_json	ptr	i64
 js_node_http_im_headers_json	ptr	i64
@@ -2632,7 +2638,7 @@ js_node_stream_listener_count_fast	i64	f64,ptr,usize
 js_node_stream_method_allow_half_open	f64	i64
 js_node_stream_method_closed	f64	i64
 js_node_stream_method_cork	f64	i64
-js_node_stream_method_destroy	f64	i64,f64
+js_node_stream_method_destroy	f64	i64,f64,f64
 js_node_stream_method_destroyed	f64	i64
 js_node_stream_method_emit	f64	i64,f64,f64
 js_node_stream_method_emit_args	f64	i64,f64,i64
@@ -3619,7 +3625,7 @@ js_register_jsx_render_stream	void	ptr
 js_register_native_export_birth_dispatch	void	ptr
 js_register_native_property_bag_dispatch	void	ptr
 js_register_net_socket_handle_probe	void	ptr
-js_register_node_stream_web_adapter_callbacks	void	ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr
+js_register_node_stream_web_adapter_callbacks	void	ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr
 js_register_object_url_fns	void	ptr,ptr,ptr
 js_register_path_module	void	f64,f64
 js_register_path_module_partial	void	f64,f64,f64
@@ -3754,6 +3760,8 @@ js_runtime_install_mod_node_test	void
 js_runtime_install_native_globals	void	
 js_runtime_install_navigator	void	
 js_runtime_install_node_api_host	void	
+js_runtime_install_object_statics	void	
+js_runtime_install_object_values	void	
 js_runtime_install_os	void	
 js_runtime_install_perf_hooks	void	
 js_runtime_install_proc_ipc	void	
@@ -4106,6 +4114,7 @@ js_string_from_code_point	ptr	f64
 js_string_from_wtf8_bytes	ptr	ptr,i32u
 js_string_index_get	f64	ptr,f64
 js_string_index_get_boxed	f64	f64,f64
+js_string_index_get_number	f64	f64,f64
 js_string_index_of	i32s	ptr,ptr
 js_string_index_of_from	i32s	ptr,ptr,i32s
 js_string_index_to_i32	i32s	f64
@@ -4493,6 +4502,7 @@ js_typed_feedback_array_index_get_fallback_boxed	f64	i64,f64,f64
 js_typed_feedback_array_index_set_fallback_boxed	f64	i64,f64,f64,f64,i32s
 js_typed_feedback_array_set_f64	void	i64,ptr,i32u,f64
 js_typed_feedback_array_set_f64_extend	ptr	i64,ptr,i32u,f64
+js_typed_feedback_array_set_f64_extend_sloppy	ptr	i64,ptr,i32u,f64
 js_typed_feedback_array_set_index_or_string	f64	i64,f64,f64,f64,i32s
 js_typed_feedback_array_set_string_key	void	i64,f64,ptr,f64
 js_typed_feedback_class_field_get_guard	i32s	i64,f64,i32u,i32u,ptr,i32u,i32s

@@ -1,6 +1,34 @@
 //! Default-derived Construct uses the original argument list. Its own-field
 //! entry and constructor kind are immutable ClassDeclaration image facts.
 use super::class_registry::declarations::{CLASS_DECL_DEFAULT_DERIVED, class_declaration};
+use super::class_value::class_value_id;
+use perry_abi::layouts::CLASS_DECL_ONLY_SUPER;
+
+/// The classes [`constructs_only_promise`] looks at: a bound on its walk. A
+/// deeper chain only loses the fast path.
+const MAX_PROMISE_CHAIN: usize = 32;
+
+/// Whether `new ctor(executor)` only runs %Promise% and gives the result the
+/// prototype of `ctor`: a chain of classes with nothing of their own to
+/// construct (an image fact of each declaration) that ends at the intrinsic.
+/// The superclass is the [[Prototype]] each class has now, as `super()` reads
+/// it, so `Object.setPrototypeOf` on a class is seen here.
+pub(crate) fn constructs_only_promise(ctor: f64) -> bool {
+    let mut ctor = ctor;
+    for _ in 0..MAX_PROMISE_CHAIN {
+        let plain = class_value_id(ctor)
+            .and_then(class_declaration)
+            .is_some_and(|declaration| declaration.flags & CLASS_DECL_ONLY_SUPER != 0);
+        if !plain {
+            return false;
+        }
+        ctor = super::js_object_get_prototype_of(ctor);
+        if ctor.to_bits() == super::builtin_constructor_value("Promise").to_bits() {
+            return true;
+        }
+    }
+    false
+}
 
 pub(crate) unsafe fn try_construct(
     class_id: u32,
@@ -24,9 +52,21 @@ pub(crate) unsafe fn try_construct(
         std::slice::from_raw_parts(args_ptr, args_len)
     };
     let args = scope.root_nanbox_f64_slice(args);
-    let owner = owner
-        .map(|h| h.get_nanbox_f64())
-        .unwrap_or_else(|| super::class_value::class_value(class_id));
+    let owner = match owner {
+        Some(owner) => owner.get_nanbox_f64(),
+        None => {
+            let class = super::class_value::class_value(class_id);
+            if constructs_only_promise(class) {
+                let executor = args.first().map(|h| h.get_nanbox_f64());
+                let executor = executor.unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED));
+                return Some(crate::promise::subclass::js_promise_subclass_init(
+                    receiver.get_nanbox_f64(),
+                    executor,
+                ));
+            }
+            class
+        }
+    };
     let owner = scope.root_nanbox_f64(owner);
     let _evaluation = super::class_registry::push_active_class_evaluation(owner.get_nanbox_f64());
     let parent = scope.root_nanbox_f64(super::js_object_get_prototype_of(owner.get_nanbox_f64()));

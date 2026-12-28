@@ -258,22 +258,17 @@ pub(crate) fn allocating() -> Expr {
 // ---------------------------------------------------------------------------
 
 /// The argument accumulator of a variadic call must live in a rooted slot, and
-/// every use of it must be re-read from that slot.
+/// every use of it must be re-read from that slot (#6951, #6972).
 ///
-/// Pre-fix the sequence was `js_array_alloc` → N × `js_array_push_f64` with the
-/// accumulator threaded through an SSA register across each argument's
-/// evaluation. That register held the ONLY reference to everything pushed so
-/// far, so an allocating later argument swept the half-built array and the next
-/// push landed in recycled memory — `console.log("label", churn())` lost its
-/// label with no crash and no diagnostic.
+/// A register that holds the only reference to the arguments evaluated so far
+/// lets an allocating later argument sweep the half-built array: the next push
+/// lands in recycled memory and `console.log("label", churn())` loses its label.
 ///
 /// Sabotage: `testing::temp_slots`'s own
 /// `an_unrooted_accumulator_is_caught` / `rooted_but_not_re_read_is_caught`
-/// plant both halves of the pre-fix shape and confirm this assertion rejects
-/// them. Removing the store-back at the emission site fails the write-back
-/// clause below in this test directly.
+/// plant both halves of that shape and confirm this assertion rejects them.
 #[test]
-fn console_argument_accumulator_is_rooted_re_read_and_written_back() {
+fn console_argument_accumulator_is_rooted_and_re_read() {
     under_both_lowerings(|lowering| {
         let ir = main_ir_for(
             "console_accumulator.ts",
@@ -283,31 +278,13 @@ fn console_argument_accumulator_is_rooted_re_read_and_written_back() {
             ])],
         );
 
-        let alloc = first_call_result(&ir, "js_array_alloc")
+        let alloc = first_call_result(&ir, "js_console_args_alloc")
             .unwrap_or_else(|| panic!("{lowering}: no argument array was allocated:\n{ir}"));
-        assert_rooted_across(&ir, &alloc, "js_array_push_f64", lowering);
-
-        // `js_array_push_f64` may REALLOCATE, so the returned pointer has to go
-        // back into the slot — otherwise the root protects the old buffer and
-        // the consuming call reads a freed one. This is the clause the FFI
-        // spelling expressed as `js_array_push_f64_temp_rooted`.
+        // The array is born with room for every argument, so a push never
+        // reallocates it and there is nothing to write back.
+        assert_rooted_across(&ir, &alloc, "js_console_args_push", lowering);
+        assert_rooted_across(&ir, &alloc, "js_console_log_spread", lowering);
         let slot = slot_holding(&ir, &alloc).expect("assert_rooted_across just found it");
-        let push = first_call_result(&ir, "js_array_push_f64")
-            .unwrap_or_else(|| panic!("{lowering}: no push:\n{ir}"));
-        // Through `slot_holding`, not an exact register compare: the store-back
-        // is allowed the same one boxing step every other clause here tolerates,
-        // so an exact match would fail on a lowering that boxes the push result
-        // while the contract still holds (#7675 review).
-        assert_eq!(
-            slot_holding(&ir, &push).as_deref(),
-            Some(slot.as_str()),
-            "{lowering}: the reallocated array {push} must be written BACK into \
-             {slot}; rooting only the pre-push pointer protects the wrong \
-             allocation (#6951):\n{ir}"
-        );
-
-        // …and the consumer reads the slot, not any push's register.
-        assert_rooted_across(&ir, &push, "js_console_log_spread", lowering);
 
         // Released after the consuming call returns, not before.
         let events = &slot_traffic(&ir)[&slot];

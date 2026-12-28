@@ -426,6 +426,8 @@ mod keep_typed_feedback {
     #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)] static K18: extern "C" fn(u64, *mut ArrayHeader, u32, f64) -> *mut ArrayHeader = js_typed_feedback_array_set_f64_extend;
     #[cfg(feature = "keepalive-anchors")]
+#[used(compiler)] static K18_SLOPPY: extern "C" fn(u64, *mut ArrayHeader, u32, f64) -> *mut ArrayHeader = js_typed_feedback_array_set_f64_extend_sloppy;
+    #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)] static K19: extern "C" fn(u64, f64, i32, f64, i32) -> i32 = js_typed_feedback_plain_array_index_set_guard;
     #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)] static K20: extern "C" fn(u64, f64, i32, f64, i32) -> i32 = js_typed_feedback_numeric_array_index_set_guard;

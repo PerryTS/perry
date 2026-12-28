@@ -783,7 +783,7 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
             if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
                 continue;
             }
-            self.scan_object_fields::<DIAGNOSTICS>(header);
+            self.scan_grey::<DIAGNOSTICS>(header);
         }
         self.worklist.clear();
         self.scan_from = 0;
@@ -820,6 +820,17 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
                 *slot = new_bits;
             }
         }
+    }
+
+    #[inline(always)]
+    unsafe fn scan_grey<const DIAGNOSTICS: bool>(&mut self, header: *mut GcHeader) {
+        #[cfg(target_family = "wasm")]
+        if !DIAGNOSTICS && !PAR {
+            // SAFETY: `PAR` is false here, so the two types are the same.
+            let serial = &mut *(self as *mut Self).cast::<CopyingNurseryCollector>();
+            return super::object_support::copy_scan(serial, header);
+        }
+        self.scan_object_fields::<DIAGNOSTICS>(header);
     }
 
     pub(super) unsafe fn scan_object_fields<const DIAGNOSTICS: bool>(
@@ -1856,7 +1867,12 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         }
         // WRT: remembered realm-image cells are roots (`gc::image_cells`).
         let _phase = super::pin::CopyingWalkPhaseGuard::enter("image_cells");
-        unsafe { super::image_cells::visit_image_roots_copying::<DIAGNOSTICS>(&mut collector) };
+        if let Some(visit) = crate::object_value_doors::object_door!(
+            in crate::gc::object_support, IMAGE_COPY,
+            super::image_cells::visit_image_roots_copying::<DIAGNOSTICS>
+        ) {
+            unsafe { visit(&mut collector) };
+        }
     }
     if let Some(diag) = phase_diag.as_mut().filter(|_| DIAGNOSTICS) {
         diag.record(Phase::RememberedSetYoungLogs, remembered_phase_start);
@@ -2103,10 +2119,11 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         };
         // Enqueue FinalizationRegistry cleanup jobs on every trigger kind —
         // see the matching WeakProcessing comment in cycle.rs (2026-07-09 GC audit).
-        crate::weakref::process_weak_targets_from_registry(
-            &collector.heap.ptrs,
-            /* enqueue_callbacks = */ true,
-        );
+        #[cfg(target_family = "wasm")]
+        use super::object_support::process_weak_targets;
+        #[cfg(not(target_family = "wasm"))]
+        use crate::weakref::process_weak_targets_from_registry as process_weak_targets;
+        process_weak_targets(&collector.heap.ptrs, /* enqueue_callbacks = */ true);
         if DIAGNOSTICS {
             trace_phase_record(trace, "weak_processing", phase_start)
         };

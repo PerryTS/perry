@@ -627,7 +627,7 @@ fn a_relay_does_not_widen_an_interval() {
         assert_eq!(h.m.store_relay_made > 0, sabotage != 1);
         let f = h.m.atom("f");
         let f = h.m.field(h.objs["b"], f);
-        h.m.nodes[f as usize].range
+        h.m.nodes[f as usize].range()
     };
     // `b.f` holds its first value 0 and the source's interval.
     assert_eq!(run(1), Iv::int(0, 9));

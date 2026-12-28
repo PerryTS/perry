@@ -150,9 +150,6 @@ impl Model {
         if self.prov.is_some() {
             self.prov_edge(a, b, std::panic::Location::caller());
         }
-        if !self.cell_watch.is_empty() && self.cell_watch.remove(&a) {
-            self.cell_woken.push(a);
-        }
         if log {
             self.rel(|| format!("copy {a} {b}"));
         }
@@ -172,20 +169,7 @@ impl Model {
         let prim = self.nodes[a as usize].prim;
         let strs = self.nodes[a as usize].strs;
         let syms = self.nodes[a as usize].syms;
-        // `copy_coverage` reads the members only when both hold the same
-        // storage, and then only asks whether any would cross into `b`
-        // (order-free): storage order, no sort.
-        let mut toks = self.bufs.pop().unwrap_or_default();
-        toks.clear();
-        if self.nodes[a as usize]
-            .pts
-            .same_storage(&self.nodes[b as usize].pts)
-            && !self.param_marker.is_empty()
-        {
-            self.nodes[a as usize].pts.members_into(&mut toks);
-        }
-        let covered = self.copy_coverage(a, b, Tokens::Slice(&toks)).0;
-        self.bufs.push(toks);
+        let covered = self.copy_coverage(a, b);
         let covered = covered || self.subset_known(a, b) || self.offered_known(a, b);
         // Registration is a value-copy delivery: `a`'s Numbers arrive with
         // `a`'s interval.
@@ -257,35 +241,17 @@ impl Model {
         }
         (logical, stored, distinct)
     }
-    /// `dst` holds every member of `src` (a singleton it holds, or the same
-    /// interned set), so delivering `toks` (members of `src`) changes
-    /// nothing there: skipped. Equal storage also needs that no token
-    /// would cross into `dst` as its marker (`add_tokens`), the one effect a
-    /// held token can still have.
-    pub(super) fn copy_coverage(&self, src: NodeId, dst: NodeId, toks: Tokens<'_>) -> (bool, u64) {
+    /// A singleton already held or an identical interned set needs no delivery.
+    pub(super) fn copy_coverage(&self, src: NodeId, dst: NodeId) -> bool {
         let (a, b) = (&self.nodes[src as usize].pts, &self.nodes[dst as usize].pts);
-        let covered = a.covered_by(b)
-            && (!a.same_storage(b)
-                || self.param_marker.is_empty()
-                || !toks.iter().any(|&t| self.crosses(dst, t)));
-        (covered, 1)
+        a.covered_by(b)
     }
-    /// Rule SUBSET-MEMO (cost only; the solver's own identity: a union with
-    /// a subset changes nothing). `dst`'s set is known to hold every member
-    /// of `src`'s: the two interned sets are a learnt pair
-    /// (`SetTable::subset_learn`; an id names one content, so the pair holds
-    /// for every two nodes with these sets). Delivering members of `src`
-    /// then adds no token to `dst`: the caller skips them as it does for
-    /// equal storage, for one probe of work. Not while a parameter marker is
-    /// live (a held token may still cross into `dst` as its marker, MRK),
-    /// and not into a set with ⊤ while a member can read as that ⊤
-    /// (`add_tokens` then marks the node as having left a value out).
+    /// An interned set names one content, so a known subset pair applies to any
+    /// nodes holding those sets. A destination with TOP can still drop an escaped
+    /// writer and set its dropped flag.
     pub(super) fn subset_known(&mut self, src: NodeId, dst: NodeId) -> bool {
-        if !self.param_marker.is_empty() && !self.submemo_marker_sabotage {
-            return false;
-        }
         let (a, b) = (&self.nodes[src as usize].pts, &self.nodes[dst as usize].pts);
-        if !(self.marker_top.is_empty() && self.escaped.is_empty()) && b.contains_tok(TOP) {
+        if !self.escaped.is_empty() && b.contains_tok(TOP) {
             return false;
         }
         let Some(hit) = self.sets.subset_known(a, b) else {
@@ -302,22 +268,11 @@ impl Model {
     /// token: the caller skips them as it does for equal storage, for one
     /// probe of work. Unlike SUBSET-MEMO the record is about the node, not
     /// about its content, so it also answers when `dst` grew since and when
-    /// `dst` holds ⊤ and left members out (`add_tokens`): which tokens read
-    /// as ⊤ only grows (`marker_top`, `esc_writer_bits`; a marker is a
-    /// marker from its first token on), a node loses members only beside its
-    /// ⊤ and only such tokens, so a member not held now is left out again.
-    /// The one other effect of an arrival beside ⊤ is the node's `dropped`
-    /// mark. It is set already, or `dst` holds no ⊤ (then it holds every
-    /// member), or nothing happened since the record that changes an
-    /// arrival beside ⊤ (`later_changed`): else the offer is made as before.
-    /// Not while a parameter marker is live (a held token may still cross
-    /// into `dst` as its marker, MRK), and not while a mode records each
-    /// arrival (`offer_observed`).
+    /// the target holds TOP. Only escaped writers can be dropped, and the set of writers can
+    /// only grow. A new escape can still affect the dropped flag, so the record
+    /// tracks the epoch of the last offer.
     pub(super) fn offered_known(&mut self, src: NodeId, dst: NodeId) -> bool {
         if self.sets.offered_off || self.offer_observed() {
-            return false;
-        }
-        if !self.param_marker.is_empty() && !self.offered_marker_sabotage {
             return false;
         }
         let Some(a) = self.nodes[src as usize].pts.set_id() else {
@@ -370,7 +325,6 @@ impl Model {
     #[cfg(any(test, debug_assertions))]
     fn offered_sabotaged(&self) -> bool {
         self.sets.stale_id_sabotage
-            || self.offered_marker_sabotage
             || self.offered_node_sabotage
             || self.offered_epoch_sabotage
             || self.offered_pop_sabotage
@@ -382,7 +336,6 @@ impl Model {
     pub(super) fn offered_learn(&mut self, id: u64, src: NodeId, dst: NodeId) {
         if self.sets.offered_off
             || self.offer_observed()
-            || !self.param_marker.is_empty()
             || src == dst
             || self.nodes[src as usize].pts.set_id() != Some(id)
         {
@@ -414,12 +367,8 @@ impl Model {
             || self.diagnostic.as_ref().is_some_and(|d| d.census.is_some())
     }
 
-    /// An event that changes what an arrival does at a node that holds ⊤:
-    /// a marker starts to read as ⊤ (`set_marker_top`), a value is marked
-    /// escaped (`mark_writer`), ⊤ arrives at a node (`set_top_holder`).
-    /// These three are the only writers of their bit sets
-    /// (`later_epoch_check`). A record of rule OFFERED made before it no
-    /// longer answers for a ⊤ holder that left nothing out yet.
+    /// An escaped writer or a new TOP holder can change whether a repeated offer
+    /// sets the dropped flag.
     pub(crate) fn later_changed(&mut self) {
         self.later_epoch += 1;
         if self.later_epoch as u32 == 0 {
@@ -432,10 +381,10 @@ impl Model {
     #[cfg(any(test, debug_assertions))]
     pub(crate) fn later_epoch_check(&self) {
         let ones = |v: &[u64]| v.iter().map(|w| w.count_ones() as u64).sum::<u64>();
-        let bits = ones(&self.marker_top) + ones(&self.esc_writer_bits) + ones(&self.top_holders);
+        let bits = ones(&self.esc_writer_bits) + ones(&self.top_holders);
         assert_eq!(
             self.later_epoch, bits,
-            "OFFERED: a marker-top, escaped-writer or ⊤-holder bit was set past `later_changed`"
+            "OFFERED: an escaped-writer or ⊤-holder bit was set past `later_changed`"
         );
     }
 
@@ -489,7 +438,7 @@ impl Model {
             sabotage == crate::model::CopyEdgeSabotage::Woken || !self.awaits_wake(src),
             "a pop of node {src}, whose body's edges are not registered yet"
         );
-        let late = !self.nodes[src as usize].delta.is_empty();
+        let late = self.pending.len(&self.nodes[src as usize].delta) != 0;
         let foreign = self
             .act
             .as_ref()
@@ -523,19 +472,10 @@ impl Model {
         {
             return false;
         }
-        // A marker that reads as ⊤ is delivered by `add_tokens` (DECISIONS 42),
-        // a marker crossing into the node too (MRK, `Model::crosses`).
-        if !self.param_marker.is_empty()
+        if !self.escaped.is_empty()
             && Tokens::Delivery(delta, successor)
                 .iter()
-                .any(|&t| self.crosses(dst, t))
-        {
-            return false;
-        }
-        if (!self.marker_top.is_empty() || !self.escaped.is_empty())
-            && Tokens::Delivery(delta, successor)
-                .iter()
-                .any(|&t| self.marker_is_top(t) || self.top_beside(t))
+                .any(|&t| self.top_beside(t))
         {
             return false;
         }

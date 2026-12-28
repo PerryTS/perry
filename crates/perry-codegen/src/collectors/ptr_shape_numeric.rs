@@ -418,10 +418,7 @@ pub(super) fn prove_group_numeric_fields<'a>(
 /// whatever the body later stores into it. Read per call; a compile-cache
 /// input.
 pub(crate) fn literal_array_write_check_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_LITERAL_ARRAY_WRITE_CHECK").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_LITERAL_ARRAY_WRITE_CHECK")
 }
 
 /// Drop from `inits` every local bound to an Array literal of numbers

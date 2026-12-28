@@ -215,11 +215,12 @@ impl Region {
             1 << 16
         };
         let (base, capacity) = reserve_with(capacity, |bytes| unsafe { reserve(bytes) });
+        let page = os_page();
         Self {
             base,
             capacity,
-            page: os_page(),
-            shift: os_page().trailing_zeros(),
+            page,
+            shift: page.trailing_zeros(),
             live: Vec::new(),
             static_pages: 0,
         }

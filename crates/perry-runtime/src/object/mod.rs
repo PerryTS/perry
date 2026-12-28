@@ -196,7 +196,7 @@ pub(crate) mod builtin_chain_image;
 mod builtin_method;
 pub(crate) mod builtin_namespace;
 pub mod builtin_proto;
-mod builtin_proto_entries;
+pub(crate) mod builtin_proto_entries;
 #[cfg(feature = "native-host-objects")]
 pub mod builtin_proto_host;
 pub(crate) mod chain_desc;
@@ -220,7 +220,7 @@ mod keys_walk_accessor_tests;
 mod live_slots;
 mod null_stub;
 mod side_table_roots;
-mod string_wrapper;
+pub(crate) mod string_wrapper;
 pub use live_slots::{
     js_object_live_slot_count, object_live_slot_count, perry_object_header_abi_revision,
 };
@@ -446,6 +446,7 @@ pub(crate) use typed_array_define::{
 pub use util_types::*;
 // #7947: weak-wrapper method dispatch (moved out of `weakref.rs`, which is at
 // the 2000-line gate) plus the WeakRef/FinalizationRegistry arms and thunks.
+pub(crate) use weakref_proto_thunks::install_weakref_proto_methods;
 pub use weakref_proto_thunks::{
     delegate_if_not_weak_collection, dispatch_foreign_weak_receiver, is_weak_wrapper,
     try_weak_method_dispatch, weak_class_id_from_receiver, weak_wrapper_class_id,
@@ -476,10 +477,9 @@ pub(crate) use descriptor_state::{
     get_property_attrs_bytes, install_fresh_accessor_property, json_object_getter_value,
     mark_all_keys, object_has_descriptors, object_proto_may_intercept_key,
     own_descriptors_skip_key, owner_has_property_descriptors, owner_may_have_descriptor_entries,
-    plain_custom_prototype_may_intercept, plain_data_write_may_intercept,
-    reflect_getter_closure_bits, set_accessor_descriptor, set_accessor_descriptor_bytes,
-    set_builtin_accessor_descriptor, set_builtin_property_attrs, set_property_attrs,
-    set_property_attrs_bytes,
+    plain_custom_prototype_may_intercept, plain_data_write_may_intercept, reflect_getter,
+    set_accessor_descriptor, set_accessor_descriptor_bytes, set_builtin_accessor_descriptor,
+    set_builtin_property_attrs, set_property_attrs, set_property_attrs_bytes,
 };
 pub use fetch_prototypes::register_fetch_prototypes;
 pub(crate) use field_get_set::FieldLookupCaches;
@@ -1145,10 +1145,7 @@ pub const TRANSITION_HASH_MUL_SHAPE: u64 = 0x9E3779B97F4A7C15;
 pub const TRANSITION_HASH_MUL_KEY: u64 = 0xC6BC279692B5C323;
 pub const TRANSITION_ENTRY_SIZE: usize = 32;
 
-/// #9287 probe plumbing: the emitted hit path bumps this when compiled with
-/// `PERRY_TRANSITION_IC_PROBE=1`. A broken inline hit falls through to the
-/// miss handler and is CORRECT, only slow -- invisible to any output diff --
-/// so the fails-on-baseline proof asserts this COUNT, not program output.
+/// Exported for native callers that report transition hits via `js_transition_ic_probe_report`.
 #[unsafe(no_mangle)]
 pub static PERRY_TRANSITION_IC_HITS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);

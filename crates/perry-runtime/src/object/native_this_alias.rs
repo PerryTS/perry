@@ -106,11 +106,8 @@ pub(crate) unsafe fn object_alias(obj: *const super::ObjectHeader) -> Option<(f6
 /// dispatch it through the composite dispatcher. None for anything that is not a live ordinary object carrying
 /// an alias.
 pub(crate) fn alias_handle_for_object(receiver: f64) -> Option<(f64, bool)> {
-    let addr = object_addr_of(receiver);
-    if addr == 0 {
-        return None;
-    }
-    let header = unsafe { crate::value::addr_class::try_read_gc_header(addr) }?;
+    let header = crate::value::addr_class::pointer_value_header(receiver.to_bits())?;
+    let addr = (receiver.to_bits() & crate::value::POINTER_MASK) as usize;
     if crate::gc_type_is_not_object!(header.obj_type)
         || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
     {
@@ -491,8 +488,30 @@ pub(super) fn response_state_without_payload(obj: *mut crate::ObjectHeader) -> O
         .filter(|bits| !matches!(*bits, crate::value::TAG_HOLE | crate::value::TAG_UNDEFINED))
 }
 
-/// Run the registered extension constructor with a rooted receiver.
+type ConstructHttp = unsafe fn(&str, &str, f64, &[f64]) -> f64;
+static CONSTRUCT_HTTP: crate::feature_hooks::Hook<ConstructHttp> =
+    crate::feature_hooks::Hook::empty();
+
+/// Called with the HTTP extension's dispatcher, without which no native HTTP
+/// class has a constructor to run.
+pub(crate) fn install_native_http_construct() {
+    CONSTRUCT_HTTP.set(construct_registered_http_class);
+}
+
 unsafe fn construct_native_http_class_with_this(
+    module: &str,
+    method: &str,
+    this_val: f64,
+    args: &[f64],
+) -> f64 {
+    match CONSTRUCT_HTTP.peek() {
+        Some(construct) => construct(module, method, this_val, args),
+        None => f64::from_bits(crate::value::TAG_UNDEFINED),
+    }
+}
+
+/// Run the registered extension constructor with a rooted receiver.
+unsafe fn construct_registered_http_class(
     module: &str,
     method: &str,
     this_val: f64,

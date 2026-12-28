@@ -40,6 +40,8 @@ pub struct ReadState {
     pub close_pending: bool,
     /// NaN-boxed error handed to `destroy(err)`; 0 when there is none.
     pub pending_error: u64,
+    /// The callback `destroy()` was given, until it answers.
+    pub destroy_callback: u64,
     /// `res.errored`, 0 while there is none.
     pub errored: u64,
     /// `destroy()` took the socket down before the body was read, so the
@@ -453,7 +455,19 @@ pub(crate) unsafe fn handle_drain(incoming: Handle) {
         if let Some(error) = error.as_ref().filter(|_| request_error) {
             crate::client_events::raise_request_error(request, error.get());
         }
-        with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| im.read.closed = true);
+        let callback = with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
+            im.read.closed = true;
+            std::mem::take(&mut im.read.destroy_callback)
+        });
+        if let Some(callback) = callback.filter(|callback| *callback != 0) {
+            // Node's `onError`: an error that no listener hears is not told.
+            let listened = with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
+                has_listener(im, "error")
+            });
+            let told = error.as_ref().map_or(null_value(), |error| error.get());
+            let callback = f64::from_bits(callback);
+            perry_ffi::call_destroy_callback(callback, listened != Some(true), told);
+        }
         let heard = error.as_ref().is_none_or(|error| {
             crate::client_events::fire_incoming_event(incoming, "error", Some(error.get()))
         });
@@ -580,7 +594,7 @@ pub(crate) fn set_errored(incoming: Handle, error: f64) {
 /// at once, and takes the socket down with `err`: the request's own `'error'`
 /// and `'close'` surround the message's, as in Node. A request that already
 /// closed has no socket to take down and gets neither.
-pub(crate) unsafe fn destroy(handle: Handle, error: Option<f64>) -> f64 {
+pub(crate) unsafe fn destroy(handle: Handle, error: Option<f64>, callback: f64) -> f64 {
     let request = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| im.request_handle);
     let request = request.filter(|request| crate::client_request_surface::is_open(*request));
     let Some(unread) = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
@@ -589,6 +603,10 @@ pub(crate) unsafe fn destroy(handle: Handle, error: Option<f64>) -> f64 {
         }
         im.read.destroyed = true;
         im.read.close_pending = true;
+        im.read.destroy_callback = match perry_ffi::JsValue::from_bits(callback.to_bits()) {
+            callback if callback.is_pointer() => callback.bits(),
+            _ => 0,
+        };
         im.read.pending_error = error.map_or(0, f64::to_bits);
         im.read.errored = im.read.pending_error;
         im.body.clear();
@@ -597,7 +615,10 @@ pub(crate) unsafe fn destroy(handle: Handle, error: Option<f64>) -> f64 {
         Some(unread)
     })
     .flatten() else {
-        return self_value(handle);
+        let scope = perry_ffi::TransientRootScope::enter();
+        let this = scope.root_nanbox(self_value(handle));
+        perry_ffi::call_destroy_callback(callback, true, null_value());
+        return this.get();
     };
     queue_drain(handle);
     if unread {
@@ -808,7 +829,13 @@ pub(crate) unsafe fn unshift(handle: Handle, args: &[f64]) -> f64 {
     })
     .unwrap_or((false, true));
     if ended {
-        unsafe { destroy(handle, Some(perry_ext_net::unshift_after_end())) };
+        unsafe {
+            destroy(
+                handle,
+                Some(perry_ext_net::unshift_after_end()),
+                null_value(),
+            )
+        };
         return bool_value(false);
     }
     if destroyed || chunk.to_bits() == TAG_NULL {
@@ -822,7 +849,13 @@ pub(crate) unsafe fn unshift(handle: Handle, args: &[f64]) -> f64 {
         .copied()
         .unwrap_or(f64::from_bits(TAG_UNDEFINED));
     let Some(bytes) = perry_ext_net::socket_unshift_bytes(chunk, encoding) else {
-        unsafe { destroy(handle, Some(perry_ext_net::unshift_refused(chunk))) };
+        unsafe {
+            destroy(
+                handle,
+                Some(perry_ext_net::unshift_refused(chunk)),
+                null_value(),
+            )
+        };
         return bool_value(false);
     };
     if bytes.is_empty() {

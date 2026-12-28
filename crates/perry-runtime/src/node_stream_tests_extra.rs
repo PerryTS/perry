@@ -817,7 +817,11 @@ fn destroyed_readable_drops_late_push_data() {
     let data_listener = box_pointer(data_closure as *const u8);
 
     let _ = js_node_stream_method_on(handle, string_value("data"), data_listener);
-    let _ = js_node_stream_method_destroy(handle, f64::from_bits(TAG_UNDEFINED));
+    let _ = js_node_stream_method_destroy(
+        handle,
+        f64::from_bits(TAG_UNDEFINED),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     assert_eq!(
         js_node_stream_method_push(handle, string_value("late")).to_bits(),
         TAG_FALSE
@@ -1393,7 +1397,11 @@ fn readable_emit_close_false_suppresses_destroy_close_event() {
         box_pointer(js_closure_alloc(crate::fn_info!(capture_close_listener, 0), 0) as *const u8);
     let _ = js_node_stream_method_on(handle, string_value("close"), close);
 
-    let _ = js_node_stream_method_destroy(handle, f64::from_bits(TAG_UNDEFINED));
+    let _ = js_node_stream_method_destroy(
+        handle,
+        f64::from_bits(TAG_UNDEFINED),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     let _ = crate::promise::js_promise_run_microtasks();
 
     assert_eq!(js_node_stream_method_destroyed(handle).to_bits(), TAG_TRUE);
@@ -1559,7 +1567,11 @@ fn readable_aborted_reflects_destroy_before_end() {
         TAG_FALSE
     );
 
-    let _ = js_node_stream_method_destroy(handle(), err.get_nanbox_f64());
+    let _ = js_node_stream_method_destroy(
+        handle(),
+        err.get_nanbox_f64(),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     assert_eq!(
         js_node_stream_method_readable_aborted(handle()).to_bits(),
         TAG_TRUE
@@ -1590,7 +1602,11 @@ fn readable_aborted_reflects_destroy_before_end() {
         box_pointer(ended_error_listener.get_raw_const_ptr()),
     );
     let _ = js_node_stream_method_push(ended_handle(), f64::from_bits(TAG_NULL));
-    let _ = js_node_stream_method_destroy(ended_handle(), err.get_nanbox_f64());
+    let _ = js_node_stream_method_destroy(
+        ended_handle(),
+        err.get_nanbox_f64(),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     assert_eq!(
         js_node_stream_method_readable_aborted(ended_handle()).to_bits(),
         TAG_FALSE
@@ -1649,7 +1665,11 @@ fn stream_native_receiver_methods_update_hidden_state() {
         error_event.get_nanbox_f64(),
         box_pointer(destroy_listener.get_raw_const_ptr()),
     );
-    let _ = js_node_stream_method_destroy(destroyed_handle(), err.get_nanbox_f64());
+    let _ = js_node_stream_method_destroy(
+        destroyed_handle(),
+        err.get_nanbox_f64(),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     assert!(errored_value(destroyed.get_nanbox_f64()).is_some());
     assert!(readable_hidden_error(destroyed.get_nanbox_f64()).is_none());
     let _ = crate::promise::js_promise_run_microtasks();

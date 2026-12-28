@@ -226,6 +226,13 @@ fn rel_bool_f64(b: bool) -> f64 {
 /// (`"[object Object]"`, a function's source, …). Propagates any user
 /// exception or `TypeError` by unwinding.
 unsafe fn rel_to_primitive(value: f64) -> f64 {
+    match crate::object_value_doors::object_door!(REL_PRIMITIVE, object_rel_to_primitive) {
+        Some(convert) => convert(value),
+        None => value,
+    }
+}
+
+pub(crate) unsafe fn object_rel_to_primitive(value: f64) -> f64 {
     if crate::date::is_date_value(value) {
         // ToPrimitive(date, number) → Date.prototype.valueOf → the ms timestamp,
         // which is itself a Number (a plain `f64` is its own NaN-box).
@@ -439,6 +446,13 @@ fn rel_numeric_operand(v: f64) -> Option<f64> {
 /// `valueOf`, which returns the object, and `toString`, which returns
 /// `"[object " + builtinTag + "]"`. Read from shapes; allocates nothing.
 fn object_to_primitive_is_default_string(value: f64) -> bool {
+    match crate::object_value_doors::object_door!(DEFAULT_STRING, instance_is_default_string) {
+        Some(test) => test(value),
+        None => false,
+    }
+}
+
+pub(crate) fn instance_is_default_string(value: f64) -> bool {
     let v = JSValue::from_bits(value.to_bits());
     v.is_pointer()
         && crate::object::builtin_proto::pristine(

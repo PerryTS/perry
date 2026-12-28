@@ -1,0 +1,6 @@
+915 916 916 917
+TypeError TypeError
+g TypeError: Cannot add member Generator.call: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+a TypeError: Cannot add member AsyncFunction.prototype.call: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+ag TypeError: Cannot add member AsyncGenerator.call: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+function false false false

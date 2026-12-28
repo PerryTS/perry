@@ -86,6 +86,7 @@ mod object_intrinsic;
 pub(crate) mod phase_rows;
 mod populate;
 pub(crate) use populate::learn_prototype_lanes;
+pub(crate) mod member_slots;
 mod proto_methods;
 pub(crate) mod proto_room;
 mod typed_array;
@@ -115,6 +116,12 @@ pub(crate) fn function_prototype_intrinsic_of(func: *const u8) -> Option<&'stati
     }
 }
 
+/// Is `func` the body of `Reflect.apply`?
+#[cfg(feature = "dyn-eval")]
+pub(crate) fn is_reflect_apply_code(func: *const u8) -> bool {
+    func == bigint_promise::reflect_apply_thunk as *const u8
+}
+
 #[cfg(test)]
 pub(crate) fn function_prototype_call_thunk_for_test() -> *const crate::closure::JsFunctionInfo {
     crate::fn_info!(native_args array_error::js_function_prototype_call_body, 1; with_flags(crate::closure::FN_BUILTIN))
@@ -139,8 +146,8 @@ pub(crate) use async_generator_state::install_async_generator_requests;
 pub(crate) use async_generator_state::is_async_generator_instance_value;
 pub use async_generator_state::js_async_generator_create;
 pub(crate) use bigint_promise::{
-    bigint_as_n_dispatch, number_parse_float_thunk, number_parse_int_thunk,
-    promise_static_function_spec,
+    bigint_as_n_dispatch, is_promise_static_function, number_parse_float_thunk,
+    number_parse_int_thunk, promise_static_function_spec,
 };
 pub use bigint_promise::{js_bigint_as_int_n_call, js_bigint_as_uint_n_call};
 pub use builtin_thunks::js_function_ctor_from_strings;
@@ -167,7 +174,7 @@ pub(crate) use fetch_globals::{
     global_this_blob_thunk, global_this_builtin_noop_thunk, global_this_file_thunk,
     global_this_headers_thunk, global_this_is_materialized, global_this_request_thunk,
     global_this_response_thunk, is_thread_realm_global, realm_core, realm_family_phase,
-    realm_is_complete,
+    realm_is_complete, thread_realm_global,
 };
 pub use fetch_globals::{
     js_fetch_or_value_super, js_get_global_binding_object, js_get_global_core, js_get_global_this,
@@ -206,6 +213,7 @@ pub(crate) use install_static::{
     subtle_crypto_decapsulate_key_thunk, subtle_crypto_encapsulate_bits_thunk,
     subtle_crypto_encapsulate_key_thunk,
 };
+pub(crate) use install_static::{install_map_statics, install_promise_statics};
 #[cfg(feature = "temporal")]
 pub(crate) use math_temporal::install_temporal_namespace;
 #[cfg(feature = "temporal")]
@@ -229,7 +237,7 @@ pub(crate) use populate::{
 pub(crate) use proto_methods::{
     RESTRICTED_ACCESS, install_builtin_well_known_symbol_method,
     install_builtin_well_known_symbol_value, install_error_prototype_data_properties,
-    populate_builtin_prototype_methods,
+    install_promise_prototype, populate_builtin_prototype_methods,
 };
 pub(crate) use typed_array::{
     ensure_typed_array_intrinsic, install_function_has_instance_symbol,

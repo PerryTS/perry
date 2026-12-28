@@ -1072,6 +1072,16 @@ pub unsafe extern "C" fn js_register_class_computed_accessor(
                 super::declarations::MemberName::Str(name),
                 property_key.get_nanbox_f64(),
             );
+        } else if is_class_object_value(owner.get_nanbox_f64()) {
+            // As for a computed method: an own property of this evaluation,
+            // under the name that it computed.
+            let class = crate::value::js_nanbox_get_pointer(owner.get_nanbox_f64());
+            super::install_evaluation_static_accessor(
+                class as *mut ObjectHeader,
+                &name,
+                (getter_ptr as usize, setter_ptr as usize),
+                None,
+            );
         } else {
             {
                 let mut guard = CLASS_STATIC_ACCESSORS.write().unwrap();
@@ -1690,9 +1700,7 @@ pub unsafe extern "C" fn js_class_static_method_call(
     // `X.resolve(...)`, …). Dispatch the spec static with `this` = the subclass
     // receiver so `NewPromiseCapability(X)` constructs the subclass. Resolves the
     // reified static value and calls it with `receiver` as its `this`.
-    if super::promise_parent_in_chain(class_id)
-        && crate::object::promise_static_function_spec(name).is_some()
-    {
+    if super::promise_parent_in_chain(class_id) && crate::object::is_promise_static_function(name) {
         let static_val = crate::object::js_promise_static_function_value(name.as_ptr(), name.len());
         if static_val.to_bits() != crate::value::TAG_UNDEFINED {
             // The reified static thunk reads its `this` constructor from its

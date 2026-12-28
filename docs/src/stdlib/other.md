@@ -69,6 +69,17 @@ await transporter.sendMail({
 });
 ```
 
+## node:buffer
+
+The third argument to `Buffer.indexOf`, `Buffer.lastIndexOf` and
+`Buffer.includes` can set an exclusive end position. Omitting it or passing
+`undefined` searches to the end of the buffer. A non-finite numeric end
+(`NaN`, `Infinity` or `-Infinity`) sets the end position to zero. A string
+in that position selects the encoding.
+
+For a `Blob` or `File` imported from `node:buffer`, await `value.text()` to
+read its contents as UTF-8 or `value.arrayBuffer()` to read the bytes.
+
 ## zlib (Compression)
 
 Native bindings via `perry-ext-zlib` (v0.5.541).
@@ -283,7 +294,21 @@ and `--inspect=9229`. The set ignores `add()`, `delete()` and `clear()`.
 Like Node, `size` and `forEach()` count repeated aliases, while iteration yields
 each flag once. Membership does not enable Node runtime options in a Perry binary.
 
+## dns
+
+`dns.lookup()` preserves the zone identifier of IPv6 literals such as
+`fe80::1%lo0` and returns family 6 without querying the host resolver.
+
 ## child_process
+
+A `spawn` listener can resolve a promise before the child delivers output.
+Programs using `node:cluster` link the socket support needed for a worker's
+stdio pipes even when they have no direct import of `node:net`.
+`cluster.disconnect()` calls each worker's `disconnect` method and runs the
+completion callbacks once all workers have disconnected.
+
+On Unix, inheriting a closed descriptor in its own extra stdio slot leaves
+the slot closed. Copying it to a different slot fails with `EBADF`.
 
 ```typescript,no-test
 {{#include ../../examples/stdlib/other/snippets.ts:child-process}}

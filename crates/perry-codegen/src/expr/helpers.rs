@@ -9,7 +9,18 @@ use perry_hir::{BinaryOp, Expr, UnaryOp};
 use super::{FnCtx, lower_expr};
 use crate::block::LlBlock;
 use crate::nanbox::POINTER_MASK_I64;
-use crate::types::{DOUBLE, I64};
+use crate::types::{DOUBLE, I32, I64};
+
+/// A class constructor as a VALUE (#11414): the class's per-agent function
+/// object. `js_class_value` never collects (`gc_call_effects`) and the object
+/// is pinned for the agent's life, so the result needs no root.
+pub(crate) fn emit_class_value(blk: &mut LlBlock, class_id: u32) -> String {
+    blk.call(
+        DOUBLE,
+        "js_class_value",
+        &[(I32, &(class_id as i32).to_string())],
+    )
+}
 
 /// Static-type predicate: the type's runtime array layout has no pointer
 /// payloads, so a pointer-mask layout note isn't necessary for stores.

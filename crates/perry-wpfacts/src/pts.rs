@@ -148,11 +148,6 @@ impl Pts {
         }
     }
 
-    /// Both hold the same storage (equal content).
-    pub(crate) fn same_storage(&self, other: &Self) -> bool {
-        matches!((self, other), (Pts::Set(a), Pts::Set(b)) if Rc::ptr_eq(a, b))
-    }
-
     /// The address of shared storage (statistics: equal addresses are one
     /// stored set).
     pub(crate) fn storage_id(&self) -> Option<usize> {
@@ -216,6 +211,26 @@ impl Pts {
                     let at = out.len();
                     out.extend(h.iter().copied());
                     sort_u32(&mut out[at..]);
+                }
+            },
+        }
+    }
+
+    /// The least member `keep` holds (`None`: it holds none), found without
+    /// sorting: the answer a search of the sorted members gives.
+    pub(crate) fn min_where(&self, mut keep: impl FnMut(u32) -> bool) -> Option<u32> {
+        match self {
+            Pts::Small(v) => v.filter(|&t| keep(t)),
+            Pts::Set(s) => match &s.items {
+                Items::Sorted(v) => v.iter().copied().find(|&t| keep(t)),
+                Items::Hashed(h) => {
+                    let mut least = None;
+                    for &t in h {
+                        if least.is_none_or(|b| t < b) && keep(t) {
+                            least = Some(t);
+                        }
+                    }
+                    least
                 }
             },
         }

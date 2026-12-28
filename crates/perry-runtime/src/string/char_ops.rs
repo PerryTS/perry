@@ -148,7 +148,7 @@ pub(super) fn utf16_boundary_at(s: *const StringHeader, idx: usize) -> Option<(u
 }
 
 #[path = "property_get.rs"]
-mod property_get;
+pub(crate) mod property_get;
 pub use property_get::js_string_index_get_boxed;
 pub(crate) use property_get::string_property_get_canonical;
 
@@ -183,6 +183,12 @@ pub extern "C" fn js_string_index_get(s: *const StringHeader, key: f64) -> f64 {
             return crate::object::js_object_get_index_polymorphic(s as i64, key);
         }
     }
+    heap_string_index_get(s, key)
+}
+
+/// `s[key]` of a heap string's own characters.
+pub(crate) fn heap_string_index_get(s: *const StringHeader, key: f64) -> f64 {
+    const UNDEFINED: f64 = f64::from_bits(crate::value::TAG_UNDEFINED);
     let len = unsafe { (*s).utf16_len } as u64;
 
     let idx = match canonical_index_of(key) {

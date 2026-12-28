@@ -46,6 +46,12 @@ pub(crate) struct SocketFields {
     /// The `setDefaultEncoding` Buffer tag.
     pub default_encoding: i32,
     pub timeout_ms: u64,
+    /// The HTTP server runs its own limits on this socket's one timer, so
+    /// activity only records its time here ([`super::native_transport::inactivity_left`]).
+    pub shared_deadline: bool,
+    pub active_at: Option<std::time::Instant>,
+    /// The bytes that waited to be sent when the timeout last ended.
+    pub stuck_bytes: usize,
     pub tcp_async_id: u64,
     pub connect_async_id: u64,
     pub shutdown_async_id: u64,

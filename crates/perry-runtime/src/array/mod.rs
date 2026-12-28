@@ -15,8 +15,6 @@ mod concat_reverse;
 mod custom_proto_scope_tests;
 mod dense_append;
 #[cfg(test)]
-pub(crate) use self::dense_append::js_array_push_spread;
-#[cfg(test)]
 mod dense_append_tests;
 mod element_kind;
 #[cfg(test)]
@@ -95,6 +93,10 @@ pub(crate) mod join_receivers;
 mod jsvalue_api;
 /// Own named (non-index) properties stored with the array (#10166 brief 4).
 pub(crate) mod named_props;
+mod private_slots;
+pub(crate) use private_slots::{
+    listed_element, private_slot, set_collected, set_private_number, undefined_array,
+};
 #[cfg(test)]
 mod named_props_tests;
 #[cfg(test)]
@@ -335,14 +337,15 @@ pub(crate) use self::prototype_addr::{
     RealmBirthScope, RealmIntrinsics, array_prototype_addr, array_prototype_addr_if_resolved,
     forget_object_prototype_intrinsic, forget_unpublished_birth, function_prototype_addr,
     intrinsic_constructor_addr, intrinsic_constructor_addr_if_bound, intrinsic_pair_addr_if_bound,
-    intrinsic_prototype_addr, intrinsic_prototype_addr_if_bound, note_object_prototype_intrinsic,
-    note_prototype_addr_row, note_realm_array_to_string, note_realm_array_values,
-    note_realm_function, note_realm_instance_layout, note_realm_intrinsic, note_realm_namespace,
-    note_realm_restricted_callee_pair, object_prototype_addr, object_prototype_addr_if_resolved,
-    object_prototype_addr_matches, object_prototype_cell, prime_prototype_addr_cache,
-    primitive_wrapper_prototype_addr, primitive_wrapper_prototype_addr_if_resolved,
-    realm_array_to_string_addr, realm_array_values_addr, realm_array_values_addr_inline,
-    realm_array_values_unbuilt, realm_function_value, realm_instance_layout, realm_namespace_value,
+    intrinsic_prototype_addr, intrinsic_prototype_addr_if_bound, is_realm_namespace,
+    note_object_prototype_intrinsic, note_prototype_addr_row, note_realm_array_to_string,
+    note_realm_array_values, note_realm_function, note_realm_instance_layout, note_realm_intrinsic,
+    note_realm_namespace, note_realm_restricted_callee_pair, object_prototype_addr,
+    object_prototype_addr_if_resolved, object_prototype_addr_matches, object_prototype_cell,
+    prime_prototype_addr_cache, primitive_wrapper_prototype_addr,
+    primitive_wrapper_prototype_addr_if_resolved, realm_array_to_string_addr,
+    realm_array_values_addr, realm_array_values_addr_inline, realm_array_values_unbuilt,
+    realm_function_value, realm_instance_layout, realm_namespace_value,
     realm_restricted_callee_pair_addr,
 };
 #[cfg(feature = "native-host-objects")]
@@ -431,7 +434,7 @@ pub(crate) use self::header::{
     MIN_ARRAY_CAPACITY, NumericArrayLayout, array_byte_size, array_byte_size_within_ceiling,
     array_gc_header, array_has_default_prototype_resolved, array_has_element_accessors_resolved,
     array_has_element_descriptors, array_has_element_descriptors_resolved, array_has_named_layout,
-    array_has_plain_shape_resolved, array_is_frozen, array_is_sealed_or_no_extend,
+    array_has_plain_shape_resolved, array_is_frozen, array_is_sealed_or_no_extend, array_is_sparse,
     array_numeric_layout_resolved, array_numeric_raw_f64_get,
     array_numeric_raw_f64_push_inbounds_resolved, array_numeric_raw_f64_set_inbounds,
     array_object_flags, array_object_flags_from_tag, array_object_flags_resolved,
@@ -453,9 +456,9 @@ pub(crate) use self::named_props::{
     array_named_property_delete_by_name, array_named_property_enumeration_names,
     array_named_property_get, array_named_property_get_by_name, array_named_property_has,
     array_named_property_has_by_name, array_named_property_names, array_named_property_set,
-    array_property_bag, array_property_bag_ensure, array_property_bag_resolved,
-    array_prototype_property_bag_ensure, carry_key_attrs_reserve, ensure_key_attrs_slot,
-    key_attrs_reserve, key_attrs_slot, store_key_attrs_word,
+    array_property_bag, array_property_bag_ensure, array_property_bag_ensure_with_room,
+    array_property_bag_resolved, array_prototype_property_bag_ensure, carry_key_attrs_reserve,
+    ensure_key_attrs_slot, key_attrs_reserve, key_attrs_slot, store_key_attrs_word,
 };
 
 // Sole caller is the regex-engine-gated `regex::perex_results`, so the helpers

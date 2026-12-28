@@ -7,8 +7,8 @@
 
 use super::*;
 
-/// Run SerializeJSONProperty's toJSON lookup on a proxy or on a cell with a
-/// property bag. The holder runs it, once, before it writes the member's key.
+/// Run SerializeJSONProperty's toJSON lookup on a proxy, on a view or on a cell
+/// with a property bag. The holder runs it, once, before it writes the member's key.
 /// Even a missing method is observable through `get` or a getter, so pass that
 /// verdict to the value walk, keyed by the value's address after the lookup
 /// (user code can move it).
@@ -18,18 +18,30 @@ pub(super) unsafe fn to_json(value: f64) -> ToJson<f64> {
     };
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(value);
-    match object_get_to_json(ptr) {
+    let is_view = super::replacer::is_buffer_family(ptr);
+    // Only the walk of a view with properties of its own takes the verdict.
+    let hand_over = |live: usize| {
+        if !is_view || view_has_own_names(live as *const u8) {
+            TO_JSON_RESOLVED_FOR.with(|c| c.set(live));
+        }
+    };
+    let looked_up = if is_view {
+        super::stringify::call_to_json(value)
+    } else {
+        object_get_to_json(ptr)
+    };
+    match looked_up {
         ToJson::Called(result) => {
             // A `toJSON` that returned its own receiver: that walk must not
             // look it up again.
             let live = receiver.get_nanbox_f64();
             if result.to_bits() == live.to_bits() {
-                TO_JSON_RESOLVED_FOR.with(|c| c.set((live.to_bits() & POINTER_MASK) as usize));
+                hand_over((live.to_bits() & POINTER_MASK) as usize);
             }
             ToJson::Called(result)
         }
         ToJson::Absent(live) => {
-            TO_JSON_RESOLVED_FOR.with(|c| c.set(live as usize));
+            hand_over(live as usize);
             ToJson::Absent(f64::from_bits(make_pointer_bits(live)))
         }
     }
@@ -60,6 +72,8 @@ enum Members {
     /// property bag (`io_error::attach_fs_error_props`, user expandos);
     /// `name`/`message`/`toJSON` may be inherited.
     Bag,
+    /// A typed array, Buffer, ArrayBuffer or DataView.
+    View,
 }
 
 /// Can the Map, the Set or the Promise at `ptr` have no `toJSON`: it has none of
@@ -97,6 +111,40 @@ pub(super) fn keeps_properties_in_bag(obj_type: u8) -> bool {
             | crate::gc::GC_TYPE_SET
             | crate::gc::GC_TYPE_PROMISE
     )
+}
+
+/// Whether the plain writers of `ptr`, one of [`Members::View`], miss
+/// something: they only know its bytes.
+#[inline]
+pub(super) unsafe fn view_has_own_names(ptr: *const u8) -> bool {
+    !crate::buffer::store::bag(ptr as usize).is_null()
+        && !crate::buffer::buffer_own_prop_names(ptr as usize).is_empty()
+}
+
+/// Serialize a typed array, Buffer, ArrayBuffer or DataView by its properties
+/// when it has some of its own, or when a replacer sees them. `false` leaves it
+/// to the writer of its bytes.
+pub(super) unsafe fn try_stringify_view(
+    ptr: *const u8,
+    buf: &mut String,
+    indent: &str,
+    depth: usize,
+    replacer: Replacer<'_>,
+    prepared: bool,
+) -> bool {
+    if matches!(replacer, Replacer::None) && !view_has_own_names(ptr) {
+        return false;
+    }
+    stringify_members(
+        f64::from_bits(make_pointer_bits(ptr)),
+        Members::View,
+        buf,
+        indent,
+        depth,
+        replacer,
+        prepared,
+    );
+    true
 }
 
 /// Dispatch a proxy before the native-handle rejection in the ordinary walks.
@@ -172,7 +220,12 @@ unsafe fn stringify_members(
     let suppressed = SUPPRESS_NEXT_TO_JSON.with(|c| c.replace(false));
     if !prepared && !resolved && !suppressed {
         let receiver_ptr = (receiver.get_nanbox_f64().to_bits() & POINTER_MASK) as *const u8;
-        if let ToJson::Called(result) = object_get_to_json(receiver_ptr) {
+        let looked_up = if members == Members::View {
+            super::stringify::call_to_json(receiver.get_nanbox_f64())
+        } else {
+            object_get_to_json(receiver_ptr)
+        };
+        if let ToJson::Called(result) = looked_up {
             // The caller's `replacer` is the pre-lookup address; its root is live.
             match replacer_root.as_ref() {
                 Some(root) => root.with_const_ptr(|f: *const crate::ClosureHeader| {
@@ -240,7 +293,17 @@ unsafe fn stringify_members(
             _ => {
                 // EnumerableOwnProperties snapshots keys and descriptors before
                 // any value Get; this also validates ownKeys trap invariants.
-                let names = crate::proxy_hooks::proxy_enum_own_keys(receiver.get_nanbox_f64());
+                let names = if members == Members::View {
+                    let ptr = (receiver.get_nanbox_f64().to_bits() & POINTER_MASK) as *const u8;
+                    let names = if crate::buffer::is_non_indexed_buffer_view(ptr as usize) {
+                        crate::typedarray_props::named_keys(ptr as usize)
+                    } else {
+                        crate::object::js_object_keys_value(receiver.get_nanbox_f64())
+                    };
+                    f64::from_bits(make_pointer_bits(names as *const u8))
+                } else {
+                    crate::proxy_hooks::proxy_enum_own_keys(receiver.get_nanbox_f64())
+                };
                 let names = scope.root_nanbox_f64(names);
                 let arr =
                     (names.get_nanbox_f64().to_bits() & POINTER_MASK) as *const crate::ArrayHeader;
@@ -269,7 +332,7 @@ unsafe fn stringify_members(
             Members::Proxy => {
                 crate::proxy_hooks::proxy_get(receiver.get_nanbox_f64(), key.get_nanbox_f64())
             }
-            Members::Bag => crate::proxy::js_reflect_get(
+            Members::Bag | Members::View => crate::proxy::js_reflect_get(
                 receiver.get_nanbox_f64(),
                 key.get_nanbox_f64(),
                 receiver.get_nanbox_f64(),

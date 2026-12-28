@@ -64,10 +64,7 @@ pub(crate) const REGION_MARK: &str = "#region_";
 /// `PERRY_SPLIT=0` turns splitting off (keyed into the object cache through
 /// the HIR it changes, and listed in compile_env).
 fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_SPLIT").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_SPLIT")
 }
 
 fn env_usize(name: &str, default: usize) -> usize {
@@ -165,15 +162,9 @@ impl Limits {
             chunk_min: chunk_min_nodes(),
             closures: closure_regions_enabled(),
             interface_nodes: INTERFACE_NODES,
-            sink: !matches!(
-                std::env::var("PERRY_SPLIT_SINK").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            ),
+            sink: perry_hir::fact_flags::switch_on("PERRY_SPLIT_SINK"),
             max_regions: env_usize("PERRY_SPLIT_MAX_REGIONS", usize::MAX),
-            typed: !matches!(
-                std::env::var("PERRY_SPLIT_TYPED").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            ),
+            typed: perry_hir::fact_flags::switch_on("PERRY_SPLIT_TYPED"),
         }
     }
 }
@@ -268,6 +259,9 @@ fn frame_bound_expr(e: &Expr, facts: &ModuleFacts) -> Option<&'static str> {
         | Expr::PrivateLexicalBrandPush(_) => "class-environment",
         Expr::LinkGeneratorPrototype { .. }
         | Expr::CurrentStepClosure
+        | Expr::IterResultSet(..)
+        | Expr::IterResultGetValue
+        | Expr::IterResultGetDone
         | Expr::AsyncFirstCall { .. }
         | Expr::AsyncGenResume { .. } => "generator-frame",
         Expr::Closure {

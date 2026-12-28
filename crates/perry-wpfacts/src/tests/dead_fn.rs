@@ -26,16 +26,10 @@ fn hirs(mods: &[(&str, &str)]) -> Vec<(String, Module)> {
         .collect()
 }
 
-fn run(h: &[(String, Module)], unit: bool) -> ProgramFacts {
+fn run(h: &[(String, Module)]) -> ProgramFacts {
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
-    match unit {
-        true => crate::compute(&list, &cfg),
-        false => crate::compute(&list, &cfg),
-    }
+    let cfg = FactsConfig::default();
+    crate::compute(&list, &cfg)
 }
 
 const WARN: &str = "class A { constructor() { this.v = 1; } toJSON() { return this.w.z; } }
@@ -57,7 +51,7 @@ console.warn('%j', a);
 /// the body (the site is not in the facts).
 fn verdict_of(src: &str) -> crate::Verdict {
     let h = hirs(&[("a", src)]);
-    let pf = run(&h, false);
+    let pf = run(&h);
     let mi = pf
         .module_paths
         .iter()
@@ -465,7 +459,7 @@ fn dfn16_enhanced_spread_percent_j_runs() {
 // Beside it in the same module, `console.log("%j", c)` does reach C::toJSON.
 fn site_verdict(src: &str, key: &str) -> Option<crate::Verdict> {
     let h = hirs(&[("a", src)]);
-    let pf = run(&h, false);
+    let pf = run(&h);
     let mi = pf
         .module_paths
         .iter()

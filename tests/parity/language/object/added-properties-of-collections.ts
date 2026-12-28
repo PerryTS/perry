@@ -91,3 +91,11 @@ console.log("StringDecoder |", list());
 class Hidden { toJSON() { return undefined; } }
 const row = () => ({ first: new Hidden(), id: 1, last: new Hidden() });
 console.log("rows |", JSON.stringify([row(), row(), { first: new Hidden(), id: 2, last: { toJSON: () => 3 } }]), JSON.stringify([{ v: null }, { v: new Hidden() }, { v: { x: 1 } }]));
+// A typed array, an ArrayBuffer or a DataView with a toJSON of its own takes the same path: one read, and no member without a text.
+for (const make of [() => new Uint8Array([1, 2]), () => new Float64Array(1), () => new ArrayBuffer(2), () => new DataView(new ArrayBuffer(2))] as (() => any)[]) {
+  let reads = 0;
+  const view = (answer: any): any => { const v = make(); v.added = 1; Object.defineProperty(v, "toJSON", { configurable: true, get() { reads++; return answer; } }); return v; };
+  const none = view(() => undefined), text = view((key: string) => "key " + key), self = view(function (this: any) { return this; }), absent = view(undefined);
+  for (const run of [(v: any) => JSON.stringify(v), (v: any) => JSON.stringify(v, null, 1), (v: any) => JSON.stringify(v, (_, x) => x), (v: any) => JSON.stringify(v, ["a", "b", "added", "0"])])
+    console.log("view |", run({ a: none, b: text }), run([{ a: 1, b: 1 }, { a: none, b: text }]), run([none, text]), run({ a: self, b: absent }), run(self), run(absent), reads);
+}

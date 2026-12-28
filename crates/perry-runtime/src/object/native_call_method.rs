@@ -26,6 +26,7 @@ mod object_proto;
 mod own_slot;
 mod patched_proto;
 mod primitive_methods;
+pub(crate) mod promise_methods;
 mod proto_dispatch;
 mod string_methods;
 pub(crate) use collection_methods::install as install_collection_dispatch;
@@ -809,7 +810,7 @@ unsafe fn gc_pointer_and_type_from_value(value: f64) -> Option<(*const u8, u8)> 
         // Number (a denormal, or +0), not a raw pointer.
         return None;
     };
-    if ptr.is_null() || (ptr as usize) < crate::gc::GC_HEADER_SIZE + 0x1000 {
+    if !crate::value::addr_class::is_plausible_heap_addr(ptr as usize) {
         return None;
     }
     let addr = ptr as usize;
@@ -820,9 +821,6 @@ unsafe fn gc_pointer_and_type_from_value(value: f64) -> Option<(*const u8, u8)> 
     }
     if crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some() {
         return Some((ptr, crate::gc::GC_TYPE_TYPED_ARRAY));
-    }
-    if !is_valid_obj_ptr(ptr as *const u8) {
-        return None;
     }
     // #7850. Read the `GcHeader` first: it already records the kind that the side-registry
     // probes look for. `is_registered_symbol` in particular takes a process-global `Mutex` plus a
@@ -851,8 +849,7 @@ unsafe fn gc_pointer_and_type_from_value(value: f64) -> Option<(*const u8, u8)> 
     {
         return None;
     }
-    let gc_header = (ptr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-    let obj_type = (*gc_header).obj_type;
+    let obj_type = crate::value::addr_class::try_read_gc_header_known_plausible(addr)?.obj_type;
     let excluded = match obj_type {
         crate::gc::GC_TYPE_SET => crate::set::is_registered_set(addr),
         crate::gc::GC_TYPE_MAP => crate::map::is_registered_map(addr),
@@ -983,34 +980,38 @@ pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
 /// Uint8Array, Buffer, ArrayBuffer, DataView) whose [[Prototype]] is its own:
 /// recorded in its property bag (`prototype_chain::object_static_prototype`),
 /// so a view without a bag, or whose bag holds no link, is on its kind's
-/// default chain and answers `None` from one load. A `Get` that selects the
-/// runtime's builtin answers `None` too (`builtin_proto::redirect_call`): the
-/// by-name natives are that builtin's body.
+/// default chain. A typed array or Buffer on its default chain is answered
+/// here once that chain is written (`typed_array_chain::written`); a plain one
+/// never comes here with a written chain (`try_declared_chain_call`). `None`
+/// when the by-name natives are the selected builtin's body.
 ///
 /// # Safety
 /// `recv` is a NaN-boxed value; `args` reads the call's arguments from their
-/// roots (only when the view is relinked).
-unsafe fn relinked_byte_view_call(
+/// roots (only when the lookup is made).
+unsafe fn byte_view_member_call(
     recv: f64,
+    key: &class_holder::MethodKey<'_>,
     name: &str,
-    args: impl FnOnce() -> Vec<f64>,
+    args: impl Fn() -> Vec<f64>,
 ) -> Option<f64> {
     let v = crate::value::JSValue::from_bits(recv.to_bits());
     if !v.is_pointer() {
         return None;
     }
     let addr = v.as_pointer::<u8>() as usize;
-    if !crate::buffer::header::is_owned_byte_cell(addr) {
+    let cell_type = crate::buffer::header::byte_cell_type(addr)?;
+    // `try_declared_chain_call` has asked for a plain typed array.
+    if crate::buffer::store::bag(addr).is_null()
+        && cell_type & !crate::codegen_abi::BYTES_TYPE_VIEW != crate::gc::GC_TYPE_BUFFER
+    {
         return None;
     }
-    let bag = crate::buffer::store::bag(addr);
-    if bag.is_null()
-        || crate::buffer::store::bag_lacks_each(
-            bag,
-            [crate::buffer::store::PROTOTYPE_KEY.as_bytes()],
-        )
-        || !crate::buffer::store::bag_holds(bag, crate::buffer::store::PROTOTYPE_KEY.as_bytes())
-    {
+    use super::typed_array_chain::written;
+    let held = written::own_state(addr, name);
+    if let Some(result) = written::bagged_call(recv, addr, held, key, name, &args) {
+        return Some(result);
+    }
+    if !held.relinked {
         return None;
     }
     let args = args();
@@ -1213,9 +1214,9 @@ unsafe fn native_call_method_tower_keyed(
     // (`typed_array_chain::try_declared_chain_call`): as for the plain Buffer
     // above, no probe below claims such a receiver.
     if let (true, Some(name)) = (is_cell, key.text) {
-        if let Some(result) =
-            super::typed_array_chain::try_declared_chain_call(object, name, args_ptr, args_len)
-        {
+        if let Some(result) = super::typed_array_chain::try_declared_chain_call(
+            object, &key, name, args_ptr, args_len,
+        ) {
             return result;
         }
     }
@@ -1981,7 +1982,11 @@ unsafe fn native_call_method_tower_keyed(
     // user method and falls through to the native arms — dispatching it by
     // name again is how an earlier attempt recursed until the stack ran out.
     // A primitive has no own property to ask for.
-    if jsval().is_pointer() {
+    // Nor has a typed array or Buffer that holds nothing under the name, on a
+    // chain the program has not written (`written::view_state`).
+    use super::typed_array_chain::written::{ViewState, view_state};
+    let view = view_state(object(), method_name);
+    if jsval().is_pointer() && view != ViewState::Declared {
         if let Some(result) = crate::object::own_override::call_own_user_method(
             object,
             method_name,
@@ -1993,13 +1998,16 @@ unsafe fn native_call_method_tower_keyed(
         }
     }
 
-    // A typed array, Uint8Array or Buffer with a [[Prototype]] of its own (a
+    // A typed array or Buffer whose prototype chain the program has written, or
+    // a typed array, Uint8Array or Buffer with a [[Prototype]] of its own (a
     // subclass instance, `Reflect.construct(Uint16Array, args, F)`'s
     // `F.prototype` (OrdinaryCreateFromConstructor), a relinked view) does
     // not read its kind's builtins, and the kind dispatchers below answer by
     // NAME: the call is `Call(Get(recv, name), recv, args)`.
-    if let Some(result) = relinked_byte_view_call(object(), method_name, refreshed_args) {
-        return result;
+    if view == ViewState::Ask {
+        if let Some(result) = byte_view_member_call(object(), &key, method_name, refreshed_args) {
+            return result;
+        }
     }
 
     // (The Object.prototype names of a Promise, an Error, a typed array and a

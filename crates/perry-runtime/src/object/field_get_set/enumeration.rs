@@ -1,6 +1,7 @@
 //! keys/values/entries + for-in enumeration.
 //! Pure relocation out of field_get_set.rs (issue #1103 split).
 
+use super::super::string_wrapper::{Enumeration, enumerate_function, enumerate_primitive};
 use super::*;
 
 #[path = "for_in_proxy.rs"]
@@ -242,7 +243,12 @@ pub extern "C" fn js_object_keys_value(value: f64) -> *mut ArrayHeader {
             };
         }
         if crate::closure::is_closure_ptr(ptr) {
-            return js_closure_dynamic_keys(ptr);
+            return unsafe {
+                enumerate_function(
+                    crate::value::js_nanbox_pointer(ptr as i64),
+                    Enumeration::Keys,
+                )
+            };
         }
         // Date / RegExp / Error exotic instances: enumerable own expando
         // keys from the side tables (the cell is not an `ObjectHeader`).
@@ -682,156 +688,6 @@ fn build_shadow_set(
     }
 }
 
-fn closure_dynamic_enumerable_props(ptr: usize) -> Vec<(String, f64)> {
-    let mut props: Vec<(String, f64)> = Vec::new();
-
-    // Built-in function properties `length` and `name` are non-enumerable by
-    // default. If the caller redefined them via `Object.defineProperty` with
-    // `enumerable: true`, include them here BEFORE user-added dynamic props
-    // so their relative order matches the spec insertion order (built-ins
-    // precede dynamically-added own properties).
-    for builtin_key in &["length", "name"] {
-        if crate::closure::closure_is_key_deleted(ptr, builtin_key) {
-            continue;
-        }
-        // Only include if the side table explicitly marks them enumerable.
-        // Default (no entry in descriptor side table) = non-enumerable for
-        // built-in function properties.
-        if !get_property_attrs(ptr, builtin_key)
-            .map(|attrs| attrs.enumerable())
-            .unwrap_or(false)
-        {
-            continue;
-        }
-        // Value: prefer a side-table override written by defineProperty, then
-        // fall back to the built-in computed value so Object.keys / entries
-        // returns the right thing even when defineProperty only changed attrs.
-        // Use `closure_has_own_dynamic_prop` to distinguish "has an explicit
-        // dynamic value (possibly undefined)" from "no override" — using
-        // `closure_get_dynamic_prop` as a sentinel conflates both cases and
-        // also invokes getters, which is wrong for the keys-only path.
-        let value = if crate::closure::closure_has_own_dynamic_prop(ptr, builtin_key) {
-            f64::from_bits(crate::closure::closure_get_dynamic_prop(ptr, builtin_key).to_bits())
-        } else if *builtin_key == "length" {
-            let closure_value = crate::value::js_nanbox_pointer(ptr as i64);
-            let len = unsafe {
-                super::super::native_module::bound_native_callable_value_arity(closure_value)
-            }
-            .map(|a| a as f64)
-            .or_else(|| super::super::native_module::builtin_closure_length(ptr).map(|l| l as f64))
-            .or_else(|| {
-                crate::closure::closure_length(ptr as *const crate::closure::ClosureHeader)
-                    .map(|l| l as f64)
-            })
-            .unwrap_or(0.0);
-            len
-        } else {
-            // "name"
-            let fname = unsafe {
-                crate::builtins::function_name_for_closure(
-                    ptr as *const crate::closure::ClosureHeader,
-                )
-            }
-            .unwrap_or_default();
-            let s = crate::string::js_string_from_bytes(fname.as_ptr(), fname.len() as u32);
-            f64::from_bits(JSValue::string_ptr(s).bits())
-        };
-        props.push((builtin_key.to_string(), value));
-    }
-
-    // User-added dynamic props (skip "length"/"name" — handled above so we
-    // don't double-count if defineProperty also wrote a value to dynamic props).
-    let user_props = crate::closure::closure_dynamic_props_snapshot(ptr)
-        .into_iter()
-        .filter(|(name, _)| {
-            if matches!(name.as_str(), "length" | "name") {
-                return false;
-            }
-            get_property_attrs(ptr, name)
-                .map(|attrs| attrs.enumerable())
-                .unwrap_or(true)
-        })
-        .collect::<Vec<_>>();
-    props.extend(user_props);
-
-    for name in super::super::accessor_descriptor_keys_for_obj(ptr) {
-        if props.iter().any(|(existing, _)| existing == &name) {
-            continue;
-        }
-        if crate::closure::closure_is_key_deleted(ptr, &name) {
-            continue;
-        }
-        if matches!(name.as_str(), "length" | "name") {
-            continue;
-        }
-        if get_property_attrs(ptr, &name)
-            .map(|attrs| attrs.enumerable())
-            .unwrap_or(false)
-        {
-            let value = crate::closure::closure_get_dynamic_prop(ptr, &name);
-            props.push((name, value));
-        }
-    }
-    props
-}
-
-fn js_closure_dynamic_keys(ptr: usize) -> *mut ArrayHeader {
-    let props = closure_dynamic_enumerable_props(ptr);
-    let arr = crate::array::js_array_alloc(props.len() as u32);
-    let mut out = arr;
-    for (name, _) in props {
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        out = crate::array::js_array_push(out, JSValue::string_ptr(key));
-    }
-    out
-}
-
-fn js_closure_dynamic_values(ptr: usize) -> *mut ArrayHeader {
-    let props = closure_dynamic_enumerable_props(ptr);
-    let arr = crate::array::js_array_alloc(props.len() as u32);
-    let mut out = arr;
-    for (_, value) in props {
-        out = crate::array::js_array_push(out, JSValue::from_bits(value.to_bits()));
-    }
-    out
-}
-
-fn js_closure_dynamic_entries(ptr: usize) -> *mut ArrayHeader {
-    let props = closure_dynamic_enumerable_props(ptr);
-    let arr = crate::array::js_array_alloc(props.len() as u32);
-    let mut out = arr;
-    for (name, value) in props {
-        let pair = crate::array::js_array_alloc(2);
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        let pair = crate::array::js_array_push(pair, JSValue::string_ptr(key));
-        let pair = crate::array::js_array_push(pair, JSValue::from_bits(value.to_bits()));
-        out = crate::array::js_array_push(out, JSValue::array_ptr(pair));
-    }
-    out
-}
-
-/// Iterate a string value's characters, invoking `emit(index, char_str_value)`
-/// for each. Returns the character count, or `None` if the value isn't a
-/// valid string. Shared by `Object.values`/`Object.entries` on string args.
-fn for_each_string_char<F: FnMut(u32, f64)>(value: f64, mut emit: F) -> Option<u32> {
-    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    let (ptr, blen) = crate::string::str_bytes_from_jsvalue(value, &mut scratch)?;
-    if ptr.is_null() {
-        return Some(0);
-    }
-    let bytes = unsafe { std::slice::from_raw_parts(ptr, blen as usize) };
-    let s = std::str::from_utf8(bytes).ok()?;
-    let mut i = 0u32;
-    for ch in s.chars() {
-        let mut buf = [0u8; 4];
-        let cs = ch.encode_utf8(&mut buf);
-        let k = crate::string::js_string_from_bytes(cs.as_ptr(), cs.len() as u32);
-        emit(i, f64::from_bits(JSValue::string_ptr(k).bits()));
-        i += 1;
-    }
-    Some(i)
-}
-
 /// `Object.values` / `Object.entries` over a revocable Proxy: enumerate the
 /// own keys through the `ownKeys` trap (same source `Object.keys` uses), then
 /// read each value back through the `get` trap. Without this the proxy id — a
@@ -874,14 +730,9 @@ unsafe fn proxy_values_or_entries(value: f64, want_pairs: bool) -> *mut ArrayHea
         if desc.to_bits() == crate::value::TAG_UNDEFINED {
             continue;
         }
-        let desc_ptr = (desc.to_bits() & crate::value::POINTER_MASK) as *const ObjectHeader;
-        if desc_ptr.is_null() {
-            continue;
-        }
-        let ek = crate::string::js_string_from_bytes(b"enumerable".as_ptr(), 10);
-        if crate::value::js_is_truthy(crate::object::js_object_get_field_by_name_f64(desc_ptr, ek))
-            == 0
-        {
+        let enumerable =
+            crate::object::property_ops::reflect::descriptor_bool_field(desc, b"enumerable");
+        if enumerable != Some(true) {
             continue;
         }
         let val = crate::proxy_hooks::proxy_get(recv_h.get_nanbox_f64(), key_h.get_nanbox_f64());
@@ -935,16 +786,7 @@ pub extern "C" fn js_object_values_value(value: f64) -> *mut ArrayHeader {
         super::super::has_own_helpers::throw_to_object_nullish_type_error();
     }
     if jv.is_any_string() {
-        let arr = crate::array::js_array_alloc(1);
-        let mut out = arr;
-        if for_each_string_char(value, |_, ch| {
-            out = crate::array::js_array_push(out, JSValue::from_bits(ch.to_bits()));
-        })
-        .is_none()
-        {
-            return crate::array::js_array_alloc(0);
-        }
-        return out;
+        return enumerate_primitive(value, Enumeration::Values);
     }
     if let Some(addr) = crate::typedarray_props::typed_array_addr_from_value(value) {
         return unsafe {
@@ -970,7 +812,7 @@ pub extern "C" fn js_object_values_value(value: f64) -> *mut ArrayHeader {
             };
         }
         if crate::closure::is_closure_ptr(ptr) {
-            return js_closure_dynamic_values(ptr);
+            return unsafe { enumerate_function(value, Enumeration::Values) };
         }
         // Date / RegExp / Error exotic instances: the side-table expandos
         // `Object.keys` lists (the cell is not an `ObjectHeader`).
@@ -1163,21 +1005,7 @@ pub extern "C" fn js_object_entries_value(value: f64) -> *mut ArrayHeader {
         super::super::has_own_helpers::throw_to_object_nullish_type_error();
     }
     if jv.is_any_string() {
-        let outer = crate::array::js_array_alloc(1);
-        let mut out = outer;
-        if for_each_string_char(value, |idx, ch| {
-            let pair = crate::array::js_array_alloc(2);
-            let idx_s = idx.to_string();
-            let idx_key = crate::string::js_string_from_bytes(idx_s.as_ptr(), idx_s.len() as u32);
-            let p = crate::array::js_array_push(pair, JSValue::string_ptr(idx_key));
-            let p = crate::array::js_array_push(p, JSValue::from_bits(ch.to_bits()));
-            out = crate::array::js_array_push(out, JSValue::array_ptr(p));
-        })
-        .is_none()
-        {
-            return crate::array::js_array_alloc(0);
-        }
-        return out;
+        return enumerate_primitive(value, Enumeration::Entries);
     }
     if let Some(addr) = crate::typedarray_props::typed_array_addr_from_value(value) {
         return unsafe {
@@ -1201,7 +1029,7 @@ pub extern "C" fn js_object_entries_value(value: f64) -> *mut ArrayHeader {
             };
         }
         if crate::closure::is_closure_ptr(ptr) {
-            return js_closure_dynamic_entries(ptr);
+            return unsafe { enumerate_function(value, Enumeration::Entries) };
         }
         if super::super::exotic_expando::exotic_expando_kind(ptr).is_some() {
             return own_values_or_entries(value, HandleEnum::Entries);

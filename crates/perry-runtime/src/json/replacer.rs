@@ -108,8 +108,14 @@ fn ptr_derefable(ptr: usize) -> bool {
     high_bits_ok && ptr >= 0x10000 && (ptr & 0x7) == 0
 }
 
+/// A typed array, Buffer, ArrayBuffer or DataView.
+#[inline]
+pub(super) fn is_buffer_family(ptr: *const u8) -> bool {
+    crate::buffer::header::is_owned_byte_cell(ptr as usize)
+}
+
 unsafe fn apply_to_json(value: f64) -> f64 {
-    match apply_to_json_lookup(value) {
+    match apply_to_json_lookup(value, true) {
         ToJson::Called(result) | ToJson::Absent(result) => result,
     }
 }
@@ -117,17 +123,20 @@ unsafe fn apply_to_json(value: f64) -> f64 {
 /// [`apply_to_json`] that tells whether a `toJSON` ran. `Absent` carries the
 /// value as the lookup left it (a getter-valued `toJSON` can have moved it):
 /// the caller serializes that one, never the `value` it passed in.
+///
+/// Without a replacer, the writers of a view's bytes know its inherited
+/// `toJSON`, so a view is asked only when it has properties of its own.
 #[inline(always)]
-unsafe fn apply_to_json_lookup(value: f64) -> ToJson<f64> {
+unsafe fn apply_to_json_lookup(value: f64, has_replacer: bool) -> ToJson<f64> {
     let bits = value.to_bits();
     // Step 2 is for an object or a BigInt.
     if !crate::value::is_reference_bits(bits) && bits & 0xFFFF_0000_0000_0000 != BIGINT_TAG {
         return ToJson::Absent(value);
     }
-    reference_or_bigint_to_json(value)
+    reference_or_bigint_to_json(value, has_replacer)
 }
 
-unsafe fn reference_or_bigint_to_json(value: f64) -> ToJson<f64> {
+unsafe fn reference_or_bigint_to_json(value: f64, has_replacer: bool) -> ToJson<f64> {
     if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
         return super::stringify_proxy::to_json(value);
     }
@@ -162,6 +171,11 @@ unsafe fn reference_or_bigint_to_json(value: f64) -> ToJson<f64> {
         // its own walk, as a proxy's is.
         kind if super::stringify_proxy::keeps_properties_in_bag(kind) => {
             super::stringify_proxy::bagged_to_json(value, ptr)
+        }
+        _ if is_buffer_family(ptr)
+            && (has_replacer || super::stringify_proxy::view_has_own_names(ptr)) =>
+        {
+            super::stringify_proxy::to_json(value)
         }
         _ => ToJson::Absent(value),
     }
@@ -275,6 +289,18 @@ pub(super) unsafe fn dispatch_pointer_with_replacer(
     // tag read doesn't deref unrelated memory (issue #639 pattern). This
     // dispatch serves both compact (indent == "") and pretty replacer walks,
     // so pick the matching buffer serializer.
+    if is_buffer_family(ptr)
+        && super::stringify_proxy::try_stringify_view(
+            ptr,
+            buf,
+            indent,
+            depth,
+            super::stringify_proxy::Replacer::Function(replacer),
+            true,
+        )
+    {
+        return;
+    }
     if crate::buffer::is_registered_buffer(ptr as usize) {
         if indent.is_empty() {
             stringify_buffer(ptr, buf);
@@ -944,6 +970,18 @@ pub(crate) unsafe fn stringify_value_pretty(
         // internals as a `keys_array` and segfault. Buffers (no GcHeader, so
         // checked first) pretty-print their `{type,data}` / index form; Map/
         // Set/Error serialize as "{}" in Node (no enumerable own props).
+        if is_buffer_family(ptr)
+            && super::stringify_proxy::try_stringify_view(
+                ptr,
+                buf,
+                indent,
+                depth,
+                super::stringify_proxy::Replacer::None,
+                false,
+            )
+        {
+            return;
+        }
         if crate::buffer::is_registered_buffer(ptr as usize) {
             stringify_buffer_pretty(ptr, buf, indent, depth);
             return;
@@ -1242,7 +1280,7 @@ pub(crate) unsafe fn stringify_object_pretty(
         // SerializeJSONProperty step 2 runs here, before the key is written:
         // a member whose `toJSON(key)` result has no JSON text is omitted.
         set_to_json_key_value(key_h.get_nanbox_f64());
-        let field_val = match apply_to_json_lookup(field_val) {
+        let field_val = match apply_to_json_lookup(field_val, true) {
             ToJson::Called(v) | ToJson::Absent(v) => v,
         };
         if !serializable_member(field_val) {
@@ -1465,7 +1503,7 @@ pub(crate) unsafe fn stringify_array_pretty(
             // A BigInt's `toJSON` comes from its prototype; an object's runs
             // inside the serializer.
             let elem = if elem_bits & 0xFFFF_0000_0000_0000 == BIGINT_TAG {
-                match apply_to_json_lookup(elem) {
+                match apply_to_json_lookup(elem, true) {
                     ToJson::Called(result) => {
                         arm_to_json_result_guard(result);
                         result
@@ -1836,7 +1874,8 @@ pub unsafe extern "C" fn js_json_stringify_full(
         // The root's `toJSON` key is the empty String; it is only ever read
         // back as bytes, so no string needs to be allocated to carry it.
         reset_to_json_key();
-        let value_after_to_json = apply_to_json(value_root.get_nanbox_f64());
+        let (ToJson::Called(value_after_to_json) | ToJson::Absent(value_after_to_json)) =
+            apply_to_json_lookup(value_root.get_nanbox_f64(), false);
         let after_bits = value_after_to_json.to_bits();
         // The root as the lookup left it (a getter-valued `toJSON` can have
         // moved it): "toJSON substituted a value" compares against this.

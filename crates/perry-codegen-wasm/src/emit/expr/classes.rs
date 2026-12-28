@@ -619,10 +619,11 @@ impl<'a> FuncEmitCtx<'a> {
                 self.emit_super_method_call(func, key, receiver, args);
             }
             // A class declared in a function body: each evaluation, the first included,
-            // is its own constructor with its own captures. One with computed member
-            // names or static initializers is built by `class_eval.rs`.
+            // is its own constructor. A self-binding must exist before its captures
+            // are read, so it takes the staged path in `class_eval.rs`.
             Expr::ClassExprFresh {
                 template,
+                evaluation_owner: None,
                 named_statics,
                 computed_keys,
                 computed_statics,
@@ -636,8 +637,6 @@ impl<'a> FuncEmitCtx<'a> {
                 && static_init_order.is_empty()
                 && definition_steps.is_empty() =>
             {
-                // The surrounding HIR assigns the self-binding (`evaluation_owner`), and
-                // the capture refresh after it republishes captures read before then.
                 let outer = std::mem::replace(&mut self.tdz_suppressed, true);
                 let ctor_slot = self.class_ctor_slot(template);
                 let caps = Expr::Array(captured_args.clone(), None);

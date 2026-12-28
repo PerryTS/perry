@@ -518,16 +518,6 @@ pub(crate) fn index_operand_across(arr: *const ArrayHeader, v: f64) -> (f64, *co
     operand_across_slow(arr, v, crate::builtins::js_number_coerce)
 }
 
-/// [`index_operand_across`] for a `length` operand, whose ToNumber throws
-/// for a BigInt or a Symbol.
-#[inline]
-pub(crate) fn length_operand_across(arr: *const ArrayHeader, v: f64) -> (f64, *const ArrayHeader) {
-    if (v.to_bits() & 0x7FFF_0000_0000_0000) < 0x7FF9_0000_0000_0000 {
-        return (v, arr);
-    }
-    operand_across_slow(arr, v, crate::builtins::js_number_coerce)
-}
-
 #[inline(never)]
 fn operand_across_slow(
     arr: *const ArrayHeader,

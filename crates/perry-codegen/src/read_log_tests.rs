@@ -784,7 +784,9 @@ fn a_question_about_a_site_follows_the_site() {
 /// question holds only while no node of the module moved.
 #[test]
 fn a_question_about_no_site_holds_while_no_code_moved() {
-    let base = with_facts(|f| drop(f.ta_elements.insert(700, 1)));
+    let base = with_facts(|f| {
+        f.ta_elements.insert(700, 1);
+    });
     let facts = &base.program_facts.elision;
     let reads = told_at(&reads_at(&[200]).1, || {
         assert!(facts.ta_elements.get(&700).is_some());

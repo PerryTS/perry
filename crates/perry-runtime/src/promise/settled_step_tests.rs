@@ -97,29 +97,105 @@ fn settled_step_publishes_pointer_payload_after_existing_fifo_job() {
 }
 
 #[test]
-fn settled_step_refuses_first_call_and_different_activation_owner() {
+fn settled_step_gives_a_first_call_and_another_activation_a_new_result() {
     fixture(|step, next, inner| {
-        INLINE_TRAP.with(|slot| {
-            let mut trap = slot.get();
-            trap.trap_next = std::ptr::null_mut();
-            slot.set(trap);
+        let results = [
+            (std::ptr::null_mut(), step as usize),
+            (
+                next,
+                crate::closure::js_closure_alloc(crate::fn_info!(resume, 2), 0) as usize,
+            ),
+        ]
+        .map(|(trap_next, current_step)| {
+            INLINE_TRAP.with(|slot| {
+                slot.set(InlineTrap {
+                    trap_next,
+                    current_step,
+                    box_activation: std::ptr::null_mut(),
+                })
+            });
+            try_enqueue(boxed(inner), step).expect("queued with a result of its own")
         });
-        assert!(
-            try_enqueue(boxed(inner), step).is_none(),
-            "first call needs its own result promise"
-        );
-        let other = crate::closure::js_closure_alloc(crate::fn_info!(resume, 2), 0);
-        INLINE_TRAP.with(|slot| {
-            let mut trap = slot.get();
-            trap.trap_next = next;
-            trap.current_step = other as usize;
-            slot.set(trap);
+        assert!(!results.contains(&next) && results[0] != results[1]);
+        TASK_QUEUE.with(|queue| {
+            for (task, result) in queue.borrow().iter().zip(results) {
+                assert!(matches!(task, Task::AsyncStep(s, v, n, false, ..)
+                    if *s == step && *v == 19.0 && *n == result));
+            }
+            assert_eq!(queue.borrow().len(), 2);
         });
-        assert!(
-            try_enqueue(boxed(inner), step).is_none(),
-            "same code does not prove same activation"
-        );
     });
+}
+
+/// `try_suspend_plain` then `try_fulfil_plain` on a pending promise that
+/// `prepare` changed first: whether each took its road.
+fn plain_road(prepare: impl FnOnce(*mut Promise) + Send + 'static) -> (bool, bool) {
+    let taken = std::sync::Arc::new(std::sync::Mutex::new((false, false)));
+    let out = taken.clone();
+    fixture(move |step, next, _| unsafe {
+        let awaited = js_promise_new();
+        prepare(awaited);
+        let before = ((*awaited).on_fulfilled, (*awaited).value.to_bits());
+        let suspended = await_reaction::try_suspend_plain(boxed(awaited), step);
+        if suspended.is_none() {
+            assert_eq!(
+                before,
+                ((*awaited).on_fulfilled, (*awaited).value.to_bits())
+            );
+        } else {
+            assert_eq!(suspended, Some(next));
+            assert_eq!(((*awaited).on_fulfilled, (*awaited).next), (step, next));
+        }
+        let fulfilled = await_reaction::try_fulfil_plain(awaited, 7.0);
+        if fulfilled {
+            assert_eq!((*awaited).value, 7.0);
+            assert!((*awaited).on_fulfilled.is_null() && (*awaited).on_rejected.is_null());
+            assert!(
+                (*awaited).next.is_null(),
+                "a settled promise keeps no call alive"
+            );
+            TASK_QUEUE.with(|queue| {
+                assert!(matches!(queue.borrow_mut().pop_front(),
+                    Some(Task::AsyncStep(s, v, n, false, ..))
+                        if s == step && v == 7.0 && n == next));
+                assert!(queue.borrow().is_empty());
+            });
+        }
+        *out.lock().unwrap() = (suspended.is_some(), fulfilled);
+    });
+    let taken = *taken.lock().unwrap();
+    taken
+}
+
+#[test]
+fn a_plain_pending_promise_takes_both_direct_roads() {
+    assert_eq!(plain_road(|_| {}), (true, true));
+}
+
+#[test]
+fn an_observed_or_changed_promise_takes_neither_direct_road() {
+    let settled = plain_road(|p| unsafe { (*p).state = PromiseState::Rejected });
+    assert_eq!(settled, (false, false));
+    let reacted = plain_road(|p| {
+        js_promise_then(p, std::ptr::null(), std::ptr::null());
+    });
+    assert_eq!(reacted, (false, false));
+    let prototype = plain_road(|p| {
+        let proto = crate::object::js_object_alloc(0, 0);
+        crate::object::js_object_set_prototype_of(boxed(p), boxed(proto));
+        assert!(unsafe { !(*p).meta.is_null() });
+    });
+    assert_eq!(prototype, (false, false));
+}
+
+#[test]
+fn a_context_entry_keeps_the_await_on_the_recording_road() {
+    let storage = plain_road(|_| {
+        let storage = crate::async_context::AsyncLocalStoragePayload::default();
+        crate::async_context::set_store(storage.token(), 33.0);
+        std::mem::forget(storage);
+    });
+    assert_eq!(storage, (false, false));
 }
 
 #[test]

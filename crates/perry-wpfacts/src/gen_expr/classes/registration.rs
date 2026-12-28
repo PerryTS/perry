@@ -16,9 +16,7 @@ impl<'a> Gen<'a> {
                 let p = self.expr(fx, parent_expr);
                 let publish = |g: &mut Self| {
                     let tm = g.resolve_class_name(mi, class_name);
-                    if !g.parent_to_cell(mi, class_name, tm, p) {
-                        g.feed_parent(p, tm, "E11 dynamic class parent");
-                    }
+                    g.feed_parent(p, tm, "E11 dynamic class parent");
                 };
                 #[cfg(test)]
                 self.packet_class_effect(

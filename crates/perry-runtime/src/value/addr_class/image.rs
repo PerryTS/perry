@@ -83,14 +83,16 @@ pub(super) unsafe fn header(addr: usize) -> Option<std::ptr::NonNull<GcHeader>> 
     use crate::string::StringHeader;
     let header_addr = addr.checked_sub(GC_HEADER_SIZE)?;
     let (start, end) = bounds();
-    // Runtime images are not in the section on wasm; they own exact ranges
-    // registered at startup. Program literals are in it, so the section
-    // bounds are exact for them as on every other target.
+    // Program literals are in the section on wasm too. The runtime's own
+    // images are ordinary static data there, so an address outside the section
+    // must also carry the hash of its text (checked at the end).
     #[cfg(target_family = "wasm")]
-    let (start, end) = if (start..end).contains(&header_addr) {
+    let in_section = (start..end).contains(&header_addr);
+    #[cfg(target_family = "wasm")]
+    let (start, end) = if in_section {
         (start, end)
     } else {
-        crate::wasm_image::bounds(header_addr)?
+        static_data()
     };
     let data = addr.checked_add(std::mem::size_of::<StringHeader>())?;
     if header_addr < start || data >= end || addr % 8 != 0 {
@@ -117,5 +119,28 @@ pub(super) unsafe fn header(addr: usize) -> Option<std::ptr::NonNull<GcHeader>> 
     {
         return None;
     }
+    #[cfg(target_family = "wasm")]
+    if !in_section {
+        let text = std::slice::from_raw_parts(data as *const u8, string.byte_len as usize);
+        if crate::string::property_atom_hash(string)
+            != crate::object::runtime_layouts::atom_hash(text)
+        {
+            return None;
+        }
+    }
     std::ptr::NonNull::new(header_addr as *mut GcHeader)
+}
+
+/// The module's static data. All of it is readable, so a candidate in it can
+/// be read before it is proven an image.
+#[cfg(target_family = "wasm")]
+fn static_data() -> (usize, usize) {
+    unsafe extern "C" {
+        static __global_base: u8;
+        static __data_end: u8;
+    }
+    (
+        std::ptr::addr_of!(__global_base) as usize,
+        std::ptr::addr_of!(__data_end) as usize,
+    )
 }

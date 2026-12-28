@@ -34,9 +34,10 @@ use std::fmt::Write as FmtWrite;
 /// the #6009 fast path (its own walk skips the `toJSON` probe when
 /// `class_id == 0`), so this adds no probe there.
 ///
-/// The kind of the cell decides: a native id has none, and buffers, typed arrays,
-/// Dates and Temporal cells have their own, without a lookup here. A boxed
-/// primitive is a real object but must serialize as its primitive (see
+/// The kind of the cell decides: a native id has none, and Dates and Temporal
+/// cells have their own, without a lookup here. The writers of a view's bytes
+/// know its inherited `toJSON`, so it is asked only with properties of its own.
+/// A boxed primitive is a real object but must serialize as its primitive (see
 /// `stringify_value_depth`), so it is left to the normal dispatch.
 /// The pending `toJSON` key must already be recorded.
 unsafe fn member_to_json(value: f64) -> ToJson<f64> {
@@ -78,6 +79,11 @@ unsafe fn member_to_json(value: f64) -> ToJson<f64> {
         },
         kind if super::stringify_proxy::keeps_properties_in_bag(kind) => {
             super::stringify_proxy::bagged_to_json(value, ptr)
+        }
+        _ if super::replacer::is_buffer_family(ptr)
+            && super::stringify_proxy::view_has_own_names(ptr) =>
+        {
+            super::stringify_proxy::to_json(value)
         }
         _ => ToJson::Absent(value),
     }
@@ -577,7 +583,7 @@ pub(super) unsafe fn stringify_object_walk(
     }
     let ptr = if to_json_possible && !to_json_resolved {
         *global_proof = false;
-        match object_get_to_json(obj_handle.get_raw_const_ptr::<u8>()) {
+        match obj_handle.with_const_ptr(|p| object_get_to_json(p)) {
             ToJson::Called(to_json_val) => {
                 if depth > MAX_FAST_DEPTH {
                     STRINGIFY_STACK.with(|s| s.borrow_mut().pop());

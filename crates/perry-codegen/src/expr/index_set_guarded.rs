@@ -59,7 +59,7 @@ use crate::types::{DOUBLE, I1, I8, I16, I32, I64};
 
 use super::index_get::guarded_array::{
     ARRAY_STORE_GUARD_EXPECT_I32, ARRAY_STORE_GUARD_MASK_I32, HEAP_POINTER_BAND_BASE_I64,
-    HEAP_POINTER_STORE_BAND_SPAN_I64, emit_array_guard_word,
+    emit_array_guard_word, heap_pointer_store_band_span_i64,
 };
 use super::write_barrier::{
     emit_layout_note_slot_aware_on_block, emit_layout_pointer_bearing_check,
@@ -192,12 +192,7 @@ pub(super) fn emit_array_store_kind_value(
 /// number-over-number arm (module docs).
 pub(crate) fn number_arm_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_NUMBER_STORE_ARM").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_NUMBER_STORE_ARM"))
 }
 
 /// `PERRY_STORE_ARM_DIAG=1`: one stderr line per guarded store that gets the
@@ -414,12 +409,13 @@ pub(super) fn emit_guarded_inbounds_array_store_keyed(
     // ONE header word is the structural guard (DESIGN arrayread §3): the
     // read's mask plus the integrity bits. The receiver is a heap pointer iff
     // its box, less `POINTER_TAG << 48 | 1 MiB`, lands in the band below
-    // 2^47 - 1 MiB (`is_valid_obj_ptr`'s ceiling, #7396); the handle is then that offset plus 1 MiB.
+    // the target's `is_valid_obj_ptr` ceiling (#7396); the handle is then that offset plus the floor.
     let band_offset = {
+        let store_span = heap_pointer_store_band_span_i64(ctx.target_triple);
         let blk = ctx.block();
         let arr_bits = blk.bitcast_double_to_i64(arr_box);
         let band_offset = blk.sub(I64, &arr_bits, HEAP_POINTER_BAND_BASE_I64);
-        let in_band = blk.icmp_ult(I64, &band_offset, HEAP_POINTER_STORE_BAND_SPAN_I64);
+        let in_band = blk.icmp_ult(I64, &band_offset, &store_span);
         blk.cond_br(&in_band, &deref_label, &slow_label);
         band_offset
     };

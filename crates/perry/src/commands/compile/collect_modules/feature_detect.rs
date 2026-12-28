@@ -386,12 +386,23 @@ fn module_features(
         "SetNew",
         "WeakMap",
         "WeakSet",
+        "WeakRef",
+        "FinalizationRegistry",
         "MapGroupBy",
         "\"Map\"",
         "\"Set\"",
     ]
     .iter()
     .any(|name| hir_debug.contains(name));
+    // A direct `Object.keys(x)` lowers to its own operation. The function
+    // itself is read from the global, or from an object's `constructor`.
+    found.uses_object_statics |= names_outside_patched_guard(&hir_debug, "Object")
+        // Every class declares a function whose `name` is "constructor".
+        || hir_debug
+            .match_indices("\"constructor\"")
+            .any(|(at, _)| !hir_debug[..at].ends_with(" name: "))
+        || hir_debug.contains("ObjectGetPrototypeOf")
+        || hir_debug.contains("OwnPropertyDescriptor");
     let loads_module = |modules: &[&str]| {
         hir_module.imports.iter().any(|import| {
             !import.type_only
@@ -430,6 +441,8 @@ fn module_features(
             "Buffer",
             "TextEncoder",
             "NativeMemory",
+            // `memory.buffer` is an ArrayBuffer.
+            "WebAssembly",
             "ProcessStdin",
             // The embedded-file read of `perry` returns a Buffer.
             "readEmbedded",
@@ -1219,7 +1232,7 @@ fn module_features(
         {
             found.uses_dgram = true;
         }
-        // child_process the same way: its stdio pipes are net sockets.
+        // Cluster forks child processes whose stdio pipes need net sockets.
         let imports_child_process_or_create_require = hir_module.imports.iter().any(|import| {
             if import.type_only || import.runtime_erased {
                 return false;
@@ -1228,7 +1241,7 @@ fn module_features(
                 .source
                 .strip_prefix("node:")
                 .unwrap_or(&import.source);
-            bare == "child_process"
+            matches!(bare, "child_process" | "cluster")
                 || (bare == "module"
                     && import.specifiers.iter().any(|specifier| {
                         matches!(
@@ -1241,6 +1254,8 @@ fn module_features(
         if imports_child_process_or_create_require
             || hir_debug.contains("module: \"child_process\"")
             || hir_debug.contains("NativeModuleRef(\"child_process\")")
+            || hir_debug.contains("module: \"cluster\"")
+            || hir_debug.contains("NativeModuleRef(\"cluster\")")
         {
             found.uses_child_process = true;
         }
@@ -1289,3 +1304,45 @@ fn module_features(
 
 #[cfg(test)]
 mod tests;
+
+/// Whether `debug` names `name` other than in the arm a direct `name.member()`
+/// takes when the program has replaced a member of `name`. That arm needs a
+/// write to `name`, and the write names it outside the guard.
+fn names_outside_patched_guard(debug: &str, name: &str) -> bool {
+    let guard = format!("NamespacePatched(\"{name}\"), then_expr: ");
+    let quoted = format!("\"{name}\"");
+    let mut rest = debug;
+    while let Some(at) = rest.find(&guard) {
+        if rest[..at].contains(&quoted) {
+            return true;
+        }
+        rest = &rest[at + guard.len()..];
+        rest = &rest[debug_value_len(rest)..];
+    }
+    rest.contains(&quoted)
+}
+
+/// The length of the `Debug` value `text` starts with, up to the `,` or the
+/// closing bracket that ends it.
+fn debug_value_len(text: &str) -> usize {
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    for (at, byte) in text.bytes().enumerate() {
+        if in_string {
+            match byte {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' | b',' if depth == 0 => return at,
+            b')' | b']' | b'}' => depth -= 1,
+            _ => {}
+        }
+    }
+    text.len()
+}

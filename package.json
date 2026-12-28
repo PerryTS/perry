@@ -24,6 +24,7 @@
   "devDependencies": {
     "@socketsecurity/sdk": "4.1.4",
     "agent-base": "9.0.0",
+    "argon2": "0.45.3",
     "bcrypt": "6.0.0",
     "better-sqlite3": "13.2.0",
     "cheerio": "1.2.0",

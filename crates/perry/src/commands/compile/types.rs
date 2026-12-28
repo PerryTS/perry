@@ -963,6 +963,8 @@ pub struct CompilationContext {
     pub(crate) uses_string_methods: bool,
     /// The source names a `Map`, `Set` or weak collection.
     pub(crate) uses_collections: bool,
+    /// `Object` can be reached as a value, so its statics can be read from it.
+    pub(crate) uses_object_statics: bool,
     /// `new URL("<script>", import.meta.url)` targets not yet accepted.
     pub(crate) worker_url_candidates: Vec<super::collect_modules::worker_url::WorkerUrlCandidate>,
     /// Accepted URL-literal targets, linked once collection ends.
@@ -1343,7 +1345,7 @@ pub struct CompilationContext {
     /// none of it. NB: not via `native_module_imports`, which only tracks
     /// `requires_stdlib` modules — dgram is runtime-only.
     pub uses_dgram: bool,
-    /// Whether any TS module reaches `node:child_process` (detected like
+    /// Whether any TS module reaches `node:child_process` or `node:cluster` (detected like
     /// `uses_dgram`: child_process is runtime-only too). A child's stdio pipes
     /// are `net.Socket`s, so such a program links perry-ext-net
     /// (`optimized_libs::well_known_iteration_set`).
@@ -1862,6 +1864,7 @@ impl CompilationContext {
             uses_iterators: false,
             uses_string_methods: false,
             uses_collections: false,
+            uses_object_statics: false,
             worker_url_candidates: Vec::new(),
             worker_url_accepted: Vec::new(),
             worker_url_entries: Vec::new(),

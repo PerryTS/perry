@@ -7,6 +7,9 @@ pub(crate) use super::payload_callbacks::{
 };
 use super::payload_delivery::chunk_value;
 pub(crate) use super::payload_delivery::data;
+pub(crate) use super::payload_timeout::{
+    arm_deadline, refresh_timeout, refresh_timeout_proven, set_timeout,
+};
 use super::payload_transport::{self as p, SOCKET, SocketFields};
 use super::{payload_events as events, payload_provider as provider};
 use perry_ffi::native_payload::{self as np, OwnerLink, PayloadMiss};
@@ -803,6 +806,24 @@ pub(crate) fn leave_server(owner: f64) {
     let state = scope.root_nanbox(state(owner.get()));
     let group = scope.root_nanbox(p::record_get(state.get(), "serverGroup"));
     super::payload_server::child_closed(owner.get(), group.get());
+}
+
+/// `socket.destroySoon()`: the socket is destroyed once it sent everything.
+pub(crate) fn destroy_soon(owner: f64) -> f64 {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let is = |key| JsValue::from_bits(get(owner.get(), key).to_bits()).to_bool();
+    if is("writable") {
+        end(owner.get(), p::undefined(), p::undefined(), p::undefined());
+    }
+    if is("writableFinished") {
+        destroy(owner.get(), p::undefined());
+    } else {
+        // SAFETY: the owner is rooted; the lookup can run a getter of the program.
+        let method = unsafe { perry_ffi::runtime_get(owner.get(), b"destroy") };
+        once(owner.get(), "finish", method);
+    }
+    p::undefined()
 }
 
 pub(crate) fn destroy(owner: f64, error_value: f64) -> f64 {
@@ -1981,67 +2002,7 @@ pub(crate) fn get(owner: f64, key: &str) -> f64 {
 }
 
 unsafe extern "C" {
-    fn js_net_validate_socket_timeout(value: f64);
     fn js_net_validate_tos(value: f64) -> i32;
-}
-
-pub(crate) fn set_timeout(owner: f64, ms: f64, callback: f64) -> f64 {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner);
-    let callback = scope.root_nanbox(callback);
-    let socket = link(owner.get());
-    let _account = p::AccountSocket(socket);
-    // SAFETY: The validator consumes scalar arguments on this agent; no payload borrow is held when
-    // it throws.
-    unsafe {
-        js_net_validate_socket_timeout(ms);
-    }
-    once(owner.get(), "timeout", callback.get());
-    // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
-    // field/core access ends before allocation or JS.
-    unsafe {
-        if let Ok(payload) = p::socket_ptr(socket) {
-            (*payload).ext.timeout_ms = ms.max(0.0) as u64;
-            let idle = (ms > 0.0).then_some(ms as u64);
-            arm_deadline(&mut *payload, socket, idle);
-        }
-    }
-    owner.get()
-}
-
-pub(crate) fn refresh_timeout(socket: OwnerLink) {
-    // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
-    // field/core access ends before allocation or JS.
-    unsafe {
-        let Ok(payload) = p::socket_ptr(socket) else {
-            return;
-        };
-        refresh_timeout_proven(&mut *payload, socket);
-    }
-}
-
-/// Call only inside a callback-free projected window.
-pub(crate) fn refresh_timeout_proven(payload: &mut p::SocketPayload, socket: OwnerLink) {
-    let timeout = payload.ext.timeout_ms;
-    if timeout != 0 {
-        arm_deadline(payload, socket, Some(timeout));
-    }
-}
-
-/// Wakes the socket after `idle` milliseconds, or before that if a client's
-/// time for the TLS handshake ends first: the two share the one timer.
-pub(crate) fn arm_deadline(payload: &mut p::SocketPayload, socket: OwnerLink, idle: Option<u64>) {
-    let handshake = payload.ext.tls.as_ref().and_then(|layer| {
-        let left = layer
-            .handshake_deadline?
-            .saturating_duration_since(std::time::Instant::now());
-        // A millisecond more, so that it never wakes before the end.
-        Some(left.as_millis() as u64 + 1)
-    });
-    let _ = match idle.into_iter().chain(handshake).min() {
-        Some(ms) => tl::link_deadline_arm(&mut payload.core, socket, ms),
-        None => tl::link_deadline_cancel(&mut payload.core, socket),
-    };
 }
 
 pub(crate) fn set_tos(owner: f64, value: f64) -> f64 {

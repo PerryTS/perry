@@ -536,6 +536,10 @@ pub extern "C" fn js_async_step_chain(value: f64, step_closure: ClosurePtr) -> *
     if let Some(next) = super::settled_step::try_enqueue(value, step_closure) {
         return next;
     }
+    if let Some(next) = super::await_reaction::try_suspend_plain(value, step_closure) {
+        bump(&MT_STEP_CHAIN_REUSE_MISS);
+        return next;
+    }
     // PR #1004 followup: if `value` is a JS_HANDLE_TAG handle to a V8
     // Promise (the common case for `await <V8-fallback-call>(...)` —
     // e.g. `await new SignJWT(...).sign(key)` in jose), convert it to
@@ -830,11 +834,14 @@ pub extern "C" fn js_async_fn_result(value: f64) -> *mut Promise {
             let scope = crate::gc::RuntimeHandleScope::new();
             let inner = scope.root_raw_mut_ptr(inner);
             let fresh = scope.root_raw_mut_ptr(js_promise_new());
-            super::assimilate::enqueue_native_adoption_job(
-                fresh.get_raw_mut_ptr(),
-                inner.get_raw_mut_ptr(),
-            );
-            return fresh.get_raw_mut_ptr();
+            let (_, adopted) = fresh.across_mut(|| {
+                fresh.with_mut_ptr(|outer| {
+                    inner.with_mut_ptr(|inner| {
+                        super::assimilate::enqueue_native_adoption_job(outer, inner)
+                    })
+                });
+            });
+            return adopted;
         }
     }
     js_promise_resolved(value)
@@ -855,6 +862,14 @@ pub extern "C" fn js_async_step_done(value: f64, step_closure: ClosurePtr) -> *m
     crate::r#box::finish_async_box_activation(trap.box_activation);
     if !trap.trap_next.is_null() && trap.current_step == step_closure as usize {
         bump(&MT_STEP_DONE_REUSE_HIT);
+        // A primitive adopts nothing, and this settlement collects nothing:
+        // the address of the result promise is still the current one.
+        if is_definitely_primitive(value)
+            && unsafe { (*trap.trap_next).state == PromiseState::Pending }
+            && super::await_reaction::try_fulfil_plain(trap.trap_next, value)
+        {
+            return trap.trap_next;
+        }
         // Issue #4828: an async fn whose tail is `return <promise>` must
         // ADOPT the returned promise/thenable's eventual state into its
         // own result promise (`trap_next`), not store the promise object
@@ -1173,7 +1188,10 @@ fn call_async_step_body(
         push_async_box_execution_ref(box_activation);
     }
     let scope = crate::gc::RuntimeHandleScope::new();
-    let captured_h = scope.root_nanbox_f64(boxed_promise_or_undef(captured_trap_next));
+    // A first call has no result promise yet: nothing to keep, nothing to
+    // forward a rejection to.
+    let captured_h = (!captured_trap_next.is_null())
+        .then(|| scope.root_nanbox_f64(boxed_promise_or_undef(captured_trap_next)));
 
     // #691 Phase 2: when this thunk is invoked from the pending-Promise
     // fallback in js_async_step_chain (await of a still-pending inner),
@@ -1202,7 +1220,6 @@ fn call_async_step_body(
         value,
         is_error,
     );
-    let result_h = scope.root_nanbox_f64(result);
     INLINE_TRAP.with(|c| {
         c.set(InlineTrap {
             trap_next: unboxed_promise(&prev_trap_h),
@@ -1210,8 +1227,14 @@ fn call_async_step_body(
             box_activation: prev.box_activation,
         })
     });
-    forward_swallowed_rejection(result_h.get_nanbox_f64(), unboxed_promise(&captured_h));
-    let result = result_h.get_nanbox_f64();
+    let result = match captured_h {
+        None => result,
+        Some(captured_h) => {
+            let result_h = scope.root_nanbox_f64(result);
+            forward_swallowed_rejection(result, unboxed_promise(&captured_h));
+            result_h.get_nanbox_f64()
+        }
+    };
     if !box_activation.is_null() {
         pop_async_box_execution_ref(box_activation);
     }

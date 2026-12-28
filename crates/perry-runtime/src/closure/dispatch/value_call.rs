@@ -72,6 +72,38 @@ pub(crate) unsafe fn native_call_value_this(
     unsafe { js_native_call_value(func_value, this, args_ptr, args_len) }
 }
 
+/// [`native_call_value_this`] when `func_value` is a function that the
+/// dispatcher enters directly: a body with a call entry, no rest or
+/// `arguments` parameter, and no captured `this` to rebind. `None`, having
+/// called nothing, for any other value.
+///
+/// # Safety
+/// `args` holds live JS values.
+#[inline]
+pub(crate) unsafe fn call_direct_body(
+    func_value: f64,
+    this: crate::closure::JsThis,
+    args: &[f64],
+) -> Option<f64> {
+    use crate::closure::{CAPTURES_THIS_FLAG, FN_REST_MASK};
+    let value = crate::value::JSValue::from_bits(func_value.to_bits());
+    if !value.is_pointer() {
+        return None;
+    }
+    let closure = value.as_pointer::<ClosureHeader>();
+    let info = crate::closure::closure_info(closure)?;
+    if info.flags & FN_REST_MASK != 0
+        || !crate::closure::has_direct_call_body(info)
+        || (*closure).capture_count & CAPTURES_THIS_FLAG != 0
+    {
+        return None;
+    }
+    let entry = info.call_entry()?;
+    Some(crate::closure::body_call::call_entry_plain_slice(
+        closure, entry, this, args,
+    ))
+}
+
 /// The dispatcher body, inlined only into the two `js_native_call_value`
 /// definitions (one per panic strategy).
 #[inline(always)]

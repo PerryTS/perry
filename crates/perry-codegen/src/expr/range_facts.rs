@@ -130,12 +130,7 @@ const EXACT_LIMIT: u64 = 1 << 53;
 /// `[0, 8]` and `x & (6442450944 >> 31)` inside `[0, 3]`.
 fn exact_rules() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_INT_RANGE_EXACT").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_INT_RANGE_EXACT"))
 }
 
 /// `value` when the program's doubles hold it exactly ([`EXACT_LIMIT`]).
@@ -396,12 +391,7 @@ fn int_range_for_local(
 /// body's I32 parameter (main before this rule).
 pub(crate) fn facts_local_ranges() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_LOCAL_RANGES").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_LOCAL_RANGES"))
 }
 
 /// The whole-program interval (wpfacts `BindingFacts::int_range`) of local

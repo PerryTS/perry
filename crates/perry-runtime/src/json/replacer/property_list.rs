@@ -155,9 +155,18 @@ pub(crate) unsafe fn stringify_value_with_array_replacer(
         ) {
             return;
         }
-        if !crate::buffer::is_registered_buffer(ptr as usize)
-            && crate::builtins::boxed_primitive_json_value(val).is_none()
-        {
+        if super::is_buffer_family(ptr) {
+            super::super::stringify_proxy::try_stringify_view(
+                ptr,
+                buf,
+                indent,
+                depth,
+                super::super::stringify_proxy::Replacer::Keys(allowed_keys),
+                true,
+            );
+            return;
+        }
+        if crate::builtins::boxed_primitive_json_value(val).is_none() {
             match gc_obj_type(ptr) {
                 crate::gc_array_type_pat!() => {
                     stringify_array_with_array_replacer(

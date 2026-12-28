@@ -131,14 +131,16 @@ fn only_a_loop_over_untouched_collections_walks_by_index() {
     }
 }
 
+/// A loop that calls a view keeps its question: a Map can own a `keys` of its
+/// own, which the proof of its default iteration does not cover.
 #[test]
-fn a_map_loop_and_its_views_walk_by_index() {
+fn a_map_loop_is_proven_and_its_views_ask() {
     let src = "const m: Map<string, number> = new Map<string, number>([[\"a\", 1]]);\n\
         for (const [k, v] of m) console.log(k, v);\n\
         for (const e of m) console.log(e);\n\
         for (const k of m.keys()) console.log(k);\n\
         for (const v of m.values()) console.log(v);\n";
-    assert_eq!(walks(src, None), (4, 0));
+    assert_eq!(walks(src, None), (2, 0));
 }
 
 /// The compiler inlines `finally` blocks into the returns before the facts

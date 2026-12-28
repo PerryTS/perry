@@ -1093,12 +1093,14 @@ pub(crate) fn accessor_descriptor_keys_for_obj(obj: usize) -> Vec<String> {
 
 /// #2766: resolve an accessor *getter* closure for `(value, key)` if one is
 /// installed (e.g. an object-literal `get x() {…}` or
-/// `Object.defineProperty(obj, k, { get })`). Returns the NaN-boxed getter
-/// closure bits, or `0` when no getter exists. Used by `Reflect.get(target,
+/// `Object.defineProperty(obj, k, { get })`). Its `get` is the NaN-boxed getter
+/// closure bits, or `0` when no getter exists. A declared static of a later
+/// evaluation of a class comes with the class object it was found on: the body
+/// reads its captures there, whatever `this` is. Used by `Reflect.get(target,
 /// key, receiver)` so it can rebind the getter's `this` to the receiver before
 /// invoking it. Returns `None` (rather than reading the field) when there is no
 /// accessor at all, so the caller falls back to an ordinary field read.
-pub(crate) fn reflect_getter_closure_bits(value: f64, key: f64) -> Option<u64> {
+pub(crate) fn reflect_getter(value: f64, key: f64) -> Option<u64> {
     // Builtin and user accessors share the holder shape and pair slot.
     // #6943: `js_string_coerce` allocates for every non-heap-string key and can
     // run a user `toString` / `valueOf` for an object key, so it can trigger a
@@ -1139,14 +1141,10 @@ pub(crate) fn reflect_getter_closure_bits(value: f64, key: f64) -> Option<u64> {
             return None;
         }
         if let Some(acc) = get_accessor_descriptor_bytes(obj as usize, &name) {
-            return if acc.get != 0 {
-                Some(acc.get)
-            } else {
-                // Accessor exists but has no getter → reading yields undefined;
-                // signal that via 0 so the caller returns undefined rather than
-                // a field read.
-                Some(0)
-            };
+            // Accessor exists but has no getter → reading yields undefined;
+            // `get` 0 signals that, so the caller returns undefined rather
+            // than a field read.
+            return Some(acc.get);
         }
         // An own (data) property at this level shadows any inherited accessor.
         if obj_value_has_own_key(current, key_handle.get_nanbox_f64()) {

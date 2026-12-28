@@ -536,7 +536,7 @@ extern "C" fn ns_writable_finish_microtask(
         let readable_done = get_hidden_value(stream, hidden_readable_flag_key()).is_none()
             || has_truthy_hidden(stream, hidden_end_emitted_key());
         if readable_done && stream_auto_destroy_enabled(stream) {
-            if get_hidden_value(stream, STREAM_DESTROY_KEY).is_some() {
+            if destroy_state::destroy_hook(stream).is_some() {
                 destroy_stream(stream, f64::from_bits(TAG_UNDEFINED));
             } else {
                 mark_stream_destroyed(stream);
@@ -1537,7 +1537,7 @@ fn invoke_writable_writev(stream: f64, chunks: f64, len: f64, callback: f64) {
     }
 }
 
-fn writable_write_after_end_error() -> f64 {
+pub(crate) fn writable_write_after_end_error() -> f64 {
     let msg = b"write after end";
     let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     crate::node_submodules::register_error_code_pub(s, "ERR_STREAM_WRITE_AFTER_END");
@@ -1898,11 +1898,9 @@ pub extern "C" fn js_node_stream_method_emit(stream_handle: i64, event: f64, arg
     if let Some(result) = crate::fs_hook_slots::utf8_stream_emit_value(stream, event, arg) {
         return result;
     }
-    let mut args = crate::array::js_array_alloc(0);
-    if arg.to_bits() != TAG_UNDEFINED {
-        args = crate::array::js_array_push_f64(args, arg);
-    }
-    emit_stream_event_from_array(stream, event, args)
+    let args = [arg];
+    let given = usize::from(arg.to_bits() != TAG_UNDEFINED);
+    event_emitter::emit_stream_event(stream, event, &args[..given])
 }
 
 #[unsafe(no_mangle)]
@@ -2343,7 +2341,8 @@ mod write_state;
 pub use constructors::{init_transform_in_place, init_writable_payload_in_place};
 use write_state::*;
 pub(crate) use write_state::{
-    queue_refused_callback, queue_write_callback, writable_destroyed_error,
+    queue_refused_callback, queue_write_callback, queue_write_error_callback,
+    writable_destroyed_error,
 };
 
 #[cfg(test)]
