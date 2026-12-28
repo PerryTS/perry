@@ -7,7 +7,15 @@
 //! only when it is the `file:` URL of that path
 //! (`js_module_dynamic_import_names_file`), so this guess never changes which
 //! module an address names.
+//!
+//! The guess never fails the compile either: a file whose static imports
+//! cannot be linked leaves the program again ([`drop_unlinkable`]).
 
+use std::collections::BTreeSet;
+
+use super::super::dynamic_reach::{ModuleEdges, module_edges};
+use super::super::reachability::rewrite_pruned_edges;
+use super::super::resolve::resolve_import_with_context;
 use super::*;
 
 const SCRIPT_EXTENSIONS: [&str; 7] = ["js", "mjs", "cjs", "ts", "mts", "cts", "tsx"];
@@ -50,6 +58,191 @@ fn beside(relative: &str, importer: &Path) -> Option<PathBuf> {
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| SCRIPT_EXTENSIONS.contains(&extension));
     (is_script && !encoded_separator && file.ask_is_file()).then_some(file)
+}
+
+/// Modules that did not compile, in the order the walk met them.
+pub(super) type Failed = Vec<(PathBuf, anyhow::Error)>;
+
+/// The files `module` names only by URL: a site with both a file and a
+/// deferral message (`DynImportOutcome::File`).
+pub(super) fn url_files(module: &perry_hir::Module) -> HashSet<String> {
+    let (mut by_url, mut otherwise) = (HashSet::new(), HashSet::new());
+    let mut imports = module.imports.iter();
+    if !imports.any(|i| i.is_dynamic && Path::new(&i.source).is_absolute()) {
+        return by_url;
+    }
+    perry_hir::for_each_dynamic_import(module, &mut |expr| {
+        if let perry_hir::Expr::DynamicImport {
+            paths,
+            deferred_error,
+            ..
+        } = expr
+        {
+            let found = if deferred_error.is_some() {
+                &mut by_url
+            } else {
+                &mut otherwise
+            };
+            found.extend(paths.iter().cloned());
+        }
+    });
+    by_url.retain(|file| !otherwise.contains(file));
+    by_url
+}
+
+/// Take out every file named by URL that cannot be linked, because a module it
+/// needs did not compile (`failed`) or imports a package that is not installed,
+/// with the modules only it reaches. Node starts such a program and rejects
+/// the `import()`; so does the deferred site that is left. A broken module the
+/// program reaches in any other way still fails the compile, as every broken
+/// module does under the strict policy.
+pub(super) fn drop_unlinkable(
+    ctx: &mut CompilationContext,
+    entry: &Path,
+    mut failed: Failed,
+    format: OutputFormat,
+) -> Result<()> {
+    let mut by_url: HashSet<(String, String)> = HashSet::new();
+    if !ctx.strict_dynamic_import {
+        for (path, module) in &ctx.native_modules {
+            let name = path.display().to_string();
+            by_url.extend(url_files(module).into_iter().map(|f| (name.clone(), f)));
+        }
+    }
+    if by_url.is_empty() {
+        return failed.into_iter().next().map_or(Ok(()), |(_, e)| Err(e));
+    }
+    let mut modules: HashSet<PathBuf> = ctx.native_modules.keys().cloned().collect();
+    modules.extend(failed.iter().map(|(path, _)| path.clone()));
+    let edges = module_edges(ctx, &modules);
+    let is_url =
+        |site: &Option<(String, String)>| site.as_ref().is_some_and(|s| by_url.contains(s));
+    let targets: BTreeSet<&PathBuf> = edges
+        .values()
+        .flatten()
+        .filter(|(_, site)| is_url(site))
+        .map(|(target, _)| target)
+        .collect();
+    let mut missing = ctx.unresolved_imports.clone();
+    for path in reach(&edges, targets.iter().copied(), |_, _| true) {
+        missing.extend(missing_reexports(ctx, &path).map(|line| (line, path.clone())));
+    }
+    let broken: HashSet<PathBuf> = failed
+        .iter()
+        .map(|(path, _)| path)
+        .chain(missing.iter().map(|(_, importer)| importer))
+        .cloned()
+        .collect();
+    let unlinkable: BTreeSet<&PathBuf> = targets
+        .into_iter()
+        .filter(|target| !reach(&edges, [*target], |_, site| !is_url(site)).is_disjoint(&broken))
+        .collect();
+    let entered: HashSet<&PathBuf> = edges.values().flatten().map(|(target, _)| target).collect();
+    let starts = modules
+        .iter()
+        .filter(|path| path.as_path() == entry || !entered.contains(path));
+    let live = reach(&edges, starts, |target, site| {
+        !(is_url(site) && unlinkable.contains(target))
+    });
+    let mut dropped = reach(&edges, unlinkable.iter().copied(), |_, _| true);
+    dropped.retain(|path| !live.contains(path));
+
+    if let Some(at) = failed.iter().position(|(path, _)| !dropped.contains(path)) {
+        return Err(failed.swap_remove(at).1);
+    }
+    if dropped.is_empty() {
+        return Ok(());
+    }
+    let reasons: Vec<String> = failed
+        .iter()
+        .map(|(path, error)| format!("  {}: {error:#}", path.display()))
+        .chain(
+            missing
+                .into_iter()
+                .filter(|(_, importer)| dropped.contains(importer))
+                .map(|(line, _)| line),
+        )
+        .collect();
+    ctx.unresolved_imports
+        .retain(|(_, importer)| !dropped.contains(importer));
+
+    // A site keeps its deferral message, which is all that is left of it.
+    let mut files: BTreeSet<String> = BTreeSet::new();
+    for (from, out) in &edges {
+        for (target, site) in out {
+            if let Some((_, file)) = site
+                && is_url(site)
+                && unlinkable.contains(target)
+            {
+                files.insert(file.clone());
+                if let Some(module) = ctx.native_modules.get_mut(from) {
+                    module
+                        .imports
+                        .retain(|i| !i.is_dynamic || &i.source != file);
+                    perry_hir::for_each_dynamic_import_mut(module, &mut |expr| {
+                        if let perry_hir::Expr::DynamicImport { paths, .. } = expr {
+                            paths.retain(|path| path != file);
+                        }
+                    });
+                }
+            }
+        }
+    }
+    rewrite_pruned_edges(ctx, &dropped);
+    ctx.native_modules.retain(|path, _| !dropped.contains(path));
+    for file in &files {
+        perry_hir::defer_url_imports_of(file);
+    }
+    if matches!(format, OutputFormat::Text) {
+        let files: Vec<String> = files.iter().map(|file| format!("  {file}")).collect();
+        eprintln!(
+            "  Warning: named by import(new URL(...)), but not compiled in because it cannot be \
+             linked; the import rejects at run time:\n{}\n  because:\n{}",
+            files.join("\n"),
+            reasons.join("\n")
+        );
+    }
+    Ok(())
+}
+
+/// The re-exports of the module at `path` from a module that is not there. The
+/// walk records unresolved imports only.
+fn missing_reexports<'a>(
+    ctx: &'a CompilationContext,
+    path: &'a Path,
+) -> impl Iterator<Item = String> + 'a {
+    let exports = ctx.native_modules.get(path).into_iter();
+    let sources = exports
+        .flat_map(|module| &module.exports)
+        .filter_map(super::super::import_cycles::export_source);
+    sources
+        .filter(move |source| {
+            !source.starts_with("bun:")
+                && !perry_hir::is_native_module(source)
+                && !perry_hir::is_node_builtin_module(
+                    source.strip_prefix("node:").unwrap_or(source),
+                )
+                && resolve_import_with_context(source, path, ctx).is_none()
+        })
+        .map(move |source| super::unresolved::describe(source, path))
+}
+
+/// The modules reached from `starts` over the edges `follow` accepts.
+fn reach<'a>(
+    edges: &ModuleEdges,
+    starts: impl IntoIterator<Item = &'a PathBuf>,
+    follow: impl Fn(&PathBuf, &Option<(String, String)>) -> bool,
+) -> HashSet<PathBuf> {
+    let mut reached: HashSet<PathBuf> = starts.into_iter().cloned().collect();
+    let mut work: Vec<PathBuf> = reached.iter().cloned().collect();
+    while let Some(from) = work.pop() {
+        for (target, site) in edges.get(&from).into_iter().flatten() {
+            if follow(target, site) && reached.insert(target.clone()) {
+                work.push(target.clone());
+            }
+        }
+    }
+    reached
 }
 
 #[cfg(test)]

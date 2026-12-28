@@ -609,6 +609,19 @@ pub fn record_url_import(location: impl Into<String>, file: impl Into<String>) {
     });
 }
 
+/// `file` is not compiled in after all: every site that names it is an
+/// ordinary deferred `import()`.
+pub fn defer_url_imports_of(file: &str) {
+    let mut notes = lowering_notes::program();
+    let sites = notes.deferred_sites.iter_mut();
+    for site in sites.filter(|site| site.kind == URL_IMPORT_KIND) {
+        if site.detail.as_deref() == Some(file) {
+            site.kind = "import(...)".to_string();
+            site.detail = None;
+        }
+    }
+}
+
 impl DeferredEvalSite {
     /// Is the site an `eval`/`Function` one, whose source is left to the
     /// interpreter?

@@ -2166,9 +2166,10 @@ fn collect_module_one(
                     );
                 }
             } else {
-                ctx.out
-                    .unresolved_imports
-                    .insert(unresolved::describe(&import.source, &canonical));
+                ctx.out.unresolved_imports.insert((
+                    unresolved::describe(&import.source, &canonical),
+                    canonical.clone(),
+                ));
             }
         }
     }

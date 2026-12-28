@@ -42,6 +42,13 @@ async function main(): Promise<void> {
     import(new URL("./fixtures/import_url_base/missing.ts", base).href));
   await report("does not parse", () =>
     import(new URL("./fixtures/import_url_base/broken.js", base).href));
+  // A dependency that is not installed fails that import, and none of its modules run.
+  await report("package", () =>
+    import(new URL("./fixtures/import_url_base/needs_package.mjs", base).href));
+  await report("re-exported package", () =>
+    import(new URL("./fixtures/import_url_base/reexports_package.mjs", base).href));
+  await report("package below", () =>
+    import(new URL("./fixtures/import_url_base/needs_package_below.mjs", base).href));
   await report("no base", () =>
     import(new URL("./fixtures/import_url_base/counted.ts", undefined as any).href));
 }

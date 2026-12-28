@@ -95,9 +95,10 @@ pub use enums::fix_imported_enums;
 pub use eval_classifier::{
     DeferredEvalSite, EvalBucket, EvalClassification, EvalDecision, EvalSurface,
     UNIMPLEMENTED_API_KIND, URL_IMPORT_KIND, UnimplementedDecision, check_unimplemented_api,
-    classify as classify_eval_surface, has_deferred_dynamic_code_sites, interpreted_source_sites,
-    location_string, note_dynamic_function_reachable, record_deferred_aot_site, record_url_import,
-    set_eval_strict_mode, set_unimplemented_strict_mode, take_deferred_eval_sites,
+    classify as classify_eval_surface, defer_url_imports_of, has_deferred_dynamic_code_sites,
+    interpreted_source_sites, location_string, note_dynamic_function_reachable,
+    record_deferred_aot_site, record_url_import, set_eval_strict_mode,
+    set_unimplemented_strict_mode, take_deferred_eval_sites,
 };
 pub use ir::*;
 pub use js_transform::{

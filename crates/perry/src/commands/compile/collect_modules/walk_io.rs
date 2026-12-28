@@ -451,7 +451,7 @@ pub(crate) struct Contribution {
     lowering_notes: LoweringNotes,
 
     // Diagnostics settled after the walk.
-    pub(crate) unresolved_imports: BTreeSet<String>,
+    pub(crate) unresolved_imports: BTreeSet<(String, PathBuf)>,
     pub(crate) partial_binding_autoprefers: BTreeSet<String>,
     pub(crate) deferred_refusals: Vec<perry_hir::DeferredRefusal>,
 }
