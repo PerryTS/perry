@@ -81,7 +81,11 @@ pub(crate) fn append_long(l: f64, r: f64) -> Option<f64> {
             return None;
         }
     } else {
-        let h = JSValue::from_bits(l.to_bits()).as_string_ptr().cast_mut();
+        let left = JSValue::from_bits(l.to_bits());
+        if left.is_short_string() || !left.is_string() {
+            return None;
+        }
+        let h = left.as_string_ptr().cast_mut();
         unsafe { (*h).flags &= !STRING_APPENDS };
         if OFF.load(std::sync::atomic::Ordering::Relaxed) {
             return None;
