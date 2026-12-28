@@ -2249,6 +2249,7 @@ impl Model {
     fn m3_products(&mut self, ls: StrSet, rs: StrSet, right: &SumRight) -> (StrSet, bool) {
         let (rparts, rgated) = (right.parts.as_deref(), right.gated);
         let left = self.str_atoms(ls).to_vec();
+        self.charge_step(left.len() as u64 + self.str_atoms(rs).len() as u64);
         let mut gated = false;
         let e_r = rparts.map_or(0, |ps| {
             ps.iter().fold(!0u128, |m, &p| match p {

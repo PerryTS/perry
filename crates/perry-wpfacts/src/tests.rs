@@ -1934,6 +1934,7 @@ mod ns_own_acc;
 mod ns_prim_call;
 mod nsprim;
 mod object_prototype_method_calls;
+mod object_sum_loop;
 mod offered_memo;
 mod once_removal;
 mod onchange1;
