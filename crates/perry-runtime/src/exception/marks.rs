@@ -371,6 +371,7 @@ macro_rules! catch_stacks {
             }
             #[cfg(not(test))]
             crate::gc::runtime_handle_stack_restore_to(handle_height);
+            crate::object::field_get_set::accessor_receiver_override_clear();
             $(
                 $(#[$attr])*
                 {
