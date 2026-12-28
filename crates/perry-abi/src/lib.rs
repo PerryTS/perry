@@ -1395,6 +1395,25 @@ pub const RECORD_ENTER_ITERATOR_KIND: u32 = 2;
 /// place.
 pub const RECORD_ITERATOR_KIND_SHIFT: u32 = 2;
 
+/// Operations of `js_array_record_stack_dispatch`: one step of the captured
+/// `next`.
+pub const RECORD_OP_STEP: u32 = 1;
+/// Close after a normal completion, or `break` or `return`.
+pub const RECORD_OP_FINISH: u32 = 2;
+/// Close and throw the pending error of the loop.
+pub const RECORD_OP_ABRUPT: u32 = 3;
+/// Close after a throw, whose error the caller throws again.
+pub const RECORD_OP_FINISH_THROW: u32 = 4;
+/// Read the element at the index.
+pub const RECORD_OP_READ: u32 = 5;
+/// The next value of an array, a collection or an iterator.
+pub const RECORD_OP_NEXT: u32 = 6;
+/// The same for a loop whose head takes a pair apart: the entry of a `Map`
+/// stays a key and a value in the record.
+pub const RECORD_OP_NEXT_UNPAIRED: u32 = 7;
+/// Make the pair of the entry that the last step left in the record.
+pub const RECORD_OP_PAIR: u32 = 8;
+
 /// Whether `new TA(len)` of a byte-cell type gets a native block
 /// ([`BYTES_OUT_OF_LINE`]). Compiled code relies on it (codegen
 /// `expr::fixed_owner`), so the allocator may not decide otherwise; a small

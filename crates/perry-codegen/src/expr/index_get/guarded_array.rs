@@ -1261,7 +1261,10 @@ pub(crate) fn lower_record_index(
     let value_cold = ctx.block().call(
         DOUBLE,
         "js_array_record_stack_dispatch",
-        &[(crate::types::PTR, record), (I32, "5")],
+        &[
+            (crate::types::PTR, record),
+            (I32, &perry_abi::RECORD_OP_READ.to_string()),
+        ],
     );
     let cp = ctx.block().label.clone();
     ctx.block().br(&ml);
@@ -1311,7 +1314,7 @@ pub(crate) fn lower_record_next(
     ctx.block().br(&ml);
     ctx.current_block = cold;
     ctx.block().store(DOUBLE, index, &record.fields[2]);
-    let done = crate::array_record_stack::dispatch(ctx, record, "6");
+    let done = crate::array_record_stack::dispatch(ctx, record, perry_abi::RECORD_OP_NEXT);
     let bits = ctx.block().bitcast_double_to_i64(&done);
     let cold_ready = ctx
         .block()

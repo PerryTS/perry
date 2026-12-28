@@ -246,6 +246,25 @@ fn a_loop_over_a_call_keeps_the_indexed_head() {
     assert!(has_block(&f, "record.indexed"), "{f}");
 }
 
+/// The key and the value stay in rooted words of the record, which live as long
+/// as the function: every way out of the loop has to clear them.
+#[test]
+fn every_way_out_of_the_loop_drops_the_last_entry() {
+    for exit in ["g(1)", "break", "break outer", "continue outer", "return 2"] {
+        let f = ir(&format!(
+            "declare function g(x: any): any;\nexport function f(m: any): any {{ outer: for (;;) {{ for (const [k, v] of m) {{ if (g(k)) {exit}; g(v); }} g(0); }} return 1; }}\n"
+        ));
+        let clears = format!("store volatile double {},", super::undefined());
+        // The one place that every completion of the loop passes.
+        let releases = blocks(&f, "if.then")
+            .into_iter()
+            .map(|block| block.iter().filter(|i| i.starts_with(&clears)).count())
+            .filter(|count| *count > 0);
+        // The source, the key and the value.
+        assert_eq!(releases.collect::<Vec<_>>(), [3], "{exit}: {f}");
+    }
+}
+
 /// The LP64 offsets the runtime pins with `offset_of!(<header>, <field>) == N`.
 #[test]
 fn the_header_offsets_are_the_runtimes() {

@@ -59,6 +59,9 @@ pub(crate) const SET: Layout = Layout {
 pub(crate) struct Slots {
     pub(crate) kind: String,
     epoch: String,
+    /// The head of the loop takes entries apart, so the record's words keep the
+    /// last key and value until the loop releases its source.
+    pub(crate) holds_entry: bool,
     /// `Some`: the loop's source is a call of `entries()`, `keys()` or
     /// `values()`, and `kind` tells only an array from the protocol.
     view: Option<ViewSlots>,
@@ -83,6 +86,7 @@ impl Slots {
         Some(Slots {
             kind: slot(),
             epoch: slot(),
+            holds_entry: false,
             view: view.map(|view| ViewSlots {
                 view,
                 is_builtin: slot(),
@@ -203,6 +207,7 @@ pub(crate) fn begin(
             record: r.clone(),
             lowered: false,
         });
+    crate::array_record_stack::mark_entry_holder(ctx, &r, head.is_some());
     Ok(ctx.collection_loop.replace(CollectionLoop {
         mode: r.mode,
         walks,
@@ -359,12 +364,6 @@ pub(crate) fn end(ctx: &mut FnCtx<'_>, outer: Option<CollectionLoop>) -> Result<
     if !head.lowered {
         anyhow::bail!("the head of a for-of over collection entries was not lowered as a pattern");
     }
-    if !ctx.block().is_terminated() {
-        for word in [2, 5] {
-            ctx.block()
-                .store_volatile(DOUBLE, &undefined(), &head.record.fields[word]);
-        }
-    }
     Ok(())
 }
 
@@ -401,7 +400,7 @@ pub(crate) fn pair_entry(ctx: &mut FnCtx<'_>, source: u32) -> Result<()> {
     ctx.block()
         .cond_br(&entry.is_pair, &pair_label, &paired_label);
     ctx.current_block = pair_idx;
-    let pair = crate::array_record_stack::dispatch(ctx, &entry.record, "8");
+    let pair = crate::array_record_stack::dispatch(ctx, &entry.record, perry_abi::RECORD_OP_PAIR);
     crate::expr::invalidate_local_write_facts(ctx, source);
     crate::expr::bind_lowered_value_to_local(ctx, source, &pair, &Expr::LocalGet(source))?;
     ctx.block().br(&paired_label);
@@ -505,7 +504,11 @@ pub(crate) fn lower_step(
     let epoch_f64 = blk.uitofp(I32, &epoch, DOUBLE);
     blk.store_volatile(DOUBLE, index, &r.fields[1]);
     blk.store_volatile(DOUBLE, &epoch_f64, &r.fields[3]);
-    let op = if unpaired { "7" } else { "6" };
+    let op = if unpaired {
+        perry_abi::RECORD_OP_NEXT_UNPAIRED
+    } else {
+        perry_abi::RECORD_OP_NEXT
+    };
     let done = crate::array_record_stack::dispatch(ctx, r, op);
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(&done);

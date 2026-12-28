@@ -2,6 +2,10 @@
 use crate::collection_iter_object::{make_pair_array, next_collection_entry};
 use crate::object::map_set_subclass::CollectionBacking;
 use crate::value::{JSValue, TAG_UNDEFINED};
+use perry_abi::{
+    RECORD_OP_ABRUPT, RECORD_OP_FINISH, RECORD_OP_FINISH_THROW, RECORD_OP_NEXT,
+    RECORD_OP_NEXT_UNPAIRED, RECORD_OP_PAIR, RECORD_OP_READ, RECORD_OP_STEP,
+};
 
 /// All six words are mutable roots in the caller's native home map (or its
 /// shadow frame). Numeric words decode to no heap pointer. Never keep a Rust
@@ -109,16 +113,14 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
             std::ptr::write_volatile(std::ptr::addr_of_mut!((*record).$field), $value)
         };
     }
-    // Operation 7 is 6 for a loop whose head takes a pair apart,
-    // and 8 makes the pair of the entry that 7 (or inline step) left.
-    if op == 8 {
+    if op == RECORD_OP_PAIR {
         return make_pair_array(read!(value), read!(index));
     }
-    let unpaired = op == 7;
-    let op = if unpaired { 6 } else { op };
+    let unpaired = op == RECORD_OP_NEXT_UNPAIRED;
+    let op = if unpaired { RECORD_OP_NEXT } else { op };
     let collection =
         read!(protocol) != 0.0 && JSValue::from_bits(read!(next).to_bits()).is_number();
-    if collection && matches!(op, 1 | 6) {
+    if collection && matches!(op, RECORD_OP_STEP | RECORD_OP_NEXT) {
         return f64::from_bits(if step_collection(record, unpaired) {
             crate::value::TAG_TRUE
         } else {
@@ -128,14 +130,18 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
     let scope = crate::gc::RuntimeHandleScope::new();
     let payload = scope.root_nanbox_f64(read!(payload));
     // Completion may need an error; Capture/Step need captured next instead.
-    let auxiliary = scope.root_nanbox_f64(if op == 4 { read!(value) } else { read!(next) });
+    let auxiliary = scope.root_nanbox_f64(if op == RECORD_OP_FINISH_THROW {
+        read!(value)
+    } else {
+        read!(next)
+    });
     let index = read!(index);
     // Closing a collection's intrinsic iterator is unobservable.
     let state = if collection { 2.0 } else { read!(state) };
     let protocol = read!(protocol);
     clear_record(record);
     match op {
-        1 | 6 if op == 1 || protocol != 0.0 => {
+        RECORD_OP_STEP | RECORD_OP_NEXT if op == RECORD_OP_STEP || protocol != 0.0 => {
             let done = super::iterator_step::js_iterator_step(
                 payload.get_nanbox_f64(),
                 auxiliary.get_nanbox_f64(),
@@ -151,16 +157,16 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
                 crate::value::TAG_FALSE
             });
         }
-        2 | 4 => {
+        RECORD_OP_FINISH | RECORD_OP_FINISH_THROW => {
             let flags = u32::from(protocol != 0.0)
                 | (u32::from(state == 2.0) << 1)
-                | (u32::from(op == 4) << 2);
+                | (u32::from(op == RECORD_OP_FINISH_THROW) << 2);
             // Completion's result is the operation's result: the pending
-            // error for a throw completion (op 4), which the caller rethrows.
+            // error for a throw completion, which the caller rethrows.
             return super::iterator_record_cleanup::js_array_record_finish(
                 payload.get_nanbox_f64(),
                 index,
-                if op == 4 {
+                if op == RECORD_OP_FINISH_THROW {
                     auxiliary.get_nanbox_f64()
                 } else {
                     f64::from_bits(TAG_UNDEFINED)
@@ -168,7 +174,7 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
                 flags,
             );
         }
-        6 => {
+        RECORD_OP_NEXT => {
             let raw = crate::value::js_nanbox_get_pointer(payload.get_nanbox_f64())
                 as *const super::ArrayHeader;
             let len = super::js_array_length(raw);
@@ -183,7 +189,7 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
             write!(value, value);
             return f64::from_bits(crate::value::TAG_FALSE);
         }
-        5 => {
+        RECORD_OP_READ => {
             let value = super::js_array_get_f64(
                 crate::value::js_nanbox_get_pointer(payload.get_nanbox_f64())
                     as *const super::ArrayHeader,
@@ -196,7 +202,7 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
             );
             return value;
         }
-        3 => super::iterator_record_cleanup::js_array_record_abrupt(
+        RECORD_OP_ABRUPT => super::iterator_record_cleanup::js_array_record_abrupt(
             payload.get_nanbox_f64(),
             index,
             state,

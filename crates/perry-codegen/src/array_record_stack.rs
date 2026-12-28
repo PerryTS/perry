@@ -254,13 +254,27 @@ pub(crate) fn write_local(ctx: &mut FnCtx<'_>, id: u32, value: &str, expr: &Expr
     if !matches!(expr, Expr::Undefined) || (id == r.payload && id != r.source) {
         ctx.block().store_volatile(DOUBLE, value, &r.fields[field]);
     }
+    // The same release ends the custody of the last entry's key and value.
+    let holds_entry = r.collection.is_some_and(|slots| slots.holds_entry);
+    if holds_entry && id == r.payload && matches!(expr, Expr::Undefined) {
+        for word in [2, 5] {
+            ctx.block().store_volatile(DOUBLE, value, &r.fields[word]);
+        }
+    }
     true
 }
-pub(crate) fn dispatch(ctx: &mut FnCtx<'_>, r: &Record, op: &str) -> String {
+/// Record whether the loop of `r` leaves entries in the record's words.
+pub(crate) fn mark_entry_holder(ctx: &mut FnCtx<'_>, r: &Record, holds_entry: bool) {
+    let payload = ctx.array_stack_records.get_mut(&r.payload);
+    if let Some(slots) = payload.and_then(|r| r.collection.as_mut()) {
+        slots.holds_entry = holds_entry;
+    }
+}
+pub(crate) fn dispatch(ctx: &mut FnCtx<'_>, r: &Record, op: u32) -> String {
     ctx.block().call(
         DOUBLE,
         "js_array_record_stack_dispatch",
-        &[(PTR, &r.base), (I32, op)],
+        &[(PTR, &r.base), (I32, &op.to_string())],
     )
 }
 /// Byte offset of control `i` of a fixed-state record (a `ClosureHeader`
@@ -609,7 +623,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
                         crate::facts_consumed::used();
                         generator_step(ctx, &r)
                     } else {
-                        let done = dispatch(ctx, &r, "1");
+                        let done = dispatch(ctx, &r, perry_abi::RECORD_OP_STEP);
                         (done, ctx.block().load_volatile(DOUBLE, &r.fields[5]))
                     };
                     let Expr::LocalSet(value_id, output_expr) = &args[2] else {
@@ -687,13 +701,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
                 ctx.block().store(DOUBLE, &closed, &r.fields[3]);
             }
             let op = if method == "arrayRecordAbrupt" {
-                "3"
+                perry_abi::RECORD_OP_ABRUPT
             } else if matches!(args[6], Expr::Bool(true)) {
                 let error = lower_expr(ctx, &args[5])?;
                 ctx.block().store_volatile(DOUBLE, &error, &r.fields[5]);
-                "4"
+                perry_abi::RECORD_OP_FINISH_THROW
             } else {
-                "2"
+                perry_abi::RECORD_OP_FINISH
             };
             let value = dispatch(ctx, &r, op);
             if method == "arrayRecordAbrupt" {
