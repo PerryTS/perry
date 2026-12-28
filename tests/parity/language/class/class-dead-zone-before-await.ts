@@ -8,7 +8,7 @@ const settle = async (f: () => Promise<unknown>): Promise<string> => {
   try { out = "value " + String(await f()); } catch (e) { out = String(e); }
   return `${out} | ran "${ran}"`;
 };
-const forms = { construct, expression, store, storeExpression, call };
+const forms = { construct, expression, store, storeExpression, call, heritage };
 let started = Promise.resolve();
 for (const [label, form] of Object.entries(forms)) {
   // Each form starts before the classes are declared.
@@ -26,3 +26,4 @@ async function expression() { return new Crate(await step(2)).x; }
 async function store() { Box.n = await step(3); return Box.n; }
 async function storeExpression() { Crate.n = await step(4); return Crate.n; }
 async function call() { return Box.twice(await step(5)); }
+async function heritage() { class D extends Box { static [await step(6)] = 1; } return new D(6).x; }

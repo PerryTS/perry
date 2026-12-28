@@ -226,6 +226,31 @@ fn a_binding_of_a_class_expression_is_checked_where_the_class_is_named() {
 }
 
 #[test]
+fn a_nested_class_reads_its_superclass_where_it_is_evaluated() {
+    // One call from the top level: the definition runs once. Otherwise each
+    // evaluation makes a class.
+    for early in ["make();", "make(); () => make();"] {
+        for body in [
+            "class D extends C {} return D;",
+            "return class extends C {};",
+            "return new (class extends C {})();",
+        ] {
+            let source = |before: &str, after: &str| {
+                format!(
+                    "{before}\nclass C {{}}\n{after}\nfunction make() {{ {body} }}\nexport {{}};"
+                )
+            };
+            let module = lower(&source(early, ""));
+            assert_eq!(class_checks(&module), ["C"], "{module:#?}");
+            let mut module = lower(&source("", early));
+            assert!(class_checks(&module).is_empty(), "{module:#?}");
+            strip_unused_markers(&mut module);
+            assert!(!format!("{module:?}").contains("class heritage "));
+        }
+    }
+}
+
+#[test]
 fn a_binding_of_a_class_expression_read_only_later_has_no_marker() {
     let mut module = lower(
         "const C = class { static s = 1; };\n\
@@ -247,6 +272,16 @@ fn a_var_that_holds_a_class_expression_has_no_dead_zone() {
          export {};",
     );
     assert!(!has_marker(&module));
+    assert!(class_checks(&module).is_empty(), "{module:#?}");
+}
+
+#[test]
+fn a_class_nested_in_its_superclass_reads_the_inner_binding() {
+    let mut module = lower(
+        "class C { static make() { class D extends C {} return D; } static d = C.make(); }\n\
+         export {};",
+    );
+    apply_in_cycle(&mut module);
     assert!(class_checks(&module).is_empty(), "{module:#?}");
 }
 
@@ -275,12 +310,36 @@ fn a_class_registered_under_another_key_reports_its_binding() {
     }
 }
 
+#[test]
+fn the_superclass_is_read_before_computed_names_and_after_a_comma() {
+    // The names of the class come after the check, the operands of a comma before.
+    for (made, before) in [
+        ("new (class extends C { [key()]() {} })()", false),
+        ("(key(), new (class extends C {})())", true),
+    ] {
+        let module = lower(&format!(
+            "make();\nclass C {{}}\nfunction key() {{}}\n\
+             function make() {{ return {made}; }}\nexport {{}};"
+        ));
+        let make = module.functions.iter().find(|f| f.name == "make").unwrap();
+        let body = format!("{:?}", make.body);
+        let check = body.find(tdz_check::TDZ_CHECK).expect("a check");
+        let key = body.find("FuncRef(").expect("a call of key");
+        assert_eq!(key < check, before, "{body}");
+    }
+}
+
 /// The body of a class sees its inner binding, which is initialized while the
 /// static elements run, and so does a class nested in it at any depth.
 #[test]
 fn a_class_nested_in_a_class_reads_its_inner_binding() {
     for name in ["class C", "const B = class C"] {
-        for used in ["new C()", "C.n"] {
+        for used in [
+            "new C()",
+            "C.n",
+            "class extends C {}",
+            "new (class extends C {})()",
+        ] {
             let module = lower(&format!(
                 "{name} {{\n\
                  static n = 1;\n\
@@ -296,6 +355,26 @@ fn a_class_nested_in_a_class_reads_its_inner_binding() {
             assert!(class_checks(&module).is_empty(), "{module:#?}");
         }
     }
+}
+
+#[test]
+fn a_name_of_the_program_is_no_marker() {
+    let mut module = lower(
+        "let __perry_class_heritage_User = make();\n\
+         class User {}\n\
+         function make() { class D extends User {} return D; }\n\
+         export {};",
+    );
+    strip_unused_markers(&mut module);
+    assert_eq!(class_checks(&module), ["User"], "{module:#?}");
+    assert!(
+        module
+            .init
+            .iter()
+            .any(|stmt| matches!(stmt, Stmt::Let { name, init: Some(_), .. }
+            if name == "__perry_class_heritage_User")),
+        "{module:#?}"
+    );
 }
 
 /// A generator that is declared in a class body becomes a function of the module.

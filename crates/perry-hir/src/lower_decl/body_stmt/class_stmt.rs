@@ -137,6 +137,12 @@ pub(super) fn lower_class_decl_stmt(
                     class_name: class.name.clone(),
                     parent_expr,
                 }));
+            } else if let Some(parent) = &class.extends_name {
+                result.push(crate::lower::class_tdz::heritage(
+                    ctx.fresh_local(),
+                    parent,
+                    class_decl.class.span.lo.0,
+                ));
             }
             result.extend(computed_name_evaluations.into_iter().map(Stmt::Expr));
             Vec::new()
