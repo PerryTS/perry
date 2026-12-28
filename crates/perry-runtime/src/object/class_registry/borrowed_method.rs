@@ -100,7 +100,7 @@ pub(crate) fn is_instance_of_first_evaluation(this: f64, class_id: u32) -> bool 
     if object.is_null() || unsafe { !crate::object::object_is_shaped(object) } {
         return false;
     }
-    let mut own = crate::object::js_object_get_class_id(object);
+    let mut own = crate::object::object_member_class_id(object);
     for _ in 0..32 {
         if own == class_id {
             return true;
@@ -189,7 +189,7 @@ pub(crate) fn call_at_home(home: f64, code: usize, this: f64, run: impl FnOnce(f
         undefined
     } else if is_class_object_value(home) {
         let object = crate::value::JSValue::from_bits(home.to_bits()).as_pointer::<ObjectHeader>();
-        let class_id = crate::object::js_object_get_class_id(object);
+        let class_id = crate::object::object_member_class_id(object);
         enter_borrowed_method(class_id, code, Some(home), this);
         note_borrowed_receiver(this, home);
         home

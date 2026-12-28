@@ -560,7 +560,7 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
             && (obj_ptr as usize) >= 0x1000
             && !crate::value::addr_class::is_handle_band(obj_ptr as usize)
         {
-            let class_id = (*obj_ptr).class_id;
+            let class_id = crate::object::class_registry::member_class_id((*obj_ptr).class_id);
             if class_id == crate::object::CLASS_ID_COMPRESSION_STREAM {
                 tag_str = Some("CompressionStream".to_string());
             } else if class_id == crate::object::CLASS_ID_DECOMPRESSION_STREAM {

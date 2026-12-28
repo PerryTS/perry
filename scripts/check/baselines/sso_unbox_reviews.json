@@ -472,7 +472,7 @@
     "crates/perry-runtime/src/node_stream_event_emitter.rs": "53aaefd18c43048692b57d3ea0632ff6fefa6bf28c9ecb39496c9941142bbaec",
     "crates/perry-runtime/src/string/concat.rs": "4348a1f8fce1d418b2ee8dcf5688e2066ef24d23c4b2a36825ba6768232a7e33",
     "crates/perry-runtime/src/object/builtin_proto_entries.rs": "03e68cfb95381a5ea324e6403dd3d8bf4e24b8339ef3a90b1452ffc086c36076",
-    "crates/perry-runtime/src/object/property_ops/put_value.rs": "4d3f71a86a3deff7db76cc46ed854248ef02c6b59940eb401a0fb4fd7459524e",
+    "crates/perry-runtime/src/object/property_ops/put_value.rs": "13fac34b772e106340b4394e55d7bdf62d3f5fa7b9f7d69ec6c026a0e76ad4a0",
     "crates/perry-runtime/src/array/join.rs": "f7a7512c36e7b6d3df0b274ac5bd125741abc760dfd7d71812f1bd59fd17a7a8",
     "crates/perry-runtime/src/dgram/listeners.rs": "9745d2b263cbf72fe35ad642ed39e3a75a5b1993644625b2cb28df32f4ee42c4",
     "crates/perry-codegen/src/expr/rest_fields.rs": "aff6b7a4046ec9d8ecacb8f6940083fe0707630f5b7ae5315845f74ffc60518a",

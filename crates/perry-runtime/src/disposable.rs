@@ -459,7 +459,7 @@ pub extern "C" fn js_disposable_stack_move(stack: *mut ObjectHeader) -> f64 {
     if stack_is_disposed(obj) {
         throw_disposed();
     }
-    let class_id = unsafe { (*obj).class_id };
+    let class_id = unsafe { crate::object::member_class_id((*obj).class_id) };
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj = scope.root_raw_mut_ptr(obj);
     let fresh = alloc_stack(class_id);

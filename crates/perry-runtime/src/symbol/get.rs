@@ -842,7 +842,7 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
         if jsval.is_pointer() {
             let ptr = jsval.as_pointer::<crate::object::ObjectHeader>();
             if !ptr.is_null() && crate::object::is_valid_obj_ptr(ptr as *const u8) {
-                let class_id = crate::object::js_object_get_class_id(ptr);
+                let class_id = crate::object::object_member_class_id(ptr);
                 if class_id != 0 && crate::object::shapes::receiver_has_class_identity(ptr) {
                     // An evaluation's recorded prototype is its complete surface.
                     if let Some(value) = resolve_explicit_object_prototype_symbol(
@@ -1145,7 +1145,7 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
         let obj_ptr =
             crate::value::JSValue::from_bits(bits).as_pointer::<crate::object::ObjectHeader>();
         if !obj_ptr.is_null() {
-            let cid = crate::object::js_object_get_class_id(obj_ptr);
+            let cid = crate::object::object_member_class_id(obj_ptr);
             if cid != 0 {
                 if let Some(slot) = crate::object::object_proto_chain_symbol_slot(obj_ptr, sym_f64)
                 {
@@ -1241,7 +1241,7 @@ pub(crate) unsafe fn class_instance_generator_symbol_method(
         return None;
     }
     let obj = raw as *const crate::object::ObjectHeader;
-    let class_id = (*obj).class_id;
+    let class_id = crate::object::member_class_id((*obj).class_id);
     if class_id == 0
         || !crate::object::shapes::receiver_has_class_identity(obj)
         || crate::object::shapes::object_prototype_word(obj) != 0
@@ -1334,7 +1334,7 @@ unsafe fn inherited_symbol_slot(obj: f64, sym: f64) -> Option<OwnSymbolSlot> {
         return Some(slot);
     }
     let ptr = object_header_ptr_from_value_bits(obj.to_bits())?;
-    let class_id = crate::object::js_object_get_class_id(ptr as *const _);
+    let class_id = crate::object::object_member_class_id(ptr as *const _);
     if class_id == 0 {
         return None;
     }
@@ -1363,7 +1363,7 @@ pub(crate) unsafe fn has_declared_prototype_symbol_property(receiver: f64, sym: 
     {
         return false;
     }
-    let class_id = (*ptr).class_id;
+    let class_id = crate::object::member_class_id((*ptr).class_id);
     class_id != 0 && declared_prototype_symbol_holder(receiver, sym, class_id).is_some()
 }
 

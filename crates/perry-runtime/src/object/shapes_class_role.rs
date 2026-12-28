@@ -14,7 +14,9 @@ pub(crate) unsafe fn object_is_plain_record(obj: *const crate::object::ObjectHea
     if class_id == 0 {
         return true;
     }
-    if class_id >= crate::object::class_registry::prototype_objects::SYNTHETIC_CLASS_ID_BASE {
+    // A holder id (a class's prototype object) answers as the synthetic and
+    // native ids above it: not a plain record.
+    if class_id >= SHAPE_ID_BASE {
         return false;
     }
     let Some(shape) = object_shape_record(obj) else {
@@ -31,7 +33,9 @@ pub(crate) fn shape_is_plain_record(class_id: u32, proto: u64, kind: ShapeObject
     }
     // Reserved native/synthetic identities have intrinsic semantics. Their
     // generic paths own those semantics, even if their layout is ordinary.
-    if class_id >= crate::object::class_registry::prototype_objects::SYNTHETIC_CLASS_ID_BASE {
+    // A class's prototype object (a holder id) has its class's members and
+    // takes the generic paths as well.
+    if class_id >= SHAPE_ID_BASE {
         return false;
     }
     if (PROTO_ID_CLASS..PROTO_ID_UNIQUE).contains(&proto) {
@@ -59,17 +63,17 @@ pub(crate) unsafe fn receiver_has_class_identity(obj: *const crate::object::Obje
         return (PROTO_ID_CLASS..PROTO_ID_UNIQUE).contains(&shape.proto_id());
     }
     // Preserve first-birth resolution for an unseeded compiler identity.
-    // A reserved native/synthetic header without a holder has no class edge.
-    class_id < crate::object::class_registry::prototype_objects::SYNTHETIC_CLASS_ID_BASE
+    // A reserved native/synthetic header without a holder has no class edge,
+    // and neither has a class's prototype object (a holder id).
+    class_id < SHAPE_ID_BASE
 }
 
 /// A structural transition retains its receiver's semantic class from the
 /// predecessor shape. Only the first native/unseeded birth needs the index.
 pub(super) unsafe fn receiver_vtable_class(obj: *const crate::object::ObjectHeader) -> u32 {
     let class_id = (*obj).class_id;
-    if class_id == 0
-        || class_id >= crate::object::class_registry::prototype_objects::SYNTHETIC_CLASS_ID_BASE
-    {
+    // A class's prototype object (a holder id) is an instance of no class.
+    if class_id == 0 || class_id >= SHAPE_ID_BASE {
         return 0;
     }
     if let Some(shape) = object_shape_record(obj) {
