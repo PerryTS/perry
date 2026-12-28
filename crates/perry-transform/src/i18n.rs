@@ -1015,6 +1015,7 @@ mod tests {
                 default: Some(t("default")),
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }],
             return_type: perry_hir::types::Type::Void,

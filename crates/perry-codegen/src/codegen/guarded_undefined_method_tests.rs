@@ -24,6 +24,7 @@ fn optional_filter() -> Param {
         default: Some(Expr::Undefined),
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

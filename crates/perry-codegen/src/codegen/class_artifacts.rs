@@ -748,6 +748,7 @@ pub(super) fn emit_class_artifacts(c: ClassArtifactsCtx<'_>) -> Result<()> {
                             default: None,
                             decorators: Vec::new(),
                             is_rest: false,
+                            optional: false,
                             arguments_object: None,
                         })
                         .collect();

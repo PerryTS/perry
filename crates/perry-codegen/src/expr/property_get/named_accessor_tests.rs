@@ -91,6 +91,7 @@ fn probe_module(field_ty: Type) -> Module {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     });
     getter.body = vec![Stmt::Expr(Expr::PropertySet {
@@ -115,6 +116,7 @@ fn probe_module(field_ty: Type) -> Module {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,

@@ -130,6 +130,7 @@ fn module_ir_with(program_facts: ProgramFactsView) -> String {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,

@@ -302,6 +302,7 @@ impl SH for Param {
             default,
             decorators,
             is_rest,
+            optional,
             arguments_object,
             byte_offset,
         } = self;
@@ -311,6 +312,7 @@ impl SH for Param {
         default.hash(h);
         decorators.hash(h);
         is_rest.hash(h);
+        optional.hash(h);
         arguments_object.hash(h);
         h.position(*byte_offset);
     }

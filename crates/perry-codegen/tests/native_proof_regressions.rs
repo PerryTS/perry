@@ -402,6 +402,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -3709,6 +3710,7 @@ fn masked_window_dense_store_rejects_unproven_rhs() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         Type::Number,
@@ -7952,6 +7954,7 @@ fn boxed_param_capture_module(name: &str) -> Module {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: true,
+                optional: false,
                 arguments_object: Some(ArgumentsObjectMeta {
                     strict: false,
                     simple_parameters: true,

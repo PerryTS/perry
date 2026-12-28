@@ -789,6 +789,7 @@ pub fn append_synthetic_arguments_param(
         default: None,
         decorators: Vec::new(),
         is_rest: !has_user_rest,
+        optional: false,
         arguments_object: Some(ArgumentsObjectMeta {
             strict,
             simple_parameters,

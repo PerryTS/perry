@@ -155,6 +155,7 @@ fn int32_locals_fn_ir(ret: Expr) -> String {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let int32_const = |id: u32, from: u32| Stmt::Let {

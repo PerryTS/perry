@@ -486,6 +486,7 @@ pub(crate) fn lower_param_bindings<'a>(
     ctx.switch_case_tdz_ids.extend(&forward);
     let mut bindings = Vec::new();
     for (param, pat) in params.iter_mut().zip(pats) {
+        param.optional = matches!(pat, ast::Pat::Ident(ident) if ident.optional);
         param.default = get_param_default(ctx, pat)?;
         if forward.contains(&param.id) {
             // The argument arrives in a local of its own, and the binding

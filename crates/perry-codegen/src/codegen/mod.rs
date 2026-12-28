@@ -279,13 +279,6 @@ use helpers::{
 // `boxed_locals` / `closure_collect` / `module_globals_emit` siblings, which
 // import them directly; the trunk no longer references them.
 
-pub(super) fn spec_function_length(params: &[perry_hir::Param]) -> usize {
-    params
-        .iter()
-        .take_while(|p| !p.is_rest && p.default.is_none())
-        .count()
-}
-
 pub(crate) fn static_method_registry_key(method_name: &str) -> String {
     format!("__perry_static__{}", method_name)
 }
