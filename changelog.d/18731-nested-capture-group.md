@@ -1,0 +1,1 @@
+A closure inside another closure gets the shared variables it writes when the outer one does not read the integer declared beside them. The program ended with a segmentation fault, among others in the TLS signature of a WebTransport server written in JavaScript (#15951).
