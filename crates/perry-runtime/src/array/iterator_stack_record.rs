@@ -4,7 +4,8 @@ use crate::object::map_set_subclass::CollectionBacking;
 use crate::value::{JSValue, TAG_UNDEFINED};
 use perry_abi::{
     RECORD_OP_ABRUPT, RECORD_OP_FINISH, RECORD_OP_FINISH_THROW, RECORD_OP_NEXT,
-    RECORD_OP_NEXT_UNPAIRED, RECORD_OP_NEXT_VIEWED, RECORD_OP_PAIR, RECORD_OP_READ, RECORD_OP_STEP,
+    RECORD_OP_NEXT_UNPAIRED, RECORD_OP_NEXT_VIEWED, RECORD_OP_NEXT_VIEWED_KEY, RECORD_OP_PAIR,
+    RECORD_OP_READ, RECORD_OP_STEP,
 };
 
 /// All six words are mutable roots in the caller's native home map (or its
@@ -117,7 +118,8 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
         return make_pair_array(read!(value), read!(index));
     }
     let unpaired = op == RECORD_OP_NEXT_UNPAIRED;
-    let viewed_array = op == RECORD_OP_NEXT_VIEWED;
+    let takes_key = op == RECORD_OP_NEXT_VIEWED_KEY;
+    let viewed_array = takes_key || op == RECORD_OP_NEXT_VIEWED;
     let op = if unpaired || viewed_array {
         RECORD_OP_NEXT
     } else {
@@ -189,7 +191,11 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
             }
             let raw = crate::value::js_nanbox_get_pointer(payload.get_nanbox_f64())
                 as *const super::ArrayHeader;
-            let value = super::js_array_get_f64(raw, index as u32);
+            let value = if takes_key {
+                f64::from_bits(TAG_UNDEFINED)
+            } else {
+                super::js_array_get_f64(raw, index as u32)
+            };
             let current = super::iterator_step::record_current_head(payload.get_nanbox_f64(), true);
             write!(payload, current);
             write!(value, value);

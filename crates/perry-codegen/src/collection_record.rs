@@ -736,12 +736,18 @@ fn array_step(
     let slow_idx = ctx.new_cold_block("collection.array.slow");
     let resumed_idx = ctx.new_cold_block("collection.array.resumed");
     let (slow_label, resumed_label) = (ctx.block_label(slow_idx), ctx.block_label(resumed_idx));
-    let element = crate::expr::lower_live_element(ctx, handle, index, exits.end, &slow_label);
+    let (element, op) = if matches!(takes, Takes::Key) {
+        crate::expr::lower_live_index(ctx, handle, index, exits.end, &slow_label);
+        (undefined(), perry_abi::RECORD_OP_NEXT_VIEWED_KEY)
+    } else {
+        let element = crate::expr::lower_live_element(ctx, handle, index, exits.end, &slow_label);
+        (element, perry_abi::RECORD_OP_NEXT_VIEWED)
+    };
     let inline = yield_entry(ctx, r, takes, (index, &element), exits);
 
     ctx.current_block = slow_idx;
     ctx.block().store_volatile(DOUBLE, index, &r.fields[2]);
-    let done = crate::array_record_stack::dispatch(ctx, r, perry_abi::RECORD_OP_NEXT_VIEWED);
+    let done = crate::array_record_stack::dispatch(ctx, r, op);
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(&done);
     let ready = blk.icmp_eq(I64, &bits, TAG_FALSE_I64);

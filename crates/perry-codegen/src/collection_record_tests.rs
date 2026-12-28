@@ -250,7 +250,16 @@ fn a_view_of_a_plain_receiver_makes_no_call() {
                 );
             }
         }
-        assert!(dispatches(&f, 7) && dispatches(&f, 9), "{method}: {f}");
+        // A step over the keys of an array reads no element of it.
+        let takes_keys = method == "keys";
+        assert!(dispatches(&f, 7), "{method}: {f}");
+        assert_eq!(dispatches(&f, 9), !takes_keys, "{method}: {f}");
+        assert_eq!(dispatches(&f, 10), takes_keys, "{method}: {f}");
+        assert_eq!(
+            has_block(&f, "record.next.live"),
+            takes_keys,
+            "{method}: {f}"
+        );
         let takes_pairs = method == "entries";
         assert_eq!(
             has_block(&f, "apattern.entry"),

@@ -1383,6 +1383,8 @@ pub const RECORD_OP_NEXT_UNPAIRED: u32 = 7;
 pub const RECORD_OP_PAIR: u32 = 8;
 /// [`RECORD_OP_NEXT`] of a loop that steps an array by index in protocol mode.
 pub const RECORD_OP_NEXT_VIEWED: u32 = 9;
+/// The same for a loop over `keys()`: the element is not read.
+pub const RECORD_OP_NEXT_VIEWED_KEY: u32 = 10;
 
 /// Whether `new TA(len)` of a byte-cell type gets a native block
 /// ([`BYTES_OUT_OF_LINE`]). Compiled code relies on it (codegen
