@@ -172,7 +172,7 @@ The PR remains draft: a controlled full-application timing confirmation is
 still required, and no 4.43 MiB/original-speed result is claimed. The prior full
 suite/application checks remain evidence for the initial candidate only.
 
-[Raw samples, scheduler buckets, hashes, disassembly checks and parity results](../../benchmarks/runtime-size/results/2026-11-02-search/)
+[Raw samples, scheduler buckets, hashes, disassembly checks and parity results](https://github.com/PerryTS/perry/tree/8c2476b936/benchmarks/runtime-size/results/2026-11-02-search/)
 are retained for review. Local `.trace` recordings and full assembly dumps
 remain in the worktree's ignored investigation directory; private application
 source and unrelated process information are not published.

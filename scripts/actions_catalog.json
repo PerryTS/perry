@@ -993,7 +993,7 @@
               ],
               "paths": [
                 "crates/**",
-                "benchmarks/app-patterns/**",
+                "benchmarks/apps/**",
                 "scripts/auto_opt_app_patterns.sh",
                 "Cargo.toml",
                 "Cargo.lock",

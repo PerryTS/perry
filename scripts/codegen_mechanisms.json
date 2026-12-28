@@ -30,7 +30,7 @@
       "workloads": [
         {
           "id": "bench_object_property",
-          "source": "benchmarks/suite/bench_object_property.ts",
+          "source": "benchmarks/classes/property-access.ts",
           "expected_lowering": "emitted",
           "why": "The field_ literal is concatenated with j bounded by FIELDS=20; the constant FIELDS-1 is admitted too.",
           "observation": {

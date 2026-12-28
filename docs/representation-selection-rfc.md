@@ -113,7 +113,7 @@ a hard meet-to-`Boxed` edge; none of them may be "optimized through."
 select this representation*. Nothing in it answers *should we*, and the two have different
 failure modes: an unsound selection is a wrong answer, an unprofitable one is a slower answer
 that no test can see. #7128 measured the consequence — after #7110 widened the i32 range proof
-and #7121 removed the module-init exclusion, `benchmarks/suite/15_mandelbrot.ts` promoted three
+and #7121 removed the module-init exclusion, `benchmarks/language/mandelbrot.ts` promoted three
 provably-bounded loop counters, none of which is ever used as an integer, and paid **+14.87%
 instructions retired** for them (invisible in wall time: the workload is FP-latency-bound).
 

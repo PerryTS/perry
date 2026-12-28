@@ -347,17 +347,17 @@ MECHANISMS: tuple[Mechanism, ...] = (
             "runtime budgets in the manifest; a fixture with no manifest entry "
             "has no assertions attached to it at all."
         ),
-        candidates=("benchmarks/compiler_output/fixtures/**/*.ts",),
-        registry="benchmarks/compiler_output/workloads.toml",
+        candidates=("benchmarks/gates/compiler_output/fixtures/**/*.ts",),
+        registry="benchmarks/gates/compiler_output/workloads.toml",
         runner="scripts/compiler_output_regression.py (compiler-output-regression)",
         key=lambda rel: rel,
         registered=lambda t: _read_toml_paths(
-            t, "benchmarks/compiler_output/workloads.toml", "source"
+            t, "benchmarks/gates/compiler_output/workloads.toml", "source"
         ),
         entry_to_path=lambda e: e,
         min_candidates=18,
         exclusions={
-            "benchmarks/compiler_output/fixtures/raw_numeric_layout_smoke.ts": (
+            "benchmarks/gates/compiler_output/fixtures/raw_numeric_layout_smoke.ts": (
                 "registered in a DIFFERENT registry, not dark: it is the "
                 "`raw_numeric_layouts` workload spec in "
                 "scripts/run_memory_stability_tests.sh's "
@@ -365,7 +365,7 @@ MECHANISMS: tuple[Mechanism, ...] = (
                 "budget entry here because it is driven as a target-collector "
                 "gate, not as a compiler-output workload."
             ),
-            "benchmarks/compiler_output/fixtures/native_memory_fixture_project/"
+            "benchmarks/gates/compiler_output/fixtures/native_memory_fixture_project/"
             "node_modules/@perry-fixtures/native-memory-fixture/index.ts": (
                 "vendored package source inside the native_memory fixture "
                 "PROJECT, not a workload: it exists to be resolved through "
@@ -425,7 +425,7 @@ GLOB_DRIVEN = (
      "itself asserts that every .ts in that directory produced a module — "
      "which is the check a size floor could NOT be, since ~90 modules of "
      "`zod` swamp any count a missing 40-line source would cross"),
-    ("benchmarks/public_baseline.py", "glob list over benchmarks/**"),
+    ("benchmarks/bench.py", "glob over benchmarks/<subject>/*.ts"),
     ("cargo test", "crates/<c>/tests/*.rs suite roots are auto-discovered "
      "targets; the deeper files are mechanism `rust-test-modules` above"),
 )
@@ -556,7 +556,7 @@ def run(tree: Tree, mechanisms: Iterable[Mechanism] = MECHANISMS) -> tuple[list[
 # ---------------------------------------------------------------------------
 _PLANT = {
     "feature-matrix-probes": "tests/features/probes/closures/selftest-planted.ts",
-    "compiler-output-workloads": "benchmarks/compiler_output/fixtures/selftest_planted.ts",
+    "compiler-output-workloads": "benchmarks/gates/compiler_output/fixtures/selftest_planted.ts",
     "wasip1-host-cases": "tests/integration/wasi/p1-host/cases/selftest_planted.ts",
     "rust-test-modules": "crates/perry-codegen/tests/native_proof_regressions/selftest_planted.rs",
 }

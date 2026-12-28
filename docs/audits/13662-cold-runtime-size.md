@@ -38,7 +38,7 @@ dependencies, to Oz while retaining app O2. The candidate retains O2 except
 for the explicit cold helpers. Dependency-only Oz was also tried and rejected:
 it produced no meaningful stripped-size saving for this fixture.
 
-See [the reproduction tools](../../benchmarks/runtime-size/README.md). Their
+See [the reproduction tools](https://github.com/PerryTS/perry/tree/8c2476b936/benchmarks/runtime-size/README.md). Their
 builder was exercised against the candidate and reproduced both measured
 archive hashes. The fat-LTO effects-rule adaptations are the issue's separate
 metadata compatibility workaround; unknown-call checks and fingerprints
@@ -163,7 +163,7 @@ the four listed non-outlined symbols. The Oz sample retains outlined work
 in the hot scan. These are observed locations, not an estimate of entirely
 removable overhead. Changes since the original issue alter the profile mix.
 
-[Raw samples, hashes and profile summaries](../../benchmarks/runtime-size/results/2026-11-01-macos-arm64/)
+[Raw samples, hashes and profile summaries](https://github.com/PerryTS/perry/tree/8c2476b936/benchmarks/runtime-size/results/2026-11-01-macos-arm64/)
 include all measured runs, including the unfavorable timings.
 
 Measurements run serially with rotated arm order, with no builds or profiling

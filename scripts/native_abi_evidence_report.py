@@ -248,7 +248,7 @@ MATERIAL_CONTRACTS = {
 
 PACKET_WORKLOAD_CONTRACTS: dict[str, dict[str, Any]] = {
     "native_abi_packet_typed": {
-        "source": "benchmarks/compiler_output/fixtures/native_abi_packet_typed.ts",
+        "source": "benchmarks/gates/compiler_output/fixtures/native_abi_packet_typed.ts",
         "kind": "native_abi_packet_typed",
         "zero_static_fields": (
             "boxed_number_allocations_static",
@@ -273,7 +273,7 @@ PACKET_WORKLOAD_CONTRACTS: dict[str, dict[str, Any]] = {
         ),
     },
     "native_abi_packet_control": {
-        "source": "benchmarks/compiler_output/fixtures/native_abi_packet_control.ts",
+        "source": "benchmarks/gates/compiler_output/fixtures/native_abi_packet_control.ts",
         "kind": "native_abi_packet_control",
         "positive_static_fields": (
             "boxed_number_allocations_static",

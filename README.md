@@ -46,17 +46,16 @@ Ahead-of-time machine code means no engine boot and no JIT warmup — and on mea
 Look at the Rust column again: on convolution, fibonacci, and the array-write loop, TypeScript compiled with Perry **runs even with — or ahead of — Rust**. And Electron isn't in the table because it doesn't compete here: it ships a whole browser engine per app, where a comparable Perry app is a single-digit-MB native binary.
 
 <sub>Sources: convolution & JSON from the [systems-language report](https://github.com/PerryTS/perry/blob/7beb3a50ca/benchmarks/honest_bench/REPORT.md)
-— pinned to `7beb3a50ca`, the last revision whose artifact contains these values; the copy at HEAD was regenerated in #7641 on a host
-where the harness clock was invalid and now reads 0.0 ms in every timing cell (see this PR). Re-pin to `main` once it is regenerated.
-Fibonacci, object allocation & array write from the [polyglot sweep](benchmarks/polyglot/RESULTS.md) (Perry default mode, no fast-math).</sub>
+— pinned to `7beb3a50ca`, the last revision whose artifact contains these values; later copies have a clock that reads 0.0 ms.
+Fibonacci, object allocation & array write from the [polyglot sweep](https://github.com/PerryTS/perry/blob/8c2476b936/benchmarks/polyglot/RESULTS.md) (Perry default mode, no fast-math).</sub>
 
-We publish *everything*, including the workloads where V8's JIT still beats us — no cherry-picked table can survive an open harness. Run it yourself: `./benchmarks/run_public_baseline.sh` ([methodology](benchmarks/README.md)).
+We publish *everything*, including the workloads where V8's JIT still beats us — no cherry-picked table can survive an open harness. Run today's programs beside Node yourself: `python3 benchmarks/bench.py run` ([how it measures](benchmarks/README.md)). The programs in other languages behind the table above are at [`8c2476b936`](https://github.com/PerryTS/perry/tree/8c2476b936/benchmarks).
 
 <details>
 <summary><b>The full published suite, generated from the artifact — including the rows we lose</b></summary>
 
 <!-- public-node-bun:start -->
-Generated from [`benchmarks/results/public-node-bun-v1.json`](benchmarks/results/public-node-bun-v1.json) at Perry commit `b77aba63433b`.
+Generated from [`public-node-bun-v1.json`](https://github.com/PerryTS/perry/blob/8c2476b936/benchmarks/results/public-node-bun-v1.json) at Perry commit `b77aba63433b`.
 Lower wall-clock median is better; every row includes complete raw samples and passed correctness checks. Medians within 5% of a peer count as a tie with it.
 
 | Benchmark | Perry | Node.js | Bun | Result | What it tests |

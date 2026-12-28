@@ -445,7 +445,7 @@ impl<'a> UseWalk<'a> {
                 };
                 if !numeric_array_ty {
                     // #7112: this verdict is CORRECT but the report used to
-                    // throw it away. `benchmarks/suite/11_prime_sieve.ts`
+                    // throw it away. `benchmarks/arrays/prime-sieve.ts`
                     // declares `const sieve: boolean[]` and reports 0
                     // `ptr-numarray` candidates — which reads as "this program
                     // has no array worth promoting", for a program whose

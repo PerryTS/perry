@@ -331,7 +331,7 @@
           "crates/perry-runtime/src/gc/policy/leaf_window.rs": "4237f14084d9127af4736e15b9d04e523ebc22f7175fdb454548977914f2acb1",
           "crates/perry-runtime/src/gc/policy/major_pacing.rs": "683af8ea20361e9cc66c30dfbad97668f6a163979ee2501a89fcd766d05e9f4c",
           "crates/perry-runtime/src/gc/policy/malloc_trigger.rs": "79ee99449f943d4772a6de0d2ef32f52a6d09cb75b75f34d70dac5a3389329c6",
-          "crates/perry-runtime/src/gc/policy/manual_collect.rs": "563529c44ec2d79a75eb4831083baa9f656212f5ed9e798b285ee1298729a5ac",
+          "crates/perry-runtime/src/gc/policy/manual_collect.rs": "e45679ce373776039bd3a89057d3aeedaa6684d34967a6829e9a1ce4be54bb58",
           "crates/perry-runtime/src/gc/policy/nursery_cap.rs": "f4ef9f2b12e28612bc447b7ee8cc1e30eae6b6d762521a95469a10fee553d8fa",
           "crates/perry-runtime/src/gc/policy/old_reclaim.rs": "fc533cbf88b7ca47feca40241f460933b103221ee68a1bfd94b60b8a42771f5e",
           "crates/perry-runtime/src/gc/policy/parse_pressure.rs": "e892781a3a3aeb2622d7f5a5b35747fd2fae1534b4dcd087c2b15719592db5c3",

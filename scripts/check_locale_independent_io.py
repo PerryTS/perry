@@ -64,7 +64,7 @@ SCANNED = (
     "scripts/check_thread_locals.py",
     "scripts/check_gc_doc_claims.py",
     "scripts/gc_runtime_root_holders.py",
-    "benchmarks/gc_ratchet/gc_ratchet.py",
+    "benchmarks/gates/gc_ratchet/gc_ratchet.py",
     "tests/tooling/infrastructure/test_gc_ratchet.py",
 )
 

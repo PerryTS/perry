@@ -674,7 +674,7 @@ already working, on a workload that happens to reach it through `JSON.parse`.
     via a per-probe `// gc-ratchet-env:` declaration that `check` compares like
     a metric (delete the directive and every band is still satisfied, which is
     exactly why the arm itself has to be gated). Full rationale and the
-    perturbations that turn it red: `benchmarks/gc_ratchet/README.md`.
+    perturbations that turn it red: `benchmarks/gates/gc_ratchet/README.md`.
 
     **The finding that shaped it is worth carrying forward.** A large Eden on a
     small retained set runs **zero copying minors** —

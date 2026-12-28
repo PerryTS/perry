@@ -11,7 +11,7 @@ except ModuleNotFoundError:  # pragma: no cover - only Python < 3.11.
     tomllib = None  # type: ignore[assignment]
 
 
-DEFAULT_SPEC_PATH = REPO_ROOT / "benchmarks/compiler_output/workloads.toml"
+DEFAULT_SPEC_PATH = REPO_ROOT / "benchmarks/gates/compiler_output/workloads.toml"
 
 
 def load_workload_spec(path: Path | str = DEFAULT_SPEC_PATH) -> dict[str, Any]:

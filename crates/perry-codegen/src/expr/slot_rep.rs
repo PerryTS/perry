@@ -484,7 +484,7 @@ pub(crate) const PTR_SHAPE_SCALAR_REPLACED: &str = "scalar_replaced";
 /// element-shape-proven array (#7034 §3), and single-`Let` alias bindings. Any
 /// other bare reference disqualifies it. So a selected local whose uses are
 /// exclusively of that kind is proven and then has nowhere to spend the proof.
-/// `buildRows`'s `row` in `benchmarks/app-patterns/kernels/batch.ts` is the
+/// `buildRows`'s `row` in `benchmarks/apps/batch.ts` is the
 /// corpus example: its only use is `rows.push(row)`. The field reads happen
 /// later, through the array's own element-shape fact, on a different value.
 ///

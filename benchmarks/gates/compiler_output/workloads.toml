@@ -1,0 +1,2349 @@
+# Registry for the compiler-output regression workloads.
+#
+# ***A NEW FIXTURE MUST BE REGISTERED HERE OR IT WILL NOT RUN.***
+# scripts/compiler_output_regression.py reads this file, not the fixtures
+# directory, so a .ts under fixtures/ with no `source =` entry has no IR checks
+# and no runtime budgets attached to it — it is compiled by nothing.
+# scripts/check_test_registration.py fails `lint` on an unregistered fixture,
+# and on a `source` here that no longer exists. A fixture driven by a DIFFERENT
+# registry (raw_numeric_layout_smoke.ts is a target-collector workload in
+# scripts/run_memory_stability_tests.sh) belongs in that script's
+# `compiler-output-workloads` exclusions, with a reason.
+
+schema_version = 1
+
+[workloads.image_convolution]
+source = "benchmarks/gates/compiler_output/fixtures/image_conv.ts"
+kind = "image_convolution"
+allow_hot_loop_conversions = true
+allowed_hot_loop_runtime_calls = ["js_gc_loop_safepoint", "js_number_coerce"]
+
+[workloads.image_convolution.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: current image fixture still has scalar loops"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.image_convolution.runtime_budgets]
+allocations_traced = 0
+gc_collections_traced = 2
+write_barriers_static = 0
+write_barriers_traced = 1
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[[workloads.image_convolution.ir_checks]]
+name = "direct_gep_inbounds"
+contains = "getelementptr inbounds"
+detail = "optimized IR contains direct inbounds GEPs"
+
+[[workloads.image_convolution.loop_length_checks]]
+name = "invariant_loads"
+detail = "no loop of the optimized IR re-reads a header length word (the length is loop-invariant: a preheader load, a constant or an SSA value)"
+
+[[workloads.image_convolution.ir_checks]]
+name = "alias_metadata"
+contains_all = ["!alias.scope", "!noalias"]
+detail = "optimized IR includes alias.scope and noalias metadata"
+
+[[workloads.image_convolution.ir_checks]]
+name = "fnv_imul_stays_i32"
+regex_all = ["\\bmul i32\\b[^\\n]*16777619", "\\bxor i32\\b"]
+detail = "FNV checksum lowers to i32 xor/mul by 16777619"
+
+[[workloads.image_convolution.ir_checks]]
+name = "byte_load_store_fast_path"
+regex_all = ["\\bload (?:i8|<\\d+ x i8>), ptr\\b", "\\bstore (?:i8\\b|<\\d+ x i8>)"]
+detail = "image loops use byte loads and stores"
+
+[[workloads.image_convolution.ir_checks]]
+name = "kernel_coefficients_constant_folded"
+regex_none = ["\\bload double\\b[^\\n]*KERNEL", "@js_array_get|@js_handle_array_get"]
+detail = "blur kernel coefficients are not loaded through dynamic array helpers"
+
+[[workloads.image_convolution.hot_loop_checks]]
+name = "hot_loops_no_inttoptr_buffer_fallback"
+counter = "inttoptr"
+equals = 0
+detail = "hot loop inttoptr counts"
+
+[[workloads.image_convolution.assembly_checks]]
+name = "assembly_contains_imul_constant"
+regex_any = [
+  "16777619|01000193|0x1000193",
+  "mov\\s+w\\d+, #0x193[\\s\\S]*movk\\s+w\\d+, #0x100, lsl #16[\\s\\S]*mul\\s+w",
+]
+detail = "object disassembly contains the FNV multiply constant"
+
+[[workloads.image_convolution.named_regions]]
+name = "input_generation"
+loop_blocks_only = true
+required = true
+no_runtime_calls = true
+allowed_runtime_calls = ["js_gc_loop_safepoint"]
+
+[[workloads.image_convolution.named_regions.selectors]]
+counter_min = { store_i8 = 1 }
+counter_equals = { load_i8 = 0 }
+
+[[workloads.image_convolution.named_regions.selectors]]
+counter_min = { load_i8 = 1, store_i8 = 1, xor_i32 = 1 }
+
+[[workloads.image_convolution.named_regions.checks]]
+name = "named_region_input_generation_byte_writes"
+min = { store_i8 = 1, xor_i32 = 1 }
+detail = "input_generation byte writes and xor shape"
+
+[[workloads.image_convolution.named_regions.checks]]
+name = "named_region_input_generation_to_int32_conversion_budget"
+max = { fptosi = 1, sitofp = 1, inttoptr = 0, ptrtoint = 0 }
+detail = "input_generation JS division ToInt32 conversion budget"
+
+# These regions are unlabelled loops (a label makes several loop tiers decline
+# the loop), selected by block shape among loop blocks only (blocks on a CFG
+# cycle), so the straight-line module prologue never matches.
+# Native record requirements use these structural regions rather than LLVM's
+# ordinal block suffixes. The latter shift whenever an earlier lowering grows
+# its CFG even when these loops and their checked guarantees are unchanged.
+[[workloads.image_convolution.named_regions]]
+name = "input_gradient_native"
+loop_blocks_only = true
+exclusive = false
+
+[[workloads.image_convolution.named_regions.selectors]]
+counter_min = { store_i8 = 1 }
+counter_equals = { load_i8 = 0 }
+
+[[workloads.image_convolution.named_regions]]
+name = "input_noise_native"
+loop_blocks_only = true
+exclusive = false
+
+[[workloads.image_convolution.named_regions.selectors]]
+counter_min = { load_i8 = 1, store_i8 = 1, xor_i32 = 1 }
+
+# The blur loop is the `blur:` labelled loop: resolved in optimized IR by the
+# loop ID codegen puts on its latch, with every block of its nest (the x, ky
+# and kx loops and the per-pixel stores). Its blocks are claimed: no selector
+# region below can take one.
+[[workloads.image_convolution.named_regions]]
+name = "blur"
+native_region_id = "image_conv_ts.module_init.blur"
+required = true
+no_runtime_calls = true
+allowed_runtime_calls = ["js_gc_loop_safepoint", "js_number_coerce"]
+
+[[workloads.image_convolution.named_regions.checks]]
+name = "named_region_blur_byte_load_store"
+min = { load_i8 = 3, store_i8 = 1 }
+detail = "blur byte load/store shape"
+
+[[workloads.image_convolution.named_regions.checks]]
+name = "named_region_blur_to_int32_conversion_budget"
+max = { fptosi = 6, sitofp = 6, inttoptr = 0, ptrtoint = 0 }
+detail = "blur JS division ToInt32 conversion budget"
+
+[[workloads.image_convolution.named_regions]]
+name = "fnv_hash"
+loop_blocks_only = true
+required = true
+no_runtime_calls = true
+no_conversions = true
+allowed_runtime_calls = ["js_gc_loop_safepoint"]
+
+[[workloads.image_convolution.named_regions.selectors]]
+counter_min = { load_i8 = 1, xor_i32 = 1, mul_i32 = 1 }
+counter_equals = { store_i8 = 0 }
+
+[[workloads.image_convolution.named_regions.checks]]
+name = "named_region_fnv_i32_hash_shape"
+min = { load_i8 = 1, xor_i32 = 1, mul_i32 = 1 }
+equals = { store_i8 = 0 }
+detail = "fnv hash i32 xor/mul shape"
+
+[workloads.image_convolution.native_rep_checks]
+materialization_regions = ["input_generation", "blur", "fnv_hash"]
+allow_materialization_reasons = ["function_abi", "return_abi", "unknown_bounds"]
+
+[[workloads.image_convolution.native_rep_checks.require_records]]
+name = "image_input_generation_buffer_view"
+named_region = "input_gradient_native"
+expr_kind = "Uint8ArraySet.array"
+consumer = "Uint8ArraySet.BufferView"
+native_rep_name = "buffer_view"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+min = 3
+
+[[workloads.image_convolution.native_rep_checks.require_records]]
+name = "image_input_generation_byte_store"
+named_region = "input_gradient_native"
+expr_kind = "Uint8ArraySet"
+consumer = "u8_store_trunc_i32"
+native_rep_name = "u8"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+min = 3
+
+[[workloads.image_convolution.native_rep_checks.require_records]]
+name = "image_noise_byte_load"
+named_region = "input_noise_native"
+expr_kind = "Uint8ArrayGet"
+consumer = "u8_load_zext_i32"
+native_rep_name = "u8"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+
+[[workloads.image_convolution.native_rep_checks.require_records]]
+name = "image_noise_byte_store"
+named_region = "input_noise_native"
+expr_kind = "Uint8ArraySet"
+consumer = "u8_store_trunc_i32"
+native_rep_name = "u8"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+
+[[workloads.image_convolution.native_rep_checks.require_records]]
+name = "image_blur_byte_load"
+named_region = "blur"
+expr_kind = "Uint8ArrayGet"
+consumer = "u8_load_zext_i32"
+native_rep_name = "u8"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+alias_state = "no_alias_proven_or_guarded"
+min = 3
+
+[[workloads.image_convolution.native_rep_checks.require_records]]
+name = "image_blur_byte_store"
+named_region = "blur"
+expr_kind = "Uint8ArraySet"
+consumer = "u8_store_trunc_i32"
+native_rep_name = "u8"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+alias_state = "no_alias_proven_or_guarded"
+
+[[workloads.image_convolution.native_rep_checks.require_records]]
+name = "image_fnv_byte_load"
+named_region = "fnv_hash"
+expr_kind = "Uint8ArrayGet"
+consumer = "u8_load_zext_i32"
+native_rep_name = "u8"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+alias_state = "no_alias_proven_or_guarded"
+
+[[workloads.image_convolution.native_rep_checks.require_records]]
+name = "image_fnv_i32_hash"
+named_region = "fnv_hash"
+expr_kind = "MathImul"
+consumer = "lower_expr_native_i32.structural"
+native_rep_name = "i32"
+access_mode = "none"
+
+[workloads.loop_data_dependent]
+source = "benchmarks/language/loop-data-dependent.ts"
+kind = "numeric_loop"
+allow_hot_loop_conversions = true
+allowed_hot_loop_runtime_calls = [
+  "js_typed_feedback_numeric_array_index_get_guard",
+  "js_typed_feedback_numeric_array_push_guard",
+]
+
+[workloads.loop_data_dependent.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: data-dependent control flow is intentionally scalar"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.loop_data_dependent.runtime_budgets]
+allocations_traced = 0
+gc_collections_traced = 0
+write_barriers_static = 1
+write_barriers_traced = 0
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[[workloads.loop_data_dependent.ir_checks]]
+name = "numeric_loop_has_fp_ops"
+contains_any = [" fmul ", " fadd "]
+detail = "numeric loop optimized IR still contains FP arithmetic"
+
+[[workloads.loop_data_dependent.named_regions]]
+name = "numeric_loop_body"
+required = true
+no_runtime_calls = true
+
+[[workloads.loop_data_dependent.named_regions.selectors]]
+# The measured loop's FP work lives in the numeric-array merge blocks. Do not
+# select a `for.body.*` by its generated suffix: the preceding data-setup loop
+# can receive that suffix and legitimately contains the one seed `sitofp`.
+label_prefix_any = ["arr.merge."]
+counter_any_min = { fmul = 1, fadd = 1 }
+
+[[workloads.loop_data_dependent.named_regions.checks]]
+name = "named_region_numeric_loop_no_fp_int_conversions"
+equals = { fptosi = 0, sitofp = 0 }
+detail = "numeric loop FP/int conversion shape"
+
+[[workloads.loop_data_dependent.named_regions.checks]]
+name = "named_region_numeric_loop_has_fp_ops"
+min = { fmul = 1, fadd = 1 }
+detail = "numeric loop FP multiply/add shape"
+
+[workloads.loop_data_dependent.native_rep_checks]
+allow_materialization_reasons = ["function_abi", "runtime_api"]
+
+[workloads.fma_contract]
+source = "benchmarks/gates/compiler_output/fixtures/fma_contract.ts"
+kind = "fma_contract"
+
+[workloads.fma_contract.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: this fixture exists to prove scalar FP contraction"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.fma_contract.runtime_budgets]
+allocations_traced = 0
+gc_collections_traced = 0
+write_barriers_static = 0
+write_barriers_traced = 0
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[workloads.fma_contract.fma_gate]
+enabled = true
+expected_check_name = "fma_instruction_when_contraction_expected"
+forbidden_check_name = "no_fma_instruction_when_fp_contract_off"
+
+[[workloads.fma_contract.ir_checks]]
+name = "numeric_loop_has_fp_ops"
+contains_any = [" fmul ", " fadd "]
+detail = "FMA fixture optimized IR still contains FP arithmetic"
+
+[[workloads.fma_contract.named_regions]]
+name = "numeric_loop_body"
+required = true
+no_runtime_calls = true
+
+[[workloads.fma_contract.named_regions.selectors]]
+label_prefix_any = ["for.body", "vector.body"]
+counter_any_min = { fmul = 1, fadd = 1 }
+
+[[workloads.fma_contract.named_regions.checks]]
+name = "named_region_numeric_loop_has_fp_ops"
+min = { fmul = 1, fadd = 1 }
+detail = "numeric loop FP multiply/add shape"
+
+[workloads.vectorized_buffer_transform]
+source = "benchmarks/gates/compiler_output/fixtures/vectorized_buffer_transform.ts"
+kind = "vectorized_buffer_transform"
+
+[workloads.vectorized_buffer_transform.vectorization]
+min_vectorized_loops = 1
+scalar_baseline = ""
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  # #10784 -- THE CANONICAL NOTE FOR THIS ENTRY; the two other workloads that
+  # gained `control_flow` in the same change point back here.
+  #
+  # This remark is compiler BOILERPLATE, not this fixture. It comes from
+  # `main`'s compiler-emitted EVENT LOOP, which every Perry binary carries.
+  # b13a20095c (#9441, "the event loop looks before it sleeps") replaced the
+  # loop body's unconditional park with the `event_loop.body_check` /
+  # `event_loop.body_wait` diamond; LLVM cannot if-convert that diamond, so it
+  # reports "Control flow cannot be substituted for a select". Measured on
+  # this tree, three ways:
+  #   * `opt -passes='loop-simplify,print<loops>'` finds exactly ONE loop in
+  #     the whole module, in `main` -- event_loop.header / check_pending /
+  #     body / body_check / body_wait / exit;
+  #   * a bare `console.log(1)` program emits the identical five remarks;
+  #   * reconstructing the pre-#9441 three-block loop in the emitted IR
+  #     removes exactly this remark and leaves the other four, all of which
+  #     were already allowed here.
+  # (cb877d61f3, "resume event-loop work queued by beforeExit", later added a
+  # second conditional back edge from `event_loop.exit` to the header, which
+  # emits the same remark on its own -- so this is now over-determined.)
+  #
+  # `allowed_missed_reason_kinds` is a MODULE-WIDE sweep, so it cannot tell
+  # the event loop apart from the fixture; 22 of the 25 workloads had already
+  # accumulated this entry (#8490 and #8854 are the documented precedent) and
+  # these were the last three without it. The fixture's own positive half is
+  # untouched: `min_vectorized_loops = 1` still holds and still passes.
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.vectorized_buffer_transform.runtime_budgets]
+allocations_traced = 0
+gc_collections_traced = 0
+write_barriers_static = 0
+write_barriers_traced = 0
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[workloads.hir_fact_rewrite]
+source = "benchmarks/gates/compiler_output/fixtures/hir_fact_rewrite.ts"
+kind = "hir_fact_rewrite"
+
+[workloads.hir_fact_rewrite.vectorization]
+min_vectorized_loops = 1
+scalar_baseline = ""
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  # #10784: compiler boilerplate from `main`'s emitted event loop, not this
+  # fixture -- b13a20095c (#9441) added the `event_loop.body_check` /
+  # `event_loop.body_wait` diamond LLVM cannot if-convert. Full measurement
+  # and precedent in the identical note on
+  # `workloads.vectorized_buffer_transform.vectorization` above.
+  # `min_vectorized_loops = 1` still holds, so the positive half is unchanged.
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.hir_fact_rewrite.runtime_budgets]
+allocations_traced = 0
+gc_collections_traced = 0
+write_barriers_static = 0
+write_barriers_traced = 0
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[[workloads.hir_fact_rewrite.ir_checks]]
+name = "hir_fact_rewrite_direct_gep_inbounds"
+contains = "getelementptr inbounds"
+detail = "rewrite-insensitive buffer index lowering uses direct inbounds GEPs"
+
+[[workloads.hir_fact_rewrite.ir_checks]]
+name = "hir_fact_rewrite_assume_bounds"
+contains = "@llvm.assume"
+detail = "rewrite-insensitive buffer index lowering preserves bounds assumptions"
+
+[[workloads.hir_fact_rewrite.ir_checks]]
+name = "hir_fact_rewrite_alias_metadata"
+contains_all = ["!alias.scope", "!noalias"]
+detail = "rewrite-insensitive buffer index lowering keeps buffer alias metadata"
+
+[[workloads.hir_fact_rewrite.counter_checks]]
+name = "hir_fact_rewrite_no_buffer_slow_path"
+section = "llvm_after"
+counter = "buffer_slow_path_calls"
+equals = 0
+detail = "buffer_slow_path_calls"
+
+[workloads.h1_native_rep_equivalence]
+source = "benchmarks/gates/compiler_output/fixtures/h1_native_rep_equivalence.ts"
+kind = "native_rep"
+allowed_hot_loop_runtime_calls = ["js_gc_loop_safepoint"]
+
+[workloads.h1_native_rep_equivalence.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: H1 gates native representation shape, not vector width"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.h1_native_rep_equivalence.runtime_budgets]
+allocations_traced = 0
+gc_collections_traced = 0
+# Heap write barriers only. The inline shadow-stack root-shading barriers
+# added by #7088 (one per rooted Buffer local: src, dst, same) are counted
+# under root_shading_barriers_static, not here; they are gated behind
+# incremental marking and never fire in this workload (write_barriers_traced=0).
+write_barriers_static = 1
+write_barriers_traced = 0
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[[workloads.h1_native_rep_equivalence.ir_checks]]
+name = "h1_i32_phi_path"
+section = "llvm_before"
+regex_all = ["\\bicmp\\b[^\\n]*\\bi32\\b", "\\bload i32, ptr\\b", "\\bstore i32\\b"]
+detail = "pre-opt codegen keeps loop/index state in i32 slots and i32 comparisons before LLVM may widen the IV"
+
+[[workloads.h1_native_rep_equivalence.ir_checks]]
+name = "h1_direct_raw_buffer_access"
+regex_all = ["getelementptr", "\\bload (?:i8|<\\d+ x i8>), ptr\\b", "\\bstore (?:i8\\b|<\\d+ x i8>)"]
+detail = "optimized IR has raw GEP/load/store buffer access"
+
+[[workloads.h1_native_rep_equivalence.ir_checks]]
+name = "h1_zero_buffer_helpers"
+regex_none = ["@js_buffer_get", "@js_buffer_set"]
+detail = "positive H1 fixture has no generic JS buffer helpers"
+
+[[workloads.h1_native_rep_equivalence.counter_checks]]
+name = "h1_no_buffer_slow_path"
+section = "llvm_after"
+counter = "buffer_slow_path_calls"
+equals = 0
+detail = "buffer_slow_path_calls"
+
+# Each region is its labelled loop, resolved in optimized IR by the loop ID
+# codegen puts on the loop latch (it survives renaming, inlining and
+# vectorization; no ordinal label selectors). The original copy of a
+# byte-view-versioned loop, which runs only behind the refused admission,
+# is not part of the region.
+[[workloads.h1_native_rep_equivalence.named_regions]]
+name = "direct_bounded"
+native_region_id = "h1_native_rep_equivalence_ts.module_init.direct_bounded"
+required = true
+no_runtime_calls = true
+no_conversions = true
+
+[[workloads.h1_native_rep_equivalence.named_regions.checks]]
+name = "named_region_direct_bounded_byte_load_store"
+min = { load_i8 = 1, store_i8 = 1 }
+detail = "direct_bounded loads and stores bytes"
+
+[[workloads.h1_native_rep_equivalence.named_regions]]
+name = "local_cast"
+native_region_id = "h1_native_rep_equivalence_ts.module_init.local_cast"
+required = true
+no_runtime_calls = true
+no_conversions = true
+
+[[workloads.h1_native_rep_equivalence.named_regions.checks]]
+name = "named_region_local_cast_byte_load_store"
+min = { load_i8 = 1, store_i8 = 1 }
+detail = "local_cast loads and stores bytes"
+
+[[workloads.h1_native_rep_equivalence.named_regions]]
+name = "helper_index"
+native_region_id = "h1_native_rep_equivalence_ts.module_init.helper_index"
+required = true
+no_runtime_calls = true
+no_conversions = true
+
+[[workloads.h1_native_rep_equivalence.named_regions.checks]]
+name = "named_region_helper_index_byte_load_store"
+min = { load_i8 = 1, store_i8 = 1 }
+detail = "helper_index loads and stores bytes"
+
+[[workloads.h1_native_rep_equivalence.named_regions]]
+name = "same_buffer"
+native_region_id = "h1_native_rep_equivalence_ts.incinplace.same_buffer"
+required = true
+no_runtime_calls = true
+no_conversions = true
+
+[[workloads.h1_native_rep_equivalence.named_regions.checks]]
+name = "named_region_same_buffer_byte_load_store"
+min = { load_i8 = 1, store_i8 = 1 }
+detail = "same_buffer loads and stores bytes"
+
+[workloads.h1_buffer_fastpath_bench]
+source = "benchmarks/gates/compiler_output/fixtures/h1_buffer_fastpath_bench.ts"
+kind = "native_rep_benchmark"
+allow_hot_loop_conversions = true
+allowed_hot_loop_runtime_calls = [
+  "js_buffer_get",
+  "js_buffer_index_get_value",
+  "js_buffer_set",
+  "js_shadow_slot_set",
+]
+
+[workloads.h1_buffer_fastpath_bench.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: benchmark is used for fast-path on/off wall-time comparison"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.h1_buffer_fastpath_bench.runtime_budgets]
+allocations_traced = 0
+gc_collections_traced = 0
+write_barriers_static = 0
+write_barriers_traced = 0
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 16
+
+[workloads.h1_buffer_alias_negative]
+source = "benchmarks/gates/compiler_output/fixtures/h1_buffer_alias_negative.ts"
+kind = "native_rep_negative"
+allow_dynamic_property_runtime = true
+allow_hot_loop_conversions = true
+allowed_hot_loop_runtime_calls = [
+  "js_buffer_get",
+  "js_buffer_index_get_value",
+  "js_buffer_set",
+  "js_closure_call1",
+  "js_dyn_index_get",
+  "js_dynamic_string_or_number_add",
+  "js_number_coerce",
+  "js_uint8array_get",
+  "js_uint8array_index_get_value",
+  "js_uint8array_set",
+  "js_value_length_f64",
+]
+
+[workloads.h1_buffer_alias_negative.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: negative fixture proves denied claims"
+allowed_missed_reason_kinds = [
+  "aliasing",
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.h1_buffer_alias_negative.runtime_budgets]
+allocations_traced = 0
+gc_collections_traced = 0
+# Negative alias cases emit root barrier setup outside the hot proof surface.
+write_barriers_static = 3
+write_barriers_traced = 0
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 100
+
+[[workloads.h1_buffer_alias_negative.named_regions]]
+name = "alias_local"
+native_region_id = "h1_buffer_alias_negative_ts.aliaslocal.alias_local"
+
+[[workloads.h1_buffer_alias_negative.named_regions]]
+name = "reassignment_region"
+native_region_id = "h1_buffer_alias_negative_ts.reassignment.reassignment_region"
+
+[[workloads.h1_buffer_alias_negative.named_regions]]
+name = "unknown_call_escape"
+native_region_id = "h1_buffer_alias_negative_ts.unknowncallescape.unknown_call_escape"
+
+[[workloads.h1_buffer_alias_negative.named_regions]]
+name = "length_mismatch"
+native_region_id = "h1_buffer_alias_negative_ts.lengthmismatch.length_mismatch"
+
+[[workloads.h1_buffer_alias_negative.named_regions]]
+name = "mutated_for_index"
+native_region_id = "h1_buffer_alias_negative_ts.mutatedforindex.mutated_for_index"
+
+[[workloads.h1_buffer_alias_negative.named_regions]]
+name = "mutated_while_index"
+native_region_id = "h1_buffer_alias_negative_ts.mutatedwhileindex.mutated_while_index"
+
+[[workloads.h1_buffer_alias_negative.named_regions]]
+name = "stale_native_alias"
+native_region_id = "h1_buffer_alias_negative_ts.stalenativealias.stale_native_alias"
+
+[[workloads.h1_buffer_alias_negative.named_regions]]
+name = "stale_allocation_length"
+native_region_id = "h1_buffer_alias_negative_ts.staleallocationlength.stale_allocation_length"
+
+[[workloads.h1_buffer_alias_negative.named_regions]]
+name = "array_buffer_views"
+native_region_id = "h1_buffer_alias_negative_ts.arraybufferviews.array_buffer_views"
+
+[workloads.numeric_arrays]
+source = "benchmarks/gates/compiler_output/fixtures/numeric_arrays.ts"
+kind = "numeric_arrays"
+allow_hot_loop_conversions = true
+allowed_hot_loop_runtime_calls = [
+  "js_typed_feedback_numeric_array_index_get_guard",
+  "js_typed_feedback_numeric_array_push_guard",
+  "js_typed_feedback_numeric_array_index_set_guard",
+]
+
+[workloads.numeric_arrays.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: this fixture gates numeric-array native rep shape"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.numeric_arrays.runtime_budgets]
+allocations_traced = 100
+gc_collections_traced = 0
+write_barriers_static = 16
+write_barriers_traced = 16
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+# Dense-prefix publication (713c15178 / 783a9e826) adds a frontier branch
+# after inline stores. 119da3bb1 reads element bits with an inline numeric
+# admission; 989c55192e canonicalizes numeric stores inline. Pin those actual
+# operations in the checksum function, not obsolete helper declarations or
+# a direct branch to the old merge label. Budgets and native-rep checks stay.
+
+[[workloads.numeric_arrays.ir_checks]]
+name = "numeric_array_push_inlines_store"
+section = "llvm_before"
+function_contains = "numericArraysChecksum"
+regex = '''apush\.inbounds\.\d+:(?:(?!\n\n)[\s\S])*?\n[ \t]*store double 8\.0, ptr %[\w.]+(?:(?!\n\n)[\s\S])*?(?P<next>%[\w.]+) = add i32 %[\w.]+, 1(?:(?!\n\n)[\s\S])*?\n[ \t]*store i32 (?P=next), ptr %[\w.]+(?:(?!\n\n)[\s\S])*?br i1 %[\w.]+, label %ek\.frontier\.raise\.\d+, label %ek\.frontier\.join\.\d+'''
+regex_none = [
+  '''call i64 @js_array_numeric_push_f64_unboxed''',
+  '''call i32 @js_typed_feedback_numeric_array_push_guard''',
+]
+detail = "literal numeric push stores the value and incremented length inline before maintaining the dense-prefix frontier"
+
+[[workloads.numeric_arrays.ir_checks]]
+name = "numeric_array_uses_unboxed_get"
+section = "llvm_before"
+function_contains = "numericArraysChecksum"
+regex_all = [
+  '''bidx\.num\.guard\.deref\.\d+:(?:(?!\n\n)[\s\S])*?load i32, ptr %[\w.]+(?:(?!\n\n)[\s\S])*?icmp eq i32 %[\w.]+, 1(?:(?!\n\n)[\s\S])*?br i1 %[\w.]+, label %bidx\.num\.guard\.prefix\.\d+, label %bidx\.num\.cold\.exact_args\.\d+''',
+  '''bidx\.num\.guard\.backing\.\d+:(?:(?!\n\n)[\s\S])*?icmp ult i32 %[\w.]+, %[\w.]+(?:(?!\n\n)[\s\S])*?br i1 %[\w.]+, label %bidx\.num\.fast\.\d+, label %bidx\.num\.cold\.exact_args\.\d+''',
+  '''bidx\.num\.fast\.\d+:(?:(?!\n\n)[\s\S])*?(?P<bits>%[\w.]+) = load i64, ptr %[\w.]+\n\s*(?P<value>%[\w.]+) = bitcast i64 (?P=bits) to double\n\s*(?P<magnitude>%[\w.]+) = and i64 (?P=bits), 9223372036854775807\n\s*(?P<numeric>%[\w.]+) = icmp ule i64 (?P=magnitude), 9221401712017801215\n\s*br i1 (?P=numeric), label %bidx\.num\.merge\.\d+, label %bidx\.num\.cold\.exact_args\.\d+''',
+]
+regex_none = [
+  '''call double @js_array_numeric_get_f64_unboxed''',
+]
+detail = "array-header and backing guards reach an inline element load; the loaded bits are admitted as numeric before the merge"
+
+[[workloads.numeric_arrays.ir_checks]]
+name = "numeric_array_uses_unboxed_set"
+section = "llvm_before"
+function_contains = "numericArraysChecksum"
+regex_all = [
+  '''idxset\.guard\.deref\.\d+:(?:(?!\n\n)[\s\S])*?load i32, ptr %[\w.]+(?:(?!\n\n)[\s\S])*?icmp eq i32 %[\w.]+, 1(?:(?!\n\n)[\s\S])*?icmp ult i64 %[\w.]+, 9221401712017801216(?:(?!\n\n)[\s\S])*?br i1 %[\w.]+, label %idxset\.guarded\.\d+, label %idxset\.guard\.cold\.\d+''',
+  '''idxset\.inbounds\.kind\.canon\.\d+:\n\s*(?P<nan>%[\w.]+) = fcmp uno double (?P<rhs>%[\w.]+), (?P=rhs)\n\s*(?P<canonical>%[\w.]+) = bitcast i64 9221120237041090560 to double\n\s*(?P<value>%[\w.]+) = select i1 (?P=nan), double (?P=canonical), double (?P=rhs)\n\s*br label %idxset\.inbounds\.kind\.done\.\d+''',
+  '''idxset\.inbounds\.kind\.done\.\d+:\n\s*(?P<stored>%[\w.]+) = phi double [^\n]*%idxset\.inbounds\.kind\.canon\.\d+[^\n]*(?:(?!\n\n)[\s\S])*?\n[ \t]*store double (?P=stored), ptr %[\w.]+''',
+]
+regex_none = [
+  '''call i32 @js_array_numeric_set_f64_unboxed''',
+]
+detail = "the inline array guard admits numeric RHS bits and the stored phi includes the inline canonical-NaN arm"
+
+[[workloads.numeric_arrays.stdout_checks]]
+name = "numeric_arrays_checksum"
+equals = "25\n"
+detail = "numeric-array fixture stdout checksum"
+
+[workloads.numeric_arrays.native_rep_checks]
+allow_materialization_reasons = ["runtime_api"]
+
+# Repsel 4a.1 (#6904): the five NumericArrayPush record requirements that
+# pinned the guarded helper tier (js_array_numeric_push_f64_unboxed fast/
+# guard-consumed + the js_array_push_f64 dynamic-fallback trio) are gone —
+# a canonical-numeric push now lowers through the record-free inline store
+# tier (asserted structurally by numeric_array_push_inlines_store above).
+# Non-canonical numeric pushes still take the recorded guarded tier; this
+# fixture's pushes are literal (canonical) by design.
+
+[[workloads.numeric_arrays.native_rep_checks.require_records]]
+name = "numeric_array_get_fast_f64"
+expr_kind = "NumericArrayIndexGet"
+consumer = "js_array_numeric_get_f64_unboxed"
+native_rep_name = "f64"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+consumed_fact_kind = "raw_f64_layout"
+consumed_fact_state = "consumed"
+
+[[workloads.numeric_arrays.native_rep_checks.require_records]]
+name = "numeric_array_get_guard_consumed"
+expr_kind = "NumericArrayIndexGet"
+consumer = "js_array_numeric_get_f64_unboxed"
+native_rep_name = "f64"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+consumed_fact_kind = "bounds"
+consumed_fact_state = "consumed"
+
+[[workloads.numeric_arrays.native_rep_checks.require_records]]
+name = "numeric_array_get_dynamic_fallback"
+expr_kind = "NumericArrayIndexGet"
+consumer = "js_typed_feedback_array_index_get_fallback_boxed"
+access_mode = "dynamic_fallback"
+materialization_reason = "runtime_api"
+fallback_reason = "runtime_api"
+rejected_fact_kind = "raw_f64_layout"
+rejected_fact_state = "rejected"
+rejected_fact_reason = "runtime_api"
+
+[[workloads.numeric_arrays.native_rep_checks.require_records]]
+name = "numeric_array_get_dynamic_fallback_invalidates_layout"
+expr_kind = "NumericArrayIndexGet"
+consumer = "js_typed_feedback_array_index_get_fallback_boxed"
+access_mode = "dynamic_fallback"
+materialization_reason = "runtime_api"
+fallback_reason = "runtime_api"
+rejected_fact_kind = "raw_f64_layout"
+rejected_fact_state = "invalidated"
+rejected_fact_reason = "runtime_api"
+
+[[workloads.numeric_arrays.native_rep_checks.require_records]]
+name = "numeric_array_get_materialization_hazard_invalidated"
+expr_kind = "NumericArrayIndexGet"
+consumer = "js_typed_feedback_array_index_get_fallback_boxed"
+access_mode = "dynamic_fallback"
+materialization_reason = "runtime_api"
+fallback_reason = "runtime_api"
+rejected_fact_kind = "materialization_hazard"
+rejected_fact_state = "invalidated"
+rejected_fact_reason = "runtime_api"
+
+[[workloads.numeric_arrays.native_rep_checks.require_records]]
+name = "numeric_array_set_fast_f64"
+expr_kind = "NumericArrayIndexSet"
+consumer = "js_array_numeric_set_f64_unboxed"
+native_rep_name = "f64"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+consumed_fact_kind = "raw_f64_layout"
+consumed_fact_state = "consumed"
+
+[[workloads.numeric_arrays.native_rep_checks.require_records]]
+name = "numeric_array_set_guard_consumed"
+expr_kind = "NumericArrayIndexSet"
+consumer = "js_array_numeric_set_f64_unboxed"
+native_rep_name = "f64"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+consumed_fact_kind = "bounds"
+consumed_fact_state = "consumed"
+
+[[workloads.numeric_arrays.native_rep_checks.require_records]]
+name = "numeric_array_set_dynamic_fallback"
+expr_kind = "NumericArrayIndexSet"
+consumer_contains = "fallback"
+access_mode = "dynamic_fallback"
+materialization_reason = "runtime_api"
+fallback_reason = "runtime_api"
+rejected_fact_kind = "raw_f64_layout"
+rejected_fact_state = "rejected"
+rejected_fact_reason = "runtime_api"
+
+[[workloads.numeric_arrays.native_rep_checks.require_records]]
+name = "numeric_array_set_dynamic_fallback_invalidates_layout"
+expr_kind = "NumericArrayIndexSet"
+consumer_contains = "fallback"
+access_mode = "dynamic_fallback"
+materialization_reason = "runtime_api"
+fallback_reason = "runtime_api"
+rejected_fact_kind = "raw_f64_layout"
+rejected_fact_state = "invalidated"
+rejected_fact_reason = "runtime_api"
+
+[[workloads.numeric_arrays.native_rep_checks.require_records]]
+name = "numeric_array_set_materialization_hazard_invalidated"
+expr_kind = "NumericArrayIndexSet"
+consumer_contains = "fallback"
+access_mode = "dynamic_fallback"
+materialization_reason = "runtime_api"
+fallback_reason = "runtime_api"
+rejected_fact_kind = "materialization_hazard"
+rejected_fact_state = "invalidated"
+rejected_fact_reason = "runtime_api"
+
+[workloads.packed_f64_loop_versioning]
+source = "benchmarks/gates/compiler_output/fixtures/packed_f64_loop_versioning.ts"
+kind = "packed_f64_loop_versioning"
+allow_dynamic_property_runtime = true
+allow_hot_loop_conversions = true
+allowed_hot_loop_runtime_calls = [
+  "js_typed_feedback_numeric_array_index_get_guard",
+  "js_typed_feedback_numeric_array_index_set_guard",
+  "js_typed_feedback_array_index_get_fallback_boxed",
+  "js_typed_feedback_array_index_set_fallback_boxed",
+  "js_array_numeric_value_to_raw_f64",
+  "js_number_coerce",
+]
+
+[workloads.packed_f64_loop_versioning.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: this fixture gates packed-f64 loop versioning shape"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.packed_f64_loop_versioning.runtime_budgets]
+allocations_traced = 100
+gc_collections_traced = 0
+write_barriers_static = 16
+write_barriers_traced = 16
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[[workloads.packed_f64_loop_versioning.ir_checks]]
+name = "packed_f64_loop_guard_emitted"
+contains = "call i32 @js_typed_feedback_packed_f64_array_loop_guard"
+detail = "loop versioning emits one packed-f64 array guard before the cloned loops"
+
+[[workloads.packed_f64_loop_versioning.ir_checks]]
+name = "packed_f64_fast_loop_raw_load"
+regex = '''for\.packed_f64_fast\.body\.\d+(?:\.[\w.-]+)?:[^\n]*\n(?:(?!\n[^\s].*:)[\s\S])*?\bload double, ptr\b'''
+regex_none = [
+  '''for\.packed_f64_fast\.body\.\d+(?:\.[\w.-]+)?:[^\n]*\n(?:(?!\n[^\s].*:)[\s\S])*?@js_typed_feedback_numeric_array_index_get_guard''',
+  '''for\.packed_f64_fast\.body\.\d+(?:\.[\w.-]+)?:[^\n]*\n(?:(?!\n[^\s].*:)[\s\S])*?@js_typed_feedback_array_index_get_fallback_boxed''',
+  '''for\.packed_f64_fast\.body\.\d+(?:\.[\w.-]+)?:[^\n]*\n(?:(?!\n[^\s].*:)[\s\S])*?@js_number_coerce''',
+]
+detail = "fast clone loads raw f64 array slots without per-access guards or numeric coercion"
+
+[[workloads.packed_f64_loop_versioning.ir_checks]]
+name = "packed_f64_store_loop_check_free_clone"
+section = "llvm_before"
+regex = '''for\.packed_f64_fast\.body\.\d+(?:\.[\w.-]+)?:[^\n]*\n(?:(?!\n[^\s].*:)[\s\S])*?\bstore double\b'''
+regex_none = [
+  '''for\.packed_f64_fast\.body\.\d+(?:\.[\w.-]+)?:[^\n]*\n(?:(?!\n[^\s].*:)[\s\S])*?@js_typed_feedback_numeric_array_index_set_guard''',
+  '''for\.packed_f64_fast\.body\.\d+(?:\.[\w.-]+)?:[^\n]*\n(?:(?!\n[^\s].*:)[\s\S])*?@js_typed_feedback_array_index_set_fallback_boxed''',
+]
+detail = "statically genuine store values use a raw-f64 fast store without a per-element guard or fallback"
+
+[[workloads.packed_f64_loop_versioning.stdout_checks]]
+name = "packed_f64_loop_versioning_checksum"
+equals = "73\n"
+detail = "packed-f64 loop versioning fixture stdout checksum"
+
+[[workloads.packed_f64_loop_versioning.named_regions]]
+name = "packed_f64_fast_loop"
+required = true
+no_runtime_calls = false
+allowed_runtime_calls = [
+  "js_typed_feedback_numeric_array_index_set_guard",
+  "js_array_numeric_value_to_raw_f64",
+]
+
+[[workloads.packed_f64_loop_versioning.named_regions.selectors]]
+label_prefix_any = ["for.packed_f64_fast.body"]
+
+[[workloads.packed_f64_loop_versioning.named_regions.checks]]
+name = "packed_f64_fast_loop_raw_double_loads"
+min = { load_f64 = 1 }
+detail = "fast clone contains raw double loads for read-only packed loops"
+
+[[workloads.packed_f64_loop_versioning.named_regions.checks]]
+name = "packed_f64_fast_loop_bounded_fp_int_conversions"
+max = { fptosi = 0, sitofp = 3, ptrtoint = 1 }
+detail = "fast clones avoid lossy conversions while permitting source-required integer-to-number conversion and one receiver-handle cache conversion"
+
+[workloads.packed_f64_loop_versioning.native_rep_checks]
+allow_materialization_reasons = ["runtime_api", "return_abi"]
+
+[[workloads.packed_f64_loop_versioning.native_rep_checks.require_records]]
+name = "packed_f64_loop_guard_checked"
+expr_kind = "PackedF64LoopGuard"
+consumer = "packed_f64_loop_guard"
+native_rep_name = "js_value"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+consumed_fact_kind = "array_kind"
+consumed_fact_state = "consumed"
+notes_contains = "length_range=guarded_i32"
+
+[[workloads.packed_f64_loop_versioning.native_rep_checks.require_records]]
+name = "packed_f64_loop_guard_consumes_raw_layout"
+expr_kind = "PackedF64LoopGuard"
+consumer = "packed_f64_loop_guard"
+native_rep_name = "js_value"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+consumed_fact_kind = "raw_f64_layout"
+consumed_fact_state = "consumed"
+
+[[workloads.packed_f64_loop_versioning.native_rep_checks.require_records]]
+name = "packed_f64_loop_load_fast_f64"
+expr_kind = "PackedF64LoopLoad"
+consumer = "packed_f64_loop_load"
+native_rep_name = "f64"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+consumed_fact_kind = "array_kind"
+consumed_fact_state = "consumed"
+notes_contains = "index_range=nonnegative_i32"
+
+[[workloads.packed_f64_loop_versioning.native_rep_checks.require_records]]
+name = "numeric_array_store_guarded_f64"
+expr_kind = "NumericArrayIndexSet"
+consumer = "js_array_numeric_set_f64_unboxed"
+native_rep_name = "f64"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+consumed_fact_kind = "raw_f64_layout"
+consumed_fact_state = "consumed"
+
+[[workloads.packed_f64_loop_versioning.native_rep_checks.require_records]]
+name = "numeric_array_store_fallback_invalidates_raw_layout"
+expr_kind = "NumericArrayIndexSet"
+consumer = "js_typed_feedback_array_index_set_fallback_boxed"
+access_mode = "dynamic_fallback"
+materialization_reason = "runtime_api"
+fallback_reason = "runtime_api"
+rejected_fact_kind = "raw_f64_layout"
+rejected_fact_state = "invalidated"
+rejected_fact_reason = "runtime_api"
+
+[[workloads.packed_f64_loop_versioning.native_rep_checks.require_records]]
+name = "packed_f64_loop_fallback_rejects_array_kind"
+expr_kind = "PackedF64LoopGuard"
+consumer = "packed_f64_loop_fallback"
+access_mode = "dynamic_fallback"
+materialization_reason = "runtime_api"
+fallback_reason = "runtime_api"
+rejected_fact_kind = "array_kind"
+rejected_fact_state = "rejected"
+rejected_fact_reason = "runtime_api"
+
+[[workloads.packed_f64_loop_versioning.native_rep_checks.require_records]]
+name = "packed_f64_loop_fallback_invalidates_raw_layout"
+expr_kind = "PackedF64LoopGuard"
+consumer = "packed_f64_loop_fallback"
+access_mode = "dynamic_fallback"
+materialization_reason = "runtime_api"
+fallback_reason = "runtime_api"
+rejected_fact_kind = "raw_f64_layout"
+rejected_fact_state = "invalidated"
+rejected_fact_reason = "runtime_api"
+
+[workloads.packed_f64_loop_versioning_negative]
+source = "benchmarks/gates/compiler_output/fixtures/packed_f64_loop_versioning_negative.ts"
+kind = "packed_f64_loop_versioning_negative"
+allow_dynamic_property_runtime = true
+allow_hot_loop_conversions = true
+allowed_hot_loop_runtime_calls = [
+  "js_array_get",
+  "js_array_get_index_or_string",
+  "js_array_set",
+  "js_array_push",
+  "js_array_push_f64",
+  "js_typed_feedback_array_index_get_fallback_boxed",
+  "js_typed_feedback_array_index_set_fallback_boxed",
+  "js_typed_feedback_numeric_array_index_get_guard",
+  "js_typed_feedback_numeric_array_index_set_guard",
+  "js_dyn_index_get",
+  "js_dynamic_string_or_number_add",
+  "js_number_coerce",
+]
+
+[workloads.packed_f64_loop_versioning_negative.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: negative packed-f64 loop cases intentionally use generic semantics"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.packed_f64_loop_versioning_negative.runtime_budgets]
+allocations_traced = 100
+gc_collections_traced = 0
+write_barriers_static = 64
+write_barriers_traced = 64
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[[workloads.packed_f64_loop_versioning_negative.ir_checks]]
+name = "packed_f64_loop_guard_scoped_to_safe_read_only_cases"
+regex_all = [
+  '''define double @perry_fn_[^(]*__frozenLoop\([^)]*\)[^{]*\{(?:(?!\n\})[\s\S])*?@js_typed_feedback_packed_f64_array_loop_guard''',
+  '''define double @perry_fn_[^(]*__sealedLoop\([^)]*\)[^{]*\{(?:(?!\n\})[\s\S])*?@js_typed_feedback_packed_f64_array_loop_guard''',
+  '''define double @perry_fn_[^(]*__nonExtensibleLoop\([^)]*\)[^{]*\{(?:(?!\n\})[\s\S])*?@js_typed_feedback_packed_f64_array_loop_guard''',
+]
+regex_none = [
+  '''define double @perry_fn_[^(]*__(?:holeyArrayLoop|sparseWriteLoop|accessorDescriptorLoop|nonNumberWriteLoop|anyReceiverLoop|unknownIndexLoop|aliasLengthMutationLoop)\([^)]*\)[^{]*\{(?:(?!\n\})[\s\S])*?@js_typed_feedback_packed_f64_array_loop_guard''',
+]
+detail = "read-only frozen/sealed/non-extensible arrays may version behind the runtime guard; holey, sparse, accessor, non-number, any, unknown-index, and alias-mutating loops remain excluded"
+
+[[workloads.packed_f64_loop_versioning_negative.stdout_checks]]
+name = "packed_f64_loop_versioning_negative_checksum"
+equals = "145\n"
+detail = "packed-f64 loop versioning negative fixture preserves the existing generic fallback behavior"
+
+[workloads.dynamic_fractional_array_index]
+source = "benchmarks/gates/compiler_output/fixtures/dynamic_fractional_array_index.ts"
+kind = "dynamic_fractional_array_index"
+allow_dynamic_property_runtime = true
+allow_hot_loop_conversions = true
+
+[workloads.dynamic_fractional_array_index.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: fractional dynamic array-index regression fixture is not a vector workload"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  # #10784: compiler boilerplate from `main`'s emitted event loop, not this
+  # fixture -- b13a20095c (#9441) added the `event_loop.body_check` /
+  # `event_loop.body_wait` diamond LLVM cannot if-convert. This fixture is the
+  # clearest proof of the general point: `dynamic_fractional_array_index.ts`
+  # contains NO LOOP AT ALL, yet reports `control_flow: 1`. Full measurement
+  # and precedent in the identical note on
+  # `workloads.vectorized_buffer_transform.vectorization` above.
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+]
+
+[workloads.dynamic_fractional_array_index.runtime_budgets]
+allocations_traced = 100
+gc_collections_traced = 0
+write_barriers_static = 16
+write_barriers_traced = 16
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[[workloads.dynamic_fractional_array_index.ir_checks]]
+name = "dynamic_fractional_get_uses_runtime_key"
+section = "llvm_before"
+function_contains = "dynamicFractionalArrayIndexChecksum"
+regex_all = [
+  '''(?P<norm>%[\w.]+) = call i32 @perry_array_index_normalize_i32\(double (?P<key>%[\w.]+)\)[^\n]*\n\s*(?P<ok>%[\w.]+) = icmp sge i32 (?P=norm), 0\n\s*br i1 (?P=ok), label %aidx\.canonical\.\d+, label %aidx\.runtime_key\.\d+''',
+  '''aidx\.runtime_key\.\d+:\n(?:(?!\n\n)[\s\S])*?(?P<k>%[\w.]+) = bitcast i64 %[\w.]+ to double\n\s*%[\w.]+ = call double @perry_array_read_cold_shared\(double %[\w.]+, double (?P=k), i64 0\)''',
+]
+detail = "dynamic fractional array reads preserve the original numeric key"
+
+[[workloads.dynamic_fractional_array_index.ir_checks]]
+name = "dynamic_fractional_set_uses_runtime_key"
+contains = "js_typed_feedback_array_set_index_or_string"
+detail = "dynamic fractional array writes preserve the original numeric key and value"
+
+[[workloads.dynamic_fractional_array_index.stdout_checks]]
+name = "dynamic_fractional_array_index_checksum"
+equals = "122\n"
+detail = "fractional dynamic index writes property \"1.5\", leaves element 1 and length unchanged"
+
+[workloads.loop_bound_semantics]
+source = "benchmarks/gates/compiler_output/fixtures/loop_bound_semantics.ts"
+kind = "loop_bound_semantics"
+allow_hot_loop_conversions = true
+
+[workloads.loop_bound_semantics.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: semantic loop-bound fixture prioritizes JS trip-count parity"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.loop_bound_semantics.runtime_budgets]
+
+[[workloads.loop_bound_semantics.stdout_checks]]
+name = "loop_bound_semantics_checksum"
+equals = "110\n"
+detail = "mutated, fractional, and NaN loop bounds match JS trip counts"
+
+[workloads.raw_numeric_object_fields]
+source = "benchmarks/gates/compiler_output/fixtures/raw_numeric_object_fields.ts"
+kind = "raw_numeric_object_fields"
+allow_dynamic_property_runtime = true
+allow_hot_loop_conversions = true
+allowed_hot_loop_runtime_calls = [
+  "js_object_get_field_by_name_f64",
+  "js_object_set_field_by_name",
+]
+
+[workloads.raw_numeric_object_fields.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: this fixture gates raw numeric field structure"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.raw_numeric_object_fields.runtime_budgets]
+allocations_traced = 200
+gc_collections_traced = 0
+write_barriers_static = 64
+write_barriers_traced = 64
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[[workloads.raw_numeric_object_fields.stdout_checks]]
+name = "raw_numeric_object_fields_checksum"
+equals = "raw_numeric_object_fields:27.25\n"
+detail = "raw numeric object field fixture stdout checksum"
+
+# Declared-family births (#12870) replaced the retired ClassField tower.
+# Preserve scalar raw-f64 requirements below; check dynamic shape admission,
+# record/representation guards and refusal fallbacks in the emitted functions.
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_l2c_receiver"
+section = "llvm_before"
+function_contains = "forceDynamicRead"
+regex_all = [
+  '''stack_guard\.ok\.\d+:\n(?:(?!\n\n)[\s\S])*?(?P<recv>%[\w.]+) = sub i64 %[\w.]+, 9222527611926740992\n\s*(?P<ok>%[\w.]+) = icmp ult i64 (?P=recv), 281474974613504\n\s*br i1 (?P=ok), label %l2c\.word\.\d+, label %l2c\.miss\.\d+''',
+]
+detail = "Only an admitted object receiver reaches the shape-word load."
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_l2c_shape_bound"
+section = "llvm_before"
+function_contains = "forceDynamicRead"
+regex_all = [
+  '''l2c\.word\.\d+:\n(?:(?!\n\n)[\s\S])*?load i32, ptr %[\w.]+(?:(?!\n\n)[\s\S])*?and i32 %[\w.]+, -1275068417(?:(?!\n\n)[\s\S])*?(?P<index>%[\w.]+) = zext i32 %[\w.]+ to i64(?:(?!\n\n)[\s\S])*?(?P<limit>%[\w.]+) = load i64, ptr %[\w.]+\n\s*(?P<ok>%[\w.]+) = icmp ult i64 (?P=index), (?P=limit)\n\s*br i1 (?P=ok), label %l2c\.record\.\d+, label %l2c\.miss\.\d+''',
+]
+detail = "The masked shape index must be below the published record bound."
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_l2s_receiver"
+section = "llvm_before"
+function_contains = "forceDynamicWrite"
+regex_all = [
+  '''stack_guard\.ok\.\d+:\n(?:(?!\n\n)[\s\S])*?(?P<recv>%[\w.]+) = sub i64 %[\w.]+, 9222527611926740992\n\s*(?P<ok>%[\w.]+) = icmp ult i64 (?P=recv), 281474974613504\n\s*br i1 (?P=ok), label %l2s\.word\.\d+, label %l2s\.miss\.\d+''',
+]
+detail = "Only an admitted object receiver reaches the shape-word load."
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_l2s_shape_bound"
+section = "llvm_before"
+function_contains = "forceDynamicWrite"
+regex_all = [
+  '''l2s\.word\.\d+:\n(?:(?!\n\n)[\s\S])*?load i32, ptr %[\w.]+(?:(?!\n\n)[\s\S])*?and i32 %[\w.]+, -1275068417(?:(?!\n\n)[\s\S])*?(?P<index>%[\w.]+) = zext i32 %[\w.]+ to i64(?:(?!\n\n)[\s\S])*?(?P<limit>%[\w.]+) = load i64, ptr %[\w.]+\n\s*(?P<ok>%[\w.]+) = icmp ult i64 (?P=index), (?P=limit)\n\s*br i1 (?P=ok), label %l2c\.record\.\d+, label %l2s\.miss\.\d+''',
+]
+detail = "The masked shape index must be below the published record bound."
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_read_record"
+section = "llvm_before"
+function_contains = "forceDynamicRead"
+regex_all = [
+  '''l2c\.record\.\d+:\n(?:(?!\n\n)[\s\S])*?getelementptr i8, ptr %[\w.]+, i64 88(?:(?!\n\n)[\s\S])*?(?P<bits>%[\w.]+) = and i64 %[\w.]+, 2\n\s*(?P<ok>%[\w.]+) = icmp ne i64 (?P=bits), 0\n\s*br i1 (?P=ok), label %l2c\.load\.\d+, label %l2c\.miss\.\d+''',
+]
+detail = "The shape record admits the requested readable slot before loading it."
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_read_slot"
+section = "llvm_before"
+function_contains = "forceDynamicRead"
+regex_all = [
+  '''l2c\.load\.\d+:\n(?:(?!\n\n)[\s\S])*?(?P<slot>%[\w.]+) = load i64, ptr %[\w.]+\n\s*(?P<absent>%[\w.]+) = icmp eq i64 (?P=slot), 9222246136947933200\n\s*br i1 (?P=absent), label %l2c\.miss\.\d+, label %l2c\.hit\.\d+''',
+]
+detail = "An absent slot takes the refusal path rather than becoming a value."
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_read_fallback"
+section = "llvm_before"
+function_contains = "forceDynamicRead"
+regex_all = [
+  '''pget\.recv_ok\.\d+:\n(?:(?!\n\n)[\s\S])*?(?P<probe>%[\w.]+) = call double @perry_probe_get\([^\n]+\)\n\s*(?P<bits>%[\w.]+) = bitcast double (?P=probe) to i64\n\s*(?P<ok>%[\w.]+) = icmp ne i64 (?P=bits), 9222246136947933200\n\s*br i1 (?P=ok), label %pget\.recv_merge\.\d+, label %pget\.slow\.\d+''',
+  '''pget\.slow\.\d+:\n(?:(?!\n\n)[\s\S])*?call double @js_object_get_field_value\(''',
+]
+detail = "A refused property probe reaches the generic getter."
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_write_record"
+section = "llvm_before"
+function_contains = "forceDynamicWrite"
+regex_all = [
+  '''l2c\.record\.\d+:\n(?:(?!\n\n)[\s\S])*?getelementptr i8, ptr %[\w.]+, i64 104(?:(?!\n\n)[\s\S])*?(?P<bits>%[\w.]+) = and i64 %[\w.]+, 2\n\s*(?P<ok>%[\w.]+) = icmp ne i64 (?P=bits), 0\n\s*br i1 (?P=ok), label %l2s\.lane\.\d+, label %l2s\.miss\.\d+''',
+]
+detail = "The shape record must admit a writable slot."
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_write_representation"
+section = "llvm_before"
+function_contains = "forceDynamicWrite"
+regex_all = [
+  '''l2s\.lane\.\d+:\n(?:(?!\n\n)[\s\S])*?(?P<bits>%[\w.]+) = and i64 %[\w.]+, 9218868437227405312\n\s*(?P<numeric>%[\w.]+) = icmp ne i64 (?P=bits), 9218868437227405312\n\s*br i1 (?P=numeric), label %l2s\.meta\.\d+, label %l2s\.rep\.\d+''',
+  '''l2s\.rep\.\d+:\n(?:(?!\n\n)[\s\S])*?getelementptr i8, ptr %[\w.]+, i64 48(?:(?!\n\n)[\s\S])*?(?P<rep>%[\w.]+) = and i64 %[\w.]+, 3\n\s*(?P<boxed>%[\w.]+) = icmp eq i64 (?P=rep), 0\n\s*br i1 (?P=boxed), label %l2s\.meta\.\d+, label %l2s\.miss\.\d+''',
+]
+detail = "Finite numbers are admitted directly; other bits require the boxed slot representation."
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_write_metadata"
+section = "llvm_before"
+function_contains = "forceDynamicWrite"
+regex_all = [
+  '''l2s\.meta\.\d+:\n(?:(?!\n\n)[\s\S])*?(?P<meta>%[\w.]+) = load i64, ptr %[\w.]+\n\s*(?P<plain>%[\w.]+) = icmp eq i64 (?P=meta), 0\n\s*br i1 (?P=plain), label %l2s\.load\.\d+, label %l2s\.miss\.\d+''',
+]
+detail = "Nonempty object metadata refuses the inline write."
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_write_slot"
+section = "llvm_before"
+function_contains = "forceDynamicWrite"
+regex_all = [
+  '''l2s\.load\.\d+:\n(?:(?!\n\n)[\s\S])*?(?P<slot>%[\w.]+) = load i64, ptr %[\w.]+\n\s*(?P<absent>%[\w.]+) = icmp eq i64 (?P=slot), 9222246136947933200\n\s*br i1 (?P=absent), label %l2s\.miss\.\d+, label %l2s\.hit\.\d+''',
+]
+detail = "The write refuses an absent slot."
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_write_store_and_barrier"
+section = "llvm_before"
+function_contains = "forceDynamicWrite"
+regex_all = [
+  '''l2s\.hit\.\d+:\n\s*store double %[\w.]+, ptr %[\w.]+(?:(?!\n\n)[\s\S])*?br i1 %[\w.]+, label %l2s\.classify\.\d+, label %l2s\.gc_bookkeeping\.done\.\d+''',
+  '''l2s\.barrier\.\d+:\n(?:(?!\n\n)[\s\S])*?call void @js_write_barrier_slot_validated_parent\(''',
+]
+detail = "An admitted write stores its value and retains GC barrier bookkeeping."
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_write_fallback"
+section = "llvm_before"
+function_contains = "forceDynamicWrite"
+regex_all = [
+  '''l2s\.miss\.\d+:\n(?:(?!\n\n)[\s\S])*?(?P<probe>%[\w.]+) = call i32 @perry_probe_set\([^\n]+\)\n\s*(?P<ok>%[\w.]+) = icmp ne i32 (?P=probe), 0\n\s*br i1 (?P=ok), label %put\.pic\.merge\.\d+, label %put\.pic\.set\.\d+''',
+  '''put\.pic\.set\.\d+:\n(?:(?!\n\n)[\s\S])*?call double @js_put_value_set\(''',
+]
+detail = "A refused write probe reaches the generic setter."
+
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_family_shape"
+section = "llvm_before"
+function_contains = "rawNumericObjectFieldsChecksum"
+regex_all = [
+  '''class_family\.word\.\d+:\n(?:(?!\n\n)[\s\S])*?(?P<receiver>%[\w.]+) = load i32, ptr %[\w.]+(?:(?!\n\n)[\s\S])*?(?P<declared>%[\w.]+) = load i32, ptr %[\w.]+(?:(?!\n\n)[\s\S])*?(?P<range>%[\w.]+) = icmp ult i32 %[\w.]+, 268435456\n\s*(?P<same>%[\w.]+) = icmp eq i32 (?P=receiver), (?P=declared)\n\s*(?P<admit>%[\w.]+) = and i1 (?P=range), (?P=same)\n\s*(?P<ok>%[\w.]+) = or i1 false, (?P=admit)\n\s*br i1 (?P=ok), label %class_family\.load\.\d+, label %class_family\.next\.\d+''',
+]
+detail = "The family read requires a valid declared shape identical to the receiver shape."
+
+[[workloads.raw_numeric_object_fields.ir_checks]]
+name = "raw_field_family_slot"
+section = "llvm_before"
+function_contains = "rawNumericObjectFieldsChecksum"
+regex_all = [
+  '''class_family\.load\.\d+:\n(?:(?!\n\n)[\s\S])*?(?P<value>%[\w.]+) = load i64, ptr %[\w.]+\n\s*(?P<present>%[\w.]+) = icmp ne i64 (?P=value), 9222246136947933200\n\s*br i1 (?P=present), label %class_family\.present\.\d+, label %class_family\.miss\.\d+''',
+  '''class_family\.miss\.\d+:\n(?:(?!\n\n)[\s\S])*?br i1 %[\w.]+, label %l2c\.word\.\d+, label %l2c\.miss\.\d+''',
+]
+detail = "An absent family slot enters the shared checked read and its fallback."
+
+[workloads.raw_numeric_object_fields.native_rep_checks]
+allow_materialization_reasons = ["runtime_api", "return_abi"]
+
+[[workloads.raw_numeric_object_fields.native_rep_checks.require_records]]
+name = "raw_scalar_field_store_raw_f64"
+source_function = "rawNumericObjectFieldsChecksum"
+expr_kind = "ScalarObjectFieldSet"
+consumer = "scalar_object_field_store.raw_f64"
+native_rep_name = "f64"
+access_mode = "none"
+consumed_fact_kind = "representation"
+consumed_fact_state = "consumed"
+
+[[workloads.raw_numeric_object_fields.native_rep_checks.require_records]]
+name = "raw_scalar_field_load_raw_f64"
+source_function = "rawNumericObjectFieldsChecksum"
+expr_kind = "ScalarObjectFieldGet"
+consumer = "scalar_object_field_load.raw_f64"
+native_rep_name = "f64"
+access_mode = "none"
+consumed_fact_kind = "representation"
+consumed_fact_state = "consumed"
+
+[[workloads.raw_numeric_object_fields.native_rep_checks.review_materializations]]
+name = "dynamic_write_value_abi"
+claim = "The dynamic value parameter materializes once at the function ABI, before the checked shape/record/representation store and its refusal fallback."
+function = "perry_fn_raw_numeric_object_fields_ts__forceDynamicWrite"
+source_function = "forceDynamicWrite"
+block_label = "stack_guard.ok.1"
+expr_kind = "materialize_js_value_bits"
+consumer = "materialize_js_value_bits"
+native_rep_name = "js_value_bits"
+materialization_reason = "function_abi"
+
+[[workloads.raw_numeric_object_fields.native_rep_checks.review_materializations]]
+name = "dynamic_write_value_inlined_abi"
+claim = "The inlined forceDynamicWrite(parsed, parsed.next) binds its dynamic value parameter once (the probe result's bits, a bitcast) before the checked shape/record/representation store and its refusal fallback."
+function = "perry_fn_raw_numeric_object_fields_ts__rawNumericObjectFieldsChecksum"
+source_function = "rawNumericObjectFieldsChecksum"
+block_label = "pget.recv_merge.90"
+expr_kind = "materialize_js_value_bits"
+consumer = "materialize_js_value_bits"
+native_rep_name = "js_value_bits"
+materialization_reason = "function_abi"
+
+[workloads.scalar_replacement_literals]
+source = "benchmarks/gates/compiler_output/fixtures/scalar_replacement_literals.ts"
+kind = "scalar_replacement_literals"
+allow_dynamic_property_runtime = true
+allow_hot_loop_conversions = true
+
+[workloads.scalar_replacement_literals.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: scalar replacement proof is stack-shape based"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.scalar_replacement_literals.runtime_budgets]
+allocations_traced = 100
+gc_collections_traced = 0
+write_barriers_static = 10
+write_barriers_traced = 8
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[[workloads.scalar_replacement_literals.ir_checks]]
+name = "scalar_replacement_no_object_or_array_heap_alloc"
+function_contains = "scalarReplacementChecksum"
+regex_none = ["@js_object_alloc", "@js_object_alloc_with_shape", "@js_array_alloc"]
+detail = "scalar-replaced literals do not lower to heap object/array allocation helpers"
+
+[[workloads.scalar_replacement_literals.ir_checks]]
+name = "scalar_replacement_no_property_or_array_runtime_access"
+function_contains = "scalarReplacementChecksum"
+regex_none = ["@js_object_get_field", "@js_object_set_field", "@js_array_get", "@js_array_set"]
+detail = "scalar-replaced literals do not use runtime property or array access helpers"
+
+[[workloads.scalar_replacement_literals.ir_checks]]
+name = "known_aggregate_call_no_object_or_array_heap_alloc"
+function_contains = "scalarAggregateCallChecksum"
+regex_none = ["@js_object_alloc", "@js_object_alloc_with_shape", "@js_array_alloc"]
+detail = "known fixed-aggregate consumers scalar-replace descriptor objects and carrier arrays"
+
+[[workloads.scalar_replacement_literals.ir_checks]]
+name = "known_aggregate_call_no_property_or_array_runtime_access"
+function_contains = "scalarAggregateCallChecksum"
+regex_none = ["@js_object_get_field", "@js_object_set_field", "@js_array_get", "@js_array_set"]
+detail = "known fixed-aggregate consumers read scalar fields without runtime aggregate helpers"
+
+[[workloads.scalar_replacement_literals.stdout_checks]]
+name = "scalar_replacement_checksum"
+equals = "17\n3000000\n"
+detail = "scalar-replacement fixture stdout checksum"
+
+[workloads.scalar_replacement_literals.native_rep_checks]
+allow_materialization_reasons = ["runtime_api"]
+
+[[workloads.scalar_replacement_literals.native_rep_checks.require_records]]
+name = "scalar_object_literal_store"
+source_function = "scalarReplacementChecksum"
+expr_kind = "ScalarObjectLiteralInit"
+consumer = "scalar_object_field_store"
+native_rep_name = "js_value"
+access_mode = "none"
+
+[[workloads.scalar_replacement_literals.native_rep_checks.require_records]]
+name = "scalar_object_field_get"
+source_function = "scalarReplacementChecksum"
+expr_kind = "ScalarObjectFieldGet"
+consumer = "scalar_object_field_load"
+native_rep_name = "js_value"
+access_mode = "none"
+
+[[workloads.scalar_replacement_literals.native_rep_checks.require_records]]
+name = "scalar_object_field_set"
+source_function = "scalarReplacementChecksum"
+expr_kind = "ScalarObjectFieldSet"
+consumer = "scalar_object_field_store"
+native_rep_name = "js_value"
+access_mode = "none"
+
+[[workloads.scalar_replacement_literals.native_rep_checks.require_records]]
+name = "scalar_array_literal_store"
+source_function = "scalarReplacementChecksum"
+expr_kind = "ScalarArrayLiteralInit"
+consumer = "scalar_array_element_store"
+native_rep_name = "js_value"
+access_mode = "none"
+
+[[workloads.scalar_replacement_literals.native_rep_checks.require_records]]
+name = "scalar_array_index_get"
+source_function = "scalarReplacementChecksum"
+expr_kind = "ScalarArrayIndexGet"
+consumer = "scalar_array_element_load"
+native_rep_name = "js_value"
+access_mode = "none"
+
+[[workloads.scalar_replacement_literals.native_rep_checks.require_records]]
+name = "known_aggregate_call_scalar_fields"
+source_function = "scalarAggregateCallChecksum"
+expr_kind = "ScalarAggregateFieldInit"
+consumer = "scalar_object_field_store"
+native_rep_name = "js_value"
+access_mode = "none"
+notes_contains = "carrier_array=elided"
+min = 4
+
+[workloads.width_aware_buffer_kernels]
+source = "benchmarks/gates/compiler_output/fixtures/width_aware_buffer_kernels.ts"
+kind = "width_aware_buffer_kernels"
+allow_hot_loop_conversions = true
+allow_dynamic_property_runtime = true
+
+[workloads.width_aware_buffer_kernels.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: mixed endian and floating-point parsing loops are scalar"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.width_aware_buffer_kernels.runtime_budgets]
+allocations_traced = 5
+gc_collections_traced = 0
+write_barriers_static = 5
+write_barriers_traced = 5
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 18
+
+[[workloads.width_aware_buffer_kernels.ir_checks]]
+name = "wide_buffer_reads_have_bswap"
+contains_any = ["@llvm.bswap.i32", "@llvm.bswap.i64"]
+detail = "big-endian fixed-width Buffer reads lower through native bswap"
+
+[[workloads.width_aware_buffer_kernels.ir_checks]]
+name = "no_buffer_get_set_helpers_in_hot_kernel"
+regex_none = ["@js_buffer_get", "@js_buffer_set"]
+detail = "width-aware hot loops avoid byte Buffer runtime helpers"
+
+[[workloads.width_aware_buffer_kernels.ir_checks]]
+name = "typed_array_native_load_widths"
+regex_all = ["\\bload i16, ptr\\b", "\\bload i32, ptr\\b", "\\bload float, ptr\\b", "\\bload double, ptr\\b"]
+detail = "tracked typed arrays use native element-width loads"
+
+[[workloads.width_aware_buffer_kernels.stdout_checks]]
+name = "width_aware_buffer_kernels_checksum"
+equals = "width_aware_buffer_kernels:38314632556\n"
+detail = "width-aware buffer and typed-array semantic checksum"
+
+[workloads.width_aware_buffer_kernels.native_rep_checks]
+allow_materialization_reasons = [
+  "function_abi",
+  "runtime_api",
+  "unknown_alias",
+  "unknown_bounds",
+  "unknown_call_escape",
+]
+
+[[workloads.width_aware_buffer_kernels.native_rep_checks.require_records]]
+name = "buffer_read_u32_be"
+expr_kind = "BufferNumericRead"
+consumer = "BufferNumericRead.native_u32"
+native_rep_name = "u32"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+notes_contains = "method=readUInt32BE"
+
+[[workloads.width_aware_buffer_kernels.native_rep_checks.require_records]]
+name = "buffer_read_i32_le"
+expr_kind = "BufferNumericRead"
+consumer = "BufferNumericRead.native_i32"
+native_rep_name = "i32"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+notes_contains = "method=readInt32LE"
+
+[[workloads.width_aware_buffer_kernels.native_rep_checks.require_records]]
+name = "buffer_read_f32_be"
+expr_kind = "BufferNumericRead"
+consumer = "BufferNumericRead.native_f32"
+native_rep_name = "f32"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+notes_contains = "method=readFloatBE"
+
+[[workloads.width_aware_buffer_kernels.native_rep_checks.require_records]]
+name = "buffer_read_f64_le"
+expr_kind = "BufferNumericRead"
+consumer = "BufferNumericRead.native_f64"
+native_rep_name = "f64"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+notes_contains = "method=readDoubleLE"
+
+[[workloads.width_aware_buffer_kernels.native_rep_checks.require_records]]
+name = "typed_array_u16_read"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.native_u32"
+native_rep_name = "u32"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+min = 2
+
+[[workloads.width_aware_buffer_kernels.native_rep_checks.require_records]]
+name = "typed_array_i32_read"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.native_i32"
+native_rep_name = "i32"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+
+[[workloads.width_aware_buffer_kernels.native_rep_checks.require_records]]
+name = "typed_array_f32_read"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.native_f32"
+native_rep_name = "f32"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+
+[[workloads.width_aware_buffer_kernels.native_rep_checks.require_records]]
+name = "typed_array_f64_read"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.native_f64"
+native_rep_name = "f64"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+
+# #11810: `const alias = aliasSource` names the same owning storage as its
+# source, so it shares the source's proven view (same data pointer slot, same
+# alias scope) instead of demoting both names to the runtime helper. Its reads
+# and writes are native with a bounds guard. An alias of a view that is NOT
+# proven (demoted, invalidated, native-owned) still falls back; that is pinned
+# in crates/perry-codegen/tests/native_proof_buffer_views/runtime_fallback.rs.
+[[workloads.width_aware_buffer_kernels.native_rep_checks.require_records]]
+name = "typed_array_alias_get_keeps_view"
+source_function = "typedArrayHazards"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.native_u32"
+native_rep_name = "u32"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+min = 2
+
+[[workloads.width_aware_buffer_kernels.native_rep_checks.require_records]]
+name = "typed_array_unproven_get_fallback"
+source_function = "typedArrayHazards"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.slow_path"
+native_rep_name = "js_value"
+access_mode = "dynamic_fallback"
+bounds_state = "unknown"
+materialization_reason = "unknown_call_escape"
+notes_contains = "typed_array_fallback=untracked_or_unproven"
+
+[[workloads.width_aware_buffer_kernels.native_rep_checks.require_records]]
+name = "typed_array_alias_set_keeps_view"
+source_function = "typedArrayHazards"
+expr_kind = "TypedArraySet"
+consumer = "u16_store_trunc_i32"
+native_rep_name = "i32"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+min = 2
+
+[workloads.native_owned_typed_views]
+source = "benchmarks/gates/compiler_output/fixtures/native_owned_typed_views.ts"
+kind = "native_owned_typed_views"
+allow_hot_loop_conversions = true
+
+[workloads.native_owned_typed_views.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: native-owned typed view fixture gates proof records and fallback reasons"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  # #8489: three loops here miss vectorization for `control_flow`. Legitimate,
+  # and in all three cases the control flow is COMPILER-EMITTED rather than
+  # anything in the fixture.
+  #
+  # #10784 CORRECTS THE ATTRIBUTION THIS NOTE USED TO CARRY. It blamed
+  # 40e2ce86d (#8457, "make -Os the default native optimization level") on the
+  # theory that at -O3 SimplifyCFG if-converted these branches into selects
+  # before the vectorizer ran. Measured on the emitted IR at -O3, -O2, -Os and
+  # -Oz, that is not so: the remark appears IDENTICALLY (control_flow = 3) at
+  # -O3, -O2 and -Os. Only -Oz suppresses it, and only because -Oz disables
+  # the vectorizer wholesale -- the analysis remarks vanish with it, leaving
+  # three bare `-Rpass-missed` lines. The opt level is not the cause.
+  #
+  # What the three actually are, from `print<loops>` plus an IR A/B:
+  #   * 2 of 3 -- the GC loop safepoint poll in `nativeOwnedPositive`'s two
+  #     loops: `load volatile @PERRY_GC_POLL_ARMED`, then a conditional branch
+  #     around a `js_gc_loop_safepoint()` call. LLVM cannot if-convert a
+  #     branch guarding a call. Flattening just those two diamonds in the
+  #     emitted IR drops control_flow from 3 to 1. Loop back-edge polls are
+  #     default-ON since #7721.
+  #   * 1 of 3 -- `main`'s compiler-emitted event loop, present in every Perry
+  #     binary; see the canonical note on
+  #     `workloads.vectorized_buffer_transform.vectorization`.
+  #
+  # This workload requires no vectorization (`min_vectorized_loops = 0`,
+  # explicit scalar baseline), so this list is a change detector, and the
+  # sibling `native_abi_packet_control` / `native_pod_layout_constants`
+  # workloads already accept the same reason.
+  #
+  # Notes older than #8489 said Linux-only, release-config, and caused by the
+  # string-codegen work. All three were wrong: the gate builds with
+  # `cargo build -p perry` (a DEBUG build), it reproduces on macOS with that
+  # profile, and control_flow=3 predates #8448/#8450/#8453/#8454.
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_reduction",
+]
+
+[workloads.native_owned_typed_views.runtime_budgets]
+allocations_traced = 0
+gc_collections_traced = 0
+# One root barrier remains in setup; traced hot-path barriers stay zero.
+write_barriers_static = 1
+write_barriers_traced = 0
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 16
+
+[[workloads.native_owned_typed_views.stdout_checks]]
+name = "native_owned_typed_views_checksum"
+equals = "native_owned_typed_views:1383.25\n"
+detail = "native-owned typed view checksum"
+
+[workloads.native_owned_typed_views.native_rep_checks]
+allow_materialization_reasons = [
+  "runtime_api",
+  "function_abi",
+  "return_abi",
+  "use_after_dispose",
+  "stale_view_length",
+  "mutable_alias",
+  "missing_owner_root",
+  "escaping_unowned_pointer",
+]
+
+[[workloads.native_owned_typed_views.native_rep_checks.require_records]]
+name = "native_owned_f64_read"
+source_function = "nativeOwnedPositive"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.native_f64"
+native_rep_name = "f64"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+alias_state = "no_alias_proven_or_guarded"
+
+[[workloads.native_owned_typed_views.native_rep_checks.require_records]]
+name = "native_owned_f64_store"
+source_function = "nativeOwnedPositive"
+expr_kind = "TypedArraySet"
+consumer = "f64_store"
+native_rep_name = "f64"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+alias_state = "no_alias_proven_or_guarded"
+
+[[workloads.native_owned_typed_views.native_rep_checks.require_records]]
+name = "native_owned_u8_store"
+source_function = "nativeOwnedKinds"
+expr_kind = "Uint8ArraySet"
+consumer = "u8_store_trunc_i32"
+native_rep_name = "u8"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+alias_state = "no_alias_proven_or_guarded"
+
+[[workloads.native_owned_typed_views.native_rep_checks.require_records]]
+name = "native_owned_i16_read"
+source_function = "nativeOwnedKinds"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.native_i32"
+native_rep_name = "i32"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+alias_state = "no_alias_proven_or_guarded"
+
+[[workloads.native_owned_typed_views.native_rep_checks.require_records]]
+name = "native_owned_u32_read"
+source_function = "nativeOwnedKinds"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.native_u32"
+native_rep_name = "u32"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+alias_state = "no_alias_proven_or_guarded"
+
+[[workloads.native_owned_typed_views.native_rep_checks.require_records]]
+name = "native_owned_f32_read"
+source_function = "nativeOwnedKinds"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.native_f32"
+native_rep_name = "f32"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+alias_state = "no_alias_proven_or_guarded"
+
+[[workloads.native_owned_typed_views.native_rep_checks.require_records]]
+name = "native_owned_f64_kind_read"
+source_function = "nativeOwnedKinds"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.native_f64"
+native_rep_name = "f64"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+alias_state = "no_alias_proven_or_guarded"
+
+[[workloads.native_owned_typed_views.native_rep_checks.require_records]]
+name = "native_owned_disposed_fallback"
+source_function = "disposedFallback"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.slow_path"
+native_rep_name = "js_value"
+access_mode = "dynamic_fallback"
+materialization_reason = "use_after_dispose"
+
+[[workloads.native_owned_typed_views.native_rep_checks.require_records]]
+name = "native_owned_stale_length_fallback"
+source_function = "staleLengthFallback"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.slow_path"
+native_rep_name = "js_value"
+access_mode = "dynamic_fallback"
+materialization_reason = "stale_view_length"
+
+[[workloads.native_owned_typed_views.native_rep_checks.require_records]]
+name = "native_owned_mutable_alias_fallback"
+source_function = "mutableAliasFallback"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.slow_path"
+native_rep_name = "js_value"
+access_mode = "dynamic_fallback"
+materialization_reason = "mutable_alias"
+
+[[workloads.native_owned_typed_views.native_rep_checks.require_records]]
+name = "native_owned_missing_owner_root_fallback"
+source_function = "missingOwnerRootFallback"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.slow_path"
+native_rep_name = "js_value"
+access_mode = "dynamic_fallback"
+materialization_reason = "missing_owner_root"
+
+[[workloads.native_owned_typed_views.native_rep_checks.require_records]]
+name = "native_owned_escaping_pointer_fallback"
+source_function = "escapingUnownedPointerFallback"
+expr_kind = "TypedArrayGet"
+consumer = "TypedArrayGet.slow_path"
+native_rep_name = "js_value"
+access_mode = "dynamic_fallback"
+materialization_reason = "escaping_unowned_pointer"
+
+[workloads.native_pod_layout_constants]
+source = "benchmarks/gates/compiler_output/fixtures/native_pod_layout_constants.ts"
+kind = "native_pod_layout_constants"
+allow_hot_loop_conversions = true
+
+[workloads.native_pod_layout_constants.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: layout-constant fixture gates compile-time POD byte math, not vectorization"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_reduction",
+]
+
+[workloads.native_pod_layout_constants.runtime_budgets]
+allocations_traced = 0
+gc_collections_traced = 0
+# Native memory setup roots are counted as static barriers.
+write_barriers_static = 2
+write_barriers_traced = 0
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[[workloads.native_pod_layout_constants.stdout_checks]]
+name = "native_pod_layout_constants_checksum"
+equals = "native_pod_layout_constants:55\n"
+detail = "POD layout constants preserve native-arena packet checksum"
+
+[workloads.native_memory_bulk_fill]
+source = "benchmarks/gates/compiler_output/fixtures/native_memory_bulk_fill.ts"
+kind = "native_memory_bulk_fill"
+allow_hot_loop_conversions = true
+
+[workloads.native_memory_bulk_fill.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: bulk NativeMemory fixture gates memset/memmove codegen, not vectorization"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.native_memory_bulk_fill.runtime_budgets]
+allocations_traced = 0
+gc_collections_traced = 0
+# Native memory setup roots are counted as static barriers.
+write_barriers_static = 2
+write_barriers_traced = 0
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[[workloads.native_memory_bulk_fill.stdout_checks]]
+name = "native_memory_bulk_fill_checksum"
+equals = "native_memory_bulk_fill:471\n"
+detail = "NativeMemory.fillU32 and copy preserve packet checksum"
+
+[workloads.native_memory_bulk_fill.native_rep_checks]
+allow_materialization_reasons = ["function_abi", "runtime_api", "unknown_bounds"]
+
+[[workloads.native_memory_bulk_fill.native_rep_checks.require_records]]
+name = "native_memory_fill_u32_memset"
+source_function = "nativeMemoryBulkFill"
+expr_kind = "NativeMemoryFillU32"
+consumer = "NativeMemoryFillU32.memset_zero"
+native_rep_name = "buffer_view"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+
+[[workloads.native_memory_bulk_fill.native_rep_checks.require_records]]
+name = "native_memory_copy_dst_memmove"
+source_function = "nativeMemoryBulkFill"
+expr_kind = "NativeMemoryCopy"
+consumer = "NativeMemoryCopy.dst.memmove"
+native_rep_name = "buffer_view"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+
+[[workloads.native_memory_bulk_fill.native_rep_checks.require_records]]
+name = "native_memory_copy_src_memmove"
+source_function = "nativeMemoryBulkFill"
+expr_kind = "NativeMemoryCopy"
+consumer = "NativeMemoryCopy.src.memmove"
+native_rep_name = "buffer_view"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+
+[workloads.native_memory_fixture]
+source = "benchmarks/gates/compiler_output/fixtures/native_memory_fixture_project/main.ts"
+kind = "native_memory_fixture"
+allow_hot_loop_conversions = true
+
+[workloads.native_memory_fixture.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: end-to-end native memory fixture gates public arena, bulk memory, POD view, and native-library lowering"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.native_memory_fixture.runtime_budgets]
+allocations_traced = 0
+gc_collections_traced = 0
+# Native memory setup roots are counted as static barriers.
+write_barriers_static = 2
+write_barriers_traced = 0
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[[workloads.native_memory_fixture.stdout_checks]]
+name = "native_memory_fixture_checksum"
+equals = "native_memory_fixture:1701\n"
+detail = "native arenas, bulk fill/copy, POD view lowering, and native pod+count call preserve checksum"
+
+[workloads.native_memory_fixture.native_rep_checks]
+allow_materialization_reasons = ["function_abi", "return_abi", "runtime_api", "unknown_bounds"]
+
+[[workloads.native_memory_fixture.native_rep_checks.require_records]]
+name = "native_memory_fixture_fill_u32_memset"
+source_function = "nativeMemoryFixture"
+expr_kind = "NativeMemoryFillU32"
+consumer = "NativeMemoryFillU32.memset_zero"
+native_rep_name = "buffer_view"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+
+[[workloads.native_memory_fixture.native_rep_checks.require_records]]
+name = "native_memory_fixture_copy_dst_memmove"
+source_function = "nativeMemoryFixture"
+expr_kind = "NativeMemoryCopy"
+consumer = "NativeMemoryCopy.dst.memmove"
+native_rep_name = "buffer_view"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+
+[[workloads.native_memory_fixture.native_rep_checks.require_records]]
+name = "native_memory_fixture_copy_src_memmove"
+source_function = "nativeMemoryFixture"
+expr_kind = "NativeMemoryCopy"
+consumer = "NativeMemoryCopy.src.memmove"
+native_rep_name = "buffer_view"
+access_mode = "checked_native"
+bounds_state = "proven_or_guarded"
+
+[[workloads.native_memory_fixture.native_rep_checks.require_records]]
+name = "native_memory_fixture_pod_count_data_ptr"
+source_function = "nativeMemoryFixture"
+expr_kind = "NativeLibraryParam"
+consumer = "native_library.param.pod+count.data_ptr"
+native_rep_name = "pod_record_view"
+
+[[workloads.native_memory_fixture.native_rep_checks.require_records]]
+name = "native_memory_fixture_pod_count_record_count"
+source_function = "nativeMemoryFixture"
+expr_kind = "NativeLibraryParam"
+consumer = "native_library.param.pod+count.record_count"
+native_rep_name = "usize"
+
+[workloads.native_abi_packet_typed]
+source = "benchmarks/gates/compiler_output/fixtures/native_abi_packet_typed.ts"
+kind = "native_abi_packet_typed"
+allow_hot_loop_conversions = true
+allow_dynamic_property_runtime = true
+allowed_hot_loop_runtime_calls = [
+  "js_dynamic_string_or_number_add",
+  "js_number_coerce",
+  "js_shadow_frame_push",
+  "js_shadow_slot_bind",
+]
+
+# #8094's public trampoline contains a guarded specialized clone and the
+# semantics-preserving generic fallback. LLVM may inline both into the public
+# symbol, so the global hot-loop census legitimately sees dynamic helpers from
+# the fallback. Pin the actual optimization contract on the pre-opt clone: its
+# successful-guard body must remain free of those helpers (#8225).
+[[workloads.native_abi_packet_typed.ir_checks]]
+name = "packet_typed_specialized_clone_has_no_dynamic_numeric_helpers"
+section = "llvm_before"
+function_contains = "$spec_"
+regex_none = [
+  "call double @js_dynamic_string_or_number_add",
+  "call double @js_number_coerce",
+]
+detail = "the guarded typed-packet clone keeps numeric additions native while the generic fallback preserves erased-annotation semantics"
+
+[workloads.native_abi_packet_typed.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: packet evidence compares typed ABI shape against the boxed/control packet"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.native_abi_packet_typed.runtime_budgets]
+allocations_traced = 5
+gc_collections_traced = 5
+write_barriers_static = 8
+write_barriers_traced = 8
+boxed_number_allocations_static = 0
+buffer_slow_path_accesses_static = 0
+
+[[workloads.native_abi_packet_typed.stdout_checks]]
+name = "native_abi_packet_typed_checksum"
+equals = "native_abi_packet_typed:33688032\n"
+detail = "typed packet fixture emits a semantic checksum"
+
+[workloads.native_abi_packet_typed.native_rep_checks]
+allow_materialization_reasons = ["function_abi", "return_abi", "runtime_api", "unknown_bounds"]
+
+[[workloads.native_abi_packet_typed.native_rep_checks.require_records]]
+name = "packet_typed_buffer_view"
+consumer_contains = "BufferView"
+native_rep_name = "buffer_view"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+
+[[workloads.native_abi_packet_typed.native_rep_checks.require_records]]
+name = "packet_typed_u8_load_or_store"
+consumer_contains = "u8_"
+native_rep_name = "u8"
+access_mode = "unchecked_native"
+bounds_state = "proven_or_guarded"
+
+[workloads.native_abi_packet_control]
+source = "benchmarks/gates/compiler_output/fixtures/native_abi_packet_control.ts"
+kind = "native_abi_packet_control"
+allow_dynamic_property_runtime = true
+allow_hot_loop_conversions = true
+allow_boxed_number_allocations = true
+allowed_hot_loop_runtime_calls = [
+  "js_array_length",
+  "js_array_push_f64",
+  "js_buffer_get",
+  # Control arena views initialize their length and native data pointer.
+  "js_buffer_length",
+  "js_native_buffer_data_ptr",
+  "js_buffer_index_get_value",
+  "js_buffer_set",
+  "js_handle_object_get_property",
+  "js_boxed_number_new",
+  "js_native_call_method",
+  "js_native_arena_alloc",
+  "js_native_arena_dispose",
+  "js_native_arena_view",
+  "js_object_get",
+  "js_object_set",
+  "js_get_property",
+  "js_set_property",
+  "js_dyn_index_get",
+  "js_shadow_frame_push",
+  "js_shadow_slot_bind",
+  "js_shadow_slot_set",
+  "js_uint8array_get",
+  "js_uint8array_index_get_value",
+  "js_uint8array_set",
+  "js_write_barrier_root_nanbox",
+  # #8456: the packet contract REQUIRES write_barriers_static >= 1, and the
+  # control link stitch is the site that provides it.
+  "js_write_barrier_slot",
+]
+
+[workloads.native_abi_packet_control.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: boxed/control packet intentionally keeps dynamic calls for delta reporting"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.native_abi_packet_control.runtime_budgets]
+allocations_traced = 640
+gc_collections_traced = 5
+write_barriers_static = 64
+write_barriers_traced = 50000
+boxed_number_allocations_static = 64
+buffer_slow_path_accesses_static = 128
+
+[[workloads.native_abi_packet_control.stdout_checks]]
+name = "native_abi_packet_control_checksum"
+equals = "native_abi_packet_control:33690048\n"
+detail = "control packet fixture emits a semantic checksum"
+
+[workloads.native_abi_packet_control.native_rep_checks]
+allow_materialization_reasons = [
+  "function_abi",
+  "runtime_api",
+  "unknown_alias",
+  "unknown_bounds",
+  "dynamic_escape",
+]
+
+[workloads.for_in_stable_keys]
+source = "benchmarks/gates/compiler_output/fixtures/for_in_stable_keys.ts"
+kind = "for_in_stable_keys"
+allow_dynamic_property_runtime = true
+allow_hot_loop_conversions = true
+allowed_hot_loop_runtime_calls = [
+  "js_array_get",
+  "js_array_length",
+  "js_dyn_index_get",
+  "js_dynamic_string_or_number_add",
+  "js_for_in_key_live",
+  "js_for_in_keys_value",
+  "js_gc_loop_safepoint",
+  "js_in_operator",
+  "js_value_typeof",
+]
+
+[workloads.for_in_stable_keys.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: dynamic for-in semantics require guarded runtime enumeration"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.for_in_stable_keys.runtime_budgets]
+
+[[workloads.for_in_stable_keys.stdout_checks]]
+name = "for_in_stable_keys_checksum"
+equals = "for_in_stable_keys:200000\n"
+detail = "the stable registry fixture retains exact for-in semantics"
+
+[[workloads.for_in_stable_keys.ir_checks]]
+name = "stable_registry_uses_guarded_for_in_helper"
+section = "llvm_before"
+function_contains = "sumRegistry"
+contains = "call i64 @js_for_in_keys_value"
+detail = "the registry loop enters the structural for-in helper"
+
+[[workloads.for_in_stable_keys.ir_checks]]
+name = "stable_registry_avoids_generic_enumeration_helpers"
+section = "llvm_before"
+function_contains = "sumRegistry"
+regex_none = [
+  "call i64 @js_object_keys",
+  "call i64 @js_object_get_own_property_names",
+]
+detail = "the stable arm does not directly allocate or rebuild generic key lists"
+
+[workloads.issue_8693_imported_this]
+source = "tests/fixtures/programs/fixtures/issue_8693_imported_this/main.js"
+kind = "imported_class_method_specialization"
+allow_hot_loop_conversions = true
+allow_dynamic_property_runtime = true
+
+[workloads.issue_8693_imported_this.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: this fixture gates cross-module method dispatch, not loop vectorization"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.issue_8693_imported_this.runtime_budgets]
+
+[workloads.issue_8693_imported_this.native_rep_checks]
+allow_materialization_reasons = ["runtime_api"]
+
+[[workloads.issue_8693_imported_this.native_rep_checks.require_records]]
+name = "imported_registry_proven_this_selection"
+consumer = "proven_this_method_direct_call"
+notes_contains = "receiver_provenance=imported_class_metadata"
+min = 2
+
+[[workloads.issue_8693_imported_this.native_rep_checks.require_records]]
+name = "imported_registry_generic_fallback_retained"
+consumer = "proven_this_method_direct_call"
+notes_contains = "generic_dispatch_fallback=js_native_call_method_by_id"
+min = 2
+
+[workloads.issue_8775_imported_object]
+source = "tests/fixtures/programs/fixtures/issue_8775_imported_object/main.js"
+kind = "imported_object_literal_method_specialization"
+allow_hot_loop_conversions = true
+allow_dynamic_property_runtime = true
+
+[workloads.issue_8775_imported_object.vectorization]
+min_vectorized_loops = 0
+scalar_baseline = "allowed: this fixture gates cross-module own-method dispatch"
+allowed_missed_reason_kinds = [
+  "call_instruction",
+  "control_flow",
+  "generic_not_vectorized",
+  "not_beneficial",
+  "uncountable_loop",
+  "unknown_trip_count",
+  "unsupported_instruction",
+  "unsupported_reduction",
+]
+
+[workloads.issue_8775_imported_object.runtime_budgets]
+
+[[workloads.issue_8775_imported_object.stdout_checks]]
+name = "imported_object_checksum"
+equals = "{\"checksum\":400000,\"remaining\":0}\n"
+detail = "stable imported object methods preserve the Node checksum"
+
+[[workloads.issue_8775_imported_object.ir_checks]]
+name = "direct_producer_closure_calls"
+section = "llvm_before"
+contains_all = [
+  "call double @perry_closure_adapter_js__6",
+  "call double @perry_closure_adapter_js__7",
+  "call double @perry_closure_adapter_js__8",
+  "call double @perry_closure_adapter_js__9",
+]
+detail = "stable arms directly call producer closure bodies"
+
+[[workloads.issue_8775_imported_object.ir_checks]]
+name = "generic_method_fallback_retained"
+section = "llvm_before"
+contains = "call double @js_native_call_method_by_id"
+detail = "guard failures retain the universal method dispatcher"
+
+[workloads.issue_8775_imported_object.native_rep_checks]
+allow_materialization_reasons = ["runtime_api"]
+
+[[workloads.issue_8775_imported_object.native_rep_checks.require_records]]
+name = "imported_object_direct_selection"
+consumer = "imported_object_literal_method_direct_call"
+notes_contains = "receiver_provenance=imported_object_literal_metadata"
+min = 5
+
+[[workloads.issue_8775_imported_object.native_rep_checks.require_records]]
+name = "imported_object_generic_fallback_retained"
+consumer = "imported_object_literal_method_direct_call"
+notes_contains = "generic_dispatch_fallback=js_native_call_method_by_id"
+min = 5

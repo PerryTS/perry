@@ -8,11 +8,11 @@ archive can grow by megabytes without a linked program growing at all — or
 the reverse. What users ship is the dead-stripped, linked program, so that is
 what this gates.
 
-For each fixture in benchmarks/runtime_size_budget/*.ts it compiles with the
+For each fixture in benchmarks/size/*.ts it compiles with the
 given perry (the normal pipeline: auto-optimize and all), RUNS the binary and
 requires the output to match `<name>.expected` — a gate must prove its
 subject was live, and a broken build can easily be small — then compares the
-stripped size with benchmarks/runtime_size_budget/budget.json for this
+stripped size with benchmarks/size/budget.json for this
 platform.
 
   --check            fail when a fixture exceeds its budget by more than the
@@ -35,7 +35,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FIXTURES = ROOT / "benchmarks" / "runtime_size_budget"
+FIXTURES = ROOT / "benchmarks" / "size"
 BUDGET = FIXTURES / "budget.json"
 # Messages the auto-optimize driver prints when it links something other than
 # the archive it was asked to build (crates/perry/src/commands/compile/

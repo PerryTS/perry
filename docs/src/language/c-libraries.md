@@ -403,7 +403,7 @@ is the function.
 
 We measured it on Linux x86-64 with 27 functions, one for every row of the
 table of types, written in TypeScript and again in C
-([`benchmarks/native-call-cost`](https://github.com/PerryTS/perry/tree/main/benchmarks/native-call-cost)).
+([`benchmarks/gates/native-call-cost`](https://github.com/PerryTS/perry/tree/main/benchmarks/gates/native-call-cost)).
 Against clang 23 with `-O2 -march=x86-64-v3 -ffp-contract=off`:
 
 - All 27 functions have the same instructions as the C ones, in the shared and

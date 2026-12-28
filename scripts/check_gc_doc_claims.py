@@ -52,7 +52,7 @@ CURRENT_DOCS = (
     "docs/src/internals/garbage-collector.md",
     "docs/src/internals/memory-model.md",
     "docs/src/internals/gc-rooting-invariant.md",
-    "benchmarks/gc_ratchet/README.md",
+    "benchmarks/gates/gc_ratchet/README.md",
     "AGENTS.md",
 )
 

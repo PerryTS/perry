@@ -78,7 +78,7 @@ emit() {
 declare -a NAMES=(spike_text batch_kernel eh_text)
 declare -a SRCS=(
   "crates/perry-codegen/tests/fixtures/llvm-corpus/spike.ts"
-  "benchmarks/app-patterns/kernels/batch.ts"
+  "benchmarks/apps/batch.ts"
   "tests/parity/language/error/invoke-eh-paths.ts"
 )
 

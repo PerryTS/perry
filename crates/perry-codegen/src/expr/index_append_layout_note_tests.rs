@@ -1,7 +1,7 @@
 //! #13491: the dense-append arm of `a[i] = v` (`idxset.extend`) calls
 //! `js_gc_note_slot_layout` only behind an inline gate on the stored value and
 //! the array's live `_reserved` bits, never unconditionally. A `boolean[]`
-//! fill loop (`benchmarks/suite/11_prime_sieve.ts`) otherwise spends a quarter
+//! fill loop (`benchmarks/arrays/prime-sieve.ts`) otherwise spends a quarter
 //! of its time in a call that returns without acting.
 
 fn compile(source: &str) -> String {

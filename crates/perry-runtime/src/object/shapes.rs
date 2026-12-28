@@ -222,8 +222,7 @@ pub(crate) struct ShapeIndex {
     /// Keyed with [`crate::fast_hash::PtrHasher`], not the std default: the
     /// key is ALREADY a well-distributed FNV-1a hash, so running SipHash over
     /// it again buys no distribution and costs real time. On
-    /// `bench_populated_delete.ts` — perry's worst object-model gap against
-    /// node — `hash_one::<&usize>` plus `sip::Hasher::write` were **14.7% of
+    /// deletes from populated objects, `hash_one::<&usize>` plus `sip::Hasher::write` were **14.7% of
     /// self time**, second only to the lookup that performs them.
     slots: SlotIndex,
 }
