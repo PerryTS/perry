@@ -5,13 +5,16 @@ Counts the non-blank lines a diff adds to crates/*.rs: a line whose first
 non-space characters are `//` (including `///` and `//!`) is a comment, any
 other is code. The gate fails when comments exceed MAX_SHARE of the added
 lines, once the diff adds at least MIN_LINES of them. A diff that adds no code
-and removes more comment lines than it adds is a cleanup and passes.
+and removes more comment lines than it adds is a cleanup and passes. A comment
+that only follows a moved or renamed file is the same comment: neither its
+removed nor its added line counts.
 
   python3 scripts/check/check_comment_ratio.py --vs <base-sha>   # diff <base-sha>..HEAD
   python3 scripts/check/check_comment_ratio.py --self-test
 """
 import argparse
 import collections
+import re
 import subprocess
 import sys
 
@@ -19,27 +22,57 @@ MAX_SHARE = 0.35
 MIN_LINES = 20
 
 
+FILE_NAME = re.compile(r"[\w./-]*[\w-](?:\.[a-z]\w*|/)(?!\w)")
+
+
+def drop_moved_paths(lines):
+    """Drop the comment pairs of one file that differ only in the file they name."""
+    def key(line):
+        text = line[1:].strip()
+        named = FILE_NAME.sub("<file>", text)
+        return named if text.startswith("//") and named != text else None
+
+    gone = collections.Counter(key(l) for l in lines if l.startswith("-"))
+    came = collections.Counter(key(l) for l in lines if l.startswith("+"))
+    pairs = gone & came
+    pairs.pop(None, None)
+    left = {"-": pairs.copy(), "+": pairs.copy()}
+    for line in lines:
+        name = key(line)
+        if name is not None and left.get(line[0], {}).get(name, 0) > 0:
+            left[line[0]][name] -= 1
+        else:
+            yield line
+
+
+def split_files(diff_text):
+    """Yield (path, changed lines) per file; path is None for a deleted one."""
+    path, lines = None, []
+    for line in diff_text.splitlines():
+        if line.startswith("+++ "):
+            yield path, lines
+            path, lines = (line[6:] if line.startswith("+++ b/") else None), []
+        elif line.startswith(("+", "-")) and not line.startswith("--- "):
+            lines.append(line)
+    yield path, lines
+
+
 def measure(diff_text):
     """Return (comment, code, per-file comment counts, removed comments) for a unified diff."""
     comment = code = removed = 0
     per_file = collections.Counter()
-    path = None
-    for line in diff_text.splitlines():
-        if line.startswith("+++ "):
-            path = line[6:] if line.startswith("+++ b/") else None
+    for path, lines in split_files(diff_text):
+        if path is None:
             continue
-        if path is not None and line.startswith("-") and line[1:].lstrip().startswith("//"):
-            removed += 1
-        if path is None or not line.startswith("+"):
-            continue
-        text = line[1:].strip()
-        if not text:
-            continue
-        if text.startswith("//"):
-            comment += 1
-            per_file[path] += 1
-        else:
-            code += 1
+        for line in drop_moved_paths(lines):
+            text = line[1:].strip()
+            if line.startswith("-"):
+                removed += text.startswith("//")
+            elif text.startswith("//"):
+                comment += 1
+                per_file[path] += 1
+            elif text:
+                code += 1
     return comment, code, per_file, removed
 
 
@@ -89,6 +122,13 @@ def self_test():
     assert not passes(rewrite(30, 30)), "a comment-only diff that does not shrink them fails"
     assert not passes(rewrite(30, 90, code=1)), "a diff that adds code gets no credit for removals"
     assert measure(heavy)[2] == {"crates/x/src/a.rs": 8}
+    def renamed(old, new):
+        return f"--- a/crates/x/src/a.rs\n+++ b/crates/x/src/a.rs\n-{old}\n+{new}\n" * 30
+
+    assert measure(renamed("/// See `scripts/a.py`.", "/// See `scripts/check/a.py`."))[0] == 0
+    assert measure(renamed("/// See `scripts/a-b.py`.", "/// See `scripts/check/b.py`."))[0] == 0
+    assert measure(renamed("/// See `scripts/a.py`.", "/// Read `scripts/check/a.py`."))[0] == 30
+    assert measure(renamed("/// either one", "/// one or the other"))[0] == 30
     print("check_comment_ratio: self-test ok")
     return 0
 
