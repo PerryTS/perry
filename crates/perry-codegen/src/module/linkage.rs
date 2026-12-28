@@ -409,15 +409,41 @@ pub(crate) fn external_decl_for_global(line: &str) -> Option<String> {
         }
         _ => rest.find(char::is_whitespace).unwrap_or(rest.len()),
     };
+    // Generated code never loads from the retained source text: a unit that
+    // does not own it only takes addresses in it. Its declaration therefore
+    // states no length, so an edit that makes the text longer or shorter
+    // leaves the unit's IR (its object cache key) as it was.
+    let ty = if is_retained_source_text(rest) {
+        "[0 x i8]"
+    } else {
+        &rest[..ty_end]
+    };
     let prefix: String = [preemption, visibility, tls, initialized]
         .iter()
         .filter(|keyword| !keyword.is_empty())
         .map(|keyword| format!("{keyword} "))
         .collect();
-    Some(format!(
-        "{name} = external {prefix}{kind} {}",
-        &rest[..ty_end]
-    ))
+    Some(format!("{name} = external {prefix}{kind} {ty}"))
+}
+
+/// The section of a module's retained source text.
+pub(crate) fn retained_source_section(target_triple: &str) -> &'static str {
+    if target_triple.contains("apple") {
+        "__TEXT,__perry_src"
+    } else if target_triple.contains("windows") {
+        ".rdata$perry_src"
+    } else {
+        ".perry_src"
+    }
+}
+
+/// Is this definition a module's retained source text? The section says so; it
+/// follows the last quote of the literal, whose own quotes are escaped.
+fn is_retained_source_text(definition: &str) -> bool {
+    definition
+        .rsplit_once(", section \"")
+        .and_then(|(_, tail)| tail.split_once('"'))
+        .is_some_and(|(section, _)| section.ends_with("perry_src"))
 }
 
 /// Take one of `keywords` from the front of `s` when it is followed by

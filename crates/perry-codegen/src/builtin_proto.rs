@@ -516,12 +516,16 @@ pub(crate) fn array_entry(method: &str, argc: usize) -> Option<String> {
         .map(|(m, _, _)| format!("js_array_m_{m}{argc}"))
 }
 
+/// The bits of a String and of an Array in the `families` of [`BUILTIN_METHODS`].
+pub(crate) const STRING_FAMILY: u8 = 1;
+pub(crate) const ARRAY_FAMILY: u8 = 2;
+
 /// The builtin methods a method site on an unproven receiver calls directly
 /// (runtime `object/builtin_method.rs`): `(name, argc, families)`, where
 /// `families` is the set of builtin kinds whose intrinsic prototype holds
-/// `name` as that builtin (1 String, 2 Array, 4 Map, 8 Set, 32 a Buffer or
-/// `Uint8Array` byte cell; 16 is unused: a `call`/`apply` site reads its
-/// member value and calls it, `js_call_value*`).
+/// `name` as that builtin ([`STRING_FAMILY`], [`ARRAY_FAMILY`], 4 Map, 8 Set,
+/// 32 a Buffer or `Uint8Array` byte cell; 16 is unused: a `call`/`apply` site
+/// reads its member value and calls it, `js_call_value*`).
 /// `js_bm_<name><argc>(site, recv, key, method_id, args…, callee_text)` proves
 /// the receiver's kind and `Pristine` of its family and calls the body; any
 /// other receiver takes the universal dispatcher with the same operands.

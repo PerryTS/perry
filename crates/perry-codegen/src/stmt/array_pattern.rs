@@ -298,8 +298,29 @@ fn pattern(stmts: &[Stmt]) -> Option<Pattern<'_>> {
     })
 }
 
+/// The source local of an `arrayRecordNeedsIterator(s := s)` entry at `stmts[0]`.
+fn entered_source(stmts: &[Stmt]) -> Option<u32> {
+    let (_, entry) = let_init(stmts.first()?)?;
+    let [Expr::LocalSet(source, same)] = runtime(entry, "arrayRecordNeedsIterator")? else {
+        return None;
+    };
+    matches!(same.as_ref(), Expr::LocalGet(id) if id == source).then_some(*source)
+}
+
+/// Whether `pull` has a default expression that may run user code.
+fn runs_code(pull: &Pull<'_>) -> bool {
+    let default = pull.bind.and_then(|bind| bind.default);
+    default.is_some_and(|default| !is_quiet(default))
+}
+
+/// Whether `stmts` starts with an array pattern over `source` that this module
+/// lowers by reading elements directly without allocating a pair.
+pub(crate) fn binds_elements_directly(ctx: &FnCtx<'_>, stmts: &[Stmt], source: u32) -> bool {
+    pattern(stmts).is_some_and(|p| p.source == source && reads_directly(ctx, &p))
+}
+
 /// Whether only this function's own code can read `id`.
-fn is_private(ctx: &FnCtx<'_>, id: u32) -> bool {
+pub(crate) fn is_private(ctx: &FnCtx<'_>, id: u32) -> bool {
     !ctx.boxed_vars.contains(&id)
         && !ctx.module_globals.contains_key(&id)
         && !ctx.closure_captures.contains_key(&id)
@@ -307,33 +328,33 @@ fn is_private(ctx: &FnCtx<'_>, id: u32) -> bool {
         && crate::scope_env::access::slot(ctx, id).is_none()
 }
 
-/// Lowers the pattern that starts at `stmts[0]`, if there is one, and returns
-/// how many statements it took.
-pub(super) fn try_lower(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) -> Result<Option<usize>> {
-    let Some(p) = pattern(stmts) else {
-        return Ok(None);
-    };
-    // Reading the elements directly skips the iterator steps. The program must
-    // not be able to change array iteration or give the array iterator a
-    // `return`. Check mode and the feedback builds observe the skipped steps.
+fn reads_directly(ctx: &FnCtx<'_>, p: &Pattern<'_>) -> bool {
     if crate::expr::array_iteration_facts(&ctx.wpfacts) != 0
         || !ctx.wpfacts.array_iterator_close_unwritten.get()
         || crate::expr::typed_feedback_emission_enabled()
         || crate::verify_facts::enabled()
     {
-        return Ok(None);
+        return false;
     }
-    // Both arms declare the names, and a second declaration stores into the
-    // binding of the first. A captured name needs a new cell from each.
     let binds = || p.pulls.iter().filter_map(|pull| pull.bind);
-    if ctx.array_stack_records.contains_key(&p.source)
-        || binds().any(|bind| bind.declares() && !is_private(ctx, bind.name))
-        || p.pulls
+    !ctx.array_stack_records.contains_key(&p.source)
+        && !binds().any(|bind| bind.declares() && !is_private(ctx, bind.name))
+        && !p
+            .pulls
             .iter()
             .any(|pull| ctx.boxed_vars.contains(&pull.value_id))
-    {
+}
+
+/// Lowers the pattern that starts at `stmts[0]`, if there is one, and returns
+/// how many statements it took.
+pub(super) fn try_lower(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) -> Result<Option<usize>> {
+    let Some(p) = pattern(stmts).filter(|p| reads_directly(ctx, p)) else {
+        if let Some(source) = entered_source(stmts) {
+            crate::collection_record::pair_entry(ctx, source)?;
+        }
         return Ok(None);
-    }
+    };
+    let binds = || p.pulls.iter().filter_map(|pull| pull.bind);
 
     // Before the loads: an element stays in a register until its temp has it.
     for pull in &p.pulls {
@@ -348,18 +369,45 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) -> Result<Option<us
     let proven = crate::expr::index_get::proven_array::in_floor_rep(ctx, &Expr::LocalGet(p.source))
         .filter(|rep| rep.floor as usize >= p.pulls.len());
     let numbers = proven.is_some_and(|rep| rep.elem != crate::codegen::FactsElemRep::Boxed);
-    let runs_code = |pull: &Pull<'_>| {
-        let default = pull.bind.and_then(|bind| bind.default);
-        default.is_some_and(|default| !is_quiet(default))
-    };
     let tests_defaults = !numbers && p.pulls.iter().any(runs_code);
     let miss = (proven.is_none() || tests_defaults).then(|| {
         let idx = ctx.new_cold_block("apattern.miss");
         (idx, ctx.block_label(idx))
     });
-    let elements: Vec<String> = match (proven, &miss) {
-        (None, Some((_, miss))) => {
-            crate::expr::emit_dense_prefix_elements(ctx, &source, p.pulls.len(), &positions, miss)
+    let mut unread = miss.as_ref().map(|(_, miss)| miss.clone());
+    let entry = crate::collection_record::take_entry(ctx, p.source).map(|entry| {
+        let (array_idx, otherwise) = if proven.is_none() {
+            let tested_idx = ctx.current_block;
+            ctx.current_block = ctx.new_cold_block("apattern.unread");
+            let label = ctx.block().label.clone();
+            let miss = unread.replace(label);
+            (tested_idx, miss.expect("an unproven source has a test"))
+        } else {
+            let idx = ctx.new_block("apattern.array");
+            (idx, ctx.block_label(idx))
+        };
+        let entry_idx = ctx.new_cold_block("apattern.entry");
+        let read_idx = ctx.new_block("apattern.read");
+        let (entry_label, read_label) = (ctx.block_label(entry_idx), ctx.block_label(read_idx));
+        ctx.block()
+            .cond_br(&entry.is_pair, &entry_label, &otherwise);
+        ctx.current_block = entry_idx;
+        let blk = ctx.block();
+        let mut read = |word: &str| {
+            if numbers {
+                return blk.load_volatile(DOUBLE, word);
+            }
+            let bits = blk.load_volatile(crate::types::I64, word);
+            blk.bitcast_i64_to_double(&bits)
+        };
+        let words = [read(&entry.key_word), read(&entry.value_word)];
+        blk.br(&read_label);
+        ctx.current_block = array_idx;
+        (entry_label, words, read_idx)
+    });
+    let mut elements: Vec<String> = match (proven, &unread) {
+        (None, Some(unread)) => {
+            crate::expr::emit_dense_prefix_elements(ctx, &source, p.pulls.len(), &positions, unread)
         }
         (Some(rep), _) => positions
             .iter()
@@ -375,6 +423,21 @@ pub(super) fn try_lower(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) -> Result<Option<us
             .collect(),
         (None, None) => unreachable!("an unproven source has a test"),
     };
+    if let Some((entry_label, words, read_idx)) = entry {
+        let array_label = ctx.block().label.clone();
+        let read_label = ctx.block_label(read_idx);
+        ctx.block().br(&read_label);
+        ctx.current_block = read_idx;
+        let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+        for (at, element) in positions.iter().zip(&mut elements) {
+            let word = words.get(*at).unwrap_or(&undefined);
+            let incoming = [
+                (word.as_str(), entry_label.as_str()),
+                (element.as_str(), array_label.as_str()),
+            ];
+            *element = ctx.block().phi(DOUBLE, &incoming);
+        }
+    }
     if let (true, Some((_, miss))) = (tests_defaults, &miss) {
         for ((_, pull, _), element) in reads().zip(&elements) {
             if runs_code(pull) {

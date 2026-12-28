@@ -396,7 +396,14 @@ impl LlBlock {
     pub(crate) fn reclaim_emission_storage(&mut self) {
         self.i64_from_double = HashMap::new();
         self.double_from_i64 = HashMap::new();
-        self.instructions.shrink_to_fit();
+        // Moved to a new block of the exact size, not `shrink_to_fit`: the
+        // compiler's allocator (mimalloc) leaves a block in place that is
+        // still half used, and a grown vector is.
+        if self.instructions.len() < self.instructions.capacity() {
+            let mut exact = Vec::with_capacity(self.instructions.len());
+            exact.append(&mut self.instructions);
+            self.instructions = exact;
+        }
     }
 
     /// The block's instructions. Used by `LlFunction::to_ir` (entry-block

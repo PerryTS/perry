@@ -14,11 +14,7 @@ fn runs(mods: &[(&str, &str)], at: &str, name: &str, sabotage: Option<&str>) -> 
             let path = format!("{n}.ts");
             let module = perry_parser::parse_typescript(src, &path).expect("parses");
             let mut hir = perry_hir::lower_module(&module, n, &path).expect("lowers");
-            for imp in &mut hir.imports {
-                if let Some(n) = imp.source.strip_prefix("./") {
-                    imp.resolved_path = Some(format!("{n}.ts"));
-                }
-            }
+            super::resolve_siblings(&mut hir);
             (path, hir)
         })
         .collect();

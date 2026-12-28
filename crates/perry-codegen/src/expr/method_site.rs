@@ -688,9 +688,9 @@ pub(crate) fn emit_method_site(
     // builtin. Of the names an entry serves, those of a String alone, or of a
     // String and an Array, leave every other heap receiver to the probe.
     let families = crate::builtin_proto::builtin_entry_families(property, lowered_args.len());
-    let (string, array) = (1, 2);
-    let builtin = families & !string != 0;
-    let only_array = families & !string == array;
+    let beyond_string = families & !crate::builtin_proto::STRING_FAMILY;
+    let builtin = beyond_string != 0;
+    let only_array = beyond_string == crate::builtin_proto::ARRAY_FAMILY;
     let kind_idx = builtin.then(|| ctx.new_block("msite.kind"));
     // MAPMIXED R-KIND-ARM (`SITE_DIRECT_MAP_ARM`): a heap receiver whose cell
     // kind is not an ordinary object is a realm-born Map whose member is the

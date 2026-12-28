@@ -586,6 +586,7 @@ mod unknown_seeds;
 mod url_fresh;
 mod usound2;
 mod uuid_infix_keys;
+mod value_parent_keys;
 mod value_run_context;
 mod var_read_first;
 mod wasm_construct_writes_no_intrinsic;
@@ -668,6 +669,16 @@ fn facts_with(src: &str, mut cfg: FactsConfig) -> ProgramFacts {
 pub(crate) fn foreign_code(mut hir: perry_hir::Module) -> perry_hir::Module {
     mark_foreign(&mut hir, true);
     hir
+}
+
+/// Resolve each `./name` import to the fixture module `name.ts`. Without it
+/// the import is unresolved, and binds `true`.
+pub(crate) fn resolve_siblings(hir: &mut perry_hir::Module) {
+    for imp in &mut hir.imports {
+        if let Some(n) = imp.source.strip_prefix("./") {
+            imp.resolved_path = Some(format!("{n}.ts"));
+        }
+    }
 }
 
 /// `foreign_code` for a harness that resolves `./` specifiers to its own

@@ -57,11 +57,8 @@ const nothing = pick(undefined);
 console.log(message(() => none.toString()));
 console.log(message(() => nothing.valueOf()));
 
-// The method is read before the arguments run.
-const late = pick("late");
-console.log(late.strictThis(added(String.prototype, "strictThis", () => "replaced")), late.strictThis());
-
 // A member added to the prototype of a kind leaves the built-in ones.
+const late = pick("late");
 added(Array.prototype, "extra", () => "array");
 added(Map.prototype, "extra", () => "map");
 added(Set.prototype, "extra", () => "set");

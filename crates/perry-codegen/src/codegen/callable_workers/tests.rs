@@ -325,7 +325,7 @@ fn a_helper_joins_when_a_slot_becomes_free() {
     let items: Vec<u32> = (0..256).collect();
     let mut module = LlModule::new("x86_64-unknown-linux-gnu");
     let mut strings = StringPool::new();
-    crate::workers::with_budget(&budget, || {
+    crate::workers::with_budget(&budget, 1 << 20, || {
         with_jobs(8, || {
             with_helped(0, || {
                 lower(

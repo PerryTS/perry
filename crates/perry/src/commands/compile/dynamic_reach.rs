@@ -24,6 +24,55 @@ use anyhow::Result;
 
 use super::CompilationContext;
 
+/// The edges of a module: each target, with the synthesized `import()` site's
+/// (module, specifier) for a dynamic edge and `None` for a static one.
+pub(super) type ModuleEdges = HashMap<PathBuf, Vec<(PathBuf, Option<(String, String)>)>>;
+
+/// The edges between the modules of `key_set`.
+pub(super) fn module_edges(
+    ctx: &mut CompilationContext,
+    key_set: &HashSet<PathBuf>,
+) -> ModuleEdges {
+    let paths: Vec<PathBuf> = ctx.native_modules.keys().cloned().collect();
+    let mut edges = ModuleEdges::new();
+    for p in &paths {
+        let (imports, exports) = {
+            let m = &ctx.native_modules[p];
+            (m.imports.clone(), m.exports.clone())
+        };
+        let name = p.display().to_string();
+        let mut out = Vec::new();
+        for i in &imports {
+            if i.type_only || i.runtime_erased {
+                continue;
+            }
+            let Some(t) = super::reachability::resolve_edge(
+                ctx,
+                p,
+                i.resolved_path.as_deref(),
+                &i.source,
+                key_set,
+            ) else {
+                continue;
+            };
+            out.push((t, i.is_dynamic.then(|| (name.clone(), i.source.clone()))));
+        }
+        for e in &exports {
+            let source = match e {
+                perry_hir::Export::ReExport { source, .. }
+                | perry_hir::Export::ExportAll { source }
+                | perry_hir::Export::NamespaceReExport { source, .. } => source,
+                perry_hir::Export::Named { .. } => continue,
+            };
+            if let Some(t) = super::reachability::resolve_edge(ctx, p, None, source, key_set) {
+                out.push((t, None));
+            }
+        }
+        edges.insert(p.clone(), out);
+    }
+    edges
+}
+
 /// Returns the activation pass it ran, for the facts to take over (`None`:
 /// it ran none; the facts run their own).
 pub(super) fn prune(
@@ -47,47 +96,8 @@ pub(super) fn prune(
     let started = std::time::Instant::now();
     let paths: Vec<PathBuf> = ctx.native_modules.keys().cloned().collect();
     let key_set: HashSet<PathBuf> = paths.iter().cloned().collect();
-    // Edges: (target, the synthesized `import()` site's (module, specifier)
-    // for a dynamic edge, `None` for a static one).
-    let mut edges: HashMap<PathBuf, Vec<(PathBuf, Option<(String, String)>)>> = HashMap::new();
-    let mut entered: HashSet<PathBuf> = HashSet::new();
-    for p in &paths {
-        let (imports, exports) = {
-            let m = &ctx.native_modules[p];
-            (m.imports.clone(), m.exports.clone())
-        };
-        let name = p.display().to_string();
-        let mut out = Vec::new();
-        for i in &imports {
-            if i.type_only || i.runtime_erased {
-                continue;
-            }
-            let Some(t) = super::reachability::resolve_edge(
-                ctx,
-                p,
-                i.resolved_path.as_deref(),
-                &i.source,
-                &key_set,
-            ) else {
-                continue;
-            };
-            entered.insert(t.clone());
-            out.push((t, i.is_dynamic.then(|| (name.clone(), i.source.clone()))));
-        }
-        for e in &exports {
-            let source = match e {
-                perry_hir::Export::ReExport { source, .. }
-                | perry_hir::Export::ExportAll { source }
-                | perry_hir::Export::NamespaceReExport { source, .. } => source,
-                perry_hir::Export::Named { .. } => continue,
-            };
-            if let Some(t) = super::reachability::resolve_edge(ctx, p, None, source, &key_set) {
-                entered.insert(t.clone());
-                out.push((t, None));
-            }
-        }
-        edges.insert(p.clone(), out);
-    }
+    let edges = module_edges(ctx, &key_set);
+    let entered: HashSet<&PathBuf> = edges.values().flatten().map(|(t, _)| t).collect();
     let starts: Vec<PathBuf> = paths
         .iter()
         .filter(|p| roots.contains(*p) || !entered.contains(*p))

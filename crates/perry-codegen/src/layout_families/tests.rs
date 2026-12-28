@@ -41,7 +41,7 @@ fn a_fixed_state_generator_contributes_its_iterator_result_layout() {
         get("value"),
         get("done"),
     ];
-    let colours = colouring(&[&hir]);
+    let colours = colouring(&[("test", &hir)], &FromHir);
     assert_eq!(colours.colored("value").map(|(_, slot)| slot), Some(0));
     assert_eq!(colours.colored("done").map(|(_, slot)| slot), Some(1));
 }
@@ -81,7 +81,7 @@ fn own_member_reads_vote_at_their_declared_storage_slots() {
             property: key.to_string(),
         }));
     }
-    let layouts = colouring(&[&hir]);
+    let layouts = colouring(&[("test", &hir)], &FromHir);
     for (key, slot) in [
         ("hasOwnProperty", 3),
         ("apply", 5),
@@ -103,7 +103,7 @@ fn a_field_after_an_unnamed_entry_is_coloured_at_its_own_position() {
     "#;
     let ast = perry_parser::parse_typescript(source, "colours.ts").unwrap();
     let hir = perry_hir::lower_module(&ast, "colours", "colours.ts").unwrap();
-    let layouts = colouring(&[&hir]);
+    let layouts = colouring(&[("test", &hir)], &FromHir);
     for (key, slot) in [("x", 0), ("y", 2), ("w", 4), ("p", 0), ("r", 2)] {
         assert_eq!(
             layouts.colored(key).map(|(_, slot)| slot),
@@ -463,7 +463,7 @@ fn a_guarded_constructor_definition_is_a_family_key_with_its_attributes() {
 /// The classes `Reflect.construct` keeps out of the families, for one module.
 fn reflect_refused(src: &str) -> BTreeSet<String> {
     let hir = lower(src);
-    reflect_construct_classes(&[("test", &hir)])
+    reflect_construct_classes([&Heritage::of(&hir).reflect].into_iter())
 }
 
 #[test]

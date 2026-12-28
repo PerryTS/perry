@@ -688,6 +688,12 @@ pub struct Gen<'a> {
     pub(crate) local_copies: FxHashMap<(u32, u32), u32>,
     /// Per module: locals written anywhere (`=`, `++`).
     pub(crate) written: FxHashMap<u32, crate::pts::FxHashSet<u32>>,
+    /// Rule R-VALUE-PARENT-KEYS (`gen/heritage.rs`): per module, what every
+    /// write of a local stores.
+    pub(crate) local_holds: FxHashMap<u32, std::rc::Rc<FxHashMap<u32, Vec<heritage::Held>>>>,
+    /// Negative control `valueparenttwo` of R-VALUE-PARENT-KEYS: a binding that holds two
+    /// classes counts as holding the first.
+    pub value_parent_two_sabotage: bool,
     /// ENUM-HEAD: per module, the locals a closure captures (read or
     /// written) (`Gen::enum_src_held`).
     pub(crate) closure_captured: FxHashMap<u32, crate::pts::FxHashSet<u32>>,
@@ -1116,6 +1122,8 @@ impl<'a> Gen<'a> {
             local_copies: FxHashMap::default(),
             for_in_paths: FxHashMap::default(),
             written: FxHashMap::default(),
+            local_holds: FxHashMap::default(),
+            value_parent_two_sabotage: false,
             closure_captured: FxHashMap::default(),
             same_key_reads: FxHashMap::default(),
             const_inits: FxHashMap::default(),

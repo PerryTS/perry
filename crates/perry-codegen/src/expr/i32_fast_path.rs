@@ -35,6 +35,7 @@ pub(crate) use flat_const::{
 mod int_slot;
 use int_slot::int_slot_operand_bits;
 pub(crate) use int_slot::lower_ushr_u32;
+mod element_sum;
 
 use native_narrow::{
     lower_expr_native_i8, lower_expr_native_i16, lower_expr_native_isize, lower_expr_native_u8,
@@ -1439,6 +1440,9 @@ fn lower_toint32_leaf(ctx: &mut FnCtx<'_>, e: &Expr, left: &Expr) -> Result<Stri
     // R-ATOMICS-I32: `Atomics.load(r, i) | 0`, the operator right after it.
     if let Some(args) = crate::lower_call::atomics_inline::load_leaf(ctx, left) {
         return crate::lower_call::atomics_inline::lower_load_i32(ctx, args);
+    }
+    if let Some(sum) = element_sum::try_lower_int32_element_sum(ctx, left)? {
+        return Ok(sum);
     }
     let d = lower_expr(ctx, e)?;
     Ok(ctx.block().fptosi(DOUBLE, &d, I32))

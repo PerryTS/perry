@@ -12,6 +12,7 @@ use crate::native_value::{LoweredValue, MaterializationReason};
 use crate::types::DOUBLE;
 
 mod array_pattern;
+pub(crate) use array_pattern::{binds_elements_directly, is_private};
 #[cfg(test)]
 mod array_pattern_tests;
 pub(crate) mod binding_cell;

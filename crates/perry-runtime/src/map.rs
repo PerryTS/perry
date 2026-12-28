@@ -320,6 +320,7 @@ mod entry;
 mod index;
 pub(crate) use entry::{js_map_get_proven, js_map_has_proven, js_map_set_proven};
 mod store;
+mod string_index;
 mod string_key;
 
 use index::rebuild_indexes;
@@ -333,6 +334,7 @@ pub(crate) use store::{
     finalize_owned_store, map_header_moved_for_gc, owned_entry_slot_range,
     owned_store_moved_for_gc, refresh_entries_alias,
 };
+use string_index::{StringIndex, string_bucket_hash};
 use string_key::StrKey;
 
 #[cfg(test)]
@@ -851,7 +853,7 @@ pub(crate) fn test_map_string_index_contains(map: *const MapHeader, key: f64) ->
             .store
             .as_ref()
             .map(|store| &store.strings)
-            .is_some_and(|slot| slot.candidates(hash).next().is_some())
+            .is_some_and(|slot| slot.find(string_bucket_hash(hash), |_| true).is_some())
     }
 }
 
@@ -1431,7 +1433,7 @@ unsafe fn find_key_index_hot(map: *const MapHeader, key: f64) -> Option<i32> {
         if crate::value::is_string_bits(key_bits) {
             // The existing large-Map store owns the string index. Keep this
             // admitted path out of the general numeric/pointer cold frame.
-            return Some(string_key::find_indexed(map, key_bits));
+            return Some(string_key::find_indexed(map, key_bits).entry());
         }
         return None;
     }
@@ -1542,7 +1544,7 @@ unsafe fn find_key_index_cold(map: *const MapHeader, key: f64) -> i32 {
             // candidate by content.
             if let Some(skey) = StrKey::decode(key_bits) {
                 return slot
-                    .find(skey.content_hash(), |i| {
+                    .find(string_bucket_hash(skey.content_hash()), |i| {
                         i < used
                             && skey.matches_indexed(
                                 key_bits,
@@ -1554,16 +1556,11 @@ unsafe fn find_key_index_cold(map: *const MapHeader, key: f64) -> i32 {
             // A pointer-tagged string-like key (a symbol among them) keeps
             // the generic comparison and its symbol guard.
             if let Some(h) = string_content_hash(key_bits) {
-                for cand_idx in slot.candidates(h) {
-                    if cand_idx >= used {
-                        continue;
-                    }
-                    let cand_key = ptr::read(entries.add((cand_idx as usize) * 2));
-                    if jsvalue_eq(cand_key, key) {
-                        return cand_idx as i32;
-                    }
-                }
-                return -1;
+                return slot
+                    .find(string_bucket_hash(h), |i| {
+                        i < used && jsvalue_eq(ptr::read(entries.add(i as usize * 2)), key)
+                    })
+                    .map_or(-1, |i| i as i32);
             }
         }
     } else {
@@ -1851,7 +1848,7 @@ unsafe fn find_string_key_index(map: *const MapHeader, key: *const StringHeader)
         }
         if let Some(slot) = (*map).store.as_ref().map(|store| &store.strings) {
             return slot
-                .find(skey.content_hash(), |i| {
+                .find(string_bucket_hash(skey.content_hash()), |i| {
                     i < used
                         && skey.matches_indexed(
                             key_bits,
@@ -1964,7 +1961,7 @@ unsafe fn map_set_string_key_value(
         return map;
     }
 
-    entry::append_resolved(map, boxed_heap_string_key(key), value);
+    entry::append_resolved(map, boxed_heap_string_key(key), value, None);
     map
 }
 
@@ -2568,7 +2565,7 @@ unsafe fn forget_map_index_entry(map: *mut MapHeader, deleted_key: f64, deleted_
     if is_string_like(deleted_bits) {
         if let Some(h) = string_content_hash(deleted_bits) {
             if let Some(index) = (*map).store.as_mut().map(|store| &mut store.strings) {
-                index.remove(h, deleted_idx);
+                index.remove(string_bucket_hash(h), deleted_idx);
             }
         }
         return;

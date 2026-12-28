@@ -1,0 +1,1 @@
+- `s += a[i]` in a loop over an array of numbers is up to 5 times faster where the loop's end is not known to lie inside the array: a missing element is now tested for by itself, or not at all where the loop's guard has proved the elements numbers. The test of every sum held up the next addition.
