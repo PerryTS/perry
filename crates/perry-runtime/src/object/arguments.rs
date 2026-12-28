@@ -620,7 +620,7 @@ pub(super) fn arguments_object_alloc_general(
     let callee = scope.root_nanbox_f64(callee);
     // Snapshot before birth: even a descriptor-bearing input Array can run
     // getters. Every earlier value remains rooted across the next read.
-    let values: Vec<_> = (0..len)
+    let values: crate::gc::RootedSlice = (0..len)
         .map(|i| {
             let arr = crate::array::clean_arr_ptr(crate::value::js_nanbox_get_pointer(
                 raw_args.get_nanbox_f64(),
@@ -1395,7 +1395,8 @@ pub unsafe extern "C-unwind" fn js_arguments_call_spread(
     let target = scope.root_nanbox_f64(target);
     let receiver = scope.root_nanbox_f64(receiver);
     let args = scope.root_nanbox_f64(args);
-    let mut values = vec![receiver];
+    let mut values = crate::gc::RootedSlice::new();
+    values.push(receiver);
     let symbol = crate::symbol::well_known_symbol("iterator");
     let own_iterator = crate::symbol::js_object_has_own_symbol_property(
         args.get_nanbox_f64(),

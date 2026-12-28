@@ -533,8 +533,8 @@ impl Walk<'_> {
             return left_open && right_open;
         }
         let pair = Open {
-            left: *a,
-            right: *b,
+            left: a.dup(),
+            right: b.dup(),
             outer: self.open,
         };
         let inner = Walk {
@@ -737,7 +737,7 @@ impl<'s> List<'s> {
     }
 
     fn filter(self, scope: &'s RuntimeHandleScope, keep: impl Fn(f64) -> bool) -> Self {
-        let kept: Vec<_> = (0..self.len)
+        let kept: crate::gc::RootedSlice<'_> = (0..self.len)
             .filter(|&i| keep(self.at(i)))
             .map(|i| scope.root_nanbox_f64(self.at(i)))
             .collect();

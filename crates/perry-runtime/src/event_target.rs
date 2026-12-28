@@ -1251,6 +1251,7 @@ unsafe fn dispatch_records(
         result = crate::exception::catch_thrown(|| {
             let callbacks = {
                 let _gc = crate::gc::GcSuppressScope::new();
+                let mut callbacks_keep = crate::gc::RootedSlice::new();
                 let mut callbacks = Vec::new();
                 let bag = value_as_ptr::<ObjectHeader>(target_h.with_mut_ptr::<ObjectHeader, _>(
                     |target_h_ptr| state::get(target_h_ptr, state::LISTENERS),
@@ -1262,8 +1263,10 @@ unsafe fn dispatch_records(
                         let record = f64::from_bits(js_array_get(arr, i).bits());
                         if !listener_record_removed(record) {
                             callbacks.push((
-                                scope.root_nanbox_f64(record),
-                                scope.root_nanbox_f64(listener_record_callback(record)),
+                                scope.root_nanbox_f64(record).held(&mut callbacks_keep),
+                                scope
+                                    .root_nanbox_f64(listener_record_callback(record))
+                                    .held(&mut callbacks_keep),
                                 listener_record_once(record),
                                 listener_record_node(record),
                             ));

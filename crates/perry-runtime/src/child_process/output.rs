@@ -187,10 +187,13 @@ fn cp_make_error_with_class(
     // read back for every store, and each `Str` extra is made right before
     // its store.
     let scope = crate::gc::RuntimeHandleScope::new();
+    let mut extra_values_keep = crate::gc::RootedSlice::new();
     let extra_values: Vec<_> = extra
         .iter()
         .map(|(_, field)| match field {
-            CpErrField::Value(value) => Some(scope.root_nanbox_f64(*value)),
+            CpErrField::Value(value) => {
+                Some(scope.root_nanbox_f64(*value).held(&mut extra_values_keep))
+            }
             CpErrField::Str(_) => None,
         })
         .collect();

@@ -1168,10 +1168,16 @@ fn format_weak_wrapper(
     use crate::weakref::WeakWrapperKind;
 
     let scope = crate::gc::RuntimeHandleScope::new();
-    let weak_entries = || -> Vec<_> {
+    let mut weak_keep = crate::gc::RootedSlice::new();
+    let mut weak_entries = || -> Vec<_> {
         crate::weakref::weak_collection_entries(obj_ptr)
             .into_iter()
-            .map(|(key, value)| (scope.root_nanbox_f64(key), scope.root_nanbox_f64(value)))
+            .map(|(key, value)| {
+                (
+                    scope.root_nanbox_f64(key).held(&mut weak_keep),
+                    scope.root_nanbox_f64(value).held(&mut weak_keep),
+                )
+            })
             .collect()
     };
     match crate::weakref::weak_wrapper_kind(obj_ptr)? {

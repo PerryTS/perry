@@ -60,7 +60,7 @@ pub(super) fn alloc_born<T: 'static>(
         return undefined();
     }
     let scope = crate::gc::RuntimeHandleScope::new();
-    let values: Vec<_> = own
+    let values: crate::gc::RootedSlice<'_> = own
         .iter()
         .chain(state)
         .map(|&(_, value)| scope.root_nanbox_f64(value))

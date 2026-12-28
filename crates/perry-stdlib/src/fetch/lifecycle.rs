@@ -441,7 +441,7 @@ mod tests {
             unsafe extern "C" {
                 fn js_fetch_set_pending_signal(signal: f64);
             }
-            let promises: Vec<_> = (0..FETCHES)
+            let promises: perry_runtime::gc::RootedSlice = (0..FETCHES)
                 .map(|_| {
                     js_fetch_set_pending_signal(perry_runtime::value::js_nanbox_pointer(address()));
                     scope.root_raw_mut_ptr(js_fetch_with_options(

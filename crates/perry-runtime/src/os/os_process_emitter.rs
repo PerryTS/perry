@@ -409,11 +409,19 @@ pub(crate) fn emit_process_event_from(event: &str, args: &[f64], by_host: bool) 
     // address, with the current arguments.
     let scope = crate::gc::RuntimeHandleScope::new();
     let args = scope.root_args(args);
+    let mut callbacks_keep = crate::gc::RootedSlice::new();
     let callbacks: Vec<_> = listeners
         .iter()
         .map(|listener| {
-            let wrapper = scope.root_raw_const_ptr(listener.raw_wrapper);
-            (scope.root_raw_const_ptr(listener.callback), wrapper)
+            let wrapper = scope
+                .root_raw_const_ptr(listener.raw_wrapper)
+                .held(&mut callbacks_keep);
+            (
+                scope
+                    .root_raw_const_ptr(listener.callback)
+                    .held(&mut callbacks_keep),
+                wrapper,
+            )
         })
         .collect();
     for ((callback, wrapper), listener) in callbacks.iter().zip(&listeners) {

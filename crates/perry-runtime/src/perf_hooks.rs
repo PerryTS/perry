@@ -762,7 +762,8 @@ pub extern "C" fn js_perf_mark(name_val: f64, options_val: f64) -> f64 {
         // The name conversion can run JS (`toString`) and collect: the
         // options are read from their root after it.
         let scope = RuntimeHandleScope::new();
-        let options = scope.root_args(&[options_val]);
+        let options_buf = [options_val];
+        let options = scope.root_args(&options_buf);
         let name = coerce_to_string(name_val);
         reject_reserved_milestone_name(&name);
         let (start_time, detail_bits) = mark_options(options);
@@ -796,7 +797,8 @@ pub extern "C" fn js_perf_mark_constructor(name_val: f64, options_val: f64) -> f
         // As in `performance.mark`: the options are read from their root
         // after the name conversion.
         let scope = RuntimeHandleScope::new();
-        let options = scope.root_args(&[options_val]);
+        let options_buf = [options_val];
+        let options = scope.root_args(&options_buf);
         let name = coerce_to_string(name_val);
         let (start_time, detail_bits) = mark_options(options);
         let entry = PerfEntry {
@@ -857,7 +859,8 @@ pub extern "C" fn js_perf_measure(name_val: f64, arg2: f64, arg3: f64) -> f64 {
         if as_object_ptr(arg2).is_some() {
             // Options form: { start?, end?, duration?, detail? }
             let scope = RuntimeHandleScope::new();
-            let opts = scope.root_args(&[arg2]);
+            let opts_buf = [arg2];
+            let opts = scope.root_args(&opts_buf);
             let start_present = option_present(opts, "start");
             let end_present = option_present(opts, "end");
             let duration_present = option_present(opts, "duration");
@@ -1411,10 +1414,11 @@ pub extern "C" fn js_perf_observer_observe(obs_val: f64, opts: f64) -> f64 {
             crate::validators::throw_invalid_arg_type("options", "of type object", opts);
         }
         let scope = RuntimeHandleScope::new();
-        let options = scope.root_args(&[opts]);
+        let options_buf = [opts];
+        let options = scope.root_args(&options_buf);
         // `entryTypes` is used after the `type` read, which can collect.
-        let entry_types =
-            scope.root_args(&[f64::from_bits(option_value(options, "entryTypes").bits())]);
+        let entry_types_buf = [f64::from_bits(option_value(options, "entryTypes").bits())];
+        let entry_types = scope.root_args(&entry_types_buf);
         let type_v = option_value(options, "type");
         let entry_types_v = JSValue::from_bits(entry_types.at(0).to_bits());
         let has_entry_types = !entry_types_v.is_undefined();

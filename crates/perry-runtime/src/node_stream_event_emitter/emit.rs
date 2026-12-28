@@ -13,7 +13,7 @@ pub(crate) enum RootedArgs<'scope> {
         [Option<crate::gc::RuntimeHandle<'scope>>; INLINE_ARGS],
         usize,
     ),
-    Heap(Vec<crate::gc::RuntimeHandle<'scope>>),
+    Heap(crate::gc::RootedSlice<'scope>),
 }
 
 impl<'scope> RootedArgs<'scope> {

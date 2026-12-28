@@ -751,7 +751,8 @@ pub extern "C" fn js_date_new_local_components(
     // Every conversion can run a `valueOf` that collects: the operands are
     // rooted before the first one and each is read from its root.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let fields = scope.root_args(&[year, month, day, hour, minute, second, millisecond]);
+    let fields_buf = [year, month, day, hour, minute, second, millisecond];
+    let fields = scope.root_args(&fields_buf);
     let y = jsvalue_to_number(fields.at(0));
     let m = jsvalue_to_number(fields.at(1));
     let d = jsvalue_to_number(fields.at(2));

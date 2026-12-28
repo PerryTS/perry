@@ -171,6 +171,7 @@ pub(crate) fn create_list_from_array_like(value: f64) -> Vec<f64> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_nanbox_f64(value);
     let mut out = Vec::with_capacity(len);
+    let mut moved_keep = crate::gc::RootedSlice::new();
     let mut moved = Vec::new();
     for i in 0..len {
         let idx_str = i.to_string();
@@ -181,7 +182,7 @@ pub(crate) fn create_list_from_array_like(value: f64) -> Vec<f64> {
         let v = crate::object::js_object_get_field_by_name_f64(obj_ptr, key);
         let word = crate::value::JSValue::from_bits(v.to_bits());
         if word.is_pointer() || word.is_string() || word.is_bigint() {
-            moved.push((i, scope.root_nanbox_f64(v)));
+            moved.push((i, scope.root_nanbox_f64(v).held(&mut moved_keep)));
         }
         out.push(v);
     }

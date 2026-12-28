@@ -204,7 +204,7 @@ unsafe fn build_shared_segment_keys(shape: SegmentRecordShape) {
 
     // Each intern ALLOCATES on a first-call-per-thread miss, so the array's
     // address is taken back out of its handle ACROSS them.
-    let mut handles = Vec::with_capacity(n);
+    let mut handles = crate::gc::RootedSlice::with_capacity(n);
     for name in NAMES.iter().take(n) {
         let (bits, _) =
             keys_h.across_mut::<crate::array::ArrayHeader, _>(|| interned_key_bits(name));

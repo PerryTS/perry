@@ -3078,11 +3078,11 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
     }
 
     fn add_entry(
-        map_handle: crate::gc::RuntimeHandle<'_>,
-        adder_handle: crate::gc::RuntimeHandle<'_>,
+        map_handle: &crate::gc::RuntimeHandle<'_>,
+        adder_handle: &crate::gc::RuntimeHandle<'_>,
         declared: bool,
         entry: f64,
-        iter_to_close: Option<crate::gc::RuntimeHandle<'_>>,
+        iter_to_close: Option<&crate::gc::RuntimeHandle<'_>>,
     ) {
         // The entry's "0" / "1" getters and the adder are user code: every value
         // needed after one of them is read back from its root.
@@ -3126,8 +3126,8 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
                 as *mut crate::array::ArrayHeader;
             if !arr_ptr.is_null() {
                 let mut i = 0;
-                while let Some(entry) = crate::collection_iter::array_step_value(arr_handle, i) {
-                    add_entry(map_handle, adder_handle, declared, entry, None);
+                while let Some(entry) = crate::collection_iter::array_step_value(&arr_handle, i) {
+                    add_entry(&map_handle, &adder_handle, declared, entry, None);
                     i += 1;
                 }
             }
@@ -3144,7 +3144,13 @@ pub(crate) fn map_init_iterable(map: *mut MapHeader, value: f64) -> *mut MapHead
                 let Some(entry) = next else {
                     break;
                 };
-                add_entry(map_handle, adder_handle, declared, entry, Some(iter_handle));
+                add_entry(
+                    &map_handle,
+                    &adder_handle,
+                    declared,
+                    entry,
+                    Some(&iter_handle),
+                );
             }
             map_handle.get_raw_mut_ptr::<MapHeader>()
         }
@@ -3848,14 +3854,14 @@ mod tests {
                         bytes.len() as u32,
                     )))
                 })
-                .collect::<Vec<_>>();
+                .collect::<crate::gc::RootedSlice>();
             let pointer_keys = (0..4)
                 .map(|_| {
                     scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
                         crate::object::js_object_alloc(0, 0) as i64,
                     ))
                 })
-                .collect::<Vec<_>>();
+                .collect::<crate::gc::RootedSlice>();
             (string_keys, pointer_keys)
         });
         let pointer_keys = pointer_keys

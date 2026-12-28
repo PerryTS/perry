@@ -386,7 +386,7 @@ fn concat_parts_rooted_copy<const M: usize>(
     flags: u32,
 ) -> *mut StringHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let mut handles = [None; M];
+    let mut handles = [const { None }; M];
     for i in 0..n {
         let slot = unsafe { *parts.add(i) };
         if slot.part_meta == CONCAT_PART_VALUE
@@ -406,7 +406,7 @@ fn concat_parts_rooted_copy<const M: usize>(
             if len == 0 {
                 continue;
             }
-            if let Some(handle) = handles[i] {
+            if let Some(handle) = &handles[i] {
                 piece_ptrs[i] =
                     handle.with_const_ptr::<StringHeader, _>(|handle_ptr| string_data(handle_ptr));
             }
@@ -432,7 +432,7 @@ fn concat_parts_general<const M: usize>(
 ) -> *mut StringHeader {
     let mut num_bufs: [core::mem::MaybeUninit<[u8; 32]>; M] = [core::mem::MaybeUninit::uninit(); M];
     let scope = crate::gc::RuntimeHandleScope::new();
-    let mut handles = [None; M];
+    let mut handles = [const { None }; M];
     let mut piece_ptrs: [*const u8; M] = [ptr::null(); M];
     let mut piece_lens: [u32; M] = [0; M];
     let mut flags = STRING_FLAG_WTF8_VALIDATED;
@@ -498,7 +498,7 @@ fn concat_parts_general<const M: usize>(
             if len == 0 {
                 continue;
             }
-            if let Some(handle) = handles[i] {
+            if let Some(handle) = &handles[i] {
                 let piece = handle.with_const_ptr::<StringHeader, _>(|handle_ptr| handle_ptr);
                 if is_valid_string_ptr(piece) {
                     ptr::copy_nonoverlapping(string_data(piece), cursor, len);

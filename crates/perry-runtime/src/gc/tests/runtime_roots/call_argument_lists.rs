@@ -453,6 +453,7 @@ fn proxy_callee_argument_array_reads_each_argument_after_its_allocation() {
         crate::gc::arm_collection_point("value_call.proxy_args.alloc");
         let before = crate::gc::copying_minor_cycles();
         {
+            #[cfg(target_arch = "wasm32")]
             let _raw = sabotage.then(crate::gc::RawArgsSabotage::on);
             unsafe {
                 crate::closure::js_native_call_value(
@@ -508,6 +509,7 @@ fn static_method_rest_array_reads_each_argument_after_its_allocation() {
         crate::gc::arm_collection_point("static_method.rest.alloc");
         let before = crate::gc::copying_minor_cycles();
         {
+            #[cfg(target_arch = "wasm32")]
             let _raw = sabotage.then(crate::gc::RawArgsSabotage::on);
             unsafe {
                 crate::object::call_registered_static_method(

@@ -179,7 +179,7 @@ pub(crate) fn reserve_weak_storage_for_tests(map: f64, capacity: u32) {
             if !table.is_null() && (*table).capacity >= capacity {
                 break;
             }
-            super::storage::grow(map);
+            super::storage::grow(&map);
         }
     }
 }

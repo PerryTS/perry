@@ -160,7 +160,7 @@ fn active_stack_value() -> f64 {
     let values = ACTIVE_DOMAINS.with(|stack| stack.borrow().clone());
     let values = scope.root_nanbox_f64_slice(&values);
     let mut array = scope.root_nanbox_f64(js_nanbox_pointer(perry_runtime::realm_decl! { birth perry_runtime::array::realm_array_alloc(0, perry_runtime::array::ArrayElements::Scalars, false); realm { "node:domain._stack"; "node:domain.default._stack"; } } as i64));
-    for domain in values {
+    for domain in values.iter() {
         let next = js_array_push_f64(
             js_nanbox_get_pointer(array.get_nanbox_f64()) as *mut ArrayHeader,
             domain.get_nanbox_f64(),

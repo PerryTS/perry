@@ -179,7 +179,7 @@ pub fn certificate_chain_object(der: &[u8], sent: &[u8], trusted: Trusted<'_>) -
     }
 
     let scope = RuntimeHandleScope::new();
-    let objects: Vec<_> = chain
+    let objects: crate::gc::RootedSlice<'_> = chain
         .iter()
         .map(|certificate| scope.root_nanbox_f64(object(certificate)))
         .collect();

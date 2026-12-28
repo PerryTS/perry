@@ -559,15 +559,15 @@ const VISITED_INLINE: usize = 8;
 struct VisitedLevels<'s> {
     inline: [Option<crate::gc::RuntimeHandle<'s>>; VISITED_INLINE],
     len: usize,
-    spill: Vec<crate::gc::RuntimeHandle<'s>>,
+    spill: Option<crate::gc::RootedSlice<'s>>,
 }
 
 impl Default for VisitedLevels<'_> {
     fn default() -> Self {
         Self {
-            inline: [None; VISITED_INLINE],
+            inline: [const { None }; VISITED_INLINE],
             len: 0,
-            spill: Vec::new(),
+            spill: None,
         }
     }
 }
@@ -586,7 +586,9 @@ impl<'s> VisitedLevels<'s> {
             self.inline[self.len] = Some(handle);
             self.len += 1;
         } else {
-            self.spill.push(handle);
+            self.spill
+                .get_or_insert_with(crate::gc::RootedSlice::new)
+                .push(handle);
         }
     }
 
@@ -595,7 +597,7 @@ impl<'s> VisitedLevels<'s> {
     fn as_slice(&self) -> VisitedSlice<'_, 's> {
         VisitedSlice {
             head: &self.inline[..self.len],
-            tail: &self.spill,
+            tail: self.spill.as_deref().unwrap_or(&[]),
         }
     }
 }

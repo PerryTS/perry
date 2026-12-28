@@ -689,7 +689,8 @@ pub extern "C" fn js_typed_array_copy_within(
     // from their roots, and the receiver (which does not move) stays alive.
     let scope = crate::gc::RuntimeHandleScope::new();
     scope.root_raw_mut_ptr(ta);
-    let args = scope.root_args(&[target_value, start_value, end_value]);
+    let args_buf = [target_value, start_value, end_value];
+    let args = scope.root_args(&args_buf);
     unsafe {
         let len = crate::buffer::store::validated_length(ta as usize) as i64;
         let rel = |v: f64| -> i64 {

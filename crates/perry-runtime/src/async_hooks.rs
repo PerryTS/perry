@@ -971,12 +971,12 @@ fn with_hook_callbacks(
     // the first hook could evacuate the remaining hooks while their copied raw
     // pointers stayed stale in this Rust Vec.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let rooted: Vec<_> = callbacks
+    let rooted: crate::gc::RootedSlice<'_> = callbacks
         .iter()
         .map(|callbacks| scope.root_raw_const_ptr(callbacks.for_phase(phase)))
         .collect();
     let mut thrown = None;
-    for callback in rooted {
+    for callback in rooted.iter() {
         let outcome = callback.with_const_ptr::<ClosureHeader, _>(|callback| {
             if !callback.is_null() {
                 return crate::exception::catch_thrown(|| {

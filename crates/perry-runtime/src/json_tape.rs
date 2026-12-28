@@ -541,7 +541,7 @@ enum TapeSource<'a, 'scope> {
         bytes: &'a [u8],
     },
     Lazy {
-        hdr_handle: crate::gc::RuntimeHandle<'scope>,
+        hdr_handle: &'a crate::gc::RuntimeHandle<'scope>,
     },
 }
 
@@ -1498,7 +1498,9 @@ pub(crate) unsafe fn lazy_get_rooted_impl(hdr: *mut LazyArrayHeader, i: u32) -> 
     }
 
     // Cold path: walk tape to entry i, materialize subtree, cache.
-    let source = TapeSource::Lazy { hdr_handle };
+    let source = TapeSource::Lazy {
+        hdr_handle: &hdr_handle,
+    };
     let root = (*hdr).root_idx as usize;
     let Some(root_entry) = source.entry(root) else {
         return JSValue::from_bits(crate::value::TAG_UNDEFINED);
@@ -1827,7 +1829,9 @@ pub(crate) unsafe fn force_materialize_lazy_impl(
 
     // Element-wise: walk the tape once and materialize each hole into its
     // own slot. Cached slots are kept (identity).
-    let source = TapeSource::Lazy { hdr_handle };
+    let source = TapeSource::Lazy {
+        hdr_handle: &hdr_handle,
+    };
     let root = (*hdr).root_idx as usize;
     if let Some(root_entry) = source.entry(root) {
         if root_entry.kind == KIND_ARR_START {

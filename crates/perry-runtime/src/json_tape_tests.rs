@@ -351,8 +351,9 @@ fn disowned_tape_reads_as_empty() {
         assert!(LazyArrayHeader::tape_slice(lazy).is_empty());
         assert!(LazyArrayHeader::blob_bytes(lazy).is_empty());
         let scope = crate::gc::RuntimeHandleScope::new();
+        let lazy_root = scope.root_raw_mut_ptr(lazy);
         let source = TapeSource::Lazy {
-            hdr_handle: scope.root_raw_mut_ptr(lazy),
+            hdr_handle: &lazy_root,
         };
         assert_eq!(source.len(), 0, "a disowned tape has no length");
         assert!(

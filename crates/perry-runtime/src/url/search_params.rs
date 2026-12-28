@@ -163,7 +163,7 @@ pub extern "C" fn js_url_search_params_subclass_init(this: f64, init: f64) -> f6
     });
     let this = this_handle
         .with_mut_ptr::<ObjectHeader, _>(|this| crate::value::js_nanbox_pointer(this as i64));
-    fill_params(backing, init.get_nanbox_f64(), this);
+    fill_params(&backing, init.get_nanbox_f64(), this);
     undef
 }
 
@@ -294,13 +294,13 @@ fn entries_array_from(entries: Vec<(String, String)>) -> *mut ArrayHeader {
     for (key, value) in entries {
         let key = scope.root_nanbox_f64(create_string_f64(&key));
         let value = create_string_f64(&value);
-        push_entry(list, key.get_nanbox_f64(), value);
+        push_entry(&list, key.get_nanbox_f64(), value);
     }
     entries_array_of(list.get_nanbox_f64())
 }
 
 /// Append `[name, value]` to the entries array rooted in `list`.
-fn push_entry(list: crate::gc::RuntimeHandle<'_>, name: f64, value: f64) {
+fn push_entry(list: &crate::gc::RuntimeHandle<'_>, name: f64, value: f64) {
     let pair = fresh_pair(name, value);
     let array = js_array_push_f64(entries_array_of(list.get_nanbox_f64()), pair);
     list.set_nanbox_f64(entries_value(array));
@@ -513,9 +513,15 @@ fn stored_eq(value: f64, text: &str) -> bool {
 fn pairs_array(params: *mut ObjectHeader) -> f64 {
     let pairs = stored_pairs(params);
     let scope = crate::gc::RuntimeHandleScope::new();
+    let mut handles_keep = crate::gc::RootedSlice::new();
     let handles: Vec<_> = pairs
         .iter()
-        .map(|&(k, v)| (scope.root_nanbox_f64(k), scope.root_nanbox_f64(v)))
+        .map(|&(k, v)| {
+            (
+                scope.root_nanbox_f64(k).held(&mut handles_keep),
+                scope.root_nanbox_f64(v).held(&mut handles_keep),
+            )
+        })
         .collect();
     let arr_h = scope.root_nanbox_f64(entries_value(js_array_alloc(pairs.len() as u32)));
     for (k, v) in &handles {
@@ -601,12 +607,12 @@ pub(crate) extern "C" fn url_search_params_new_for(init: f64, prototype: f64) ->
     }
     let this = params
         .with_mut_ptr::<ObjectHeader, _>(|params| crate::value::js_nanbox_pointer(params as i64));
-    fill_params(params, init.get_nanbox_f64(), this);
+    fill_params(&params, init.get_nanbox_f64(), this);
     params.with_mut_ptr(|params| params)
 }
 
 /// Give the empty `params` of the instance `this` the list `init` describes.
-fn fill_params(params: crate::gc::RuntimeHandle<'_>, init: f64, this: f64) {
+fn fill_params(params: &crate::gc::RuntimeHandle<'_>, init: f64, this: f64) {
     if is_object_init(init) {
         append_object_init(params, init, this);
     } else {
@@ -614,7 +620,7 @@ fn fill_params(params: crate::gc::RuntimeHandle<'_>, init: f64, this: f64) {
     }
 }
 
-fn set_list(params: crate::gc::RuntimeHandle<'_>, entries: f64) {
+fn set_list(params: &crate::gc::RuntimeHandle<'_>, entries: f64) {
     params.with_mut_ptr::<ObjectHeader, _>(|params| {
         js_object_set_field_f64(params, URL_SEARCH_PARAMS_ENTRIES, entries)
     });
@@ -622,13 +628,13 @@ fn set_list(params: crate::gc::RuntimeHandle<'_>, entries: f64) {
 
 /// Append `[name, value]` to the list `params` has now: user code that ran
 /// since the last pair can have changed it.
-fn append_pair(params: crate::gc::RuntimeHandle<'_>, name: f64, value: f64) {
+fn append_pair(params: &crate::gc::RuntimeHandle<'_>, name: f64, value: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let list = scope.root_nanbox_f64(
         params.with_mut_ptr::<ObjectHeader, _>(|params| entries_value(entries_array(params))),
     );
     let before = list.get_nanbox_u64();
-    push_entry(list, name, value);
+    push_entry(&list, name, value);
     if list.get_nanbox_u64() != before {
         set_list(params, list.get_nanbox_f64());
     }
@@ -707,13 +713,13 @@ impl<'s> InitIteration<'s> {
     }
 
     fn step(&mut self) -> Option<f64> {
-        if let Some(next) = self.next {
+        if let Some(next) = &self.next {
             return crate::collection_iter::iterator_next_value(
                 self.source.get_nanbox_f64(),
                 next.get_nanbox_f64(),
             );
         }
-        let item = crate::collection_iter::array_step_value(self.source, self.index);
+        let item = crate::collection_iter::array_step_value(&self.source, self.index);
         self.index += 1;
         item
     }
@@ -744,7 +750,7 @@ impl<'s> InitIteration<'s> {
 /// `this`, so its list is the one that grows; they can collect, so every value
 /// is read back from its root; they can throw, which skips Rust drops, so no
 /// `String` or `Vec` is alive across them.
-fn append_object_init(params: crate::gc::RuntimeHandle<'_>, init: f64, this: f64) {
+fn append_object_init(params: &crate::gc::RuntimeHandle<'_>, init: f64, this: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let init = scope.root_nanbox_f64(init);
     let this = scope.root_nanbox_f64(this);
@@ -785,7 +791,7 @@ fn append_object_init(params: crate::gc::RuntimeHandle<'_>, init: f64, this: f64
 /// Append the pair one item of an iterable init describes. An array is read by
 /// index, whatever its `@@iterator`; any other object is iterated to its end
 /// and must have yielded two items, or node throws `ERR_INVALID_TUPLE`.
-fn push_pair_item(params: crate::gc::RuntimeHandle<'_>, pair: f64) {
+fn push_pair_item(params: &crate::gc::RuntimeHandle<'_>, pair: f64) {
     if !is_object_init(pair) {
         throw_invalid_query_pair_tuple();
     }
@@ -894,7 +900,7 @@ pub(crate) fn try_read_as_search_params(
 
 /// Append `record`'s own enumerable properties as `(name, String(value))`, in
 /// [[OwnPropertyKeys]] order. An enumerable symbol key throws, as in node.
-fn push_record_entries(params: crate::gc::RuntimeHandle<'_>, record: f64) {
+fn push_record_entries(params: &crate::gc::RuntimeHandle<'_>, record: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let record = scope.root_nanbox_f64(record);
     let keys = scope.root_nanbox_f64(crate::proxy::js_reflect_own_keys(record.get_nanbox_f64()));
@@ -930,7 +936,7 @@ fn push_record_entries(params: crate::gc::RuntimeHandle<'_>, record: f64) {
 }
 
 /// Give the entry named `name` the value `value`; false when there is none.
-fn replace_entry_value(params: crate::gc::RuntimeHandle<'_>, name: f64, value: f64) -> bool {
+fn replace_entry_value(params: &crate::gc::RuntimeHandle<'_>, name: f64, value: f64) -> bool {
     let entries = params.with_mut_ptr::<ObjectHeader, _>(entries_array);
     for i in 0..crate::array::js_array_length(entries) {
         let pair = entries_array_of(crate::array::js_array_get_f64(entries, i));
@@ -1624,7 +1630,11 @@ mod constructor_list_tests {
         crate::object::js_object_set_field_by_name(record, key, text("2"));
         let this =
             params.with_mut_ptr::<ObjectHeader, _>(|p| crate::value::js_nanbox_pointer(p as i64));
-        fill_params(params, crate::value::js_nanbox_pointer(record as i64), this);
+        fill_params(
+            &params,
+            crate::value::js_nanbox_pointer(record as i64),
+            this,
+        );
         let list = params.with_mut_ptr(get_url_search_params_entries);
         let pair = |name: &str, value: &str| (name.to_string(), value.to_string());
         assert_eq!(list, [pair("mid", "1"), pair("b", "2")]);

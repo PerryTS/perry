@@ -1398,12 +1398,12 @@ pub(crate) unsafe fn typed_array_own_property_names(
         len.saturating_add(names.len() as u32),
     ));
     for i in 0..len {
-        crate::object::push_name(result, i.to_string().as_bytes());
+        crate::object::push_name(&result, i.to_string().as_bytes());
     }
     for name in names {
-        crate::object::push_name(result, name.as_bytes());
+        crate::object::push_name(&result, name.as_bytes());
     }
-    crate::value::js_nanbox_get_pointer(crate::object::names_value(result)) as *mut ArrayHeader
+    crate::value::js_nanbox_get_pointer(crate::object::names_value(&result)) as *mut ArrayHeader
 }
 
 pub(crate) unsafe fn typed_array_own_enumerable_values(

@@ -26,6 +26,8 @@ fn borrowed_ffi_dispatch_keeps_one_root_and_leaves_exit_to_its_owner() {
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), base);
 }
 
+// Fields of the real scope: the wasm handle mechanism.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn heap_word_iterator_reads_refreshed_slots_after_stack_growth() {
     let scope = RuntimeHandleScope::new();
@@ -58,6 +60,8 @@ fn heap_word_iterator_reads_refreshed_slots_after_stack_growth() {
     assert_eq!(scope.root_nanbox_u64_slice_iter(&[]).len(), 0);
 }
 
+// Fields of the real scope: the wasm handle mechanism.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn copy_visitor_can_read_update_and_grow_the_handle_stack() {
     let scope = RuntimeHandleScope::new();

@@ -330,7 +330,7 @@ unsafe fn bundle_rest_and_call(
     let k = fixed_arity as usize;
     let provided = args.len();
     let arg_scope = crate::gc::RuntimeHandleScope::new();
-    let arg_handles: Vec<_> = args
+    let arg_handles: crate::gc::RootedSlice<'_> = args
         .iter()
         .map(|value| arg_scope.root_nanbox_f64(*value))
         .collect();

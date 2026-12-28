@@ -876,7 +876,7 @@ fn legacy_query_object(raw: Option<&str>) -> f64 {
         }
     }
     let scope = crate::gc::RuntimeHandleScope::new();
-    let mut handles = Vec::with_capacity(pairs.len());
+    let mut handles = crate::gc::RootedSlice::with_capacity(pairs.len());
     for (_, values) in &pairs {
         let value = if let [one] = &values[..] {
             create_string_f64(one)

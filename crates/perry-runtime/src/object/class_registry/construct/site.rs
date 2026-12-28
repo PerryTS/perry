@@ -194,7 +194,7 @@ pub unsafe extern "C-unwind" fn js_class_value_super_construct_site(
                 let parent = scope.root_nanbox_f64(parent);
                 let receiver = scope.root_raw_mut_ptr(receiver);
                 let _new_target = crate::object::SuperNewTargetScope::bind(&scope, this);
-                prepare_super_class_receiver(receiver, parent);
+                prepare_super_class_receiver(&receiver, &parent);
                 return receiver.with_mut_ptr::<ObjectHeader, _>(|receiver| {
                     super::super::super::class_constructors::construct_class_object_resolved(
                         parent.get_nanbox_f64(),
@@ -616,12 +616,12 @@ mod tests {
                 key.as_ptr(),
                 key.len() as u32,
             ));
-            for class in [first, second] {
+            for class in [first.dup(), second.dup()] {
                 class.with_mut_ptr::<ObjectHeader, _>(|class| {
                     crate::object::class_registry::js_object_mark_class(class as i64);
                 });
             }
-            for (class, value) in [(first, 11.0), (second, 22.0)] {
+            for (class, value) in [(first.dup(), 11.0), (second.dup(), 22.0)] {
                 class.with_mut_ptr::<ObjectHeader, _>(|class| {
                     key.with_const_ptr::<crate::StringHeader, _>(|key| {
                         crate::object::js_object_set_field_by_name(class, key, value);
@@ -629,7 +629,7 @@ mod tests {
                 });
             }
             let site = [const { AtomicU64::new(0) }; 4];
-            for (class, expected) in [(first, 11.0), (second, 22.0), (first, 11.0)] {
+            for (class, expected) in [(first.dup(), 11.0), (second, 22.0), (first, 11.0)] {
                 class.with_mut_ptr::<ObjectHeader, _>(|class| {
                     assert_eq!(site_constructor(site.as_ptr(), class), Some((16, 2, 1)));
                     let (shape, slot) = capture_slot(site.as_ptr()).expect("own capture data slot");

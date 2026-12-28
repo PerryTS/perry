@@ -426,7 +426,8 @@ fn array_element_bytes(arr: *const ArrayHeader, len: u32, list_first: bool) -> V
         source.with_const_ptr::<ArrayHeader, _>(|arr| crate::array::js_array_get_f64(arr, i))
     };
     if list_first {
-        let values: Vec<_> = (done..len).map(|i| scope.root_nanbox_f64(get(i))).collect();
+        let values: crate::gc::RootedSlice<'_> =
+            (done..len).map(|i| scope.root_nanbox_f64(get(i))).collect();
         for value in &values {
             bytes.push(buffer_byte_from_js_value(value.get_nanbox_f64()));
         }

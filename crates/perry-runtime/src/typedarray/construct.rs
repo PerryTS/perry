@@ -249,7 +249,7 @@ unsafe fn typed_array_plain_object_values(val: f64) -> Vec<f64> {
         TypedArraySource::Values(raw) => return raw,
         TypedArraySource::ArrayLike(len) => len,
     };
-    let mut raw = Vec::with_capacity(len as usize);
+    let mut raw = crate::gc::RootedSlice::with_capacity(len as usize);
     for k in 0..len {
         raw.push(scope.root_nanbox_f64(object_like_get(rooted.get_nanbox_f64(), &k.to_string())));
     }
@@ -293,7 +293,7 @@ unsafe fn typed_array_plain_object_source(val: f64) -> TypedArraySource {
         );
         let iter_rooted = scope.root_nanbox_f64(iter);
         let next_rooted = scope.root_nanbox_f64(crate::collection_iter::iterator_next_method(iter));
-        let mut raw = Vec::new();
+        let mut raw = crate::gc::RootedSlice::new();
         while let Some(v) = crate::collection_iter::iterator_next_value(
             iter_rooted.get_nanbox_f64(),
             next_rooted.get_nanbox_f64(),
@@ -390,7 +390,7 @@ unsafe fn materialized_source_values(val: f64) -> Vec<f64> {
     // value the element reads below must observe.
     let arr_rooted = scope.root_raw_const_ptr(arr);
     let len = arr_rooted.with_const_ptr::<ArrayHeader, _>(|arr| crate::array::js_array_length(arr));
-    let raw: Vec<_> = (0..len)
+    let raw: crate::gc::RootedSlice<'_> = (0..len)
         .map(|i| {
             scope.root_nanbox_f64(
                 arr_rooted
@@ -565,7 +565,7 @@ pub extern "C" fn js_typed_array_new_from_array(
         }
     };
     let method_bits = method.to_bits();
-    let mut raw = Vec::new();
+    let mut raw = crate::gc::RootedSlice::new();
     if method_bits == crate::value::TAG_UNDEFINED || method_bits == crate::value::TAG_NULL {
         let len = rooted.with_const_ptr::<ArrayHeader, _>(|arr| crate::array::js_array_length(arr));
         for index in 0..len {

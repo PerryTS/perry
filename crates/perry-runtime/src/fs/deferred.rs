@@ -535,10 +535,11 @@ static EXIT_DRAIN: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
 fn drain_parked() {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let parked: Vec<_> = crate::timer::take_native_turns(perform_deferred_fs_op as *const u8)
-        .into_iter()
-        .map(|closure| scope.root_raw_const_ptr(closure as *const ClosureHeader))
-        .collect();
+    let parked: crate::gc::RootedSlice<'_> =
+        crate::timer::take_native_turns(perform_deferred_fs_op as *const u8)
+            .into_iter()
+            .map(|closure| scope.root_raw_const_ptr(closure as *const ClosureHeader))
+            .collect();
     // A throw (an options getter) skips only its own operation.
     for handle in &parked {
         let _ = crate::exception::catch_js_throw(|| perform_at_exit(handle));

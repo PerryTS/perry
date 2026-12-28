@@ -64,7 +64,8 @@ unsafe fn method(handle: i64, name: &str, args: &[f64]) -> Option<f64> {
         return None;
     }
     let scope = RuntimeHandleScope::new();
-    let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox_f64(*arg)).collect();
+    let args: perry_runtime::gc::RootedSlice<'_> =
+        args.iter().map(|arg| scope.root_nanbox_f64(*arg)).collect();
     let arg = |i: usize| {
         args.get(i)
             .map_or_else(undefined, |arg| arg.get_nanbox_f64())
@@ -157,7 +158,8 @@ unsafe fn property(handle: i64, name: &str) -> Option<f64> {
 /// Calls the listeners of `event` with `args`, and says whether there were any.
 fn emit_values(handle: i64, event: &str, args: &[f64]) -> bool {
     let scope = RuntimeHandleScope::new();
-    let args: Vec<_> = args.iter().map(|arg| scope.root_nanbox_f64(*arg)).collect();
+    let args: perry_runtime::gc::RootedSlice<'_> =
+        args.iter().map(|arg| scope.root_nanbox_f64(*arg)).collect();
     let listeners: Vec<_> = with_interface(handle, |state| {
         let listeners = state.listeners.iter().filter(|l| l.event == event);
         listeners

@@ -145,7 +145,7 @@ pub extern "C" fn js_array_splice(
         // inside it, so root every value before species creation can allocate
         // or invoke user code.
         let item_handles = if items.is_null() {
-            Vec::new()
+            crate::gc::RootedSlice::new()
         } else {
             scope.root_nanbox_f64_slice(std::slice::from_raw_parts(items, items_count as usize))
         };
@@ -493,7 +493,7 @@ unsafe fn densify_sparse_receiver(
 ) -> (*mut ArrayHeader, Vec<f64>) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let item_handles = if items.is_null() || items_count == 0 {
-        Vec::new()
+        crate::gc::RootedSlice::new()
     } else {
         scope.root_nanbox_f64_slice(std::slice::from_raw_parts(items, items_count as usize))
     };
@@ -566,7 +566,8 @@ pub extern "C" fn js_array_splice_values(
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(recv);
     let receiver_word = || receiver.get_nanbox_f64().to_bits() as usize as *mut ArrayHeader;
-    let operands = scope.root_args(&[start, delete_count]);
+    let operands_buf = [start, delete_count];
+    let operands = scope.root_args(&operands_buf);
     let items = unsafe { scope.root_args_raw(items, items_count as usize) };
     // 23.1.3.31 step 2: an Array's length is read before an object operand's
     // `valueOf` can change it. Resolving a lazy array can collect: the receiver

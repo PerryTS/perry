@@ -147,8 +147,8 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
 
         // Grow path: [a], [a,b] with the young keys.
         let o1 = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-        set(o1, key(&a) as *mut _, 1.0);
-        set(o1, key(&b) as *mut _, 2.0);
+        set(o1.dup(), key(&a) as *mut _, 1.0);
+        set(o1.dup(), key(&b) as *mut _, 2.0);
         // A class whose declared list extends the grown prefix: canonicalizes
         // through [a] and [a,b] and publishes [a,b,c].
         let packed = b"gk_a\0gk_b\0gk_c\0";
@@ -176,7 +176,7 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
         let ac = scope.root_raw_mut_ptr(ac.as_ptr());
         // An `extend_key` hit: [a] + b is the grown [a,b].
         let prefix_a =
-            canonical_keys::canonicalize(&SharedLayout::shape_cache_entry(), keys_of(o1), 1);
+            canonical_keys::canonicalize(&SharedLayout::shape_cache_entry(), keys_of(o1.dup()), 1);
         let ab = canonical_keys::extend_key(
             &SharedLayout::shape_cache_entry(),
             prefix_a,
@@ -184,7 +184,7 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
         );
         assert_eq!(
             ab.as_ptr(),
-            keys_of(o1),
+            keys_of(o1.dup()),
             "premise: extend_key hit the grown [a,b]"
         );
         // A receiver that dies before the minor: [a,c,b]. Its handle scope
@@ -192,8 +192,8 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
         {
             let inner = RuntimeHandleScope::new();
             let dead = inner.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-            set(dead, key(&a) as *mut _, 1.0);
-            set(dead, key(&c) as *mut _, 2.0);
+            set(dead.dup(), key(&a) as *mut _, 1.0);
+            set(dead.dup(), key(&c) as *mut _, 2.0);
             set(dead, key(&b) as *mut _, 3.0);
         }
         let published_before = canonical_keys::published_lists_for_test().len();
@@ -238,9 +238,9 @@ fn no_published_canonical_list_names_a_key_at_its_pre_move_address() {
             }
         }
         let o2 = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-        set(o2, nursery_key("gk_a"), 1.0);
-        set(o2, nursery_key("gk_b"), 2.0);
-        set(o2, nursery_key("gk_c"), 3.0);
+        set(o2.dup(), nursery_key("gk_a"), 1.0);
+        set(o2.dup(), nursery_key("gk_b"), 2.0);
+        set(o2.dup(), nursery_key("gk_c"), 3.0);
         let list = keys_of(o2);
         assert_eq!(
             crate::array::js_array_length(list),
@@ -363,9 +363,9 @@ fn dynamic_parent_birth_installs_the_live_merged_keys_when_its_allocation_collec
             // The merged list, published young by the grow path.
             let grown = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
             for (i, name) in names.iter().enumerate() {
-                set(grown, nursery_key(name), i as f64);
+                set(grown.dup(), nursery_key(name), i as f64);
             }
-            let merged_before = keys_of(grown);
+            let merged_before = keys_of(grown.dup());
             assert!(
                 crate::arena::pointer_in_old_gen(merged_before as usize),
                 "premise ({phase}): I3 merged list is old"
@@ -511,13 +511,13 @@ fn a_stationary_backing_keeps_every_list_on_it() {
     unsafe {
         let o = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
         for (i, name) in ["mv_0", "mv_1", "mv_2"].into_iter().enumerate() {
-            set(o, nursery_key(name), i as f64);
+            set(o.dup(), nursery_key(name), i as f64);
         }
         let short = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-        set(short, nursery_key("mv_0"), 0.0);
-        let before = keys_of(o);
+        set(short.dup(), nursery_key("mv_0"), 0.0);
+        let before = keys_of(o.dup());
         assert_eq!(
-            keys_of(short),
+            keys_of(short.dup()),
             before,
             "premise: [mv_0] and [mv_0..2] share a backing"
         );
@@ -530,14 +530,14 @@ fn a_stationary_backing_keeps_every_list_on_it() {
             trace.copying_nursery.copied_objects > 0,
             "premise: the minor copied"
         );
-        let after = keys_of(o);
+        let after = keys_of(o.dup());
         assert_eq!(after, before, "I3: the minor cannot move the backing");
         assert_eq!(
-            keys_of(short),
+            keys_of(short.dup()),
             after,
             "both lists must follow the one backing"
         );
-        for (obj, count) in [(short, 1u32), (o, 3)] {
+        for (obj, count) in [(short, 1u32), (o.dup(), 3)] {
             let view = obj.with_const_ptr(|p: *const ObjectHeader| crate::object::object_keys(p));
             assert_eq!(view.count(), count);
             for i in 0..count {
@@ -560,7 +560,7 @@ fn a_stationary_backing_keeps_every_list_on_it() {
         );
         let two = canonical_keys::extend_key(&proof, one, nursery_key("mv_1"));
         assert_eq!((two.as_ptr(), two.len()), (after, 2));
-        set(o, nursery_key("mv_3"), 3.0);
+        set(o.dup(), nursery_key("mv_3"), 3.0);
         assert_eq!(keys_of(o), after, "the stationary tip grows in place");
     }
 }
@@ -692,10 +692,10 @@ fn immortal_atom_keeps_its_identity_while_its_receiver_moves() {
         let copy = nursery_key("atom_mv_kind");
         assert_ne!(copy as usize, atom, "premise: two string objects, one text");
         let o = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-        set(o, nursery_key("atom_mv_a"), 1.0);
-        set(o, copy, 2.0);
+        set(o.dup(), nursery_key("atom_mv_a"), 1.0);
+        set(o.dup(), copy, 2.0);
         let receiver_before = addr_of(&o);
-        let list = keys_of(o);
+        let list = keys_of(o.dup());
         assert_eq!(
             crate::array::js_array_get(list, 1).bits(),
             atom_bits(atom),
@@ -709,7 +709,7 @@ fn immortal_atom_keeps_its_identity_while_its_receiver_moves() {
         );
         assert_ne!(addr_of(&o), receiver_before, "premise: the receiver moved");
         assert_eq!(
-            keys_of(o),
+            keys_of(o.dup()),
             list,
             "INVARIANT: the key backing stays stationary"
         );
@@ -741,8 +741,8 @@ fn immortal_atom_keeps_its_identity_while_its_receiver_moves() {
         );
         // A list written after the move holds the same image atom.
         let o2 = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-        set(o2, nursery_key("atom_mv_b"), 1.0);
-        set(o2, nursery_key("atom_mv_kind"), 2.0);
+        set(o2.dup(), nursery_key("atom_mv_b"), 1.0);
+        set(o2.dup(), nursery_key("atom_mv_kind"), 2.0);
         assert_eq!(
             crate::array::js_array_get(keys_of(o2), 1).bits(),
             atom_bits(moved),

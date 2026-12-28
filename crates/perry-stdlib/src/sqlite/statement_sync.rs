@@ -422,7 +422,7 @@ pub(crate) unsafe fn row_value_checked(
 ) -> Result<JSValue, perry_runtime::error::CoreError> {
     let column_count = ffi::sqlite3_column_count(raw_stmt).max(0);
     let scope = RuntimeHandleScope::new();
-    let mut values = Vec::with_capacity(column_count as usize);
+    let mut values = perry_runtime::gc::RootedSlice::with_capacity(column_count as usize);
     for index in 0..column_count {
         let value = column_value_checked(raw_stmt, index, flags.read_bigints)?;
         values.push(scope.root_nanbox_u64(value.bits()));

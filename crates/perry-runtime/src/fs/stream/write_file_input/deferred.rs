@@ -162,7 +162,7 @@ fn operation_id(closure: *const ClosureHeader) -> usize {
 fn snapshot<'a>(
     scope: &'a crate::gc::RuntimeHandleScope,
     id: usize,
-) -> Option<Vec<crate::gc::RuntimeHandle<'a>>> {
+) -> Option<crate::gc::RootedSlice<'a>> {
     let values = OPERATIONS.with(|operations| {
         operations
             .borrow()

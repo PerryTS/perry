@@ -1484,7 +1484,7 @@ pub(crate) fn discard_cancelled_finalization_jobs() {
     let scope = crate::gc::RuntimeHandleScope::new();
     // A rebuild allocates. Root every extracted registry before the first one,
     // then release their recorded cells' held values without callbacks.
-    let rooted: Vec<_> = jobs
+    let rooted: crate::gc::RootedSlice<'_> = jobs
         .iter()
         .map(|&registry| scope.root_nanbox_f64(registry))
         .collect();
@@ -1692,10 +1692,10 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
     let adder_handle = scope.root_nanbox_f64(adder);
 
     fn add_entry(
-        map_handle: crate::gc::RuntimeHandle<'_>,
-        adder_handle: crate::gc::RuntimeHandle<'_>,
+        map_handle: &crate::gc::RuntimeHandle<'_>,
+        adder_handle: &crate::gc::RuntimeHandle<'_>,
         entry: f64,
-        iter_to_close: Option<crate::gc::RuntimeHandle<'_>>,
+        iter_to_close: Option<&crate::gc::RuntimeHandle<'_>>,
     ) {
         // The entry's "0" / "1" getters and the adder are user code: every value
         // needed after one of them is read back from its root.
@@ -1729,8 +1729,8 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
             let arr_ptr = js_nanbox_get_pointer(arr_handle.get_nanbox_f64()) as *mut ArrayHeader;
             if !arr_ptr.is_null() {
                 let mut i = 0;
-                while let Some(entry) = crate::collection_iter::array_step_value(arr_handle, i) {
-                    add_entry(map_handle, adder_handle, entry, None);
+                while let Some(entry) = crate::collection_iter::array_step_value(&arr_handle, i) {
+                    add_entry(&map_handle, &adder_handle, entry, None);
                     i += 1;
                 }
             }
@@ -1746,7 +1746,7 @@ pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
                 else {
                     break;
                 };
-                add_entry(map_handle, adder_handle, entry, Some(iter_handle));
+                add_entry(&map_handle, &adder_handle, entry, Some(&iter_handle));
             }
         }
     }
@@ -1802,7 +1802,7 @@ pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
     let adder = crate::collection_iter::normalize_callable_value(adder);
     let adder_handle = scope.root_nanbox_f64(adder);
 
-    let add_value = |element: f64, iter_to_close: Option<crate::gc::RuntimeHandle<'_>>| {
+    let add_value = |element: f64, iter_to_close: Option<&crate::gc::RuntimeHandle<'_>>| {
         let adder = adder_handle.get_nanbox_f64();
         let set = set_handle.get_nanbox_f64();
         let result = crate::collection_iter::call_with_this_capturing_throw(adder, set, &[element]);
@@ -1821,7 +1821,7 @@ pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
             let arr_ptr = js_nanbox_get_pointer(arr_handle.get_nanbox_f64()) as *mut ArrayHeader;
             if !arr_ptr.is_null() {
                 let mut i = 0;
-                while let Some(element) = crate::collection_iter::array_step_value(arr_handle, i) {
+                while let Some(element) = crate::collection_iter::array_step_value(&arr_handle, i) {
                     add_value(element, None);
                     i += 1;
                 }
@@ -1838,7 +1838,7 @@ pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
                 else {
                     break;
                 };
-                add_value(element, Some(iter_handle));
+                add_value(element, Some(&iter_handle));
             }
         }
     }

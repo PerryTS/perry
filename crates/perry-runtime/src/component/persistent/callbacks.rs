@@ -10,9 +10,10 @@ pub(super) struct Batch<'a> {
 impl<'a> Batch<'a> {
     pub fn new(scope: &'a RuntimeHandleScope, component: f64, cleanup: bool) -> Self {
         let component = scope.root_nanbox_f64(component);
+        let frames = callback::FrameBatch::new(scope, component.get_nanbox_f64());
         Self {
             component,
-            frames: callback::FrameBatch::new(scope, component.get_nanbox_f64()),
+            frames,
             cleanup,
             first_exception: std::cell::Cell::new(None),
         }

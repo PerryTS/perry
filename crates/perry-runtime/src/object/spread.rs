@@ -624,7 +624,7 @@ unsafe fn accessor_spread(source: f64, tail: u32) -> Option<f64> {
         None
     };
     let mut taken: Vec<u32> = Vec::with_capacity(count as usize);
-    let mut values = Vec::with_capacity(count as usize);
+    let mut values = crate::gc::RootedSlice::with_capacity(count as usize);
     let mut getter_ran = false;
     let mut by_name = false;
     for at in 0..count {

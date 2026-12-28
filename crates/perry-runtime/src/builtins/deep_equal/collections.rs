@@ -106,7 +106,7 @@ impl Walk<'_> {
         let loose = self.mode == Mode::Loose;
         let scope = RuntimeHandleScope::new();
         // The members of `b` that `a` does not hold by identity.
-        let mut pending = Vec::new();
+        let mut pending = crate::gc::RootedSlice::new();
         for i in 0..size(b) {
             let key = key_at(b, i);
             if holds_key(a, key) {
@@ -162,7 +162,7 @@ impl Walk<'_> {
             self.equal_values(left.get_nanbox_f64(), right)
         };
         // The keys of `b` that `a` does not hold by identity.
-        let mut pending = Vec::new();
+        let mut pending = crate::gc::RootedSlice::new();
         for i in 0..size(b) {
             let key = scope.root_nanbox_f64(key_at(b, i));
             let bits = || key.get_nanbox_f64();
@@ -226,7 +226,7 @@ impl Walk<'_> {
 /// Take the first of `pending` that equals `member` of the other side. Equal
 /// collections mostly share their order, so the search starts at the front.
 fn take<'s>(
-    pending: &mut Vec<RuntimeHandle<'s>>,
+    pending: &mut crate::gc::RootedSlice<'s>,
     member: &Member<'_>,
     equal: &impl Fn(&Member<'_>, &RuntimeHandle<'s>) -> bool,
 ) -> bool {
@@ -239,7 +239,7 @@ fn take<'s>(
 
 /// Whether each member of `a` that needs it pairs with its own of `pending`.
 fn pair_all<'s>(
-    pending: &mut Vec<RuntimeHandle<'s>>,
+    pending: &mut crate::gc::RootedSlice<'s>,
     a: &RuntimeHandle<'_>,
     step: impl Fn(&Member<'_>) -> Step,
     equal: impl Fn(&Member<'_>, &RuntimeHandle<'s>) -> bool,
@@ -257,7 +257,7 @@ fn pair_all<'s>(
 
 /// Whether every one of `pending` pairs with its own member of `a`.
 fn pair_some<'s>(
-    pending: &mut Vec<RuntimeHandle<'s>>,
+    pending: &mut crate::gc::RootedSlice<'s>,
     a: &RuntimeHandle<'_>,
     counts: impl Fn(&Member<'_>) -> bool,
     equal: impl Fn(&Member<'_>, &RuntimeHandle<'s>) -> bool,

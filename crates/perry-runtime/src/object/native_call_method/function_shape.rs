@@ -279,7 +279,8 @@ pub(super) unsafe fn class_object_function_method_call(
         },
         args_len,
     );
-    let args_h: Vec<_> = args.iter().map(|&a| scope.root_nanbox_f64(a)).collect();
+    let args_h: crate::gc::RootedSlice<'_> =
+        args.iter().map(|&a| scope.root_nanbox_f64(a)).collect();
     // The realm's canonical key: these three names are atoms.
     let key = crate::string::canonical_key(name.as_bytes()) as *const crate::StringHeader;
     let value = crate::object::js_object_get_field_by_name(

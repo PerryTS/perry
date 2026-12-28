@@ -63,7 +63,9 @@ pub unsafe fn deserialize_message(sv: &SerializedValue, include_ports: bool) -> 
     let scope = RuntimeHandleScope::new();
     let mut reader = Reader {
         scope: &scope,
-        made: Vec::new(),
+        made: crate::gc::RootedSlice::new(),
+        kinds: Vec::new(),
+        keep: crate::gc::RootedSlice::new(),
         ports: Vec::new(),
         message: None,
         shapes: Vec::new(),
@@ -154,7 +156,11 @@ struct Reader<'s, 'm> {
     shapes: Vec<(RuntimeHandle<'s>, u32)>,
     strings: Vec<Option<RuntimeHandle<'s>>>,
     scope: &'s RuntimeHandleScope,
-    made: Vec<(RuntimeHandle<'s>, Made)>,
+    // `fill` sets these handles: they are the rooted cells themselves.
+    made: crate::gc::RootedSlice<'s>,
+    kinds: Vec<Made>,
+    // Names the handles `ports`, `shapes` and `strings` hold.
+    keep: crate::gc::RootedSlice<'s>,
 }
 
 impl<'s, 'm> Reader<'s, 'm> {
@@ -165,7 +171,7 @@ impl<'s, 'm> Reader<'s, 'm> {
         let value = crate::messaging::port_transport::adopt(&self.message.unwrap().ports[index])
             .map(crate::messaging::port_transfer::adopt)
             .unwrap_or_else(|| f64::from_bits(TAG_UNDEFINED));
-        let root = self.scope.root_nanbox_f64(value);
+        let root = self.scope.root_nanbox_f64(value).held(&mut self.keep);
         let bits = root.get_nanbox_u64();
         self.ports[index] = Some(root);
         bits
@@ -175,21 +181,22 @@ impl<'s, 'm> Reader<'s, 'm> {
     #[optimize(size)]
     fn reserve(&mut self) -> usize {
         let handle = self.scope.root_nanbox_u64(TAG_UNDEFINED);
-        self.made.push((handle, Made::Value));
+        self.made.push(handle);
+        self.kinds.push(Made::Value);
         self.made.len() - 1
     }
 
     #[inline(never)]
     #[optimize(size)]
     fn fill(&mut self, slot: usize, bits: u64, made: Made) {
-        self.made[slot].0.set_nanbox_u64(bits);
-        self.made[slot].1 = made;
+        self.made[slot].set_nanbox_u64(bits);
+        self.kinds[slot] = made;
     }
 
     #[inline(never)]
     #[optimize(size)]
     fn get(&self, slot: usize) -> u64 {
-        self.made[slot].0.get_nanbox_u64()
+        self.made[slot].get_nanbox_u64()
     }
 
     #[optimize(size)]
@@ -201,7 +208,7 @@ impl<'s, 'm> Reader<'s, 'm> {
     /// ArrayBuffer now and remember it.
     #[optimize(size)]
     unsafe fn resolve(&mut self, slot: usize) -> u64 {
-        let buffer = match self.made[slot].1 {
+        let buffer = match self.kinds[slot] {
             Made::Value => return self.get(slot),
             Made::BytesOfUint8Array => {
                 crate::buffer::ensure_buffer_ab_alias(self.ptr::<u8>(slot) as usize)
@@ -361,7 +368,8 @@ impl<'s, 'm> Reader<'s, 'm> {
                 )
             });
             let id = crate::object::shapes::object_shape_stamp(seed);
-            self.shapes.push((self.scope.root_raw_mut_ptr(seed), id.0));
+            self.shapes
+                .push((self.scope.root_raw_mut_ptr(seed).held(&mut self.keep), id.0));
         }
     }
 
@@ -384,7 +392,7 @@ impl<'s, 'm> Reader<'s, 'm> {
             return handle.get_nanbox_u64();
         }
         let bits = string_bits(&self.message.unwrap().strings[index]);
-        self.strings[index] = Some(self.scope.root_nanbox_u64(bits));
+        self.strings[index] = Some(self.scope.root_nanbox_u64(bits).held(&mut self.keep));
         bits
     }
 

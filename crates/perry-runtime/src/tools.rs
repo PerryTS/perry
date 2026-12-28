@@ -116,7 +116,7 @@ fn call(id: &str, args: &str) -> Result<f64, f64> {
             crate::object::property_ops::reflect::js_reflect_get(object, key, object)
         })
     };
-    let mut argv = Vec::with_capacity(params.len());
+    let mut argv = crate::gc::RootedSlice::with_capacity(params.len());
     for param in &params {
         let own =
             crate::object::object_ops::js_object_has_own(parsed.get_nanbox_f64(), js_string(param));

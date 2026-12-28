@@ -1766,7 +1766,7 @@ pub unsafe extern "C" fn js_class_static_method_call(
         let scope = crate::gc::RuntimeHandleScope::new();
         let receiver = scope.root_nanbox_f64(receiver);
         let args = if args_ptr.is_null() || args_len == 0 {
-            Vec::new()
+            crate::gc::RootedSlice::new()
         } else {
             scope.root_nanbox_f64_slice(std::slice::from_raw_parts(args_ptr, args_len))
         };

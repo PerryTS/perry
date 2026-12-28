@@ -333,8 +333,8 @@ unsafe fn construct_class_object_with_new_target(
 /// A static subclass has no evaluation brand yet; a fresh subclass keeps its
 /// more-derived brand. This is the same setup as the generic replay path.
 unsafe fn prepare_super_class_receiver(
-    receiver: crate::gc::RuntimeHandle<'_>,
-    parent: crate::gc::RuntimeHandle<'_>,
+    receiver: &crate::gc::RuntimeHandle<'_>,
+    parent: &crate::gc::RuntimeHandle<'_>,
 ) {
     receiver.with_mut_ptr::<ObjectHeader, _>(|receiver| {
         super::pin_instance_constructing_class(receiver, parent.get_nanbox_f64());

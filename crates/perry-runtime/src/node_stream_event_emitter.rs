@@ -1299,7 +1299,7 @@ fn array_clone(arr: f64) -> f64 {
     let len = get_named(arr.get_nanbox_f64(), crate::runtime_state_key!(b"length"));
     let n = number_of(len);
     if n.fract() == 0.0 && (2.0..=6.0).contains(&n) {
-        let mut items = Vec::with_capacity(n as usize);
+        let mut items = crate::gc::RootedSlice::with_capacity(n as usize);
         for i in 0..n as u32 {
             items.push(
                 scope.root_nanbox_f64(crate::object::js_object_get_index_polymorphic(
@@ -1980,7 +1980,7 @@ fn stream_listeners_array_for_event(
     let scope = crate::gc::RuntimeHandleScope::new();
     let stored = stored_listeners(stream, event);
     let stored = scope.root_nanbox_f64_slice(&stored);
-    let mut values = Vec::with_capacity(stored.len());
+    let mut values = crate::gc::RootedSlice::with_capacity(stored.len());
     for handle in &stored {
         let listener = handle.get_nanbox_f64();
         // Rooted as it is read: the next read can collect.

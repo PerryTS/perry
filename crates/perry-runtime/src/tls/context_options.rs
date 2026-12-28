@@ -431,7 +431,7 @@ pub(super) fn read_secure_context_options(options: f64) -> f64 {
             unsafe { set_rooted_object_field(&read, name, value) };
         }
     }
-    let obj = read;
+    let obj = &read;
     if let Some(method) =
         strict_string(rooted_field(&obj, "secureProtocol")).filter(|method| !method.is_empty())
     {

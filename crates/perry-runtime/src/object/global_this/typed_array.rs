@@ -98,7 +98,8 @@ pub(crate) extern "C" fn shared_array_buffer_slice_thunk(
     match shared_array_buffer_receiver_addr(this) {
         Some(addr) => {
             let scope = crate::gc::RuntimeHandleScope::new();
-            let args = scope.root_args(&[start, end]);
+            let args_buf = [start, end];
+            let args = scope.root_args(&args_buf);
             unsafe { super::super::buffer_dispatch::array_buffer_slice(addr, args) }
         }
         None => super::super::object_ops::throw_object_type_error(
@@ -116,7 +117,8 @@ pub(crate) extern "C" fn array_buffer_slice_thunk(
     match array_buffer_receiver_addr(this) {
         Some(addr) => {
             let scope = crate::gc::RuntimeHandleScope::new();
-            let args = scope.root_args(&[start, end]);
+            let args_buf = [start, end];
+            let args = scope.root_args(&args_buf);
             unsafe { super::super::buffer_dispatch::array_buffer_slice(addr, args) }
         }
         None => super::super::object_ops::throw_object_type_error(

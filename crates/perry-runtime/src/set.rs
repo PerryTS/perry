@@ -1827,7 +1827,7 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
         }
     }
 
-    let add_value = |element: f64, iter_to_close: Option<crate::gc::RuntimeHandle<'_>>| {
+    let add_value = |element: f64, iter_to_close: Option<&crate::gc::RuntimeHandle<'_>>| {
         let args = [element];
         let adder = adder_handle.get_nanbox_f64();
         let set = set_handle.get_raw_mut_ptr::<SetHeader>();
@@ -1855,7 +1855,7 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
             if !arr_ptr.is_null() {
                 maybe_force_helper_gc_for_test();
                 let mut i = 0;
-                while let Some(element) = crate::collection_iter::array_step_value(arr_handle, i) {
+                while let Some(element) = crate::collection_iter::array_step_value(&arr_handle, i) {
                     add_value(element, None);
                     i += 1;
                 }
@@ -1872,7 +1872,7 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
                 let Some(element) = next else {
                     break;
                 };
-                add_value(element, Some(iter_handle));
+                add_value(element, Some(&iter_handle));
             }
         }
     }

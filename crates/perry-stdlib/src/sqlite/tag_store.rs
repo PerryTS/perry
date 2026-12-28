@@ -154,7 +154,7 @@ unsafe fn template_args(args_arr: *const ArrayHeader) -> (String, Vec<f64>) {
         let rest = scope.root_nanbox_f64($rest);
         let (sql, values) =
             template_args(raw_addr_from_value(rest.get_nanbox_f64()) as *const ArrayHeader);
-        let value_roots: Vec<_> = values.iter().map(|v| scope.root_nanbox_f64(*v)).collect();
+        let value_roots: perry_runtime::gc::RootedSlice<'_> = values.iter().map(|v| scope.root_nanbox_f64(*v)).collect();
         let (serial, flags) = {
             let db = db_payload(db.get_nanbox_f64());
             (db.serial, db.cfg.stmt_flags())

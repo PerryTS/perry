@@ -96,7 +96,8 @@ pub unsafe fn try_weak_method_dispatch(
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let recv = scope.root_nanbox_f64(receiver);
-    let arguments: Vec<_> = args.iter().map(|&arg| scope.root_nanbox_f64(arg)).collect();
+    let arguments: crate::gc::RootedSlice<'_> =
+        args.iter().map(|&arg| scope.root_nanbox_f64(arg)).collect();
     let key = crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32);
     let object =
         crate::JSValue::from_bits(recv.get_nanbox_f64().to_bits()).as_pointer::<ObjectHeader>();

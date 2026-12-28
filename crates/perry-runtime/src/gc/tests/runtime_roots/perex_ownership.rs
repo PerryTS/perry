@@ -301,7 +301,7 @@ fn perex_window_reads_original_allocation_after_collection_during_search() {
         text.len() as u32,
     ));
     let original = handle_address::<crate::StringHeader>(&input);
-    let owner = unsafe { HeapSubject::window(input, 1, 5).unwrap() };
+    let owner = unsafe { HeapSubject::window(input.dup(), 1, 5).unwrap() };
     owner
         .with_subject(|view| {
             let Subject::Wtf8(bytes) = view else {
@@ -370,7 +370,7 @@ fn perex_window_rejects_invalid_bounds_and_partial_byte_sequences() {
         bytes.len() as u32,
     ));
     for (start, end) in [(4, 3), (0, 7), (2, 5), (1, 4)] {
-        let owner = unsafe { HeapSubject::window(input, start, end).unwrap() };
+        let owner = unsafe { HeapSubject::window(input.dup(), start, end).unwrap() };
         assert!(
             BoundSubject::new(owner).is_err(),
             "invalid byte window {start}..{end}"

@@ -1154,7 +1154,8 @@ unsafe fn new_function_construct_with_new_target_impl(
             {
                 let scope = crate::gc::RuntimeHandleScope::new();
                 let nt = scope.root_nanbox_f64(nt);
-                let args: Vec<_> = args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
+                let args: crate::gc::RootedSlice<'_> =
+                    args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
                 let proto = new_target_custom_object_prototype(nt.get_nanbox_f64());
                 let receiver = scope
                     .root_nanbox_f64(ordinary_object_from_new_target(nt.get_nanbox_f64(), proto));
@@ -1172,7 +1173,8 @@ unsafe fn new_function_construct_with_new_target_impl(
             let scope = crate::gc::RuntimeHandleScope::new();
             let nt = scope.root_nanbox_f64(nt);
             let func = scope.root_nanbox_f64(func_value);
-            let args: Vec<_> = args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
+            let args: crate::gc::RootedSlice<'_> =
+                args.iter().map(|&v| scope.root_nanbox_f64(v)).collect();
             // A typed-array content conversion is observed before the custom
             // prototype Get; preserve the existing ordering for that family.
             let typed = matches!(
@@ -1204,7 +1206,7 @@ unsafe fn new_function_construct_with_new_target_impl(
                     .map(|bits| scope.root_nanbox_u64(bits))
             };
             let values: Vec<_> = args.iter().map(|h| h.get_nanbox_f64()).collect();
-            let result = match proto {
+            let result = match &proto {
                 Some(proto) if identity == BuiltinConstructorIdentity::URLSearchParams => {
                     let proto = proto.get_nanbox_f64();
                     Some(super::builtin_alias_construct::construct_search_params(
@@ -1233,7 +1235,7 @@ unsafe fn new_function_construct_with_new_target_impl(
                     &scope,
                     result.get_nanbox_f64(),
                     &nt,
-                    proto,
+                    proto.as_ref().map(crate::gc::RuntimeHandle::dup),
                 ) {
                     return object;
                 }

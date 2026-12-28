@@ -41,7 +41,7 @@ pub fn prepare(list: f64, source: Option<Lease>) -> Result<Prepared, String> {
     }
     let len = crate::array::js_array_length(addr as *const crate::array::ArrayHeader);
     // Collect every observable array index before semantic admission.
-    let entries: Vec<_> = (0..len)
+    let entries: crate::gc::RootedSlice = (0..len)
         .map(|index| {
             let array = crate::value::js_nanbox_get_pointer(list.get_nanbox_f64())
                 as *const crate::array::ArrayHeader;
@@ -49,7 +49,7 @@ pub fn prepare(list: f64, source: Option<Lease>) -> Result<Prepared, String> {
         })
         .collect();
     let mut prepared = Prepared::default();
-    for entry in entries {
+    for entry in entries.iter() {
         let value = entry.get_nanbox_f64();
         if let Some(lease) = lookup(value) {
             if source == Some(lease) {

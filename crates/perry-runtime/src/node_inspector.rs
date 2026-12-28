@@ -1613,7 +1613,7 @@ pub extern "C" fn js_node_inspector_session_disconnect(session_raw: i64) -> f64 
     if !pending.is_empty() {
         let pending = scope.root_nanbox_f64_slice(&pending);
         set_pending_promise_values(session.get_nanbox_f64(), &[]);
-        for promise in pending {
+        for promise in pending.iter() {
             let error = pending_error();
             if let Some(promise) = promise_ptr_from_value(promise.get_nanbox_f64()) {
                 crate::promise::js_promise_reject(promise, error);

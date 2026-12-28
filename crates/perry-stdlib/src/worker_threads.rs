@@ -1368,7 +1368,7 @@ pub extern "C" fn js_worker_threads_message_channel_new() -> f64 {
     message_port::register_codec();
     let (a, b) = port_transport::pair();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let port_values: Vec<_> = [a, b]
+    let port_values: perry_runtime::gc::RootedSlice<'_> = [a, b]
         .into_iter()
         .map(|lease| scope.root_nanbox_f64(message_port::new_owned_port(lease)))
         .collect();

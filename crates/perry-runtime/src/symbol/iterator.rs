@@ -131,14 +131,14 @@ unsafe fn get_own_symbols_ordinary(obj_f64: f64) -> i64 {
     // contains JSValues that round-trip to user code as Symbols. A symbol
     // moves like any object, so the list is rooted across the allocation.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let symbols: Vec<_> = entries
+    let symbols: crate::gc::RootedSlice<'_> = entries
         .iter()
         .map(|(sym, _)| {
             scope.root_nanbox_f64(f64::from_bits(POINTER_TAG | (*sym as u64 & POINTER_MASK)))
         })
         .collect();
     let mut arr = crate::array::js_array_alloc(symbols.len() as u32);
-    for symbol in symbols {
+    for symbol in symbols.iter() {
         arr = crate::array::js_array_push_f64(arr, symbol.get_nanbox_f64());
     }
     arr as i64

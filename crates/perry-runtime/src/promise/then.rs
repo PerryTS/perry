@@ -1212,7 +1212,8 @@ fn call_receiver_then(receiver: f64, args: &[f64]) -> f64 {
     }
     let scope = crate::gc::RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
-    let arguments: Vec<_> = args.iter().map(|&arg| scope.root_nanbox_f64(arg)).collect();
+    let arguments: crate::gc::RootedSlice<'_> =
+        args.iter().map(|&arg| scope.root_nanbox_f64(arg)).collect();
     let then_fn = scope.root_nanbox_f64(unsafe {
         crate::value::js_dynamic_object_get_property(
             receiver.get_nanbox_f64(),

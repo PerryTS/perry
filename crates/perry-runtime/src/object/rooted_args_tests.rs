@@ -131,6 +131,7 @@ fn check(receiver: fn() -> f64, name: &str, numbers: &[f64], want: &str) {
     let _gc = moving_gc();
     assert_eq!(run(receiver, name, numbers), want, "{name}");
     let sabotaged = {
+        #[cfg(target_arch = "wasm32")]
         let _raw = crate::gc::RawArgsSabotage::on();
         // A debug build can also refuse the poisoned address it reads.
         std::panic::catch_unwind(|| run(receiver, name, numbers))
@@ -233,6 +234,7 @@ fn date_setter_reads_every_field_from_its_root() {
         )
     };
     assert_eq!(set(), (Some(3723004.0), 3723004.0));
+    #[cfg(target_arch = "wasm32")]
     let _raw = crate::gc::RawArgsSabotage::on();
     assert_ne!(set(), (Some(3723004.0), 3723004.0));
 }
@@ -370,6 +372,7 @@ fn property_is_enumerable_reads_the_receiver_after_the_key_conversion() {
 /// `f()` as built and with the sabotage arm (a raw argument buffer). A raw
 /// read can also abort a debug build on the poisoned address.
 fn sabotaged<T>(f: impl Fn() -> T) -> Option<T> {
+    #[cfg(target_arch = "wasm32")]
     let _raw = crate::gc::RawArgsSabotage::on();
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }

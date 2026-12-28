@@ -624,7 +624,7 @@ pub(crate) unsafe fn generic_array_like_to_vec(args_array: f64) -> Vec<f64> {
     if len > MAX_GENERIC_ARRAY_LIKE_LENGTH {
         throw_apply_range_error(b"Maximum call stack size exceeded");
     }
-    let mut handles = Vec::with_capacity(len as usize);
+    let mut handles = crate::gc::RootedSlice::with_capacity(len as usize);
     for i in 0..len {
         let key = i.to_string();
         let v = crate::value::js_get_property(

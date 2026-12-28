@@ -95,7 +95,7 @@ mod platform_impl {
             .map(|i| crate::array::js_array_get_f64(arr, i))
             .collect();
         let callbacks = scope.root_nanbox_f64_slice(&callbacks);
-        for cb in callbacks {
+        for cb in callbacks.iter() {
             let current_args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
             unsafe {
                 let _ = native_call_value_this(

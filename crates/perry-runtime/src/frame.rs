@@ -129,7 +129,7 @@ pub extern "C" fn js_frame_tick(timestamp_ms: f64) -> i32 {
     // leaves #2..#N naked, which is the same shape as #7230's staging buffer.
     // One batch scope, entered before the first call, covers the whole set.
     let batch = crate::gc::RuntimeHandleScope::new();
-    let batch_handles: Vec<_> = pending
+    let batch_handles: crate::gc::RootedSlice<'_> = pending
         .iter()
         .map(|cb| batch.root_raw_const_ptr(cb.callback as *const ClosureHeader))
         .collect();

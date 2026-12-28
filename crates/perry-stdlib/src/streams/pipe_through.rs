@@ -149,8 +149,8 @@ pub(super) unsafe fn pipe_through_rooted_pair(
     };
     let pair_root = pair_is_object.then(|| scope.root_nanbox_f64(pair));
     let options_root = options_is_object.then(|| scope.root_nanbox_f64(options));
-    let transform = match pair_root {
-        Some(root) => subclass::unwrap_rooted_pair_stream_handle(root),
+    let transform = match &pair_root {
+        Some(root) => subclass::unwrap_rooted_pair_stream_handle(root.dup()),
         None => pair,
     };
     let transform_root = is_object_value(transform).then(|| {

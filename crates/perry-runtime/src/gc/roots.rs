@@ -29,10 +29,11 @@ pub(crate) use walk_origin::offering_entry_asm;
 pub(crate) use walk_origin::{EntryOrigin as EntryWalkOrigin, WalkOrigin};
 
 pub use rooted_values::RootedValues;
-#[cfg(test)]
+#[cfg(all(test, target_arch = "wasm32"))]
 pub(crate) use runtime_handles::RawArgsSabotage;
 pub(crate) use runtime_handles::RootedArgs;
-pub use runtime_handles::{RuntimeHandle, RuntimeHandleScope};
+pub(crate) use runtime_handles::StackRoots;
+pub use runtime_handles::{NewTargetSave, RootedSlice, RuntimeHandle, RuntimeHandleScope};
 pub(super) use runtime_handles::{
     new_runtime_handle_root_scan_state, scan_runtime_handle_roots_mut,
     scan_runtime_handle_roots_mut_step,
@@ -154,6 +155,13 @@ pub(super) enum RuntimeHandleSlot {
     RawPointer(usize),
     RawString(usize),
     RawBigInt(usize),
+    /// The entry of a `RootedSlice` that was dropped below the top of the
+    /// stack; popped when it reaches the top.
+    #[cfg(not(target_arch = "wasm32"))]
+    Vacant,
+    /// The buffer of a `RootedSlice` (the address of its owner).
+    #[cfg(not(target_arch = "wasm32"))]
+    NanboxVec(usize),
 }
 
 /// A thread's mutable root scanner list: a prefix of the runtime's own static

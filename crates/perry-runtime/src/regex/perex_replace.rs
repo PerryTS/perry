@@ -155,8 +155,8 @@ pub(crate) fn regexp_owned(
             None => dispatch::set_last_index(&receiver, 0.0)?,
         }
     }
-    let bound = subject(input)?;
-    let reuse = api::Reuse::new(&scope, &receiver, input, &bound, &mut budget);
+    let bound = subject(input.dup())?;
+    let reuse = api::Reuse::new(&scope, &receiver, input.dup(), &bound, &mut budget);
     if super::perex_replace_direct::admissible(&receiver, &reuse) {
         return super::perex_replace_direct::replace(
             &scope,
@@ -469,8 +469,8 @@ pub(crate) fn string(
     } else {
         Some(text(&scope, &replacement)?)
     };
-    let source = subject(input)?;
-    let pattern = subject(needle)?;
+    let source = subject(input.dup())?;
+    let pattern = subject(needle.dup())?;
     let mut positions = Offsets::new();
     super::perex_literal_search::positions(
         &source,

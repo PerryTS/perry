@@ -30,7 +30,7 @@ fn get(target: f64, key: f64) -> f64 {
 }
 // Read each index through [[Get]], including holes and inherited accessors.
 // Keep all earlier results rooted while later getters execute user code.
-fn argument_list<'a>(scope: &'a RuntimeHandleScope, list: f64) -> Vec<RuntimeHandle<'a>> {
+fn argument_list<'a>(scope: &'a RuntimeHandleScope, list: f64) -> crate::gc::RootedSlice<'a> {
     require_object(list);
     let list = scope.root_nanbox_f64(list);
     let key = crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
@@ -50,7 +50,7 @@ fn argument_list<'a>(scope: &'a RuntimeHandleScope, list: f64) -> Vec<RuntimeHan
             b"Reflect argument list exceeds the native argument limit",
         );
     }
-    let mut result = Vec::new();
+    let mut result = crate::gc::RootedSlice::new();
     for index in 0..length as u32 {
         let name = index.to_string();
         let key = crate::value::js_nanbox_string(crate::string::js_string_from_bytes(

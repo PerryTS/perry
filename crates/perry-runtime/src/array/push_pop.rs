@@ -2257,7 +2257,7 @@ pub extern "C" fn js_array_unshift_variadic(
     // Give every item a mutable runtime root before growth can allocate.
     let item_handles = unsafe {
         if items.is_null() {
-            Vec::new()
+            crate::gc::RootedSlice::new()
         } else {
             scope.root_nanbox_f64_slice(std::slice::from_raw_parts(items, count as usize))
         }
@@ -2353,7 +2353,7 @@ fn object_word(recv: *mut ArrayHeader) -> *const ArrayHeader {
 fn unshift_array_spec_path(arr: *mut ArrayHeader, items: &[f64]) -> *mut ArrayHeader {
     let scope = gc::RuntimeHandleScope::new();
     let arr_handle = scope.root_raw_mut_ptr(arr);
-    let item_handles: Vec<_> = items
+    let item_handles: crate::gc::RootedSlice<'_> = items
         .iter()
         .map(|value| scope.root_nanbox_f64(*value))
         .collect();

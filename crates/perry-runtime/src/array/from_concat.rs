@@ -354,7 +354,7 @@ pub extern "C" fn js_array_concat_variadic(
     // first append and read them back from the roots.
     let scope = crate::gc::RuntimeHandleScope::new();
     let arg_handles = if args_ptr.is_null() || count <= 0 {
-        Vec::new()
+        crate::gc::RootedSlice::new()
     } else {
         scope.root_nanbox_f64_slice(unsafe { std::slice::from_raw_parts(args_ptr, count as usize) })
     };
@@ -387,7 +387,7 @@ unsafe fn concat_with_species(
     // `args_ptr` is caller-owned raw storage a moving collection cannot
     // rewrite: root every argument before the species constructor runs.
     let arg_handles = if args_ptr.is_null() || count <= 0 {
-        Vec::new()
+        crate::gc::RootedSlice::new()
     } else {
         scope.root_nanbox_f64_slice(std::slice::from_raw_parts(args_ptr, count as usize))
     };

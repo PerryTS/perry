@@ -738,12 +738,12 @@ pub fn diagnostics_channel_drain_uncaught() {
             .collect()
     });
     let scope = crate::gc::RuntimeHandleScope::new();
-    let errors: Vec<_> = pending
+    let errors: crate::gc::RootedSlice<'_> = pending
         .iter()
         .map(|(err, _)| scope.root_nanbox_f64(err.value()))
         .collect();
     drop(pending);
-    for err in errors {
+    for err in errors.iter() {
         crate::os_hook_slots::emit_process_uncaught_exception(err.get_nanbox_f64());
     }
 }
