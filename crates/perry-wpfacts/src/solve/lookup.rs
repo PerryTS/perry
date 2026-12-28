@@ -320,6 +320,24 @@ impl Model {
         // in `link_exports`), no prototype (null, 10.4.6.1), no accessor.
         // Every other namespace load (a computed key, an absent, ambiguous
         // or unknown name) takes the path below.
+        // Rule R-NS-TAG (10.4.6.8 step 2: a Symbol key is OrdinaryGet;
+        // 28.3.1): the namespace's own `@@toStringTag` is the String it is
+        // born with, present for life and not writable: that field alone,
+        // no `undefined`, no chain. (A string export of the same spelling
+        // shares the atom: its binding is read too.)
+        if let Key::Named(a) = key
+            && matches!(self.toks[t as usize], TokKind::ModNs(_))
+            && !self.ns_tag_sabotage
+            && &*self.atoms[a as usize] == crate::model::WK_TO_STRING_TAG
+        {
+            let f = self.field_r(t, a);
+            self.edge(f, dst);
+            if let Some(b) = crate::derive::ns_binding(self, t, a) {
+                let f = self.field_r(b, a);
+                self.edge(f, dst);
+            }
+            return;
+        }
         if let Key::Named(a) = key
             && let Some(b) = crate::derive::ns_binding(self, t, a)
         {

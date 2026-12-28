@@ -3382,6 +3382,9 @@ pub struct Model {
     pub solver_made: u64,
     /// (bound value, `new`) → its merged call.
     pub bound_merged: FxHashMap<(u32, u8), CallId>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=nstag`): a module namespace
+    /// is born without its `@@toStringTag` key (rule R-NS-TAG off).
+    pub ns_tag_sabotage: bool,
     /// A call with spread arguments -> the call a builtin model reads
     /// (`Model::builtin_args_view`); a view maps to itself.
     pub spread_view: FxHashMap<CallId, CallId>,
