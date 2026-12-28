@@ -510,7 +510,11 @@ impl<'a> Gen<'a> {
                 // passes the same DEADARM gate: a bare return in an arm that
                 // never runs adds nothing to the result.
                 let v = match e {
-                    Some(e) => self.expr_zs(fx, e),
+                    Some(e) => match self.return_split(fx, e) {
+                        Some(NO_NODE) => return,
+                        Some(rest) => rest,
+                        None => self.expr_zs(fx, e),
+                    },
                     None => self.prim_node(prim::UNDEF),
                 };
                 let v = self.live_gate(fx, v);

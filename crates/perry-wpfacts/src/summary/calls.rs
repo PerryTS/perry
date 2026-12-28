@@ -216,6 +216,7 @@ impl Model {
                         site,
                         region: raise,
                         fwd_of: None,
+                        own_to: None,
                     },
                 );
                 self.chain_calls.insert(k, (id, tg));

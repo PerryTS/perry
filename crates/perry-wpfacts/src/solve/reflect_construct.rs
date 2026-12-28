@@ -168,6 +168,7 @@ impl Model {
                     site: c.site,
                     region: self.calls[call as usize].region,
                     fwd_of: None,
+                    own_to: None,
                 },
             ) else {
                 return;

@@ -1108,6 +1108,7 @@ pub(crate) fn event_emitter_method(
                     site: call2,
                     region: m.calls[call as usize].region,
                     fwd_of: None,
+                    own_to: None,
                 },
                 move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
             );

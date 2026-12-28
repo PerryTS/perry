@@ -832,6 +832,16 @@ pub enum Cons {
         dst: NodeId,
         includes: bool,
     },
+    /// Rule R-RET-OWN (`gen/ret_own.rs`): `dst` holds the values that are in
+    /// `arg` and in `part`: a value a call passes (`arg`) and the callee
+    /// returns through a narrowed read of that parameter (`part`) is both.
+    /// On `part`, and on `arg` once `part` holds a value: it re-runs from
+    /// each. An unknown value in one of the two passes all of the other.
+    Meet {
+        arg: NodeId,
+        part: NodeId,
+        dst: NodeId,
+    },
     /// The pattern operand of the RegExp constructor as ECMA-262 22.2.4.1
     /// steps 4-6 convert it: an object with a [[RegExpMatcher]] slot gives
     /// its [[OriginalSource]] and [[OriginalFlags]] (no `source`/`flags`
@@ -1833,6 +1843,7 @@ impl Cons {
                 | Cons::NotObjectProto { .. }
                 | Cons::NotInstance { .. }
                 | Cons::MemberOf { .. }
+                | Cons::Meet { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -1943,6 +1954,7 @@ impl Cons {
                 | Cons::NotObjectProto { .. }
                 | Cons::NotInstance { .. }
                 | Cons::MemberOf { .. }
+                | Cons::Meet { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }
@@ -2030,6 +2042,7 @@ impl Cons {
             Cons::NotObjectProto { .. } => "notobjectproto",
             Cons::NotInstance { .. } => "notinstance",
             Cons::MemberOf { .. } => "memberof",
+            Cons::Meet { .. } => "meet",
             Cons::NotRegExp { .. } => "notregexp",
             Cons::ProtoObjects { .. } => "protoobjects",
             Cons::Objects { .. } => "objects",
@@ -2209,6 +2222,7 @@ impl Cons {
             | Cons::NotObjectProto { .. }
             | Cons::NotInstance { .. }
             | Cons::MemberOf { .. }
+            | Cons::Meet { .. }
             | Cons::ObjTagProbe { .. }
             | Cons::TopIfAny { .. }
             | Cons::TopIfTop { .. }

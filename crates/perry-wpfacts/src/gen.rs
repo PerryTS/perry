@@ -23,7 +23,7 @@ mod own_guard;
 mod own_store;
 mod owner_cv;
 mod param_key;
-pub(crate) mod ret_param;
+pub(crate) mod ret_own;
 pub(crate) mod run_own;
 pub(crate) mod settled;
 pub(crate) mod trip_bound;
@@ -398,6 +398,18 @@ pub struct Gen<'a> {
     /// Sabotage `deadarmcall`: an arm's calls, constructs and throws are
     /// not gated (the negative control of `Gen::callee_gate`).
     pub dead_arm_call_sabotage: bool,
+    /// Rule R-RET-OWN (`gen/ret_own.rs`): the tail expressions of the
+    /// `return` being walked, the own arguments they yield (entry of
+    /// `FuncInfo::ret_own`, control node), and the rest of the one walked
+    /// last.
+    pub(crate) tail_exprs: crate::pts::FxHashSet<usize>,
+    pub(crate) tail_own: Vec<ret_own::Sig>,
+    /// The arguments of its returned calls, and what each one walked holds.
+    pub(crate) tail_args: crate::pts::FxHashSet<usize>,
+    pub(crate) tail_terms: crate::pts::FxHashMap<NodeId, ret_own::Term>,
+    /// A presence narrowing's nodes (`gen/narrow.rs`) -> the node narrowed.
+    pub(crate) presence_src: crate::pts::FxHashMap<NodeId, NodeId>,
+    pub(crate) tail_rest: Option<NodeId>,
     /// Negative control `nativeexport`: an import of a body-less extern
     /// binds nothing (the pre-NATRET1 empty callee), `link_exports`.
     pub native_export_sabotage: bool,
@@ -1034,6 +1046,12 @@ impl<'a> Gen<'a> {
             dynimport_sabotage: false,
             chain_call_sabotage: false,
             dead_arm_call_sabotage: false,
+            tail_exprs: Default::default(),
+            tail_own: Vec::new(),
+            tail_args: Default::default(),
+            tail_terms: Default::default(),
+            presence_src: Default::default(),
+            tail_rest: None,
             native_export_sabotage: false,
             ns_var_early_sabotage: false,
             ext_result_sabotage: false,
@@ -1181,8 +1199,7 @@ impl<'a> Gen<'a> {
                     self.m.born_proto_fns.insert(fx);
                 }
                 let suspends = f.is_async || f.is_generator || f.was_plain_async;
-                self.m.funcs[fx as usize].ret_param =
-                    ret_param::ret_param(&f.params, &f.body, suspends);
+                self.split_ret(fx, &f.params, &f.body, suspends);
                 self.m.decls.insert(fx);
             }
             for c in self.classes_of(mi as usize) {
@@ -1659,7 +1676,8 @@ impl<'a> Gen<'a> {
             forwards_super: false,
             at_most_once,
             parent: if is_closure { outer_fn } else { NO_FN },
-            ret_param: None,
+            ret_own: Vec::new(),
+            ret_rest: crate::model::NO_NODE,
         });
         #[cfg(test)]
         self.m.packet_end(packet_prior, false);
@@ -2079,7 +2097,8 @@ impl<'a> Gen<'a> {
             forwards_super: false,
             at_most_once: None,
             parent: NO_FN,
-            ret_param: None,
+            ret_own: Vec::new(),
+            ret_rest: crate::model::NO_NODE,
         });
         #[cfg(test)]
         self.m.packet_end(packet_prior, false);

@@ -572,6 +572,7 @@ impl Model {
                 | Cons::NotObjectProto { .. }
                 | Cons::NotInstance { .. }
                 | Cons::MemberOf { .. }
+                | Cons::Meet { .. }
                 | Cons::NotRegExp { .. }
                 | Cons::ProtoObjects { .. }
                 | Cons::NotNull { .. }

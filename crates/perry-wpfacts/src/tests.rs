@@ -496,6 +496,7 @@ mod rest_per_call_site;
 mod rest_positions;
 mod rest_shift;
 mod rest_spread;
+mod ret_own;
 mod root4162;
 mod run_own;
 mod runtime_errors;

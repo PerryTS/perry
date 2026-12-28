@@ -765,6 +765,8 @@ fn generate<'a>(
     };
     g.m.globget_sabotage = cfg.sabotage.as_deref() == Some("globget");
     g.m.ns_own_acc_sabotage = cfg.sabotage.as_deref() == Some("nsownacc");
+    g.m.retown_sabotage = cfg.sabotage.as_deref() == Some("retown");
+    g.m.retmeet_sabotage = cfg.sabotage.as_deref() == Some("retmeet");
     g.m.stopown_sabotage = cfg.sabotage.as_deref() == Some("stopown");
     g.m.stopvisit_sabotage = cfg.sabotage.as_deref() == Some("stopvisit");
     g.m.forininst_sabotage = cfg.sabotage.as_deref() == Some("forininst");
@@ -1082,9 +1084,10 @@ fn generate<'a>(
         g.m.rel(|| format!("readsite {m0} {o} {k} {r} {c}"));
     }
     g.m.prof_mark(crate::model::NO_NODE, "generation");
-    if !loud {
+    if !loud || cfg.sabotage.as_deref() == Some("onerun") {
         // The activation pass: one body for every call of each function,
         // the sound coarser analysis, enough to say which bodies can run.
+        // (`onerun` is no wrong fact: a test sees a shared run with it.)
         for f in g.m.funcs.iter_mut() {
             f.no_summary = true;
         }

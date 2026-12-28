@@ -118,6 +118,7 @@ impl Model {
             | Cons::NotObjectProto { .. }
             | Cons::NotInstance { .. }
             | Cons::MemberOf { .. }
+            | Cons::Meet { .. }
             | Cons::NotRegExp { .. } => self.apply_narrow(n, c, toks, prim),
             Cons::FieldTruthy { .. }
             | Cons::Objects { .. }

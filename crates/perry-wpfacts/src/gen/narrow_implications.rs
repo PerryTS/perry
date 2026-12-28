@@ -1142,7 +1142,10 @@ impl<'a> Gen<'a> {
                     self.m.edge(src, start);
                     self.range_rule(op, src, Some(b), start);
                 }
-                Implied::Present(_, presence) => self.presence_cons(fx, src, presence, start),
+                Implied::Present(_, presence) => {
+                    self.presence_cons(fx, src, presence, start);
+                    self.presence_src.insert(start, src);
+                }
             }
             let end = self.tmp("guard-end");
             self.zs_carrier(end);
@@ -1161,7 +1164,12 @@ impl<'a> Gen<'a> {
             // may be a cycle through no other one).
             match arm_writes {
                 Some(c) => self.m.edge(c, end),
-                None => self.end_relay_of(end),
+                None => {
+                    self.end_relay_of(end);
+                    if self.presence_src.contains_key(&start) {
+                        self.presence_src.insert(end, src);
+                    }
+                }
             }
             if self.m.named_lengths && elem.is_none() {
                 let local = self.local(mi, id);
