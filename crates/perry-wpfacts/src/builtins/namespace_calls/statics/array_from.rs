@@ -55,6 +55,7 @@ pub(super) fn array_from(m: &mut Model, call: CallId, name: &str) {
                 site: call2,
                 region: m.calls[call as usize].region,
                 fwd_of: None,
+                own_to: None,
             },
         )
         .is_some()
@@ -105,6 +106,7 @@ fn from_construct(m: &mut Model, call: CallId, arr: Tok, region: NodeId, ret: No
                 site: c.site,
                 region,
                 fwd_of: None,
+                own_to: None,
             },
         );
         construct_into(m, this, mc, arr, made, ret);

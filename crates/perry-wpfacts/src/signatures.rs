@@ -287,10 +287,21 @@ pub(crate) fn collect(
                 }
             }
         }
+        // Rule R-RET-OWN: a run that yields only its call's own arguments has
+        // an empty rest; `f.ret` holds them.
+        let own_only = |n: crate::model::NodeId| {
+            !f.ret_own.is_empty()
+                && (n == crate::model::NO_NODE || {
+                    let nd = &m.nodes[n as usize];
+                    nd.prim == 0 && nd.pts.to_sorted().is_empty()
+                })
+        };
         let mut ret = rep_at(f.ret);
         let mut this_nodes = vec![f.this];
         for it in insts_of.of(fx) {
-            ret = Rep::join(ret, rep1(it.ret));
+            if !own_only(it.ret) {
+                ret = Rep::join(ret, rep1(it.ret));
+            }
             this_nodes.push(it.this);
         }
         if (!m.record_signatures || hir.closure) && matches!(ret, Rep::Record(_)) {
@@ -493,6 +504,14 @@ pub(crate) fn call_borders(g: &Gen<'_>, sites: &[SiteFacts]) -> crate::int_webs:
         let nodes: Vec<NodeId> = std::iter::once(f.ret)
             .chain(g.copies.of(f.ret).iter().copied())
             .chain(insts_of.of(fx).map(|it| it.ret))
+            .filter(|&n| {
+                // Rule R-RET-OWN: an empty rest beside own arguments.
+                f.ret_own.is_empty()
+                    || n == f.ret
+                    || n != crate::model::NO_NODE
+                        && (m.nodes[n as usize].prim != 0
+                            || !m.nodes[n as usize].pts.to_sorted().is_empty())
+            })
             .collect();
         if !nodes.iter().all(|&n| live(n)) {
             continue;

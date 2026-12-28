@@ -708,10 +708,18 @@ pub struct FuncInfo {
     /// The function whose body creates this closure (`NO_FN` for
     /// declarations, methods and builtins).
     pub parent: FnIdx,
-    /// RULE RP (`gen/ret_param.rs`): every completion of the body returns
-    /// the unreassigned plain parameter at this position, so a direct call
-    /// returns the argument it passes there (ECMA-262 10.2.1.3).
-    pub ret_param: Option<u32>,
+    /// Rule R-RET-OWN (`gen/ret_own.rs`): the unreassigned plain parameters
+    /// a `return` can yield: position and the control node that holds a
+    /// value once one does. A call gets back the argument it passes there
+    /// (`Model::own_into`, ECMA-262 10.2.1.3).
+    ///
+    /// The last node holds the values the parameter has at the `return`s
+    /// that read it narrowed: a call gets back the values of its argument
+    /// among them (`Cons::Meet`).
+    pub ret_own: Vec<(u32, NodeId, NodeId)>,
+    /// What the other `return`s yield, the part of `ret` all calls share
+    /// (`NO_NODE`: `ret` is not split, see `FuncInfo::rest_ret`).
+    pub ret_rest: NodeId,
 }
 
 /// GLOBK3: one `Object.defineProperty(o, key, d)` under a computed key
@@ -936,6 +944,22 @@ pub struct CallSite {
     /// root program call of a chain of forwards, so a forward that reaches a
     /// Proxy of the chain again joins that call's operation class.
     pub fwd_of: Option<CallId>,
+    /// Rule R-RET-OWN (`gen/ret_own.rs`): the caller returns this call's
+    /// result and passes its own parameter on at these positions: the
+    /// control node that says the callee yields the position. `ret` then
+    /// lacks the callee's own-argument result there.
+    pub own_to: Option<Box<[(u32, NodeId, NodeId)]>>,
+}
+
+impl FuncInfo {
+    /// The result node a call takes beside its own arguments
+    /// (`Model::own_into`).
+    pub fn rest_ret(&self) -> NodeId {
+        match self.ret_rest {
+            NO_NODE => self.ret,
+            r => r,
+        }
+    }
 }
 
 impl CallSite {
@@ -2963,6 +2987,15 @@ pub struct Model {
     /// removes none, so a prototype outside this set still has every member
     /// it was born with (`stopping_members`).
     pub stop_lost: crate::pts::FxHashSet<Tok>,
+    /// Rule R-RET-OWN: the nodes that hold what a function hands back of its
+    /// own arguments, or a returned call's whole value (`gen/ret_own.rs`).
+    pub own_flow: crate::pts::FxHashSet<NodeId>,
+    /// Wrong-fact control `retown`: a call takes no rest of a split result.
+    pub retown_sabotage: bool,
+    /// Wrong-fact control `retmeet`: no value passes a `Cons::Meet`.
+    pub retmeet_sabotage: bool,
+    /// `Model::strs_meet`'s answers, by the two interned sets.
+    pub strs_met: FxHashMap<(StrSet, StrSet), StrSet>,
     /// Wrong-fact control `stopown`: no HARD mark loses the stop.
     pub stopown_sabotage: bool,
     /// R-STOP-OWN: lookups that ended at an own member of this prototype

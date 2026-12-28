@@ -163,6 +163,8 @@ pub struct Summary {
     pub params: Vec<NodeId>,
     /// The result term (slot, absolute node or `NO_NODE`).
     pub ret: NodeId,
+    /// Rule R-RET-OWN: the two terms of each `FuncInfo::ret_own`, in a row.
+    pub own: Vec<NodeId>,
     /// The `this` term (slot, absolute node or `NO_NODE`: an arrow, or a
     /// `this` a closure captured, keeps the shared node).
     pub this: NodeId,
@@ -270,6 +272,8 @@ pub struct Inst {
     pub lay: u32,
     pub params: Vec<NodeId>,
     pub ret: NodeId,
+    /// The run's nodes of `Summary::own`.
+    pub own: Vec<NodeId>,
     pub this: NodeId,
     /// The run's rest array local (`NO_NODE`: no rest parameter).
     pub rest: NodeId,
@@ -582,7 +586,12 @@ pub(crate) fn sink_calls(s: &Summary) -> Vec<SinkCall> {
                 used[i] = true;
             }
         };
-        for &p in s.params.iter().chain([&s.ret, &s.this, &s.rest]) {
+        for &p in s
+            .params
+            .iter()
+            .chain(&s.own)
+            .chain([&s.ret, &s.this, &s.rest])
+        {
             mark(p);
         }
         for (h, c) in &s.cons {
@@ -686,7 +695,6 @@ impl Model {
             let dst = match *c {
                 Cons::TopIfAny { dst, .. }
                 | Cons::TopIfTop { dst, .. }
-                | Cons::Guard { dst, .. }
                 | Cons::Defined { dst }
                 | Cons::NotNullish { dst }
                 | Cons::FieldTruthy { dst, .. }
@@ -806,9 +814,11 @@ impl Model {
             }
             let run = FN_RUN | f;
             let ret = self.funcs[f as usize].ret;
-            if ret != NO_NODE {
-                self.nodes[ret as usize].frame = run;
-                self.nodes[ret as usize].set_result(true);
+            for ret in [ret, self.funcs[f as usize].rest_ret()] {
+                if ret != NO_NODE {
+                    self.nodes[ret as usize].frame = run;
+                    self.nodes[ret as usize].set_result(true);
+                }
             }
             for i in 0..self.funcs[f as usize].params.len() {
                 let p = self.funcs[f as usize].params[i];

@@ -571,49 +571,118 @@ impl Model {
         if self.funcs[f].ctor_of.is_some() || self.construct_done.contains(&(call, t)) {
             return;
         }
-        let fret = self.funcs[f].ret;
         let cret = self.calls[c].ret;
-        if self.ret_param_into(call, f as FnIdx) {
+        if self.funcs[f].foreign_params {
+            // The parameter node a call binds lacks what is written there.
+            self.edge(self.funcs[f].ret, cret);
+            return;
+        }
+        let fret = self.funcs[f].rest_ret();
+        let params = self.funcs[f].params.clone();
+        let lives = self.own_lives(f as FnIdx);
+        self.own_into(call, f as FnIdx, &params, &lives, cret);
+        if self.retown_sabotage && !self.funcs[f].ret_own.is_empty() {
             return;
         }
         self.edge(fret, cret);
     }
 
-    /// RULE RP (`gen/ret_param.rs`): `f` returns its unreassigned plain
-    /// parameter `i` at every completion, so this call's result is the
-    /// argument this call passes at `i` (`undefined` when it passes fewer),
-    /// ECMA-262 10.2.1.3, not the return node every call of `f` shares.
-    /// The binding is per callee: a call whose callee set holds other
-    /// functions takes each one's result from its own binding. Out: `new`
-    /// (10.2.2: the result is the object unless the value is one), a spread
-    /// argument (the position is unknown), a hidden capture parameter, and
-    /// a function whose parameters something outside the call protocol
-    /// writes (`foreign_params`; not `no_summary`, which the activation pass sets on every function: there the call still binds its own argument). Arguments reach the parameter by position
-    /// through the same `CallSite::args` (`bind_args_bound`).
-    pub(crate) fn ret_param_into(&mut self, call: CallId, f: FnIdx) -> bool {
-        let Some(i) = self.funcs[f as usize].ret_param.map(|i| i as usize) else {
-            return false;
-        };
+    /// RULE R-RET-OWN (`gen/ret_own.rs`): `call`, bound to a run of `f`
+    /// whose parameter nodes are `terms` and whose control nodes of
+    /// `FuncInfo::ret_own` are `lives`, gets back what it passes at each
+    /// position `f` yields (`FuncInfo::ret_own`), ECMA-262 10.2.1.3; the
+    /// caller adds the run's rest. The binding is per callee: a call whose
+    /// callee set holds other functions takes each one's result from its
+    /// own binding. A hidden capture parameter holds its class environment
+    /// slot. Where the call's list does not fix the position (a spread, a
+    /// list the solver knows in part) or something outside the call
+    /// protocol writes the parameter (`foreign_params`), the source is the
+    /// run's own parameter node, which holds all of it. A position the
+    /// caller itself returns (`CallSite::own_to`) is told to the caller,
+    /// whose own calls add it.
+    pub(crate) fn own_into(
+        &mut self,
+        call: CallId,
+        f: FnIdx,
+        terms: &[NodeId],
+        lives: &[NodeId],
+        cret: NodeId,
+    ) {
         let c = call as usize;
-        if self.funcs[f as usize].foreign_params
-            || (!self.calls[c].spread.is_empty() && !self.calls[c].has_shifted_args())
-            || i >= self.funcs[f as usize].params.len()
-            || self.capture_param(f, i).is_some()
-        {
-            return false;
+        for (k, run) in lives.chunks_exact(2).enumerate() {
+            let (live, part) = (run[0], run[1]);
+            let i = self.funcs[f as usize].ret_own[k].0;
+            let foreign = self.funcs[f as usize].foreign_params;
+            let cap = self.capture_param(f, i as usize);
+            let to = self.calls[c].own_to.as_ref().and_then(|to| {
+                let p = to.iter().find(|&&(j, ..)| j == i)?;
+                (!foreign && cap.is_none()).then_some((p.1, p.2))
+            });
+            if let Some((t, p)) = to {
+                self.edge(live, t);
+                self.edge(part, p);
+                continue;
+            }
+            if cret == NO_NODE {
+                continue;
+            }
+            self.rel(|| format!("retown {call} {f} {i}"));
+            let cs = &self.calls[c];
+            let term = terms.get(i as usize).copied().unwrap_or(NO_NODE);
+            let from = if cap.is_some() {
+                cap
+            } else if foreign {
+                Some(term)
+            } else if cs.has_shifted_args() {
+                Some(self.argument_projection(call, i as usize, false))
+            } else if let Some(&a) = cs.args.get(i as usize) {
+                Some(a)
+            } else if cs.spread.is_empty() && cs.arg_list == crate::model::ArgList::Complete {
+                None
+            } else {
+                Some(term)
+            };
+            let open = self.nodes[live as usize].prim != 0;
+            let from = match from {
+                Some(NO_NODE) => continue,
+                Some(n) => n,
+                None => {
+                    let n = self.node_l("ret-own-missing");
+                    self.add_prim(n, prim::UNDEF);
+                    n
+                }
+            };
+            if open {
+                self.edge(from, cret);
+            } else {
+                self.cons(
+                    live,
+                    Cons::Guard {
+                        test: crate::model::guard::NOT_UNDEF,
+                        from,
+                        dst: cret,
+                    },
+                );
+            }
+            // A narrowed return: the values of the argument it lets through.
+            self.cons(
+                part,
+                Cons::Meet {
+                    arg: from,
+                    part,
+                    dst: cret,
+                },
+            );
         }
-        let cret = self.calls[c].ret;
-        self.rel(|| format!("retparam {call} {f} {i}"));
-        let arg = if self.calls[c].has_shifted_args() {
-            Some(self.argument_projection(call, i, false))
-        } else {
-            self.calls[c].args.get(i).copied()
-        };
-        match arg {
-            Some(a) => self.edge(a, cret),
-            None => self.add_prim(cret, prim::UNDEF),
-        }
-        true
+    }
+
+    /// `FuncInfo::ret_own`'s control nodes: the run's of an unsummarized `f`.
+    fn own_lives(&self, f: FnIdx) -> Vec<NodeId> {
+        self.funcs[f as usize]
+            .ret_own
+            .iter()
+            .flat_map(|&(_, l, p)| [l, p])
+            .collect()
     }
 
     /// Calling a bound function: its target with the bound this; bound +
@@ -653,6 +722,7 @@ impl Model {
                 site: c.site,
                 region: self.calls[call as usize].region,
                 fwd_of: None,
+                own_to: None,
             },
         ) else {
             return;
@@ -704,6 +774,7 @@ impl Model {
             site: 0,
             region: self.thrown,
             fwd_of: None,
+            own_to: None,
         });
         self.bound_merged.insert((b, k), call);
         self.bound_synth.insert(call);
@@ -816,6 +887,7 @@ impl Model {
                 site: c.site,
                 region: c.region,
                 fwd_of: None,
+                own_to: None,
             },
         );
         self.spread_view_source.insert(v, call);
@@ -1419,6 +1491,7 @@ impl Model {
                         site: c.site,
                         region: self.calls[call as usize].region,
                         fwd_of: None,
+                        own_to: None,
                     },
                 ) else {
                     return;
@@ -1556,6 +1629,7 @@ impl Model {
                         site: c.site,
                         region: self.calls[call as usize].region,
                         fwd_of: None,
+                        own_to: None,
                     },
                 ) else {
                     return;

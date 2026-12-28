@@ -696,13 +696,15 @@ impl Model {
     /// birth, a callee's result) escapes. An edge into the return made later
     /// is judged as it is made (`edge_impl`).
     pub(crate) fn sink_own_return(&mut self, f: FnIdx, reason: u32) {
-        let ret = self.funcs[f as usize].ret;
+        let ret = self.funcs[f as usize].rest_ret();
         if self.sunk_nodes.contains(&ret) || self.open_rets.contains_key(&ret) {
             return;
         }
         self.index_term_preds();
         self.open_rets.insert(ret, (f, reason));
-        let srcs = self.term_preds_of(ret);
+        let mut srcs = self.term_preds_of(ret);
+        let info = &self.funcs[f as usize];
+        srcs.extend(info.ret_own.iter().map(|&(i, ..)| info.params[i as usize]));
         for a in srcs {
             if !self.callers_own(f, a) {
                 self.sink_node(a, reason);
@@ -774,7 +776,10 @@ impl Model {
         }
         let mut tp: crate::pts::FxHashMap<NodeId, Vec<NodeId>> = Default::default();
         for fi in &self.funcs {
-            for &n in [fi.ret, fi.this].iter().chain(fi.params.iter()) {
+            for &n in [fi.ret, fi.ret_rest, fi.this]
+                .iter()
+                .chain(fi.params.iter())
+            {
                 if n != NO_NODE {
                     tp.entry(n).or_default();
                 }
@@ -843,6 +848,7 @@ impl Model {
             site: 0,
             region: self.esc_raise,
             fwd_of: None,
+            own_to: None,
         });
         self.why_mint(call, Some(t), reason);
         self.construct(call, t);
@@ -1030,6 +1036,7 @@ impl Model {
                     site: 0,
                     region: self.esc_raise,
                     fwd_of: None,
+                    own_to: None,
                 });
                 self.why_mint(call, Some(t), reason);
                 self.construct(call, t);
@@ -1088,6 +1095,7 @@ impl Model {
                     site: 0,
                     region: self.esc_raise,
                     fwd_of: None,
+                    own_to: None,
                 });
                 self.why_mint(call, Some(t), reason);
                 self.call_tok(call, t, None);
