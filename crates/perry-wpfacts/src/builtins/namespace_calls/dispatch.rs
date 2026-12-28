@@ -73,8 +73,20 @@ pub fn module_instance_require(m: &mut Model, call: CallId, recv: NodeId) {
     call_builtin_ns(m, BuiltinNs::Require, call);
 }
 
+/// Built-in constructor or namespace `ns` called by a lowered node or another
+/// built-in's steps.
 pub fn call_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
     crate::family_reach::namespace(m, ns, None);
+    call_ns(m, ns, call);
+}
+
+/// `call_builtin_ns` of the callee token `t` (`TokKind::Builtin(ns)`).
+pub fn call_builtin_tok(m: &mut Model, t: Tok, ns: BuiltinNs, call: CallId) {
+    crate::family_reach::namespace_tok(m, t);
+    call_ns(m, ns, call);
+}
+
+fn call_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
     m.diagnostic_builtin(call, |_| format!("{ns:?}"));
     if call_throws(ns) {
         // As a class called without `new` (`solve/call_and_construct.rs`
