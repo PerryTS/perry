@@ -79,7 +79,7 @@ fn executable_image_handles_are_boxed_at_runtime_for_relocation_limited_targets(
             "{target}\n{ir}"
         );
         assert!(
-            ir.contains("@probe_.str.0.handle = internal global double 0.0"),
+            ir.contains(&format!("@{} = internal global double 0.0", handle())),
             "{target}\n{ir}"
         );
         assert!(
@@ -104,9 +104,10 @@ fn executable_image_handles_are_boxed_at_runtime_for_relocation_limited_targets(
     }
 
     let linux = emitted("aarch64-unknown-linux-gnu", false);
-    assert!(linux.contains(
-        "@probe_.str.0.handle = internal externally_initialized constant double bitcast"
-    ));
+    assert!(linux.contains(&format!(
+        "@{} = internal externally_initialized constant double bitcast",
+        handle()
+    )));
     assert!(linux.contains("add (i64 ptrtoint"));
     assert!(linux.contains("@perry_image_literal_0_6c69746572616c = weak_odr constant"));
     assert!(!linux.contains("js_nanbox_string"));
@@ -125,13 +126,14 @@ fn executable_image_handles_are_boxed_at_runtime_for_relocation_limited_targets(
 #[test]
 fn runtime_boxed_image_handles_and_ready_guard_follow_agent_tls_mode() {
     let single_agent = emitted("arm64-apple-macosx15.0.0", false);
-    assert!(single_agent.contains("@probe_.str.0.handle = internal global double 0.0"));
+    assert!(single_agent.contains(&format!("@{} = internal global double 0.0", handle())));
     assert!(single_agent.contains("@__perry_agent_strings_ready_probe = internal global i8 0"));
 
     let worker_agent = emitted("arm64-apple-macosx15.0.0", true);
-    assert!(
-        worker_agent.contains("@probe_.str.0.handle = internal thread_local global double 0.0")
-    );
+    assert!(worker_agent.contains(&format!(
+        "@{} = internal thread_local global double 0.0",
+        handle()
+    )));
     assert!(
         worker_agent
             .contains("@__perry_agent_strings_ready_probe = internal thread_local global i8 0")
@@ -185,4 +187,11 @@ fn native_managed_pool_handles_register_boxed_roots_before_the_next_allocation()
             "genuine image leaves must remain unrooted: {target}"
         );
     }
+}
+
+/// The handle global of the fixture's literal.
+fn handle() -> String {
+    let mut pool = crate::strings::StringPool::with_prefix("probe".to_string());
+    let idx = pool.intern("literal");
+    pool.entry(idx).handle_global.clone()
 }

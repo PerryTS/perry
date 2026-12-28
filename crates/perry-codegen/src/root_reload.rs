@@ -361,27 +361,6 @@ fn is_collecting(gc: &crate::gc_call_effects::GcEffects, callee: &str) -> bool {
         && gc.classify_direct_callee(callee) == crate::gc_call_effects::GcCallEffect::CannotCollect)
 }
 
-/// Is `name` (no `@`) a string-literal handle global — `<mod>_.str.<N>.handle`?
-///
-/// Kept in step with `REWRITTEN_LOAD_RE`'s `strhandle` alternative in
-/// `scripts/gc_root_dominance_check.py`, which is what reports the hazard this
-/// recognises. Narrow on purpose: `@perry_global_*` is a module-level variable
-/// the PROGRAM assigns, so re-reading it could observe a later assignment
-/// instead of the value the call was given — that population needs rooting, not
-/// reloading, and is deliberately not matched here.
-fn is_string_handle_global(name: &str) -> bool {
-    let rest = match name.strip_suffix(".handle") {
-        Some(r) => r,
-        None => return false,
-    };
-    match rest.rsplit_once("_.str.") {
-        Some((head, digits)) => {
-            !head.is_empty() && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-        }
-        None => false,
-    }
-}
-
 /// A load's pointer operand, if it names a location whose current value may be
 /// re-read anywhere in the function. Returns the operand token unchanged
 /// (sigil included) so a slot and a global are one currency from here on —
@@ -391,7 +370,7 @@ fn reloadable_ptr(ptr: &str, slots: &HashSet<String>) -> Option<String> {
         return slots.contains(reg).then(|| ptr.to_string());
     }
     if let Some(name) = ptr.strip_prefix('@') {
-        return is_string_handle_global(name).then(|| ptr.to_string());
+        return crate::strings::is_string_handle_global(name).then(|| ptr.to_string());
     }
     None
 }
