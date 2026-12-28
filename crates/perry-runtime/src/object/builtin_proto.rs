@@ -1993,21 +1993,29 @@ enum ReceiverFact {
     Proxy,
 }
 
+/// The family of a primitive; `None` for `undefined`, `null` and a word that
+/// is no primitive.
+#[inline(always)]
+pub(crate) fn primitive_family(bits: u64) -> Option<BuiltinProto> {
+    let v = crate::value::JSValue::from_bits(bits);
+    if v.is_any_string() {
+        Some(BuiltinProto::String)
+    } else if v.is_number() {
+        Some(BuiltinProto::Number)
+    } else if v.is_bool() {
+        Some(BuiltinProto::Boolean)
+    } else if v.is_bigint() {
+        Some(BuiltinProto::BigInt)
+    } else {
+        None
+    }
+}
+
 #[inline]
 fn receiver_fact(recv: f64) -> Option<ReceiverFact> {
     let bits = recv.to_bits();
-    let v = crate::value::JSValue::from_bits(bits);
-    if v.is_any_string() {
-        return Some(ReceiverFact::Builtin(BuiltinProto::String, false));
-    }
-    if v.is_number() {
-        return Some(ReceiverFact::Builtin(BuiltinProto::Number, false));
-    }
-    if v.is_bool() {
-        return Some(ReceiverFact::Builtin(BuiltinProto::Boolean, false));
-    }
-    if v.is_bigint() {
-        return Some(ReceiverFact::Builtin(BuiltinProto::BigInt, false));
+    if let Some(family) = primitive_family(bits) {
+        return Some(ReceiverFact::Builtin(family, false));
     }
     let mut header = crate::value::addr_class::pointer_value_header(bits)?;
     if matches!(

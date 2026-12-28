@@ -1721,7 +1721,7 @@ unsafe fn array_named_get<const ABSENT: bool>(
 /// test, behind the bag test every receiver already took; its word names
 /// the record, or none off the family rows); any other bagless receiver
 /// past its bag, and a receiver the bag arm cannot answer to the complete
-/// exotic read.
+/// exotic read; a cell of another kind to [`builtin_receiver::cell_get`].
 #[cold]
 #[inline(never)]
 unsafe fn bag_first_get<const ABSENT: bool>(
@@ -1742,7 +1742,12 @@ unsafe fn bag_first_get<const ABSENT: bool>(
             }
             array_named_get_past_bag::<ABSENT>(dir, obj, key_bits, hash)
         }
-        Err(()) => array_named_get::<ABSENT>(dir, obj, key_bits, hash),
+        Err(()) => match (*crate::gc::header_from_trusted_user_ptr(obj.cast())).obj_type {
+            crate::gc_array_type_pat!() | crate::gc::GC_TYPE_CLOSURE => {
+                array_named_get::<ABSENT>(dir, obj, key_bits, hash)
+            }
+            _ => builtin_receiver::cell_get(dir, obj, key_bits, hash),
+        },
     }
 }
 
@@ -1836,6 +1841,9 @@ unsafe fn bag_record_own(
     list_position(r, pw, key_bits, hash).map(|(pos, load)| hit_value(bag, r, pos, load))
 }
 
+#[path = "layout_probe/builtin_receiver.rs"]
+mod builtin_receiver;
+pub(crate) use builtin_receiver::{family_of, family_prototype, nodes_hot_addr};
 #[path = "layout_probe/own_store.rs"]
 mod own_store;
 pub(crate) use own_store::OwnStore;
@@ -1845,6 +1853,7 @@ pub(crate) use own_store::closure_bag_own;
 pub(crate) use own_store::closure_own_keys_lack_function_methods;
 use own_store::exotic_get;
 use own_store::family_record_of;
+use own_store::named_own;
 use own_store::overflow_get;
 use own_store::overflow_then_inherited;
 use own_store::probe_get_underived;

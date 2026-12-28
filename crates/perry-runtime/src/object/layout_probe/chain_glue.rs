@@ -11,7 +11,8 @@
 //! an unlisted builtin kind) is a boundary: a miss at or past it runs the
 //! complete walk from it, which is the existing exact path.
 use super::*;
-use crate::object::chain_desc::{self as cd, ChainDesc, ChainNode, Found, OwnKey, act};
+pub(super) use crate::object::chain_desc::ChainNode;
+use crate::object::chain_desc::{self as cd, ChainDesc, Found, OwnKey, act};
 
 const SLOT: u32 = crate::object::owned_state_bag::CHAIN_NODE;
 const PTR_TAG: u64 = 0x7FFD_0000_0000_0000;
@@ -1077,6 +1078,7 @@ pub(crate) unsafe fn prune(is_dead_owner: &dyn Fn(usize) -> bool) {
                 (*c).open_above = true;
                 c = (*c).next_sibling;
             }
+            super::builtin_receiver::forget_node(n);
             cd::free_node(n);
         }
         n = next;

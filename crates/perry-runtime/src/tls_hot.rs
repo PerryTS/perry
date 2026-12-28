@@ -210,6 +210,7 @@ pub(crate) struct HotTls {
     pub(crate) agent_layout_image: *mut u8,
     pub(crate) agent_word_dir: *mut u8,
     pub(crate) typed_array_prototypes: *mut u8,
+    pub(crate) builtin_prototype_nodes: *mut u8,
 }
 
 /// Byte offsets generated code hard-codes into its inline hot-cache access
@@ -277,6 +278,7 @@ impl HotTls {
         agent_layout_image: std::ptr::null_mut(),
         agent_word_dir: std::ptr::null_mut(),
         typed_array_prototypes: std::ptr::null_mut(),
+        builtin_prototype_nodes: std::ptr::null_mut(),
     };
 }
 
@@ -330,6 +332,7 @@ fn fill(slots: *mut HotTls) {
         (*slots).agent_layout_image = crate::object::class_image::agent_layout_image_hot_addr();
         (*slots).agent_word_dir = crate::object::shapes::agent_word_dir_hot_addr();
         (*slots).typed_array_prototypes = crate::object::typed_array_chain::cells::hot_addr();
+        (*slots).builtin_prototype_nodes = crate::object::layout_probe::nodes_hot_addr();
         // Last, and the field `hot()` tests: every other slot is already
         // written by the time this one is non-null, so a re-entrant call from
         // inside one of the providers above cannot observe a half-filled cache
@@ -1746,6 +1749,11 @@ mod tests {
             hot.typed_array_prototypes,
             crate::object::typed_array_chain::cells::hot_addr(),
             "typed_array_prototypes"
+        );
+        assert_eq!(
+            hot.builtin_prototype_nodes,
+            crate::object::layout_probe::nodes_hot_addr(),
+            "builtin_prototype_nodes"
         );
     }
 
