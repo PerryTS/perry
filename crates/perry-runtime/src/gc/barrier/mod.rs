@@ -496,7 +496,11 @@ pub(super) fn incremental_mark_barrier_enable(valid_ptrs: &ValidPointerSet, mino
 }
 
 pub(super) fn incremental_mark_barrier_disable() {
-    satb::satb_disarm();
+    // cmark: the log of a full marking cycle outlives the young collections
+    // inside it; `cmark::close` closes it.
+    if !crate::pheap::cmark::owns_log() {
+        satb::satb_disarm();
+    }
     let was_active = INCREMENTAL_MARK_BARRIER_VALID_PTRS.with(|cell| {
         let was_active = !cell.get().is_null();
         cell.set(std::ptr::null());

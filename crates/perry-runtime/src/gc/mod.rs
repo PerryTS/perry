@@ -352,6 +352,7 @@ fn gc_collect_minor_with_trigger_inner(
     // The full marker has terminated: this collection is the cycle's stop-the-world end.
     if crate::pheap::cmark::BUILT
         && crate::pheap::cmark::phase() == crate::pheap::cmark::Phase::Done
+        && !crate::pheap::cmark::closing()
     {
         let _ = escalation;
         return gc_collect_full_mark_sweep_with_trigger(trigger);
@@ -735,6 +736,21 @@ fn cmark_before_full(trigger: GcTriggerSnapshot) {
         let _ = gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused);
     }
     cmark::run_to_end();
+    // THE CLOSING STEP: one more young collection reports the roots and the
+    // young cells' slots as they are now; the marker scans what that adds.
+    if cmark::phase() == cmark::Phase::Done && !cmark::closing() {
+        if crate::pheap::young_enabled()
+            && gen_gc_enabled()
+            && !oldgen::copied_minor_malloc_sweep_due(trigger.kind)
+        {
+            if cmark::begin_closing() {
+                let _ = gc_collect_minor_with_trigger_inner(trigger, FullEscalation::Refused);
+                cmark::end_closing();
+            }
+        } else {
+            cmark::abandon();
+        }
+    }
 }
 
 /// cmark: an escalation of a young collection to a full is due. With the word

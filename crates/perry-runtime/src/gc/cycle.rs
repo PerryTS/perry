@@ -358,7 +358,6 @@ impl RootScanCycleState {
         }
     }
 
-    #[cfg(perry_gc_instruments)]
     fn life_why_name(&self) -> &'static str {
         match self.subphase {
             RootScanSubphase::ConservativeStack => "conservative_stack",
@@ -1194,6 +1193,11 @@ impl GcCycleState {
                 .trace_phase_name();
             #[cfg(perry_gc_instruments)]
             super::life_why::phase(self.root_scan.as_ref().map_or("", |r| r.life_why_name()));
+            if crate::pheap::cmark::checking() {
+                crate::pheap::cmark::ctx_phase(
+                    self.root_scan.as_ref().map_or("", |r| r.life_why_name()),
+                );
+            }
             let phase_start = if DIAGNOSTICS {
                 trace_phase_start(&self.trace)
             } else {
@@ -1227,6 +1231,9 @@ impl GcCycleState {
     fn step_mark_propagation<const DIAGNOSTICS: bool>(&mut self, budget: GcWorkBudget) {
         #[cfg(perry_gc_instruments)]
         super::life_why::phase("propagation");
+        if crate::pheap::cmark::checking() {
+            crate::pheap::cmark::ctx_phase("propagation");
+        }
         let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
         let phase_start = if DIAGNOSTICS {
             trace_phase_start(&self.trace)

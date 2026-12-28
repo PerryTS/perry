@@ -49,6 +49,9 @@ fn mark_large(run: usize, header: *mut u8) -> Marked {
             *sp = s | L_MARK;
             if aged || h.mode == Mode::Full {
                 *flags_of(header) |= GC_FLAG_TENURED;
+                if h.cm.checking {
+                    super::cmark::reached(h, header as usize);
+                }
             }
             if aged && h.mode == Mode::Young {
                 h.old_bytes += run_pages(run) * PAGE;
@@ -79,6 +82,9 @@ fn mark_small(pg: Page, i: usize, header: *mut u8) -> Marked {
             *pg.mark(w) = m | b;
             if aged || h.mode == Mode::Full {
                 *flags_of(header) |= GC_FLAG_TENURED;
+                if h.cm.checking {
+                    super::cmark::reached(h, header as usize);
+                }
             }
             if aged && h.mode == Mode::Young {
                 h.old_bytes += pg.cell_words() * 8;
@@ -116,9 +122,17 @@ pub struct EdgeFacts {
     pub collection_off: bool,
     /// cmark, the start rule: this young collection starts a full cycle.
     pub cm_start: bool,
+    /// cmark, check mode: the exact trace records the cell it scans.
+    pub cm_check: bool,
 }
 
 impl EdgeFacts {
+    #[inline(always)]
+    pub fn cm_parent(&self, header: usize) {
+        if self.cm_check {
+            super::cmark::ctx_parent(self.heap, header);
+        }
+    }
     #[inline(always)]
     pub fn read() -> Self {
         Self {
@@ -126,6 +140,7 @@ impl EdgeFacts {
             heap: heap(),
             collection_off: super::collection_off(),
             cm_start: heap().cm.starting,
+            cm_check: heap().cm.checking,
         }
     }
 
@@ -202,6 +217,9 @@ impl Start {
                         *pg.mark(slot >> 6) |= 1u64 << (slot & 63);
                         if aged || (*h).mode == Mode::Full {
                             *flags_of(header) |= GC_FLAG_TENURED;
+                            if (*h).cm.checking {
+                                super::cmark::reached(&mut *h, header as usize);
+                            }
                         }
                         if aged && (*h).mode == Mode::Young {
                             (*h).old_bytes += pg.cell_words() * 8;

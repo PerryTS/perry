@@ -58,6 +58,12 @@ pub const SAB_NOYOUNGSNAP: u8 = 2;
 pub const SAB_NOBORNMARK: u8 = 4;
 pub const SAB_EARLYEND: u8 = 8;
 pub const SAB_NOVALIDATE: u8 = 16;
+/// The starting collection keeps the young-only scope of the logged root tables.
+pub const SAB_YOUNGSCOPE: u8 = 32;
+/// No closing step.
+pub const SAB_NOCLOSE: u8 = 64;
+/// A young collection inside a cycle closes the log (as before the fix).
+pub const SAB_MINORDISARM: u8 = 128;
 
 /// Threads whose starting young collection is tracing (the start rule is in
 /// force there). Read by the trace's "already marked" exits: one relaxed load.
@@ -66,6 +72,40 @@ static STARTING: AtomicU32 = AtomicU32::new(0);
 #[inline(always)]
 pub fn starting_anywhere() -> bool {
     BUILT && STARTING.load(Relaxed) != 0
+}
+
+/// THE START RULE needs every root word, old targets included: the starting
+/// young collection walks the logged root tables whole, as a full does.
+#[inline]
+pub fn start_scans_whole_tables() -> bool {
+    starting_anywhere() && {
+        let h = heap();
+        h.cm.starting && h.cm.sab & SAB_YOUNGSCOPE == 0
+    }
+}
+
+/// Check mode, during the exact trace: its position, for the class table.
+#[inline]
+pub fn checking() -> bool {
+    BUILT && heap().cm.checking
+}
+pub fn ctx_phase(name: &'static str) {
+    heap().cm.ctx = (name, "", 0);
+}
+pub fn ctx_scanner(name: &'static str) {
+    heap().cm.ctx.1 = name;
+}
+#[inline]
+pub fn ctx_parent(h: *mut Heap, header: usize) {
+    unsafe { (*h).cm.ctx.2 = header };
+}
+/// The exact trace marked `header` (check mode only).
+#[inline(never)]
+pub(super) fn reached(h: &mut Heap, header: usize) {
+    if h.cm.check == 2 && h.cm.old_unmarked.binary_search(&header).is_ok() {
+        let (phase, scanner, parent) = h.cm.ctx;
+        h.cm.reach.push((header, parent, phase, scanner));
+    }
 }
 
 pub(super) struct Cm {
@@ -79,6 +119,14 @@ pub(super) struct Cm {
     pub phase: Phase,
     /// The starting young collection is tracing.
     pub starting: bool,
+    /// THE CLOSING STEP is running: the young collection at the cycle's end
+    /// feeds the marker as the starting one did (`starting` is set with it).
+    pub closing: bool,
+    /// Cells the closing step pushed (roots and slots of young cells that
+    /// name a white old cell) and cells it scanned; the largest of a run.
+    pub closing_pushed: u64,
+    pub closing_cells: u64,
+    pub closing_cells_max: u64,
     /// `fmark` is in use: from the starting collection to `close`. Old births
     /// and promotions set it.
     pub live: bool,
@@ -96,7 +144,13 @@ pub(super) struct Cm {
     /// `PHEAP_CMARK_CHECK`, between `close` and the comparison: the old cells
     /// that had no `fmark` when marking ended, by address.
     old_unmarked: Vec<usize>,
-    checking: bool,
+    pub checking: bool,
+    /// Check mode: where the exact trace is (root phase, scanner, the cell
+    /// being scanned), how it first reached each cell of `old_unmarked`
+    /// `(cell, parent, phase, scanner)`, and the cells the marker scanned.
+    ctx: (&'static str, &'static str, usize),
+    reach: Vec<(usize, usize, &'static str, &'static str)>,
+    scanned_cells: Vec<usize>,
     pub cycles: u64,
     pub abandoned: u64,
     pub pushed_at_start: u64,
@@ -117,6 +171,10 @@ impl Cm {
         sab: 0,
         phase: Phase::Idle,
         starting: false,
+        closing: false,
+        closing_pushed: 0,
+        closing_cells: 0,
+        closing_cells_max: 0,
         live: false,
         stack: Vec::new(),
         cur: 0,
@@ -126,6 +184,9 @@ impl Cm {
         handed: 0,
         old_unmarked: Vec::new(),
         checking: false,
+        ctx: ("", "", 0),
+        reach: Vec::new(),
+        scanned_cells: Vec::new(),
         cycles: 0,
         abandoned: 0,
         pushed_at_start: 0,
@@ -155,6 +216,9 @@ impl Cm {
                     "nobornmark" => SAB_NOBORNMARK,
                     "earlyend" => SAB_EARLYEND,
                     "novalidate" => SAB_NOVALIDATE,
+                    "youngscope" => SAB_YOUNGSCOPE,
+                    "noclose" => SAB_NOCLOSE,
+                    "minordisarm" => SAB_MINORDISARM,
                     _ => 0,
                 };
             }
@@ -309,6 +373,9 @@ pub(super) fn step(cm: &mut Cm, mut budget: usize) -> bool {
             let Some(header) = cm.stack.pop() else {
                 return true;
             };
+            if cm.check == 2 {
+                cm.scanned_cells.push(header);
+            }
             cm.cur = header + HEADER;
             cm.cur_end = extent(cm, header).max(cm.cur);
             cm.scanned += HEADER;
@@ -414,6 +481,9 @@ pub(super) fn at_begin_young(h: &mut Heap) {
     h.cm.spans.clear();
     h.cm.spans.extend(h.regions.iter().map(|s| (s.base, s.n)));
     h.cm.stack.clear();
+    h.cm.scanned_cells.clear();
+    h.cm.reach.clear();
+    h.cm.ctx = ("before-roots", "", 0);
     (h.cm.cur, h.cm.cur_end) = (0, 0);
     (
         h.cm.scanned,
@@ -422,6 +492,7 @@ pub(super) fn at_begin_young(h: &mut Heap) {
         h.cm.logged,
         h.cm.pushed_at_start,
     ) = (0, 0, 0, 0, 0);
+    (h.cm.closing_pushed, h.cm.closing_cells) = (0, 0);
     h.cm.starting = true;
     h.cm.live = true;
     STARTING.fetch_add(1, Relaxed);
@@ -434,6 +505,9 @@ pub(super) fn at_finish_young(h: &mut Heap) {
     }
     h.cm.starting = false;
     STARTING.fetch_sub(1, Relaxed);
+    if h.cm.closing {
+        return;
+    }
     h.cm.pushed_at_start = h.cm.stack.len() as u64;
     h.cm.phase = Phase::Marking;
     crate::gc::cmark_log_open(true);
@@ -456,13 +530,73 @@ pub fn start_edge(header: usize, root: bool) {
 /// A word the program logged before overwriting it (M3), on the program thread.
 pub fn logged(bits: u64) {
     let h = heap();
-    if h.cm.phase == Phase::Marking {
+    if matches!(h.cm.phase, Phase::Marking | Phase::Done) {
         h.cm.logged += 1;
         visit_word(&mut h.cm, bits);
     }
 }
 pub fn marking() -> bool {
-    BUILT && heap().cm.phase == Phase::Marking
+    BUILT && matches!(heap().cm.phase, Phase::Marking | Phase::Done)
+}
+
+/// The log belongs to the marker from t0 to `close`: a young collection
+/// inside the cycle must not close it when its own barrier is taken down.
+pub fn owns_log() -> bool {
+    BUILT && {
+        let h = heap();
+        matches!(h.cm.phase, Phase::Marking | Phase::Done) && h.cm.sab & SAB_MINORDISARM == 0
+    }
+}
+
+/// THE CLOSING STEP, on the program thread, at the collection
+/// that ends the cycle. The young collection the caller runs next reports
+/// every root word and every slot of a live young cell that names an old cell
+/// (the start rule again); [`end_closing`] then scans what that added. Its work
+/// is the roots, the live young cells and the white old cells they name.
+pub fn begin_closing() -> bool {
+    let h = heap();
+    if h.cm.phase != Phase::Done || h.cm.closing || h.cm.sab & SAB_NOCLOSE != 0 {
+        return false;
+    }
+    h.cm.closing = true;
+    h.cm.starting = true;
+    STARTING.fetch_add(1, Relaxed);
+    true
+}
+pub fn closing() -> bool {
+    BUILT && heap().cm.closing
+}
+pub fn end_closing() {
+    let h = heap();
+    if h.cm.starting {
+        h.cm.starting = false;
+        STARTING.fetch_sub(1, Relaxed);
+    }
+    h.cm.closing = false;
+    if h.cm.phase != Phase::Done {
+        return;
+    }
+    if h.cm.sab & SAB_EARLYEND == 0 {
+        crate::gc::cmark_log_flush();
+    }
+    h.cm.closing_pushed = h.cm.stack.len() as u64;
+    let before = h.cm.cells;
+    while !(h.cm.stack.is_empty() && h.cm.cur == h.cm.cur_end) {
+        step(&mut h.cm, usize::MAX);
+        if h.cm.sab & SAB_EARLYEND == 0 {
+            crate::gc::cmark_log_flush();
+        }
+    }
+    h.cm.closing_cells = h.cm.cells - before;
+    h.cm.closing_cells_max = h.cm.closing_cells_max.max(h.cm.closing_cells);
+}
+/// The cycle cannot be closed (no young collection can run now): the full
+/// collection that follows finds it incomplete and drops it.
+pub fn abandon() {
+    let h = heap();
+    if h.cm.phase == Phase::Done {
+        h.cm.phase = Phase::Marking;
+    }
 }
 
 /// BORN MARKED: a cell that becomes old while `fmark` is in use (old birth,
@@ -566,6 +700,7 @@ pub(super) fn close(h: &mut Heap) {
         crate::gc::cmark_log_open(false);
     }
     let complete = h.cm.phase == Phase::Done;
+    h.cm.closing = false;
     h.cm.phase = Phase::Idle;
     h.cm.live = false;
     h.cm.stack.clear();
@@ -598,7 +733,7 @@ pub(super) fn close(h: &mut Heap) {
         clear_fmark(h);
         if h.cm.log {
             eprintln!(
-                "[cmark] cycle={} marked={} cells_scanned={} scanned_bytes={} handed_bytes={} start_pushes={} logged={} over_cell={}",
+                "[cmark] cycle={} marked={} cells_scanned={} scanned_bytes={} handed_bytes={} start_pushes={} logged={} over_cell={} closing_pushed={} closing_cells={}",
                 h.cm.cycles,
                 marked,
                 h.cm.cells,
@@ -606,7 +741,9 @@ pub(super) fn close(h: &mut Heap) {
                 h.cm.handed,
                 h.cm.pushed_at_start,
                 h.cm.logged,
-                h.cm.over_cell
+                h.cm.over_cell,
+                h.cm.closing_pushed,
+                h.cm.closing_cells
             );
         }
     }
@@ -663,6 +800,102 @@ fn holder(h: &Heap, child: usize) -> Option<(usize, usize)> {
     found
 }
 
+/// THE CLASS TABLE (`PHEAP_CMARK_CHECK=2`): for every missed cell, how the
+/// exact trace first reached it. A missed cell whose parent is missed is a
+/// consequence; the others are heads, counted per class.
+fn classify(h: &mut Heap, missed: &[usize], unmarked: &[usize]) {
+    let mut reach = std::mem::take(&mut h.cm.reach);
+    reach.sort_unstable();
+    let mut scanned = std::mem::take(&mut h.cm.scanned_cells);
+    scanned.sort_unstable();
+    fn fm_of(cm: &Cm, c: usize) -> Option<bool> {
+        match target(cm, c, true) {
+            Some(Target::Small(pg, g, i)) => {
+                Some(row(pg, g, 3, i >> 6).load(Relaxed) & (1u64 << (i & 63)) != 0)
+            }
+            Some(Target::Large(run)) => Some(lstate(run).load(Relaxed) & L_FMARK != 0),
+            None => None,
+        }
+    }
+    let mut classes: std::collections::BTreeMap<String, (u32, String)> = Default::default();
+    let (mut heads, mut consequences) = (0u32, 0u32);
+    for &c in missed {
+        let Ok(i) = reach.binary_search_by_key(&c, |r| r.0) else {
+            classes
+                .entry("unrecorded-mark-site".into())
+                .or_insert((0, format!("{c:#x}")))
+                .0 += 1;
+            heads += 1;
+            continue;
+        };
+        let (_, parent, phase, scanner) = reach[i];
+        if parent != 0 && missed.binary_search(&parent).is_ok() {
+            consequences += 1;
+            continue;
+        }
+        heads += 1;
+        let (key, detail) = if parent == 0 {
+            (
+                format!("root:{phase}/{scanner}:child-type{}", type_of(c)),
+                format!("{c:#x}"),
+            )
+        } else {
+            let state = match fm_of(&h.cm, parent) {
+                None => "outside-t0-heap",
+                Some(true) if scanned.binary_search(&parent).is_ok() => "old-fmark-scanned",
+                Some(true) => "old-fmark-born-or-promoted-after-t0",
+                Some(false) if unmarked.binary_search(&parent).is_ok() => "old-nofmark-unreached?",
+                Some(false) => "young-at-close",
+            };
+            // The slot: a plain word of the parent's cell that names `c`, and
+            // the raw reader's verdict on that word.
+            let end = match target(&h.cm, parent, true) {
+                Some(_) => extent(&mut h.cm, parent),
+                None => parent + HEADER,
+            };
+            let (mut a, mut slot) = (parent + HEADER, String::from("no-plain-word"));
+            while a < end {
+                let w = load_word(a);
+                if w & ADDRESS_BITS == (c + HEADER) as u64 {
+                    let ok =
+                        (w & ADDRESS_BITS) as usize & 7 == 0 && target(&h.cm, c, true).is_some();
+                    slot = format!("plain-word-{}", if ok { "accepted" } else { "REJECTED" });
+                    break;
+                }
+                a += 8;
+            }
+            (
+                format!(
+                    "parent:type{}:{state}:{slot}:child-type{}:{phase}",
+                    type_of(parent),
+                    type_of(c)
+                ),
+                format!(
+                    "{c:#x} <- {parent:#x}+{:#x} end+{:#x} words {:x?}",
+                    a.wrapping_sub(parent),
+                    end - parent,
+                    (0..((end - parent) / 8).min(6))
+                        .map(|i| load_word(parent + 8 * i))
+                        .collect::<Vec<u64>>()
+                ),
+            )
+        };
+        classes.entry(key).or_insert((0, detail)).0 += 1;
+    }
+    eprintln!(
+        "[cmark-class] cycle={} missed={} heads={heads} consequences={consequences}",
+        h.cm.cycles,
+        missed.len()
+    );
+    for (k, (n, first)) in &classes {
+        eprintln!("[cmark-class]   {n}\t{k}\tfirst: {first}");
+    }
+    reach.clear();
+    scanned.clear();
+    h.cm.reach = reach;
+    h.cm.scanned_cells = scanned;
+}
+
 /// THE EQUALITY CHECK. Called after the exact stop-the-world trace of the
 /// full collection that ends a complete cycle, before anything is freed.
 /// missed = old when marking ended, without `fmark`, reached by the exact
@@ -687,7 +920,7 @@ pub fn check_after_trace() {
     h.cm.floating = floating;
     h.cm.missed += missed.len() as u64;
     eprintln!(
-        "[cmark] cycle={} marked={} floating={} missed={} old_unmarked={} cells_scanned={} scanned_bytes={} handed_bytes={} start_pushes={} logged={} over_cell={}",
+        "[cmark] cycle={} marked={} floating={} missed={} old_unmarked={} cells_scanned={} scanned_bytes={} handed_bytes={} start_pushes={} logged={} over_cell={} closing_pushed={} closing_cells={} abandoned={}",
         h.cm.cycles,
         h.cm.marked,
         floating,
@@ -698,8 +931,14 @@ pub fn check_after_trace() {
         h.cm.handed,
         h.cm.pushed_at_start,
         h.cm.logged,
-        h.cm.over_cell
+        h.cm.over_cell,
+        h.cm.closing_pushed,
+        h.cm.closing_cells,
+        h.cm.abandoned
     );
+    if !missed.is_empty() && h.cm.check == 2 {
+        classify(h, &missed, &unmarked);
+    }
     if !missed.is_empty() {
         // One path per kind of missed cell: the chain of holders up to a cell
         // that has `fmark`, is young, or is named by no in-cell word.
