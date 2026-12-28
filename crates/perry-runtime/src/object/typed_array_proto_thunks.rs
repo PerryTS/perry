@@ -894,6 +894,16 @@ pub(crate) unsafe fn uint8_slice_method(
     uint8_slice_body(addr, method, args, true, Some(cell_plain))
 }
 
+/// Is each index operand of a `slice` / `subarray` a number or undefined,
+/// whose conversion runs no program code?
+#[inline(always)]
+pub(super) fn indices_ran_no_code(args: crate::gc::RootedArgs<'_>) -> bool {
+    (0..args.len().min(2)).all(|i| {
+        let v = crate::value::JSValue::from_bits(args.at(i).to_bits());
+        v.is_number() || v.is_undefined()
+    })
+}
+
 /// The cell's half of the species proof after the operand conversions: the
 /// caller's own-key answer while neither operand could have run program code
 /// (each is a number or undefined), else a fresh walk of the cell's keys.
@@ -904,14 +914,7 @@ unsafe fn uint8_cell_plain_after(
     cell_plain: Option<bool>,
 ) -> bool {
     match cell_plain {
-        Some(plain)
-            if (0..args.len().min(2)).all(|i| {
-                let v = crate::value::JSValue::from_bits(args.at(i).to_bits());
-                v.is_number() || v.is_undefined()
-            }) =>
-        {
-            plain
-        }
+        Some(plain) if indices_ran_no_code(args) => plain,
         _ => crate::typedarray::species::cell_plain(addr),
     }
 }
@@ -956,8 +959,12 @@ unsafe fn uint8_slice_body(
         uint8_alloc_same_type(0)
     } else if method == "slice" {
         crate::buffer::copy_byte_range(source, start as u32, (end - start) as u32)
-    } else {
+    } else if indices_ran_no_code(args) {
         crate::buffer::js_buffer_slice(source, start as i32, end as i32)
+    } else {
+        let tracks = end_absent && crate::buffer::view::is_length_tracking(addr);
+        let len = len as u32;
+        crate::buffer::subarray_after_conversions(source, len, start as i32, end as i32, tracks)
     };
     // #10873 (ES2024): a subarray of a length-tracking view taken WITHOUT an
     // `end` is itself length-tracking.

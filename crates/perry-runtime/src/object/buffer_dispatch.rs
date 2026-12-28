@@ -590,7 +590,7 @@ pub(crate) unsafe fn array_buffer_slice(addr: usize, args: crate::gc::RootedArgs
         detached_error();
     }
     let result = buffer.with_mut_ptr::<crate::buffer::BufferHeader, _>(|buf| {
-        crate::buffer::buffer_slice_copy(buf, start, end)
+        crate::buffer::slice_copy_after_conversions(buf, len as usize, start, end)
     });
     f64::from_bits(JSValue::pointer(result as *mut u8).bits())
 }
@@ -1038,33 +1038,32 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             let scope = crate::gc::RuntimeHandleScope::new();
             let buffer = scope.root_raw_mut_ptr(buf_ptr);
             let len = buffer.with_mut_ptr::<crate::buffer::BufferHeader, _>(|buf| {
-                crate::buffer::store::length(buf as usize) as i32
+                crate::buffer::subarray_length(buf)
             });
             let start = arg_i32(0);
-            let end = if args.len() >= 2 && !JSValue::from_bits(args.at(1).to_bits()).is_undefined()
-            {
-                arg_i32(1)
-            } else {
-                len
-            };
-            let source_is_uint8array = crate::buffer::is_uint8array_buffer(addr);
-            let result = buffer.with_mut_ptr::<crate::buffer::BufferHeader, _>(|buf| {
-                if method_name == "slice" && source_is_uint8array {
-                    crate::buffer::buffer_slice_copy(buf, start, end)
-                } else {
-                    crate::buffer::js_buffer_slice(buf, start, end)
-                }
-            });
+            let has_end =
+                args.len() >= 2 && !JSValue::from_bits(args.at(1).to_bits()).is_undefined();
+            let end = if has_end { arg_i32(1) } else { len as i32 };
             // #10873 (ES2024 %TypedArray%.prototype.subarray): a subarray of a
             // length-tracking view taken WITHOUT an `end` is itself
             // length-tracking; with an `end` it is fixed-length (the default
             // every view over a resizable buffer is registered with). Node's
             // `Buffer.prototype.subarray` always passes one.
-            if method_name == "subarray"
-                && (args.len() < 2 || JSValue::from_bits(args.at(1).to_bits()).is_undefined())
+            let tracks_length = method_name == "subarray"
+                && !has_end
                 && !crate::buffer::is_node_buffer(addr)
-                && crate::buffer::view::is_length_tracking(addr)
-            {
+                && crate::buffer::view::is_length_tracking(addr);
+            let copies = method_name == "slice" && crate::buffer::is_uint8array_buffer(addr);
+            let result = buffer.with_mut_ptr::<crate::buffer::BufferHeader, _>(|buf| {
+                if copies {
+                    crate::buffer::slice_copy_after_conversions(buf, len as usize, start, end)
+                } else if super::typed_array_proto_thunks::indices_ran_no_code(args) {
+                    crate::buffer::js_buffer_slice(buf, start, end)
+                } else {
+                    crate::buffer::subarray_after_conversions(buf, len, start, end, tracks_length)
+                }
+            });
+            if tracks_length {
                 crate::buffer::view::mark_length_tracking(result as usize);
             }
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())

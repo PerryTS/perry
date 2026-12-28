@@ -307,6 +307,16 @@ pub(super) unsafe fn subarray_length(addr: usize) -> usize {
     }
 }
 
+/// The byte offset of `addr` in its owner, and the owner's bytes now.
+pub(super) unsafe fn view_window(addr: usize) -> (usize, usize) {
+    let offset = if is_view(addr) {
+        (*(addr as *const BufferHeader)).capacity as usize
+    } else {
+        0
+    };
+    (offset, owner_byte_length(owner(addr)))
+}
+
 enum InvalidExtent {
     Detached,
     Offset,

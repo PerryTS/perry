@@ -355,46 +355,48 @@ extern "C" fn class_accessor_home_setter_thunk(
     super::borrowed_method::call_at_home(home, raw, this.as_f64(), |this| f(this, value))
 }
 
-/// Trampoline for a raw STATIC getter func_ptr (`fn() -> f64`): the closure
-/// call's `this` is the class the getter runs on, armed as its static `this`
-/// and its private/capture owner exactly as a direct static access arms them.
-extern "C" fn class_static_accessor_getter_thunk(
+/// Run the raw static accessor body behind `closure` on `this`, in its home:
+/// the second capture, the class (or class evaluation) that defined it.
+/// Reflection hands the function out, so `this` can be any value.
+#[inline]
+fn call_static_accessor_at_home(
     closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
+    body: impl FnOnce(*const u8) -> f64,
 ) -> f64 {
     let raw = crate::closure::js_closure_get_capture_ptr(closure, 0) as usize;
     if raw == 0 {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
-    let this = this.as_f64();
-    crate::object::static_this_arm_if_unarmed(this);
-    crate::object::static_private_owner_push(this);
-    let f = unsafe { crate::closure::body_call::js_bare_body_fn!(raw as *const u8;) };
-    let result = f();
-    crate::object::static_private_owner_pop();
-    crate::object::static_this_disarm();
-    result
+    let home = crate::closure::js_closure_get_capture_f64(closure, 1);
+    crate::object::static_this_arm_if_unarmed(this.as_f64());
+    crate::object::class_value::run_static_accessor_at(home, this.as_f64(), || {
+        body(raw as *const u8)
+    })
+}
+
+/// Trampoline for a raw STATIC getter func_ptr (`fn() -> f64`).
+extern "C" fn class_static_accessor_getter_thunk(
+    closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+) -> f64 {
+    call_static_accessor_at_home(closure, this, |raw| {
+        let f = unsafe { crate::closure::body_call::js_bare_body_fn!(raw;) };
+        f()
+    })
 }
 
 /// Trampoline for a raw STATIC setter func_ptr (`fn(value) -> f64`): the
-/// value is its only parameter; `this` is armed as for the getter.
+/// value is its only parameter.
 extern "C" fn class_static_accessor_setter_thunk(
     closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
-    let raw = crate::closure::js_closure_get_capture_ptr(closure, 0) as usize;
-    if raw == 0 {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
-    }
-    let this = this.as_f64();
-    crate::object::static_this_arm_if_unarmed(this);
-    crate::object::static_private_owner_push(this);
-    let f = unsafe { crate::closure::body_call::js_bare_body_fn!(raw as *const u8; value) };
-    let result = f(value);
-    crate::object::static_private_owner_pop();
-    crate::object::static_this_disarm();
-    result
+    call_static_accessor_at_home(closure, this, |raw| {
+        let f = unsafe { crate::closure::body_call::js_bare_body_fn!(raw; value) };
+        f(value)
+    })
 }
 
 /// Trampoline for a raw vtable setter func_ptr (`fn(this, value) -> f64`).
@@ -508,10 +510,6 @@ pub(crate) fn class_accessor_function_value_bytes(
     } else {
         0
     };
-    closure.with_mut_ptr::<crate::closure::ClosureHeader, _>(|closure| {
-        super::super::native_module::set_builtin_closure_length(closure as usize, spec_length);
-        super::super::native_module::set_builtin_closure_non_constructable(closure as usize);
-    });
     // Spec `.name` = "get <key>" / "set <key>" with attributes
     // { writable: false, enumerable: false, configurable: true } (mirrors the
     // `Function.prototype.bind` name path). Without this the reflected accessor
@@ -532,12 +530,18 @@ pub(crate) fn class_accessor_function_value_bytes(
                 crate::value::JSValue::string_ptr(name as *mut crate::StringHeader).bits(),
             )
         });
-        crate::closure::closure_define_dynamic_prop(closure as usize, "name", name_value);
-        crate::object::set_builtin_property_attrs(
-            closure as usize,
-            "name".to_string(),
-            crate::object::PropertyAttrs::new(false, false, true),
-        );
+        let attrs = crate::object::PropertyAttrs::new(false, false, true);
+        let entry = crate::object::key_attrs::attr_bits_to_entry(attrs.bits);
+        let closure = closure as usize;
+        super::super::native_module::set_builtin_closure_non_constructable(closure);
+        if !crate::closure::closure_define_first_props_with_attrs(
+            closure,
+            &[("length", spec_length as f64), ("name", name_value)],
+            &[entry, entry],
+        ) {
+            super::super::native_module::set_builtin_closure_length(closure, spec_length);
+            crate::closure::closure_define_data_with_attrs(closure, "name", name_value, attrs);
+        }
         crate::value::js_nanbox_pointer(closure as i64)
     })
 }

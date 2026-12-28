@@ -532,13 +532,56 @@ pub extern "C" fn js_buffer_slice(
     }
     let len = unsafe { super::store::subarray_length(buf_ptr as usize) };
     let (start, length) = slice_bounds(len as i64, start, end);
+    shared_view(buf_ptr, start, length)
+}
+
+/// A view of `length` bytes at `start` of `buf_ptr`, over the same store.
+fn shared_view(buf_ptr: *const BufferHeader, start: u32, length: u32) -> *mut BufferHeader {
     let brand = if is_uint8array_buffer(buf_ptr as usize) {
         crate::gc::GC_TYPE_BUFFER_UINT8ARRAY
     } else {
         crate::gc::GC_TYPE_BUFFER
     };
-    let result = super::store::new_view(brand, buf_ptr as usize, start, length, false);
-    result
+    super::store::new_view(brand, buf_ptr as usize, start, length, false)
+}
+
+/// The length `subarray` measures its indices with, read before it converts
+/// them.
+pub(crate) fn subarray_length(buf: *const BufferHeader) -> u32 {
+    unsafe { super::store::subarray_length(buf as usize) as u32 }
+}
+
+/// [`js_buffer_slice`] whose index conversions ran program code after `len`
+/// was read. The new view must fit the buffer as it is now; one that tracks
+/// the length only needs its start inside.
+pub(crate) fn subarray_after_conversions(
+    buf: *const BufferHeader,
+    len: u32,
+    start: i32,
+    end: i32,
+    tracks_length: bool,
+) -> *mut BufferHeader {
+    let (start, length) = slice_bounds(len as i64, start, end);
+    if super::detach::is_detached_buffer(buf as usize) {
+        // The view constructor has the TypeError.
+        return shared_view(buf, start, length);
+    }
+    let (offset, available) = unsafe { super::store::view_window(buf as usize) };
+    let offset = offset + start as usize;
+    if offset > available {
+        crate::byte_cell_support::throw_range_error(
+            format!("Start offset {offset} is outside the bounds of the buffer").as_bytes(),
+        );
+    }
+    if tracks_length {
+        return shared_view(buf, start, (available - offset) as u32);
+    }
+    if length as usize > available - offset {
+        crate::byte_cell_support::throw_range_error(
+            format!("Invalid typed array length: {length}").as_bytes(),
+        );
+    }
+    shared_view(buf, start, length)
 }
 
 fn slice_bounds(len: i64, start: i32, end: i32) -> (u32, u32) {
@@ -561,6 +604,18 @@ pub(crate) fn buffer_slice_copy(
     end: i32,
 ) -> *mut BufferHeader {
     let len = unsafe { super::store::validated_length(buf as usize) };
+    slice_copy_after_conversions(buf, len, start, end)
+}
+
+/// [`buffer_slice_copy`] whose index conversions ran program code after `len`
+/// was read: the copy has the size `len` gives, and the bytes that a shrunk
+/// buffer lost are zero.
+pub(crate) fn slice_copy_after_conversions(
+    buf: *const BufferHeader,
+    len: usize,
+    start: i32,
+    end: i32,
+) -> *mut BufferHeader {
     let (start, length) = slice_bounds(len as i64, start, end);
     copy_byte_range(buf, start, length)
 }
