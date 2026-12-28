@@ -495,19 +495,39 @@ pub(super) unsafe fn dispatch_primitive(
         }
     }
 
-    if crate::promise::js_value_is_promise(object_handle.get_nanbox_f64()) != 0 {
-        if let Some(dispatch) = crate::promise::api_hooks::METHOD.get() {
-            if let Some(result) = dispatch(
-                root_scope,
-                object_handle,
-                arg_handles,
-                method_name,
-                args_ptr,
-                args_len,
-            ) {
-                return Some(result);
+    // A method call on a promise is an ordinary one: `Call(Get(p, name), p,
+    // args)`, whether the promise, its class or `Promise.prototype` holds it.
+    let receiver = object_handle.get_nanbox_f64();
+    if crate::promise::js_value_is_promise(receiver) != 0 {
+        #[cfg(feature = "native-host-objects")]
+        if crate::gc::host_active() {
+            let method =
+                super::global_this::host_promise_intrinsics::property(receiver, method_name);
+            if !crate::promise::spec_combinators::is_callable_value(method) {
+                crate::object::object_ops::throw_object_type_error(
+                    b"Promise property is not callable",
+                );
             }
+            let args = refreshed_args();
+            return Some(crate::closure::native_call_value_this(
+                method,
+                crate::closure::JsThis::from_f64(object_handle.get_nanbox_f64()),
+                args.as_ptr(),
+                args.len(),
+            ));
         }
+        let args = refreshed_args();
+        return crate::promise::api_hooks::UNBORN_METHOD
+            .get()
+            .and_then(|call| call(receiver, method_name, &args))
+            .or_else(|| {
+                Some(crate::object::builtin_proto::get_and_call_member(
+                    receiver,
+                    method_name.as_bytes(),
+                    &args,
+                    key.callee_text,
+                ))
+            });
     }
 
     // #340/#341: a timer handle is an ordinary object linked to `Timeout.prototype` /

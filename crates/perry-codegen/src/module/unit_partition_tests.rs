@@ -551,3 +551,42 @@ fn a_referring_unit_does_not_state_the_source_length() {
         }
     }
 }
+
+/// The retained source text, its symbols and their positions are in one unit.
+/// Another unit declares the symbols it names and nothing of the text, on
+/// Mach-O too, where ordinary globals are replicated.
+#[test]
+fn only_the_owner_of_an_alias_needs_its_target() {
+    for triple in ["x86_64-unknown-linux-gnu", "arm64-apple-macosx15.0.0"] {
+        let units = |source: &str, second: usize| {
+            let mut module = LlModule::new(triple);
+            let (text, _) = module.add_retained_source_constant(source);
+            for (name, at) in [("first", 0), ("second", second)] {
+                let symbol = format!("{text}${name}");
+                module.add_raw_global(crate::fn_info::source_symbol_definition(&symbol, &text, at));
+                module
+                    .define_function(name, PTR, vec![])
+                    .create_block("entry")
+                    .ret(PTR, &format!("@{symbol}"));
+            }
+            module.render_codegen_units(2)
+        };
+        let before = units("ab", 1);
+        let after = units("aaab", 3);
+        let owner = before
+            .iter()
+            .position(|unit| unit.contains("c\"ab\""))
+            .expect("the text is defined");
+        for unit in [&before, &after] {
+            assert_eq!(unit[owner].matches(" = hidden alias [0 x i8], ").count(), 2);
+            let other = &unit[1 - owner];
+            assert!(
+                other.contains(" = external hidden global [0 x i8]\n"),
+                "{other}"
+            );
+            assert!(!other.contains("@.perry.retained_source ="), "{other}");
+        }
+        assert_eq!(before[1 - owner], after[1 - owner], "{triple}");
+        assert_ne!(before[owner], after[owner], "{triple}");
+    }
+}
