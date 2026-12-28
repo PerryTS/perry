@@ -281,7 +281,7 @@ thread_local! {
 }
 
 crate::perry_thread_local! {
-    /// The object whose `toJSON` lookup (ECMA-262 §25.5.2.2 step 2) its
+    /// The object or the array whose `toJSON` lookup (ECMA-262 §25.5.2.2 step 2) its
     /// PARENT has just performed and found nothing callable (#10696). The
     /// member loop and the root entry each probe a value before dispatching
     /// it, and the dispatched object's own `stringify_object_inner` used to
@@ -302,6 +302,14 @@ crate::perry_thread_local! {
     /// completions can test this bit without borrowing the hash table.
     pub(super) static PARSE_KEY_CACHE_OVERSIZED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 
+}
+
+/// The walk of a value is over: no `toJSON` verdict made for it, in either cell,
+/// may reach the walk of another value.
+#[inline]
+pub(crate) fn end_to_json_verdict() {
+    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+    TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
 }
 
 pub(crate) struct ParseShapeCacheEntry {

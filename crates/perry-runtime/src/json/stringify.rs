@@ -299,18 +299,16 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     // guard the replacer path already applies before calling this helper.
     let recv = f64::from_bits(make_pointer_bits(ptr));
     let is_proxy = crate::proxy_hooks::proxy_is_proxy(recv) != 0;
-    // An Error cell is an ordinary object to JSON: its own or inherited
-    // `toJSON` resolves through [[Get]] below, as a proxy's does.
+    // An Error, a Map, a Set and a Promise are ordinary objects to JSON: an own
+    // or inherited `toJSON` resolves through [[Get]] below, as a proxy's does.
     // So is a view with properties of its own.
-    let is_error = !is_proxy
-        && (gc_obj_type(ptr) == crate::gc::GC_TYPE_ERROR
+    let kind = if is_proxy { 0 } else { gc_obj_type(ptr) };
+    let is_object = crate::gc_type_is_object!(kind);
+    let is_bagged = !is_object
+        && (super::stringify_proxy::keeps_properties_in_bag(kind)
             || super::replacer::is_buffer_family(ptr)
                 && super::stringify_proxy::view_has_own_names(ptr));
-    if !is_proxy
-        && !is_error
-        && (crate::gc_type_is_not_object!(gc_obj_type(ptr))
-            || crate::buffer::is_registered_buffer(ptr as usize))
-    {
+    if !is_proxy && !is_bagged && !is_object {
         return ToJson::Absent(ptr);
     }
     // #6009 fast path: when direct reads prove no `toJSON` can resolve
@@ -318,7 +316,7 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     // `js_object_get_field_by_name` dispatch (whose miss path recursively
     // re-enters itself through the subclass/prototype fallbacks) and all the
     // per-probe allocations below. It reads ObjectHeader storage.
-    if !is_proxy && !is_error && to_json_definitely_absent(ptr) {
+    if !is_proxy && !is_bagged && to_json_definitely_absent(ptr) {
         return ToJson::Absent(ptr);
     }
     call_to_json(recv)
@@ -396,6 +394,10 @@ pub(crate) unsafe fn array_get_to_json(
     if SUPPRESS_NEXT_TO_JSON.with(|c| c.replace(false)) {
         return ToJson::Absent(arr);
     }
+    // The parent looked already, and hands the verdict over.
+    if super::TO_JSON_RESOLVED_FOR.with(|c| c.replace(0)) == arr as usize {
+        return ToJson::Absent(arr);
+    }
     // An own accessor `toJSON` and an inherited one run a getter: the array
     // is rooted from here on and read back from the root.
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -463,9 +465,9 @@ fn live_receiver(handle: &crate::gc::RuntimeHandle<'_>) -> *const u8 {
 /// runs at most once per value: the returned value is then serialized as an
 /// ordinary object/array WITHOUT re-invoking `toJSON` on it (only its child
 /// properties get their own `toJSON` applied). When the result is an OBJECT,
-/// ARRAY or Error we arm the one-shot `SUPPRESS_NEXT_TO_JSON` guard so the
-/// result's own probe (`object_get_to_json` / `array_get_to_json`, or the
-/// Error walk's lookup) is
+/// ARRAY, a cell with a property bag or a view with properties of its own we
+/// arm the one-shot `SUPPRESS_NEXT_TO_JSON` guard so the result's own probe
+/// (`object_get_to_json` / `array_get_to_json`, or `stringify_members`'s) is
 /// skipped, then always disarm it afterward so a result that never reaches
 /// either probe (a plain `class_id == 0` literal with no own `toJSON` field)
 /// can't leak the flag onto an unrelated later object/array.
@@ -477,10 +479,11 @@ pub(crate) unsafe fn arm_to_json_result_guard(result: f64) {
     }
     if let Some(res_ptr) = extract_pointer(result.to_bits()) {
         let ty = gc_obj_type(res_ptr);
-        if (crate::gc_type_is_object!(ty)
+        if crate::gc_type_is_object!(ty)
             || crate::gc_type_is_array!(ty)
-            || ty == crate::gc::GC_TYPE_ERROR)
-            && !crate::buffer::is_registered_buffer(res_ptr as usize)
+            || super::stringify_proxy::keeps_properties_in_bag(ty)
+            || super::replacer::is_buffer_family(res_ptr)
+                && super::stringify_proxy::view_has_own_names(res_ptr)
         {
             SUPPRESS_NEXT_TO_JSON.with(|c| c.set(true));
         }
@@ -589,7 +592,7 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
                 ToJson::Called(to_json_val) => {
                     arm_to_json_result_guard(to_json_val);
                     stringify_value(to_json_val, TYPE_UNKNOWN, buf);
-                    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                    end_to_json_verdict();
                     return;
                 }
                 ToJson::Absent(wrapper) => wrapper,
@@ -699,7 +702,7 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
                             ToJson::Called(to_json_val) => {
                                 arm_to_json_result_guard(to_json_val);
                                 stringify_value(to_json_val, TYPE_UNKNOWN, buf);
-                                SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                                end_to_json_verdict();
                                 return;
                             }
                             ToJson::Absent(live) => live,
@@ -726,7 +729,7 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
                     buf.push_str("null");
                 }
             }
-            crate::gc::GC_TYPE_ERROR => {
+            kind if super::stringify_proxy::keeps_properties_in_bag(kind) => {
                 // Issue #928: Built-in Error objects (and subclasses like
                 // TypeError) have a dedicated `ErrorHeader` layout — not the
                 // JSObject keys/values layout — so they must never reach
@@ -745,8 +748,8 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
                 // Hardcoding "{}" silently dropped every one of those, so any
                 // code that logs a caught error as JSON lost its whole payload.
                 // Its members are read through internal operations
-                // (`stringify_proxy::stringify_error`), as in every mode.
-                super::stringify_proxy::stringify_error(
+                // (`stringify_proxy::stringify_bagged`), as in every mode.
+                super::stringify_proxy::stringify_bagged(
                     value,
                     buf,
                     "",
@@ -754,21 +757,6 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
                     super::stringify_proxy::Replacer::None,
                     false,
                 );
-            }
-            crate::gc::GC_TYPE_MAP | crate::gc::GC_TYPE_SET => {
-                // Map/Set have a `{size, capacity, entries/elements}` header,
-                // NOT the JSObject keys/values layout — routing them through
-                // the catch-all `is_object_pointer` path derefs their internals
-                // as a `keys_array` pointer and segfaults. Node serializes both
-                // as "{}" (their contents aren't enumerable own props).
-                buf.push_str("{}");
-            }
-            // A Promise has no enumerable own properties — Node emits "{}". Its
-            // `PromiseHeader` is not the JSObject keys/values layout, so falling
-            // through to the structural heuristics below read its slots as a
-            // StringHeader and emitted `""`.
-            crate::gc::GC_TYPE_PROMISE => {
-                buf.push_str("{}");
             }
             _ => {
                 // Unknown/untagged pointer: fall back to the structural
@@ -904,7 +892,7 @@ pub(crate) unsafe fn stringify_value_depth(
                 ToJson::Called(to_json_val) => {
                     arm_to_json_result_guard(to_json_val);
                     stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth);
-                    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                    end_to_json_verdict();
                     return;
                 }
                 ToJson::Absent(wrapper) => wrapper,
@@ -983,9 +971,9 @@ pub(crate) unsafe fn stringify_value_depth(
                     buf.push_str("null");
                 }
             }
-            crate::gc::GC_TYPE_ERROR => {
+            kind if super::stringify_proxy::keeps_properties_in_bag(kind) => {
                 // Issue #928: see the matching branch in `stringify_value`.
-                super::stringify_proxy::stringify_error(
+                super::stringify_proxy::stringify_bagged(
                     value,
                     buf,
                     "",
@@ -993,18 +981,6 @@ pub(crate) unsafe fn stringify_value_depth(
                     super::stringify_proxy::Replacer::None,
                     false,
                 );
-            }
-            crate::gc::GC_TYPE_MAP | crate::gc::GC_TYPE_SET => {
-                // See the matching branch in `stringify_value` — Map/Set
-                // serialize as "{}" and must not reach the object catch-all.
-                buf.push_str("{}");
-            }
-            // A Promise has no enumerable own properties — Node emits "{}". Its
-            // `PromiseHeader` is not the JSObject keys/values layout, so falling
-            // through to the structural heuristics below read its slots as a
-            // StringHeader and emitted `""`.
-            crate::gc::GC_TYPE_PROMISE => {
-                buf.push_str("{}");
             }
             _ => {
                 if is_object_pointer(ptr) {
@@ -1110,7 +1086,7 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
         ToJson::Called(to_json_val) => {
             arm_to_json_result_guard(to_json_val);
             stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth + 1);
-            SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+            end_to_json_verdict();
             return;
         }
         ToJson::Absent(live) => live,

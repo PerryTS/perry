@@ -21,6 +21,9 @@ static STRINGIFY_CALLS: crate::exception::marks::CatchStackKey<usize> =
 /// the owner.
 #[inline(always)]
 pub(crate) fn stringify_enter() -> usize {
+    // A verdict without a walk (a callable proxy is left out) must not reach
+    // this call.
+    super::TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
     let mark = crate::exception::frame_mark();
     let open = STRINGIFY_STACK.with(|s| s.borrow().len());
     STRINGIFY_CALLS.with(|calls| {

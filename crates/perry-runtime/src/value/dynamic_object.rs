@@ -703,22 +703,14 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
         }
     }
 
-    // Check if this is a registered Map
-    if crate::map::is_registered_map(ptr as usize) {
-        let map_ptr = ptr as *const crate::map::MapHeader;
-        if name_slice == b"size" {
-            return (*map_ptr).size as f64;
-        }
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-
-    // Check if this is a registered Set
-    if crate::set::is_registered_set(ptr as usize) {
-        let set_ptr = ptr as *const crate::set::SetHeader;
-        if name_slice == b"size" {
-            return (*set_ptr).size as f64;
-        }
-        return f64::from_bits(TAG_UNDEFINED);
+    // A Map or a Set: the ordinary [[Get]], own properties first. Creating the
+    // key may collect, so the receiver is read from its root after it.
+    if crate::map::is_registered_map(ptr as usize) || crate::set::is_registered_set(ptr as usize) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let receiver = scope.root_raw_const_ptr(ptr as *const crate::object::ObjectHeader);
+        let (key, collection) =
+            receiver.across_const(|| crate::string::intern_ascii_literal(name_slice));
+        return crate::object::js_object_get_field_by_name_f64(collection, key);
     }
 
     // #1545: Promise `then`/`catch`/`finally` value-reads return a bound
