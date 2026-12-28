@@ -3,7 +3,7 @@
 import { realpathSync } from 'node:fs'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
-import { checkSoakSurfaces } from '../soak/soak.mts'
+import { checkSoakSurfaces } from '../deps/soak/soak.mts'
 
 export function main(): number {
   return checkSoakSurfaces()

@@ -123,7 +123,7 @@ in #7239 — `CACHED_ENV`, `CACHED_PERMISSION`, `CACHED_REPORT`, `ERROR_CONSTRUC
 *Tell:* a thread-local or static cell holding a GC pointer. A test that fails 10/10,
 not intermittently, suggests this class rather than a stale register.
 
-**`scripts/gc_root_dominance_check.py` is structurally blind to this class** — it
+**`scripts/gc/gc_root_dominance_check.py` is structurally blind to this class** — it
 reads emitted LLVM IR and cannot see a runtime table. The instruments that catch it
 are `PERRY_GC_SCHEDULE_SEED=1 PERRY_GC_SCHEDULE_RATE=1 PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_PROTECT_FROMSPACE_DEPTH=800`
 on a real workload. When adding a cache of a heap pointer, register it in
@@ -207,16 +207,16 @@ cargo build --release -p perry -p perry-runtime-static -p perry-stdlib-static
 
 # SHADOW: the actual WASI platform lowering. Anchors on root stores.
 # Build the compiler with --features target-wasi for this corpus.
-./scripts/gc_root_dominance_corpus.sh ir-corpus
-python3 scripts/gc_root_dominance_check.py ir-corpus --moving-only \
-  --allowlist scripts/gc_root_dominance_allowlist.json -v
+./scripts/gc/gc_root_dominance_corpus.sh ir-corpus
+python3 scripts/gc/gc_root_dominance_check.py ir-corpus --moving-only \
+  --allowlist scripts/gc/gc_root_dominance_allowlist.json -v
 
 # NATIVE: mandatory on supported native targets. Anchors on
 # `gc.statepoint` `"gc-live"` bundles. Needs an LLVM `opt` -- codegen emits
 # `ptr addrspace(1)` root allocas and LLVM inserts the safepoints later, so the
 # corpus is `--trace llvm` output plus the production statepoint rewrite.
-./scripts/gc_root_dominance_corpus.sh ir-corpus-native --lowering native
-python3 scripts/gc_root_dominance_check.py ir-corpus-native --statepoints \
+./scripts/gc/gc_root_dominance_corpus.sh ir-corpus-native --lowering native
+python3 scripts/gc/gc_root_dominance_check.py ir-corpus-native --statepoints \
   --moving-only -v
 ```
 
@@ -284,7 +284,7 @@ For a single file you are iterating on:
 ```bash
 PERRY_GC_MOVING_LOOP_POLLS=1 \
   ./target/release/perry compile mycase.ts -o /tmp/mycase --trace llvm
-python3 scripts/gc_root_dominance_check.py .perry-trace/llvm -v
+python3 scripts/gc/gc_root_dominance_check.py .perry-trace/llvm -v
 ```
 
 Both env knobs matter, for different reasons.
@@ -437,7 +437,7 @@ the 2 residuals were one bug — `collectors/pointer_locals.rs` classified
 Run it by hand when you touch an `alloca_entry` site:
 
 ```bash
-python3 scripts/gc_root_dominance_check.py .perry-trace/llvm \
+python3 scripts/gc/gc_root_dominance_check.py .perry-trace/llvm \
   --unrooted-allocas --moving-only -v
 ```
 
@@ -474,7 +474,7 @@ From #7196:
   matters. The schedule is a pure function of `(seed, per-thread safepoint
   ordinal)`, so a seed that fails is a reproducer, which is what turns "1 run in
   60" into something you can bisect against.
-  `scripts/gc_schedule_fuzz.sh <binary> [seed-count]` sweeps seeds and prints a
+  `scripts/gc/gc_schedule_fuzz.sh <binary> [seed-count]` sweeps seeds and prints a
   reproduce command per failure.
 
 > **A rate is not a substitute for a schedule.** Re-running one binary 60 times
@@ -560,7 +560,7 @@ evidence:
   duality. They fault on a dangling from-space pointer, not on a live object
   that was never traced.
 
-  And check the knob you are about to cite is a knob. `scripts/check_gc_env_knobs.py`
+  And check the knob you are about to cite is a knob. `scripts/check/check_gc_env_knobs.py`
   is in `lint` precisely because this drifts: a matrix arm naming a variable
   nothing parses runs the DEFAULT configuration and reports success — hazard 4
   again, one level up. Every name in this document is one the gate has
@@ -618,7 +618,7 @@ Every raw GC-relevant store site carries a nearby marker naming its verdict:
 ```
 
 The classes are `BARRIERED`, `EXTERNAL_BARRIERED`, `ROOT`, `INIT`,
-`POINTER_FREE`, `STACK`. `scripts/gc_store_site_inventory.py` (in `lint`) scans
+`POINTER_FREE`, `STACK`. `scripts/check/gc_store_site_inventory.py` (in `lint`) scans
 the first-party store sites and fails when one has no marker — so a **new**
 store site cannot land with the question unanswered.
 
@@ -670,7 +670,7 @@ fifteen shapes, each of which must be adjudicated.
 **A hand-written corpus cannot express this class of bug at dependency scale,
 and for a while nobody could tell, because it was green.**
 
-`scripts/gc_root_dominance_corpus.sh` compiles ~124 `tests/fixtures/programs/` sources
+`scripts/gc/gc_root_dominance_corpus.sh` compiles ~124 `tests/fixtures/programs/` sources
 chosen for the lowerings they exercise. It reads **zero** in both modes the CI
 gate runs — and it read zero while twenty lines of stock `zod` faulted
 deterministically under `PERRY_GC_PROTECT_FROMSPACE_DEPTH=800`. #7280 puts it in
@@ -696,8 +696,8 @@ from anything written for the occasion:
 
 ```bash
 npm ci --ignore-scripts                       # zod is a package.json devDependency
-./scripts/gc_root_dominance_dep_corpus.sh ir-corpus-dep
-python3 scripts/gc_root_dominance_check.py ir-corpus-dep --moving-only -v
+./scripts/gc/gc_root_dominance_dep_corpus.sh ir-corpus-dep
+python3 scripts/gc/gc_root_dominance_check.py ir-corpus-dep --moving-only -v
 ```
 
 `tests/fixtures/programs/gc-dep-corpus/main.ts` is the only entry point; the rest of that
@@ -737,7 +737,7 @@ It is built to be able to fail, against all four hazards in CLAUDE.md:
 
 ### The allowlist, and why it is not a number
 
-Known-remaining violations live in `scripts/gc_root_dominance_allowlist.json`,
+Known-remaining violations live in `scripts/gc/gc_root_dominance_allowlist.json`,
 one entry each with a fingerprint, an issue, and a written justification.
 
 A numeric threshold cannot tell a new violation from an old one: fix one bug,

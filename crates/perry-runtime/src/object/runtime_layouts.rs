@@ -563,7 +563,7 @@ macro_rules! runtime_layout {
 }
 
 /// Present exactly when the test-only layout definitions are compiled in.
-/// The realm link-graph gate (`scripts/realm_wgraph_gate.py`) asserts that a
+/// The realm link-graph gate (`scripts/check/realm_wgraph_gate.py`) asserts that a
 /// release program never carries it.
 #[cfg(any(test, feature = "test-layout-descriptors"))]
 #[cfg_attr(not(target_family = "wasm"), used(linker))]

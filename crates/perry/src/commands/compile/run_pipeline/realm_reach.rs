@@ -36,7 +36,7 @@ pub(super) fn close(
             .insert(perry_hir::realm_reach::RealmTop::DynamicModule);
     }
     // Test-only input of the realm-diff gate (DESIGN §3.2, "The R-restricted
-    // realm-diff gate"; scripts/realm_diff_gate.py): R becomes exactly the
+    // realm-diff gate"; scripts/test/realm_diff_gate.py): R becomes exactly the
     // file's names with top dropped, so the dumper, which reflects over
     // globalThis, is built with a partial image; the close below applies the
     // birth relation. A top program's own names are not kept (a top scan is

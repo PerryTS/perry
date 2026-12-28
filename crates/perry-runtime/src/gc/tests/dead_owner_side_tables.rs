@@ -535,7 +535,7 @@ mod regexp_expandos;
 // ── The four tables the #8174 audit found REKEYED with no death story ───────
 //
 // The registry gate
-// that came with #8174 (`scripts/gc_rekeyed_key_tables.py`) then enumerated
+// that came with #8174 (`scripts/check/gc_rekeyed_key_tables.py`) then enumerated
 // every `visit_metadata_*` site in the tree and asked the same question of each
 // — and found four more tables with no prune and no rooting, plus a fifth
 // (`SYMBOL_ACCESSOR_PROPERTIES`) whose sibling tables were pruned while it was

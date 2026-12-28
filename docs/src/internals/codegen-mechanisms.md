@@ -5,7 +5,7 @@ uses the same generated path. Record the admission rule, the workload and
 compiler snapshot, and evidence of emitted code before attributing a result
 to that mechanism.
 
-The [mechanism index](https://github.com/PerryTS/perry/blob/main/scripts/codegen_mechanisms.json)
+The [mechanism index](https://github.com/PerryTS/perry/blob/main/crates/perry-codegen/docs/codegen_mechanisms.json)
 starts with the per-site concat cache from
 [#9514](https://github.com/PerryTS/perry/pull/9514), following the correction in
 [#9824](https://github.com/PerryTS/perry/issues/9824#issuecomment-5554137476).

@@ -5,16 +5,16 @@ workload, with a ratcheted floor so a drop turns a build red.
 
 ```bash
 # Count promotions across the corpus and check the floors.
-python3 scripts/compiler_output_regression.py census --gate
+python3 scripts/test/compiler_output_regression.py census --gate
 
 # Report only, no verdict.
-python3 scripts/compiler_output_regression.py census
+python3 scripts/test/compiler_output_regression.py census
 
 # Re-record the floors after an intentional change.
-python3 scripts/compiler_output_regression.py census --update
+python3 scripts/test/compiler_output_regression.py census --update
 
 # Verdict logic only (no compiler needed).
-python3 scripts/compiler_output_regression.py census-self-test
+python3 scripts/test/compiler_output_regression.py census-self-test
 ```
 
 ## Why this exists
@@ -133,7 +133,7 @@ Raspberry Pi 5 at a 0.02% noise floor. No floor in this file can go red for
 that; more promotions always reads as an improvement.
 
 So the deliberate refusal gets a minimum of its own. `REFUSAL_FLOORS` (in
-`scripts/compiler_output_harness/repsel_census.py`, in code and not in the
+`scripts/test/compiler_output_harness/repsel_census.py`, in code and not in the
 baseline, for the same reason as `LIVENESS_FLOORS`) says how many times the
 `no_i32_consuming_use` rule must fire per workload. Deleting
 `crates/perry-codegen/src/collectors/repsel_benefit.rs` takes `15_mandelbrot`
@@ -162,7 +162,7 @@ Three separate mechanisms, in increasing order of paranoia:
    honest floor for `Ptr<Shape>` on real code is zero today, and a zero floor
    can never fail. Each fixture is written to satisfy one representation's
    proof obligations in full, and its minimum lives in `LIVENESS_FLOORS` in
-   `scripts/compiler_output_harness/repsel_census.py` — **in code, not in the
+   `scripts/test/compiler_output_harness/repsel_census.py` — **in code, not in the
    regenerable baseline**, so that re-running `--update` after a breakage
    cannot write the fixture down to zero and leave a permanently-green gate.
    `--update` refuses to do it.
@@ -234,7 +234,7 @@ five knobs it was not:
   the 26** workloads — 20 of which promote no `canonical-str` at all.
 
 ```bash
-python3 scripts/compiler_output_regression.py census-knob-isolation \
+python3 scripts/test/compiler_output_regression.py census-knob-isolation \
     --perry <path/to/perry> --jobs 4
 ```
 
@@ -273,7 +273,7 @@ Check it before trusting any object-level result on a host you have not measured
 on (the whole corpus twice is ~7 s):
 
 ```bash
-python3 scripts/compiler_output_regression.py census-determinism \
+python3 scripts/test/compiler_output_regression.py census-determinism \
     --perry <path/to/perry> --repeat 2 --jobs 4
 ```
 
@@ -315,7 +315,7 @@ property above is untouched — the directory is not recorded in the object, onl
 the basename is.
 
 ```bash
-python3 scripts/compiler_output_regression.py census-temp-hygiene \
+python3 scripts/test/compiler_output_regression.py census-temp-hygiene \
     --perry <path/to/perry> --repeat 2 --jobs 4
 ```
 

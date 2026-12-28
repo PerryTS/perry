@@ -43,7 +43,7 @@ its profile is used. The off image carries none of these attributes.
 Run the targeted acceptance check after a `cargo build-perry --release` build:
 
 ```sh
-PERRY_RUNTIME_DIR=target/release python3 scripts/DG-fallback-gap.py target/release/perry
+PERRY_RUNTIME_DIR=target/release python3 scripts/test/fallback_diagnostics.py target/release/perry
 ```
 
 It checks Node parity, sidecar generation, warm-cache regeneration, removal of

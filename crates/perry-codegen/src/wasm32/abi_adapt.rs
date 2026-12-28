@@ -5,7 +5,7 @@
 //! carry its own function type. On LP64 targets that is ABI-identical to the
 //! runtime's `*mut T`/`usize` parameters. On wasm32 it is not: a pointer is
 //! `i32`, and a call whose type differs from its callee's is a link-time
-//! signature mismatch that traps (`scripts/runtime_abi_check.py` counts the
+//! signature mismatch that traps (`scripts/check/runtime_abi_check.py` counts the
 //! sites — over a thousand).
 //!
 //! Rather than retype every one of those sites (and risk LP64 output), this

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { prepareRequireRuntime } from '../../../scripts/test-require-runtime.mjs';
+import { prepareRequireRuntime } from '../../../scripts/test/require_runtime.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 prepareRequireRuntime(root);

@@ -6,7 +6,7 @@
 //! deleted in its favour. Two things stop that today:
 //!
 //! 1. **The soak window.** This repository refuses any crate release younger
-//!    than `SOAK_DAYS` (`scripts/soak/constants.mts`, enforced by cargo's
+//!    than `SOAK_DAYS` (`scripts/deps/soak/constants.mts`, enforced by cargo's
 //!    `global-min-publish-age` and the `soak-gate` job). Every published
 //!    `turnloop-websocket` is inside that window, so adopting it now means an
 //!    env-var bypass — which the soak skill says is deliberately not available,

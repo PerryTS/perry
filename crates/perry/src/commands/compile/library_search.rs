@@ -1467,7 +1467,7 @@ fn instrumented_hint() -> &'static str {
     if super::optimized_libs::instrumented_variant_requested() {
         "\n- This compile sets a GC/diagnostic instrument knob (or PERRY_GC_TRACE / \
          PERRY_CHECK_CONTRACTS), so it links the instrumented archives. Build them with \
-         scripts/build_instr_runtime.sh <target-triple> from the perry workspace, or unset \
+         scripts/build/instr_runtime.sh <target-triple> from the perry workspace, or unset \
          the knob to link the default (instrument-free) archives."
     } else {
         ""

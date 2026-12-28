@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_FILES = ROOT / "tests/fixtures/programs"
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts/ci"))
 from ci_compile_smoke_shard import sources  # noqa: E402
 
 INVENTORY_FILES = {

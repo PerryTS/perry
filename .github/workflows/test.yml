@@ -2,10 +2,10 @@ name: CI
 run-name: ${{ format('CI / {0} / {1}', inputs.suite || 'scheduled', github.ref_name) }}
 
 # ---------------------------------------------------------------------------
-# ONE workflow, THREE tiers. Which jobs run is decided by `scripts/ci_plan.py`
+# ONE workflow, THREE tiers. Which jobs run is decided by `scripts/ci/ci_plan.py`
 # in the `plan` job below; every other job is `needs: plan` and gated on
 # `fromJSON(needs.plan.outputs.plan).jobs.<name>`. Read that script's docstring
-# for the policy and `python3 scripts/ci_plan.py --table` for the job x tier
+# for the policy and `python3 scripts/ci/ci_plan.py --table` for the job x tier
 # matrix. docs/src/testing/ci-tiers.md is the long-form page.
 #
 #   pr     pull_request        the required gate. Small, fast, must be green
@@ -44,7 +44,7 @@ on:
   schedule:
     # Nightly full tier at 04:00 UTC — the daily arm for the slow suites
     # (parity, compile-smoke, doc-tests, package smokes). Keep this string in
-    # lockstep with NIGHTLY_CRON in scripts/ci_plan.py: the planner maps THIS
+    # lockstep with NIGHTLY_CRON in scripts/ci/ci_plan.py: the planner maps THIS
     # cron to `full` and any other cron to `sweep`.
     - cron: '0 4 * * *'
     # Two-hourly SWEEP BACKSTOP. The push-triggered sweep coalesces in one
@@ -81,7 +81,7 @@ concurrency:
   #   docs/src/testing/ci-gate-scheduling.md before "fixing" this).
   # everything else (schedule, tags, dispatch): keyed per RUN, because a group
   #   that is constant across scheduled runs lets only the first one execute
-  #   (#7966). Enforced by scripts/gc_gate_wiring_check.py.
+  #   (#7966). Enforced by scripts/ci/gc_gate_wiring_check.py.
   group: >-
     ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number)
      || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'ci-main-sweep')
@@ -135,11 +135,11 @@ jobs:
           set -euo pipefail
           args=(--category ci --event "$EVENT_NAME" --event-path "$EVENT_PATH" --ref "$REF")
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
+            python3 scripts/ci/ci_pr_files.py "$GITHUB_REPOSITORY" "$PR_NUMBER" --expected-head "$PR_HEAD_SHA" > changed-files.txt
             args+=(--changed-files changed-files.txt)
           fi
           args+=(--suite "${SUITE:-}")
-          python3 scripts/actions_plan.py "${args[@]}"
+          python3 scripts/ci/actions_plan.py "${args[@]}"
 
   # ---------------------------------------------------------------------------
   # plan: the one job that decides what this run does. ~20 s, no toolchain.
@@ -180,8 +180,8 @@ jobs:
           fi
       - name: Self-test the planner
         run: |
-          python3 scripts/ci_plan.py --self-test
-          python3 scripts/ci_pr_files.py --self-test
+          python3 scripts/ci/ci_plan.py --self-test
+          python3 scripts/ci/ci_pr_files.py --self-test
 
       - name: List changed files (pull_request only)
         if: github.event_name == 'pull_request'
@@ -196,7 +196,7 @@ jobs:
           # the gate. It must NOT fall through to an empty list: ci_plan.py
           # treats an empty listing as `core` for the same reason, but a
           # loud failure is better than a silent full run.
-          python3 scripts/ci_pr_files.py "$REPOSITORY" "$PR_NUMBER" \
+          python3 scripts/ci/ci_pr_files.py "$REPOSITORY" "$PR_NUMBER" \
             --expected-head "$PR_HEAD_SHA" > changed-files.txt
           echo "Changed files ($(wc -l < changed-files.txt)):"
           sed 's/^/  /' changed-files.txt
@@ -221,7 +221,7 @@ jobs:
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             args+=(--tier "${TIER_INPUT:-full}")
           fi
-          python3 scripts/ci_plan.py "${args[@]}"
+          python3 scripts/ci/ci_plan.py "${args[@]}"
 
 
   # The dependency ban is independent of the build planner and Rust setup.
@@ -247,11 +247,11 @@ jobs:
           git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --depth 1 origin "$CHECKOUT_REF"
           git checkout --detach FETCH_HEAD
       - name: Prove the ban catches regressions
-        run: python3 scripts/tokio_inventory.py --self-test
+        run: python3 scripts/check/tokio_inventory.py --self-test
       - name: Prove offline rejection and mandatory CI results
         run: python3 tests/tooling/infrastructure/test_tokio_gate.py
       - name: Reject Tokio across repository dependencies and sources
-        run: python3 scripts/tokio_inventory.py --offline
+        run: python3 scripts/check/tokio_inventory.py --offline
 
   # ---------------------------------------------------------------------------
   # Lint: cargo fmt --check, no-compile audits, and a Windows type-check.
@@ -295,20 +295,20 @@ jobs:
           fi
       - name: Development debug information policy
         run: |
-          python3 scripts/check_dev_debug.py --self-test
-          python3 scripts/check_dev_debug.py
+          python3 scripts/check/check_dev_debug.py --self-test
+          python3 scripts/check/check_dev_debug.py
 
       - name: MBX and Linux linker policy
         run: |
-          python3 scripts/check_mbx_policy.py --self-test
-          python3 scripts/check_mbx_policy.py
+          python3 scripts/check/check_mbx_policy.py --self-test
+          python3 scripts/check/check_mbx_policy.py
 
       - name: Agent build storage policy tests
         run: python3 -m unittest discover -s tests/tooling/infrastructure -p test_zfs_build_storage.py -v
 
       - name: Changeset gate self-test
         if: ${{ !cancelled() }}
-        run: ./scripts/check_changeset_fragment.sh --self-test
+        run: ./scripts/check/check_changeset_fragment.sh --self-test
 
       # Released fragments are archived under changelog/vX.Y.Z/ instead of
       # being deleted, and the pending queue in changelog.d/ must stay bounded.
@@ -316,15 +316,15 @@ jobs:
       # is "files moved", which is why it sat unused for months.
       - name: Release notes folding self-test
         if: ${{ !cancelled() }}
-        run: ./scripts/cut_release_notes.sh --self-test
+        run: ./scripts/release/cut_release_notes.sh --self-test
 
       - name: Changelog archive gate self-test
         if: ${{ !cancelled() }}
-        run: python3 scripts/check_changelog_archive.py --self-test
+        run: python3 scripts/check/check_changelog_archive.py --self-test
 
       - name: Changelog archive shape and pending queue
         if: ${{ !cancelled() }}
-        run: python3 scripts/check_changelog_archive.py
+        run: python3 scripts/check/check_changelog_archive.py
 
       - name: Changelog archive behavior tests
         if: ${{ !cancelled() }}
@@ -350,7 +350,7 @@ jobs:
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'skip-changelog')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/check_changeset_fragment.sh "${{ github.repository }}" "${{ github.event.pull_request.number }}"
+        run: ./scripts/check/check_changeset_fragment.sh "${{ github.repository }}" "${{ github.event.pull_request.number }}"
 
       - name: Setup Node.js for benchmark harness tests
         uses: ./.github/actions/perry/actions/setup-node # v7
@@ -483,7 +483,7 @@ jobs:
           path: ~/.cache/cargo-xwin
           key: cargo-xwin-${{ runner.os }}-0.23.0-sdk10.0.22621
 
-      # The CI tier policy (scripts/ci_plan.py) is code; its self-test asserts
+      # The CI tier policy (scripts/ci/ci_plan.py) is code; its self-test asserts
       # the invariants CLAUDE.md cares about (gc-stress main-line reachable,
       # docs-only PRs skip the compile tier, an empty file listing is treated
       # as core, ...). The table in docs/src/testing/ci-tiers.md is generated
@@ -495,22 +495,22 @@ jobs:
       - name: CI plan policy self-test + docs table freshness
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/ci_plan.py --self-test
-          python3 scripts/ci_pr_files.py --self-test
-          python3 scripts/auto_label.py --self-test
+          python3 scripts/ci/ci_plan.py --self-test
+          python3 scripts/ci/ci_pr_files.py --self-test
+          python3 scripts/ci/auto_label.py --self-test
           python3 tests/tooling/infrastructure/test_actions_plan.py
           python3 tests/tooling/infrastructure/test_wasi_host_qualification.py
           python3 tests/tooling/infrastructure/test_component_network_peer.py
           python3 tests/tooling/infrastructure/test_delete_retired_workflow_runs.py
-          python3 scripts/check_actions_topology.py
+          python3 scripts/ci/check_actions_topology.py
           python3 tests/tooling/infrastructure/test_release_gate_runs.py
           python3 tests/tooling/infrastructure/test_release_retry.py
-          python3 scripts/ci_cargo_test_shard.py --self-test
-          python3 scripts/ci_compile_smoke_shard.py --self-test
-          python3 scripts/ci_cargo_test_shard.py --package perry \
+          python3 scripts/ci/ci_cargo_test_shard.py --self-test
+          python3 scripts/ci/ci_compile_smoke_shard.py --self-test
+          python3 scripts/ci/ci_cargo_test_shard.py --package perry \
             --total-shards "${{ fromJSON(needs.plan.outputs.plan).cargo_test_perry.total }}" \
             --validate
-          python3 scripts/ci_plan.py --table > /tmp/ci-plan-table.md
+          python3 scripts/ci/ci_plan.py --table > /tmp/ci-plan-table.md
           if ! grep -qF -- "$(head -1 /tmp/ci-plan-table.md)" docs/src/testing/ci-tiers.md; then
             echo "::error::docs/src/testing/ci-tiers.md is missing the tier table header"; exit 1
           fi
@@ -520,7 +520,7 @@ jobs:
           doc = open('docs/src/testing/ci-tiers.md').read()
           if want not in doc:
               print("::error::docs/src/testing/ci-tiers.md tier table is stale. Regenerate with:")
-              print("  python3 scripts/ci_plan.py --table   # and paste over the table")
+              print("  python3 scripts/ci/ci_plan.py --table   # and paste over the table")
               sys.exit(1)
           print("ci-tiers.md tier table matches ci_plan.py")
           PY
@@ -532,14 +532,14 @@ jobs:
       - name: Compiler-output gate liveness
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/compiler_output_step_liveness.py --self-test
-          python3 scripts/compiler_output_step_liveness.py
+          python3 scripts/ci/compiler_output_step_liveness.py --self-test
+          python3 scripts/ci/compiler_output_step_liveness.py
 
       - name: Audit workspace architecture
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/workspace_architecture.py --self-test
-          python3 scripts/workspace_architecture.py --check --print-summary
+          python3 scripts/check/workspace_architecture.py --self-test
+          python3 scripts/check/workspace_architecture.py --check --print-summary
 
       - name: Linux incident collector fixtures
         if: ${{ !cancelled() }}
@@ -561,10 +561,10 @@ jobs:
       # Allowlist + exclusions live in the script.
       - name: File size limit
         if: ${{ !cancelled() }}
-        run: ./scripts/check_file_size.sh
+        run: ./scripts/check/check_file_size.sh
       - name: Buffer layout zero-debt gate
         if: ${{ !cancelled() }}
-        run: ./scripts/check_buffer_layout.sh --self-test && ./scripts/check_buffer_layout.sh
+        run: python3 scripts/check/check_buffer_layout.py --self-test && python3 scripts/check/check_buffer_layout.py
 
       # #7846: erased TypeScript annotations and initializer-refined local
       # types are hints, not runtime proofs. Every codegen read must choose the
@@ -574,8 +574,8 @@ jobs:
       - name: Local binding type-proof audit
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/local_binding_type_audit.py --self-test
-          python3 scripts/local_binding_type_audit.py
+          python3 scripts/check/local_binding_type_audit.py --self-test
+          python3 scripts/check/local_binding_type_audit.py
 
       # Well-known binding provenance pins: every third-party binding in
       # well_known_bindings.toml must carry an [bindings.<name>.upstream]
@@ -585,25 +585,25 @@ jobs:
       # newly-soaked upstream releases as advisories.
       - name: Binding upstream pins (lock-step)
         if: ${{ !cancelled() }}
-        run: node scripts/binding_pins.mjs --check
+        run: node scripts/check/binding_pins.mjs --check
 
       # #5716: every bundled extension needs an explicit product disposition;
       # mappings, workspace members, crate directories, release enumeration,
       # and the published inventory must stay in lock-step.
       - name: Bundled binding governance
         if: ${{ !cancelled() }}
-        run: python3 scripts/binding_governance.py --check
+        run: python3 scripts/check/binding_governance.py --check
 
       # GC write-barrier store-site inventory: every raw heap-slot store in
       # perry-codegen / perry-runtime / perry-stdlib must be barriered or
       # carry a justified GC_STORE_AUDIT(...) marker (or a justified entry
-      # in scripts/gc_store_site_allowlist.txt). Catches new unbarriered
+      # in scripts/check/baselines/gc_store_site_allowlist.txt). Catches new unbarriered
       # old->young store paths before they become nondeterministic segfaults.
       - name: GC store-site inventory
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/gc_store_site_inventory.py --self-test
-          python3 scripts/gc_store_site_inventory.py
+          python3 scripts/check/gc_store_site_inventory.py --self-test
+          python3 scripts/check/gc_store_site_inventory.py
 
       # Handle-vs-pointer address classification audit: POINTER_TAG payloads
       # can be heap pointers OR small registry handles (fetch/zlib/proxy/...),
@@ -611,12 +611,12 @@ jobs:
       # dereferencing. Catches new hand-typed band literals (0x100000 etc.)
       # and new `as *const GcHeader` casts outside addr_class.rs / gc/ before
       # they become Linux-only segfaults (#1843, #4004, #4665, #4800 class).
-      # Allowlist: scripts/addr_class_allowlist.txt.
+      # Allowlist: scripts/check/baselines/addr_class_allowlist.txt.
       - name: Address-classification audit
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/addr_class_inventory.py --self-test
-          python3 scripts/addr_class_inventory.py
+          python3 scripts/check/addr_class_inventory.py --self-test
+          python3 scripts/check/addr_class_inventory.py
 
       # Reference-test audit: since honest pointers a native handle carries
       # HANDLE_TAG, not POINTER_TAG, but it is still a JS object. A
@@ -624,12 +624,12 @@ jobs:
       # equality, inspect, instanceof, structuredClone) must use
       # JSValue::is_reference(); a raw is_pointer() there sends handles into
       # the "plain number" arm (#12540). Allowlist:
-      # scripts/reference_test_allowlist.txt.
+      # scripts/check/baselines/reference_test_allowlist.txt.
       - name: Reference-test audit
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/reference_test_inventory.py --self-test
-          python3 scripts/reference_test_inventory.py
+          python3 scripts/check/reference_test_inventory.py --self-test
+          python3 scripts/check/reference_test_inventory.py
 
       # Two bindings on one turnloop completion-sink slot is a correctness bug:
       # every completion goes to whichever registered last, which reads the
@@ -641,7 +641,7 @@ jobs:
       # fail the build instead of quietly costing one binding its transport.
       - name: turnloop subsystem slot collisions
         if: ${{ !cancelled() }}
-        run: python3 scripts/subsystem_slots.py
+        run: python3 scripts/check/subsystem_slots.py
 
       # tokio was removed from the workspace (final tokio lane; turnloop is the
       # only event loop, including in tests). This fails on ANY tokio manifest
@@ -651,8 +651,8 @@ jobs:
       - name: tokio ban (no tokio in the workspace)
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/tokio_inventory.py --self-test
-          python3 scripts/tokio_inventory.py
+          python3 scripts/check/tokio_inventory.py --self-test
+          python3 scripts/check/tokio_inventory.py
 
       # String payloads live directly after StringHeader in the moving GC heap.
       # Keep new consumers on the owned-copy or rooted-reread APIs instead of
@@ -661,8 +661,8 @@ jobs:
       - name: String payload-access inventory
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/string_payload_access_inventory.py --self-test
-          python3 scripts/string_payload_access_inventory.py
+          python3 scripts/check/string_payload_access_inventory.py --self-test
+          python3 scripts/check/string_payload_access_inventory.py
 
       # A short string (<= 5 bytes) lives inline in the NaN-box under
       # SHORT_STRING_TAG with no StringHeader behind it. Masking its bits into
@@ -672,8 +672,8 @@ jobs:
       - name: SSO string-unboxing inventory
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/sso_unbox_inventory.py --self-test
-          python3 scripts/sso_unbox_inventory.py
+          python3 scripts/check/sso_unbox_inventory.py --self-test
+          python3 scripts/check/sso_unbox_inventory.py
 
       # Two reserved class ids sharing a value is silent and destructive: every
       # dispatch tower matches them in a fixed order, so the later arm becomes
@@ -689,7 +689,7 @@ jobs:
       # coverage depends on the same attention the bug depends on is not a gate.
       - name: Class-id collision audit
         if: ${{ !cancelled() }}
-        run: python3 scripts/class_id_collisions.py
+        run: python3 scripts/check/class_id_collisions.py
 
       # #8047/#8067. `ObjectHeader.object_type`, `field_count` and `keys_array`
       # are being retired in favour of the authoritative ShapeId descriptor.
@@ -707,7 +707,7 @@ jobs:
       # unconditionally on every invocation.
       - name: Object-header shape-descriptor census
         if: ${{ !cancelled() }}
-        run: python3 scripts/shape_descriptor_census.py
+        run: python3 scripts/check/shape_descriptor_census.py
 
       # #7645. The copying minor skips its eligibility preflight — the walk that
       # proves nothing reachable is pinned — whenever the young-pin latch is
@@ -721,8 +721,8 @@ jobs:
       - name: GC pin-site custody audit
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/gc_pin_sites.py --self-test
-          python3 scripts/gc_pin_sites.py
+          python3 scripts/check/gc_pin_sites.py --self-test
+          python3 scripts/check/gc_pin_sites.py
 
       # #9552. A promise handed to native code as a bare address is invisible
       # to every root scanner until its completion is queued back. The
@@ -731,8 +731,8 @@ jobs:
       - name: Cross-thread promise provenance (#9552)
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/check_cross_thread_promise_provenance.py --self-test
-          python3 scripts/check_cross_thread_promise_provenance.py
+          python3 scripts/check/check_cross_thread_promise_provenance.py --self-test
+          python3 scripts/check/check_cross_thread_promise_provenance.py
 
       # #7231. A runtime-side table holding a GC pointer IS a root, and nothing
       # static could see that class before: gc_root_dominance_check.py reads
@@ -748,8 +748,8 @@ jobs:
       - name: Runtime GC-pointer holder custody audit
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/gc_runtime_root_holders.py --self-test
-          python3 scripts/gc_runtime_root_holders.py
+          python3 scripts/check/gc_runtime_root_holders.py --self-test
+          python3 scripts/check/gc_runtime_root_holders.py
 
       # #11471. The other half of the census above: a process-global cache
       # KEYED by (or holding) a heap address is not a GC root, so that audit
@@ -761,8 +761,8 @@ jobs:
       - name: Thread-exit custody of address-keyed globals (#11471)
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/thread_exit_address_globals.py --self-test
-          python3 scripts/thread_exit_address_globals.py
+          python3 scripts/check/thread_exit_address_globals.py --self-test
+          python3 scripts/check/thread_exit_address_globals.py
 
       # #11511. The holder audit above proves a table is SCANNED, not that it
       # ever SHRINKS. The Web Fetch handle registries were `remove`d only in
@@ -775,8 +775,8 @@ jobs:
       - name: Registry lifetime audit (#11511)
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/registry_lifetime_check.py --self-test
-          python3 scripts/registry_lifetime_check.py
+          python3 scripts/check/registry_lifetime_check.py --self-test
+          python3 scripts/check/registry_lifetime_check.py
 
       # #8821. The poll-reach audit is static, build-free and sub-second, but it
       # lived ONLY in `gc-root-dominance.yml`, which is label-gated behind
@@ -797,8 +797,8 @@ jobs:
       - name: Poll-capable reach audit (GC root dominance)
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/gc_root_dominance_check.py --self-test
-          python3 scripts/gc_root_dominance_check.py --audit-poll-reach
+          python3 scripts/gc/gc_root_dominance_check.py --self-test
+          python3 scripts/gc/gc_root_dominance_check.py --audit-poll-reach
 
       # Same argument as the audit above, one layer down. `runtime_symbols`
       # recognises a MACRO-DEFINED export by item position -- column 0 -- which
@@ -824,8 +824,8 @@ jobs:
       - name: Native export collision inventory
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/native_export_collisions.py --self-test
-          python3 scripts/native_export_collisions.py
+          python3 scripts/check/native_export_collisions.py --self-test
+          python3 scripts/check/native_export_collisions.py
 
       - name: Native export collision baseline may not rise
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -834,11 +834,11 @@ jobs:
         run: |
           git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          python3 scripts/native_export_collisions.py --no-raise-vs "$BASE_SHA"
+          python3 scripts/check/native_export_collisions.py --no-raise-vs "$BASE_SHA"
 
       - name: Added comment share self-test
         if: ${{ !cancelled() }}
-        run: python3 scripts/check_comment_ratio.py --self-test
+        run: python3 scripts/check/check_comment_ratio.py --self-test
 
       - name: Added crates/ lines stay under the comment share limit
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -847,7 +847,7 @@ jobs:
         run: |
           git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          python3 scripts/check_comment_ratio.py --vs "$BASE_SHA"
+          python3 scripts/check/check_comment_ratio.py --vs "$BASE_SHA"
 
       - name: No new files in tests/fixtures/programs
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -856,11 +856,11 @@ jobs:
         run: |
           git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          python3 scripts/test_owners.py --no-new-program-vs "$BASE_SHA"
+          python3 scripts/ci/test_owners.py --no-new-program-vs "$BASE_SHA"
 
       - name: Macro-defined export item position (GC root dominance)
         if: ${{ !cancelled() }}
-        run: python3 scripts/gc_root_dominance_check.py --audit-macro-item-position
+        run: python3 scripts/gc/gc_root_dominance_check.py --audit-macro-item-position
 
       # #8530. Mutable-root scanner registries are thread-local, so guarding a
       # registration call with a process-global Once/OnceLock/AtomicBool (or a
@@ -868,8 +868,8 @@ jobs:
       - name: Thread-local GC scanner registration audit
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/check_gc_scanner_latches.py --self-test
-          python3 scripts/check_gc_scanner_latches.py
+          python3 scripts/check/check_gc_scanner_latches.py --self-test
+          python3 scripts/check/check_gc_scanner_latches.py
 
       # #8174. A side table whose KEY is a raw heap address, REKEYED in place by
       # `visit_metadata_*` (rewritten if the object moved, deliberately not
@@ -886,8 +886,8 @@ jobs:
       - name: Rekeyed side-table custody audit
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/gc_rekeyed_key_tables.py --self-test
-          python3 scripts/gc_rekeyed_key_tables.py
+          python3 scripts/check/gc_rekeyed_key_tables.py --self-test
+          python3 scripts/check/gc_rekeyed_key_tables.py
 
       # #7877. A deleted GC knob left executable CI arms that still looked
       # distinct but selected the same collector. Derive the accepted names
@@ -896,23 +896,23 @@ jobs:
       - name: GC environment-knob drift audit
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/check_gc_env_knobs.py --self-test
-          python3 scripts/check_gc_env_knobs.py
+          python3 scripts/check/check_gc_env_knobs.py --self-test
+          python3 scripts/check/check_gc_env_knobs.py
 
       # Every PERRY_* variable the code reads has its row on the page for users
       # or the page for developers, and no page names one that is gone.
       - name: Environment variable pages
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/env_variables.py --self-test
-          python3 scripts/env_variables.py --check
+          python3 scripts/check/env_variables.py --self-test
+          python3 scripts/check/env_variables.py --check
 
       # An embedded agent (`perry_embedded_agent_run_v2`) owns its cwd, env and
       # stdio through `perry_runtime::agent_state`; a direct std::env / std::io
       # standard-stream use would read or change the host process's instead.
       - name: Agent process-state audit
         if: ${{ !cancelled() }}
-        run: python3 scripts/check_agent_process_state.py
+        run: python3 scripts/check/check_agent_process_state.py
 
       # `this`-as-a-parameter lane, stage 0: every call of a JS function body
       # goes through one funnel per side (runtime `closure/body_call.rs`,
@@ -921,15 +921,15 @@ jobs:
       - name: JS body-call funnel
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/check_js_body_call_funnel.py --self-test
-          python3 scripts/check_js_body_call_funnel.py
+          python3 scripts/check/check_js_body_call_funnel.py --self-test
+          python3 scripts/check/check_js_body_call_funnel.py
 
       - name: Realm source declarations
         if: ${{ !cancelled() }}
         run: |
           python3 -m unittest discover -s tests/tooling/infrastructure/realm -p 'realm_*_tests.py'
           python3 -m unittest discover -s tests/tooling/infrastructure/realm -p 'check_no_realm_companions_tests.py'
-          python3 scripts/check_no_realm_companions.py
+          python3 scripts/check/check_no_realm_companions.py
 
       # #7982. The in-process LLVM reader's unit gate builds three tracked `.ll`
       # corpora and asserts they RAN — which proves the tests ran, not that they
@@ -938,13 +938,13 @@ jobs:
       # unit gate stayed green through three `main` failures of the end-to-end
       # arm. This asserts every IR form the reader carries a dedicated branch
       # for is present in the corpora: a form that disappears fails here, and
-      # the fix is either a refresh (scripts/refresh_llvm_inprocess_corpora.sh)
+      # the fix is either a refresh (scripts/check/refresh_llvm_inprocess_corpora.sh)
       # or deleting the now-untested branch.
       - name: llvm-inprocess corpus currency
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/check_llvm_corpus_currency.py --self-test
-          python3 scripts/check_llvm_corpus_currency.py
+          python3 scripts/check/check_llvm_corpus_currency.py --self-test
+          python3 scripts/check/check_llvm_corpus_currency.py
 
       # #9925. Both native root-dominance corpus generators scraped the
       # production statepoint pass constant from inprocess.rs, so splitting
@@ -954,8 +954,8 @@ jobs:
       - name: Statepoint pass source reader
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/read_statepoint_rewrite_passes.py --self-test
-          python3 scripts/read_statepoint_rewrite_passes.py --check
+          python3 scripts/check/read_statepoint_rewrite_passes.py --self-test
+          python3 scripts/check/read_statepoint_rewrite_passes.py --check
 
       # #7877, second round. The knob audit above covers env-var names; it says
       # nothing about the paths and numbers the same pages state. Both drifted:
@@ -968,8 +968,8 @@ jobs:
       - name: GC documentation claim audit
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/check_gc_doc_claims.py --self-test
-          python3 scripts/check_gc_doc_claims.py
+          python3 scripts/check/check_gc_doc_claims.py --self-test
+          python3 scripts/check/check_gc_doc_claims.py
 
       # #7977. The audits above ALSO run as `windows-build`'s first step, where
       # a bare `read_text()` decodes cp1252 and dies on the 15 runtime sources
@@ -985,8 +985,8 @@ jobs:
       - name: Windows-portable text I/O in the Windows-CI audits
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/check_locale_independent_io.py --self-test
-          python3 scripts/check_locale_independent_io.py
+          python3 scripts/check/check_locale_independent_io.py --self-test
+          python3 scripts/check/check_locale_independent_io.py
 
       # Code that compares a word with the string tags by itself reads a new
       # string form as "not a string", with no error. value/string_word.rs is
@@ -994,8 +994,8 @@ jobs:
       - name: String-tag tests stay in value/string_word.rs
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/check_string_tag_tests.py --self-test
-          python3 scripts/check_string_tag_tests.py
+          python3 scripts/check/check_string_tag_tests.py --self-test
+          python3 scripts/check/check_string_tag_tests.py
 
       # #7970. `gc_evacuation_liveness_assert.py` is the liveness gate for every
       # forced-evacuation arm, and it reads ONLY `[gc-copy-minor]` lines, which
@@ -1008,15 +1008,15 @@ jobs:
       # in the GC gate it serves — which is itself still red.
       - name: GC evacuation-liveness assert can say no
         if: ${{ !cancelled() }}
-        run: python3 scripts/gc_evacuation_liveness_assert.py --self-test
+        run: python3 scripts/gc/gc_evacuation_liveness_assert.py --self-test
 
       # Both checks read the same extern signatures. The wasm32 table must
       # stay current even on PRs that do not trigger the WASI workflow.
       - name: Native runtime ABI consistency
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/runtime_abi_check.py --self-test
-          python3 scripts/runtime_abi_check.py --check-wasm-abi --check-native
+          python3 scripts/check/runtime_abi_check.py --self-test
+          python3 scripts/check/runtime_abi_check.py --check-wasm-abi --check-native
 
       # Node is a correctness input (see CLAUDE.md "TypeScript Parity Status"):
       # an oracle that cannot run a gap test drops it from the gate instead of
@@ -1030,8 +1030,8 @@ jobs:
       - name: Node version consistency
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/check_node_version_consistency.py --self-test
-          python3 scripts/check_node_version_consistency.py
+          python3 scripts/check/check_node_version_consistency.py --self-test
+          python3 scripts/check/check_node_version_consistency.py
 
       # #11056. `SocketState.has_opened` is monotonic history used by
       # `socket.pending`: every real `is_open = true` transition must set it on
@@ -1041,8 +1041,8 @@ jobs:
       - name: perry-ext-net socket-open invariant
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/check_ext_net_socket_open_invariant.py --self-test
-          python3 scripts/check_ext_net_socket_open_invariant.py
+          python3 scripts/check/check_ext_net_socket_open_invariant.py --self-test
+          python3 scripts/check/check_ext_net_socket_open_invariant.py
 
       # perry-codegen does NOT depend on perry-runtime, yet it bakes the
       # collector's header layout into emitted code: the inline `new` path
@@ -1059,8 +1059,8 @@ jobs:
       - name: GC header constant consistency
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/check_gc_header_constants.py --self-test
-          python3 scripts/check_gc_header_constants.py
+          python3 scripts/check/check_gc_header_constants.py --self-test
+          python3 scripts/check/check_gc_header_constants.py
 
       # Value records VR-4a: every array-type test names the one predicate in
       # perry-abi/src/array_type.rs (`gc_type_is_array!` and friends), so the
@@ -1071,8 +1071,8 @@ jobs:
       - name: Array-type predicate lint
         if: ${{ !cancelled() }}
         run: |
-          bash scripts/check_object_header_access.sh --self-test
-          bash scripts/check_object_header_access.sh .
+          bash scripts/check/check_object_header_access.sh --self-test
+          bash scripts/check/check_object_header_access.sh .
 
       # #7341 layer 3. A RuntimeHandleScope gives an object liveness; it does
       # nothing for a raw pointer already read out of the slot. Every rooting bug
@@ -1080,22 +1080,22 @@ jobs:
       # ordering the re-read against the collection point.
       # `RuntimeHandle::across_{mut,const,nanbox}` expresses that ordering and
       # never binds the pre-call address. This counts the sites that still don't,
-      # and only lets the number fall. Baseline: scripts/raw_handle_debt_baseline.txt.
+      # and only lets the number fall. Baseline: scripts/check/baselines/raw_handle_debt_baseline.txt.
       - name: Raw-handle debt ratchet
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/raw_handle_debt.py --self-test --check
+          python3 scripts/check/raw_handle_debt.py --self-test --check
 
       # #10654. A recursive HIR Expr walker whose catch-all skips children
       # compiles unchanged when a variant is added and then misses it. Lists
       # the walkers that neither match exhaustively nor delegate to
       # perry_hir::walker; the list may only shrink.
-      # Baseline: scripts/expr_walker_catchall_baseline.txt.
+      # Baseline: scripts/check/baselines/expr_walker_catchall_baseline.txt.
       - name: Catch-all Expr walker ratchet
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/expr_walker_catchall.py --self-test
-          python3 scripts/expr_walker_catchall.py
+          python3 scripts/check/expr_walker_catchall.py --self-test
+          python3 scripts/check/expr_walker_catchall.py
 
       # #11919 L1/L3. Keep the native-handle conversion census exact and
       # monotone: id/address-keyed static tables and every production handle
@@ -1104,8 +1104,8 @@ jobs:
       - name: Native-handle ledger ratchet
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/native_handle_ledger.py --self-test
-          python3 scripts/native_handle_ledger.py
+          python3 scripts/check/native_handle_ledger.py --self-test
+          python3 scripts/check/native_handle_ledger.py
 
       # #8233. The debt ratchet above counts bare reads OUT OF a RuntimeHandle --
       # debt in code that ALREADY adopted the rooting API. Code that never roots
@@ -1115,12 +1115,12 @@ jobs:
       # intervening call that can allocate or run JS -- over perry-stdlib and
       # perry-ext-*, which sit outside that denominator entirely. Ratchet, not a
       # zero target: it fails only on an INCREASE over
-      # scripts/unrooted_local_shape_baseline.json.
+      # scripts/check/baselines/unrooted_local_shape_baseline.json.
       - name: Unrooted-local shape ratchet
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/unrooted_local_shape.py --self-test
-          python3 scripts/unrooted_local_shape.py --check
+          python3 scripts/check/unrooted_local_shape.py --self-test
+          python3 scripts/check/unrooted_local_shape.py --check
 
       # The checked-out baseline above is controlled by the same diff it
       # measures. Compare its recorded ceilings with the merge base too, so a
@@ -1132,7 +1132,7 @@ jobs:
         run: |
           git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          python3 scripts/unrooted_local_shape.py --no-raise-vs "$BASE_SHA"
+          python3 scripts/check/unrooted_local_shape.py --no-raise-vs "$BASE_SHA"
 
       # #7659: the raw-handle check above compares the count against a baseline
       # the SAME DIFF is free to move -- add bare reads, raise the recorded
@@ -1152,7 +1152,7 @@ jobs:
         run: |
           git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          python3 scripts/raw_handle_debt.py --no-raise-vs "$BASE_SHA"
+          python3 scripts/check/raw_handle_debt.py --no-raise-vs "$BASE_SHA"
 
       - name: Catch-all Expr walker baseline may not rise vs. merge base
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -1161,7 +1161,7 @@ jobs:
         run: |
           git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          python3 scripts/expr_walker_catchall.py --no-raise-vs "$BASE_SHA"
+          python3 scripts/check/expr_walker_catchall.py --no-raise-vs "$BASE_SHA"
 
       # The checked-out native-handle ledger is controlled by the same diff it
       # measures. Compare it with the PR base too, so recording new tables or
@@ -1173,7 +1173,7 @@ jobs:
         run: |
           git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          python3 scripts/native_handle_ledger.py --no-raise-vs "$BASE_SHA"
+          python3 scripts/check/native_handle_ledger.py --no-raise-vs "$BASE_SHA"
 
       # Moving-GC gate wiring. The GC gates are the ones this repo has most
       # often found unable to fail (CLAUDE.md's four hazards), and every miss so
@@ -1191,8 +1191,8 @@ jobs:
       - name: Moving-GC gate wiring
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/gc_gate_wiring_check.py --self-test
-          python3 scripts/gc_gate_wiring_check.py
+          python3 scripts/ci/gc_gate_wiring_check.py --self-test
+          python3 scripts/ci/gc_gate_wiring_check.py
 
       # The other half of the same hazard (#7255). `gc_gate_wiring_check.py`
       # asserts the matrix JOB can run; this asserts the matrix ARMS can fail.
@@ -1206,11 +1206,11 @@ jobs:
       - name: GC matrix liveness gate
         if: ${{ !cancelled() }}
         run: |
-          ./scripts/gc_repsel_matrix.sh --self-test-liveness-parser
-          ./scripts/gc_repsel_matrix.sh --self-test-fixture-env
-          python3 scripts/gc_repsel_matrix_merge.py --self-test
-          python3 scripts/gc_matrix_liveness_check.py --self-test
-          python3 scripts/gc_matrix_liveness_check.py --check-registry
+          ./scripts/gc/gc_repsel_matrix.sh --self-test-liveness-parser
+          ./scripts/gc/gc_repsel_matrix.sh --self-test-fixture-env
+          python3 scripts/gc/gc_repsel_matrix_merge.py --self-test
+          python3 scripts/gc/gc_matrix_liveness_check.py --self-test
+          python3 scripts/gc/gc_matrix_liveness_check.py --check-registry
 
       # Dark-test gate. Some of this repo's suites are driven by an explicit
       # registry rather than a glob, and a test file added without its registry
@@ -1246,8 +1246,8 @@ jobs:
       - name: Test registration (dark tests)
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/check_test_registration.py --self-test
-          python3 scripts/check_test_registration.py
+          python3 scripts/check/check_test_registration.py --self-test
+          python3 scripts/check/check_test_registration.py
 
       - name: Coverage classifier regression tests
         if: ${{ !cancelled() }}
@@ -1273,8 +1273,8 @@ jobs:
       - name: Per-test global sinks
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/global_sink_isolation.py --self-test
-          python3 scripts/global_sink_isolation.py
+          python3 scripts/check/global_sink_isolation.py --self-test
+          python3 scripts/check/global_sink_isolation.py
 
       # #10980/#11025: Cargo.lock is a shipping input, and a regenerated lock
       # can lower one consumer's resolved dependency while a newer version of
@@ -1282,7 +1282,7 @@ jobs:
       # proof independent from unrelated lint steps so it always reports.
       - name: Lockfile downgrade detector self-test
         if: ${{ !cancelled() }}
-        run: python3 scripts/lock_no_downgrade.py --self-test
+        run: python3 scripts/check/lock_no_downgrade.py --self-test
 
       # actions/checkout checks out the synthetic merge commit for a
       # pull_request event. Comparing that tree with the event's base SHA asks
@@ -1296,7 +1296,7 @@ jobs:
         run: |
           git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          python3 scripts/lock_no_downgrade.py --vs "$BASE_SHA"
+          python3 scripts/check/lock_no_downgrade.py --vs "$BASE_SHA"
 
       # #10944's asserted-global ratchet, merge-base half. The gate above
       # fails on a NEW bare process-global that a test asserts on; this
@@ -1311,7 +1311,7 @@ jobs:
         run: |
           git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
             || git fetch --no-tags --depth=1 origin "$BASE_SHA"
-          python3 scripts/global_sink_isolation.py --asserted-no-raise-vs "$BASE_SHA"
+          python3 scripts/check/global_sink_isolation.py --asserted-no-raise-vs "$BASE_SHA"
 
   # ---------------------------------------------------------------------------
   # check: clippy (both scopes) + API-docs drift, in ONE job. Was three jobs
@@ -1370,7 +1370,7 @@ jobs:
       - name: Lean dependency boundaries and helper compatibility
         if: ${{ !cancelled() }}
         run: |
-          python3 scripts/check_lean_dependencies.py
+          python3 scripts/check/check_lean_dependencies.py
           cargo test --locked -p perry-base64 -p perry-hex --all-features
           # The moved perry-uuid inline tests run through perry-stdlib's crypto
           # feature; fail if the filter matched nothing.
@@ -1416,7 +1416,7 @@ jobs:
         run: |
           cargo check --locked -p perry-runtime --lib
           realm=$(find target/debug/build -path '*perry-runtime*/out/realm-v1.json' -printf '%T@ %p\n' | sort -rn | head -n 1 | cut -d' ' -f2-)
-          python3 scripts/wpfacts_realm_declared_keys.py --check "$realm"
+          python3 scripts/check/wpfacts_realm_declared_keys.py --check "$realm"
 
   clippy:
     needs: plan
@@ -1462,7 +1462,7 @@ jobs:
       - name: Clippy (host-compatible)
         if: ${{ !cancelled() }}
         run: |
-          mapfile -t excluded < <(python3 scripts/workspace_architecture.py \
+          mapfile -t excluded < <(python3 scripts/check/workspace_architecture.py \
             --print-excluded-scope host-compatible)
           cargo_args=(--workspace)
           for package in "${excluded[@]}"; do
@@ -1472,7 +1472,7 @@ jobs:
 
       - name: Auto-optimize pruned feature builds
         if: ${{ !cancelled() }}
-        run: ./scripts/check_auto_optimize_features.sh
+        run: ./scripts/check/check_auto_optimize_features.sh
 
   # ---------------------------------------------------------------------------
   # rustc warnings gate
@@ -1542,7 +1542,7 @@ jobs:
       - name: rustc warnings (host-compatible, all targets)
         if: ${{ !cancelled() }}
         run: |
-          mapfile -t excluded < <(python3 scripts/workspace_architecture.py \
+          mapfile -t excluded < <(python3 scripts/check/workspace_architecture.py \
             --print-excluded-scope host-compatible)
           cargo_args=(--workspace --all-targets)
           for package in "${excluded[@]}"; do
@@ -1684,14 +1684,14 @@ jobs:
           # `perry` edge for runtime-linked stdlib/ext archives) instead of the
           # whole workspace (~90 min). Release tags, the nightly cron, and
           # workflow_dispatch run the FULL workspace as the safety net. See
-          # scripts/ci_test_scope.py for the rules.
+          # scripts/ci/ci_test_scope.py for the rules.
           if [ "${{ fromJSON(needs.plan.outputs.plan).cargo_test_scope }}" = "pr" ]; then
-            changed_files="$(python3 scripts/ci_pr_files.py "$REPOSITORY" "$PR_NUMBER" \
+            changed_files="$(python3 scripts/ci/ci_pr_files.py "$REPOSITORY" "$PR_NUMBER" \
               --expected-head "$PR_HEAD_SHA")"
             echo "Changed files in PR:"; printf '%s\n' "$changed_files"
-            scope="$(printf '%s\n' "$changed_files" | python3 scripts/ci_test_scope.py --shard "${{ matrix.shard }}")"
+            scope="$(printf '%s\n' "$changed_files" | python3 scripts/ci/ci_test_scope.py --shard "${{ matrix.shard }}")"
           else
-            scope="$(python3 scripts/ci_test_scope.py --full </dev/null)"
+            scope="$(python3 scripts/ci/ci_test_scope.py --full </dev/null)"
           fi
           echo "Packages in test scope:"; printf '%s\n' "$scope"
           if [ -z "$scope" ]; then
@@ -1715,7 +1715,7 @@ jobs:
             failed=()
             if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
               # The full unit/integration/doc test inventory.
-              python3 scripts/runtime_test_batches.py || failed+=("perry-runtime (dev)")
+              python3 scripts/ci/runtime_test_batches.py || failed+=("perry-runtime (dev)")
               # The batches above are the dev profile. Release builds drop the
               # debug-only GC instruments and change inlining, so a unit test
               # can pass in dev and fail in release (59 did, unseen for weeks).
@@ -1806,11 +1806,11 @@ jobs:
             # lib test binary would link the runtime for zero tests).
             # perry-runtime first; it is a lib-only crate, so filter to --lib.
             if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
-              python3 scripts/runtime_test_batches.py --lib
+              python3 scripts/ci/runtime_test_batches.py --lib
             fi
             export CARGO_BUILD_JOBS=1
             rest="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' \
-              | python3 scripts/ci_test_scope.py --with-tests --targets)"
+              | python3 scripts/ci/ci_test_scope.py --with-tests --targets)"
             echo "Crates with unit tests in scope:"; printf '%s\n' "$rest"
             failed=()
             while read -r package targets; do
@@ -1945,7 +1945,7 @@ jobs:
 
           node --test tests/tooling/infrastructure/test-require-runtime.test.mjs
           mapfile -t test_targets < <(
-            python3 scripts/ci_cargo_test_shard.py --package perry \
+            python3 scripts/ci/ci_cargo_test_shard.py --package perry \
               --shard "$SHARD" --total-shards "$TOTAL_SHARDS"
           )
           if [ "${#test_targets[@]}" -eq 0 ]; then
@@ -1965,7 +1965,7 @@ jobs:
             cargo build-perry --release
             scripts/gc_call_effects/sidecars.sh target/release
             # This shard can also contain GC fixtures that select instruments.
-            scripts/build_instr_runtime.sh
+            scripts/build/instr_runtime.sh
             export PERRY_TEST_RUNTIME_PREBUILT=1
           else
             # Fixtures that compile `net`/`http`/`ws`/`zlib` link the prebuilt
@@ -1975,7 +1975,7 @@ jobs:
             scripts/gc_call_effects/sidecars.sh target/release
             # Fixtures that set a GC/diagnostic instrument knob while compiling
             # link the instrumented archives (runtime and stdlib only here).
-            PERRY_INSTR_PACKAGES=runtime scripts/build_instr_runtime.sh
+            PERRY_INSTR_PACKAGES=runtime scripts/build/instr_runtime.sh
           fi
           export PERRY_RUNTIME_DIR="$PWD/target/release"
           export CARGO_BUILD_JOBS=1
@@ -2004,7 +2004,7 @@ jobs:
   #   changed `crates/<pkg>/tests/<suite>.rs`  ->  cargo test -p <pkg> --test <suite>
   #
   # (plus suite module dirs and `common/` helper dirs — see
-  # scripts/ci_e2e_scope.py — diff-named suites capped at 12; the perry-codegen
+  # scripts/ci/ci_e2e_scope.py — diff-named suites capped at 12; the perry-codegen
   # source map added in #7708 is uncapped and in-process).
   #
   # Cost: PRs that touch no integration suite — the large majority — finish in
@@ -2065,14 +2065,14 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          python3 scripts/ci_e2e_scope.py --self-test
-          changed_files="$(python3 scripts/ci_pr_files.py "$REPOSITORY" "$PR_NUMBER" \
+          python3 scripts/ci/ci_e2e_scope.py --self-test
+          changed_files="$(python3 scripts/ci/ci_pr_files.py "$REPOSITORY" "$PR_NUMBER" \
             --expected-head "$PR_HEAD_SHA")"
-          suites="$(printf '%s\n' "$changed_files" | python3 scripts/ci_e2e_scope.py)"
+          suites="$(printf '%s\n' "$changed_files" | python3 scripts/ci/ci_e2e_scope.py)"
           # #7708/#8266: selected suites skip held-out tests, while a separate
           # scope-independent step below asserts every held-out test still
           # fails on every core PR.
-          exclusions="$(python3 scripts/ci_e2e_scope.py --exclusions)"
+          exclusions="$(python3 scripts/ci/ci_e2e_scope.py --exclusions)"
           {
             echo 'exclusions<<PERRY_EOF'
             printf '%s\n' "$exclusions"
@@ -2173,7 +2173,7 @@ jobs:
               fi
             done <<< "$SUITES"
             if [ "$needs_instr" = 1 ]; then
-              PERRY_INSTR_PACKAGES=runtime scripts/build_instr_runtime.sh
+              PERRY_INSTR_PACKAGES=runtime scripts/build/instr_runtime.sh
             fi
             export PERRY_RUNTIME_DIR="$PWD/target/release"
           fi
@@ -2237,7 +2237,7 @@ jobs:
             out="$(timeout 300 cargo test -p "$xpkg" --test "$xsuite" -- --exact "$xtest" 2>&1 || true)"
             printf '%s\n' "$out"
             if ! printf '%s\n' "$out" | grep -q '1 failed'; then
-              echo "::error::$xpkg::$xsuite::$xtest is listed in SUITE_EXCLUSIONS but did not fail (it passed, or no test matched that name). Delete its entry from SUITE_EXCLUSIONS in scripts/ci_e2e_scope.py and let the suite run it."
+              echo "::error::$xpkg::$xsuite::$xtest is listed in SUITE_EXCLUSIONS but did not fail (it passed, or no test matched that name). Delete its entry from SUITE_EXCLUSIONS in scripts/ci/ci_e2e_scope.py and let the suite run it."
               status=1
             fi
             echo "::endgroup::"
@@ -2301,19 +2301,19 @@ jobs:
           # #7977 belt-and-braces. These scripts read Rust sources that contain
           # bytes cp1252 has no mapping for; the ACTUAL fix is an explicit
           # `encoding="utf-8"` at every call site, enforced on Linux by
-          # `scripts/check_locale_independent_io.py` in `lint`. This makes a
+          # `scripts/check/check_locale_independent_io.py` in `lint`. This makes a
           # future miss in a script that gate does not yet cover degrade to
           # "works anyway" instead of taking the whole job — and with it the
           # only Windows run of the perry-runtime unit tests — down at step one.
           PYTHONUTF8: "1"
         run: |
           set -euo pipefail
-          python scripts/gc_runtime_root_holders.py --self-test
-          python scripts/gc_runtime_root_holders.py
-          python scripts/check_gc_doc_claims.py --self-test
-          python scripts/check_gc_doc_claims.py
-          python scripts/check_thread_locals.py --self-test
-          python scripts/check_thread_locals.py
+          python scripts/check/gc_runtime_root_holders.py --self-test
+          python scripts/check/gc_runtime_root_holders.py
+          python scripts/check/check_gc_doc_claims.py --self-test
+          python scripts/check/check_gc_doc_claims.py
+          python scripts/check/check_thread_locals.py --self-test
+          python scripts/check/check_thread_locals.py
           python -m unittest discover -s tests/tooling/infrastructure -p 'test*gc_ratchet.py' -v
           python benchmarks/gc_ratchet/gc_ratchet.py validate --scope structural
 
@@ -2336,7 +2336,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          OPENSSL_SRC_PERL=$(bash scripts/windows_openssl_perl.sh)
+          OPENSSL_SRC_PERL=$(bash scripts/build/windows_openssl_perl.sh)
           export OPENSSL_SRC_PERL
           echo "OPENSSL_SRC_PERL=$OPENSSL_SRC_PERL"
           printf 'OPENSSL_SRC_PERL=%s\n' "$OPENSSL_SRC_PERL" >> "$GITHUB_ENV"
@@ -2355,10 +2355,10 @@ jobs:
       # dev-profile build of a ~340k-line crate.
       - name: perry-runtime unit tests (single-threaded, #7356)
         shell: bash
-        run: RUST_TEST_THREADS=1 python3 scripts/runtime_test_batches.py --profile dev --lib
+        run: RUST_TEST_THREADS=1 python3 scripts/ci/runtime_test_batches.py --profile dev --lib
 
       - name: Windows runtime regressions against pinned Node
-        run: python scripts/run_windows_runtime_regressions.py
+        run: python scripts/test/run_windows_runtime_regressions.py
 
       # One deterministic case: parity.py's `.exe`/`.lib` discovery, native TEMP
       # paths, compilation, execution and Node/Perry comparison on Windows.
@@ -2537,14 +2537,14 @@ jobs:
   # This is the only CI execution of the requires=move allocation-point arms
   # over the representation corpus. PRs run the high-signal subset; sweep and
   # full tiers run every arm. The final job id remains `gc-stress`, a blocking
-  # input to the tier fan-in; scripts/gc_gate_wiring_check.py asserts it stays
+  # input to the tier fan-in; scripts/ci/gc_gate_wiring_check.py asserts it stays
   # main-line reachable and able to fail (#7194).
   #
   # The legacy write-barrier corruption-window hunts remain in the final job as
   # an informational continue-on-error step. Only that nondeterministic step is
   # soft; matrix coverage, parity, liveness, and the GC instrument smoke gate.
   # Stable round-robin slices of the gc/ and representation/ folders. Full/sweep
-  # tiers use four shards; the PR subset uses one (scripts/ci_plan.py). Every
+  # tiers use four shards; the PR subset uses one (scripts/ci/ci_plan.py). Every
   # shard still runs every selected arm, so the complete cross-product remains
   # covered. fail-fast:false preserves evidence from all shards after a red.
   gc-stress-shard:
@@ -2638,7 +2638,7 @@ jobs:
         run: |
           set -euo pipefail
           timeout --signal=TERM --kill-after=1m 75m \
-            ./scripts/gc_repsel_matrix.sh \
+            ./scripts/gc/gc_repsel_matrix.sh \
               --no-build \
               --arms "$MODE" \
               --shard "$SHARD/$TOTAL" \
@@ -2695,8 +2695,8 @@ jobs:
           MODE: ${{ fromJSON(needs.plan.outputs.plan).gc_stress.mode }}
         run: |
           set -euo pipefail
-          python3 scripts/gc_repsel_matrix_merge.py --self-test
-          python3 scripts/gc_repsel_matrix_merge.py \
+          python3 scripts/gc/gc_repsel_matrix_merge.py --self-test
+          python3 scripts/gc/gc_repsel_matrix_merge.py \
             --expect "$EXPECT" \
             --mode "$MODE" \
             --output gc-repsel-matrix.json \
@@ -2746,7 +2746,7 @@ jobs:
       # gc_instrument_smoke asserts both the default-inert and stressed-live
       # sides of the from-space/schedule instruments.
       - name: GC rooting-bug instruments (inert-when-off, live-when-on)
-        run: ./scripts/gc_instrument_smoke.sh target/release/perry
+        run: ./scripts/gc/gc_instrument_smoke.sh target/release/perry
 
       - name: Run GC write-barrier stress tests
         # Informational: these are ~200s nondeterministic corruption-window
@@ -2835,7 +2835,7 @@ jobs:
           # The traced gates and typed-feedback evidence select _instr archives
           # before codegen, including when auto-optimization is requested.
           # This script writes GC-effects sidecars for both runtime variants.
-          PERRY_INSTR_PACKAGES=runtime scripts/build_instr_runtime.sh "" dev
+          PERRY_INSTR_PACKAGES=runtime scripts/build/instr_runtime.sh "" dev
 
       # #8855: these are independent subjects. A red subject must fail the job,
       # but it must not hide every subject below it. `!cancelled()` bypasses the
@@ -2863,7 +2863,7 @@ jobs:
             test -s "target/debug/libperry_stdlib${variant}.a"
           done
           verify_variant() {
-            python3 scripts/compiler_output_regression.py capture \
+            python3 scripts/test/compiler_output_regression.py capture \
               --perry target/debug/perry \
               --workload "$1" \
               --benchmark-mode smoke \
@@ -2881,7 +2881,7 @@ jobs:
       - name: Gate native-region proof compiler output
         if: ${{ !cancelled() && steps.compiler_output_build.outcome == 'success' }}
         run: |
-          python3 scripts/compiler_output_regression.py suite \
+          python3 scripts/test/compiler_output_regression.py suite \
             --suite native-region-proof \
             --perry target/debug/perry \
             --benchmark-mode smoke \
@@ -2893,7 +2893,7 @@ jobs:
       - name: Gate native-ABI proof compiler output
         if: ${{ !cancelled() && steps.compiler_output_build.outcome == 'success' }}
         run: |
-          python3 scripts/compiler_output_regression.py suite \
+          python3 scripts/test/compiler_output_regression.py suite \
             --suite native-abi-proof \
             --perry target/debug/perry \
             --benchmark-mode smoke \
@@ -2911,7 +2911,7 @@ jobs:
       - name: Gate positive vectorization compiler output
         if: ${{ !cancelled() && steps.compiler_output_build.outcome == 'success' }}
         run: |
-          python3 scripts/compiler_output_regression.py capture \
+          python3 scripts/test/compiler_output_regression.py capture \
             --perry target/debug/perry \
             --workload vectorized_buffer_transform \
             --benchmark-mode smoke \
@@ -2923,7 +2923,7 @@ jobs:
       - name: Gate HIR fact rewrite compiler output
         if: ${{ !cancelled() && steps.compiler_output_build.outcome == 'success' }}
         run: |
-          python3 scripts/compiler_output_regression.py capture \
+          python3 scripts/test/compiler_output_regression.py capture \
             --perry target/debug/perry \
             --workload hir_fact_rewrite \
             --benchmark-mode smoke \
@@ -2935,7 +2935,7 @@ jobs:
       - name: Gate FP contraction compiler output
         if: ${{ !cancelled() && steps.compiler_output_build.outcome == 'success' }}
         run: |
-          python3 scripts/compiler_output_regression.py capture \
+          python3 scripts/test/compiler_output_regression.py capture \
             --perry target/debug/perry \
             --workload fma_contract \
             --benchmark-mode smoke \
@@ -2950,7 +2950,7 @@ jobs:
       - name: Gate fast-math no-contraction compiler output
         if: ${{ !cancelled() && steps.compiler_output_build.outcome == 'success' }}
         run: |
-          python3 scripts/compiler_output_regression.py capture \
+          python3 scripts/test/compiler_output_regression.py capture \
             --perry target/debug/perry \
             --workload fma_contract \
             --benchmark-mode smoke \
@@ -2996,7 +2996,7 @@ jobs:
   # floors alone would not be enough, because the honest floor for
   # `Ptr<Shape>` on real code is zero today and a zero floor can never go red.
   # The corpus therefore includes hand-written liveness fixtures whose
-  # minimums live in `scripts/compiler_output_harness/repsel_census.py`, NOT in
+  # minimums live in `scripts/test/compiler_output_harness/repsel_census.py`, NOT in
   # the regenerable baseline, plus a corpus-wide assertion that no census key
   # reads zero everywhere. Verified by sabotage in both directions: each of
   # PERRY_PTR_SHAPE_LOCALS / PERRY_PTR_NUMARRAY_LOCALS /
@@ -3054,10 +3054,10 @@ jobs:
       # from a pass, the compile-based run below is not worth the minutes.
       - name: Census verdict self-test
         run: |
-          python3 scripts/compiler_output_regression.py census-self-test
-          python3 scripts/compiler_output_regression.py census-knob-isolation-self-test
-          python3 scripts/compiler_output_regression.py census-determinism-self-test
-          python3 scripts/compiler_output_regression.py census-temp-hygiene-self-test
+          python3 scripts/test/compiler_output_regression.py census-self-test
+          python3 scripts/test/compiler_output_regression.py census-knob-isolation-self-test
+          python3 scripts/test/compiler_output_regression.py census-determinism-self-test
+          python3 scripts/test/compiler_output_regression.py census-temp-hygiene-self-test
           python3 -m unittest tests.tooling.infrastructure.test_repsel_census
 
       - name: Build compiler
@@ -3070,7 +3070,7 @@ jobs:
       # Linux, so it is the host that can actually observe a relapse.
       - name: Emission determinism
         run: |
-          python3 scripts/compiler_output_regression.py census-determinism \
+          python3 scripts/test/compiler_output_regression.py census-determinism \
             --perry target/debug/perry \
             --repeat 2 \
             --jobs 4
@@ -3085,14 +3085,14 @@ jobs:
       # IR reuses the identical name.
       - name: Temp-directory hygiene
         run: |
-          python3 scripts/compiler_output_regression.py census-temp-hygiene \
+          python3 scripts/test/compiler_output_regression.py census-temp-hygiene \
             --perry target/debug/perry \
             --repeat 2 \
             --jobs 4
 
       - name: Promotion census
         run: |
-          python3 scripts/compiler_output_regression.py census \
+          python3 scripts/test/compiler_output_regression.py census \
             --perry target/debug/perry \
             --keep-reports target/repsel-census/reports \
             --gate
@@ -3104,7 +3104,7 @@ jobs:
       - name: Sabotage check (the gate must be able to fail)
         run: |
           set +e
-          out="$(python3 scripts/compiler_output_regression.py census \
+          out="$(python3 scripts/test/compiler_output_regression.py census \
             --perry target/debug/perry \
             --env PERRY_PTR_SHAPE_LOCALS=0 \
             --gate 2>&1)"
@@ -3244,7 +3244,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # gap-suite: the program cases of the folders the plan selects, sharded, in fast
-  # mode in every tier (scripts/ci_plan.py GAP_FOLDERS). The `gate` fan-in below is
+  # mode in every tier (scripts/ci/ci_plan.py GAP_FOLDERS). The `gate` fan-in below is
   # what branch protection requires; a single shard's red bubbles up through it.
   # Auto-optimize coverage of the same cases is the full tier's `parity` job.
   # ---------------------------------------------------------------------------
@@ -3294,7 +3294,7 @@ jobs:
         # command. cu=16 miscompiles the release runtime.
         run: |
           cargo build-perry --release
-          PERRY_CTEVAL_SIDECARS=0 scripts/build_cteval_runtime.sh
+          PERRY_CTEVAL_SIDECARS=0 scripts/build/cteval_runtime.sh
           scripts/gc_call_effects/sidecars.sh target/release
 
       # The Linux held-value audit checks the archive against the realm
@@ -3367,7 +3367,7 @@ jobs:
             . -> target-instr
 
       - name: Build the instrumented runtime archives
-        run: scripts/build_instr_runtime.sh
+        run: scripts/build/instr_runtime.sh
 
       - name: Upload the instrumented build
         uses: ./.github/actions/perry/actions/upload-artifact # v7
@@ -3560,17 +3560,17 @@ jobs:
           PERRY_GC_EFFECTS_SIDECAR="$PWD/target/release/libperry_runtime.a.gc-effects" \
             cargo test -p perry-gc-effects --test workspace_sidecar -- --ignored
       - name: std without its symbolizer (runtime archives)
-        run: scripts/check_std_symbolizer.sh target/release/libperry_runtime.a target/release/libperry_stdlib.a
+        run: scripts/release/check_std_symbolizer.sh target/release/libperry_runtime.a target/release/libperry_stdlib.a
       # The runtime's default hot-text order (link/hot_text_order.txt) names
       # runtime functions; a renamed core-tier function silently drops out of
       # the hot run and costs peak RSS, not correctness. The names half reads
       # only these archives (nm, a few seconds); the callgrind coverage half
       # runs in the full tier's binary-size job.
       - name: Hot-text order names (runtime archives)
-        run: python3 scripts/hot_text_order.py check --names-only --runtime-dir target/release
+        run: python3 scripts/build/hot_text_order.py check --names-only --runtime-dir target/release
       # The same for the default hot-data order (link/hot_data_order.txt).
       - name: Hot-data order names (runtime archives)
-        run: python3 scripts/hot_data_order.py check --names-only --runtime-dir target/release
+        run: python3 scripts/build/hot_data_order.py check --names-only --runtime-dir target/release
 
   # Both legs analyze native archives. Vendored OpenSSL requires nmake
   # and the MSVC toolchain when targeting Windows.
@@ -3630,7 +3630,7 @@ jobs:
           libdir=target/release
           runtime=libperry_runtime.a
           if [[ "${{ matrix.target }}" == windows-x86_64 ]]; then
-            OPENSSL_SRC_PERL=$(bash scripts/windows_openssl_perl.sh)
+            OPENSSL_SRC_PERL=$(bash scripts/build/windows_openssl_perl.sh)
             export OPENSSL_SRC_PERL
             runtime=perry_runtime.lib
           fi
@@ -3638,9 +3638,9 @@ jobs:
           scripts/gc_call_effects/sidecars.sh "$libdir"
           PERRY_GC_EFFECTS_SIDECAR="$PWD/$libdir/$runtime.gc-effects" \
             cargo test -p perry-gc-effects --test workspace_sidecar -- --ignored
-          scripts/check_std_symbolizer.sh "$libdir/$runtime" "$libdir/${runtime/runtime/stdlib}"
+          scripts/release/check_std_symbolizer.sh "$libdir/$runtime" "$libdir/${runtime/runtime/stdlib}"
 
-  # parity-scoped: the program cases this PR's diff owns (scripts/test_owners.py),
+  # parity-scoped: the program cases this PR's diff owns (scripts/ci/test_owners.py),
   # in auto mode against tests/parity/snapshots/linux-auto/. PR tier only.
   parity-scoped:
     needs: [plan, gap-suite-build, gap-suite-build-instr]
@@ -3681,9 +3681,9 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          python3 scripts/test_owners.py --self-test
-          selectors="$(python3 scripts/ci_pr_files.py "$REPOSITORY" "$PR_NUMBER" \
-            --expected-head "$PR_HEAD_SHA" | python3 scripts/test_owners.py)"
+          python3 scripts/ci/test_owners.py --self-test
+          selectors="$(python3 scripts/ci/ci_pr_files.py "$REPOSITORY" "$PR_NUMBER" \
+            --expected-head "$PR_HEAD_SHA" | python3 scripts/ci/test_owners.py)"
           printf '%s\n' "${selectors:-(none)}"
           { echo 'selectors<<PERRY_EOF'; printf '%s\n' "$selectors"; echo 'PERRY_EOF'; } >> "$GITHUB_OUTPUT"
           # A job-only retry can outlive the one-day artifacts. Never mix a
@@ -3720,7 +3720,7 @@ jobs:
         run: |
           cargo build-perry --release
           # Staging the instrumented archives generates sidecars for both variants.
-          PERRY_INSTR_BUILD_ONLY=0 scripts/build_instr_runtime.sh
+          PERRY_INSTR_BUILD_ONLY=0 scripts/build/instr_runtime.sh
       - name: Download the shared fast-mode build
         if: steps.scope.outputs.build_source == 'artifact'
         uses: ./.github/actions/perry/actions/download-artifact # v8
@@ -3770,7 +3770,7 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.plan).parity.shards }}
     runs-on: ubuntu-latest
     # A hang backstop, not a performance budget (see PARITY_SHARDS in
-    # scripts/ci_plan.py); a cancelled shard fails full-suite-gate.
+    # scripts/ci/ci_plan.py); a cancelled shard fails full-suite-gate.
     timeout-minutes: 300
     steps:
       - name: Checkout repository (inline git)
@@ -3912,7 +3912,7 @@ jobs:
         run: chmod +x target/release/perry
       - name: Run Test262 subset (shard ${{ matrix.shard }}/${{ fromJSON(needs.plan.outputs.plan).test262.total }})
         run: >-
-          python3 scripts/test262_subset.py --full-corpus --quiet --jobs "$(nproc)"
+          python3 scripts/test/test262_subset.py --full-corpus --quiet --jobs "$(nproc)"
           --shard ${{ matrix.shard }}/${{ fromJSON(needs.plan.outputs.plan).test262.total }}
           --report test262-shard.json
       - name: Upload shard report
@@ -3966,7 +3966,7 @@ jobs:
           set -euo pipefail
           python3 tests/tooling/compat/test_test262_ratchet.py
           python3 tests/tooling/compat/test_test262_subset_full_corpus.py
-          python3 scripts/test262_ratchet.py --expect "$EXPECT" test262-shards/*/test262-shard.json
+          python3 scripts/test/test262_ratchet.py --expect "$EXPECT" test262-shards/*/test262-shard.json
 
   # ---------------------------------------------------------------------------
   # Compile smoke test (all top-level test files must compile)
@@ -4059,11 +4059,11 @@ jobs:
       - name: Issue #945 scalar method IR guard
         run: |
           PERRY_BIN="$PWD/target/release/perry" \
-          scripts/run_issue_945_scalar_method_ir_guard.sh
+          scripts/test/run_scalar_method_ir_guard.sh
 
       - name: Compiler scripts
         if: matrix.shard == 1
-        run: PERRY_BIN=target/release/perry scripts/run_compiler_scripts.sh
+        run: PERRY_BIN=target/release/perry scripts/test/run_compiler_scripts.sh
 
       - name: Setup Node.js for compile-smoke npm fixtures
         uses: ./.github/actions/perry/actions/setup-node # v7
@@ -4242,7 +4242,7 @@ jobs:
           # as a belt-and-suspenders safety net for any remaining race
           # corner the lock doesn't catch.
           NJOBS="${PERRY_SMOKE_JOBS:-6}"
-          python3 scripts/ci_compile_smoke_shard.py --shard '${{ matrix.shard }}/4' \
+          python3 scripts/ci/ci_compile_smoke_shard.py --shard '${{ matrix.shard }}/4' \
             | xargs -0 -r -P "$NJOBS" -I{} bash -c 'compile_one "$@"' _ {}
 
           # Count markers via shopt nullglob + bash array length. Pre-fix
@@ -4295,7 +4295,7 @@ jobs:
       # rejected. The runtime thread_primitives.ts example is covered by
       # the doc-tests job below.
       - name: Thread-primitive compile-error tests
-        run: ./scripts/run_thread_tests.sh
+        run: ./scripts/test/run_thread_tests.sh
 
       # perry/ui styling-matrix CI gate (Phase A of issue #185): verifies
       # crates/perry-ui/src/styling_matrix.rs is in sync with every backend's
@@ -4305,7 +4305,7 @@ jobs:
       # land without a matrix update.
       - name: UI styling matrix
         run: |
-          ./scripts/run_ui_styling_matrix.sh
+          ./scripts/test/run_ui_styling_matrix.sh
           git diff --exit-code -- docs/src/ui/styling-matrix.md \
             || (echo "docs/src/ui/styling-matrix.md regenerated; commit the diff" && exit 1)
 
@@ -4319,7 +4319,7 @@ jobs:
       # compile-test of visual_test.ts is handled by the existing
       # run_doc_tests.sh loop downstream.
       - name: Visual styling test ↔ spec consistency
-        run: ./scripts/run_visual_test_check.sh
+        run: ./scripts/test/run_visual_test_check.sh
 
       # Fastify end-to-end integration (#174): launches a Perry-compiled
       # Fastify server as a background process, curls four routes covering
@@ -4328,7 +4328,7 @@ jobs:
       # app.listen() blocks forever; this script provides the coverage
       # that the no-test tag would otherwise hide.
       - name: Fastify integration tests
-        run: ./scripts/run_fastify_tests.sh
+        run: ./scripts/test/run_fastify_tests.sh
 
       # Memory-stability regression suite. Two failure modes microbenchs
       # don't catch: (1) slow RSS accumulation across 100k-200k iterations
@@ -4343,7 +4343,7 @@ jobs:
         if: runner.os == 'Linux' || runner.os == 'macOS'
         env:
           PERRY_GC_EVIDENCE_DIR: ${{ runner.temp }}/gc-evidence
-        run: ./scripts/run_memory_stability_tests.sh
+        run: ./scripts/test/run_memory_stability_tests.sh
 
       - name: Upload GC evidence artifacts
         if: always()
@@ -4442,7 +4442,7 @@ jobs:
   # counterpart of #489's local acceptance, closing #804.
   #
   # The fixture itself stays Docker-free (per the tier-3 "no Docker"
-  # preference in scripts/release_sweep_tiers/tier03_real_packages.sh —
+  # preference in scripts/release/sweep_tiers/tier03_real_packages.sh —
   # locally it skips when no mysqld is reachable on 127.0.0.1:3306). The
   # `services: mysql:8` block below is runner-side setup, transparent to
   # the fixture. `MYSQL_ALLOW_EMPTY_PASSWORD` matches the fixture's
@@ -4773,8 +4773,8 @@ jobs:
             # auto-optimize is skipped. Tracked separately.
             # Fastify examples declare `requires: auto-optimize`; the harness
             # builds their specialized libraries and counts them in this run.
-            cmd_exclude_gallery: "./scripts/run_doc_tests.sh --verbose --skip-xcompile --filter-exclude ui/gallery.ts --filter-exclude stdlib/http/snippets.ts"
-            cmd_gallery: "./scripts/run_doc_tests.sh --verbose --skip-xcompile --filter ui/gallery.ts"
+            cmd_exclude_gallery: "./scripts/test/run_doc_tests.sh --verbose --skip-xcompile --filter-exclude ui/gallery.ts --filter-exclude stdlib/http/snippets.ts"
+            cmd_gallery: "./scripts/test/run_doc_tests.sh --verbose --skip-xcompile --filter ui/gallery.ts"
             # Repeat `--xcompile-only-target=…` per target rather than a
             # single comma-delimited value because PowerShell splits even
             # `--foo=a,b` at the comma when unquoted (array literal).
@@ -4785,8 +4785,8 @@ jobs:
             # matrix entry below already verifies it at 1× billing
             # weight. Keep ios-simulator here because it requires Apple
             # SDK that only macOS runners (now macos-15, Xcode 16) have.
-            cmd_xcompile_blocking: "./scripts/run_doc_tests.sh --verbose --xcompile-only --xcompile-only-target=ios-simulator"
-            cmd_xcompile_advisory: "./scripts/run_doc_tests.sh --verbose --xcompile-only"
+            cmd_xcompile_blocking: "./scripts/test/run_doc_tests.sh --verbose --xcompile-only --xcompile-only-target=ios-simulator"
+            cmd_xcompile_advisory: "./scripts/test/run_doc_tests.sh --verbose --xcompile-only"
             # Baseline captured from a clean CI run of 24723671119 (900x970).
             gallery_advisory: false
           # ubuntu-24.04 / perry-ui-gtk4 doc-tests re-disabled v0.5.873:
@@ -4801,10 +4801,10 @@ jobs:
           # - os: ubuntu-24.04
           #   ui_backend: perry-ui-gtk4
           #   shell: bash
-          #   cmd_exclude_gallery: "xvfb-run -a ./scripts/run_doc_tests.sh --verbose --skip-xcompile --filter-exclude ui/gallery.ts"
-          #   cmd_gallery: "xvfb-run -a ./scripts/run_doc_tests.sh --verbose --skip-xcompile --filter ui/gallery.ts"
-          #   cmd_xcompile_blocking: "./scripts/run_doc_tests.sh --verbose --xcompile-only --xcompile-only-target=web --xcompile-only-target=wasm --xcompile-only-target=ios-simulator"
-          #   cmd_xcompile_advisory: "./scripts/run_doc_tests.sh --verbose --xcompile-only"
+          #   cmd_exclude_gallery: "xvfb-run -a ./scripts/test/run_doc_tests.sh --verbose --skip-xcompile --filter-exclude ui/gallery.ts"
+          #   cmd_gallery: "xvfb-run -a ./scripts/test/run_doc_tests.sh --verbose --skip-xcompile --filter ui/gallery.ts"
+          #   cmd_xcompile_blocking: "./scripts/test/run_doc_tests.sh --verbose --xcompile-only --xcompile-only-target=web --xcompile-only-target=wasm --xcompile-only-target=ios-simulator"
+          #   cmd_xcompile_advisory: "./scripts/test/run_doc_tests.sh --verbose --xcompile-only"
           #   gallery_advisory: false
           # Re-enabled for #6624. The old 30+ COMPILE_FAIL cluster was mostly
           # one staticlib-boundary link gap: WinHTTP + SHCreateMemStream import
@@ -4816,10 +4816,10 @@ jobs:
             shell: pwsh
             # The well-known HTTP aggregate remains excluded on every host
             # while its no-auto ext-archive routing issue is tracked.
-            cmd_exclude_gallery: "./scripts/run_doc_tests.ps1 --verbose --skip-xcompile --filter-exclude ui/gallery.ts --filter-exclude stdlib/http/snippets.ts"
-            cmd_gallery: "./scripts/run_doc_tests.ps1 --verbose --skip-xcompile --filter ui/gallery.ts"
-            cmd_xcompile_blocking: "./scripts/run_doc_tests.ps1 --verbose --xcompile-only --xcompile-only-target=web-legacy"
-            cmd_xcompile_advisory: "./scripts/run_doc_tests.ps1 --verbose --xcompile-only"
+            cmd_exclude_gallery: "./scripts/test/run_doc_tests.ps1 --verbose --skip-xcompile --filter-exclude ui/gallery.ts --filter-exclude stdlib/http/snippets.ts"
+            cmd_gallery: "./scripts/test/run_doc_tests.ps1 --verbose --skip-xcompile --filter ui/gallery.ts"
+            cmd_xcompile_blocking: "./scripts/test/run_doc_tests.ps1 --verbose --xcompile-only --xcompile-only-target=web-legacy"
+            cmd_xcompile_advisory: "./scripts/test/run_doc_tests.ps1 --verbose --xcompile-only"
             # Baseline captured from run #24735151417 (900x788).
             gallery_advisory: false
     runs-on: ${{ matrix.os }}
@@ -5108,7 +5108,7 @@ jobs:
           scripts/gc_call_effects/sidecars.sh target/release
 
       - name: std without its symbolizer (every archive)
-        run: scripts/check_std_symbolizer.sh target/release/libperry_*.a
+        run: scripts/release/check_std_symbolizer.sh target/release/libperry_*.a
 
       # The realm's link-time hooks (weak in the runtime, strong in the entry
       # module of a program compiled for a two-phase realm, the default),
@@ -5118,7 +5118,7 @@ jobs:
       - name: Two-phase realm link check (off, on, default)
         env:
           PERRY_RUNTIME_DIR: ${{ github.workspace }}/target/release
-        run: scripts/realm_two_phase_link_check.sh target/release/perry target/realm-two-phase
+        run: scripts/check/realm_two_phase_link_check.sh target/release/perry target/realm-two-phase
 
       # What users ship is the dead-stripped LINKED program, not the archive:
       # compile a few small fixtures through the real pipeline, prove each
@@ -5129,7 +5129,7 @@ jobs:
       - name: Runtime link absence (HWS)
         env:
           PERRY_RUNTIME_DIR: ${{ github.workspace }}/target/release
-        run: python3 scripts/link_absence.py --perry target/release/perry --output target/link-absence
+        run: python3 scripts/test/link_absence.py --perry target/release/perry --output target/link-absence
 
       # WRT3p-A1 (DESIGN §3.2 items 9, 10): hello links exactly the runtime
       # layout descriptors its realm reach R names, each tied to its own key
@@ -5139,7 +5139,7 @@ jobs:
         if: runner.os == 'Linux'
         env:
           PERRY_RUNTIME_DIR: ${{ github.workspace }}/target/release
-        run: python3 scripts/realm_wgraph_gate.py --perry target/release/perry --output target/realm-wgraph --self-test
+        run: python3 scripts/check/realm_wgraph_gate.py --perry target/release/perry --output target/realm-wgraph --self-test
 
       - name: Upload link absence evidence
         if: always()
@@ -5152,22 +5152,22 @@ jobs:
             target/link-absence/**/*.stdout
             target/link-absence/**/*.stderr
 
-      # The hot-text order's whole gate (scripts/hot_text_order.py): its
+      # The hot-text order's whole gate (scripts/build/hot_text_order.py): its
       # names, and the smoke program under callgrind with no more than 5% of
       # the executed runtime bytes outside the hot run. ELF only. Then the
-      # hot-data order's (scripts/hot_data_order.py, lackey).
+      # hot-data order's (scripts/build/hot_data_order.py, lackey).
       - name: Hot-text order coverage (callgrind)
         if: runner.os == 'Linux'
         env:
           PERRY_RUNTIME_DIR: ${{ github.workspace }}/target/release
         run: |
           sudo apt-get install -y valgrind
-          python3 scripts/hot_text_order.py check --perry target/release/perry --runtime-dir target/release --require-coverage
-          python3 scripts/hot_data_order.py check --perry target/release/perry --runtime-dir target/release --require-coverage
+          python3 scripts/build/hot_text_order.py check --perry target/release/perry --runtime-dir target/release --require-coverage
+          python3 scripts/build/hot_data_order.py check --perry target/release/perry --runtime-dir target/release --require-coverage
 
       - name: Runtime size budget (small programs)
         if: runner.os == 'macOS'
-        run: python3 scripts/runtime_size_budget.py --check --perry target/release/perry
+        run: python3 scripts/check/runtime_size_budget.py --check --perry target/release/perry
 
       - name: Report binary sizes
         run: |
@@ -5251,7 +5251,7 @@ jobs:
         ran="$(sed -n 's/^running \([0-9][0-9]*\) tests\{0,1\}$/\1/p' "$RUNNER_TEMP/wasi-link-tests.log" | head -n 1)"
         test "${ran:-0}" -ge 5 || { echo "::error::expected at least 5 link::wasi tests, ran ${ran:-0}"; exit 1; }
 
-  # The component-model unit tests (scripts/component_unit_tests.sh): their own
+  # The component-model unit tests (scripts/wasi/component_unit_tests.sh): their own
   # cargo test build, beside wasi-native's codegen and link-argument tests.
   wasi-component-units:
     name: wasi-component-units
@@ -5296,7 +5296,7 @@ jobs:
         key: wasi-component-units
         save: "true"
     - name: Component-model unit tests
-      run: ./scripts/component_unit_tests.sh
+      run: ./scripts/wasi/component_unit_tests.sh
 
   wasi-execution:
     name: wasi-execution
@@ -5347,30 +5347,30 @@ jobs:
     - name: Build perry with the WASI target
       run: cargo build --locked --profile perry-dev -p perry --features target-wasi
     - name: wasm32 IR matches the runtime ABI
-      run: ./scripts/wasi_ir_check.sh target/perry-dev/perry
+      run: ./scripts/wasi/wasi_ir_check.sh target/perry-dev/perry
     - name: Install the WASI toolchain
       shell: bash
       run: |
-        toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+        toolchain_env="$(./scripts/wasi/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
         eval "$toolchain_env"
         for key in WASI_SDK_PATH WASMTIME CC_wasm32_wasip2 AR_wasm32_wasip2 CFLAGS_wasm32_wasip2 CC_wasm32_wasip1 AR_wasm32_wasip1 CFLAGS_wasm32_wasip1 CC_SHELL_ESCAPED_FLAGS; do
           printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
         done
     - name: Build the runtime for wasm32-wasip2
-      run: python scripts/wasi_build_runtime.py
+      run: python scripts/wasi/wasi_build_runtime.py
     - name: Image classifier checks as a wasm program
       run: python tests/integration/harnesses/wasi_image_selftest.py target/perry-dev/perry
     - name: WASI smoke and complete issue 11375 acceptance
       shell: bash
       run: |
         compiler=target/perry-dev/perry
-        python scripts/wasi_run.py "$compiler" --suite smoke --output target/wasi-validation/smoke --keep-intermediates
-        python scripts/wasi_run.py "$compiler" --suite acceptance --output target/wasi-validation/acceptance --keep-intermediates
+        python scripts/wasi/wasi_run.py "$compiler" --suite smoke --output target/wasi-validation/smoke --keep-intermediates
+        python scripts/wasi/wasi_run.py "$compiler" --suite acceptance --output target/wasi-validation/acceptance --keep-intermediates
     - name: All WASI gap probes match the pinned Node oracle
       shell: bash
       run: |
         compiler=target/perry-dev/perry
-        python scripts/wasi_run.py "$compiler" --suite gap --output target/wasi-validation/gap --keep-intermediates
+        python scripts/wasi/wasi_run.py "$compiler" --suite gap --output target/wasi-validation/gap --keep-intermediates
     - name: Retain WASI execution evidence
       uses: ./.github/actions/perry/actions/upload-artifact
       with:
@@ -5435,7 +5435,7 @@ jobs:
     - name: Install the WASI toolchain
       shell: bash
       run: |
-        toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+        toolchain_env="$(./scripts/wasi/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
         eval "$toolchain_env"
         for key in WASI_SDK_PATH WASMTIME CC_wasm32_wasip2 AR_wasm32_wasip2 CFLAGS_wasm32_wasip2 CC_wasm32_wasip1 AR_wasm32_wasip1 CFLAGS_wasm32_wasip1 CC_SHELL_ESCAPED_FLAGS; do
           printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
@@ -5444,12 +5444,12 @@ jobs:
       id: p1_runtime
       shell: bash
       run: &p1_runtime |
-        python scripts/wasi_imports_check.py --self-test
-        archive="$(python scripts/wasi_build_runtime.py wasm32-wasip1 | sed -n 's/^WASI archive: //p' | tail -n 1)"
+        python scripts/wasi/wasi_imports_check.py --self-test
+        archive="$(python scripts/wasi/wasi_build_runtime.py wasm32-wasip1 | sed -n 's/^WASI archive: //p' | tail -n 1)"
         # The archive carries the opt-in perry_net and perry_host imports in their
         # own members; a linked module has them only when built with
         # PERRY_WASM_NET=1 or PERRY_WASM_DISCARD=1.
-        python scripts/wasi_imports_check.py "$archive" --allow-perry-net --allow-perry-host
+        python scripts/wasi/wasi_imports_check.py "$archive" --allow-perry-net --allow-perry-host
         echo "archive=$archive" >> "$GITHUB_OUTPUT"
     - name: Image classifier checks as a wasip1 program
       run: python tests/integration/harnesses/wasi_image_selftest.py target/perry-dev/perry --flavour p1
@@ -5457,17 +5457,17 @@ jobs:
       shell: bash
       run: |
         compiler=target/perry-dev/perry
-        python scripts/wasi_run.py "$compiler" --flavour p1 --suite smoke --output target/wasi-validation/p1-smoke --keep-intermediates
+        python scripts/wasi/wasi_run.py "$compiler" --flavour p1 --suite smoke --output target/wasi-validation/p1-smoke --keep-intermediates
         # No wasi sysroot: wasm-ld from PATH, crt1 and libc from the runtime archive.
-        PATH="$WASI_SDK_PATH/bin:$PATH" WASI_SDK_PATH="$RUNNER_TEMP/no-wasi-sdk" python scripts/wasi_run.py "$compiler" --flavour p1 --suite smoke --output target/wasi-validation/p1-smoke-no-sdk
+        PATH="$WASI_SDK_PATH/bin:$PATH" WASI_SDK_PATH="$RUNNER_TEMP/no-wasi-sdk" python scripts/wasi/wasi_run.py "$compiler" --flavour p1 --suite smoke --output target/wasi-validation/p1-smoke-no-sdk
         # No wasi-sdk and no wasm-ld anywhere: the compiler's built-in lld links.
         if command -v wasm-ld; then echo "::error::wasm-ld is on PATH"; exit 1; fi
-        WASI_SDK_PATH="$RUNNER_TEMP/no-wasi-sdk" python scripts/wasi_run.py "$compiler" --flavour p1 --suite smoke --output target/wasi-validation/p1-smoke-built-in-lld
-        python scripts/wasi_run.py "$compiler" --flavour p1 --suite acceptance --output target/wasi-validation/p1-acceptance --keep-intermediates | tee target/wasi-validation/p1-acceptance.log
+        WASI_SDK_PATH="$RUNNER_TEMP/no-wasi-sdk" python scripts/wasi/wasi_run.py "$compiler" --flavour p1 --suite smoke --output target/wasi-validation/p1-smoke-built-in-lld
+        python scripts/wasi/wasi_run.py "$compiler" --flavour p1 --suite acceptance --output target/wasi-validation/p1-acceptance --keep-intermediates | tee target/wasi-validation/p1-acceptance.log
         # A suite that ran nothing must not pass: both stdin cases must be among them.
         grep -q '^ok stdin ' target/wasi-validation/p1-acceptance.log
         grep -q '^ok stdin_busy_loop ' target/wasi-validation/p1-acceptance.log
-        python scripts/wasi_run.py "$compiler" --flavour p1 --suite gap --output target/wasi-validation/p1-gap --keep-intermediates
+        python scripts/wasi/wasi_run.py "$compiler" --flavour p1 --suite gap --output target/wasi-validation/p1-gap --keep-intermediates
     - name: Retain WASI preview 1 execution evidence
       uses: ./.github/actions/perry/actions/upload-artifact
       with:
@@ -5545,7 +5545,7 @@ jobs:
     - name: Install the WASI SDK for linking
       shell: bash
       run: |
-        toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi" --sdk-only)"
+        toolchain_env="$(./scripts/wasi/wasi_toolchain.sh "$RUNNER_TEMP/wasi" --sdk-only)"
         eval "$toolchain_env"
         for key in WASI_SDK_PATH CC_wasm32_wasip1 AR_wasm32_wasip1 CFLAGS_wasm32_wasip1 CC_SHELL_ESCAPED_FLAGS; do
           printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
@@ -5649,7 +5649,7 @@ jobs:
     - name: Install Wasmtime
       shell: bash
       run: |
-        toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+        toolchain_env="$(./scripts/wasi/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
         eval "$toolchain_env"
         printf 'WASMTIME=%s\n' "$WASMTIME" >> "$GITHUB_ENV"
     - name: Fetch the compiler and wasip1 archive
@@ -5691,9 +5691,9 @@ jobs:
       if: ${{ !cancelled() }}
       shell: bash
       run: |
-        python3 scripts/web_runtime_size_budget.py --self-test
+        python3 scripts/check/web_runtime_size_budget.py --self-test
         chmod +x target/web-runtime-kit/perry
-        PERRY_RUNTIME_DIR="$PWD/target/web-runtime-kit" python3 scripts/web_runtime_size_budget.py --check --perry target/web-runtime-kit/perry
+        PERRY_RUNTIME_DIR="$PWD/target/web-runtime-kit" python3 scripts/check/web_runtime_size_budget.py --check --perry target/web-runtime-kit/perry
 
 
   # Every docs example whose banner lists `web`, compiled with the compiler and
@@ -5813,7 +5813,7 @@ jobs:
     - name: Install the WASI toolchain
       shell: bash
       run: |
-        toolchain_env="$(./scripts/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
+        toolchain_env="$(./scripts/wasi/wasi_toolchain.sh "$RUNNER_TEMP/wasi")"
         eval "$toolchain_env"
         for key in WASI_SDK_PATH WASMTIME CC_wasm32_wasip2 AR_wasm32_wasip2 CFLAGS_wasm32_wasip2 CC_wasm32_wasip1 AR_wasm32_wasip1 CFLAGS_wasm32_wasip1 CC_SHELL_ESCAPED_FLAGS; do
           printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
@@ -5822,7 +5822,7 @@ jobs:
       # wasi-component-units runs component_unit_tests.sh in parallel.
       env:
         COMPONENT_CHECK_UNIT_TESTS: '0'
-      run: ./scripts/component_check.sh
+      run: ./scripts/wasi/component_check.sh
     - name: Retain component execution evidence
       uses: ./.github/actions/perry/actions/upload-artifact
       with:
@@ -6031,7 +6031,7 @@ jobs:
       # it together with `--no-fail-fast`.
       - name: Run coverage
         run: |
-          mapfile -t excluded < <(python3 scripts/workspace_architecture.py \
+          mapfile -t excluded < <(python3 scripts/check/workspace_architecture.py \
             --print-excluded-scope linux-test)
           exclude_args=()
           for package in "${excluded[@]}"; do exclude_args+=(--exclude "$package"); done
@@ -6198,7 +6198,7 @@ jobs:
       - name: External-tool pins valid (npm run tools:check)
         run: node scripts/check/external-tools-are-valid.mts
       - name: Soak + publish script unit tests (npm run test:scripts)
-        run: node --test scripts/soak/*.test.mts scripts/publish/*.test.mts
+        run: npm run test:scripts
     needs:
       - plan
       - route
@@ -6242,18 +6242,18 @@ jobs:
           add-problem-matchers: false
           cache-dependency-glob: |
             external-tools.json
-            scripts/soak/constants.mts
+            scripts/deps/soak/constants.mts
       - name: Install pinned agentshield
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/soak/external-tools.mts --install agentshield
+        run: node scripts/deps/soak/external-tools.mts --install agentshield
       - name: Run security scans concurrently
         run: |
           set -euo pipefail
-          BIN_DIR="$(node scripts/soak/external-tools.mts --print-bin)"
+          BIN_DIR="$(node scripts/deps/soak/external-tools.mts --print-bin)"
           export PATH="$BIN_DIR:$PATH"
           skillspector_ref="$(jq -er '.tools.skillspector.version' external-tools.json)"
-          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' scripts/soak/constants.mts)"
+          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' scripts/deps/soak/constants.mts)"
           [[ -n "$soak_days" ]] || { echo "::error::SOAK_DAYS is missing"; exit 1; }
           exclude_newer="$(date -u -d "${soak_days} days ago" '+%Y-%m-%dT%H:%M:%SZ')"
           agent_log="$RUNNER_TEMP/agentshield.log"
@@ -6414,7 +6414,7 @@ jobs:
       - name: External-tool pins valid (npm run tools:check)
         run: node scripts/check/external-tools-are-valid.mts
       - name: Soak + publish script unit tests (npm run test:scripts)
-        run: node --test scripts/soak/*.test.mts scripts/publish/*.test.mts
+        run: npm run test:scripts
     needs:
       - route
     if: ${{ needs.route.result == 'success' && needs.route.outputs.run_core != 'true' && fromJSON(needs.route.outputs.plan)['security-audit'] }}
@@ -6456,18 +6456,18 @@ jobs:
           add-problem-matchers: false
           cache-dependency-glob: |
             external-tools.json
-            scripts/soak/constants.mts
+            scripts/deps/soak/constants.mts
       - name: Install pinned agentshield
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/soak/external-tools.mts --install agentshield
+        run: node scripts/deps/soak/external-tools.mts --install agentshield
       - name: Run security scans concurrently
         run: |
           set -euo pipefail
-          BIN_DIR="$(node scripts/soak/external-tools.mts --print-bin)"
+          BIN_DIR="$(node scripts/deps/soak/external-tools.mts --print-bin)"
           export PATH="$BIN_DIR:$PATH"
           skillspector_ref="$(jq -er '.tools.skillspector.version' external-tools.json)"
-          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' scripts/soak/constants.mts)"
+          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' scripts/deps/soak/constants.mts)"
           [[ -n "$soak_days" ]] || { echo "::error::SOAK_DAYS is missing"; exit 1; }
           exclude_newer="$(date -u -d "${soak_days} days ago" '+%Y-%m-%dT%H:%M:%SZ')"
           agent_log="$RUNNER_TEMP/agentshield.log"
@@ -6575,8 +6575,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          node scripts/soak/external-tools.mts --install zizmor
-          node scripts/soak/external-tools.mts --print-bin >> "$GITHUB_PATH"
+          node scripts/deps/soak/external-tools.mts --install zizmor
+          node scripts/deps/soak/external-tools.mts --print-bin >> "$GITHUB_PATH"
       - name: Audit GitHub Actions
         env:
           GH_TOKEN: ${{ github.token }}
@@ -6653,8 +6653,8 @@ jobs:
           fi
       - name: Prove and run the typed-result inventory
         run: |
-          python3 scripts/native_result_ledger.py --self-test
-          python3 scripts/native_result_ledger.py
+          python3 scripts/check/native_result_ledger.py --self-test
+          python3 scripts/check/native_result_ledger.py
     needs:
       - route
     if: ${{ needs.route.result == 'success' && fromJSON(needs.route.outputs.plan)['native-result-ledger'] }}
@@ -6884,7 +6884,7 @@ jobs:
       - name: Set up MSVC environment
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/setup_wasi_host_msvc.ps1
+        run: ./scripts/wasi/setup_wasi_host_msvc.ps1
       - uses: ./.github/actions/perry/actions/setup-node
         with:
           node-version-file: .node-version
@@ -6902,7 +6902,7 @@ jobs:
           [[ "$RUNNER_OS" != Windows ]] || suffix='.exe'
           export GC_EFFECTS_BIN="$PWD/target/perry-dev/perry-gc-effects${suffix}"
           scripts/gc_call_effects/sidecars.sh target/perry-dev
-          PERRY_INSTR_PACKAGES=runtime scripts/build_instr_runtime.sh '' perry-dev \
+          PERRY_INSTR_PACKAGES=runtime scripts/build/instr_runtime.sh '' perry-dev \
             2>&1 | tee target/wasi-host-qualification/instrumented-build.log
       - name: Verify loop interrupt IR construction and placement
         run: |
@@ -6929,7 +6929,7 @@ jobs:
           set -euo pipefail
           suffix=''
           [[ "$RUNNER_OS" != Windows ]] || suffix='.exe'
-          python3 scripts/wasi_host_qualification.py \
+          python3 scripts/wasi/wasi_host_qualification.py \
             --perry "target/perry-dev/perry${suffix}" --runtime-dir target/perry-dev \
             --wit "target/perry-dev/perry-wit${suffix}" \
             --componentize "target/perry-dev/examples/componentize${suffix}" \
@@ -7013,7 +7013,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          OPENSSL_SRC_PERL=$(bash scripts/windows_openssl_perl.sh)
+          OPENSSL_SRC_PERL=$(bash scripts/build/windows_openssl_perl.sh)
           export OPENSSL_SRC_PERL
           printf 'OPENSSL_SRC_PERL=%s\n' "$OPENSSL_SRC_PERL" >> "$GITHUB_ENV"
           cargo build-perry --release
@@ -7078,7 +7078,7 @@ jobs:
           fi
           export OPENSSL_SRC_PERL
           printf 'OPENSSL_SRC_PERL=%s\n' "$OPENSSL_SRC_PERL" >> "$GITHUB_ENV"
-          scripts/build_instr_runtime.sh
+          scripts/build/instr_runtime.sh
       - name: Upload Windows instrumented build
         uses: ./.github/actions/perry/actions/upload-artifact # v7
         with:

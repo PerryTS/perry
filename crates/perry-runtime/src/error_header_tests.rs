@@ -1,7 +1,7 @@
 //! `ErrorHeader` layout regressions.
 //!
 //! Split out of `error.rs` to keep that file under the 2,000-line CI
-//! cap (`scripts/check_file_size.sh`). Included from there with
+//! cap (`scripts/check/check_file_size.sh`). Included from there with
 //! `#[cfg(test)] #[path = "error_header_tests.rs"] mod header_unification_tests;`,
 //! so `use super::*` still resolves against `error.rs`.
 

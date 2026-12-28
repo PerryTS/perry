@@ -2,7 +2,7 @@
 //! lazy-array header's access/flip policy.
 //!
 //! Split out of `json_tape.rs` so that file stays under the 2,000-line
-//! CI cap (`scripts/check_file_size.sh`). Declared from there with
+//! CI cap (`scripts/check/check_file_size.sh`). Declared from there with
 //! `#[cfg(test)] #[path = "json_tape_tests.rs"] mod tests;`, so
 //! `use super::*` still names the tape module's private items.
 

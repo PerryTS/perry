@@ -1,7 +1,7 @@
 //! The JS-visible `Timeout` / `Immediate` handle object (#340/#341).
 //!
 //! Split out of `timer.rs` to keep that file under the 2000-line size gate
-//! (`scripts/check_file_size.sh`). The boundary is the whole of the handle's
+//! (`scripts/check/check_file_size.sh`). The boundary is the whole of the handle's
 //! object model and nothing else: its two class ids, the packed
 //! `ObjectMeta.native_state` word, the per-realm prototype singletons and
 //! their GC root scan, the prototype/constructor installers, the receiver

@@ -7,7 +7,7 @@ updates:
     open-pull-requests-limit: 5
     # Release-age soak: a bumped version must be at least this many days
     # old before dependabot proposes it (SOAK_DAYS in
-    # scripts/soak/constants.mts; `npm run soak` gates the parity).
+    # scripts/deps/soak/constants.mts; `npm run soak` gates the parity).
     cooldown:
       default-days: 7
     groups:

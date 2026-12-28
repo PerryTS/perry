@@ -36,7 +36,7 @@
 //   * Deleting `maybe` removes the fixture's only UNSERVED return-position
 //     allocation, and with it the census's ability to catch
 //     `codegen/closure.rs` reporting every closure as served. See
-//     ALLOC_BUCKET_FLOORS in `scripts/compiler_output_harness/repsel_census.py`
+//     ALLOC_BUCKET_FLOORS in `scripts/test/compiler_output_harness/repsel_census.py`
 //     — this file is the only workload that lands both bucket rows in a
 //     `closure` region, and no compiler unit test can reach that wiring
 //     (they all set the report scope by hand).

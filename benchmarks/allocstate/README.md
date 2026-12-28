@@ -10,7 +10,7 @@ Copy `/root/shared/perf-drivers/programs` into HOSTDIR/programs and add
 --arms main|head compile` checks the 12 drivers, four class micros (using
 Node's JS twins), both supplied depth-21 binary-trees forms and root survival.
 Only elapsed-time fields are normalized; checksums and other output are exact.
-It reuses `scripts/perf_objops_lane.py`'s isolated arm setup. Compilation uses
+It reuses `benchmarks/allocstate/common.py`'s isolated arm setup. Compilation uses
 x86-64-v3, retained symbols, no caches/auto-optimization, and tsc's native root
 rewrite ceiling of 2097152 instructions.
 

@@ -92,7 +92,7 @@ impl Session {
             .with_context(|| format!("cannot read --typed-feedback-profile {}", path.display()))?;
         let diagnostic = || {
             format!(
-                "invalid --typed-feedback-profile {}: expected a versioned replay profile; create one with scripts/typed-feedback-profile.py",
+                "invalid --typed-feedback-profile {}: expected a versioned replay profile; create one with scripts/debug/typed_feedback_profile.py",
                 path.display()
             )
         };

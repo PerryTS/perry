@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 
-spec=importlib.util.spec_from_file_location('common',Path(__file__).resolve().parents[2]/'scripts/perf_objops_lane.py')
+spec=importlib.util.spec_from_file_location('common',Path(__file__).resolve().parents[2]/'benchmarks/allocstate/common.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 p=argparse.ArgumentParser();p.add_argument('--hostdir',required=True,type=Path);p.add_argument('--arms',default='main,head');a=p.parse_args()
 root=a.hostdir
