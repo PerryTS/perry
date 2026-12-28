@@ -1554,6 +1554,10 @@ jobs:
   cargo-test:
     needs: plan
     if: fromJSON(needs.plan.outputs.plan).jobs.cargo_test
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(fromJSON(needs.plan.outputs.plan).cargo_test_scope == 'pr' && '["runtime","compiler","libraries"]' || '["full"]') }}
     # The test scope filters out the platform UI crates, so what remains is
     # platform-independent logic and codegen that runs identically on Linux.
     runs-on: ubuntu-latest
@@ -1674,7 +1678,7 @@ jobs:
             changed_files="$(python3 scripts/ci_pr_files.py "$REPOSITORY" "$PR_NUMBER" \
               --expected-head "$PR_HEAD_SHA")"
             echo "Changed files in PR:"; printf '%s\n' "$changed_files"
-            scope="$(printf '%s\n' "$changed_files" | python3 scripts/ci_test_scope.py)"
+            scope="$(printf '%s\n' "$changed_files" | python3 scripts/ci_test_scope.py --shard "${{ matrix.shard }}")"
           else
             scope="$(python3 scripts/ci_test_scope.py --full </dev/null)"
           fi
@@ -1797,6 +1801,7 @@ jobs:
             rest="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' \
               | python3 scripts/ci_test_scope.py --with-tests --targets)"
             echo "Crates with unit tests in scope:"; printf '%s\n' "$rest"
+            failed=()
             while read -r package targets; do
               [[ -n "$package" ]] || continue
               echo "::group::cargo test $targets -p $package"
@@ -1804,9 +1809,13 @@ jobs:
                 '--lib --bins') cargo test --lib --bins -p "$package" ;;
                 '--bins') cargo test --bins -p "$package" ;;
                 *) echo "::error::unexpected targets for $package: $targets"; exit 1 ;;
-              esac </dev/null # A test reading stdin must not consume the next package.
+              esac </dev/null || failed+=("$package")
               echo "::endgroup::"
             done <<< "$rest"
+            if ((${#failed[@]})); then
+              echo "::error::cargo test failed for: ${failed[*]}"
+              exit 1
+            fi
           fi
 
       # #8113 — the perry-ffi <-> perry-runtime ABI mirror, which had NEVER
@@ -1824,6 +1833,7 @@ jobs:
       # scope, and this is the one check that says the published ABI mirror
       # still matches the runtime it mirrors.
       - name: perry-ffi ABI mirror matches the runtime (#8113)
+        if: matrix.shard == 'runtime' || matrix.shard == 'full'
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C force-unwind-tables=yes -C linker-features=-lld"
           CARGO_PROFILE_TEST_DEBUG: "0"
@@ -2158,6 +2168,7 @@ jobs:
           fi
 
           status=0
+          built_package=
           # #7708: every suite runs with its known-failing tests skipped, in
           # whichever tier selected it. Holding out a TEST instead of a SUITE is
           # what lets `native_proof_regressions` contribute its other 261.
@@ -2172,10 +2183,19 @@ jobs:
               fi
             done <<< "$EXCLUSIONS"
             echo "::group::cargo test -p $package --test $suite"
-            # Per-suite wall-clock bound: a hung compile must not eat the whole
-            # job budget and hide the other suites' results. Mapped in-process
-            # suites carry a much tighter bound than a diff-named one that
-            # shells out to `perry compile` — see ci_e2e_scope.py.
+            # A cold dependency build can outlast the in-process suite's
+            # entire time budget. Build the first binary of each package
+            # separately and keep the same execution bound for every suite.
+            if [[ "$package" != "$built_package" ]]; then
+              built_package=$package
+              if ! timeout 1500 cargo test --no-run -p "$package" --test "$suite"; then
+                echo "::error::integration build failed: $package --test $suite"
+                echo "::endgroup::"
+                status=1
+                continue
+              fi
+            fi
+            # Mapped suites have a tighter bound than those running `perry compile` — see ci_e2e_scope.py.
             # shellcheck disable=SC2086
             if ! timeout "${bound:-1500}" cargo test -p "$package" --test "$suite" -- $skips; then
               echo "::error::integration suite failed: $package --test $suite"

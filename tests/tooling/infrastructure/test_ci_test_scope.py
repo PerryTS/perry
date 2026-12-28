@@ -32,15 +32,28 @@ class CargoTestScopeTests(unittest.TestCase):
             package("perry-parser"),
         ]}
 
-    def selected(self, *paths, full=False):
+    def selected(self, *paths, full=False, shard=None):
         output = io.StringIO()
         argv = ["ci_test_scope.py"] + (["--full"] if full else [])
+        if shard:
+            argv += ["--shard", shard]
         with patch.object(scope, "_load_metadata", return_value=self.metadata), \
                 patch.object(sys, "argv", argv), \
                 patch.object(sys, "stdin", io.StringIO("\n".join(paths))), \
                 contextlib.redirect_stdout(output):
             self.assertEqual(scope.main(), 0)
         return set(output.getvalue().splitlines())
+
+    def test_unit_shards_cover_each_selected_package_once(self):
+        for path in ("scripts/ci_test_scope.py", "crates/perry-runtime/src/lib.rs"):
+            with self.subTest(path=path):
+                parts = [self.selected(path, shard=name) for name in ("runtime", "compiler", "libraries")]
+                self.assertEqual(parts[0], {"perry-runtime"})
+                self.assertIn("perry", parts[1])
+                self.assertIn("perry-stdlib", parts[2])
+                self.assertCountEqual([p for part in parts for p in part], self.selected(path))
+        with self.assertRaises(SystemExit):
+            self.selected("scripts/ci_test_scope.py", shard="typo")
 
     def test_library_target_detection(self):
         for kind in ("lib", "rlib", "staticlib", "dylib", "cdylib", "proc-macro",

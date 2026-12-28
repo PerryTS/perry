@@ -23,7 +23,7 @@ Cross-host UI crates and doc fixtures that don't build in this Linux test scope
 are always excluded. The shared list lives in `workspace-architecture.json`;
 `perry-runtime` is included when affected and runs single-threaded separately.
 
-Usage:  <changed-files> | python3 scripts/ci_test_scope.py [--full]
+Usage:  <changed-files> | python3 scripts/ci_test_scope.py [--full] [--shard runtime|compiler|libraries]
         <packages> | python3 scripts/ci_test_scope.py --with-tests [--targets]
 """
 import json
@@ -196,6 +196,14 @@ def _with_tests_mode(targets=False) -> int:
     return 0
 
 
+def unit_shard(package: str) -> str:
+    if package == "perry-runtime":
+        return "runtime"
+    if package in {"perry", "perry-codegen", "perry-wpfacts", "perry-hir", "perry-transform"}:
+        return "compiler"
+    return "libraries"
+
+
 def main() -> int:
     if "--has-lib" in sys.argv:
         return _has_lib_mode()
@@ -234,8 +242,12 @@ def main() -> int:
         seeds = _runtime_link_augment(seeds)
         selected = _reverse_dep_closure(md, seeds) & testable
 
+    shard = sys.argv[sys.argv.index("--shard") + 1] if "--shard" in sys.argv else None
+    if shard is not None and shard not in {"runtime", "compiler", "libraries"}:
+        raise SystemExit(f"Unknown unit test shard: {shard}")
     for name in sorted(selected):
-        print(name)
+        if shard is None or unit_shard(name) == shard:
+            print(name)
     return 0
 
 
