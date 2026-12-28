@@ -32,11 +32,32 @@ use core::cell::{Cell as Tls, UnsafeCell};
 
 use super::{Cell, cells_named};
 
-/// What a collection entry saw: its stack pointer and rbx, rbp, r12..r15.
+/// Callee-saved general registers of the ABI that can hold a value: rbx, rbp,
+/// r12..r15 (SysV x86-64); x19..x28, x29 (AAPCS64).
+#[cfg(target_arch = "x86_64")]
+pub const GP_REGS: usize = 6;
+#[cfg(target_arch = "aarch64")]
+pub const GP_REGS: usize = 11;
+/// Callee-saved floating-point registers: none (SysV x86-64); d8..d15, the
+/// low halves of v8..v15 (AAPCS64).
+#[cfg(target_arch = "x86_64")]
+pub const FP_REGS: usize = 0;
+#[cfg(target_arch = "aarch64")]
+pub const FP_REGS: usize = 8;
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+pub const GP_REGS: usize = 0;
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+pub const FP_REGS: usize = 0;
+/// Register words of an origin: the general ones first, then the FP ones.
+pub const REGS: usize = GP_REGS + FP_REGS;
+
+/// What a collection entry saw: its stack pointer and the callee-saved
+/// registers ([`GP_REGS`], then [`FP_REGS`]). A register word is 64 bits on
+/// both architectures, whatever the pointer width.
 #[repr(C)]
 pub struct ScanOrigin {
     pub rsp: usize,
-    pub regs: [usize; 6],
+    pub regs: [u64; REGS],
 }
 
 #[thread_local]
@@ -85,9 +106,14 @@ impl Drop for OriginGuard {
 /// Capture the scan origin on the frame of the function this is written in
 /// and publish it to the end of the enclosing block. In the function itself,
 /// not in a callee: a callee's frame is gone when the scan runs.
-macro_rules! scan_origin {
-    () => {
-        let mut __scan_origin = $crate::pheap::scan::ScanOrigin { rsp: 0, regs: [0; 6] };
+/// The stores of an origin capture, in the frame this is written in (a
+/// callee's frame would be gone when the scan runs): the stack pointer and
+/// every callee-saved register of the ABI that can hold a value. A register
+/// this function's own prologue saved and reused has its saved copy in this
+/// frame, at or above the captured stack pointer, where the stack part of
+/// the scan reads it.
+macro_rules! capture_origin {
+    ($rec:expr) => {
         #[cfg(target_arch = "x86_64")]
         unsafe {
             core::arch::asm!(
@@ -98,10 +124,42 @@ macro_rules! scan_origin {
                 "mov qword ptr [rax + 32], r13",
                 "mov qword ptr [rax + 40], r14",
                 "mov qword ptr [rax + 48], r15",
-                in("rax") &mut __scan_origin as *mut $crate::pheap::scan::ScanOrigin,
+                in("rax") $rec,
                 options(nostack, preserves_flags),
             );
         }
+        // AAPCS64 6.1: x19-x28 and x29 are callee-saved, and the low 64 bits
+        // of v8-v15. A NaN-boxed value is a `double`: one that lives across
+        // a call is kept in d8-d15. x30 holds a return address; x18 is the
+        // platform register or a caller-saved temporary.
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            core::arch::asm!(
+                "mov x9, sp",
+                "str x9, [x0]",
+                "stp x19, x20, [x0, #8]",
+                "stp x21, x22, [x0, #24]",
+                "stp x23, x24, [x0, #40]",
+                "stp x25, x26, [x0, #56]",
+                "stp x27, x28, [x0, #72]",
+                "str x29, [x0, #88]",
+                "stp d8, d9, [x0, #96]",
+                "stp d10, d11, [x0, #112]",
+                "stp d12, d13, [x0, #128]",
+                "stp d14, d15, [x0, #144]",
+                in("x0") $rec,
+                out("x9") _,
+                options(nostack, preserves_flags),
+            );
+        }
+    };
+}
+pub(crate) use capture_origin;
+
+macro_rules! scan_origin {
+    () => {
+        let mut __scan_origin = $crate::pheap::scan::ScanOrigin { rsp: 0, regs: [0; $crate::pheap::scan::REGS] };
+        $crate::pheap::scan::capture_origin!(&mut __scan_origin as *mut $crate::pheap::scan::ScanOrigin);
         let _scan_origin_guard = $crate::pheap::scan::OriginGuard::enter(&__scan_origin);
     };
 }
@@ -119,21 +177,8 @@ pub fn from_entry<R>(f: impl FnOnce() -> R) -> R {
     if !scanning() {
         return below_entry(f);
     }
-    let mut origin = ScanOrigin { rsp: 0, regs: [0; 6] };
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        core::arch::asm!(
-            "mov qword ptr [rax], rsp",
-            "mov qword ptr [rax + 8], rbx",
-            "mov qword ptr [rax + 16], rbp",
-            "mov qword ptr [rax + 24], r12",
-            "mov qword ptr [rax + 32], r13",
-            "mov qword ptr [rax + 40], r14",
-            "mov qword ptr [rax + 48], r15",
-            in("rax") &mut origin as *mut ScanOrigin,
-            options(nostack, preserves_flags),
-        );
-    }
+    let mut origin = ScanOrigin { rsp: 0, regs: [0; REGS] };
+    capture_origin!(&mut origin as *mut ScanOrigin);
     let _published = OriginGuard::enter_early(&origin);
     below_entry(f)
 }
@@ -163,17 +208,20 @@ pub const KEEPS_LIVE: u8 = 8;
 pub const KEEPS_WHO: u8 = 32;
 
 /// `PHEAP_SABOTAGE` words of the scan (each must be caught by a test).
-pub const NOREGS: u8 = 1;
-pub const HALFSTACK: u8 = 2;
-pub const NOHEADER: u8 = 4;
-pub const NOBIAS: u8 = 8;
-pub const NOEND: u8 = 16;
+pub const NOREGS: u16 = 1;
+pub const HALFSTACK: u16 = 2;
+pub const NOHEADER: u16 = 4;
+pub const NOBIAS: u16 = 8;
+pub const NOEND: u16 = 16;
 /// STEP IX: no stack word at all (registers only) / not the half of the range next to the origin.
-pub const NOSTACK: u8 = 32;
-pub const LOWHALF: u8 = 64;
+pub const NOSTACK: u16 = 32;
+pub const LOWHALF: u16 = 64;
 /// A/B word, TO BE DELETED BEFORE THE LANDING: the bias form reads as the raw form does (`word + floor`
 /// anywhere in `[header, end]` names the cell), which was the default before the exact-start rule.
-pub const LOOSEBIAS: u8 = 128;
+pub const LOOSEBIAS: u16 = 128;
+/// The scan skips the captured FP callee-saved registers / the general ones.
+pub const NOFPREG: u16 = 256;
+pub const NOGPREG: u16 = 512;
 // STEP IX: cells seeded by a register word (read last: no stack word named them) and by a word of the upper half.
 #[thread_local]
 pub static REG_ONLY: Tls<u64> = Tls::new(0);
@@ -194,7 +242,7 @@ pub fn half_mark() -> usize {
 #[thread_local]
 static MODE: Tls<u8> = Tls::new(0);
 #[thread_local]
-static SABOTAGE: Tls<u8> = Tls::new(0);
+static SABOTAGE: Tls<u16> = Tls::new(0);
 #[thread_local]
 static KEEPS: Tls<u8> = Tls::new(0);
 // `PHEAP_WIPE=<bytes>` (diagnostic): bytes of dead stack zeroed below a collection entry when it returns.
@@ -223,7 +271,7 @@ fn read_env() -> u8 {
         )),
         Ok(other) => fatal(&format!("PHEAP_ROOTS={other}: not a mode (precise|compare|scan)")),
     };
-    let mut sabotage = 0u8;
+    let mut sabotage = 0u16;
     if let Ok(words) = std::env::var("PHEAP_SABOTAGE") {
         for word in words.split(',') {
             sabotage |= match word {
@@ -235,6 +283,8 @@ fn read_env() -> u8 {
                 "nostack" => NOSTACK,
                 "lowhalf" => LOWHALF,
                 "loosebias" => LOOSEBIAS,
+                "nofpreg" => NOFPREG,
+                "nogpreg" => NOGPREG,
                 _ => 0,
             };
         }
@@ -322,6 +372,23 @@ fn wipe_below() {
             options(nostack),
         );
     }
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        core::arch::asm!(
+            "sub x9, sp, #256",
+            "sub x9, x9, {len}",
+            "2:",
+            "cbz {len}, 3f",
+            "str xzr, [x9], #{word}",
+            "sub {len}, {len}, #{word}",
+            "b 2b",
+            "3:",
+            len = inout(reg) len => _,
+            word = const core::mem::size_of::<u64>(),
+            out("x9") _,
+            options(nostack, preserves_flags),
+        );
+    }
 }
 
 /// One row of the `PHEAP_KEEPS=class|rev|form` table: what the cells only the
@@ -379,7 +446,7 @@ fn report_keeps() {
 }
 
 #[inline]
-pub fn sabotage() -> u8 {
+pub fn sabotage() -> u16 {
     mode();
     SABOTAGE.get()
 }
@@ -423,7 +490,7 @@ fn stack_top() -> usize {
     }
 }
 
-/// Call `f(word, where)` for the six captured registers (`where` = 0..6) and
+/// Call `f(word, where)` for the captured registers (`where` = 0..REGS) and
 /// for every word of `[origin.rsp, stack top)` (`where` = its address).
 /// Returns that range. No origin or no stack bound is fatal: a scan that
 /// silently reads less is a collector that frees live cells.
@@ -462,13 +529,16 @@ pub fn for_each_word(f: &mut dyn FnMut(u64, usize)) -> (usize, usize) {
     // STEP IX: the registers last, so a cell they seed was named by no stack word.
     if sabotage & NOREGS == 0 {
         for (i, &reg) in origin.regs.iter().enumerate() {
-            f(reg as u64, i);
+            let skip = if i < GP_REGS { NOGPREG } else { NOFPREG };
+            if sabotage & skip == 0 {
+                f(reg, i);
+            }
         }
     }
     (origin.rsp, top)
 }
 
-fn raw(a: usize, bias: bool, sabotage: u8, f: &mut dyn FnMut(Cell, Form)) {
+fn raw(a: usize, bias: bool, sabotage: u16, f: &mut dyn FnMut(Cell, Form)) {
     let (holds, ends) = cells_named(a);
     if bias && sabotage & LOOSEBIAS == 0 {
         if let Some(cell) = holds {

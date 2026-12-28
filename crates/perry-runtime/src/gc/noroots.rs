@@ -257,7 +257,7 @@ pub(super) fn scan_roots(valid_ptrs: &ValidPointerSet) {
                 match unsafe { seed_cell(cell.header as usize) } {
                     Seed::Seeded => {
                         by_form[form as usize] += 1;
-                        if at < 6 {
+                        if at < scan::REGS {
                             scan::REG_ONLY.set(scan::REG_ONLY.get() + 1);
                         } else if at >= half {
                             scan::UPPER_ONLY.set(scan::UPPER_ONLY.get() + 1);
@@ -385,7 +385,7 @@ fn build_groups(hits: &[(usize, usize, u8)], lo: usize, mut live: Vec<usize>) ->
         let rets = RETS.with(|r| std::mem::take(&mut *r.borrow_mut()));
         let mut map: BTreeMap<(usize, u8), Group> = BTreeMap::new();
         for &(header, at, form) in hits {
-            let (order, detail) = if at < 6 {
+            let (order, detail) = if at < scan::REGS {
                 (0, at)
             } else {
                 let i = rets.partition_point(|r| r.0 < at);
@@ -440,7 +440,7 @@ fn build_groups(hits: &[(usize, usize, u8)], lo: usize, mut live: Vec<usize>) ->
         }
         map_slots.sort_unstable();
         for &(header, at, form) in hits {
-            if at < 6 {
+            if at < scan::REGS {
                 add(0, at, at, header, form);
                 continue;
             }

@@ -1060,7 +1060,7 @@ fn sabotaged_birth_rule_frees_the_cells_born_in_a_collection() {
 // stray copy of the address anywhere in the scanned range fails the test.
 // `PHEAP_SABOTAGE=noregs|noheader|nobias|noend` must each fail a test here.
 // ---------------------------------------------------------------------------
-#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), target_os = "linux"))]
 mod scan_tests {
     use super::*;
     use crate::pheap::scan::{self, Form, ScanOrigin};
@@ -1073,6 +1073,7 @@ mod scan_tests {
     /// r12 = `(disguised ^ mask) + delta` across `body(arg, origin)`. The scan
     /// origin is captured here, so the word is in the captured r12 and in no
     /// scanned stack word (the r12 pushed here is the caller's).
+    #[cfg(target_arch = "x86_64")]
     #[unsafe(naked)]
     extern "C" fn hold_in_r12(disguised: usize, mask: usize, body: Body, arg: usize, delta: usize) {
         core::arch::naked_asm!(
@@ -1099,6 +1100,7 @@ mod scan_tests {
     }
 
     /// The word in a stack slot of this frame (above the origin record), in no register.
+    #[cfg(target_arch = "x86_64")]
     #[unsafe(naked)]
     extern "C" fn hold_in_slot(disguised: usize, mask: usize, body: Body, arg: usize, delta: usize) {
         core::arch::naked_asm!(
@@ -1124,6 +1126,7 @@ mod scan_tests {
 
     /// The word in r12, no origin: `body` captures its own with `scan_origin!`,
     /// as the collector's entries do.
+    #[cfg(target_arch = "x86_64")]
     #[unsafe(naked)]
     extern "C" fn hold_in_r12_plain(disguised: usize, mask: usize, body: Body, arg: usize, delta: usize) {
         core::arch::naked_asm!(
@@ -1141,6 +1144,7 @@ mod scan_tests {
     }
 
     /// The word in a stack slot of this frame, in no register; no origin (`body` or a caller captures one).
+    #[cfg(target_arch = "x86_64")]
     #[unsafe(naked)]
     extern "C" fn hold_in_slot_plain(disguised: usize, mask: usize, body: Body, arg: usize, delta: usize) {
         core::arch::naked_asm!(
@@ -1153,6 +1157,127 @@ mod scan_tests {
             "call rdx",
             "mov qword ptr [rsp + 8], 0",
             "add rsp, 24",
+            "ret",
+        )
+    }
+
+    // AArch64 forms: the general register is x19, the record is 160 bytes
+    // (sp, x19..x28, x29, d8..d15), and the link register is saved by hand.
+    #[cfg(target_arch = "aarch64")]
+    #[unsafe(naked)]
+    extern "C" fn hold_in_r12(disguised: usize, mask: usize, body: Body, arg: usize, delta: usize) {
+        core::arch::naked_asm!(
+            "sub sp, sp, #176",
+            "stp x19, x30, [sp, #160]",
+            "eor x0, x0, x1",
+            "add x19, x0, x4",
+            "mov x9, sp",
+            "str x9, [sp]",
+            "stp x19, x20, [sp, #8]",
+            "stp x21, x22, [sp, #24]",
+            "stp x23, x24, [sp, #40]",
+            "stp x25, x26, [sp, #56]",
+            "stp x27, x28, [sp, #72]",
+            "str x29, [sp, #88]",
+            "stp d8, d9, [sp, #96]",
+            "stp d10, d11, [sp, #112]",
+            "stp d12, d13, [sp, #128]",
+            "stp d14, d15, [sp, #144]",
+            "mov x0, x3",
+            "mov x1, sp",
+            "blr x2",
+            "mov x19, xzr",
+            "ldp x19, x30, [sp, #160]",
+            "add sp, sp, #176",
+            "ret",
+        )
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[unsafe(naked)]
+    extern "C" fn hold_in_slot(disguised: usize, mask: usize, body: Body, arg: usize, delta: usize) {
+        core::arch::naked_asm!(
+            "sub sp, sp, #192",
+            "str x30, [sp, #176]",
+            "eor x0, x0, x1",
+            "add x0, x0, x4",
+            "str x0, [sp, #160]",
+            "mov x9, sp",
+            "str x9, [sp]",
+            "stp x19, x20, [sp, #8]",
+            "stp x21, x22, [sp, #24]",
+            "stp x23, x24, [sp, #40]",
+            "stp x25, x26, [sp, #56]",
+            "stp x27, x28, [sp, #72]",
+            "str x29, [sp, #88]",
+            "stp d8, d9, [sp, #96]",
+            "stp d10, d11, [sp, #112]",
+            "stp d12, d13, [sp, #128]",
+            "stp d14, d15, [sp, #144]",
+            "mov x0, x3",
+            "mov x1, sp",
+            "blr x2",
+            "str xzr, [sp, #160]",
+            "ldr x30, [sp, #176]",
+            "add sp, sp, #192",
+            "ret",
+        )
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[unsafe(naked)]
+    extern "C" fn hold_in_r12_plain(disguised: usize, mask: usize, body: Body, arg: usize, delta: usize) {
+        core::arch::naked_asm!(
+            "stp x19, x30, [sp, #-16]!",
+            "eor x0, x0, x1",
+            "add x19, x0, x4",
+            "mov x0, x3",
+            "mov x1, xzr",
+            "blr x2",
+            "mov x19, xzr",
+            "ldp x19, x30, [sp], #16",
+            "ret",
+        )
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[unsafe(naked)]
+    extern "C" fn hold_in_slot_plain(disguised: usize, mask: usize, body: Body, arg: usize, delta: usize) {
+        core::arch::naked_asm!(
+            "sub sp, sp, #32",
+            "str x30, [sp, #16]",
+            "eor x0, x0, x1",
+            "add x0, x0, x4",
+            "str x0, [sp, #8]",
+            "mov x0, x3",
+            "mov x1, xzr",
+            "blr x2",
+            "str xzr, [sp, #8]",
+            "ldr x30, [sp, #16]",
+            "add sp, sp, #32",
+            "ret",
+        )
+    }
+
+    /// The word in d8 (a callee-saved FP register: where compiled code keeps
+    /// a NaN-boxed `double` across a call) and nowhere else; `body` captures
+    /// its own origin. The d8 saved here is the caller's.
+    #[cfg(target_arch = "aarch64")]
+    #[unsafe(naked)]
+    extern "C" fn hold_in_d8_plain(disguised: usize, mask: usize, body: Body, arg: usize, delta: usize) {
+        core::arch::naked_asm!(
+            "sub sp, sp, #32",
+            "str x30, [sp, #16]",
+            "str d8, [sp, #8]",
+            "eor x0, x0, x1",
+            "add x0, x0, x4",
+            "fmov d8, x0",
+            "mov x0, x3",
+            "mov x1, xzr",
+            "blr x2",
+            "ldr d8, [sp, #8]",
+            "ldr x30, [sp, #16]",
+            "add sp, sp, #32",
             "ret",
         )
     }
@@ -1246,6 +1371,12 @@ mod scan_tests {
         Reg,
         Slot,
         RegPlain,
+        /// In d8 (AArch64): the collection's own entry captures the origin.
+        #[cfg(target_arch = "aarch64")]
+        FpRegPlain,
+        /// In d8 of a frame that calls the early entry.
+        #[cfg(target_arch = "aarch64")]
+        FpRegAboveEntry,
         Nothing,
         /// In a slot; the collection's own entry captures the origin (below the slot).
         SlotPlain,
@@ -1276,6 +1407,10 @@ mod scan_tests {
             Hold::Reg => hold_in_r12(d, MASK, collect, arg, delta),
             Hold::Slot => hold_in_slot(d, MASK, collect, arg, delta),
             Hold::RegPlain => hold_in_r12_plain(d, MASK, collect, arg, delta),
+            #[cfg(target_arch = "aarch64")]
+            Hold::FpRegPlain => hold_in_d8_plain(d, MASK, collect, arg, delta),
+            #[cfg(target_arch = "aarch64")]
+            Hold::FpRegAboveEntry => hold_in_d8_plain(d, MASK, collect_entered, arg, delta),
             Hold::Nothing => hold_in_r12(MASK, MASK, collect, arg, 0),
             Hold::SlotPlain => hold_in_slot_plain(d, MASK, collect, arg, delta),
             Hold::SlotBelowEntry => scan::from_entry(|| hold_in_slot_plain(d, MASK, collect, arg, delta)),
@@ -1314,6 +1449,23 @@ mod scan_tests {
     #[test]
     fn scan_origin_macro_captures_the_registers() {
         held(Hold::RegPlain, 64, |_| 8, Form::Start);
+    }
+
+    /// A boxed reference that lives only in a callee-saved FP register
+    /// (`PHEAP_SABOTAGE=nofpreg` and `noregs` must fail this).
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn scan_finds_a_boxed_reference_held_only_in_d8() {
+        held(Hold::FpRegPlain, 64, |_| (crate::value::POINTER_TAG as usize).wrapping_add(8), Form::Boxed);
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    #[test]
+    fn early_origin_keeps_a_cell_held_in_a_callee_saved_fp_register() {
+        scan::test_force_scan();
+        for kind in [Kind::Young, Kind::Full] {
+            assert!(kept_when(Hold::FpRegAboveEntry, kind), "{kind:?}: d8 of the entry's caller was not scanned");
+        }
     }
 
     #[test]
