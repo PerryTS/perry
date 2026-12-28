@@ -289,7 +289,7 @@ pub(super) unsafe fn stringify_object_walk(
                     // circular-detection push instead of overflowing the stack —
                     // see the matching note in the keyed-object branch below.
                     stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth + 1);
-                    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                    end_to_json_verdict();
                     return;
                 }
                 // The lookup can have run a getter: walk the object it hands
@@ -599,7 +599,7 @@ pub(super) unsafe fn stringify_object_walk(
                 // depth makes the detection fire and throw the spec TypeError
                 // (test262 JSON/stringify/value-tojson-object-circular).
                 stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth + 1);
-                SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                end_to_json_verdict();
                 return;
             }
             // The lookup can have run a getter and moved the object: from here
@@ -840,11 +840,7 @@ pub(super) unsafe fn stringify_object_walk(
             // Nested object/array (or the object/array `toJSON` returned). The
             // `toJSON` key was recorded above; the lookup armed the guard.
             stringify_value_depth(field_val, TYPE_UNKNOWN, buf, depth + 1);
-            if looked_up {
-                SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-            }
-            // `member_to_json`'s verdict is only for this member's own walk.
-            TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
+            end_to_json_verdict();
             keys_stale = true;
         } else {
             // Number (most common for data objects) — or Date, handled
@@ -895,7 +891,7 @@ unsafe fn stringify_elements_backed_object(
             ToJson::Called(to_json_val) => {
                 arm_to_json_result_guard(to_json_val);
                 stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth + 1);
-                SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                end_to_json_verdict();
                 return;
             }
             ToJson::Absent(live) => live,
@@ -945,8 +941,7 @@ unsafe fn stringify_elements_backed_object(
         write_escaped_string(buf, &name);
         buf.push(':');
         stringify_value_depth(value, TYPE_UNKNOWN, buf, depth + 1);
-        SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-        TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
+        end_to_json_verdict();
     }
     buf.push('}');
     STRINGIFY_STACK.with(|s| s.borrow_mut().pop());

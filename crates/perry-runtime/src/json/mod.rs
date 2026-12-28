@@ -304,6 +304,14 @@ crate::perry_thread_local! {
 
 }
 
+/// The walk of a value is over: no `toJSON` verdict made for it, in either cell,
+/// may reach the walk of another value.
+#[inline]
+pub(crate) fn end_to_json_verdict() {
+    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+    TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
+}
+
 pub(crate) struct ParseShapeCacheEntry {
     pub(crate) keys: Vec<*const StringHeader>,
     pub(crate) keys_array: *mut crate::ArrayHeader,

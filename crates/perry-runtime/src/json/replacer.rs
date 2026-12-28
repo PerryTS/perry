@@ -1039,7 +1039,7 @@ pub(crate) unsafe fn stringify_value_pretty(
                 if let ToJson::Called(to_json_val) = object_get_to_json(ptr) {
                     arm_to_json_result_guard(to_json_val);
                     stringify_value_pretty(to_json_val, TYPE_UNKNOWN, buf, indent, depth);
-                    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                    end_to_json_verdict();
                     return;
                 }
             }
@@ -1135,7 +1135,7 @@ pub(crate) unsafe fn stringify_object_pretty(
             STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
             arm_to_json_result_guard(to_json_val);
             stringify_value_pretty(to_json_val, TYPE_UNKNOWN, buf, indent, depth);
-            SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+            end_to_json_verdict();
             return;
         }
         // The lookup can have run a getter and moved the object: the walk
@@ -1321,7 +1321,7 @@ pub(crate) unsafe fn stringify_object_pretty(
             indent,
             inner_indent_count,
         );
-        SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+        end_to_json_verdict();
     }
 
     if first {
@@ -1441,7 +1441,7 @@ pub(crate) unsafe fn stringify_array_pretty(
     check_stringify_nesting_depth(depth);
     // This walk never probes the array's own `toJSON`: a guard armed for it
     // would suppress the first element's instead.
-    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+    end_to_json_verdict();
     // #7269: resolve GC_FLAG_FORWARDED array-growth stubs before any header
     // read. `ptr_is_tracked_heap_object` below only confirms the address is a
     // live tracked allocation — a forwarded stub still passes that check
@@ -1500,21 +1500,20 @@ pub(crate) unsafe fn stringify_array_pretty(
         } else {
             // An element's `toJSON` receives its stringified index.
             set_to_json_key_index(i as usize);
-            // A BigInt's `toJSON` comes from its prototype; an object's runs
-            // inside the serializer.
-            let elem = if elem_bits & 0xFFFF_0000_0000_0000 == BIGINT_TAG {
-                match apply_to_json_lookup(elem, true) {
-                    ToJson::Called(result) => {
-                        arm_to_json_result_guard(result);
-                        result
-                    }
-                    ToJson::Absent(_) => super::stringify::throw_bigint_serialize(),
+            let elem = match apply_to_json_lookup(elem, true) {
+                ToJson::Absent(_) if elem_bits & 0xFFFF_0000_0000_0000 == BIGINT_TAG => {
+                    super::stringify::throw_bigint_serialize()
                 }
-            } else {
-                elem
+                ToJson::Called(v) | ToJson::Absent(v) => v,
             };
-            stringify_value_pretty(elem, TYPE_UNKNOWN, buf, indent, inner_indent_count);
-            SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+            if serializable_member(elem) {
+                // As for an object's member: the walk asks for no `toJSON` again.
+                arm_to_json_result_guard(elem);
+                stringify_value_pretty(elem, TYPE_UNKNOWN, buf, indent, inner_indent_count);
+            } else {
+                buf.push_str("null");
+            }
+            end_to_json_verdict();
         }
         if i + 1 < len {
             buf.push(',');
@@ -1924,8 +1923,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
             // Plain stringify
             stringify_value(value_after_to_json, TYPE_UNKNOWN, &mut buf);
         }
-        TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
-        SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+        end_to_json_verdict();
     }
 
     let result = super::stringify_small::inline_ascii_output(buf.as_bytes()).unwrap_or_else(|| {

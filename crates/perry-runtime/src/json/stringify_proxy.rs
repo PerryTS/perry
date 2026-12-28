@@ -433,7 +433,7 @@ unsafe fn emit_prepared(
             } else {
                 super::replacer::stringify_value_pretty(value, TYPE_UNKNOWN, buf, indent, depth);
             }
-            SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+            end_to_json_verdict();
         }
     }
 }

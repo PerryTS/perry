@@ -592,7 +592,7 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
                 ToJson::Called(to_json_val) => {
                     arm_to_json_result_guard(to_json_val);
                     stringify_value(to_json_val, TYPE_UNKNOWN, buf);
-                    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                    end_to_json_verdict();
                     return;
                 }
                 ToJson::Absent(wrapper) => wrapper,
@@ -702,7 +702,7 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
                             ToJson::Called(to_json_val) => {
                                 arm_to_json_result_guard(to_json_val);
                                 stringify_value(to_json_val, TYPE_UNKNOWN, buf);
-                                SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                                end_to_json_verdict();
                                 return;
                             }
                             ToJson::Absent(live) => live,
@@ -892,7 +892,7 @@ pub(crate) unsafe fn stringify_value_depth(
                 ToJson::Called(to_json_val) => {
                     arm_to_json_result_guard(to_json_val);
                     stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth);
-                    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                    end_to_json_verdict();
                     return;
                 }
                 ToJson::Absent(wrapper) => wrapper,
@@ -1086,7 +1086,7 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
         ToJson::Called(to_json_val) => {
             arm_to_json_result_guard(to_json_val);
             stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth + 1);
-            SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+            end_to_json_verdict();
             return;
         }
         ToJson::Absent(live) => live,

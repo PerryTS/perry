@@ -99,3 +99,13 @@ for (const make of [() => new Uint8Array([1, 2]), () => new Float64Array(1), () 
   for (const run of [(v: any) => JSON.stringify(v), (v: any) => JSON.stringify(v, null, 1), (v: any) => JSON.stringify(v, (_, x) => x), (v: any) => JSON.stringify(v, ["a", "b", "added", "0"])])
     console.log("view |", run({ a: none, b: text }), run([{ a: 1, b: 1 }, { a: none, b: text }]), run([none, text]), run({ a: self, b: absent }), run(self), run(absent), reads);
 }
+// An indented array asks each element for its toJSON once, before it writes the element.
+let asked = 0;
+const nested: any = [1, 2];
+nested.toJSON = (key: string) => { asked++; return "nested " + key; };
+const quiet: any = [3];
+Object.defineProperty(quiet, "toJSON", { get() { asked++; return undefined; } });
+class Asked { get toJSON() { asked++; return undefined; } }
+const boxed: any = Object(1);
+boxed.toJSON = () => { asked++; return "boxed"; };
+console.log("indented array |", JSON.stringify([{ toJSON: () => () => 1 }, { toJSON: () => undefined }, { toJSON: () => Symbol("s") }, nested, quiet, [nested], new Asked(), boxed, new Map(), new Proxy({ x: 1 }, {}), Object(1), new Date(0), null], null, 1), asked);

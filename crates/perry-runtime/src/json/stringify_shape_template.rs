@@ -364,8 +364,7 @@ unsafe fn emit_reference_field(
         return;
     };
     stringify_value_depth(value, TYPE_UNKNOWN, buf, depth);
-    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-    super::TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
+    end_to_json_verdict();
 }
 
 /// The field at position `at` of the element, which user code gave another shape:
@@ -705,7 +704,7 @@ pub(crate) unsafe fn try_emit_shape_element(
         {
             arm_to_json_result_guard(to_json_val);
             stringify_value_depth(to_json_val, TYPE_UNKNOWN, buf, depth + 1);
-            SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+            end_to_json_verdict();
             return true;
         }
         moved = moved_now();
