@@ -487,6 +487,7 @@ fn a_prebuilt_link_keeps_the_value_groups() {
         "string-dispatch",
         "collection-dispatch",
         "object-statics",
+        "object-values",
         "native-globals",
     ] {
         assert!(installs.contains(group), "{group}: {installs:?}");

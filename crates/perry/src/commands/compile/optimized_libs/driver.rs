@@ -362,6 +362,7 @@ fn prebuilt_installs(
                 "string-dispatch",
                 "collection-dispatch",
                 "object-statics",
+                "object-values",
                 "native-globals",
             ])
             .map(str::to_string)

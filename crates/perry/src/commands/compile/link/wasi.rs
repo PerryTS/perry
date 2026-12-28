@@ -254,6 +254,8 @@ pub(crate) fn feature_installer(
     flavour: Flavour,
     ctx: &super::super::CompilationContext,
     cli_features: &[String],
+    objects: &[PathBuf],
+    event_loop: bool,
     directory: &Path,
     verbose: u8,
 ) -> Result<PathBuf> {
@@ -272,6 +274,25 @@ pub(crate) fn feature_installer(
         .into_iter()
         .filter_map(|feature| feature.strip_prefix("perry-runtime/").map(str::to_string))
         .collect();
+    let mut selected: std::collections::BTreeSet<String> = selected;
+    // The host calls back into a program with an event loop, an addon or the
+    // stdlib, so the entries its code names do not bound it.
+    let entries = if event_loop || ctx.needs_stdlib || ctx.needs_ui || !cli_features.is_empty() {
+        None
+    } else {
+        super::primitive_program::object_entries(objects)
+    };
+    let holds_objects = entries.as_ref().is_none_or(|entries| !entries.is_empty());
+    if verbose > 0 {
+        eprintln!("  object support: linked={holds_objects}, for {entries:?}");
+    }
+    if holds_objects {
+        selected.insert("object-values".to_string());
+    } else {
+        // The one optional part that works on strings alone: `localeCompare`
+        // compares canonical equivalents through it.
+        selected.retain(|feature| feature == "string-normalize");
+    }
     let symbols = runtime_installer_callees(&FeatureInstalls::Selected(selected));
     // Both archives bundle perry-stdlib (`wasi-node-modules`); its installs are
     // the program's own features plus the adapters.

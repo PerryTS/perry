@@ -35,9 +35,9 @@
 
 pub mod addr_class;
 mod dyn_index;
-mod dynamic_arith;
+pub(crate) mod dynamic_arith;
 mod dynamic_array;
-mod dynamic_object;
+pub(crate) mod dynamic_object;
 pub(crate) mod equality;
 mod handle;
 mod jsvalue;

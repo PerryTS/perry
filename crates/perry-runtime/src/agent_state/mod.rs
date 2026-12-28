@@ -382,7 +382,7 @@ pub(crate) fn end_agent_here(code: i32) {
     }
     // The agent's status is its `process.exitCode`, as after
     // `process.exit` on a Worker; the handoff is the same controlled stop.
-    crate::process::js_process_exit_code_set(code as f64);
+    crate::process::store_exit_code(code);
     crate::loop_interrupt::exit_current_worker();
 }
 

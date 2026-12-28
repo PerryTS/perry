@@ -112,7 +112,7 @@ pub(crate) use crate::string::{StringHeader, js_string_from_bytes, js_string_fro
 // (#7211): the interned `typeof` strings are GC roots and the scanner has to
 // be nameable from the registration list.
 pub(crate) mod arithmetic;
-mod console;
+pub(crate) mod console;
 // #9188: the function-name / function-source sidecar registries, split out
 // of `formatting` when the copying and borrowing entry points were separated.
 mod fn_metadata;
@@ -131,7 +131,7 @@ pub(crate) use formatting::{
 };
 pub use function_definition::{PerryFunctionDefinitionV1, perry_function_definition_copy_v2};
 mod globals;
-mod numbers;
+pub(crate) mod numbers;
 mod table;
 
 // Explicit named re-exports (NOT globs — globs don't propagate transitively

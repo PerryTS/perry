@@ -6,6 +6,8 @@ each output directory and compares the sum with
 benchmarks/web_runtime_size_budget/budget.json. The hello-world is compiled
 twice: "tiny" as a user gets it, with no runtime, and "hello" with
 `--no-auto-optimize`, the smallest program that links the runtime.
+"primitives" computes with numbers and strings, and links the runtime without
+its object support.
 
   --check       fail when a bundle exceeds its budget by more than the
                 tolerance (default)
@@ -40,6 +42,8 @@ TINY = "tiny"
 FIXTURES = {
     "hello": (HERE / "hello.ts", "hello, world\n"),
     TINY: (HERE / "hello.ts", "hello, world\n"),
+    # Must not link the part of the runtime that works on objects.
+    "primitives": (HERE / "primitives.ts", "111 5   1|  4|  9| ff 0.67\nQUICK 16 43\n"),
     "counter": (ROOT / "docs" / "examples" / "ui" / "counter.ts", None),
     # A keyed ForEach links perry-ui; a program that uses no http, net or worker feature must not
     # extract perry-stdlib or an ext crate through it.

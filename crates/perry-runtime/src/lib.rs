@@ -356,6 +356,7 @@ pub use node_submodules::{
 #[cfg(feature = "external-gc")]
 pub mod frontend_module;
 pub mod object;
+pub(crate) mod object_value_doors;
 pub mod os;
 pub mod path;
 pub mod perf_histogram;
