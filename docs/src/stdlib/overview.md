@@ -17,8 +17,9 @@ All built-in modules can be imported, see [Node.js modules](node-modules.md) for
 | HTTP servers and clients, sockets, WebSocket | [HTTP and networking](http.md) |
 | SQLite, PostgreSQL, MySQL, Redis, MongoDB | [Databases](database.md) |
 | Hashes, signatures, passwords, tokens | [Cryptography](crypto.md) |
-| Dates, ids, validation | [Utilities](utilities.md) |
-| Images, e-mail, compression, events, workers | [Other modules](other.md) |
+| Certificates | [TLS and certificates](tls.md) |
+| Workers | [Workers](worker-threads.md) |
+| Child processes, terminals, images, PDF files | [Other modules](other.md) |
 
 ## Perry's modules
 

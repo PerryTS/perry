@@ -75,7 +75,7 @@ pub(crate) fn trace_async_settle(promise: *const Promise, how: &str) {
 /// #7497: NaN-box a possibly-null promise / closure pointer so it can be parked
 /// in a `RuntimeHandleScope`, and read it back. NaN-boxed rather than
 /// `root_raw_*_ptr` because reading a raw handle back needs `get_raw_*_ptr`,
-/// which `scripts/raw_handle_debt.py` counts.
+/// which `scripts/check/raw_handle_debt.py` counts.
 #[inline]
 fn boxed_promise_or_undef(p: *mut Promise) -> f64 {
     if p.is_null() {

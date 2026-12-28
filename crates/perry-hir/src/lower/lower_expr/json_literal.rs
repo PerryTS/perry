@@ -12,9 +12,8 @@ use crate::ir::Expr;
 const MIN_NODES: usize = 1024;
 const MIN_TEXT_BYTES: usize = 64 * 1024;
 // Parsed records lose the static shapes used by ordinary literal lowering.
-// Reserve that tradeoff for codegen-sized data: the record-array probe in
-// benchmarks/large_json_literals measures the LLVM cliff independently of
-// function instruction budgets. Keep mid-size typed records on the fast read path.
+// Reserve that tradeoff for codegen-sized data, where LLVM's time grows
+// independently of function instruction budgets. Keep mid-size typed records on the fast read path.
 const CODEGEN_NODES: usize = 24 * 1024;
 const CODEGEN_TEXT_BYTES: usize = 1024 * 1024;
 // Bound speculative subtree walks, including on deeply nested non-JSON input.

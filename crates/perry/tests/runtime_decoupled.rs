@@ -137,7 +137,7 @@ fn the_cli_dependency_graph_never_reaches_perry_runtime() {
         panic!(
             "perry links perry-runtime through {}: every runtime edit would change the \
              perry binary and miss every cached object. Move what the CLI needs into a \
-             crate without runtime code (perry-runtime-manifest, perry-update-manifest), \
+             crate without runtime code (such as perry-runtime-manifest), \
              or make it a dev-dependency if only tests need it.",
             path.join(" -> ")
         );

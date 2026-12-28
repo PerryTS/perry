@@ -19,7 +19,7 @@
 //     a workload plus repetition to surface;
 //   * an unregistered CACHE goes bad at the first collection and stays bad, so
 //     it fails 10/10 — and it is invisible to
-//     `scripts/gc_root_dominance_check.py`, which reads emitted LLVM IR and
+//     `scripts/gc/gc_root_dominance_check.py`, which reads emitted LLVM IR and
 //     cannot see a runtime-side table at all.
 //
 // The from-space reporter named it exactly: `obj_type=3 size=40

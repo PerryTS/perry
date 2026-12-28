@@ -2,7 +2,7 @@
 //! tick (#4912).
 //!
 //! Split out of `reactor.rs` only to keep that file under the repository's
-//! 2000-line cap (`scripts/check_file_size.sh`); same subject as before, just
+//! 2000-line cap (`scripts/check/check_file_size.sh`); same subject as before, just
 //! its own file (mirrors how `stdin.rs` / `streams.rs` were split out).
 
 use super::*;

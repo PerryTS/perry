@@ -3,7 +3,7 @@
 //! dispatch table.
 //!
 //! Split out of `tls.rs` to keep that file under the 2000-line lint cap
-//! (`scripts/check_file_size.sh`). Items are moved verbatim; the `pub` entry
+//! (`scripts/check/check_file_size.sh`). Items are moved verbatim; the `pub` entry
 //! points are re-exported from the parent module so `crate::tls::…` (and the
 //! `pub use tls::*` glob in `lib.rs`) keep resolving them unchanged.
 

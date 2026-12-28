@@ -14,8 +14,8 @@ There are two kinds, and each part of Perry has a section for both:
 In the column of values, `1` alone means that the variable is off and `1` turns it on.
 `0` alone means that it is on and `0` turns it off. The default stands in parentheses.
 
-`scripts/env_variables.py` prints where each variable is read and which script, test or
-page names it. `scripts/env_variables.py --check` runs with the lint checks: every
+`scripts/check/env_variables.py` prints where each variable is read and which script, test or
+page names it. `scripts/check/env_variables.py --check` runs with the lint checks: every
 variable that the code reads has one row here or on the page for users, and no page
 names a variable that is gone. A new variable that changes the output of the compiler
 also belongs in `crates/perry/src/commands/compile/compile_env.rs`.
@@ -709,7 +709,7 @@ row: the test that reads one says what it does.
 ## Runtime: tools
 
 These work only with the instrumented runtime: `cargo test`, or a program compiled with
-`PERRY_GC_INSTRUMENTS=1` after `scripts/build_instr_runtime.sh`. A released program does not read
+`PERRY_GC_INSTRUMENTS=1` after `scripts/build/instr_runtime.sh`. A released program does not read
 them: `PERRY_REJECTION_DIAG`, `PERRY_MT_PROFILE`, `PERRY_FAMILY_DIAG`, `PERRY_BIGINT_MIX_DIAG`, `PERRY_DEBUG`, `PERRY_DISPATCH_DIAG`, `PERRY_EH_TRACE`, `PERRY_ERROR_STACK_DIAG`, `PERRY_GC_VERIFY_ARRAY_HOLES`, `PERRY_GC_STACKMAP_TRACE`, `PERRY_PLAN_DIAG`, `PERRY_PROBE_DIAG`, `PERRY_THENABLE_VERIFY`, `PERRY_TRACE_ASYNC`, `PERRY_UNCAUGHT_BACKTRACE`, `PERRY_SOURCE_READ_LOG`, `PERRY_GROWING_STRINGS` and `PERRY_ITER_BT`.
 
 | Variable | Values | What it does |
@@ -762,7 +762,6 @@ them: `PERRY_REJECTION_DIAG`, `PERRY_MT_PROFILE`, `PERRY_FAMILY_DIAG`, `PERRY_BI
 | `PERRY_UI_TEST_MODE` | `1` | Runs an app only until its screenshot is taken. |
 | `PERRY_UI_SCREENSHOT_PATH` | file | Writes that screenshot here. |
 | `PERRY_UI_TEST_EXIT_AFTER_MS` | milliseconds (1000) | Waits this long before the screenshot. |
-| `PERRY_E2E_TESTS` | `1` | Runs the container tests that need a container program. |
 
 ## Runtime: switches
 
@@ -779,7 +778,7 @@ them: `PERRY_REJECTION_DIAG`, `PERRY_MT_PROFILE`, `PERRY_FAMILY_DIAG`, `PERRY_BI
 
 ## Start state in the binary
 
-Perry can run the start of a program at compile time and store the result in the binary. These variables serve the program run that looks at that state, `scripts/snap_census` and its tests. A row that says "rule" is one check of that run, and `0` skips it.
+Perry can run the start of a program at compile time and store the result in the binary. These variables serve the census run that records that state. A row that says "rule" is one check of that run, and `0` skips it.
 
 | Variable | Values | What it does |
 |---|---|---|

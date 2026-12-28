@@ -1,6 +1,6 @@
 // demonstrates: per-snippet examples for the perry/container + perry/compose
-//   docs page (docs/src/stdlib/container.md)
-// docs: docs/src/stdlib/container.md
+//   docs pages (docs/src/container/)
+// docs: docs/src/container/overview.md
 // platforms: macos, linux
 // Windows excluded: this complete-file example uses try/catch, which the
 // default Windows RS4GC pipeline intentionally refuses until WinEH funclet
@@ -279,19 +279,8 @@ async function envInterpolatedStack(): Promise<void> {
 // ANCHOR_END: env-interpolation
 
 // ANCHOR: container-name-dns
-// IMPORTANT: Perry's compose engine creates each container with a
-// `{md5}-{random_hex}` derived name and DOES NOT (yet) register the
-// service KEY (`db`, `api`, …) as a network alias. So
-// `DATABASE_URL: 'postgres://user:pw@db:5432/app'` would fail name
-// resolution at runtime. Two ways to make sibling-DNS work:
-//
-//   (a) Set `container_name` explicitly on each service so the
-//       chosen name is what Docker's embedded DNS resolves. This is
-//       the simplest pattern and is what the Forgejo example uses.
-//
-//   (b) Wait for service-key network-alias support (planned).
-//
-// Until (b) lands, prefer (a):
+// A fixed `container_name` works as a host name on every runtime, including
+// apple/container, which has no names for service keys.
 import { up as upDns } from "perry/compose";
 
 async function dnsAwareStack(): Promise<void> {

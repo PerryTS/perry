@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPT_PATH = REPO_ROOT / "scripts" / "native_abi_evidence_report.py"
+SCRIPT_PATH = REPO_ROOT / "scripts/test" / "native_abi_evidence_report.py"
 
 SPEC = importlib.util.spec_from_file_location("native_abi_evidence_report", SCRIPT_PATH)
 assert SPEC is not None
@@ -85,7 +85,7 @@ def create_workload(
     manifest = {
         "workload": name,
         "workload_kind": name,
-        "source": f"benchmarks/compiler_output/fixtures/{name}.ts",
+        "source": f"benchmarks/gates/compiler_output/fixtures/{name}.ts",
         "artifacts": {
             "hir": str(artifacts["hir"]),
             "llvm_before_opt": str(artifacts["llvm_before_opt"]),
@@ -349,7 +349,7 @@ class NativeAbiEvidenceReportTests(unittest.TestCase):
                 / "manifest.json"
             )
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            manifest["source"] = "benchmarks/compiler_output/fixtures/native_abi_packet_control.ts"
+            manifest["source"] = "benchmarks/gates/compiler_output/fixtures/native_abi_packet_control.ts"
             manifest["workload_kind"] = "native_abi_packet_control"
             write_json(manifest_path, manifest)
             packet = REPORT.build_packet(root, root / "metadata.json", repo_root, gate=True)

@@ -17,7 +17,7 @@
 // address. `PERRY_GC_PROTECT_FROMSPACE=1` faults on it precisely.
 //
 // STRUCTURE IS LOAD-BEARING, so this file deliberately mirrors
-// `benchmarks/app-patterns/kernels/object_deep_clone.ts` where it was found
+// `benchmarks/apps/object_deep_clone.ts` where it was found
 // rather than reducing further. `deepClone`'s size is what keeps it out of
 // line, and an out-of-line spread behind two property hops is the lowering
 // that calls `js_iterator_to_array` directly. Shrink the function and the

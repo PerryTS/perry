@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPT_PATH = REPO_ROOT / "scripts" / "copied_minor_fallback_report.py"
+SCRIPT_PATH = REPO_ROOT / "scripts/gc" / "copied_minor_fallback_report.py"
 
 SPEC = importlib.util.spec_from_file_location(
     "copied_minor_fallback_report", SCRIPT_PATH

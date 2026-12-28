@@ -61,7 +61,7 @@ Expected timeline: gate ~30 min (queue-dependent; 120-min budget) → builds ~30
 The release exists, but the fragments that became its notes are still on `main`:
 
 ```bash
-./scripts/cut_release_notes.sh --fold "v$VERSION"   # removes exactly the fragments recorded at the tag, commits
+./scripts/release/cut_release_notes.sh --fold "v$VERSION"   # removes exactly the fragments recorded at the tag, commits
 git push origin main                                 # or via PR, per protection rules
 git push origin ":release/v$VERSION"                 # drop the pin branch
 ```
@@ -85,7 +85,7 @@ Report back: GitHub release URL, whether release-packages was green end-to-end, 
 
 ## Fallback: legacy tag-first path
 
-Still fully supported if CI dispatch is unavailable: `./scripts/cut_release_notes.sh vX.Y.Z` from a clean main creates the tag + release (notes from fragments, removal committed for you); the `release: published` event runs the same pipeline with the same test gate. Re-publish an existing release with `gh workflow run release-packages.yml -f existing_tag=vX.Y.Z` (add `-f publish_npm=true` to redo npm).
+Still fully supported if CI dispatch is unavailable: `./scripts/release/cut_release_notes.sh vX.Y.Z` from a clean main creates the tag + release (notes from fragments, removal committed for you); the `release: published` event runs the same pipeline with the same test gate. Re-publish an existing release with `gh workflow run release-packages.yml -f existing_tag=vX.Y.Z` (add `-f publish_npm=true` to redo npm).
 
 ## What NOT to do
 

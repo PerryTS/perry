@@ -5,7 +5,7 @@
 //! Knobs (all keyed into the object cache through the view):
 //! - `PERRY_PROGRAM_FACTS=0` turns the pass off (every fact off);
 //! - `PERRY_FACTS_DUMP=<path>` writes the facts dump (and `<path>.rel`, the
-//!   constraint relations for `scripts/wpfacts_recompute.py`, when
+//!   constraint relations for `tests/integration/facts/wpfacts_recompute.py`, when
 //!   `PERRY_FACTS_RELATIONS=1`);
 //! - `PERRY_FACTS_SABOTAGE=<spec>` plants one wrong fact (negative control);
 //! - `PERRY_CHECK_CONTRACTS=1` makes this a contract build: each module

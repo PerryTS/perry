@@ -21,7 +21,7 @@ fn touch(path: &Path) -> PathBuf {
 }
 
 fn sha(bytes: &[u8]) -> String {
-    perry_hex::encode(Sha256::digest(bytes))
+    perry_codec::hex::encode(Sha256::digest(bytes))
 }
 
 /// A package root for `triple` declaring `version`/`revision`, with one archive.
@@ -504,7 +504,7 @@ fn source_build_commands_name_the_crate_and_directory_of_an_archive() {
         (
             "libperry_runtime.a",
             Some("wasm32-wasip1"),
-            "scripts/wasi_build_runtime.sh wasm32-wasip1 ",
+            "python3 scripts/wasi/wasi_build_runtime.py wasm32-wasip1 ",
             "target/wasm32-wasip1/release",
         ),
     ] {

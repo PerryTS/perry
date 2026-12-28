@@ -318,7 +318,7 @@ fn expr_is_packed_f64_loop_safe(
 /// `expr_is_packed_f64_loop_safe` (never from the store matchers) buys: a side
 /// exit re-executes the iteration in the slow clone, which is harmless for
 /// reads and would double-apply a store. `sum = sum + arr[i] + arr[j]` in
-/// `benchmarks/suite/10_nested_loops.ts` is exactly this shape, and paid two
+/// `benchmarks/arrays/nested-loops.ts` is exactly this shape, and paid two
 /// typed-feedback guard calls plus two boxed fallbacks per iteration for it.
 pub(in crate::stmt) fn is_packed_f64_loop_foreign_read_index(
     ctx: &FnCtx<'_>,

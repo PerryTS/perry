@@ -1,239 +1,110 @@
-# Compose Orchestration (`perry/compose`)
+# Stacks of containers
 
-`perry/compose` brings the `docker compose up / down / ps / exec / logs`
-workflow into TypeScript. The spec is a TS object literal that mirrors
-the [Compose Specification](https://github.com/compose-spec/compose-spec/blob/main/schema/compose-spec.json),
-the engine is in-process Rust (no shell-out to a `docker-compose`
-binary), and dependency ordering / rollback / interpolation all run
-natively.
-
-## Bringing up a single-service stack
+`perry/compose` starts several containers that belong together, in the right order. The description is an
+object with the same fields as a [Compose file](https://github.com/compose-spec/compose-spec); no
+`docker-compose` program is needed.
 
 ```typescript
 {{#include ../../examples/stdlib/container/snippets.ts:compose-up-simple}}
 ```
 
-The handle returned from `up()` is an opaque integer (NaN-boxed with
-`POINTER_TAG`); pass it as the first argument to
-[`down`](#tearing-down) / [`ps`](#status--logs--exec) /
-[`logs`](#status--logs--exec) / [`exec`](#status--logs--exec). The
-template-string interpolation `${stack}` renders as `[object Object]`
-because of the NaN-boxing tag; coerce explicitly with `String(stack)` if
-you need to log it.
+`up` gives a number that stands for the stack. Pass it to the other functions.
 
-## Multi-service stack with healthcheck-gated startup
+## A database and an app
 
 ```typescript
 {{#include ../../examples/stdlib/container/snippets.ts:compose-up-multi}}
 ```
 
-This pattern combines several production-grade primitives:
+- `depends_on` with `service_healthy` starts `api` only when the health check of `db` succeeds. The other
+  conditions are `service_started` and `service_completed_successfully`.
+- The database has no `ports` and sits on an `internal` network, so nothing outside can reach it.
+- The named volume keeps the data when the containers are replaced.
 
-| Primitive | What it does |
-|---|---|
-| `container_name: 'app-db'` | Forces a stable container name so docker's embedded DNS resolves `app-db` to the postgres container's IP. **See the [DNS gotcha below](#cross-service-dns).** |
-| `healthcheck: { test: [...], interval, retries, start_period }` | Per-service liveness probe. Compose-spec § service.healthcheck shape — Perry's engine honors it for `depends_on` gating. |
-| `depends_on: { db: { condition: 'service_healthy' } }` | Holds the dependent service back until the dependency reports healthy. Three valid conditions: `service_started`, `service_healthy`, `service_completed_successfully`. |
-| `networks: { ..., internal: true }` | Marks the network as internal-only — postgres is unreachable from the host or from sibling stacks. See [Networking](networking.md). |
-| `restart: 'unless-stopped'` | The runtime restarts the container after a crash, but not after an explicit `docker stop`. |
+`up` returns when every service is started, not when it is ready. If you must wait for that, ask the service
+in a loop, for example with `exec`.
 
-The full `ComposeSpec` shape is exported from `perry/compose` as
-`ComposeSpec`, with sub-types `Service`, `ComposeNetwork`,
-`ComposeVolume`, `Build`, and `Healthcheck`.
+If a service does not start, `up` removes everything that it had created and rejects with
+`Service '<name>' failed to start: <reason>`.
 
-The root-level `name:` field sets the **compose project name** — it
-labels every container (`perry.compose.project=<name>`) and namespaces
-non-external volumes and networks as `<name>_<declared-name>`, exactly
-like docker-compose's project prefix. It defaults to `"perry-stack"`
-when omitted, so set it whenever more than one stack can run on the
-same host (see [Volumes → Volume naming and
-ownership](volumes.md#volume-naming-and-ownership)).
-
-### Recognised Service fields
-
-The full set Perry's engine understands (matches compose-spec § services):
-
-```typescript,no-test
-interface Service {
-  image?: string;
-  container_name?: string;
-  ports?: string[];                                              // "host:container[:proto]"
-  environment?: Record<string, string> | string[];               // map or KEY=VALUE list
-  labels?: Record<string, string>;
-  volumes?: string[];                                            // "host:container[:ro]" or "named:container"
-  build?: Build;                                                 // { context, dockerfile, args, … }
-  depends_on?: string[] | Record<string, { condition?: string }>;
-  restart?: "no" | "always" | "on-failure" | "unless-stopped";
-  entrypoint?: string | string[];
-  command?: string | string[];
-  networks?: string[];
-  healthcheck?: Healthcheck;
-  user?: string;
-  working_dir?: string;
-  read_only?: boolean;
-  privileged?: boolean;
-  cap_add?: string[];
-  cap_drop?: string[];
-}
-```
-
-### `Healthcheck` shape
-
-```typescript,no-test
-interface Healthcheck {
-  test?: string[];           // ["CMD", "<cmd>", ...] | ["CMD-SHELL", "<line>"] | ["NONE"]
-  interval?: string;         // Go duration: "5s", "2m", "1h30m"
-  timeout?: string;
-  retries?: number;
-  start_period?: string;     // grace period before retries count
-  disable?: boolean;
-}
-```
-
-## Environment variable interpolation
-
-Compose's `${VAR}` and `${VAR:-default}` placeholders work in TS-side
-specs too — Perry expands them against `process.env` at the FFI
-boundary, **before** the JSON gets parsed:
-
-```typescript
-{{#include ../../examples/stdlib/container/snippets.ts:env-interpolation}}
-```
-
-Set the env vars before invoking your binary:
-
-```bash
-NGINX_VERSION=1.27 WEB_PORT=9000 ./my-stack
-```
-
-Without this, the literal string `"${NGINX_VERSION:-alpine}"` would
-flow through to docker as the image tag and the pull would fail.
-
-## Cross-service DNS
-
-Each service registers its **service key** (`db`, `api`, …) as a
-network alias automatically — Perry's engine emits
-`--network-alias <key>` per service per network on every `run`. So this
-just works:
-
-```typescript,no-test
-api: {
-  image: "myapp/api",
-  environment: {
-    // ✅ "db" resolves in DNS via the auto-registered service-key alias
-    DATABASE_URL: "postgres://user:pw@db:5432/app",
-  },
-}
-```
-
-`container_name` is no longer required for cross-service DNS. You can
-still set one if you want a stable name visible to `docker ps`, but the
-service key alone is enough for in-network resolution. Pre-v0.5.372 docs
-described a workaround using `container_name` pinning — that pattern
-still works but is now optional.
-
-## Tearing down
+## Take it down
 
 ```typescript
 {{#include ../../examples/stdlib/container/snippets.ts:compose-down}}
 ```
 
-`down(handle)` removes containers and networks, and **preserves named
-volumes by default**. Pass `{ volumes: true }` to also drop the volumes
-(destroys committed data — use only for "rip and replace" redeploy or
-test cleanup). Pass `{ removeOrphans: true }` to also sweep out
-containers left behind by earlier deploys of the same project whose
-service key no longer exists in the spec.
+**Volumes stay unless you ask for `volumes: true`.** `removeOrphans: true` also removes containers of the same
+project whose service is no longer described. A stack can be taken down once: afterwards its number is not
+valid.
 
-| `down` option | Type | Default | Effect |
-|---|---|---|---|
-| `volumes` | `boolean` | `false` | Also remove named volumes after containers + networks. |
-| `removeOrphans` | `boolean` | `false` | Remove **orphaned containers**: ones still carrying this stack's `perry.compose.project` label whose `perry.compose.service` key is no longer in the spec (service renamed/deleted between deploys). Strictly label-scoped — other projects' containers and anything not created by Perry are never touched. |
+When your program is stopped with Ctrl-C it takes its stacks down and keeps the volumes. When it ends by
+itself, the containers go on running. To remove them later from another run, use
+`downByProject(name)` of [`perry/container`](overview.md).
 
-`down()` discovers labelled container IDs from one snapshot after session
-rollback and reuses it for the orphan sweep. Containers appearing after that
-snapshot are not rediscovered during the same call; legacy name-based cleanup
-remains best-effort. Serialize deployment and teardown, or run teardown again
-from a fresh compose handle once the concurrent deployment has finished:
-`down()` consumes its handle, so a second call on the same handle rejects with
-`Invalid compose handle`. This is not an atomic reconciliation.
-
-## Status / logs / exec
+## Look at it and change it
 
 ```typescript
 {{#include ../../examples/stdlib/container/snippets.ts:compose-ops}}
 ```
 
-Like `perry/container.{list, logs, exec}`, the compose `ps`, `logs`
-and `exec` resolve with JSON strings — `JSON.parse` them to get the
-`ContainerInfo[]` / `ContainerLogs` value.
+`ps`, `logs` and `exec` give a JSON text, and `config` a YAML text. Services are named by their key, such as
+`"db"`.
 
-| Function | Signature |
+Calling `up` again with the same description starts only what is missing. It does **not** notice a changed
+image or variable: call `down` and then `up`.
+
+## The fields
+
+At the top: `name`, `services`, `networks`, `volumes`. Set `name` if more than one stack can run on the
+machine: networks and volumes are called `<name>_<key>`, and without a name every stack is `perry-stack`.
+
+A service can have:
+
+| Field | Meaning |
 |---|---|
-| `ps(handle)` | `(handle) → Promise<string>` (JSON-encoded `ContainerInfo[]`) |
-| `logs(handle, opts?)` | `(handle, { service?, tail? }) → Promise<string>` (JSON-encoded `ContainerLogs`) |
-| `exec(handle, service, cmd[])` | `(handle, service, cmd[]) → Promise<string>` (JSON-encoded `ContainerLogs`) |
-| `config(handle)` | `(handle) → Promise<string>` (resolved YAML) |
-| `start(handle, services?)` | `(handle, services?: string[]) → Promise<void>` |
-| `stop(handle, services?)` | `(handle, services?: string[]) → Promise<void>` |
-| `restart(handle, services?)` | `(handle, services?: string[]) → Promise<void>` |
-| `down(handle, opts?)` | `(handle, { volumes?, removeOrphans? }) → Promise<void>` |
+| `image` or `build` | An image, or `{ context, dockerfile, args, labels, target, network }`. |
+| `container_name` | A fixed name instead of a made-up one. |
+| `ports` | `"8080:80"`, `"8080:80/udp"`, `"127.0.0.1:8080:80"` (only this machine), `"3000-3010:3000-3010"`. |
+| `environment` | An object, or a list of `KEY=value`. |
+| `volumes` | `"name:/path"` or `"./folder:/path:ro"`. |
+| `networks`, `depends_on` | |
+| `restart` | `no`, `always`, `on-failure` or `unless-stopped`. |
+| `command`, `entrypoint`, `working_dir`, `labels` | |
+| `healthcheck` | `{ test, interval, timeout, retries, start_period, disable }`; times are texts such as `"5s"`. |
+| `user`, `read_only`, `privileged`, `cap_add`, `cap_drop`, `security_opt` | See [Container security](security.md). |
 
-`exec` targets a service by its **service key** (e.g. `'db'`, not the
-container name) — the engine resolves the key to its tracked container
-name internally.
+Texts may contain `${VAR}` and `${VAR:-default}`; Perry fills them from the environment:
 
-## Idempotency
+```typescript
+{{#include ../../examples/stdlib/container/snippets.ts:env-interpolation}}
+```
 
-`up()` is idempotent: if a service is already running with a matching
-configuration, it's left alone; if it exists but is stopped, it's
-`start`ed; only when it doesn't exist at all is it created from
-scratch. This makes "redeploy" a no-op-or-restart operation rather
-than a tear-down-and-recreate.
+## Networks {#networks}
 
-> ⚠️ Idempotency works at the **service** granularity, not field-level.
-> If you change the spec (e.g. update an image tag), you'll want
-> `down(handle, { volumes: false })` followed by `up(newSpec)` so the
-> old containers are replaced with the new image.
+Services on the same network find each other by their key: `postgres://user:pw@db:5432/app`. On
+`apple/container` that does not work; there, set `container_name` and use that name:
 
-## Waiting for readiness
+```typescript
+{{#include ../../examples/stdlib/container/snippets.ts:container-name-dns}}
+```
 
-`up()` returns as soon as the engine has *started* every service —
-not when each service is *ready*. To block until the stack is serving:
+A network can have `driver` (`bridge` by default), `internal`, `driver_opts`, `labels`, `name` and `external`.
+With `internal: true` its containers reach only each other. With `external: true` the network must exist
+already, and `down` leaves it alone.
 
-1. **Use the `healthcheck` block on the service** (built-in, runtime
-   handles it). Combined with `depends_on: { svc: { condition:
-   'service_healthy' } }`, dependent services wait for the dependency
-   to report healthy.
-2. **Run an explicit probe loop in your code.** The
-   [Forgejo example](production-patterns.md) does this for both
-   postgres (`pg_isready`) and Forgejo (`/api/healthz` over HTTP), each
-   with its own timeout budget.
+## Volumes {#volumes}
 
-## Errors and rollback
-
-If any service fails to start, the engine rolls back the entire stack:
-every container created during this `up()` call is stopped + removed,
-every network created is removed, and (subject to the standard
-`session_volumes` semantics) created volumes are removed too. The
-returned `Promise` rejects with a `ServiceStartupFailed` containing the
-failing service name and the underlying backend error.
+Declare each named volume at the top, with `driver`, `name` or `external`:
 
 ```typescript,no-test
-try {
-  const stack = await up({ /* … */ });
-} catch (err: any) {
-  // err.message is "Service '<name>' failed to start: <reason>"
-  console.error(err);
-  process.exit(1);
+volumes: {
+  pgdata: { driver: "local" },
+  shared: { external: true, name: "team-cache" },   // must exist; never removed
 }
 ```
 
-## See also
+If a service makes a password or key at its first start, keep that secret somewhere and use the same one next
+time. The data in the volume was written with the old one.
 
-- [Networking](networking.md) — networks, ports, and the DNS gotcha.
-- [Volumes](volumes.md) — preserving data across `down()`.
-- [Production patterns](production-patterns.md) — case study with
-  the Forgejo example.
-- [Security](security.md) — image verification and capability
-  isolation.
+There is no function to look into a volume or to copy it. Use the program of your runtime, such as
+`docker volume inspect`, or start a container that packs the files.

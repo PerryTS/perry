@@ -111,7 +111,8 @@ fn p256_key() -> p256::SecretKey {
 
 fn p256_members(key: &p256::SecretKey) -> Vec<(&'static [u8], String)> {
     let point = key.public_key().to_sec1_point(false);
-    let b64u = |bytes: &[u8]| perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let b64u =
+        |bytes: &[u8]| perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
     vec![
         (b"kty", "EC".into()),
         (b"x", b64u(&point.as_bytes()[1..33])),
@@ -160,7 +161,7 @@ fn p256_public_jwk_members_survive_a_moving_collection() {
 fn p256_private_jwk_members_survive_a_moving_collection() {
     let key = p256_key();
     let mut expected = p256_members(&key);
-    let d = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.to_bytes());
+    let d = perry_codec::base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.to_bytes());
     expected.push((b"d", d));
     members_survive_moving_collections(
         move || unsafe { ec_private_jwk_object(&EcSigningKey::P256(key.clone())) },

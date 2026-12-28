@@ -51,7 +51,7 @@ jobs:
 
       - name: Upgrade npm (OIDC Trusted Publisher requires >= 11.5.1)
         run: |
-          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' "$GITHUB_WORKSPACE/scripts/soak/constants.mts")"
+          soak_days="$(sed -nE 's/^export const SOAK_DAYS = ([0-9]+)$/\1/p' "$GITHUB_WORKSPACE/scripts/deps/soak/constants.mts")"
           [[ -n "$soak_days" ]] || { echo "::error::SOAK_DAYS is missing"; exit 1; }
           npm install -g npm@latest --min-release-age="$soak_days"
 

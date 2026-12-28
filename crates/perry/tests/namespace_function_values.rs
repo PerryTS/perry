@@ -26,6 +26,7 @@ fn runtime_dir() -> PathBuf {
         let build = Command::new(cargo)
             .current_dir(workspace_root())
             .arg("build")
+            .arg("--profile=dev")
             .arg("-p")
             .arg("perry-runtime-static")
             .arg("-p")

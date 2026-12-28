@@ -203,7 +203,7 @@ pub(crate) fn raw_ptr_from_value(value: f64) -> Option<usize> {
     // so it can be a fetch/zlib/proxy/common-registry handle id. The old
     // floor (`GC_HEADER_SIZE + 0x1000`) sits below every handle band; the
     // local name `raw` also made this invisible to
-    // `scripts/addr_class_inventory.py`'s `handle-floor` regex (it only
+    // `scripts/check/addr_class_inventory.py`'s `handle-floor` regex (it only
     // matches `ptr`/`addr`/`bits`-shaped identifiers), so this was debt the
     // ratchet could not see. `array_ptr_from_value` derefs
     // `raw - GC_HEADER_SIZE` right after this with only a magnitude-only
@@ -840,7 +840,7 @@ pub(crate) fn prototype_of_for_set(value: f64) -> Option<f64> {
         // Proxy id from a DIFFERENT realm/registry) reaches here instead.
         // The old floor (`GC_HEADER_SIZE + 0x1000`) sits below every handle
         // band, and the local name `raw` made it invisible to
-        // `scripts/addr_class_inventory.py`'s `handle-floor` regex. Below,
+        // `scripts/check/addr_class_inventory.py`'s `handle-floor` regex. Below,
         // a rejected `object_static_prototype` lookup falls through to
         // `is_valid_obj_ptr(obj)` -- a magnitude-only check whose own floor
         // is 0x1000 -- followed by an unconditional `(*obj).class_id` read,

@@ -5,7 +5,7 @@
 //! over nearly every 64 KiB window of `.text`, and the kernel maps a whole
 //! window around each first touch. `hot_text_order.txt` lists the runtime
 //! functions a corpus of ordinary programs executes, most widely used first
-//! (`scripts/hot_text_order.py` records and builds it). The link places the
+//! (`scripts/build/hot_text_order.py` records and builds it). The link places the
 //! listed functions together at the front of `.text`, so the pages a program
 //! touches are packed and everything that never runs stays unmapped behind
 //! them.
@@ -18,7 +18,7 @@
 //! * The list is keyed hash-free ([`symbol_key`]): a Rust symbol's crate
 //!   disambiguators and back references are dropped, so a version bump or a
 //!   rebuilt archive variant resolves the same lines. A listed function that
-//!   no longer exists is skipped; `scripts/hot_text_order.py check` is the gate
+//!   no longer exists is skipped; `scripts/build/hot_text_order.py check` is the gate
 //!   that turns a stale list red.
 //! * The names are resolved against the archives of this link (a function's
 //!   own input section, as the archive names it) and the script is kept in the
@@ -61,7 +61,7 @@ fn enabled() -> bool {
 ///
 /// The scan is deliberately simple, not a demangler: where it misreads a
 /// symbol it still maps equal symbols to equal keys, which is all the layout
-/// needs. `scripts/hot_text_order.py` holds the same function.
+/// needs. `scripts/build/hot_text_order.py` holds the same function.
 pub(super) fn symbol_key(symbol: &str) -> String {
     let symbol = symbol.find(".llvm.").map_or(symbol, |at| &symbol[..at]);
     if !symbol.starts_with("_R") || !symbol.is_ascii() {
@@ -258,7 +258,7 @@ fn script(placement: &Placement, lld: bool) -> String {
 /// `perry_codegen::function_order::STARTUP_SECTION_PREFIX`) follows the hot
 /// run directly, ahead of the cold `.text.unlikely` code; under lld it closes
 /// the hot output section. The two symbols bound the run for
-/// `scripts/hot_text_order.py` (symbol-table entries only: a stripped binary
+/// `scripts/build/hot_text_order.py` (symbol-table entries only: a stripped binary
 /// carries nothing of them).
 fn text_rules(placement: &Placement, lld: bool) -> String {
     let mut out = format!(
@@ -446,7 +446,7 @@ pub(super) fn link_script(
 mod tests {
     use super::*;
 
-    /// The vectors `scripts/hot_text_order.py selftest` checks too.
+    /// The vectors `scripts/build/hot_text_order.py selftest` checks too.
     const KEYS: &[(&str, &str)] = &[
         ("js_string_concat", "js_string_concat"),
         ("mi_process_attach", "mi_process_attach"),

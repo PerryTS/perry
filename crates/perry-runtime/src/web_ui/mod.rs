@@ -5,7 +5,7 @@ use crate::ui_text_registry::{
     js_register_widget_hidden_handler,
 };
 use crate::{StringHeader, array, builtins, closure, gc, value, web_state};
-use perry_ui_model::control_size::ControlSize;
+use perry_dispatch::ui_model::control_size::ControlSize;
 use std::collections::BTreeMap;
 
 pub(crate) mod app;

@@ -80,7 +80,7 @@ wasm-image-selftest = []
 # wasm32-wasip1 only (a no-op elsewhere): hand freed linear-memory pages back
 # to the host through the opt-in `perry_host.discard_pages` import. Enables the
 # allocator wrapper in `wasm_discard.rs` and its call sites. Only the wasip1
-# runtime build turns it on (`scripts/wasi_build_runtime.py`); the WASIp2
+# runtime build turns it on (`scripts/wasi/wasi_build_runtime.py`); the WASIp2
 # archive has none of that code.
 wasm-discard = []
 
@@ -127,9 +127,9 @@ alloc-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 # no shipped program needs. (`PERRY_GC_VERIFY_EVACUATION` is NOT here: CI
 # harnesses set it at run time on binaries compiled without it.) In
 # `default`, but the code only compiles when `build.rs` turns the
-# `perry_gc_instruments` cfg on: in debug-profile builds (`cargo test`) and in
+# `perry_gc_instruments` cfg on: in `--profile dev` builds and in
 # the instrumented prebuilt variant (`PERRY_RUNTIME_INSTRUMENTS=1`,
-# `scripts/build_instr_runtime.sh`), which perry links instead of the default
+# `scripts/build/instr_runtime.sh`), which perry links instead of the default
 # archives when one of those knobs (or `PERRY_GC_INSTRUMENTS=1`) is set at
 # compile time. A binary built without it ABORTS at startup when one of the
 # knobs is set at run time — an instrument that silently did nothing would
@@ -330,8 +330,6 @@ perry-dispatch.workspace = true
 # The layout facts generated code bakes in (offsets, TLS slots), shared with
 # perry-codegen so the two cannot disagree.
 perry-abi.workspace = true
-# UI rules the web host shares with the native backends.
-perry-ui-model.workspace = true
 # Math.* as Node 26 computes it, and the C math names, so a native glibc
 # executable loads no libm.so.
 perry-math = { workspace = true, features = ["c-abi"] }
@@ -357,7 +355,7 @@ ryu-js = "1.0.3"
 # public_imp: `string::provenance::is_utf8` calls the AVX2/SSE4.2 validators
 # directly instead of through simdutf8's runtime-selected function pointer.
 simdutf8 = { version = "0.1.5", features = ["public_imp"] }
-perry-base64.workspace = true
+perry-codec.workspace = true
 dirs = { workspace = true, optional = true }
 # #6559 `dyn-eval`: reuse the compiler's own SWC-based parser for runtime-
 # generated `new Function` bodies (no second parser). perry-parser depends
@@ -387,7 +385,6 @@ timezone_provider = { version = "0.2.6", default-features = false, features = ["
 serde.workspace = true
 serde_json.workspace = true
 # The Node-API host (#8523): addon manifest hashes.
-perry-hex.workspace = true
 sha2 = "0.11"
 # TLS client identity callbacks run from the external net archive, before the
 # stdlib TLS module is necessarily linked. Keep the legacy peer-certificate

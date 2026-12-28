@@ -2,7 +2,7 @@
 //! socket surfaces.
 //!
 //! Split out of `tls.rs` to keep that file under the 2000-line lint cap
-//! (`scripts/check_file_size.sh`). Items are moved verbatim; the three `pub`
+//! (`scripts/check/check_file_size.sh`). Items are moved verbatim; the three `pub`
 //! entry points are re-exported from the parent module so
 //! `crate::tls::should_dispatch_tls_handle` / `dispatch_tls_handle` /
 //! `dispatch_tls_property` keep resolving unchanged.

@@ -2,7 +2,8 @@
 
 This page is for programs that must be smaller, start faster or use less memory, and for
 compiles that take too long. A normal compile already optimizes: measure before you change
-something here, and again after.
+something here, and again after. The [benchmark page](https://github.com/PerryTS/perry/tree/benchmarks)
+shows how Perry's own test programs compare with Node, and their trend.
 
 | You want | Try |
 |---|---|
@@ -81,7 +82,7 @@ perry compile src/main.ts -o app --function-order app.fnorder
 
 It works on Linux, Android, macOS and iOS. On Windows and for WebAssembly it changes
 nothing. To include the functions of Perry's runtime, record with Linux `perf`:
-`scripts/record_function_order.py` in Perry's repository does it.
+`scripts/build/record_function_order.py` in Perry's repository does it.
 
 ## Whole-program analysis
 

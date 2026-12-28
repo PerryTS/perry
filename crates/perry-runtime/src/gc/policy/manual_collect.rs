@@ -93,7 +93,7 @@ fn js_gc_collect_body() {
 /// persistent shadow slot bound in the function-entry setup (#6968's
 /// `expr::scalar_slot_root`, #6951/#6972's object-literal rooting), module-level
 /// bindings are `@perry_global_*` cells registered with
-/// `js_gc_register_global_root`, and `scripts/gc_root_dominance_check.py` gates
+/// `js_gc_register_global_root`, and `scripts/gc/gc_root_dominance_check.py` gates
 /// the invariant that a root store must dominate every collection point — with
 /// an **empty** allowlist. `js_gc_collect` is a collection point by that
 /// invariant like any other; nothing about it is special. #4977's own repro
@@ -110,7 +110,7 @@ fn js_gc_collect_body() {
 /// `11_collect_at_depth` respectively (13.80%, 8,273,888 bytes, on
 /// `12_large_live_set` — the case #7558 was filed for was the *smallest* of the
 /// four). It was also non-deterministic run to run, because stack residue is,
-/// which is why `benchmarks/gc_ratchet` had to stop gating that cell (#7554)
+/// which is why `benchmarks/gates/gc_ratchet` had to stop gating that cell (#7554)
 /// and why retention rows were unbelievable without a manual `classify`
 /// cross-check (#7559). And it made this path non-moving, which is why
 /// `PERRY_GC_FORCE_EVACUATE` was inert for every `gc()`-driven test

@@ -1,7 +1,7 @@
 //! Same-process `MessagePort` object surface (#3157 / #3598).
 //!
 //! Split out of `worker_threads.rs` to keep that file under the 2000-line lint
-//! cap (`scripts/check_file_size.sh`). Items are moved verbatim;
+//! cap (`scripts/check/check_file_size.sh`). Items are moved verbatim;
 //! `message_port_object` is widened to `pub(super)` so the parent module's
 //! `MessageChannel` / `moveMessagePortToContext` call sites keep resolving.
 
