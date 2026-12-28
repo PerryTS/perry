@@ -1,9 +1,7 @@
-# Menus
+# Menus and tray icon
 
-Perry supports native menu bars, context menus, and toolbars across all
-platforms. Every snippet below is excerpted from
-[`docs/examples/ui/menus/snippets.ts`](../../examples/ui/menus/snippets.ts) —
-CI compiles and runs it on every PR.
+Menus at the top of the window, menus on a right click, a toolbar, and an icon next to the clock. They are for
+desktop apps; the [table](#platform-notes) shows what phones have.
 
 The menu API is **handle-based** and free-function: build menus with
 `menuCreate()`, fill them with `menuAddItem` / `menuAddItemWithShortcut`, and
@@ -85,8 +83,30 @@ it. Call it before or after `App` and `setBody`.
 > **iOS**: an iPhone shows no menu bar, but its shortcuts work with a hardware
 > keyboard. It has no toolbar either: use buttons and navigation patterns instead.
 
-## Next Steps
+## Tray icon {#tray}
 
-- [Events](events.md) — Keyboard shortcuts and interactions
-- [Dialogs](dialogs.md) — File dialogs and alerts
-- [Layout](layout.md) — Toolbar and navigation patterns
+A small icon in the menu bar of macOS or in the notification area of Windows and Linux:
+
+```typescript
+{{#include ../../examples/ui/tray/snippets.ts:tray-basic}}
+```
+
+| Function | What it does |
+|---|---|
+| `trayCreate(path)` | A PNG file; also `.icns` on macOS and `.ico` on Windows. `""` shows a dot. |
+| `traySetIcon(tray, path)`, `traySetTooltip(tray, text)` | |
+| `trayAttachMenu(tray, menu)` | A menu made with `menuCreate`. You can change it later. |
+| `trayOnClick(tray, callback)` | For the left button. |
+| `trayDestroy(tray)` | Removes the icon. |
+
+| | Left button | Right button |
+|---|---|---|
+| macOS | the menu; `trayOnClick` only without a menu | the menu |
+| Windows, Linux | `trayOnClick` | the menu |
+
+- **Windows:** call `trayCreate` after `App({...})`.
+- **Linux:** GNOME shows the icon only with the `appindicator` extension. KDE, XFCE, Cinnamon and others show it.
+- **Phones, watches, TVs and the web** have no tray: the calls do nothing.
+
+For an app that lives only in the tray, set `activationPolicy: "accessory"`, see
+[Window options](dialogs.md#window-options).

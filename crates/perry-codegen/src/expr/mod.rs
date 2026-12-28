@@ -538,7 +538,7 @@ pub(crate) struct FnCtx<'a> {
     /// Map from HIR LocalId → static HIR Type. This is an erased TypeScript
     /// hint, not evidence about the value currently in the slot. Read it only
     /// through [`FnCtx::local_type_hint`], whose exceptional consumers are
-    /// audited by `scripts/local_binding_type_audit.py`.
+    /// audited by `scripts/check/local_binding_type_audit.py`.
     /// Populated from function params and `Stmt::Let` declarations as they're
     /// lowered.
     pub local_types: std::collections::HashMap<u32, HirType>,
@@ -704,7 +704,7 @@ pub(crate) struct FnCtx<'a> {
     /// Per-inlined-constructor flag slots used by `super()`. A successful
     /// super-constructor return binds derived `this` exactly once; a second
     /// successful call must throw before instance elements run again.
-    pub super_called_stack: Vec<String>,
+    pub super_called_stack: Vec<this_super_call::SuperBinding>,
     /// The outermost standalone derived-constructor binding was also exposed
     /// to nested arrow functions through the runtime binding stack.
     pub shared_super_scope_active: bool,
@@ -1550,10 +1550,9 @@ pub(crate) struct FnCtx<'a> {
     /// |value| < 2^30 so `bound <= 16M` iterations cannot wrap the i32.
     pub deferred_integer_update_accumulators: std::collections::HashSet<u32>,
 
-    /// Representation-selection Phase 1 (RFC `docs/representation-selection-
-    /// rfc.md`): LocalId → selected slot representation. Absent = `Boxed`
-    /// (double slot in `ctx.locals`, exactly the pre-phase behavior). An
-    /// `I32`/`U32` entry means the i32 alloca registered in
+    /// Representation-selection Phase 1 (`internals/representation.md`):
+    /// LocalId → selected slot representation. Absent = `Boxed` (double slot in
+    /// `ctx.locals`). An `I32`/`U32` entry means the i32 alloca registered in
     /// `ctx.i32_counter_slots` is the CANONICAL AND ONLY storage for the
     /// local: there is no double slot, no dual writes, and no shadow-stack GC
     /// binding — a boxed double is materialized (`sitofp`/`uitofp`) only at
@@ -3178,7 +3177,7 @@ impl<'a> FnCtx<'a> {
     ///
     /// This escape hatch is for sites whose independent representation proof
     /// or runtime guard validates the current value. Every production call is
-    /// inventoried by `scripts/local_binding_type_audit.py`; adding one without
+    /// inventoried by `scripts/check/local_binding_type_audit.py`; adding one without
     /// an allowlist rationale fails CI.
     pub(crate) fn local_type_hint(&self, id: &u32) -> Option<&HirType> {
         self.local_types.get(id)
@@ -3194,7 +3193,7 @@ impl<'a> FnCtx<'a> {
     /// would silently DROP the entry on restore instead of restoring it — a
     /// narrowing that outlives its branch, which is the wrong-code shape this
     /// module exists to prevent. Inventoried by
-    /// `scripts/local_binding_type_audit.py` like the other two accessors.
+    /// `scripts/check/local_binding_type_audit.py` like the other two accessors.
     ///
     /// A `var` whose proofs end with a statement list has none to restore: the
     /// code in between may have ended it.

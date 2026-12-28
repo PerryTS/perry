@@ -1377,9 +1377,6 @@ fn lower_new_impl_inner<'a>(
             ctx.try_depth = caller_try_depth;
             lower_result?;
         }
-        if is_derived_class {
-            crate::expr::this_super_call::pop_shared_super_called_slot(ctx);
-        }
 
         // Restore the enclosing function's local scope.
         if let Some(saved) = saved_scope_for_ctor.take() {
@@ -1472,9 +1469,6 @@ fn lower_new_impl_inner<'a>(
                     let lower_result = crate::stmt::lower_stmts(ctx, &parent_ctor.body);
                     ctx.try_depth = caller_try_depth;
                     lower_result?;
-                    if parent_is_derived {
-                        crate::expr::this_super_call::pop_shared_super_called_slot(ctx);
-                    }
                     let parent_return = ctx
                         .inline_ctor_return
                         .pop()
@@ -1483,6 +1477,9 @@ fn lower_new_impl_inner<'a>(
                         ctx.block().br(&parent_after_label);
                     }
                     ctx.current_block = parent_after_idx;
+                    if parent_is_derived {
+                        crate::expr::this_super_call::pop_shared_super_called_slot(ctx);
+                    }
                     let parent_raw = ctx.block().load(DOUBLE, &parent_return.result_slot);
                     super::new_helpers::check_derived_completion(
                         ctx,
@@ -1838,7 +1835,9 @@ fn lower_new_impl_inner<'a>(
                 let nt_save = crate::rooting::new_target_save(ctx, &nt_ref);
                 // Initializers, argument packing and class-value lookup may
                 // collect. The rooted this-slot also owns any replacement this.
-                call_imported_parent_ctor(ctx, &ctor, lowered_args.len(), group, &this_slot)?;
+                let bound =
+                    call_imported_parent_ctor(ctx, &ctor, lowered_args.len(), group, &this_slot)?;
+                ctx.block().store(DOUBLE, &bound, &this_slot);
                 crate::rooting::new_target_restore(ctx, &nt_save);
             } else if let Some(ctor) = ctx.imported_class_ctors.get(class_name).cloned() {
                 // Pad missing optional args with TAG_UNDEFINED so the constructor
@@ -2074,6 +2073,10 @@ fn lower_new_impl_inner<'a>(
             ctx.block().br(&ret.after_label);
         }
         ctx.current_block = after_idx;
+    }
+    // Every `return` of the body meets here, inside its binding scope.
+    if own_binding.is_some() {
+        crate::expr::this_super_call::pop_shared_super_called_slot(ctx);
     }
 
     // #7154: same re-read as the standalone-symbol path above. The inlined

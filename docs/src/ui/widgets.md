@@ -2,7 +2,7 @@
 
 Perry provides native widgets that map to each platform's native controls.
 Every example on this page is a real runnable program verified by CI
-(`scripts/run_doc_tests.sh`) — the snippet you read is the same source that's
+(`scripts/test/run_doc_tests.sh`) — the snippet you read is the same source that's
 compiled and launched.
 
 Most widget operations use **free functions**. A widget is a 64-bit opaque
@@ -584,7 +584,7 @@ Every widget handle accepts these:
 | `widgetAddChild(parent, child)` | Attach a child to a container |
 | `widgetSetContextMenu(w, menu)` | Right-click menu |
 
-See [Styling](styling.md) and [Events](events.md) for deeper coverage.
+See [Styling](styling.md) and [Events](state.md#events) for deeper coverage.
 
 ## Next Steps
 

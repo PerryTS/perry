@@ -1778,7 +1778,7 @@ pub(super) fn compile_method(
             // its implicit `super(...arguments)` path.  Publish that fact to
             // both this standalone function and any arrow closures before
             // evaluating the class's own instance fields.
-            crate::expr::this_super_call::bind_derived_this_after_super(&mut ctx);
+            crate::expr::this_super_call::bind_derived_this_after_super(&mut ctx)?;
 
             // Apply self field initializers AFTER the parent body chain has
             // run, so they can read state set by the parent body (e.g. drizzle's
@@ -1925,6 +1925,7 @@ pub(super) fn compile_method(
         }
         ctx.current_block = *after_idx;
         if target.is_derived {
+            crate::expr::this_super_call::load_completed_this(&mut ctx);
             let raw = ctx.block().load(DOUBLE, &target.result_slot);
             let binding = ctx.super_called_stack.last().cloned();
             crate::lower_call::check_derived_completion(&mut ctx, class, binding, &raw);

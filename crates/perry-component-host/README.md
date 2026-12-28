@@ -69,7 +69,7 @@ test checks that a guest wait preserves unrelated completions and other
 component operations. `tests/integration/wasi/components/network` additionally schedules a
 JavaScript timer during a guest wait and checks deferred, exactly-once delivery.
 
-Run the three `scripts/component_*_acceptance.py` harnesses with matching
+Run the three `tests/integration/wasi/component_acceptance/component_{host,command,guest}_acceptance.py` harnesses with matching
 compiler/runtime archives to exercise native hosts, command guests and Perry
 library guests, including the independent Rust host and moving-GC witnesses.
 The strict Tokio inventory and cargo-deny ban remain unmodified.

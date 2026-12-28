@@ -3,7 +3,7 @@
 //! base (#573).
 //!
 //! Split out of `new.rs` to keep that file under the 2,000-line CI gate
-//! (`scripts/check_file_size.sh`); the body is a pure move, plus the #9410
+//! (`scripts/check/check_file_size.sh`); the body is a pure move, plus the #9410
 //! `stack` install.
 
 use perry_hir::Class;

@@ -332,7 +332,7 @@ unsafe fn object_proto_tojson_signature() -> Option<ObjectProtoToJsonSignature> 
 ///   `try_read_gc_header` rejects the handle band and out-of-range garbage
 ///   before `addr - GC_HEADER_SIZE` is formed, and it is the module-owned
 ///   predicate rather than a re-typed literal
-///   (`scripts/addr_class_inventory.py` enforces that).
+///   (`scripts/check/addr_class_inventory.py` enforces that).
 ///
 /// Worth 584 instructions per object visited, 260 of them the two arena-range
 /// classifications this skips (#10696). Keeping the magnitude guard costs 10

@@ -80,9 +80,9 @@ any NaN-boxed value.
 
 ## Static inventory and CI gate
 
-`scripts/local_binding_type_audit.py` scans production HIR/codegen sources for
+`scripts/check/local_binding_type_audit.py` scans production HIR/codegen sources for
 both accessors and for remaining lower-level type-map reads. Its count-exact
-inventory is `scripts/local_binding_type_allowlist.json`.
+inventory is `scripts/check/baselines/local_binding_type_allowlist.json`.
 
 Each inventory group states one of three verdicts:
 
@@ -100,7 +100,7 @@ vacuous success.
 Run it locally with:
 
 ```sh
-python3 scripts/local_binding_type_audit.py --self-test
-python3 scripts/local_binding_type_audit.py
-python3 scripts/local_binding_type_audit.py --list
+python3 scripts/check/local_binding_type_audit.py --self-test
+python3 scripts/check/local_binding_type_audit.py
+python3 scripts/check/local_binding_type_audit.py --list
 ```

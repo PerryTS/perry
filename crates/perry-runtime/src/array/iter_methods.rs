@@ -323,7 +323,7 @@ pub extern "C" fn js_array_map_discard(arr: *const ArrayHeader, callback: *const
         //
         // NaN-boxed rather than `root_raw_const_ptr`, so the read-back at each
         // callsite is a `get_nanbox_f64` and this module stays out of
-        // `scripts/raw_handle_debt.py`'s ledger (same shape as
+        // `scripts/check/raw_handle_debt.py`'s ledger (same shape as
         // `js_iterator_to_array`'s `next` handle).
         let cb_handle = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(callback as i64));
         let current_callback = || {

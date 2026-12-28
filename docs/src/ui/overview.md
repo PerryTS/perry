@@ -1,6 +1,6 @@
-# UI Overview
+# Native UI
 
-Perry's `perry/ui` module lets you build native desktop and mobile apps with declarative TypeScript. Your UI code compiles directly to platform-native widgets — AppKit on macOS, UIKit on iOS, GTK4 on Linux, Win32 on Windows, and DOM elements on the web.
+`perry/ui` makes apps with windows, buttons and lists out of TypeScript. The widgets are those of the system itself: AppKit on macOS, UIKit on iOS, GTK4 on Linux, Win32 on Windows, and HTML elements on the web.
 
 ## Quick Start
 
@@ -39,7 +39,7 @@ Perry's UI follows the same model as SwiftUI and Flutter: you compose native wid
 - **Layout** is controlled by stack alignment, distribution, and spacers — not CSS properties. See [Layout](layout.md).
 - **Styling** is applied directly to widgets — not through stylesheets. See [Styling](styling.md).
 - **Absolute positioning** uses overlays (`widgetAddOverlay` + `widgetSetOverlayFrame`) — not `position: absolute/relative`.
-- **Design tokens** come from the `perry-styling` package. See [Theming](theming.md).
+- **Design tokens** come from the `perry-styling` package. See [Themes](styling.md#themes).
 
 ## App Lifecycle
 
@@ -66,7 +66,7 @@ Every Perry UI app starts with `App()`:
 | `vibrancy` | string | Native blur material, e.g. `"sidebar"` (optional) |
 | `activationPolicy` | string | `"regular"`, `"accessory"` (no dock icon), `"background"` (optional) |
 
-See [Multi-Window](multi-window.md#app-window-properties) for full
+See [Multi-Window](dialogs.md#window-options) for full
 documentation on window properties, including the native primitive each
 field maps to per platform.
 
@@ -125,12 +125,6 @@ All UI functions are imported from `perry/ui`:
 {{#include ../../examples/ui/overview/imports.ts:imports}}
 ```
 
-> [`Canvas`](canvas.md), [`CameraView`](camera.md), and the virtualized
-> [`Table`](table.md) widget are wired through the LLVM codegen (closed via
-> [#190](https://github.com/PerryTS/perry/issues/190),
-> [#191](https://github.com/PerryTS/perry/issues/191), and
-> [#192](https://github.com/PerryTS/perry/issues/192)). See each widget's page
-> for the platform-support matrix.
 
 ## Platform Differences
 
@@ -145,10 +139,8 @@ The same code runs on all platforms, but the look and feel matches each platform
 
 Platform-specific behavior is noted on each widget's documentation page.
 
-## Next Steps
+## Where to go on
 
-- [Widgets](widgets.md) — All available widgets
-- [Layout](layout.md) — Arranging widgets
-- [State Management](state.md) — Reactive state and bindings
-- [Styling](styling.md) — Colors, fonts, sizing
-- [Events](events.md) — Click, hover, keyboard
+Start with [Widgets](widgets.md), [Layout](layout.md) and [State and events](state.md). Not every widget exists on
+every platform: each page says where it works, and [Differences between platforms](semantics.md) lists what behaves
+differently.

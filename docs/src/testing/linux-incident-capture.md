@@ -1,14 +1,14 @@
 # Capturing a Linux server hang or memory slope
 
 Issue #9942 lost the spinning process before a user-space stack was captured.
-`scripts/capture_linux_incident.py` runs outside the affected process, so it
+`scripts/debug/capture_linux_incident.py` runs outside the affected process, so it
 works even when the JS event loop cannot run timers or signal callbacks.
 It reads `/proc`; it does not restart or signal the server.
 
 Before restarting a wedged service, capture its current PID:
 
 ```sh
-python3 scripts/capture_linux_incident.py 3296296 \
+python3 scripts/debug/capture_linux_incident.py 3296296 \
   --output /tmp/perry-incident-20260907 --perf-seconds 10
 ```
 
@@ -23,7 +23,7 @@ For the steady growth reported in #9942, collect a healthy baseline and a later
 sample under the same idle scheduler workload:
 
 ```sh
-python3 scripts/capture_linux_incident.py 3296296 \
+python3 scripts/debug/capture_linux_incident.py 3296296 \
   --output /tmp/perry-growth-20260907 --samples 61 --interval 1
 ```
 

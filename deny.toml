@@ -54,7 +54,7 @@ multiple-versions = "warn"
 # subsystem installed first.
 #
 # tokio was removed from the workspace (final tokio lane): turnloop is the only
-# event loop, in every crate and every test. `scripts/tokio_inventory.py`
+# event loop, in every crate and every test. `scripts/check/tokio_inventory.py`
 # (a `lint` step) fails on a tokio package in Cargo.lock; this ban is the
 # same rule for cargo-deny.
 deny = [

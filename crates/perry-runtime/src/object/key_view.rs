@@ -159,6 +159,26 @@ impl KeyView {
     }
 }
 
+/// `order` (`None`: every position of `keys` in sequence) without the keys
+/// `obj` does not have now. A walk that runs user code asks before it: a hole
+/// filled later is no key of the walk.
+///
+/// # Safety
+/// `obj` is live and `keys` is its current own list.
+pub(crate) unsafe fn present_keys(
+    obj: *const ObjectHeader,
+    keys: ObjectKeys,
+    order: Option<Vec<u32>>,
+) -> Option<Vec<u32>> {
+    let view = KeyView::with_keys(obj, keys);
+    if !view.holes || (0..keys.count()).all(|position| view.present(position)) {
+        return order;
+    }
+    let mut order = order.unwrap_or_else(|| (0..keys.count()).collect());
+    order.retain(|&position| view.present(position));
+    Some(order)
+}
+
 /// Is position `position` of `obj`'s own key list `keys` a hole? False for a
 /// layout without holes, from the list's summary alone.
 ///

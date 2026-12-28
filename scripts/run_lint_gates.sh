@@ -19,7 +19,7 @@
 # `run:` commands. The COMPILE tier derives every gate command from the
 # separate `warnings` and `check` jobs: product and host-compatible check /
 # clippy scopes, followed by the API-docs regeneration and drift assertion.
-# Host exclusions come from scripts/workspace_architecture.py, as they do in CI.
+# Host exclusions come from scripts/check/workspace_architecture.py, as they do in CI.
 #
 # The compile tier exists because deriving only from `lint` is not the same as
 # "what CI runs": on 2026-08-18 #8333 left a test helper unused, `main` went red
@@ -192,13 +192,13 @@ elif fixture == "setup-only-renamed":
 elif fixture == "setup-only-grew-a-gate":
     for step in workflow["jobs"]["lint"]["steps"]:
         if step.get("name") == "Install cargo-xwin for Windows type-check":
-            step["run"] += "\npython3 scripts/check_file_size.sh\n"
+            step["run"] += "\npython3 scripts/check/check_file_size.sh\n"
             break
 elif fixture == "checkout-grew-a-gate":
     for job_name in ("lint", "warnings", "check"):
         for step in workflow["jobs"][job_name]["steps"]:
             if step.get("name") == "Checkout repository (inline git)":
-                step["run"] += "\npython3 scripts/check_buffer_layout.py\n"
+                step["run"] += "\npython3 scripts/check/check_buffer_layout.py\n"
                 break
 elif fixture:
     sys.stderr.write(f"run_lint_gates: unknown self-test fixture: {fixture}\n")
@@ -486,7 +486,7 @@ done <<< "$_extracted"
 
 EXCLUDES=()
 if [[ "${1:-}" == "--list" || "${SKIP_COMPILE_GATES:-0}" != "1" ]]; then
-    if ! _excluded_packages="$(python3 scripts/workspace_architecture.py \
+    if ! _excluded_packages="$(python3 scripts/check/workspace_architecture.py \
         --print-excluded-scope host-compatible)"; then
         echo "run_lint_gates: failed to derive host-compatible exclusions" >&2
         exit 4

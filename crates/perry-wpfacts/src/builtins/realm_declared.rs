@@ -2,7 +2,7 @@
 //! (`members`) declares every key the runtime's realm declares on the
 //! objects it covers: a key the runtime declares (and may read) is no
 //! program field. `realm_declared_keys.tsv` is the runtime realm's list
-//! (generated from `realm-v1.json` by `scripts/wpfacts_realm_declared_keys.py`,
+//! (generated from `realm-v1.json` by `scripts/check/wpfacts_realm_declared_keys.py`,
 //! whose `--check` keeps it current); every row must be a member here.
 
 #[cfg(test)]

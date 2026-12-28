@@ -43,9 +43,9 @@ class CoverageLayoutTests(unittest.TestCase):
         make_fixture(self.root)
         for name in ("audit.sh", "regen_ts_surface_inventory.py"):
             shutil.copy2(ROOT / "tests/coverage" / name, self.root / "tests/coverage" / name)
-        scripts = self.root / "scripts"
-        scripts.mkdir()
-        shutil.copy2(ROOT / "scripts/ci_compile_smoke_shard.py", scripts)
+        scripts = self.root / "scripts/ci"
+        scripts.mkdir(parents=True)
+        shutil.copy2(ROOT / "scripts/ci/ci_compile_smoke_shard.py", scripts)
 
     def run_tool(self, name: str, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(

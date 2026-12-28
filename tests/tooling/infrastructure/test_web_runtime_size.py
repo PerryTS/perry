@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).resolve().parents[3] / "scripts/web_runtime_size.py"
+SCRIPT = Path(__file__).resolve().parents[3] / "scripts/bench/web_runtime_size.py"
 
 
 def measure(*args):

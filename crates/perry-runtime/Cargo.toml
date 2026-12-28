@@ -80,7 +80,7 @@ wasm-image-selftest = []
 # wasm32-wasip1 only (a no-op elsewhere): hand freed linear-memory pages back
 # to the host through the opt-in `perry_host.discard_pages` import. Enables the
 # allocator wrapper in `wasm_discard.rs` and its call sites. Only the wasip1
-# runtime build turns it on (`scripts/wasi_build_runtime.py`); the WASIp2
+# runtime build turns it on (`scripts/wasi/wasi_build_runtime.py`); the WASIp2
 # archive has none of that code.
 wasm-discard = []
 
@@ -129,7 +129,7 @@ alloc-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 # `default`, but the code only compiles when `build.rs` turns the
 # `perry_gc_instruments` cfg on: in debug-profile builds (`cargo test`) and in
 # the instrumented prebuilt variant (`PERRY_RUNTIME_INSTRUMENTS=1`,
-# `scripts/build_instr_runtime.sh`), which perry links instead of the default
+# `scripts/build/instr_runtime.sh`), which perry links instead of the default
 # archives when one of those knobs (or `PERRY_GC_INSTRUMENTS=1`) is set at
 # compile time. A binary built without it ABORTS at startup when one of the
 # knobs is set at run time — an instrument that silently did nothing would
@@ -210,7 +210,7 @@ bun-cli-utils = [
 # compiled, in every archive. This feature does NOT gate `hot_diag`, which is
 # `hot-diag`'s. The same cfg holds the print/trace/verify-only run-time knobs
 # (PERRY_REJECTION_DIAG, PERRY_MT_PROFILE, PERRY_FAMILY_DIAG, PERRY_EH_TRACE,
-# ...; list in docs/src/cli/debugging.md): a release archive never reads them,
+# ...; list in docs/src/contributing/environment-variables.md): a release archive never reads them,
 # so their reports, strings and std's backtrace printer are not linked.
 diagnostics = []
 # Perex is the single compiler and matcher for user regular expressions.

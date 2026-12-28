@@ -666,7 +666,7 @@ fn completes_after_super(body: &[perry_hir::Stmt]) -> bool {
 pub(crate) fn check_derived_completion(
     ctx: &mut FnCtx<'_>,
     class: &perry_hir::Class,
-    binding: Option<String>,
+    binding: Option<crate::expr::this_super_call::SuperBinding>,
     raw: &str,
 ) {
     let (Some(binding), Some(ctor)) = (binding, &class.constructor) else {
@@ -682,7 +682,7 @@ pub(crate) fn check_derived_completion(
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(raw);
     let no_value = blk.icmp_eq(crate::types::I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
-    let bound = blk.load(crate::types::I1, &binding);
+    let bound = blk.load(crate::types::I1, &binding.called);
     let unbound = blk.xor(crate::types::I1, &bound, "true");
     let throws = blk.and(crate::types::I1, &no_value, &unbound);
     blk.cond_br(&throws, &throw_label, &done_label);

@@ -2,7 +2,7 @@
 //!
 //! A `Headers` value is a `GC_TYPE_OBJECT` of class `HEADERS` whose
 //! [[Prototype]] is the realm's `Headers.prototype`; its payload slot owns a
-//! `HeadersPayload` (`docs/native-payload-pattern.md`). There is no id and no
+//! `HeadersPayload` (`docs/src/internals/native-payload.md`). There is no id and no
 //! registry: the object is the only owner of its list, a dead Headers dies in
 //! the collection that finds it dead, and the sweep drops the list. The
 //! prototype members below are real functions installed on the realm

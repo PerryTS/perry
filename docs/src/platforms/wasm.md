@@ -4,6 +4,8 @@ Perry compiles TypeScript apps to **WebAssembly** for the browser with `--target
 
 Served as exactly `Content-Type: application/wasm`, the module compiles while it downloads (`WebAssembly.compileStreaming`). Under any other type, a parameter such as `; charset=utf-8` included, it compiles once the download ends.
 
+To run WebAssembly outside the browser, see [WASI](wasi.md).
+
 A page needs WebAssembly JavaScript Promise Integration (JSPI): Chrome or Edge 137, Firefox 153, Safari 27 or later. An older browser (Safari 26 and iOS 26 included) shows a message that names these versions and runs nothing.
 
 `--target web-legacy` is the previous backend (`perry-codegen-wasm`): one self-contained HTML file with the module and a JavaScript bridge embedded. It prints a deprecation warning and goes away in the next release. The sections below say where they describe it.
@@ -23,7 +25,7 @@ perry app.ts -o app.wasm --target web-legacy
 
 `-o app.html` and `-o app.wasm` with `--target web` are refused before anything is compiled, and so is an existing file at the `-o` path. Serve the directory over HTTP or run `perry run web app.ts`.
 
-A program that only prints constant strings links no runtime with `--target web` or `--target wasi --wasi-preview 1`: its module is a few hundred bytes. See [Automatic tiny programs](../runtime/tiny-programs.md#webassembly) for what qualifies. Every other program carries the runtime parts it reaches.
+A program that only prints constant strings links no runtime with `--target web` or `--target wasi --wasi-preview 1`: its module is a few hundred bytes. See [Automatic tiny programs](../internals/startup-layout.md#on-webassembly) for what qualifies. Every other program carries the runtime parts it reaches.
 
 A program that holds only primitives (numbers, strings, booleans, `null` and `undefined`) also links without the part of the runtime that works on objects. The collector it links knows only strings and the argument list of `console.log`, and the property names of the built-in objects are left out too. The linker step reads which runtime functions the compiled code calls; an object, an array, a class, a closure used as a value or a `try` statement calls one that needs that part, and the program then links it. `-v` prints the decision and the functions that caused it.
 

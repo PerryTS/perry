@@ -12,7 +12,7 @@
 //!
 //! ## Why this lives in a Rust unit test rather than a `.ts` witness
 //!
-//! `scripts/gc_root_dominance_check.py` reads emitted LLVM IR and this
+//! `scripts/gc/gc_root_dominance_check.py` reads emitted LLVM IR and this
 //! function is hand-written Rust the compiler never sees, so the static gate is
 //! structurally blind to it (CLAUDE.md, "a runtime-side cache of a raw heap
 //! pointer is a GC root, and the static checker cannot see it"). A `.ts`

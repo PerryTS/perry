@@ -177,7 +177,7 @@ Node by default. Through v0.5.584 it was on unconditionally. The flip
 was driven by the credibility argument that ECMAScript specifies
 bit-exact f64 semantics and ~30% of randomly-generated FP programs
 diverged from Node by 1 ULP under the previous default; see
-[`docs/src/cli/fast-math.md`](../../docs/src/cli/fast-math.md) for the
+[`docs/src/cli/performance.md`](../../docs/src/cli/performance.md) for the
 full rationale and divergence numbers.
 
 Rust, C++, Go, and Swift all default to IEEE 754 strict. Under IEEE rules,

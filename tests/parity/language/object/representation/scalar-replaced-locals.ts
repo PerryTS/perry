@@ -16,7 +16,7 @@
 // result is held only by the field alloca while `churn()` collects.
 //
 // Registered in tests/parity/gc_repsel_corpus.txt; the `cons_scan_off` arm of
-// scripts/gc_repsel_matrix.sh is the configuration that observes this.
+// scripts/gc/gc_repsel_matrix.sh is the configuration that observes this.
 
 let sink: unknown[] = [];
 
