@@ -1205,6 +1205,20 @@ pub(crate) unsafe fn js_error_has_builtin_own_property(error: *mut ErrorHeader, 
     }
 }
 
+/// The value of an Error cell's own builtin slot. `stack` can allocate.
+pub(crate) unsafe fn builtin_slot_value(error: *mut ErrorHeader, key: &str) -> Option<f64> {
+    if !js_error_has_builtin_own_property(error, key) {
+        return None;
+    }
+    Some(match key {
+        "message" => crate::value::js_nanbox_string(js_error_get_message(error) as i64),
+        "stack" => crate::value::js_nanbox_string(js_error_get_stack(error) as i64),
+        "cause" => (*error).cause,
+        "errors" => crate::value::js_nanbox_pointer((*error).errors as i64),
+        _ => return None,
+    })
+}
+
 /// A deleted builtin slot's payload is no longer a strong GC edge.
 #[cfg(feature = "native-host-objects")]
 pub(crate) unsafe fn forget_builtin_payload(error: *mut ErrorHeader, key: &str) {

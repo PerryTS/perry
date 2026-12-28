@@ -468,8 +468,15 @@ pub(crate) unsafe fn exotic_define_own_property(
 
     if let Some(cur) = cur_attrs {
         if !cur.configurable() {
+            let _no_collect = crate::gc::GcSuppressScope::new();
+            let builtin_slot = || {
+                (kind == ExoticKind::Error)
+                    .then(|| crate::error::builtin_slot_value(addr as *mut _, name))
+                    .flatten()
+            };
             let cur_value = existing_value
                 .map(f64::from_bits)
+                .or_else(builtin_slot)
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
             if !super::nonconfigurable_redefine_allowed(
                 cur,
