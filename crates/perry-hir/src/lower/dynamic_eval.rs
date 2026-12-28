@@ -17,6 +17,17 @@ use anyhow::Result;
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
+/// Is `call` a direct eval of a text that is not a compile-time constant?
+pub(super) fn evaluates_unknown_text(call: &ast::CallExpr) -> bool {
+    is_direct_eval(call) && crate::dynamic_code::constant_source(&call.args, true).is_none()
+}
+
+fn is_direct_eval(call: &ast::CallExpr) -> bool {
+    matches!(&call.callee, ast::Callee::Expr(callee)
+        if matches!(callee.as_ref(), ast::Expr::Ident(i) if i.sym.as_ref() == "eval"))
+        && !call.args.is_empty()
+}
+
 /// Does this function body (arrow bodies included, nested non-arrow
 /// functions and classes excluded) call `eval` directly? `any_source` also
 /// counts constant source, which needs the scope only inside an enclosing
@@ -30,14 +41,8 @@ fn has_direct_eval(stmts: &[ast::Stmt], any_source: bool) -> bool {
         fn visit_function(&mut self, _: &ast::Function) {}
         fn visit_class(&mut self, _: &ast::Class) {}
         fn visit_call_expr(&mut self, c: &ast::CallExpr) {
-            if let ast::Callee::Expr(e) = &c.callee {
-                if matches!(e.as_ref(), ast::Expr::Ident(i) if i.sym.as_ref() == "eval")
-                    && !c.args.is_empty()
-                    && (self.any_source
-                        || crate::dynamic_code::constant_source(&c.args, true).is_none())
-                {
-                    self.found = true;
-                }
+            if evaluates_unknown_text(c) || (self.any_source && is_direct_eval(c)) {
+                self.found = true;
             }
             c.visit_children_with(self);
         }

@@ -29,13 +29,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "language/class/second-super-call-through-arrow": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-24",
-      "category": "known-gap",
-      "reason": "A second super() call made through an arrow function does not throw a ReferenceError, so the caught flag prints false; Node prints true."
-    },
     "language/class/stripe-proto-methods": {
       "status": "parity_fail",
       "issue": null,
