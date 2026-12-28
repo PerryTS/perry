@@ -8,6 +8,7 @@
 #[cfg(feature = "apple-api")]
 pub mod apple_jwt;
 pub mod dotenv;
+pub mod help;
 pub mod logger;
 pub mod terminal_progress;
 pub mod utc;

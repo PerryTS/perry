@@ -7,7 +7,7 @@ use crate::OutputFormat;
 
 #[derive(Args, Debug)]
 pub struct ExplainArgs {
-    /// Error code to explain (e.g., U001, D002)
+    /// The error code, such as U001
     pub code: String,
 }
 

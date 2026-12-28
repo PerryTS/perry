@@ -11,44 +11,63 @@ use std::path::PathBuf;
 use crate::OutputFormat;
 
 #[derive(Args, Debug)]
+#[command(after_help = "\
+Examples:
+  perry verify ./app
+  perry verify --attest ./app")]
 pub struct VerifyArgs {
-    /// Path to compiled binary
+    /// The compiled program
     pub binary: PathBuf,
 
-    /// Target platform
+    /// Platform of the program
     #[arg(long, default_value = "linux-x64")]
     pub target: String,
 
-    /// Application type (gui, server, cli)
-    #[arg(long, default_value = "server")]
+    /// Kind of program: gui, server or cli
+    #[arg(long, default_value = "server", value_name = "TYPE")]
     pub app_type: String,
 
-    /// Auth strategy (none, login-form, api-key, test-mode)
-    #[arg(long, default_value = "none")]
+    /// How the program signs users in: none, login-form, api-key or test-mode
+    #[arg(
+        long,
+        default_value = "none",
+        value_name = "KIND",
+        help_heading = "Service"
+    )]
     pub auth: String,
 
-    /// Run audit on source before verifying binary
-    #[arg(long)]
+    /// Also scan this source for security problems
+    #[arg(long, value_name = "PATH")]
     pub audit: Option<String>,
 
-    /// Verify service URL
-    #[arg(long, default_value = "https://verify.perryts.com")]
+    /// Address of the service
+    #[arg(
+        long,
+        default_value = "https://verify.perryts.com",
+        value_name = "URL",
+        help_heading = "Service"
+    )]
     pub verify_url: String,
 
-    /// Poll interval in seconds
-    #[arg(long, default_value = "3")]
+    /// Seconds between two questions to the service
+    #[arg(
+        long,
+        default_value = "3",
+        value_name = "SECONDS",
+        help_heading = "Service"
+    )]
     pub poll_interval: u64,
 
-    /// Timeout in seconds
-    #[arg(long, default_value = "300")]
+    /// Seconds to wait for the result
+    #[arg(
+        long,
+        default_value = "300",
+        value_name = "SECONDS",
+        help_heading = "Service"
+    )]
     pub timeout: u64,
 
-    /// #504 — verify the binary against its sidecar attestation file
-    /// (`<binary>.attest.json`) instead of submitting to the remote
-    /// runtime-verification service. The attestation is produced by
-    /// `perry compile --emit-attest`; this flag recomputes SHA-256
-    /// of the binary on disk and reports a single ok/mismatch line.
-    /// No network calls.
+    /// Compare with the file that --emit-attest wrote, without the network
     #[arg(long)]
     pub attest: bool,
 }

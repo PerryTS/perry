@@ -21,46 +21,44 @@ use super::progress::{ProgressSnapshot, VerboseProgress};
 use crate::OutputFormat;
 
 #[derive(Args, Debug)]
+#[command(after_help = "\
+Examples:
+  perry check src/
+  perry check src/ --fix")]
 pub struct CheckArgs {
-    /// Input TypeScript file or directory
+    /// File or directory to check
     #[arg(default_value = ".")]
     pub input: PathBuf,
 
-    /// Check dependencies in node_modules for compatibility
+    /// Also check the packages in node_modules
     #[arg(long)]
     pub check_deps: bool,
 
-    /// Scan all dependencies (not just direct imports)
-    #[arg(long)]
+    /// Has no effect
+    #[arg(long, hide = true)]
     pub deep_deps: bool,
 
-    /// Show all issues including hints
-    #[arg(long)]
+    /// Has no effect
+    #[arg(long, hide = true)]
     pub all: bool,
 
-    /// Treat warnings as errors
+    /// Fail on warnings too
     #[arg(long)]
     pub strict: bool,
 
-    /// Automatically fix issues where possible
+    /// Fix the problems that Perry can fix safely
     #[arg(long)]
     pub fix: bool,
 
-    /// Show what fixes would be applied without modifying files
+    /// Show the fixes without changing files
     #[arg(long)]
     pub fix_dry_run: bool,
 
-    /// Include medium-confidence fixes (inferred types)
+    /// Include fixes that Perry is less sure of
     #[arg(long)]
     pub fix_unsafe: bool,
 
-    /// Compile target the check is being run for (`harmonyos`,
-    /// `ios`, `android`, …). When set, imports of `perry/ui` /
-    /// `perry/system` / `perry/updater` symbols that the runtime
-    /// stubs out for that target produce a `NoOpStub` warning so
-    /// the user finds out before running the binary (#464).
-    /// Defaults to native host — the stub scan is skipped because
-    /// host UI crates own those symbols with real impls.
+    /// Platform to check for; only harmonyos adds checks
     #[arg(long)]
     pub target: Option<String>,
 }

@@ -18,23 +18,13 @@ pub struct NativeArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum NativeCommand {
-    /// Scaffold a new native-bindings package.
-    ///
-    /// Creates a directory with package.json (perry.nativeLibrary
-    /// manifest), src/index.ts (TypeScript surface), Cargo.toml,
-    /// src/lib.rs (one example #[unsafe(no_mangle)] entry), README, LICENSE,
-    /// and a release.yml that prebuilds staticlibs for every
-    /// supported target on tag.
+    /// Create a package
     Init(init::InitArgs),
 
-    /// Validate the wrapper in the current directory.
-    ///
-    /// Parses the manifest, runs `cargo build --release`, diffs the
-    /// resulting `.a`'s exported symbols against the `functions[]`
-    /// array, and reports drift with file:line references.
+    /// Build a package and check that its functions exist
     Validate(validate::ValidateArgs),
 
-    /// List the well-known bindings shipped with this Perry build.
+    /// List the packages that come with Perry
     List(list::ListArgs),
 }
 

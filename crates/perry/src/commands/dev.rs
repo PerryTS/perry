@@ -57,16 +57,20 @@ const IGNORED_DIRS: &[&str] = &[
 const TRIGGER_EXTS: &[&str] = &["ts", "tsx", "mts", "cts", "json", "toml"];
 
 #[derive(Args, Debug)]
+#[command(after_help = "\
+Examples:
+  perry dev src/main.ts
+  perry dev src/server.ts -- --port 3000")]
 pub struct DevArgs {
-    /// Entry TypeScript file
+    /// The TypeScript file the program starts with
     pub input: PathBuf,
 
-    /// Output executable path (default: .perry-dev/<entry-stem>)
-    #[arg(short, long)]
+    /// Where to write the program (default: .perry-dev/<name>)
+    #[arg(short, long, value_name = "PATH")]
     pub output: Option<PathBuf>,
 
-    /// Extra directories to watch (comma-separated or repeated)
-    #[arg(long, value_delimiter = ',')]
+    /// Another directory to watch (repeatable, or comma-separated)
+    #[arg(long, value_delimiter = ',', value_name = "DIR")]
     pub watch: Vec<PathBuf>,
 
     /// Rebuild for each line on standard input instead of watching files, and
@@ -74,8 +78,7 @@ pub struct DevArgs {
     #[arg(long, hide = true)]
     pub rebuild_on_stdin: bool,
 
-    /// Arguments to forward to the compiled binary. Place after `--`.
-    /// Example: perry dev src/main.ts -- --port 3000
+    /// Arguments for the program, after --
     #[arg(last = true)]
     pub child_args: Vec<String>,
 }
