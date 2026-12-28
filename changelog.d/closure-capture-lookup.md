@@ -1,0 +1,1 @@
+Compile time: a closure body no longer copies every binding of the scopes it captures; it looks up the ones it uses. A module whose closures share one large scope compiles with less work, and the emitted code is unchanged.

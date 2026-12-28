@@ -60,6 +60,7 @@
 
 pub(crate) mod access;
 mod analysis;
+pub mod captures;
 pub(crate) mod int_cell;
 pub mod pass;
 
