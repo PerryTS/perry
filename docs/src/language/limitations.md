@@ -35,6 +35,19 @@ Constant `eval` and `Function` bodies can compile ahead of time. Runtime-generat
 
 A program with such bodies links every runtime subsystem they could name. A host that knows its generated code does not use `Intl`, `Temporal` and the like can leave them out with `perry.dynamicCode.exclude` ([Project configuration](../getting-started/project-config.md#dynamiccode)).
 
+#### Refusing code run from text {#refusing-eval}
+
+`"perry": { "eval": "error" }` in `package.json`, or `eval = "error"` under `[perry]` in `perry.toml`, makes the build fail when the program or one of its packages hands `eval`, `Function()` or `new Function()` a text that is known only at run time. `strict = true` does the same, and also turns on `--strict-dynamic-import` and `--strict-unimplemented`. The build prints one line per place, with file and line. `eval = "defer"` is the default, and `PERRY_ALLOW_EVAL=1` turns the refusal off for one build. A constant text that Perry compiles is not refused; one that it would have to leave to the interpreter is.
+
+The compiler follows the function through other names (`const F = Function`), `(0, eval)`, `globalThis.eval`, `call`, `apply` and `bind`, `Reflect.apply` and `Reflect.construct`, a class that extends `Function`, and the `constructor` of a function that the module declares.
+
+This is a check of the source, not a sandbox. It does **not** refuse:
+
+- `node:vm` (`vm.Script`, `runInThisContext` and the like), which runs text in the interpreter;
+- `eval` or `Function` that arrives in a value: an element of an object, an argument, `texts.map(eval)`, or `value.constructor(text)` on a value the compiler does not know.
+
+Other roads run no unknown text in any mode: `setTimeout(text)` throws a `TypeError` as in Node, and a `data:` import or an eval `Worker` whose text is built at run time fails when it is reached (`--strict-dynamic-import` refuses that `import()` at compile time).
+
 Dynamic `import()` and `require()` can resolve supported builtins and modules included in the compiled graph. Installing a package after compilation does not add it to that graph. Unavailable code targets fail at runtime; resolvable literals and supported finite-specifier forms can be compiled into the executable.
 
 `import(new URL("./file.js", base))`, also with `.href` or `String(...)`, can have a base that is known only at run time, such as `pathToFileURL(process.argv[1])`. When a script stands at that relative path from the importing module, Perry compiles it into the executable and prints an `Import by URL:` line. The program loads it when the address computed at run time is the `file:` URL of the script where it stood at compile time. `process.argv[1]` and `import.meta.url` give the place of the source, so it does not matter where the executable stands. A base of `process.execPath` is the place of the executable: it names the script only when both are in the same folder. Any other address, and one with a query or a fragment, rejects with `ERR_MODULE_NOT_FOUND`. A script whose static imports cannot be linked, for example because a package is not installed, is left out with a warning, and its import rejects. The address must be written in the `import()` itself: a URL held in a variable is not followed.
