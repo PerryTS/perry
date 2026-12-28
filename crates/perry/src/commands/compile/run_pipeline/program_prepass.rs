@@ -282,6 +282,8 @@ pub(super) fn run(
     // The HIR is final: every pass from here on, and the module jobs, read the
     // modules under these identities.
     ctx.final_identities = Identities::now(ctx.pass_results.as_deref(), &ctx.native_modules);
+    // The facts pass is the last to set a switch that an object key names.
+    ctx.object_env = Some(super::super::object_cache::ObjectEnv::now());
     Ok(Prepass {
         exported_enums,
         class_proven_this_methods,

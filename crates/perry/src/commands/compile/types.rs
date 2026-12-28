@@ -613,6 +613,8 @@ pub struct CompilationContext {
     pub native_modules: perry_hir::ModuleMap,
     /// The worker threads the passes over `native_modules` run on.
     pub(crate) module_pool: super::module_pool::ModulePool,
+    /// The environment part of the object keys, set once the facts pass ran.
+    pub(crate) object_env: Option<super::object_cache::ObjectEnv>,
     /// Files that start with `"use native"`, for `native_files`.
     pub(crate) native_files: super::native_files::NativeFiles,
     pub(crate) reexport_pruner: super::collect_modules::reexport_prune::ReexportPruner,
@@ -1531,10 +1533,18 @@ impl CompilationContext {
         }
     }
 
+    /// The environment part of this build's object keys.
+    pub(crate) fn object_env(&self) -> &super::object_cache::ObjectEnv {
+        self.object_env
+            .as_ref()
+            .expect("the switches are read before the first object key")
+    }
+
     pub fn new(project_root: PathBuf) -> Self {
         Self {
             native_modules: Default::default(),
             module_pool: Default::default(),
+            object_env: None,
             native_files: Default::default(),
             has_build_time_execution: false,
             analysis_out_of_memory: false,

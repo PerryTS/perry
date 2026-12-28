@@ -309,12 +309,35 @@ pub fn drop_unread_app_identity(opts: &mut perry_codegen::CompileOptions, hir: &
     app.update_config = d.update_config;
 }
 
-pub fn compute_object_cache_key(
-    opts: &perry_codegen::CompileOptions,
-    hir_hash: u64,
-    perry_version: &str,
-) -> u64 {
-    compute_object_cache_key_with_env(opts, hir_hash, perry_version, object_cache_env_value)
+/// The compiler's switches and tools, as every object key of a build begins:
+/// read and hashed once for all its modules.
+#[derive(Clone)]
+pub(crate) struct ObjectEnv(Djb2Hasher);
+
+impl ObjectEnv {
+    /// As the environment is now. The facts pass sets some of the switches, so
+    /// a build takes this after it.
+    pub(super) fn now() -> Self {
+        Self::of(object_cache_env_value)
+    }
+
+    fn of(env_var: impl FnMut(&str) -> Option<String>) -> Self {
+        let mut h = Djb2Hasher::new();
+        // Version the shared-list serialization so pre-unification cache entries
+        // cannot hit. Hash names and distinguish absence from a present empty value.
+        h.field("compile_env_format", "shared-lossless-v1");
+        // Object emission reads PATH only when it runs an external `opt` and
+        // `clang`; the key hashes the tools found instead, so a wrapper that
+        // prepends its own directories (`perf`, `time`) reuses every object.
+        h.field(
+            "object_tools",
+            perry_codegen::linker::object_toolchain_key(),
+        );
+        for (name, value) in keyed_env(env_var) {
+            h.field(name, &value);
+        }
+        Self(h)
+    }
 }
 
 /// What decides an object's bytes besides its LLVM input, for
@@ -369,7 +392,7 @@ pub(super) fn typed_feedback_lowering_key(
     let mut opts = opts.clone();
     opts.emit_ir_only = false;
     opts.verify_native_regions = false;
-    compute_object_cache_key_with_env(&opts, hir_hash, version, |name| {
+    let env = ObjectEnv::of(|name| {
         if matches!(
             name,
             "PERRY_TYPED_FEEDBACK" | "PERRY_TYPED_FEEDBACK_TRACE" | "PERRY_VERIFY_NATIVE_REGIONS"
@@ -378,16 +401,27 @@ pub(super) fn typed_feedback_lowering_key(
         } else {
             object_cache_env_value(name)
         }
-    })
+    });
+    compute_object_cache_key(&env, &opts, hir_hash, version)
 }
 
+#[cfg(test)]
 fn compute_object_cache_key_with_env(
     opts: &perry_codegen::CompileOptions,
     hir_hash: u64,
     perry_version: &str,
     env_var: impl FnMut(&str) -> Option<String>,
 ) -> u64 {
-    let mut h = Djb2Hasher::new();
+    compute_object_cache_key(&ObjectEnv::of(env_var), opts, hir_hash, perry_version)
+}
+
+pub fn compute_object_cache_key(
+    env: &ObjectEnv,
+    opts: &perry_codegen::CompileOptions,
+    hir_hash: u64,
+    perry_version: &str,
+) -> u64 {
+    let ObjectEnv(mut h) = env.clone();
 
     // Perry version.
     h.field("v", perry_version);
@@ -1304,21 +1338,7 @@ fn compute_object_cache_key_with_env(
         h.field("dynamic_import_path_to_prefix", &s);
     }
 
-    // Version the shared-list serialization so pre-unification cache entries
-    // cannot hit. Hash names and distinguish absence from a present empty value.
-    h.field("compile_env_format", "shared-lossless-v1");
     h.field("nanbox_canon_contract", "required-handle-tag-v1");
-    // Object emission reads PATH only when it runs an external `opt` and
-    // `clang`; the key hashes the tools found instead, so a wrapper that
-    // prepends its own directories (`perf`, `time`) reuses every object.
-    h.field(
-        "object_tools",
-        perry_codegen::linker::object_toolchain_key(),
-    );
-    for (name, value) in keyed_env(env_var) {
-        h.field(name, &value);
-    }
-
     h.finish()
 }
 
