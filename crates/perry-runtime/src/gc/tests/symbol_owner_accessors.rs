@@ -58,7 +58,7 @@ fn check_owned_accessor() {
         ),
         (0, 0, 0, 0)
     );
-    assert_ne!(get_after & crate::value::POINTER_MASK, get as u64);
+    assert!(crate::gc::kept_in_place(get_after & crate::value::POINTER_MASK, get as u64), "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it");
     assert_eq!(set_after, 0);
     assert_eq!(
         crate::closure::js_closure_call0(

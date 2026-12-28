@@ -20,11 +20,11 @@ fn check() {
     js_shadow_slot_set(1, ptr_bits(weak as usize));
     let _ = gc_collect_minor();
     let moved = f64::from_bits(js_shadow_slot_get(0));
-    assert_ne!(js_shadow_slot_get(0) & POINTER_MASK, owner as u64);
+    assert!(crate::gc::kept_in_place(js_shadow_slot_get(0) & POINTER_MASK, owner as u64), "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it");
     let context = crate::wasm_instance_state::from_owner(moved);
     let token = crate::wasm_instance_state::token(context);
     let imports = crate::wasm_instance_state::imports(token);
-    assert_ne!(imports.to_bits(), imports_value.to_bits());
+    assert!(crate::gc::kept_in_place(imports.to_bits(), imports_value.to_bits()), "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it");
     js_gc_collect();
     let retained = crate::weakref::js_weakref_deref(f64::from_bits(js_shadow_slot_get(1)));
     assert_eq!(

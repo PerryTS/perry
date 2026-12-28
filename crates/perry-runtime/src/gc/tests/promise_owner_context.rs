@@ -36,10 +36,7 @@ fn check_owned_context() {
         &crate::promise::context_for_promise(moved),
     )
     .unwrap();
-    assert_ne!(
-        child_after.to_bits() & crate::value::POINTER_MASK,
-        child as u64
-    );
+    assert!(crate::gc::kept_in_place(child_after.to_bits() & crate::value::POINTER_MASK, child as u64), "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it");
     assert!(
         unsafe {
             crate::value::addr_class::try_read_tracked_gc_header(

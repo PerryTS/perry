@@ -62,10 +62,7 @@ fn check_event_symbols() {
         let child_after =
             crate::event_target::state::get_slot(after, crate::event_target::state::LISTENERS)
                 .to_bits();
-        assert_ne!(
-            child_after, before,
-            "the symbol slot must mark and rewrite its child"
-        );
+        assert!(crate::gc::kept_in_place(child_after, before), "the symbol slot must mark and rewrite its child");
         assert!(
             crate::value::addr_class::try_read_tracked_gc_header(
                 (child_after & POINTER_MASK) as usize

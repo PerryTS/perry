@@ -30,7 +30,7 @@ fn check_owned_data() {
     );
     let child_after = crate::symbol::symbol_property_root_bits(moved, symbol).unwrap()
         & crate::value::POINTER_MASK;
-    assert_ne!(child_after, child as u64);
+    assert!(crate::gc::kept_in_place(child_after, child as u64), "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it");
     assert!(
         unsafe { crate::value::addr_class::try_read_tracked_gc_header(child_after as usize) }
             .is_some()

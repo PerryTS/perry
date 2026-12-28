@@ -24,18 +24,18 @@ fn check_first_dynamic_key(old_owner: bool, old_meta: bool) {
     }
     if old_owner {
         for _ in 0..8 {
-            if crate::arena::pointer_in_old_gen(owner() as usize) {
+            if crate::pheap::cell_of(owner() as usize).is_some_and(|c| c.generation == crate::pheap::Gen::Old) {
                 break;
             }
             let trace = collect_minor_trace(GcTriggerKind::Direct);
             assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
         }
-        assert!(crate::arena::pointer_in_old_gen(owner() as usize));
+        assert!(crate::pheap::cell_of(owner() as usize).is_some_and(|c| c.generation == crate::pheap::Gen::Old));
     }
     unsafe {
         let obj = owner();
         if old_meta {
-            assert!(crate::arena::pointer_in_old_gen((*obj).meta as usize));
+            assert!(crate::pheap::cell_of((*obj).meta as usize).is_some_and(|c| c.generation == crate::pheap::Gen::Old));
         } else {
             assert!(
                 (*obj).meta.is_null(),
@@ -43,21 +43,21 @@ fn check_first_dynamic_key(old_owner: bool, old_meta: bool) {
             );
         }
         let child = crate::object::js_object_alloc(0, 0);
-        assert!(crate::arena::pointer_in_nursery(child as usize));
+        assert!(crate::pheap::is_young_cell(child as usize));
         let key = crate::string::js_string_from_bytes(b"dynamicGrowth".as_ptr(), 13);
         let atom = crate::string::property_atom_from_value(crate::JSValue::string_ptr(key).bits());
         reset_remembered_set();
         let slot = crate::object::overflow::insert_key_bits(obj, atom, ptr_bits(child as usize), 0);
         let meta = (*obj).meta;
         let table = (*meta).overflow as usize;
-        assert!(crate::arena::pointer_in_nursery(table));
+        assert!(crate::pheap::is_young_cell(table));
         if old_owner {
             assert!(
-                remembered_set_size() > 0,
+                crate::pheap::remset_len() > 0,
                 "the old holder must remember its new young edge"
             );
         } else {
-            assert!(crate::arena::pointer_in_nursery(meta as usize));
+            assert!(crate::pheap::is_young_cell(meta as usize));
         }
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
@@ -77,7 +77,7 @@ fn check_first_dynamic_key(old_owner: bool, old_meta: bool) {
             child_after, child as u64,
             "the table must trace and rewrite its value"
         );
-        assert!(crate::arena::pointer_in_nursery(child_after as usize));
+        assert!(crate::pheap::is_young_cell(child_after as usize));
     }
 }
 

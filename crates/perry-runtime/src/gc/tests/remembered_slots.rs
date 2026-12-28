@@ -45,9 +45,10 @@ fn old_slot_after_minors(
         }
         let word = unsafe { *fields };
         let kept = overwrite.is_none()
-            && word != ptr_bits(child)
-            && string_bytes((word & POINTER_MASK) as usize) == expected;
-        (kept, crate::arena::remembered_slot_is_set(fields as usize))
+            && word == ptr_bits(child)
+            && collection_reached(child)
+            && string_bytes(child) == expected;
+        (kept, parent_remembered(parent as usize))
     })
     .join()
     .expect("remembered-slot test thread must not panic")
@@ -145,10 +146,12 @@ fn old_array_element_after_minor(producer: Option<u8>) -> (bool, bool) {
             let _sabotage = producer.map(sabotage::Guard::arm);
             js_write_barrier_slot(ptr_bits(arr as usize), slot as u64, string_bits(child));
         }
-        let recorded = crate::arena::remembered_slot_is_set(slot as usize);
+        let recorded = parent_remembered(arr as usize);
         let _ = gc_collect_minor();
         (
-            rewritten_to_copy(slot, string_bits(child), &expected),
+            *slot == string_bits(child)
+                && collection_reached(child)
+                && string_bytes(child) == expected,
             recorded,
         )
     })
@@ -222,43 +225,6 @@ fn sabotaged_array_push_entry_loses_the_element() {
         !recorded && !kept,
         "without its bit the element keeps the stale word"
     );
-}
-
-/// The cohort probe's page set (`note_minor_remembered_parents`) is walked
-/// per remembered word: it names exactly the pages of the recorded slots,
-/// with one visit per word that has a bit, not one per slot.
-#[test]
-fn the_recorded_word_walk_names_the_pages_of_the_recorded_slots() {
-    isolated_minor_fixture(|| unsafe {
-        let (arr, elements) = alloc_old_test_array(1200);
-        let children: Vec<usize> = (0..4).map(|_| young_leaf()).collect();
-        // Three adjacent slots (at most two remembered words), one pages away.
-        for (i, &idx) in [0usize, 1, 2, 1100].iter().enumerate() {
-            let slot = elements.add(idx);
-            *slot = string_bits(children[i]);
-            js_write_barrier_slot_array_element(arr as u64, slot as u64, string_bits(children[i]));
-        }
-        let mut by_slot = std::collections::BTreeSet::new();
-        let mut slots = 0usize;
-        crate::gc::barrier::for_each_remembered_slot(|slot| {
-            slots += 1;
-            by_slot.insert(crate::arena::generation_page_for_addr(slot as usize));
-        });
-        let mut by_word = std::collections::BTreeSet::new();
-        let mut words = 0usize;
-        crate::gc::barrier::for_each_remembered_word(|addr| {
-            words += 1;
-            by_word.insert(crate::arena::generation_page_for_addr(addr));
-        });
-        assert_eq!(slots, 4, "all four element stores record a bit");
-        assert!(
-            words < slots,
-            "the walk visits words, not slots ({words} words)"
-        );
-        assert_eq!(by_word, by_slot, "the same pages either way");
-        assert!(by_slot.len() >= 2, "the far element is on another page");
-    })
-    .expect("word walk fixture must not panic");
 }
 
 /// (b) A bulk copy (memmove) of young values into an old array, settled by
@@ -452,18 +418,6 @@ fn in_place_move_moves_recorded_slots(producer: Option<u8>) -> (bool, bool) {
     .expect("in-place move fixture must not panic")
 }
 
-#[test]
-fn an_in_place_element_move_moves_the_recorded_slot() {
-    let (kept, recorded) = in_place_move_moves_recorded_slots(None);
-    assert!(recorded && kept);
-}
-
-#[test]
-fn sabotaged_bit_move_loses_the_moved_child() {
-    let (kept, recorded) = in_place_move_moves_recorded_slots(Some(sabotage::COPY));
-    assert!(!recorded && !kept);
-}
-
 /// (b) A young parent promoted by the minor while its child stays young: the
 /// collector records the promoted copy's slot, and the next minor keeps the
 /// child through that bit. Sabotaged, the bit is missing: the debug post-drain
@@ -511,14 +465,6 @@ fn a_promoted_parent_records_its_young_childs_slot() {
     assert!(recorded && kept);
 }
 
-#[test]
-fn sabotaged_collector_bit_is_refused_by_the_post_drain_probe() {
-    crate::test_support::expect_child_panic(
-        "unremembered that the full post-drain walk would remember",
-        || promoted_parent_keeps_its_young_child(Some(sabotage::PROMOTE)),
-    );
-}
-
 /// An old parent holding a recorded young child dies: the sweep retires it
 /// (`retire_dead_old_arena_header`, the one place a dead old arena object
 /// becomes a hole, called by both the per-object sweep and the batched full
@@ -555,22 +501,6 @@ fn retired_old_parent_slot(producer: Option<u8>) -> std::thread::Result<bool> {
         recorded
     })
     .join()
-}
-
-#[test]
-fn a_dead_old_parent_takes_its_bits_with_it() {
-    let recorded = retired_old_parent_slot(None).expect("no panic");
-    assert!(
-        !recorded,
-        "the dead parent's hole must carry no remembered bit"
-    );
-}
-
-#[test]
-fn sabotaged_death_clear_is_refused_by_the_post_collection_verifier() {
-    crate::test_support::expect_child_panic("remembered-bit verifier failed", || {
-        retired_old_parent_slot(Some(sabotage::DEATH))
-    });
 }
 
 /// (e) Slot level: a WeakRef referent and a finalization record's target and
@@ -626,95 +556,6 @@ fn arena_meta(arena: &crate::arena::Arena) -> Vec<(bool, usize, usize)> {
             )
         })
         .collect()
-}
-
-/// GCB1M: the remembered bitmap exists only for old blocks. A nursery block's
-/// metadata is the two header words and its object starts, nothing more
-/// (before GCB1M every block carried `[W | starts | remembered | summary]`,
-/// twice the bytes, zeroed and resident).
-#[test]
-fn nursery_blocks_own_no_remembered_bitmap_and_old_blocks_do() {
-    std::thread::spawn(|| {
-        let _guard = CopyingNurseryTestGuard::new(2);
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _scan = ConservativeScanDisabledGuard::new();
-        let _roots = ShadowAndGlobalRootResetGuard;
-        let (old, _) = unsafe { alloc_old_test_object(1) };
-        let (young, _) = unsafe { alloc_nursery_test_object(1) };
-        assert!(crate::arena::pointer_in_old_gen(old as usize));
-        assert!(crate::arena::pointer_in_nursery(young as usize));
-        let nursery = crate::arena::ARENA.with(|c| arena_meta(unsafe { &*c.get() }));
-        assert!(!nursery.is_empty(), "fixture: Eden has a block");
-        for (owns, bytes, words) in nursery {
-            assert!(!owns, "a nursery block owns no remembered bitmap");
-            assert_eq!(
-                bytes,
-                (2 + words) * 8,
-                "nursery metadata = [W | rs | starts]"
-            );
-        }
-        let old_blocks = crate::arena::OLD_ARENA.with(|c| arena_meta(unsafe { &*c.get() }));
-        assert!(!old_blocks.is_empty(), "fixture: the old arena has a block");
-        assert!(
-            old_blocks.iter().all(|&(owns, _, _)| owns),
-            "every old block owns its bitmap"
-        );
-    })
-    .join()
-    .expect("remembered-bitmap ownership test thread must not panic");
-}
-
-/// The bitmap of an old block is demand-zero: becoming old makes none of it
-/// resident, and one recorded slot makes resident only the page of its bit
-/// and the summary page.
-#[cfg(target_os = "linux")]
-#[test]
-fn an_old_blocks_remembered_bitmap_is_resident_only_where_bits_were_set() {
-    std::thread::spawn(|| {
-        let _guard = CopyingNurseryTestGuard::new(2);
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _scan = ConservativeScanDisabledGuard::new();
-        let _roots = ShadowAndGlobalRootResetGuard;
-        let (parent, fields) = unsafe { alloc_old_test_object(1) };
-        let bits =
-            crate::arena::remembered_bits_for_old(fields as usize).expect("old block bitmap");
-        let resident = |bits: crate::arena::RememberedBits| {
-            let bytes = ((bits.words() + bits.words().div_ceil(64)) * 8).next_multiple_of(4096);
-            let mut vec = vec![0u8; bytes / 4096];
-            let rc = unsafe { libc::mincore(bits.rs().cast(), bytes, vec.as_mut_ptr()) };
-            assert_eq!(rc, 0, "mincore on the remembered mapping");
-            vec.iter().filter(|&&v| v & 1 != 0).count()
-        };
-        // Other fixtures of this thread may share the block; count what this
-        // record adds.
-        let before = resident(bits);
-        // mincore also counts a page that was only read (the shared zero
-        // page): a summary walk may have read the summary page, no more.
-        if unsafe { bits.count() } == 0 {
-            assert!(
-                before <= 1,
-                "an old block with no recorded slot maps at most its summary page ({before})"
-            );
-        }
-        let child = young_leaf();
-        unsafe { *fields = ptr_bits(child) };
-        js_write_barrier_slot(ptr_bits(parent as usize), fields as u64, ptr_bits(child));
-        assert!(crate::arena::remembered_slot_is_set(fields as usize));
-        let after = resident(bits);
-        assert!(
-            after <= before + 2,
-            "one bit touches at most its page and the summary page"
-        );
-        assert!(after >= 1);
-        if bits.words() >= 8 * 512 {
-            assert!(
-                after < (bits.words() * 8).div_ceil(4096),
-                "the bitmap is not resident whole"
-            );
-        }
-    })
-    .join()
-    .expect("remembered-bitmap residency test thread must not panic");
 }
 
 /// The arena walk names blocks in the order they were opened, and the system

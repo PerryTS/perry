@@ -24,7 +24,7 @@ fn check_context() {
     let (returned, child_after, strings, wasm, microtasks) =
         crate::node_vm::owned_state::context_fields_for_test(moved).unwrap();
     assert_eq!(returned, crate::value::POINTER_TAG | moved as u64);
-    assert_ne!(child_after & crate::value::POINTER_MASK, child as u64);
+    assert!(crate::gc::kept_in_place(child_after & crate::value::POINTER_MASK, child as u64), "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it");
     assert_eq!((strings, wasm, microtasks), (false, true, true));
     let fresh = crate::object::js_object_alloc(0, 0);
     assert!(crate::node_vm::owned_state::context_fields_for_test(fresh as usize).is_none());

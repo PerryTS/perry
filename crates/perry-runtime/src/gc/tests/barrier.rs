@@ -109,104 +109,73 @@ fn incremental_mark_barrier_active_count_tracks_thread_activation() {
     );
 }
 
+/// The opaque barrier (parent and child, no slot) lists the old parent once,
+/// however often it fires, and the young collection keeps the child.
 #[test]
 fn test_write_barrier_old_to_young_records() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let old = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_OBJECT) as usize;
-    let parent_nanbox = POINTER_TAG | (old as u64);
-    let child_nanbox = POINTER_TAG | (young as u64);
-    let dirty_page = crate::arena::generation_page_for_addr(old - GC_HEADER_SIZE);
-    assert_eq!(remembered_set_size(), 0);
-    assert!(!old_page_has_recorded_slot(dirty_page));
-    js_write_barrier(parent_nanbox, child_nanbox);
+    let (old, fields) = unsafe { alloc_old_test_object(1) };
+    unsafe {
+        *fields = ptr_bits(young);
+    }
+    assert!(!parent_remembered(old as usize));
+    let before = crate::pheap::remset_len();
+    js_write_barrier(ptr_bits(old as usize), ptr_bits(young));
     assert_eq!(
-        remembered_set_size(),
-        1,
-        "old→young write must dirty the remembered page"
+        crate::pheap::remset_len(),
+        before + 1,
+        "an old-to-young write lists its parent"
     );
-    assert!(
-        old_page_has_recorded_slot(dirty_page),
-        "old-page metadata should mirror the remembered dirty page"
-    );
-    // Same write again should NOT double-count (dirty pages dedup).
-    js_write_barrier(parent_nanbox, child_nanbox);
+    js_write_barrier(ptr_bits(old as usize), ptr_bits(young));
     assert_eq!(
-        remembered_set_size(),
-        1,
-        "duplicate barrier call must dedup the dirty page"
+        crate::pheap::remset_len(),
+        before + 1,
+        "a parent is listed once however often the barrier fires"
     );
-    assert!(old_page_has_recorded_slot(dirty_page));
+    assert_remembered_parent_keeps(old as usize, young, "opaque barrier");
 }
 
+/// The slot barrier lists the old parent once and the young collection keeps
+/// the child; the same bytes written without the barrier list nothing.
 #[test]
 fn test_write_barrier_slot_marks_dirty_page_and_dedups() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     let (old_obj, fields) = unsafe { alloc_old_test_object(1) };
     unsafe {
-        *fields = POINTER_TAG | young as u64;
+        *fields = ptr_bits(young);
     }
-    let dirty_page = crate::arena::generation_page_for_addr(fields as usize);
-    assert!(!old_page_has_recorded_slot(dirty_page));
-    js_write_barrier_slot(
-        POINTER_TAG | old_obj as u64,
-        fields as u64,
-        POINTER_TAG | young as u64,
-    );
-    assert_eq!(remembered_coverage_page_count(), 1);
-    assert!(
-        old_page_has_recorded_slot(dirty_page),
-        "old-page metadata should mirror the remembered dirty page"
-    );
-    js_write_barrier_slot(
-        POINTER_TAG | old_obj as u64,
-        fields as u64,
-        POINTER_TAG | young as u64,
-    );
+    let before = crate::pheap::remset_len();
+    assert_parent_not_remembered(old_obj as usize, "raw write");
+    assert_eq!(crate::pheap::remset_len(), before);
+    js_write_barrier_slot(ptr_bits(old_obj as usize), fields as u64, ptr_bits(young));
+    assert_eq!(crate::pheap::remset_len(), before + 1);
+    js_write_barrier_slot(ptr_bits(old_obj as usize), fields as u64, ptr_bits(young));
     assert_eq!(
-        remembered_coverage_page_count(),
-        1,
-        "same dirty page should be logged once"
+        crate::pheap::remset_len(),
+        before + 1,
+        "the same parent is listed once"
     );
-    assert!(old_page_has_recorded_slot(dirty_page));
+    assert_remembered_parent_keeps(old_obj as usize, young, "slot barrier");
 }
 
+/// `runtime_store_jsvalue_slot` into a parent large enough to be a run of
+/// pages: the store is done, the parent is listed, the child is kept.
 #[test]
 fn test_barriered_slot_store_api_trace_counters() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    let tracing = gc_trace_enabled();
-    let _ = take_write_barrier_trace_counters();
-
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     let (old_obj, fields) = unsafe { alloc_old_test_object(2048) };
-    let child_bits = POINTER_TAG | young as u64;
-    let dirty_page = crate::arena::generation_page_for_addr(fields as usize);
-
-    unsafe {
-        layout_init_pointer_free(old_obj as *mut u8);
-    }
+    let child_bits = ptr_bits(young);
     runtime_store_jsvalue_slot(old_obj as usize, fields as usize, 0, child_bits);
-
     unsafe {
         assert_eq!(*fields, child_bits);
     }
-    // Object tracing now uses the shape's Any lanes; this barrier test cares
-    // about the remembered dirty page, not the retired address-keyed mask.
-    assert_eq!(remembered_coverage_page_count(), 1);
-    assert!(old_page_has_recorded_slot(dirty_page));
-
-    let counters = take_write_barrier_trace_counters();
-    if tracing {
-        assert_eq!(counters.calls, 1);
-        assert_eq!(counters.old_to_young_slow_hits, 1);
-        assert_eq!(counters.remembered_set_insert_attempts, 1);
-        assert_eq!(counters.dirty_page_mark_attempts, 1);
-        assert_eq!(counters.new_dirty_pages, 1);
-    }
+    assert_remembered_parent_keeps(old_obj as usize, young, "runtime_store_jsvalue_slot");
 }
 
 #[test]
@@ -251,406 +220,166 @@ fn test_remembered_set_clear_state_slices_maintenance_entries() {
 #[test]
 fn test_write_barrier_young_to_young_skipped() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    let parent = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
+    let parent = unsafe { alloc_nursery_test_object(1).0 as usize };
     let child = unsafe { alloc_nursery_test_object(0).0 as usize };
-    js_write_barrier(POINTER_TAG | (parent as u64), POINTER_TAG | (child as u64));
+    let before = crate::pheap::remset_len();
+    js_write_barrier(ptr_bits(parent), ptr_bits(child));
     assert_eq!(
-        remembered_set_size(),
-        0,
-        "young→young write must not enter remembered set"
+        crate::pheap::remset_len(),
+        before,
+        "a young parent is traced by the young collection itself and is not listed"
     );
+    assert_parent_not_remembered(parent, "young parent");
 }
 
 #[test]
 fn test_write_barrier_old_to_old_skipped() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    let parent = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_OBJECT) as usize;
-    let child = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_OBJECT) as usize;
-    js_write_barrier(POINTER_TAG | (parent as u64), POINTER_TAG | (child as u64));
-    assert_eq!(
-        remembered_set_size(),
-        0,
-        "old→old write must not enter remembered set (no inter-gen edge)"
+    let (parent, fields) = unsafe { alloc_old_test_object(1) };
+    let (child, _) = unsafe { alloc_old_test_object(0) };
+    unsafe {
+        *fields = ptr_bits(child as usize);
+    }
+    let before = crate::pheap::remset_len();
+    js_write_barrier(ptr_bits(parent as usize), ptr_bits(child as usize));
+    js_write_barrier_slot(
+        ptr_bits(parent as usize),
+        fields as u64,
+        ptr_bits(child as usize),
     );
+    assert_eq!(
+        crate::pheap::remset_len(),
+        before,
+        "an old child needs no record"
+    );
+    assert_parent_not_remembered(parent as usize, "old child");
 }
 
+/// A young string stored under STRING_TAG is a young child like any other.
 #[test]
 fn test_write_barrier_old_to_young_string_tag() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let young_str = crate::arena::arena_alloc_gc(32, 8, GC_TYPE_STRING) as usize;
-    let old = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_OBJECT) as usize;
-    // STRING_TAG should also fire the barrier — strings can be young.
-    js_write_barrier(POINTER_TAG | (old as u64), STRING_TAG | (young_str as u64));
-    assert_eq!(remembered_set_size(), 1);
+    let (old, fields) = unsafe { alloc_old_test_object(1) };
+    unsafe {
+        *fields = STRING_TAG | young_str as u64;
+    }
+    js_write_barrier(ptr_bits(old as usize), STRING_TAG | young_str as u64);
+    assert_remembered_parent_keeps(old as usize, young_str, "string child");
 }
 
 #[test]
 fn test_write_barrier_non_pointer_child_skipped() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    let old = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_OBJECT) as usize;
-    // INTERNAL_WORD_TAG in child position.
-    let int32_val = 0x7FFE_0000_0000_002A_u64;
-    js_write_barrier(POINTER_TAG | (old as u64), int32_val);
-    assert_eq!(
-        remembered_set_size(),
-        0,
-        "non-pointer child must not enter remembered set"
-    );
-    // SHORT_STRING_TAG (SSO inline) — also not a heap pointer.
-    let sso = 0x7FF9_0500_0000_0000_u64;
-    js_write_barrier(POINTER_TAG | (old as u64), sso);
-    assert_eq!(
-        remembered_set_size(),
-        0,
-        "SSO child is inline data, not a heap pointer"
-    );
-    // Plain double in child position.
-    js_write_barrier(POINTER_TAG | (old as u64), 3.14_f64.to_bits());
-    assert_eq!(
-        remembered_set_size(),
-        0,
-        "number child must not enter remembered set"
-    );
+    let (old, _fields) = unsafe { alloc_old_test_object(1) };
+    let before = crate::pheap::remset_len();
+    // INTERNAL_WORD_TAG, an inline short string and a plain number in child position.
+    for child in [
+        0x7FFE_0000_0000_002A_u64,
+        0x7FF9_0500_0000_0000_u64,
+        3.14_f64.to_bits(),
+    ] {
+        js_write_barrier(ptr_bits(old as usize), child);
+        assert_eq!(
+            crate::pheap::remset_len(),
+            before,
+            "a child that is no heap reference lists nothing: {child:#x}"
+        );
+        assert_parent_not_remembered(old as usize, "non-pointer child");
+    }
 }
 
 #[test]
 fn test_write_barrier_non_pointer_parent_skipped() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    js_write_barrier_slot(0x7FFE_0000_0000_002A_u64, 0, POINTER_TAG | young as u64);
+    let before = crate::pheap::remset_len();
+    js_write_barrier_slot(0x7FFE_0000_0000_002A_u64, 0, ptr_bits(young));
     assert_eq!(
-        remembered_set_size(),
-        0,
-        "non-pointer parent must not dirty remembered pages"
+        crate::pheap::remset_len(),
+        before,
+        "a parent that is no heap reference lists nothing"
     );
 }
 
-#[test]
-fn test_write_barrier_remembered_set_clear() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let old = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_OBJECT) as usize;
-    let dirty_page = crate::arena::generation_page_for_addr(old - GC_HEADER_SIZE);
-    js_write_barrier(POINTER_TAG | (old as u64), POINTER_TAG | (young as u64));
-    assert_eq!(remembered_set_size(), 1);
-    assert!(old_page_has_recorded_slot(dirty_page));
-    remembered_set_clear();
-    assert_eq!(remembered_set_size(), 0);
-    assert!(
-        !old_page_has_recorded_slot(dirty_page),
-        "old-page metadata dirty bit should clear with the remembered set"
-    );
-}
-
-#[test]
-fn test_write_barrier_slot_clear() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let (old_obj, fields) = unsafe { alloc_old_test_object(1) };
-    let dirty_page = crate::arena::generation_page_for_addr(fields as usize);
-    js_write_barrier_slot(
-        POINTER_TAG | old_obj as u64,
-        fields as u64,
-        POINTER_TAG | young as u64,
-    );
-    assert_eq!(remembered_coverage_page_count(), 1);
-    assert!(old_page_has_recorded_slot(dirty_page));
-    remembered_set_clear();
-    // B1: the clear drops owner entries only; a recorded slot keeps its bit
-    // until a minor finds its word no longer names a young child.
-    assert_eq!(remembered_coverage_page_count(), 1);
-    assert!(crate::arena::remembered_slot_is_set(fields as usize));
-    reset_remembered_set();
-    assert_eq!(remembered_set_size(), 0);
-    assert!(!old_page_has_recorded_slot(dirty_page));
-}
-
+/// A parent stays listed for as long as its child is young: the young
+/// collection that ages the child without making it old keeps the record.
 #[test]
 fn test_gc_collect_minor_restores_live_old_young_rs() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     let (old, fields) = unsafe { alloc_old_test_object(1) };
     unsafe {
-        *fields = POINTER_TAG | young as u64;
+        *fields = ptr_bits(young);
     }
-    js_write_barrier_slot(
-        POINTER_TAG | old as u64,
-        fields as u64,
-        POINTER_TAG | young as u64,
-    );
-    assert_eq!(remembered_set_size(), 1);
-    let _freed = gc_collect_minor();
-    assert!(
-        remembered_set_size() > 0,
-        "minor GC should restore remembered metadata for live old-to-young edges"
-    );
-    let stats = verify_old_to_young_edges_covered();
-    assert_eq!(stats.missing_edges, 0);
+    js_write_barrier_slot(ptr_bits(old as usize), fields as u64, ptr_bits(young));
+    assert_remembered_parent_keeps(old as usize, young, "first young collection");
+    for round in 0..3 {
+        assert!(
+            !crate::pheap::is_young_cell(young) || parent_remembered(old as usize),
+            "round {round}: the child is still young and its old parent is no longer listed"
+        );
+        let _no_stack = ConservativeScanDisabledGuard::new();
+        let _ = gc_collect_minor();
+        assert!(
+            collection_reached(young),
+            "round {round}: a later young collection lost the child"
+        );
+    }
 }
 
-#[test]
-fn test_dirty_page_scan_marks_young_child() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-    let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let (old_obj, fields) = unsafe { alloc_old_test_object(1) };
-    unsafe {
-        *fields = POINTER_TAG | young as u64;
-    }
-    js_write_barrier_slot(
-        POINTER_TAG | old_obj as u64,
-        fields as u64,
-        POINTER_TAG | young as u64,
-    );
-    let valid_ptrs = build_valid_pointer_set();
-    let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert!(stats.dirty_slots_scanned >= 1);
-    // B1: the recorded slot is visited alone; no object is scanned.
-    assert_eq!(stats.dirty_objects_scanned, 0);
-    assert!(
-        stats.dirty_slots_scanned >= 1,
-        "dirty page should scan at least the written field slot"
-    );
-    assert_eq!(stats.newly_marked, 1);
-    unsafe {
-        let child_header = header_from_user_ptr(young as *const u8);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(child_header)), 0);
-    }
-    clear_marks();
-    remembered_set_clear();
-}
-
+/// The negative of every store test: the same bytes written without a barrier
+/// leave the old parent unlisted.
 #[test]
 fn test_old_young_edge_verifier_rejects_unbarriered_old_object_field() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     let (old_obj, fields) = unsafe { alloc_old_test_object(1) };
-    let old_header = unsafe { header_from_user_ptr(old_obj as *const u8) };
+    let before = crate::pheap::remset_len();
     unsafe {
         *fields = ptr_bits(young);
-        crate::gc::mark_state::set_marked(old_header);
     }
-
-    let result = crate::test_support::child_unwind(verify_old_to_young_edges_covered);
-
-    assert!(
-        result.is_err(),
-        "unbarriered live old-to-young field must fail the verifier"
-    );
+    assert_eq!(crate::pheap::remset_len(), before);
+    assert_parent_not_remembered(old_obj as usize, "raw write");
     unsafe {
-        crate::gc::mark_state::clear_marked(old_header);
+        *fields = 0;
     }
-    clear_marks();
-    remembered_set_clear();
 }
 
-#[test]
-fn test_old_young_edge_verifier_accepts_barriered_old_object_field() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-    let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let (old_obj, fields) = unsafe { alloc_old_test_object(1) };
-    let old_header = unsafe { header_from_user_ptr(old_obj as *const u8) };
-    unsafe {
-        *fields = ptr_bits(young);
-        crate::gc::mark_state::set_marked(old_header);
-    }
-    js_write_barrier_slot(ptr_bits(old_obj as usize), fields as u64, ptr_bits(young));
-
-    let stats = verify_old_to_young_edges_covered();
-
-    assert_eq!(stats.checked_old_to_young_edges, 1);
-    assert_eq!(stats.missing_edges, 0);
-    unsafe {
-        crate::gc::mark_state::clear_marked(old_header);
-    }
-    clear_marks();
-    remembered_set_clear();
-}
-
-#[test]
-fn test_old_young_edge_verifier_accepts_dirty_old_page_metadata() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-    let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let (old_obj, fields) = unsafe { alloc_old_test_object(1) };
-    let old_header = unsafe { header_from_user_ptr(old_obj as *const u8) };
-    unsafe {
-        *fields = ptr_bits(young);
-        crate::gc::mark_state::set_marked(old_header);
-    }
-    crate::arena::remembered_slot_record(fields as usize);
-
-    let stats = verify_old_to_young_edges_covered();
-
-    assert_eq!(stats.checked_old_to_young_edges, 1);
-    assert_eq!(stats.missing_edges, 0);
-    unsafe {
-        crate::gc::mark_state::clear_marked(old_header);
-    }
-    clear_marks();
-    remembered_set_clear();
-}
-
-#[test]
-fn test_old_young_edge_verifier_rejects_object_fallback_only() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-    let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let (old_obj, fields) = unsafe { alloc_old_test_object(1) };
-    let old_header = unsafe { header_from_user_ptr(old_obj as *const u8) };
-    unsafe {
-        *fields = ptr_bits(young);
-        crate::gc::mark_state::set_marked(old_header);
-    }
-    REMEMBERED_SET.with(|s| {
-        s.borrow_mut().insert(old_header as usize);
-    });
-
-    let result = crate::test_support::child_unwind(verify_old_to_young_edges_covered);
-
-    assert!(
-        result.is_err(),
-        "test-only object fallback must not count as dirty-page coverage"
-    );
-    unsafe {
-        crate::gc::mark_state::clear_marked(old_header);
-    }
-    clear_marks();
-    remembered_set_clear();
-}
-
+/// An element store into an old array lists the array.
 #[test]
 fn test_old_young_edge_verifier_accepts_barriered_array_element() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     let (old_arr, elements) = unsafe { alloc_old_test_array(1) };
-    let old_header = unsafe { header_from_user_ptr(old_arr as *const u8) };
     unsafe {
         *elements = ptr_bits(young);
-        crate::gc::mark_state::set_marked(old_header);
     }
     js_write_barrier_slot(ptr_bits(old_arr as usize), elements as u64, ptr_bits(young));
-
-    let stats = verify_old_to_young_edges_covered();
-
-    assert_eq!(stats.checked_old_to_young_edges, 1);
-    assert_eq!(stats.missing_edges, 0);
-    unsafe {
-        crate::gc::mark_state::clear_marked(old_header);
-    }
-    clear_marks();
-    remembered_set_clear();
+    assert_remembered_parent_keeps(old_arr as usize, young, "array element");
 }
 
+/// A store into the entries of an old Map lists the Map's store.
 #[test]
 fn test_old_young_edge_verifier_accepts_map_external_slot() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     let (map, entries, layout) = unsafe { alloc_old_test_map(4) };
-    let map_header = unsafe { header_from_user_ptr(map as *const u8) };
+    let store = unsafe { crate::map::test_map_store_word(map) };
     unsafe {
         (*map).size = 1;
         (*map).used = 1;
         *entries = ptr_bits(young);
-        crate::gc::mark_state::set_marked(map_header);
-        crate::gc::mark_state::set_marked(header_from_user_ptr(
-            crate::map::test_map_store_word(map) as *const u8
-        ) as *mut GcHeader);
     }
-    write_barrier_slot_inner(
-        ptr_bits(unsafe { crate::map::test_map_store_word(map) }),
-        entries as usize,
-        ptr_bits(young),
-        true,
-    );
-
-    let stats = verify_old_to_young_edges_covered();
-
-    assert_eq!(stats.checked_old_to_young_edges, 1);
-    assert_eq!(stats.missing_edges, 0);
+    write_barrier_slot_inner(ptr_bits(store), entries as usize, ptr_bits(young), true);
+    assert_remembered_parent_keeps(store, young, "map entry");
     unsafe {
-        crate::gc::mark_state::clear_marked(map_header);
         retire_old_test_map(map, entries, layout);
     }
-    clear_marks();
-    remembered_set_clear();
-}
-
-#[test]
-fn test_old_young_edge_verifier_accepts_set_external_slot() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let (set, elements, layout) = unsafe { alloc_old_test_set(1) };
-    let store = unsafe { crate::set::test_set_store_word(set) };
-    let set_header = unsafe { header_from_user_ptr(store as *const u8) };
-    unsafe {
-        (*set).size = 1;
-        (*set).used = 1;
-        crate::gc::mark_state::set_marked(set_header);
-    }
-    runtime_store_gc_jsvalue_slot(
-        unsafe { crate::set::test_set_store_word(set) },
-        elements as usize,
-        ptr_bits(young),
-    );
-
-    let stats = verify_old_to_young_edges_covered();
-
-    assert_eq!(stats.checked_old_to_young_edges, 1);
-    assert_eq!(stats.missing_edges, 0);
-    unsafe {
-        crate::gc::mark_state::clear_marked(set_header);
-        retire_old_test_set(set, elements, layout);
-    }
-    clear_marks();
-    remembered_set_clear();
-}
-
-#[test]
-fn test_old_young_edge_verifier_accepts_promise_slot() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let promise = unsafe { alloc_old_test_promise() };
-    let promise_header = unsafe { header_from_user_ptr(promise as *const u8) };
-    unsafe {
-        crate::gc::mark_state::set_marked(promise_header);
-    }
-    crate::promise::js_promise_resolve(promise, f64::from_bits(ptr_bits(young)));
-
-    let stats = verify_old_to_young_edges_covered();
-
-    assert_eq!(stats.checked_old_to_young_edges, 1);
-    assert_eq!(stats.missing_edges, 0);
-    unsafe {
-        crate::gc::mark_state::clear_marked(promise_header);
-    }
-    clear_marks();
-    remembered_set_clear();
 }
 
 #[test]
@@ -696,180 +425,6 @@ fn test_old_young_edge_verifier_trace_json_shape() {
         0x1111
     );
     assert_eq!(event["phase_us"]["old_young_edge_verify"], 7);
-}
-
-#[test]
-fn test_dirty_page_scan_skips_f64_lane_old_object_payload_slots() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-    // Charter step 5: traced by its shape, all lanes `F64`: no slot is read.
-    let slots = crate::object::field_rep::REP_SLOTS;
-    let (old_obj, fields) = unsafe { alloc_old_test_object(slots) };
-    unsafe {
-        for i in 0..slots as usize {
-            *fields.add(i) = (i as f64 + 0.5).to_bits();
-        }
-        restamp_with_rep(old_obj, f64_lanes(0..slots));
-        let dirty_slot = fields.add(slots as usize / 2);
-        *dirty_slot = 42.0_f64.to_bits();
-        crate::arena::remembered_slot_record(dirty_slot as usize);
-    }
-
-    assert_eq!(test_heap_child_slot_count(old_obj as *mut u8), 0);
-
-    let valid_ptrs = build_valid_pointer_set();
-    let stats = mark_remembered_set_roots(&valid_ptrs);
-    // B1: only the recorded word is read (no object or page scan of the F64
-    // payload); it decodes to a number, so nothing is marked.
-    assert_eq!(stats.dirty_slots_scanned, 1);
-    assert_eq!(stats.dirty_objects_scanned, 0);
-    assert_eq!(stats.newly_marked, 0);
-    assert_eq!(stats.dirty_slot_ranges_scanned, 0);
-
-    clear_marks();
-    remembered_set_clear();
-}
-
-#[test]
-fn test_dirty_page_array_scan_is_slot_range_bounded() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-    let dirty_child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let clean_child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let (old_arr, elements) = unsafe { alloc_old_test_array(2048) };
-    let (dirty_idx, clean_idx) = unsafe { field_indices_on_distinct_pages(elements, 2048) };
-    let dirty_slot = unsafe { elements.add(dirty_idx) };
-    unsafe {
-        *dirty_slot = POINTER_TAG | dirty_child as u64;
-        *elements.add(clean_idx) = POINTER_TAG | clean_child as u64;
-    }
-    js_write_barrier_slot(
-        POINTER_TAG | old_arr as u64,
-        dirty_slot as u64,
-        POINTER_TAG | dirty_child as u64,
-    );
-
-    let valid_ptrs = build_valid_pointer_set();
-    let stats = mark_remembered_set_roots(&valid_ptrs);
-    // B1: the one recorded slot, not a slot range of its page.
-    assert_eq!(stats.dirty_slots_scanned, 1);
-    assert!(
-        stats.dirty_slots_scanned <= 512,
-        "one dirty page should scan at most one 4 KiB page of u64 slots"
-    );
-    unsafe {
-        let dirty_header = header_from_user_ptr(dirty_child as *const u8);
-        let clean_header = header_from_user_ptr(clean_child as *const u8);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(dirty_header)), 0);
-        assert_eq!(u8::from(crate::gc::mark_state::is_marked(clean_header)), 0);
-    }
-    clear_marks();
-    remembered_set_clear();
-}
-
-#[test]
-fn test_dirty_page_scan_ignores_clean_old_pages() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-    let dirty_child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let clean_child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let (dirty_obj, dirty_fields) = unsafe { alloc_old_test_object(2048) };
-    let dirty_idx = unsafe { field_index_not_on_last_page(dirty_fields, 2048) };
-    let dirty_slot = unsafe { dirty_fields.add(dirty_idx) };
-    unsafe {
-        *dirty_slot = POINTER_TAG | dirty_child as u64;
-    }
-    let (_clean_obj, clean_fields) = unsafe { alloc_old_test_object(2048) };
-    let clean_idx = unsafe { field_index_not_on_last_page(clean_fields, 2048) };
-    unsafe {
-        *clean_fields.add(clean_idx) = POINTER_TAG | clean_child as u64;
-    }
-
-    js_write_barrier_slot(
-        POINTER_TAG | dirty_obj as u64,
-        dirty_slot as u64,
-        POINTER_TAG | dirty_child as u64,
-    );
-
-    let valid_ptrs = build_valid_pointer_set();
-    let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert!(stats.dirty_slots_scanned >= 1);
-    assert_eq!(
-        stats.dirty_slots_scanned, 1,
-        "B1: only the recorded slot is read; clean old objects feed nothing into the scan"
-    );
-    assert_eq!(stats.dirty_objects_scanned, 0);
-    assert_eq!(stats.dirty_slot_ranges_scanned, 0);
-    assert!(
-        stats.dirty_slots_scanned <= 512,
-        "one dirty field page should not scan the whole old object"
-    );
-    unsafe {
-        let dirty_header = header_from_user_ptr(dirty_child as *const u8);
-        let clean_header = header_from_user_ptr(clean_child as *const u8);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(dirty_header)), 0);
-        assert_eq!(
-            u8::from(crate::gc::mark_state::is_marked(clean_header)),
-            0,
-            "young child stored only on a clean old page should not be marked"
-        );
-    }
-    clear_marks();
-    remembered_set_clear();
-}
-
-#[test]
-fn test_dirty_page_scan_dedupes_object_spanning_dirty_pages() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-    let young_a = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let young_b = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let (old_obj, fields) = unsafe { alloc_old_test_object(2048) };
-    let (idx_a, idx_b) = unsafe { field_indices_on_distinct_pages(fields, 2048) };
-    let slot_a = unsafe { fields.add(idx_a) };
-    let slot_b = unsafe { fields.add(idx_b) };
-    unsafe {
-        *slot_a = POINTER_TAG | young_a as u64;
-        *slot_b = POINTER_TAG | young_b as u64;
-    }
-
-    js_write_barrier_slot(
-        POINTER_TAG | old_obj as u64,
-        slot_a as u64,
-        POINTER_TAG | young_a as u64,
-    );
-    js_write_barrier_slot(
-        POINTER_TAG | old_obj as u64,
-        slot_b as u64,
-        POINTER_TAG | young_b as u64,
-    );
-
-    let valid_ptrs = build_valid_pointer_set();
-    let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert!(stats.dirty_slots_scanned >= 2);
-    assert_eq!(
-        stats.dirty_slots_scanned, 2,
-        "B1: the object's two recorded slots are read, nothing else of it"
-    );
-    assert_eq!(stats.dirty_objects_scanned, 0);
-    assert!(stats.dirty_slot_ranges_scanned <= 2);
-    assert!(
-        stats.dirty_slots_scanned <= 1024,
-        "two dirty field pages should bound scanning to two pages"
-    );
-    assert_eq!(stats.newly_marked, 2);
-    unsafe {
-        let header_a = header_from_user_ptr(young_a as *const u8);
-        let header_b = header_from_user_ptr(young_b as *const u8);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header_a)), 0);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header_b)), 0);
-    }
-    clear_marks();
-    remembered_set_clear();
 }
 
 /// #11362: the hand-built fixture Map must not inherit recycled arena bytes.
@@ -925,63 +480,11 @@ fn old_test_map_fixture_initialises_every_header_word_over_recycled_bytes() {
     assert_eq!((size, used, epoch), (0, 0, 0));
 }
 
-#[test]
-fn test_dirty_page_map_entry_scan_is_external_range_bounded() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-    let dirty_child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let clean_child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let (map, entries, layout) = unsafe { alloc_old_test_map(2048) };
-    unsafe {
-        (*map).size = 2048;
-        (*map).used = 2048;
-    }
-    let (dirty_idx, clean_idx) = unsafe { field_indices_on_distinct_pages(entries, 4096) };
-    let dirty_slot = unsafe { entries.add(dirty_idx) };
-    unsafe {
-        *dirty_slot = POINTER_TAG | dirty_child as u64;
-        *entries.add(clean_idx) = POINTER_TAG | clean_child as u64;
-    }
-    write_barrier_slot_inner(
-        POINTER_TAG | unsafe { crate::map::test_map_store_word(map) } as u64,
-        dirty_slot as usize,
-        POINTER_TAG | dirty_child as u64,
-        true,
-    );
-
-    let valid_ptrs = build_valid_pointer_set();
-    let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(stats.dirty_pages_scanned, 1);
-    assert!(stats.old_objects_considered >= 1);
-    assert!(stats.dirty_objects_scanned >= 1);
-    assert_eq!(stats.dirty_slot_ranges_scanned, 1);
-    assert!(
-        stats.dirty_slots_scanned <= 512,
-        "one dirty map entries page should not scan the whole map"
-    );
-    unsafe {
-        let dirty_header = header_from_user_ptr(dirty_child as *const u8);
-        let clean_header = header_from_user_ptr(clean_child as *const u8);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(dirty_header)), 0);
-        assert_eq!(u8::from(crate::gc::mark_state::is_marked(clean_header)), 0);
-        retire_old_test_map(map, entries, layout);
-    }
-    clear_marks();
-    remembered_set_clear();
-}
-
+/// A cached element stored into an old lazy array lists the lazy array.
 #[test]
 fn test_dirty_lazy_array_element_slot_scan_marks_cached_child() {
-    // A lazy array's cached elements live in its own element slots (the
-    // slots the materialized array keeps). The production slot barrier on an
-    // old lazy array dirties the owner's page, and the minor's dirty scan
-    // reaches the young element through the owner's LazyArray descriptor
-    // (blob edge + element range). Holes are non-pointers.
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let cached_length = 4usize;
     let lazy = crate::arena::arena_alloc_gc_old(
         std::mem::size_of::<crate::json_tape::LazyArrayHeader>()
@@ -990,7 +493,6 @@ fn test_dirty_lazy_array_element_slot_scan_marks_cached_child() {
         GC_TYPE_LAZY_ARRAY,
     ) as *mut crate::json_tape::LazyArrayHeader;
     let cached_child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-
     unsafe {
         (*lazy).cached_length = cached_length as u32;
         (*lazy).capacity = cached_length as u32;
@@ -1014,151 +516,38 @@ fn test_dirty_lazy_array_element_slot_scan_marks_cached_child() {
         slot.write(ptr_bits(cached_child));
         crate::gc::runtime_write_barrier_slot(lazy as usize, slot as usize, ptr_bits(cached_child));
     }
-
-    let valid_ptrs = build_valid_pointer_set();
-    let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(
-        stats.newly_marked, 1,
-        "the dirty lazy-array page must mark the cached nursery element"
-    );
-    unsafe {
-        let cached_header = header_from_user_ptr(cached_child as *const u8);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(cached_header)), 0);
-    }
-
-    clear_marks();
-    remembered_set_clear();
+    assert_remembered_parent_keeps(lazy as usize, cached_child, "lazy array cached element");
 }
 
-#[test]
-fn test_dirty_page_map_external_dedupes_and_clears() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let (map, entries, layout) = unsafe { alloc_old_test_map(16) };
-    unsafe {
-        (*map).size = 16;
-        (*map).used = 16;
-        *entries.add(1) = POINTER_TAG | young as u64;
-    }
-    let slot = unsafe { entries.add(1) };
-    write_barrier_slot_inner(
-        POINTER_TAG | unsafe { crate::map::test_map_store_word(map) } as u64,
-        slot as usize,
-        POINTER_TAG | young as u64,
-        true,
-    );
-    write_barrier_slot_inner(
-        POINTER_TAG | unsafe { crate::map::test_map_store_word(map) } as u64,
-        slot as usize,
-        POINTER_TAG | young as u64,
-        true,
-    );
-    assert_eq!(remembered_set_size(), 1);
-    remembered_set_clear();
-    assert_eq!(remembered_set_size(), 0);
-    unsafe {
-        retire_old_test_map(map, entries, layout);
-    }
-}
-
-#[test]
-fn test_dirty_page_map_growth_span_marks_new_entries_pages() {
-    let _guard = GcTestIsolationGuard::new();
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_remembered_set();
-    clear_marks();
-    let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    // The grown store must be born old (over the large-object threshold) for
-    // its copied young children to need the replayed barrier.
-    let map = crate::map::js_map_alloc(8192);
-    for i in 0..8192 {
-        crate::map::js_map_set(map, i as f64, 0.0);
-    }
-    crate::map::js_map_set(map, 8191.0, f64::from_bits(ptr_bits(young)));
-    reset_remembered_set();
-    crate::map::js_map_set(map, 8192.0, 0.0);
-    assert_eq!(unsafe { (*map).capacity }, 16384);
-    assert!(crate::arena::pointer_in_old_gen(unsafe {
-        crate::map::test_map_store_word(map)
-    }));
-    let stats = mark_remembered_set_roots(&build_valid_pointer_set());
-    assert!(stats.dirty_pages_scanned >= 1);
-    assert_eq!(stats.newly_marked, 1);
-    unsafe {
-        assert_ne!(
-            crate::gc::mark_state::flags(header_from_user_ptr(young as *const u8)) & GC_FLAG_MARKED,
-            0
-        );
-    }
-    clear_marks();
-    remembered_set_clear();
-}
-
+/// A store into the elements of an old Set lists the Set's store.
 #[test]
 fn test_dirty_page_set_external_slot_marks_child() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     let (set, elements, layout) = unsafe { alloc_old_test_set(1) };
+    let store = unsafe { crate::set::test_set_store_word(set) };
     unsafe {
         (*set).size = 1;
         (*set).used = 1;
     }
-    runtime_store_gc_jsvalue_slot(
-        unsafe { crate::set::test_set_store_word(set) },
-        elements as usize,
-        ptr_bits(young),
-    );
-
-    assert!(
-        remembered_set_size() > 0,
-        "Set append should dirty the exact external slot page"
-    );
-
-    let valid_ptrs = build_valid_pointer_set();
-    let stats = mark_remembered_set_roots(&valid_ptrs);
-    // The fixture's old header and its old store can share the dirty page.
-    assert_eq!(stats.newly_marked, 1);
-    unsafe {
-        let header = header_from_user_ptr(young as *const u8);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
-    }
-
+    runtime_store_gc_jsvalue_slot(store, elements as usize, ptr_bits(young));
+    assert_eq!(unsafe { *elements }, ptr_bits(young));
+    assert_remembered_parent_keeps(store, young, "set element");
     unsafe {
         retire_old_test_set(set, elements, layout);
     }
-    clear_marks();
-    remembered_set_clear();
 }
 
+/// Resolving an old Promise with a young value lists the Promise.
 #[test]
 fn test_dirty_page_promise_value_slot_marks_child() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     let promise = unsafe { alloc_old_test_promise() };
     crate::promise::js_promise_resolve(promise, f64::from_bits(ptr_bits(young)));
-
-    assert!(
-        remembered_set_size() > 0,
-        "Promise value setter should dirty the exact fixed field slot"
-    );
-
-    let valid_ptrs = build_valid_pointer_set();
-    let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(stats.newly_marked, 1);
-    unsafe {
-        let header = header_from_user_ptr(young as *const u8);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
-    }
-
-    clear_marks();
-    remembered_set_clear();
+    assert_remembered_parent_keeps(promise as usize, young, "promise value");
 }
 
 pub(super) fn assert_heap_child_marked(ptr: *const u8, label: &str) {
@@ -1173,206 +562,110 @@ pub(super) fn assert_heap_child_marked(ptr: *const u8, label: &str) {
     }
 }
 
+/// Every Promise entry that stores a reference field of an old Promise lists it.
 #[test]
 fn test_promise_pointer_field_stores_dirty_old_page() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
 
-    reset_remembered_set();
-    clear_marks();
     let promise = unsafe { alloc_old_test_promise() };
     let callback = js_closure_alloc(crate::fn_info!(test_captured_singleton_func, 0), 0);
     let next = crate::promise::js_promise_then(promise, callback, std::ptr::null());
-
-    assert!(
-        remembered_set_size() > 0,
-        "js_promise_then should dirty old Promise pointer fields"
+    assert_remembered_parent_keeps(
+        promise as usize,
+        [callback as usize, next as usize],
+        "js_promise_then",
     );
-    let valid_ptrs = build_valid_pointer_set();
-    mark_remembered_set_roots(&valid_ptrs);
-    assert_heap_child_marked(callback as *const u8, "then fulfillment callback");
-    assert_heap_child_marked(next as *const u8, "then next promise");
 
-    reset_remembered_set();
-    clear_marks();
     let inner = unsafe { alloc_old_test_promise() };
     let outer = crate::promise::js_promise_new();
     crate::promise::js_promise_resolve_with_promise(outer, inner);
-
-    assert!(
-        remembered_set_size() > 0,
-        "js_promise_resolve_with_promise should dirty old Promise next"
+    assert_remembered_parent_keeps(
+        inner as usize,
+        outer as usize,
+        "js_promise_resolve_with_promise",
     );
-    let valid_ptrs = build_valid_pointer_set();
-    mark_remembered_set_roots(&valid_ptrs);
-    assert_heap_child_marked(outer as *const u8, "resolved outer promise");
 
-    reset_remembered_set();
-    clear_marks();
     let promise = unsafe { alloc_old_test_promise() };
     let fulfill = js_closure_alloc(crate::fn_info!(test_captured_singleton_func, 0), 0);
     let reject = js_closure_alloc(crate::fn_info!(test_captured_singleton_func, 0), 0);
     crate::promise::js_promise_attach_handlers(promise, fulfill, reject);
-
-    assert!(
-        remembered_set_size() > 0,
-        "js_promise_attach_handlers should dirty old Promise callback fields"
+    assert_remembered_parent_keeps(
+        promise as usize,
+        [fulfill as usize, reject as usize],
+        "js_promise_attach_handlers",
     );
-    let valid_ptrs = build_valid_pointer_set();
-    mark_remembered_set_roots(&valid_ptrs);
-    assert_heap_child_marked(fulfill as *const u8, "attached fulfillment callback");
-    assert_heap_child_marked(reject as *const u8, "attached rejection callback");
 
-    reset_remembered_set();
-    clear_marks();
     let promise = unsafe { alloc_old_test_promise() };
     let on_finally = js_closure_alloc(crate::fn_info!(test_captured_singleton_func, 0), 0);
     let _next = crate::promise::js_promise_finally(promise, on_finally);
     let (fulfill_wrap, reject_wrap) = unsafe { ((*promise).on_fulfilled, (*promise).on_rejected) };
-
-    assert!(
-        remembered_set_size() > 0,
-        "js_promise_finally should dirty old Promise wrapper fields"
+    assert_remembered_parent_keeps(
+        promise as usize,
+        [fulfill_wrap as usize, reject_wrap as usize],
+        "js_promise_finally",
     );
-    let valid_ptrs = build_valid_pointer_set();
-    mark_remembered_set_roots(&valid_ptrs);
-    assert_heap_child_marked(fulfill_wrap as *const u8, "finally fulfillment wrapper");
-    assert_heap_child_marked(reject_wrap as *const u8, "finally rejection wrapper");
-
-    clear_marks();
-    remembered_set_clear();
 }
 
+/// Setting a young cause on an old Error lists the Error.
 #[test]
 fn test_dirty_page_error_cause_slot_marks_child() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
     let error = unsafe { alloc_old_test_error() };
     unsafe {
         crate::error::error_set_cause(error, f64::from_bits(ptr_bits(young)));
     }
-
-    assert!(
-        remembered_set_size() > 0,
-        "Error cause setter should dirty the exact fixed field slot"
-    );
-
-    let valid_ptrs = build_valid_pointer_set();
-    let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(stats.newly_marked, 1);
-    unsafe {
-        let header = header_from_user_ptr(young as *const u8);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
-    }
-
-    clear_marks();
-    remembered_set_clear();
+    assert_remembered_parent_keeps(error as usize, young, "error cause");
 }
 
-#[test]
-fn test_object_hashset_fallback_still_scans() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    clear_marks();
-    let (old_obj, _fields) = unsafe { alloc_old_test_object(1) };
-    let old_header = old_obj as usize - GC_HEADER_SIZE;
-    REMEMBERED_SET.with(|s| {
-        s.borrow_mut().insert(old_header);
-    });
-    let valid_ptrs = build_valid_pointer_set();
-    let stats = mark_remembered_set_roots(&valid_ptrs);
-    assert_eq!(stats.entries_scanned, 1);
-    assert_eq!(stats.valid_roots, 1);
-    assert_eq!(stats.newly_marked, 1);
-    unsafe {
-        let header = header_from_user_ptr(old_obj as *const u8);
-        assert_ne!(u8::from(crate::gc::mark_state::is_marked(header)), 0);
-    }
-    clear_marks();
-    remembered_set_clear();
-}
-
+/// The whole path in one: barriered field store, young collection, child kept.
 #[test]
 fn test_gc_collect_minor_keeps_dirty_page_child_alive() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    let young = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let young = unsafe { alloc_nursery_test_object(0).0 as usize };
     let (old_obj, fields) = unsafe { alloc_old_test_object(1) };
     unsafe {
-        *fields = POINTER_TAG | young as u64;
+        *fields = ptr_bits(young);
     }
-    js_write_barrier_slot(
-        POINTER_TAG | old_obj as u64,
-        fields as u64,
-        POINTER_TAG | young as u64,
-    );
-    let _ = gc_collect_minor();
-    unsafe {
-        let child_header = header_from_user_ptr(young as *const u8);
-        assert_ne!(
-            (*child_header).gc_flags & GC_FLAG_HAS_SURVIVED,
-            0,
-            "dirty-page remembered scan should keep the young child alive through minor GC"
-        );
-    }
-    remembered_set_clear();
+    js_write_barrier_slot(ptr_bits(old_obj as usize), fields as u64, ptr_bits(young));
+    assert_remembered_parent_keeps(old_obj as usize, young, "object field");
+    assert_eq!(unsafe { *fields }, ptr_bits(young), "the page heap does not move the child");
 }
 
+/// A cell held across young collections is new, then a survivor, then old,
+/// and stays old.
 #[test]
 fn test_minor_gc_promotes_after_two_survivals() {
     let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    // Allocate an arena object and pin it so it survives every GC.
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let user_ptr = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     unsafe {
-        let header = header_from_user_ptr(user_ptr);
-        crate::gc::pin_object(header);
-        // Initial state: not yet survived, not tenured.
-        assert_eq!((*header).gc_flags & GC_FLAG_HAS_SURVIVED, 0);
-        assert_eq!((*header).gc_flags & GC_FLAG_TENURED, 0);
+        crate::gc::pin_object(header_from_user_ptr(user_ptr));
     }
-    // First minor GC: object survives, gets HAS_SURVIVED bit.
+    let generation = || cell_generation(user_ptr as usize);
+    assert!(matches!(generation(), Some(crate::pheap::Gen::New)));
     let _ = gc_collect_minor();
-    unsafe {
-        let header = header_from_user_ptr(user_ptr);
-        assert_ne!(
-            (*header).gc_flags & GC_FLAG_HAS_SURVIVED,
-            0,
-            "first survival should set HAS_SURVIVED"
-        );
-        assert_eq!(
-            (*header).gc_flags & GC_FLAG_TENURED,
-            0,
-            "first survival should not yet tenure"
-        );
-    }
-    // Second minor GC: HAS_SURVIVED + survives → TENURED, clear HAS_SURVIVED.
+    assert!(
+        matches!(generation(), Some(crate::pheap::Gen::Survivor)),
+        "the first survival makes a survivor, not yet an old cell: {:?}",
+        generation().map(|g| g as u8)
+    );
     let _ = gc_collect_minor();
-    unsafe {
-        let header = header_from_user_ptr(user_ptr);
-        assert_ne!(
-            (*header).gc_flags & GC_FLAG_TENURED,
-            0,
-            "second survival should tenure"
-        );
-        assert_eq!(
-            (*header).gc_flags & GC_FLAG_HAS_SURVIVED,
-            0,
-            "tenuring should clear HAS_SURVIVED"
-        );
-    }
-    // Third minor GC: stays tenured idempotently.
+    assert!(
+        matches!(generation(), Some(crate::pheap::Gen::Old)),
+        "the second survival makes the cell old: {:?}",
+        generation().map(|g| g as u8)
+    );
     let _ = gc_collect_minor();
+    assert!(
+        matches!(generation(), Some(crate::pheap::Gen::Old)),
+        "an old cell stays old across later collections"
+    );
     unsafe {
-        let header = header_from_user_ptr(user_ptr);
-        assert_ne!(
-            (*header).gc_flags & GC_FLAG_TENURED,
-            0,
-            "tenured stays tenured across subsequent collections"
-        );
+        crate::gc::unpin_object(header_from_user_ptr(user_ptr));
     }
 }
 
@@ -1381,14 +674,13 @@ fn test_minor_gc_promotes_after_two_survivals() {
 // on a dirty old page stayed unmarked and the minor malloc sweep freed it.
 // Exercises both halves of the fix: the barrier recording the old→malloc
 // edge and `try_mark_young_user_ptr_as_seed` accepting malloc children.
+/// A malloc object is a child that owes a record too: the old parent is listed
+/// and the young collection leaves the malloc object tracked.
 #[test]
 fn test_remembered_set_scan_marks_malloc_child_of_old_parent() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    reset_remembered_set();
-    clear_marks();
     activate_malloc_registry_for_tests();
-
     let malloc_child = gc_malloc(
         std::mem::size_of::<crate::closure::ClosureHeader>(),
         GC_TYPE_CLOSURE,
@@ -1400,78 +692,19 @@ fn test_remembered_set_scan_marks_malloc_child_of_old_parent() {
     unsafe {
         *elements = ptr_bits(malloc_child as usize);
     }
+    assert_parent_not_remembered(old_arr as usize, "raw write");
     js_write_barrier_slot(
         ptr_bits(old_arr as usize),
         elements as u64,
         ptr_bits(malloc_child as usize),
     );
     assert!(
-        remembered_set_size() > 0,
-        "old→malloc store must dirty the remembered page"
+        parent_remembered(old_arr as usize),
+        "an old-to-malloc store lists its parent"
     );
-
-    let valid_ptrs = build_valid_pointer_set();
-    mark_remembered_set_roots(&valid_ptrs);
-    assert_heap_child_marked(malloc_child as *const u8, "malloc child of old parent");
-
-    reset_remembered_set();
-    clear_marks();
-}
-
-/// #7742-adjacent: array growth may inherit its dirty-page coverage from the
-/// store it was copied from, but ONLY when that store was an old-gen parent.
-///
-/// This is the predicate that a silent wrong answer turned on. `shapes.ts`
-/// printed `1277282` instead of `1176000` — exit 0, deterministic, and
-/// invisible to `retain.ts`, the benchmark the optimisation was written for —
-/// because a nursery array grown into an old-gen backing store inherited an
-/// EMPTY dirty set that no barrier had ever been recording, and the next minor
-/// swept its still-live children.
-///
-/// Both arms are asserted: the young source must be refused (that is the fix)
-/// and the old source must be accepted (or the optimisation is dead code that
-/// still passes the first assertion).
-#[test]
-fn dirty_page_translation_only_inherits_from_an_old_gen_source() {
-    // Slots: only an old source has bits to donate (`remembered_range_copy`).
-    let young_source = crate::arena::arena_alloc_gc(4096, 8, GC_TYPE_ARRAY) as usize;
+    let _ = gc_collect_minor();
     assert!(
-        crate::arena::remembered_bits_for_old(young_source).is_none(),
-        "a YOUNG growth source has no dirty coverage to inherit — the write \
-         barrier never recorded any for it — so an empty set is not proof that \
-         it holds no young children"
+        malloc_user_ptr_tracked(malloc_child),
+        "the young collection dropped the malloc child of a listed old parent"
     );
-
-    let old_source = crate::arena::arena_alloc_gc_old(4096, 8, GC_TYPE_ARRAY) as usize;
-    assert!(
-        crate::arena::remembered_bits_for_old(old_source).is_some(),
-        "an OLD growth source is exactly the population the barrier maintains \
-         the invariant for; refusing it would make the whole translation dead"
-    );
-}
-
-#[test]
-fn in_place_dirty_page_translation_stays_bounded_during_incremental_marking() {
-    let _guard = GcTestIsolationGuard::new();
-    reset_remembered_set();
-    let parent = crate::arena::arena_alloc_gc_old(24 * 1024, 8, GC_TYPE_ARRAY) as usize;
-    let source = parent + 1024;
-    let destination = source + 8192;
-    let source_page = crate::arena::generation_page_for_addr(source);
-    let destination_page = crate::arena::generation_page_for_addr(destination);
-    assert_ne!(source_page, destination_page);
-    crate::arena::remembered_slot_record(source);
-    assert!(!crate::arena::remembered_slot_is_set(destination));
-
-    let valid_ptrs = build_valid_pointer_set();
-    let _active = IncrementalMarkBarrierTestGuard::new(&valid_ptrs);
-    assert!(!incremental_mark_barrier_globally_idle());
-    assert!(relocate_moved_old_object_remembered_slots(
-        parent,
-        source,
-        destination,
-        std::mem::size_of::<u64>(),
-    ));
-    assert!(crate::arena::remembered_slot_is_set(destination));
-    reset_remembered_set();
 }

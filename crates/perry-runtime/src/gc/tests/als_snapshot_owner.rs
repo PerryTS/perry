@@ -39,10 +39,7 @@ fn check_owned_snapshot() {
         &crate::async_hooks::context_snapshots::snapshot_for_closure(moved),
     )
     .unwrap();
-    assert_ne!(
-        child_after.to_bits() & crate::value::POINTER_MASK,
-        child as u64
-    );
+    assert!(crate::gc::kept_in_place(child_after.to_bits() & crate::value::POINTER_MASK, child as u64), "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it");
     assert!(token_alive());
     crate::closure::js_closure_set_capture_bits(moved, 0, crate::value::TAG_UNDEFINED);
     super::dead_owner_side_tables::full_gc_with_no_block_persistence();
