@@ -165,6 +165,11 @@ fn sub_and_whole_millisecond_deadlines_wait_without_spinning() {
                 let turns = after.turns - before.turns;
                 let os_waits = after.os_waits - before.os_waits;
                 let zero = after.zero_event_waits - before.zero_event_waits;
+                // Preemption can exhaust a short deadline before the first
+                // OS wait. A single expired turn cannot demonstrate spinning.
+                if parks == 0 || (parks == 1 && turns == 1 && os_waits == 0) {
+                    continue;
+                }
                 assert!(turns >= 1, "{micros} us: no turn ran");
                 assert!(turns <= 2, "{micros} us: {turns} turns");
                 assert!(os_waits >= 1, "{micros} us: no OS wait ran");

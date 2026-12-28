@@ -1330,7 +1330,7 @@ fn push_array_spec_path(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
     let scope = gc::RuntimeHandleScope::new();
     let arr_handle = scope.root_raw_mut_ptr(arr);
     let value_handle = scope.root_nanbox_f64(value);
-    let length = unsafe { (*arr_handle.get_raw_mut_ptr::<ArrayHeader>()).length };
+    let length = arr_handle.with_const_ptr(|arr: *const ArrayHeader| unsafe { (*arr).length });
 
     if length == u32::MAX {
         // 2^32-1 is a named property, not an Array index. The element Set is
@@ -2327,7 +2327,7 @@ fn unshift_array_spec_path(arr: *mut ArrayHeader, items: &[f64]) -> *mut ArrayHe
         .iter()
         .map(|value| scope.root_nanbox_f64(*value))
         .collect();
-    let length = unsafe { (*arr_handle.get_raw_mut_ptr::<ArrayHeader>()).length };
+    let length = arr_handle.with_const_ptr(|arr: *const ArrayHeader| unsafe { (*arr).length });
     let count = u32::try_from(item_handles.len()).unwrap_or_else(|_| {
         crate::array::array_length_range_error();
     });

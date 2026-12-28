@@ -214,6 +214,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_NUM_UNDEF_LOCALS",
     "PERRY_FACTS_OBS_ALL",
     "PERRY_FACTS_OBS_BIRTH",
+    "PERRY_FACTS_OFFERED",
     "PERRY_FACTS_OPTIMISTIC_JSON_KEY",
     "PERRY_FACTS_ORDER",
     "PERRY_FACTS_OWNLESS",
@@ -1032,6 +1033,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_FACTS_ELIDE_TRACE",
         "Diagnostics/analysis-only output of the program-facts pass; emitted code does not depend on it.",
+    ),
+    (
+        "PERRY_FACTS_CURVE_STEP",
+        "Controls the reporting interval for solver growth diagnostics.",
     ),
     (
         "PERRY_FACTS_EXPLAIN",

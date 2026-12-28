@@ -64,7 +64,7 @@ unsafe fn pointer_tagged_string(element_bits: u64) -> Option<*const StringHeader
 #[inline]
 unsafe fn direct_string(element_bits: u64) -> Option<*const StringHeader> {
     if crate::value::is_heap_string_bits(element_bits) {
-        Some((element_bits & crate::value::POINTER_MASK) as *const StringHeader)
+        Some(JSValue::from_bits(element_bits).as_string_ptr())
     } else {
         unsafe { pointer_tagged_string(element_bits) }
     }

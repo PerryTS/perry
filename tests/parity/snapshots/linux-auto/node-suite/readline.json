@@ -8,28 +8,7 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/readline/async-iterator/done": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/readline/async-iterator/input-error": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/async-iterator/nested": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/async-iterator/values": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-11-03",
@@ -113,13 +92,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/readline/create-interface/terminal-inference": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/readline/exports/classic-surface": {
       "status": "parity_fail",
       "issue": null,
@@ -183,48 +155,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/readline/helpers/clear-line-null-output": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/helpers/clear-screen-null-output": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/helpers/cursor-to-null-output": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/helpers/cursor-to-overloads": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/helpers/cursor-to-validation": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/helpers/move-cursor-null-output": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/readline/history/event-newest-first": {
       "status": "parity_fail",
       "issue": null,
@@ -267,13 +197,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/readline/lifecycle/close-idempotent": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/readline/lifecycle/cursor-position": {
       "status": "parity_fail",
       "issue": null,
@@ -288,42 +211,7 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/readline/lifecycle/pause-resume-after-close": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/readline/lifecycle/pause-resume-order": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/lifecycle/recursive-write": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/lifecycle/write-after-close": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/lifecycle/write-undefined": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/lifecycle/write-while-paused": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-11-03",
@@ -338,13 +226,6 @@
       "reason": ""
     },
     "node-suite/readline/promises/question-abort-recovery": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/promises/question-after-close": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-11-03",
@@ -372,34 +253,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/readline/question/abort-recovery": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/question/after-close": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/question/concurrent": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/question/pre-aborted": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/readline/streams/input-error-event": {
       "status": "parity_fail",
       "issue": null,
@@ -415,13 +268,6 @@
       "reason": ""
     },
     "node-suite/readline/streams/unicode-separators": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/readline/streams/utf8-chunks": {
       "status": "parity_fail",
       "issue": null,
       "added": "2026-11-03",

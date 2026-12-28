@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41
 // #7949: `Object.defineProperties` collected the descriptor bag's own names
 // into a plain `Vec<f64>` and then walked that list across, per key:
 //

@@ -6,7 +6,6 @@ use crate::ui_text_registry::{
 };
 use crate::{StringHeader, array, builtins, closure, gc, value, web_state};
 use perry_ui_model::control_size::ControlSize;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 pub(crate) mod app;
@@ -108,7 +107,7 @@ trait Host {
 
 /// Lends the bytes of a guest string to `write`, unless the pointer is null.
 fn with_text(text: &gc::RuntimeHandle<'_>, write: impl FnOnce(&[u8])) {
-    if text.get_raw_const_ptr::<StringHeader>().is_null() {
+    if text.with_const_ptr(|p: *const StringHeader| p.is_null()) {
         return;
     }
     // SAFETY: every `write` here is a host call, which cannot reenter the guest.
@@ -797,11 +796,45 @@ pub extern "C" fn perry_ui_button_set_image(_button: i64, _name: i64, _points: f
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_button_set_image_position(_button: i64, _position: i64) {}
 
-crate::perry_thread_local! {
-    // What `animatePosition` has moved each widget by.
-    static OFFSETS: RefCell<BTreeMap<i64, (f64, f64)>> = RefCell::default();
-    // `Text(content, id)` widgets, for `setText(id, value)`.
-    static TEXT_IDS: RefCell<BTreeMap<String, Vec<i64>>> = RefCell::default();
+enum Widget {
+    Window {
+        body: i64,
+        toolbar: i64,
+    },
+    Toolbar {
+        parent: Option<i64>,
+        items: std::collections::BTreeSet<Vec<u8>>,
+    },
+    Canvas(canvas::Canvas),
+    List(lazy::List),
+    Table(table::Table),
+    View(webview::View),
+}
+
+#[derive(Default)]
+pub(crate) struct Widgets {
+    pub(crate) owners: owners::Owners,
+    nodes: BTreeMap<i64, Widget>,
+    text_ids: BTreeMap<String, Vec<i64>>,
+    images: BTreeMap<Vec<u8>, (i64, f64, f64)>,
+    app_toolbar: i64,
+}
+
+impl Widgets {
+    fn release_image(&mut self, url: &[u8], node: i64) {
+        if self.images.get(url).is_some_and(|entry| entry.0 == node) {
+            self.images.remove(url);
+        }
+    }
+
+    pub(crate) fn remove(&mut self, node: i64) {
+        self.nodes.remove(&node);
+    }
+}
+
+fn register_widget(node: i64, state: Widget, listener: i32) {
+    web_state::with_widgets(|w| w.nodes.insert(node, state));
+    owners::on_widget_cleanup(move || web_state::remove_widget(node, listener));
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
@@ -811,12 +844,10 @@ pub extern "C" fn perry_ui_widget_animate_opacity(widget: i64, target: f64, seco
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_widget_animate_position(widget: i64, dx: f64, dy: f64, seconds: f64) {
-    let (x, y) = OFFSETS.with(|offsets| {
-        let mut offsets = offsets.borrow_mut();
-        let at = offsets.entry(widget).or_default();
-        *at = (at.0 + dx, at.1 + dy);
-        *at
-    });
+    let x = Web::property(widget, "_perryOffsetX") + dx;
+    let y = Web::property(widget, "_perryOffsetY") + dy;
+    Web::set_property(widget, "_perryOffsetX", x);
+    Web::set_property(widget, "_perryOffsetY", y);
     let to = format!("translate({x}px, {y}px)");
     Web::animate(widget, "transform", "translate(0px, 0px)", &to, seconds);
 }
@@ -857,7 +888,7 @@ extern "C" fn set_text_by_id(id: *const u8, id_len: usize, text: *const u8, text
         )
     };
     let id = String::from_utf8_lossy(id);
-    let widgets = TEXT_IDS.with(|ids| ids.borrow().get(id.as_ref()).cloned());
+    let widgets = web_state::with_widgets(|w| w.text_ids.get(id.as_ref()).cloned());
     for widget in widgets.unwrap_or_default() {
         Web::set_text(widget, text);
     }
@@ -873,7 +904,17 @@ pub extern "C" fn perry_ui_text_create_with_id(text: i64, id: i64) -> i64 {
     with_text(&id, |bytes| {
         if !bytes.is_empty() {
             let id = String::from_utf8_lossy(bytes).into_owned();
-            TEXT_IDS.with(|ids| ids.borrow_mut().entry(id).or_default().push(widget));
+            web_state::with_widgets(|w| w.text_ids.entry(id.clone()).or_default().push(widget));
+            owners::on_widget_cleanup(move || {
+                web_state::with_widgets(|w| {
+                    if let Some(nodes) = w.text_ids.get_mut(&id) {
+                        nodes.retain(|&node| node != widget);
+                        if nodes.is_empty() {
+                            w.text_ids.remove(&id);
+                        }
+                    }
+                })
+            });
         }
     });
     js_register_set_text_handler(set_text_by_id);

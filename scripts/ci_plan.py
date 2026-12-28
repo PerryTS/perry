@@ -94,7 +94,7 @@ JOBS: dict[str, tuple[str, ...]] = {
     # The GC call-effects sidecars of freshly built runtime archives, the
     # analyzer's rule checks and the pinned facts (scripts/gc_call_effects):
     # Linux reuses gap-suite-build's archives; macOS aarch64 and Windows
-    # (cargo xwin) build their own (RFC deferred collection: all three).
+    # build their own (RFC deferred collection: all three).
     "gc_call_effects": ("pr", "sweep", "full"),
     "gc_stress": ("pr", "sweep", "full"),
     "e2e_scoped": ("pr",),  # scoped to the PR's diff; meaningless without one

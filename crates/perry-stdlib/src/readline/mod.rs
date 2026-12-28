@@ -26,7 +26,7 @@
 
 use std::cell::RefCell;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use perry_runtime::closure::{
@@ -784,11 +784,11 @@ fn call_input_method(input: f64, name: &str) {
 
 /// What the common registry holds of an interface over a stream. A closed one
 /// belongs to the JavaScript values that name it, and its state goes with it.
-struct Registered(AtomicI64);
+struct Registered(i64);
 
 impl Drop for Registered {
     fn drop(&mut self) {
-        let handle = self.0.load(Ordering::Relaxed);
+        let handle = self.0;
         let state = READLINE_INTERFACES.try_with(|interfaces| {
             let mut interfaces = interfaces.try_borrow_mut().ok()?;
             interfaces.get_mut(handle as usize)?.take()
@@ -799,11 +799,7 @@ impl Drop for Registered {
 
 fn allocate_interface(state: ReadlineInterfaceState) -> i64 {
     let handle = if state.uses_custom_stream {
-        let handle = crate::common::handle::register_handle(Registered(AtomicI64::new(0)));
-        crate::common::handle::with_handle(handle, |registered: &Registered| {
-            registered.0.store(handle, Ordering::Relaxed);
-        });
-        handle
+        crate::common::handle::register_with_identity(Registered)
     } else {
         STDIN_READLINE_HANDLE
     };

@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41
 // #7963: `Object.defineProperty` itself — the wider window #6949's scope note
 // names and defers, and the one #7949 (`Object.defineProperties`) deliberately
 // left open.

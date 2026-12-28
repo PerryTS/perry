@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41
 // The run receiver handle (`class_guard_memo`): a straight-line run of field
 // reads of one class receiver shares a managed handle, `receiver - bias` as a
 // `ptr addrspace(1)` derived from the receiver's root. It is the derived GC

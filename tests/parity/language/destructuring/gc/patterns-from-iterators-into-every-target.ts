@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0
 // one pattern per function: each function holds exactly one step site
 let G: any, H: any;
 const o: any = {}, arr: any[] = [];

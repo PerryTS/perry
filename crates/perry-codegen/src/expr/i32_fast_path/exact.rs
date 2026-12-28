@@ -217,8 +217,8 @@ fn chain_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
 /// `e` (an exact chain or leaf) reads an i64-slot local.
 fn has_wide(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     match e {
-        Expr::Binary { left, right, .. } if chain_bits(ctx, e).is_some() => {
-            has_wide(ctx, left) || has_wide(ctx, right)
+        Expr::Binary { .. } if chain_bits(ctx, e).is_some() => {
+            perry_hir::walker::any_expr_child(e, |child| has_wide(ctx, child))
         }
         Expr::LocalGet(id) => {
             ctx.i64_local_slots.contains_key(id) || ctx.exact_lane_locals.contains_key(id)
@@ -518,7 +518,9 @@ pub(crate) fn never_neg_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             _ => false,
         },
         // A selection of operands none of which is -0.
-        Expr::MathMin(args) | Expr::MathMax(args) => args.iter().all(|a| never_neg_zero(ctx, a)),
+        Expr::MathMin(_) | Expr::MathMax(_) => {
+            perry_hir::walker::all_expr_children(e, |child| never_neg_zero(ctx, child))
+        }
         _ => false,
     }
 }
@@ -529,10 +531,8 @@ pub(crate) fn never_neg_zero(ctx: &FnCtx<'_>, e: &Expr) -> bool {
 /// would add an `fptosi` per leaf, more than the double sum it replaces.
 fn native_leaves(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     match e {
-        Expr::Binary {
-            op, left, right, ..
-        } if chain_bits(ctx, e).is_some() && is_sum_op(*op) => {
-            native_leaves(ctx, left) && native_leaves(ctx, right)
+        Expr::Binary { op, .. } if chain_bits(ctx, e).is_some() && is_sum_op(*op) => {
+            perry_hir::walker::all_expr_children(e, |child| native_leaves(ctx, child))
         }
         Expr::Integer(_) => true,
         Expr::LocalGet(id) if ctx.exact_lane_locals.contains_key(id) => true,
@@ -657,13 +657,17 @@ fn render(e: &Expr) -> String {
     match e {
         Expr::Integer(n) => n.to_string(),
         Expr::LocalGet(id) => format!("l{id}"),
-        Expr::Binary {
-            op, left, right, ..
-        } => format!("({} {op:?} {})", render(left), render(right)),
-        Expr::Compare {
-            op, left, right, ..
-        } => format!("({} {op:?} {})", render(left), render(right)),
-        Expr::IndexGet { object, index, .. } => format!("{}[{}]", render(object), render(index)),
+        Expr::Binary { .. } | Expr::Compare { .. } | Expr::IndexGet { .. } => {
+            let mut parts = Vec::with_capacity(2);
+            perry_hir::walker::walk_expr_children(e, &mut |child| parts.push(render(child)));
+            if let Expr::Binary { op, .. } = e {
+                format!("({} {op:?} {})", parts[0], parts[1])
+            } else if let Expr::Compare { op, .. } = e {
+                format!("({} {op:?} {})", parts[0], parts[1])
+            } else {
+                format!("{}[{}]", parts[0], parts[1])
+            }
+        }
         Expr::Call { .. } => "call".to_string(),
         _ => "?".to_string(),
     }

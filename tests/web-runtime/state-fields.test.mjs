@@ -13,7 +13,7 @@ describe("state read through other values", () => {
                 '[5,7,2,3,9,"x"]',
                 '[6,8,22,33,10,"y"] [6] 1',
                 "function undefined",
-                "TypeError: fly is not a function",
+                "TypeError: untyped.state.fly is not a function",
                 "",
             ].join("\n"));
         });

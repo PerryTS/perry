@@ -79,13 +79,21 @@ fn current_owner() -> u64 {
     crate::ui_text_registry::js_ui_owner_current()
 }
 
-/// The owner current now holds a binding on `handle`.
-fn note_binding(handle: i64) {
-    crate::web_ui::owners::note_binding(current_owner(), handle);
+pub(crate) fn with_widgets<T>(f: impl FnOnce(&mut crate::web_ui::Widgets) -> T) -> T {
+    with_registry_mut(|ui| f(&mut ui.widgets))
+}
+
+pub(crate) fn remove_widget(node: i64, listener: i32) {
+    with_registry_mut(|ui| {
+        ui.widgets.remove(node);
+        ui.controls.remove(&listener);
+        ui.prune();
+    });
 }
 
 #[derive(Default)]
 struct Registry {
+    widgets: crate::web_ui::Widgets,
     last_id: i32,
     state_count: i64,
     last_binding: u64,
@@ -279,7 +287,7 @@ pub extern "C" fn perry_ui_state_on_change(handle: i64, callback: f64) {
                     owner: current_owner(),
                     slot,
                 });
-            note_binding(handle);
+            ui.widgets.owners.note_binding(current_owner(), handle);
         }
     });
 }
@@ -525,7 +533,7 @@ pub(crate) fn bind_rows(handle: i64, container: i64, render: f64, emit: RenderRo
             render,
             emit,
         });
-        note_binding(handle);
+        ui.widgets.owners.note_binding(current_owner(), handle);
         Some(id)
     });
     if let Some(id) = index {
@@ -556,7 +564,7 @@ pub(crate) fn bind_widget(handle: i64, widget: i64, emit: fn(i64, f64)) {
                 widget,
                 emit,
             });
-            note_binding(handle);
+            ui.widgets.owners.note_binding(current_owner(), handle);
         }
     });
 }
@@ -611,7 +619,7 @@ pub extern "C" fn perry_ui_state_bind_visibility(handle: i64, show: i64, hide: i
                     emit: set_hidden,
                 });
                 ids.push(id);
-                note_binding(handle);
+                ui.widgets.owners.note_binding(current_owner(), handle);
             }
         }
         Some(ids)
@@ -724,7 +732,7 @@ fn bind(handle: i64, mut label: Label) {
         }
         label.id = ui.binding_id();
         label.owner = current_owner();
-        note_binding(handle);
+        ui.widgets.owners.note_binding(current_owner(), handle);
         let id = label.id;
         ui.states.get_mut(&handle)?.labels.push(Rc::new(label));
         Some(id)
