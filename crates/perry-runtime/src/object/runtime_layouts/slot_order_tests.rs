@@ -86,6 +86,7 @@ unsafe fn assert_emitted_read(obj: *mut ObjectHeader, key: *const crate::StringH
 
 #[test]
 fn static_layout_slot_order_registration_reflection_values_and_transitions() {
+    crate::pheap::scan::test_force_scan();
     crate::gc::initialize_runtime_fixture();
     let desc = PERMUTED::desc();
     assert_ne!(

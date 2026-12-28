@@ -836,14 +836,17 @@ fn primitive_view_getter(name: &str, own_expected: &str, proto_expected: &str, r
 
 #[test]
 fn received_primitive_buffer_constructor_getter() {
+    crate::pheap::scan::test_force_scan();
     primitive_view_getter("Buffer", "<Buffer >", "<Buffer >", 2);
 }
 #[test]
 fn received_primitive_data_view_constructor_getter() {
+    crate::pheap::scan::test_force_scan();
     primitive_view_getter("DataView", "[DataView]", "[DataView]", 1);
 }
 #[test]
 fn received_primitive_typed_array_constructor_getter() {
+    crate::pheap::scan::test_force_scan();
     primitive_view_getter("Int16Array", "[Int16Array]", "[TypedArray [Int16Array]]", 1);
 }
 
@@ -968,6 +971,7 @@ extern "C" fn received_primitive_name(
 
 #[test]
 fn received_constructor_primitive_getv() {
+    crate::pheap::scan::test_force_scan();
     RECEIVED_CONSTRUCTOR_COLLECT.store(true, std::sync::atomic::Ordering::Relaxed);
     let _lock = crate::gc::global_side_table_test_lock();
     let scope = crate::gc::RuntimeHandleScope::new();

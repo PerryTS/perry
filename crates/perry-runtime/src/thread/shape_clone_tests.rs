@@ -99,6 +99,7 @@ fn homogeneous_message_owns_one_layout_and_keeps_cycles_through_moving_gc() {
 
 #[test]
 fn message_parsed_arrays_keep_aliases_through_moving_gc() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     crate::gc::register_runtime_handle_root_scanner_for_tests();

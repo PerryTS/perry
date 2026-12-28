@@ -292,6 +292,7 @@ mod tests {
 
     #[test]
     fn transfer_receiver_uses_original_pointer_after_sender_gc() {
+        crate::pheap::scan::test_force_scan();
         let Some(_isolated) = crate::test_support::isolated_process_guard() else {
             return;
         };

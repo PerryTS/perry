@@ -16,6 +16,7 @@ fn key(name: &str) -> *mut StringHeader {
 
 #[test]
 fn born_layout_uses_owned_keys_after_weak_cache_clear_and_collection() {
+    crate::pheap::scan::test_force_scan();
     let _guard = crate::gc::CopyingNurseryTestGuard::new(0);
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     reset_for_test();
@@ -53,6 +54,7 @@ fn born_layout_uses_owned_keys_after_weak_cache_clear_and_collection() {
 
 #[test]
 fn image_adoption_preserves_shared_prefix_and_gc_layout() {
+    crate::pheap::scan::test_force_scan();
     let _guard = crate::gc::CopyingNurseryTestGuard::new(0);
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     reset_for_test();
@@ -740,6 +742,7 @@ fn empty_root_backing_is_shared_weak_and_keeps_live_children() {
 
 #[test]
 fn owned_list_is_published_without_copying_and_keeps_key_facts_after_gc() {
+    crate::pheap::scan::test_force_scan();
     let _guard = crate::gc::CopyingNurseryTestGuard::new(0);
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     reset_for_test();

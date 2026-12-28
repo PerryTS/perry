@@ -229,6 +229,7 @@ extern "C-unwind" fn refuse_read(
 
 #[test]
 fn refused_ready_read_rejects_with_the_hook_error_and_collects_its_owned_output() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();

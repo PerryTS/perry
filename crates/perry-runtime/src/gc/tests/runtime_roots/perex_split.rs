@@ -641,6 +641,7 @@ extern "C" fn empty_exec(
 
 #[test]
 fn perex_split_species_order_zero_limit_and_empty_input() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -1011,6 +1012,7 @@ extern "C" fn primitive_string_hint(
 
 #[test]
 fn perex_abstract_string_conversion_rejects_symbols_after_collecting_object_hooks() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -1141,6 +1143,7 @@ extern "C" fn separator_text(
 
 #[test]
 fn perex_split_fallback_coercion_order_including_zero_limit() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

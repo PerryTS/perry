@@ -51,6 +51,7 @@ fn a_serializer_knows_a_moved_object_and_not_a_new_one_at_a_dead_address() {
 
 #[test]
 fn a_serializer_knows_an_array_that_grew_before_a_full_collection() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();

@@ -9,6 +9,7 @@ static TEST_CAPTURED_SINGLETON_INFO: crate::closure::JsFunctionInfo =
 
 #[test]
 fn test_map_set_foreach_runtime_handles_survive_callback_copied_minor_gc() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
@@ -59,6 +60,7 @@ fn test_map_set_foreach_runtime_handles_survive_callback_copied_minor_gc() {
 
 #[test]
 fn test_json_reviver_runtime_handles_survive_copied_minor_gc() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     // The object model's production scanners (the copying-nursery guard takes
     // the thread's registry away). The parse mints shapes over young keys
@@ -1411,6 +1413,7 @@ extern "C" fn test_replacer_force_minor_gc(
 /// callbacks).
 #[test]
 fn test_string_replace_all_fn_rederives_subject_after_callback_minor_gc() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();

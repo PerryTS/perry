@@ -330,6 +330,7 @@ extern "C-unwind" fn throwing_hook(
 
 #[test]
 fn promise_producer_scope_restores_context_when_lifecycle_hooks_collect_and_throw() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
@@ -397,6 +398,7 @@ extern "C" fn close_during_init(
 
 #[test]
 fn promise_init_hook_may_collect_and_close_listener_before_accept_is_created() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();

@@ -96,6 +96,8 @@ fn handle_stack_real_throw_restores_live_outer_scope_and_ffi_roots() {
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), base + 1);
 }
 
+// Real handle scopes exist only where the collector does not scan the stack.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn handle_stack_budgeted_scan_resumes_after_growth_and_truncation() {
     let _guard = GcTestIsolationGuard::new();

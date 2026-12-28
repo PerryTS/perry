@@ -139,6 +139,7 @@ static COLLECTING_NAME: JsFunctionInfo =
 
 #[test]
 fn an_error_survives_a_collection_while_it_is_described() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
@@ -557,6 +558,7 @@ fn an_array_that_inherits_to_json_crosses_as_its_result() {
 
 #[test]
 fn page_objects_keep_their_ids_and_one_shape_across_a_moving_collection() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();

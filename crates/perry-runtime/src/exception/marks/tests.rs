@@ -91,8 +91,9 @@ fn new_target_restores_the_oldest_abandoned_save() {
         js_new_target_enter, js_new_target_get, js_new_target_leave, js_new_target_set,
     };
     fn save(value: f64) {
+        // An abandoned frame runs no destructor: neither the save's nor the scope's.
         let scope = crate::gc::RuntimeHandleScope::new();
-        scope.root_new_target_save(js_new_target_set(value));
+        std::mem::forget(scope.root_new_target_save(js_new_target_set(value)));
         std::mem::forget(scope);
     }
     let _lock = crate::gc::global_side_table_test_lock();
@@ -128,6 +129,8 @@ fn new_target_restores_the_oldest_abandoned_save() {
 /// The runtime-handle stack restores by height (module docs): handles that
 /// abandoned scopes left behind are dropped by the trap shim's pad, at both
 /// nesting levels, and the handles of the frames still live survive.
+// Real handle scopes exist only where the collector does not scan the stack.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn runtime_handles_restore_to_the_trap_height() {
     fn depth() -> usize {

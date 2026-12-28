@@ -201,6 +201,7 @@ fn json_construction_retaining_one_child_does_not_retain_its_batch() {
 
 #[test]
 fn json_construction_growth_mixed_layouts_and_errors_leave_a_walkable_heap() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = ForcedEvacuationTestGuard::on();

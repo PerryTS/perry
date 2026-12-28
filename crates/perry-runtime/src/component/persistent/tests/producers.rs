@@ -145,6 +145,7 @@ fn factory_metadata_mutation_cannot_change_its_private_type_and_writes_decode_re
 
 #[test]
 fn pending_write_payload_roots_release_only_after_native_ownership_receipts() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();

@@ -461,6 +461,7 @@ mod tests {
     }
     #[test]
     fn synchronous_iterator_is_lazy_and_stops_at_readable_credit() {
+        crate::pheap::scan::test_force_scan();
         NEXTS.with(|n| n.set(0));
         let scope = crate::gc::RuntimeHandleScope::new();
         let source =

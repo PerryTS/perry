@@ -61,6 +61,7 @@ fn full_collections() {
 
 #[test]
 fn suspended_generator_held_by_its_pending_step_stays_alive() {
+    crate::pheap::scan::test_force_scan();
     std::thread::spawn(|| {
         crate::gc::gc_init();
         crate::gc::register_runtime_handle_root_scanner_for_tests();

@@ -238,11 +238,13 @@ fn exercise_large_parse_output_debt(use_result_entry: bool, block_boundary: bool
 
 #[test]
 fn repeated_large_parse_leaves_keep_sweep_armed_after_accounting() {
+    crate::pheap::scan::test_force_scan();
     exercise_large_parse_output_debt(false, false);
 }
 
 #[test]
 fn repeated_large_parse_result_leaves_keep_sweep_armed_after_accounting() {
+    crate::pheap::scan::test_force_scan();
     exercise_large_parse_output_debt(true, false);
 }
 

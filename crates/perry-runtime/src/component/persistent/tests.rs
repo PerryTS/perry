@@ -556,6 +556,7 @@ fn hook(
 }
 #[test]
 fn nested_disposal_preserves_all_native_ready_results_before_trimming_origins() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();
@@ -879,6 +880,7 @@ extern "C-unwind" fn dispose_on_init(
 }
 #[test]
 fn public_submission_rechecks_disposal_after_the_promise_init_hook() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();

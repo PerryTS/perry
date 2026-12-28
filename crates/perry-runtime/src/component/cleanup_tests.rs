@@ -22,6 +22,7 @@ extern "C" fn collect_during_tick_initialization(
 
 #[test]
 fn finalization_delivery_keeps_every_pending_job_rooted_across_init_hook_collections() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();

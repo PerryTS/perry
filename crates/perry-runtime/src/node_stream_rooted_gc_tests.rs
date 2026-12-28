@@ -411,6 +411,7 @@ fn compose_rereads_stages_after_collecting() {
 /// go through it into the live Duplex.
 #[test]
 fn function_stage_survives_a_collection_in_its_function() {
+    crate::pheap::scan::test_force_scan();
     let _gc = moving_gc();
     let scope = RuntimeHandleScope::new();
     let stage = closure_value(crate::fn_info!(collecting_stage, 1; with_declared(1)));

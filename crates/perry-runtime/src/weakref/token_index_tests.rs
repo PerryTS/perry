@@ -91,6 +91,7 @@ fn a_token_keeps_all_its_records_across_moves_and_rebuilds() {
 
 #[test]
 fn a_dead_token_leaves_the_index() {
+    crate::pheap::scan::test_force_scan();
     let scope = crate::gc::RuntimeHandleScope::new();
     let registry = scope.root_nanbox_f64(registry());
     let targets: Vec<_> = (0..100).map(|_| scope.root_nanbox_f64(object())).collect();

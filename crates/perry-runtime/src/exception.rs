@@ -921,6 +921,8 @@ mod tests {
     /// The pad's restore rolls the runtime handle stack back to the scopes
     /// that are still live: the trap frame's own scope keeps its handle, the
     /// abandoned frames' handles are gone.
+    // Real handle scopes exist only where the collector does not scan the stack.
+    #[cfg(target_arch = "wasm32")]
     #[test]
     fn a_pad_restores_runtime_handles_across_unwound_frames() {
         #[inline(never)]

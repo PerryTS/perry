@@ -33,6 +33,7 @@ fn collect_between_allocation_and_copy(source: f64) {
 
 #[test]
 fn typed_array_copy_roots_source_across_destination_collection() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
@@ -64,6 +65,7 @@ fn typed_array_copy_roots_source_across_destination_collection() {
 
 #[test]
 fn ranged_byte_copy_retains_source_and_counts_typed_elements() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
@@ -127,6 +129,7 @@ fn ranged_byte_copy_retains_source_and_counts_typed_elements() {
 
 #[test]
 fn typed_lane_copies_preserve_bits_and_retain_their_source() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     let _force = ForcedEvacuationTestGuard::on();
     register_runtime_handle_root_scanner_for_tests();
@@ -212,6 +215,7 @@ extern "C" fn collect_in_typed_find(
 
 #[test]
 fn shared_typed_copies_keep_atomic_lane_width_and_raw_bits() {
+    crate::pheap::scan::test_force_scan();
     let _guard = CopyingNurseryTestGuard::new(0);
     register_runtime_handle_root_scanner_for_tests();
     gc_register_named_mutable_root_scanner("pinned", crate::gc::pin::scan_pinned_object_roots_mut);

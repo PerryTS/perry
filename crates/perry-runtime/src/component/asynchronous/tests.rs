@@ -368,6 +368,7 @@ extern "C-unwind" fn throwing_hook(
 
 #[test]
 fn disposal_and_throwing_lifecycle_hooks_cancel_suspended_component_calls() {
+    crate::pheap::scan::test_force_scan();
     for phase in [None, Some(b"before".as_slice()), Some(b"after".as_slice())] {
         let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
         let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -465,6 +466,7 @@ extern "C" fn dispose_during_init(
 }
 #[test]
 fn async_call_rechecks_component_after_promise_init_hook_disposes_it() {
+    crate::pheap::scan::test_force_scan();
     let _nursery = crate::gc::CopyingNurseryTestGuard::new(0);
     let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuate = crate::gc::knob_overrides::ForcedEvacuationTestGuard::on();

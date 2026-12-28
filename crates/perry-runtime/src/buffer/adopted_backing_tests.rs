@@ -38,6 +38,7 @@ fn adopted_vec_keeps_capacity_layout_and_visible_length() {
 
 #[test]
 fn adopted_response_bytes_survive_views_transfer_gc_and_worker_exit() {
+    crate::pheap::scan::test_force_scan();
     let Some(_isolated) = crate::test_support::isolated_process_guard() else {
         return;
     };
