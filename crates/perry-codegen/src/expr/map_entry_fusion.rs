@@ -137,12 +137,7 @@ fn walk<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
 /// Open the region of one `MapSet` expression. Returns the cell to close once
 /// the whole expression is lowered.
 pub(crate) fn open_set(ctx: &mut FnCtx<'_>, expr: &Expr) -> Option<String> {
-    let Expr::MapSet { map, key, value } = expr else {
-        return None;
-    };
-    let m = stable_receiver(ctx, map)?;
-    let mut gets = Vec::new();
-    find_gets(ctx, value, m, Some(key), &mut gets);
+    let (m, gets) = set_region(ctx, expr)?;
     if gets.is_empty() {
         return None;
     }
@@ -233,6 +228,26 @@ pub(crate) fn close_list(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
             k += 1;
         }
     }
+}
+
+/// Is this node the `get` or the `set` of a pair, marked already or to be
+/// marked by [`open_set`]?
+pub(crate) fn is_fused(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
+    let State { gets, sets, .. } = &ctx.map_entry_fusion;
+    gets.contains(&node(expr))
+        || sets.contains(&node(expr))
+        || set_region(ctx, expr).is_some_and(|(_, gets)| !gets.is_empty())
+}
+
+/// The receiver of a `MapSet` and the reads of its entry in its value.
+fn set_region<'a>(ctx: &FnCtx<'_>, expr: &'a Expr) -> Option<(u32, Vec<(&'a Expr, &'a Expr)>)> {
+    let Expr::MapSet { map, key, value } = expr else {
+        return None;
+    };
+    let m = stable_receiver(ctx, map)?;
+    let mut gets = Vec::new();
+    find_gets(ctx, value, m, Some(key), &mut gets);
+    Some((m, gets))
 }
 
 /// Lower a marked `get` on the generic arm: `js_map_get_entry`, then publish

@@ -371,13 +371,13 @@
   "crates/perry-runtime/src/builtin_write_guard.rs::MEMBERS": {
     "claim": "Private pointer to the compiled member table. The guard reads it during lookup. No assertion reads this pointer.",
     "source_sha256": {
-      "crates/perry-runtime/src/builtin_write_guard.rs": "8984e56553ee38b23f7c155735b9e2effa53d20eab4760319f620d9562d9ccb1"
+      "crates/perry-runtime/src/builtin_write_guard.rs": "a7d8006fa32ec6b376bb3629e823992915d1644283bdeca5eed7edda5ed980a8"
     }
   },
   "crates/perry-runtime/src/builtin_write_guard.rs::NAMES": {
     "claim": "Private member-name filter populated by the guard initializer. The matching test identifier is outside this module.",
     "source_sha256": {
-      "crates/perry-runtime/src/builtin_write_guard.rs": "8984e56553ee38b23f7c155735b9e2effa53d20eab4760319f620d9562d9ccb1"
+      "crates/perry-runtime/src/builtin_write_guard.rs": "a7d8006fa32ec6b376bb3629e823992915d1644283bdeca5eed7edda5ed980a8"
     }
   },
   "crates/perry-runtime/src/cluster_sched.rs::KEYS": {

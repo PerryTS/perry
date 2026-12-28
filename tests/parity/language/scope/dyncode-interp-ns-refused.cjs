@@ -2,10 +2,10 @@
 // Function`, `eval`, `vm`) does not replace, delete, redefine or relink a
 // built-in member of a namespace (Math, JSON, Reflect, Atomics, Intl, a
 // constructor's statics), of the global object, or of a built-in node
-// module; it may add new members. Perry throws a TypeError where Node lets
+// module; it adds none to a namespace. Perry throws a TypeError where Node lets
 // the write through. The same writes from compiled code keep working, also
-// when a built-in runs compiled code for interpreted code. `console` is not
-// under the rule.
+// when a built-in runs compiled code for interpreted code. The members of
+// `console` may be replaced.
 function interp(src) {
   try {
     new Function("require", src)(require);
@@ -25,10 +25,11 @@ console.log(interp("process.nextTick = function () {}"));
 console.log(JSON.stringify({ a: 1 }), typeof Math.max, typeof Reflect.get, typeof Promise);
 console.log(require("util").format("%s!", "util"));
 
-// Adding a new member is allowed, and so is changing it again.
-console.log(new Function("Math.clampX = 1; Math.clampX = 2; return Math.clampX")());
-// console is not under the rule: interpreted code may add to it.
-console.log(interp("console.insX = 1"));
+// Adding a new member is refused, except on the global object.
+console.log(interp("Math.clampX = 1"), typeof Math.clampX);
+console.log(interp("console.insX = 1"), typeof console.insX);
+console.log(new Function("globalThis.insG = 1; globalThis.insG = 2; return globalThis.insG")());
+console.log(interp("console.debug = console.debug"));
 
 // A compiled callback a built-in runs for interpreted code writes as
 // compiled code.

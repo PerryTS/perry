@@ -149,7 +149,7 @@ fn pointer(value: f64) -> usize {
 /// (a bound or interpreted function, a promise's `resolve`), so the member
 /// that holds it was the program's to begin with. `FN_BUILTIN` does not
 /// answer this: it is a calling convention only some runtime bodies declare.
-fn is_builtin_function(value: f64) -> bool {
+pub(crate) fn is_builtin_function(value: f64) -> bool {
     use crate::closure::{ClosureHeader, closure_info, is_closure_ptr, real_capture_count};
     let addr = pointer(value);
     if addr == 0 || !is_closure_ptr(addr) {
