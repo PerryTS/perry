@@ -6636,8 +6636,49 @@ fn retire_shape_keys_entries(inner: &mut ShapeTableInner, keys: u64) {
 /// re-publishes the word) naming a from-space prototype after evacuation
 /// (#12313).
 pub(crate) fn scan_shape_table_rekey_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    if crate::pheap::cmark::start_scans_whole_tables() && !visitor.is_metadata_rewrite_phase() {
+        cmark_row_roots();
+    }
     scan_shape_table_keys_mut(visitor);
     shapes_prototype::scan_shape_prototype_words_mut(visitor);
+}
+
+/// cmark: every row present when a full marking cycle
+/// starts is a root of that cycle. The table itself holds a keys array only
+/// while a carrier is noted and an identity word only for a minor; the marker
+/// reads objects raw and cannot follow `object -> row -> word`, so the rows'
+/// words are reported here once, at t0. Words written later are logged by the
+/// stamp (`log_stamped_shape_keys`) and by the identity word's store.
+fn cmark_row_roots() {
+    let table = &crate::state::state().shapes;
+    {
+        let inner = table.inner.borrow();
+        for (&keys, _) in inner.owned_families.iter() {
+            if keys != 0 {
+                crate::pheap::cmark::start_row_word(keys);
+            }
+        }
+    }
+    shapes_prototype::cmark_identity_word_roots();
+}
+
+/// Check mode's class table: which row word of the object at `parent` names
+/// `child` (both user pointers).
+pub(crate) fn cmark_row_word_kind(parent: usize, child: usize) -> &'static str {
+    const A: u64 = 0x0000_FFFF_FFFF_FFFF;
+    unsafe {
+        let record = object_shape_record(parent as *mut crate::object::ObjectHeader);
+        let names = |slot: Option<*mut u64>| slot.is_some_and(|s| (*s & A) as usize == child);
+        if names(crate::object::gc_shape_keys_edge_slot(record)) {
+            "keys"
+        } else if names(crate::object::gc_shape_prototype_edge_slot(record, true)) {
+            "prototype"
+        } else if names(evaluation_holder_slot(record, true)) {
+            "holder"
+        } else {
+            "none"
+        }
+    }
 }
 
 /// Metadata-only forwarding repair for the weak descriptor table and

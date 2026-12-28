@@ -1193,7 +1193,7 @@ impl GcCycleState {
                 .trace_phase_name();
             #[cfg(perry_gc_instruments)]
             super::life_why::phase(self.root_scan.as_ref().map_or("", |r| r.life_why_name()));
-            if crate::pheap::cmark::checking() {
+            if crate::pheap::cmark::checking() || crate::pheap::cmark::starting_anywhere() {
                 crate::pheap::cmark::ctx_phase(
                     self.root_scan.as_ref().map_or("", |r| r.life_why_name()),
                 );
@@ -1231,7 +1231,7 @@ impl GcCycleState {
     fn step_mark_propagation<const DIAGNOSTICS: bool>(&mut self, budget: GcWorkBudget) {
         #[cfg(perry_gc_instruments)]
         super::life_why::phase("propagation");
-        if crate::pheap::cmark::checking() {
+        if crate::pheap::cmark::checking() || crate::pheap::cmark::starting_anywhere() {
             crate::pheap::cmark::ctx_phase("propagation");
         }
         let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");

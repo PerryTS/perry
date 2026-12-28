@@ -26,7 +26,8 @@
 //! that exact trace is the equality check: an old cell it reaches that has no
 //! `fmark` is fatal; cells with `fmark` it does not reach are counted.
 
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 
 use super::classes::{GEOM, Geom, PAGE, SMALL_CLASSES};
 use super::large::{L_AGE, L_FMARK, L_MARK, LARGE_HDR, run_pages, run_state};
@@ -53,17 +54,117 @@ pub enum Phase {
     Done,
 }
 
-pub const SAB_NOSTART: u8 = 1;
-pub const SAB_NOYOUNGSNAP: u8 = 2;
-pub const SAB_NOBORNMARK: u8 = 4;
-pub const SAB_EARLYEND: u8 = 8;
-pub const SAB_NOVALIDATE: u8 = 16;
+pub const SAB_NOSTART: u16 = 1;
+pub const SAB_NOYOUNGSNAP: u16 = 2;
+pub const SAB_NOBORNMARK: u16 = 4;
+pub const SAB_EARLYEND: u16 = 8;
+pub const SAB_NOVALIDATE: u16 = 16;
 /// The starting collection keeps the young-only scope of the logged root tables.
-pub const SAB_YOUNGSCOPE: u8 = 32;
+pub const SAB_YOUNGSCOPE: u16 = 32;
 /// No closing step.
-pub const SAB_NOCLOSE: u8 = 64;
+pub const SAB_NOCLOSE: u16 = 64;
 /// A young collection inside a cycle closes the log (as before the fix).
-pub const SAB_MINORDISARM: u8 = 128;
+pub const SAB_MINORDISARM: u16 = 128;
+/// The hand-over drops every logged word.
+pub const SAB_NOLOG: u16 = 256;
+/// The shape rows of t0 are not roots of the cycle.
+pub const SAB_NOROWS: u16 = 512;
+
+/// WHAT THE CLOSING STEP MAY FEED THE MARKER (`PHEAP_CMARK_OWED`, a list of
+/// the names in [`Cm::read_env`]).
+/// By the snapshot argument the marker is owed nothing at the end; the
+/// conservative stack scan stays because a stale stack word cannot be told
+/// from a live one. `stack` is the default (`all` = roots, tables and young
+/// cells too); with the late marker (`PHEAP_CMARK_LATE`) it is THE DROPPER DETECTOR: a heap
+/// edge dropped without a log entry, or a log cut short, is then no longer
+/// repaired by the closing collection's root, table and young-cell reports and
+/// shows as missed in the equality check.
+pub const OW_STACK: u16 = 1;
+pub const OW_SLOTS: u16 = 2;
+pub const OW_TABLES: u16 = 4;
+pub const OW_LEGACY: u16 = 8;
+pub const OW_REMSET: u16 = 16;
+pub const OW_IMAGE: u16 = 32;
+/// A root-form report outside the root phases (mark tests of the trace's tail).
+pub const OW_LATE: u16 = 64;
+/// A slot of a live young cell that names an old cell.
+pub const OW_YOUNG: u16 = 128;
+/// The shape rows (keys word, identity words) reported as roots.
+pub const OW_ROWS: u16 = 256;
+const OW_ALL: u16 = 511;
+
+fn phase_bit(name: &str) -> u16 {
+    match name {
+        "conservative_stack" => OW_STACK,
+        "mutable_slots" => OW_SLOTS,
+        "mutable_registered_scanners" => OW_TABLES,
+        "legacy_registered_scanners" => OW_LEGACY,
+        "remembered_set" => OW_REMSET,
+        "image_cells" => OW_IMAGE,
+        _ => OW_LATE,
+    }
+}
+
+/// THE HAND-OVER QUEUE: the program thread's full log
+/// chunks, in; the marker takes them all at once. The store path never comes
+/// here: a store pushes on its thread's chunk (`gc::barrier::satb`), and the
+/// mutex is taken once per chunk handed over and once per take. `words` lets
+/// the marker and the termination test see "empty" without the lock.
+pub(super) struct Inbox {
+    chunks: Mutex<Vec<Vec<u64>>>,
+    words: AtomicUsize,
+}
+impl Inbox {
+    const NEW: Inbox = Inbox {
+        chunks: Mutex::new(Vec::new()),
+        words: AtomicUsize::new(0),
+    };
+    fn put(&self, chunk: Vec<u64>) {
+        let n = chunk.len();
+        let mut q = self.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        q.push(chunk);
+        self.words.fetch_add(n, Relaxed);
+    }
+    fn take(&self) -> Vec<Vec<u64>> {
+        if self.words.load(Relaxed) == 0 {
+            return Vec::new();
+        }
+        let mut q = self.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        self.words.store(0, Relaxed);
+        std::mem::take(&mut *q)
+    }
+    fn is_empty(&self) -> bool {
+        self.words.load(Relaxed) == 0
+    }
+}
+
+/// The program thread hands its log chunk to the marker and gets an empty one
+/// of the same capacity back. Returns the number of words handed.
+pub fn hand_over(chunk: &mut Vec<u64>) -> usize {
+    let n = chunk.len();
+    if n == 0 {
+        return 0;
+    }
+    let h = heap();
+    if !matches!(h.cm.phase, Phase::Marking | Phase::Done) || h.cm.sab & SAB_NOLOG != 0 {
+        chunk.clear();
+        return n;
+    }
+    let cap = chunk.capacity();
+    h.cm.inbox
+        .put(std::mem::replace(chunk, Vec::with_capacity(cap)));
+    n
+}
+
+/// The marker's side of the hand-over: every chunk in the queue.
+fn take_log(cm: &mut Cm) {
+    for chunk in cm.inbox.take() {
+        cm.logged += chunk.len() as u64;
+        for w in chunk {
+            visit_word(cm, w);
+        }
+    }
+}
 
 /// Threads whose starting young collection is tracing (the start rule is in
 /// force there). Read by the trace's "already marked" exits: one relaxed load.
@@ -90,7 +191,9 @@ pub fn checking() -> bool {
     BUILT && heap().cm.checking
 }
 pub fn ctx_phase(name: &'static str) {
-    heap().cm.ctx = (name, "", 0);
+    let h = heap();
+    h.cm.ctx = (name, "", 0);
+    h.cm.root_bit = phase_bit(name);
 }
 pub fn ctx_scanner(name: &'static str) {
     heap().cm.ctx.1 = name;
@@ -115,7 +218,23 @@ pub(super) struct Cm {
     pub check: u8,
     pub full_every: usize,
     pub log: bool,
-    pub sab: u8,
+    /// `PHEAP_YOUNG_LOG`: one line per young collection (the young-size rule's inputs, pages per class).
+    pub young_log: bool,
+    pub sab: u16,
+    /// `PHEAP_CMARK_OWED` and the root phase the collection is in (an `OW_*` bit).
+    pub owed: u16,
+    root_bit: u16,
+    /// `PHEAP_CMARK_LATE=n` (THE LATE MARKER, a check word): the marker scans
+    /// nothing in its slices and the cycle ends at the n-th young-collection
+    /// request after t0, where the whole mark runs at once. The marker is then
+    /// as late as a helper thread may ever be, so every reference of t0 that
+    /// the program overwrites in between reaches it through the log or not at
+    /// all: with `PHEAP_CMARK_OWED=stack` a cut or dropped log shows as missed.
+    pub late: usize,
+    late_left: usize,
+    pub closing_refused: u64,
+    pub row_roots: u64,
+    inbox: Inbox,
     pub phase: Phase,
     /// The starting young collection is tracing.
     pub starting: bool,
@@ -168,7 +287,15 @@ impl Cm {
         check: 0,
         full_every: 0,
         log: false,
+        young_log: false,
         sab: 0,
+        owed: OW_STACK,
+        root_bit: OW_LATE,
+        late: 0,
+        late_left: 0,
+        closing_refused: 0,
+        row_roots: 0,
+        inbox: Inbox::NEW,
         phase: Phase::Idle,
         starting: false,
         closing: false,
@@ -200,6 +327,7 @@ impl Cm {
 
     pub fn read_env(&mut self) {
         let word = |n: &str| std::env::var(n).ok().filter(|v| !v.is_empty() && v != "0");
+        self.young_log |= word("PHEAP_YOUNG_LOG").is_some();
         self.on |= BUILT && word("PHEAP_CMARK").is_some();
         if let Some(v) = word("PHEAP_CMARK_CHECK") {
             self.check = if v == "2" { 2 } else { 1 };
@@ -219,6 +347,29 @@ impl Cm {
                     "youngscope" => SAB_YOUNGSCOPE,
                     "noclose" => SAB_NOCLOSE,
                     "minordisarm" => SAB_MINORDISARM,
+                    "nolog" => SAB_NOLOG,
+                    "norows" => SAB_NOROWS,
+                    _ => 0,
+                };
+            }
+        }
+        if let Some(n) = word("PHEAP_CMARK_LATE").and_then(|v| v.parse::<usize>().ok()) {
+            self.late = n;
+        }
+        if let Some(v) = word("PHEAP_CMARK_OWED") {
+            self.owed = 0;
+            for n in v.split(',') {
+                self.owed |= match n {
+                    "stack" => OW_STACK,
+                    "slots" => OW_SLOTS,
+                    "tables" => OW_TABLES,
+                    "legacy" => OW_LEGACY,
+                    "remset" => OW_REMSET,
+                    "image" => OW_IMAGE,
+                    "late" => OW_LATE,
+                    "young" => OW_YOUNG,
+                    "rows" => OW_ROWS,
+                    "all" => OW_ALL,
                     _ => 0,
                 };
             }
@@ -370,6 +521,9 @@ fn extent(cm: &mut Cm, header: usize) -> usize {
 pub(super) fn step(cm: &mut Cm, mut budget: usize) -> bool {
     loop {
         if cm.cur == cm.cur_end {
+            if !cm.inbox.is_empty() {
+                take_log(cm);
+            }
             let Some(header) = cm.stack.pop() else {
                 return true;
             };
@@ -400,7 +554,8 @@ fn try_finish(h: &mut Heap) -> bool {
     if h.cm.sab & SAB_EARLYEND == 0 {
         crate::gc::cmark_log_flush();
     }
-    if h.cm.stack.is_empty() && h.cm.cur == h.cm.cur_end {
+    take_log(&mut h.cm);
+    if h.cm.stack.is_empty() && h.cm.cur == h.cm.cur_end && h.cm.inbox.is_empty() {
         h.cm.phase = Phase::Done;
         return true;
     }
@@ -412,6 +567,9 @@ fn try_finish(h: &mut Heap) -> bool {
 #[inline(never)]
 pub(super) fn slice(h: &mut Heap, bytes: usize) {
     h.cm.handed += bytes;
+    if h.cm.late != 0 {
+        return;
+    }
     let owed = h.cm.handed.saturating_sub(h.cm.scanned) / 8;
     if owed != 0 && step(&mut h.cm, owed) {
         try_finish(h);
@@ -492,7 +650,14 @@ pub(super) fn at_begin_young(h: &mut Heap) {
         h.cm.logged,
         h.cm.pushed_at_start,
     ) = (0, 0, 0, 0, 0);
-    (h.cm.closing_pushed, h.cm.closing_cells) = (0, 0);
+    (
+        h.cm.closing_pushed,
+        h.cm.closing_cells,
+        h.cm.closing_refused,
+        h.cm.row_roots,
+    ) = (0, 0, 0, 0);
+    h.cm.root_bit = OW_LATE;
+    drop(h.cm.inbox.take());
     h.cm.starting = true;
     h.cm.live = true;
     STARTING.fetch_add(1, Relaxed);
@@ -509,6 +674,7 @@ pub(super) fn at_finish_young(h: &mut Heap) {
         return;
     }
     h.cm.pushed_at_start = h.cm.stack.len() as u64;
+    h.cm.late_left = h.cm.late;
     h.cm.phase = Phase::Marking;
     crate::gc::cmark_log_open(true);
 }
@@ -522,21 +688,50 @@ pub fn start_edge(header: usize, root: bool) {
     if !h.cm.starting || h.cm.sab & (if root { SAB_NOSTART } else { SAB_NOYOUNGSNAP }) != 0 {
         return;
     }
+    if h.cm.closing && h.cm.owed & (if root { h.cm.root_bit } else { OW_YOUNG }) == 0 {
+        h.cm.closing_refused += 1;
+        return;
+    }
     if let Some(t) = target(&h.cm, header, true) {
         shade(&mut h.cm, t);
     }
 }
 
-/// A word the program logged before overwriting it (M3), on the program thread.
-pub fn logged(bits: u64) {
+/// SHAPE ROWS ARE ROOTS OF THE CYCLE: a word of a shape
+/// row (the keys array of a family, an identity's prototype or holder word),
+/// reported by the shape table's scanner in the starting collection whatever
+/// the row's carrier flags say. `bits`: a reference word or a bare user
+/// pointer. The marker reads objects raw and never follows a row.
+pub fn start_row_word(bits: u64) {
     let h = heap();
-    if matches!(h.cm.phase, Phase::Marking | Phase::Done) {
-        h.cm.logged += 1;
-        visit_word(&mut h.cm, bits);
+    if !h.cm.starting || h.cm.sab & SAB_NOROWS != 0 {
+        return;
     }
+    if h.cm.closing && h.cm.owed & OW_ROWS == 0 {
+        return;
+    }
+    h.cm.row_roots += 1;
+    visit_word(&mut h.cm, bits);
 }
 pub fn marking() -> bool {
     BUILT && matches!(heap().cm.phase, Phase::Marking | Phase::Done)
+}
+
+/// A young collection is asked for: is it the cycle's end instead? Yes once
+/// marking has terminated; under the late marker, at the n-th request.
+pub fn end_due() -> bool {
+    let h = heap();
+    if h.cm.closing {
+        return false;
+    }
+    match h.cm.phase {
+        Phase::Done => true,
+        Phase::Marking if h.cm.late != 0 => {
+            h.cm.late_left = h.cm.late_left.saturating_sub(1);
+            h.cm.late_left == 0
+        }
+        _ => false,
+    }
 }
 
 /// The log belongs to the marker from t0 to `close`: a young collection
@@ -579,13 +774,15 @@ pub fn end_closing() {
     if h.cm.sab & SAB_EARLYEND == 0 {
         crate::gc::cmark_log_flush();
     }
+    take_log(&mut h.cm);
     h.cm.closing_pushed = h.cm.stack.len() as u64;
     let before = h.cm.cells;
-    while !(h.cm.stack.is_empty() && h.cm.cur == h.cm.cur_end) {
+    while !(h.cm.stack.is_empty() && h.cm.cur == h.cm.cur_end && h.cm.inbox.is_empty()) {
         step(&mut h.cm, usize::MAX);
         if h.cm.sab & SAB_EARLYEND == 0 {
             crate::gc::cmark_log_flush();
         }
+        take_log(&mut h.cm);
     }
     h.cm.closing_cells = h.cm.cells - before;
     h.cm.closing_cells_max = h.cm.closing_cells_max.max(h.cm.closing_cells);
@@ -597,6 +794,69 @@ pub fn abandon() {
     if h.cm.phase == Phase::Done {
         h.cm.phase = Phase::Marking;
     }
+}
+
+/// `PHEAP_YOUNG_LOG`, at the end of a young collection: what the young-size
+/// rule reads, what the heap holds, and per small class `bytes:pages:marked`.
+#[inline(never)]
+pub(super) fn young_log_line(h: &Heap) {
+    let mut per = [(0u32, 0u32); SMALL_CLASSES];
+    let (mut small, mut large_pages, mut free) = (0usize, 0usize, 0usize);
+    for s in h.regions.iter() {
+        let r = Region(s.base);
+        if s.n != 1 {
+            large_pages += s.n * PAGES;
+            continue;
+        }
+        let mut p = 1;
+        while p < PAGES {
+            match r.kind(p) {
+                K_SMALL => {
+                    let pg = Page(r.page_addr(p));
+                    let g = pg.geom();
+                    let class = unsafe { *((pg.0 + 2) as *const u8) } as usize;
+                    small += 1;
+                    if class < SMALL_CLASSES {
+                        per[class].0 += 1;
+                        for w in 0..g.bw as usize {
+                            per[class].1 += row(pg, g, 0, w).load(Relaxed).count_ones();
+                        }
+                    }
+                }
+                K_LHEAD => {
+                    let n = run_pages(r.page_addr(p)).min(PAGES);
+                    large_pages += n;
+                    p += n - 1;
+                }
+                K_LTAIL => large_pages += 1,
+                _ => free += 1,
+            }
+            p += 1;
+        }
+    }
+    let classes: Vec<String> = per
+        .iter()
+        .enumerate()
+        .filter(|x| x.1.0 != 0)
+        .map(|(c, x)| format!("{}:{}:{}", GEOM[c].words as usize * 8, x.0, x.1))
+        .collect();
+    eprintln!(
+        "[pheap-young] n={} allocated={} live_cells={} live_bytes={} reads={:?} promoted={} old_bytes={} committed={} regions={} small_pages={small} large_pages={large_pages} free_pages={free} pool_pages={} passed={} freed={} large_new={} classes={}",
+        h.youngs,
+        h.outcome.allocated_bytes,
+        h.outcome.new_live_cells,
+        h.outcome.new_live_bytes,
+        h.young_reads,
+        h.outcome.promoted_bytes,
+        h.old_bytes,
+        h.committed,
+        h.regions.len(),
+        h.outcome.pool_pages,
+        h.outcome.pages_passed,
+        h.outcome.pages_freed,
+        h.outcome.large_new_bytes,
+        classes.join(",")
+    );
 }
 
 /// BORN MARKED: a cell that becomes old while `fmark` is in use (old birth,
@@ -704,6 +964,7 @@ pub(super) fn close(h: &mut Heap) {
     h.cm.phase = Phase::Idle;
     h.cm.live = false;
     h.cm.stack.clear();
+    drop(h.cm.inbox.take());
     (h.cm.cur, h.cm.cur_end) = (0, 0);
     if !complete {
         h.cm.abandoned += 1;
@@ -864,6 +1125,12 @@ fn classify(h: &mut Heap, missed: &[usize], unmarked: &[usize]) {
                 }
                 a += 8;
             }
+            if slot == "no-plain-word" && type_of(parent) == crate::gc::GC_TYPE_OBJECT {
+                slot = format!(
+                    "row-{}",
+                    crate::object::shapes::cmark_row_word_kind(parent + HEADER, c + HEADER)
+                );
+            }
             (
                 format!(
                     "parent:type{}:{state}:{slot}:child-type{}:{phase}",
@@ -935,6 +1202,10 @@ pub fn check_after_trace() {
         h.cm.closing_pushed,
         h.cm.closing_cells,
         h.cm.abandoned
+    );
+    eprintln!(
+        "[cmark-c2] cycle={} row_roots={} closing_refused={} owed={}",
+        h.cm.cycles, h.cm.row_roots, h.cm.closing_refused, h.cm.owed
     );
     if !missed.is_empty() && h.cm.check == 2 {
         classify(h, &missed, &unmarked);
@@ -1018,7 +1289,7 @@ pub fn check_after_trace() {
 
 /// Unit tests: the words, set directly.
 #[cfg(test)]
-pub fn configure(on: bool, check: u8, sab: u8) {
+pub fn configure(on: bool, check: u8, sab: u16) {
     let h = heap();
     h.read_env();
     (h.cm.on, h.cm.check, h.cm.sab) = (on, check, sab);

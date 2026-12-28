@@ -477,7 +477,10 @@ pub(crate) fn scan_shape_prototype_words_mut(visitor: &mut crate::gc::RuntimeRoo
     // SAFETY: the collector runs on the owning agent with the mutator
     // stopped; no other slab reference is live.
     let words = unsafe { &mut table.slab_mut().protos };
-    if visitor.young_scope() {
+    // `minor_scope`, not `young_scope`: a full pass roots nothing here, so the
+    // young collection that starts a marking cycle must still root the young
+    // prototypes of its log (the cycle's own roots: `cmark_identity_word_roots`).
+    if visitor.minor_scope() {
         let mut log = std::mem::take(&mut words.young);
         log.sort_unstable();
         log.dedup();
@@ -503,6 +506,20 @@ pub(crate) fn scan_shape_prototype_words_mut(visitor: &mut crate::gc::RuntimeRoo
                 }
             });
         }
+    }
+}
+
+/// cmark: every identity word and chain node word, reported as a root of the
+/// starting marking cycle (`shapes::cmark_row_roots`).
+pub(crate) fn cmark_identity_word_roots() {
+    let table = &crate::state::state().shapes;
+    // SAFETY: the collector runs on the owning agent with the mutator stopped.
+    let words = unsafe { &mut table.slab_mut().protos };
+    words.for_each_word(|slot| unsafe { crate::pheap::cmark::start_row_word(*slot) });
+    unsafe {
+        crate::object::layout_probe::chain_glue::for_each_node_word(|slot| {
+            crate::pheap::cmark::start_row_word(*slot);
+        });
     }
 }
 

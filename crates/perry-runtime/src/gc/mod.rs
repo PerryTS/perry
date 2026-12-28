@@ -349,12 +349,8 @@ fn gc_collect_minor_with_trigger_inner(
     // Every request is answered before it gets here.
     // The scan origin of this collection.
     crate::pheap::scan::scan_origin!();
-    // The full marker has terminated: this collection is the cycle's stop-the-world end.
-    if crate::pheap::cmark::BUILT
-        && crate::pheap::cmark::phase() == crate::pheap::cmark::Phase::Done
-        && !crate::pheap::cmark::closing()
-    {
-        let _ = escalation;
+    // The full marker's cycle is due to end: this collection is its stop-the-world end.
+    if crate::pheap::cmark::BUILT && crate::pheap::cmark::end_due() {
         return gc_collect_full_mark_sweep_with_trigger(trigger);
     }
 

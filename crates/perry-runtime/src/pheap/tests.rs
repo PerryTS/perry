@@ -2393,7 +2393,7 @@ mod young_rule2_tests {
 /// pre-store barrier (`gc::satb_pre_store`).
 mod cmark_tests {
     use super::super::cmark::{
-        self, SAB_EARLYEND, SAB_NOBORNMARK, SAB_NOSTART, SAB_NOVALIDATE, SAB_NOYOUNGSNAP,
+        self, SAB_EARLYEND, SAB_NOBORNMARK, SAB_NOLOG, SAB_NOSTART, SAB_NOVALIDATE, SAB_NOYOUNGSNAP,
     };
     use super::*;
 
@@ -2467,7 +2467,12 @@ mod cmark_tests {
     }
 
     /// One cycle with `action` between two `step(k)`.
-    fn cycle(k: usize, sab: u8, action: &mut dyn FnMut(&mut CmHost, usize, &[usize]), young: bool) {
+    fn cycle(
+        k: usize,
+        sab: u16,
+        action: &mut dyn FnMut(&mut CmHost, usize, &[usize]),
+        young: bool,
+    ) {
         set_verify(false);
         cmark::configure(true, 1, sab);
         let mut h = CmHost::default();
@@ -2495,7 +2500,7 @@ mod cmark_tests {
         collect_full(&mut h);
         assert!(cmark::stats().0 == before + 1 && cmark::phase() == cmark::Phase::Idle);
     }
-    fn every_k(sab: u8, young: bool, action: &mut dyn FnMut(&mut CmHost, usize, &[usize])) {
+    fn every_k(sab: u16, young: bool, action: &mut dyn FnMut(&mut CmHost, usize, &[usize])) {
         for k in 0..=TOTAL / 8 + 1 {
             cycle(k, sab, action, young);
         }
@@ -2654,6 +2659,21 @@ mod cmark_tests {
         cycle(
             0,
             SAB_EARLYEND,
+            &mut |h, _, kids| {
+                let g = get(kids[0], 0);
+                put(kids[0], 0, 0);
+                h.roots.push(g);
+            },
+            false,
+        );
+    }
+    /// The hand-over drops the chunk: the cleared slot's old word never reaches the marker.
+    #[test]
+    #[should_panic(expected = "missed by the marker")]
+    fn sabotage_nolog_is_caught() {
+        cycle(
+            0,
+            SAB_NOLOG,
             &mut |h, _, kids| {
                 let g = get(kids[0], 0);
                 put(kids[0], 0, 0);

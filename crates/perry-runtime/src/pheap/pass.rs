@@ -550,6 +550,9 @@ pub fn finish_young() {
     h.outcome.pages_freed = pages_freed;
     h.outcome.large_new_bytes = large_new_bytes;
     h.pool_taken = 0;
+    if h.cm.young_log {
+        super::cmark::young_log_line(h);
+    }
     crate::gc::trigger_watermark::retire_trigger_watermark(); // old bytes moved (promotions)
     h.youngs += 1;
     h.young_bytes = 0;

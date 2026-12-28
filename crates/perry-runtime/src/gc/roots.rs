@@ -1017,6 +1017,13 @@ impl<'a> RuntimeRootVisitor<'a> {
         self.young_scope && !crate::pheap::cmark::start_scans_whole_tables()
     }
 
+    /// The pass's own scope, whatever a starting marker asks of the tables:
+    /// for a scanner whose full pass does LESS than its young pass.
+    #[inline]
+    pub(crate) fn minor_scope(&self) -> bool {
+        self.young_scope
+    }
+
     #[inline]
     pub(super) fn set_root_source_stats(
         &mut self,
