@@ -17,18 +17,19 @@ use perry_hir::lower::class_tdz::{self, ImportedClassRead};
 use perry_hir::{Export, Import, ImportSpecifier, Module};
 
 use super::CompilationContext;
+use super::module_pool::ModulePool;
 
 pub(super) fn apply(ctx: &mut CompilationContext) {
     let edges: HashMap<PathBuf, Vec<PathBuf>> = ctx
-        .native_modules
-        .keys()
-        .map(|path| {
+        .module_pool
+        .read(&ctx.native_modules, |path, _| {
             let targets = super::init_order::static_evaluation_paths(ctx, path);
-            (path.clone(), targets)
+            (path.to_path_buf(), targets)
         })
+        .into_iter()
         .collect();
-    let mut reexports: Reexports = HashMap::new();
-    for (path, module) in &ctx.native_modules {
+    let reexports = ctx.module_pool.read(&ctx.native_modules, |path, module| {
+        let mut resolved = Vec::new();
         for export in &module.exports {
             let (Export::ReExport { source, .. }
             | Export::ExportAll { source }
@@ -39,11 +40,18 @@ pub(super) fn apply(ctx: &mut CompilationContext) {
             if let Some((target, _)) =
                 super::resolve::resolve_import_with_context(source, path, ctx)
             {
-                reexports.insert((path.clone(), source.clone()), target);
+                resolved.push(((path.to_path_buf(), source.clone()), target));
             }
         }
-    }
-    link(&mut ctx.native_modules, &edges, &reexports);
+        resolved
+    });
+    let reexports: Reexports = reexports.into_iter().flatten().collect();
+    link(
+        &ctx.module_pool,
+        &mut ctx.native_modules,
+        &edges,
+        &reexports,
+    );
 }
 
 /// `(module, re-export source)` -> the module the source resolves to.
@@ -51,6 +59,7 @@ type Reexports = HashMap<(PathBuf, String), PathBuf>;
 
 /// `edges`: each module's static evaluation edges.
 fn link(
+    pool: &ModulePool,
     modules: &mut perry_hir::ModuleMap,
     edges: &HashMap<PathBuf, Vec<PathBuf>>,
     reexports: &Reexports,
@@ -61,11 +70,11 @@ fn link(
     for c in component.values() {
         *sizes.entry(*c).or_default() += 1;
     }
-    let in_cycle = |path: &PathBuf| {
+    let in_cycle = |path: &Path| {
         component.get(path).is_some_and(|c| sizes[c] > 1)
             || edges
                 .get(path)
-                .is_some_and(|targets| targets.contains(path))
+                .is_some_and(|targets| targets.iter().any(|target| target == path))
     };
 
     // (importer, read, where the class is declared, the importer's import it
@@ -204,24 +213,18 @@ fn link(
         }
         by_importer.entry(importer).or_default().push((read, local));
     }
-    for (importer, reads) in by_importer {
-        if let Some(module) = modules.get_mut(&importer) {
-            class_tdz::guard_imported(module, &reads);
+    pool.edit(modules, |path, module| {
+        if let Some(reads) = by_importer.get(path) {
+            class_tdz::guard_imported(module, reads);
         }
-    }
-
-    for path in &paths {
-        let cyclic = in_cycle(path);
-        if let Some(module) = modules.get_mut(path) {
-            if let Some(reads) = own_reads.get(path) {
-                class_tdz::guard_own_classes(module, reads);
-            }
-            if cyclic {
-                class_tdz::apply_in_cycle(module);
-            }
-            class_tdz::strip_unused_markers(module);
+        if let Some(reads) = own_reads.get(path) {
+            class_tdz::guard_own_classes(module, reads);
         }
-    }
+        if in_cycle(path) {
+            class_tdz::apply_in_cycle(module);
+        }
+        class_tdz::strip_unused_markers(module);
+    });
 }
 
 /// Exported name -> class, for each exported class that has a marker.
@@ -664,7 +667,7 @@ mod tests {
             Vec::new()
         };
         edges.insert(PathBuf::from("/p/a.ts"), a_edges);
-        link(&mut modules, &edges, &HashMap::new());
+        link(&Default::default(), &mut modules, &edges, &HashMap::new());
         modules
     }
 
@@ -720,7 +723,7 @@ mod tests {
                 targets.iter().map(PathBuf::from).collect::<Vec<_>>(),
             );
         }
-        link(&mut modules, &edges, &reexports);
+        link(&Default::default(), &mut modules, &edges, &reexports);
         modules
     }
 

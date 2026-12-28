@@ -15,18 +15,21 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use perry_codegen::workers::CodegenBudget;
 
-/// The threads that generate code for modules.
+/// The threads that work on modules.
 ///
 /// rayon tells the threads of a dropped pool to end and does not wait. One that
 /// still starts or ends while the process exits asks for memory after the
 /// allocator is gone, and that aborts a finished compile. Dropping this waits.
-pub(super) struct ModulePool {
+pub(super) struct JoinedPool {
     pool: Option<rayon::ThreadPool>,
     threads: Vec<std::thread::JoinHandle<()>>,
 }
 
-impl ModulePool {
-    pub(super) fn new(threads: usize) -> Result<Self, rayon::ThreadPoolBuildError> {
+impl JoinedPool {
+    pub(super) fn new(
+        threads: usize,
+        stack_bytes: usize,
+    ) -> Result<Self, rayon::ThreadPoolBuildError> {
         // First, so that a pool that fails to start waits for its threads too.
         let mut this = Self {
             pool: None,
@@ -36,12 +39,9 @@ impl ModulePool {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .spawn_handler(|thread| {
-                // Large bundled modules can contain deeply nested generated
-                // bodies, which overflow rayon's default stack: the same bounded
-                // stack as the LLVM codegen workers.
                 let handle = std::thread::Builder::new()
                     .name(format!("perry-module-{}", thread.index()))
-                    .stack_size(64 * 1024 * 1024)
+                    .stack_size(stack_bytes)
                     .spawn(|| thread.run())?;
                 handles.push(handle);
                 Ok(())
@@ -52,7 +52,7 @@ impl ModulePool {
     }
 }
 
-impl std::ops::Deref for ModulePool {
+impl std::ops::Deref for JoinedPool {
     type Target = rayon::ThreadPool;
 
     fn deref(&self) -> &rayon::ThreadPool {
@@ -60,7 +60,7 @@ impl std::ops::Deref for ModulePool {
     }
 }
 
-impl Drop for ModulePool {
+impl Drop for JoinedPool {
     fn drop(&mut self) {
         drop(self.pool.take());
         for thread in self.threads.drain(..) {
@@ -139,7 +139,7 @@ mod tests {
             static HELD: std::cell::RefCell<Option<Slow>> = const { std::cell::RefCell::new(None) };
         }
         let ended = std::sync::Arc::new(AtomicUsize::new(0));
-        let pool = ModulePool::new(3).unwrap();
+        let pool = JoinedPool::new(3, 1 << 20).unwrap();
         pool.broadcast(|_| HELD.set(Some(Slow(ended.clone()))));
         drop(pool);
         assert_eq!(ended.load(Ordering::SeqCst), 3);

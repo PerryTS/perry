@@ -32,6 +32,7 @@ mod defines;
 mod disk_space;
 mod lowered_program;
 mod module_aliases;
+mod module_pool;
 mod module_prefixes;
 pub(crate) mod sync_program;
 // `pub(crate)` so `commands::deps` can reuse `cjs_wrap::detect`'s
