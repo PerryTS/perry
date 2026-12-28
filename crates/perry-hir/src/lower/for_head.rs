@@ -357,8 +357,8 @@ pub(crate) fn resolve_for_of_iterable_type(
 }
 
 /// The `Map` type `new Map(..)` names. `new Map` reads the live global and may
-/// construct anything (#11869), so this types no binding: it tells a loop which
-/// walk to try, and the loop asks the value at entry (`collection_walk`).
+/// construct anything (#11869), so this types no binding: it only keeps a loop
+/// over it off the counted array walk (`for_of_guard`).
 pub(crate) fn new_map_type(ctx: &LoweringContext, init: &ast::Expr) -> Option<Type> {
     let ast::Expr::New(new_expr) = init else {
         return None;

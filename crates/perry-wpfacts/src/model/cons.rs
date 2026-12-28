@@ -288,13 +288,11 @@ impl std::fmt::Display for PrimLit {
 }
 
 /// The builtin whose intrinsic iteration a loop reads without its iterator
-/// (`Cons::RecordEntry`): an Array record's, or the collection a source
-/// annotated `Map` / `Set` is (`collectionWalkIterator`).
+/// (`Cons::RecordEntry`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RecordOf {
+    /// The source of an Array record.
     Array,
-    Map,
-    Set,
     /// An Array IsConcatSpreadable (ECMA-262 23.1.3.2.1) is true of
     /// (`Model::concat_spreads`): as an item of `concat` it gives its
     /// elements, never itself.
@@ -482,9 +480,8 @@ pub enum Cons {
         /// the read runs completes the access; ACCREGION).
         region: NodeId,
     },
-    /// Rule MAP-KV: the entry part a typed Map's `[k, v]` for-of reads
-    /// (HIR `MapEntryKeyAt` / `MapEntryValueAt`: `js_map_entry_key_at` /
-    /// `js_map_entry_value_at` read the Map's own entry list): of a Map its
+    /// Rule MAP-KV: one part of the pairs a materialized Map's entries are
+    /// (HIR `MapEntries`), read off the Map's own entry list: of a Map its
     /// keys (`Model::map_keys`, `value` false) or its values
     /// (`Model::map_vals`), of any other value what an element read reads.
     MapEntryAt { value: bool, dst: NodeId },

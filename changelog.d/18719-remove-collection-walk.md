@@ -1,1 +1,1 @@
-- refactor: remove the typed CollectionWalk for-of fast path and view rewrite now that the common IteratorRecord steps Map and Set inline
+- refactor: `for...of` over a value declared as a `Map` or a `Set` takes the same path as over one with no declared type: both step the collection directly, and code for such a loop is no longer generated in two forms

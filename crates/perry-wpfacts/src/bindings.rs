@@ -891,8 +891,6 @@ pub struct ModuleBindings {
     /// `undefined` result is decided by the values of a `switch`
     /// discriminant, and whether some value opened it; sorted.
     pub switch_totals: Vec<(u32, bool)>,
-    /// The source offsets of the for-of loops annotated `Map` or `Set` whose
-    /// every source is that collection with its intrinsic iteration
     /// PR-C2: element reads by `element_offset` whose key is an integer
     /// Number at every copy, with the hull of its interval; sorted
     /// (`element_keys`).

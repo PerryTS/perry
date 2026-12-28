@@ -2776,9 +2776,8 @@ unsafe fn live_index_to_raw(map: *const MapHeader, idx: u32) -> Option<u32> {
     None
 }
 
-/// RAW twin of `js_map_entry_key_at` for the raw-index walkers (the `for…of`
-/// fast path's `MapEntryKeyAt` lowering): bounded by the raw extent `used`,
-/// never compacts. The index comes from `js_map_cursor_next`, which only
+/// RAW twin of `js_map_entry_key_at` for the raw-index walkers: bounded by the
+/// raw extent `used`, never compacts. The index comes from `js_map_cursor_next`, which only
 /// ever yields a LIVE raw index, so no hole reaches user code.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_map_entry_key_raw_at(map: *const MapHeader, idx: u32) -> f64 {

@@ -1690,9 +1690,8 @@ unsafe fn live_index_to_raw_set(set: *const SetHeader, idx: u32) -> Option<u32> 
     None
 }
 
-/// RAW twin of `js_set_value_at` for the raw-index walkers (the `for…of`
-/// fast path's `SetValueAt` lowering): bounded by the raw extent `used`,
-/// never compacts. The index comes from `js_set_cursor_next`, which only
+/// RAW twin of `js_set_value_at` for the raw-index walkers: bounded by the
+/// raw extent `used`, never compacts. The index comes from `js_set_cursor_next`, which only
 /// yields LIVE raw indices, so no hole reaches user code.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_set_value_raw_at(set: *const SetHeader, i: u32) -> f64 {
