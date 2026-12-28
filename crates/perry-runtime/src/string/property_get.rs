@@ -17,7 +17,10 @@ pub extern "C" fn js_string_index_get_boxed(value: f64, key: f64) -> f64 {
         let own = if receiver.is_short_string() {
             short_string_index_get(receiver, key)
         } else {
-            Some(js_string_index_get(receiver.as_string_ptr(), key))
+            Some(js_string_index_get(
+                super::growing::js_string_lend_pointer(value) as *const crate::StringHeader,
+                key,
+            ))
         };
         if let Some(own) = own.filter(|v| v.to_bits() != crate::value::TAG_UNDEFINED) {
             return own;
@@ -41,7 +44,8 @@ pub(crate) fn string_property_get_canonical(value: f64, key: f64) -> f64 {
             return if receiver.is_short_string() {
                 receiver.short_string_utf16_len() as f64
             } else {
-                unsafe { (*receiver.as_string_ptr()).utf16_len as f64 }
+                let header = super::growing::js_string_lend_pointer(value);
+                unsafe { (*(header as *const crate::StringHeader)).utf16_len as f64 }
             };
         }
         // Past the string's own characters, a getter added to

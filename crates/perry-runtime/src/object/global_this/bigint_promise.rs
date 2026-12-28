@@ -476,9 +476,7 @@ pub(crate) extern "C" fn json_parse_thunk(
     let text_ptr = crate::value::js_get_string_pointer_unified(text) as *const crate::StringHeader;
     let reviver_value = JSValue::from_bits(reviver.to_bits());
     let parsed = unsafe {
-        if reviver_value.is_pointer()
-            && crate::closure::is_closure_ptr(reviver_value.as_pointer::<u8>() as usize)
-        {
+        if reviver_value.is_pointer() {
             crate::json::js_json_parse_with_reviver(
                 text_ptr,
                 reviver_value.as_pointer::<crate::closure::ClosureHeader>() as i64,

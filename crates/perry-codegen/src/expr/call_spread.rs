@@ -333,12 +333,11 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 });
             }
 
-            if let Some(site) = super::private_field_site::static_field_callee(ctx, callee) {
+            if let Some(site) = super::private_field_site::private_callee(ctx, callee) {
                 return rooting::with_rooted_group(ctx, 2, |ctx, group| {
-                    let recv = group.lower(ctx, site.receiver, true)?;
+                    let recv = group.lower(ctx, site.receiver(), true)?;
                     let object = group.reread(ctx, recv)?;
-                    let function =
-                        super::private_field_site::lower_static_get_operands(ctx, &site, &object)?;
+                    let function = site.read(ctx, &object)?;
                     let function = group.adopt(ctx, callee, &function, true);
                     bundle_args_rooted(ctx, args, false, |ctx, array| {
                         let function = group.reread(ctx, function)?;

@@ -137,22 +137,33 @@ pub(crate) use alloc::{
     test_singleton_closure_cache_entry,
 };
 
-/// Extract a raw ClosureHeader pointer from a NaN-boxed f64.
-pub(crate) fn extract_closure_ptr(v: f64) -> *const ClosureHeader {
+/// The address of a callback value, null when it is not callable. A Proxy
+/// around a function has no closure header: hand its address to
+/// `js_closure_call*`, which runs the apply trap, and read no field of it.
+pub fn extract_closure_ptr(v: f64) -> *const ClosureHeader {
     let bits = v.to_bits();
     let top16 = bits >> 48;
     // An inline SSO string (0x7FF9) carries characters, not an address: its
     // masked bits used to reach `is_closure_ptr` as a pointer (#11519).
-    let raw = if (0x7FF8..=0x7FFF).contains(&top16) && !crate::value::is_short_string_bits(bits) {
+    let raw = if (0x7FF8..=0x7FFF).contains(&top16)
+        && !crate::value::is_short_string_bits(bits)
+        && !crate::value::is_growing_string_bits(bits)
+    {
         (bits & 0x0000_FFFF_FFFF_FFFF) as usize
     } else if top16 == 0 {
         bits as usize
     } else {
         return std::ptr::null();
     };
-    if raw < 0x1000 || !crate::closure::is_closure_ptr(raw) {
-        std::ptr::null()
-    } else {
+    if raw < 0x1000 {
+        return std::ptr::null();
+    }
+    let callable = crate::closure::is_closure_ptr(raw)
+        || crate::proxy_hooks::proxy_address(v).is_some()
+            && crate::proxy_hooks::proxy_wraps_callable(v);
+    if callable {
         raw as *const ClosureHeader
+    } else {
+        std::ptr::null()
     }
 }

@@ -1021,81 +1021,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> 
                 ],
             ))
         }
-        Expr::PrivateGuard {
-            class_name,
-            class_id: declaring_class_id,
-            field_name,
-            kind,
-            op,
-            receiver_is_brand_owner,
-            object,
-        } => {
+        Expr::PrivateGuard { object, .. } => {
             // Evaluate the receiver once, brand+kind check it, and return it
             // unchanged (or throw TypeError). The enclosing PropertyGet /
             // PropertySet / method-call lowering then operates on the result.
             let obj = lower_expr(ctx, object)?;
-            // The rooting window between these two operands is empty:
-            // loading the lexical brand context cannot collect.
-            let brand_owner = if *receiver_is_brand_owner {
-                obj.clone()
-            } else {
-                super::this_super_call::load_private_brand_owner(ctx)
-            };
-            // Prefer the declaring class's unique HIR id carried on the node.
-            // Resolving `class_name` through `class_ids` is ambiguous: that map
-            // is keyed by name (last-writer-wins), so a minified bundle that
-            // reuses a class name would bind the brand to the wrong same-named
-            // class and reject a legal `this.#x`. Fall back to the name lookup
-            // only when the id is absent (0 = unresolved → no-op guard).
-            let class_id = if *declaring_class_id != 0 {
-                *declaring_class_id
-            } else {
-                ctx.class_ids.get(class_name).copied().unwrap_or(0)
-            };
-            let key_label = emit_string_literal_global(ctx, field_name);
-            // #10501: an instance FIELD access (kind 0, op 0/1) records no
-            // member hint, so it can own a per-site cache of its last proven
-            // receiver shape; every other kind keeps the plain guard.
-            if *kind == 0 && *op < 2 && class_id != 0 {
-                let site = emit_private_site_cache(ctx, 1);
-                let (kind, op) = (*kind, *op);
-                return Ok(emit_private_site_guard(
-                    ctx,
-                    &obj,
-                    class_id,
-                    &site,
-                    None,
-                    |ctx| {
-                        ctx.block().call(
-                            DOUBLE,
-                            "js_private_guard_site",
-                            &[
-                                (DOUBLE, &obj),
-                                (DOUBLE, &brand_owner),
-                                (I32, &class_id.to_string()),
-                                (PTR, &key_label),
-                                (I32, &field_name.len().to_string()),
-                                (I32, &kind.to_string()),
-                                (I32, &op.to_string()),
-                                (PTR, &site),
-                            ],
-                        )
-                    },
-                ));
-            }
-            Ok(ctx.block().call(
-                DOUBLE,
-                "js_private_guard",
-                &[
-                    (DOUBLE, &obj),
-                    (DOUBLE, &brand_owner),
-                    (I32, &class_id.to_string()),
-                    (PTR, &key_label),
-                    (I32, &field_name.len().to_string()),
-                    (I32, &kind.to_string()),
-                    (I32, &op.to_string()),
-                ],
-            ))
+            emit_private_guard(ctx, expr, &obj)
         }
 
         // -------- fs.writeFileSync(path, content) --------
@@ -1499,4 +1430,83 @@ fn lower_object_assign(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             |_ctx, acc| Ok(acc.to_string()),
         )
     })
+}
+
+/// The brand and kind check of `guard` (a `PrivateGuard`) on its evaluated
+/// receiver `obj`; gives the receiver back, or throws TypeError.
+pub(super) fn emit_private_guard(ctx: &mut FnCtx<'_>, guard: &Expr, obj: &str) -> Result<String> {
+    let Expr::PrivateGuard {
+        class_name,
+        class_id: declaring_class_id,
+        field_name,
+        kind,
+        op,
+        receiver_is_brand_owner,
+        ..
+    } = guard
+    else {
+        anyhow::bail!("a private member access without its guard");
+    };
+    // The rooting window between these two operands is empty:
+    // loading the lexical brand context cannot collect.
+    let brand_owner = if *receiver_is_brand_owner {
+        obj.to_string()
+    } else {
+        super::this_super_call::load_private_brand_owner(ctx)
+    };
+    // Prefer the declaring class's unique HIR id carried on the node.
+    // Resolving `class_name` through `class_ids` is ambiguous: that map
+    // is keyed by name (last-writer-wins), so a minified bundle that
+    // reuses a class name would bind the brand to the wrong same-named
+    // class and reject a legal `this.#x`. Fall back to the name lookup
+    // only when the id is absent (0 = unresolved → no-op guard).
+    let class_id = if *declaring_class_id != 0 {
+        *declaring_class_id
+    } else {
+        ctx.class_ids.get(class_name).copied().unwrap_or(0)
+    };
+    let key_label = emit_string_literal_global(ctx, field_name);
+    // #10501: an instance FIELD access (kind 0, op 0/1) records no
+    // member hint, so it can own a per-site cache of its last proven
+    // receiver shape; every other kind keeps the plain guard.
+    if *kind == 0 && *op < 2 && class_id != 0 {
+        let site = emit_private_site_cache(ctx, 1);
+        let (kind, op) = (*kind, *op);
+        return Ok(emit_private_site_guard(
+            ctx,
+            obj,
+            class_id,
+            &site,
+            None,
+            |ctx| {
+                ctx.block().call(
+                    DOUBLE,
+                    "js_private_guard_site",
+                    &[
+                        (DOUBLE, obj),
+                        (DOUBLE, &brand_owner),
+                        (I32, &class_id.to_string()),
+                        (PTR, &key_label),
+                        (I32, &field_name.len().to_string()),
+                        (I32, &kind.to_string()),
+                        (I32, &op.to_string()),
+                        (PTR, &site),
+                    ],
+                )
+            },
+        ));
+    }
+    Ok(ctx.block().call(
+        DOUBLE,
+        "js_private_guard",
+        &[
+            (DOUBLE, obj),
+            (DOUBLE, &brand_owner),
+            (I32, &class_id.to_string()),
+            (PTR, &key_label),
+            (I32, &field_name.len().to_string()),
+            (I32, &kind.to_string()),
+            (I32, &op.to_string()),
+        ],
+    ))
 }

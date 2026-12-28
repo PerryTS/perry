@@ -19,6 +19,7 @@ impl Model {
                 o,
                 reason,
                 accessor,
+                en,
             } => {
                 for k in self.keyed_names(n, o, 0) {
                     let dk = k.unwrap_or_else(|| self.atom(crate::STAR_KEY));
@@ -30,6 +31,7 @@ impl Model {
                                 key,
                                 data: !accessor,
                                 reason,
+                                en,
                             },
                         ),
                         None => self.cons(

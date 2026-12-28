@@ -180,7 +180,7 @@ unsafe fn apply_to_json_lookup(value: f64) -> ToJson<f64> {
 /// recurse into. Shared by both the compact and pretty walks.
 #[inline]
 pub(super) unsafe fn write_replaced_scalar(buf: &mut String, replaced: f64) -> bool {
-    let replaced_bits = replaced.to_bits();
+    let replaced_bits = crate::value::flat_string_bits(replaced.to_bits());
     let replaced_tag = replaced_bits & 0xFFFF_0000_0000_0000;
     if crate::value::is_heap_string_bits(replaced_bits) {
         let str_ptr = (replaced_bits & POINTER_MASK) as *const StringHeader;
@@ -886,6 +886,7 @@ pub(crate) unsafe fn stringify_value_pretty(
         return;
     }
 
+    let bits = crate::value::flat_string_bits(bits);
     let tag = bits & 0xFFFF_0000_0000_0000;
     if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
@@ -1618,7 +1619,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
     // A function replacer sees the root property first (SerializeJSONProperty
     // step 3 runs before the undefined / function / symbol check of step 10),
     // so an unserializable root reaches it.
-    let replacer_is_function = is_closure_value(replacer_bits);
+    let replacer_is_function = !crate::closure::extract_closure_ptr(replacer_f64).is_null();
 
     // JSON.stringify(undefined) returns undefined per spec
     if value_bits == TAG_UNDEFINED && !replacer_is_function {
@@ -1671,7 +1672,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
         None => spacer_f64,
     };
     let indent_str: String;
-    let spacer_bits = spacer_f64.to_bits();
+    let spacer_bits = crate::value::flat_string_bits(spacer_f64.to_bits());
     if spacer_bits == TAG_NULL || spacer_bits == TAG_UNDEFINED || spacer_bits == TAG_FALSE {
         indent_str = String::new();
     } else if crate::value::is_heap_string_bits(spacer_bits) {
@@ -1724,17 +1725,8 @@ pub unsafe extern "C" fn js_json_stringify_full(
     };
 
     // Check if replacer is a closure (function)
-    let closure_replacer =
-        if !is_null_replacer && array_replacer.is_none() && is_closure_value(replacer_bits) {
-            let ptr = if (replacer_bits & 0xFFFF_0000_0000_0000) == POINTER_TAG {
-                (replacer_bits & POINTER_MASK) as *const crate::closure::ClosureHeader
-            } else {
-                replacer_bits as *const crate::closure::ClosureHeader
-            };
-            Some(ptr)
-        } else {
-            None
-        };
+    let closure_replacer = (replacer_is_function && array_replacer.is_none())
+        .then(|| crate::closure::extract_closure_ptr(replacer_f64));
 
     // Non-reentrant fast path (issue #67): same depth-counter trick as
     // js_json_stringify — skip shape_cache save for the outermost call.

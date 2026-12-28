@@ -170,12 +170,8 @@ fn numeric_value(value: f64) -> Option<f64> {
 }
 
 fn closure_ptr_from_value(value: f64) -> Option<*const ClosureHeader> {
-    let js_value = JSValue::from_bits(value.to_bits());
-    if !js_value.is_pointer() {
-        return None;
-    }
-    let ptr = js_value.as_pointer::<u8>() as usize;
-    crate::closure::is_closure_ptr(ptr).then_some(ptr as *const ClosureHeader)
+    let callback = crate::closure::extract_closure_ptr(value);
+    (!callback.is_null()).then_some(callback)
 }
 
 fn is_callable_value(value: f64) -> bool {

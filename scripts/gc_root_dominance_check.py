@@ -1768,6 +1768,7 @@ POLL_CAPABLE_RUNTIME = {
     #   js_uint8array_new            -> js_typed_array_get, js_uint8array_from_array
     #   js_typed_array_new_from_array-> js_array_get_f64
     #   js_buffer_from_array         -> js_array_get_f64
+    #   js_buffer_from_args          -> js_buffer_from_value
     #   js_buffer_from_value         -> js_buffer_from_array
     #   js_buffer_alloc_fill_value   -> js_buffer_from_value
     #
@@ -1776,7 +1777,7 @@ POLL_CAPABLE_RUNTIME = {
     # destination as it goes. `Buffer.from(arr)` / `new Uint8Array(arr)` are
     # therefore collection points like any other element-reading builtin.
     "js_uint8array_new", "js_typed_array_new_from_array",
-    "js_buffer_from_array", "js_buffer_from_value",
+    "js_buffer_from_args", "js_buffer_from_array", "js_buffer_from_value",
     "js_buffer_alloc_fill_value",
     "js_string_replace_regex_fn", "js_string_replace_string_fn",
     "js_string_replace_all_regex_fn", "js_string_replace_all_string_fn",
