@@ -6,7 +6,9 @@
 # the first regex literal). The copy lacks one when cargo built it with fewer
 # perry-runtime features, which a separate invocation for the stdlib does.
 #
-# The Android UI archive bundles the runtime as well; name it to check it.
+# An Android program that links the stdlib gets no libperry_runtime.a, so such a
+# function stays undefined. The Android UI archive bundles the runtime as well;
+# name it to check it.
 #
 #   scripts/check_stdlib_runtime_build.sh target/aarch64-apple-ios/prod [archive]
 set -euo pipefail
