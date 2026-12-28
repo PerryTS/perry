@@ -107,6 +107,16 @@ where.exe() { :; }
                     'PATH': tmp + os.pathsep + os.environ['PATH']})
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
 
+    def test_shipped_stdlib_is_built_with_the_runtime(self):
+        # Cargo picks the features of perry-runtime per invocation
+        # (scripts/check_stdlib_runtime_build.sh). The host's first step builds
+        # the two apart; the one-graph step after it writes the shipped archives.
+        lines = [line.strip() for job in ('build', 'build-cross') for s in JOBS[job]['steps']
+                 if s.get('name') != 'Build runtime libraries'
+                 for line in s.get('run', '').splitlines() if '-p perry-stdlib-static' in line]
+        self.assertGreaterEqual(len(lines), 6)
+        self.assertEqual([line for line in lines if '-p perry-runtime-static' not in line], [])
+
     def test_stdlib_runtime_check_refuses_a_runtime_without_a_function(self):
         runtime = '0 T _js_gc_init\n0 T _js_regexp_literal\n0 T _rust_private\n'
         for stdlib, accepted in [(runtime + '0 T _js_fetch_with_options\n', True),
