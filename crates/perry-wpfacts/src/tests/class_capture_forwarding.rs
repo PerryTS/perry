@@ -8,11 +8,15 @@ fn a_nested_instance_capture_admits_the_forwarded_shared_cell() {
     let src = r#"
         function f() {
             var n = 1;
-            class K { nested() { return new (class { r() { return n; } })().r(); } }
+            class K {
+                #nested() { return new (class { r() { return n; } })().r(); }
+                read() { return this.#nested(); }
+            }
             n = 2;
-            return new K().nested();
+            return new K().read();
         }
-        console.log(f());
+        // A repeatedly evaluated declaration with a private name stores captures on instances.
+        console.log(f(), f());
     "#;
     let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");

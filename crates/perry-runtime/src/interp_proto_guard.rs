@@ -40,6 +40,25 @@ crate::perry_thread_local! {
     static INTERP_WRITE_TARGET: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(feature = "dyn-eval")]
+pub(crate) fn scan_interp_guard_roots(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    // The collector recognizes object starts, so strip the mode before tracing either root.
+    INTERP_CALLEE.with(|slot| {
+        let bits = slot.get();
+        let mut callee = bits & !(ADDS_ONLY as u64);
+        if visitor.visit_nanbox_u64_slot(&mut callee) {
+            slot.set(callee | (bits & ADDS_ONLY as u64));
+        }
+    });
+    INTERP_WRITE_TARGET.with(|slot| {
+        let bits = slot.get();
+        let mut holder = bits & !ADDS_ONLY;
+        if visitor.visit_usize_slot(&mut holder) {
+            slot.set(holder_in_mode(holder, bits & ADDS_ONLY));
+        }
+    });
+}
+
 /// The bit of both words that marks an indirect write (object and closure
 /// addresses are aligned, so it is free).
 pub(crate) const ADDS_ONLY: usize = 1;

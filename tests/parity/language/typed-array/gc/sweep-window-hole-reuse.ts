@@ -1,4 +1,4 @@
-// parity-env: PERRY_GC_BUDGETED_OLD_RECLAIM=1 PERRY_GC_MAJOR_PACING_FLOOR_MB=1 PERRY_GC_MAJOR_PACING_GROWTH=1
+// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0 PERRY_GC_BUDGETED_OLD_RECLAIM=1 PERRY_GC_MAJOR_PACING_FLOOR_MB=1 PERRY_GC_MAJOR_PACING_GROWTH=1
 // #11842: a swept old-generation hole handed out while a budgeted full sweep
 // is still walking the heap.
 //
@@ -70,6 +70,15 @@ async function step(n: number): Promise<void> {
   if (n + 1 < STEPS) return step(n + 1);
 }
 
+// Keep a full window across the first sweep. The synchronous loop also
+// gives the collector a poll while the views are reachable through live.
+for (let i = 0; i < WINDOW; i++) {
+  const bytes = new Uint8Array(SIZE);
+  bytes.fill(i);
+  live.push(bytes);
+  tags.push(i);
+}
+check(-1);
 step(0).then(() => {
   check(STEPS);
   console.log(`kept ${live.length} buffers of ${SIZE} bytes`);

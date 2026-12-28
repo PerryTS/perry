@@ -64,13 +64,6 @@ if [[ ! -x "$PERRY_BIN" ]]; then
 fi
 PERRY_BIN="$(cd "$(dirname "$PERRY_BIN")" && pwd)/$(basename "$PERRY_BIN")"
 export PERRY_RUNTIME_DIR="${PERRY_RUNTIME_DIR:-$(dirname "$PERRY_BIN")}"
-# Ad-hoc compiles must not link a per-app auto-optimized (feature-stripped)
-# runtime: the diagnostics this gate reads (`[gc-copy-minor]`,
-# `[gc-fromspace-scan ...]`) are ordinary env-gated eprintln!s (not behind
-# the `diagnostics` cargo feature -- that name collision is with Node's
-# `diagnostics_channel` support, a different thing), but auto-optimize can
-# still relink against a differently-built stdlib/runtime pair than the one
-# just built. Pin it explicitly rather than rely on that being harmless.
 export PERRY_NO_AUTO_OPTIMIZE=1
 
 FIXTURE="$REPO_ROOT/tests/fixtures/scripts/gc_parse_churn_layout_state.ts"
@@ -92,23 +85,15 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "== compiling $FIXTURE (PERRY_GC_MOVING_LOOP_POLLS=1, records=$RECORDS) =="
-# PERRY_GC_MOVING_LOOP_POLLS is a COMPILE-TIME gate as well as a runtime one
-# (perry-codegen's moving_safepoint_polls_enabled() decides whether loop
-# back-edge polls are even emitted) -- omitting it here would run the fixture
-# below at safepoints that were never emitted, which the moving collector
-# would then never reach without falling back to a conservative-stack-scan
-# collection. A conservative-scan cycle is ineligible for the copying path
-# (`CopiedMinorFallbackReason::ConservativeStack`), so it would run non-moving
-# full mark-sweeps for the whole churn and never trigger the from-space scan
-# at all -- the liveness check below exists exactly to catch that shape.
-PERRY_GC_MOVING_LOOP_POLLS=1 "$PERRY_BIN" compile "$FIXTURE" -o "$WORK/fixture" >/dev/null
+# The compiler emits the loop polls and installs the diagnostic collector.
+# The same switches enable both in the linked program.
+export PERRY_GC_MOVING_LOOP_POLLS=1 PERRY_GC_DIAG=1
+"$PERRY_BIN" compile "$FIXTURE" -o "$WORK/fixture" >/dev/null
 
 echo "== running under PERRY_JSON_TAPE=0 + PERRY_GC_FROMSPACE_SCAN_ABORT=1 =="
 set +e
-PERRY_GC_MOVING_LOOP_POLLS=1 \
 PERRY_JSON_TAPE=0 \
 PERRY_GC_FROMSPACE_SCAN_ABORT=1 \
-PERRY_GC_DIAG=1 \
 PERRY_GC_HEAP_LIMIT="${PERRY_GC_HEAP_LIMIT:-8}" \
   "$WORK/fixture" >"$WORK/stdout.txt" 2>"$WORK/stderr.txt"
 RC=$?

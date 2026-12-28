@@ -113,7 +113,8 @@ pub(crate) use crate::string::quote::escaping::{
 #[cold]
 #[inline(never)]
 pub(crate) unsafe fn write_growing_string(buf: &mut String, bits: u64) {
-    if !write_heap_string(buf, JSValue::from_bits(bits).as_string_ptr()) {
+    debug_assert!(crate::value::is_growing_string_bits(bits));
+    if !write_heap_string(buf, crate::string::growing::flatten(bits)) {
         buf.push_str("null");
     }
 }

@@ -46,26 +46,22 @@ pub(super) fn settle(
     parsed.set_fragment(None);
     match fetch(url, &parsed, method, headers) {
         Ok(local) => {
-            let id = alloc_fetch_handle_id();
-            FETCH_RESPONSES.lock().unwrap().insert(
-                id,
-                FetchResponse {
-                    props: 0,
-                    status: local.status,
-                    status_text: local.status_text.to_string(),
-                    headers: local.headers,
-                    body: local.body,
-                    body_present: local.body_present,
-                    body_used: false,
-                    type_name: "basic".to_string(),
-                    url: parsed.into(),
-                    redirected: false,
-                    cached_headers: 0,
-                    cached_body_stream: None,
-                    body_stream: None,
-                    file_error: None,
-                },
-            );
+            let id = turnloop_bridge::register_response(FetchResponse {
+                props: 0,
+                status: local.status,
+                status_text: local.status_text.to_string(),
+                headers: local.headers,
+                body: local.body,
+                body_present: local.body_present,
+                body_used: false,
+                type_name: "basic".to_string(),
+                url: parsed.into(),
+                redirected: false,
+                cached_headers: 0,
+                cached_body_stream: None,
+                body_stream: None,
+                file_error: None,
+            });
             queue_promise_resolution_with_abort(
                 promise_ptr,
                 true,

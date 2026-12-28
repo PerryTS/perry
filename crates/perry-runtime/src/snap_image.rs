@@ -722,7 +722,6 @@ pub(crate) fn mark_live(
     roots: impl FnOnce(&mut dyn FnMut(u64)),
 ) -> Vec<usize> {
     use crate::gc::{GC_HEADER_SIZE, GcHeader};
-    use crate::value::POINTER_MASK;
     let cell_of = |hs: &[usize], bits: u64| -> Option<usize> {
         let a = if crate::value::is_heap_ref_bits(bits) {
             crate::value::heap_ref_addr(bits)
@@ -1341,14 +1340,7 @@ pub(crate) unsafe fn ext_slot_traced(h: usize, slots: &[(u32, Val)]) -> Option<u
     let mut visited: Vec<usize> = Vec::new();
     // SAFETY: the caller passes a live cell; the slots are only read.
     unsafe {
-        crate::gc::image_cells::visit_cell_slots_raw(
-            h as *mut crate::gc::GcHeader,
-            &mut |slot, _, own| {
-                if own {
-                    visited.push(slot.wrapping_sub(h));
-                }
-            },
-        );
+        crate::gc::image_cells::visit_own_slots(h, |off, _| visited.push(off));
     }
     slots
         .iter()

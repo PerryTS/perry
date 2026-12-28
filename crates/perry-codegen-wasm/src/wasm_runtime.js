@@ -3127,7 +3127,12 @@ const __memDispatch = {
   // The decl-site snapshot (`RegisterClassCaptures`) unless it is `undefined`, or the
   // new-site param first when `preferFallback` says the param wins.
   class_capture_value: (className, index, fallback, preferFallback) => {
-    const snapshot = __classTemplate(String(className)).slots[index | 0];
+    // A static block reads the captures of the class being initialized,
+    // before the declaration publishes its snapshot.
+    const cls = String(className);
+    const active = __classDefiningOf(cls);
+    const slots = active ? __evaluationOf(active).caps : __classTemplate(cls).slots;
+    const snapshot = slots[index | 0];
     if (preferFallback) return fallback !== undefined ? fallback : snapshot;
     return snapshot !== undefined ? snapshot : fallback;
   },

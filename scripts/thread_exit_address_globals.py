@@ -581,7 +581,7 @@ def _run_fixture(extra: dict[str, str] | None, inventory: dict, drop: tuple[str,
                 body = body.replace(drop[1], "")
             path = root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(body, encoding="utf-8")
+            path.write_text(body, encoding="utf-8", newline="\n")
         return check(root, inventory), scan(root)
 
 
@@ -652,11 +652,20 @@ enum Action {
 crate::perry_thread_local! {
     static CONTEXT_GUARDS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
+struct Stats {
+    live: usize,
+    #[cfg(test)]
+    samples: u64,
+}
+perry_runtime::perry_thread_local! {
+    static LOCAL_STATS: RefCell<Stats> = RefCell::default();
+}
 static LIVE_AFTER_VARIANT: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 """},
         SELF_TEST_INVENTORY,
     )
     expect(not any(c["name"] == "CONTEXT_GUARDS" for c in cands), "test enum variant must not erase the next TLS macro")
+    expect(not any(c["name"] == "LOCAL_STATS" for c in cands), "test field must not erase the next qualified TLS macro")
     expect(any(c["name"] == "LIVE_AFTER_VARIANT" for c in unclassified), "production neighbor after enum variant must still fail")
 
     # 1. A new address-keyed table with no verdict fails.

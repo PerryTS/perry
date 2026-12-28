@@ -95,7 +95,7 @@ def rel(path) -> str:
     if path is None:
         return "?"
     try:
-        return str(Path(path).relative_to(REPO_ROOT))
+        return Path(path).relative_to(REPO_ROOT).as_posix()
     except ValueError:
         return str(path)
 
@@ -105,13 +105,25 @@ SOURCE_TOKEN = re.compile(r"::|[{};]|[A-Za-z_][A-Za-z0-9_]*")
 ASSERTED_IDENT = re.compile(r"[A-Z][A-Z0-9_]{2,}")
 
 
-def referenced_idents(code: str) -> set[str]:
+def local_associated_constants(source: str) -> set[str]:
+    """Type::CONST in the reset module cannot name another module's static."""
+    names = set()
+    for match in re.finditer(r"\bimpl\s+([A-Z]\w*)\s*\{", source):
+        body = brace_body(source, match.end() - 1)
+        for name in re.findall(r"^\s*(?:pub(?:\([^)]*\))?\s+)?const\s+([A-Z][A-Z_0-9]*)\s*:", body, re.M):
+            names.add(f"{match.group(1)}::{name}")
+    return names
+
+
+def referenced_idents(code: str, constants=frozenset()) -> set[str]:
     """Uppercase references not shadowed by a simple block-local binding.
 
     `code` has comments and literals blanked. Activate `let`/`const` bindings
     after their initializer's semicolon, so an outer static used on the RHS is
     still visible. Unrecognized patterns remain visible to the gate.
     """
+    for constant in constants:
+        code = re.sub(r"(?<![\w:])" + re.escape(constant) + r"\b", "0", code)
     scopes = [set()]
     pending = [set()]
     referenced = set()
@@ -172,7 +184,7 @@ def reset_body(support_text: str) -> str:
 
 def clear_helpers(body: str) -> list:
     """`test_clear_*` / `test_set_*` / `reset_*` calls the guards' reset makes."""
-    names = re.findall(r"::((?:test_clear|test_set|test_reset|reset)_[a-z0-9_]+)\s*\(", body)
+    names = re.findall(r"::((?:test_clear|test_set|test_reset|reset)_[a-z0-9_]+|clear_for_tests|prune_dead_utf16_indexes)\s*\(", body)
     if not names:
         raise Violation(
             "parsed zero clear helpers out of %s's body — the extraction is broken, "
@@ -185,8 +197,17 @@ def rust_sources() -> dict:
     return {p: p.read_text(encoding="utf-8") for p in RUNTIME_SRC.rglob("*.rs")}
 
 
-def find_fn_body(sources: dict, name: str):
-    """(path, body) of the first `fn <name>(` definition found."""
+def find_fn_body(sources: dict, name: str, caller: str = ""):
+    """Resolve the reset call in its module before considering re-exports."""
+    modules = {
+        tuple(prefix.split("::"))
+        for prefix in re.findall(r"\bcrate::([a-z0-9_:]+)::" + re.escape(name) + r"\s*\(", caller)
+    }
+    if modules:
+        direct = {p: text for p, text in sources.items() if rust_module_path(p) in modules}
+        path, body = find_fn_body(direct, name)
+        if body is not None:
+            return path, body
     pattern = re.compile(r"\bfn\s+" + re.escape(name) + r"\s*(<[^>]*>)?\s*\(")
     for path, text in sources.items():
         if name not in text:
@@ -348,7 +369,7 @@ def audit(sources: dict, support_text: str, allowlist: dict, out=sys.stdout, flo
             path, helper_body = preloaded
             own_source = support_code
         else:
-            path, helper_body = find_fn_body(code_sources, helper)
+            path, helper_body = find_fn_body(code_sources, helper, body)
             own_source = code_sources.get(path)
         if helper_body is None:
             violations.append(
@@ -366,7 +387,8 @@ def audit(sources: dict, support_text: str, allowlist: dict, out=sys.stdout, flo
             callee_path, callee_body = find_fn_body({path: own_source}, callee)
             if callee_body:
                 bodies.append(callee_body)
-        idents = sorted(set().union(*(referenced_idents(body) for body in bodies)))
+        constants = local_associated_constants(own_source)
+        idents = sorted(set().union(*(referenced_idents(body, constants) for body in bodies)))
         classified = []
         for ident in idents:
             kind, decl = declaration_kind(code_sources, ident, prefer=path)
@@ -618,6 +640,12 @@ def self_test() -> int:
 
     # 5. The parsers must survive the REAL tree, or the gate is vacuous.
     try:
+        constants = local_associated_constants("impl Dial { const START: Self = Self(0); }")
+        if "START" in referenced_idents("Dial::START", constants):
+            failures.append("a local associated constant matched a global")
+        for code in ("START", "other::START", "OtherDial::START", "Dial::START; START"):
+            if "START" not in referenced_idents(code, constants):
+                failures.append(f"local associated constant hid a global in {code}")
         real_support = SUPPORT.read_text(encoding="utf-8")
         helpers = clear_helpers(reset_body(real_support))
         if len(helpers) < 10:
@@ -625,6 +653,9 @@ def self_test() -> int:
         if "test_clear_process_event_listeners" not in helpers:
             failures.append("the real clear list is missing a helper it certainly calls: %r" % (helpers,))
         sources = rust_sources()
+        path, _ = find_fn_body(sources, "reset_for_test", reset_body(real_support))
+        if path != RUNTIME_SRC / "gc" / "tenuring.rs":
+            failures.append(f"tenuring reset resolved to {path}")
         kind, _ = declaration_kind(sources, "PROP_PLAN_EPOCH")
         if kind != "per_test":
             failures.append("PROP_PLAN_EPOCH classified as %r on the real tree" % (kind,))
@@ -733,7 +764,7 @@ def asserted_globals(sources) -> set[str]:
     `(name, text)` pairs in the self-test.
     """
     items = sources.items() if isinstance(sources, dict) else list(sources)
-    items = [(str(p), t) for p, t in items]
+    items = [(Path(p).as_posix(), t) for p, t in items]
     bare: dict[str, list[tuple[str, str]]] = {}
     for path, text in items:
         depth = 0
@@ -850,7 +881,7 @@ def check_asserted(sources, update: bool = False) -> int:
     except (OSError, ValueError) as exc:
         print(f"cannot read asserted-global reviews: {exc}", file=sys.stderr)
         return 1
-    relative_sources = {str(path.relative_to(REPO_ROOT)): source for path, source in sources.items()}
+    relative_sources = {path.relative_to(REPO_ROOT).as_posix(): source for path, source in sources.items()}
     # Include the isolation implementation and registration rules in evidence.
     for entry in reviews.values():
         for path in entry.get("source_sha256", {}):

@@ -48,7 +48,10 @@ reportThrow("exec input number", () =>
   execSync("cat", { input: 123, encoding: "utf8" })
 );
 
-const spawnMax = spawnSync("sh", ["-c", "printf 123456"], {
+// Keep the writer alive until maxBuffer terminates it. A shell that exits
+// after printf can win the race with the signal and report a normal exit.
+const overflow = "printf 123456; exec sleep 1";
+const spawnMax = spawnSync("sh", ["-c", overflow], {
   maxBuffer: 3,
   encoding: "utf8",
 });
@@ -59,10 +62,10 @@ console.log("spawn max error code:", spawnMax.error && spawnMax.error.code);
 console.log("spawn max error syscall:", spawnMax.error && spawnMax.error.syscall);
 
 reportThrow("execFile max", () =>
-  execFileSync("sh", ["-c", "printf 123456"], { maxBuffer: 3, encoding: "utf8" })
+  execFileSync("sh", ["-c", overflow], { maxBuffer: 3, encoding: "utf8" })
 );
 reportThrow("exec max", () =>
-  execSync("printf 123456", { maxBuffer: 3, encoding: "utf8" })
+  execSync(overflow, { maxBuffer: 3, encoding: "utf8" })
 );
 
 const spawnTimeout = spawnSync("sh", ["-c", "sleep 1"], {
