@@ -169,7 +169,12 @@ pub(in crate::gc) fn satb_drain() -> usize {
             // borrow short in case a later shade does.
             let next = unsafe { (*log.get()).pop() };
             let Some(bits) = next else { break };
-            super::incremental_mark_barrier_value(bits);
+            // cmark: while this heap's full marker runs, the log is its input.
+            if crate::pheap::cmark::marking() {
+                crate::pheap::cmark::logged(bits);
+            } else {
+                super::incremental_mark_barrier_value(bits);
+            }
             n += 1;
         }
         n

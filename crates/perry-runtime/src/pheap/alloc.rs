@@ -85,6 +85,7 @@ pub fn alloc_old(total: usize, finalize: bool) -> *mut u8 {
         *pg.mark(i >> 6) |= 1u64 << (i & 63);
         *pg.age(i >> 6) |= 1u64 << (i & 63);
     }
+    super::cmark::born_small(heap(), pg, i);
     heap().old_bytes += pg.cell_words() * 8;
     crate::gc::trigger_watermark::retire_trigger_watermark(); // A trigger input moved
     c
@@ -200,6 +201,10 @@ fn refill_slow(id: usize) {
                     (*st).limit = hb + e * bytes;
                     pg.set_scan(e);
                     h.young_bytes += (e - s) * bytes;
+                    // The full marker advances with the program: bytes for bytes at every refill.
+                    if h.cm.phase == super::cmark::Phase::Marking && !birth_in_gc {
+                        super::cmark::slice(h, (e - s) * bytes);
+                    }
                     // With young collections on, the trigger reads `young_bytes`
                     // live against its watermark; only the control arm's reading
                     // (old + young as one number) moves here.

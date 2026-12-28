@@ -17,6 +17,7 @@
 
 mod alloc;
 mod classes;
+pub mod cmark;
 mod large;
 pub(crate) mod os;
 mod page;
@@ -172,6 +173,8 @@ struct Heap {
     poison_stats: [u64; 6],
     /// Bytes `PHEAP_POISON` made inaccessible (whole OS pages).
     poison_protected: u64,
+    /// The full marker (`cmark`).
+    cm: cmark::Cm,
 }
 
 /// What a young collection measured (the readings
@@ -391,6 +394,7 @@ static HEAP: HeapCell = HeapCell(UnsafeCell::new(Heap {
     zombies: Vec::new(),
     poison_stats: [0; 6],
     poison_protected: 0,
+    cm: cmark::Cm::NEW,
 }));
 
 /// This thread's heap. Callers keep the borrow short: never across a callback.
@@ -413,6 +417,7 @@ impl Heap {
     fn read_env(&mut self) {
         if !self.env_read {
             self.env_read = true;
+            self.cm.read_env();
             self.gaps_first |= std::env::var_os("PHEAP_GAPS_FIRST").is_some();
             self.verify |= std::env::var_os("PHEAP_VERIFY").is_some();
             self.sabotage_births |=

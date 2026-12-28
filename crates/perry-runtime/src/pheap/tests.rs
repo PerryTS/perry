@@ -2382,3 +2382,294 @@ mod young_rule2_tests {
         done();
     }
 }
+
+/// cmark: interleaving tests of the marker advanced on the program thread.
+/// Each test runs `step(k)`, one program action, `step(k)` for every k up to
+/// the cell size, ends the cycle, and requires the equality check to hold
+/// (`check_after_trace` panics on a missed cell). Objects here are shaped as
+/// the mass kinds are (words inside the cell, one hop to a storage cell);
+/// reference words are user pointers (`header + 8`), logged through the real
+/// pre-store barrier (`gc::satb_pre_store`).
+mod cmark_tests {
+    use super::super::cmark::{
+        self, SAB_EARLYEND, SAB_NOBORNMARK, SAB_NOSTART, SAB_NOVALIDATE, SAB_NOYOUNGSNAP,
+    };
+    use super::*;
+
+    const W: usize = 8;
+    const TOTAL: usize = 16 + 8 * W;
+
+    #[derive(Default)]
+    struct CmHost {
+        roots: Vec<usize>,
+    }
+    fn get(c: usize, i: usize) -> usize {
+        read(c, i).wrapping_sub(8)
+    }
+    impl Host for CmHost {
+        fn roots(&mut self, _: Kind, visit: &mut dyn FnMut(usize)) {
+            for &r in &self.roots {
+                visit(r);
+            }
+        }
+        fn trace(
+            &mut self,
+            cell: *mut u8,
+            lo: usize,
+            hi: usize,
+            visit: &mut dyn FnMut(usize, usize),
+        ) {
+            let c = cell as usize;
+            for i in 0..slots(total_of(c)) {
+                let s = slot(c, i);
+                if s >= lo && s < hi && read(c, i) != 0 {
+                    visit(s, get(c, i));
+                }
+            }
+        }
+        fn finalize(&mut self, _: *mut u8) {}
+    }
+    /// A store as compiled code does it: log the old word, write, record.
+    fn put(parent: usize, i: usize, child: usize) {
+        unsafe {
+            crate::gc::satb_pre_store(slot(parent, i) as *const u64);
+            *(slot(parent, i) as *mut usize) = if child == 0 { 0 } else { child + 8 };
+        }
+        if child != 0 {
+            record_store(parent as *mut u8, slot(parent, i), child);
+        }
+    }
+    /// An initialising store (no log).
+    fn init(parent: usize, i: usize, child: usize) {
+        unsafe { *(slot(parent, i) as *mut usize) = child + 8 };
+        record_store(parent as *mut u8, slot(parent, i), child);
+    }
+    fn log_range(c: usize, from: usize, n: usize) {
+        unsafe { crate::gc::satb_log_range(slot(c, from) as *const u64, n) };
+    }
+
+    /// An old parent whose `W` slots name old cells, each with one old child.
+    fn family() -> (usize, Vec<usize>) {
+        let p = born_old(TOTAL, false);
+        let mut kids = Vec::new();
+        for i in 0..W {
+            let k = born_old(TOTAL, false);
+            init(k, 0, born_old(32, false));
+            init(p, i, k);
+            kids.push(k);
+        }
+        // A stale word shaped like a reference, where the exact trace does not
+        // read (the id word): it names a young cell that dies at t0.
+        let dead = super::young(32, false);
+        unsafe { *((kids[2] + 8) as *mut usize) = dead + 8 };
+        (p, kids)
+    }
+
+    /// One cycle with `action` between two `step(k)`.
+    fn cycle(k: usize, sab: u8, action: &mut dyn FnMut(&mut CmHost, usize, &[usize]), young: bool) {
+        set_verify(false);
+        cmark::configure(true, 1, sab);
+        let mut h = CmHost::default();
+        let (p, kids) = family();
+        h.roots.push(p);
+        let y = if young {
+            // A young cell that holds the only reference to an old cell.
+            let (y, z) = (super::young(TOTAL, false), born_old(TOTAL, false));
+            init(z, 0, born_old(32, false));
+            init(y, 0, z);
+            h.roots.push(y);
+            y
+        } else {
+            0
+        };
+        assert!(cmark::request_start());
+        collect_young(&mut h);
+        assert!(cmark::phase() == cmark::Phase::Marking);
+        cmark::step_words(k);
+        action(&mut h, if young { y } else { p }, &kids);
+        cmark::step_words(k);
+        cmark::run_to_end();
+        assert!(cmark::phase() == cmark::Phase::Done);
+        let before = cmark::stats().0;
+        collect_full(&mut h);
+        assert!(cmark::stats().0 == before + 1 && cmark::phase() == cmark::Phase::Idle);
+    }
+    fn every_k(sab: u8, young: bool, action: &mut dyn FnMut(&mut CmHost, usize, &[usize])) {
+        for k in 0..=TOTAL / 8 + 1 {
+            cycle(k, sab, action, young);
+        }
+    }
+
+    #[test]
+    fn no_action_marks_everything() {
+        every_k(0, true, &mut |_, _, _| {});
+        // A cycle whose graph died: the old cells it marked are floating, none is missed.
+        cmark::configure(true, 1, 0);
+        let mut h = CmHost::default();
+        let (p, _) = family();
+        h.roots.push(p);
+        assert!(cmark::request_start());
+        collect_young(&mut h);
+        h.roots.clear();
+        cmark::run_to_end();
+        collect_full(&mut h);
+        assert!(cmark::stats().2 >= 1 + 2 * W as u64);
+    }
+
+    /// Plain object: a slot is overwritten; the old value lives on in a "register".
+    #[test]
+    fn store_into_an_old_object() {
+        for j in [0, W - 1] {
+            every_k(0, false, &mut |h, p, kids| {
+                put(p, j, kids[(j + 1) % W]);
+                h.roots.push(kids[j]);
+            });
+        }
+    }
+
+    /// Hide in a new object: the loaded reference moves to a cell born after t0.
+    #[test]
+    fn store_then_hide_in_a_new_object() {
+        every_k(0, false, &mut |h, p, kids| {
+            let n = super::young(TOTAL, false);
+            init(n, 0, kids[W - 1]);
+            put(p, W - 1, 0);
+            h.roots.push(n);
+        });
+    }
+
+    /// Array growth: a new cell, the source range logged, the copy, the owner slot swapped.
+    #[test]
+    fn grow_to_a_new_cell() {
+        every_k(0, false, &mut |_, p, kids| {
+            let (a, n) = (kids[0], super::young(TOTAL + 64, false));
+            log_range(a, 0, W);
+            init(n, 0, get(a, 0));
+            unsafe { *(slot(a, 0) as *mut usize) = 0 };
+            put(p, 0, n);
+        });
+    }
+
+    /// Truncate: the dropped range is logged first; a dropped element lives on in a register.
+    #[test]
+    fn truncate_logs_the_dropped_range() {
+        every_k(0, false, &mut |h, p, kids| {
+            log_range(p, W / 2, W - W / 2);
+            for i in W / 2..W {
+                unsafe { *(slot(p, i) as *mut usize) = 0 };
+            }
+            h.roots.push(kids[W - 1]);
+        });
+    }
+
+    /// Delete with a left shift inside the cell: the moved range is logged first.
+    #[test]
+    fn delete_shifts_left_after_logging() {
+        every_k(0, false, &mut |_, p, _| {
+            log_range(p, 0, W);
+            for i in 0..W - 1 {
+                unsafe { *(slot(p, i) as *mut usize) = read(p, i + 1) };
+            }
+            unsafe { *(slot(p, W - 1) as *mut usize) = 0 };
+        });
+    }
+
+    /// Promotion while the cycle runs: the promoted cell is born marked.
+    #[test]
+    fn promote_during_the_cycle() {
+        every_k(0, true, &mut |h, _, _| {
+            collect_young(h);
+        });
+    }
+
+    /// Old birth while the cycle runs: born marked, and what it names is kept by the log.
+    #[test]
+    fn old_birth_during_the_cycle() {
+        every_k(0, false, &mut |h, p, kids| {
+            let n = born_old(TOTAL, false);
+            init(n, 0, kids[W - 1]);
+            put(p, W - 1, 0);
+            h.roots.push(n);
+        });
+    }
+
+    /// Map/Set shape: header -> store cell -> entries; a rehash swaps in a new old store.
+    #[test]
+    fn rehash_to_a_new_store() {
+        every_k(0, false, &mut |_, p, kids| {
+            let (old_store, n) = (kids[1], born_old(TOTAL, false));
+            log_range(old_store, 0, W);
+            init(n, 3, get(old_store, 0));
+            put(p, 1, n);
+        });
+    }
+
+    /// The log chunk is flushed by the termination test: one word logged after the stack is empty.
+    #[test]
+    fn a_word_logged_at_the_end_is_marked() {
+        cycle(
+            0,
+            0,
+            &mut |h, _, kids| {
+                let g = get(kids[0], 0);
+                put(kids[0], 0, 0);
+                h.roots.push(g);
+            },
+            false,
+        );
+    }
+
+    // The sabotage words: each makes the equality check fail.
+    #[test]
+    #[should_panic(expected = "missed by the marker")]
+    fn sabotage_nostart_is_caught() {
+        cycle(0, SAB_NOSTART, &mut |_, _, _| {}, false);
+    }
+    #[test]
+    #[should_panic(expected = "missed by the marker")]
+    fn sabotage_noyoungsnap_is_caught() {
+        cycle(0, SAB_NOYOUNGSNAP, &mut |_, _, _| {}, true);
+    }
+    #[test]
+    #[should_panic(expected = "missed by the marker")]
+    fn sabotage_nobornmark_is_caught_by_a_promotion() {
+        cycle(0, SAB_NOBORNMARK, &mut |h, _, _| collect_young(h), true);
+    }
+    #[test]
+    #[should_panic(expected = "missed by the marker")]
+    fn sabotage_nobornmark_is_caught_by_an_old_birth() {
+        cycle(
+            0,
+            SAB_NOBORNMARK,
+            &mut |h, _, _| h.roots.push(born_old(TOTAL, false)),
+            false,
+        );
+    }
+    #[test]
+    #[should_panic(expected = "missed by the marker")]
+    fn sabotage_earlyend_is_caught() {
+        // Nothing is scanned yet; a slot is cleared: its old word is in the
+        // unflushed chunk only, and the marker later reads the cleared slot.
+        cycle(
+            0,
+            SAB_EARLYEND,
+            &mut |h, _, kids| {
+                let g = get(kids[0], 0);
+                put(kids[0], 0, 0);
+                h.roots.push(g);
+            },
+            false,
+        );
+    }
+    /// M2: a word shaped like a reference to a slot that holds no old cell.
+    #[test]
+    #[should_panic(expected = "fmark on a cell that is not old")]
+    fn sabotage_novalidate_is_caught() {
+        cycle(0, SAB_NOVALIDATE, &mut |_, _, _| {}, false);
+    }
+    /// The same fixture with validation on: the stale word is dropped.
+    #[test]
+    fn a_stale_word_is_not_followed() {
+        cycle(0, 0, &mut |_, _, _| {}, false);
+    }
+}

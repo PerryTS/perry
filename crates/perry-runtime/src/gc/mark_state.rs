@@ -34,7 +34,12 @@ unsafe fn arena_bits(header: *const GcHeader) -> Option<crate::arena::MarkBits> 
 #[inline(always)]
 pub(crate) unsafe fn is_marked(header: *const GcHeader) -> bool {
     if (*header).gc_flags & GC_FLAG_ARENA != 0 {
-        return crate::pheap::test_mark(header as *mut u8);
+        let marked = crate::pheap::test_mark(header as *mut u8);
+        // cmark, the start rule: a root scan of the starting young collection met an old cell.
+        if marked && crate::pheap::cmark::starting_anywhere() {
+            crate::pheap::cmark::start_edge(header as usize, true);
+        }
+        return marked;
     }
     (*header).gc_flags & GC_FLAG_MARKED != 0
 }
@@ -47,6 +52,9 @@ pub(crate) unsafe fn flags(header: *const GcHeader) -> u8 {
         return flags;
     }
     if crate::pheap::test_mark(header as *mut u8) {
+        if crate::pheap::cmark::starting_anywhere() {
+            crate::pheap::cmark::start_edge(header as usize, true);
+        }
         flags | GC_FLAG_MARKED
     } else {
         flags & !GC_FLAG_MARKED
@@ -66,7 +74,11 @@ pub(crate) unsafe fn set_marked(header: *mut GcHeader) -> bool {
         if crate::pheap::collection_off() {
             crate::pheap::collector_only("mark_state::set_marked");
         }
-        return !crate::pheap::set_mark(header as *mut u8).was_set;
+        let was_set = crate::pheap::set_mark(header as *mut u8).was_set;
+        if was_set && crate::pheap::cmark::starting_anywhere() {
+            crate::pheap::cmark::start_edge(header as usize, true);
+        }
+        return !was_set;
     }
     let flags = (*header).gc_flags;
     (*header).gc_flags = flags | GC_FLAG_MARKED;

@@ -52,6 +52,8 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
     if crate::pheap::verify_enabled() {
         verify_marks_after_trace();
     }
+    // cmark: the equality check, on the exact marks, before a pin is marked or a cell freed.
+    crate::pheap::cmark::check_after_trace();
     keep_unmarked_pins();
     let mut dead_objects = 0u64;
     crate::pheap::for_each_dead_finalizable(&mut |cell| unsafe {
@@ -417,4 +419,18 @@ fn verify_marks_after_trace() {
         );
         std::process::abort();
     }
+}
+
+/// cmark: open (close) this thread's SATB log for a full marking cycle.
+pub(crate) fn cmark_log_open(on: bool) {
+    if on {
+        super::barrier::satb::satb_arm();
+    } else {
+        super::barrier::satb::satb_disarm();
+    }
+}
+
+/// cmark: hand the local log chunk to the marker (the termination test).
+pub(crate) fn cmark_log_flush() {
+    super::barrier::satb::satb_drain();
 }

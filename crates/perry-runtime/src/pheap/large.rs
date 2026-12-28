@@ -15,6 +15,8 @@ pub const L_BORN: u8 = 4;
 pub const L_FINALIZE: u8 = 8;
 /// The run's cell was pinned (see `page::F_PINNED`).
 pub const L_PINNED: u8 = 16;
+/// The full marker's bit (`cmark`; 32 is `poison::L_ZOMBIE`). Set with `fetch_or`.
+pub const L_FMARK: u8 = 64;
 
 #[inline]
 pub fn run_pages(run: usize) -> usize {
@@ -58,6 +60,11 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
         *run_state(run) = s;
         // A finalize cell without a header yet reads as not allocated.
         *((run + LARGE_HDR) as *mut u64) = 0;
+    }
+    if old {
+        super::cmark::born_large(h, run);
+    } else if h.cm.phase == super::cmark::Phase::Marking && h.mode == super::Mode::Idle {
+        super::cmark::slice(h, n * PAGE);
     }
     (run + LARGE_HDR) as *mut u8
 }

@@ -92,6 +92,11 @@ impl Region {
     pub fn kind(self, p: usize) -> u8 {
         unsafe { *((self.0 + OFF_KIND + p) as *const u8) }
     }
+    /// The kind byte of page `p`, for the full marker's atomic read.
+    #[inline]
+    pub fn kind_ptr(self, p: usize) -> *mut u8 {
+        (self.0 + OFF_KIND + p) as *mut u8
+    }
     #[inline]
     pub fn set_kind(self, p: usize, k: u8) {
         unsafe { *((self.0 + OFF_KIND + p) as *mut u8) = k }

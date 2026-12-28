@@ -53,6 +53,7 @@ fn mark_large(run: usize, header: *mut u8) -> Marked {
             if aged && h.mode == Mode::Young {
                 h.old_bytes += run_pages(run) * PAGE;
                 h.outcome.promoted_cells += 1;
+                super::cmark::born_large(h, run);
                 h.outcome.large_promoted_bytes += run_pages(run) * PAGE;
             }
         }
@@ -82,6 +83,7 @@ fn mark_small(pg: Page, i: usize, header: *mut u8) -> Marked {
             if aged && h.mode == Mode::Young {
                 h.old_bytes += pg.cell_words() * 8;
                 h.outcome.promoted_cells += 1;
+                super::cmark::born_small(h, pg, i);
             }
         }
         Marked { was_set, aged }
@@ -112,6 +114,8 @@ pub struct EdgeFacts {
     heap: *mut Heap,
     /// [`super::collection_off`].
     pub collection_off: bool,
+    /// cmark, the start rule: this young collection starts a full cycle.
+    pub cm_start: bool,
 }
 
 impl EdgeFacts {
@@ -121,6 +125,7 @@ impl EdgeFacts {
             probe: crate::arena::PagedProbe::read(),
             heap: heap(),
             collection_off: super::collection_off(),
+            cm_start: heap().cm.starting,
         }
     }
 
@@ -201,6 +206,7 @@ impl Start {
                         if aged && (*h).mode == Mode::Young {
                             (*h).old_bytes += pg.cell_words() * 8;
                             (*h).outcome.promoted_cells += 1;
+                            super::cmark::born_small(&*h, pg, slot);
                         }
                     }
                 }
@@ -350,6 +356,9 @@ pub fn begin_young() {
     h.old_at_begin = h.old_bytes;
     h.remset_max = h.remset_max.max(h.remset.len());
     retire_all();
+    if heap().cm.on {
+        super::cmark::at_begin_young(heap());
+    }
     heap().mode = Mode::Young;
 }
 
@@ -365,6 +374,7 @@ pub fn begin_full() {
     remset::clear_all();
     let h = heap();
     h.read_env();
+    super::cmark::close(h);
     h.mode = Mode::Full;
     for s in h.regions.iter() {
         let r = Region(s.base);
@@ -435,9 +445,9 @@ pub fn finish_young() {
             pages_freed += run_pages(run);
             h.free_run(run, run_pages(run));
         } else if s & L_AGE != 0 {
-            unsafe { *sp = (s & (L_FINALIZE | L_PINNED)) | L_MARK | L_AGE };
+            unsafe { *sp = (s & (L_FINALIZE | L_PINNED | super::large::L_FMARK)) | L_MARK | L_AGE };
         } else {
-            unsafe { *sp = (s & (L_FINALIZE | L_PINNED)) | L_AGE };
+            unsafe { *sp = (s & (L_FINALIZE | L_PINNED | super::large::L_FMARK)) | L_AGE };
             h.young_large.push(run);
             new_live_bytes += run_pages(run) * PAGE;
             large_new_bytes += run_pages(run) * PAGE;
@@ -526,6 +536,7 @@ pub fn finish_young() {
     h.youngs += 1;
     h.young_bytes = 0;
     h.mode = Mode::Idle;
+    super::cmark::at_finish_young(h);
 }
 
 /// Full collection: a reached large run is old; false for an unreached one.
@@ -535,7 +546,7 @@ fn keep_large(run: usize, old: &mut usize) -> bool {
     if s & L_MARK == 0 {
         return false;
     }
-    unsafe { *sp = (s & (L_FINALIZE | L_PINNED)) | L_MARK | L_AGE };
+    unsafe { *sp = (s & (L_FINALIZE | L_PINNED | super::large::L_FMARK)) | L_MARK | L_AGE };
     if s & super::large::L_BORN != 0 {
         // Born during this collection (or reached: then it has the flag already).
         let c = (run + LARGE_HDR) as *mut u8;
@@ -804,6 +815,11 @@ pub fn for_each_dead_finalizable(f: &mut dyn FnMut(*mut u8)) {
 /// when it was not marked. True when it is a cell that is still young after
 /// a young collection.
 fn reach(value: usize, work: &mut Vec<usize>) -> bool {
+    reach_from(value, work, false)
+}
+
+/// [`reach`]; `root`: `value` is a root word (cmark, the start rule).
+fn reach_from(value: usize, work: &mut Vec<usize>, root: bool) -> bool {
     if !contains(value) {
         return false;
     }
@@ -814,6 +830,8 @@ fn reach(value: usize, work: &mut Vec<usize>) -> bool {
     let m = set_mark(value as *mut u8);
     if !m.was_set {
         work.push(value);
+    } else if m.aged && heap().cm.starting {
+        super::cmark::start_edge(value, root);
     }
     !m.aged
 }
@@ -823,7 +841,7 @@ pub fn collect_young(host: &mut dyn Host) {
     begin_young();
     let mut work: Vec<usize> = Vec::new();
     host.roots(Kind::Young, &mut |v| {
-        reach(v, &mut work);
+        reach_from(v, &mut work, true);
     });
     for_each_remembered(&mut |parent, lo, hi| {
         host.trace(parent, lo, hi, &mut |slot, v| {
@@ -870,6 +888,7 @@ pub fn collect_full(host: &mut dyn Host) {
     if check {
         verify(When::AfterTrace, Some(host));
     }
+    super::cmark::check_after_trace();
     for_each_dead_finalizable(&mut |c| host.finalize(c));
     finish_full();
     if check {

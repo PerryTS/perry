@@ -113,6 +113,16 @@ impl Page {
     pub fn born(self, w: usize) -> *mut u64 {
         (self.0 + 8 + 8 * (2 * self.geom().bw as usize + w)) as *mut u64
     }
+    /// The full marker's row (`cmark`), an atomic view: written with
+    /// `fetch_or` by the marker and by the program (old births, promotions).
+    #[inline]
+    pub fn fmark(self, w: usize) -> &'static std::sync::atomic::AtomicU64 {
+        unsafe {
+            std::sync::atomic::AtomicU64::from_ptr(
+                (self.0 + 8 + 8 * (3 * self.geom().bw as usize + w)) as *mut u64,
+            )
+        }
+    }
     /// Slot holding `addr`. `addr` must lie at or after the first cell.
     #[inline]
     pub fn slot_of(self, addr: usize) -> usize {
