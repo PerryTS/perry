@@ -182,6 +182,10 @@ pub(crate) struct NodeDb {
     /// database (and its statements) until it returns.
     pub(crate) in_authorizer: bool,
 }
+/// Its drop deletes sessions and closes the connection.
+impl perry_runtime::native_payload::Payload for NodeDb {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Foreign;
+}
 
 impl Drop for NodeDb {
     fn drop(&mut self) {

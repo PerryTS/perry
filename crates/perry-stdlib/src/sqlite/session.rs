@@ -43,6 +43,10 @@ pub(crate) struct NodeSession {
     cell: Rc<SessionCell>,
     serial: OpenSerial,
 }
+/// Its drop deletes the session on the shared connection.
+impl perry_runtime::native_payload::Payload for NodeSession {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Foreign;
+}
 
 impl Drop for NodeSession {
     fn drop(&mut self) {

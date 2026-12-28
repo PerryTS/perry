@@ -68,7 +68,14 @@ fn js_gc_collect_body() {
     super::instruments::note_full_collect_us(start.elapsed().as_micros() as u64);
     // gc() is a declared precise safepoint and stays synchronous: the native
     // releases its collection queued run now, after it, outside it.
-    while crate::native_handle::drain_deferred_releases() {}
+    // Foreign releases only when no no-collect region or root lock is open
+    // above this call (R-RELEASE-FREE); otherwise they stay owed.
+    if super::safepoint::foreign_release_point_is_free() {
+        while crate::native_handle::drain_deferred_releases() {}
+    } else {
+        while crate::native_handle::drain_leaf_releases() {}
+        super::safepoint::drain_leaf_releases_and_rearm();
+    }
     crate::snap_census::explicit_gc_done();
 }
 

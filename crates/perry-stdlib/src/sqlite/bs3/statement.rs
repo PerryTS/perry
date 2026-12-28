@@ -173,6 +173,10 @@ struct Statement {
     raw: bool,
     safe: bool,
 }
+/// Its drop finalizes a statement of the shared connection.
+impl perry_runtime::native_payload::Payload for Statement {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Foreign;
+}
 impl Drop for Statement {
     fn drop(&mut self) {
         if self.live.get() {

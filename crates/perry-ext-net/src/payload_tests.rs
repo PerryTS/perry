@@ -18,6 +18,10 @@ impl Drop for CodecProbe {
         CODEC_DROPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
+/// Bytes.
+impl perry_ffi::native_stream::Payload for CodecProbe {
+    const RELEASE: perry_ffi::native_stream::ReleaseKind = perry_ffi::native_stream::ReleaseKind::Leaf;
+}
 static CODEC_VTABLE: perry_ffi::native_stream::PayloadVTable =
     perry_ffi::native_stream::payload_vtable::<CodecProbe>(None);
 static CODEC: perry_ffi::native_payload::PayloadFamily =

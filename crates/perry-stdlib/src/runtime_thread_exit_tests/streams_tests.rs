@@ -177,6 +177,7 @@ mod zlib_payloads {
         perry_runtime::native_payload::PayloadVTable {
             drop: drop_watched,
             stream: None,
+            release: perry_runtime::native_payload::ReleaseKind::Foreign,
         };
     unsafe extern "C" {
         fn js_nm_install_zlib();

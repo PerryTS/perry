@@ -71,10 +71,12 @@ pub use policy::*;
 /// Scan targets: the runtime's own service points for work owed to the precise
 /// safepoint. See `gc/policy/safepoint.rs`.
 pub(crate) use policy::{external_birth_point, runtime_loop_safepoint};
+pub(crate) use policy::{compiled_allocation_point, foreign_release_point_is_free};
 pub(crate) use policy::{gc_boundary_safepoint_poll, gc_runtime_safepoint_poll};
 #[cfg(test)]
 pub(crate) use policy::{
-    test_allocation_slow_path, test_owe_full_to_safepoint, test_sabotage_scan_service,
+    test_allocation_slow_path, test_compiled_allocation_slow_path, test_owe_full_to_safepoint,
+    test_sabotage_release_kind, test_sabotage_scan_service,
     test_safepoint_owed,
 };
 mod progress;

@@ -15,6 +15,10 @@ use super::protocol::{self, Conn, Effect};
 use super::{Outbound, PoolKey, SUBSYSTEM};
 use crate::{ClientRequestHandle, PendingHttpEvent, push_event};
 
+/// A pooled client connection and its exchange.
+impl perry_ffi::native_stream::Payload for Conn {
+    const RELEASE: perry_ffi::native_stream::ReleaseKind = perry_ffi::native_stream::ReleaseKind::Foreign;
+}
 static PARSER_VTABLE: perry_ffi::native_stream::PayloadVTable =
     perry_ffi::native_stream::payload_vtable::<Conn>(None);
 static PARSER: PayloadFamily = PayloadFamily::new::<Conn>(

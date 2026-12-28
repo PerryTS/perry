@@ -138,7 +138,7 @@ pub fn define_birth_properties(value: f64, properties: &[BirthProperty<'_>]) {
 
 /// Allocate the payload and its exact own descriptors in one unpublished birth.
 /// The values can include fresh closures, so they are never replayed from a memo.
-pub fn alloc_with_descriptors<T: 'static>(
+pub fn alloc_with_descriptors<T: Payload>(
     family: &'static NativePayloadFamily,
     payload: T,
     external_bytes: usize,

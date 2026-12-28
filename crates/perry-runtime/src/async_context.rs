@@ -134,6 +134,10 @@ struct AsyncLocalStorageTokenInner {
 pub struct AsyncLocalStoragePayload {
     token: Arc<AsyncLocalStorageTokenInner>,
 }
+/// One `Arc` of an atomic counter: the drop is a reference count.
+impl crate::native_payload::Payload for AsyncLocalStoragePayload {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
+}
 
 impl Default for AsyncLocalStoragePayload {
     fn default() -> Self {

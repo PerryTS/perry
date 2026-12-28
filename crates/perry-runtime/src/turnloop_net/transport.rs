@@ -296,6 +296,10 @@ pub struct TransportPayload<E> {
     pub core: TransportCore,
     pub ext: E,
 }
+/// A transport: a descriptor, TLS state and the driver's records.
+impl<E: 'static> crate::native_payload::Payload for TransportPayload<E> {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 
 /// An accepted connection in flight to the sink (`NetCompletion::conn`).
 pub(super) struct AcceptSlot {

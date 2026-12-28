@@ -6,6 +6,10 @@ use perry_ffi::{
     JsThis, JsValue, RawClosureHeader, TransientRootScope, native_payload as payload, native_stream,
 };
 
+/// Its drop updates the shared activity count.
+impl perry_ffi::native_stream::Payload for HttpServer {
+    const RELEASE: perry_ffi::native_stream::ReleaseKind = perry_ffi::native_stream::ReleaseKind::Foreign;
+}
 static VTABLE: native_stream::PayloadVTable = native_stream::payload_vtable::<HttpServer>(None);
 static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<HttpServer>(
     perry_ffi::native_class_ids::HTTP_SERVER_STATE,

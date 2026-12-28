@@ -25,6 +25,10 @@ pub(super) struct Db {
     pub iterators: u32,
     pub verbose: bool,
 }
+/// Its drop closes the connection.
+impl perry_runtime::native_payload::Payload for Db {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Foreign;
+}
 impl Db {
     fn close(&mut self) {
         if self.live.replace(false) {

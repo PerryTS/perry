@@ -189,12 +189,14 @@ pub(in crate::gc) use safepoint::{
     SafepointOnlyContract, safepoint_only_contract_from_value, test_safepoint_moving_minor_with,
 };
 pub(crate) use safepoint::{
-    arm_precise_safepoint, external_birth_point, gc_safepoint_moving_minor,
+    arm_precise_safepoint, compiled_allocation_point, external_birth_point,
+    foreign_release_point_is_free, gc_safepoint_moving_minor,
     gc_safepoint_moving_minor_nothing_due, runtime_loop_safepoint, set_safepoint_pending,
 };
 #[cfg(test)]
 pub(crate) use safepoint::{
-    test_allocation_slow_path, test_owe_full_to_safepoint, test_sabotage_scan_service,
+    test_allocation_slow_path, test_compiled_allocation_slow_path, test_owe_full_to_safepoint,
+    test_sabotage_release_kind, test_sabotage_scan_service,
     test_safepoint_owed,
 };
 

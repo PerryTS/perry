@@ -286,6 +286,10 @@ pub(super) struct ReadableStreamData {
     /// be `undefined`).
     has_pending_error: bool,
 }
+/// Its drop tells a native producer the stream died.
+impl perry_runtime::native_payload::Payload for ReadableStreamData {
+    const RELEASE: perry_runtime::native_payload::ReleaseKind = perry_runtime::native_payload::ReleaseKind::Foreign;
+}
 
 /// READER slot sentinels (numbers, never objects): a tee holds the lock, or a
 /// body consumer does.

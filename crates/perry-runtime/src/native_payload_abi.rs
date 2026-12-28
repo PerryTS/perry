@@ -508,6 +508,7 @@ mod tests {
     static VTABLE: crate::native_payload::PayloadVTable = crate::native_payload::PayloadVTable {
         drop: drop_bytes,
         stream: None,
+        release: crate::native_payload::ReleaseKind::Foreign,
     };
     /// Once a family adopted its prototype, the realm slot names it: the
     /// constructor is not resolved by module/export name again (a module

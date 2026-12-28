@@ -643,6 +643,7 @@ mod tests {
     static VTABLE: np::PayloadVTable = np::PayloadVTable {
         drop: drop_bytes,
         stream: None,
+        release: np::ReleaseKind::Foreign,
     };
     fn family() -> PerryPayloadFamily {
         PerryPayloadFamily {

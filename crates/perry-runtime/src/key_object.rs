@@ -18,6 +18,10 @@ pub struct AsymmetricKey {
     /// 0 a private key of a type that Perry cannot use.
     pub asym_type: u8,
 }
+/// Zeroizes and frees its own text.
+impl crate::native_payload::Payload for AsymmetricKey {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
+}
 
 /// Without the text: a debug print can end up in a log.
 impl std::fmt::Debug for AsymmetricKey {
@@ -30,6 +34,10 @@ impl std::fmt::Debug for AsymmetricKey {
 #[derive(Clone)]
 pub struct SecretKey {
     pub bytes: Zeroizing<Vec<u8>>,
+}
+/// Zeroizes and frees its own bytes.
+impl crate::native_payload::Payload for SecretKey {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
 }
 
 /// The public message can carry a key without exposing its material.

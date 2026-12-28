@@ -27,6 +27,7 @@ struct Resource {
 static VTABLE: crate::native_payload::PayloadVTable = crate::native_payload::PayloadVTable {
     drop: drop_resource,
     stream: None,
+    release: crate::native_payload::ReleaseKind::Foreign,
 };
 unsafe extern "C" fn drop_resource(resource: *mut c_void, _: *mut c_void) {
     let resource = Box::from_raw(resource.cast::<Resource>());

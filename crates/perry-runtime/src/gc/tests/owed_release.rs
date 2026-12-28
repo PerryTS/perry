@@ -188,6 +188,10 @@ per_test_global! {
 }
 
 struct Probe;
+/// A fixture whose drop reports to shared counters.
+impl crate::native_payload::Payload for Probe {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Foreign;
+}
 
 impl Drop for Probe {
     fn drop(&mut self) {

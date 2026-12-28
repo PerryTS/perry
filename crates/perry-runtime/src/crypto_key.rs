@@ -26,6 +26,10 @@ pub struct CryptoKey {
     pub bytes: Zeroizing<Vec<u8>>,
     pub meta: CryptoKeyMeta,
 }
+/// Zeroizes and frees its own bytes.
+impl crate::native_payload::Payload for CryptoKey {
+    const RELEASE: crate::native_payload::ReleaseKind = crate::native_payload::ReleaseKind::Leaf;
+}
 
 /// Without the bytes: a debug print can end up in a log.
 impl std::fmt::Debug for CryptoKey {

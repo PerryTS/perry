@@ -5,6 +5,7 @@ const TYPE_ID: u64 = 0xe7e9_42a1_6ea2_04b6;
 static VTABLE: crate::native_payload::PayloadVTable = crate::native_payload::PayloadVTable {
     drop: drop_context,
     stream: None,
+    release: crate::native_payload::ReleaseKind::Foreign,
 };
 
 pub(super) struct Context {

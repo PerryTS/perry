@@ -140,7 +140,7 @@ unsafe fn getter_pair(getter: f64) -> *mut crate::ArrayHeader {
 /// # Safety
 /// The carrier is the inaccessible result of owned_layout for this family,
 /// with exactly N frozen fields. It is never exposed or modified.
-pub unsafe fn alloc_owned<T: 'static, const N: usize>(
+pub unsafe fn alloc_owned<T: Payload, const N: usize>(
     family: &'static NativePayloadFamily,
     payload: T,
     bytes: usize,
