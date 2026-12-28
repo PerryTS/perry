@@ -431,9 +431,15 @@ impl Model {
         }
         // Rule C1 (`ta_length_getter`): the getter's Number, and no own field
         // until one may exist (`ta_len_open`).
-        if matches!(key, Key::Named(a) if self.atoms[a as usize] == "length")
-            && self.ta_length_getter(t)
-        {
+        let ta_len = matches!(key, Key::Named(a) if self.atoms[a as usize] == "length")
+            && self.typed_array_elements(t);
+        // Rule R-TALEN-CHAIN: the stage this read is answered at, filed so
+        // that a later stage answers it again (`settle_ta_len_chain`).
+        let ta_stage = if ta_len { self.ta_len_stage(t) } else { 0 };
+        if ta_len {
+            self.ta_len_read(origin, t, dst, ta_stage);
+        }
+        if ta_len && ta_stage == 0 {
             self.len_u32_into(dst);
             let g = self.ta_len_gate(t);
             self.edge(g, dst);
@@ -537,6 +543,10 @@ impl Model {
                     && !realm
                     && !first
                     && !ctor_proto
+                    // Rule R-TALEN-CHAIN: a typed array on another chain
+                    // than its birth one finds `length` only where that
+                    // chain holds one.
+                    && ta_stage < 2
                     && builtins::locked_chain_defines(self, t, a)
                     && self.null_end_read(t, a, dst)
             }

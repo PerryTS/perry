@@ -566,6 +566,7 @@ mod ta_birth_prim;
 mod ta_elements;
 mod ta_key_miss;
 mod ta_kind_read;
+mod ta_len_chain;
 mod ta_member;
 mod ta_owner_attached;
 mod ta_protos;

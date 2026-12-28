@@ -2896,6 +2896,17 @@ pub struct Model {
     /// holds, and whether it has taken the own `length` field
     /// (`Model::ta_len_open`, once an own `length` may exist).
     pub ta_len_gates: FxHashMap<Tok, (NodeId, bool)>,
+    /// Rule R-TALEN-CHAIN: the `length` reads of typed arrays (receiver,
+    /// typed array, target, region) with the stage they were answered at
+    /// (`Model::ta_len_stage`); a read whose typed array reached a later
+    /// stage is answered again when the worklist empties
+    /// (`settle_ta_len_chain`).
+    pub ta_len_reads: Vec<(Tok, Tok, NodeId, Option<NodeId>, u8)>,
+    pub ta_len_seen: crate::pts::FxHashSet<(Tok, Tok, NodeId)>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=talenchain`): a `length`
+    /// read rule C1 answered is not answered again, and another prototype
+    /// from the new target does not end rule C1.
+    pub ta_len_chain_sabotage: bool,
     /// A delete or definition through TOP can invalidate own keys only on escaped
     /// objects.
     pub top_reshaped_keys: crate::pts::FxHashSet<Atom>,

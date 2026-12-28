@@ -53,6 +53,75 @@ impl Model {
                 .get("length")
                 .is_some_and(|a| self.reshaped_keys.contains(a))
             && !self.ta_len_gates.get(&t).is_some_and(|g| g.1)
+            && (self.ta_len_chain_sabotage || self.birth_proto_kept(t))
+    }
+
+    /// Rule R-TALEN-CHAIN (ECMA-262 10.1.8.1 OrdinaryGet steps 2-3: an
+    /// absent own property continues at [[GetPrototypeOf]]; 23.2.3.21: the
+    /// `length` getter lives on `%TypedArray%.prototype` only; 10.1.14
+    /// GetPrototypeFromConstructor: a typed array is born with the new
+    /// target's `prototype`). How a `length` read of typed array `t` is
+    /// answered: 0 by the getter (rule C1), 1 as an ordinary [[Get]] on the
+    /// chain `t` was born with, 2 as an ordinary [[Get]] on another chain
+    /// (the given chain's `length`, `undefined` at a chain end without
+    /// one). The stage only grows during a solve.
+    pub(crate) fn ta_len_stage(&self, t: Tok) -> u8 {
+        if self.ta_length_getter(t) {
+            0
+        } else if self.ta_len_chain_sabotage || self.birth_proto_kept(t) {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// Files the `length` read of typed array `t` answered at `stage`, so
+    /// that a later stage answers it again (`settle_ta_len_chain`).
+    pub(crate) fn ta_len_read(&mut self, origin: Tok, t: Tok, dst: NodeId, stage: u8) {
+        if stage < 2 && !self.ta_len_chain_sabotage && self.ta_len_seen.insert((origin, t, dst)) {
+            self.ta_len_reads
+                .push((origin, t, dst, self.load_region, stage));
+        }
+    }
+
+    /// Once the worklist is empty: every filed `length` read whose typed
+    /// array reached a later stage (a HARD mark, an escape, a reshaped
+    /// `length`, a prototype that is not the birth one) is answered again
+    /// as the ordinary [[Get]] of that stage, in its own region. Whatever
+    /// the order in which the read and the event were applied, the read
+    /// ends with the same answer. True when that made new work.
+    pub(crate) fn settle_ta_len_chain(&mut self) -> bool {
+        if self.ta_len_reads.is_empty() || self.ta_len_chain_sabotage {
+            return false;
+        }
+        let reads = std::mem::take(&mut self.ta_len_reads);
+        let mut stages: crate::pts::FxHashMap<Tok, u8> = Default::default();
+        let mut kept = Vec::with_capacity(reads.len());
+        let mut again = Vec::new();
+        for (origin, t, dst, region, stage) in reads {
+            let now = match stages.get(&t) {
+                Some(&s) => s,
+                None => {
+                    let s = self.ta_len_stage(t);
+                    stages.insert(t, s);
+                    s
+                }
+            };
+            if now > stage {
+                again.push((origin, t, dst, region));
+            }
+            if now < 2 {
+                kept.push((origin, t, dst, region, now));
+            }
+        }
+        self.ta_len_reads = kept;
+        let a = self.atom("length");
+        for (origin, t, dst, region) in again {
+            let outer = std::mem::replace(&mut self.load_region, region);
+            self.load_from(origin, t, Key::Named(a), dst);
+            self.load_region = outer;
+        }
+        !self.wl.is_empty()
     }
 
     /// The node the `length` loads of `t` read under rule C1
