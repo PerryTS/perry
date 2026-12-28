@@ -596,16 +596,17 @@ fn empty_literal_builders_start_with_an_ordinary_shape() {
 }
 
 /// `{ k: 1, ...x, <key>: <last> }`.
-fn spread_ir(key: &str, last: Expr) -> String {
+fn spread(key: &str, last: Expr) -> Stmt {
     let parts = vec![
         ObjectPart::Define("k".into(), Expr::Integer(1)),
         ObjectPart::Spread(Expr::LocalGet(X)),
         ObjectPart::Define(key.into(), last),
     ];
-    init_ir(
-        "spread_around.ts",
-        vec![let_any(R, "r", Expr::ObjectSpread { parts })],
-    )
+    let_any(R, "r", Expr::ObjectSpread { parts })
+}
+
+fn spread_ir(key: &str, last: Expr) -> String {
+    init_ir("spread_around.ts", vec![spread(key, last)])
 }
 
 /// The value after the spread collects: its store owes the barrier. The census
@@ -636,6 +637,26 @@ fn a_spread_copies_with_the_keys_around_it_and_keeps_no_state() {
         constant.is_none_or(|line| line.contains(" constant ")),
         "{ir}"
     );
+}
+
+/// An image that can be unloaded names no keys by an address of its own.
+#[test]
+fn a_spread_in_an_unloadable_image_defines_its_keys_by_name() {
+    let mut module = Module::new("spread_unloadable.ts");
+    module.init = vec![
+        let_any(X, "x", Expr::Undefined),
+        spread("m", Expr::Integer(2)),
+    ];
+    for (unloadable, defined) in [(false, 0), (true, 2)] {
+        let mut options = super::class_field_barrier_tests::ir_opts();
+        options.unloadable_image = unloadable;
+        let ir = compile_module(&module, options).expect("module compiles");
+        let ir = String::from_utf8(ir).expect("LLVM IR is UTF-8");
+        let calls = ir.matches("call double @js_object_literal_define(").count();
+        assert_eq!(calls, defined, "{ir}");
+        let unnamed = ir.contains("_spread = private constant { ptr, i64 } { ptr null,");
+        assert_eq!(unnamed, unloadable, "{ir}");
+    }
 }
 
 /// A copy takes 65,535 bytes of names, `k`, the terminators and the key after

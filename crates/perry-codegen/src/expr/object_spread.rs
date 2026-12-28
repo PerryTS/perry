@@ -34,6 +34,18 @@ const MAX_KEYS: usize = 8;
 /// The most bytes of names a copy takes, their terminators included: the
 /// literal's counts have 16 bits for them.
 const MAX_NAME_BYTES: usize = u16::MAX as usize;
+
+/// The most bytes of names a copy takes in this image. The runtime knows the
+/// keys of a copy by the address of their constant, which another image can
+/// take over once this one is unloaded: there every key is defined by name.
+fn max_name_bytes(ctx: &FnCtx<'_>) -> usize {
+    if ctx.strings.image_literals() {
+        MAX_NAME_BYTES
+    } else {
+        0
+    }
+}
+
 /// A source is an object of the ordinary kind without a mark that its layout
 /// does not show: its header word under this mask is the kind alone.
 const KIND_MASK: u64 = 0xff
@@ -76,11 +88,12 @@ fn leading_keys(parts: &[ObjectPart], bytes: usize) -> Vec<(&str, &Expr)> {
 
 pub(crate) fn lower_object_spread(ctx: &mut FnCtx<'_>, parts: &[ObjectPart]) -> Result<String> {
     let defined = |parts: &[ObjectPart]| parts.iter().filter(|part| part.defines_key()).count();
-    let before = leading_keys(parts, MAX_NAME_BYTES);
+    let bytes = max_name_bytes(ctx);
+    let before = leading_keys(parts, bytes);
     let (initial, slots, around, done) = match parts.get(before.len()) {
         Some(ObjectPart::Spread(source)) => {
             let done = before.len() + 1;
-            let around = around(before, &parts[done..], defined);
+            let around = around(before, &parts[done..], bytes, defined);
             let mut operands: Vec<&Expr> = around.before.iter().map(|(_, value)| *value).collect();
             operands.push(source);
             let (object, slots) = rooting::with_operands_rooted(ctx, &operands, |ctx, values| {
@@ -120,7 +133,7 @@ pub(crate) fn lower_object_spread(ctx: &mut FnCtx<'_>, parts: &[ObjectPart]) -> 
                         define_computed(ctx, object, key, value)?
                     }
                     ObjectPart::Spread(source) => {
-                        let around = self::around(Vec::new(), &parts[at..], defined);
+                        let around = self::around(Vec::new(), &parts[at..], bytes, defined);
                         let source = lower_expr(ctx, source)?;
                         let prefix = object.read(ctx);
                         let (next, slots) = emit_copy(ctx, Some(&prefix), &[], &source, &around);
@@ -139,9 +152,10 @@ pub(crate) fn lower_object_spread(ctx: &mut FnCtx<'_>, parts: &[ObjectPart]) -> 
 fn around<'a>(
     before: Vec<(&'a str, &'a Expr)>,
     rest: &'a [ObjectPart],
+    bytes: usize,
     defined: impl Fn(&[ObjectPart]) -> usize,
 ) -> Around<'a> {
-    let after = leading_keys(rest, MAX_NAME_BYTES - name_bytes(&before));
+    let after = leading_keys(rest, bytes - name_bytes(&before));
     let room = defined(&rest[after.len()..]);
     Around {
         before,
