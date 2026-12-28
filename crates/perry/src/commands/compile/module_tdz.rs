@@ -10,22 +10,53 @@
 //! outside every component sees no other module's code before its body ends.
 //! A module with an edge this compile does not see the other end of (an
 //! interpreted or unresolved target) keeps what lowering gave it.
+//!
+//! The walk already asks for each module it finishes ([`is_outside_cycles`]):
+//! a check of a module's binding keeps the inliner from copying the function
+//! into an importer. What the walk cannot tell yet is settled by [`apply`],
+//! on the whole graph.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use perry_hir::lower::module_tdz;
-use perry_hir::{Export, ModuleKind};
+use perry_hir::{Export, Module, ModuleKind};
 
 use super::CompilationContext;
 
 pub(super) fn apply(ctx: &mut CompilationContext) {
     let edges: HashMap<PathBuf, Option<Vec<PathBuf>>> = ctx
         .native_modules
-        .keys()
-        .map(|path| (path.clone(), load_edges(ctx, path)))
+        .iter()
+        .map(|(path, module)| {
+            let targets = load_edges(ctx, path, module)
+                .filter(|targets| targets.iter().all(|t| ctx.native_modules.contains_key(t)));
+            (path.clone(), targets)
+        })
         .collect();
     relax(&mut ctx.native_modules, &edges);
+}
+
+/// Whether a module that is about to finish, with these load edges, is
+/// outside every cycle: every module it loads, directly or through others, is
+/// finished. In a cycle one of them loads this module, which is not.
+pub(super) fn is_outside_cycles(ctx: &CompilationContext, edges: &Option<Vec<PathBuf>>) -> bool {
+    let Some(mut work) = edges.clone() else {
+        return false;
+    };
+    let mut seen = HashSet::new();
+    while let Some(path) = work.pop() {
+        if seen.contains(&path) {
+            continue;
+        }
+        let finished = ctx.native_modules.get(&path);
+        let Some(targets) = finished.and_then(|module| load_edges(ctx, &path, module)) else {
+            return false;
+        };
+        work.extend(targets);
+        seen.insert(path);
+    }
+    true
 }
 
 /// `edges`: each module's load edges, `None` when some lead outside what
@@ -64,22 +95,22 @@ fn relax(modules: &mut perry_hir::ModuleMap, edges: &HashMap<PathBuf, Option<Vec
     }
 }
 
-/// Every module `path` can evaluate, or `None` when one of its edges leads
-/// outside the compiled modules (that module's own edges are unknown).
-fn load_edges(ctx: &CompilationContext, path: &PathBuf) -> Option<Vec<PathBuf>> {
-    let module = ctx.native_modules.get(path)?;
+/// Every module that `module`, at `path`, can evaluate, or `None` when one of
+/// its edges leads to no module this compile could see.
+pub(super) fn load_edges(
+    ctx: &CompilationContext,
+    path: &Path,
+    module: &Module,
+) -> Option<Vec<PathBuf>> {
     let mut targets = Vec::new();
     for import in &module.imports {
         if import.type_only || import.runtime_erased || import.is_native {
             continue;
         }
-        let target = PathBuf::from(import.resolved_path.as_ref()?);
-        if import.module_kind != ModuleKind::NativeCompiled
-            || !ctx.native_modules.contains_key(&target)
-        {
+        if import.module_kind != ModuleKind::NativeCompiled {
             return None;
         }
-        targets.push(target);
+        targets.push(PathBuf::from(import.resolved_path.as_ref()?));
     }
     for export in &module.exports {
         let (Export::ReExport { source, .. }
@@ -89,9 +120,6 @@ fn load_edges(ctx: &CompilationContext, path: &PathBuf) -> Option<Vec<PathBuf>> 
             continue;
         };
         let (target, _) = super::resolve::resolve_import_with_context(source, path, ctx)?;
-        if !ctx.native_modules.contains_key(&target) {
-            return None;
-        }
         targets.push(target);
     }
     Some(targets)
