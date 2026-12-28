@@ -516,14 +516,12 @@ pub(super) unsafe fn dispatch_primitive(
                 args.len(),
             ));
         }
-        return Some(
-            crate::object::builtin_proto::call_unknown_collection_method(
-                receiver,
-                method_name.as_bytes(),
-                &refreshed_args(),
-                key.callee_text,
-            ),
-        );
+        return Some(crate::object::builtin_proto::get_and_call_member(
+            receiver,
+            method_name.as_bytes(),
+            &refreshed_args(),
+            key.callee_text,
+        ));
     }
 
     // #340/#341: a timer handle is an ordinary object linked to `Timeout.prototype` /

@@ -71,14 +71,12 @@ pub(super) unsafe fn call_collection_member(
     if !is_map && !crate::set::is_registered_set(addr) {
         return None;
     }
-    Some(
-        crate::object::builtin_proto::call_unknown_collection_method(
-            object,
-            member_name(is_map, method_name).as_bytes(),
-            &args(),
-            key.callee_text,
-        ),
-    )
+    Some(crate::object::builtin_proto::get_and_call_member(
+        object,
+        member_name(is_map, method_name).as_bytes(),
+        &args(),
+        key.callee_text,
+    ))
 }
 
 type Dispatch = unsafe fn(&[crate::gc::RuntimeHandle], f64, &str) -> Option<f64>;
@@ -125,14 +123,12 @@ unsafe fn dispatch_map_set_installed(
             backing,
             super::super::map_set_subclass::CollectionBacking::Map(_)
         );
-        return Some(
-            crate::object::builtin_proto::call_unknown_collection_method(
-                object,
-                member_name(is_map, method_name).as_bytes(),
-                &crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles),
-                std::ptr::null(),
-            ),
-        );
+        return Some(crate::object::builtin_proto::get_and_call_member(
+            object,
+            member_name(is_map, method_name).as_bytes(),
+            &crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles),
+            std::ptr::null(),
+        ));
     }
     None
 }
