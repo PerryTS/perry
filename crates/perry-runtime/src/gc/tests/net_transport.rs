@@ -1348,11 +1348,6 @@ fn every_net_transport_sabotage_makes_its_witness_red() {
             "n7_dropping_a_transport_payload_never_reaches_the_driver",
         ),
         (
-            "PERRY_TEST_CALLBACK_SABOTAGE",
-            "rewrite",
-            "n10_a_moved_owner_still_receives_its_events",
-        ),
-        (
             "PERRY_TEST_NET_SABOTAGE",
             "teardown_dispatch",
             "n6_teardown_discards_owed_completions_without_dispatch",

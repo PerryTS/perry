@@ -83,6 +83,10 @@ impl Window {
             root
         });
         let names = names();
+        let before: Vec<(Option<crate::pheap::Gen>, bool)> = names
+            .iter()
+            .map(|&name| (cell_generation(name), is_marked(name)))
+            .collect();
         let mut state = GcCycleState::new_full(GcTriggerSnapshot {
             kind: GcTriggerKind::Manual,
             steps_before: Some(GcStepSnapshot::current()),
@@ -103,8 +107,9 @@ impl Window {
         );
         for &name in &names {
             assert!(
-                !crate::arena::pointer_in_nursery(name) && !is_marked(name),
-                "premise: the name is old and white"
+                matches!(cell_generation(name), Some(crate::pheap::Gen::Old)) && !is_marked(name),
+                "premise: the name is old and white (generation, marked) before the cycle {before:?}, marked now {}",
+                is_marked(name)
             );
         }
         let window = Self {
