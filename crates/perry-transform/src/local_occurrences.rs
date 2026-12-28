@@ -335,7 +335,7 @@ pub(crate) fn count_list_occurrences(stmts: &[Stmt]) -> Counts {
 /// Two lists can declare one local. The copies of a closure that the inliner
 /// leaves do, and each reads only its own declaration. A declaration nested in
 /// the list of another, or one without a value, is a `var` again: a use may
-/// read what the other one stored.
+/// read what the other one stored. So may a use before the declaration.
 pub(crate) fn locals_used_outside_their_list(module: &Module) -> HashSet<LocalId> {
     let mut counter = Counter::new(false);
     counter.lists = Some(DeclaringLists::default());
@@ -482,6 +482,9 @@ struct DeclaringLists {
     /// The locals of every list so far, and whether each declaration of one
     /// gives it a value.
     declared: HashMap<LocalId, bool>,
+    /// The locals of an earlier list that the innermost list declares again
+    /// further on.
+    again: HashSet<LocalId>,
     outside: HashSet<LocalId>,
 }
 
@@ -498,6 +501,8 @@ impl DeclaringLists {
             let nested = !self.open.insert(*id);
             if nested || earlier.is_some_and(|earlier| !(earlier && *has_value)) {
                 self.outside.insert(*id);
+            } else if earlier.is_some() {
+                self.again.insert(*id);
             }
             !nested
         });
@@ -574,7 +579,7 @@ impl Counter {
 
     fn occurs(&mut self, id: LocalId) {
         if let Some(lists) = &mut self.lists
-            && !lists.open.contains(&id)
+            && (!lists.open.contains(&id) || lists.again.contains(&id))
         {
             lists.outside.insert(id);
         }
@@ -647,7 +652,6 @@ fn count_stmts(stmts: &[Stmt], c: &mut Counter) {
 fn count_stmt(stmt: &Stmt, c: &mut Counter) {
     match stmt {
         Stmt::Let { id, init, .. } => {
-            c.any(*id);
             c.declare(*id);
             // A second `let` of the same id (a rebuilt frame) with any other
             // initializer, or none, takes the local out.
@@ -666,6 +670,10 @@ fn count_stmt(stmt: &Stmt, c: &mut Counter) {
             if let Some(e) = init {
                 count_expr(e, c);
             }
+            if let Some(lists) = &mut c.lists {
+                lists.again.remove(id);
+            }
+            c.any(*id);
         }
         Stmt::Expr(e) | Stmt::Throw(e) => count_expr(e, c),
         Stmt::Return(e, _) => {
@@ -902,6 +910,8 @@ mod tests {
         let copy = || branch(vec![declare(1), read(1)]);
         assert!(outside(vec![copy(), copy()]).is_empty());
         assert_eq!(outside(vec![copy(), copy(), read(1)]), [1]);
+        let early = branch(vec![read(1), declare(1)]);
+        assert_eq!(outside(vec![copy(), early]), [1]);
         let mut again = declare(1);
         if let Stmt::Let { init, .. } = &mut again {
             *init = None;

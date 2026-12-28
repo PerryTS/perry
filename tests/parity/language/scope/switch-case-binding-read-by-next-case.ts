@@ -58,7 +58,9 @@ run("copied after a closure", copiedAfterClosure);
 function varArrow(op: number, out: any[]): void { if (op === 0) { var v = (x: number): number => x + 1; out.push(v(4)); } out.push(v! === undefined ? "none" : v(5)); }
 function varCopied(op: number, out: any[]): void { if (op === 0) { var got = collect(3); for (let j = 0; j < got.length; j++) out.push(got[j]); } out.push(got! === undefined ? "none" : got.length); }
 function forHead(op: number, out: any[]): void { for (const limits = [{ n: 2 + op }]; out.length < limits[0].n; ) out.push(limits[0].n); }
+function varAgain(op: number, out: any[]): void { switch (op) { case 0: var f = (x: number): number => x + 1; out.push(f(0)); case 1: out.push(f! === undefined ? "none" : f(1)); var f = (x: number): number => x + 5; out.push(f(0)); } }
 run("var, arrow", varArrow);
+run("var, declared again", varAgain);
 run("var, copied", varCopied);
 run("head of a for", forHead);
 
