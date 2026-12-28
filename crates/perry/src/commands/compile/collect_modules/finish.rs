@@ -80,6 +80,11 @@ pub(crate) fn collect_module_finish(
                 MAX_CROSS_MODULE_INLINE_PRIOR_MODULES
             );
         }
+        // A function that checks a binding of its module cannot be copied into
+        // an importer: the checks no importer needs go first.
+        if enable_cross_module_inline && ctx.view.is_outside_cycles(&canonical, &hir_module) {
+            perry_hir::lower::module_tdz::apply_outside_cycles(&mut hir_module);
+        }
         // The candidates are asked for as the inliner looks them up.
         //
         // Cross-module anon-shape classes. Names are content-addressed
