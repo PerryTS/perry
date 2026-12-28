@@ -167,6 +167,14 @@ fn fresh_non_regex(module: &Module, expr: &Expr) -> bool {
     }
 }
 
+/// The global binding of an error constructor (`const E = TypeError`): calling
+/// it makes an Error and compiles nothing.
+fn error_constructor(expr: &Expr) -> bool {
+    matches!(expr, Expr::PropertyGet { object, property, .. }
+        if matches!(object.as_ref(), Expr::GlobalGet(_))
+            && perry_hir::is_error_builtin_name(property))
+}
+
 /// A Proxy whose `get` cannot answer with a RegExp's members: a fresh
 /// target and a literal handler without `get` or `getPrototypeOf` traps.
 fn closed_proxy(module: &Module, target: &Expr, handler: &Expr) -> bool {
@@ -246,6 +254,8 @@ fn closed_callable(cx: &Cx, callee: &Expr) -> bool {
         | Expr::PropertyGet { .. } => true,
         Expr::IndexGet { index, .. } => !open_key(index),
         Expr::LocalGet(id) => cx.closed_locals.contains(id),
+        // `(0, ns.f)(x)`, a transpiled call of an import.
+        Expr::Sequence(items) => items.last().is_some_and(|f| closed_callable(cx, f)),
         // A fresh object may define its own `bind`.
         Expr::Call { callee, .. } => {
             matches!(callee.as_ref(), Expr::PropertyGet { object, property, .. }
@@ -364,6 +374,7 @@ fn local_facts(module: &Module) -> LocalFacts {
             }
             let closed = init.as_ref().is_none_or(|init| {
                 fresh_non_regex(module, init)
+                    || error_constructor(init)
                     || matches!(init, Expr::ProxyNew { target, handler }
                         if closed_proxy(module, target, handler))
             });
@@ -613,6 +624,9 @@ fn expression(cx: &Cx, expr: &Expr) -> bool {
         Expr::ProxyNew { target, handler } if !closed_proxy(module, target, handler) => {
             return true
         }
+        // The mark of a transpiled CommonJS module: no protocol method reads it.
+        Expr::ObjectDefineProperty(_, key, _)
+            if matches!(key.as_ref(), Expr::String(key) if key == "__esModule") => {}
         Expr::ObjectGetPrototypeOf(_)
         | Expr::ReflectGetPrototypeOf(_)
         | Expr::ObjectSetPrototypeOf(_, _)
@@ -781,6 +795,9 @@ mod tests {
             r"const r: any = /a/; const C = r[process.argv[2]]; console.log(C('\\p{L}', 'u').test('é'));",
             r"function make(C: any) { return new C('\\p{L}', 'u'); } const r: any = /a/; console.log(make(r[process.argv[2]]).test('é'));",
             r"let f: any = () => 1; f = (/a/ as any)[process.argv[2]]; console.log(f('\\p{L}', 'u'));",
+            r"const r: any = /a/; console.log((0, r[process.argv[2]])('\\p{L}', 'u'));",
+            r"let E: any = TypeError; E = (/a/ as any)[process.argv[2]]; console.log(new E('\\p{L}', 'u'));",
+            r"const o: any = { source: '\\p{L}' }; Object.defineProperty(o, '__esModule', { value: /\p{L}/u });",
             r"const p = new Proxy(/a/, { get(t: any, k: any) { return k === 'source' ? '\\p{L}' : t[k]; } }); 'x'.split(p as any);",
             r"const o = { __proto__: /a/, source: '\\p{L}', flags: 'u' }; 'x'.split(o as any);",
             r"const o: any = { source: '\\p{L}', flags: 'u' }; o.__proto__ = /a/; 'x'.split(o);",
@@ -861,6 +878,9 @@ mod tests {
             r"class C { *[Symbol.iterator]() { yield 1; } } console.log([...new C()]);",
             r"const handlers: any = { a: () => 1 }; console.log(handlers['a'](), Object.assign({}, { b: 2 }));",
             r"const fns = [(x: number) => x]; console.log(fns[0](1));",
+            r"const ns = { f: (s: string) => s }; console.log((0, ns.f)('x'));",
+            r"const E = Error; const T = TypeError; console.log(new T('x').message, E('y').message);",
+            r"const o: any = {}; Object.defineProperty(o, '__esModule', { value: true }); console.log(o.__esModule);",
         ] {
             assert!(!detect_for_source(source).uses_regex_unicode, "{source}");
         }

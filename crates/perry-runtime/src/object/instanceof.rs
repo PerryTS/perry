@@ -308,9 +308,6 @@ fn ordinary_has_instance_prototype_walk_rooted(
     value: &crate::gc::RuntimeHandle<'_>,
     type_ref: &crate::gc::RuntimeHandle<'_>,
 ) -> bool {
-    unsafe extern "C" {
-        fn js_object_get_prototype_of(obj_value: f64) -> f64;
-    }
     // OrdinaryHasInstance(C, O) step 3 (ECMA-262 7.3.21): "If Type(O) is not
     // Object, return false." A primitive left operand is never `instanceof`
     // anything, so guard it here BEFORE the `js_object_get_prototype_of(value)`
@@ -332,23 +329,8 @@ fn ordinary_has_instance_prototype_walk_rooted(
     // earlier fast paths: a dynamic `1.5 instanceof Number` / `instanceof
     // Object` reached this walk, ToObject-wrapped the number and matched.
     let scope = crate::gc::RuntimeHandleScope::new();
-    {
-        // These tag/header predicates are Leaf. One current operand read
-        // covers this region; refresh the handle after any later [[Get]].
-        let current = value.get_nanbox_f64();
-        let jv = crate::value::JSValue::from_bits(current.to_bits());
-        if jv.is_null()
-            || jv.is_undefined()
-            || jv.is_bool()
-            || jv.is_any_string()
-            || jv.is_bigint()
-            // A runtime-internal word is no object and no address.
-            || current.to_bits() & crate::value::TAG_MASK == crate::value::INTERNAL_WORD_TAG
-            || (jv.is_number() && value_addr(current) == 0)
-            || unsafe { crate::symbol::js_is_symbol(current) != 0 }
-        {
-            return false;
-        }
+    if is_primitive_operand(value.get_nanbox_f64()) {
+        return false;
     }
     // P = type_ref.prototype (the constructor's `.prototype` data property).
     let proto = unsafe {
@@ -375,6 +357,46 @@ fn ordinary_has_instance_prototype_walk_rooted(
         // TypeError" (the left operand is an object here, step 3 above).
         throw_non_object_prototype(target.get_nanbox_f64());
     }
+    prototype_chain_has(value, &target)
+}
+
+/// Whether `value` is a primitive, or a runtime-internal word: neither has a
+/// prototype chain to walk. Reads tags and one header; nothing collects.
+fn is_primitive_operand(value: f64) -> bool {
+    let jv = crate::value::JSValue::from_bits(value.to_bits());
+    jv.is_null()
+        || jv.is_undefined()
+        || jv.is_bool()
+        || jv.is_any_string()
+        || jv.is_bigint()
+        || value.to_bits() & crate::value::TAG_MASK == crate::value::INTERNAL_WORD_TAG
+        || (jv.is_number() && value_addr(value) == 0)
+        || unsafe { crate::symbol::js_is_symbol(value) != 0 }
+}
+
+/// `Object.prototype.isPrototypeOf` (ECMA-262 20.1.3.3): whether `prototype`
+/// is a link of `value`'s `[[Prototype]]` chain. A Proxy on the chain runs its
+/// `getPrototypeOf` trap.
+pub(crate) fn js_object_is_prototype_of_value(prototype: f64, value: f64) -> bool {
+    if is_primitive_operand(value) || is_primitive_operand(prototype) {
+        return false;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let prototype = scope.root_nanbox_f64(prototype);
+    let value = scope.root_nanbox_f64(value);
+    prototype_chain_has(&value, &prototype)
+}
+
+/// Whether the object `target` is a link of the object `value`'s
+/// `[[Prototype]]` chain, `value` itself excluded.
+fn prototype_chain_has(
+    value: &crate::gc::RuntimeHandle<'_>,
+    target: &crate::gc::RuntimeHandle<'_>,
+) -> bool {
+    unsafe extern "C" {
+        fn js_object_get_prototype_of(obj_value: f64) -> f64;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
     // A live shape's terminal link is already the complete chain. Read the
     // actual RHS prototype first, then compare DEFAULT against the realm's
     // immutable Object.prototype; NULL has no links. Physical/class links

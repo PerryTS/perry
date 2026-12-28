@@ -28,7 +28,8 @@ can reach the compiler:
   value is not a fresh primitive, function, object or array; the legacy
   `__lookupGetter__`, `__lookupSetter__`, `__defineGetter__` and
   `__defineSetter__`; property (re)definition, `Reflect.set`, `Reflect.apply`
-  and `Reflect.construct`;
+  and `Reflect.construct`. The definition of a literal `__esModule` key, which
+  every transpiled CommonJS module holds, is no producer;
 - any `Symbol.split`, `Symbol.match`, `Symbol.matchAll`, `Symbol.replace` or
   `Symbol.search` value other than a literal key of a member definition or
   assignment, and a `super` read or call of `match`, `search`, `matchAll`,
@@ -47,7 +48,9 @@ enters closure bodies, which the generic expression walker does not.
 
 A call, construction, `call`, `apply` or `bind` through a binding,
 parameter or call result also retains the tables, unless every definition of
-that local is a fresh function, object, primitive or closed Proxy. So does a
+that local is a fresh function, object, primitive, closed Proxy or a global
+error constructor (`const E = TypeError`). A sequence callee
+(`(0, ns.f)(x)`) counts by its last operand. So does a
 run-time-key read, or a local holding one, stored in an object or array
 literal, a property write or a class field initializer, or returned by a
 getter: the value may be a
