@@ -1288,17 +1288,11 @@ pub(crate) fn lower_record_next(
 ) -> Result<(String, String)> {
     let protocol_idx = ctx.new_block("record.next.protocol");
     let guard = ctx.new_block("record.next.guard");
-    let bounds = ctx.new_block("record.next.bounds");
-    let unloadable = ctx.new_block("record.next.unloadable");
-    let load = ctx.new_block("record.next.load");
     let exhausted = ctx.new_block("record.next.exhausted");
     let cold = ctx.new_cold_block("record.next.cold");
     let merge = ctx.new_block("record.next.merge");
     let pl = ctx.block_label(protocol_idx);
     let gl = ctx.block_label(guard);
-    let bl = ctx.block_label(bounds);
-    let ul = ctx.block_label(unloadable);
-    let ll = ctx.block_label(load);
     let el = ctx.block_label(exhausted);
     let cl = ctx.block_label(cold);
     let ml = ctx.block_label(merge);
@@ -1308,77 +1302,23 @@ pub(crate) fn lower_record_next(
     ctx.current_block = guard;
     let bits = ctx.block().bitcast_double_to_i64(array);
     let handle = ctx.block().and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
-    let word = emit_array_guard_word(ctx.block(), &handle);
-    let safe = emit_array_guard_word_ok(ctx.block(), &word, &handle);
-    // A hole can be canonicalized inline only on a pristine default chain.
-    // A custom receiver prototype is independent of the global protector.
-    let reserved = ctx.block().lshr(I32, &word, "16");
-    let reserved = ctx.block().trunc(I32, &reserved, crate::types::I16);
-    let clear =
-        crate::expr::array_proto_guard::emit_array_default_prototype_chain(ctx.block(), &reserved);
-    let safe = ctx.block().and(I1, &safe, &clear);
-    ctx.block().cond_br(&safe, &bl, &cl);
-    ctx.current_block = bounds;
-    let i = ctx.block().fptoui(DOUBLE, index, I32);
-    let ptr = ctx.block().inttoptr(I64, &handle);
-    let len = ctx.block().load(I32, &ptr);
-    let ready = ctx.block().icmp_ult(I32, &i, &len);
-    // Below the logical length but at or past the backing store (a pre-sized
-    // `new Array(n)` above the dense limit): not exhausted, and not loadable
-    // raw. The cold dispatcher steps it as a hole.
-    let capacity_ptr = ctx.block().gep(I8, &ptr, &[(I64, "4")]);
-    let capacity = ctx.block().load(I32, &capacity_ptr);
-    let backed = ctx.block().icmp_ult(I32, &i, &capacity);
-    let loadable = ctx.block().and(I1, &ready, &backed);
-    ctx.block().cond_br(&loadable, &ll, &ul);
-    ctx.current_block = unloadable;
-    ctx.block().cond_br(&ready, &cl, &el);
-    ctx.current_block = load;
-    let elem_value = lower_trusted_plain_array_index_get(ctx, &handle, &i);
-    let unpaired = crate::collection_record::is_unpaired(ctx, record.mode);
-    let absent = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
-    let fast_value = if record.view == 1 {
-        ctx.block().store_volatile(DOUBLE, index, &record.fields[5]);
-        ctx.block()
-            .store_volatile(DOUBLE, &elem_value, &record.fields[2]);
-        if unpaired {
-            absent.clone()
-        } else {
-            crate::array_record_stack::dispatch(ctx, record, "8")
-        }
-    } else {
-        elem_value
-    };
+    let fast_value = lower_live_element(ctx, &handle, index, &el, &cl);
     let fp = ctx.block().label.clone();
     ctx.block().br(&ml);
     ctx.current_block = exhausted;
+    let absent = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
     let ep = ctx.block().label.clone();
     ctx.block().br(&ml);
     ctx.current_block = cold;
     ctx.block().store(DOUBLE, index, &record.fields[2]);
-    let cold_base: u32 = if record.view == 1 && unpaired { 7 } else { 6 };
-    let cold_op = (cold_base | (u32::from(record.view) << 4)).to_string();
-    let done = ctx.block().call(
-        DOUBLE,
-        "js_array_record_stack_dispatch",
-        &[(crate::types::PTR, &record.base), (I32, &cold_op)],
-    );
+    let done = crate::array_record_stack::dispatch(ctx, record, "6");
     let bits = ctx.block().bitcast_double_to_i64(&done);
     let cold_ready = ctx
         .block()
         .icmp_eq(I64, &bits, crate::nanbox::TAG_FALSE_I64);
-    let v = ctx.block().load_volatile(DOUBLE, &record.fields[5]);
-    let cold_value = if record.view == 1
-        && let Some(has_pair) = crate::collection_record::unpaired_has_pair(ctx, record.mode)
-    {
-        let kept = ctx.block().select(I1, &has_pair, DOUBLE, &v, &absent);
-        ctx.block().store_volatile(DOUBLE, &kept, &record.fields[5]);
-        ctx.block().select(I1, &has_pair, DOUBLE, &absent, &v)
-    } else {
-        ctx.block()
-            .store_volatile(DOUBLE, &absent, &record.fields[5]);
-        v
-    };
+    let cold_value = ctx.block().load_volatile(DOUBLE, &record.fields[5]);
+    ctx.block()
+        .store_volatile(DOUBLE, &absent, &record.fields[5]);
     let cp = ctx.block().label.clone();
     ctx.block().br(&ml);
     ctx.current_block = merge;
@@ -1392,6 +1332,51 @@ pub(crate) fn lower_record_next(
     let value = ctx.block().phi(DOUBLE, &values);
     let ready = ctx.block().phi(I1, &readies);
     Ok((value, ready))
+}
+
+/// The element at `index` of the array at `handle`, below its live length.
+/// Leaves for `exhausted` at or past that length, and for `cold` when only the
+/// runtime can read the element.
+pub(crate) fn lower_live_element(
+    ctx: &mut FnCtx<'_>,
+    handle: &str,
+    index: &str,
+    exhausted: &str,
+    cold: &str,
+) -> String {
+    let bounds = ctx.new_block("record.next.bounds");
+    let unloadable = ctx.new_block("record.next.unloadable");
+    let load = ctx.new_block("record.next.load");
+    let bl = ctx.block_label(bounds);
+    let ul = ctx.block_label(unloadable);
+    let ll = ctx.block_label(load);
+    let word = emit_array_guard_word(ctx.block(), handle);
+    let safe = emit_array_guard_word_ok(ctx.block(), &word, handle);
+    // A hole can be canonicalized inline only on a pristine default chain.
+    // A custom receiver prototype is independent of the global protector.
+    let reserved = ctx.block().lshr(I32, &word, "16");
+    let reserved = ctx.block().trunc(I32, &reserved, crate::types::I16);
+    let clear =
+        crate::expr::array_proto_guard::emit_array_default_prototype_chain(ctx.block(), &reserved);
+    let safe = ctx.block().and(I1, &safe, &clear);
+    ctx.block().cond_br(&safe, &bl, cold);
+    ctx.current_block = bounds;
+    let i = ctx.block().fptoui(DOUBLE, index, I32);
+    let ptr = ctx.block().inttoptr(I64, handle);
+    let len = ctx.block().load(I32, &ptr);
+    let ready = ctx.block().icmp_ult(I32, &i, &len);
+    // Below the logical length but at or past the backing store (a pre-sized
+    // `new Array(n)` above the dense limit): not exhausted, and not loadable
+    // raw. The cold dispatcher steps it as a hole.
+    let capacity_ptr = ctx.block().gep(I8, &ptr, &[(I64, "4")]);
+    let capacity = ctx.block().load(I32, &capacity_ptr);
+    let backed = ctx.block().icmp_ult(I32, &i, &capacity);
+    let loadable = ctx.block().and(I1, &ready, &backed);
+    ctx.block().cond_br(&loadable, &ll, &ul);
+    ctx.current_block = unloadable;
+    ctx.block().cond_br(&ready, cold, exhausted);
+    ctx.current_block = load;
+    lower_trusted_plain_array_index_get(ctx, handle, &i)
 }
 #[cfg(test)]
 mod compact_read_tests {

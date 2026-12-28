@@ -201,34 +201,53 @@ fn a_plain_collection_is_entered_and_ended_inline() {
     }
 }
 
+/// The method is called as anywhere else, and the loop steps the iterator that
+/// it returned.
 #[test]
-fn views_step_inline_without_iterator_objects() {
-    let vals = ir(
-        "export function f(m: any): any { let t = 0; for (const v of m.values()) t += v; return t; }\n",
-    );
-    assert!(has_block(&vals, "collection.map.live"), "{vals}");
-    assert!(has_block(&vals, "collection.set.live"), "{vals}");
-    assert!(!has_block(&vals, "apattern.entry"), "{vals}");
-    let entries = ir(
-        "export function f(m: any): any { let t = 0; for (const [k, v] of m.entries()) t += v; return t; }\n",
-    );
-    assert!(has_block(&entries, "collection.map.live"), "{entries}");
-    assert!(has_block(&entries, "collection.set.live"), "{entries}");
-    assert!(has_block(&entries, "apattern.entry"), "{entries}");
-}
-
-/// The indexed head binds `a[i]`. The value of an `entries()` loop is the pair
-/// of the index and the element, so its array arm steps through the record.
-#[test]
-fn an_entries_loop_has_no_indexed_head() {
-    for head in ["e", "[i, v]", "[, v]", "[i, v = 1]"] {
-        for source in ["a.entries()", "[1, 2, 3].entries()"] {
-            let f = ir(&format!(
-                "export function f(a: any): any {{ let t = 0; for (const {head} of {source}) t += 1; return t; }}\n"
-            ));
-            assert!(!has_block(&f, "record.indexed"), "{head} of {source}: {f}");
+fn a_view_is_called_and_its_iterator_steps_inline() {
+    for (method, runtime) in [
+        ("keys", "@js_array_keys_iter_obj("),
+        ("values", "@js_array_values_iter_obj("),
+        ("entries", "@js_array_entries_iter_obj("),
+    ] {
+        let head = if method == "entries" { "[k, v]" } else { "k" };
+        let f = ir(&format!(
+            "export function f(m: any): any {{ let t = 0; for (const {head} of m.{method}()) t += k; return t; }}\n"
+        ));
+        assert!(f.contains(runtime), "{method}: {f}");
+        assert!(!has_block(&f, "collection.entry.cell"), "{method}: {f}");
+        for block in ["view.step", "collection.map.live", "collection.set.live"] {
+            assert!(has_block(&f, block), "{method} {block}: {f}");
+        }
+        let takes_pairs = method == "entries";
+        for block in ["view.array", "apattern.entry"] {
+            assert_eq!(has_block(&f, block), takes_pairs, "{method} {block}: {f}");
+        }
+        for block in blocks(&f, "view.step") {
+            assert!(
+                !block.iter().any(|i| may_collect(i)),
+                "{method}: {block:#?}"
+            );
         }
     }
+}
+
+/// Only the runtime makes the pair that the program sees.
+#[test]
+fn an_entries_loop_that_needs_the_pair_steps_in_the_runtime() {
+    let f = ir(
+        "export function f(m: any): any { let t = 0; for (const e of m.entries()) t += e.length; return t; }\n",
+    );
+    assert!(!has_block(&f, "view.step") && dispatches(&f, 6), "{f}");
+}
+
+/// A program's own `values()` may return an array, which keeps its indexed head.
+#[test]
+fn a_loop_over_a_call_keeps_the_indexed_head() {
+    let f = ir(
+        "export function f(bag: any): any { let t = 0; for (const v of bag.values()) t += v; return t; }\n",
+    );
+    assert!(has_block(&f, "record.indexed"), "{f}");
 }
 
 /// The LP64 offsets the runtime pins with `offset_of!(<header>, <field>) == N`.

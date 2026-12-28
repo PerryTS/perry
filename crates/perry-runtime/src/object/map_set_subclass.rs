@@ -316,39 +316,21 @@ pub(crate) fn subclass_backing_for_default_iteration(value: f64) -> Option<Colle
     subclass_backing_of(value)
 }
 
-/// `value`, when it is a genuine `Map` or `Set` registered with the runtime.
-fn genuine_collection(value: f64) -> Option<CollectionBacking> {
-    let header = crate::value::addr_class::pointer_value_header(value.to_bits())?;
-    let raw = (value.to_bits() & POINTER_MASK) as usize;
-    match header.obj_type {
-        crate::gc::GC_TYPE_MAP if crate::map::is_registered_map(raw) => {
-            Some(CollectionBacking::Map(raw as *mut MapHeader))
-        }
-        crate::gc::GC_TYPE_SET if crate::set::is_registered_set(raw) => {
-            Some(CollectionBacking::Set(raw as *mut SetHeader))
-        }
-        _ => None,
-    }
-}
-
 /// `value`, when it is a genuine `Map` or `Set` whose `@@iterator` is the
 /// intrinsic one (no own `@@iterator`, no recorded prototype).
 pub(crate) fn default_iteration_collection(value: f64) -> Option<CollectionBacking> {
-    genuine_collection(value).filter(|&collection| collection_reads_intrinsic_iterator(collection))
-}
-
-/// `value`, when it is a genuine `Map` or `Set` with no own key and no
-/// recorded prototype, so its `entries` / `keys` / `values` methods are the
-/// intrinsic ones.
-pub(crate) fn plain_collection_for_view(value: f64) -> Option<CollectionBacking> {
-    let collection = genuine_collection(value)?;
-    let (raw, obj_type) = match collection {
-        CollectionBacking::Map(map) => (map as usize, crate::gc::GC_TYPE_MAP),
-        CollectionBacking::Set(set) => (set as usize, crate::gc::GC_TYPE_SET),
+    let header = crate::value::addr_class::pointer_value_header(value.to_bits())?;
+    let raw = (value.to_bits() & POINTER_MASK) as usize;
+    let collection = match header.obj_type {
+        crate::gc::GC_TYPE_MAP if crate::map::is_registered_map(raw) => {
+            CollectionBacking::Map(raw as *mut MapHeader)
+        }
+        crate::gc::GC_TYPE_SET if crate::set::is_registered_set(raw) => {
+            CollectionBacking::Set(raw as *mut SetHeader)
+        }
+        _ => return None,
     };
-    // SAFETY: `genuine_collection` verified a registered live cell of `obj_type`.
-    let plain = unsafe { !super::cell_meta::builtin_cell_has_own_key_or_proto(raw, obj_type) };
-    plain.then_some(collection)
+    collection_reads_intrinsic_iterator(collection).then_some(collection)
 }
 
 /// `super()` for a `class X extends Map | Set`. `kind`: 0 = Map, 1 = Set.

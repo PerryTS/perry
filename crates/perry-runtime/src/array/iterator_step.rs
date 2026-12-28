@@ -285,66 +285,66 @@ pub unsafe extern "C-unwind" fn js_array_record_enter_counted(
 crate::cteval!(pure);
 /// Admission and protocol acquisition share the receiver/owner facts. The
 /// caller publishes all six words before entry; only a refused proof reenters.
-/// `counted` bit 0 requests packed-f64 admission; bits 1..3 encode the view
-/// (0 = default, 1 = entries, 2 = keys, 3 = values).
+/// `flags` holds the `perry_abi::RECORD_ENTER_*` bits. Bit 0 of the verdict is
+/// the iterator protocol, bit 1 the packed-f64 admission, and the bits above
+/// [`perry_abi::RECORD_ITERATOR_KIND_SHIFT`] the kind of a built-in iterator.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_stack_enter(
     record: *mut super::iterator_stack_record::ArrayStackRecord,
     iterator_writable: u32,
-    counted: u32,
+    flags: u32,
 ) -> i32 {
     let value = std::ptr::read_volatile(std::ptr::addr_of!((*record).payload));
-    let view = (counted >> 1) & 3;
-    if view != 0 {
-        if let Some(collection) = crate::object::map_set_subclass::plain_collection_for_view(value)
-        {
-            super::iterator_stack_record::enter_collection(record, collection);
-            return 1;
-        }
-        if view == 1
-            && (iterator_writable & super::ITERATION_NEXT_REACHABLE == 0
-                || crate::object::iterator_prototypes::array_iterator_next_is_canonical())
-            && JSValue::from_bits(value.to_bits()).is_pointer()
-        {
-            let raw = js_nanbox_get_pointer(value) as usize;
-            if let Some(header) = crate::value::addr_class::try_read_gc_header(raw) {
-                if matches!(header.obj_type, crate::gc_array_type_pat!()) {
-                    let array =
-                        crate::array::clean_arr_ptr(raw as *const crate::array::ArrayHeader);
-                    if !array.is_null() && crate::array::array_has_plain_shape_resolved(array) {
-                        // GC_STORE_AUDIT(STACK): publish the live array head into the record.
-                        std::ptr::write_volatile(
-                            std::ptr::addr_of_mut!((*record).payload),
-                            crate::value::js_nanbox_pointer(array as i64),
-                        );
-                        return 0;
-                    }
-                }
-            }
-        }
-        // Clear the record before calling the view method, which may reenter or throw.
-        super::iterator_stack_record::clear_record(record);
-        let name: &[u8] = match view {
-            1 => b"entries",
-            2 => b"keys",
-            _ => b"values",
-        };
-        let source = crate::object::js_native_call_method(
-            value,
-            name.as_ptr().cast(),
-            name.len(),
-            std::ptr::null(),
-            0,
-        );
-        return array_record_refused_protocol(source, record, None);
-    }
-    array_record_enter(
+    let verdict = array_record_enter(
         value,
         std::ptr::addr_of_mut!((*record).payload),
         iterator_writable,
-        (counted & 1) != 0,
+        flags & perry_abi::RECORD_ENTER_COUNTED != 0,
         record,
+    );
+    if verdict != 1 || flags & perry_abi::RECORD_ENTER_ITERATOR_KIND == 0 {
+        return verdict;
+    }
+    let kind = builtin_iterator_kind(
+        std::ptr::read_volatile(std::ptr::addr_of!((*record).payload)),
+        std::ptr::read_volatile(std::ptr::addr_of!((*record).next)),
+    );
+    verdict
+        | kind.map_or(0, |kind| {
+            (kind + 1) << perry_abi::RECORD_ITERATOR_KIND_SHIFT
+        })
+}
+
+/// The `perry_abi::ITERATOR_KIND_*` of `iter`, when a step of it through the
+/// captured `next` is the built-in advance over an Array, a `Map` or a `Set`
+/// and touches only the slots of the object.
+unsafe fn builtin_iterator_kind(iter: f64, next: f64) -> Option<i32> {
+    let header = crate::value::addr_class::pointer_value_header(iter.to_bits())?;
+    if crate::gc_type_is_not_object!(header.obj_type) {
+        return None;
+    }
+    let obj = js_nanbox_get_pointer(iter) as *mut ObjectHeader;
+    let slot_count = match (*obj).class_id {
+        crate::array::ARRAY_ITERATOR_CLASS_ID => perry_abi::ITERATOR_KIND_SLOT + 1,
+        crate::collection_iter_object::MAP_ITERATOR_CLASS_ID
+        | crate::collection_iter_object::SET_ITERATOR_CLASS_ID => {
+            perry_abi::ITERATOR_EPOCH_SLOT + 1
+        }
+        _ => return None,
+    };
+    if !crate::object::iterator_step_method_is_builtin(obj, next) {
+        return None;
+    }
+    let slots = crate::collection_iter_object::inline_iterator_slots(obj, slot_count as u32)?;
+    crate::value::addr_class::pointer_value_header(*slots.add(perry_abi::ITERATOR_BACKING_SLOT))?;
+    let kind = f64::from_bits(*slots.add(perry_abi::ITERATOR_KIND_SLOT)) as i32;
+    matches!(
+        kind,
+        perry_abi::ITERATOR_KIND_VALUES
+            | perry_abi::ITERATOR_KIND_KEYS
+            | perry_abi::ITERATOR_KIND_ENTRIES
     )
+    .then_some(kind)
 }
 
 #[cold]
@@ -365,18 +365,6 @@ unsafe fn array_record_refused(
             super::iterator_stack_record::enter_collection(record, collection);
             return 1;
         }
-    }
-    array_record_refused_protocol(value, record, method)
-}
-
-#[cold]
-unsafe fn array_record_refused_protocol(
-    value: f64,
-    record: *mut super::iterator_stack_record::ArrayStackRecord,
-    method: Option<super::iterator_method::IteratorMethod>,
-) -> i32 {
-    if record.is_null() {
-        return 1;
     }
     // Transfer custody before any user call: its acquisition roots the receiver,
     // and unwinding skips Rust cleanup. No allocation precedes that transfer.

@@ -1,5 +1,6 @@
-//! Inline entry, step, and end of a fused for-of record over a `Map` or `Set`
-//! (and their `.entries()`, `.keys()`, `.values()` views).
+//! Inline entry, step, and end of a fused for-of record over a `Map` or a `Set`
+//! itself. A loop over what `entries()`, `keys()` or `values()` returned steps
+//! in [`crate::view_record`].
 //!
 //! The record holds the collection; the loop's own counter is the raw cursor.
 //! What the record walks and the compaction epoch it counts from live in plain
@@ -7,10 +8,10 @@
 //! inline, and a cursor past `used` ends the loop inline; holes and compactions
 //! fall back to the record's runtime dispatcher.
 //!
-//! For pair-yielding loops (`Map` default/entries, `Set` entries) whose head
-//! only destructures the pair (`for (const [k, v] of m)`), no pair Array is
-//! allocated: the step stores key and value into the record's rooted `value`
-//! and `index` words, and `array_pattern` reads them directly.
+//! For a loop over the entries of a `Map` whose head only destructures the pair
+//! (`for (const [k, v] of m)`), no pair Array is allocated: the step stores key
+//! and value into the record's rooted `value` and `index` words, and
+//! `array_pattern` reads them directly.
 
 use anyhow::Result;
 use perry_abi::ObjectMeta;
@@ -20,13 +21,16 @@ use crate::array_record_stack::Record;
 use crate::expr::FnCtx;
 use crate::nanbox::{POINTER_MASK_I64, POINTER_TAG_TOP16_I64, TAG_FALSE_I64, TAG_HOLE_I64};
 use crate::types::{DOUBLE, I1, I8, I32, I64};
+use crate::view_record::{View, ViewSlots};
 
 /// LP64 header offsets read by inline steps (`epoch` is always `used + 4`).
-struct Layout {
+pub(crate) struct Layout {
     stem: &'static str,
     used: &'static str,
     metadata: &'static str,
     entry_shift: &'static str,
+    /// Where an entry holds its value, when that is not its key.
+    pub(crate) value_offset: Option<&'static str>,
 }
 
 const BUFFER_OFFSET: &str = "8";
@@ -35,34 +39,39 @@ const GC_TYPE_SET: &str = "12";
 /// Clears the single bit distinguishing `GC_TYPE_MAP` (8) and `GC_TYPE_SET` (12).
 const SAME_TYPE_BITS: &str = "-5";
 
-const MAP: Layout = Layout {
+pub(crate) const MAP: Layout = Layout {
     stem: "map",
     used: "32",
     metadata: "24",
     entry_shift: "4",
+    value_offset: Some("8"),
 };
-const SET: Layout = Layout {
+pub(crate) const SET: Layout = Layout {
     stem: "set",
     used: "24",
     metadata: "16",
     entry_shift: "3",
+    value_offset: None,
 };
 
 /// Plain `i32` stack slots for a fused record that may walk a collection.
 #[derive(Clone)]
 pub(crate) struct Slots {
-    kind: String,
+    pub(crate) kind: String,
     epoch: String,
+    /// `Some`: the loop's source is a call of `entries()`, `keys()` or
+    /// `values()`, and `kind` tells only an array from the protocol.
+    view: Option<ViewSlots>,
 }
 
-const KIND_ARRAY: &str = "0";
+pub(crate) const KIND_ARRAY: &str = "0";
 const KIND_MAP: &str = "1";
 const KIND_SET: &str = "2";
-const KIND_ITERATOR: &str = "3";
+pub(crate) const KIND_ITERATOR: &str = "3";
 
 impl Slots {
     /// `None` on ILP32 targets (header offsets above are LP64).
-    pub(crate) fn new(ctx: &mut FnCtx<'_>) -> Option<Self> {
+    pub(crate) fn new(ctx: &mut FnCtx<'_>, view: Option<View>) -> Option<Self> {
         if crate::codegen::helpers::ilp32_target() {
             return None;
         }
@@ -74,7 +83,16 @@ impl Slots {
         Some(Slots {
             kind: slot(),
             epoch: slot(),
+            view: view.map(|view| ViewSlots {
+                view,
+                is_builtin: slot(),
+                has_pair: slot(),
+            }),
         })
+    }
+
+    pub(crate) fn of_view(&self) -> bool {
+        self.view.is_some()
     }
 
     pub(crate) fn walks_an_iterator(&self, ctx: &mut FnCtx<'_>) -> String {
@@ -86,11 +104,19 @@ impl Slots {
 /// Active collection loop state tracked while lowering a fused `for` loop.
 pub(crate) struct CollectionLoop {
     mode: u32,
+    /// `i1`: the loop steps inline in protocol mode.
     walks: String,
-    is_map: String,
-    /// `i1`: the current collection step yields a pair (`[k, v]` or `[v, v]`).
-    has_pair: String,
+    has_pair: PairTest,
     head: Option<PairHead>,
+}
+
+/// Whether the current step left an entry in the record's words.
+#[derive(Clone)]
+enum PairTest {
+    /// `i1`: every step does, or none.
+    PerLoop(String),
+    /// The `i32` slot that each step sets.
+    PerStep(String),
 }
 
 struct PairHead {
@@ -152,15 +178,24 @@ pub(crate) fn begin(
         return Ok(ctx.collection_loop.take());
     };
     let blk = ctx.block();
-    let kind = blk.load(I32, &slots.kind);
-    let walks = blk.icmp_ne(I32, &kind, KIND_ITERATOR);
-    let is_map = blk.icmp_eq(I32, &kind, KIND_MAP);
-    let has_pair = match r.view {
-        0 => is_map.clone(),
-        1 => walks.clone(),
-        _ => "false".to_string(),
+    let (walks, has_pair) = match &slots.view {
+        Some(view) => {
+            let is_builtin = blk.load(I32, &view.is_builtin);
+            let walks = blk.icmp_ne(I32, &is_builtin, "0");
+            (walks, PairTest::PerStep(view.has_pair.clone()))
+        }
+        None => {
+            let kind = blk.load(I32, &slots.kind);
+            let walks = blk.icmp_ne(I32, &kind, KIND_ITERATOR);
+            let is_map = blk.icmp_eq(I32, &kind, KIND_MAP);
+            (walks, PairTest::PerLoop(is_map))
+        }
     };
-    let head = (r.view <= 1)
+    let yields_pairs = slots
+        .view
+        .as_ref()
+        .is_none_or(|of| of.view == View::Entries);
+    let head = yields_pairs
         .then(|| pair_source(ctx, r.value, body))
         .flatten()
         .map(|source| PairHead {
@@ -171,7 +206,6 @@ pub(crate) fn begin(
     Ok(ctx.collection_loop.replace(CollectionLoop {
         mode: r.mode,
         walks,
-        is_map,
         has_pair,
         head,
     }))
@@ -187,6 +221,9 @@ pub(crate) fn lower_entry(
     value: &str,
     enter: impl FnOnce(&mut FnCtx<'_>) -> String,
 ) -> (String, String) {
+    if let Some(view) = &slots.view {
+        return crate::view_record::lower_entry(ctx, slots, view, enter);
+    }
     let cell_idx = ctx.new_block("collection.entry.cell");
     let meta_idx = ctx.new_block("collection.entry.meta");
     let owned_idx = ctx.new_block("collection.entry.owned");
@@ -313,23 +350,6 @@ fn cell_type(ctx: &mut FnCtx<'_>, handle: &str) -> String {
     blk.load(I8, &type_ptr)
 }
 
-/// Whether the active collection loop is destructuring pairs directly.
-pub(crate) fn is_unpaired(ctx: &FnCtx<'_>, mode: u32) -> bool {
-    ctx.collection_loop
-        .as_ref()
-        .is_some_and(|of| of.mode == mode && of.head.is_some())
-}
-
-/// The `i1` `has_pair` flag when the active collection loop is destructuring
-/// pairs directly (`true` for inline collection/array walks, `false` for a
-/// generic iterator fallback).
-pub(crate) fn unpaired_has_pair(ctx: &FnCtx<'_>, mode: u32) -> Option<String> {
-    ctx.collection_loop
-        .as_ref()
-        .filter(|of| of.mode == mode && of.head.is_some())
-        .map(|of| of.has_pair.clone())
-}
-
 /// Restore the enclosing loop state after lowering a `for` loop.
 pub(crate) fn end(ctx: &mut FnCtx<'_>, outer: Option<CollectionLoop>) -> Result<()> {
     let ended = std::mem::replace(&mut ctx.collection_loop, outer);
@@ -353,11 +373,19 @@ pub(crate) fn take_entry(ctx: &mut FnCtx<'_>, source: u32) -> Option<Entry> {
     let of = ctx.collection_loop.as_mut()?;
     let head = of.head.as_mut().filter(|head| head.source == source)?;
     head.lowered = true;
+    let record = head.record.clone();
+    let is_pair = match of.has_pair.clone() {
+        PairTest::PerLoop(is_pair) => is_pair,
+        PairTest::PerStep(slot) => {
+            let has_pair = ctx.block().load(I32, &slot);
+            ctx.block().icmp_ne(I32, &has_pair, "0")
+        }
+    };
     Some(Entry {
-        is_pair: of.has_pair.clone(),
-        key_word: head.record.fields[5].clone(),
-        value_word: head.record.fields[2].clone(),
-        record: head.record.clone(),
+        is_pair,
+        key_word: record.fields[5].clone(),
+        value_word: record.fields[2].clone(),
+        record,
     })
 }
 
@@ -381,7 +409,7 @@ pub(crate) fn pair_entry(ctx: &mut FnCtx<'_>, source: u32) -> Result<()> {
     Ok(())
 }
 
-fn payload(ctx: &mut FnCtx<'_>, r: &Record) -> String {
+pub(crate) fn payload(ctx: &mut FnCtx<'_>, r: &Record) -> String {
     let blk = ctx.block();
     let payload = blk.load_volatile(DOUBLE, &r.fields[0]);
     let bits = blk.bitcast_double_to_i64(&payload);
@@ -408,13 +436,14 @@ pub(crate) fn lower_step(
         ctx.block().br(cold);
         return Ok(Vec::new());
     };
-    let (walks, is_map, has_pair, unpaired) = (
-        of.walks.clone(),
-        of.is_map.clone(),
-        of.has_pair.clone(),
-        of.head.is_some(),
-    );
-    let view = r.view;
+    let (walks, has_pair, unpaired) = (of.walks.clone(), of.has_pair.clone(), of.head.is_some());
+    if let Some(view) = &slots.view {
+        let edges = crate::view_record::lower_step(ctx, r, view, &walks, unpaired, cold, merge);
+        return Ok(edges);
+    }
+    let PairTest::PerLoop(is_map) = has_pair else {
+        anyhow::bail!("a loop over a collection itself has one kind of entry");
+    };
     let step_idx = ctx.new_block("collection.step");
     let slow_idx = ctx.new_cold_block("collection.slow");
     let resumed_idx = ctx.new_cold_block("collection.resumed");
@@ -425,12 +454,11 @@ pub(crate) fn lower_step(
         ctx.block_label(resumed_idx),
         ctx.block_label(end_idx),
     );
-    let map_inline = unpaired || view >= 2;
-    let set_inline = unpaired || view != 1;
-    let map_idx = map_inline.then(|| ctx.new_block("collection.map"));
-    let set_idx = set_inline.then(|| ctx.new_block("collection.set"));
+    // The pair of an entry is made by the dispatcher.
+    let map_idx = unpaired.then(|| ctx.new_block("collection.map"));
+    let set_idx = ctx.new_block("collection.set");
     let map_label = map_idx.map_or_else(|| slow_label.clone(), |idx| ctx.block_label(idx));
-    let set_label = set_idx.map_or_else(|| slow_label.clone(), |idx| ctx.block_label(idx));
+    let set_label = ctx.block_label(set_idx);
     ctx.block().cond_br(&walks, &step_label, cold);
 
     ctx.current_block = step_idx;
@@ -448,41 +476,24 @@ pub(crate) fn lower_step(
     };
 
     let mut steps = Vec::new();
-    if let Some(set_idx) = set_idx {
-        ctx.current_block = set_idx;
-        let (element, _) = live_entry(ctx, &SET, &at);
-        let value = if view == 1 {
-            let blk = ctx.block();
-            blk.store_volatile(DOUBLE, &element, &r.fields[5]);
-            blk.store_volatile(DOUBLE, &element, &r.fields[2]);
-            undefined()
-        } else {
-            element
-        };
-        steps.push(StepEdge {
-            value,
-            ready: "true",
-            pred: ctx.block().label.clone(),
-        });
-        ctx.block().br(merge);
-    }
+    ctx.current_block = set_idx;
+    let (element, _) = live_entry(ctx, &SET, &at);
+    steps.push(StepEdge {
+        value: element,
+        ready: "true",
+        pred: ctx.block().label.clone(),
+    });
+    ctx.block().br(merge);
 
     if let Some(map_idx) = map_idx {
         ctx.current_block = map_idx;
         let (key, address) = live_entry(ctx, &MAP, &at);
-        let value = match view {
-            2 => key,
-            3 => load_at(ctx, &address, "8"),
-            _ => {
-                let val = load_at(ctx, &address, "8");
-                let blk = ctx.block();
-                blk.store_volatile(DOUBLE, &key, &r.fields[5]);
-                blk.store_volatile(DOUBLE, &val, &r.fields[2]);
-                undefined()
-            }
-        };
+        let value = load_at(ctx, &address, "8");
+        let blk = ctx.block();
+        blk.store_volatile(DOUBLE, &key, &r.fields[5]);
+        blk.store_volatile(DOUBLE, &value, &r.fields[2]);
         steps.push(StepEdge {
-            value,
+            value: undefined(),
             ready: "true",
             pred: ctx.block().label.clone(),
         });
@@ -494,9 +505,8 @@ pub(crate) fn lower_step(
     let epoch_f64 = blk.uitofp(I32, &epoch, DOUBLE);
     blk.store_volatile(DOUBLE, index, &r.fields[1]);
     blk.store_volatile(DOUBLE, &epoch_f64, &r.fields[3]);
-    let base_op: u32 = if unpaired { 7 } else { 6 };
-    let op = (base_op | ((u32::from(view)) << 4)).to_string();
-    let done = crate::array_record_stack::dispatch(ctx, r, &op);
+    let op = if unpaired { "7" } else { "6" };
+    let done = crate::array_record_stack::dispatch(ctx, r, op);
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(&done);
     let ready = blk.icmp_eq(I64, &bits, TAG_FALSE_I64);
@@ -518,8 +528,8 @@ pub(crate) fn lower_step(
     let absent = undefined();
     let mut kept = absent.clone();
     if unpaired {
-        kept = blk.select(I1, &has_pair, DOUBLE, &value, &absent);
-        value = blk.select(I1, &has_pair, DOUBLE, &absent, &value);
+        kept = blk.select(I1, &is_map, DOUBLE, &value, &absent);
+        value = blk.select(I1, &is_map, DOUBLE, &absent, &value);
     }
     blk.store_volatile(DOUBLE, &kept, &r.fields[5]);
     steps.push(StepEdge {
@@ -539,29 +549,33 @@ pub(crate) fn lower_step(
     Ok(steps)
 }
 
-fn load_at(ctx: &mut FnCtx<'_>, base: &str, offset: &str) -> String {
+pub(crate) fn load_at(ctx: &mut FnCtx<'_>, base: &str, offset: &str) -> String {
     let blk = ctx.block();
     let addr = blk.add(I64, base, offset);
     let ptr = blk.inttoptr(I64, &addr);
     blk.load(DOUBLE, &ptr)
 }
 
-fn undefined() -> String {
+pub(crate) fn undefined() -> String {
     crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
 }
 
-struct Position<'a> {
-    handle: &'a str,
-    cursor: &'a str,
-    epoch: &'a str,
-    end: &'a str,
-    slow: &'a str,
+pub(crate) struct Position<'a> {
+    pub handle: &'a str,
+    pub cursor: &'a str,
+    pub epoch: &'a str,
+    pub end: &'a str,
+    pub slow: &'a str,
 }
 
 /// Read the live entry at `at.cursor` if `epoch` matches and `cursor < used`.
 /// `used` and `compaction_epoch` are adjacent `u32` fields at an 8-byte aligned
 /// offset on LP64, so one `i64` load fetches both.
-fn live_entry(ctx: &mut FnCtx<'_>, layout: &Layout, at: &Position<'_>) -> (String, String) {
+pub(crate) fn live_entry(
+    ctx: &mut FnCtx<'_>,
+    layout: &Layout,
+    at: &Position<'_>,
+) -> (String, String) {
     let current_idx = ctx.new_block(&format!("collection.{}.current", layout.stem));
     let probe_idx = ctx.new_block(&format!("collection.{}.probe", layout.stem));
     let live_idx = ctx.new_block(&format!("collection.{}.live", layout.stem));

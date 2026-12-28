@@ -23,8 +23,6 @@ pub(crate) struct Record {
     generator: bool,
     /// `Some`: a fused loop, which steps a `Map` or a `Set` itself.
     pub(crate) collection: Option<crate::collection_record::Slots>,
-    /// 0 = default, 1 = entries(), 2 = keys(), 3 = values().
-    pub(crate) view: u8,
 }
 fn runtime<'a>(e: &'a Expr, method: &str) -> Option<&'a [Expr]> {
     match e {
@@ -152,14 +150,10 @@ pub(crate) fn prepare(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
             ctx,
             &Expr::LocalGet(*source),
         );
+        let view = source_init.and_then(crate::view_record::View::called_by);
         let collection = (fused && !generator && !is_array)
-            .then(|| crate::collection_record::Slots::new(ctx))
+            .then(|| crate::collection_record::Slots::new(ctx, view))
             .flatten();
-        let view = if collection.is_some() {
-            source_init.and_then(collection_view_kind).unwrap_or(0)
-        } else {
-            0
-        };
         let r = Record {
             base,
             fields,
@@ -171,7 +165,6 @@ pub(crate) fn prepare(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
             fused,
             generator,
             collection,
-            view,
         };
         for local in [*source, *id, payload, next, value] {
             ctx.array_stack_records.insert(local, r.clone());
@@ -209,11 +202,6 @@ pub(crate) fn bind_field(
         }
     } else if id == r.source {
         if let Some(init) = init {
-            let init = if r.view != 0 {
-                collection_view_receiver(init).unwrap_or(init)
-            } else {
-                init
-            };
             let value = lower_expr(ctx, init)?;
             ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);
         }
@@ -524,7 +512,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
             let value = lower_expr(ctx, input)?;
             ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);
             let counted = matches!(args.get(1), Some(Expr::Bool(true)));
-            let flags = (u32::from(counted) | (u32::from(r.view) << 1)).to_string();
+            let mut flags = if counted {
+                perry_abi::RECORD_ENTER_COUNTED
+            } else {
+                0
+            };
+            if r.collection.as_ref().is_some_and(|slots| slots.of_view()) {
+                flags |= perry_abi::RECORD_ENTER_ITERATOR_KIND;
+            }
+            let flags = flags.to_string();
             let writable = crate::expr::array_iteration_facts(&ctx.wpfacts).to_string();
             let enter = |ctx: &mut FnCtx<'_>| {
                 ctx.block().call(
@@ -788,40 +784,6 @@ pub(crate) fn next_test(ctx: &mut FnCtx<'_>, args: &[Expr]) -> Result<Option<Str
     crate::expr::invalidate_local_write_facts(ctx, r.value);
     crate::expr::bind_lowered_value_to_local(ctx, r.value, &value, &Expr::LocalGet(r.value))?;
     Ok(Some(ready))
-}
-
-fn collection_view_kind(expr: &Expr) -> Option<u8> {
-    if matches!(expr, Expr::ArrayEntries(_)) {
-        return Some(1);
-    }
-    let Expr::Call { callee, args, .. } = expr else {
-        return None;
-    };
-    if !args.is_empty() {
-        return None;
-    }
-    let Expr::PropertyGet { property, .. } = callee.as_ref() else {
-        return None;
-    };
-    match property.as_str() {
-        "entries" => Some(1),
-        "keys" => Some(2),
-        "values" => Some(3),
-        _ => None,
-    }
-}
-
-fn collection_view_receiver(expr: &Expr) -> Option<&Expr> {
-    if let Expr::ArrayEntries(inner) = expr {
-        return Some(inner);
-    }
-    let Expr::Call { callee, .. } = expr else {
-        return None;
-    };
-    let Expr::PropertyGet { object, .. } = callee.as_ref() else {
-        return None;
-    };
-    Some(object)
 }
 
 // Step bound the output for both representations; do not repeat the old
