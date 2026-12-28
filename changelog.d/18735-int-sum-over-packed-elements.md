@@ -1,0 +1,1 @@
+- `s = (s + a[i]) | 0` in a loop over an array of numbers is up to 9 times faster, and `s ^= a[i]` up to 6 times where the loop's guard has proved the elements numbers: the running value stays an integer.
