@@ -31,6 +31,12 @@ pub fn active() -> bool {
     line().is_some()
 }
 
+/// Whether what the compile writes to stderr ends on a terminal: also when the
+/// line has put a pipe before it.
+pub fn stderr_is_terminal() -> bool {
+    active() || std::io::IsTerminal::is_terminal(&std::io::stderr())
+}
+
 /// Ends the line when the compile returns.
 pub struct Shown {
     #[cfg(unix)]
