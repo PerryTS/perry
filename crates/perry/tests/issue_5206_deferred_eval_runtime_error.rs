@@ -13,8 +13,8 @@
 //!      than crashing or silently no-opping; valid subset-supported source
 //!      actually runs.
 //!
-//! Strict-eval mode (`perry.eval = "error"` /
-//! `perry.strict = true` config) restores the hard compile-time refusal.
+//! `perry.eval = "error"` and `perry.strict = true` refuse such a site at
+//! compile time.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -179,6 +179,43 @@ fn perry_eval_error_config_refuses_at_compile_time() {
         stderr.contains("is refused at compile time"),
         "config strict mode must print the refusal message; stderr:\n{stderr}"
     );
+}
+
+/// Every place of the program and its packages is named by file and line, and a
+/// CommonJS package by the line of its own file.
+#[test]
+fn perry_strict_config_names_every_place() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    let package = root.join("node_modules/pkg");
+    std::fs::create_dir_all(&package).expect("create package");
+    std::fs::write(
+        package.join("package.json"),
+        r#"{ "name": "pkg", "main": "index.js" }"#,
+    )
+    .expect("write package");
+    std::fs::write(
+        package.join("index.js"),
+        "'use strict';\nvar make = Function;\nexports.run = function (t) { return make(t)(); };\n",
+    )
+    .expect("write package source");
+    std::fs::write(
+        root.join("main.ts"),
+        "import { run } from \"pkg\";\nconst text = process.argv[2] ?? \"1\";\n\
+         console.log(new Function(\"return 1\")(), run(text));\nconsole.log((0, eval)(text));\n",
+    )
+    .expect("write entry");
+    std::fs::write(root.join("perry.toml"), "[perry]\nstrict = true\n").expect("write toml");
+
+    let out = compile(root, &[]);
+    assert!(!out.status.success(), "perry.strict must fail the build");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let places: Vec<&str> = stderr
+        .lines()
+        .filter_map(|line| line.split_once(": `")?.0.rsplit('/').next())
+        .collect();
+    assert_eq!(places, ["main.ts:4", "index.js:3"], "stderr:\n{stderr}");
+    assert!(stderr.contains("PERRY_ALLOW_EVAL=1"), "stderr:\n{stderr}");
 }
 
 #[test]

@@ -1,6 +1,6 @@
 // demonstrates: click + hover + double-click + keyboard shortcut all wired to
 // a single State-backed status label
-// docs: docs/src/ui/events.md
+// docs: docs/src/ui/state.md
 // platforms: macos, linux, windows
 // targets: ios-simulator, web
 

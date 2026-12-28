@@ -31,7 +31,7 @@ multiply-adds. The flag's win is concentrated on trivially-foldable
 accumulator patterns (`loop_overhead`, `math_intensive`, `accumulate`);
 on data-dependent kernels (`loop_data_dependent`), the columns are
 identical because the sequential carry can't be reordered regardless.
-See `../docs/src/cli/fast-math.md` for the full behavior contract.
+See `../docs/src/cli/performance.md` for the full behavior contract.
 
 | Benchmark           | Perry default | Perry --fast |  Rust |   C++ |    Go | Swift |  Java |  Node |   Bun |  Python |
 |---------------------|--------------:|-------------:|------:|------:|------:|------:|------:|------:|------:|--------:|

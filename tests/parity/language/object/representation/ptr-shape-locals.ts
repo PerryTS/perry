@@ -1,5 +1,5 @@
 // Representation-selection Phase 3b: shape-proven object locals
-// (PERRY_PTR_SHAPE_LOCALS, RFC docs/representation-selection-rfc.md §5.5-§5.7).
+// (PERRY_PTR_SHAPE_LOCALS, internals/representation.md §12-§14).
 //
 // Exercises the Ptr<Shape> promotion seams against Node:
 //  - a provenance-proven `new C(...)` local: guard-free field reads in a hot

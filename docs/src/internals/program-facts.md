@@ -14,7 +14,7 @@ Private getters are selected by their lexical declaring class, independently of 
 
 Local initializer evidence and whole-program facts are distinct analyses. An annotation alone cannot justify unboxed arithmetic, a field load or removal of a GC root. Native scalar and packed-array paths need their own representation, mutation and escape proofs; there is no blanket promise that all TypeScript values remain boxed or become unboxed.
 
-Use `PERRY_FACTS_DUMP=<path>` for analysis and elision records, `PERRY_FACTS_CONSUMED=<path>` for source sites consuming facts, and `PERRY_FACTS_REPORT=1` for solver statistics. `PERRY_FACTS_ELIDE=0` keeps analysis but disables its check elision. Contract builds (`PERRY_CHECK_CONTRACTS=1`, runtime `contract-checks`) validate claims against actual objects. [Fallback diagnostics](fallback-diagnostics.md) explain retained generic operations.
+Use `PERRY_FACTS_DUMP=<path>` for analysis and elision records ([format](program-facts-dump.md)), `PERRY_FACTS_CONSUMED=<path>` for source sites consuming facts, and `PERRY_FACTS_REPORT=1` for solver statistics. `PERRY_FACTS_ELIDE=0` keeps analysis but disables its check elision. Contract builds (`PERRY_CHECK_CONTRACTS=1`, runtime `contract-checks`) validate claims against actual objects. [Fallback diagnostics](fallback-diagnostics.md) explain retained generic operations.
 
 The implementation starts in `crates/perry/src/commands/compile/program_facts.rs` and `crates/perry-wpfacts/src/`. Codegen receives `ProgramFactsView` in `crates/perry-codegen/src/codegen/program_facts_view.rs`; field consumers live in `crates/perry-codegen/src/expr/wpfacts_access.rs`. Fact digests participate in object-cache identity.
 

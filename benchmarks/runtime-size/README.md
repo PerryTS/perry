@@ -69,17 +69,14 @@ A minimal runtime cannot validate features that were compiled out. Check the
 regular performance suite, startup, moving GC, exceptions, and representative
 applications (including terminal/signal handling), not only this scan.
 
-Platform coverage and measured limitations belong in the accompanying audit;
+Platform coverage and measured limitations belong in the pull request;
 a faster scan alone does not establish a generally regression-free size preset.
-
-Measured controls, validation and limitations: [audit](../../docs/audits/13662-cold-runtime-size.md).
 
 ## Investigating noisy application timings
 
 A `#[cold]` annotation alone does not establish that size optimization is safe
 for a workload. The search follow-up excludes the two generic array-read
 helpers and array growth after profiling and a three-function ablation.
-See [the diagnosis](../../docs/audits/13662-search-slowdown.md).
 
 For a workload that prints one JSON object with a positive `milliseconds`
 field and otherwise deterministic output, collect balanced forward/reverse
