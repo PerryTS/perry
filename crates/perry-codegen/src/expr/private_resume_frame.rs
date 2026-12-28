@@ -4,6 +4,7 @@
 //! describes ordinary JSValue slots scanned by its existing closure layout.
 //! No frame address escapes an access, safepoint, call or queue operation.
 use super::*;
+use crate::codegen::param_registers::{param_position, param_register};
 use crate::types::{DOUBLE, I32, I64, PTR};
 
 // Each private entry is emitted only for this fixed birth layout. Its sealed
@@ -368,17 +369,14 @@ pub(crate) fn abi_params(
     asynchronous: bool,
 ) -> Vec<(crate::types::LlvmType, String)> {
     if !private {
-        return super::body_call::js_body_params(params.iter().map(|p| format!("%arg{}", p.id)));
+        return super::body_call::js_body_params((0..params.len()).map(param_register));
     }
     assert_eq!(params.len(), 2, "private resume has op and sent bindings");
     vec![
         (I64, "%this_closure".into()),
         (I32, "%frame_offset".into()),
         (I32, "%frame_op".into()),
-        (
-            DOUBLE,
-            format!("%arg{}", params[usize::from(!asynchronous)].id),
-        ),
+        (DOUBLE, param_register(usize::from(!asynchronous))),
         (PTR, "%frame_out_kind".into()),
     ]
 }
@@ -539,7 +537,7 @@ pub(crate) fn parameter_value(
         // private entry. The body therefore starts from that constant.
         crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
     } else {
-        format!("%arg{id}")
+        param_register(param_position(params, id))
     }
 }
 

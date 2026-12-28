@@ -1,5 +1,6 @@
 //! Stable boxed-ABI entry wrappers for specialized method bodies.
 
+use crate::codegen::param_registers::{boxed_params, param_position, param_register};
 use perry_hir::Function;
 
 use crate::module::LlModule;
@@ -104,14 +105,8 @@ pub(super) fn emit_public_typed(
     };
     let mut params: Vec<(LlvmType, String)> = Vec::with_capacity(method.params.len() + 1);
     params.push((DOUBLE, "%this_arg".to_string()));
-    for p in &method.params {
-        params.push((DOUBLE, format!("%arg{}", p.id)));
-    }
-    let arg_names: Vec<String> = method
-        .params
-        .iter()
-        .map(|p| format!("%arg{}", p.id))
-        .collect();
+    params.extend(boxed_params(method.params.len()));
+    let arg_names: Vec<String> = (0..method.params.len()).map(param_register).collect();
     let wf = llmod.define_function(public_name, DOUBLE, params);
     let _ = wf.create_block("entry");
 
@@ -149,16 +144,12 @@ pub(super) fn emit_public_generic(
 ) {
     let mut params: Vec<(LlvmType, String)> = Vec::with_capacity(method.params.len() + 1);
     params.push((DOUBLE, "%this_arg".to_string()));
-    for p in &method.params {
-        params.push((DOUBLE, format!("%arg{}", p.id)));
-    }
+    params.extend(boxed_params(method.params.len()));
     let wf = llmod.define_function(public_name, DOUBLE, params);
     let _ = wf.create_block("entry");
     let mut arg_names: Vec<String> = Vec::with_capacity(method.params.len() + 1);
     arg_names.push("%this_arg".to_string());
-    for p in &method.params {
-        arg_names.push(format!("%arg{}", p.id));
-    }
+    arg_names.extend((0..method.params.len()).map(param_register));
     let call_args: Vec<(LlvmType, &str)> =
         arg_names.iter().map(|arg| (DOUBLE, arg.as_str())).collect();
     let value = wf
@@ -221,9 +212,7 @@ pub(super) fn emit_guarded_nonnegative_index(
     let target_triple = llmod.target_triple.clone();
     let mut params: Vec<(LlvmType, String)> = Vec::with_capacity(method.params.len() + 1);
     params.push((DOUBLE, "%this_arg".to_string()));
-    for p in &method.params {
-        params.push((DOUBLE, format!("%arg{}", p.id)));
-    }
+    params.extend(boxed_params(method.params.len()));
     let wf = llmod.define_function(public_name, DOUBLE, params);
     wf.pre_statepoint_inline = preinline;
     if callable_worker {
@@ -248,7 +237,7 @@ pub(super) fn emit_guarded_nonnegative_index(
     let mut guard_block_idx = 0;
     let mut raw_index_values: Vec<String> = Vec::with_capacity(index_param_ids.len());
     for (index, param_id) in index_param_ids.iter().enumerate() {
-        let arg = format!("%arg{param_id}");
+        let arg = param_register(param_position(&method.params, *param_id));
         let guard_block = wf.block_mut(guard_block_idx).unwrap();
         let bits = guard_block.bitcast_double_to_i64(&arg);
         let (exact_i32, raw_i32) =
@@ -287,9 +276,7 @@ pub(super) fn emit_guarded_nonnegative_index(
 
     let mut arg_names: Vec<String> = Vec::with_capacity(method.params.len() + 1);
     arg_names.push("%this_arg".to_string());
-    for p in &method.params {
-        arg_names.push(format!("%arg{}", p.id));
-    }
+    arg_names.extend((0..method.params.len()).map(param_register));
     let call_args: Vec<(LlvmType, &str)> =
         arg_names.iter().map(|arg| (DOUBLE, arg.as_str())).collect();
     // Each guard block dominates the clone call, so its raw i32 is in scope.
@@ -329,7 +316,7 @@ pub(super) fn emit_guarded_nonnegative_index(
             .label
             .clone();
 
-        let guarded_arg = format!("%arg{}", method.params[candidate.param_index].id);
+        let guarded_arg = param_register(candidate.param_index);
         let recv_handle = {
             let blk = wf.block_mut(fast_idx).unwrap();
             let arg_bits = blk.bitcast_double_to_i64(&guarded_arg);
@@ -450,12 +437,10 @@ pub(super) fn emit_guarded_undefined(
     let clone_name = guarded_undefined_name(wrapper_name, param_index);
     let mut params: Vec<(LlvmType, String)> = Vec::with_capacity(method.params.len() + 1);
     params.push((DOUBLE, "%this_arg".to_string()));
-    for p in &method.params {
-        params.push((DOUBLE, format!("%arg{}", p.id)));
-    }
+    params.extend(boxed_params(method.params.len()));
     let wf = llmod.define_function(wrapper_name, DOUBLE, params);
     let _ = wf.create_block("entry");
-    let guarded_arg = format!("%arg{}", method.params[param_index].id);
+    let guarded_arg = param_register(param_index);
     let arg_bits = wf.block_mut(0).unwrap().bitcast_double_to_i64(&guarded_arg);
     let is_undefined =
         wf.block_mut(0)
@@ -471,9 +456,7 @@ pub(super) fn emit_guarded_undefined(
 
     let mut arg_names: Vec<String> = Vec::with_capacity(method.params.len() + 1);
     arg_names.push("%this_arg".to_string());
-    for p in &method.params {
-        arg_names.push(format!("%arg{}", p.id));
-    }
+    arg_names.extend((0..method.params.len()).map(param_register));
     let call_args: Vec<(LlvmType, &str)> =
         arg_names.iter().map(|arg| (DOUBLE, arg.as_str())).collect();
     let fast_value = wf

@@ -30,7 +30,7 @@ crates/perry-runtime/src/typed_feedback.rs	2427
 # Snapshot census runner (instr-only, #13935); split after #14259 lands (snap census owner).
 crates/perry-runtime/src/snap_census/runner.rs	4943
 # Native ABI proof cases; test organization is a separate follow-up.
-crates/perry-codegen/tests/native_proof_regressions.rs	16350
+crates/perry-codegen/tests/native_proof_regressions.rs	16348
 # Lowering report schema and its emitters; split emitters in a follow-up.
 crates/perry/src/commands/compile/lowering_report.rs	2329
 # Shape registry table and publication invariants require a coordinated split.

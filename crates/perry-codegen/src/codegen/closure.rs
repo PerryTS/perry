@@ -1,6 +1,7 @@
 //! Closure-body compilation. Split out of `codegen.rs` (now
 //! `codegen/mod.rs`). Only contains `compile_closure`.
 
+use crate::codegen::param_registers::param_register;
 use crate::collectors::hir_facts::RegionFactInputs;
 use std::collections::{HashMap, HashSet};
 
@@ -70,7 +71,7 @@ fn emit_public_typed_closure_trampoline(
     } else {
         typed_name
     };
-    let arg_names: Vec<String> = params.iter().map(|p| format!("%arg{}", p.id)).collect();
+    let arg_names: Vec<String> = (0..params.len()).map(param_register).collect();
     let llvm_params = crate::expr::body_call::js_body_params(arg_names.iter().cloned());
     let capture_header = crate::target_layout::closure_header_size_bytes(&llmod.target_triple);
     let preinline =
@@ -209,10 +210,10 @@ pub(super) fn compile_typed_string_closure(
         )
     })?;
     llvm_params.extend(
-        params
+        param_reps
             .iter()
-            .zip(param_reps.iter())
-            .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id))),
+            .enumerate()
+            .map(|(i, rep)| (rep.llvm_ty(), param_register(i))),
     );
     let capture_header = crate::target_layout::closure_header_size_bytes(&llmod.target_triple);
     let lf = llmod.define_function(&llvm_name, I64, llvm_params);
@@ -263,10 +264,10 @@ pub(super) fn compile_typed_f64_closure(
     let param_reps = typed_param_reps_for_params(params)
         .ok_or_else(|| anyhow!("typed-f64 closure '{}' has unsupported parameter", func_id))?;
     llvm_params.extend(
-        params
+        param_reps
             .iter()
-            .zip(param_reps.iter())
-            .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id))),
+            .enumerate()
+            .map(|(i, rep)| (rep.llvm_ty(), param_register(i))),
     );
     let capture_header = crate::target_layout::closure_header_size_bytes(&llmod.target_triple);
     let lf = llmod.define_function(&llvm_name, DOUBLE, llvm_params);
@@ -311,10 +312,10 @@ pub(super) fn compile_typed_i1_closure(
     let mut llvm_params: Vec<(LlvmType, String)> = Vec::with_capacity(params.len() + 1);
     llvm_params.push((I64, "%this_closure".to_string()));
     llvm_params.extend(
-        params
+        param_reps
             .iter()
-            .zip(param_reps.iter())
-            .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id))),
+            .enumerate()
+            .map(|(i, rep)| (rep.llvm_ty(), param_register(i))),
     );
     let capture_header = crate::target_layout::closure_header_size_bytes(&llmod.target_triple);
     let lf = llmod.define_function(&llvm_name, I1, llvm_params);
@@ -359,10 +360,10 @@ pub(super) fn compile_typed_i32_closure(
     let param_reps = typed_param_reps_for_params(params)
         .ok_or_else(|| anyhow!("typed-i32 closure '{}' has unsupported parameter", func_id))?;
     llvm_params.extend(
-        params
+        param_reps
             .iter()
-            .zip(param_reps.iter())
-            .map(|(p, rep)| (rep.llvm_ty(), format!("%arg{}", p.id))),
+            .enumerate()
+            .map(|(i, rep)| (rep.llvm_ty(), param_register(i))),
     );
     let capture_header = crate::target_layout::closure_header_size_bytes(&llmod.target_triple);
     let lf = llmod.define_function(&llvm_name, I32, llvm_params);
@@ -754,10 +755,11 @@ pub(super) fn compile_closure(
     let _cold = (!versioned_loop_callback).then(|| crate::verify_facts::cold_body(lf, func_id));
 
     let versioned_loop_deopt_context = versioned_loop_callback.then(|| {
-        let scratch_param = params
-            .first()
-            .expect("versioned-loop callback selection requires a scratch parameter");
-        let scratch_arg = format!("%arg{}", scratch_param.id);
+        assert!(
+            !params.is_empty(),
+            "versioned-loop callback selection requires a scratch parameter"
+        );
+        let scratch_arg = param_register(0);
         let blk = lf.block_mut(0).expect("closure body has an entry block");
         let context_bits = blk.bitcast_double_to_i64(&scratch_arg);
         blk.inttoptr(I64, &context_bits)
