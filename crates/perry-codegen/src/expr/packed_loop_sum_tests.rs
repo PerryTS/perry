@@ -83,17 +83,20 @@ fn no_copy_of_the_loop_tests_the_running_sum() {
                  for (let i = 0; i < {bound}; i++) {sum};\n  return s;\n}}\n"
             ));
             let mut sums = 0;
-            for line in ir.lines() {
-                let Some((dst, op)) = line.trim().split_once(" = ") else {
-                    continue;
-                };
-                if op.starts_with("fadd ") || op.starts_with("fsub ") {
-                    sums += 1;
-                    let tested = format!("bitcast double {dst} to i64");
-                    assert!(
-                        !ir.lines().any(|l| l.ends_with(&tested)),
-                        "{bound}, {sum}:\n{ir}"
-                    );
+            // A register names a value within its own function only.
+            for function in ir.split("\ndefine ").skip(1) {
+                for line in function.lines() {
+                    let Some((dst, op)) = line.trim().split_once(" = ") else {
+                        continue;
+                    };
+                    if op.starts_with("fadd ") || op.starts_with("fsub ") {
+                        sums += 1;
+                        let tested = format!("bitcast double {dst} to i64");
+                        assert!(
+                            !function.lines().any(|l| l.ends_with(&tested)),
+                            "{bound}, {sum}:\n{function}"
+                        );
+                    }
                 }
             }
             assert!(sums > 0, "{bound}, {sum}:\n{ir}");
