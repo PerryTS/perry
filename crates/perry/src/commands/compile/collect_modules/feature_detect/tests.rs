@@ -222,6 +222,9 @@ fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
         "export function f(hal: { net: { fetch(u: string): Promise<unknown> } }) { return hal.net.fetch('u'); }",
         "export const net = { fetch(u: string) { return u; } }; net.fetch('x');",
         "export class Net { fetch(u: string) { return u; } again() { return this.fetch('x'); } }",
+        "import { Headers as H } from './m.ts'; export const h = new H();",
+        "const fetch = (u: string) => u; export const r = fetch('u');",
+        "export function f(Headers: new () => object) { return new Headers(); }",
     ]
     .into_iter()
     .filter(selects)
@@ -238,6 +241,13 @@ fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
         "import { Headers } from './m.ts'; export const h = new globalThis.Headers();",
         "import { Headers } from './m.ts'; const g = globalThis; export const h = new g.Headers();",
         "import { fetch } from 'undici'; fetch('u');",
+        "import { type Response, helper } from './m.ts'; helper(); export const r = new Response('x');",
+        "export function make() { class Headers { n = 1 } return new Headers(); } export const h = new Headers();",
+        "export function g() { function fetch() {} fetch(); } fetch('u');",
+        "export function g(Response: any) { return new Response(); } export const r = new Response('x');",
+        "export const h = new frames.Headers();",
+        "export const f = Function('return this')().fetch;",
+        "export const f = new Function('u', 'return fetch(u)');",
         "const F=fetch;F('u');",
         "const{fetch:f}=globalThis;f('u');",
         "const H=Headers,h=new H;export{h};",
@@ -288,6 +298,7 @@ pub(super) fn detect_for_source(source: &str) -> crate::commands::compile::Compi
         perry_hir::lower_module(&ast, "entry", "/tmp/feature-detect/entry.ts").expect("lower");
     let mut ctx =
         crate::commands::compile::CompilationContext::new(std::path::PathBuf::from("/tmp"));
+    ctx.realm_reach = perry_hir::realm_reach::scan(&ast, perry_codegen::realm_manifest::REALM);
     super::detect_optional_feature_usage(&mut ctx, &hir);
     ctx
 }

@@ -44,7 +44,7 @@ use text_gates::{
     debug_hir_uses_bun_serve, debug_hir_uses_get_builtin_module, debug_hir_uses_regex,
     debug_hir_uses_string_normalization, debug_hir_uses_url_engine,
     debug_hir_uses_web_compression_stream, debug_hir_uses_zlib_brotli, debug_hir_uses_zlib_zstd,
-    module_hir_debug, names_fetch_global,
+    module_hir_debug,
 };
 
 #[path = "feature_detect/computed_members.rs"]
@@ -260,6 +260,11 @@ fn imports_create_require(hir_module: &perry_hir::Module) -> bool {
             })
     })
 }
+
+/// The globals perry-stdlib's `web-fetch` implements.
+const FETCH_GLOBALS: [&str; 7] = [
+    "Headers", "Request", "Response", "Blob", "File", "FormData", "fetch",
+];
 
 /// Inspect one lowered module using the producers already collected in ctx.
 #[cfg(test)]
@@ -688,6 +693,12 @@ fn module_features(
         found.native_module_imports.insert("stream/web".to_string());
     }
 
+    // `this` of a sloppy function, or a call folded to the global object: the
+    // scan of the AST (`realm_reach::scan`) does not see a member read off it.
+    let global_object_as_this = hir_debug.contains("GlobalThisExpr")
+        || (hir_debug.contains("This")
+            && (!hir_module.init_is_strict || hir_debug.contains("is_strict: false")));
+
     // Detect fetch() usage — js_fetch_with_options lives in perry-stdlib
     if hir_module.uses_fetch && globals_are_perrys {
         found.needs_stdlib = true;
@@ -706,19 +717,18 @@ fn module_features(
     // fetch web-platform constructors + the dedicated fetch call variants. Over-
     // matching only over-links `web-fetch` (a size cost); the rule is zero false
     // negatives.
-    if globals_are_perrys {
-        if ["Headers", "Request", "Response", "FormData", "Blob", "File"]
-            .iter()
-            .any(|name| {
-                hir_debug.contains(&format!("class_name: \"{name}\""))
-                    && names_fetch_global(hir_module, &hir_debug, name)
-            })
-            || hir_debug.contains("FetchGetWithAuth")
+    // A name the program binds itself is not the global: `add_to` drops the
+    // names that no module reads as one.
+    found.constructs_global_webfetch_class = FETCH_GLOBALS
+        .iter()
+        .any(|name| hir_debug.contains(&format!("class_name: \"{name}\"")));
+    if globals_are_perrys
+        && (hir_debug.contains("FetchGetWithAuth")
             || hir_debug.contains("FetchPostWithAuth")
-        {
-            found.needs_stdlib = true;
-            found.uses_fetch = true;
-        }
+            || (found.constructs_global_webfetch_class && global_object_as_this))
+    {
+        found.needs_stdlib = true;
+        found.uses_fetch = true;
     }
     // Issue #76 — auto-link the wasmi host runtime when any module
     // references `WebAssembly.*`. Without this the user has to remember
@@ -1099,22 +1109,14 @@ fn module_features(
         if hir_debug.contains("rypto") || hir_debug.contains("\"subtle\"") {
             found.uses_global_webcrypto = true;
         }
+        found.names_global_webfetch_member = FETCH_GLOBALS
+            .iter()
+            .any(|name| hir_debug.contains(&format!("\"{name}\"")));
         // A native-browser program reads these globals from the host realm
         // (`globals_are_perrys` above): Perry installs no global fetch surface
         // there, so a `new Blob()` or `x instanceof File` selects nothing.
-        // With the global object used as a value, any of these names can be
-        // a key of it (`ModuleFeatures::add_to`).
-        const FETCH_NAMES: [&str; 7] = [
-            "Headers", "Request", "Response", "Blob", "File", "FormData", "fetch",
-        ];
-        found.names_global_webfetch_member = FETCH_NAMES
-            .iter()
-            .any(|name| hir_debug.contains(&format!("\"{name}\"")));
         if globals_are_perrys
-            && (found.uses_fetch
-                || FETCH_NAMES
-                    .iter()
-                    .any(|name| names_fetch_global(hir_module, &hir_debug, name)))
+            && (found.uses_fetch || (found.names_global_webfetch_member && global_object_as_this))
         {
             found.uses_global_webfetch = true;
             // Installing the global surface also installs what the runtime

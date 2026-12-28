@@ -1311,10 +1311,11 @@ pub struct CompilationContext {
     pub uses_global_websocket: bool,
     pub uses_global_webcrypto: bool,
     pub uses_global_webfetch: bool,
-    /// Some module names a member of the `uses_global_webfetch` table (`fetch`,
-    /// `Headers`, ...). With `global_object_escapes`, that name can be a key
-    /// of the global object, and both together set `uses_global_webfetch`.
+    /// Some module spells a name of the `uses_global_webfetch` table (`fetch`,
+    /// `Headers`, ...), and some module constructs a class of such a name. Each
+    /// selects the table only with a `realm_reach` that has one of the globals.
     pub names_global_webfetch_member: bool,
+    pub constructs_global_webfetch_class: bool,
     /// `process.send`/`disconnect`/`connected`/`channel` — installs `proc-ipc`.
     pub uses_proc_ipc: bool,
     /// `Intl.Locale`, `Intl.getCanonicalLocales` or `Intl.*.supportedLocalesOf`.
@@ -1964,6 +1965,7 @@ impl CompilationContext {
             uses_global_webcrypto: false,
             uses_global_webfetch: false,
             names_global_webfetch_member: false,
+            constructs_global_webfetch_class: false,
             uses_proc_ipc: false,
             uses_intl_locale: false,
             uses_intl_datetime: false,
