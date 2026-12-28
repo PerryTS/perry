@@ -101,9 +101,9 @@ fn prototype_edge() {
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     assert!(
- crate::gc::kept_in_place(moved, owner),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let bits = crate::object::prototype_chain::object_static_prototype(moved)
         .expect("owner retains prototype");
     assert_ne!((bits & POINTER_MASK) as usize, proto);

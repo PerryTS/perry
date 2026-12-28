@@ -18,9 +18,9 @@ fn move_root(owner: usize, minimum_copies: usize) -> usize {
     assert!(whole_heap_kinds::assert_whole_heap_kinds() > 0);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     assert!(
- crate::gc::kept_in_place(moved, owner),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     moved
 }
 

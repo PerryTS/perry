@@ -94,17 +94,17 @@ fn assert_record_children_move(cold: bool, escaped: bool) {
     );
     let after_ptrs = children();
     assert!(
- crate::gc::kept_in_place(after_ptrs.0, before_ptrs.0),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(after_ptrs.0, before_ptrs.0),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(after_ptrs.1, before_ptrs.1),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(after_ptrs.1, before_ptrs.1),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(after_ptrs.2, before_ptrs.2),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(after_ptrs.2, before_ptrs.2),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let header = crate::JSValue::from_bits(output.get_nanbox_u64()).as_string_ptr();
     assert_eq!(
         unsafe {

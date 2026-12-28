@@ -18,9 +18,9 @@ fn check_context() {
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as usize;
     assert!(
- crate::gc::kept_in_place(moved, owner as usize),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, owner as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let (returned, child_after, strings, wasm, microtasks) =
         crate::node_vm::owned_state::context_fields_for_test(moved).unwrap();
     assert_eq!(returned, crate::value::POINTER_TAG | moved as u64);

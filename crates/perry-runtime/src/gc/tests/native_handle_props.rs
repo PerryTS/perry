@@ -126,9 +126,12 @@ fn event_target_setter_roots_handler_across_constructor_collection() {
         crate::value::js_nanbox_pointer(before as i64),
     );
     assert!(
- crate::gc::kept_in_place(before, handler.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as usize),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(
+            before,
+            handler.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as usize
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let field = crate::string::js_string_from_bytes(b"onmessage".as_ptr(), 9);
     let actual = crate::object::js_object_get_field_by_name_f64(channel.get_raw_mut_ptr(), field);
     assert_eq!(

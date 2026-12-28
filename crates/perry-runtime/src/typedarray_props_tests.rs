@@ -129,9 +129,9 @@ fn a_store_returns_its_value_after_the_conversion_moved_it() {
             assert_eq!(calls, u32::from(!named), "kind {kind} key {slot}");
             if !named {
                 assert!(
- crate::gc::kept_in_place(value.get_nanbox_f64().to_bits(), before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+                    crate::gc::kept_in_place(value.get_nanbox_f64().to_bits(), before),
+                    "page heap: the value must name the same cell after the call, and a collection must have reached it"
+                );
             }
             assert_eq!(
                 returned.to_bits(),
@@ -636,9 +636,9 @@ fn numeric_put_value_returns_the_object_moved_by_conversion() {
         COLLECT.with(|collect| collect.set(false));
         assert_eq!(VALUE_OF_CALLS.with(Cell::get), 1);
         assert!(
- crate::gc::kept_in_place(before, value.get_nanbox_f64().to_bits()),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(before, value.get_nanbox_f64().to_bits()),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(
             result.to_bits(),
             value.get_nanbox_f64().to_bits(),

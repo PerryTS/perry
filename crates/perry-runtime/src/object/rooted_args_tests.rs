@@ -364,9 +364,9 @@ fn property_is_enumerable_reads_the_receiver_after_the_key_conversion() {
         key.get_nanbox_f64(),
     );
     assert!(
- crate::gc::kept_in_place(receiver.get_nanbox_f64().to_bits(), before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(receiver.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(answer.to_bits(), crate::value::TAG_TRUE);
 }
 
@@ -443,9 +443,9 @@ fn error_cause_is_read_after_the_message_conversion() {
         );
         let now = cause.get_nanbox_f64().to_bits();
         assert!(
- crate::gc::kept_in_place(now, before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(now, before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         crate::error::js_error_get_cause(error).to_bits() == now
     };
     assert!(build(), "the error holds the cause where it is now");
@@ -485,9 +485,9 @@ fn performance_mark_reads_its_options_after_the_name_conversion() {
             options.get_nanbox_f64(),
         ));
         assert!(
- crate::gc::kept_in_place(options.get_nanbox_f64().to_bits(), before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(options.get_nanbox_f64().to_bits(), before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         let key = crate::string::js_string_from_bytes(b"detail".as_ptr(), 6);
         crate::object::js_object_get_field_by_name(
             crate::value::js_nanbox_get_pointer(mark.get_nanbox_f64()) as *const _,
@@ -548,9 +548,9 @@ fn performance_options_are_read_from_their_root_after_the_key_allocation() {
             let made = crate::exception::catch_js_throw(|| entry(options.get_nanbox_f64())).ok()?;
             let made = scope.root_nanbox_f64(made);
             assert!(
- crate::gc::kept_in_place(options.get_nanbox_f64().to_bits(), before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+                crate::gc::kept_in_place(options.get_nanbox_f64().to_bits(), before),
+                "page heap: the value must name the same cell after the call, and a collection must have reached it"
+            );
             Some([&b"startTime"[..], b"duration", b"detail"].map(|name| {
                 let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
                 let value = crate::object::js_object_get_field_by_name(object(&made), key);
@@ -667,9 +667,9 @@ fn a_named_member_call_reads_its_operands_after_the_getter() {
         )
     };
     assert!(
- crate::gc::kept_in_place(object.get_nanbox_f64().to_bits(), before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(object.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(answer, 75.0);
 }
 
@@ -688,9 +688,9 @@ fn an_index_member_call_reads_its_operands_after_the_getter() {
         crate::object::js_native_call_method_value(object.get_nanbox_f64(), 3.0, args.as_ptr(), 1)
     };
     assert!(
- crate::gc::kept_in_place(object.get_nanbox_f64().to_bits(), before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(object.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(answer, 75.0);
 }
 
@@ -735,9 +735,9 @@ fn set_from_base64_reads_its_receiver_after_the_options_getter() {
         );
     }
     assert!(
- crate::gc::kept_in_place(options.get_nanbox_f64().to_bits(), before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(options.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(join(view.get_nanbox_f64()), "9,9,9,9,9,9,9,9");
 }
 
@@ -852,9 +852,9 @@ fn returns_the_receiver_from_its_root(
         let returned = method(received as *mut _, 5.0) as u64;
         let now = object.get_nanbox_f64().to_bits() & mask;
         assert!(
- crate::gc::kept_in_place(now, received),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(now, received),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(returned, now);
         let key = crate::string::js_string_from_bytes(index.as_ptr(), index.len() as u32);
         let element = crate::object::js_object_get_field_by_name(

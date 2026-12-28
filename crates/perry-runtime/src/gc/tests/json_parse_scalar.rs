@@ -157,9 +157,9 @@ fn assert_inline_keys_move(fallible: bool, pending: bool) {
     let object = value.as_pointer::<crate::ObjectHeader>();
     let moved_keys = unsafe { crate::object::object_keys(object).arr() };
     assert!(
- crate::gc::kept_in_place(keys_address, moved_keys as usize),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(keys_address, moved_keys as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let output = scope.root_nanbox_u64(value.bits());
     crate::json::test_clear_parse_roots();
     // The result is now the sole managed owner of the canonical keys graph.
@@ -299,9 +299,12 @@ fn assert_empty_parse_moves_input_and_output(fallible: bool) {
         }
     });
     assert!(
- crate::gc::kept_in_place(input.with_const_ptr(|input: *const crate::StringHeader| input as usize), address),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(
+            input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
+            address
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(!GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING.with(|c| c.get()));
     let output = scope.root_nanbox_u64(value.bits());
     let output_address = value.as_pointer::<crate::object::ObjectHeader>() as usize;
@@ -310,9 +313,9 @@ fn assert_empty_parse_moves_input_and_output(fallible: bool) {
         .as_pointer::<crate::object::ObjectHeader>()
         as *mut crate::object::ObjectHeader;
     assert!(
- crate::gc::kept_in_place(moved as usize, output_address),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved as usize, output_address),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     unsafe {
         assert!(crate::object::object_keys(moved).arr().is_null());
         assert_eq!(crate::object::object_live_slot_count(moved), 0);
@@ -404,9 +407,12 @@ fn assert_container_input_survives_collection(fallible: bool, array: bool, pendi
     let output = scope.root_nanbox_u64(value.bits());
     assert!(gc_collection_count() > before, "entry hook must collect");
     assert!(
- crate::gc::kept_in_place(input.with_const_ptr(|input: *const crate::StringHeader| input as usize), before_address),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(
+            input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
+            before_address
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(!GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING.with(|c| c.get()));
     // Keep this assertion about the parse's input lifetime, independently of
     // any later stringify allocation/prototype bootstrap collection.

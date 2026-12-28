@@ -260,13 +260,15 @@ pub fn sabotage_words() -> Vec<&'static str> {
     named
         .split(',')
         .filter(|word| !word.is_empty())
-        .map(|word| match SABOTAGE_WORDS.iter().find(|known| **known == word) {
-            Some(known) => *known,
-            None => fatal(&format!(
-                "PHEAP_SABOTAGE={word}: not a sabotage word ({})",
-                SABOTAGE_WORDS.join("|")
-            )),
-        })
+        .map(
+            |word| match SABOTAGE_WORDS.iter().find(|known| **known == word) {
+                Some(known) => *known,
+                None => fatal(&format!(
+                    "PHEAP_SABOTAGE={word}: not a sabotage word ({})",
+                    SABOTAGE_WORDS.join("|")
+                )),
+            },
+        )
         .collect()
 }
 // STEP IX: cells seeded by a register word (read last: no stack word named them) and by a word of the upper half.

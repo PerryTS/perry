@@ -1105,5 +1105,4 @@ mod born_old_tests {
         crate::gc::never_move::is_never_move(header)
             && crate::gc::never_move::lives_old(proto as usize)
     }
-
 }

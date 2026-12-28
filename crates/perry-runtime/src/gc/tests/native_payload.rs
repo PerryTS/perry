@@ -164,9 +164,9 @@ fn native_payload_cell_survives_a_moving_collection() {
     let trace = collect_minor_trace(GcTriggerKind::MallocCount);
     let moved = f64::from_bits(js_shadow_slot_get(0));
     assert!(
- crate::gc::kept_in_place(moved.to_bits() & POINTER_MASK, before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved.to_bits() & POINTER_MASK, before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let _no_conservative = ConservativeScanDisabledGuard::new();
     // Enough malloc-sweeping minors for the owner to tenure: an OLD object's
     // payload slot naming a malloc cell is an old->malloc edge the minors

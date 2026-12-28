@@ -242,11 +242,13 @@ fn a_namespace_of_types_binds_nothing() {
 fn a_nested_namespace_of_types_is_no_member() {
     let module = lower("namespace N { export const a = 1; export namespace M { type T = 1; } }");
     assert!(binds(&module, "N"));
-    assert!(!module
-        .init
-        .iter()
-        .filter_map(store)
-        .any(|(_, name, _)| name == "M"));
+    assert!(
+        !module
+            .init
+            .iter()
+            .filter_map(store)
+            .any(|(_, name, _)| name == "M")
+    );
 }
 
 /// tsc makes no object for this one by default, but does under

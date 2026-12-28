@@ -696,9 +696,9 @@ fn immortal_atom_keeps_its_identity_while_its_receiver_moves() {
 
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         assert!(
- crate::gc::kept_in_place(addr_of(&o), receiver_before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(addr_of(&o), receiver_before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!(
             keys_of(o),
             list,
@@ -804,9 +804,9 @@ fn list_written_across_old_backing_collection(with_atom: bool) {
         assert!(crate::arena::pointer_in_old_gen(list.addr()));
         let after = copy.with_const_ptr(|k: *const crate::StringHeader| k as usize);
         assert!(
- crate::gc::kept_in_place(after, before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(after, before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         let live = if let Some(atom) = atom {
             let live = crate::string::atom_lookup(text, hash).expect("the atom survives") as usize;
             assert_eq!(
@@ -940,9 +940,9 @@ fn no_longlived_object_names_a_young_key_after_a_class_keys_build() {
             & POINTER_MASK;
         let moved = moved as usize;
         assert!(
- crate::gc::kept_in_place(moved, first_key_addr),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(moved, first_key_addr),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         let after = longlived_words_naming_minor_collectible();
         assert!(
             before.is_empty() && after.is_empty(),

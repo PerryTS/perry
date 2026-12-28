@@ -93,13 +93,13 @@ fn run(inherited_proxy: bool, descriptor_trap: bool) {
         "the callback must move live objects"
     );
     assert!(
- crate::gc::kept_in_place(boxed(target).to_bits(), target_before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(boxed(target).to_bits(), target_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(boxed(receiver).to_bits(), receiver_before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(boxed(receiver).to_bits(), receiver_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let local_count = if inherited_proxy { 10 } else { 0 };
     assert_eq!(
         result.with_const_ptr(|array| crate::array::js_array_length(array)),

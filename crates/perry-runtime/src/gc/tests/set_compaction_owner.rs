@@ -26,9 +26,9 @@ fn check_objtables_set_cursor() {
     assert!(crate::gc::collections_run() > cycles);
     let moved = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as *mut crate::set::SetHeader;
     assert!(
- crate::gc::kept_in_place(moved, set),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, set),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let boxed = f64::from_bits(js_shadow_slot_get(0));
     assert_eq!(
         crate::set::js_set_cursor_next(boxed, 5.0, epoch as f64),

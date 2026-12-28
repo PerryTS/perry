@@ -67,9 +67,9 @@ fn private_storage_move(on_shape: bool) {
         let _ = gc_collect_minor();
         let class = (js_shadow_slot_get(1) & POINTER_MASK) as *mut crate::ObjectHeader;
         assert!(
- crate::gc::kept_in_place(class, old_class),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(class, old_class),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_eq!((*(*class).meta).native_state, identity);
         if on_shape {
             let owner = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::ObjectHeader;

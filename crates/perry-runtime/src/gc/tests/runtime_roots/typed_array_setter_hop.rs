@@ -90,13 +90,13 @@ fn a_setter_behind_a_view_gets_the_live_receiver_and_value() {
     let now = (receiver.get_nanbox_u64(), value.get_nanbox_u64());
     assert_eq!(done, Some(true), "premise: the inherited setter ran");
     assert!(
- crate::gc::kept_in_place(now.0, before.0),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(now.0, before.0),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(now.1, before.1),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(now.1, before.1),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(SEEN.with(Cell::get), now);
 }
 
@@ -133,9 +133,9 @@ fn an_owned_arguments_index_stores_the_live_value() {
 
     let kept = stored.expect("premise: the arguments object took the store");
     assert!(
- crate::gc::kept_in_place(value.get_nanbox_u64(), before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(value.get_nanbox_u64(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         kept.to_bits(),
         value.get_nanbox_u64(),
@@ -174,13 +174,13 @@ fn new_arguments_index(dynamic: bool) {
         }
     });
     assert!(
- crate::gc::kept_in_place(before.0, args.get_nanbox_u64()),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(before.0, args.get_nanbox_u64()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(before.1, value.get_nanbox_u64()),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(before.1, value.get_nanbox_u64()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     if let Some(result) = result {
         assert_eq!(result.to_bits(), value.get_nanbox_u64());
     }
@@ -250,8 +250,8 @@ fn array_string_key_returns_the_live_non_array_receiver() {
     });
     let after = (obj.get_nanbox_u64() & POINTER_MASK) as usize;
     assert!(
- crate::gc::kept_in_place(before, after),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(before, after),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(result as usize, after);
 }

@@ -15,9 +15,9 @@ fn check_description() {
     let moved =
         (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as *mut crate::symbol::SymbolHeader;
     assert!(
- crate::gc::kept_in_place(moved, owner),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let desc_after = unsafe { (*moved).description };
     assert_ne!(desc_after, desc);
     assert_eq!(

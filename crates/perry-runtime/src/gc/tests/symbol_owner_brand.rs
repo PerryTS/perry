@@ -16,9 +16,9 @@ fn check_brand() {
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     assert!(
- crate::gc::kept_in_place(moved, owner as usize),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, owner as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::symbol::is_registered_symbol(moved));
     assert!(!crate::symbol::is_registered_symbol(owner as usize));
     let ordinary = crate::object::js_object_alloc(0, 0);

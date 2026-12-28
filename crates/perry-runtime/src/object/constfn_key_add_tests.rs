@@ -237,9 +237,9 @@ fn moving_roundtrip(method_key: &str, expected_cached_stamps: u64) {
             b.across_mut::<closure::ClosureHeader, _>(|| gc::gc_collect_minor())
         });
         assert!(
- crate::gc::kept_in_place(moved_receiver as usize, original_receiver),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(moved_receiver as usize, original_receiver),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_ne!(
             moved_closure as usize, original_closure,
             "incoming closure root must refresh"
@@ -288,9 +288,9 @@ fn moving_roundtrip(method_key: &str, expected_cached_stamps: u64) {
             1,
         );
         assert!(
- crate::gc::kept_in_place(moved_receiver as usize, before_receiver),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(moved_receiver as usize, before_receiver),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         assert_ne!(
             slot(moved_receiver) as usize,
             before_closure,
@@ -437,9 +437,12 @@ fn slow_key_add_with_collections(method_key: &str, collections: u32) {
             "{method_key}: every armed collection must run inside the slow key-add"
         );
         assert!(
- crate::gc::kept_in_place(obj.with_mut_ptr::<ObjectHeader, _>(|o| o as usize), original),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(
+                obj.with_mut_ptr::<ObjectHeader, _>(|o| o as usize),
+                original
+            ),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         let stamp = obj.with_mut_ptr(|o| shapes::object_shape_stamp(o));
         let record = shapes::shape_descriptor_for_word(stamp).expect("stamped record");
         assert_eq!(

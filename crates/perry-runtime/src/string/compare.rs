@@ -1436,7 +1436,6 @@ mod locale_compare_moving_roots_tests {
         crate::gc::gc_collect_minor();
         f64::from_bits(crate::value::TAG_TRUE)
     }
-
 }
 
 #[cfg(test)]
@@ -1522,7 +1521,6 @@ mod search_value_moving_roots_tests {
         let result = js_string_search_value_to_string(value, 0);
         string_as_str(result).into_owned()
     }
-
 }
 
 /// #10094: the primary collation pass stopped materializing two lowercased

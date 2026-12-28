@@ -27,13 +27,13 @@ fn owned_edge() {
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::set::SetHeader;
     assert!(
- crate::gc::kept_in_place(moved, set),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, set),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(unsafe { crate::set::test_set_store_word(moved) }, store),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(unsafe { crate::set::test_set_store_word(moved) }, store),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::set::is_registered_set(moved as usize));
     js_gc_collect();
     let retained = crate::weakref::js_weakref_deref(f64::from_bits(js_shadow_slot_get(1)));

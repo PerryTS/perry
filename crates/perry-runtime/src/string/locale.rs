@@ -424,5 +424,4 @@ mod tests {
         let value = js_string_from_bytes(b"en".as_ptr(), 2);
         f64::from_bits(JSValue::string_ptr(value).bits())
     }
-
 }

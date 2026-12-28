@@ -87,13 +87,13 @@ fn fan_out_after_collecting_listener(
         "the first destination's listener must run once and collect"
     );
     assert!(
- crate::gc::kept_in_place(second.get_nanbox_f64().to_bits(), second_before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(second.get_nanbox_f64().to_bits(), second_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(source.get_nanbox_f64().to_bits(), source_before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(source.get_nanbox_f64().to_bits(), source_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let seen = SEEN.with(|seen| seen.borrow().clone());
     assert_eq!(
         seen.len(),

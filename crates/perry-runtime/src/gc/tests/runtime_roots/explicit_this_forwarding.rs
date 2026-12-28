@@ -72,9 +72,9 @@ fn collect_at(site: &'static str, f: impl FnOnce()) {
 
 fn assert_moved(now: f64, original: usize, what: &str) {
     assert!(
- crate::gc::kept_in_place(addr(now), original),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(addr(now), original),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
 }
 
 /// `bind` reads its partial arguments after binding the receiver and reading

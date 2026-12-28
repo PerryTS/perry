@@ -56,9 +56,9 @@ fn check_event_symbols() {
         let _ = gc_collect_minor();
         let after = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::ObjectHeader;
         assert!(
- crate::gc::kept_in_place(after, owner),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(after, owner),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         let child_after =
             crate::event_target::state::get_slot(after, crate::event_target::state::LISTENERS)
                 .to_bits();

@@ -154,9 +154,9 @@ fn bits(handles: &[&RuntimeHandle<'_>]) -> Vec<u64> {
 fn assert_all_moved(before: &[u64], after: &[u64]) {
     for (i, (before, after)) in before.iter().zip(after).enumerate() {
         assert!(
- crate::gc::kept_in_place(before, after),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(before, after),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
     }
 }
 
@@ -362,9 +362,9 @@ fn pipeline_chunk_writes_reread_chunks_and_stream_after_collecting_write() {
     let after = array_values(expected.get_nanbox_f64());
     assert_all_moved(&before, &after);
     assert!(
- crate::gc::kept_in_place(destination.get_nanbox_f64().to_bits(), destination_before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(destination.get_nanbox_f64().to_bits(), destination_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let seen = RECORDED_CALLS.with(|seen| seen.borrow().clone());
     let written: Vec<u64> = seen.iter().map(|(_, chunk)| *chunk).collect();
     assert_eq!(written.len(), 3, "every chunk must be written: {seen:?}");
@@ -477,9 +477,9 @@ fn read_after_collecting_read(size: f64, expected: &str) {
 
     assert_eq!(COLLECTIONS.with(Cell::get), 1, "_read must collect");
     assert!(
- crate::gc::kept_in_place(stream.get_nanbox_f64().to_bits(), before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(stream.get_nanbox_f64().to_bits(), before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_ne!(
         result.to_bits(),
         TAG_NULL,
@@ -567,9 +567,9 @@ fn sized_read_keeps_stream_current_across_split_allocation() {
         "the split allocation must collect"
     );
     assert!(
- crate::gc::kept_in_place(stream.get_nanbox_f64().to_bits(), stream_before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(stream.get_nanbox_f64().to_bits(), stream_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(chunk_text(first.get_nanbox_f64()), "abc");
     let second = read_stream_with_size_arg(stream.get_nanbox_f64(), 3.0);
     assert_eq!(chunk_text(second), "def", "the live stream keeps the rest");
@@ -665,9 +665,9 @@ fn settling_a_pending_promise_rereads_it_after_a_collecting_job() {
         "the queued job must collect"
     );
     assert!(
- crate::gc::kept_in_place(before, promise.get_nanbox_f64().to_bits()),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(before, promise.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(!settled.fulfilled_promise);
     assert_eq!(
         settled.value.to_bits(),

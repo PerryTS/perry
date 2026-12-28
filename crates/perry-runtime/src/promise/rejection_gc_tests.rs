@@ -20,9 +20,9 @@ fn internally_handled_mark_moves_with_the_promise() {
     crate::gc::gc_collect_minor();
 
     assert!(
- crate::gc::kept_in_place(before, promise.get_nanbox_f64().to_bits()),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(before, promise.get_nanbox_f64().to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     js_promise_reject(live(), 7.0);
     assert!(
         !rejection::checkpoint_work_pending(),

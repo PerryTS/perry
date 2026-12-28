@@ -102,9 +102,9 @@ fn the_first_stdout_write_survives_the_collection_inside_its_birth() {
         "a minor ran inside the birth (else the check is vacuous)"
     );
     assert!(
- crate::gc::kept_in_place(before, seen),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(before, seen),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(bytes, TEXT);
 }
 

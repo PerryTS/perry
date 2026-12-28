@@ -570,7 +570,6 @@ mod tests {
         drop(_step);
         forbid_throw_in_collection();
     }
-
 }
 
 /// Numeric pressure arms the existing poll, without tracing a partially

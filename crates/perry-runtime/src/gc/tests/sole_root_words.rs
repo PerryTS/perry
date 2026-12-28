@@ -29,7 +29,10 @@ fn a_runtime_handle_is_the_only_root_of_its_cell() {
     let handle = scope.root_nanbox_f64(f64::from_bits(fresh_object()));
     let hidden = hidden_addr(handle.get_nanbox_f64().to_bits());
     assert!(
-        matches!(crate::gc::cell_generation(hidden ^ HIDE), Some(crate::pheap::Gen::New)),
+        matches!(
+            crate::gc::cell_generation(hidden ^ HIDE),
+            Some(crate::pheap::Gen::New)
+        ),
         "premise: the cell is new before the collection"
     );
     let _ = gc_collect_minor();
@@ -53,7 +56,10 @@ fn a_shadow_slot_is_the_only_root_of_its_cell() {
     js_shadow_slot_set(0, fresh_object());
     let hidden = hidden_addr(js_shadow_slot_get(0));
     assert!(
-        matches!(crate::gc::cell_generation(hidden ^ HIDE), Some(crate::pheap::Gen::New)),
+        matches!(
+            crate::gc::cell_generation(hidden ^ HIDE),
+            Some(crate::pheap::Gen::New)
+        ),
         "premise: the cell is new before the collection"
     );
     let _ = gc_collect_minor();

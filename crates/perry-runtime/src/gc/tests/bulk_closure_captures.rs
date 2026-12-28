@@ -112,13 +112,13 @@ fn birth_survives_collection_inside_allocation(small: bool) {
         std::slice::from_raw_parts(crate::closure::closure_capture_slots_mut(closure), 3)
     };
     assert!(
- crate::gc::kept_in_place(installed[0], captures[0]),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(installed[0], captures[0]),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(installed[1], captures[1]),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(installed[1], captures[1]),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(installed[2], captures[2], "numeric bits must stay exact");
     assert_eq!(
         captures[0],
@@ -131,13 +131,13 @@ fn birth_survives_collection_inside_allocation(small: bool) {
         as *mut crate::r#box::Box;
     let moved_child = crate::closure::js_closure_get_capture_bits(closure, 1) & POINTER_MASK;
     assert!(
- crate::gc::kept_in_place(moved_cell, cell),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved_cell, cell),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(moved_child as usize, child),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved_child as usize, child),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         crate::r#box::js_box_get_bits(moved_cell) as u64,
         string_bits(moved_child as usize)

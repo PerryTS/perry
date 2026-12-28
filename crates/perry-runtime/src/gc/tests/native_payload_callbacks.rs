@@ -128,9 +128,9 @@ fn t1_owner_moves_during_native_call() {
     let trace = collect_minor_trace(GcTriggerKind::MallocCount);
     let moved = f64::from_bits(js_shadow_slot_get(0));
     assert!(
- crate::gc::kept_in_place(value.to_bits(), moved.to_bits()),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(value.to_bits(), moved.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         unsafe { np::link_owner(link) }.unwrap().to_bits(),
         moved.to_bits()
@@ -537,9 +537,9 @@ fn callback_cell_slot_moves_grows_replaces_and_clears() {
     let trace = collect_minor_trace(GcTriggerKind::MallocCount);
     let after = np::callbacks(value.get_nanbox_f64(), &FAMILY).to_bits();
     assert!(
- crate::gc::kept_in_place(before, after),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(before, after),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         unsafe { *np::callback_slot_address(cell(link)).unwrap() },
         after

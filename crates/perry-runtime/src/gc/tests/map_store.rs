@@ -106,9 +106,9 @@ fn map_store_compaction_history_survives_actual_copying_collection() {
     );
     let moved = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as *mut MapHeader;
     assert!(
- crate::gc::kept_in_place(map, moved),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(map, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let raw = unsafe { map_cursor_next_raw(moved, 21, epoch) }.unwrap();
     assert_eq!(raw, 0);
     assert_eq!(js_map_entry_key_at(moved, raw), 21.0);
@@ -143,9 +143,9 @@ fn evacuate_rooted_tenured_map_to_old() -> *mut MapHeader {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     let moved = ptr_from_slot(0);
     assert!(
- crate::gc::kept_in_place(moved, map),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, map),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(crate::arena::pointer_in_old_gen(moved as usize));
     assert!(trace.evacuation.moved_objects > 0);
     assert!(
@@ -385,13 +385,13 @@ fn owned_edge_witness() {
     let _ = gc_collect_minor();
     let moved = ptr_from_slot(0);
     assert!(
- crate::gc::kept_in_place(moved, map),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, map),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(unsafe { test_map_store_word(moved) }, store),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(unsafe { test_map_store_word(moved) }, store),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     full_collection();
     let retained = crate::weakref::js_weakref_deref(f64::from_bits(js_shadow_slot_get(1)));
     assert_ne!(
@@ -439,13 +439,13 @@ fn indexed_string_candidates_survive_a_proven_copying_collection() {
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let moved = ptr_from_slot(0);
     assert!(
- crate::gc::kept_in_place(map, moved),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(map, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(stored_key_before, js_map_entry_key_at(moved, 16).to_bits()),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(stored_key_before, js_map_entry_key_at(moved, 16).to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let before = crate::map::COLD_LOOKUPS.with(std::cell::Cell::get);
     for (name, value) in [("target-value", 41.0), ("", 42.0), ("short", 43.0)] {
         let key = heap_key(name);

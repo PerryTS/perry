@@ -111,9 +111,12 @@ fn assert_initial_prototype_lookup_survives(empty: bool) {
     }
     drain_scheduled_minor_gc(before, "initial JSON prototype lookup");
     assert!(
- crate::gc::kept_in_place(input.with_mut_ptr(|input: *mut crate::ObjectHeader| input as usize), before_address),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(
+            input.with_mut_ptr(|input: *mut crate::ObjectHeader| input as usize),
+            before_address
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
     let (bytes, len) = crate::string::str_bytes_from_jsvalue(output.get_nanbox_f64(), &mut scratch)
         .expect("JSON output is a string");

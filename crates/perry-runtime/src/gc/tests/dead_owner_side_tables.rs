@@ -154,13 +154,13 @@ fn test_array_named_materialized_iterator_brands_follow_live_moves() {
     let moved_map_iter = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     let moved_set_iter = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
     assert!(
- crate::gc::kept_in_place(moved_map_iter, map_iter),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved_map_iter, map_iter),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(moved_set_iter, set_iter),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved_set_iter, set_iter),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(util_types_is_map_iterator(moved_map_iter));
     assert!(util_types_is_set_iterator(moved_set_iter));
     assert!(!util_types_is_map_iterator(map_iter));
@@ -184,9 +184,9 @@ fn check_materialized_map_brand() {
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     assert!(
- crate::gc::kept_in_place(original, moved),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(original, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(util_types_is_map_iterator(moved));
     let fresh = crate::array::js_array_alloc(0) as usize;
     assert!(!util_types_is_map_iterator(fresh));
@@ -206,9 +206,9 @@ fn check_materialized_set_brand() {
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     assert!(
- crate::gc::kept_in_place(original, moved),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(original, moved),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(util_types_is_set_iterator(moved));
     let fresh = crate::array::js_array_alloc(0) as usize;
     assert!(!util_types_is_set_iterator(fresh));
@@ -538,9 +538,9 @@ fn check_objtables_console() {
     assert!(crate::gc::collections_run() > cycles);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::object::ObjectHeader;
     assert!(
- crate::gc::kept_in_place(moved, obj),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, obj),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     unsafe {
         assert_ne!(
             (*(*moved).meta).native_state,
@@ -597,9 +597,9 @@ fn check_objtables_boxed_payload() {
     assert!(crate::gc::collections_run() > cycles);
     let moved = f64::from_bits(js_shadow_slot_get(0));
     assert!(
- crate::gc::kept_in_place(moved.to_bits(), value.to_bits()),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved.to_bits(), value.to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let (_, payload) = crate::builtins::boxed_primitive_payload(moved).unwrap();
     assert_ne!(
         payload.to_bits(),
@@ -762,9 +762,9 @@ fn check_reflect_metadata_record() {
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::object::ObjectHeader;
     assert!(
- crate::gc::kept_in_place(moved, owner),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let result = crate::proxy::metadata::js_reflect_get_own_metadata(
         key,
         f64::from_bits(ptr_bits(moved as usize)),

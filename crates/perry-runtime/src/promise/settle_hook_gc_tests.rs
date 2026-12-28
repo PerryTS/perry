@@ -141,14 +141,14 @@ fn born_before_enable(fulfil: bool, object_result: bool) {
 
     assert!(PENDING.with(Cell::get).is_none(), "the hook must collect");
     assert!(
- crate::gc::kept_in_place(promise.get_nanbox_f64().to_bits(), promise_before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(promise.get_nanbox_f64().to_bits(), promise_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     if object_result {
         assert!(
- crate::gc::kept_in_place(result.get_nanbox_f64().to_bits(), result_before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(result.get_nanbox_f64().to_bits(), result_before),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
     }
     run_microtasks();
     assert_eq!(
@@ -261,9 +261,9 @@ fn all_element(fulfil: bool) {
     PENDING.with(|pending| pending.set(Some(Collect::Minor)));
     settle(unboxed(&element), result.get_nanbox_f64(), fulfil);
     assert!(
- crate::gc::kept_in_place(element.get_nanbox_f64().to_bits(), element_before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(element.get_nanbox_f64().to_bits(), element_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     run_microtasks();
 
     let all = unboxed::<Promise>(&all);
@@ -331,13 +331,13 @@ fn awaited_before_enable(fulfil: bool) {
 
     assert!(PENDING.with(Cell::get).is_none(), "the hook must collect");
     assert!(
- crate::gc::kept_in_place(promise.get_nanbox_f64().to_bits(), promise_before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(promise.get_nanbox_f64().to_bits(), promise_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(result.get_nanbox_f64().to_bits(), result_before),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(result.get_nanbox_f64().to_bits(), result_before),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     unsafe {
         let live = unboxed::<Promise>(&promise);
         assert!(

@@ -25,13 +25,13 @@ fn check_owned_context() {
     let moved =
         (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as *mut crate::promise::Promise;
     assert!(
- crate::gc::kept_in_place(moved, promise),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, promise),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
- crate::gc::kept_in_place(unsafe { (*moved).callback_context }, holder),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(unsafe { (*moved).callback_context }, holder),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let child_after = crate::async_context::test_snapshot_first_store(
         &crate::promise::context_for_promise(moved),
     )

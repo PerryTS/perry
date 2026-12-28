@@ -69,9 +69,9 @@ fn check_first_dynamic_key(old_owner: bool, old_meta: bool) {
             assert_ne!((*after).meta, meta, "young metadata must be rewritten");
         }
         assert!(
- crate::gc::kept_in_place((*(*after).meta).overflow as usize, table),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place((*(*after).meta).overflow as usize, table),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         let child_after = crate::object::overflow::get(after, slot).unwrap() & POINTER_MASK;
         assert_ne!(
             child_after, child as u64,

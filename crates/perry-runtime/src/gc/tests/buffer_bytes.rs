@@ -31,9 +31,12 @@ fn pinned_native_call_survives_a_moving_collection() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     assert!(
- crate::gc::kept_in_place(js_shadow_slot_get(0) & crate::value::POINTER_MASK, young as u64),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(
+            js_shadow_slot_get(0) & crate::value::POINTER_MASK,
+            young as u64
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(gc_total_collection_count() > before);
     // Full marking must find the byte owner solely through its pin.
     clear_marks();

@@ -1571,9 +1571,9 @@ fn young_head_moves_twice(collector: Collector) {
     collect(collector);
     let first = assert_head_live(&third);
     assert!(
- crate::gc::kept_in_place(first, born),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(first, born),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     collect(collector);
     let second = assert_head_live(&third);
     collect(Collector::FullMarkSweep);
@@ -1746,9 +1746,9 @@ fn knockout_the_heal_barrier_leaves_the_image_holder_stale() {
     ));
     collect(Collector::CopyingMinor);
     assert!(
- crate::gc::kept_in_place(forwarding_word(), healed),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(forwarding_word(), healed),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
         !holder_names_the_head(),
         "with the heal barrier knocked out the holder should still name the moved-from head"

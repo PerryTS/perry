@@ -34,9 +34,9 @@ fn check() {
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     assert!(
- crate::gc::kept_in_place(moved, owner as usize),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, owner as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(crate::async_hooks::public_async_id(ids.async_id), serial);
     js_gc_collect();
     assert_ne!(

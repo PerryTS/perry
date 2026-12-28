@@ -14,9 +14,9 @@ fn check_script() {
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as usize;
     assert!(
- crate::gc::kept_in_place(moved, owner as usize),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, owner as usize),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert_eq!(
         crate::node_vm::owned_state::script_fields_for_test(moved),
         Some(("37 + 5".to_owned(), "owned-script.ts".to_owned(), -2, 3))

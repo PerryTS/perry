@@ -215,9 +215,9 @@ fn write_once_then_minors(cid: u32) -> bool {
             "minor {minor}: the referent must still be young"
         );
         assert!(
- crate::gc::kept_in_place(linked as usize, moved_from),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+            crate::gc::kept_in_place(linked as usize, moved_from),
+            "page heap: the value must name the same cell after the call, and a collection must have reached it"
+        );
         moved_from = linked as usize;
         let field = crate::object::js_object_get_field(linked, 0);
         assert_eq!(field.bits(), 777.0f64.to_bits(), "minor {minor}");

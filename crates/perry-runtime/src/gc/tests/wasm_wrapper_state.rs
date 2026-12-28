@@ -26,9 +26,9 @@ fn check(kind: Kind) {
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as *mut crate::ObjectHeader;
     assert!(
- crate::gc::kept_in_place(moved, wrapper),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, wrapper),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let fresh = crate::object::js_object_alloc(0, 0);
     assert_eq!(
         handle(fresh as usize, kind),

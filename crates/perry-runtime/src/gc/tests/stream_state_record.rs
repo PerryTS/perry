@@ -107,9 +107,12 @@ fn stream_record_survives_a_moving_collection() {
     let before = test_record_slot_bits(plain.get_nanbox_f64()).unwrap();
     collect_and_churn();
     assert!(
- crate::gc::kept_in_place(before, test_record_slot_bits(plain.get_nanbox_f64()).unwrap()),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(
+            before,
+            test_record_slot_bits(plain.get_nanbox_f64()).unwrap()
+        ),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     for (i, s) in [&plain, &rot].into_iter().enumerate() {
         assert_chunk(
             test_read_inert_slot(s.get_nanbox_f64()),

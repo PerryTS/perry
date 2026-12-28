@@ -378,9 +378,9 @@ fn young_large_weak_storage_keeps_moved_keys_through_promotion() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     assert!(
- crate::gc::kept_in_place(old_key, rooted(1).to_bits()),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(old_key, rooted(1).to_bits()),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     assert!(
         crate::arena::pointer_in_old_gen(table as usize),
         "the table is promoted at its address"

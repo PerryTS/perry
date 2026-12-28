@@ -55,5 +55,4 @@ mod tests {
         crate::gc::gc_collect_minor();
         f64::from_bits(crate::value::TAG_UNDEFINED)
     }
-
 }

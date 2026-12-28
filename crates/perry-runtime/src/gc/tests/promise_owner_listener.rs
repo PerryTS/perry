@@ -28,9 +28,9 @@ fn check_owned_listener() {
     let moved =
         (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as *mut crate::promise::Promise;
     assert!(
- crate::gc::kept_in_place(moved, owner),
- "page heap: the value must name the same cell after the call, and a collection must have reached it"
-);
+        crate::gc::kept_in_place(moved, owner),
+        "page heap: the value must name the same cell after the call, and a collection must have reached it"
+    );
     let (cb_after, context_after) = {
         let records = crate::promise::reactions::promise_take_settle_listeners(moved);
         assert_eq!(records.len(), 1);
