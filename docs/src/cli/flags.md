@@ -188,8 +188,7 @@ They work, but few people need them.
 |---|---|
 | `--host-surface`, `--native-…` | For libraries that a native host program links. See [Native host programs](native-hosts.md). |
 | `--print-api-manifest[=json\|markdown\|dts]` | Print the list of Node and Perry APIs that this version supports. Works without a command. |
-| `--no-auto-optimize` | Turn off the small runtime of [very small programs](../runtime/tiny-programs.md). |
-| `--minimal-stdlib`, `--strict-eval` | Have no effect; Perry accepts them so that existing scripts keep working. |
+| `--no-auto-optimize`, `--minimal-stdlib` | Turn off the small runtime of [very small programs](../runtime/tiny-programs.md). |
 
 ## Debug builds
 

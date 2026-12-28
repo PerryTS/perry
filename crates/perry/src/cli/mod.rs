@@ -11,5 +11,6 @@ pub mod compile_line;
 pub mod dotenv;
 pub mod help;
 pub mod logger;
+pub mod paths;
 pub mod terminal_progress;
 pub mod utc;

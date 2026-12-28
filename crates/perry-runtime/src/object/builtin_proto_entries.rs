@@ -461,6 +461,8 @@ unsafe fn includes_fast(recv: f64, needle: f64, pos: Option<f64>) -> Option<f64>
 #[inline(always)]
 unsafe fn starts_ends_fast(recv: f64, other: f64, pos: Option<f64>, ends: bool) -> Option<f64> {
     let (h, o) = read_pair(recv, other)?;
+    // An undefined end position is the end of the string.
+    let pos = pos.filter(|p| !(ends && p.to_bits() == TAG_UNDEFINED));
     let r = match (pos, ends) {
         (Some(p), false) => js_string_starts_with_at(h, o, number_index(p)?),
         (Some(p), true) => js_string_ends_with_at(h, o, number_index(p)?),

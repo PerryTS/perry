@@ -1,0 +1,1 @@
+fix: `endsWith` with an undefined end position searches the whole string, and `isPrototypeOf` answers for a Map, Set, Promise, Date, their subclasses and a Proxy as Node does. A transpiled CommonJS module no longer links the Unicode regex tables by its form alone.

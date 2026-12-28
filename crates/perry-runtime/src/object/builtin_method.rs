@@ -33,9 +33,13 @@ const UNDEFINED: f64 = f64::from_bits(TAG_UNDEFINED);
 /// (tested beside these bits in [`array_recv`]).
 const ARRAY_NOT_DEFAULT: u16 = crate::gc::GC_ARRAY_KEY_ATTRS | crate::gc::GC_ARRAY_CUSTOM_PROTO;
 
-/// The universal dispatcher for a receiver no family proves, naming the
-/// site's callee in its not-a-function TypeError.
-#[inline(always)]
+/// The call on a receiver no family proves. The site left a built-in value to
+/// the entry, so the probe is asked here: a function it finds is called. Any
+/// other answer, and any other receiver (a Proxy among them, which the probe
+/// never answers), takes the universal dispatcher, naming the site's callee in
+/// its not-a-function TypeError.
+#[cold]
+#[inline(never)]
 unsafe fn slow(
     site: u64,
     recv: f64,
@@ -44,6 +48,28 @@ unsafe fn slow(
     args: &[f64],
     callee_text: *const std::ffi::c_char,
 ) -> f64 {
+    let atom = (key & POINTER_MASK) as *const crate::StringHeader;
+    if super::layout_probe::family_of(recv).is_some()
+        && crate::value::is_heap_string_bits(key)
+        && crate::string::is_property_atom(atom)
+    {
+        let method = super::layout_probe::perry_probe_get_value(
+            super::shapes::ordinary_dir_addr(),
+            recv.to_bits(),
+            key,
+            crate::string::property_atom_hash(atom),
+        );
+        if method.to_bits() & !POINTER_MASK == POINTER_TAG
+            && crate::closure::is_closure_bits(method.to_bits())
+        {
+            return super::method_call::js_method_call_value(
+                method,
+                recv,
+                args.as_ptr(),
+                args.len(),
+            );
+        }
+    }
     super::method_call::js_method_call_slow_text(
         site,
         recv,
