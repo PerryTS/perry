@@ -217,9 +217,6 @@ pub(crate) use helpers::{
     lower_expr_with_expected_type, lower_js_args_array, unbox_ffi_str_arg, unbox_pointer_or_null,
     unbox_str_handle, unbox_to_i64,
 };
-pub(crate) use i32_fast_path::clamp_calls;
-pub(crate) use i32_fast_path::exact as exact_sum;
-pub(crate) use i32_fast_path::temps as i32_temps;
 pub(crate) use i32_fast_path::{
     bind_flat_const_row, can_lower_expr_as_i32, can_lower_expr_as_i32_in_current_region,
     flat_const_index_get_target, imul_operand_i32_lowerable_in_current_region,
@@ -227,6 +224,7 @@ pub(crate) use i32_fast_path::{
     lower_imul_operand_i32, lower_packed_u32_loop_index_get, selection_lowers_as_i32,
     try_flat_const_2d_int, try_lower_flat_const_index_get,
 };
+pub(crate) use i32_fast_path::{clamp_calls, exact as exact_sum, temps as i32_temps};
 pub(crate) use index::lower_index_set_fast;
 pub(crate) use logical_collections::{
     emit_private_site_cache, emit_private_site_guard, emit_private_template_inert,
