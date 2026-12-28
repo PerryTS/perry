@@ -275,8 +275,10 @@ pub(crate) extern "C" fn object_prototype_is_prototype_of_thunk(
         );
     }
     f64::from_bits(
-        JSValue::bool(unsafe { super::super::js_object_is_prototype_of_value(this_value, value) })
-            .bits(),
+        JSValue::bool(super::super::js_object_is_prototype_of_value(
+            this_value, value,
+        ))
+        .bits(),
     )
 }
 

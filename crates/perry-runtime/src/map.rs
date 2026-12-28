@@ -320,6 +320,7 @@ mod entry;
 mod index;
 pub(crate) use entry::{js_map_get_proven, js_map_has_proven, js_map_set_proven};
 mod store;
+mod string_index;
 mod string_key;
 
 use index::rebuild_indexes;
@@ -333,6 +334,7 @@ pub(crate) use store::{
     finalize_owned_store, map_header_moved_for_gc, owned_entry_slot_range,
     owned_store_moved_for_gc, refresh_entries_alias,
 };
+use string_index::{StringIndex, string_bucket_hash};
 use string_key::StrKey;
 
 #[cfg(test)]
@@ -851,7 +853,7 @@ pub(crate) fn test_map_string_index_contains(map: *const MapHeader, key: f64) ->
             .store
             .as_ref()
             .map(|store| &store.strings)
-            .is_some_and(|slot| slot.candidates(hash).next().is_some())
+            .is_some_and(|slot| slot.find(string_bucket_hash(hash), |_| true).is_some())
     }
 }
 
@@ -1282,42 +1284,6 @@ pub extern "C" fn js_map_find_key_index(map_boxed: f64, key: f64) -> f64 {
 #[used(compiler)]
 static KEEP_MAP_FIND_KEY_INDEX: extern "C" fn(f64, f64) -> f64 = js_map_find_key_index;
 
-/// C-ABI, for the `for…of` fast path (`perry-hir`'s
-/// `map_set_delete_safe_for_of`): the next live raw index at or after
-/// `cursor`, after rebasing it through every squeeze since `epoch`, or
-/// `-1.0` when the extent is exhausted. Takes the NaN-boxed collection; the
-/// cursor and epoch are the loop's Number state temps.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_map_cursor_next(map_boxed: f64, cursor: f64, epoch: f64) -> f64 {
-    let map = clean_map_ptr(crate::value::js_nanbox_get_pointer(map_boxed) as *const MapHeader);
-    if map.is_null() {
-        return -1.0;
-    }
-    let cursor = if cursor > 0.0 { cursor as u32 } else { 0 };
-    let epoch = if epoch > 0.0 { epoch as u32 } else { 0 };
-    match unsafe { map_cursor_next_raw(map, cursor, epoch) } {
-        Some(idx) => idx as f64,
-        None => -1.0,
-    }
-}
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_MAP_CURSOR_NEXT: extern "C" fn(f64, f64, f64) -> f64 = js_map_cursor_next;
-
-/// C-ABI companion: the header's compaction epoch, which the loop stores
-/// after each step so the next `js_map_cursor_next` knows what it has seen.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_map_compaction_epoch(map_boxed: f64) -> f64 {
-    let map = clean_map_ptr(crate::value::js_nanbox_get_pointer(map_boxed) as *const MapHeader);
-    if map.is_null() {
-        return 0.0;
-    }
-    map_compaction_epoch(map) as f64
-}
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_MAP_COMPACTION_EPOCH: extern "C" fn(f64) -> f64 = js_map_compaction_epoch;
-
 /// Live-extent accessor for iteration (`0..used` are the raw entry indices).
 #[inline(always)]
 pub(crate) fn map_used_entries(map: *const MapHeader) -> u32 {
@@ -1431,7 +1397,7 @@ unsafe fn find_key_index_hot(map: *const MapHeader, key: f64) -> Option<i32> {
         if crate::value::is_string_bits(key_bits) {
             // The existing large-Map store owns the string index. Keep this
             // admitted path out of the general numeric/pointer cold frame.
-            return Some(string_key::find_indexed(map, key_bits));
+            return Some(string_key::find_indexed(map, key_bits).entry());
         }
         return None;
     }
@@ -1542,7 +1508,7 @@ unsafe fn find_key_index_cold(map: *const MapHeader, key: f64) -> i32 {
             // candidate by content.
             if let Some(skey) = StrKey::decode(key_bits) {
                 return slot
-                    .find(skey.content_hash(), |i| {
+                    .find(string_bucket_hash(skey.content_hash()), |i| {
                         i < used
                             && skey.matches_indexed(
                                 key_bits,
@@ -1554,16 +1520,11 @@ unsafe fn find_key_index_cold(map: *const MapHeader, key: f64) -> i32 {
             // A pointer-tagged string-like key (a symbol among them) keeps
             // the generic comparison and its symbol guard.
             if let Some(h) = string_content_hash(key_bits) {
-                for cand_idx in slot.candidates(h) {
-                    if cand_idx >= used {
-                        continue;
-                    }
-                    let cand_key = ptr::read(entries.add((cand_idx as usize) * 2));
-                    if jsvalue_eq(cand_key, key) {
-                        return cand_idx as i32;
-                    }
-                }
-                return -1;
+                return slot
+                    .find(string_bucket_hash(h), |i| {
+                        i < used && jsvalue_eq(ptr::read(entries.add(i as usize * 2)), key)
+                    })
+                    .map_or(-1, |i| i as i32);
             }
         }
     } else {
@@ -1851,7 +1812,7 @@ unsafe fn find_string_key_index(map: *const MapHeader, key: *const StringHeader)
         }
         if let Some(slot) = (*map).store.as_ref().map(|store| &store.strings) {
             return slot
-                .find(skey.content_hash(), |i| {
+                .find(string_bucket_hash(skey.content_hash()), |i| {
                     i < used
                         && skey.matches_indexed(
                             key_bits,
@@ -1964,7 +1925,7 @@ unsafe fn map_set_string_key_value(
         return map;
     }
 
-    entry::append_resolved(map, boxed_heap_string_key(key), value);
+    entry::append_resolved(map, boxed_heap_string_key(key), value, None);
     map
 }
 
@@ -2568,7 +2529,7 @@ unsafe fn forget_map_index_entry(map: *mut MapHeader, deleted_key: f64, deleted_
     if is_string_like(deleted_bits) {
         if let Some(h) = string_content_hash(deleted_bits) {
             if let Some(index) = (*map).store.as_mut().map(|store| &mut store.strings) {
-                index.remove(h, deleted_idx);
+                index.remove(string_bucket_hash(h), deleted_idx);
             }
         }
         return;
@@ -2776,9 +2737,8 @@ unsafe fn live_index_to_raw(map: *const MapHeader, idx: u32) -> Option<u32> {
     None
 }
 
-/// RAW twin of `js_map_entry_key_at` for the raw-index walkers (the `for…of`
-/// fast path's `MapEntryKeyAt` lowering): bounded by the raw extent `used`,
-/// never compacts. The index comes from `js_map_cursor_next`, which only
+/// RAW twin of `js_map_entry_key_at` for the raw-index walkers: bounded by the
+/// raw extent `used`, never compacts. The index comes from `map_cursor_next_raw`, which only
 /// ever yields a LIVE raw index, so no hole reaches user code.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_map_entry_key_raw_at(map: *const MapHeader, idx: u32) -> f64 {

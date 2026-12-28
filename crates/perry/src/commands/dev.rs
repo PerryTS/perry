@@ -57,16 +57,20 @@ const IGNORED_DIRS: &[&str] = &[
 const TRIGGER_EXTS: &[&str] = &["ts", "tsx", "mts", "cts", "json", "toml"];
 
 #[derive(Args, Debug)]
+#[command(after_help = "\
+Examples:
+  perry dev src/main.ts
+  perry dev src/server.ts -- --port 3000")]
 pub struct DevArgs {
-    /// Entry TypeScript file
+    /// The TypeScript file the program starts with
     pub input: PathBuf,
 
-    /// Output executable path (default: .perry-dev/<entry-stem>)
-    #[arg(short, long)]
+    /// Where to write the program (default: .perry-dev/<name>)
+    #[arg(short, long, value_name = "PATH")]
     pub output: Option<PathBuf>,
 
-    /// Extra directories to watch (comma-separated or repeated)
-    #[arg(long, value_delimiter = ',')]
+    /// Another directory to watch (repeatable, or comma-separated)
+    #[arg(long, value_delimiter = ',', value_name = "DIR")]
     pub watch: Vec<PathBuf>,
 
     /// Rebuild for each line on standard input instead of watching files, and
@@ -74,13 +78,12 @@ pub struct DevArgs {
     #[arg(long, hide = true)]
     pub rebuild_on_stdin: bool,
 
-    /// Arguments to forward to the compiled binary. Place after `--`.
-    /// Example: perry dev src/main.ts -- --port 3000
+    /// Arguments for the program, after --
     #[arg(last = true)]
     pub child_args: Vec<String>,
 }
 
-pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -> Result<()> {
+pub fn run(args: DevArgs, quiet: bool, use_color: bool, verbose: u8) -> Result<()> {
     let input = args
         .input
         .canonicalize()
@@ -133,6 +136,7 @@ pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -
                 &output_path,
                 verbose,
                 &mut session,
+                quiet,
                 verbose_cache,
                 use_color,
             );
@@ -156,6 +160,7 @@ pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -
         &output_path,
         verbose,
         &mut session,
+        quiet,
         verbose_cache,
         use_color,
     ) {
@@ -225,6 +230,7 @@ pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -
             &output_path,
             verbose,
             &mut session,
+            quiet,
             verbose_cache,
             use_color,
         ) {
@@ -311,10 +317,11 @@ fn build_once(
     output: &Path,
     verbose: u8,
     session: &mut DevSession,
+    quiet: bool,
     verbose_cache: bool,
     use_color: bool,
 ) -> Result<()> {
-    let args = compile_args(input, output);
+    let args = compile_args(input, output, quiet);
     session.parse_cache().reset_counters();
     let result = super::compile::run_in_session(args, session, OutputFormat::Text, true, verbose);
     let summary = session.summary().filter(|_| verbose_cache);
@@ -334,7 +341,7 @@ fn build_once(
     }
     let result = result?;
     if verify_requested() {
-        verify(input, output, session, verbose)?;
+        verify(input, output, session, quiet, verbose)?;
     }
     if verbose_cache {
         let parse_cache = session.parse_cache();
@@ -368,10 +375,16 @@ fn build_once(
 
 /// `PERRY_DEV_VERIFY`: build once more with nothing kept, in memory or on
 /// disk, and fail when the program is another one.
-fn verify(input: &Path, output: &Path, session: &DevSession, verbose: u8) -> Result<()> {
+fn verify(
+    input: &Path,
+    output: &Path,
+    session: &DevSession,
+    quiet: bool,
+    verbose: u8,
+) -> Result<()> {
     let of_session = output.with_extension("session");
     std::fs::rename(output, &of_session)?;
-    let mut args = compile_args(input, output);
+    let mut args = compile_args(input, output, quiet);
     args.no_cache = true;
     let mut full = DevSession::for_one_build();
     super::compile::run_in_session(args, &mut full, OutputFormat::Text, true, verbose)?;
@@ -388,13 +401,13 @@ fn verify(input: &Path, output: &Path, session: &DevSession, verbose: u8) -> Res
     Ok(())
 }
 
-fn compile_args(input: &Path, output: &Path) -> CompileArgs {
+fn compile_args(input: &Path, output: &Path, quiet: bool) -> CompileArgs {
     CompileArgs {
         define: Vec::new(),
         source_root: None,
         source_root_target: None,
         macro_import_stack: Vec::new(),
-        quiet: false,
+        quiet,
         input: input.to_path_buf(),
         output: Some(output.to_path_buf()),
         keep_intermediates: false,

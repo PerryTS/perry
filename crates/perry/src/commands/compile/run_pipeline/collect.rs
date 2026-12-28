@@ -118,6 +118,7 @@ pub(super) fn run(
         prepared_sources,
     )?;
 
+    progress.front_end_done();
     if let Some(cache) = parse_cache.as_deref_mut() {
         cache.finish_lowering(ctx.walk_records.is_some());
     }

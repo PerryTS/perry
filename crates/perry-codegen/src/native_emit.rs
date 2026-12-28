@@ -159,10 +159,53 @@ enum FrozenItem {
     Text(String),
     Inst(crate::inst::LlInst),
 }
+enum FrozenLines {
+    /// The function's whole final text. One string: an entry and an
+    /// allocation per line are four times the size of the lines, and every
+    /// unit that waits for a worker holds its functions.
+    Text(String),
+    Items(Vec<FrozenItem>),
+}
+
+impl FrozenLines {
+    /// How many items [`Self::for_each`] visits.
+    fn len(&self) -> usize {
+        match self {
+            Self::Text(text) => body_lines(text).count(),
+            Self::Items(items) => items.len(),
+        }
+    }
+
+    /// Every item of the body, without the `define` line and the closing
+    /// brace.
+    fn for_each<E>(
+        &self,
+        mut visit: impl FnMut(crate::function::FinalItem<'_>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        use crate::function::FinalItem as FI;
+        match self {
+            Self::Text(text) => body_lines(text).try_for_each(|line| visit(FI::Text(line))),
+            Self::Items(items) => items.iter().try_for_each(|item| {
+                visit(match item {
+                    FrozenItem::Label(s) => FI::Label(s),
+                    FrozenItem::Blank => FI::Blank,
+                    FrozenItem::Text(s) => FI::Text(s),
+                    FrozenItem::Inst(i) => FI::Inst(i),
+                })
+            }),
+        }
+    }
+}
+
+/// The lines between a function text's `define` line and its closing brace.
+fn body_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().skip(1).filter(|line| *line != "}")
+}
+
 struct FrozenFunction {
     name: String,
     header: String,
-    items: Vec<FrozenItem>,
+    body: FrozenLines,
 }
 struct FrozenUnit {
     skeleton: String,
@@ -174,28 +217,31 @@ impl FrozenUnit {
     /// Feed the exact input of the unit into its store key: every item as the
     /// line the text transport would write. One line buffer is reused rather
     /// than materializing a second whole-unit text representation.
-    fn feed(&self, key: &mut crate::unit_cache::UnitKey) {
-        key.field(b"native");
-        key.field(self.skeleton.as_bytes());
+    fn feed(&self, mut field: impl FnMut(&[u8])) {
+        field(b"native");
+        field(self.skeleton.as_bytes());
         let mut line = String::new();
         for function in &self.functions {
-            key.field(function.name.as_bytes());
-            key.field(function.header.as_bytes());
-            key.field(&(function.items.len() as u64).to_le_bytes());
-            for item in &function.items {
+            field(function.name.as_bytes());
+            field(function.header.as_bytes());
+            field(&(function.body.len() as u64).to_le_bytes());
+            let fed = function.body.for_each::<std::convert::Infallible>(|item| {
+                use crate::function::FinalItem as FI;
                 let (kind, text) = match item {
-                    FrozenItem::Label(text) => ("l", text.as_str()),
-                    FrozenItem::Text(text) => ("t", text.as_str()),
-                    FrozenItem::Blank => ("b", ""),
-                    FrozenItem::Inst(inst) => {
+                    FI::Label(text) => ("l", text),
+                    FI::Text(text) => ("t", text),
+                    FI::Blank => ("b", ""),
+                    FI::Inst(inst) => {
                         line.clear();
                         inst.render_into(&mut line);
                         ("i", line.as_str())
                     }
                 };
-                key.field(kind.as_bytes());
-                key.field(text.as_bytes());
-            }
+                field(kind.as_bytes());
+                field(text.as_bytes());
+                Ok(())
+            });
+            let Ok(()) = fed;
         }
     }
 }
@@ -237,18 +283,12 @@ fn freeze_function(
                 text.to_string(),
             )));
         }
-        let mut items = Vec::new();
-        if f.has_homes() {
-            // `to_ir` is where precise roots are lowered. Freeze its body as
-            // owned lines so worker threads still receive an immutable payload
-            // and the module-scale text graph is never retained.
-            items.extend(
-                text.lines()
-                    .skip(1)
-                    .filter(|line| *line != "}")
-                    .map(|line| FrozenItem::Text(line.to_string())),
-            );
+        let body = if f.has_homes() {
+            // `to_ir` is where precise roots are lowered, so the payload is
+            // its text; the function's graph is not retained.
+            FrozenLines::Text(text.to_string())
         } else {
+            let mut items = Vec::new();
             f.for_each_final_item::<anyhow::Error>(&mut |item| {
                 use crate::function::FinalItem as FI;
                 items.push(match item {
@@ -259,13 +299,14 @@ fn freeze_function(
                 });
                 Ok(())
             })?;
-        }
+            FrozenLines::Items(items)
+        };
         Ok(FrozenBody::Constructed {
             declaration: crate::module::declare_line_for(&f),
             function: FrozenFunction {
                 name: f.name.clone(),
                 header: synth_define_header(&f, true),
-                items,
+                body,
             },
         })
     })();
@@ -338,17 +379,13 @@ fn freeze_unit(
     // `available_externally` bodies of other units' callees: the identical
     // final text, streamed as text items like a stack-map function's body.
     for copy in copies {
-        let mut lines = copy.text.lines();
-        let header = lines.next().unwrap_or_default().to_string();
+        let header = copy.text.lines().next().unwrap_or_default().to_string();
         skeleton.push_str(&copy.declaration);
         skeleton.push('\n');
         functions.push(FrozenFunction {
             name: copy.name,
             header,
-            items: lines
-                .filter(|line| *line != "}")
-                .map(|line| FrozenItem::Text(line.to_string()))
-                .collect(),
+            body: FrozenLines::Text(copy.text),
         });
     }
     Ok(FrozenUnit {
@@ -368,16 +405,9 @@ fn stream_frozen_functions<'ctx>(
     for f in funcs {
         let mut stream = crate::dialect::FnStream::begin(context, module, metadata, &f.header)
             .map_err(|e| anyhow!("native IR construction failed in @{}: {e:#}", f.name))?;
-        for item in &f.items {
-            use crate::function::FinalItem as FI;
-            let res = match item {
-                FrozenItem::Label(s) => stream.item(&FI::Label(s)),
-                FrozenItem::Blank => stream.item(&FI::Blank),
-                FrozenItem::Text(s) => stream.item(&FI::Text(s)),
-                FrozenItem::Inst(i) => stream.item(&FI::Inst(i)),
-            };
-            res.map_err(|e| dump_dialect_failure(&f, e))?;
-        }
+        f.body
+            .for_each(|item| stream.item(&item))
+            .map_err(|e| dump_dialect_failure(&f, e))?;
         let (t, r) = stream.finish().map_err(|e| dump_dialect_failure(&f, e))?;
         typed += t;
         raw += r;
@@ -397,23 +427,16 @@ fn dump_dialect_failure(f: &FrozenFunction, e: anyhow::Error) -> anyhow::Error {
         let mut buf = String::new();
         buf.push_str(&f.header);
         buf.push('\n');
-        for item in &f.items {
+        let _ = f.body.for_each::<std::convert::Infallible>(|item| {
+            use crate::function::FinalItem as FI;
             match item {
-                FrozenItem::Label(s) => {
-                    buf.push_str(s);
-                    buf.push('\n');
-                }
-                FrozenItem::Blank => buf.push('\n'),
-                FrozenItem::Text(s) => {
-                    buf.push_str(s);
-                    buf.push('\n');
-                }
-                FrozenItem::Inst(i) => {
-                    i.render_into(&mut buf);
-                    buf.push('\n');
-                }
+                FI::Label(s) | FI::Text(s) => buf.push_str(s),
+                FI::Blank => {}
+                FI::Inst(i) => i.render_into(&mut buf),
             }
-        }
+            buf.push('\n');
+            Ok(())
+        });
         let safe: String = f
             .name
             .chars()
@@ -494,13 +517,21 @@ fn compile_module_units_native_with_workers(
         }
     }
     let external_declarations: Vec<_> = external_declarations.into_iter().collect();
+    let budget = crate::workers::current_budget();
+    let finishers = budget.as_ref().map_or(workers, |budget| {
+        crate::workers::text_finish_threads(
+            workers,
+            budget.memory(),
+            llmod.estimated_function_ir_bytes() as u64,
+        )
+    });
     let target_triple = llmod.target_triple.clone();
     let owned_module = std::mem::replace(llmod, LlModule::new(target_triple));
     // Every function is frozen as the unit layout renders it, and its
     // lowering-owned graph is released right there; what the units retain
     // until their worker takes them is the immutable payload alone.
     let mut parts: Vec<Option<crate::module::OwnedCodegenUnitPart<FrozenEntry>>> = owned_module
-        .into_codegen_unit_parts_with(n, workers, freeze_function)
+        .into_codegen_unit_parts_with(n, finishers, freeze_function)
         .into_iter()
         .map(Some)
         .collect();
@@ -509,6 +540,7 @@ fn compile_module_units_native_with_workers(
         std::env::var("PERRY_CODEGEN_PROGRESS").as_deref(),
         Ok("1" | "all")
     ) || unit_timings;
+    let phase_lines = crate::codegen::phase_lines();
     let unit_total = parts.len();
     // Root lowering was selected while the module was produced. Preserve that
     // exact backend choice across the worker boundary instead of re-reading
@@ -536,7 +568,7 @@ fn compile_module_units_native_with_workers(
                 args.iter().map(String::as_str),
                 scan_roots,
             );
-            unit.feed(&mut key);
+            unit.feed(|bytes| key.field(bytes));
             store.entry(key)
         });
         if let Some(bytes) = stored.as_ref().and_then(|entry| entry.reuse()) {
@@ -618,47 +650,42 @@ fn compile_module_units_native_with_workers(
         Ok(obj)
     };
 
-    let jobs = workers.max(1).min(parts.len());
-    if show_progress {
-        let estimated_mib: f64 = parts
-            .iter()
-            .flatten()
-            .map(|part| {
-                (part.pre.len()
-                    + part.post.len()
-                    + part
-                        .funcs
-                        .iter()
-                        .map(|f| f.estimated_ir_bytes)
-                        .sum::<usize>()) as f64
-                    / 1_048_576.0
-            })
-            .sum::<f64>();
-        eprintln!(
-            "[perry] codegen: {module_prefix}: freeze/LLVM pipeline started: {unit_total} units, {jobs} workers, ~{estimated_mib:.1} MiB estimated IR"
-        );
-    }
     // Under a compile budget (`crate::workers`), the first worker runs on the
     // module job's own CPU slot; every other worker holds a slot and the
     // largest unit's memory estimate while it compiles a unit, and stops
     // waiting for one once every unit is claimed.
-    let budget = crate::workers::current_budget();
-    let extra_worker_memory = crate::workers::unit_memory_estimate(
-        parts
-            .iter()
-            .flatten()
-            .map(|part| {
-                (part.pre.len()
-                    + part.post.len()
-                    + part
-                        .funcs
-                        .iter()
-                        .map(|f| f.estimated_ir_bytes)
-                        .sum::<usize>()) as u64
-            })
-            .max()
-            .unwrap_or(0),
+    let part_bytes: Vec<u64> = parts
+        .iter()
+        .flatten()
+        .map(|part| {
+            let functions: usize = part.funcs.iter().map(|f| f.estimated_ir_bytes).sum();
+            (part.pre.len() + part.post.len() + functions) as u64
+        })
+        .collect();
+    let unit_memory =
+        crate::workers::unit_memory_estimate(part_bytes.iter().copied().max().unwrap_or(0));
+    let jobs = crate::workers::units_at_once(
+        workers,
+        parts.len(),
+        budget.as_ref().map_or(u64::MAX, |budget| budget.memory()),
+        unit_memory,
     );
+    // Between the units of a short compile the C library's heap gives back
+    // what LLVM freed; with memory to spare that is wasted time.
+    let memory_bound = jobs < workers.min(parts.len());
+    // The lowering's graph is gone: from here the module holds the units that
+    // are left and the one its own thread's slot compiles.
+    let mut waiting_bytes: u64 = part_bytes.iter().sum();
+    let mut charge = crate::workers::current_module_charge();
+    if let Some(charge) = &mut charge {
+        charge.set(waiting_bytes + unit_memory);
+    }
+    let estimated_mib = waiting_bytes as f64 / 1_048_576.0;
+    if show_progress {
+        eprintln!(
+            "[perry] codegen: {module_prefix}: freeze/LLVM pipeline started: {unit_total} units, {jobs} workers, ~{estimated_mib:.1} MiB estimated IR"
+        );
+    }
     let unclaimed_units = std::sync::atomic::AtomicUsize::new(parts.len());
     let memory_trace = crate::workers::memory_trace_enabled();
     let frozen = std::sync::atomic::AtomicUsize::new(0);
@@ -691,7 +718,7 @@ fn compile_module_units_native_with_workers(
                         || unclaimed_units.load(std::sync::atomic::Ordering::SeqCst) > 0;
                     let _grant = match budget {
                         Some(budget) if worker_index > 0 => {
-                            match budget.acquire_while(extra_worker_memory, units_left) {
+                            match budget.acquire_while(unit_memory, units_left) {
                                 Some(grant) => Some(grant),
                                 None => break,
                             }
@@ -796,6 +823,7 @@ fn compile_module_units_native_with_workers(
         }
 
         let mut done = 0usize;
+        let mut slowest = (std::time::Duration::ZERO, 0);
         while done < unit_total && in_flight != 0 {
             let Ok((i, attempt_elapsed, out)) = result_receiver.recv() else {
                 break;
@@ -809,7 +837,20 @@ fn compile_module_units_native_with_workers(
             slots[i] = Some(out);
             done += 1;
             in_flight -= 1;
-            if show_progress {
+            waiting_bytes -= part_bytes[i];
+            if memory_bound {
+                crate::workers::return_freed_c_heap();
+            }
+            if let Some(charge) = &mut charge {
+                charge.set(waiting_bytes + unit_memory);
+            }
+            crate::codegen::report_job(crate::codegen::JobProgress::Units {
+                done,
+                total: unit_total,
+            });
+            crate::codegen::note(|| format!("LLVM units {done}/{unit_total}"));
+            slowest = slowest.max((attempt_elapsed, i + 1));
+            if show_progress || (phase_lines && !error.is_empty()) {
                 let elapsed = llvm_started.elapsed().as_secs_f64();
                 let eta = if done < unit_total {
                     elapsed / done as f64 * (unit_total - done) as f64
@@ -838,6 +879,14 @@ fn compile_module_units_native_with_workers(
             }
         }
         drop(sender);
+        if phase_lines {
+            eprintln!(
+                "[perry] codegen: {module_prefix}: {done} LLVM units in {:.1}s ({jobs} workers, ~{estimated_mib:.1} MiB estimated IR, slowest unit {}: {:.1}s)",
+                llvm_started.elapsed().as_secs_f64(),
+                slowest.1,
+                slowest.0.as_secs_f64()
+            );
+        }
     });
     let mut objs = Vec::with_capacity(unit_total);
     for (i, slot) in slots.into_iter().enumerate() {
@@ -854,7 +903,7 @@ fn compile_module_units_native_with_workers(
         );
     }
     let merged = crate::linker::merge_unit_objects(&objs);
-    if show_progress {
+    if show_progress || phase_lines {
         match &merged {
             Ok(bytes) => eprintln!(
                 "[perry] codegen: {module_prefix}: merged {unit_total} unit objects into {:.1} MiB in {:.1}s",
@@ -1004,6 +1053,31 @@ fn debug_dump(module: &Module<'_>, module_prefix: &str) {
 mod tests {
     use super::*;
     use crate::module::LlModule;
+
+    #[test]
+    fn a_text_body_feeds_the_unit_key_one_line_at_a_time() {
+        let text = "define void @f() {\nentry:\n  ret void\n\nnext:\n  unreachable\n}\n";
+        let unit = FrozenUnit {
+            skeleton: "declare void @f()".into(),
+            functions: vec![FrozenFunction {
+                name: "f".into(),
+                header: "define void @f() {".into(),
+                body: FrozenLines::Text(text.into()),
+            }],
+            function_count: 1,
+        };
+        let mut fields = Vec::new();
+        unit.feed(|bytes| fields.push(bytes.to_vec()));
+        let lines = ["entry:", "  ret void", "", "next:", "  unreachable"];
+        let mut want: Vec<&[u8]> = vec![b"native", b"declare void @f()", b"f"];
+        want.push(b"define void @f() {");
+        let count = (lines.len() as u64).to_le_bytes();
+        want.push(&count);
+        for line in lines {
+            want.extend([b"t".as_slice(), line.as_bytes()]);
+        }
+        assert_eq!(fields, want);
+    }
 
     #[test]
     fn default_unit_workers_are_bounded_and_platform_aware() {

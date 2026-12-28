@@ -362,7 +362,9 @@ pub(crate) fn lower_ident_expr(ctx: &mut LoweringContext, ident: &ast::Ident) ->
                 && !ctx.platform_globals.contains(&name)
                 && name != "self"
             {
-                perry_parser::say!(
+                perry_parser::warn!(
+                    same: format!("unknown identifier {name}"),
+                    at: format!("{}:{}", ctx.source_file_path, ident.span.lo.0),
                     "  Warning: unknown identifier '{}' in {} — assuming global; resolved by name on globalThis (incl. Object.prototype-inherited members) at runtime",
                     name,
                     ctx.source_file_path

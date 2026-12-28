@@ -26,7 +26,6 @@ mod object_proto;
 mod own_slot;
 mod patched_proto;
 mod primitive_methods;
-pub(crate) mod promise_methods;
 mod proto_dispatch;
 mod string_methods;
 pub(crate) use collection_methods::install as install_collection_dispatch;
@@ -71,7 +70,7 @@ pub use object_proto::js_value_to_locale_string;
 use object_proto::{call_builtin_object_proto_method, is_ordinary_object_receiver};
 pub(crate) use object_proto::{
     call_object_proto_name, cell_method_get, js_object_default_value_of,
-    js_object_is_prototype_of_value, js_object_prototype_to_locale_string, named_method_cell,
+    js_object_prototype_to_locale_string, named_method_cell,
 };
 pub(crate) use proto_dispatch::try_dispatch_instance_method_value;
 pub(crate) use proto_dispatch::{fn_proto_receiver_not_callable, throw_fn_proto_not_callable_on};
@@ -2068,23 +2067,13 @@ unsafe fn native_call_method_tower_keyed(
         return r;
     }
 
-    if let Some(r) = collection_methods::dispatch_map_set(
-        &root_scope,
-        &object_handle,
-        &arg_handles,
-        object(),
-        method_name,
-        method_name_ptr,
-        method_name_len,
-        args_ptr,
-        args_len,
-    ) {
+    if let Some(r) = collection_methods::dispatch_map_set(&arg_handles, object(), method_name) {
         return r;
     }
 
     if jsval().is_pointer() {
         if let Some(r) =
-            collection_methods::call_undeclared_member(object(), &key, method_name, refreshed_args)
+            collection_methods::call_collection_member(object(), &key, method_name, refreshed_args)
         {
             return r;
         }

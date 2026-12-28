@@ -40,59 +40,57 @@ pub use resign::{
 };
 
 #[derive(Args, Debug)]
+#[command(after_help = "\
+Examples:
+  perry run src/main.ts
+  perry run ios
+  perry run -- --port 3000")]
 pub struct RunArgs {
-    /// Positional args: [platform] [input]. Platform is one of: macos, ios,
-    /// visionos, watchos, tvos, android, wearos, linux, windows, web, web-legacy (`web-runtime` and `wasm` still mean
-    /// `web`, with a warning). If the first arg is not a
-    /// known platform it is treated as the input file/directory.
+    /// Platform to run on (default: this computer), then the file to compile
+    #[arg(value_name = "PLATFORM|FILE")]
     pub positional: Vec<String>,
 
-    /// Specific iOS simulator UDID to target
-    #[arg(long)]
+    /// Apple simulator to use
+    #[arg(long, value_name = "UDID")]
     pub simulator: Option<String>,
 
-    /// Specific iOS device UDID to target
-    #[arg(long)]
+    /// Apple device to use
+    #[arg(long, value_name = "UDID")]
     pub device: Option<String>,
 
-    /// Enable WebAssembly host runtime (load .wasm at runtime via wasmi).
-    #[arg(long)]
+    /// Include WebAssembly support even if the source never names WebAssembly
+    #[arg(long, help_heading = "Build")]
     pub enable_wasm_runtime: bool,
 
-    /// Enable type checking via TypeScript
+    /// Check types with the project's own TypeScript before compiling
     #[arg(long)]
     pub type_check: bool,
 
-    /// C library for Linux targets: `glibc` (default) or `musl` (fully
-    /// static). `--libc musl` upgrades a Linux target to its musl variant
-    /// (e.g. `perry run linux --libc musl`). See #4826.
-    #[arg(long)]
+    /// C library for Linux: glibc (default) or musl, which makes a fully static program
+    #[arg(long, help_heading = "Build")]
     pub libc: Option<String>,
 
-    /// Force local compilation (error if toolchain missing)
+    /// Compile on this computer, and fail if it lacks the tools
     #[arg(long)]
     pub local: bool,
 
-    /// Force remote compilation via Perry Hub build server
+    /// Compile on Perry's build server
     #[arg(long)]
     pub remote: bool,
 
-    /// Enable geisterhand in-process input fuzzer (debug/testing)
-    #[arg(long)]
+    /// Include a server that lets tests control the user interface
+    #[arg(long, help_heading = "UI testing")]
     pub enable_geisterhand: bool,
 
-    /// Port for the geisterhand HTTP server (default: 7676).
-    /// Implies --enable-geisterhand.
-    #[arg(long)]
+    /// Port of the test server, which this flag also turns on (default: 7676)
+    #[arg(long, value_name = "PORT", help_heading = "UI testing")]
     pub geisterhand_port: Option<u16>,
 
-    /// With `web`: serve the page but do not open a browser. Also the
-    /// default for `--format json`, on CI (`CI` set) and on a Linux session
-    /// without a display.
+    /// Do not open a browser for the web platform
     #[arg(long)]
     pub no_open: bool,
 
-    /// Arguments passed to the compiled program
+    /// Arguments for the program, after --
     #[arg(last = true)]
     pub program_args: Vec<String>,
 }

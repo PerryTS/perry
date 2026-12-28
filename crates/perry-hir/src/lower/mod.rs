@@ -124,14 +124,13 @@ mod expr_object;
 mod stmt;
 mod unimpl_hints;
 pub(crate) use stmt::*;
+mod collection_items;
+pub(crate) use collection_items::collection_binding_types;
 mod for_head;
 pub(crate) use for_head::{
-    for_await_head_binding_stmts, for_head_binding_stmts, guard_for_in_body,
-    map_index_fast_path_head, new_map_type, predefine_for_head, resolve_for_of_iterable_type,
-    rewrite_collection_view_for_of,
+    for_await_head_binding_stmts, for_head_binding_stmts, guard_for_in_body, new_map_type,
+    predefine_for_head, resolve_for_of_iterable_type,
 };
-mod collection_walk;
-pub(crate) use collection_walk::{CollectionView, CollectionWalk, collection_item_type};
 pub(crate) mod for_of_guard;
 pub(crate) use for_of_guard::{lower_body_literal_for_of, lower_stmt_for_of};
 pub(crate) mod stmt_loops;
@@ -235,7 +234,7 @@ mod builtin_proto_alias_tests;
 #[cfg(test)]
 mod bun_sql_tests;
 #[cfg(test)]
-mod collection_view_tests;
+mod collection_items_tests;
 #[cfg(test)]
 mod compound_assign_temp_type_tests;
 #[cfg(test)]

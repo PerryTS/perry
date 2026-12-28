@@ -187,12 +187,10 @@ pub(crate) fn field(handle_id: usize, key: *const crate::StringHeader) -> Option
     let canonical = scope.root_nanbox_f64(native_prototype(handle_id)?);
     let effective = scope.root_nanbox_f64(of_handle(handle_id)?);
     let reaches_native = canonical.get_nanbox_u64() == effective.get_nanbox_u64()
-        || unsafe {
-            super::native_call_method::js_object_is_prototype_of_value(
-                canonical.get_nanbox_f64(),
-                effective.get_nanbox_f64(),
-            )
-        };
+        || super::js_object_is_prototype_of_value(
+            canonical.get_nanbox_f64(),
+            effective.get_nanbox_f64(),
+        );
     Some(if reaches_native {
         native()
     } else {

@@ -6,11 +6,7 @@ use aho_corasick::{AhoCorasickBuilder, AhoCorasickKind};
 
 use perry_hir::types::FuncId;
 
-use crate::{
-    block::LlBlock,
-    module::LlModule,
-    types::{I8, I64},
-};
+use crate::module::LlModule;
 
 const MIN_PATTERN_BYTES: usize = 4096;
 /// Byte-sum cap on the all-parents Aho-Corasick intern. Nested function
@@ -23,27 +19,14 @@ const MAX_MATCHES: usize = 1_000_000;
 #[derive(Clone)]
 pub(super) struct SourceRange {
     pub(super) global: String,
+    /// Byte offset in `global`: the text itself, or its range entry when framed.
     pub(super) offset: usize,
     pub(super) byte_len: usize,
-    pub(super) decoded_offset: Option<usize>,
+    /// `global` holds DEFLATE frames followed by range entries.
+    pub(super) framed: bool,
     /// Offset in the pool's uncompressed blob. Compiler-only: the census
     /// (`PERRY_SOURCE_NEED_REPORT`) reports owners in decoded bytes.
     pub(super) pool_offset: usize,
-}
-
-impl SourceRange {
-    pub(super) fn pointer(&self, block: &mut LlBlock) -> String {
-        assert!(
-            self.decoded_offset.is_none(),
-            "compressed ranges belong in infos"
-        );
-        let base = format!("@{}", self.global);
-        if self.offset == 0 {
-            base
-        } else {
-            block.gep(I8, &base, &[(I64, &self.offset.to_string())])
-        }
-    }
 }
 
 pub(super) struct SourcePool<'a> {
@@ -102,7 +85,11 @@ impl<'a> SourcePool<'a> {
         }
         let decoded_len = blob.len();
         let mut physical_len = blob.len();
-        let (global, frame_offsets) = if compressed {
+        let originals: Vec<usize> = plan
+            .iter()
+            .map(|(parent, offset)| parent_offsets[parent] + offset)
+            .collect();
+        let (global, offsets) = if compressed {
             let mut encoded = Vec::new();
             let mut frame_offsets = Vec::new();
             use std::io::Write;
@@ -124,38 +111,48 @@ impl<'a> SourcePool<'a> {
             if frame_offsets.is_empty() {
                 frame_offsets.push(0);
             }
+            // One range entry per source follows the frames: how far back its
+            // first frame starts, and where the text starts in that frame's
+            // decoded bytes. Both move with every edit above the text; here
+            // they are part of the text's own constant, and an info names the
+            // entry by symbol.
+            let mut entries = Vec::with_capacity(originals.len());
+            for &original in &originals {
+                let block = (original / perry_abi::RETAINED_SOURCE_BLOCK_BYTES)
+                    .min(frame_offsets.len() - 1);
+                let entry = encoded.len();
+                entries.push(entry);
+                for word in [
+                    entry - frame_offsets[block],
+                    original - block * perry_abi::RETAINED_SOURCE_BLOCK_BYTES,
+                ] {
+                    let word = u32::try_from(word).expect("retained source fits u32 offsets");
+                    encoded.extend_from_slice(&word.to_le_bytes());
+                }
+            }
             physical_len = encoded.len();
             (
                 llmod.add_compressed_retained_source_constant(&encoded).0,
-                frame_offsets,
+                entries,
             )
         } else {
-            (llmod.add_retained_source_constant(&blob).0, Vec::new())
+            (
+                llmod.add_retained_source_constant(&blob).0,
+                originals.clone(),
+            )
         };
         let ranges = unique
             .into_iter()
             .enumerate()
             .map(|(idx, source)| {
-                let (parent, offset) = plan[idx];
-                let original = parent_offsets[&parent] + offset;
-                let (offset, decoded_offset) = if compressed {
-                    let block = (original / perry_abi::RETAINED_SOURCE_BLOCK_BYTES)
-                        .min(frame_offsets.len() - 1);
-                    (
-                        frame_offsets[block],
-                        Some(original - block * perry_abi::RETAINED_SOURCE_BLOCK_BYTES),
-                    )
-                } else {
-                    (original, None)
-                };
                 (
                     source,
                     SourceRange {
                         global: global.clone(),
-                        offset,
+                        offset: offsets[idx],
                         byte_len: source.len(),
-                        decoded_offset,
-                        pool_offset: original,
+                        framed: compressed,
+                        pool_offset: originals[idx],
                     },
                 )
             })
@@ -273,7 +270,7 @@ pub(super) fn prepare_ranges(
                 wrapper_sym,
                 &source.global,
                 source.offset,
-                source.decoded_offset,
+                source.framed,
                 source.byte_len,
                 *is_non_strict_ordinary,
             )
@@ -285,7 +282,7 @@ pub(super) fn prepare_ranges(
 
     // #9413: the same pre-allocation for retained class source text — also
     // before `init_fn` borrows `llmod`.
-    let class_source_constants: Vec<(u32, SourceRange)> = class_sources
+    let mut class_source_constants: Vec<(u32, SourceRange)> = class_sources
         .into_iter()
         .map(|(cid, source)| (cid, source_pool.get(source)))
         .collect();
@@ -300,6 +297,17 @@ pub(super) fn prepare_ranges(
             class_source_text,
             strings_outlive_registry,
         );
+    }
+    // The module's init code registers class texts by symbol too.
+    for (cid, source) in &mut class_source_constants {
+        let symbol = format!("{}$class.{cid}", source.global);
+        llmod.add_raw_global(crate::fn_info::source_symbol_definition(
+            &symbol,
+            &source.global,
+            source.offset,
+        ));
+        source.global = symbol;
+        source.offset = 0;
     }
     (user_fn_source_constants, class_source_constants)
 }
@@ -527,6 +535,139 @@ mod tests {
         assert_eq!(&outer[result[1].1..result[1].1 + inner.len()], inner);
     }
 
+    /// The bytes of a constant, from its IR literal.
+    fn constant_bytes(ir: &str, global: &str) -> Vec<u8> {
+        let literal = ir
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("@{global} = private constant ")))
+            .and_then(|line| line.split_once(" c\""))
+            .and_then(|(_, line)| line.split_once('"'))
+            .expect("source constant")
+            .0
+            .as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < literal.len() {
+            if literal[i] == b'\\' {
+                let hex = std::str::from_utf8(&literal[i + 1..i + 3]).unwrap();
+                out.push(u8::from_str_radix(hex, 16).unwrap());
+                i += 3;
+            } else {
+                out.push(literal[i]);
+                i += 1;
+            }
+        }
+        out
+    }
+
+    /// Read a range as the runtime does (`fn_metadata::retained_source_for_info`).
+    fn decoded(module: &LlModule, range: &SourceRange) -> String {
+        use std::io::Read;
+        let bytes = constant_bytes(&module.to_ir(), &range.global);
+        if !range.framed {
+            let text = &bytes[range.offset..range.offset + range.byte_len];
+            return String::from_utf8(text.to_vec()).unwrap();
+        }
+        let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let mut frame = range.offset - word(range.offset);
+        let start = word(range.offset + 4);
+        let mut out = Vec::new();
+        while out.len() < start + range.byte_len {
+            let payload = &bytes[frame + 8..frame + 8 + word(frame)];
+            flate2::read::DeflateDecoder::new(payload)
+                .read_to_end(&mut out)
+                .unwrap();
+            frame += 8 + word(frame);
+        }
+        String::from_utf8(out[start..start + range.byte_len].to_vec()).unwrap()
+    }
+
+    /// An edit in one function moves every later text. It changes the infos of
+    /// the edited function only, in the raw and in the framed form.
+    #[test]
+    fn an_edit_leaves_the_infos_of_the_other_functions() {
+        use std::borrow::Cow;
+        for pad in [0, 3000] {
+            let text = |name: &str, body: &str| {
+                format!("function {name}() {{ {body} /*{}*/ }}", name.repeat(pad))
+            };
+            let render = |edit: &str| {
+                let texts = [
+                    ("a", text("a", "")),
+                    ("b", text("b", edit)),
+                    ("c", text("c", "")),
+                    ("d", text("d", "")),
+                ];
+                let mut module = LlModule::new("x86_64-unknown-linux-gnu");
+                let sources: Vec<_> = texts
+                    .iter()
+                    .map(|(name, text)| (name.to_string(), Cow::Borrowed(text.as_str()), true, 1))
+                    .collect();
+                for (name, _) in &texts {
+                    module.define_function(
+                        *name,
+                        crate::types::DOUBLE,
+                        vec![
+                            (crate::types::PTR, "%this_closure".to_string()),
+                            (crate::types::I64, "%js_this".to_string()),
+                        ],
+                    );
+                }
+                let none = HashMap::new();
+                prepare_ranges(
+                    &mut module,
+                    "m_",
+                    &sources,
+                    &none,
+                    &HashMap::new(),
+                    &HashMap::new(),
+                    true,
+                );
+                module.emit_fn_infos(true);
+                let ir = module.to_ir();
+                let line = |start: String| {
+                    ir.lines()
+                        .find(|line| line.starts_with(&start))
+                        .unwrap_or_else(|| panic!("no {start}: {ir}"))
+                        .to_owned()
+                };
+                texts.map(|(name, text)| {
+                    let info = line(format!("@{name}$info = "));
+                    let global = if pad == 0 {
+                        ".perry.retained_source"
+                    } else {
+                        ".perry.retained_source.deflate"
+                    };
+                    assert!(
+                        info.contains(&format!("ptr @{global}${name} to i64")),
+                        "{info}"
+                    );
+                    // The symbol the info names leads to the function's text.
+                    let symbol = line(format!("@{global}${name} = private alias [0 x i8], "));
+                    let offset = symbol
+                        .rsplit_once("i64 ")
+                        .and_then(|(_, tail)| tail.strip_suffix(')'))
+                        .unwrap();
+                    let range = SourceRange {
+                        global: global.to_string(),
+                        offset: offset.parse().unwrap(),
+                        byte_len: text.len(),
+                        framed: pad != 0,
+                        pool_offset: 0,
+                    };
+                    assert_eq!(decoded(&module, &range), text);
+                    (info, symbol)
+                })
+            };
+            let (before, after) = (render("return 1;"), render("return 1 + 22222;"));
+            for (at, name) in ["a", "b", "c", "d"].into_iter().enumerate() {
+                let edited = name == "b";
+                assert_eq!(before[at].0 != after[at].0, edited, "info of {name}");
+            }
+            assert_ne!(before[3].1, after[3].1, "the later text moved");
+        }
+    }
+
     #[test]
     fn emitted_pool_puts_small_sources_in_one_cold_blob_without_a_matcher() {
         let mut module = LlModule::new("aarch64-apple-darwin");
@@ -576,12 +717,15 @@ mod tests {
         let mut module = LlModule::new("x86_64-unknown-linux-gnu");
         let pool = SourcePool::emit_compressed(&mut module, [parent.as_str(), child].into_iter());
         let inner = pool.get(child);
-        assert_eq!(pool.get(&parent).offset, 0);
-        assert!(inner.offset > 0, "child must name a later frame directly");
+        assert!(inner.framed);
         assert_eq!(
-            inner.decoded_offset,
-            Some(parent.find(child).unwrap() % perry_abi::RETAINED_SOURCE_BLOCK_BYTES)
+            inner.offset,
+            pool.get(&parent).offset + 8,
+            "one eight-byte entry per source follows the frames"
         );
+        assert_eq!(pool.physical_len, inner.offset + 8);
+        assert_eq!(decoded(&module, &pool.get(&parent)), parent);
+        assert_eq!(decoded(&module, &inner), child);
         assert_eq!(inner.byte_len, child.len());
         let ir = module.to_ir();
         assert!(ir.contains(".perry.retained_source.deflate = private constant"));

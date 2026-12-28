@@ -325,7 +325,7 @@ fn a_helper_joins_when_a_slot_becomes_free() {
     let items: Vec<u32> = (0..256).collect();
     let mut module = LlModule::new("x86_64-unknown-linux-gnu");
     let mut strings = StringPool::new();
-    crate::workers::with_budget(&budget, || {
+    crate::workers::with_budget(&budget, 1 << 20, || {
         with_jobs(8, || {
             with_helped(0, || {
                 lower(
@@ -430,7 +430,7 @@ fn callable_preinline_budget_uses_serial_symbol_lengths() {
         assert_eq!(f.estimated_ir_bytes(), 16 * 1024);
         f.defer_self_preinline(usize::MAX);
         f.name = "edge$generic".into();
-        let mut reloc = Relocations::new("m", 0, 0, 0);
+        let mut reloc = Relocations::new("m", 0, 0);
         reloc
             .symbols
             .insert("m_.str.1.handle".into(), format!("m_.str.{suffix}.handle"));

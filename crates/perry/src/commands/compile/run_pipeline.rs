@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::OutputFormat;
+use crate::compile_line::{self, Event};
 
 mod c_archive;
 mod c_library;
@@ -75,6 +76,7 @@ use explicit_target::{
 };
 pub(crate) use export_tables::KeptTables;
 pub(crate) use link_stage::AtomCensuses;
+pub(crate) use program_layouts::KeptCensus;
 pub(crate) use static_shapes::BirthsPass;
 
 /// What a perry built without `target-wasi` says for `--target web`; it never falls back to the previous backend.
@@ -137,6 +139,7 @@ fn run(
     // `wasi`, `wasip2`, the WASI triples and `--wasi-preview` name Perry's WASI
     // targets; fold them first so every later `args.target` read sees one name.
     let _strip_tmp = super::strip_dedup::StripTmpGuard;
+    let _line = compile_line::show(format, args.quiet, verbose);
     let mut args = args;
     if let Some(resolved) = args.target.as_deref().and_then(super::web_target::resolve) {
         if let Some(warning) = resolved.warning {
@@ -191,7 +194,7 @@ fn compile_target(
         _unit_objects,
         trace_hir,
         opt_report_format,
-    } = session_knobs::configure(&mut args, format)?;
+    } = session_knobs::configure(&mut args, format, verbose)?;
 
     let context::ProgramContext {
         project_root,
@@ -224,8 +227,10 @@ fn compile_target(
 
     // Tier 2.x: package.json + perry.toml + i18n + google_auth config
     // loading lifted into compile/host_config.rs::apply_pkg_and_toml_config.
-    let mut collect =
-        |ctx: &mut _| collect::run(&args, ctx, format, &mut parse_cache, &project_root, verbose);
+    let mut collect = |ctx: &mut _| {
+        let _warnings = reads::count_warnings();
+        collect::run(&args, ctx, format, &mut parse_cache, &project_root, verbose)
+    };
     let collect::Collected {
         i18n_config,
         i18n_translations,
@@ -289,6 +294,15 @@ fn compile_target(
     // reads the class start markers class_tdz strips).
     module_tdz::apply(&mut ctx);
     class_tdz::apply(&mut ctx);
+
+    compile_line::tell(Event::Program {
+        callables: ctx
+            .native_modules
+            .values()
+            .map(module_codegen_callable_count)
+            .sum(),
+        analysed: perry_wpfacts::enabled_from_env(),
+    });
 
     if let Some(result) =
         tiny_program::try_compile(&args, &ctx, web_host.is_some(), format, verbose)?
@@ -596,6 +610,7 @@ fn compile_target(
         module_start_order,
         module_jobs,
     } = codegen_schedule::plan(&ctx, format);
+    compile_line::tell(Event::Modules(module_memory_estimates.clone()));
     let object_output::ObjectOutput {
         object_staging,
         no_link_destination,
@@ -836,10 +851,9 @@ fn compile_target(
         if !codegen_progress_enabled {
             return;
         }
-        let resident = perry_codegen::workers::resident_bytes()
-            .map(|(rss, _)| format!(" (resident {:.0} MiB)", rss as f64 / 1_048_576.0))
-            .unwrap_or_default();
+        let resident = super::host_memory::resident_note();
         match started {
+            None if perry_codegen::phase_lines() => {}
             None => eprintln!("[perry] codegen: {label}{resident}"),
             Some(started) => eprintln!(
                 "[perry] codegen: {label} done in {:.1}s{resident}",
@@ -1089,6 +1103,7 @@ fn compile_target(
         &slice_shape_ids,
         &compile_module_job,
     );
+    compile_line::tell(Event::Linking);
     if let Some(kept) = &ctx.pass_results {
         let entries = &kept.cache_entries;
         entries.finish("cache entries", |path| {

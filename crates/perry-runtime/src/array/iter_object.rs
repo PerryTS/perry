@@ -25,18 +25,19 @@
 //! Buffer iterator one.
 
 use super::*;
+use crate::collection_iter_object::{BACKING_FIELD, CURSOR_FIELD, KIND_FIELD};
 use crate::object::{ObjectHeader, js_object_alloc, js_object_get_field, js_object_set_field};
 use crate::value::{JSValue, TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_pointer};
 
 /// Class id reserved for array iterators. Sits adjacent to the Buffer
 /// iterator id (0xFFFF0005) in the 0xFFFF prefix reserved for
 /// runtime-defined classes.
-pub const ARRAY_ITERATOR_CLASS_ID: u32 = 0xFFFF_0006;
+pub use perry_abi::ARRAY_ITERATOR_CLASS_ID;
 
 /// Iterator kind tags — matches the i32 stored in field 2.
-const KIND_VALUES: i32 = 0;
-const KIND_KEYS: i32 = 1;
-const KIND_ENTRIES: i32 = 2;
+const KIND_VALUES: i32 = perry_abi::ITERATOR_KIND_VALUES;
+const KIND_KEYS: i32 = perry_abi::ITERATOR_KIND_KEYS;
+const KIND_ENTRIES: i32 = perry_abi::ITERATOR_KIND_ENTRIES;
 /// Values iterator over a live Arguments exotic object. Unlike an Array
 /// iterator this reads `length` and each indexed property from the Arguments
 /// object on every step, so mutations made before exhaustion are observable.
@@ -80,14 +81,14 @@ unsafe fn alloc_iterator_backing(backing: f64, kind: i32) -> f64 {
     obj_h.with_mut_ptr(|obj| {
         js_object_set_field(
             obj,
-            0,
+            BACKING_FIELD,
             JSValue::from_bits(backing_h.get_nanbox_f64().to_bits()),
         )
     });
     // Field 1: cursor index, starts at 0.
-    obj_h.with_mut_ptr(|obj| js_object_set_field(obj, 1, JSValue::number(0.0)));
+    obj_h.with_mut_ptr(|obj| js_object_set_field(obj, CURSOR_FIELD, JSValue::number(0.0)));
     // Field 2: iterator kind.
-    obj_h.with_mut_ptr(|obj| js_object_set_field(obj, 2, JSValue::number(kind as f64)));
+    obj_h.with_mut_ptr(|obj| js_object_set_field(obj, KIND_FIELD, JSValue::number(kind as f64)));
     // Fields 3/4: the `node:sqlite` epoch pair, unused by every other kind.
     obj_h.with_mut_ptr(|obj| js_object_set_field(obj, 3, JSValue::undefined()));
     obj_h.with_mut_ptr(|obj| js_object_set_field(obj, 4, JSValue::undefined()));
@@ -657,23 +658,25 @@ unsafe fn step_in_slots(
     iter_obj: *mut ObjectHeader,
     out: *mut crate::iter_result::IteratorStep,
 ) -> bool {
-    let Some(slots) = crate::collection_iter_object::inline_iterator_slots(iter_obj, 3) else {
+    let Some(slots) =
+        crate::collection_iter_object::inline_iterator_slots(iter_obj, KIND_FIELD + 1)
+    else {
         return false;
     };
-    let backing = f64::from_bits(*slots);
-    let kind = f64::from_bits(*slots.add(2)) as i32;
+    let backing = f64::from_bits(*slots.add(BACKING_FIELD as usize));
+    let kind = f64::from_bits(*slots.add(KIND_FIELD as usize)) as i32;
     if !matches!(kind, KIND_VALUES | KIND_KEYS | KIND_ENTRIES)
-        || !JSValue::from_bits(*slots).is_pointer()
+        || !JSValue::from_bits(backing.to_bits()).is_pointer()
     {
         return false;
     }
     let array = super::honest_word::array_arg_of_value(backing);
-    let idx = f64::from_bits(*slots.add(1)) as u32;
+    let idx = f64::from_bits(*slots.add(CURSOR_FIELD as usize)) as u32;
     if idx >= crate::array::js_array_length(array) {
         return false;
     }
     // GC_STORE_AUDIT(POINTER_FREE): the cursor, a Number over a Number.
-    *slots.add(1) = JSValue::number((idx + 1) as f64).bits();
+    *slots.add(CURSOR_FIELD as usize) = JSValue::number((idx + 1) as f64).bits();
     // An element read may run a getter and collect: nothing read before it is
     // used after.
     let item = match kind {
@@ -738,7 +741,7 @@ unsafe fn dispatch_array_iterator_method_inner(
     let iter_obj = || js_nanbox_get_pointer(iter_h.get_nanbox_f64()) as *mut ObjectHeader;
 
     // Field 2: iterator kind.
-    let kind = f64::from_bits(js_object_get_field(iter_obj(), 2).bits()) as i32;
+    let kind = f64::from_bits(js_object_get_field(iter_obj(), KIND_FIELD).bits()) as i32;
     let done_value = JSValue::undefined;
     let result_order = crate::iter_result::IterResultOrder::ValueDone;
     match method_name {
@@ -752,7 +755,7 @@ unsafe fn dispatch_array_iterator_method_inner(
                 }
             }
             // Field 0: backing array pointer (NaN-boxed).
-            let backing_field = js_object_get_field(iter_obj(), 0);
+            let backing_field = js_object_get_field(iter_obj(), BACKING_FIELD);
             let backing_f64 = f64::from_bits(backing_field.bits());
             // Iterators clear their backing array at exhaustion.
             if JSValue::from_bits(backing_f64.to_bits()).is_undefined() {
@@ -765,7 +768,7 @@ unsafe fn dispatch_array_iterator_method_inner(
             }
             let backing_ptr = js_nanbox_get_pointer(backing_f64);
             // Field 1: current index.
-            let idx_field = js_object_get_field(iter_obj(), 1);
+            let idx_field = js_object_get_field(iter_obj(), CURSOR_FIELD);
             let idx = f64::from_bits(idx_field.bits()) as u32;
 
             // A view backing answers its length and element in one read.
@@ -799,7 +802,7 @@ unsafe fn dispatch_array_iterator_method_inner(
                 {
                     crate::buffer::store::validated_length(backing_ptr as usize);
                 }
-                js_object_set_field(iter_obj(), 0, JSValue::undefined());
+                js_object_set_field(iter_obj(), BACKING_FIELD, JSValue::undefined());
                 return crate::iter_result::emit_iter_result(
                     target,
                     result_order,
@@ -810,7 +813,7 @@ unsafe fn dispatch_array_iterator_method_inner(
 
             // Advance the stored cursor before computing the value so a
             // subsequent `.next()` call sees the bumped index.
-            js_object_set_field(iter_obj(), 1, JSValue::number((idx + 1) as f64));
+            js_object_set_field(iter_obj(), CURSOR_FIELD, JSValue::number((idx + 1) as f64));
 
             // A view's element was read with its length, before the store,
             // and is a number: nothing to re-derive or root, unless an
@@ -837,14 +840,15 @@ unsafe fn dispatch_array_iterator_method_inner(
             // field 0, which the collector DOES rewrite, instead of reusing
             // the pre-store copy. `iter_obj()` re-reads the iterator's own
             // address from its root for the same reason.
-            let backing_f64 = f64::from_bits(js_object_get_field(iter_obj(), 0).bits());
+            let backing_f64 = f64::from_bits(js_object_get_field(iter_obj(), BACKING_FIELD).bits());
             let backing_ptr = js_nanbox_get_pointer(backing_f64) as usize;
             let elem = if let Some(elem) = view_elem {
                 elem
             } else if kind == KIND_ARGUMENTS_VALUES {
                 crate::object::arguments_object_index_value(backing_ptr as *const ObjectHeader, idx)
-            } else if kind == KIND_PROXY_KEYS {
-                // Keys never read the element.
+            } else if matches!(kind, KIND_KEYS | KIND_PROXY_KEYS) {
+                // Keys never read the element (23.1.5.1: a getter there does
+                // not run).
                 f64::from_bits(TAG_UNDEFINED)
             } else if reads_generic_backing(kind) {
                 super::generic::al_get(backing_f64, idx as i64)

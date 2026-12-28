@@ -1993,21 +1993,29 @@ enum ReceiverFact {
     Proxy,
 }
 
+/// The family of a primitive; `None` for `undefined`, `null` and a word that
+/// is no primitive.
+#[inline(always)]
+pub(crate) fn primitive_family(bits: u64) -> Option<BuiltinProto> {
+    let v = crate::value::JSValue::from_bits(bits);
+    if v.is_any_string() {
+        Some(BuiltinProto::String)
+    } else if v.is_number() {
+        Some(BuiltinProto::Number)
+    } else if v.is_bool() {
+        Some(BuiltinProto::Boolean)
+    } else if v.is_bigint() {
+        Some(BuiltinProto::BigInt)
+    } else {
+        None
+    }
+}
+
 #[inline]
 fn receiver_fact(recv: f64) -> Option<ReceiverFact> {
     let bits = recv.to_bits();
-    let v = crate::value::JSValue::from_bits(bits);
-    if v.is_any_string() {
-        return Some(ReceiverFact::Builtin(BuiltinProto::String, false));
-    }
-    if v.is_number() {
-        return Some(ReceiverFact::Builtin(BuiltinProto::Number, false));
-    }
-    if v.is_bool() {
-        return Some(ReceiverFact::Builtin(BuiltinProto::Boolean, false));
-    }
-    if v.is_bigint() {
-        return Some(ReceiverFact::Builtin(BuiltinProto::BigInt, false));
+    if let Some(family) = primitive_family(bits) {
+        return Some(ReceiverFact::Builtin(family, false));
     }
     let mut header = crate::value::addr_class::pointer_value_header(bits)?;
     if matches!(
@@ -2436,11 +2444,10 @@ pub extern "C" fn js_array_pop_f64_site(arr: *mut crate::array::ArrayHeader) -> 
     )
 }
 
-/// A Map/Set method name the by-name natives do not implement (#11915): the
-/// spec call, `Call(Get(recv, name), recv, args)` — `m.isPrototypeOf(x)`,
-/// `m.toLocaleString()` (whose body invokes `toString`, an ordinary nested
-/// call here), `m.foo()` on a relinked `Map.prototype`, or the TypeError for
-/// a missing method.
+/// The spec call of the member `name`, `Call(Get(recv, name), recv, args)`, for
+/// a receiver whose methods are ordinary properties: a Map, a Set or a Promise
+/// (#11915). It runs an own, inherited or built-in function, or throws the
+/// TypeError for a member that is none.
 ///
 /// A method reached here that dispatches by name back into this lookup can
 /// form a cycle of runtime frames only, which no compiled prologue's stack
@@ -2449,7 +2456,7 @@ pub extern "C" fn js_array_pop_f64_site(arr: *mut crate::array::ArrayHeader) -> 
 /// into the guard page. No state of its own: the agent's stack limit is the
 /// one every prologue reads.
 #[optimize(size)]
-pub(crate) unsafe fn call_unknown_collection_method(
+pub(crate) unsafe fn get_and_call_member(
     recv: f64,
     name: &[u8],
     args: &[f64],

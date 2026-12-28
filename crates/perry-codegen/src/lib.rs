@@ -47,7 +47,9 @@ pub(crate) mod builtin_proto;
 mod call_entry;
 pub(crate) mod closure_births;
 pub mod codegen;
+pub(crate) mod collection_record;
 pub(crate) mod collectors;
+pub(crate) mod view_record;
 pub use collectors::life_census::enabled as life_census_enabled;
 pub(crate) mod concat_site_cache;
 pub mod debug_info;
@@ -195,6 +197,7 @@ pub use codegen::{
 };
 // Whether the stacks of a target list the frames of copied loop helpers.
 pub use codegen::copied_frames_named;
+pub use codegen::{JobProgress, phase_lines, with_job_progress};
 
 // The `.next/server/**` predicate the driver and the entry seed share.
 pub use codegen::is_nextjs_runtime_module;

@@ -9,11 +9,11 @@ use crate::OutputFormat;
 
 #[derive(Args, Debug)]
 pub struct InitArgs {
-    /// Project directory (default: current)
+    /// Directory of the project
     #[arg(default_value = ".")]
     pub path: PathBuf,
 
-    /// Project name (defaults to directory name)
+    /// Name of the project (default: the directory name)
     #[arg(long)]
     pub name: Option<String>,
 }

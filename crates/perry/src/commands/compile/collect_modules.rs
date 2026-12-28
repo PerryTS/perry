@@ -54,6 +54,7 @@ pub(super) mod static_require_transform;
 #[cfg(test)]
 mod tests;
 mod unresolved;
+mod url_address;
 pub(super) use unresolved::import_line;
 pub(crate) mod record;
 mod walk;
@@ -555,7 +556,7 @@ fn collect_module_one(
     }
     if ctx.config.cjs_require_diagnostics {
         for warning in computed_require_warnings {
-            perry_parser::say!("{warning}");
+            perry_parser::warn!("{warning}");
         }
     }
     if let Some(dump) = wrap_dump {
@@ -694,7 +695,7 @@ fn collect_module_one(
     let text_loader_sources = text_loader_import_sources(ast_module);
     let source_file_path = canonical.to_string_lossy().to_string();
     if !perry_hir::source_remap::is_covered(&canonical) {
-        perry_parser::say!(
+        perry_parser::warn!(
             "warning: {} is outside --source-root; its real path is baked into the output",
             canonical.display()
         );
@@ -1070,6 +1071,9 @@ fn collect_module_one(
     enum DynImportOutcome {
         Resolved(Vec<String>),
         Deferred(String),
+        /// The one file an address may name, and the deferral message of any
+        /// other address.
+        File(String, String),
     }
     let mut dynamic_path_sets: Vec<DynImportOutcome> = Vec::new();
     perry_hir::for_each_dynamic_import(&hir_module, &mut |expr| {
@@ -1108,6 +1112,37 @@ fn collect_module_one(
             };
             if !paths.is_empty() {
                 // Already resolved (e.g. a second pass on the same module).
+                return;
+            }
+            // The build notice names the real location; a message baked into
+            // the program names the remapped one.
+            let location =
+                || match perry_hir::current_module_line_at(*byte_offset).filter(|&l| l != 0) {
+                    Some(line) => format!("{source_file_path}:{line}"),
+                    None => source_file_path.clone(),
+                };
+            let deferral_message = |location: &str| {
+                format!(
+                    "dynamic import() of a runtime-computed path cannot run in an \
+                     ahead-of-time compiled binary ({})",
+                    perry_hir::source_remap::baked_path(location)
+                )
+            };
+            if !synchronous
+                && !may_load_data
+                && let Some(file) = url_address::named_file(arg, entry_path, &canonical, ctx)
+            {
+                let location = location();
+                perry_hir::record_url_import(&location, file.to_string_lossy());
+                let source = file.to_string_lossy().into_owned();
+                if !new_dyn_imports.contains(&source) {
+                    new_dyn_imports.push(source.clone());
+                }
+                // Node reports a file that does not parse when it is imported.
+                ctx.out
+                    .glob_candidate_files
+                    .extend(file.ask_canonicalize().ok());
+                dynamic_path_sets.push(DynImportOutcome::File(source, deferral_message(&location)));
                 return;
             }
             let mut visiting: std::collections::HashSet<u32> = std::collections::HashSet::new();
@@ -1225,19 +1260,8 @@ fn collect_module_one(
                             reason
                         ));
                     } else {
-                        let line =
-                            perry_hir::current_module_line_at(*byte_offset).filter(|&l| l != 0);
-                        let loc = match line {
-                            Some(l) => format!("{}:{}", source_file_path, l),
-                            None => source_file_path.clone(),
-                        };
-                        // The message is baked into the program, so it names the
-                        // remapped path; the build notice keeps the real one.
-                        let baked_loc = perry_hir::source_remap::baked_path(&loc);
-                        let msg = format!(
-                            "dynamic import() of a runtime-computed path cannot run in an \
-                             ahead-of-time compiled binary ({baked_loc})"
-                        );
+                        let loc = location();
+                        let msg = deferral_message(&loc);
                         perry_hir::record_deferred_aot_site("import(...)", loc);
                         dynamic_path_sets.push(DynImportOutcome::Deferred(msg));
                     }
@@ -1356,7 +1380,7 @@ fn collect_module_one(
                     // failing the whole compile. Push an empty set to keep
                     // the fill pass aligned with resolved siblings.
                     if matches!(format, OutputFormat::Text) {
-                        perry_parser::say!(
+                        perry_parser::warn!(
                             "  Warning: worker_threads Worker in module {}: {} — \
                              at run time this Worker starts only if its file is a \
                              worker entry compiled into this binary, otherwise it \
@@ -1404,6 +1428,10 @@ fn collect_module_one(
                 match dynamic_path_sets.next() {
                     Some(DynImportOutcome::Resolved(set)) => *paths = set,
                     Some(DynImportOutcome::Deferred(msg)) => *deferred_error = Some(msg),
+                    Some(DynImportOutcome::File(source, msg)) => {
+                        *paths = vec![source];
+                        *deferred_error = Some(msg);
+                    }
                     None => {}
                 }
             }
@@ -2111,7 +2139,7 @@ fn collect_module_one(
                 } else {
                     match format {
                         OutputFormat::Text => {
-                            perry_parser::say_output!(
+                            perry_parser::warn_output!(
                                 "  Warning: Could not resolve import '{}' from {}",
                                 import.source,
                                 filename
@@ -2130,7 +2158,7 @@ fn collect_module_one(
         for import in unresolved_static {
             if unresolved::elided(&import, values.as_ref()) {
                 if matches!(format, OutputFormat::Text) {
-                    perry_parser::say_output!(
+                    perry_parser::warn_output!(
                         "  Warning: Could not resolve import '{}' from {} (its bindings are \
                          used only as types, so TypeScript drops it)",
                         import.source,
@@ -2138,9 +2166,10 @@ fn collect_module_one(
                     );
                 }
             } else {
-                ctx.out
-                    .unresolved_imports
-                    .insert(unresolved::describe(&import.source, &canonical));
+                ctx.out.unresolved_imports.insert((
+                    unresolved::describe(&import.source, &canonical),
+                    canonical.clone(),
+                ));
             }
         }
     }

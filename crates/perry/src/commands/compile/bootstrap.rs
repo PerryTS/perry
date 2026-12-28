@@ -1169,7 +1169,7 @@ static DEBUG_KNOB_SET_LEVEL: AtomicBool = AtomicBool::new(false);
 
 /// This is a debug build: `--debug` (or its variable or perry.toml key) asked
 /// for it and no explicit `PERRY_LL_OPT_LEVEL` won.
-pub(super) fn is_debug_build() -> bool {
+pub(crate) fn is_debug_build() -> bool {
     DEBUG_KNOB_SET_LEVEL.load(Ordering::Relaxed)
 }
 

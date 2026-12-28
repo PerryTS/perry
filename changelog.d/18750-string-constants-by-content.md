@@ -1,0 +1,1 @@
+- String constants are named by their content, so a new literal no longer renames the constants of every codegen unit of its module.

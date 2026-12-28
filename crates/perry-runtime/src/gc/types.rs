@@ -1898,7 +1898,7 @@ pub(crate) const ARRAY_FLIP_KEPT_RESERVED: u16 = super::layout::GC_COPY_SURVIVAL
 /// Array was synthesized for a function's `arguments` binding. This is only
 /// meaningful for `GC_TYPE_ARRAY`; it lets `util.types.isArgumentsObject`
 /// distinguish Perry's internal `arguments` arrays from user rest arrays.
-pub(crate) const GC_ARRAY_ARGUMENTS_OBJECT: u16 = 0x200;
+pub(crate) const GC_ARRAY_ARGUMENTS_OBJECT: u16 = perry_abi::GC_ARRAY_ARGUMENTS_OBJECT;
 /// #10166 (brief 4): this `GC_TYPE_ARRAY` carries its own non-index ("named")
 /// properties WITH the allocation: the FIRST physical element slot (`arr + 1`)
 /// is reserved for a NaN-boxed pointer to a pairs array and `capacity` excludes

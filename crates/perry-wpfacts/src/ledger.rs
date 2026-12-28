@@ -483,7 +483,6 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             || starts("unresolved `extends`")
             || starts("iteratorNextMethod")
             || starts("iteratorRestAppend")
-            || starts("collectionWalk")
             || starts("cjsRequireEdge")
             || starts("unknown result alternative")
             || starts("value a finally capability is resolved with")

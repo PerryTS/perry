@@ -19,7 +19,8 @@ pub(crate) struct CallableModuleOutput {
     globals: Vec<String>,
     site_globals: Vec<String>,
     constants: Vec<String>,
-    string_count: u32,
+    /// The content of each `add_string_constant` line, by its name here.
+    literals: HashMap<String, String>,
     ic_count: u32,
     metadata_count: u32,
     alias_scopes: Vec<u32>,
@@ -69,7 +70,11 @@ impl LlModule {
             globals: self.globals,
             site_globals: self.site_globals,
             constants: self.string_constants,
-            string_count: self.string_counter,
+            literals: self
+                .literal_names
+                .into_iter()
+                .map(|(value, name)| (name, value))
+                .collect(),
             ic_count: self.ic_counter,
             metadata_count: self.next_metadata_id - 1,
             alias_scopes: self.buffer_alias_scopes,
@@ -92,10 +97,22 @@ impl LlModule {
             &self.symbol_prefix,
             self.ic_counter,
             self.next_metadata_id - 1,
-            self.string_counter,
         );
-        for line in output.globals.iter().chain(&output.constants) {
-            reloc.add_literal(line, &mut symbols);
+        // A literal another group already brought keeps its one definition.
+        let mut repeated = HashSet::new();
+        for line in &output.constants {
+            let Some(name) = global_symbol_name(line).map(|name| name.trim_start_matches('@'))
+            else {
+                continue;
+            };
+            if let Some(value) = output.literals.get(name) {
+                let hash = crate::strings::fnv1a(value.as_bytes());
+                let (merged, new) = self.literal_name(value, hash);
+                if !new {
+                    repeated.insert(name.to_string());
+                }
+                symbols.insert(name.to_string(), merged);
+            }
         }
         for name in &output.site_globals {
             reloc.add_site(name, &mut symbols);
@@ -135,6 +152,11 @@ impl LlModule {
             }
         }
         for mut line in output.constants {
+            if global_symbol_name(&line)
+                .is_some_and(|name| repeated.contains(name.trim_start_matches('@')))
+            {
+                continue;
+            }
             reloc.text(&mut line);
             self.string_constants.push(line);
         }
@@ -143,7 +165,6 @@ impl LlModule {
         self.buffer_alias_scopes
             .extend(output.alias_scopes.into_iter().map(|id| id + metadata_base));
         self.next_metadata_id += output.metadata_count;
-        self.string_counter += output.string_count;
         let mut records = output.records;
         for record in &mut records {
             reloc.text(&mut record.llvm_value);
@@ -188,6 +209,43 @@ mod tests {
             assert_eq!(ir.matches(&definition).count(), 1, "{definition}");
         }
         assert!(ir.contains("(ptr @any_family_m__2 to i64), @any_family_m__3_role, @fixed_2"));
+    }
+
+    /// Literals are named by content, so groups that share one share its name
+    /// already. The merge keeps one definition, and every function still names
+    /// the literal it named, also when the merge has to rename it.
+    #[test]
+    fn callable_merge_keeps_one_literal_per_content() {
+        let mut module = LlModule::new("x86_64-unknown-linux-gnu");
+        // Holds the digits of "shared", so the merge has to rename it.
+        let hash = crate::strings::fnv1a(b"shared");
+        let (taken, _) = module.literal_name("other", hash);
+        let input = module.callable_input();
+        let mut own_names = Vec::new();
+        for own in ["one", "two"] {
+            let mut local = input.module();
+            let (shared, _) = local.add_string_constant("shared");
+            assert_eq!(shared, taken, "the group cannot know the clash");
+            let (own_name, _) = local.add_string_constant(own);
+            let f = local.define_function(format!("f_{own}"), crate::types::VOID, vec![]);
+            f.create_block("entry")
+                .emit_raw(format!("; {own} uses @{shared}, @{own_name},"));
+            own_names.push(own_name);
+            module.merge_callable(local.into_callable_output(), &input, HashMap::new());
+        }
+        let (merged, new) = module.literal_name("shared", hash);
+        assert!(!new);
+        assert_ne!(merged, taken);
+        let ir = module.to_ir();
+        assert_eq!(ir.matches("c\"shared\\00\"").count(), 1, "{ir}");
+        assert_eq!(ir.matches(&format!("@{merged} = ")).count(), 1, "{ir}");
+        for (own, name) in ["one", "two"].into_iter().zip(own_names) {
+            assert_eq!(ir.matches(&format!("@{name} = ")).count(), 1, "{ir}");
+            assert!(
+                ir.contains(&format!("; {own} uses @{merged}, @{name},")),
+                "{ir}"
+            );
+        }
     }
 
     #[test]

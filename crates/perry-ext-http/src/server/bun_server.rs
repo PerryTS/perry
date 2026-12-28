@@ -18,8 +18,9 @@ use crate::server::server::{
 };
 use crate::server::turnloop_route as route;
 use crate::server::types::{
-    PTR_MASK, TAG_NULL, TAG_UNDEFINED, js_handle_clear_side_tables, js_promise_run_microtasks,
-    js_value_is_closure, jsvalue_to_owned_string, read_string_header,
+    PTR_MASK, TAG_NULL, TAG_UNDEFINED, js_handle_clear_side_tables,
+    js_promise_run_microtasks_await_loop, js_value_is_closure, jsvalue_to_owned_string,
+    read_string_header,
 };
 
 mod body_stream;
@@ -880,7 +881,7 @@ pub(crate) fn process_request(mut pending: HttpPendingRequest) {
         let scope = TransientRootScope::enter();
         let result = scope.root_nanbox(call.value);
         unsafe {
-            js_promise_run_microtasks();
+            js_promise_run_microtasks_await_loop();
         }
         pending.request = req_root.get();
         pending.response = res_root.get();

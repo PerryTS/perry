@@ -1,0 +1,1 @@
+`perry -h` lists the commands in groups, `perry <command> -h` shows only the common flags, and `perry <command> --help` shows every public flag in groups with one short sentence each. The command line pages of the docs say the same in the same words, and longer explanations have their own pages. No flag, command, value, default or exit code changed.

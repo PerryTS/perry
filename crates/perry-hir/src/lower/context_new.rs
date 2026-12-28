@@ -212,6 +212,7 @@ impl LoweringContext {
             proxy_local_ids: HashSet::new(),
             new_map_locals: HashMap::new(),
             new_map_fields: HashMap::new(),
+            collection_items: Default::default(),
             plain_object_locals: HashSet::new(),
             proxy_revoke_locals: HashMap::new(),
             class_expr_aliases: HashMap::new(),

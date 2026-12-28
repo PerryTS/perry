@@ -125,6 +125,50 @@ pub fn unit_memory_estimate(estimated_ir_bytes: u64) -> u64 {
     UNIT_BASE_MEMORY + estimated_ir_bytes.saturating_mul(UNIT_MEMORY_PER_IR_BYTE)
 }
 
+/// How many of a module's `units` compile at once: at most `workers`, and
+/// beyond the first, which always runs, one per `unit_memory` that `budget`
+/// bytes hold.
+pub fn units_at_once(workers: usize, units: usize, budget: u64, unit_memory: u64) -> usize {
+    let by_memory = usize::try_from(budget / unit_memory.max(1)).unwrap_or(usize::MAX);
+    workers.min(units).min(by_memory).max(1)
+}
+
+/// How many threads finish the rendered texts of a module of
+/// `estimated_ir_bytes` while its instruction graph is still held: at most
+/// `workers`, and as many as fit beside that graph in `budget` bytes.
+pub fn text_finish_threads(workers: usize, budget: u64, estimated_ir_bytes: u64) -> usize {
+    let graph = estimated_ir_bytes.saturating_mul(GRAPH_MEMORY_PER_IR_BYTE);
+    let beside = budget.saturating_sub(graph);
+    units_at_once(workers, workers, beside, TEXT_FINISH_MEMORY)
+}
+
+/// What a lowered module holds before it is rendered. Measured on a 1 MB
+/// minified bundle: 1.6 GB for 378 MB of estimated IR.
+const GRAPH_MEMORY_PER_IR_BYTE: u64 = 5;
+/// The parsed form of a function's text, which each thread makes. On that
+/// bundle 18 threads held 450 MB more than one.
+const TEXT_FINISH_MEMORY: u64 = 64 << 20;
+
+/// `PERRY_CODEGEN_MEMORY_MB`: the memory the compiler process may hold.
+fn memory_override() -> Option<u64> {
+    std::env::var("PERRY_CODEGEN_MEMORY_MB")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&mb| mb > 0)
+        .map(|mb| mb.saturating_mul(1 << 20))
+}
+
+/// What a process that holds `held` bytes may hold in all: the limit that is
+/// set, else `held` and the budget's share of what the host has available.
+/// `None` where neither is known.
+pub fn process_memory_limit(held: u64) -> Option<u64> {
+    memory_override().or_else(|| {
+        let free = [available_memory_bytes(), cgroup_memory_headroom_bytes()];
+        let free = free.into_iter().flatten().min()?;
+        Some(held + free / BUDGET_SHARE_DEN * BUDGET_SHARE_NUM)
+    })
+}
+
 const UNIT_BASE_MEMORY: u64 = 64 << 20;
 const UNIT_MEMORY_PER_IR_BYTE: u64 = 32;
 
@@ -133,8 +177,8 @@ const UNIT_MEMORY_PER_IR_BYTE: u64 = 32;
 const BUDGET_SHARE_NUM: u64 = 3;
 const BUDGET_SHARE_DEN: u64 = 4;
 
-/// Memory budget when the host does not report its available memory: about
-/// what two module jobs with two unit workers each held before the budget.
+/// Most memory the budget has when the host does not report its available
+/// memory: about what two module jobs with two unit workers each hold.
 const FALLBACK_MEMORY_BUDGET: u64 = 8 << 30;
 
 /// The CPUs this process may run on, from `Cpus_allowed_list` in
@@ -208,6 +252,30 @@ pub struct BudgetProbe {
     pub mem_available: Option<u64>,
     pub cgroup_headroom: Option<u64>,
     pub memory_override: Option<u64>,
+    /// What the process holds already, outside every grant.
+    pub held: u64,
+}
+
+impl BudgetProbe {
+    /// The memory of the budget on a host with `total` bytes.
+    fn memory(&self, total: Option<u64>) -> u64 {
+        let share = |bytes: u64| bytes / BUDGET_SHARE_DEN * BUDGET_SHARE_NUM;
+        if let Some(limit) = self.memory_override {
+            return limit.saturating_sub(self.held);
+        }
+        let free = [self.mem_available, self.cgroup_headroom];
+        match free.into_iter().flatten().min() {
+            Some(free) => share(free),
+            None => total.map_or(FALLBACK_MEMORY_BUDGET, |total| {
+                FALLBACK_MEMORY_BUDGET.min(share(total).saturating_sub(self.held))
+            }),
+        }
+    }
+}
+
+/// A byte count for arithmetic that can go below zero.
+fn signed(bytes: u64) -> i64 {
+    i64::try_from(bytes).unwrap_or(i64::MAX)
 }
 
 /// CPU slots and memory shared by every module job and unit worker of one
@@ -234,7 +302,9 @@ pub struct CodegenBudget {
 #[derive(Debug)]
 struct BudgetState {
     cpus_free: usize,
-    memory_free: u64,
+    /// Below zero while a module holds more than it was charged
+    /// ([`ModuleCharge::set`]).
+    memory_free: i64,
     grants: usize,
     /// Unit workers and lowering helpers waiting for a grant; module jobs wait while any do.
     priority_waiting: usize,
@@ -255,7 +325,7 @@ impl CodegenBudget {
             memory,
             state: Mutex::new(BudgetState {
                 cpus_free: cpus,
-                memory_free: memory,
+                memory_free: signed(memory),
                 grants: 0,
                 priority_waiting: 0,
             }),
@@ -268,9 +338,10 @@ impl CodegenBudget {
     /// `available_parallelism` reports them; hardware threads where the
     /// topology is unreadable; `PERRY_CODEGEN_CPU_SLOTS` replaces the figure)
     /// and [`BUDGET_SHARE_NUM`]/[`BUDGET_SHARE_DEN`] of the smaller of
-    /// `MemAvailable` and the cgroup headroom. `PERRY_CODEGEN_MEMORY_MB`
-    /// replaces the memory figure outright.
-    pub fn for_this_machine() -> (Self, BudgetProbe) {
+    /// `MemAvailable` and the cgroup headroom. `PERRY_CODEGEN_MEMORY_MB` is
+    /// the whole process's limit: the budget is what it leaves beside the
+    /// `held` bytes. A host that reports neither has `total` bytes, if known.
+    pub fn for_this_machine(held: u64, total: Option<u64>) -> (Self, BudgetProbe) {
         let threads = std::thread::available_parallelism()
             .map(|p| p.get())
             .unwrap_or(1);
@@ -288,25 +359,10 @@ impl CodegenBudget {
             cpu_slots_override,
             mem_available: available_memory_bytes(),
             cgroup_headroom: cgroup_memory_headroom_bytes(),
-            memory_override: std::env::var("PERRY_CODEGEN_MEMORY_MB")
-                .ok()
-                .and_then(|v| v.trim().parse::<u64>().ok())
-                .filter(|&mb| mb > 0)
-                .map(|mb| mb << 20),
+            memory_override: memory_override(),
+            held,
         };
-        let memory = probe.memory_override.unwrap_or_else(|| {
-            match (probe.mem_available, probe.cgroup_headroom) {
-                (None, None) => FALLBACK_MEMORY_BUDGET,
-                (available, headroom) => {
-                    available
-                        .unwrap_or(u64::MAX)
-                        .min(headroom.unwrap_or(u64::MAX))
-                        / BUDGET_SHARE_DEN
-                        * BUDGET_SHARE_NUM
-                }
-            }
-        });
-        (Self::new(probe.cpus, memory), probe)
+        (Self::new(probe.cpus, probe.memory(total)), probe)
     }
 
     pub fn cpus(&self) -> usize {
@@ -331,15 +387,16 @@ impl CodegenBudget {
         if state.cpus_free == 0 {
             return None;
         }
+        let free = u64::try_from(state.memory_free).unwrap_or(0);
         let charged = if state.grants == 0 {
-            memory.min(state.memory_free)
-        } else if memory <= state.memory_free {
+            memory.min(free)
+        } else if memory <= free {
             memory
         } else {
             return None;
         };
         state.cpus_free -= 1;
-        state.memory_free -= charged;
+        state.memory_free -= signed(charged);
         state.grants += 1;
         Some(BudgetGrant {
             budget: self,
@@ -410,7 +467,8 @@ impl CodegenBudget {
     #[cfg(test)]
     fn free(&self) -> (usize, u64, usize) {
         let state = self.state.lock().unwrap();
-        (state.cpus_free, state.memory_free, state.grants)
+        let memory_free = u64::try_from(state.memory_free).unwrap_or(0);
+        (state.cpus_free, memory_free, state.grants)
     }
 }
 
@@ -425,34 +483,74 @@ impl Drop for BudgetGrant<'_> {
     fn drop(&mut self) {
         let mut state = self.budget.state.lock().unwrap_or_else(|e| e.into_inner());
         state.cpus_free += 1;
-        state.memory_free += self.memory;
+        state.memory_free += signed(self.memory);
         state.grants -= 1;
         drop(state);
         self.budget.freed.notify_all();
     }
 }
 
-thread_local! {
-    static CURRENT_BUDGET: RefCell<Option<Arc<CodegenBudget>>> = const { RefCell::new(None) };
+/// The memory a running module job is charged, which its emission corrects:
+/// the estimate the job started with covers a lowering that has ended. The
+/// job's own charge is back when this is dropped.
+pub struct ModuleCharge {
+    budget: Arc<CodegenBudget>,
+    started_with: u64,
+    now: u64,
 }
 
-/// Run `f` with `budget` as the budget its unit workers draw from.
-pub fn with_budget<R>(budget: &Arc<CodegenBudget>, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<Arc<CodegenBudget>>);
+impl ModuleCharge {
+    pub fn set(&mut self, memory: u64) {
+        let mut state = self.budget.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.memory_free += signed(self.now) - signed(memory);
+        self.now = memory;
+        drop(state);
+        self.budget.freed.notify_all();
+    }
+}
+
+impl Drop for ModuleCharge {
+    fn drop(&mut self) {
+        self.set(self.started_with);
+    }
+}
+
+/// The charge of the module job this thread runs, under a budget.
+pub fn current_module_charge() -> Option<ModuleCharge> {
+    CURRENT_BUDGET.with(|slot| {
+        slot.borrow().as_ref().map(|(budget, charge)| ModuleCharge {
+            budget: Arc::clone(budget),
+            started_with: *charge,
+            now: *charge,
+        })
+    })
+}
+
+/// A budget and what the job that runs under it is charged.
+type Installed = (Arc<CodegenBudget>, u64);
+
+thread_local! {
+    static CURRENT_BUDGET: RefCell<Option<Installed>> = const { RefCell::new(None) };
+}
+
+/// Run `f`, a job whose grant was charged `charge`, with `budget` as the
+/// budget its unit workers draw from.
+pub fn with_budget<R>(budget: &Arc<CodegenBudget>, charge: u64, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Installed>);
     impl Drop for Restore {
         fn drop(&mut self) {
             let previous = self.0.take();
             CURRENT_BUDGET.with(|slot| *slot.borrow_mut() = previous);
         }
     }
-    let _restore =
-        Restore(CURRENT_BUDGET.with(|slot| slot.borrow_mut().replace(Arc::clone(budget))));
+    let installed = (Arc::clone(budget), charge);
+    let _restore = Restore(CURRENT_BUDGET.with(|slot| slot.borrow_mut().replace(installed)));
     f()
 }
 
 /// The budget the calling module job runs under, if any.
 pub fn current_budget() -> Option<Arc<CodegenBudget>> {
-    CURRENT_BUDGET.with(|slot| slot.borrow().clone())
+    CURRENT_BUDGET.with(|slot| slot.borrow().as_ref().map(|(b, _)| Arc::clone(b)))
 }
 
 /// `PERRY_CODEGEN_MEMORY_TRACE=1`: report each module job's (and each LLVM
@@ -464,23 +562,35 @@ pub fn memory_trace_enabled() -> bool {
     std::env::var("PERRY_CODEGEN_MEMORY_TRACE").as_deref() == Ok("1")
 }
 
+/// Return to the system what the C library's heap, which LLVM allocates from,
+/// keeps of freed memory: glibc keeps every arena's free pages, macOS a
+/// gigabyte or more of freed large blocks.
+pub fn return_freed_c_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> std::os::raw::c_int;
+        }
+        // SAFETY: takes no pointers and only releases free heap pages.
+        unsafe { malloc_trim(0) };
+    }
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: a null zone is every zone, and only free pages are released.
+        unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
+    }
+}
+
 /// Return freed C-heap pages to the OS, then reset the process's
 /// peak-resident mark (`VmHWM`) to its current resident size (Linux
 /// `clear_refs` value 5), so a traced job's peak is its own growth rather
 /// than hidden by pages an earlier job freed but the allocator kept. A no-op
 /// off Linux.
 pub fn reset_peak_resident() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        unsafe extern "C" {
-            fn malloc_trim(pad: usize) -> std::os::raw::c_int;
-        }
-        // SAFETY: glibc's malloc_trim takes no pointers and only releases
-        // free heap pages.
-        unsafe {
-            malloc_trim(0);
-        }
-    }
+    return_freed_c_heap();
     if cfg!(target_os = "linux") {
         let _ = std::fs::write("/proc/self/clear_refs", "5");
     }
@@ -699,7 +809,7 @@ mod tests {
     fn the_installed_budget_is_scoped_to_the_job() {
         assert!(current_budget().is_none());
         let budget = Arc::new(CodegenBudget::new(3, 1));
-        with_budget(&budget, || {
+        with_budget(&budget, 0, || {
             assert_eq!(current_budget().map(|b| b.cpus()), Some(3));
             if std::env::var("PERRY_CODEGEN_UNIT_JOBS").is_err() {
                 assert_eq!(unit_workers(), 3);
@@ -714,6 +824,70 @@ mod tests {
         assert_eq!(budget.admissible_jobs(320 << 20), 3);
         assert_eq!(budget.admissible_jobs(4 << 30), 1);
         assert_eq!(CodegenBudget::new(4, u64::MAX).admissible_jobs(1), 4);
+    }
+
+    #[test]
+    fn the_units_that_run_at_once_fit_in_the_memory() {
+        let unit = unit_memory_estimate(20 << 20);
+        assert_eq!(units_at_once(18, 15, 0, unit), 1, "one always runs");
+        assert_eq!(units_at_once(18, 15, 3 * unit - 1, unit), 2);
+        assert_eq!(units_at_once(18, 15, 3 * unit, unit), 3);
+        assert_eq!(units_at_once(18, 15, u64::MAX, unit), 15);
+        assert_eq!(units_at_once(4, 15, u64::MAX, unit), 4);
+        assert_eq!(units_at_once(0, 0, 0, 0), 1);
+    }
+
+    #[test]
+    fn few_threads_finish_texts_beside_a_graph_that_fills_the_memory() {
+        let ir = 378 << 20;
+        assert_eq!(text_finish_threads(18, 8 << 30, ir), 18);
+        assert_eq!(text_finish_threads(18, 2 << 30, ir), 2);
+        assert_eq!(text_finish_threads(18, 1 << 30, ir), 1);
+    }
+
+    #[test]
+    fn a_set_limit_counts_what_the_process_holds() {
+        let probe = |limit, available, held| BudgetProbe {
+            memory_override: limit,
+            mem_available: available,
+            held,
+            ..Default::default()
+        };
+        assert_eq!(probe(Some(2_700), Some(9_000), 700).memory(None), 2_000);
+        assert_eq!(probe(Some(500), None, 700).memory(None), 0);
+        // What the host reports as available is without what is held.
+        assert_eq!(probe(None, Some(4_000), 700).memory(Some(8_000)), 3_000);
+        let g = 1 << 30;
+        assert_eq!(probe(None, None, g).memory(Some(8 * g)), 5 * g);
+        assert_eq!(
+            probe(None, None, g).memory(Some(64 * g)),
+            FALLBACK_MEMORY_BUDGET
+        );
+        assert_eq!(probe(None, None, g).memory(None), FALLBACK_MEMORY_BUDGET);
+    }
+
+    #[test]
+    fn a_module_that_holds_less_lets_units_start_and_more_stops_them() {
+        let budget = Arc::new(CodegenBudget::new(4, 1_000));
+        let job = budget.acquire(900);
+        with_budget(&budget, job.memory(), || {
+            let takes = |memory| {
+                // A grant is given back under the lock: release it first.
+                let grant = budget.try_take(&mut budget.state.lock().unwrap(), memory);
+                grant.is_some()
+            };
+            assert!(!takes(300));
+            let mut charge = current_module_charge().unwrap();
+            charge.set(700);
+            assert!(takes(300));
+            // More than the whole budget: nothing starts, nothing wraps.
+            charge.set(5_000);
+            assert!(!takes(1));
+            drop(charge);
+            assert_eq!(budget.free(), (3, 100, 1));
+        });
+        drop(job);
+        assert_eq!(budget.free(), (4, 1_000, 0));
     }
 
     #[test]

@@ -431,7 +431,7 @@ pub(crate) fn push_body(
                 super::turnloop_serve::callback_threw(id, super::turnloop_serve::BODY_THREW);
             }
             perry_ext_net::native_transport::uncaught(error.get());
-            unsafe { super::types::js_promise_run_microtasks() };
+            unsafe { super::types::js_promise_run_microtasks_await_loop() };
             return true;
         }
         // node's parser reaches JS once per callback (`kOnBody`, then

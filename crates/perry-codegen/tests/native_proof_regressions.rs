@@ -16740,13 +16740,27 @@ fn static_put_value_keeps_the_inline_store_when_rhs_can_allocate() {
 // it has to live where the next PR to move that store will run it.
 
 /// The static-key store-site entries (`perry_store_or_put`) of `module`'s IR, counted per
-/// literal key `0..keys` (the key operand traced back to the load of
-/// `@<module>_.str.K.handle`). A miss entry whose key is not such a literal
-/// fails the test.
-fn put_miss_entries_per_key(ir: &str, module: &str, keys: usize) -> Vec<usize> {
+/// literal key of `keys` (the key operand traced back to the load of
+/// `@<module>_.str.K.handle`, whose `.bytes` sibling spells the key). A miss
+/// entry whose key is not such a literal fails the test.
+fn put_miss_entries_per_key(ir: &str, module: &str, keys: &[&str]) -> Vec<usize> {
     let handle = format!("{module}_.str.");
+    let names: Vec<&str> = keys
+        .iter()
+        .map(|key| {
+            let bytes = format!(" c\"{key}\\00\"");
+            ir.lines()
+                .filter_map(|line| line.strip_prefix('@')?.strip_prefix(handle.as_str()))
+                .find_map(|line| {
+                    line.ends_with(&bytes)
+                        .then(|| line.split_once(".bytes = "))?
+                })
+                .unwrap_or_else(|| panic!("no literal {key}:\n{ir}"))
+                .0
+        })
+        .collect();
     let mut key_of: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut counts = vec![0; keys];
+    let mut counts = vec![0; keys.len()];
     for line in ir.lines() {
         let line = line.trim();
         let Some((lhs, rhs)) = line.split_once(" = ") else {
@@ -16756,7 +16770,7 @@ fn put_miss_entries_per_key(ir: &str, module: &str, keys: usize) -> Vec<usize> {
         let key = if let Some(rest) = rhs.strip_prefix("load double, ptr @") {
             rest.strip_prefix(handle.as_str())
                 .and_then(|r| r.strip_suffix(".handle"))
-                .and_then(|k| k.parse::<usize>().ok())
+                .and_then(|k| names.iter().position(|name| *name == k))
         } else if let Some(rest) = rhs
             .strip_prefix("bitcast double ")
             .or_else(|| rhs.strip_prefix("bitcast i64 "))
@@ -16767,7 +16781,7 @@ fn put_miss_entries_per_key(ir: &str, module: &str, keys: usize) -> Vec<usize> {
         } else if let Some(args) = rhs.strip_prefix("call double @perry_store_or_put(") {
             // `(ptr dir, i64 target, i64 key, i64 hash, double value, i32 strict)`
             match traced(args.split(", ").nth(2).and_then(|a| a.strip_prefix("i64 "))) {
-                Some(k) if k < keys => counts[k] += 1,
+                Some(k) => counts[k] += 1,
                 _ => panic!("a miss entry whose key is not a literal key handle: {line}\n{ir}"),
             }
             None
@@ -17068,7 +17082,11 @@ fn nested_same_shape_object_writes_version_one_through_four_fields() {
     // region versions the rejected loop and the five sites are lowered once
     // per generic copy of the body. Every copy must keep each site's miss
     // entry: the entries come in whole sets, the same count for every key.
-    let per_key = put_miss_entries_per_key(&rejected, "nested_object_write5_loop", 5);
+    let per_key = put_miss_entries_per_key(
+        &rejected,
+        "nested_object_write5_loop",
+        &["a", "b", "c", "d", "e"],
+    );
     assert!(
         per_key[0] >= 1 && per_key.iter().all(|c| *c == per_key[0]),
         "the bounded rejection must preserve the miss entry of each of the five semantic write sites in every copy (entries per key: {per_key:?}):\n{rejected}"

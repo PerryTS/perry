@@ -401,7 +401,7 @@
   "crates/perry-runtime/src/object/layout_probe/chain_glue.rs::STATE": {
     "claim": "The private image_verify initialization flag is read by the diagnostic switch. Assertions mentioning STATE refer to other declarations.",
     "source_sha256": {
-      "crates/perry-runtime/src/object/layout_probe/chain_glue.rs": "a58fcec3deb49fd4a9db65428f23e1f7c4ee2543b5deaa9aac78c482a349ca20"
+      "crates/perry-runtime/src/object/layout_probe/chain_glue.rs": "fd4a3b1e67be62ebc055cb4cab39d4f70078774932d4447c0aa1b6b567a9930d"
     }
   },
   "crates/perry-runtime/src/object/runtime_layouts/slot_order_tests.rs::KEYS": {

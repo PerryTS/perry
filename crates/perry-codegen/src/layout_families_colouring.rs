@@ -1,103 +1,34 @@
 use super::*;
 
-pub(super) fn colouring(modules: &[&HirModule]) -> ProgramLayouts {
+pub(super) fn colouring(
+    modules: &[(&str, &HirModule)],
+    census: &dyn ModuleCensus,
+) -> ProgramLayouts {
     if colouring_disabled() {
         return ProgramLayouts::default();
     }
-    let mut reads: HashMap<String, u64> = HashMap::new();
-    // Keys a fixed-key store site names. The store form of the coloured site
-    // (`layout_read::begin_store`) asks the record's store mask, which holds
-    // a bit only for a coloured key: a key the program stores but never
-    // reads needs its colour as much as a read key does.
-    let mut stores: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut layouts: Vec<Vec<String>> = Vec::new();
-    // Static reads of a declared data global (DYNP2 step 5 rule 1): the realm
-    // global holds the name at its declared position
-    // (`perry_abi::realm_data_global`), a layout of this program that weighs
-    // as many layouts as the program has such reads, so the key's colour is
-    // that position unless more of the program's own layouts hold it elsewhere.
-    let mut global_reads: HashMap<String, u32> = HashMap::new();
+    let mut used = KeyUse::default();
     let mut by_id: HashMap<u32, &Class> = HashMap::new();
-    for hir in modules {
+    for (_, hir) in modules {
         for c in &hir.classes {
             by_id.insert(c.id, c);
         }
     }
-    for hir in modules {
-        for body in module_bodies(hir) {
-            visit_stmts(body, &mut |_| {}, &mut |e| match e {
-                Expr::PropertyGet {
-                    object, property, ..
-                } => {
-                    *reads.entry(property.clone()).or_default() += 1;
-                    if matches!(object.as_ref(), Expr::GlobalGet(_)) {
-                        *global_reads.entry(property.clone()).or_default() += 1;
-                    }
-                }
-                Expr::Call { callee, args, .. }
-                    if matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
-                        if name == "js_global_get_optional"
-                            || name == "js_global_get_or_throw_unresolved") =>
-                {
-                    if let [Expr::String(key)] = args.as_slice() {
-                        *reads.entry(key.clone()).or_default() += 1;
-                        *global_reads.entry(key.clone()).or_default() += 1;
-                    }
-                }
-                Expr::ExternFuncRef { name, .. }
-                    if perry_abi::realm_data_global(name).is_some() =>
-                {
-                    *reads.entry(name.clone()).or_default() += 1;
-                    *global_reads.entry(name.clone()).or_default() += 1;
-                }
-                Expr::PropertySet { property, .. } | Expr::PropertyUpdate { property, .. } => {
-                    stores.insert(property.clone());
-                }
-                Expr::PutValueSet { key, .. } => {
-                    if let Expr::String(k) = key.as_ref() {
-                        stores.insert(k.clone());
-                    }
-                }
-                Expr::Object(props) => {
-                    let mut keys: Vec<String> = Vec::new();
-                    for (k, _) in props {
-                        if !keys.contains(k) {
-                            keys.push(k.clone());
-                        }
-                    }
-                    layouts.push(keys);
-                }
-                Expr::Closure { body, .. } => {
-                    let keys = this_store_keys(body);
-                    if !keys.is_empty() {
-                        layouts.push(keys);
-                    }
-                }
-                // A sync generator's resume body returns raw step values; its
-                // protocol results are born by the runtime on the
-                // ITERATOR_RESULT layout `{value, done}`, a layout of this
-                // program like any literal's.
-                Expr::LinkGeneratorPrototype {
-                    fixed_state: true, ..
-                } => {
-                    layouts.push(vec!["value".to_string(), "done".to_string()]);
-                }
-                _ => {}
-            });
-        }
-        for f in &hir.functions {
-            let keys = this_store_keys(&f.body);
-            if !keys.is_empty() {
-                layouts.push(keys);
-            }
-        }
+    for (path, hir) in modules {
+        used.add(&census.key_use(path, hir));
         for c in &hir.classes {
             let keys = class_keys(c, &by_id);
             if !keys.is_empty() {
-                layouts.push(keys);
+                used.layouts.push(keys);
             }
         }
     }
+    let KeyUse {
+        reads,
+        stores,
+        global_reads,
+        layouts,
+    } = used;
     // Per key: how many layouts hold it at each position.
     let mut positions: HashMap<&str, BTreeMap<u32, u32>> = HashMap::new();
     for l in &layouts {

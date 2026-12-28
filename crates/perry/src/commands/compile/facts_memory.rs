@@ -3,14 +3,17 @@
 //! The analysis of most programs needs far less memory than the computer has.
 //! Of a few it needs more than there is, and then the computer swaps or the
 //! system ends the compiler. So past [`limit`] (half of the memory this
-//! process can get) a thread sets the flag the analysis reads
+//! process can get, or the limit of code generation where that is less) a
+//! thread sets the flag the analysis reads
 //! (`FactsConfig::stop`), and the program is compiled without the analysis:
 //! correct, and slower.
 //!
 //! `--facts-memory <GB|unlimited>` or [`VARIABLE`] set another limit.
 
 use super::host_memory;
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::compile_line::{self, Event};
+use perry_wpfacts::Progress;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -26,7 +29,11 @@ const GIB: f64 = (1u64 << 30) as f64;
 const LOOK: Duration = Duration::from_millis(100);
 
 /// Between two lines that say that the analysis still runs.
-const STILL: Duration = Duration::from_secs(60);
+const STILL: Duration = Duration::from_secs(10);
+
+/// The step of a limit taken from the memory that is free now, so that the
+/// next build has the same one and finds what an earlier build learnt.
+const STEP: u64 = 256 << 20;
 
 /// The analysis was asked to stop. The next one takes it back.
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -42,6 +49,8 @@ pub(super) struct Limit {
     pub(super) bytes: u64,
     /// The memory this process can get, where the system says it.
     of: Option<u64>,
+    /// What code generation may hold is the limit, not a share of `of`.
+    codegen: bool,
 }
 
 /// Gigabytes as bytes; `unlimited` and 0 are 0.
@@ -58,17 +67,53 @@ pub(super) fn parse(value: &str) -> Option<u64> {
 /// `None`: no limit.
 pub(super) fn limit() -> Option<Limit> {
     let set = std::env::var(VARIABLE).ok().and_then(|v| parse(&v));
-    limit_of(set, host_memory::available())
+    let held = host_memory::resident().unwrap_or(0);
+    let codegen = perry_codegen::workers::process_memory_limit(held);
+    limit_of(set, host_memory::available(), codegen)
 }
 
-fn limit_of(set: Option<u64>, of: Option<u64>) -> Option<Limit> {
-    let bytes = set.or(of.map(|all| all / SHARE))?;
-    (bytes != 0).then_some(Limit { bytes, of })
+/// `codegen`: what the process may hold while it generates code. A sixteenth
+/// of it is left for what the analysis takes between two looks.
+fn limit_of(set: Option<u64>, of: Option<u64>, codegen: Option<u64>) -> Option<Limit> {
+    let half = of.map(|all| all / SHARE);
+    let codegen = codegen.map(|limit| (limit / 16 * 15 / STEP).max(1) * STEP);
+    match (set, codegen) {
+        (None, Some(bytes)) if half.is_none_or(|half| bytes < half) => Some(Limit {
+            bytes,
+            of,
+            codegen: true,
+        }),
+        _ => {
+            let bytes = set.or(half)?;
+            (bytes != 0).then_some(Limit {
+                bytes,
+                of,
+                codegen: false,
+            })
+        }
+    }
 }
 
 /// The flag of `FactsConfig::stop`.
 pub(super) fn flag() -> &'static AtomicBool {
     &STOP
+}
+
+static PROGRESS: Progress = Progress {
+    steps: AtomicU64::new(0),
+    solved: AtomicBool::new(false),
+};
+
+/// `FactsConfig::progress`.
+pub(super) fn progress() -> &'static Progress {
+    &PROGRESS
+}
+
+fn show_progress() {
+    compile_line::tell(Event::Analysis {
+        steps: PROGRESS.steps.load(Ordering::Relaxed),
+        solved: PROGRESS.solved.load(Ordering::Relaxed),
+    });
 }
 
 /// The last analysis was stopped here.
@@ -84,8 +129,11 @@ pub(super) struct Watch {
 impl Watch {
     /// `before`: how long an earlier part of the analysis took.
     pub(super) fn start(before: Duration) -> Watch {
-        let tell = std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let tell = std::io::IsTerminal::is_terminal(&std::io::stderr())
+            || std::env::var("PERRY_CODEGEN_PROGRESS").is_ok_and(|v| v != "0");
         *STOPPED_AT.lock().unwrap() = None;
+        PROGRESS.steps.store(0, Ordering::Relaxed);
+        PROGRESS.solved.store(false, Ordering::Relaxed);
         Self::with(limit(), before, tell, host_memory::resident, &STOP)
     }
 
@@ -111,7 +159,7 @@ impl Watch {
             ask(held);
             return Watch { thread: None };
         }
-        if limit.is_none() && !tell {
+        if limit.is_none() && !tell && !compile_line::active() {
             return Watch { thread: None };
         }
         let started = Instant::now();
@@ -120,15 +168,21 @@ impl Watch {
             .name("facts-memory".into())
             .spawn(move || {
                 let mut told = before.as_secs() / STILL.as_secs();
+                let mut looks = 0u32;
                 while let Err(mpsc::RecvTimeoutError::Timeout) = ended.recv_timeout(LOOK) {
                     if let Some(held) = over() {
                         ask(held);
                         return;
                     }
-                    let minutes = (before + started.elapsed()).as_secs() / STILL.as_secs();
-                    if tell && minutes > told {
-                        told = minutes;
-                        eprintln!("{}", still(minutes, host_memory::resident()));
+                    looks += 1;
+                    if looks % 3 == 0 {
+                        show_progress();
+                    }
+                    let ran = before + started.elapsed();
+                    let steps = ran.as_secs() / STILL.as_secs();
+                    if tell && steps > told {
+                        told = steps;
+                        eprintln!("{}", still(ran.as_secs(), host_memory::resident()));
                     }
                 }
             });
@@ -144,6 +198,7 @@ impl Drop for Watch {
         if let Some((end, thread)) = self.thread.take() {
             drop(end);
             let _ = thread.join();
+            show_progress();
         }
     }
 }
@@ -159,11 +214,9 @@ fn gb(bytes: u64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
-fn still(minutes: u64, held: Option<u64>) -> String {
+fn still(secs: u64, held: Option<u64>) -> String {
     let held = held.map_or(String::new(), |held| format!(", {} GB", gb(held)));
-    format!(
-        "perry: still analysing the program, {minutes} min{held}; --facts off builds without it"
-    )
+    format!("perry: still analysing the program, {secs} s{held}; --facts off builds without it")
 }
 
 /// The build goes on without the analysis; the text for the user.
@@ -180,9 +233,13 @@ pub(super) fn take_left_out() -> bool {
 /// What the user is told: once per build, now stopped or (`earlier`) skipped
 /// because an earlier build of the same program was stopped.
 fn message(limit: Limit, earlier: bool) -> String {
-    let of = limit.of.map_or(String::new(), |all| {
-        format!(" of the {} GB this build can use", gb(all))
-    });
+    let of = match limit.of {
+        _ if limit.codegen => {
+            ", which is what PERRY_CODEGEN_MEMORY_MB or the free memory leaves it".to_string()
+        }
+        Some(all) => format!(" of the {} GB this build can use", gb(all)),
+        None => String::new(),
+    };
     let needed = format!("more than {} GB of memory{of}", gb(limit.bytes));
     let what = if earlier {
         format!(
@@ -224,16 +281,32 @@ mod tests {
 
     #[test]
     fn the_limit_is_half_of_the_memory_or_the_one_set() {
-        let half = limit_of(None, Some(16 * G)).unwrap();
+        let half = limit_of(None, Some(16 * G), None).unwrap();
         assert_eq!(half.bytes, 8 * G);
-        assert_eq!(limit_of(parse("12"), Some(16 * G)).unwrap().bytes, 12 * G);
-        assert_eq!(limit_of(parse("1.5"), None).unwrap().bytes, 3 * G / 2);
-        assert_eq!(limit_of(parse("unlimited"), Some(16 * G)), None);
-        assert_eq!(limit_of(parse("0"), Some(16 * G)), None);
-        assert_eq!(limit_of(None, None), None);
+        assert_eq!(
+            limit_of(parse("12"), Some(16 * G), Some(G)).unwrap().bytes,
+            12 * G
+        );
+        assert_eq!(limit_of(parse("1.5"), None, None).unwrap().bytes, 3 * G / 2);
+        assert_eq!(limit_of(parse("unlimited"), Some(16 * G), Some(G)), None);
+        assert_eq!(limit_of(parse("0"), Some(16 * G), None), None);
+        assert_eq!(limit_of(None, None, None), None);
         for bad in ["", "much", "-1", "NaN", "inf"] {
             assert_eq!(parse(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn less_memory_for_code_generation_is_the_limit() {
+        // 2,700 MB, less a sixteenth, in steps of 256 MB.
+        let limit = limit_of(None, Some(48 * G), Some(2700 << 20)).unwrap();
+        assert_eq!(limit.bytes, 2304 << 20);
+        assert!(message(limit, false).contains(
+            "more than 2.2 GB of memory, which is what PERRY_CODEGEN_MEMORY_MB or the free memory leaves it. The program"
+        ));
+        assert_eq!(limit_of(None, None, Some(1)).unwrap().bytes, STEP);
+        let half = limit_of(None, Some(4 * G), Some(3 * G)).unwrap();
+        assert_eq!(half.bytes, 2 * G);
     }
 
     fn flag() -> &'static AtomicBool {
@@ -242,7 +315,7 @@ mod tests {
 
     #[test]
     fn past_the_limit_the_flag_is_set_and_within_it_is_not() {
-        let limit = limit_of(Some(10), None);
+        let limit = limit_of(Some(10), None, None);
         // At the first look: no thread.
         let stop = flag();
         let watch = Watch::with(limit, Duration::ZERO, false, || Some(11), stop);
@@ -271,7 +344,7 @@ mod tests {
 
     #[test]
     fn the_messages_are_plain() {
-        let limit = limit_of(None, Some(16 * G)).unwrap();
+        let limit = limit_of(None, Some(16 * G), None).unwrap();
         for earlier in [false, true] {
             let m = message(limit, earlier);
             assert_eq!(m.lines().count(), 2, "{m}");
@@ -289,6 +362,6 @@ mod tests {
         }
         assert_eq!(gb(G / 4), "0.25");
         assert_eq!(gb(10 * G), "10");
-        assert!(still(2, Some(3 * G)).contains("2 min, 3 GB; --facts off"));
+        assert!(still(20, Some(3 * G)).contains("20 s, 3 GB; --facts off"));
     }
 }

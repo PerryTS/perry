@@ -1,0 +1,1 @@
+- Function infos name their source text by symbol, so an edit elsewhere in a module no longer changes every codegen unit of it.

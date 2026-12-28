@@ -164,6 +164,14 @@ Build output settings.
 
 ---
 
+### `[compile]`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `embed` | string[] | — | Files, directories or glob patterns to put inside the program, like `--embed`. See [Embedding files](embedding.md). |
+
+---
+
 ### `[macos]`
 
 macOS-specific configuration for `perry publish macos` and `perry compile --target macos`.

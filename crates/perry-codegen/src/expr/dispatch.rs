@@ -417,9 +417,6 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::MapEntries(..)
         | Expr::MapKeys(..)
         | Expr::MapValues(..)
-        | Expr::MapEntryKeyAt { .. }
-        | Expr::MapEntryValueAt { .. }
-        | Expr::SetValueAt { .. }
         | Expr::SetValues(..)
         | Expr::ObjectIsFrozen(..)
         | Expr::ObjectIsSealed(..)

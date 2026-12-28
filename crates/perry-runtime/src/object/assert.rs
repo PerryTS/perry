@@ -351,7 +351,7 @@ fn expected_error_matches(thrown: f64, expected: f64, labelled: bool) -> bool {
     // function that is none is a validator: it matches by returning `true`,
     // and what it throws leaves the assertion.
     let error = crate::object::builtin_constructor_value("Error");
-    if unsafe { crate::object::js_object_is_prototype_of_value(error, expected.get_nanbox_f64()) } {
+    if crate::object::js_object_is_prototype_of_value(error, expected.get_nanbox_f64()) {
         return false;
     }
     let receiver = crate::value::js_nanbox_pointer(js_object_alloc(0, 0) as i64);

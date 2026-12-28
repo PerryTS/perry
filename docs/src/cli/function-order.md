@@ -49,6 +49,20 @@ linker keeps ordinary ELF alignment and does not pad the selected prefix.
 After PIE relocation, backing covers only complete aligned pages inside
 selected code; partial boundary pages retain their original file mapping.
 
+## Recording with Linux perf
+
+The recording build knows only your functions. To order the functions of Perry's runtime
+too, sample a normal program with Linux `perf`:
+
+```sh
+PERRY_KEEP_SYMBOLS=1 perry compile src/main.ts -o app
+scripts/record_function_order.py -o app.order -- ./app typical-arguments
+perry compile src/main.ts -o app --function-order app.order
+```
+
+The script is in Perry's source repository. It lists the functions that account for 90%
+of the samples; `--coverage` changes that.
+
 ## The runtime's default order
 
 Without `--function-order`, a Linux build still orders the runtime: the

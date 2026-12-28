@@ -27,24 +27,23 @@ pub struct CacheArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum CacheCommand {
-    /// Delete the entire Perry cache directory for the current project
-    /// (default `node_modules/.cache/perry`).
+    /// Delete the build cache of this project
     Clean(CleanArgs),
-    /// Show cache location, size, and per-target file counts.
+    /// Show where the build cache is and how big it is
     Info(InfoArgs),
 }
 
 #[derive(Args, Debug)]
 pub struct CleanArgs {
-    /// Project root (defaults to the current working directory).
-    #[arg(long)]
+    /// Project directory (default: the current one)
+    #[arg(long, value_name = "DIR")]
     pub project_root: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]
 pub struct InfoArgs {
-    /// Project root (defaults to the current working directory).
-    #[arg(long)]
+    /// Project directory (default: the current one)
+    #[arg(long, value_name = "DIR")]
     pub project_root: Option<PathBuf>,
 }
 

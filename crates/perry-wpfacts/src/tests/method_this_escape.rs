@@ -114,11 +114,7 @@ fn whole(mods: &[(&str, &str)]) -> ProgramFacts {
             let module = perry_parser::parse_typescript(src, &path).expect("parses");
             let mut hir =
                 super::foreign_bare(perry_hir::lower_module(&module, name, &path).expect("lowers"));
-            for imp in &mut hir.imports {
-                if let Some(n) = imp.source.strip_prefix("./") {
-                    imp.resolved_path = Some(format!("{n}.ts"));
-                }
-            }
+            super::resolve_siblings(&mut hir);
             (path, hir)
         })
         .collect();

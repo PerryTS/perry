@@ -8,20 +8,16 @@ use crate::update_checker;
 
 #[derive(Args, Debug)]
 pub struct UpdateArgs {
-    /// Only check for updates, don't download
+    /// Look for a new version without installing it
     #[arg(long)]
     pub check_only: bool,
 
-    /// Ignore cache, always fetch from server
+    /// Ask the server again instead of using the last answer
     #[arg(long)]
     pub force: bool,
 
-    /// Save how Perry should handle updates from now on, then exit.
-    ///
-    /// This is the writable half of `[update] mode` in ~/.perry/config.toml —
-    /// there to save people hand-editing TOML for the one setting they are
-    /// most likely to want to change.
-    #[arg(long, value_name = "off|notify|prompt|auto")]
+    /// Save how to handle new versions from now on: off, notify, prompt or auto
+    #[arg(long, value_name = "MODE")]
     pub mode: Option<String>,
 }
 

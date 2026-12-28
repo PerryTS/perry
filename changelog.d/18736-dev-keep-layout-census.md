@@ -1,0 +1,1 @@
+- Faster `perry dev` rebuilds: a session keeps each module's layout census between builds.

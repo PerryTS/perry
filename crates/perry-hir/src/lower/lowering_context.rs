@@ -7,7 +7,7 @@
 //! the struct via `crate::lower::LoweringContext`.
 
 use crate::types::{FuncId, GlobalId, LocalId, Type, TypeParam};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::ClassAccessorNames;
 use crate::ir::*;
@@ -980,6 +980,10 @@ pub struct LoweringContext {
     pub(crate) new_map_locals: HashMap<LocalId, Type>,
     /// The same for instance fields, by class and field name.
     pub(crate) new_map_fields: HashMap<(String, String), Type>,
+    /// The head bindings of the loops over a typed `Map` or `Set`, with the
+    /// type its annotation gives each, and the locals that hold the items
+    /// (`collection_items`).
+    pub(crate) collection_items: BTreeMap<LocalId, Type>,
     /// #809: locals whose initializer is an object literal or
     /// `Object.create(...)` — i.e. provably a plain object, never a Date.
     /// Consulted by `static_receiver_class` so `obj.toJSON()` /

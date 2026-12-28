@@ -1679,6 +1679,7 @@ pub(super) fn compile_function(
         pending_helpers: Vec::new(),
         array_record_length_local: None,
         array_stack_records: Default::default(),
+        collection_loop: None,
         integer_locals: native_facts.integer_locals(),
         int_valued_i64_locals: native_facts.int_valued_i64_locals(),
         not_bigint_locals: native_facts.not_bigint_locals(),

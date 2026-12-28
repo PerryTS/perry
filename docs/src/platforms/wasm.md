@@ -65,7 +65,7 @@ deletes from `start` to the end.
 ## The page on `--target web`
 
 `--brotli` writes a Brotli copy beside each file of the page; see
-[precompressed output](../cli/flags.md#precompressed-output) for its cost and the
+[compressed copies](web.md#compressed-copies) for its cost and the
 headers a static host must send.
 
 In a browser, `perry-host.js` answers from the page:
@@ -138,7 +138,7 @@ reach less:
 
 ## Filesystem on `--target web`
 
-The [`web`](../cli/flags.md#the-web-target) target
+The [`web`](web.md) target
 serves `node:fs` from its `perry-host.js`. In a browser, and under Node by
 default, files live in memory: the tree starts with `/` and an empty `/tmp`, the
 working directory is `/`, and everything is gone when the program exits.

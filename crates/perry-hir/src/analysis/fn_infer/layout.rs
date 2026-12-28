@@ -171,8 +171,12 @@ fn class_layouts(m: &Module) -> HashMap<String, Layout> {
             return Some(l);
         }
         // Declared instance fields, computed or private members, and
-        // dynamic/native heritage have a layout this pass does not model.
-        if !c.fields.is_empty()
+        // dynamic/native heritage have a layout this pass does not model. A
+        // reservation is no declared field: the constructor's stores below
+        // make its key, in the order the prefix reads.
+        if c.fields
+            .iter()
+            .any(|f| f.origin != ClassFieldOrigin::ConstructorStore)
             || c.extends_expr.is_some()
             || c.native_extends.is_some()
             || !c.type_params.is_empty()

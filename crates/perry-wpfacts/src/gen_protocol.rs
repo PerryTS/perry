@@ -203,6 +203,46 @@ impl<'a> Gen<'a> {
         self.iterate_with(v, close)
     }
 
+    /// What the loop or the pattern over a record's payload `v` takes: the
+    /// elements of an Array, or what the steps of an iterator yield. The
+    /// payload is what GetIterator returned, so nothing reads `@@iterator` off
+    /// an iterator there (`Cons::ArrayRecordEntry` holds them back).
+    pub(crate) fn iterate_payload(&mut self, v: NodeId) -> NodeId {
+        let array = self.tmp("payload-array");
+        self.m.cons(v, Cons::ArrayRecordEntry { dst: array });
+        let out = self.iterate(array);
+        self.step_itself(v, out);
+        out
+    }
+
+    /// The step of `v` itself, whose yielded values go to `out`: the runtime's
+    /// (`js_get_iterator` returns a value it finds no iterator for unchanged),
+    /// a protocol call as in `builtins::iterate`. R-ITER-SELF: only the values
+    /// whose `@@iterator` read may find no function take it
+    /// (`Cons::IterSelf`); a value whose read surely holds a method is iterated
+    /// through it. Returns the values that are stepped.
+    fn step_itself(&mut self, v: NodeId, out: NodeId) -> NodeId {
+        let own = self.tmp("iterated-self");
+        self.m.cons(v, Cons::IterSelf { dst: own });
+        let (call, result) = self.new_call(ThisArg::Node(own), vec![], vec![]);
+        self.m.protocol_calls.insert(call);
+        let next = Key::Named(self.m.atom("next"));
+        self.m.cons(own, Cons::MCall { key: next, call });
+        // Only results seen not done: `Model::yield_key`.
+        let key = self.m.yield_key();
+        let region = self.region();
+        self.m.cons(
+            result,
+            Cons::Load {
+                key,
+                dst: out,
+                region,
+            },
+        );
+        self.step_done(result);
+        own
+    }
+
     fn iterate_with(&mut self, v: NodeId, close: bool) -> (NodeId, NodeId) {
         let out = self.tmp("iterated");
         let ik = self.m.iter_key();
@@ -217,22 +257,6 @@ impl<'a> Gen<'a> {
         let it = self.iterator_of(v);
         let na = self.m.atom("next");
         let r1 = self.mcall(it, Key::Named(na), vec![], vec![]);
-        // The step of `v` itself: the runtime's (`js_get_iterator` returns a
-        // value it finds no iterator for unchanged), a protocol call as in
-        // `builtins::iterate`. R-ITER-SELF: only the values whose
-        // `@@iterator` read may find no function take it (`Cons::IterSelf`);
-        // a value whose read surely holds a method is iterated through it.
-        let own = self.tmp("iterated-self");
-        self.m.cons(v, Cons::IterSelf { dst: own });
-        let (sc, r2) = self.new_call(ThisArg::Node(own), vec![], vec![]);
-        self.m.protocol_calls.insert(sc);
-        self.m.cons(
-            own,
-            Cons::MCall {
-                key: Key::Named(na),
-                call: sc,
-            },
-        );
         // Only results seen not done: `Model::yield_key`.
         let va = self.m.yield_key();
         self.m.cons(
@@ -243,16 +267,8 @@ impl<'a> Gen<'a> {
                 region: self.region(),
             },
         );
-        self.m.cons(
-            r2,
-            Cons::Load {
-                key: va,
-                dst: out,
-                region: self.region(),
-            },
-        );
         self.step_done(r1);
-        self.step_done(r2);
+        let own = self.step_itself(v, out);
         if close {
             // The iterator is what `v[Symbol.iterator]()` returned, or `v`
             // itself (a value the runtime finds no iterator for: `own`).

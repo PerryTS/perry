@@ -13,7 +13,7 @@ use crate::OutputFormat;
 
 #[derive(Args, Debug)]
 pub struct TypesArgs {
-    /// Project directory (default: current)
+    /// Project directory
     #[arg(default_value = ".")]
     pub path: std::path::PathBuf,
 }

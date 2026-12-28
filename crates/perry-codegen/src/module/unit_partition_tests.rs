@@ -515,3 +515,78 @@ fn quoted_external_declarations_follow_their_users_into_every_unit() {
         );
     }
 }
+
+/// A unit that names the retained source text without owning it is the same
+/// text for every length of the source, compressed or not.
+#[test]
+fn a_referring_unit_does_not_state_the_source_length() {
+    for triple in ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"] {
+        for compressed in [false, true] {
+            let units = |source: &str| {
+                let mut module = LlModule::new(triple);
+                let (text, _) = if compressed {
+                    module.add_compressed_retained_source_constant(source.as_bytes())
+                } else {
+                    module.add_retained_source_constant(source)
+                };
+                for name in ["first", "second"] {
+                    module
+                        .define_function(name, PTR, vec![])
+                        .create_block("entry")
+                        .ret(PTR, &format!("@{text}"));
+                }
+                (text, module.render_codegen_units(2))
+            };
+            let (text, short) = units("function f() {}");
+            let (_, long) = units("function f() { return \"a, section \\\"b\"; }");
+            let declaration = format!("@{text} = external hidden constant [0 x i8]\n");
+            let referring: Vec<usize> = (0..2)
+                .filter(|&u| short[u].contains(&declaration))
+                .collect();
+            assert_eq!(referring.len(), 1, "{triple}: one unit owns the text");
+            let (referring, owner) = (referring[0], 1 - referring[0]);
+            assert_eq!(short[referring], long[referring], "{triple}");
+            assert_ne!(short[owner], long[owner], "{triple}");
+            assert!(short[owner].contains("constant [15 x i8] c\"function f() {}\""));
+        }
+    }
+}
+
+/// The retained source text, its symbols and their positions are in one unit.
+/// Another unit declares the symbols it names and nothing of the text, on
+/// Mach-O too, where ordinary globals are replicated.
+#[test]
+fn only_the_owner_of_an_alias_needs_its_target() {
+    for triple in ["x86_64-unknown-linux-gnu", "arm64-apple-macosx15.0.0"] {
+        let units = |source: &str, second: usize| {
+            let mut module = LlModule::new(triple);
+            let (text, _) = module.add_retained_source_constant(source);
+            for (name, at) in [("first", 0), ("second", second)] {
+                let symbol = format!("{text}${name}");
+                module.add_raw_global(crate::fn_info::source_symbol_definition(&symbol, &text, at));
+                module
+                    .define_function(name, PTR, vec![])
+                    .create_block("entry")
+                    .ret(PTR, &format!("@{symbol}"));
+            }
+            module.render_codegen_units(2)
+        };
+        let before = units("ab", 1);
+        let after = units("aaab", 3);
+        let owner = before
+            .iter()
+            .position(|unit| unit.contains("c\"ab\""))
+            .expect("the text is defined");
+        for unit in [&before, &after] {
+            assert_eq!(unit[owner].matches(" = hidden alias [0 x i8], ").count(), 2);
+            let other = &unit[1 - owner];
+            assert!(
+                other.contains(" = external hidden global [0 x i8]\n"),
+                "{other}"
+            );
+            assert!(!other.contains("@.perry.retained_source ="), "{other}");
+        }
+        assert_eq!(before[1 - owner], after[1 - owner], "{triple}");
+        assert_ne!(before[owner], after[owner], "{triple}");
+    }
+}

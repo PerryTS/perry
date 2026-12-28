@@ -116,6 +116,41 @@ fn require_value_for_prefix(ctx: &mut FnCtx<'_>, prefix: &str, source: &str) -> 
     blk.select(I1, &absent, DOUBLE, &ns, &exports)
 }
 
+/// Emit the `i1` "the run-time specifier names the candidate `path`". `spec`
+/// re-reads the rooted specifier, because the steps before each use can collect.
+fn import_names(
+    ctx: &mut FnCtx<'_>,
+    path: &str,
+    spec: impl FnOnce(&mut FnCtx<'_>) -> String,
+) -> String {
+    let baked = perry_hir::source_remap::baked_path(path);
+    let key_idx = ctx.strings.intern(&baked);
+    let key_global = format!("@{}", ctx.strings.entry(key_idx).handle_global);
+    // A file is also named by its `file:` URL, as a string or a `URL` object.
+    let named = if std::path::Path::new(path).is_absolute() {
+        let mut key = ctx.block().load(DOUBLE, &key_global);
+        if perry_hir::source_remap::is_install_relative(&baked) {
+            key = ctx
+                .block()
+                .call(DOUBLE, "js_install_path_literal", &[(DOUBLE, &key)]);
+        }
+        let spec = spec(ctx);
+        ctx.block().call(
+            I32,
+            "js_module_dynamic_import_names_file",
+            &[(DOUBLE, &spec), (DOUBLE, &key)],
+        )
+    } else {
+        let spec = spec(ctx);
+        let blk = ctx.block();
+        let spec = blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &spec)]);
+        let key = blk.load(DOUBLE, &key_global);
+        let key = blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &key)]);
+        blk.call(I32, "js_string_equals", &[(I64, &spec), (I64, &key)])
+    };
+    ctx.block().icmp_ne(I32, &named, "0")
+}
+
 /// #5389 Tier 2: lower a synchronous CommonJS `require(expr)` in a compiled
 /// external module. Mirrors the dynamic-`import()` dispatch in `lower`, but
 /// returns the target **namespace value directly** (no Promise wrap) and uses the
@@ -701,7 +736,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // Node; anything else rejects with the descriptive deferral
                 // `Error` so `await import(spec)` throws only if this site is
                 // actually reached, instead of failing the whole build.
-                if let Some(msg) = deferred_error {
+                if let Some(msg) = deferred_error.as_ref().filter(|_| paths.is_empty()) {
                     let msg_val = lower_expr(ctx, &Expr::String(msg.clone()))?;
                     let spec_val = roots.reread(ctx, spec)?;
                     let options_val = roots.reread(ctx, options)?;
@@ -737,7 +772,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 }
 
                 // Evaluate the runtime path string, apply registered loader hooks,
-                // then emit a chain of `js_string_equals` compares. Do this even
+                // then emit a chain of `import_names` compares. Do this even
                 // for a single statically-resolved candidate: TypeScript types are
                 // erased at runtime and a hook may rewrite the specifier, so the
                 // candidate count does not prove that the runtime value matches.
@@ -783,10 +818,6 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     &[(DOUBLE, &raw_path_val)],
                 );
                 let path = roots.adopt_emitted(ctx, Repr::Boxed, &path_val, true);
-                // Unbox the path argument once into an i64 StringHeader*.
-                let path_handle =
-                    ctx.block()
-                        .call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &path_val)]);
 
                 // Pre-resolve target prefixes so we can skip paths that
                 // don't have a known target (driver dropped them).
@@ -801,28 +832,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     .collect();
 
                 for (i, (path_str, target_prefix)) in resolved.iter().enumerate() {
-                    // Intern the path string so the compare against the
-                    // runtime arg works on real StringHeader pointers.
-                    let key_idx = ctx
-                        .strings
-                        .intern(&perry_hir::source_remap::baked_path(path_str));
-                    let key_entry = ctx.strings.entry(key_idx);
-                    let key_handle_global = format!("@{}", key_entry.handle_global);
-
-                    let blk = ctx.block();
-                    let mut key_box = blk.load(DOUBLE, &key_handle_global);
-                    if perry_hir::source_remap::is_install_relative(path_str) {
-                        key_box =
-                            blk.call(DOUBLE, "js_install_path_literal", &[(DOUBLE, &key_box)]);
-                    }
-                    let key_handle =
-                        blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, &key_box)]);
-                    let eq_i32 = blk.call(
-                        I32,
-                        "js_string_equals",
-                        &[(I64, &path_handle), (I64, &key_handle)],
-                    );
-                    let cond = blk.icmp_ne(I32, &eq_i32, "0");
+                    let cond = import_names(ctx, path_str, |ctx| roots.reread_emitted(ctx, path));
 
                     let match_block_idx = ctx.new_block(&format!("dyn_import_match_{}", i));
                     let next_label = if i + 1 < resolved.len() {
@@ -917,8 +927,23 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // arm rejects with `ERR_MODULE_NOT_FOUND` and installs
                 // nothing, so the builtin modules are not linked through it.
                 let join_label = ctx.block_label(join_block_idx);
+                let msg_val = match deferred_error {
+                    Some(msg) => Some(lower_expr(ctx, &Expr::String(msg.clone()))?),
+                    None => None,
+                };
                 let path_val = roots.reread_emitted(ctx, path);
-                let fallback = if !ctx.program_may_register_loader_hooks
+                let fallback = if let Some(msg_val) = msg_val {
+                    let options_val = roots.reread(ctx, options)?;
+                    ctx.block().call(
+                        DOUBLE,
+                        "js_module_dynamic_import_deferred",
+                        &[
+                            (DOUBLE, &path_val),
+                            (DOUBLE, &options_val),
+                            (DOUBLE, &msg_val),
+                        ],
+                    )
+                } else if !ctx.program_may_register_loader_hooks
                     && literal_import_of_compiled_module(arg, hir_options, &resolved)
                 {
                     ctx.block().call(

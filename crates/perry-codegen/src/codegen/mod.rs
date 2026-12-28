@@ -56,6 +56,8 @@ mod module_constants;
 pub use module_constants::platform_number;
 mod typed_clone_sets;
 pub(super) use compile_progress::CompileProgress;
+pub use compile_progress::{JobProgress, phase_lines, with_job_progress};
+pub(crate) use compile_progress::{note, report_job};
 
 #[cfg(test)]
 mod argument_shape_clone_tests;
@@ -1880,6 +1882,7 @@ fn lower_module(
             if done == hir.functions.len() || done % function_bodies_progress_step == 0 {
                 progress.items(
                     "top-level function bodies",
+                    0.2..0.65,
                     done,
                     hir.functions.len(),
                     function_bodies_started,
@@ -1887,7 +1890,7 @@ fn lower_module(
             }
         },
     )?;
-    llmod.report_native_rep_retention(progress.enabled(), &hir.name);
+    llmod.report_native_rep_retention(progress.detailed(), &hir.name);
 
     // Closes #460: emit forwarding wrappers for `export { local as exported }`
     // renames where the exported name differs from the function's local HIR

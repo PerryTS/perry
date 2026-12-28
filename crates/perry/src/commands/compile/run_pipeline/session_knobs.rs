@@ -13,7 +13,11 @@ pub(super) struct SessionKnobs {
     pub(super) opt_report_format: Option<OptReportFormat>,
 }
 
-pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<SessionKnobs> {
+pub(super) fn configure(
+    args: &mut CompileArgs,
+    format: OutputFormat,
+    verbose: u8,
+) -> Result<SessionKnobs> {
     super::super::program_facts::configure(args)?;
     if perry_codegen::verify_facts::enabled() {
         unsafe { std::env::set_var("PERRY_NO_CACHE", "1") };
@@ -118,18 +122,7 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
     // Long native builds must never look hung. The codegen crate owns the
     // detailed phase/unit reporter; enable it for human-readable CLI output
     // and keep JSON output machine-clean.
-    if std::env::var_os("PERRY_CODEGEN_PROGRESS").is_none() {
-        unsafe {
-            std::env::set_var(
-                "PERRY_CODEGEN_PROGRESS",
-                if matches!(format, OutputFormat::Text) {
-                    "1"
-                } else {
-                    "0"
-                },
-            )
-        };
-    }
+    crate::compile_line::choose_codegen_lines(format, verbose);
 
     // #1663: make `--debug-symbols` retain a symbol table on every native
     // target, not just emit a PDB on Windows: without a symbol table a SIGSEGV in a

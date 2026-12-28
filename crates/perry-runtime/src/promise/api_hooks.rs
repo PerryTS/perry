@@ -25,9 +25,8 @@ static CONSTRUCT: Hook<fn(&[f64]) -> f64> = Hook::empty();
 static STATICS: Hook<InstallStatics> = Hook::empty();
 static PROTOTYPE: Hook<fn(*mut crate::object::ObjectHeader)> = Hook::empty();
 static ARRAY_FROM_ASYNC: Hook<fn(f64, f64, f64, f64) -> f64> = Hook::empty();
-/// Method calls on a promise value.
-pub(crate) static METHOD: Hook<crate::object::native_call_method::promise_methods::Dispatch> =
-    Hook::empty();
+/// `checked_dispatch::call_unborn_method`.
+pub(crate) static UNBORN_METHOD: Hook<fn(f64, &str, &[f64]) -> Option<f64>> = Hook::empty();
 
 /// `new P(executor)` where `P` holds the `Promise` constructor.
 pub(crate) fn construct(args: &[f64]) -> f64 {
@@ -82,7 +81,7 @@ pub(crate) fn install() {
         STATICS.set(crate::object::global_this::install_promise_statics);
         PROTOTYPE.set(crate::object::global_this::install_promise_prototype);
         ARRAY_FROM_ASYNC.set(super::async_step::array_from_async_full);
-        METHOD.set(crate::object::native_call_method::promise_methods::dispatch_promise);
+        UNBORN_METHOD.set(super::checked_dispatch::call_unborn_method);
         crate::object::global_this::install_async_generator_requests();
     });
 }

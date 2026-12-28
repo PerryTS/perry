@@ -896,7 +896,7 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     ),
     (
         "PERRY_CODEGEN_MEMORY_MB",
-        "Controls scheduling or progress telemetry, not codegen partitioning or emitted bytes.",
+        "Decides when units run and whether the whole-program analysis fits; the object key has the digest of the facts, and a build without them for want of memory is not reused.",
     ),
     (
         "PERRY_CODEGEN_MEMORY_TRACE",

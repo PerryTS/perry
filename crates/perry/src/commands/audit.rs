@@ -15,41 +15,45 @@ use crate::OutputFormat;
 
 #[derive(Args, Debug)]
 pub struct AuditArgs {
-    /// Path to scan (file or directory, default: current directory)
+    /// File or directory to scan
     #[arg(default_value = ".")]
     pub path: String,
 
-    /// Application type hint
-    #[arg(long, default_value = "server")]
+    /// Kind of program: gui, server or cli
+    #[arg(long, default_value = "server", value_name = "TYPE")]
     pub app_type: String,
 
-    /// Minimum severity to report (all, critical, high)
-    #[arg(long, default_value = "all")]
+    /// Lowest severity to report, such as critical or high
+    #[arg(long, default_value = "all", value_name = "LEVEL")]
     pub severity: String,
 
-    /// Comma-separated rule IDs to ignore
-    #[arg(long, default_value = "")]
+    /// Rules to leave out, as a comma-separated list
+    #[arg(
+        long,
+        default_value = "",
+        value_name = "RULES",
+        hide_default_value = true
+    )]
     pub ignore: String,
 
-    /// Minimum passing grade (A, B, C, D). Grades below this cause exit code 1
-    #[arg(long, default_value = "D")]
+    /// Lowest grade that passes: A, B, C or D
+    #[arg(long, default_value = "D", value_name = "GRADE")]
     pub fail_on: String,
 
-    /// Enable AI-powered deep scan
+    /// Also scan with AI
     #[arg(long)]
     pub deep_scan: bool,
 
-    /// Verify service URL
-    #[arg(long, default_value = "https://verify.perryts.com")]
+    /// Address of the scan service
+    #[arg(
+        long,
+        default_value = "https://verify.perryts.com",
+        value_name = "URL",
+        help_heading = "Service"
+    )]
     pub verify_url: String,
 
-    /// #495: print the local behavioral SBOM produced at the last
-    /// compile (`audit.json` in the resolved cache dir, default
-    /// `node_modules/.cache/perry`, under the current project root).
-    /// Per-module list of stdlib symbols actually called,
-    /// keyed by source file with the owning npm package name when
-    /// the source lives under `node_modules/<pkg>/...`. When this
-    /// flag is set, the remote security scan is *not* invoked.
+    /// List the Node APIs each package uses, from the last compile, and scan nothing
     #[arg(long)]
     pub sbom: bool,
 }

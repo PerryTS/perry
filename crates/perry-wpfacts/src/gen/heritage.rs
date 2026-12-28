@@ -26,7 +26,9 @@
 
 use super::Gen;
 use crate::model::TmplId;
+use crate::pts::FxHashMap;
 use perry_hir::{Export, Expr, ImportSpecifier, Stmt};
+use std::rc::Rc;
 
 /// What a name resolves to.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -198,5 +200,152 @@ impl<'a> Gen<'a> {
             }
         }
         found
+    }
+}
+
+/// What one write stores into a local (rule R-VALUE-PARENT-KEYS).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) enum Held {
+    /// `undefined`: a `var` before its initializer ran, a `let x;`.
+    Undefined,
+    /// The class object of an evaluation of this class template.
+    Class(String),
+    /// Whatever this local holds when the write runs.
+    Local(u32),
+    /// Anything else, or a value no expression of the module names (a
+    /// parameter's argument, a caught value, `++`).
+    Other,
+}
+
+fn held_by(e: &Expr) -> Held {
+    match perry_hir::tdz_check::without_checks(e) {
+        Expr::Undefined => Held::Undefined,
+        Expr::ClassRef(t) | Expr::ClassExprFresh { template: t, .. } => Held::Class(t.clone()),
+        Expr::LocalGet(l) => Held::Local(*l),
+        // 13.16.1: a comma expression is its last operand's value.
+        Expr::Sequence(parts) => parts.last().map_or(Held::Other, held_by),
+        _ => Held::Other,
+    }
+}
+
+impl<'a> Gen<'a> {
+    /// Every write of every local of module `mi`: a declaration, an
+    /// assignment, an update, a parameter or catch binding, the self binding
+    /// of a class expression.
+    fn local_holds(&mut self, mi: u32) -> Rc<FxHashMap<u32, Vec<Held>>> {
+        if let Some(m) = self.local_holds.get(&mi) {
+            return m.clone();
+        }
+        let w = self.walked(mi as usize);
+        let mut m: FxHashMap<u32, Vec<Held>> = FxHashMap::default();
+        for f in &w.fns {
+            for p in &f.params {
+                m.entry(p.id).or_default().push(Held::Other);
+            }
+        }
+        w.each_stmt(&mut |s| match s {
+            Stmt::Let { id, init, .. } => {
+                let h = held_by(perry_hir::walker::let_stored_value(init));
+                m.entry(*id).or_default().push(h);
+            }
+            Stmt::Try { catch: Some(c), .. } => {
+                if let Some((id, _)) = &c.param {
+                    m.entry(*id).or_default().push(Held::Other);
+                }
+            }
+            _ => {}
+        });
+        w.each_expr(&mut |e| match e {
+            Expr::LocalSet(id, v) => m.entry(*id).or_default().push(held_by(v)),
+            Expr::Closure { params, .. } => {
+                for p in params {
+                    m.entry(p.id).or_default().push(Held::Other);
+                }
+            }
+            Expr::ClassExprFresh {
+                template,
+                evaluation_owner: Some(id),
+                ..
+            } => m
+                .entry(*id)
+                .or_default()
+                .push(Held::Class(template.clone())),
+            // Every other write of a local stores a value no expression names.
+            _ => {
+                if let Some(id) = super::for_in::local_written_by(e) {
+                    m.entry(id).or_default().push(Held::Other);
+                }
+            }
+        });
+        let m = Rc::new(m);
+        self.local_holds.insert(mi, m.clone());
+        m
+    }
+
+    /// The one class template local `l` holds whenever it holds a
+    /// constructor: every write stores `undefined`, a class of that template,
+    /// or a local of which the same is true.
+    fn local_class(
+        &self,
+        holds: &FxHashMap<u32, Vec<Held>>,
+        l: u32,
+        seen: &mut Vec<u32>,
+    ) -> Option<String> {
+        if seen.contains(&l) {
+            return None;
+        }
+        seen.push(l);
+        let mut found: Option<String> = None;
+        for h in holds.get(&l)? {
+            let t = match h {
+                Held::Undefined => continue,
+                Held::Class(t) => t.clone(),
+                Held::Local(x) => self.local_class(holds, *x, seen)?,
+                Held::Other => return None,
+            };
+            match &found {
+                Some(f) if *f != t => {
+                    if !self.value_parent_two_sabotage {
+                        return None;
+                    }
+                }
+                Some(_) => {}
+                None => found = Some(t),
+            }
+        }
+        found
+    }
+
+    /// Rule R-VALUE-PARENT-KEYS: the class the heritage expression `e` of
+    /// class `tm` is on every path that defines `tm`.
+    ///
+    /// `e` reads a local. A local is written only by the writes of its own
+    /// module (`local_holds`). When each of them stores `undefined` or a
+    /// class object of one template `P`, the read yields `undefined` or such
+    /// a class; a read in the dead zone throws (9.1.1.1.6). With `undefined`
+    /// ClassDefinitionEvaluation throws a TypeError (ECMA-262 15.7.14: the
+    /// superclass is neither null nor a constructor), so no class `tm` and no
+    /// instance of it exists on that path. Otherwise the constructor's
+    /// [[Prototype]] is a class of template `P`, which `super(..)` constructs
+    /// (13.3.7.1, GetSuperConstructor): the child is linked to `P` before the
+    /// solve as a child that names a declared parent is, and the evaluated
+    /// value is checked after the solve as there (`feed_parent`).
+    pub(crate) fn heritage_class(&mut self, mi: u32, tm: TmplId, e: &Expr) -> Option<TmplId> {
+        let Expr::LocalGet(l) = perry_hir::tdz_check::without_checks(e) else {
+            return None;
+        };
+        let holds = self.local_holds(mi);
+        let name = self.local_class(&holds, *l, &mut Vec::new())?;
+        let p = *self.mods[mi as usize].classes.get(&name)?;
+        // A class on its own parent chain is never defined (its heritage is
+        // read before its binding is initialised).
+        let mut cur = Some(p);
+        while let Some(c) = cur {
+            if c == tm {
+                return None;
+            }
+            cur = self.m.tmpls[c as usize].parent;
+        }
+        Some(p)
     }
 }

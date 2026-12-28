@@ -25,67 +25,65 @@ pub mod scanner;
 mod tests;
 
 #[derive(Args, Debug)]
+#[command(after_help = "\
+Examples:
+  perry install
+  perry install zod
+  perry install --run-scripts esbuild")]
 pub struct InstallArgs {
-    /// Packages to install (npm-style: `pkg`, `pkg@version`, `@scope/pkg`).
-    /// With no packages, installs everything declared in package.json.
+    /// Packages to add; with none, installs what package.json lists
     #[arg(value_name = "PKG")]
     pub packages: Vec<String>,
 
-    /// Add to devDependencies.
+    /// Add to devDependencies
     #[arg(long, short = 'D', alias = "save-dev")]
     pub save_dev: bool,
 
-    /// Install globally.
+    /// Install for the whole computer
     #[arg(long, short = 'g')]
     pub global: bool,
 
-    /// Skip devDependencies (production install).
+    /// Leave out devDependencies
     #[arg(long)]
     pub production: bool,
 
-    /// Force a specific installer backend. Auto-detect picks bun first,
-    /// then npm.
-    #[arg(long, value_name = "BUN|NPM")]
+    /// Package manager to use: bun or npm (default: bun if installed)
+    #[arg(long, value_name = "NAME")]
     pub installer: Option<String>,
 
-    /// Skip the malware scan and only wrap the installer. Intended for
-    /// debugging or when the user is intentionally vetting the project by
-    /// hand. Lifecycle scripts still don't run.
-    #[arg(long)]
+    /// Skip the malware scan, and run no install scripts
+    #[arg(long, help_heading = "Security scan")]
     pub skip_scan: bool,
 
-    /// Don't route the installer through Socket Firewall (sfw) even when
-    /// it is available. Without this flag, sfw is auto-detected (the
-    /// PERRY_SFW path if set, else `sfw` on PATH) and the install's network
-    /// traffic is scanned in-flight; when sfw is absent the install proceeds
-    /// unfirewalled with a stderr note, and the install report records
-    /// `firewall.state`.
-    #[arg(long)]
+    /// Do not use Socket Firewall, even if it is installed
+    #[arg(long, help_heading = "Security scan")]
     pub no_firewall: bool,
 
-    /// Bypass the scan for a single package (repeat to bypass multiple).
-    #[arg(long = "allow-risky", value_name = "PKG")]
+    /// Accept a package that the scan rejects (repeatable)
+    #[arg(
+        long = "allow-risky",
+        value_name = "PKG",
+        help_heading = "Security scan"
+    )]
     pub allow_risky: Vec<String>,
 
-    /// Bypass the scan entirely. CI / emergency escape hatch.
-    #[arg(long)]
+    /// Accept every package that the scan rejects
+    #[arg(long, help_heading = "Security scan")]
     pub allow_risky_all: bool,
 
-    /// Approve lifecycle scripts for an installed dependency name or alias
-    /// (repeat for multiple). Scripts run with full user privileges.
+    /// Let a package run its install scripts (repeatable)
     #[arg(long = "run-scripts", value_name = "PKG")]
     pub run_scripts: Vec<String>,
 
-    /// Run all lifecycle scripts (npm-equivalent behavior). Unsafe.
-    #[arg(long)]
+    /// Let every package run its install scripts
+    #[arg(long, help_heading = "Install scripts")]
     pub run_scripts_all: bool,
 
-    /// Opt-in P1 freshness checks (publish age, maintainer drift). Adds
-    /// one network round-trip per direct dependency.
-    #[arg(long)]
+    /// Also look for very new packages and changed maintainers
+    #[arg(long, help_heading = "Security scan")]
     pub check_freshness: bool,
 
-    /// Machine-readable JSON output.
+    /// Print the result as JSON
     #[arg(long)]
     pub json: bool,
 }

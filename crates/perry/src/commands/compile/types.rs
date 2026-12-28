@@ -16,24 +16,18 @@ use serde::{Deserialize, Serialize};
 /// Format of the `--emit-intents` manifest.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum IntentsFormat {
-    /// Perry's manifest (`perry_intents`), every `@tool` field verbatim.
     #[default]
     Json,
-    /// Human-readable documentation, one section per tool.
     Markdown,
-    /// An MCP `tools/list` result with a JSON Schema per tool.
     Mcp,
-    /// A Swift App Intents source calling `perry_intent_dispatch`.
     Swift,
 }
 
 /// JavaScript host compatibility surface exposed to compiled code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum JavaScriptPlatform {
-    /// Preserve Perry's Node-compatible globals (the historical default).
     #[default]
     Node,
-    /// Install a real `globalThis.Bun` namespace backed by Perry's Bun shims.
     Bun,
 }
 
@@ -41,15 +35,12 @@ pub enum JavaScriptPlatform {
 /// 2026-12-17). See docs/src/cli/whole-program-analysis.md.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum FactsMode {
-    /// The default: the analysis runs within its work budget
-    /// (`--facts-budget`, default none); past it the program is compiled
-    /// without whole-program optimization and the build still finishes.
+    // Past the `--facts-budget` the build finishes without whole-program optimization.
     Production,
-    /// No whole-program analysis (`PERRY_PROGRAM_FACTS=0`).
+    // No whole-program analysis (`PERRY_PROGRAM_FACTS=0`).
     Off,
-    /// For perry's developers: no budget, and the analysis stops at the
-    /// first value it cannot know (`--facts-stop-at`), naming it; with
-    /// `--facts-list-unknown` it lists every such value instead.
+    // No budget: the analysis stops at the first value it cannot know, or lists
+    // every one with `--facts-list-unknown`.
     Dev,
 }
 
@@ -106,736 +97,429 @@ pub struct BuildCacheStats {
 //   `allowlist_matches`, `write_audit_manifest_logging_failures`
 //   → `audit_manifest.rs`
 
-/// In-memory TypeScript AST cache used by `perry dev` to skip reparsing
-/// unchanged files across rebuilds in a single dev session.
-///
-/// Keyed by canonical path. Staleness check is a full source byte comparison
-/// — if the bytes match what we parsed last time, reuse the cached `Module`;
-/// otherwise reparse and replace the entry. Content-addressed invalidation
-/// means formatter-on-save that rewrites trivia invalidates us correctly,
-/// and we never get confused by mtime weirdness (git checkout, touch, etc.).
-///
+/// The groups `perry compile --help` prints, in the order of the fields below.
+/// A field without one is a common flag, which `-h` shows too.
+const TARGET: &str = "Target";
+const SOURCE: &str = "Source and modules";
+const OUTPUT: &str = "Output";
+const SPEED: &str = "Speed and size";
+const CHECKS: &str = "Checks and security";
+const EMBEDDING: &str = "Embedding files";
+const TESTING: &str = "UI testing";
+const COMPILER: &str = "Debugging the compiler";
+
 #[derive(Args, Debug)]
+#[command(after_help = "\
+Examples:
+  perry compile main.ts -o app
+  perry compile main.ts -o app --target linux
+
+Documentation: https://docs.perryts.com/cli/flags.html")]
 pub struct CompileArgs {
-    /// Input TypeScript file
+    /// The TypeScript file the program starts with
     pub input: PathBuf,
 
-    /// Output executable name, or a directory for `--target web` (default: dist)
-    #[arg(short, long)]
+    /// Where to write the program; a directory for --target web
+    #[arg(short, long, value_name = "PATH")]
     pub output: Option<PathBuf>,
 
-    /// Replace an unbound identifier or dotted name with a JS expression (repeatable)
-    #[arg(long, value_name = "NAME=EXPR")]
-    pub define: Vec<String>,
-
-    /// Bake module source paths relative to this directory instead of their
-    /// build location (also via `PERRY_SOURCE_ROOT`). A module at `<DIR>/a/b.js`
-    /// sees `<TARGET>/a/b.js` in `__dirname`, `__filename`, `import.meta.*`,
-    /// `require` resolution, stack-frame labels and runtime error text, so the
-    /// program no longer depends on the directory it was built in. Compile-time
-    /// file access is unchanged. A module outside `<DIR>` keeps its real path
-    /// (with a warning).
-    #[arg(long, value_name = "DIR")]
-    pub source_root: Option<PathBuf>,
-
-    /// Absolute path that `--source-root` is mapped onto (also via
-    /// `PERRY_SOURCE_ROOT_TARGET`; default `/`). `@entry` maps it onto the
-    /// directory of the program's image at run time (an executable's
-    /// directory, an agent dylib's), so no absolute path is baked.
-    #[arg(long, value_name = "PATH")]
-    pub source_root_target: Option<String>,
-
-    /// Compiler-owned ancestry for recursive build-time macro expansion.
-    #[arg(long, hide = true)]
-    pub macro_import_stack: Vec<PathBuf>,
-
-    /// Keep intermediate files (for debugging)
-    #[arg(long)]
-    pub keep_intermediates: bool,
-
-    /// Print the HIR (for debugging)
-    #[arg(long)]
-    pub print_hir: bool,
-
-    /// Write the JSON manifest of the program's `@tool` methods
-    /// (`perry/tools`) to this path
-    #[arg(long, value_name = "PATH")]
-    pub emit_intents: Option<PathBuf>,
-
-    /// Experimental: write each module's source into this directory with the
-    /// types Perry proved (number, string, number[]) inserted as TypeScript
-    /// annotations on their `let`/`const`/`var` declarations. Unproven
-    /// bindings stay as written; `.js` modules are written as `.ts`.
-    #[arg(long, value_name = "DIR")]
-    pub emit_types: Option<PathBuf>,
-
-    /// Format of the `--emit-intents` manifest
-    #[arg(long, value_enum, default_value_t, value_name = "FORMAT")]
-    pub intents_format: IntentsFormat,
-
-    /// Don't link, just produce object file
-    #[arg(long)]
-    pub no_link: bool,
-
-    /// #1680: skip the host `package.json` `perry.codegen` build-time
-    /// steps (also via `PERRY_SKIP_CODEGEN=1`). Use for reproducible /
-    /// sandboxed builds where codegen output is committed and re-running
-    /// the generator is unnecessary or undesirable.
-    #[arg(long)]
-    pub no_codegen: bool,
-
-    /// Enable WebAssembly host runtime so the produced binary can load .wasm
-    /// modules at runtime via `WebAssembly.instantiate(bytes)`. Engine: wasmi
-    /// (pure-Rust interpreter). Adds ~1MB to the binary. Issue #76.
-    #[arg(long)]
-    pub enable_wasm_runtime: bool,
-
-    /// Target platform: ios-simulator, ios, visionos-simulator, visionos,
-    /// android, android-x86_64, ios-widget, ios-widget-simulator, watchos-widget,
-    /// watchos-widget-simulator, android-widget, wearos-tile, web, web-legacy
-    /// (`web-runtime` and `wasm` still mean `web`), wasi (WASI 0.2; with
-    /// `--wasi-preview 1` a preview 1 module; `wasip1` is a deprecated spelling
-    /// of that), windows, windows-x86_64, windows-aarch64, linux (default: native host).
-    /// See docs/src/cli/flags.md
-    /// for the full target table.
+    /// Platform to build for, such as ios, android or web (default: this computer)
     #[arg(long)]
     pub target: Option<String>,
 
-    /// JavaScript host compatibility platform. `node` keeps the historical
-    /// global surface; `bun` installs a stable `globalThis.Bun` namespace.
-    #[arg(long, value_enum, default_value_t)]
-    pub platform: JavaScriptPlatform,
-
-    /// C library / linkage for Linux targets: `glibc` (default, dynamic) or
-    /// `musl` (fully static). `--libc musl` upgrades a Linux target
-    /// (`linux` / `linux-aarch64`, or the native-host default) to its musl
-    /// variant, producing a binary with no glibc loader dependency that runs
-    /// on AWS Lambda `provided.al2023`, scratch/distroless containers, Cloud
-    /// Run, etc. Equivalent to passing `--target linux-musl`. Ignored for
-    /// non-Linux targets. See #4826.
-    #[arg(long)]
-    pub libc: Option<String>,
-
-    /// CPU baseline for the generated machine code (#6125). Unset, every
-    /// build gets its target's fixed baseline, whatever machine it is built
-    /// on: `x86-64-v3` on x86-64 Linux/macOS/Windows, `apple-m1` on Apple
-    /// silicon macOS, the architecture's LLVM baseline elsewhere (armv8-a on
-    /// aarch64 Linux). Accepts an LLVM CPU name (`x86-64-v2`, `x86-64-v4`,
-    /// `znver4`, `apple-m2`, …), `native` (opt in to this machine's full
-    /// instruction set: the binary then only runs on CPUs with every
-    /// extension the build machine has, e.g. AVX-512), or `generic`/`off`
-    /// (the architecture's LLVM baseline, x86-64 v1 on x86-64). Also settable
-    /// via the `PERRY_TARGET_CPU` env var or perry.toml `[build] march`;
-    /// `[build] native_tuning` `true`/`false` is shorthand for
-    /// `native`/`generic`. Applies to app code; the runtime and stdlib
-    /// archives are built at the target's default baseline.
-    #[arg(long)]
-    pub march: Option<String>,
-
-    /// App bundle identifier (required for widget targets)
-    #[arg(long)]
-    pub app_bundle_id: Option<String>,
-
-    /// Output type: executable (default), dylib (shared library plugin),
-    /// staticlib (`.a` / `.lib` archive for embedding into a Rust/C/C++ host
-    /// — see #1088), cdylib (a shared C library made of `"use native"`
-    /// files only, without the runtime; it exports the functions of the
-    /// entry file), or cstaticlib (the same C library as a static archive,
-    /// `lib<name>.a`). dylib and staticlib both skip embedded-`main` emission
-    /// and expose `perry_module_init`. Any other value is an error.
-    #[arg(long, default_value = "executable", value_parser = ["executable", "dylib", "staticlib", "cdylib", "cstaticlib"])]
-    pub output_type: String,
-
-    /// A staticlib that its host may unload while the process runs (for
-    /// example, linked into a plugin the host `dlclose`s). Function names and
-    /// sources are then copied out of the image at startup. Without it a
-    /// staticlib is a permanent image, read in place like an executable. A
-    /// dylib is always unloadable.
-    #[arg(long)]
-    pub unloadable_image: bool,
-
-    /// First class identity owned by this native image (paired with exclusive limit).
-    #[arg(long)]
-    pub native_class_id_start: Option<u32>,
-    /// Explicit browser goal; emits typed eval/facts ABI V2 (native host libraries only).
-    #[arg(long, value_enum)]
-    pub native_browser_code_type: Option<NativeBrowserCodeType>,
-    /// A host-surface-v1 manifest of a provider the link includes outside
-    /// any native library (the target runtime's own, such as a browser
-    /// renderer's DOM); repeatable. Whole-program facts read it (HOSTSURF
-    /// 2.1) beside the `hostSurface` manifests of the linked native
-    /// libraries.
-    #[arg(long = "host-surface", value_name = "PATH")]
-    pub host_surface: Vec<PathBuf>,
-    /// Exclusive upper bound, below runtime-reserved identity bands.
-    #[arg(long)]
-    pub native_class_id_limit: Option<u32>,
-    /// Publish successful allocation and emitted-artifact SHA-256 receipt.
-    #[arg(long)]
-    pub native_class_id_receipt: Option<PathBuf>,
-    /// Native host libraries only: assign no static shape identities, so this
-    /// image owns no program layout rows and bakes only runtime-catalog words.
-    /// Several separately compiled images share one agent's dense layout rows;
-    /// at most one of them (the application module) may own program rows.
-    #[arg(long)]
-    pub native_dynamic_layouts: bool,
-    /// Application image: reserve this many static layout rows in its own row
-    /// space for `--native-dynamic-layouts` images compiled later against it
-    /// (default 0: the image's header is the ordinary one). Needs
-    /// `--native-layout-bands`.
-    #[arg(long, default_value_t = 0)]
-    pub native_layout_worker_rows: u32,
-    /// Of `--native-layout-worker-rows`, how many end the application's class
-    /// family block (the rest end its row space); a worker's class layouts
-    /// need family rows.
-    #[arg(long, default_value_t = 0)]
-    pub native_layout_worker_families: u32,
-    /// The application image's row-space receipt. An image with
-    /// `--native-layout-worker-rows` writes it; a `--native-dynamic-layouts`
-    /// image reads it and takes its static layout rows from the reserved
-    /// worker bands (a band it overflows is a compile error). Recompile the
-    /// worker images after the application image.
-    #[arg(long)]
-    pub native_layout_bands: Option<PathBuf>,
-    /// Native host libraries only: a precompiled Web Worker script. Every
-    /// agent (thread) that evaluates this image gets its own module state
-    /// (init guards, module globals, string pools), the lowering Perry uses
-    /// for programs with Workers; several instances of one worker script run
-    /// at once on different threads. Requires a browser Script with
-    /// `--native-dynamic-layouts` (the worker shares its agent's layout plan
-    /// with the page's application image).
-    #[arg(long)]
-    pub native_worker_image: bool,
-
-    /// Bundle TypeScript extensions from directory.
-    /// Scans subdirectories for package.json with openclaw.extensions entries
-    /// and compiles them into the binary as static plugins.
-    #[arg(long)]
-    pub bundle_extensions: Option<PathBuf>,
-
-    /// Embed static assets/files into the standalone executable (#5731).
-    /// Accepts files, directories, or `**`/`*`-style glob patterns relative to
-    /// the project root, e.g. `--embed "./dist/**" --embed ./logo.png`. The
-    /// matched bytes are baked into the binary; at runtime they are readable
-    /// via `import { embeddedFiles, readEmbedded } from "perry"` and through
-    /// `node:fs` at their `$perryfs/<path>` virtual path. Merged with
-    /// `perry.embed` (package.json) / `[compile] embed` (perry.toml). Repeatable.
-    #[arg(long)]
-    pub embed: Vec<String>,
-
-    /// Package explicitly embedded files as Node SEA assets. Ordinary
-    /// `--embed` builds do not activate the `node:sea` API.
-    #[arg(long)]
-    pub sea: bool,
-
-    /// Map Bun standalone-executable virtual paths below `/$bunfs/root/` to
-    /// an extracted filesystem tree. Static module edges resolve through the
-    /// mapping, while referenced files are embedded under their original Bun
-    /// paths so `node:fs` and `Bun.file()` keep working after relocation.
-    #[arg(long, value_name = "DIR")]
-    pub bunfs_root: Option<PathBuf>,
-
-    /// Generate a deterministic TypeScript module that maps asset-relative
-    /// names to Bun-compatible `{ type: "file" }` imports. The value is
-    /// `<module-specifier>=<asset-directory>`; paths are relative to the
-    /// nearest package.json/perry.toml project root. Repeatable.
-    #[arg(long, value_name = "SPECIFIER=DIR")]
-    pub asset_module: Vec<String>,
-
-    /// Resolve a module to the given source file, the way a bundler
-    /// plugin's onResolve hook maps a virtual module to a file
-    /// (`<specifier>=<file>`) or its onLoad hook replaces a module's source
-    /// (`<module-file>=<file>`, the module file written as a path starting
-    /// with `./`, `../` or `/`; the replacement's imports resolve from the
-    /// module file's location). Relative paths are taken from the nearest
-    /// package.json/perry.toml project root. Repeatable.
-    #[arg(long, value_name = "SPECIFIER=FILE")]
-    pub module_alias: Vec<String>,
-
-    /// Enable type checking via TypeScript's native compiler.
-    /// Resolves cross-file types, interfaces, and generics for better optimization.
-    /// Requires: npm install --save-dev typescript@7.1.2
-    #[arg(long)]
-    pub type_check: bool,
-
-    /// Minify and obfuscate JavaScript output (name mangling + whitespace removal).
-    /// `perry run web-legacy` enables it; no effect for --target web.
-    #[arg(long)]
-    pub minify: bool,
-
-    /// The WASI preview `--target wasi` builds: `2` (default) is a WASI 0.2
-    /// component, `1` a preview 1 core module.
-    #[arg(long, value_name = "1|2", value_parser = ["1", "2"])]
-    pub wasi_preview: Option<String>,
-
-    /// Also write a Brotli copy (`<file>.br`, quality 11) of each file of a
-    /// `--target web` page, for a host that serves precompressed files.
-    /// Slow: seconds to tens of seconds per build.
-    #[arg(long)]
-    pub brotli: bool,
-
-    /// Enable compile-time feature flags (comma-separated).
-    /// Each feature becomes a `__feature_NAME__` constant (0 or 1) for dead-code elimination.
-    /// Example: --features plugins,experimental
-    #[arg(long)]
-    pub features: Option<String>,
-
-    /// Enable geisterhand in-process input fuzzer (debug/testing).
-    /// Starts an HTTP server for programmatic UI interaction.
-    #[arg(long)]
-    pub enable_geisterhand: bool,
-
-    /// Port for the geisterhand HTTP server (default: 7676).
-    /// Implies --enable-geisterhand.
-    #[arg(long)]
-    pub geisterhand_port: Option<u16>,
-
-    /// Backward-compat alias — auto-optimization is on by default and
-    /// already does everything this flag would (and more). Setting it has
-    /// no effect on the resulting binary; kept so existing scripts don't
-    /// break.
-    #[arg(long, hide = true)]
-    pub minimal_stdlib: bool,
-
-    /// Disable automatic build-profile optimization for the user binary.
-    /// By default Perry inspects the project's imports and rebuilds
-    /// perry-runtime + perry-stdlib with the smallest matching Cargo
-    /// feature set, plus `panic = "abort"` when no `catch_unwind` callers
-    /// are reachable (no `perry/ui`, `perry/thread`, `perry/plugin`, or
-    /// geisterhand). The result is typically 30%+ smaller. Pass this flag
-    /// to fall back to the prebuilt full stdlib + unwind runtime, e.g.
-    /// when reproducing an old build or when the workspace source isn't
-    /// available.
-    #[arg(long)]
-    pub no_auto_optimize: bool,
-
-    /// Retain debug symbols in the output binary instead of stripping
-    /// them for size. On Windows this adds `/DEBUG` to the lld-link
-    /// invocation so a `.pdb` is emitted and `RUST_BACKTRACE` panics in
-    /// the compiled app (including perry-runtime frames) symbolize to
-    /// `file:line` — essential for diagnosing runtime crashes that are
-    /// otherwise an unreadable wall of `<unknown>`. Also skips `/OPT:ICF`
-    /// (identical-COMDAT folding) so distinct functions don't collapse
-    /// to one symbol in the backtrace. Larger binary; off by default.
-    ///
-    /// On Linux/macOS (#1663) this now skips the final `strip` and emits
-    /// `-g` DWARF, so a SIGSEGV in a compiled service backtraces to real
-    /// `js_*`/user function names + `file:line` under lldb/gdb instead of
-    /// `??`. Implemented by promoting the flag to the `PERRY_DEBUG_SYMBOLS`
-    /// env var in the compile driver, which codegen, the object-cache key,
-    /// and the strip step already honor.
-    #[arg(long)]
-    pub debug_symbols: bool,
-
-    /// Check the memory of files that start with `"use native"` while the
-    /// program runs: it stops at an index outside of an array, a use after
-    /// `free`, a second `free`, a `null` used as an object and a value that
-    /// does not fit its type, and lists what was never freed when it ends. For
-    /// macOS and Linux. The program is slower and never reuses freed memory.
-    #[arg(long)]
-    pub native_debug: bool,
-
-    /// Build the code of files that start with `"use native"` with a
-    /// sanitizer of LLVM, which reports while the program runs: `thread`
-    /// (ThreadSanitizer) reports two threads that use the same memory with
-    /// nothing that orders them, `address` (AddressSanitizer) memory that is
-    /// used after `free`, freed twice or outside of what was allocated. Only
-    /// native code is watched. For programs on macOS and Linux; clang and its
-    /// sanitizer libraries link the program. Not together with
-    /// `--native-debug`.
-    #[arg(long, value_name = "thread|address", value_parser = ["thread", "address"])]
-    pub native_sanitize: Option<String>,
-
-    /// Debug build: compile as fast as possible, at the cost of a slower
-    /// program. Generated code is not optimized (LLVM `-O0`); the program
-    /// behaves as in a normal build. `perry dev` builds this way. This is not
-    /// `--debug-symbols`, which keeps symbols and line tables and changes no
-    /// optimization; the two can be combined. Also `PERRY_DEBUG_BUILD=1` or
-    /// `debug = true` in perry.toml `[build]`. An explicit
-    /// `PERRY_LL_OPT_LEVEL` wins over all three.
+    /// Build faster, for a slower program
     #[arg(long)]
     pub debug: bool,
 
-    /// Write `<output>.size-report.md`: a per-crate/per-function size
-    /// breakdown of the final linked binary, attributed from its own
-    /// symbol table (real ELF sizes, or address-delta-within-section on
-    /// Mach-O, which carries no symbol size) via `object` + demangled
-    /// with `rustc-demangle`. Promotes to `PERRY_KEEP_SYMBOLS` (the same
-    /// strip-skip knob `--debug-symbols` uses) so there is a symbol
-    /// table to read; unlike `--debug-symbols` this does not also request
-    /// `-g` DWARF, so the binary grows only by the symbol table, not by
-    /// full debug info. Off by default; the report itself and the
-    /// resulting unstripped binary are the tradeoff for asking.
+    /// Keep function names and line numbers for debuggers and crash reports
     #[arg(long)]
-    pub report_size: bool,
+    pub debug_symbols: bool,
 
-    /// Build a binary that records the order in which its compiled functions
-    /// first run. Run it with `PERRY_FUNCTION_ORDER_OUT=<file>` set: each
-    /// function's name is appended to that file the first time it executes
-    /// (one name per line; delete the file before a fresh recording). Feed
-    /// the file to `--function-order` for the real build. The instrumentation
-    /// exists only in this build; normal builds carry none. For hot runtime
-    /// and stdlib symbols on Linux, sample a symbol-preserving binary with
-    /// scripts/record_function_order.py.
-    #[arg(long, conflicts_with = "function_order")]
-    pub record_function_order: bool,
+    /// Check types with the project's own TypeScript before compiling
+    #[arg(long)]
+    pub type_check: bool,
 
-    /// Lay out generated and runtime functions together in recorded order.
-    /// Use a generated first-call recording or Linux perf hot-symbol recording
-    /// (scripts/record_function_order.py). Unlisted functions keep the default
-    /// optimization and remain available; unknown names are ignored.
-    /// Linux links collect generated and Rust function sections into one
-    /// 2 MiB-aligned hot prefix, backed by THP when enabled. Other ELF links
-    /// use symbol ordering; Mach-O uses ld64's order file.
-    #[arg(long, value_name = "FILE")]
-    pub function_order: Option<PathBuf>,
+    /// Put a file, directory or glob pattern inside the program (repeatable)
+    #[arg(long, value_name = "PATTERN")]
+    pub embed: Vec<String>,
 
-    /// How much `Function.prototype.toString` source to keep in the binary
-    /// (#10574). `full` (default) stores interned original source — nested
-    /// functions share one module blob, so this is already the 18 MB
-    /// duplication win, with byte-identical `fn.toString()`. `header` stores
-    /// `function <name>(<params>) { /* source elided */ }` instead: enough
-    /// for name extraction, Angular/Vue-style parameter-name DI, and
-    /// `[native code]` probes, and drops the remaining unique function
-    /// source (~6 MB on a tsc-sized bundle). Also `PERRY_FUNCTION_SOURCE`.
-    /// Programs that parse function *bodies* (`new Function(fn.toString())`,
-    /// `perry-threads` worker serialization) need `full`.
-    #[arg(long, value_parser = ["full", "header"])]
-    pub function_source: Option<String>,
-
-    /// Disable the per-module object cache.
-    /// By default Perry caches each module's object bytes keyed by a
-    /// hash of the source plus every `CompileOptions` field that can
-    /// affect codegen, so unchanged modules skip the LLVM pipeline on
-    /// subsequent builds. Pass this flag (or set `PERRY_NO_CACHE=1`)
-    /// to force a full recompile, e.g. to reproduce an issue or work
-    /// around a suspected stale cache.
+    /// Compile everything again instead of reusing earlier results
     #[arg(long)]
     pub no_cache: bool,
 
-    /// Directory for Perry's on-disk caches (objects, build manifests,
-    /// link manifests, audit.json). Defaults to
-    /// `<project-root>/node_modules/.cache/perry` (the find-cache-dir
-    /// convention used by babel-loader / eslint / etc.), so the cache is
-    /// auto-ignored along with `node_modules/`. Also settable via the
-    /// `PERRY_CACHE_DIR` env var, `[perry] cacheDir` in perry.toml, or
-    /// `"perry": { "cacheDir": "<path>" }` in package.json; precedence is
-    /// CLI flag > env > perry.toml > package.json. A relative path resolves
-    /// against the project root. Useful for read-only project roots and
-    /// per-machine CI caches; the object cache is machine-local (native
-    /// `.o` bytes keyed by CPU/OS/toolchain), so avoid sharing one
-    /// directory across heterogeneous build machines.
-    #[arg(long)]
-    pub cache_dir: Option<PathBuf>,
+    /// Runtime whose global APIs the program sees
+    #[arg(long, value_enum, default_value_t, help_heading = TARGET)]
+    pub platform: JavaScriptPlatform,
 
-    /// Enable LLVM `reassoc` per-instruction fast-math flags on every
-    /// f64 op. Off by default — Perry produces bit-exact f64 output with
-    /// Node. With this flag, the optimizer is permitted to reassociate FP
-    /// chains (e.g. `(a + b) + c → a + (b + c)`). It also implies
-    /// `--fp-contract=fast` unless contraction is explicitly configured.
-    /// Also settable via `PERRY_FAST_MATH=1` env var or
-    /// `"perry": { "fastMath": true }` in package.json (CLI flag wins).
-    /// See `docs/src/cli/fast-math.md` for the full behavior contract.
-    #[arg(long)]
-    pub fast_math: bool,
+    /// C library for Linux: glibc (default) or musl, which makes a fully static program
+    #[arg(long, help_heading = TARGET)]
+    pub libc: Option<String>,
 
-    /// How the whole-program analysis is used. `production` (the default):
-    /// it runs within its work budget (`--facts-budget`, default none); past the budget the
-    /// program is compiled without whole-program optimization (correct,
-    /// slower) and the build still finishes. `off`: no whole-program
-    /// analysis. `dev` runs without limits and stops at the first unknown value. See
-    /// `docs/src/cli/whole-program-analysis.md`.
-    #[arg(long, value_enum, value_name = "MODE")]
-    pub facts: Option<FactsMode>,
+    /// Oldest processor the program must run on, such as x86-64-v2, or native for this computer's
+    #[arg(long, value_name = "CPU", help_heading = TARGET)]
+    pub march: Option<String>,
 
-    /// The whole-program analysis's work budget, in work units, or
-    /// `unlimited` (the default for now). Counted in work, not seconds, so a build gives the same
-    /// binary on every machine. Also `PERRY_FACTS_MAX_WORK` (0 = unlimited).
-    #[arg(long, value_name = "UNITS|unlimited")]
-    pub facts_budget: Option<String>,
+    /// WASI version for --target wasi: 2 (default) or 1
+    #[arg(
+        long,
+        value_name = "VERSION",
+        value_parser = ["1", "2"],
+        hide_possible_values = true,
+        help_heading = TARGET
+    )]
+    pub wasi_preview: Option<String>,
 
-    /// The memory the compiler may hold during the whole-program analysis, in
-    /// gigabytes, or `unlimited`. Unset: half of the computer's memory, or of
-    /// the container's. Past it the program is compiled without whole-program
-    /// optimization (correct, slower). `--facts-budget unlimited` does not lift
-    /// this limit. Also `PERRY_FACTS_MAX_MEMORY` (0 = unlimited).
-    #[arg(long, value_name = "GB|unlimited")]
-    pub facts_memory: Option<String>,
+    /// Also write a Brotli copy of each file of a --target web page
+    #[arg(long, help_heading = TARGET)]
+    pub brotli: bool,
 
-    /// With `--facts dev`: stop at the n-th value the analysis cannot know
-    /// (default 1). Also `PERRY_FACTS_STOP_AT_UNKNOWN`.
-    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..), conflicts_with = "facts_list_unknown")]
-    pub facts_stop_at: Option<u64>,
+    /// Shorten names and whitespace in the output of --target web-legacy
+    #[arg(long, help_heading = TARGET)]
+    pub minify: bool,
 
-    /// With `--facts dev`: do not stop; list every value the analysis cannot
-    /// know, in the order it met them. Also `PERRY_FACTS_UNKNOWN_SEEDS=1`.
-    #[arg(long)]
-    pub facts_list_unknown: bool,
+    /// Bundle identifier of the app, required for widget targets
+    #[arg(long, value_name = "ID", help_heading = TARGET)]
+    pub app_bundle_id: Option<String>,
 
-    /// Turn off the prototype-pollution assumption (DECISIONS 217): by
-    /// default perry assumes that a property write whose key is not the
-    /// literal `__proto__` (`o[k] = v`, a for-in or `Object.assign` copy,
-    /// `Reflect.set`) never has the key `"__proto__"`, and the program stops
-    /// with an error when one does. With this flag such a write sets the
-    /// prototype as in Node. Also settable via
-    /// `PERRY_ALLOW_COMPUTED_PROTO_WRITES=1`.
-    #[arg(long)]
-    pub allow_computed_proto_writes: bool,
-
-    /// Let a write whose key the compiler cannot read (`o[k] = v`, an
-    /// `Object.assign` copy, `Object.defineProperty(o, k, d)`) replace a
-    /// built-in static such as `Buffer.from` or a built-in global function, as
-    /// in Node. By default such a write throws a TypeError, because calls of
-    /// a built-in member the source never writes by name are compiled as
-    /// direct calls; with this flag a program that has such writes calls
-    /// those members through their current value. Also settable via
-    /// `PERRY_ALLOW_COMPUTED_BUILTIN_WRITES=1`.
-    #[arg(long)]
-    pub allow_computed_builtin_writes: bool,
-
-    /// Control floating-point contraction separately from broad fast-math.
-    /// `off` preserves independent multiply/add rounding. `on` and `fast`
-    /// emit LLVM `contract` on f64 ops so FMA-shaped code may fuse without
-    /// also enabling reassociation. When omitted, `--fast-math` keeps its
-    /// historical behavior by implying `fast`; otherwise the default is
-    /// `off`.
-    #[arg(long, value_parser = ["off", "on", "fast"])]
-    pub fp_contract: Option<String>,
-
-    /// Verify native-representation lowering records after codegen. Also
-    /// settable via `PERRY_VERIFY_NATIVE_REGIONS=1`. Enables compiler
-    /// invariant checks and disables the per-module object cache for this
-    /// build so lowering always runs.
-    #[arg(long)]
-    pub verify_native_regions: bool,
-
-    /// Disable native Buffer/Uint8Array direct-load/store lowering. Also
-    /// settable via `PERRY_DISABLE_BUFFER_FAST_PATH=1`; useful for A/B
-    /// benchmarking the helper fallback against the native fast path.
-    #[arg(long)]
-    pub disable_buffer_fast_path: bool,
-
-    /// Emit a user-facing type-lowering evidence report for this build.
-    /// The report aggregates native-representation artifacts into counts for
-    /// boxed/materialized values, coercions, JSValueBits/native reps, direct
-    /// field loads, dynamic fallbacks, scalar replacements, bounds evidence,
-    /// and typed clone/fallback decisions. Implies native-region verification
-    /// and disables build/object cache reuse so the report reflects this run.
-    #[arg(long)]
-    pub explain_lowering: bool,
-
-    /// Replay advisory typed-feedback observations with exact freshness checks.
-    #[arg(long)]
-    pub typed_feedback_profile: Option<PathBuf>,
-
-    /// Write a versioned site catalog to join with a runtime typed-feedback
-    /// trace. Compile with PERRY_TYPED_FEEDBACK=1 to record runtime sites.
-    #[arg(long)]
-    pub typed_feedback_sites: Option<PathBuf>,
-
-    /// #504 — emit `<binary>.attest.json` next to the compiled
-    /// executable. The sidecar carries SHA-256 of the binary +
-    /// provenance (perry version, git commit, build timestamp) so
-    /// downstream users can verify a downloaded binary matches the
-    /// source. Verify with `perry verify --attest <binary>`.
-    /// Also settable via `PERRY_EMIT_ATTEST=1` env or
-    /// `"perry": { "emitAttest": true }` in package.json.
-    /// See `docs/src/cli/emit-attest.md`.
-    #[arg(long)]
-    pub emit_attest: bool,
-    /// #506 — emit a kernel-enforced sandbox profile next to the
-    /// compiled binary. macOS: `<binary>.sandbox` sandbox-exec
-    /// profile derived from the build's reachable stdlib surface
-    /// (deny `proc:exec` if `child_process` isn't imported, deny
-    /// outbound network if `fetch`/`net` isn't, etc.). Linux + other
-    /// platforms: documented as a follow-up.
-    ///
-    /// Also settable via `PERRY_EMIT_SANDBOX=1` env var or
-    /// `"perry": { "emitSandbox": true }` in package.json.
-    /// See `docs/src/cli/emit-sandbox.md`.
-    #[arg(long)]
-    pub emit_sandbox: bool,
-    /// #496 — fail the build if any of the standard arbitrary-code-
-    /// execution surfaces are reachable: `perry-jsruntime` (QuickJS)
-    /// is in the graph, any `perry.nativeLibrary` archive is
-    /// referenced, or any source module reaches `child_process.*`.
-    /// Most apps need none of these; lockdown is a one-line opt-in
-    /// to "this app is provably free of arbitrary-code-execution
-    /// vectors." Also settable via `PERRY_LOCKDOWN=1` env var or
-    /// `"perry": { "lockdown": true }` in package.json.
-    /// See `docs/src/cli/lockdown.md`.
-    #[arg(long)]
-    pub lockdown: bool,
-
-    /// #5206 — strict-eval mode. Fail the build at compile time if any
-    /// `eval(...)` or `new Function(<dynamic body>)` site has a runtime-
-    /// unknown body (the historical behavior). By default such a site is
-    /// instead compiled to a value that throws a descriptive `Error` only if
-    /// reached, and a notice listing the degraded sites is printed at the end
-    /// of the build. Also settable via `"perry": { "eval": "error" }` /
-    /// `"perry": { "strict": true }` in package.json or perry.toml.
-    /// `PERRY_ALLOW_EVAL=1` forces this off.
-    #[arg(long)]
-    pub strict_eval: bool,
-
-    /// #5230 — strict dynamic-import mode. Fail the build at compile time if a
-    /// dynamic `import(...)` has a runtime-computed (non-resolvable) specifier
-    /// (the historical behavior). By default such a site is instead compiled to
-    /// a rejected `Promise` that throws a descriptive `Error` only if reached,
-    /// and is listed in the same end-of-build notice as deferred eval sites.
-    /// Also settable via `"perry": { "dynamicImport": "error" }`; the broad
-    /// `"perry": { "strict": true }` covers it too. `PERRY_ALLOW_EVAL=1` forces
-    /// this off.
-    #[arg(long)]
-    pub strict_dynamic_import: bool,
-
-    /// #5245 — strict-unimplemented mode. Fail the build at compile time if any
-    /// recognized-but-unimplemented node/stdlib API is referenced (the
-    /// `#463` behavior). By default such a reference is instead
-    /// compiled to a value that throws a descriptive `Error` only if reached
-    /// (so a `try/catch`-guarded probe — e.g. `safer-buffer`'s
-    /// `process.binding('buffer')` — does not block the build), and is listed
-    /// in the same end-of-build notice as deferred eval / dynamic-import sites.
-    /// Also settable via the broad `"perry": { "strict": true }` in
-    /// package.json or perry.toml. `PERRY_ALLOW_UNIMPLEMENTED=1` forces this off.
-    #[arg(long)]
-    pub strict_unimplemented: bool,
-
-    /// Minimum Windows version the compiled executable must run on.
-    /// Accepted values: `7`, `8`, `10` (default `10`). Ignored on every
-    /// non-Windows target.
-    ///
-    /// `10` (default) preserves current behavior — the linker picks its
-    /// default subsystem version (Win8+).
-    ///
-    /// `7` emits the linker subsystem suffix `,5.1` (e.g.
-    /// `/SUBSYSTEM:WINDOWS,5.1`) so the PE marks itself Win7-compatible.
-    /// Perry's UI runtime falls back through the DPI API tiers
-    /// (Win10 → Win8.1 → Vista) at startup via lazy GetProcAddress.
-    /// Caveats: programs that import any `.js` module pull V8/deno_core,
-    /// which is unconditionally Win10+; cosmetic effects like dark
-    /// titlebars and rounded corners silently no-op on Win7. See
-    /// `docs/src/platforms/windows-7.md` for the full story (issue #303).
-    ///
-    /// `8` emits `,6.02` — useful when a deployment baseline is Win8/10
-    /// without needing Win7.
-    #[arg(long, default_value = "10")]
-    pub min_windows_version: String,
-
-    /// Windows PE subsystem for `--target windows` builds. One of `auto`
-    /// (default), `console`, `windows`. Ignored on every non-Windows target.
-    ///
-    /// `auto` keeps the import-driven heuristic: a program that imports
-    /// `perry/ui` links as `/SUBSYSTEM:WINDOWS` (GUI), everything else links
-    /// as `/SUBSYSTEM:CONSOLE` so `console.log` reaches the terminal (the
-    /// issue #120 regression guard).
-    ///
-    /// `windows` forces `/SUBSYSTEM:WINDOWS` — the right choice for a GUI
-    /// app that renders its own window (e.g. a Bloom Engine game) but does
-    /// not import `perry/ui`. Without it Windows allocates a console window
-    /// alongside the game on launch.
-    ///
-    /// `console` forces `/SUBSYSTEM:CONSOLE` even for UI programs.
-    ///
-    /// Precedence: this flag wins when set to `console`/`windows`; left at
-    /// `auto` it falls back to `perry.toml [windows] subsystem`, then to the
-    /// import heuristic. The perry.toml fallback is what survives the
-    /// `perry publish` worker round-trip (the dev shell's flags don't
-    /// transfer, but perry.toml is uploaded with `--project`).
-    #[arg(long, default_value = "auto")]
-    pub windows_subsystem: String,
-
-    /// HarmonyOS HAP signing: path to the .p12 keystore file. Falls
-    /// through CLI flag → `PERRY_HARMONYOS_P12` env var → saved config
-    /// (`~/.perry/config.toml`, populated by `perry setup harmonyos`).
-    /// Phase 2 v7: lets CI/scripted deploys point at a keystore without
-    /// shell config. Only consulted on `--target harmonyos`.
-    #[arg(long)]
-    pub p12_keystore: Option<PathBuf>,
-
-    /// HarmonyOS HAP signing: keystore password. Same fallback chain as
-    /// `--p12-keystore`. Phase 2 v7. Prefer this over the env var when
-    /// scripting against multiple keystores in one CI job — env vars are
-    /// process-global, the flag is per-invocation.
-    #[arg(long)]
-    pub p12_password: Option<String>,
-
-    /// HarmonyOS HAP signing: app cert chain (.cer / .pem). Falls through
-    /// CLI flag → `PERRY_HARMONYOS_CERT` env var → saved config. Phase 2
-    /// v7. Distinct from the provisioning profile (`--harmonyos-profile`).
-    #[arg(long)]
-    pub harmonyos_cert: Option<PathBuf>,
-
-    /// HarmonyOS HAP signing: signed provisioning profile (.p7b). Falls
-    /// through CLI flag → `PERRY_HARMONYOS_PROFILE` env var → saved
-    /// config. Phase 2 v7.
-    #[arg(long)]
-    pub harmonyos_profile: Option<PathBuf>,
-
-    /// HarmonyOS HAP signing: keystore alias (defaults to `debugKey`,
-    /// matching DevEco's auto-generated debug certs). Falls through CLI
-    /// flag → `PERRY_HARMONYOS_KEY_ALIAS` env var → saved config →
-    /// `debugKey`. Phase 2 v7.
-    #[arg(long)]
-    pub harmonyos_key_alias: Option<String>,
-
-    /// Widget targets (`ios-widget`, `ios-widget-simulator`, `watchos-widget`,
-    /// `watchos-widget-simulator`): skip auto-invoking `swiftc` and emit only
-    /// the SwiftUI source + Info.plist. The build instructions are printed so
-    /// a downstream pipeline (Xcode project, custom xcodebuild script) can
-    /// pick them up. By default Perry drives swiftc itself and produces a
-    /// built `WidgetExtension.appex` directory next to the sources.
-    #[arg(long)]
+    /// Write the Swift source of an Apple widget without building it
+    #[arg(long, help_heading = TARGET)]
     pub skip_swift_build: bool,
 
-    /// Dump the program's intermediate representation at one or more
-    /// pipeline stages, for debugging "compiled to the wrong thing"
-    /// bugs. Comma-separated stage list:
-    ///
-    ///   - `hir`  — post-transform HIR (same data as `--print-hir`,
-    ///              but honors `--focus`)
-    ///   - `llvm` — per-module LLVM IR `.ll` files (wires up the
-    ///              `PERRY_SAVE_LL` / `PERRY_LLVM_KEEP_IR` knobs so you
-    ///              don't have to remember the env vars). Written to
-    ///              `.perry-trace/llvm/`.
-    ///   - `all`  — every stage above
-    ///
-    /// Example: `perry compile foo.ts --trace hir,llvm --focus parseRow`
-    /// localizes which stage corrupted `parseRow` without scrolling a
-    /// 10k-line full dump.
-    #[arg(long, value_name = "STAGES")]
+    /// Oldest Windows version the program must run on: 7, 8 or 10
+    #[arg(
+        long,
+        value_name = "VERSION",
+        default_value = "10",
+        help_heading = TARGET
+    )]
+    pub min_windows_version: String,
+
+    /// Whether a Windows program opens a console: auto, console or windows
+    #[arg(
+        long,
+        value_name = "KIND",
+        default_value = "auto",
+        help_heading = TARGET
+    )]
+    pub windows_subsystem: String,
+
+    /// Keystore that signs a HarmonyOS app (.p12)
+    #[arg(long, value_name = "FILE", help_heading = TARGET)]
+    pub p12_keystore: Option<PathBuf>,
+
+    /// Password of the HarmonyOS keystore
+    #[arg(long, value_name = "PASSWORD", help_heading = TARGET)]
+    pub p12_password: Option<String>,
+
+    /// Certificate chain of a HarmonyOS app (.cer or .pem)
+    #[arg(long, value_name = "FILE", help_heading = TARGET)]
+    pub harmonyos_cert: Option<PathBuf>,
+
+    /// Provisioning profile of a HarmonyOS app (.p7b)
+    #[arg(long, value_name = "FILE", help_heading = TARGET)]
+    pub harmonyos_profile: Option<PathBuf>,
+
+    /// Name of the key in the HarmonyOS keystore (default: debugKey)
+    #[arg(long, value_name = "NAME", help_heading = TARGET)]
+    pub harmonyos_key_alias: Option<String>,
+
+    /// Replace a global name in the source with an expression (repeatable)
+    #[arg(long, value_name = "NAME=EXPR", help_heading = SOURCE)]
+    pub define: Vec<String>,
+
+    /// Set __feature_NAME__ to 1 for each name in a comma-separated list
+    #[arg(long, value_name = "NAMES", help_heading = SOURCE)]
+    pub features: Option<String>,
+
+    /// Use a file of your choice for a module (repeatable)
+    #[arg(long, value_name = "SPECIFIER=FILE", help_heading = SOURCE)]
+    pub module_alias: Vec<String>,
+
+    /// Make source paths in the program relative to this directory
+    #[arg(long, value_name = "DIR", help_heading = SOURCE)]
+    pub source_root: Option<PathBuf>,
+
+    /// Path the program shows for --source-root, or @entry for its own directory (default: /)
+    #[arg(long, value_name = "PATH", help_heading = SOURCE)]
+    pub source_root_target: Option<String>,
+
+    /// Skip the perry.codegen commands of package.json
+    #[arg(long, help_heading = SOURCE)]
+    pub no_codegen: bool,
+
+    /// Compile the extensions found in this directory into the program
+    #[arg(long, value_name = "DIR", help_heading = SOURCE)]
+    pub bundle_extensions: Option<PathBuf>,
+
+    /// Include WebAssembly support even if the source never names WebAssembly
+    #[arg(long, help_heading = SOURCE)]
+    pub enable_wasm_runtime: bool,
+
+    /// What to build
+    #[arg(
+        long,
+        value_name = "TYPE",
+        default_value = "executable",
+        value_parser = ["executable", "dylib", "staticlib", "cdylib", "cstaticlib"],
+        help_heading = OUTPUT
+    )]
+    pub output_type: String,
+
+    /// Write object files and do not link them
+    #[arg(long, help_heading = OUTPUT)]
+    pub no_link: bool,
+
+    /// Keep the object files after linking
+    #[arg(long, help_heading = OUTPUT)]
+    pub keep_intermediates: bool,
+
+    /// Directory for the build cache (default: node_modules/.cache/perry)
+    #[arg(long, value_name = "DIR", help_heading = OUTPUT)]
+    pub cache_dir: Option<PathBuf>,
+
+    /// Write a list of the program's @tool methods to this file
+    #[arg(long, value_name = "PATH", help_heading = OUTPUT)]
+    pub emit_intents: Option<PathBuf>,
+
+    /// Format of the --emit-intents file
+    #[arg(
+        long,
+        value_enum,
+        default_value_t,
+        value_name = "FORMAT",
+        help_heading = OUTPUT
+    )]
+    pub intents_format: IntentsFormat,
+
+    /// Let the host program unload a staticlib while it runs
+    #[arg(long, help_heading = OUTPUT)]
+    pub unloadable_image: bool,
+
+    /// Allow faster arithmetic whose last digits can differ from Node
+    #[arg(long, help_heading = SPEED)]
+    pub fast_math: bool,
+
+    /// Join a multiply and an add into one step (default: off, or fast with --fast-math)
+    #[arg(
+        long,
+        value_name = "MODE",
+        value_parser = ["off", "on", "fast"],
+        help_heading = SPEED
+    )]
+    pub fp_contract: Option<String>,
+
+    /// How much source text Function.toString() keeps (default: full)
+    #[arg(
+        long,
+        value_name = "AMOUNT",
+        value_parser = ["full", "header"],
+        help_heading = SPEED
+    )]
+    pub function_source: Option<String>,
+
+    /// Build a program that records which functions run first
+    #[arg(long, conflicts_with = "function_order", help_heading = SPEED)]
+    pub record_function_order: bool,
+
+    /// Place the functions of a recording together, for a faster start
+    #[arg(long, value_name = "FILE", help_heading = SPEED)]
+    pub function_order: Option<PathBuf>,
+
+    /// Write a report of what takes space in the program
+    #[arg(long, help_heading = SPEED)]
+    pub report_size: bool,
+
+    /// Whether to analyze the whole program to make it faster (default: production)
+    #[arg(long, value_enum, value_name = "MODE", help_heading = SPEED)]
+    pub facts: Option<FactsMode>,
+
+    /// Work limit of the whole-program analysis, in units (default: unlimited)
+    #[arg(long, value_name = "UNITS", help_heading = SPEED)]
+    pub facts_budget: Option<String>,
+
+    /// Memory limit of the whole-program analysis, in GB or unlimited (default: half the memory)
+    #[arg(long, value_name = "GB", help_heading = SPEED)]
+    pub facts_memory: Option<String>,
+
+    /// Refuse a program that can start other programs or load native libraries
+    #[arg(long, help_heading = CHECKS)]
+    pub lockdown: bool,
+
+    /// Fail if a dynamic import() names a module only at run time
+    #[arg(long, help_heading = CHECKS)]
+    pub strict_dynamic_import: bool,
+
+    /// Fail if the source uses a Node API that Perry does not have
+    #[arg(long, help_heading = CHECKS)]
+    pub strict_unimplemented: bool,
+
+    /// Let obj[key] = value change the prototype when key is "__proto__"
+    #[arg(long, help_heading = CHECKS)]
+    pub allow_computed_proto_writes: bool,
+
+    /// Let obj[key] = value replace a built-in function
+    #[arg(long, help_heading = CHECKS)]
+    pub allow_computed_builtin_writes: bool,
+
+    /// Check the memory of "use native" files while the program runs (macOS and Linux)
+    #[arg(long, help_heading = CHECKS)]
+    pub native_debug: bool,
+
+    /// Build "use native" files with an LLVM sanitizer (macOS and Linux)
+    #[arg(
+        long,
+        value_name = "KIND",
+        value_parser = ["thread", "address"],
+        help_heading = CHECKS
+    )]
+    pub native_sanitize: Option<String>,
+
+    /// Write a file with the program's hash, for perry verify --attest
+    #[arg(long, help_heading = CHECKS)]
+    pub emit_attest: bool,
+
+    /// Write a macOS sandbox profile for the program
+    #[arg(long, help_heading = CHECKS)]
+    pub emit_sandbox: bool,
+
+    /// Make the embedded files available through node:sea
+    #[arg(long, help_heading = EMBEDDING)]
+    pub sea: bool,
+
+    /// Create a module that lists the files of a directory (repeatable)
+    #[arg(long, value_name = "SPECIFIER=DIR", help_heading = EMBEDDING)]
+    pub asset_module: Vec<String>,
+
+    /// Directory that holds the files a Bun program reads from /$bunfs/root/
+    #[arg(long, value_name = "DIR", help_heading = EMBEDDING)]
+    pub bunfs_root: Option<PathBuf>,
+
+    /// Include a server that lets tests control the user interface
+    #[arg(long, help_heading = TESTING)]
+    pub enable_geisterhand: bool,
+
+    /// Port of the test server, which this flag also turns on (default: 7676)
+    #[arg(long, value_name = "PORT", help_heading = TESTING)]
+    pub geisterhand_port: Option<u16>,
+
+    /// Print the compiler's internal form of the program
+    #[arg(long, help_heading = COMPILER)]
+    pub print_hir: bool,
+
+    /// Write out compiler stages: hir, llvm or all, as a comma-separated list
+    #[arg(long, value_name = "STAGES", help_heading = COMPILER)]
     pub trace: Option<String>,
 
-    /// Restrict `--trace hir` output to functions, class methods, and
-    /// classes whose name contains this substring (case-sensitive).
-    /// Suppresses the imports/exports/init noise so a single function's
-    /// lowered body is ~40 lines instead of buried in the full module
-    /// dump. No effect unless `--trace hir` (or `--print-hir`) is set.
-    #[arg(long, value_name = "NAME")]
+    /// Limit --trace hir to functions and classes whose name contains this text
+    #[arg(long, value_name = "NAME", help_heading = COMPILER)]
     pub focus: Option<String>,
 
-    /// Report which values Perry could NOT statically type, why, and whether
-    /// you can do anything about it (#6952) — the representation-selection
-    /// analogue of LLVM's `-Rpass-missed` remarks.
-    ///
-    /// Perry's speed comes from proving static types and selecting unboxed
-    /// representations; when a proof fails the value stays NaN-boxed and the
-    /// fast paths silently do not fire. This prints, per value: its position
-    /// (local / param / return / allocation site), the representation it got,
-    /// the collector rule that denied it, an actionability tier, and a static
-    /// hotness proxy. Named locals include their declaration file, line,
-    /// column, and source snippet. Wins are reported too, so you can see the
-    /// ratio.
-    ///
-    /// `--opt-report` prints human-readable text; `--opt-report=json` emits a
-    /// stable schema for tooling (CI can diff two builds to catch a silent
-    /// representation regression). Also settable via `PERRY_OPT_REPORT=1`.
-    ///
-    /// Observational only — emitted code is byte-identical with the flag on
-    /// and off. It does disable build/object cache reuse for its own run, so
-    /// that codegen actually executes and has something to report.
-    #[arg(long, value_enum, num_args = 0..=1, default_missing_value = "text")]
+    /// Report the values whose type Perry could not prove, and why
+    #[arg(
+        long,
+        value_name = "FORMAT",
+        value_enum,
+        num_args = 0..=1,
+        default_missing_value = "text",
+        help_heading = COMPILER
+    )]
     pub opt_report: Option<OptReportFormat>,
+
+    /// Write the source with the types Perry proved to this directory
+    #[arg(long, value_name = "DIR", help_heading = COMPILER)]
+    pub emit_types: Option<PathBuf>,
+
+    /// Report how values are stored in the compiled code
+    #[arg(long, help_heading = COMPILER)]
+    pub explain_lowering: bool,
+
+    /// Check how the compiler stores values, and compile everything again
+    #[arg(long, help_heading = COMPILER)]
+    pub verify_native_regions: bool,
+
+    /// Turn off the fast reads and writes of Buffer and Uint8Array
+    #[arg(long, help_heading = COMPILER)]
+    pub disable_buffer_fast_path: bool,
+
+    /// Write the list of places that a run with type feedback records
+    #[arg(long, value_name = "FILE", help_heading = COMPILER)]
+    pub typed_feedback_sites: Option<PathBuf>,
+
+    /// Use the types recorded by an earlier run
+    #[arg(long, value_name = "FILE", help_heading = COMPILER)]
+    pub typed_feedback_profile: Option<PathBuf>,
+
+    /// With --facts dev, stop at this unknown value (default: 1)
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = clap::value_parser!(u64).range(1..),
+        conflicts_with = "facts_list_unknown",
+        help_heading = COMPILER
+    )]
+    pub facts_stop_at: Option<u64>,
+
+    /// With --facts dev, list every unknown value instead of stopping
+    #[arg(long, help_heading = COMPILER)]
+    pub facts_list_unknown: bool,
+
+    // Flags of native host programs, documented in docs/src/cli/native-hosts.md.
+    /// Manifest of a native provider that the host links itself (repeatable)
+    #[arg(long = "host-surface", value_name = "PATH", hide = true)]
+    pub host_surface: Vec<PathBuf>,
+
+    /// First class number this library may use
+    #[arg(long, hide = true)]
+    pub native_class_id_start: Option<u32>,
+
+    /// End of the class numbers this library may use
+    #[arg(long, hide = true)]
+    pub native_class_id_limit: Option<u32>,
+
+    /// Write the class numbers and file hashes of the build to this file
+    #[arg(long, hide = true)]
+    pub native_class_id_receipt: Option<PathBuf>,
+
+    /// Compile a library as a browser script or module
+    #[arg(long, value_enum, hide = true)]
+    pub native_browser_code_type: Option<NativeBrowserCodeType>,
+
+    /// Build a library that shares the object layouts of its host application
+    #[arg(long, hide = true)]
+    pub native_dynamic_layouts: bool,
+
+    /// Layout rows the application keeps free for libraries built later
+    #[arg(long, default_value_t = 0, hide = true)]
+    pub native_layout_worker_rows: u32,
+
+    /// How many of the rows kept free are for classes
+    #[arg(long, default_value_t = 0, hide = true)]
+    pub native_layout_worker_families: u32,
+
+    /// File in which the application records the rows it keeps free
+    #[arg(long, hide = true)]
+    pub native_layout_bands: Option<PathBuf>,
+
+    /// Build a Web Worker script that runs on several threads at once
+    #[arg(long, hide = true)]
+    pub native_worker_image: bool,
+
+    // Accepted so that existing scripts keep working.
+    /// Turn off the small runtime of programs that only print constants
+    #[arg(long, hide = true)]
+    pub no_auto_optimize: bool,
+
+    /// Has no effect
+    #[arg(long, hide = true)]
+    pub minimal_stdlib: bool,
+
+    /// Has no effect
+    #[arg(long, hide = true)]
+    pub strict_eval: bool,
+
+    /// Files whose macros are being expanded, set by the compiler itself
+    #[arg(long, hide = true)]
+    pub macro_import_stack: Vec<PathBuf>,
 
     /// The global `--quiet`: silences the compile warnings that honour it.
     #[arg(skip)]
@@ -845,9 +529,7 @@ pub struct CompileArgs {
 /// Output format for `--opt-report`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum OptReportFormat {
-    /// Human-readable, ranked, grouped by actionability tier.
     Text,
-    /// Stable JSON schema for tooling.
     Json,
 }
 
@@ -1382,9 +1064,10 @@ pub struct CompilationContext {
     /// out of the link (see `js_dns_install_exports`).
     pub uses_dns: bool,
     /// Unresolved static imports the module walk found, one line each
-    /// (specifier, importing `file:line`, places searched). The walk fails
-    /// with all of them at its end (`collect_modules::unresolved`).
-    pub unresolved_imports: std::collections::BTreeSet<String>,
+    /// (specifier, importing `file:line`, places searched) with the importing
+    /// module. The walk fails with all of them at its end
+    /// (`collect_modules::unresolved`).
+    pub unresolved_imports: std::collections::BTreeSet<(String, PathBuf)>,
     /// Whether `perry/thread` is imported. When true, the runtime must
     /// keep `panic = "unwind"` so that worker-thread panics translate to
     /// promise rejections via `catch_unwind` in `perry-runtime/src/thread.rs`

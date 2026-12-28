@@ -396,6 +396,22 @@ fn cjs_wrap_closed_samples_select_their_esm_installers() {
     ] {
         let cjs = installs(name, cjs, "cjs");
         let mut expected = installs(name, esm, "mjs");
+        if name == "02-wc" {
+            // tsc's `__importStar` copies the members of `fs` under run-time
+            // keys. The facts do not model the accessors of a native module,
+            // so the copy may store anything, and the calls on namespaces keep
+            // their generic arm with everything it can reach. Require exactly
+            // these extra installers; remove them when the facts hold the
+            // accessors of `fs`.
+            for extra in [
+                "js_runtime_install_json_engine",
+                "js_runtime_install_proxy",
+                "js_runtime_install_regex_unicode",
+                "js_stdlib_install_bundled_streams",
+            ] {
+                assert!(expected.insert(extra.to_owned()), "{name}: {extra}");
+            }
+        }
         if name == "03-todo" {
             // Follow-up: CJS export origin. Object.values(types_1.Priority)
             // reads a mutable export populated by an enum IIFE. Its plain-object
@@ -403,6 +419,14 @@ fn cjs_wrap_closed_samples_select_their_esm_installers() {
             // Require exactly this extra installer; remove it when the facts
             // chain proves the export's origin. Any other difference must fail.
             assert!(expected.insert("js_runtime_install_temporal".to_owned()));
+            // The run-time keys of `__importStar` retain the pattern compiler
+            // and its Unicode tables.
+            for extra in [
+                "js_runtime_install_regex_engine",
+                "js_runtime_install_regex_unicode",
+            ] {
+                assert!(expected.insert(extra.to_owned()), "{name}: {extra}");
+            }
         }
         if cjs != expected {
             differences.push(format!("{name}: CJS {cjs:?}; expected {expected:?}"));

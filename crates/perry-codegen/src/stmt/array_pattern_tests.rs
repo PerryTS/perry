@@ -256,3 +256,29 @@ fn a_catch_that_does_not_throw_again_keeps_its_try() {
     then_branch.clear();
     assert!(!has_arm(&ir_of(&module, false, None)));
 }
+
+/// A loop over a source that the facts prove an Array has no step of a `Map` or
+/// a `Set`, and its pattern no test for an entry.
+#[test]
+fn a_loop_over_a_proven_array_steps_no_collection() {
+    let src = "export function f(a: any): any { let t = 0; for (const [k, v] of a) t += k + v; return t; }\n";
+    let has = |f: &str, block: &str| f.lines().any(|l| l.starts_with(block));
+    let unproven = ir_with_floor(src, false, None);
+    let proven = ir_with_floor(src, false, Some(1));
+    for block in ["collection.", "apattern.unread."] {
+        assert!(has(&unproven, block), "{block}: {unproven}");
+        assert!(!has(&proven, block), "{block}: {proven}");
+    }
+}
+
+/// An array is tested before the entry of a `Map`, which the test refuses.
+#[test]
+fn an_array_is_read_without_asking_for_an_entry() {
+    let src = "export function f(a: any): any { let t = 0; for (const [k, v] of a) t += k + v; return t; }\n";
+    let f = ir_with_floor(src, false, None);
+    let mut lines = f.lines().skip_while(|l| !l.starts_with("apattern.unread."));
+    let unread = lines.next().expect("a block for an unread source");
+    let label = unread.trim_end_matches(':');
+    let refused = f.lines().filter(|l| l.contains(&format!("label %{label}")));
+    assert!(refused.count() >= 2, "the tag and the header refuse\n{f}");
+}

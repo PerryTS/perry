@@ -89,10 +89,26 @@ pub(crate) struct CloneTarget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RetainedSource {
     pub global: String,
+    /// Byte offset in `global`: the text's start, or its range entry when framed.
     pub offset: usize,
-    pub decoded_offset: Option<usize>,
+    /// `global` holds DEFLATE frames (`FN_SOURCE_BLOCKS`).
+    pub framed: bool,
     pub byte_len: usize,
     pub is_non_strict_ordinary: bool,
+}
+
+/// The symbol of `body`'s retained source. An info names this symbol and never
+/// a position in the module's text, so an edit elsewhere in the module leaves
+/// the info as it was. The text's name carries the module, which keeps the
+/// symbol unique in the program also for a body several modules define.
+fn source_symbol(global: &str, body: &str) -> String {
+    format!("{global}${body}")
+}
+
+/// Define `symbol` at `offset` in `global`. An alias is defined in the codegen
+/// unit that owns its target; it adds a symbol to that object and no bytes.
+pub(crate) fn source_symbol_definition(symbol: &str, global: &str, offset: usize) -> String {
+    format!("@{symbol} = private alias [0 x i8], getelementptr (i8, ptr @{global}, i64 {offset})")
 }
 
 /// A name range in the module image, shared by every birth of this body.
@@ -193,13 +209,8 @@ impl FnInfoFacts {
         } else {
             crate::runtime_abi::JS_FUNCTION_INFO_SIZE
         };
-        if let (Some(source), Some(_)) = (&self.source, &self.versioned) {
-            // Framed source also carries its decoded offset and length.
-            offset += if source.decoded_offset.is_some() {
-                16
-            } else {
-                8
-            };
+        if self.source.is_some() && self.versioned.is_some() {
+            offset += 8;
         }
         if self.name.is_some() {
             offset += 8;
@@ -388,6 +399,23 @@ impl FnInfoState {
         }
         out
     }
+
+    /// The source symbols of the bodies this module defines, by body name.
+    pub(crate) fn render_source_symbols(&self, defined: impl Fn(&str) -> bool) -> Vec<String> {
+        let sources: std::collections::BTreeMap<&str, &RetainedSource> = self
+            .facts
+            .iter()
+            .filter_map(|(body, facts)| Some((body.as_str(), facts.source.as_ref()?)))
+            .filter(|(body, _)| defined(body))
+            .collect();
+        sources
+            .into_iter()
+            .map(|(body, source)| {
+                let symbol = source_symbol(&source.global, body);
+                source_symbol_definition(&symbol, &source.global, source.offset)
+            })
+            .collect()
+    }
 }
 
 /// The info's encoded `plain_params` (perry-abi): the body's `params + 1`
@@ -443,11 +471,7 @@ fn render_definition(
     let info = info_symbol(body);
     let source_flags = facts.source.as_ref().map_or(0, |source| {
         FN_HAS_SOURCE
-            | if source.decoded_offset.is_some() {
-                FN_SOURCE_BLOCKS
-            } else {
-                0
-            }
+            | if source.framed { FN_SOURCE_BLOCKS } else { 0 }
             | if source.is_non_strict_ordinary {
                 FN_NON_STRICT_ORDINARY
             } else {
@@ -480,21 +504,13 @@ fn render_definition(
             0
         };
     let source_encoding = facts.source.as_ref().map(|source| {
-        let source_ptr = if source.offset == 0 {
-            format!("@{}", source.global)
-        } else {
-            format!(
-                "getelementptr (i8, ptr @{}, i64 {})",
-                source.global, source.offset
-            )
-        };
         let delta = format!(
-            "sub (i64 ptrtoint (ptr {source_ptr} to i64), \
-             i64 ptrtoint (ptr @{info} to i64))"
+            "sub (i64 ptrtoint (ptr @{} to i64), i64 ptrtoint (ptr @{info} to i64))",
+            source_symbol(&source.global, body)
         );
         let byte_len = u32::try_from(source.byte_len)
             .expect("a retained function source must fit the u32 info encoding");
-        (delta, byte_len, source.decoded_offset)
+        (delta, byte_len)
     });
     // A versioned clone owns the final mask word. Almost every function has
     // no such clone, so use that already-present word for source metadata and
@@ -528,11 +544,8 @@ fn render_definition(
         info_type
     };
     let mask_field = if source_in_mask {
-        let (delta, _, offset) = source_encoding.as_ref().unwrap();
-        format!(
-            "<2 x i32> <i32 trunc (i64 {delta} to i32), i32 {}>",
-            offset.unwrap_or(0)
-        )
+        let (delta, _) = source_encoding.as_ref().unwrap();
+        format!("<2 x i32> <i32 trunc (i64 {delta} to i32), i32 0>")
     } else {
         format!("i64 {versioned_mask_value}")
     };
@@ -571,19 +584,12 @@ fn render_definition(
     // Source precedes name only when it cannot use the idle clone fields.
     let mut types = vec![info_type.clone()];
     let mut fields = vec![format!("{info_type} {value}")];
-    if let Some((delta, byte_len, decoded_offset)) = source_encoding.filter(|_| !source_in_mask) {
+    if let Some((delta, byte_len)) = source_encoding.filter(|_| !source_in_mask) {
         types.extend(["i32".to_string(), "i32".to_string()]);
-        fields.push(format!("i32 trunc (i64 {delta} to i32)"));
-        if let Some(offset) = decoded_offset {
-            types.extend(["i32".to_string(), "i32".to_string()]);
-            fields.extend([
-                format!("i32 {offset}"),
-                format!("i32 {byte_len}"),
-                "i32 0".to_string(),
-            ]);
-        } else {
-            fields.push(format!("i32 {byte_len}"));
-        }
+        fields.extend([
+            format!("i32 trunc (i64 {delta} to i32)"),
+            format!("i32 {byte_len}"),
+        ]);
     }
     if let Some(name) = facts.name {
         let pointer = if name.global.starts_with("getelementptr ") {
@@ -670,7 +676,7 @@ mod tests {
         facts.source = Some(RetainedSource {
             global: "source".into(),
             offset: 0,
-            decoded_offset: None,
+            framed: false,
             byte_len: 1,
             is_non_strict_ordinary: false,
         });
@@ -693,12 +699,10 @@ mod tests {
         assert_eq!(facts.call_entry_offset_words, 14);
         facts.set_call_entry("entry".into(), true);
         assert_eq!(facts.call_entry_offset_words, 12);
-        // Framed source widens the tail by one more 8-byte unit.
-        facts.source.as_mut().unwrap().decoded_offset = Some(7);
+        // A framed source has the same tail.
+        facts.source.as_mut().unwrap().framed = true;
         facts.set_call_entry("entry".into(), false);
-        assert_eq!(facts.call_entry_offset_words, 15);
-        facts.set_call_entry("entry".into(), true);
-        assert_eq!(facts.call_entry_offset_words, 13);
+        assert_eq!(facts.call_entry_offset_words, 14);
     }
 
     fn defined(params: usize, linkage: &str) -> Option<DefinedBody> {
@@ -745,7 +749,7 @@ mod tests {
             facts.source = Some(RetainedSource {
                 global: "frames".into(),
                 offset: 13,
-                decoded_offset: Some(31),
+                framed: true,
                 byte_len: 79,
                 is_non_strict_ordinary: false,
             });
@@ -764,11 +768,10 @@ mod tests {
             let ir = state
                 .render_globals(|_| defined(1, "internal"), [], true)
                 .join("\n");
-            assert!(ir.contains("ptr @frames"));
-            assert!(ir.contains("i32 31"));
+            assert!(ir.contains("ptr @frames$compressed to i64"), "{ir}");
             if versioned {
-                assert!(ir.contains(", i32, i32, i32, i32, i32, i32 }"), "{ir}");
-                assert!(ir.contains("i32 31, i32 79, i32 0, i32 trunc"), "{ir}");
+                assert!(ir.contains(", i32, i32, i32, i32 }"), "{ir}");
+                assert!(ir.contains("i32 79, i32 trunc"), "{ir}");
             } else {
                 assert!(ir.contains("i16, <2 x i32>, i16 }, i32, i32 }"), "{ir}");
                 assert!(ir.contains("ptr null, i32 79, i16"), "{ir}");
@@ -789,7 +792,7 @@ mod tests {
             facts.source = Some(RetainedSource {
                 global: "source_bytes".into(),
                 offset: 0,
-                decoded_offset: None,
+                framed: false,
                 byte_len: 21,
                 is_non_strict_ordinary: false,
             });
@@ -1033,7 +1036,7 @@ mod tests {
             .set_source(RetainedSource {
                 global: "m_.perry.retained_source".to_string(),
                 offset: 17,
-                decoded_offset: None,
+                framed: false,
                 byte_len: 31,
                 is_non_strict_ordinary: true,
             });
@@ -1046,8 +1049,17 @@ mod tests {
         )));
         assert!(!line.contains(&format!("{{ {INFO_TYPE}, i32, i32 }}")));
         assert!(
-            line.contains("ptr getelementptr (i8, ptr @m_.perry.retained_source, i64 17) to i64")
+            line.contains("ptr @m_.perry.retained_source$perry_closure_m__9 to i64"),
+            "the info states no position: {line}"
         );
+        assert_eq!(
+            state.render_source_symbols(|_| true),
+            [
+                "@m_.perry.retained_source$perry_closure_m__9 = private alias [0 x i8], \
+              getelementptr (i8, ptr @m_.perry.retained_source, i64 17)"
+            ]
+        );
+        assert!(state.render_source_symbols(|_| false).is_empty());
         assert!(line.contains("ptr @perry_closure_m__9$info to i64"));
         assert!(line.contains("ptr null, i32 31"));
         assert!(line.contains("<2 x i32> <i32 trunc (i64 sub (i64 ptrtoint"));
@@ -1066,7 +1078,7 @@ mod tests {
         facts.set_source(RetainedSource {
             global: "m_.perry.retained_source".to_string(),
             offset: 0,
-            decoded_offset: None,
+            framed: false,
             byte_len: 31,
             is_non_strict_ordinary: false,
         });
@@ -1095,7 +1107,7 @@ mod constructor_tail_tests {
         facts.source = Some(RetainedSource {
             global: "source".into(),
             offset: 0,
-            decoded_offset: None,
+            framed: false,
             byte_len: 7,
             is_non_strict_ordinary: false,
         });

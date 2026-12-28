@@ -52,7 +52,6 @@ pub fn is_typescript_source(path: &std::path::Path) -> bool {
     )
 }
 pub mod builtin_write_flag;
-pub mod collection_walk;
 pub mod fact_flags;
 pub mod namespace_pairs;
 pub mod patched_builtins;
@@ -85,8 +84,8 @@ pub use dynamic_import::{
     collect_dynamic_import_local_candidate_literals, collect_dynamic_import_param_literals,
     collect_module_const_locals, detect_top_level_await, dynamic_import_glob_pattern,
     flatten_exports, for_each_dynamic_import, for_each_dynamic_import_mut, for_each_module_expr,
-    for_each_worker_new, for_each_worker_new_mut, local_definitions, module_uses_worker_threads,
-    resolve_import_path, resolve_import_path_with_consts,
+    for_each_worker_new, for_each_worker_new_mut, import_url_address, local_definitions,
+    module_uses_worker_threads, resolve_import_path, resolve_import_path_with_consts,
     resolve_import_path_with_consts_and_params, resolve_import_path_with_context,
     resolve_worker_eval_source, resolve_worker_path, worker_url_literals,
 };
@@ -94,10 +93,11 @@ pub use egress::{EgressRefusalReason, EgressViolation, audit_module_egress};
 pub use enums::fix_imported_enums;
 pub use eval_classifier::{
     DeferredEvalSite, EvalBucket, EvalClassification, EvalDecision, EvalSurface,
-    UNIMPLEMENTED_API_KIND, UnimplementedDecision, check_unimplemented_api,
-    classify as classify_eval_surface, has_deferred_dynamic_code_sites, interpreted_source_sites,
-    location_string, note_dynamic_function_reachable, record_deferred_aot_site,
-    set_eval_strict_mode, set_unimplemented_strict_mode, take_deferred_eval_sites,
+    UNIMPLEMENTED_API_KIND, URL_IMPORT_KIND, UnimplementedDecision, check_unimplemented_api,
+    classify as classify_eval_surface, defer_url_imports_of, has_deferred_dynamic_code_sites,
+    interpreted_source_sites, location_string, note_dynamic_function_reachable,
+    record_deferred_aot_site, record_url_import, set_eval_strict_mode,
+    set_unimplemented_strict_mode, take_deferred_eval_sites,
 };
 pub use ir::*;
 pub use js_transform::{
@@ -126,7 +126,9 @@ pub use patched_builtins::{
 };
 pub use type_alias_resolve::{AliasDef, AliasTable, resolve_type_aliases_in_module};
 
+pub mod collection_items;
 mod iterator_record;
+mod statement_lists;
 
 pub mod dynamic_code;
 pub mod method_call;

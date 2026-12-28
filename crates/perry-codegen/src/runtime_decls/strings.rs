@@ -1525,13 +1525,6 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // #6075: current index of a key/value (or -1) for the delete-safe for-of
     // fast path. Takes the NaN-boxed collection + key; strips internally.
     module.declare_function("js_map_find_key_index", DOUBLE, &[DOUBLE, DOUBLE]);
-    // The delete-safe for-of cursor: (NaN-boxed collection, cursor, epoch) →
-    // next live raw index or -1, and the collection's compaction epoch the
-    // loop stores after each step. See perry-hir `map_set_delete_safe_for_of`.
-    module.declare_function("js_map_cursor_next", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
-    module.declare_function("js_map_compaction_epoch", DOUBLE, &[DOUBLE]);
-    module.declare_function("js_set_cursor_next", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
-    module.declare_function("js_set_compaction_epoch", DOUBLE, &[DOUBLE]);
     // Map/Set forEach: (collection_ptr, callback_nanboxed_f64, thisArg_f64) -> void (#2830)
     module.declare_function("js_map_foreach", VOID, &[I64, DOUBLE, DOUBLE]);
     module.declare_function("js_set_foreach", VOID, &[I64, DOUBLE, DOUBLE]);
@@ -1935,6 +1928,13 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // #13488: a resolved `import()` site validates its options first; `0`
     // or the rejected promise the call evaluates to.
     module.declare_function("js_module_dynamic_import_check_options", I64, &[DOUBLE]);
+    // Whether a run-time specifier is the path, or the `file:` URL, of a
+    // compiled file.
+    module.declare_function(
+        "js_module_dynamic_import_names_file",
+        I32,
+        &[DOUBLE, DOUBLE],
+    );
     module.declare_function(
         "js_module_dynamic_import_deferred",
         DOUBLE,

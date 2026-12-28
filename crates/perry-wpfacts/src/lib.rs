@@ -22,7 +22,6 @@ mod born_with;
 mod builtins;
 pub mod call_kinds;
 pub mod canonical_numbers;
-mod collection_walks;
 mod const_arrays;
 mod const_numbers;
 mod copies;
@@ -127,6 +126,17 @@ pub use native_abi::NativeExterns;
 pub use perry_api_manifest::{
     NativeParam, NativePayload, NativeRejection, NativeResult, NativeSignature,
 };
+
+/// How far an analysis is, for a thread that shows it. The number of steps has
+/// no known end: it depends on what the solver finds.
+#[derive(Debug, Default)]
+pub struct Progress {
+    /// Of the whole facts phase, the activation pass included. Rises while the
+    /// solver works.
+    pub steps: std::sync::atomic::AtomicU64,
+    /// The solver is done; what follows reads its result.
+    pub solved: std::sync::atomic::AtomicBool,
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct FactsConfig {
@@ -256,6 +266,7 @@ pub struct FactsConfig {
     /// claims nothing, as past a limit. Once set it stays set until the
     /// analysis has returned.
     pub stop: Option<&'static std::sync::atomic::AtomicBool>,
+    pub progress: Option<&'static Progress>,
     /// The driver knows the program can run interpreted code (a deferred
     /// `new Function`/`eval` site or `node:vm`). Not a kill (decision 150):
     /// interpreted code is the ⊤ summary node; see
@@ -641,6 +652,7 @@ fn generate<'a>(
     g.roots = cfg.roots.clone();
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
     g.import_parent_written_sabotage = cfg.sabotage.as_deref() == Some("importparentwritten");
+    g.value_parent_two_sabotage = cfg.sabotage.as_deref() == Some("valueparenttwo");
     g.import_parent_star_sabotage = cfg.sabotage.as_deref() == Some("importparentstar");
     g.dead_arm_call_sabotage = cfg.sabotage.as_deref() == Some("deadarmcall");
     g.chain_call_sabotage = cfg.sabotage.as_deref() == Some("chaincall");
@@ -1027,6 +1039,7 @@ fn generate<'a>(
     (g.m.max_pts, g.m.max_work, g.m.max_nodes) = cfg.solve_bounds();
     g.m.work_before = work_before;
     g.m.stop = cfg.stop;
+    g.m.progress = cfg.progress;
     g.m.gen_budget = true;
     // Interpreted code reads and writes any global (E20; the prototype-write
     // guard does not cover it) and catches what compiled code throws. Code
@@ -1424,6 +1437,12 @@ fn compute_act<'a>(
         };
     }
     stop_point!();
+    g.m.tell_progress();
+    if let Some(progress) = cfg.progress {
+        progress
+            .solved
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     g.m.native_values_unknown_to_verdicts();
     // D2: the set at the fixpoint is final: the walked bodies outside it
     // were inert.
@@ -1837,12 +1856,6 @@ fn compute_act<'a>(
         cfg.diagnostics.then_some(&mut rep_probe),
     );
     laps.lap("gen-sources");
-    collection_walks::collect(
-        &g,
-        &mut bindings,
-        cfg.sabotage.as_deref() == Some("collection-walk"),
-    );
-    laps.lap("collection-walks");
     quiet_sites::collect(
         &g,
         &sites,
