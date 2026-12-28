@@ -2907,6 +2907,9 @@ pub struct Model {
     /// read rule C1 answered is not answered again, and another prototype
     /// from the new target does not end rule C1.
     pub ta_len_chain_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=reflectdefine`):
+    /// `Reflect.defineProperty` gives its target, not a Boolean.
+    pub reflect_define_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=holderwritten`): a member a
     /// host object inherits is answered from its declaration whatever the
     /// program wrote onto the interface prototype that holds it.
