@@ -6,12 +6,13 @@
 //! non-static path (JSON.parse, dynamic key adds, Object.fromEntries) cannot
 //! take the facts under a counter id first. The census
 //! (`PERRY_STATIC_SHAPE_CENSUS=1`) names every static request and whether the
-//! mint returned the requested id: a `hit` on the literal's own mint means its
-//! fresh objects carry exactly the immediate its guards compare against.
+//! mint returned the requested id: a `hit` means the literal's fresh objects
+//! carry exactly the immediate its guards compare against. The seed unit also
+//! holds the literal's key list cell, so the seed is its only mint.
 //!
 //! The seed set must be the same cold and warm (the object cache replays it
-//! from a sidecar). A sabotaged (empty) seed must not move the literal off
-//! its static word: the static ordinal, not publication order, owns it.
+//! from a sidecar). A program whose sidecars were emptied must not link: it
+//! would run with guards no seed backs.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -50,7 +51,7 @@ console.log(sum(ps), viaJson.lt_u + viaAdds.lt_v + viaEntries.lt_u);
 
 const EXPECTED: &str = "19900 10";
 
-fn compile(dir: &Path, out: &str) -> (PathBuf, String) {
+fn try_compile(dir: &Path, out: &str) -> (PathBuf, bool, String) {
     let output = dir.join(out);
     let run = Command::new(perry_bin())
         .current_dir(dir)
@@ -68,7 +69,12 @@ fn compile(dir: &Path, out: &str) -> (PathBuf, String) {
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );
-    assert!(run.status.success(), "perry compile failed:\n{log}");
+    (output, run.status.success(), log)
+}
+
+fn compile(dir: &Path, out: &str) -> (PathBuf, String) {
+    let (output, linked, log) = try_compile(dir, out);
+    assert!(linked, "perry compile failed:\n{log}");
     (output, log)
 }
 
@@ -102,15 +108,6 @@ fn seeded(lines: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The literal mints (`class` requests) of the seeded ids.
-fn literal_mints<'a>(lines: &'a [String], ids: &[String]) -> Vec<&'a String> {
-    lines
-        .iter()
-        .filter(|l| l.starts_with("perry-static-shape: class "))
-        .filter(|l| ids.iter().any(|id| l.split_whitespace().nth(2) == Some(id)))
-        .collect()
-}
-
 #[test]
 fn the_seed_makes_a_literals_births_carry_its_guard_immediate_cold_and_warm() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -127,17 +124,6 @@ fn the_seed_makes_a_literals_births_carry_its_guard_immediate_cold_and_warm() {
         !ids.is_empty(),
         "no literal seed: the guard immediates were not captured\n{lines:#?}"
     );
-    let mints = literal_mints(&lines, &ids);
-    assert!(
-        !mints.is_empty(),
-        "the literal's own mint never ran\n{lines:#?}"
-    );
-    for l in &mints {
-        assert!(
-            l.ends_with(" hit"),
-            "cold: the literal's births miss its immediate: {l}"
-        );
-    }
     // No static request misses at all (early.ts also holds an empty literal,
     // whose shape is the runtime's own and so gets no static id).
     for l in &lines {
@@ -155,19 +141,8 @@ fn the_seed_makes_a_literals_births_carry_its_guard_immediate_cold_and_warm() {
         ids,
         "the warm seed set differs from the cold one"
     );
-    for l in literal_mints(&warm_lines, &ids) {
-        assert!(
-            l.ends_with(" hit"),
-            "warm: the literal's births miss its immediate: {l}"
-        );
-    }
 
-    // Sabotage: empty seed sidecars make the warm link seed nothing. The
-    // early module then publishes the literal's facts on a dynamic row
-    // first. A static request owns its ordinal (dense layout words), so the
-    // literal's mint must still HIT its compiler-authored word: the static
-    // row is the authority, not publication order. A dynamic record taking
-    // the static word would show here as a miss.
+    // Empty sidecars leave the link without the literal's key list cell.
     let objects = dir.path().join("cache");
     let mut emptied = 0;
     for entry in walk(&objects) {
@@ -177,22 +152,12 @@ fn the_seed_makes_a_literals_births_carry_its_guard_immediate_cold_and_warm() {
         }
     }
     assert!(emptied > 0, "no seed sidecar was written under {objects:?}");
-    let (sabotaged, log) = compile(dir.path(), "sabotaged_bin");
+    let (_, linked, log) = try_compile(dir.path(), "unseeded_bin");
     assert!(
         log.contains("Reused cached object"),
-        "sabotaged build: {log}"
+        "unseeded build: {log}"
     );
-    let (out, sab_lines) = census(&sabotaged);
-    assert_eq!(out, EXPECTED, "a miss must only be slow");
-    assert!(
-        seeded(&sab_lines).is_empty(),
-        "the sabotaged build still seeded"
-    );
-    let sab_mints = literal_mints(&sab_lines, &ids);
-    assert!(
-        !sab_mints.is_empty() && sab_mints.iter().all(|l| l.ends_with(" hit")),
-        "without the seed the literal's mint must still own its static word\n{sab_lines:#?}"
-    );
+    assert!(!linked, "a program without its seeds linked:\n{log}");
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {
