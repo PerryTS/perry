@@ -1,0 +1,18 @@
+TypeError: Cannot add member Map.prototype.foo: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+undefined
+TypeError: Cannot add member Map.prototype.foo: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot add member Array.prototype.hasOwnProperty: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+true
+TypeError: Cannot add member Generator.call: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot add member Uint8Array.prototype.foo: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot add member RangeError.prototype.foo: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot add member URL.prototype.foo: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot add member Math.foo: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot add member Map.bar: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program TypeError: Cannot add member Object.baz: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot add member JSON.0: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program TypeError: Cannot add member JSON.foo: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+TypeError: Cannot add member Intl.NumberFormat.prototype.foo: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program TypeError: Cannot add member Temporal.foo: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program
+ok
+false,false,false,false,false,false,false false false
+ok 1
+ok
+1

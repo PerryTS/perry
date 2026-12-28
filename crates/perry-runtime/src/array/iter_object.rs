@@ -657,11 +657,51 @@ pub unsafe fn dispatch_array_iterator_method(
     )
 }
 
+/// The step of an iterator over an Array that has elements left, read and
+/// advanced in its own slots. `false`, with nothing written, leaves the step to
+/// the general advance.
+unsafe fn step_in_slots(
+    iter_obj: *mut ObjectHeader,
+    out: *mut crate::iter_result::IteratorStep,
+) -> bool {
+    let Some(slots) = crate::collection_iter_object::inline_iterator_slots(iter_obj, 3) else {
+        return false;
+    };
+    let backing = f64::from_bits(*slots);
+    let kind = f64::from_bits(*slots.add(2)) as i32;
+    if !matches!(kind, KIND_VALUES | KIND_KEYS | KIND_ENTRIES)
+        || !JSValue::from_bits(*slots).is_pointer()
+    {
+        return false;
+    }
+    let array = super::honest_word::array_arg_of_value(backing);
+    let idx = f64::from_bits(*slots.add(1)) as u32;
+    if idx >= crate::array::js_array_length(array) {
+        return false;
+    }
+    // GC_STORE_AUDIT(POINTER_FREE): the cursor, a Number over a Number.
+    *slots.add(1) = JSValue::number((idx + 1) as f64).bits();
+    // An element read may run a getter and collect: nothing read before it is
+    // used after.
+    let item = match kind {
+        KIND_KEYS => idx as f64,
+        KIND_VALUES => crate::array::js_array_get_f64(array, idx),
+        _ => make_pair_array(idx, crate::array::js_array_get_f64(array, idx)),
+    };
+    // GC_STORE_AUDIT(STACK): the native result sink is a caller-frame local.
+    (*out).value = item;
+    (*out).done = false;
+    true
+}
+
 /// Compiled consumers use the same advance with a native result sink.
 pub(crate) unsafe fn dispatch_array_iterator_step(
     iter_obj: *mut ObjectHeader,
     out: *mut crate::iter_result::IteratorStep,
 ) {
+    if step_in_slots(iter_obj, out) {
+        return;
+    }
     dispatch_array_iterator_method_inner(
         iter_obj,
         "next",

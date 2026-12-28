@@ -824,6 +824,18 @@ pub(crate) unsafe fn alloc_arguments_layout(
     )
 }
 
+/// [`perry_alloc_layout`] with inline room for one key after the layout's own.
+///
+/// # Safety
+/// As [`perry_alloc_layout`]. Can collect.
+pub(crate) unsafe fn alloc_layout_with_room(desc: *const PerryLayoutDesc) -> *mut ObjectHeader {
+    let Some(id) = layout_word_for_birth(desc) else {
+        eprintln!("Perry internal error: a roomy birth on an unregistered layout");
+        std::process::abort();
+    };
+    alloc_layout_object_sized(&*desc, LayoutWord(id), (*desc).slot_count as usize + 1)
+}
+
 /// Function births alone retain the ordinary inline floor. Keep their
 /// sizing and diagnostic work out of the shared class/literal allocator.
 /// `desc` is the registered layout admitted by function_family_birth.
