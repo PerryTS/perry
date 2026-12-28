@@ -96,6 +96,7 @@ mod fetch_userland_tests;
 mod number_local_root_tests;
 #[cfg(test)]
 mod param_cell_root_order_tests;
+pub(crate) mod param_registers;
 mod shared_class_method_bodies;
 pub use constructor_contracts::{ConstructorContracts, ResolvedConstructorContracts};
 mod ctor_arity;

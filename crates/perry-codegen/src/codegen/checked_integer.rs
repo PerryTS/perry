@@ -312,7 +312,8 @@ pub(super) fn emit(
     let params: Vec<_> = f
         .params
         .iter()
-        .map(|p| (I32, format!("%i{}", p.id)))
+        .enumerate()
+        .map(|(i, _)| (I32, format!("%i{i}")))
         .collect();
     let values = f
         .params

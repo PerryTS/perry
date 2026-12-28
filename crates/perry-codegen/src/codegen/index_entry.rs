@@ -18,6 +18,7 @@
 //!
 //! `PERRY_INDEX_RAW_I32=0` keeps the boxed-ABI clone body.
 
+use crate::codegen::param_registers::{boxed_params, param_register};
 use std::collections::HashSet;
 
 use perry_hir::Function;
@@ -35,11 +36,6 @@ pub(crate) fn raw_body_name(clone_name: &str) -> String {
     format!("{clone_name}$i32")
 }
 
-/// The LLVM name of a raw index parameter inside the raw body.
-pub(crate) fn raw_param_name(id: u32) -> String {
-    format!("%argi{id}")
-}
-
 /// Define `clone_name` as the boxed-ABI adapter of its raw body and return the
 /// raw body's name, which the caller then defines.
 pub(crate) fn emit_double_adapter(
@@ -51,9 +47,7 @@ pub(crate) fn emit_double_adapter(
     let body_name = raw_body_name(clone_name);
     let mut params: Vec<(LlvmType, String)> = Vec::with_capacity(method.params.len() + 1);
     params.push((DOUBLE, "%this_arg".to_string()));
-    for p in &method.params {
-        params.push((DOUBLE, format!("%arg{}", p.id)));
-    }
+    params.extend(boxed_params(method.params.len()));
     let wf = llmod.define_function(clone_name, DOUBLE, params);
     wf.linkage = "internal".to_string();
     wf.pre_statepoint_inline = true;
@@ -61,8 +55,8 @@ pub(crate) fn emit_double_adapter(
     let blk = wf.block_mut(0).unwrap();
     let mut call_args: Vec<(LlvmType, String)> = Vec::with_capacity(method.params.len() + 1);
     call_args.push((DOUBLE, "%this_arg".to_string()));
-    for p in &method.params {
-        let arg = format!("%arg{}", p.id);
+    for (position, p) in method.params.iter().enumerate() {
+        let arg = param_register(position);
         if raw_params.contains(&p.id) {
             let raw = super::typed_abi::emit_typed_i32_raw_assuming_guarded(blk, &arg);
             call_args.push((I32, raw));

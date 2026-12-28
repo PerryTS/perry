@@ -1,4 +1,5 @@
 use super::*;
+use crate::codegen::param_registers::{boxed_params, param_register};
 
 /// P2 (CWN 11-09): a typed function's boxed entry takes the attributes of
 /// the public symbol main emitted (`plan.sig_public`): the guarded
@@ -110,11 +111,7 @@ pub(super) fn emit_public_receiverless_forwarder(
     public_name: &str,
     receiver_body_name: &str,
 ) {
-    let params: Vec<(LlvmType, String)> = f
-        .params
-        .iter()
-        .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-        .collect();
+    let params: Vec<(LlvmType, String)> = boxed_params(f.params.len()).collect();
     let wf = llmod.define_function(public_name, DOUBLE, params.clone());
     wf.force_inline = true;
     let _ = wf.create_block("entry");
@@ -136,7 +133,7 @@ pub(super) fn emit_public_bundle_adapter(
     public_name: &str,
     counted_body: &str,
 ) {
-    let names: Vec<String> = f.params.iter().map(|p| format!("%arg{}", p.id)).collect();
+    let names: Vec<String> = (0..f.params.len()).map(param_register).collect();
     let params = names.iter().map(|n| (DOUBLE, n.clone())).collect();
     let wf = llmod.define_function(public_name, DOUBLE, params);
     wf.enable_shadow_frame(names.len() as u32);
