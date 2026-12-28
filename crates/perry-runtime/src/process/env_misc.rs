@@ -42,14 +42,15 @@ pub extern "C" fn js_process_unref(value: f64) -> f64 {
 
 /// The closure of a capture callback, or Node's `ERR_INVALID_ARG_TYPE`.
 fn uncaught_capture_callback(value: f64, expected: &str) -> *const ClosureHeader {
-    if !is_function_value(value) {
+    let callback = crate::os::os_process_emitter::listener_lookup_ptr(value.to_bits() as i64);
+    if callback.is_null() && !is_function_value(value) {
         let message = format!(
             "The \"fn\" argument must be of type {expected}. Received {}",
             crate::fs::validate::describe_received(value)
         );
         crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
     }
-    crate::os::os_process_emitter::listener_lookup_ptr(value.to_bits() as i64)
+    callback
 }
 
 #[unsafe(no_mangle)]
