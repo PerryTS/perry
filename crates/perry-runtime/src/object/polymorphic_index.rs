@@ -162,8 +162,8 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
         // path. Class refs must NOT be rejected as primitives: route them
         // through `js_dyn_index_get`, which has the dedicated class-ref arm
         // (static methods / CLASS_DYNAMIC_PROPS / ToString key). (#6945)
-        // A Boolean or BigInt reads its constructor's prototype there too;
-        // undefined and null answer `undefined`. Treating an
+        // A Number, Boolean or BigInt reads its constructor's prototype there
+        // too; undefined and null answer `undefined`. Treating an
         // INT32 *number* payload as a pointer would SIGSEGV (Next.js
         // app-page-turbo: 0xf000f indexed inside a class `get`); only a
         // *registered* class-id takes the class-ref arm.
@@ -193,18 +193,16 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
             }
             _ => {
                 let receiver = crate::JSValue::from_bits(obj_handle as u64);
-                if receiver.is_bool() || receiver.is_bigint() {
-                    return crate::value::js_dyn_index_get(f64::from_bits(receiver.bits()), idx);
+                if receiver.is_undefined() || receiver.is_null() {
+                    return f64::from_bits(crate::value::TAG_UNDEFINED);
                 }
-                return f64::from_bits(crate::value::TAG_UNDEFINED);
+                return crate::value::js_dyn_index_get(f64::from_bits(receiver.bits()), idx);
             }
         }
     } else if (obj_handle as u64) >> 48 != 0 {
-        // A Number: codegen hands a receiver that is no heap pointer over
-        // with its own bits (`classref_preserving_handle`), and a positive
-        // double has top bits below the NaN-box band. No heap address has
-        // them, so its low 48 bits are no object; a Number has no own index.
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
+        // A Number, whose top bits no heap address has: it has no own index,
+        // and inherits from `Number.prototype`.
+        return crate::value::js_dyn_index_get(f64::from_bits(obj_handle as u64), idx);
     } else {
         obj_handle as u64
     };
@@ -245,10 +243,12 @@ fn get_index_polymorphic_rest(obj_handle: i64, idx: f64) -> f64 {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     // Symbols share GC_TYPE_STRING storage for tracing, but they are primitive
-    // values, not String exotic objects. A numeric property access boxes the
-    // Symbol transiently and therefore observes no indexed property.
+    // values, not String exotic objects: an index is read off the prototype.
     if crate::symbol::is_registered_symbol(raw as usize) {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
+        return crate::value::js_dyn_index_get(
+            f64::from_bits(crate::value::POINTER_TAG | raw),
+            idx,
+        );
     }
     // #5525 fast path: cached typed-array kind lookup + inline load, ahead of
     // the thread-local `typed_array_get_numeric_index` registry dispatch.

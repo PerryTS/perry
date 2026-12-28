@@ -1566,10 +1566,7 @@ pub extern "C" fn js_console_trace(value: f64) {
                 let len = (*ptr).byte_len as usize;
                 let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
                 let bytes = std::slice::from_raw_parts(data, len);
-                match std::str::from_utf8(bytes) {
-                    Ok(s) => eprintln!("Trace: {}", s),
-                    Err(_) => eprintln!("Trace: [invalid utf8]"),
-                }
+                eprintln!("Trace: {}", crate::util_usv::printable_text(bytes));
             }
         }
     } else {

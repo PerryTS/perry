@@ -688,7 +688,7 @@ fn lower_accessor_prop(
         is_arrow: false,
         is_async: false,
         is_generator: false,
-        is_strict: ctx.current_strict,
+        is_strict: accessor_strict,
     };
     Ok(Some((accessor_key, closure)))
 }

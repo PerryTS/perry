@@ -562,16 +562,22 @@ pub(crate) fn exotic_put_value_set(
     let (addr, kind) = exotic_expando_kind_of_value(target)?;
     if unsafe { crate::symbol::js_is_symbol(property_key) } != 0 {
         return Some(unsafe {
-            crate::symbol::js_object_set_symbol_property(target, property_key, value)
+            crate::symbol::set_symbol_property_with_strictness(target, property_key, value, strict)
         });
     }
     let name = unsafe { super::metadata_key_to_string(property_key) }?;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let property_key = scope.root_nanbox_f64(property_key);
     Some(crate::typedarray_props::store_keeping_value(
         value,
         |live| {
             let ok = unsafe { exotic_set_property(addr, kind, &name, live(), receiver) };
             if !ok && strict != 0 {
-                crate::error::throw_immutable_write(0, &name);
+                crate::error::throw_refused_write(
+                    target.get_nanbox_f64(),
+                    property_key.get_nanbox_f64(),
+                );
             }
         },
     ))
