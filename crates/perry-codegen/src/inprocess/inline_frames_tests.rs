@@ -56,9 +56,15 @@ define double @caller(double %x) "perry-inline-carrier" {
   ret double %v
 }
 "#;
-    let (lines, after) = chains_for(ir, "coff_frame", "x86_64-pc-windows-msvc").unwrap();
+    // A target without the section keeps the call; with it, the chain is
+    // recorded as on ELF.
+    let (lines, after) = chains_for(ir, "bsd_frame", "x86_64-unknown-freebsd").unwrap();
     assert!(lines.is_empty(), "{lines}");
     assert!(after.contains("call double @body("), "{after}");
+    let (lines, after) = chains_for(ir, "coff_frame", "x86_64-pc-windows-msvc").unwrap();
+    let carried = super::section_applies("x86_64-pc-windows-msvc");
+    assert_eq!(lines.is_empty(), !carried, "{lines}");
+    assert_eq!(after.contains("call double @body("), !carried, "{after}");
     assert!(!chains_of(ir, "elf_frame").unwrap().0.is_empty());
 }
 
