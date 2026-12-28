@@ -82,23 +82,12 @@ pub(crate) fn derive(
         if m.stopped() {
             break;
         }
-        // Another unit's class: the facts its defining unit published; what
-        // this unit does beyond the contract is its census report (§11.3).
-        if let Some(f) = m.foreign.get(&tm) {
-            out.push(crate::TemplateFacts {
-                id: tm,
-                ..f.clone()
-            });
-            continue;
-        }
         let tf = template_facts(m, tm, &global, &objproto_hard);
         out.push(tf);
     }
     laps.lap("templates");
     let sites = site_facts(g, &out);
     laps.lap("sites");
-    let foreign = &g.m.foreign;
-    out.retain(|t| !foreign.contains_key(&t.id));
     (out, sites)
 }
 

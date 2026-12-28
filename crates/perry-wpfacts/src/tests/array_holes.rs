@@ -59,8 +59,6 @@ fn site(m: &mut Model) -> u32 {
         ctor_phase_of: None,
         birth: false,
         ctor_fn: None,
-        rooted: false,
-        deep: false,
         key_value: None,
         proto_named: false,
         assign: false,

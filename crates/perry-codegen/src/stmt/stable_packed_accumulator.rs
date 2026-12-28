@@ -15,12 +15,8 @@ use crate::expr::FnCtx;
 pub(super) fn packed_loop_numeric_accumulators_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_PACKED_LOOP_NUMERIC_ACCUMULATOR").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED
+        .get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_PACKED_LOOP_NUMERIC_ACCUMULATOR"))
 }
 
 /// Fail-closed walk: is `expr` numeric with every leaf provable numeric

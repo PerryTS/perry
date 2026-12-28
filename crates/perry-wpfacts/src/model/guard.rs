@@ -117,8 +117,6 @@ pub enum GuardOnceSabotage {
     /// `guardonce-test`: a pop takes the verdict of the first test it
     /// decides for every other test of the node.
     Test,
-    /// `guardonce-marker`: a delta that holds a marker is shared too.
-    Marker,
     /// `guardonce-attach-fired`: a guard whose edge the attach replay made
     /// inside a clause counts as fired.
     AttachFired,

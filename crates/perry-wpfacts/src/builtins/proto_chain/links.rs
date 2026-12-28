@@ -153,7 +153,6 @@ pub(crate) fn bound_root(m: &Model, t: Tok) -> Tok {
 pub(crate) fn chain_ns(m: &Model, t: Tok) -> Option<BuiltinNs> {
     match &m.toks[t as usize] {
         TokKind::Bound(b) => chain_ns(m, m.bound_root[*b as usize]),
-        TokKind::Obj(_, _) if m.virt_protos.contains_key(&t) => None,
         TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
             TmplKind::Arr { .. } => Some(BuiltinNs::Array),
             TmplKind::BObj {
