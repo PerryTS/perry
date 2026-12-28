@@ -457,6 +457,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 || crate::expr::index_get::proven_array::receiver_is_proven_array(ctx, object)
                 || is_array_expr(ctx, object)
                 || is_string_expr(ctx, object)
+                || crate::type_analysis::is_declared_string_element(ctx, object)
                 || match crate::type_analysis::static_type_of(ctx, object) {
                     // A `Function`-typed receiver is a closure, not a
                     // String/Array — its `.length` is the spec param

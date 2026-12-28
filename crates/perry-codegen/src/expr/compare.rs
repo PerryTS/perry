@@ -39,7 +39,7 @@ use crate::nanbox::POINTER_MASK_I64;
 use crate::rooting::with_operands_rooted;
 use crate::type_analysis::{
     expr_may_return_boxed_value_from_raw_f64_fallback, is_bigint_expr, is_bool_expr,
-    is_numeric_expr, is_string_expr,
+    is_declared_string_element, is_declared_string_expr, is_numeric_expr, is_string_expr,
 };
 use crate::types::{DOUBLE, I1, I8, I32, I64};
 
@@ -1319,6 +1319,9 @@ fn lower_short_heap_string_eq(
 /// a string annotation lies. Actual strings compare borrowed bytes without
 /// materializing inline operands into weakly interned heap headers.
 ///
+/// `may_be_nan` is for operands that are only declared strings: a NaN has
+/// identical bits and is not equal to itself.
+///
 /// Returns an `i32` that is 1 iff the operands are `===`.
 fn lower_string_strict_eq_inline(
     ctx: &mut FnCtx<'_>,
@@ -1326,6 +1329,7 @@ fn lower_string_strict_eq_inline(
     r: &str,
     legacy_unified: bool,
     inline_short_heap: bool,
+    may_be_nan: bool,
 ) -> String {
     let l_bits = ctx.block().bitcast_double_to_i64(l);
     let r_bits = ctx.block().bitcast_double_to_i64(r);
@@ -1346,7 +1350,18 @@ fn lower_string_strict_eq_inline(
     let merge_l = ctx.block_label(merge_idx);
 
     let ident = ctx.block().icmp_eq(I64, &l_bits, &r_bits);
-    ctx.block().cond_br(&ident, &true_l, &tag_l);
+    if may_be_nan {
+        let same_idx = ctx.new_block("streq.same");
+        let same_l = ctx.block_label(same_idx);
+        ctx.block().cond_br(&ident, &same_l, &tag_l);
+        ctx.current_block = same_idx;
+        let top = ctx.block().lshr(I64, &l_bits, "48");
+        let unsigned = ctx.block().and(I64, &top, "32767");
+        let nan = ctx.block().icmp_eq(I64, &unsigned, "32760"); // 0x7FF8
+        ctx.block().cond_br(&nan, &false_l, &true_l);
+    } else {
+        ctx.block().cond_br(&ident, &true_l, &tag_l);
+    }
 
     ctx.current_block = tag_idx;
     let l_tag = ctx.block().lshr(I64, &l_bits, "48");
@@ -1946,6 +1961,32 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                     );
                     return Ok(blk.bitcast_i64_to_double(&tagged));
                 }
+                let left_element = is_declared_string_element(ctx, left);
+                let right_element = is_declared_string_element(ctx, right);
+                if matches!(op, CompareOp::Eq | CompareOp::Ne)
+                    && (left_element || right_element)
+                    && (left_element || is_declared_string_expr(ctx, left))
+                    && (right_element || is_declared_string_expr(ctx, right))
+                {
+                    // Any pair that is not two strings is compared by
+                    // `js_jsvalue_equals`.
+                    let equal = lower_string_strict_eq_inline(ctx, &l, &r, false, true, true);
+                    let blk = ctx.block();
+                    let equal = blk.icmp_ne(I32, &equal, "0");
+                    let result = if matches!(op, CompareOp::Ne) {
+                        blk.xor(I1, &equal, "true")
+                    } else {
+                        equal
+                    };
+                    let tagged = blk.select(
+                        I1,
+                        &result,
+                        I64,
+                        crate::nanbox::TAG_TRUE_I64,
+                        crate::nanbox::TAG_FALSE_I64,
+                    );
+                    return Ok(blk.bitcast_i64_to_double(&tagged));
+                }
                 // "One side is statically string, other is unknown"
                 // fallback: `c === Color.Red` where Color is a const
                 // object. Neither js_eq (bit-compare, wrong for string
@@ -2014,7 +2055,7 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                     // only `js_string_equals`. The boxed arm is byte-for-byte
                     // the old helper composition, so a lying annotation keeps
                     // its existing behaviour.
-                    let i32_eq = lower_string_strict_eq_inline(ctx, &l, &r, true, false);
+                    let i32_eq = lower_string_strict_eq_inline(ctx, &l, &r, true, false, false);
                     let blk = ctx.block();
                     let bit = blk.icmp_ne(I32, &i32_eq, "0");
                     let bit_final = if matches!(op, CompareOp::Ne | CompareOp::LooseNe) {
@@ -2108,7 +2149,7 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                         CompareOp::Eq | CompareOp::LooseEq | CompareOp::Ne | CompareOp::LooseNe
                     )
                 {
-                    let i32_eq = lower_string_strict_eq_inline(ctx, &l, &r, false, true);
+                    let i32_eq = lower_string_strict_eq_inline(ctx, &l, &r, false, true, false);
                     let blk = ctx.block();
                     let bit = blk.icmp_ne(I32, &i32_eq, "0");
                     let bit_final = if matches!(op, CompareOp::Ne | CompareOp::LooseNe) {
@@ -2139,7 +2180,7 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                     // SSO x SSO are answered inline, which is what keeps a pair of
                     // short runtime strings (`charAt`, `substring`) from
                     // materializing two throwaway heap copies per comparison.
-                    let i32_eq = lower_string_strict_eq_inline(ctx, &l, &r, true, true);
+                    let i32_eq = lower_string_strict_eq_inline(ctx, &l, &r, true, true, false);
                     let blk = ctx.block();
                     let bit = blk.icmp_ne(I32, &i32_eq, "0");
                     let bit_final = if matches!(op, CompareOp::Ne | CompareOp::LooseNe) {

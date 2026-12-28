@@ -1,0 +1,1 @@
+Fixed: `table[names[i]]` and `delete table[names[i]]` no longer crash when the element of the `string[]` holds an object. Every use of such an element, and of a character `text[i]`, looks at the value instead of the declared type.

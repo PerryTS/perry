@@ -5,7 +5,9 @@ use perry_hir::Expr;
 
 use super::nanbox_inline::GROWING_STRING_BIT;
 use crate::nanbox::POINTER_MASK_I64;
-use crate::type_analysis::{is_array_expr, is_string_expr, string_value_is_runtime_guaranteed};
+use crate::type_analysis::{
+    is_array_expr, is_declared_string_element, is_string_expr, string_value_is_runtime_guaranteed,
+};
 use crate::types::{DOUBLE, I1, I32, I64};
 
 use super::{FnCtx, lower_expr, static_string_lowering_enabled};
@@ -18,7 +20,7 @@ use super::{FnCtx, lower_expr, static_string_lowering_enabled};
 /// removes both the second tag branch and the runtime helper from the clone.
 pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<Option<String>> {
     if !static_string_lowering_enabled()
-        || !is_string_expr(ctx, object)
+        || !(is_string_expr(ctx, object) || is_declared_string_element(ctx, object))
         || is_array_expr(ctx, object)
     {
         return Ok(None);

@@ -27,7 +27,9 @@ use crate::native_value::{
     BoundsState, BufferAccessMode, LoweredValue, MaterializationReason, NativeRep, SemanticKind,
 };
 use crate::rooting;
-use crate::type_analysis::{is_array_expr, is_numeric_expr, is_string_expr, receiver_class_name};
+use crate::type_analysis::{
+    is_array_expr, is_declared_string_element, is_numeric_expr, is_string_expr, receiver_class_name,
+};
 use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 use super::{
@@ -769,6 +771,7 @@ pub(crate) fn lower_unknown_local_index_get_for_number_context(
         index.as_ref(),
         Expr::String(_) | Expr::WtfString(_) | Expr::SymbolFor(_) | Expr::WellKnownSymbol(_)
     ) || is_string_expr(ctx, index)
+        || is_declared_string_element(ctx, index)
         || super::compare::is_proven_symbol_expr(ctx, index);
     if index_is_static_string_or_symbol {
         return Ok(None);
@@ -1517,6 +1520,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     | Expr::SymbolFor(_)
                     | Expr::WellKnownSymbol(_)
             ) || is_string_expr(ctx, index)
+                || is_declared_string_element(ctx, index)
                 || super::compare::is_proven_symbol_expr(ctx, index);
             // #7854 recovered a receiver's declared array type for a LOCAL
             // (`const names = e.names`), never for the read used directly as a
@@ -1877,7 +1881,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     handle_read,
                 ));
             }
-            if is_string_expr(ctx, index) {
+            let claimed_key = is_declared_string_element(ctx, index);
+            if claimed_key || is_string_expr(ctx, index) {
                 // Dynamic string key: pass the key VALUE. It may be an SSO
                 // value (e.g. from JSON.parse, .slice, or any
                 // short-string-producing op); the by-key entry's generic
@@ -1931,7 +1936,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     // (`perry_probe_get_keyed`, a GC leaf); only a decline
                     // takes the complete keyed read.
                     Ok(symbol_ic::emit_keyed_probe(ctx, obj_box, key_box, |ctx| {
-                        symbol_ic::keyed_slow(ctx, obj_box, key_box, &site_id, false)
+                        symbol_ic::keyed_slow(ctx, obj_box, key_box, &site_id, claimed_key)
                     }))
                 });
             }

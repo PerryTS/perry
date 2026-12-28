@@ -679,6 +679,20 @@ pub(crate) fn string_proof_is_declared_only(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     is_definitely_string_expr(ctx, e) && !string_value_is_runtime_guaranteed(ctx, e)
 }
 
+/// `list[i]` with `list` declared a `string[]` or a `string`. Nothing checks a
+/// store into the array, and either read is `undefined` past the end, so a
+/// lowering that uses this tests the tag of the value.
+pub(crate) fn is_declared_string_element(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    let (Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. }) = e else {
+        return false;
+    };
+    match static_type_of(ctx, object) {
+        Some(HirType::String) => true,
+        Some(HirType::Array(element)) => matches!(*element, HirType::String),
+        _ => false,
+    }
+}
+
 /// Resolve the declared type of `<object>.<field>` when `object` is a
 /// known user class or interface that declares (or inherits) a field
 /// named `field`. Returns `None` when the receiver isn't a tracked
@@ -710,19 +724,6 @@ pub(crate) fn is_string_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                             .iter()
                             .all(|m| is_string(m) || matches!(m, HirType::Null | HirType::Void))
                 }
-                _ => false,
-            }
-        }
-        // arr[i] where arr is Array<string> → element is a string.
-        // Lets `this.parts[i].length` use the string fast path inline
-        // without needing an intermediate let binding. Also str[i] on
-        // a string-typed receiver returns a single-character string,
-        // so the tokenizer pattern `input[pos] >= "0"` routes through
-        // string comparison.
-        Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } => {
-            match static_type_of(ctx, object) {
-                Some(HirType::Array(elem)) if matches!(*elem, HirType::String) => true,
-                Some(HirType::String) => true,
                 _ => false,
             }
         }
