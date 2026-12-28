@@ -1660,7 +1660,7 @@ crate::perry_thread_local! {
 }
 
 #[cfg(test)]
-std::thread_local! {
+thread_local! {
     /// Tests: the identity (non-zero) whose next birth unwinds out of
     /// `birth_family` before anything is published.
     pub(super) static UNWIND_IN_BIRTH_FOR_TEST: std::cell::Cell<u8> =

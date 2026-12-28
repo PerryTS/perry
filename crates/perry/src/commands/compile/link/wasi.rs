@@ -346,6 +346,39 @@ pub(crate) fn archive_library(
     Ok(())
 }
 
+/// Link a proven tiny program's one object, which defines `_start`, into a
+/// Preview 1 core module: no runtime archive and no libc.
+pub(crate) fn link_tiny(object: &Path, output: &Path, verbose: u8) -> Result<()> {
+    let sdk = find_wasi_sdk();
+    let (linker, linker_arg) = wasm_ld(sdk.as_deref())?;
+    let mut command = Command::new(&linker);
+    command
+        .args(linker_arg)
+        .args(["-m", "wasm32", "--fatal-warnings"]);
+    if std::env::var_os("PERRY_KEEP_SYMBOLS").is_none() {
+        command.arg("--strip-all");
+    }
+    command
+        .arg(object)
+        .args(super::link_pad_args())
+        .args(wasm_ld_extra_args(super::extra_link_args()))
+        .arg("-o")
+        .arg(output);
+    if verbose > 0 {
+        eprintln!("  tiny link: {command:?}");
+    }
+    let linked = command
+        .output()
+        .with_context(|| format!("running {}", linker.display()))?;
+    if !linked.status.success() {
+        bail!(
+            "tiny-program link failed:\n{}",
+            String::from_utf8_lossy(&linked.stderr).trim_end()
+        );
+    }
+    Ok(())
+}
+
 /// Link `objects` into the WASI command component (P2) or core module (P1) at
 /// `output`.
 pub(crate) fn link_wasi(

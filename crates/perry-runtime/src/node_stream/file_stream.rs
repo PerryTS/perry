@@ -8,6 +8,7 @@ pub(crate) fn file_stream_id(stream: f64) -> Option<usize> {
 }
 
 pub(crate) fn set_file_stream_id(stream: f64, id: usize) {
+    crate::stream_hooks::install_file_stream();
     set_hidden_value(stream, Slot::FileStreamId, id as f64);
 }
 

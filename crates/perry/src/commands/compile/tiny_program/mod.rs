@@ -4,6 +4,7 @@ mod analysis;
 mod emit;
 
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -11,16 +12,33 @@ use anyhow::{Context, Result, bail};
 use super::{CompilationContext, CompileArgs, CompileResult, JavaScriptPlatform};
 use crate::OutputFormat;
 
+/// What turns the proven program into an executable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Backend {
+    /// The host C compiler, with `output.c` writing to possibly asynchronous
+    /// descriptors.
+    HostC,
+    /// `wasm-ld` alone: the module calls the host's `fd_write` itself.
+    #[cfg(feature = "target-wasi")]
+    WasiP1,
+}
+
+/// `web_page`: the module is one file of a `--target web` directory, whose
+/// driver reports the result.
 pub(super) fn try_compile(
     args: &CompileArgs,
     ctx: &CompilationContext,
+    web_page: bool,
     format: OutputFormat,
     verbose: u8,
 ) -> Result<Option<CompileResult>> {
-    if let Err(reason) = build_eligibility(args, ctx, |name| std::env::var_os(name).is_some()) {
-        explain_fallback(reason, format, verbose);
-        return Ok(None);
-    }
+    let backend = match build_eligibility(args, ctx, |name| std::env::var_os(name).is_some()) {
+        Ok(backend) => backend,
+        Err(reason) => {
+            explain_fallback(reason, format, verbose);
+            return Ok(None);
+        }
+    };
     // Reparse the ORIGINAL source, never HIR or a folded/reachable-only body.
     // Normal collection/preflight has already validated configuration and the
     // graph. A full syntax allowlist prevents dead functions/imports/effects
@@ -34,7 +52,11 @@ pub(super) fn try_compile(
         }
     };
     let reach_report = super::reach_report::start(ctx, false)?;
-    let ir = emit::llvm_ir(&proof);
+    let ir = match backend {
+        Backend::HostC => emit::llvm_ir(&proof),
+        #[cfg(feature = "target-wasi")]
+        Backend::WasiP1 => emit::wasi_ir(&proof),
+    };
     if let Some(report) = &reach_report {
         report.census.capture_tiny_ir(&ir)?;
         report.check()?;
@@ -63,88 +85,32 @@ pub(super) fn try_compile(
     } else {
         std::env::current_dir()?.join(&output)
     };
-    // The host C compiler supplies the platform's stat/poll/errno ABI. This
-    // source is embedded in the compiler, so an npm install needs no checkout.
     let helper_path = staging.path().join("tiny-output.o");
-    if !proof.outputs().is_empty() {
-        let helper_source = staging.path().join("tiny-output.c");
-        fs::write(&helper_source, include_str!("output.c"))?;
-        let mut cc = Command::new("cc");
-        if cfg!(target_os = "macos") {
-            cc.args([
-                "-arch",
-                if cfg!(target_arch = "aarch64") {
-                    "arm64"
-                } else {
-                    "x86_64"
-                },
-            ]);
-        }
-        cc.args(["-std=c11", "-O2", "-c"])
-            .arg(&helper_source)
-            .arg("-o")
-            .arg(&helper_path);
-        if args.target.as_deref() == Some("macos") {
-            cc.arg("-mmacosx-version-min=15.0");
-        }
-        let built = cc
-            .output()
-            .context("compiling tiny console output helper")?;
-        if !built.status.success() {
-            bail!(
-                "tiny output helper failed: {}",
-                String::from_utf8_lossy(&built.stderr)
-            );
-        }
-    }
     super::run_lock_verify_for_compile(ctx, args.target.as_deref())?;
-    let mut command = Command::new("cc");
-    if cfg!(target_os = "macos") {
-        command.args([
-            "-arch",
-            if cfg!(target_arch = "aarch64") {
-                "arm64"
-            } else {
-                "x86_64"
-            },
-        ]);
-    }
-    if !proof.outputs().is_empty() {
-        command.arg(&helper_path);
-    }
-    if args.target.as_deref() == Some("macos") {
-        command.arg("-mmacosx-version-min=15.0");
-    }
-    command.arg(&object_path);
-    command.args(super::link::link_pad_args());
-    command.arg("-o").arg(&absolute_output);
-    if cfg!(target_os = "macos") {
-        command.arg("-Wl,-dead_strip");
-    } else {
-        command.arg("-Wl,--gc-sections");
-    }
-    command.args(super::link::extra_link_args());
-    if verbose > 0 && matches!(format, OutputFormat::Text) {
+    let announce = verbose > 0 && matches!(format, OutputFormat::Text);
+    if announce {
         println!(
             "  using proven tiny program: {} constant output calls; no managed runtime",
             proof.outputs().len()
         );
-        println!("  tiny link: {command:?}");
     }
-    let linked = command
-        .output()
-        .context("linking tiny program with the host C toolchain")?;
-    if !linked.status.success() {
-        bail!(
-            "tiny-program link failed:\n{}{}",
-            String::from_utf8_lossy(&linked.stdout),
-            String::from_utf8_lossy(&linked.stderr)
-        );
+    let has_helper = backend == Backend::HostC && !proof.outputs().is_empty();
+    match backend {
+        Backend::HostC => link_host(
+            args,
+            has_helper,
+            &helper_path,
+            &object_path,
+            &absolute_output,
+            announce,
+        )?,
+        #[cfg(feature = "target-wasi")]
+        Backend::WasiP1 => super::link::wasi::link_tiny(&object_path, &absolute_output, verbose)?,
     }
     if args.keep_intermediates {
         fs::copy(&object_path, output.with_extension("tiny.o"))?;
         fs::write(output.with_extension("tiny.ll"), &ir)?;
-        if !proof.outputs().is_empty() {
+        if has_helper {
             fs::copy(&helper_path, output.with_extension("tiny-output.o"))?;
             fs::write(
                 output.with_extension("tiny-output.c"),
@@ -158,23 +124,26 @@ pub(super) fn try_compile(
     if let Err(e) = super::source_need::tiny(&output) {
         eprintln!("[source-need] warning: {e:#}");
     }
-    super::post_link::strip_final_binary(
-        ctx,
-        &output,
-        args.target.as_deref(),
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-    )?;
+    // `wasm-ld` strips; the host's `strip` does not read a module.
+    if backend == Backend::HostC {
+        super::post_link::strip_final_binary(
+            ctx,
+            &output,
+            args.target.as_deref(),
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+        )?;
+    }
     if matches!(format, OutputFormat::Text) {
         println!("Wrote executable: {}", output.display());
     }
     super::post_link::print_binary_size(format, &output);
     super::size_report::emit_size_report(format, &output, args.report_size);
-    if matches!(format, OutputFormat::Json) {
+    if matches!(format, OutputFormat::Json) && !web_page {
         println!(
             "{}",
             serde_json::json!({
@@ -202,6 +171,89 @@ pub(super) fn try_compile(
     }))
 }
 
+fn link_host(
+    args: &CompileArgs,
+    has_output: bool,
+    helper_path: &Path,
+    object_path: &Path,
+    absolute_output: &Path,
+    announce: bool,
+) -> Result<()> {
+    // The host C compiler supplies the platform's stat/poll/errno ABI. This
+    // source is embedded in the compiler, so an npm install needs no checkout.
+    if has_output {
+        let helper_source = helper_path.with_extension("c");
+        fs::write(&helper_source, include_str!("output.c"))?;
+        let mut cc = Command::new("cc");
+        if cfg!(target_os = "macos") {
+            cc.args([
+                "-arch",
+                if cfg!(target_arch = "aarch64") {
+                    "arm64"
+                } else {
+                    "x86_64"
+                },
+            ]);
+        }
+        cc.args(["-std=c11", "-O2", "-c"])
+            .arg(&helper_source)
+            .arg("-o")
+            .arg(helper_path);
+        if args.target.as_deref() == Some("macos") {
+            cc.arg("-mmacosx-version-min=15.0");
+        }
+        let built = cc
+            .output()
+            .context("compiling tiny console output helper")?;
+        if !built.status.success() {
+            bail!(
+                "tiny output helper failed: {}",
+                String::from_utf8_lossy(&built.stderr)
+            );
+        }
+    }
+    let mut command = Command::new("cc");
+    if cfg!(target_os = "macos") {
+        command.args([
+            "-arch",
+            if cfg!(target_arch = "aarch64") {
+                "arm64"
+            } else {
+                "x86_64"
+            },
+        ]);
+    }
+    if has_output {
+        command.arg(helper_path);
+    }
+    if args.target.as_deref() == Some("macos") {
+        command.arg("-mmacosx-version-min=15.0");
+    }
+    command.arg(object_path);
+    command.args(super::link::link_pad_args());
+    command.arg("-o").arg(absolute_output);
+    if cfg!(target_os = "macos") {
+        command.arg("-Wl,-dead_strip");
+    } else {
+        command.arg("-Wl,--gc-sections");
+    }
+    command.args(super::link::extra_link_args());
+    if announce {
+        println!("  tiny link: {command:?}");
+    }
+    let linked = command
+        .output()
+        .context("linking tiny program with the host C toolchain")?;
+    if !linked.status.success() {
+        bail!(
+            "tiny-program link failed:\n{}{}",
+            String::from_utf8_lossy(&linked.stdout),
+            String::from_utf8_lossy(&linked.stderr)
+        );
+    }
+    Ok(())
+}
+
 fn explain_fallback(reason: &str, format: OutputFormat, verbose: u8) {
     if verbose > 0 && matches!(format, OutputFormat::Text) {
         println!("  tiny program fallback: {reason}");
@@ -212,7 +264,7 @@ fn build_eligibility(
     args: &CompileArgs,
     ctx: &CompilationContext,
     has_env: impl Fn(&str) -> bool,
-) -> Result<(), &'static str> {
+) -> Result<Backend, &'static str> {
     let native_target = args.target.as_deref().is_none_or(|target| {
         target == "native"
             || (cfg!(all(target_os = "macos", target_arch = "aarch64")) && target == "macos")
@@ -220,16 +272,25 @@ fn build_eligibility(
             || (cfg!(all(target_os = "linux", target_arch = "aarch64"))
                 && target == "linux-aarch64")
     });
-    if !cfg!(all(
+    let native_host = cfg!(all(
         target_pointer_width = "64",
         any(target_arch = "x86_64", target_arch = "aarch64"),
         any(target_os = "macos", target_os = "linux")
-    )) || !native_target
-        || args.libc.is_some()
+    ));
+    let backend = match args.target.as_deref() {
+        // The module is the same on every compiler host.
+        #[cfg(feature = "target-wasi")]
+        Some("wasip1") => Some(Backend::WasiP1),
+        _ => (native_host && native_target).then_some(Backend::HostC),
+    };
+    let Some(backend) = backend else {
+        return Err("requires a native Linux/macOS or WASI preview 1 target");
+    };
+    if args.libc.is_some()
         || args.output_type != "executable"
         || args.platform != JavaScriptPlatform::Node
     {
-        return Err("requires a native Linux/macOS standalone Node-compatible executable");
+        return Err("requires a standalone Node-compatible executable");
     }
     // Honor the existing general optimization opt-out; there is no new flag
     // or environment switch to enable this specialization.
@@ -308,7 +369,7 @@ fn build_eligibility(
             return Err("compiler instrumentation requires the normal pipeline");
         }
     }
-    Ok(())
+    Ok(backend)
 }
 
 #[cfg(test)]
@@ -346,6 +407,20 @@ mod tests {
         // Extra link inputs reach the tiny link like every other final link;
         // they must not switch the program to the normal pipeline.
         assert!(build_eligibility(&args, &ctx, |name| name == "PERRY_EXTRA_LINK_ARGS").is_ok());
+    }
+
+    #[test]
+    #[cfg(feature = "target-wasi")]
+    fn a_preview_1_module_is_tiny_on_every_host_and_a_component_is_not() {
+        let (mut args, ctx) = defaults();
+        args.target = Some("wasip1".into());
+        assert_eq!(
+            build_eligibility(&args, &ctx, |_| false),
+            Ok(Backend::WasiP1)
+        );
+        assert!(build_eligibility(&args, &ctx, |name| name == "PERRY_NO_AUTO_OPTIMIZE").is_err());
+        args.target = Some("wasi".into());
+        assert!(build_eligibility(&args, &ctx, |_| false).is_err());
     }
 
     #[test]

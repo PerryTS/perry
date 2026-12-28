@@ -1028,7 +1028,7 @@ extern "C" fn module_loader_next_load(
 }
 
 fn module_loader_callback(
-    slot: &'static std::thread::LocalKey<Cell<*const crate::closure::ClosureHeader>>,
+    slot: &'static crate::tls_hot::LocalKey<Cell<*const crate::closure::ClosureHeader>>,
     name: &str,
     func: *const crate::closure::JsFunctionInfo,
 ) -> f64 {

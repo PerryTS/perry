@@ -116,11 +116,11 @@ pub(super) fn throw_reduce_empty() -> ! {
 pub(super) fn arraylike_collection_foreach(recv: f64, cb: f64, this_arg: f64) -> bool {
     let bits = recv.to_bits();
     if let Some(set) = crate::set::set_ptr_from_receiver_bits(bits) {
-        crate::set::js_set_foreach(set, cb, this_arg);
+        crate::collection_hook_slots::js_set_foreach(set, cb, this_arg);
         return true;
     }
     if let Some(map) = crate::map::map_ptr_from_receiver_bits(bits) {
-        crate::map::js_map_foreach(map, cb, this_arg);
+        crate::collection_hook_slots::js_map_foreach(map, cb, this_arg);
         return true;
     }
     false

@@ -257,6 +257,7 @@ pub fn js_date_utc(args_ptr: *const f64, argc: i32) -> f64 {
 }
 pub(crate) fn install() {
     crate::perry_install_once!({
+        crate::object::global_this::member_slots::install_date();
         ALLOC_DATE_CELL.set(crate::date::alloc_date_cell);
         DATE_CELL_PROTOTYPE.set(crate::date::date_cell_prototype);
         JS_DATE_APPLY_SETTER.set(crate::date::js_date_apply_setter);

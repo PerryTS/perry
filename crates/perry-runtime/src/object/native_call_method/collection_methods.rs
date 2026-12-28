@@ -101,13 +101,18 @@ pub(super) unsafe fn call_undeclared_member(
     )
 }
 
-/// perry installs collection dispatch unless the program names no collection
+/// perry installs collection dispatch and the constructors unless the program names no collection
 /// (`optimized_libs::features`).
 static DISPATCH: Hook<Dispatch> = Hook::empty();
 
 pub(crate) fn install() {
     crate::perry_install_once!({
         DISPATCH.set(dispatch_map_set_installed);
+        crate::collection_hook_slots::install_constructors(
+            crate::object::class_registry::construct_collection,
+            crate::object::collection_proto_thunks::install_collection_proto_methods,
+            crate::object::global_this::install_map_statics,
+        );
     });
 }
 

@@ -87,7 +87,7 @@ impl GcSuppressScope {
 /// collected as the window closed".
 #[cfg(test)]
 pub(crate) mod window_exit_probe {
-    std::thread_local! {
+    thread_local! {
         pub(crate) static COLLECTIONS_AT_WINDOW_EXIT: std::cell::Cell<Option<u64>> =
             const { std::cell::Cell::new(None) };
         /// The collection count when the current outermost window opened.

@@ -3,7 +3,9 @@
 
 Compiles a hello-world and docs/examples/ui/counter.ts, gzips every file of
 each output directory and compares the sum with
-benchmarks/web_runtime_size_budget/budget.json.
+benchmarks/web_runtime_size_budget/budget.json. The hello-world is compiled
+twice: "tiny" as a user gets it, with no runtime, and "hello" with
+`--no-auto-optimize`, the smallest program that links the runtime.
 
   --check       fail when a bundle exceeds its budget by more than the
                 tolerance (default)
@@ -31,10 +33,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HERE = ROOT / "benchmarks" / "web_runtime_size_budget"
 BUDGET = HERE / "budget.json"
+# The bundle that links no runtime.
+TINY = "tiny"
 # name -> (source, the line `node perry-host.js` must print, or None for a
 # program that needs a DOM; tests/web-runtime runs that one in browsers).
 FIXTURES = {
     "hello": (HERE / "hello.ts", "hello, world\n"),
+    TINY: (HERE / "hello.ts", "hello, world\n"),
     "counter": (ROOT / "docs" / "examples" / "ui" / "counter.ts", None),
     # A keyed ForEach links perry-ui; a program that uses no http, net or worker feature must not
     # extract perry-stdlib or an ext crate through it.
@@ -42,6 +47,8 @@ FIXTURES = {
 }
 # A bundle that lost its runtime is small too; these floors reject it.
 MIN_BYTES = {"index.html": 100, "perry-host.js": 1_000, "wasm": 200_000}
+# And a tiny module above this has linked one.
+MAX_TINY_WASM = 4_096
 TOOL_PATH = "/usr/bin:/bin"
 
 
@@ -51,14 +58,18 @@ class GateError(Exception):
 
 def bundle_size(out: Path, stem: str) -> int:
     """Gzip bytes of the bundle in `out`, after proving it is a real one."""
-    for name, floor in ((f"{stem}.wasm", MIN_BYTES["wasm"]),
+    wasm_floor = 0 if stem == TINY else MIN_BYTES["wasm"]
+    for name, floor in ((f"{stem}.wasm", wasm_floor),
                         ("perry-host.js", MIN_BYTES["perry-host.js"]),
                         ("index.html", MIN_BYTES["index.html"])):
         path = out / name
         if not path.is_file() or path.stat().st_size < floor:
             raise GateError(f"{stem}: {name} is missing or under {floor:,} bytes")
-    if not (out / f"{stem}.wasm").read_bytes().startswith(b"\0asm"):
+    module = (out / f"{stem}.wasm").read_bytes()
+    if not module.startswith(b"\0asm"):
         raise GateError(f"{stem}: {stem}.wasm is not a WebAssembly module")
+    if stem == TINY and len(module) > MAX_TINY_WASM:
+        raise GateError(f"{stem}: {len(module):,} bytes of wasm: a constant program linked the runtime")
     return sum(len(gzip.compress(path.read_bytes(), 9, mtime=0))
                for path in sorted(out.rglob("*")) if path.is_file())
 
@@ -102,8 +113,10 @@ def measure(perry: str, name: str, source: Path, expected, work: Path) -> int:
     env = {k: v for k, v in os.environ.items()
            if k not in ("PERRY_KEEP_SYMBOLS", "PERRY_DEBUG_SYMBOLS")}
     env["PATH"] = TOOL_PATH
+    # A constant program links no runtime unless this flag asks for one.
+    runtime = ["--no-auto-optimize"] if name == "hello" else []
     compiled = run(
-        name, [perry, "compile", copy.name, "--target", "web", "-o", name, "--no-cache"],
+        name, [perry, "compile", copy.name, "--target", "web", "-o", name, "--no-cache", *runtime],
         300, cwd=work, env=env)
     if compiled.returncode != 0:
         raise GateError(f"{name}: compile failed\n{compiled.stdout[-3000:]}{compiled.stderr[-3000:]}")
@@ -148,6 +161,15 @@ def self_test() -> int:
             else:
                 raise AssertionError(f"accepted a broken {name}")
             (out / name).write_bytes(good[name])
+        (out / f"{TINY}.wasm").write_bytes(good["x.wasm"])
+        try:
+            bundle_size(out, TINY)
+        except GateError as error:
+            assert "linked the runtime" in str(error), error
+        else:
+            raise AssertionError("accepted a tiny bundle with a runtime")
+        (out / f"{TINY}.wasm").write_bytes(b"\0asm")
+        assert bundle_size(out, TINY) > 0
     print("web_runtime_size_budget self-test: ok")
     return 0
 

@@ -1802,7 +1802,7 @@ pub(crate) use ephemeron::weak_collection_store_barrier;
 /// Run before a fixture allocates JS objects or enters a destructive GC window.
 #[doc(hidden)]
 pub fn initialize_runtime_fixture() {
-    std::thread_local! {
+    thread_local! {
         static FIXTURE_BORN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
     // Idempotent per thread, like gc_init: the birth allocates, and a test

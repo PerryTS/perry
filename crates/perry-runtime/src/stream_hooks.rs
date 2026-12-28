@@ -65,6 +65,19 @@ pub(crate) fn ensure_lazy_stream(value: f64) -> f64 {
     ENSURE_LAZY_STREAM.get().map_or_else(|| value, |f| f(value))
 }
 
+static ADOPT_FILE_STREAM_OVERRIDES: Hook<fn(f64)> = Hook::empty();
+/// Takes the hooks a subclass of a `node:fs` stream defines. No file stream
+/// exists before [`install_file_stream`], so an empty slot has nothing to adopt.
+pub(crate) fn adopt_file_stream_overrides(stream: f64) {
+    if let Some(adopt) = ADOPT_FILE_STREAM_OVERRIDES.get() {
+        adopt(stream);
+    }
+}
+/// Called where a stream becomes a file stream.
+pub(crate) fn install_file_stream() {
+    ADOPT_FILE_STREAM_OVERRIDES.set(crate::node_stream::adopt_file_stream_overrides);
+}
+
 /// Emitter construction owns only emitter initialization. Stream probes are
 /// installed by stream births, whose layouts make those probes meaningful.
 pub(crate) fn install_emitter() {

@@ -1424,6 +1424,7 @@ fn eval_class_heritage(ctx: &Ctx, heritage: &ast::Expr, env_idx: usize) -> usize
 /// The default derived constructor, `constructor(...args) { super(...args); }`.
 /// It captures nothing: the parent is its own `[[Prototype]]` when it runs.
 fn alloc_derived_default_ctor() -> f64 {
+    crate::dyn_eval_hooks::install_derived_default();
     let closure = crate::closure::js_closure_alloc(
         crate::fn_info!(unwind_in_tests derived_default_ctor_thunk, 1; with_rest(0)),
         0,

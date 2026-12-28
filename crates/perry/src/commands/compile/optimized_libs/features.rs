@@ -631,6 +631,9 @@ pub(crate) fn auto_optimized_cross_features(
     if ctx.uses_collections || ctx.uses_computed_member_keys || values_from_outside(ctx) {
         cross_features.push("perry-runtime/collection-dispatch".to_string());
     }
+    if ctx.uses_object_statics || ctx.uses_computed_member_keys || values_from_outside(ctx) {
+        cross_features.push("perry-runtime/object-statics".to_string());
+    }
     // Only the closed-DOM proof rules out every read of a global.
     if !ctx.web_dom_is_closed {
         cross_features.push("perry-runtime/native-globals".to_string());
