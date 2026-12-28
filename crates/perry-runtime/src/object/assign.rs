@@ -247,7 +247,7 @@ enum PositionalPlan {
 ///
 /// # Safety
 /// `source` is any live value. Allocates nothing.
-pub(super) unsafe fn plain_property_bag(source: f64) -> Option<f64> {
+unsafe fn plain_property_bag(source: f64) -> Option<f64> {
     let (addr, kind) = super::exotic_expando::exotic_expando_kind_of_value(source)?;
     let bag = super::exotic_expando::property_bag(addr);
     (!bag.is_null()

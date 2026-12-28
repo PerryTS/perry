@@ -841,9 +841,6 @@ unsafe fn birth_slow(
 #[inline(never)]
 #[optimize(size)]
 unsafe fn generic(prefix: f64, source: f64, tail: u32) -> f64 {
-    if let Some(bag) = super::assign::plain_property_bag(source) {
-        return spread_general(prefix, bag, tail);
-    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let source = scope.root_nanbox_f64(source);
     // The source's own key count is unknown here (a proxy, an accessor or
