@@ -10,8 +10,10 @@
 //! [`perry_verify_facts_method`] there, after the receiver and before the
 //! arguments, and it re-derives the claim on the live receiver with no user
 //! code: the receiver is an object (never a primitive, `undefined` or
-//! `null`), it has no own property `k`, and its prototype chain resolves `k`
-//! to a data property holding a function object of exactly `F`'s body.
+//! `null`) and its [[Get]] of `k`, by shape, is a data property holding a
+//! function object of exactly `F`'s body: on its prototype chain when it has
+//! no own property `k`, else its own (the holder itself as the receiver,
+//! `C.prototype.m()`).
 //!
 //! VFSUITE1: a named read or store the facts prove calls one class accessor
 //! (`ElisionFacts::accessors`) is the getter's or setter's direct call with
@@ -54,11 +56,26 @@ pub extern "C" fn perry_verify_facts_method(
 /// `recv` is any value, `key` a live string value.
 unsafe fn method_miss(recv: f64, key: f64, info: u64) -> Option<&'static str> {
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    let name = match receiver_without_own_key(recv, key, &mut scratch) {
-        Ok(name) => name,
+    let (name, own) = match receiver_key(recv, key, &mut scratch) {
+        Ok(found) => found,
         Err(why) => return Some(why),
     };
     let _no_move = crate::gc::GcSuppressScope::new();
+    // The claim is the receiver's [[Get]] of the key. A receiver that owns
+    // the key is where that starts (the holder of the method called on
+    // itself, `C.prototype.m()`): its own data property must hold the body.
+    if own {
+        let addr = (recv.to_bits() & POINTER_MASK) as usize;
+        let ordinary = crate::value::addr_class::try_read_gc_header(addr)
+            .is_some_and(|h| crate::gc_type_is_object!(h.obj_type));
+        if !ordinary {
+            return Some("the receiver has an own property of the key");
+        }
+        return match chain_method(addr as *const ObjectHeader, &MethodKey::bytes(name)) {
+            ChainMethod::Data { value, .. } if closure_info_of(value) == info => None,
+            _ => Some("the receiver has an own property of the key"),
+        };
+    }
     let proto = crate::object::js_object_get_prototype_of(recv).to_bits();
     let start = (proto & TAG_MASK == POINTER_TAG)
         .then(|| (proto & POINTER_MASK) as *const ObjectHeader)
@@ -67,18 +84,8 @@ unsafe fn method_miss(recv: f64, key: f64, info: u64) -> Option<&'static str> {
         return Some("the receiver has no prototype");
     };
     match chain_method(start, &MethodKey::bytes(name)) {
-        ChainMethod::Data { value, .. } => {
-            let f = (value & POINTER_MASK) as usize;
-            let live = if value & TAG_MASK == POINTER_TAG
-                && crate::value::addr_class::is_above_handle_band(f)
-                && crate::closure::is_closure_ptr(f)
-            {
-                (*(f as *const crate::closure::ClosureHeader)).info as u64
-            } else {
-                0
-            };
-            (live != info).then_some("the key's value on the prototype chain is another function")
-        }
+        ChainMethod::Data { value, .. } => (closure_info_of(value) != info)
+            .then_some("the key's value on the prototype chain is another function"),
         ChainMethod::Get {
             accessor: Some(_), ..
         } => Some("the key resolves to an accessor"),
@@ -89,8 +96,26 @@ unsafe fn method_miss(recv: f64, key: f64, info: u64) -> Option<&'static str> {
     }
 }
 
-/// The first two parts of both claims: `recv` is an object and has no own
-/// property `key` (a string value). The key's bytes, or what does not hold.
+/// The info word of the function object `value` names, or 0 for a value that
+/// is not one.
+///
+/// # Safety
+/// `value` is a live value's bits.
+unsafe fn closure_info_of(value: u64) -> u64 {
+    let f = (value & POINTER_MASK) as usize;
+    if value & TAG_MASK == POINTER_TAG
+        && crate::value::addr_class::is_above_handle_band(f)
+        && crate::closure::is_closure_ptr(f)
+    {
+        (*(f as *const crate::closure::ClosureHeader)).info as u64
+    } else {
+        0
+    }
+}
+
+/// The first two parts of the accessor claim: `recv` is an object and has no
+/// own property `key` (a string value). The key's bytes, or what does not
+/// hold.
 ///
 /// # Safety
 /// `recv` is any value, `key` a live string value.
@@ -99,6 +124,22 @@ unsafe fn receiver_without_own_key<'a>(
     key: f64,
     scratch: &'a mut [u8; crate::value::SHORT_STRING_MAX_LEN],
 ) -> Result<&'a [u8], &'static str> {
+    match receiver_key(recv, key, scratch)? {
+        (_, true) => Err("the receiver has an own property of the key"),
+        (name, false) => Ok(name),
+    }
+}
+
+/// `recv` is an object: the bytes of `key` (a string value) and whether the
+/// receiver has an own property of it, or what does not hold.
+///
+/// # Safety
+/// `recv` is any value, `key` a live string value.
+unsafe fn receiver_key<'a>(
+    recv: f64,
+    key: f64,
+    scratch: &'a mut [u8; crate::value::SHORT_STRING_MAX_LEN],
+) -> Result<(&'a [u8], bool), &'static str> {
     let bits = recv.to_bits();
     let addr = (bits & POINTER_MASK) as usize;
     let object = bits & TAG_MASK == POINTER_TAG
@@ -122,11 +163,11 @@ unsafe fn receiver_without_own_key<'a>(
     };
     let _no_move = crate::gc::GcSuppressScope::new();
     let canonical = crate::string::canonical_key(name);
-    if crate::object::obj_value_has_own_key(recv, crate::value::js_nanbox_string(canonical as i64))
-    {
-        return Err("the receiver has an own property of the key");
-    }
-    Ok(name)
+    let own = crate::object::obj_value_has_own_key(
+        recv,
+        crate::value::js_nanbox_string(canonical as i64),
+    );
+    Ok((name, own))
 }
 
 /// One proven direct accessor call (VFSUITE1): `recv` the receiver, `key`
