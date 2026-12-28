@@ -6,7 +6,6 @@
 //! arrow, an async function, a method and an accessor are made without
 //! MakeConstructor (15.3.4, 15.8.2, 15.4.4).
 
-use super::*;
 use crate::model::{Model, Tok, TokKind, prim};
 
 fn solved(src: &str) -> Model {

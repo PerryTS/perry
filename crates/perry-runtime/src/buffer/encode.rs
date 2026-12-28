@@ -224,10 +224,25 @@ fn encodes_on_to_string(addr: usize) -> bool {
         && super::buffer_brand(addr) != Some(super::BufferBrand::Uint8Array)
 }
 
+/// Is the `toString` of the Node Buffer at `addr` still the builtin of
+/// `Buffer.prototype`? The buffer has neither a `toString` nor a `[[Prototype]]`
+/// of its own, both of which live only in its property bag, and the program has
+/// not written `Buffer.prototype`.
+fn to_string_is_builtin(addr: usize) -> bool {
+    use crate::object::builtin_proto::{BuiltinProto, prototype_unwritten};
+    // SAFETY: the caller proved `addr` a live byte cell.
+    let bag = unsafe { super::store::bag(addr) };
+    prototype_unwritten(BuiltinProto::Buffer)
+        && (bag.is_null()
+            || (!super::buffer_has_own_prop(addr, "toString")
+                && crate::object::prototype_chain::object_static_prototype(addr).is_none()))
+}
+
 /// The buffer behind `value` when `value.toString(arg)` reads `arg` as an
-/// encoding. A buffer is `POINTER_TAG`-boxed or a raw heap word; the payload of
-/// any other tag (the bytes of a short string, a string header) is no buffer
-/// address and must not be dereferenced as one.
+/// encoding: its method is the builtin ([`to_string_is_builtin`]). A buffer is
+/// `POINTER_TAG`-boxed or a raw heap word; the payload of any other tag (the
+/// bytes of a short string, a string header) is no buffer address and must not
+/// be dereferenced as one.
 fn encoding_receiver(value: f64) -> Option<*const BufferHeader> {
     let bits = value.to_bits();
     let addr = if crate::value::JSValue::from_bits(bits).is_pointer() {
@@ -238,7 +253,8 @@ fn encoding_receiver(value: f64) -> Option<*const BufferHeader> {
     } else {
         return None;
     };
-    encodes_on_to_string(addr).then_some(addr as *const BufferHeader)
+    (encodes_on_to_string(addr) && to_string_is_builtin(addr))
+        .then_some(addr as *const BufferHeader)
 }
 
 /// Universal `.toString(encoding?)` dispatch used by the LLVM backend's
@@ -267,8 +283,9 @@ crate::cteval!(pure);
 /// radix (ECMAScript coerces a string radix via ToNumber — `(255).toString("16")`
 /// === `"ff"`, #2864). We can only disambiguate at runtime by the receiver's
 /// type, so codegen passes both the pre-parsed encoding `enc_tag` and the raw
-/// NaN-boxed `arg` value. Buffers use the encoding; every other receiver is
-/// `js_value_to_string_method_arg`'s.
+/// NaN-boxed `arg` value. Buffers whose `toString` is the builtin use the
+/// encoding; every other receiver is `js_value_to_string_method_arg`'s, the
+/// ordinary method call.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_value_to_string_with_encoding_or_radix(
     value: f64,

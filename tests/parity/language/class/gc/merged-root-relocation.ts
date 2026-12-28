@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_RATE=0.005 PERRY_GC_SCHEDULE_ALLOC_KB=0
 // GC roots merged at a phi, one arm the initial `null` (or another constant),
 // live across collecting calls, then read after the merge: `o` in `merged`
 // (also through a `try`), `cur` in `mergedLoop`. Each stored root is the

@@ -82,16 +82,23 @@ fn value_is_int32(
     env: I32ChainEnv<'_>,
     bits: fn(&Expr, I32ChainEnv<'_>) -> Option<u32>,
 ) -> bool {
+    if let Expr::Conditional {
+        then_expr,
+        else_expr,
+        ..
+    } = a
+    {
+        return [then_expr, else_expr].into_iter().all(|e| {
+            value_is_int32(e, env, bits) || bits(e, env).is_some_and(|b| b < I32_CHAIN_LEAF_BITS)
+        });
+    }
+    leaf_is_int32(a, env)
+}
+
+fn leaf_is_int32(a: &Expr, env: I32ChainEnv<'_>) -> bool {
     match a {
         Expr::LocalGet(id) => env.i32_slots.contains_key(id) && !env.unsigned_locals.contains(id),
-        Expr::Conditional {
-            then_expr,
-            else_expr,
-            ..
-        } => [then_expr, else_expr].into_iter().all(|e| {
-            value_is_int32(e, env, bits) || bits(e, env).is_some_and(|b| b < I32_CHAIN_LEAF_BITS)
-        }),
-        // Admitted, so its own operands were asked.
+        // The operands of a min or max already passed admission.
         Expr::MathMin(_) | Expr::MathMax(_) => true,
         _ => {
             super::clamp_calls::is_int32_operator(a)

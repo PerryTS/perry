@@ -346,6 +346,8 @@ fn a_rep_literal_seed_is_the_shape_its_lazy_mints_reach_and_keeps_its_f64_lanes(
     use crate::object::field_rep::{REP_F64, slot_rep, with_slot_rep};
     use crate::object::shapes::object_shape_stamp;
     let _lock = crate::gc::global_side_table_test_lock();
+    crate::gc::gc_init();
+    js_shape_run_static_seed();
     const REP_SEED_ANON_CLASS_ID: u32 = 0x0075_5eed;
     let rep = with_slot_rep(with_slot_rep(0, 0, REP_F64), 1, REP_F64);
     let requested = fixture_word(0x5678);

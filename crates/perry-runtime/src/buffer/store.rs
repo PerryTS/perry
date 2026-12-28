@@ -97,6 +97,7 @@ pub(crate) unsafe fn bag_holds_each<const N: usize>(
 ///
 /// # Safety
 /// `bag` is a live property bag.
+#[inline(always)]
 pub(crate) unsafe fn bag_lacks_each<const N: usize>(
     bag: *const ObjectHeader,
     keys: [&[u8]; N],

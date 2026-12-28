@@ -68,12 +68,15 @@ pub fn flat_string_bits(bits: u64) -> u64 {
     bits
 }
 
-/// The header behind a word that is no heap string: that of a growing string,
-/// or the payload as it is.
+/// Only a growing string can supply a header outside the flat heap form.
 #[cold]
 #[inline(never)]
 pub(super) fn header_of_other(bits: u64) -> *const StringHeader {
-    (flat_string_bits(bits) & POINTER_MASK) as *const StringHeader
+    if is_growing_string_bits(bits) {
+        crate::string::growing::flatten(bits)
+    } else {
+        std::ptr::null()
+    }
 }
 
 /// [`flat_string_bits`] of a value.

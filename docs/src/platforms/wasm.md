@@ -168,6 +168,11 @@ wasi` with either `--wasi-preview` does the same.
 
 ## UI Mapping
 
+A row created by `ForEach` owns its widgets, listeners and text bindings.
+A count-based rebuild releases the widgets from the preceding pass. A keyed
+list keeps the widgets for surviving rows and releases those whose keys leave
+the list. Detaching a widget from the DOM alone keeps its callbacks alive.
+
 Perry widgets map to HTML elements:
 
 | Perry Widget | HTML Element |
@@ -256,8 +261,9 @@ The program uses a handle as it would the page's object. A property read (`h.x`,
 `h[0]`, `h.length`) and `in` ask the page, unless the program's own objects answer: a property
 the program set on the handle (also when it holds `undefined`), its `toString`, `toJSON` and
 `then`, and those of `Object.prototype`. A getter the program defined on the handle reads the
-page like any other code. A method call runs on the page with the handle as `this`, and so do
-`call`, `apply` and `bind`, which the page's function provides. A page function can be called,
+page like any other code. A method call runs on the page with the handle as `this`.
+The page function provides `call`, `apply` and `bind`. For example, `h.greet.call(h, "Sam")`
+passes the original page object as `this`. A page function can be called,
 and a page constructor constructed with `new`; `typeof` says `"function"` for both. A
 `new.target` other than the page constructor itself is not passed to the page.
 `for...of`, spread and destructuring take the page's iterator, unless the program gave the

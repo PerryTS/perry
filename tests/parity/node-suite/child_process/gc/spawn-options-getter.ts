@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41
 // spawnSync validates its options bag field by field, and every field is a Get
 // that can run a getter. A getter that allocates enough to collect moves the
 // bag; the validator must read the next field from the moved bag, not from the
