@@ -1518,17 +1518,23 @@ fn cp_reactor_pump_inner() {
             }
         }
     }
-    // #9535: `spawn` is a complete host-callback turn. Give an await loop or
-    // the outer promise-job runner control before delivering lifecycle events
-    // that a short-lived child may already have queued.
-    if !to_spawn.is_empty() {
+    // A listener can spawn another child. Give that child its spawn event
+    // before consuming any of its queued output.
+    if !to_spawn.is_empty()
+        && cp_live_lock().as_ref().is_some_and(|map| {
+            map.values()
+                .any(|lc| crate::agent::owns(lc.owner) && !lc.spawned)
+        })
+    {
         return;
     }
 
-    // Unix stdio lives in net.Socket, not turnloop_proc's handle table.
-    // Drive its completions only after spawn has had its callback turn.
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
-    crate::event_pump::settle_loop_once();
+    // Unix stdio lives in net.Socket. On Windows the first turn can just
+    // arm the pipe read, so collect its completion after spawn as well.
+    #[cfg(not(target_arch = "wasm32"))]
+    if cfg!(unix) || !to_spawn.is_empty() {
+        crate::event_pump::settle_loop_once();
+    }
 
     // --- Phase A: drain queued data/eof/exited events. ---
     let events = cp_take_own_events();
