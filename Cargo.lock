@@ -5771,7 +5771,6 @@ dependencies = [
  "perry-ext-net",
  "perry-ext-ws",
  "perry-ext-zlib",
- "perry-runtime",
  "perry-stdlib",
 ]
 
