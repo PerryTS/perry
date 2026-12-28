@@ -699,7 +699,7 @@ fn is_safe_numeric_key(bits: u64) -> bool {
     let upper = bits >> 48;
     // STRING_TAG (0x7FFF), POINTER_TAG (0x7FFD), INTERNAL_WORD_TAG (0x7FFE) carry
     // heap pointers or need numeric normalization before reaching here.
-    if upper == 0x7FFF || upper == 0x7FFD || upper == 0x7FFE {
+    if crate::value::is_heap_string_bits(bits) || upper == 0x7FFD || upper == 0x7FFE {
         return false;
     }
     // BIGINT_TAG (0x7FFA) carries a heap pointer AND compares by content
@@ -716,7 +716,7 @@ fn is_safe_numeric_key(bits: u64) -> bool {
     // slot, so an SSO lookup would short-circuit to -1 and skip the
     // linear-scan fallback that calls `jsvalue_eq`. Force SSO keys onto
     // the linear path so content equality kicks in.
-    if upper == (crate::value::SHORT_STRING_TAG >> 48) {
+    if crate::value::is_short_string_bits(bits) {
         return false;
     }
     // A word whose top 16 bits are clear is a Number (a denormal, or +0):
@@ -1084,15 +1084,8 @@ fn string_view_from_bits(
     bits: u64,
     scratch: &mut [u8; crate::value::SHORT_STRING_MAX_LEN],
 ) -> Option<(*const u8, u32)> {
-    let upper = bits >> 48;
-    if upper == (crate::value::SHORT_STRING_TAG >> 48) {
-        let len = ((bits & crate::value::SHORT_STRING_LEN_MASK)
-            >> crate::value::SHORT_STRING_LEN_SHIFT) as usize;
-        let data = bits & crate::value::SHORT_STRING_DATA_MASK;
-        for (i, slot) in scratch.iter_mut().enumerate().take(len) {
-            *slot = ((data >> (i * 8)) & 0xFF) as u8;
-        }
-        return Some((scratch.as_ptr(), len as u32));
+    if crate::value::is_short_string_bits(bits) {
+        return crate::string::str_bytes_from_jsvalue(f64::from_bits(bits), scratch);
     }
     let ptr = extract_string_ptr_from_value(bits);
     match unsafe { crate::value::addr_class::try_read_gc_header(ptr as usize) } {
@@ -1121,12 +1114,11 @@ fn string_view_from_bits(
 /// to the bit-identity check that JS Set/Map `SameValueZero` semantics call
 /// for on object keys.
 fn is_string_like(bits: u64) -> bool {
-    let upper = bits >> 48;
-    if upper == (crate::value::SHORT_STRING_TAG >> 48) {
+    if crate::value::is_short_string_bits(bits) {
         return true;
     }
     // STRING_TAG always identifies a string pointee — accept without GC check.
-    if upper == 0x7FFF {
+    if crate::value::is_heap_string_bits(bits) {
         return !extract_string_ptr_from_value(bits).is_null();
     }
     let ptr = extract_string_ptr_from_value(bits);
@@ -1353,6 +1345,8 @@ pub(crate) unsafe fn map_entry_value_raw(map: *const MapHeader, idx: u32) -> f64
 unsafe fn compact_map_entries(map: *mut MapHeader) {
     let used = (*map).used as usize;
     let entries = entries_ptr_mut(map);
+    // SATB: live pairs move down over tombstones and `used` shrinks; log the old words first.
+    crate::gc::satb_log_range(entries as *const u64, used * 2);
     let mut out = 0usize;
     // The raw indices squeezed out, for the cursors that were walking them.
     let mut removed: Vec<u32> = Vec::with_capacity(used.saturating_sub((*map).size as usize));
@@ -1451,8 +1445,7 @@ unsafe fn find_key_index_hot(map: *const MapHeader, key: f64) -> Option<i32> {
         return is_plain_nonzero_number_bits(key_bits).then_some(-1);
     }
     if !is_plain_nonzero_number_bits(key_bits) {
-        let tag = key_bits >> 48;
-        if tag == crate::value::SHORT_STRING_TAG >> 48 || tag == crate::value::STRING_TAG >> 48 {
+        if crate::value::is_string_bits(key_bits) {
             // The existing large-Map store owns the string index. Keep this
             // admitted path out of the general numeric/pointer cold frame.
             return Some(string_key::find_indexed(map, key_bits));
@@ -3114,7 +3107,7 @@ pub extern "C" fn js_map_from_array(arr: *const crate::array::ArrayHeader) -> *m
         let entry_bits = entry_val.to_bits();
         // Extract the inner array pointer (strip NaN-box tag if present).
         let upper = entry_bits >> 48;
-        let inner_ptr = if upper == 0x7FFD || upper == 0x7FFF || upper == 0x7FFA {
+        let inner_ptr = if crate::value::is_heap_ref_bits(entry_bits) {
             // NaN-boxed pointer
             (entry_bits & 0x0000_FFFF_FFFF_FFFF) as *const crate::array::ArrayHeader
         } else if upper == 0x0000 {
@@ -3342,7 +3335,7 @@ fn js_map_foreach_impl(
     // numeric value — is dereferenced as a function pointer and segfaults.
     crate::array::js_validate_array_callback(callback);
     let map = clean_map_ptr(map);
-    if map.is_null() {
+    if map.is_null() || unsafe { (*map).size } == 0 {
         return;
     }
     if !map_foreach_is_active(map) {
@@ -3356,6 +3349,7 @@ fn js_map_foreach_impl(
     // survives a GC triggered inside the callback.
     let has_override = collection_override.to_bits() != crate::value::TAG_UNDEFINED;
     let collection_handle = scope.root_nanbox_f64(collection_override);
+    let direct = crate::closure::DirectCall3::resolve_value(callback, this_arg);
     map_foreach_enter(map);
     // A host heap reports a callback's abrupt completion as a value; choose
     // that calling convention once for the whole walk.
@@ -3395,8 +3389,6 @@ fn js_map_foreach_impl(
             let args = [value, key, map_value];
             let cb = callback_handle.get_nanbox_f64();
             let this_v = crate::closure::JsThis::from_f64(this_handle.get_nanbox_f64());
-            // `thisArg` is the callback's receiver; the value-call path
-            // dispatches the NaN-boxed callback with the full arg vector.
             #[cfg(feature = "native-host-objects")]
             if host_callbacks {
                 if let Err(reason) =
@@ -3415,7 +3407,7 @@ fn js_map_foreach_impl(
                 }
                 continue;
             }
-            let _ = crate::closure::native_call_value_this(cb, this_v, args.as_ptr(), args.len());
+            crate::closure::call_loop_callback(cb, &direct, this_v, args);
         }
     }
     let map = map_handle.get_raw_const_ptr::<MapHeader>();

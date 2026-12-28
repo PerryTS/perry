@@ -307,8 +307,7 @@ fn written_expr(e: &Expr, out: &mut HashSet<u32>) {
             out.insert(*id);
         }
         Expr::WithSet { fallback, .. } => match fallback {
-            perry_hir::WithSetFallback::Local(id)
-            | perry_hir::WithSetFallback::SloppyImplicit(id) => {
+            perry_hir::WithSetFallback::Local(id) => {
                 out.insert(*id);
             }
             _ => {}

@@ -30,6 +30,7 @@ pub(super) fn admit(ctx: &mut FnCtx<'_>, id: u32, slow: &str) -> Storage {
     let value = boxed_binding(ctx, id);
     let bits = ctx.block().bitcast_double_to_i64(&value);
     let tag = ctx.block().lshr(I64, &bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let heap = ctx
         .block()
         .icmp_eq(I64, &tag, crate::nanbox::STRING_TAG_TOP16_I64);

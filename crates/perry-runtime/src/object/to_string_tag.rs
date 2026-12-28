@@ -274,7 +274,7 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
     use crate::value::JSValue;
     const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
     const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
-    const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+    use crate::value::STRING_TAG;
     let bits = value.to_bits();
     let jsv = JSValue::from_bits(bits);
     // Spec-defined primitive tags (ramda's `_isString.js` / `_isObject.js`
@@ -610,7 +610,7 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
                 let getter = crate::closure::body_call::js_bare_body_fn!(func_ptr as *const u8; a0);
                 let result_f64 = getter(value);
                 let rbits = result_f64.to_bits();
-                if (rbits & 0xFFFF_0000_0000_0000) == STRING_TAG {
+                if crate::value::is_heap_string_bits(rbits) {
                     let str_ptr = (rbits & POINTER_MASK) as *const crate::string::StringHeader;
                     if !str_ptr.is_null() {
                         let len = (*str_ptr).byte_len as usize;

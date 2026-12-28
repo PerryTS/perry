@@ -331,6 +331,7 @@ fn emit_plain_layout_transition(
     let bits = blk.bitcast_double_to_i64(stored);
     let top = blk.lshr(I64, &bits, "48");
     let object = blk.icmp_eq(I64, &top, crate::nanbox::POINTER_TAG_TOP16_I64);
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let string = blk.icmp_eq(I64, &top, crate::nanbox::STRING_TAG_TOP16_I64);
     let bigint = blk.icmp_eq(I64, &top, crate::nanbox::BIGINT_TAG_TOP16_I64);
     let tagged = blk.or(I1, &object, &string);

@@ -162,12 +162,6 @@ pub fn is_tls_client_handle(handle: i64) -> bool {
         JSValue::from_bits(state_field(state, "encrypted").to_bits()).to_bool()
     })
 }
-#[unsafe(no_mangle)]
-pub extern "C" fn js_tls_client_is_connected(handle: i64) -> i32 {
-    tls_client_metadata(handle)
-        .is_some_and(|metadata| metadata.connected)
-        .into()
-}
 
 pub const DEFAULT_CIPHERS: &str = "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384:DHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA256:ECDHE-RSA-AES256-SHA384:DHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA256:HIGH:!aNULL:!eNULL:!EXPORT:!DES:!RC4:!MD5:!PSK:!SRP:!CAMELLIA";
 
@@ -549,85 +543,6 @@ pub unsafe extern "C" fn js_tls_client_record_start(
     );
     if let Some(servername) = servername {
         set_rooted_object_field(&state, "servername", string_value(&servername));
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_client_record_connected(
-    handle: i64,
-    authorized: i32,
-    authorization_error_ptr: *const u8,
-    authorization_error_len: usize,
-    protocol_ptr: *const u8,
-    protocol_len: usize,
-    alpn_ptr: *const u8,
-    alpn_len: usize,
-    peer_cert_ptr: *const u8,
-    peer_cert_len: usize,
-    own_cert_ptr: *const u8,
-    own_cert_len: usize,
-) {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let owner = scope.root_nanbox_f64(crate::object::handle_receiver_value(handle));
-    let Some(state) = client_state(owner.get_nanbox_f64(), true) else {
-        return;
-    };
-    let state = scope.root_raw_mut_ptr(object_ptr(state).unwrap());
-    for (key, ptr, len) in [
-        (
-            "authorizationError",
-            authorization_error_ptr,
-            authorization_error_len,
-        ),
-        ("protocol", protocol_ptr, protocol_len),
-        ("alpnProtocol", alpn_ptr, alpn_len),
-    ] {
-        let value = if ptr.is_null() || len == 0 {
-            f64::from_bits(TAG_UNDEFINED)
-        } else {
-            string_value(&String::from_utf8_lossy(std::slice::from_raw_parts(
-                ptr, len,
-            )))
-        };
-        set_rooted_object_field(&state, key, value);
-    }
-    for (key, ptr, len) in [
-        ("peerCertificateDer", peer_cert_ptr, peer_cert_len),
-        ("ownCertificateDer", own_cert_ptr, own_cert_len),
-    ] {
-        let bytes = if ptr.is_null() || len == 0 {
-            &[][..]
-        } else {
-            std::slice::from_raw_parts(ptr, len)
-        };
-        let buffer = crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::Buffer, bytes);
-        set_rooted_object_field(&state, key, buffer);
-    }
-    set_rooted_object_field(
-        &state,
-        "authorized",
-        f64::from_bits(JSValue::bool(authorized != 0).bits()),
-    );
-    set_rooted_object_field(
-        &state,
-        "tlsConnected",
-        f64::from_bits(JSValue::bool(true).bits()),
-    );
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_tls_client_record_closed(handle: i64) {
-    let Some(state) = client_state(crate::object::handle_receiver_value(handle), false) else {
-        return;
-    };
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let state = scope.root_raw_mut_ptr(object_ptr(state).unwrap());
-    unsafe {
-        set_rooted_object_field(
-            &state,
-            "tlsConnected",
-            f64::from_bits(JSValue::bool(false).bits()),
-        );
     }
 }
 

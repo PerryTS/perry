@@ -18,7 +18,9 @@
 //!   expression with no static class (`parent_value`) drops nothing;
 //! - no code outside the program may hold it, no hard operation marks it
 //!   and no [[Prototype]] write may reach it (`super_relink`: a
-//!   `setPrototypeOf`, a `__proto__` store), and the same for each class
+//!   `setPrototypeOf`, a `__proto__` store), it was made with the
+//!   prototype of its own constructor (`birth_proto_kept`,
+//!   `class_proto_kept`), and the same for each class
 //!   prototype on that chain and a NativeError's prototype;
 //! - `hook` (what `Error[@@hasInstance]` may find) holds no value but the
 //!   intrinsic `%Function.prototype%[@@hasInstance]` (a program-installed
@@ -79,6 +81,26 @@ impl Model {
         !self.is_escaped(t) && !self.hard.contains_key(&t) && !self.super_relink.contains(&t)
     }
 
+    /// Is the [[Prototype]] of class instance `t` its class's prototype
+    /// object (`Reflect.construct` with a Proxy new target gives another)?
+    fn class_proto_kept(&self, t: Tok) -> bool {
+        let TokKind::Obj(tm, _) = self.toks[t as usize] else {
+            return false;
+        };
+        let own = TokKind::Proto(self.constructor_origin(tm));
+        self.birth_proto_sabotage
+            || self.proto_node.get(&t).is_none_or(|&n| {
+                let nd = &self.nodes[n as usize];
+                !nd.dropped()
+                    && nd.prim == 0
+                    && nd
+                        .pts
+                        .to_sorted()
+                        .into_iter()
+                        .all(|p| self.toks[p as usize] == own)
+            })
+    }
+
     /// The intrinsic `%Function.prototype%[@@hasInstance]` (20.2.3.6), what
     /// `GetMethod(Error, @@hasInstance)` finds when no program installed
     /// one: OrdinaryHasInstance. It is non-writable and non-configurable,
@@ -127,7 +149,15 @@ impl Model {
         } else {
             self.not_error_intact(t)
         };
-        if !intact {
+        // The constructor may have made `t` with the prototype of another
+        // new target. It can arrive after `t` was dropped: `settle_not_error`
+        // asks again for every held token.
+        let born = if native {
+            self.birth_proto_kept(t)
+        } else {
+            self.class_proto_kept(t)
+        };
+        if !intact || !born {
             return false;
         }
         if !self.nodes[hook as usize]

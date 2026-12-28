@@ -226,7 +226,7 @@ unsafe fn trace_heap_rewrite_slots_impl<
                     );
                     break 'visit;
                 }
-                if !proxy_trace_active || (REMEMBER && bits & TAG_MASK == STRING_TAG) {
+                if !proxy_trace_active || (REMEMBER && crate::value::is_heap_string_bits(bits)) {
                     // A source string/shared word cannot invoke an observer, but
                     // its child's descriptor still has the globally active gate.
                     trace_decoded_slot::<REMEMBER, true>(

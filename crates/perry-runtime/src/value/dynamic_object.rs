@@ -40,12 +40,12 @@ pub extern "C" fn js_value_length_f64(value: f64) -> f64 {
     }
 
     // SHORT_STRING_TAG stores a byte count; JS length counts UTF-16 units.
-    if top16 == 0x7FF9 {
+    if crate::value::is_short_string_bits(bits) {
         return JSValue::from_bits(bits).short_string_utf16_len() as f64;
     }
 
     // STRING_TAG — length is code-unit count from js_string_length.
-    if top16 == 0x7FFF {
+    if crate::value::is_heap_string_bits(bits) {
         let ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
         if ptr.is_null() || (ptr as usize) < 0x10000 {
             return 0.0;
@@ -513,7 +513,7 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
         }
         return f64::from_bits(TAG_UNDEFINED);
     }
-    if (bits & TAG_MASK) == STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
         if !str_ptr.is_null() {
             // Get the property name
@@ -833,80 +833,6 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
     // Call native object property access with the post-collection pointer.
 
     crate::object::js_object_get_field_by_name_f64(obj_ptr, key_ptr)
-}
-
-/// Dynamic method dispatch for Map/Set collection types.
-/// Checks the magic tag of the object and dispatches known methods.
-/// Returns TAG_UNDEFINED if the object is not a Map/Set or method is unknown.
-/// This handles cases like `map.get(key).add(value)` where the intermediate
-/// result type is unknown at codegen time.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_collection_method_dispatch(
-    obj_value: f64,
-    method_ptr: *const u8,
-    method_len: usize,
-    arg0: f64,
-    arg1: f64,
-) -> f64 {
-    let ptr = js_nanbox_get_pointer(obj_value);
-    if ptr == 0 || ptr < 0x10000 {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-
-    let method = std::slice::from_raw_parts(method_ptr, method_len);
-
-    // Check if this is a registered Map
-    if crate::map::is_registered_map(ptr as usize) {
-        let map = ptr as *mut crate::map::MapHeader;
-        return match method {
-            b"get" => crate::map::js_map_get(map, arg0),
-            b"set" => {
-                let result = crate::map::js_map_set(map, arg0, arg1);
-                js_nanbox_pointer(result as i64)
-            }
-            b"has" => crate::map::js_map_has(map, arg0) as f64,
-            b"delete" => crate::map::js_map_delete(map, arg0) as f64,
-            b"size" => crate::map::js_map_size(map) as f64,
-            b"clear" => {
-                crate::map::js_map_clear(map);
-                f64::from_bits(TAG_UNDEFINED)
-            }
-            b"entries" => {
-                let arr = crate::map::js_map_entries(map);
-                js_nanbox_pointer(arr as i64)
-            }
-            b"keys" => {
-                let arr = crate::map::js_map_keys(map);
-                js_nanbox_pointer(arr as i64)
-            }
-            b"values" => {
-                let arr = crate::map::js_map_values(map);
-                js_nanbox_pointer(arr as i64)
-            }
-            _ => f64::from_bits(TAG_UNDEFINED),
-        };
-    }
-
-    // Check if this is a registered Set
-    if crate::set::is_registered_set(ptr as usize) {
-        let set = ptr as *mut crate::set::SetHeader;
-        return match method {
-            b"add" => {
-                let result = crate::set::js_set_add(set, arg0);
-                js_nanbox_pointer(result as i64)
-            }
-            b"has" => crate::set::js_set_has(set, arg0) as f64,
-            b"delete" => crate::set::js_set_delete(set, arg0) as f64,
-            b"size" => crate::set::js_set_size(set) as f64,
-            b"clear" => {
-                crate::set::js_set_clear(set);
-                f64::from_bits(TAG_UNDEFINED)
-            }
-            _ => f64::from_bits(TAG_UNDEFINED),
-        };
-    }
-
-    f64::from_bits(TAG_UNDEFINED)
 }
 
 /// Dynamic Object.keys() that handles both regular objects and Error objects.

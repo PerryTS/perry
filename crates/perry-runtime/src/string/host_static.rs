@@ -13,7 +13,7 @@
 #[cfg(feature = "native-host-objects")]
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_host_string_is_static_v1(bits: u64) -> i32 {
-    if bits & crate::value::TAG_MASK != crate::value::STRING_TAG {
+    if !crate::value::is_heap_string_bits(bits) {
         return 0;
     }
     let addr = (bits & crate::value::POINTER_MASK) as usize;

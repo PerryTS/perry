@@ -319,6 +319,9 @@ pub(super) fn optimize_and_emit(
         None => optimization_pipeline(opt),
     };
     let optimize_started = std::time::Instant::now();
+    if !fast_compile {
+        super::early_inline::run(module, &tm)?;
+    }
     module
         .run_passes(pipeline, &tm, PassBuilderOptions::create())
         .map_err(|e| anyhow!("pass pipeline `{pipeline}` failed:\n{}", e.to_string()))?;

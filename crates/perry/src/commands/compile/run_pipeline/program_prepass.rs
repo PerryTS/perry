@@ -13,7 +13,7 @@ pub(super) struct Prepass {
     pub(super) exported_object_literals:
         BTreeMap<(String, String), perry_codegen::ExportedObjectLiteralCapability>,
     pub(super) object_literal_writes: BTreeMap<PathBuf, Vec<(String, String)>>,
-    pub(super) all_type_aliases: std::sync::Arc<HashMap<String, perry_hir::types::Type>>,
+    pub(super) all_type_aliases: std::sync::Arc<perry_codegen::TypeAliases>,
     pub(super) need: perry_codegen::codegen::source_need::flow::Need,
     pub(super) dropped_source: super::super::source_need::Dropped,
     pub(super) source_need_seconds: f64,
@@ -147,9 +147,8 @@ pub(super) fn run(
     // One map for the program, shared by every module's options: all modules'
     // options are prepared before codegen starts, so a copy per module held
     // the whole program's aliases once per module.
-    let all_type_aliases: std::sync::Arc<
-        std::collections::HashMap<String, perry_hir::types::Type>,
-    > = std::sync::Arc::new(all_type_aliases.into_iter().collect());
+    let all_type_aliases: std::sync::Arc<perry_codegen::TypeAliases> =
+        std::sync::Arc::new(all_type_aliases.into_iter().collect());
 
     // All class-producing transforms have finished. Install the image interval
     // before exported_classes borrows stable class identities below, and before
@@ -217,6 +216,7 @@ pub(super) fn run(
         host,
         args.target.as_deref(),
     );
+    ctx.analysis_out_of_memory = super::super::facts_memory::take_left_out();
     // A facts phase that claims nothing (production mode past its budget,
     // owner 2026-12-17) leaves the program as the pass off has it: the
     // builtin-write scan settles each namespace pair made for the facts

@@ -106,7 +106,7 @@ pub extern "C" fn js_put_value_set(
     }
     if target_bits == receiver.to_bits()
         && (target_bits & !POINTER_MASK) == POINTER_TAG
-        && (key_bits & !POINTER_MASK) == crate::value::STRING_TAG
+        && crate::value::is_heap_string_bits(key_bits)
     {
         let obj = (target_bits & POINTER_MASK) as *mut crate::ObjectHeader;
         let key_ptr = (key_bits & POINTER_MASK) as *const crate::StringHeader;
@@ -135,7 +135,7 @@ pub extern "C" fn js_put_value_set(
         let mut refreshed = None;
         if target_bits == receiver.to_bits()
             && (target_bits & !POINTER_MASK) == POINTER_TAG
-            && (key_bits & !POINTER_MASK) == crate::value::STRING_TAG
+            && crate::value::is_heap_string_bits(key_bits)
         {
             if let Some(stored) = unsafe {
                 crate::object::shape_store::try_warm_transition(
@@ -166,7 +166,7 @@ pub extern "C" fn js_put_value_set(
     // ToPropertyKey ran program code) is never the source literal: its
     // converted key `"__proto__"` stops a program compiled under the
     // assumption. A string key is checked by codegen at a computed site.
-    if key.to_bits() & crate::value::TAG_MASK != crate::value::STRING_TAG {
+    if !crate::value::is_heap_string_bits(key.to_bits()) {
         crate::proto_key_guard::armed_check(
             property_key,
             "a computed property key converted to \"__proto__\" in an assignment",
@@ -210,7 +210,7 @@ pub extern "C" fn js_put_value_set(
 
     let (target, property_key, value, receiver) = if target.to_bits() == receiver.to_bits()
         && target.to_bits() & !POINTER_MASK == POINTER_TAG
-        && property_key.to_bits() & !POINTER_MASK == crate::value::STRING_TAG
+        && crate::value::is_heap_string_bits(property_key.to_bits())
     {
         let mut may_move = false;
         if let Some(stored) = unsafe {
@@ -1080,6 +1080,12 @@ fn object_array_numeric_write_slots(
     receiver_start: u32,
     receiver_end: u32,
 ) -> Option<[u16; 4]> {
+    // SATB: the call-free clone stores numbers with no barrier, and a slot it
+    // overwrites may hold a reference. While a cycle marks, the ordinary loop
+    // (whose stores log) runs instead. The clone has no collection point.
+    if crate::gc::satb_marking() {
+        return None;
+    }
     // Reuse the process gate js_gc_init disables for typed-feedback tracing,
     // typed-layout verification, and the explicit inline-field escape hatch.
     // This loop bypasses the same observations/checks as the class-field
@@ -1141,7 +1147,7 @@ fn object_array_numeric_write_slots(
     // accidentally on whether some unrelated site had interned the same name.
     let decode_key = |boxed: f64| -> Option<*const crate::StringHeader> {
         let bits = boxed.to_bits();
-        if (bits & !POINTER_MASK) != crate::value::STRING_TAG {
+        if !crate::value::is_heap_string_bits(bits) {
             return None;
         }
         let ptr = (bits & POINTER_MASK) as *const crate::StringHeader;
@@ -1392,7 +1398,24 @@ pub extern "C" fn js_object_array_keytable_write_guard(
     {
         return 0;
     }
-    if unsafe { (*(kt_addr as *const crate::array::ArrayHeader)).length } < required_len {
+    let table = kt_addr as *const crate::array::ArrayHeader;
+    // The raw loop never reads the table again, and a refusal makes the
+    // ordinary loop read it from the start: reading it here must run no user
+    // code. So every key is a value in its own slot, not an accessor nor a
+    // hole, which reads the prototype chain.
+    // SAFETY: a live array head by the header checks above; nothing here
+    // allocates, and the slots read are within its capacity.
+    let keys_are_own_values = unsafe {
+        (*table).length.min((*table).capacity) >= required_len
+            && !crate::array::array_has_element_accessors_resolved(table)
+            && std::slice::from_raw_parts(
+                crate::array::array_elements_ptr(table) as *const u64,
+                required_len as usize,
+            )
+            .iter()
+            .all(|&bits| bits != crate::value::TAG_HOLE)
+    };
+    if !keys_are_own_values {
         return 0;
     }
     let scope = crate::gc::RuntimeHandleScope::new();

@@ -80,8 +80,8 @@ pub(crate) use registry::{
 pub(crate) use dispatch::rebind_explicit_this;
 pub(crate) use dispatch::{
     bound_function_args, bound_function_lazy_name, bound_function_length, bound_length_of,
-    bound_method_source_func_ptr, coerce_call_this, reify_function_method_value,
-    reset_throw_not_callable_counter,
+    bound_method_source_func_ptr, call_loop_callback, coerce_call_this,
+    reify_function_method_value, reset_throw_not_callable_counter,
 };
 pub(crate) use dispatch::{
     call_compiled_body_this, is_primitive_never_callable, native_call_value_this,
@@ -144,7 +144,7 @@ pub(crate) fn extract_closure_ptr(v: f64) -> *const ClosureHeader {
     let top16 = bits >> 48;
     // An inline SSO string (0x7FF9) carries characters, not an address: its
     // masked bits used to reach `is_closure_ptr` as a pointer (#11519).
-    let raw = if (0x7FF8..=0x7FFF).contains(&top16) && top16 != 0x7FF9 {
+    let raw = if (0x7FF8..=0x7FFF).contains(&top16) && !crate::value::is_short_string_bits(bits) {
         (bits & 0x0000_FFFF_FFFF_FFFF) as usize
     } else if top16 == 0 {
         bits as usize

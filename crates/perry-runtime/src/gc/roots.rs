@@ -1418,9 +1418,8 @@ pub(super) fn mark_mutable_root_slots_step(
 
 #[inline]
 pub(super) fn shadow_slot_pointer_root(bits: u64) -> bool {
-    let tag = bits & TAG_MASK;
     let addr = bits & POINTER_MASK;
-    addr != 0 && (tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG)
+    addr != 0 && crate::value::is_heap_ref_bits(bits)
 }
 
 #[inline]

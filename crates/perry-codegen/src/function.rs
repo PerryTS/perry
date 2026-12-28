@@ -925,25 +925,6 @@ impl LlFunction {
         slot
     }
 
-    pub fn entry_init_call_ptr(&mut self, func_name: &str) -> String {
-        let slot = self.alloca_entry(crate::types::PTR);
-        let result_reg = format!("%r{}", self.reg_counter.next());
-        let call_line = format!("  {} = call ptr @{}()", result_reg, func_name);
-        let store_line = format!("  store ptr {}, ptr {}", result_reg, slot);
-        // Mirror `entry_init_load_global`: in a function with an init prelude
-        // (main), the callee touches runtime state, so the call must run
-        // AFTER `js_gc_init` — placing it with the allocas SIGSEGVs at
-        // startup the moment a caller's site gets inlined into main.
-        if self.entry_init_boundary.is_some() {
-            self.entry_post_init_setup.push(call_line);
-            self.entry_post_init_setup.push(store_line);
-        } else {
-            self.entry_allocas.push(call_line);
-            self.entry_allocas.push(store_line);
-        }
-        slot
-    }
-
     /// Compose the 16-byte object-header prefix the inline `new` path stores
     /// per allocation — `[GcHeader packed word | class_id | ShapeId << 32]` —
     /// ONCE per function, as a `<2 x i64>` SSA value, and return its register.
@@ -1203,13 +1184,6 @@ impl LlFunction {
     /// claiming `gc "statepoint-example"`, and the collector gets no roots.
     pub(crate) fn has_homes(&self) -> bool {
         self.has_homes
-    }
-
-    /// Label of the last-created block — convenience for expression codegen
-    /// that needs to feed a phi node the predecessor label after compiling a
-    /// sub-expression whose control flow may have split.
-    pub fn last_block_label(&self) -> Option<&str> {
-        self.blocks.last().map(|b| b.label.as_str())
     }
 
     /// Cheap estimate of this function's rendered IR size in bytes, used to

@@ -456,6 +456,12 @@ pub(crate) unsafe fn start_in<const META: bool>(owner: usize, live: u32) -> *mut
 pub(crate) unsafe fn reserve_in<const META: bool>(owner: usize) -> *mut Table {
     let t = Home::<META>::ensure(owner);
     if (*t).deleted > 8 && (*t).deleted * 3 > (*t).length {
+        // SATB: keys and values move down over tombstones and `length` shrinks;
+        // log the old words first.
+        let fp = (*t).fixed_prefix;
+        let n = ((*t).length - fp) as usize;
+        crate::gc::satb_log_range(key_at(t, fp) as *const u64, n);
+        crate::gc::satb_log_range(value_at(t, fp) as *const u64, n);
         let mut out = (*t).fixed_prefix;
         for i in (*t).fixed_prefix..(*t).length {
             if *key_at(t, i) != TAG_HOLE {

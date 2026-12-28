@@ -108,6 +108,7 @@ fn emit_check(ctx: &mut FnCtx<'_>, value: &str) {
     use crate::types::{I1, I32, I64};
     let bits = ctx.block().bitcast_double_to_i64(value);
     let tag = ctx.block().lshr(I64, &bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_heap = ctx.block().icmp_eq(I64, &tag, STRING_TAG_TOP16_I64);
     let handle = ctx.block().and(I64, &bits, POINTER_MASK_I64);
     let handle_ok = ctx.block().icmp_uge(I64, &handle, "4096");

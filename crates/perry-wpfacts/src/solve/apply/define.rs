@@ -3,7 +3,13 @@
 use super::*;
 
 impl Model {
-    pub(super) fn apply_define(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
+    pub(in crate::solve) fn apply_define(
+        &mut self,
+        n: NodeId,
+        c: &Cons,
+        toks: Tokens<'_>,
+        prim: u16,
+    ) {
         match *c {
             Cons::DeleteKey { key, reason } => {
                 for &t in toks {

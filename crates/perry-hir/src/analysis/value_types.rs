@@ -370,12 +370,6 @@ impl HirTypeEnv {
         self.globals.insert(id, ty);
     }
 
-    /// Builder-style global registration for tests and staged callers.
-    pub fn with_global(mut self, id: GlobalId, ty: Type) -> Self {
-        self.insert_global(id, ty);
-        self
-    }
-
     /// Register or override a function return type.
     pub fn insert_function_return(&mut self, id: FuncId, ty: Type) {
         self.function_returns.insert(id, ty);

@@ -1,0 +1,1 @@
+- Fixed: a write to a built-in could be missed when an ambient declaration of the same name was in the file.

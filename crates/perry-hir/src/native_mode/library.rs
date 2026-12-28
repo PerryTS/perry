@@ -255,7 +255,7 @@ pub(super) mod tests {
             entry: 0,
             taken: &taken,
         };
-        lower_program(&sources, Some(&library))
+        lower_program(&sources, Some(&library), 4)
     }
 
     fn refuses(body: &str, needle: &str) {

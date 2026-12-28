@@ -233,12 +233,6 @@ fn capability_from_init(
     })
 }
 
-pub(crate) fn exported_object_literal_capabilities(
-    hir: &Module,
-) -> HashMap<String, ExportedObjectLiteralCapability> {
-    object_literal_facts(hir).0
-}
-
 pub(crate) fn object_literal_facts(
     hir: &Module,
 ) -> (

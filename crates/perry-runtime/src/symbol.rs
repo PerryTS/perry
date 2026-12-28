@@ -39,7 +39,7 @@ pub use accessors::symbol_accessor_held_for_test;
 pub(crate) use constructors::declared_symbol;
 pub use constructors::{
     js_symbol_description, js_symbol_equals, js_symbol_for, js_symbol_key_for, js_symbol_new,
-    js_symbol_new_empty, js_symbol_to_string, js_symbol_typeof,
+    js_symbol_new_empty, js_symbol_to_string,
 };
 
 // Symbol-keyed own property operations.
@@ -93,7 +93,7 @@ use std::sync::Mutex;
 // NaN-boxing tags (must match value.rs)
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
-const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+use crate::value::STRING_TAG;
 const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 
 /// Magic number identifying a SymbolHeader payload.

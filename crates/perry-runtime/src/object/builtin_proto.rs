@@ -2205,60 +2205,11 @@ fn borrowed_object_redirect(name: &[u8], this: f64, args: &[f64]) -> Option<f64>
 }
 
 #[unsafe(no_mangle)]
-pub extern "C-unwind" fn js_borrowed_object_to_string(this: f64) -> f64 {
-    if let Some(v) = borrowed_object_redirect(b"toString", this, &[]) {
-        return v;
-    }
-    // SAFETY: a NaN-boxed operand, the body's contract.
-    unsafe { super::js_object_to_string(this) }
-}
-
-#[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_borrowed_object_has_own(this: f64, key: f64) -> f64 {
     if let Some(v) = borrowed_object_redirect(b"hasOwnProperty", this, &[key]) {
         return v;
     }
     super::object_ops::has_own::object_prototype_has_own_property(this, key)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn js_borrowed_object_property_is_enumerable(this: f64, key: f64) -> f64 {
-    if let Some(v) = borrowed_object_redirect(b"propertyIsEnumerable", this, &[key]) {
-        return v;
-    }
-    super::js_object_property_is_enumerable(this, key)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn js_borrowed_object_define_getter(this: f64, key: f64, getter: f64) -> f64 {
-    if let Some(v) = borrowed_object_redirect(b"__defineGetter__", this, &[key, getter]) {
-        return v;
-    }
-    super::js_object_define_getter(this, key, getter)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn js_borrowed_object_define_setter(this: f64, key: f64, setter: f64) -> f64 {
-    if let Some(v) = borrowed_object_redirect(b"__defineSetter__", this, &[key, setter]) {
-        return v;
-    }
-    super::js_object_define_setter(this, key, setter)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn js_borrowed_object_lookup_getter(this: f64, key: f64) -> f64 {
-    if let Some(v) = borrowed_object_redirect(b"__lookupGetter__", this, &[key]) {
-        return v;
-    }
-    super::js_object_lookup_getter(this, key)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C-unwind" fn js_borrowed_object_lookup_setter(this: f64, key: f64) -> f64 {
-    if let Some(v) = borrowed_object_redirect(b"__lookupSetter__", this, &[key]) {
-        return v;
-    }
-    super::js_object_lookup_setter(this, key)
 }
 
 /// `arr.pop()` as compiled code calls it (#11915): the builtin body while

@@ -930,39 +930,6 @@ impl Model {
         }
     }
 
-    /// What this solve can observe of the shared objects ([`SharedReads`]).
-    pub fn shared_reads(&self) -> SharedReads {
-        let mut r = SharedReads::default();
-        // Shared objects expose their writes through ordinary field nodes.
-        for (k, &t) in self.tok_index.iter() {
-            let read = match k {
-                TokKind::ObjectProto
-                | TokKind::Builtin(_)
-                | TokKind::BuiltinFn(_)
-                | TokKind::NativeProto(..) => {
-                    if self.field_any.contains_key(&t) {
-                        Some(None)
-                    } else {
-                        self.field_keys.get(&t).map(|ks| {
-                            Some(ks.iter().map(|&a| self.atoms[a as usize].clone()).collect())
-                        })
-                    }
-                }
-                _ => None,
-            };
-            if let (Some(s), Some(keys)) = (self.shared_of(t), read) {
-                r.objects.insert(s, keys);
-            }
-        }
-        for &(_, a, _) in &self.native_missing {
-            r.keys.insert(self.atoms[a as usize].clone());
-        }
-        for &(a, _) in self.native_parked.keys() {
-            r.keys.insert(self.atoms[a as usize].clone());
-        }
-        r
-    }
-
     pub fn anon_post_site(&mut self, desc: &str) -> SiteId {
         let id = self.stores.len() as SiteId;
         self.stores.push(StoreSite {
@@ -979,6 +946,7 @@ impl Model {
             proto_named: false,
             assign: false,
             copy_define: false,
+            reflect_receiver: false,
             proto_checked: false,
             proto_of: None,
             in_loop: None,
@@ -1003,6 +971,7 @@ impl Model {
             proto_named: false,
             assign: false,
             copy_define: false,
+            reflect_receiver: false,
             proto_checked: false,
             proto_of: None,
             in_loop: None,

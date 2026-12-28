@@ -476,9 +476,7 @@ impl Serializer {
         // Read the magnitude as big-endian bytes (negate first if needed), then
         // reverse to the little-endian order V8's bigint digits use.
         let mag_ptr = if negative {
-            {
-                crate::bigint_hooks::js_bigint_neg(ptr) as *const crate::bigint::BigIntHeader
-            }
+            crate::bigint_hooks::js_bigint_neg(ptr) as *const crate::bigint::BigIntHeader
         } else {
             ptr
         };

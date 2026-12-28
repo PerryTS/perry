@@ -154,6 +154,8 @@ impl Model {
     pub(crate) fn prune_late_escaped(&mut self) {
         let late = std::mem::take(&mut self.late_esc);
         let start = self.work_total();
+        #[cfg(any(test, debug_assertions))]
+        self.later_epoch_check();
         let mut members = Vec::new();
         #[cfg(debug_assertions)]
         for n in 0..self.nodes.len() {
@@ -162,6 +164,9 @@ impl Model {
         // Only a node holding ⊤ has a member to drop: the ⊤ holders, in node
         // order. The prune adds no node and no ⊤.
         for wi in 0..self.top_holders.len() {
+            if self.stopped() {
+                break;
+            }
             let mut bits = self.top_holders[wi];
             while bits != 0 {
                 let n = wi * 64 + bits.trailing_zeros() as usize;
@@ -178,6 +183,9 @@ impl Model {
         let w = n as usize / 64;
         if w >= self.top_holders.len() {
             self.top_holders.resize(w + 1, 0);
+        }
+        if self.top_holders[w] & (1 << (n % 64)) == 0 {
+            self.later_changed();
         }
         self.top_holders[w] |= 1 << (n % 64);
     }
@@ -349,9 +357,16 @@ impl Model {
             if delta.is_empty() && dprim == 0 && !dstrs && !dsyms && !drange {
                 continue;
             }
+            // Is every member of the delta in the node's set? Each arrival
+            // put it in both, and a prune takes it out of both. Not so once
+            // the front of a rest array brought ⊤ here: an escaped member
+            // left the set and stays in the delta taken above.
+            let mut in_set = true;
             if self.nodes[n as usize].front_watch() && !delta.is_empty() {
                 let ts: Vec<Tok> = delta.iter().copied().collect();
+                let before = self.nodes[n as usize].pts.set_id();
                 self.rest_front_arrived(n, &ts);
+                in_set = before.is_some() && before == self.nodes[n as usize].pts.set_id();
             }
             // Only a node's string constants (`Node::strs`) and/or its
             // intervals (`model::range`: a Number's, a String's code) grew:
@@ -394,6 +409,8 @@ impl Model {
             // here, so covering below stays a pointer test.
             let own = std::mem::take(&mut self.nodes[n as usize].pts);
             self.nodes[n as usize].pts = self.sets.intern(own);
+            // The set this pop's delta is a part of.
+            let held = self.nodes[n as usize].pts.set_id().filter(|_| in_set);
             delta.prepare();
             let delivery_overhead = delta.delivery_overhead();
             // Index loops (no clone of the lists): successors and
@@ -451,7 +468,9 @@ impl Model {
                 } else {
                     self.copy_coverage(n, s, Tokens::Delivery(&delta, i as u32))
                 };
-                let covered = covered || self.subset_known(n, s);
+                let covered = covered
+                    || self.subset_known(n, s)
+                    || self.offered_known_pop(held, n, s, Tokens::Delivery(&delta, i as u32));
                 let toks = if covered {
                     Tokens::Slice(&[])
                 } else {
@@ -475,13 +494,19 @@ impl Model {
                     self.add_tokens_vd(s, toks, sprim, sstrs, sd, ssyms);
                 } else {
                     // A delivery that leaves no token out makes a subset
-                    // pair (rule SUBSET-EDGE).
+                    // pair (rule SUBSET-EDGE). It is whole when the delta is
+                    // the whole set: a part of it, of the same size.
                     let pts = &self.nodes[n as usize].pts;
-                    let (id, whole) = (pts.set_id(), visits == pts.len() as u64);
+                    let (id, all) = (pts.set_id(), visits == pts.len() as u64);
+                    let by_size = self.copy_edge_sabotage == crate::model::CopyEdgeSabotage::Size;
+                    let whole = all && (id == held || by_size);
                     self.left_out = false;
                     let extra = self.copy_to(n, s, toks, sprim, sstrs, sd, ssyms);
                     if let Some(id) = id {
                         self.subset_learn(id, n, s, whole);
+                        if whole || all && self.offered_pop_sabotage {
+                            self.offered_learn(id, n, s);
+                        }
                     }
                     self.charge_work(extra);
                     if let Some(p) = self.prof.as_mut() {
@@ -654,6 +679,8 @@ impl Model {
         if self.prov.is_some() {
             self.prov_in_set(0);
         }
+        #[cfg(any(test, debug_assertions))]
+        self.later_epoch_check();
         #[cfg(debug_assertions)]
         self.assert_shadowed_complete();
     }

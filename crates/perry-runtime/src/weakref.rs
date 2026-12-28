@@ -27,9 +27,7 @@ use crate::object::{
     js_object_alloc, js_object_alloc_with_shape, js_object_get_field, js_object_set_field,
     shaped_symbols::define_internal_slot, ObjectHeader,
 };
-use crate::value::{
-    js_nanbox_get_pointer, JSValue, BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK,
-};
+use crate::value::{js_nanbox_get_pointer, JSValue, POINTER_MASK, POINTER_TAG, TAG_MASK};
 use std::cell::RefCell;
 
 pub(crate) mod operations;
@@ -59,7 +57,7 @@ const FINREG_RECORD_SHAPE_ID: u32 = 0x7FFF_FE14;
 /// so they must not equal another type's probe id (`Request` is 0xFFFF_0029, `Headers` 0xFFFF_002A).
 pub const CLASS_ID_WEAKREF: u32 = 0xFFFF_0064;
 pub const CLASS_ID_FINALIZATION_REGISTRY: u32 = 0xFFFF_0065;
-pub const CLASS_ID_FINALIZATION_RECORD: u32 = 0xFFFF_002B;
+pub const CLASS_ID_FINALIZATION_RECORD: u32 = 0xFFFF_0097;
 
 // Internal slots (ECMA-262 26.1.3 [[WeakRefTarget]], 26.2.3
 // [[CleanupCallback]] / [[Cells]]) are entries of the object's own layout
@@ -311,8 +309,7 @@ unsafe fn write_object_field_bits_raw(obj: *mut ObjectHeader, field_index: usize
 
 #[inline]
 fn heap_ptr_from_tagged_bits(bits: u64) -> Option<usize> {
-    let tag = bits & TAG_MASK;
-    if tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG {
+    if !crate::value::is_heap_ref_bits(bits) {
         return None;
     }
     let ptr = (bits & POINTER_MASK) as usize;

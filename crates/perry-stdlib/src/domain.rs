@@ -263,26 +263,6 @@ unsafe fn emit_domain_event(domain: f64, event: &str, args: &[f64]) -> bool {
         != 0
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_domain_emit_error(
-    receiver: i64,
-    error: f64,
-    emitter: f64,
-    domain_thrown: bool,
-) -> bool {
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let domain = scope.root_nanbox_f64(receiver_value(receiver));
-    let error = scope.root_nanbox_f64(error);
-    annotate_error(
-        domain.get_nanbox_f64(),
-        error.get_nanbox_f64(),
-        emitter,
-        undefined(),
-        domain_thrown,
-    );
-    emit_domain_event(domain.get_nanbox_f64(), "error", &[error.get_nanbox_f64()])
-}
-
 unsafe fn call_with_domain(domain: f64, callback: f64, args: &[f64]) -> f64 {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let domain = scope.root_nanbox_f64(domain);

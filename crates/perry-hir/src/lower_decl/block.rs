@@ -19,10 +19,8 @@ mod hoisting_tests;
 mod switch_case_tdz;
 mod var_names;
 
-pub(crate) use closure_ident_scan::cic_function;
-use closure_ident_scan::{
-    cic_expr, cic_pat, cic_stmt, class_binding_reads_stmt, expr_reads, reads_class,
-};
+use closure_ident_scan::{cic_expr, cic_pat, class_binding_reads_stmt, expr_reads, reads_class};
+pub(crate) use closure_ident_scan::{cic_function, cic_stmt};
 use early_reach::early_reached_classes;
 pub(crate) use early_reach::early_reached_decls;
 pub(crate) use forward_class_bindings::{
@@ -769,9 +767,7 @@ fn lower_fn_body_block_stmt_inner(
     // FnDecl arm). Scope the set to this body and restore on every exit.
     let saved_nested_gen_fwd = std::mem::take(&mut ctx.nested_generator_forward_referenced);
     ctx.nested_generator_forward_referenced =
-        crate::lower_decl::forward_referenced_nested_generators(stmts)
-            .into_iter()
-            .collect();
+        crate::lower_decl::forward_referenced_nested_generators(stmts);
     // Boundary between outer-scope locals (+ this function's params, defined by
     // the caller before entry) and locals defined while lowering THIS body.
     // Used by the Phase 1.6 forward `let`/`const` pre-registration so a const

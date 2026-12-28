@@ -1906,6 +1906,13 @@ impl<'a> Gen<'a> {
         #[cfg(test)]
         self.m.packet_end(packet_prior, false);
         self.mods[mi as usize].funcs.insert(id, fx);
+        if self.modules[mi as usize]
+            .1
+            .non_constructor_funcs
+            .contains(&id)
+        {
+            self.m.method_fns.insert(fx);
+        }
         fx
     }
 
@@ -2091,6 +2098,7 @@ impl<'a> Gen<'a> {
             let cf = self.m.field_r(proto, ca);
             self.m.add_tok(cf, cobj);
         }
+        let members = self.m.funcs.len() as FnIdx;
         // DECISIONS 108: a function's name is its identity: contracts are
         // published and read under it (`units::run`). A class member is
         // named by its class, as the constructor is (`R::constructor`):
@@ -2256,6 +2264,8 @@ impl<'a> Gen<'a> {
             let any = self.m.field_any(holder);
             self.m.add_tok(any, t);
         }
+        let end = self.m.funcs.len() as FnIdx;
+        self.m.method_fns.extend(members..end);
         // Synthetic field-initializer and static-initializer contexts.
         let fi = self.synthetic_fn(mi, &format!("{}::<fields>", c.name));
         self.field_init_fn.insert(tm, fi);

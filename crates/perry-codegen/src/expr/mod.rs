@@ -448,7 +448,7 @@ pub(crate) struct FnCtx<'a> {
     /// `Get` site, though both stand at the member's offset.
     pub compound_get: Option<*const Expr>,
     /// The for-in loops of this function: receiver local -> the entry slot
-    /// of the loop fact taken beside the snapshot (`js_for_in_loop_fact`).
+    /// of the loop fact taken beside the snapshot (`ordinary_keys::for_in_loop_fact`).
     /// Per-loop state: born zero per invocation, written at loop start.
     pub for_in_facts: std::collections::HashMap<u32, String>,
     /// The for-in snapshot locals whose deletion check this function lowered
@@ -839,7 +839,7 @@ pub(crate) struct FnCtx<'a> {
     /// Map from (enum_name, member_name) → enum value. Built once in
     /// `compile_module` from `hir.enums`. Used by `Expr::EnumMember`
     /// to lower enum references to constants.
-    pub enums: &'a std::collections::HashMap<(String, String), perry_hir::EnumValue>,
+    pub enums: &'a crate::EnumTable,
     /// Whether the enclosing function is `async`. When true, every
     /// `Stmt::Return(value)` wraps `value` in `js_promise_resolved`
     /// before returning, so callers can `await` the result.
@@ -1109,7 +1109,7 @@ pub(crate) struct FnCtx<'a> {
     pub funcs_counting_arguments: &'a std::collections::HashSet<u32>,
     /// Type alias map (name → Type) aggregated from all modules. Used
     /// to resolve `Named` types in function signatures and dispatch.
-    pub type_aliases: &'a std::collections::HashMap<String, perry_hir::types::Type>,
+    pub type_aliases: &'a crate::TypeAliases,
     /// Imported function parameter counts, keyed by function name.
     /// Used for rest-param bundling on cross-module calls.
     pub imported_func_param_counts: &'a std::collections::HashMap<String, usize>,

@@ -168,6 +168,37 @@ these downloads as preview builds. The manual command requires `gh`
 authentication and a pushed branch whose tip matches the checkout. Find builds
 under [GitHub prereleases](https://github.com/PerryTS/perry/releases).
 
+#### Nightly jobs without a runner
+
+GitHub cancels a job that no hosted runner takes within about 15 minutes, and
+one such job fails the nightly. `release-retry.yml` runs after each failed
+scheduled nightly and asks GitHub to re-run its failed jobs, up to three
+attempts in all, when every job that did not pass carries GitHub's annotation
+`The job was not acquired by Runner`. It leaves the run alone when:
+
+- any job failed, timed out or was cancelled for another reason, because
+  GitHub would repeat that job too;
+- a person cancelled the run, or a newer scheduled nightly exists;
+- a job that may publish already ran.
+
+It never repeats a stable release or a dispatched run. `create-nightly` and
+`publish-assets` need every build, so they are skipped in the failed attempt and
+run for the first time in the attempt where the last build passes. The tag keeps
+the attempt number of the first attempt.
+
+The release run then shows **Attempt #2**, started by `github-actions[bot]`. The
+run of **Repeat release jobs without a runner** says which jobs were repeated,
+or why none was. To see the decision for a run without repeating anything:
+
+```bash
+python3 scripts/release_retry.py --repo PerryTS/perry --run-id <run id>
+```
+
+To pause before each repeat, set a wait timer on the `release-retry`
+environment in the repository settings; GitHub holds the job without a runner
+meanwhile. With no timer the repeat starts as soon as the run ends. To switch
+the repeats off, run `gh workflow disable release-retry.yml`.
+
 Publication sends the eight platform packages first and the wrapper last. If a
 network or registry error interrupts it before the tag exists, rerun the failed
 jobs (or `publish:release`) on the same candidate. Actions skips an

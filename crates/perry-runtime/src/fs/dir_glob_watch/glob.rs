@@ -990,12 +990,6 @@ pub(crate) fn run_fs_glob_result(
     })
 }
 
-/// `fs.globSync(pattern)` — deterministic Node-compatible glob subset.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_glob_sync(pattern_value: f64) -> f64 {
-    js_fs_glob_sync_options(pattern_value, f64::from_bits(crate::value::TAG_UNDEFINED))
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_glob_sync_options(pattern_value: f64, options_value: f64) -> f64 {
     match glob_sync_value_result(pattern_value, options_value) {

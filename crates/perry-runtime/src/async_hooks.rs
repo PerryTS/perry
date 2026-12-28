@@ -43,7 +43,7 @@ pub use scopes::{
 pub(crate) use scopes::{try_run_captured_promise_scope, try_run_promise_scope};
 
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
-const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+use crate::value::STRING_TAG;
 const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
 const TAG_UNDEFINED_F64: f64 = f64::from_bits(crate::value::TAG_UNDEFINED);
 
@@ -529,7 +529,7 @@ fn box_string(ptr: *const u8) -> f64 {
 fn ptr_from_nanboxed(value: f64) -> *const u8 {
     let bits = value.to_bits();
     let tag = bits & TAG_MASK;
-    if tag != POINTER_TAG && tag != STRING_TAG {
+    if tag != POINTER_TAG && !crate::value::is_heap_string_bits(bits) {
         return ptr::null();
     }
     (bits & POINTER_MASK) as *const u8
@@ -1760,28 +1760,6 @@ pub extern "C" fn js_async_resource_bind(handle: i64, callback_value: f64, this_
         "bound",
     );
     closure_handle.get_raw_mut_ptr::<ClosureHeader>() as i64
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_async_resource_static_bind(callback: i64, type_value: f64) -> i64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let callback_handle = scope.root_raw_const_ptr(callback as *const ClosureHeader);
-    let callback_value = if callback_handle
-        .get_raw_const_ptr::<ClosureHeader>()
-        .is_null()
-    {
-        TAG_UNDEFINED_F64
-    } else {
-        box_ptr(callback_handle.get_raw_const_ptr::<ClosureHeader>() as *const u8)
-    };
-    let callback_value_handle = scope.root_nanbox_f64(callback_value);
-    let type_handle = scope.root_nanbox_f64(type_value);
-    let bound = js_async_resource_static_bind_value(
-        callback_value_handle.get_nanbox_f64(),
-        type_handle.get_nanbox_f64(),
-        TAG_UNDEFINED_F64,
-    );
-    ptr_from_nanboxed(bound) as i64
 }
 
 pub extern "C" fn js_async_resource_static_bind_value(

@@ -223,3 +223,59 @@ fn sibling_same_named_class_bindings_construct_their_own_class() {
         );
     }
 }
+
+/// The runtime ends a borrowed call's reads at the capture with the last index
+/// (`object/class_registry/borrowed_method.rs`), so a member that reads some
+/// captures from its instance reads all of them, in order.
+#[test]
+fn a_member_reads_every_instance_capture_or_none() {
+    let module = lower(
+        r#"
+        function make(a, b, c) {
+            class K {
+                #own = 1;
+                none() { return 1; }
+                first() { return a; }
+                middle() { return () => b; }
+                get last() { return c; }
+                set last(v) { a(v); }
+                ["computed" + a]() { return b; }
+            }
+            return K;
+        }
+        make(1, 2, 3); make(4, 5, 6);
+        "#,
+    );
+    let class = module.classes.iter().find(|c| c.name == "K").expect("K");
+    let reads = |body: &[Stmt]| -> Vec<u32> {
+        body.iter()
+            .filter_map(|stmt| match stmt {
+                Stmt::Let {
+                    init:
+                        Some(Expr::ClassCaptureValue {
+                            index,
+                            fallback: Some(_),
+                            ..
+                        }),
+                    ..
+                } => Some(*index),
+                _ => None,
+            })
+            .collect()
+    };
+    let methods = class.methods.iter().map(|m| (&m.name, &m.body));
+    let accessors = class.getters.iter().chain(&class.setters);
+    let computed = class.computed_members.iter().map(|m| &m.function);
+    let members: Vec<_> = methods
+        .chain(accessors.map(|(name, f)| (name, &f.body)))
+        .chain(computed.map(|f| (&f.name, &f.body)))
+        .collect();
+    assert_eq!(members.len(), 6, "fixture: every member is lowered");
+    let is_capture = |f: &&crate::ir::ClassField| f.origin == crate::ClassFieldOrigin::Capture;
+    let captures = class.fields.iter().filter(is_capture).count() as u32;
+    assert!(captures >= 3, "fixture: instances carry the captures");
+    for (name, body) in members {
+        let want = if name == "none" { 0 } else { captures };
+        assert_eq!(reads(body), Vec::from_iter(0..want), "member {name}");
+    }
+}

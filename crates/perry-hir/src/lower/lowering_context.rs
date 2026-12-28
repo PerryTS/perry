@@ -928,9 +928,10 @@ pub struct LoweringContext {
     /// The `function*` declarations, `true` for an `async` one. A call of such
     /// a `FuncRef` does return a generator.
     pub(crate) generator_func_ids: HashMap<FuncId, bool>,
-    /// Names of nested `function*` declarations that are referenced by an
-    /// EARLIER sibling statement in the same enclosing function/IIFE body
-    /// (forward reference). Such a generator cannot use the top-level-Function
+    /// Names of nested `function*` declarations that can be read before their
+    /// own position: by an EARLIER sibling statement in the same enclosing
+    /// function/IIFE body, or by another (hoisted) function declaration of it
+    /// wherever that one stands. Such a generator cannot use the top-level-Function
     /// hoist path — its `FuncRef` name binding is only registered while lowering
     /// its own declaration, too late for the earlier reference, which would fall
     /// through to a `globalThis` read (`ReferenceError: <name> is not defined`).

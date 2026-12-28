@@ -22,7 +22,7 @@ impl Model {
         // call, own read, store, define, delete) takes its key objects.
         let rest;
         let toks = match c.converts_key_at(n)
-            && !toks.is_empty()
+            && (!toks.is_empty() || self.objkey_routed(n))
             && !self.key_object_sabotage
             && !self.to_prim_ret_nodes.contains(&n)
         {
@@ -37,6 +37,11 @@ impl Model {
     }
 
     fn apply_rule(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
+        // One worklist step can apply rules for a minute (`fill_instance`).
+        // What is left out no longer matters: a stopped solve has no facts.
+        if self.stopped() {
+            return;
+        }
         match *c {
             Cons::ClassBindingGet { dst } => self.read_class_binding(toks, dst),
             Cons::ClassBindingSet { src } => self.write_class_binding(toks, src),

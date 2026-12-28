@@ -280,9 +280,7 @@ fn collect_other_writes(
                 poisoned.insert(*id);
             }
             Expr::WithSet {
-                fallback:
-                    perry_hir::WithSetFallback::Local(id)
-                    | perry_hir::WithSetFallback::SloppyImplicit(id),
+                fallback: perry_hir::WithSetFallback::Local(id),
                 ..
             } => {
                 poisoned.insert(*id);

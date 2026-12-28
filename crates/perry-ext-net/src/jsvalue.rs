@@ -133,8 +133,7 @@ pub(crate) unsafe fn jsvalue_to_socket_bytes(value: f64) -> Option<Vec<u8>> {
             }
             // Non-buffer pointer: do NOT reinterpret it as a `StringHeader`. A real
             // JS string carries STRING_TAG and is handled by the `v.is_string()`
-            // branch above (the runtime never tags a string with POINTER_TAG —
-            // `js_nanbox_is_string` keys solely off STRING_TAG). A POINTER_TAG value
+            // branch above (the runtime never tags a string with POINTER_TAG). A POINTER_TAG value
             // here is a heap object/closure using the `ObjectHeader` layout, so
             // reading it through `StringHeader` would put object metadata and
             // adjacent heap bytes on the wire (e.g. `socket.write({})`). Reject it.

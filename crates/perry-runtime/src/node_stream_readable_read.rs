@@ -76,7 +76,7 @@ pub(super) fn read_stream_default_size(stream: f64) -> f64 {
 /// The UTF-16 units of a string.
 pub(super) fn text_units(text: f64) -> usize {
     if JSValue::from_bits(text.to_bits()).is_short_string() {
-        return unsafe { crate::object::string_value_utf16_len(text) }.unwrap_or(0) as usize;
+        return unsafe { crate::value::string_value_utf16_len(text) }.unwrap_or(0) as usize;
     }
     crate::string::js_string_length(crate::value::js_get_string_pointer_unified(text) as *const _)
         as usize

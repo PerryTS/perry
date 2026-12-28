@@ -297,6 +297,7 @@ pub fn run(
         fast_math: false,
         facts: None,
         facts_budget: None,
+        facts_memory: None,
         facts_stop_at: None,
         facts_list_unknown: false,
         allow_computed_proto_writes: false,

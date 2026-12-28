@@ -1,6 +1,6 @@
 //! NaN-boxed value to-string conversion helpers.
 
-use super::to_string_array::{array_prototype_to_string_override, ArrayToStringOutcome};
+use super::to_string_array::array_to_primitive;
 pub(crate) use super::to_string_class_ref::class_ref_to_primitive;
 use super::to_string_primitive::{
     exotic_own_to_string, function_chain_reaches_function_prototype,
@@ -72,6 +72,9 @@ pub(crate) fn js_jsvalue_to_string_impl(
 ) -> *mut crate::string::StringHeader {
     // Explicit `.toString()` skips `[Symbol.toPrimitive]` for this value (#6373).
     let skip_to_primitive = SKIP_TO_PRIMITIVE_ONESHOT.with(|c| c.replace(false));
+    // `String(symbol)` describes the symbol; a symbol that an object converts to
+    // is a TypeError there too (22.1.1.1 step 2.b looks at the argument only).
+    let reject_result = reject_symbol || !skip_to_primitive;
     if is_js_handle(value) {
         let func_ptr = JS_HANDLE_TO_STRING.load(Ordering::SeqCst);
         if !func_ptr.is_null() {
@@ -122,7 +125,7 @@ pub(crate) fn js_jsvalue_to_string_impl(
             // the lookups run the Proxy's get trap, the call has this = p.
             if !skip_to_primitive {
                 let primitive = crate::proxy_hooks::proxy_to_primitive(value, 2);
-                return js_jsvalue_to_string_impl(primitive, reject_symbol);
+                return js_jsvalue_to_string_impl(primitive, reject_result);
             }
             if crate::proxy_hooks::proxy_wraps_callable(value) {
                 let s = "function () { [native code] }";
@@ -185,7 +188,7 @@ pub(crate) fn js_jsvalue_to_string_impl(
             if !skip_to_primitive {
                 let primitive = unsafe { crate::symbol::js_to_primitive(value, 2) };
                 if primitive.to_bits() != value.to_bits() {
-                    return js_jsvalue_to_string_impl(primitive, reject_symbol);
+                    return js_jsvalue_to_string_impl(primitive, reject_result);
                 }
             }
             // #4101: a function/closure stringifies to its source text via
@@ -237,7 +240,7 @@ pub(crate) fn js_jsvalue_to_string_impl(
             {
                 let primitive =
                     unsafe { crate::value::exotic_instance_to_primitive(value, 2, true) };
-                return js_jsvalue_to_string_impl(primitive, reject_symbol);
+                return js_jsvalue_to_string_impl(primitive, reject_result);
             }
             if crate::buffer::is_registered_buffer(ptr as usize) {
                 if crate::buffer::is_non_indexed_buffer_view(ptr as usize) {
@@ -293,7 +296,7 @@ pub(crate) fn js_jsvalue_to_string_impl(
                     )
                 } {
                     ExoticOwnToString::Primitive(primitive) => {
-                        return js_jsvalue_to_string_impl(primitive, reject_symbol)
+                        return js_jsvalue_to_string_impl(primitive, reject_result)
                     }
                     ExoticOwnToString::UseBuiltin => {}
                 }
@@ -312,23 +315,11 @@ pub(crate) fn js_jsvalue_to_string_impl(
             // not "[object Object]" — covers `String(re)` and `` `${re}` ``.
 
             unsafe {
-                let gc_header = ptr.sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-                if crate::gc_type_is_array!((*gc_header).obj_type) {
-                    // A reassigned `Array.prototype.toString` must run instead
-                    // of the hardcoded join (test262 S15.5.1.1_A1_T8).
-                    match array_prototype_to_string_override(value) {
-                        ArrayToStringOutcome::Primitive(primitive) => {
-                            return js_jsvalue_to_string_impl(primitive, reject_symbol)
-                        }
-                        ArrayToStringOutcome::TypeError => throw_cannot_convert_to_primitive(),
-                        ArrayToStringOutcome::UseDefaultJoin => {}
-                    }
-                    // Use js_array_join with a "," separator to match Array.prototype.toString.
-                    let sep = crate::string::js_string_from_bytes(b",".as_ptr(), 1);
-                    return crate::array::js_array_join(
-                        ptr as *const crate::array::ArrayHeader,
-                        sep as *const crate::string::StringHeader,
-                    );
+                // An array: `@@toPrimitive` was looked up above, or this is an
+                // explicit `.toString()`. The operand can be a raw pointer.
+                let array = f64::from_bits(POINTER_TAG | (ptr as u64 & POINTER_MASK));
+                if let Some(primitive) = array_to_primitive(array, 2, true) {
+                    return js_jsvalue_to_string_impl(primitive, reject_result);
                 }
                 // #1653: a boxed server-rendered JSX node stringifies to its
                 // stored HTML (field 0), so `String(<div/>)` / `c.html(<X/>)`
@@ -395,7 +386,7 @@ pub(crate) fn js_jsvalue_to_string_impl(
             // still hit the fallback — a separate, pre-existing gap.)
             if let Some(primitive) = unsafe { ordinary_to_primitive_string(value) } {
                 if primitive.to_bits() != value.to_bits() {
-                    return js_jsvalue_to_string_impl(primitive, reject_symbol);
+                    return js_jsvalue_to_string_impl(primitive, reject_result);
                 }
             }
             // #2135: a built-in Error with no user-overridden `toString`
@@ -584,48 +575,6 @@ pub extern "C" fn js_jsvalue_to_string_coerce(value: f64) -> *mut crate::string:
     // object receiver, so `[Symbol.toPrimitive]` IS consulted here (unlike the
     // explicit `x.toString()` path). (#6373)
     to_string_method_impl(value, /* skip_to_primitive */ false)
-}
-
-/// Ensure a value is a native string pointer.
-/// This is specifically for fetch headers where we need to handle:
-/// 1. Raw string pointers (literal strings - f64 bits ARE the pointer)
-/// 2. NaN-boxed strings (STRING_TAG)
-/// 3. JS handle strings (from process.env)
-/// Returns the string pointer as i64.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_ensure_string_ptr(value: f64) -> i64 {
-    let bits = value.to_bits();
-
-    // Check for JS handle first - these need conversion
-    if is_js_handle(value) {
-        let func_ptr = JS_HANDLE_TO_STRING.load(Ordering::SeqCst);
-        if !func_ptr.is_null() {
-            let func: JsHandleToStringFn = unsafe { std::mem::transmute(func_ptr) };
-            return func(value) as i64;
-        }
-        // Fallback - create a placeholder string
-        return crate::string::js_string_from_bytes(b"[JS Handle]".as_ptr(), 11) as i64;
-    }
-
-    // Check for NaN-boxed string (STRING_TAG)
-    if (bits & TAG_MASK) == STRING_TAG {
-        let ptr = (bits & POINTER_MASK) as i64;
-        if ptr != 0 {
-            let str_header = ptr as *const crate::string::StringHeader;
-            unsafe {
-                let length = (*str_header).byte_len;
-                // Make a copy of the string to ensure we have a Perry-allocated string
-                let data_ptr = (str_header as *const u8)
-                    .add(std::mem::size_of::<crate::string::StringHeader>());
-                let copy = crate::string::js_string_from_bytes(data_ptr, length);
-                return copy as i64;
-            }
-        }
-        return ptr;
-    }
-
-    // Otherwise, treat the f64 bits directly as a pointer (raw string literal)
-    bits as i64
 }
 
 #[cfg(test)]

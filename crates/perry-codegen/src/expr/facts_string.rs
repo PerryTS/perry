@@ -210,6 +210,7 @@ fn witness_string(ctx: &mut FnCtx<'_>, e: &Expr, value: &str) {
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(value);
         let tag = blk.lshr(I64, &bits, "48");
+        // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
         let heap = blk.icmp_eq(I64, &tag, crate::nanbox::STRING_TAG_TOP16_I64);
         let inline = blk.icmp_eq(I64, &tag, crate::nanbox::SHORT_STRING_TAG_TOP16_I64);
         blk.or(crate::types::I1, &heap, &inline)

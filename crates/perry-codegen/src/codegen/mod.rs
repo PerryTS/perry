@@ -53,6 +53,7 @@ mod imported_class_stubs;
 mod method_abi_routes;
 mod method_signature_tables;
 mod module_constants;
+pub use module_constants::platform_number;
 mod typed_clone_sets;
 pub(super) use compile_progress::CompileProgress;
 
@@ -578,30 +579,9 @@ fn lower_module(
         }
     }
 
-    // Enum lookup table for `Expr::EnumMember`. Each (enum_name,
-    // member_name) maps to its EnumValue, which the codegen lowers
-    // to either a numeric or string constant. Built once here.
-    let mut enum_table: HashMap<(String, String), perry_hir::EnumValue> = hir
-        .enums
-        .iter()
-        .flat_map(|e| {
-            e.members
-                .iter()
-                .map(move |m| ((e.name.clone(), m.name.clone()), m.value.clone()))
-        })
-        .collect();
-
-    // ── Phase F: merge imported cross-module definitions ──────────
-    //
-    // Imported enums: add their members to the enum_table so
-    // `Expr::EnumMember` can resolve them in this module.
-    for (enum_name, members) in &opts.imported_enums {
-        for (member_name, value) in members {
-            enum_table
-                .entry((enum_name.clone(), member_name.clone()))
-                .or_insert_with(|| value.clone());
-        }
-    }
+    // Enum lookup table for `Expr::EnumMember`, which codegen lowers to a
+    // numeric or string constant: the module's own enums and the imported.
+    let enum_table = crate::EnumTable::new(&hir.enums, std::mem::take(&mut opts.imported_enums));
 
     let imported_class_stubs::ImportedClassStubs {
         imported_class_stubs,

@@ -8,6 +8,7 @@ use swc_common::{BytePos, Span};
 
 use super::class::{self, Members, Source};
 use super::debug::Sites;
+use super::expr::known;
 use super::ir::{self, Callee, JumpId, Machine, NativeModule, Scalar, Value};
 use super::library::Library;
 use super::number::{self, Kind, Range, Typed};
@@ -67,6 +68,8 @@ pub type FileError = (usize, anyhow::Error);
 /// What all native files of a program share.
 #[derive(Default)]
 pub(super) struct Program {
+    /// The value of `__platform__`.
+    platform: u32,
     pub structs: Vec<ir::Struct>,
     pub members: Members,
     /// For each class: a new object is all zero bytes.
@@ -248,16 +251,20 @@ pub fn entries(sources: &[SourceFile<'_>]) -> std::result::Result<Vec<Entry>, Fi
 
 /// The typed form of a program's native files, or the first thing in them
 /// that has none. In a `library` only the exported functions of its entry
-/// file are left for others to call.
+/// file are left for others to call. `platform` is the value of `__platform__`.
 pub fn lower_program(
     sources: &[SourceFile<'_>],
     library: Option<&Library<'_>>,
+    platform: u32,
 ) -> std::result::Result<NativeModule, FileError> {
     let no_variables = DeclaredVariables::new();
     let imports: Vec<_> = (0..sources.len())
         .map(|at| native_imports(sources, at))
         .collect();
-    let mut program = Program::default();
+    let mut program = Program {
+        platform,
+        ..Program::default()
+    };
     let mut files = open_files(sources, &imports, &no_variables);
     for (at, source) in sources.iter().enumerate() {
         let structs =
@@ -523,6 +530,16 @@ impl<'a> File<'a> {
 
     fn lower_globals(&mut self, module: &hir::Module, program: &mut Program) -> Result<()> {
         for stmt in &module.init {
+            // It has no value of its own, or `undefined` in its place if a
+            // function may run before the declaration.
+            if let hir::Stmt::Let { id, name, init, .. } = stmt {
+                let has_value = !matches!(init, None | Some(hir::Expr::Undefined));
+                if name == super::PLATFORM && !has_value {
+                    let platform = Typed::whole(program.platform as i128);
+                    self.globals.insert(*id, Global::Constant(platform));
+                    continue;
+                }
+            }
             let hir::Stmt::Let {
                 id,
                 name,
@@ -953,6 +970,16 @@ impl<'a> Body<'a> {
                     return self.block(labels, std::slice::from_ref(stmt), out);
                 }
                 let test = self.condition(condition)?;
+                // What a constant rules out is not part of the program: a C
+                // function called only there is not needed.
+                if let Some(is_true) = known(&test) {
+                    self.narrow(condition, is_true)?;
+                    return match (is_true, else_branch) {
+                        (true, _) => self.stmts(then_branch, out),
+                        (false, Some(other)) => self.stmts(other, out),
+                        (false, None) => Ok(true),
+                    };
+                }
                 let before = self.facts.clone();
                 self.narrow(condition, true)?;
                 let mut then = Vec::new();

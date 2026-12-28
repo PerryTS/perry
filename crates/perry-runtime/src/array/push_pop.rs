@@ -1311,6 +1311,10 @@ pub extern "C" fn js_array_push_list(
     if list.is_null() {
         return js_array_push_variadic(arr, ptr::null(), 0);
     }
+    // SAFETY: the resolved list is dense and holds what the call collected.
+    if let Some(head) = unsafe { super::dense_append::append_if_plain(arr, list) } {
+        return head;
+    }
     let (items, count) = unsafe {
         (
             crate::array::array_elements_ptr(list) as *const f64,
@@ -2140,6 +2144,8 @@ pub extern "C" fn js_array_unshift_f64(arr: *mut ArrayHeader, value: f64) -> *mu
         // Shift all elements up
         // GC_STORE_AUDIT(BARRIERED): the dense-move finisher translates
         // survivor dirty pages and barriers the inserted slot below.
+        // SATB: every element moves up one slot; log the old words first.
+        crate::gc::satb_log_range(elements_ptr as *const u64, length as usize);
         ptr::copy(elements_ptr, elements_ptr.add(1), length as usize);
         // Write new element at beginning
         ptr::write(elements_ptr, value);
@@ -2158,14 +2164,6 @@ pub extern "C" fn js_array_unshift_f64(arr: *mut ArrayHeader, value: f64) -> *mu
         );
         arr
     }
-}
-
-/// Unshift an element as raw JSValue bits (u64), for object/pointer values
-/// Returns a pointer to the (possibly reallocated) array
-#[unsafe(no_mangle)]
-pub extern "C" fn js_array_unshift_jsvalue(arr: *mut ArrayHeader, value: u64) -> *mut ArrayHeader {
-    let bits_as_f64 = f64::from_bits(value);
-    js_array_unshift_f64(arr, bits_as_f64)
 }
 
 /// `arr.unshift(...items)` (#2814) — insert zero or more elements at the front
@@ -2249,6 +2247,8 @@ pub extern "C" fn js_array_unshift_variadic(
         // Shift existing elements up by `n`.
         // GC_STORE_AUDIT(BARRIERED): the dense-move finisher translates
         // survivor dirty pages and barriers the inserted slots below.
+        // SATB: every element moves up `n` slots; log the old words first.
+        crate::gc::satb_log_range(elements_ptr as *const u64, length as usize);
         ptr::copy(elements_ptr, elements_ptr.add(n), length as usize);
         // Write items in source order at the front. #5552: demote each
         // uniquely-owned string before it aliases its slot (no-op for SSO /

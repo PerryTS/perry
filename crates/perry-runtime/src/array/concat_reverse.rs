@@ -180,40 +180,6 @@ pub extern "C" fn js_array_concat(
     }
 }
 
-/// JS-semantic `Array.prototype.concat`: returns a NEW array with the
-/// elements of both `arr` and `other`. Neither input is mutated. This is
-/// what users get when they call `a.concat(b)`. `js_array_concat` above
-/// mutates its first argument and is reserved for the internal
-/// push-spread desugaring path.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_array_concat_new(
-    arr: *const ArrayHeader,
-    other: *const ArrayHeader,
-) -> *mut ArrayHeader {
-    let a = clean_arr_ptr(arr);
-    let b = clean_arr_ptr(other);
-    unsafe {
-        let a_len = if a.is_null() { 0 } else { (*a).length };
-        let b_len = if b.is_null() { 0 } else { (*b).length };
-        let total = a_len + b_len;
-
-        let mut result = js_array_alloc(total);
-        if !a.is_null() && a_len > 0 {
-            let src = crate::array::array_elements_ptr(a as *const ArrayHeader) as *const f64;
-            for i in 0..a_len as usize {
-                result = js_array_push_f64(result, *src.add(i));
-            }
-        }
-        if !b.is_null() && b_len > 0 {
-            let src = crate::array::array_elements_ptr(b as *const ArrayHeader) as *const f64;
-            for i in 0..b_len as usize {
-                result = js_array_push_f64(result, *src.add(i));
-            }
-        }
-        result
-    }
-}
-
 /// `Array.prototype.reverse` — reverses in place and returns the same pointer.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_reverse(arr: *mut ArrayHeader) -> *mut ArrayHeader {
@@ -263,6 +229,8 @@ pub extern "C" fn js_array_reverse(arr: *mut ArrayHeader) -> *mut ArrayHeader {
             return reverse_array_spec_path(arr);
         }
         let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
+        // SATB: the swaps move every element inside the cell; log the old words first.
+        crate::gc::satb_log_range(elements as *const u64, len);
         let mut i = 0usize;
         let mut j = len - 1;
         while i < j {
@@ -625,6 +593,8 @@ unsafe fn fill_slots(
         value = value_handle.get_nanbox_f64();
     }
     let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
+    // SATB: the filled range drops its elements; log the old words first.
+    crate::gc::satb_log_range(elements.add(start) as *const u64, end - start);
     for i in start..end {
         // GC_STORE_AUDIT(BARRIERED): fill slot writes are followed by layout/barrier rebuild.
         *elements.add(i) = value;

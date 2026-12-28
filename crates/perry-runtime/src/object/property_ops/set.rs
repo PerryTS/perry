@@ -7,7 +7,10 @@ use super::*;
 pub(crate) fn extract_pointer(bits: u64) -> u64 {
     let top = bits >> 48;
     // A native id reaches the by-name/handle dispatch as its raw id.
-    if top == 0x7FFD || top == 0x7FFF || top == (crate::value::HANDLE_TAG >> 48) {
+    if top == 0x7FFD
+        || crate::value::is_heap_string_bits(bits)
+        || top == (crate::value::HANDLE_TAG >> 48)
+    {
         bits & POINTER_MASK
     } else {
         0

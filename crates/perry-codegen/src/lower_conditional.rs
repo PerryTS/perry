@@ -191,6 +191,7 @@ pub(crate) fn lower_truthy(ctx: &mut FnCtx<'_>, cond_val: &str, cond_expr: &Expr
 pub(crate) fn lower_proven_string_truthy(ctx: &mut FnCtx<'_>, cond_val: &str) -> String {
     let bits = ctx.block().bitcast_double_to_i64(cond_val);
     let top16 = ctx.block().lshr(I64, &bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_sso = ctx
         .block()
         .icmp_eq(I64, &top16, crate::nanbox::SHORT_STRING_TAG_TOP16_I64);

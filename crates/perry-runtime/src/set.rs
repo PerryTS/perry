@@ -471,11 +471,12 @@ unsafe fn strings_equal(a: *const StringHeader, b: *const StringHeader) -> bool 
 /// Does NOT handle SHORT_STRING_TAG (SSO) — those don't carry a heap pointer;
 /// use `string_view_from_bits` for representation-agnostic content access.
 pub(crate) fn extract_string_ptr_from_value(bits: u64) -> *const StringHeader {
-    let upper = bits >> 48;
-    match upper {
-        0x7FFF => (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader, // STRING_TAG
-        0x7FFD => (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader, // POINTER_TAG
-        _ => std::ptr::null(),
+    if crate::value::is_heap_string_bits(bits)
+        || crate::value::JSValue::from_bits(bits).is_pointer()
+    {
+        (bits & crate::value::POINTER_MASK) as *const StringHeader
+    } else {
+        std::ptr::null()
     }
 }
 
@@ -495,15 +496,8 @@ fn string_view_from_bits(
     bits: u64,
     scratch: &mut [u8; crate::value::SHORT_STRING_MAX_LEN],
 ) -> Option<(*const u8, u32)> {
-    let upper = bits >> 48;
-    if upper == (crate::value::SHORT_STRING_TAG >> 48) {
-        let len = ((bits & crate::value::SHORT_STRING_LEN_MASK)
-            >> crate::value::SHORT_STRING_LEN_SHIFT) as usize;
-        let data = bits & crate::value::SHORT_STRING_DATA_MASK;
-        for (i, slot) in scratch.iter_mut().enumerate().take(len) {
-            *slot = ((data >> (i * 8)) & 0xFF) as u8;
-        }
-        return Some((scratch.as_ptr(), len as u32));
+    if crate::value::is_short_string_bits(bits) {
+        return crate::string::str_bytes_from_jsvalue(f64::from_bits(bits), scratch);
     }
     let ptr = extract_string_ptr_from_value(bits);
     if ptr.is_null() || (ptr as usize) < 0x1000 {
@@ -517,12 +511,11 @@ fn string_view_from_bits(
 }
 
 fn is_string_like(bits: u64) -> bool {
-    let upper = bits >> 48;
-    if upper == (crate::value::SHORT_STRING_TAG >> 48) {
+    if crate::value::is_short_string_bits(bits) {
         return true;
     }
     // STRING_TAG always identifies a string pointee — accept without GC check.
-    if upper == 0x7FFF {
+    if crate::value::is_heap_string_bits(bits) {
         return !extract_string_ptr_from_value(bits).is_null();
     }
     // Issue #549: POINTER_TAG and raw pointers must be GC-validated as strings
@@ -604,23 +597,6 @@ fn jsvalue_eq(a: f64, b: f64) -> bool {
     // array, including when one operand has already been refreshed.
     crate::array::arrays_share_identity(a_bits, b_bits)
 }
-
-/// Find the index of a value in the set, or -1 if not found.
-/// Uses the lazily allocated, owner-local hash index above eight elements.
-/// C-ABI: current elements-array index of `value` (SameValueZero), or `-1.0` if
-/// absent. Companion to `js_map_find_key_index` for the delete-safe Set `for-of`
-/// fast path (#6075). Only invoked from generated IR, so `#[used]` keeps it.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_set_find_value_index(set_boxed: f64, value: f64) -> f64 {
-    let set = clean_set_ptr(crate::value::js_nanbox_get_pointer(set_boxed) as *const SetHeader);
-    if set.is_null() {
-        return -1.0;
-    }
-    unsafe { find_value_index(set, normalize_zero(value)) as f64 }
-}
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_SET_FIND_VALUE_INDEX: extern "C" fn(f64, f64) -> f64 = js_set_find_value_index;
 
 /// Members of a set this small are found faster by reading them than by
 /// hashing into the side-table twice (set address, then value).
@@ -822,6 +798,8 @@ static KEEP_SET_COMPACTION_EPOCH: extern "C" fn(f64) -> f64 = js_set_compaction_
 unsafe fn compact_set_elements(set: *mut SetHeader) {
     let used = (*set).used as usize;
     let elements = elements_ptr_mut(set);
+    // SATB: live elements move down over tombstones and `used` shrinks; log the old words first.
+    crate::gc::satb_log_range(elements as *const u64, used);
     let mut out = 0usize;
     // The raw indices squeezed out, for the cursors that were walking them.
     let mut removed: Vec<u32> = Vec::with_capacity(used.saturating_sub((*set).size as usize));
@@ -878,8 +856,7 @@ pub(crate) unsafe fn compact_if_holey_set(set: *mut SetHeader) {
 unsafe fn find_value_index_hot(set: *const SetHeader, value: f64) -> Option<i32> {
     let bits = value.to_bits();
     if !crate::map::is_plain_nonzero_number_bits(bits) {
-        let tag = bits >> 48;
-        if tag == crate::value::SHORT_STRING_TAG >> 48 || tag == crate::value::STRING_TAG >> 48 {
+        if crate::value::is_string_bits(bits) {
             return index::lookup_tagged_string(set, bits);
         }
         return None;
@@ -1976,7 +1953,7 @@ fn js_set_foreach_impl(
     // TypeError before iterating (and before any null-set early return).
     crate::array::js_validate_array_callback(callback);
     let set = clean_set_ptr(set);
-    if set.is_null() {
+    if set.is_null() || unsafe { (*set).size } == 0 {
         return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1985,6 +1962,7 @@ fn js_set_foreach_impl(
     let this_handle = scope.root_nanbox_f64(this_arg);
     let has_override = collection_override.to_bits() != crate::value::TAG_UNDEFINED;
     let collection_handle = scope.root_nanbox_f64(collection_override);
+    let direct = crate::closure::DirectCall3::resolve_value(callback, this_arg);
     set_foreach_enter(set);
     // A host heap reports a callback's abrupt completion as a value; choose
     // that calling convention once for the whole walk.
@@ -2039,7 +2017,7 @@ fn js_set_foreach_impl(
                 }
                 continue;
             }
-            let _ = crate::closure::native_call_value_this(cb, this_v, args.as_ptr(), args.len());
+            crate::closure::call_loop_callback(cb, &direct, this_v, args);
         }
     }
     let set = set_handle.get_raw_const_ptr::<SetHeader>();

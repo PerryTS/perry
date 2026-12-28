@@ -1,0 +1,1 @@
+perf: a read of a property named `name`, `type`, `table`, `column`, `database` or like a field of a Node stream (`closed`, `ended`) through a value of unknown type loads its slot directly, as a read of any other name does.

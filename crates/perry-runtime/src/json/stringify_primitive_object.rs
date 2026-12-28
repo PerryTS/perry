@@ -101,7 +101,7 @@ unsafe fn emit<const VALIDATE: bool>(
         }
         first = false;
         let mut key_sso = [0; crate::value::SHORT_STRING_MAX_LEN];
-        let key_written = if key_bits & crate::value::TAG_MASK == STRING_TAG {
+        let key_written = if crate::value::is_heap_string_bits(key_bits) {
             let ptr = (key_bits & POINTER_MASK) as *const StringHeader;
             if VALIDATE && str_from_header(ptr).is_some_and(key_needs_ecma_reordering) {
                 buf.truncate(saved_len);
@@ -136,24 +136,22 @@ unsafe fn emit<const VALIDATE: bool>(
             TAG_NULL => buf.push_str("null"),
             TAG_TRUE => buf.push_str("true"),
             TAG_FALSE => buf.push_str("false"),
-            _ => match bits & crate::value::TAG_MASK {
-                STRING_TAG => {
-                    let ptr = (bits & POINTER_MASK) as *const StringHeader;
-                    if !write_heap_string(buf, ptr) {
-                        buf.push_str("null");
-                    }
+            _ if crate::value::is_heap_string_bits(bits) => {
+                let ptr = (bits & POINTER_MASK) as *const StringHeader;
+                if !write_heap_string(buf, ptr) {
+                    buf.push_str("null");
                 }
-                crate::value::SHORT_STRING_TAG => {
-                    let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-                    let len = JSValue::from_bits(bits).short_string_to_buf(&mut scratch);
-                    if let Ok(text) = std::str::from_utf8(&scratch[..len]) {
-                        write_escaped_string(buf, text);
-                    } else {
-                        buf.push_str("null");
-                    }
+            }
+            _ if crate::value::is_short_string_bits(bits) => {
+                let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
+                let len = JSValue::from_bits(bits).short_string_to_buf(&mut scratch);
+                if let Ok(text) = std::str::from_utf8(&scratch[..len]) {
+                    write_escaped_string(buf, text);
+                } else {
+                    buf.push_str("null");
                 }
-                _ => write_number(buf, f64::from_bits(bits)),
-            },
+            }
+            _ => write_number(buf, f64::from_bits(bits)),
         }
     }
     buf.push('}');

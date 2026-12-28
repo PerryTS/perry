@@ -25,6 +25,7 @@ mod direct_object;
 pub(crate) use direct_object::is_object;
 #[cfg(test)]
 pub(crate) use direct_object::on_the_assembly_path;
+mod early_inline;
 mod equivalent_shape_bodies;
 mod function_layout;
 mod inline_frames;

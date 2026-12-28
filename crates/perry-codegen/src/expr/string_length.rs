@@ -27,6 +27,7 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<Option<Str
     let recv_box = lower_expr(ctx, object)?;
     let bits = ctx.block().bitcast_double_to_i64(&recv_box);
     let tag = ctx.block().lshr(I64, &bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_sso = ctx
         .block()
         .icmp_eq(I64, &tag, crate::nanbox::SHORT_STRING_TAG_TOP16_I64);

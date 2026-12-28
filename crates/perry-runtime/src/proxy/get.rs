@@ -48,9 +48,7 @@ fn proxy_get_with_receiver_impl(
     // a symbol is left untouched, so this only pays `ToPropertyKey` for the
     // numeric / object-index forms.
     let key = {
-        let tag = key.to_bits() & 0xFFFF_0000_0000_0000;
-        let is_string_key =
-            tag == crate::value::STRING_TAG || tag == crate::value::SHORT_STRING_TAG;
+        let is_string_key = crate::value::is_string_bits(key.to_bits());
         if is_string_key || unsafe { crate::symbol::js_is_symbol(key) } != 0 {
             key
         } else {

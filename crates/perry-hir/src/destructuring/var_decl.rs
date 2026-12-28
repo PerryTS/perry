@@ -318,6 +318,10 @@ fn lower_declarator(
                     .as_deref()
                     .is_some_and(crate::lower::expr_assign::rhs_accepts_assignment_name)
                     && ctx.inferred_class_bindings.contains(&name)
+                    && !decl
+                        .init
+                        .as_deref()
+                        .is_some_and(|init| ctx.assigned_bindings.is_rebound_class(init))
                 {
                     ctx.inferred_class_bindings
                         .record_binding(id, key.to_string());

@@ -632,6 +632,9 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies, slots: bool) 
     let mut work: Vec<NodeId> = Vec::new();
     let mut next: Vec<NodeId> = Vec::new();
     while let Some(src) = asked.pop() {
+        if m.stopped() {
+            return 0;
+        }
         if std::mem::replace(&mut met[src as usize], true) {
             continue;
         }
@@ -681,6 +684,9 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies, slots: bool) 
         Vec::new()
     };
     while let Some(d) = work.pop() {
+        if m.stopped() {
+            return 0;
+        }
         let at = edges.partition_point(|&(x, _)| x < d);
         for &(_, s) in edges[at..].iter().take_while(|e| e.0 == d) {
             let node = &mut m.nodes[s as usize];
@@ -708,7 +714,7 @@ pub(crate) fn solve(m: &mut Model, copies: &crate::copies::Copies, slots: bool) 
         } else {
             nd.range = nd.range.strip();
             nd.set_zs_tol(true);
-            tolerated += (nd.prim & prim::NUM != 0) as u32;
+            tolerated += (nd.prim & prim::NUM != 0 && !nd.shared_relay()) as u32;
         }
     }
     tolerated
