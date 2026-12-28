@@ -1866,6 +1866,10 @@ pub struct Model {
     /// a descriptor map that gained a key after birth defines under a
     /// computed key, as before the rule.
     pub mapkeys_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=accreplay`): an accessor
+    /// installed during the solve does not answer the lookups decided before
+    /// it (`Model::accessor_installed`, `add_accessor_atom`).
+    pub acc_replay_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=nogetter`): an accessor
     /// property without a getter adds no `undefined` (`Cons::NoGetter`).
     pub nogetter_sabotage: bool,

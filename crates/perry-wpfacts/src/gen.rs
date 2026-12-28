@@ -715,6 +715,14 @@ pub struct Gen<'a> {
     /// Constant bindings' initializers: (module, global, id) -> init
     /// (`Gen::note_define_keys`, `Gen::const_key`).
     pub(crate) const_inits: FxHashMap<(u32, bool, u32), define_keys::ConstInit>,
+    /// Rule R-VAR-MAP-KEYS: (module, `var`) -> the literal class of the
+    /// descriptor map it holds at each define that is given it
+    /// (`Gen::note_var_maps`). Not the value at every read, so no part of
+    /// `const_inits`.
+    pub(crate) var_maps: FxHashMap<(u32, u32), String>,
+    /// Negative controls of rule R-VAR-MAP-KEYS
+    /// (`PERRY_FACTS_SABOTAGE=varmap1..4`): entry n-1 drops condition n.
+    pub(crate) var_map_sabotage: [bool; 4],
     /// Per module: locals written or captured anywhere (`Gen::for_in_of`).
     pub(crate) unstable: FxHashMap<u32, crate::pts::FxHashSet<u32>>,
     /// Per module: locals written other than by a for-in head binding
@@ -1145,6 +1153,8 @@ impl<'a> Gen<'a> {
             closure_captured: FxHashMap::default(),
             same_key_reads: FxHashMap::default(),
             const_inits: FxHashMap::default(),
+            var_maps: FxHashMap::default(),
+            var_map_sabotage: [false; 4],
             unstable: FxHashMap::default(),
             rebound: FxHashMap::default(),
             param_calls: FxHashMap::default(),
@@ -1211,6 +1221,7 @@ impl<'a> Gen<'a> {
         // Keys a for-in body may define, before any lookup is generated.
         self.note_for_in_define_keys();
         // Keys a definition names by a constant, before any lookup too.
+        self.note_var_maps();
         self.note_define_keys();
         // Class parents and native parents (second pass: names resolve).
         for mi in 0..modules.len() {
