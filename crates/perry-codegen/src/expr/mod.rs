@@ -128,8 +128,6 @@ pub(crate) fn literal_descriptor_worker_ir() -> String {
     literal_descriptor::tests::worker_program_ir()
 }
 #[cfg(test)]
-mod map_entry_at_tests;
-#[cfg(test)]
 mod member_update_class_field_tests;
 #[cfg(test)]
 mod rest_fields_tests;
@@ -3666,7 +3664,7 @@ mod unary_bigint_tests;
 mod unary_bitnot_tests;
 pub(crate) use index_get::{
     affine_counter_occurrences, affine_index_fits_i64, emit_affine_index_i64_with,
-    lower_live_element, lower_record_index, lower_record_next,
+    lower_live_element, lower_live_index, lower_record_index, lower_record_next,
     numeric_index_has_integer_array_index_proof, packed_f64_loop_index_parts,
 };
 pub(crate) use masked_window::masked_window_fact_for_index;

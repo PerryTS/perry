@@ -333,50 +333,6 @@ pub(crate) fn default_iteration_collection(value: f64) -> Option<CollectionBacki
     collection_reads_intrinsic_iterator(collection).then_some(collection)
 }
 
-/// May a loop over `value`, annotated as a collection of `kind`, read the
-/// entries of that collection by index? The value must be one (a genuine
-/// `Map` / `Set`, or an instance of a subclass, whose entries are its hidden
-/// backing's) and its `@@iterator` must be the intrinsic one. A loop over one of
-/// its views (`view`) reads that method by name: only a genuine collection
-/// with no key and no prototype of its own is known to have the intrinsic one.
-pub(crate) fn walked_by_index(value: f64, kind: CollectionKind, view: bool) -> bool {
-    let is_kind = |backing: Option<CollectionBacking>| match backing {
-        Some(CollectionBacking::Map(_)) => kind == CollectionKind::Map,
-        Some(CollectionBacking::Set(_)) => kind == CollectionKind::Set,
-        None => false,
-    };
-    if !view && is_kind(plain_collection_default_iteration(value)) {
-        return true;
-    }
-    let jsv = JSValue::from_bits(value.to_bits());
-    if !jsv.is_pointer() {
-        return false;
-    }
-    let raw = (value.to_bits() & POINTER_MASK) as usize;
-    let (genuine, obj_type) = match kind {
-        CollectionKind::Map => (
-            crate::map::is_registered_map(raw)
-                .then_some(CollectionBacking::Map(raw as *mut MapHeader)),
-            crate::gc::GC_TYPE_MAP,
-        ),
-        CollectionKind::Set => (
-            crate::set::is_registered_set(raw)
-                .then_some(CollectionBacking::Set(raw as *mut SetHeader)),
-            crate::gc::GC_TYPE_SET,
-        ),
-    };
-    let Some(collection) = genuine else {
-        return !view && is_kind(subclass_backing_for_default_iteration(value));
-    };
-    if view {
-        // SAFETY: the registry answered for a live cell of this type.
-        return unsafe { !super::cell_meta::builtin_cell_has_own_key_or_proto(raw, obj_type) };
-    }
-    // Some collection of the program had its `@@iterator` written: this
-    // one keeps the intrinsic member unless it owns one.
-    collection_reads_intrinsic_iterator(collection)
-}
-
 /// `super()` for a `class X extends Map | Set`. `kind`: 0 = Map, 1 = Set.
 /// `iterable` is the (optional) first constructor argument; `undefined`/`null`
 /// seed an empty collection.

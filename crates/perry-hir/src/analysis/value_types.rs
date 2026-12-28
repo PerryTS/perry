@@ -907,8 +907,6 @@ pub fn infer_expr_type<F: HirTypeFacts + ?Sized>(expr: &Expr, env: &F) -> Type {
         Expr::MapValues(map) => {
             Type::Array(Box::new(generic_type_arg_from_expr(map, "Map", 1, env)))
         }
-        Expr::MapEntryKeyAt { map, .. } => generic_type_arg_from_expr(map, "Map", 0, env),
-        Expr::MapEntryValueAt { map, .. } => generic_type_arg_from_expr(map, "Map", 1, env),
         Expr::SetNew => generic_type("Set"),
         Expr::SetNewFromArray(values) => set_type(array_element_type_from_expr(values, env)),
         Expr::SetAdd { set_id, .. } => env
@@ -922,7 +920,6 @@ pub fn infer_expr_type<F: HirTypeFacts + ?Sized>(expr: &Expr, env: &F) -> Type {
         Expr::SetValues(set) => {
             Type::Array(Box::new(generic_type_arg_from_expr(set, "Set", 0, env)))
         }
-        Expr::SetValueAt { set, .. } => generic_type_arg_from_expr(set, "Set", 0, env),
         Expr::IteratorFrom(_) | Expr::GetIterator(_) | Expr::GetAsyncIterator(_) => {
             Type::Object(ObjectType::default())
         }

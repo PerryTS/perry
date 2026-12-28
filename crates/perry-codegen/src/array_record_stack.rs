@@ -55,7 +55,9 @@ fn mode(e: &Expr) -> Option<u32> {
         _ => None,
     }
 }
-fn bound(stmts: &[Stmt], m: u32) -> Option<(u32, u32, u32, u32, bool)> {
+/// The payload, `next`, value and state locals of the loop over record `m`,
+/// whether it is fused, and its body.
+fn bound(stmts: &[Stmt], m: u32) -> Option<(u32, u32, u32, u32, bool, &[Stmt])> {
     for s in stmts {
         match s {
             Stmt::For {
@@ -97,7 +99,7 @@ fn bound(stmts: &[Stmt], m: u32) -> Option<(u32, u32, u32, u32, bool)> {
                     && update.as_ref().and_then(|e| runtime(e, "arrayRecordForUpdate")).is_some_and(|v| v.len() == 2 && mode(&v[0]) == Some(m)
                         && matches!(&v[1], Expr::Update { id, op: perry_hir::UpdateOp::Increment, prefix: false }
                             if matches!(&a[2], Expr::LocalGet(counter) if counter == id))));
-                return Some((*payload, *next, *value, state, fused));
+                return Some((*payload, *next, *value, state, fused, body.as_slice()));
             }
             Stmt::Try { body, .. } => {
                 if let Some(b) = bound(body, m) {
@@ -137,7 +139,7 @@ pub(crate) fn prepare(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
         }) else {
             continue;
         };
-        let Some((payload, next, value, _state, fused)) = bound(&stmts[i + 1..], *id) else {
+        let Some((payload, next, value, _state, fused, body)) = bound(&stmts[i + 1..], *id) else {
             continue;
         };
         // Only these compiler-owned HIR operands are redirected. An arbitrary
@@ -151,8 +153,9 @@ pub(crate) fn prepare(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
             &Expr::LocalGet(*source),
         );
         let view = source_init.and_then(crate::view_record::View::called_by);
+        let view = view.map(|(view, _)| view);
         let collection = (fused && !generator && !is_array)
-            .then(|| crate::collection_record::Slots::new(ctx, view))
+            .then(|| crate::collection_record::Slots::new(ctx, view, value, body))
             .flatten();
         let r = Record {
             base,
@@ -202,8 +205,22 @@ pub(crate) fn bind_field(
         }
     } else if id == r.source {
         if let Some(init) = init {
-            let value = lower_expr(ctx, init)?;
-            ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);
+            let declared_map = crate::type_analysis::is_map_expr(ctx, init)
+                || crate::type_analysis::is_declared_map_expr(ctx, init);
+            let records = ctx.array_stack_records.values_mut();
+            for slots in records
+                .filter(|other| other.source == id)
+                .filter_map(|record| record.collection.as_mut())
+            {
+                slots.declared_map = declared_map;
+            }
+            let view = crate::view_record::View::called_by(init);
+            if let (Some(slots), Some((_, receiver))) = (&r.collection, view) {
+                crate::view_record::lower_source(ctx, &r, slots, receiver, init)?;
+            } else {
+                let value = lower_expr(ctx, init)?;
+                ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);
+            }
         }
     }
 
@@ -255,20 +272,13 @@ pub(crate) fn write_local(ctx: &mut FnCtx<'_>, id: u32, value: &str, expr: &Expr
         ctx.block().store_volatile(DOUBLE, value, &r.fields[field]);
     }
     // The same release ends the custody of the last entry's key and value.
-    let holds_entry = r.collection.is_some_and(|slots| slots.holds_entry);
+    let holds_entry = r.collection.is_some_and(|slots| slots.holds_entry());
     if holds_entry && id == r.payload && matches!(expr, Expr::Undefined) {
         for word in [2, 5] {
             ctx.block().store_volatile(DOUBLE, value, &r.fields[word]);
         }
     }
     true
-}
-/// Record whether the loop of `r` leaves entries in the record's words.
-pub(crate) fn mark_entry_holder(ctx: &mut FnCtx<'_>, r: &Record, holds_entry: bool) {
-    let payload = ctx.array_stack_records.get_mut(&r.payload);
-    if let Some(slots) = payload.and_then(|r| r.collection.as_mut()) {
-        slots.holds_entry = holds_entry;
-    }
 }
 pub(crate) fn dispatch(ctx: &mut FnCtx<'_>, r: &Record, op: u32) -> String {
     ctx.block().call(
@@ -526,11 +536,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
             let value = lower_expr(ctx, input)?;
             ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);
             let counted = matches!(args.get(1), Some(Expr::Bool(true)));
-            let mut flags = if counted {
-                perry_abi::RECORD_ENTER_COUNTED
-            } else {
-                0
-            };
+            let mut flags = u32::from(counted) * perry_abi::RECORD_ENTER_COUNTED;
             if r.collection.as_ref().is_some_and(|slots| slots.of_view()) {
                 flags |= perry_abi::RECORD_ENTER_ITERATOR_KIND;
             }
@@ -565,6 +571,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
                 kind
             };
             return Ok(Some(crate::expr::i32_bool_to_nanbox(ctx.block(), &needs)));
+        }
+        perry_hir::collection_items::READ => {
+            return crate::collection_record::lower_read(ctx, &args[0]).map(Some);
         }
         "arrayRecordForUpdate" => {
             if args

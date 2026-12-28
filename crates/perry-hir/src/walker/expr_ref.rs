@@ -698,14 +698,6 @@ fn walk_expr_children_level<'a>(expr: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
             f(object);
             f(index);
         }
-        Expr::MapEntryKeyAt { map, idx } | Expr::MapEntryValueAt { map, idx } => {
-            f(map);
-            f(idx);
-        }
-        Expr::SetValueAt { set, idx } => {
-            f(set);
-            f(idx);
-        }
         Expr::IndexUpdate { object, index, .. } => {
             f(object);
             f(index);

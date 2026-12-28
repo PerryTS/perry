@@ -244,8 +244,8 @@ fn source_for_of(
     if !source_walk_enabled() || has_own_route(stmt.right.as_ref()) {
         return Ok(None);
     }
-    // A source annotated Map or Set has one loop of its own, whatever the
-    // value turns out to be (`collection_walk`).
+    // A source annotated Map or Set is no array: its loop is the
+    // IteratorRecord's alone, which steps the collection itself.
     let annotated = super::resolve_for_of_iterable_type(ctx, &stmt.right);
     if ["Map", "Set"]
         .iter()

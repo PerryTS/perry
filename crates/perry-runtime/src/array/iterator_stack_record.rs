@@ -4,7 +4,8 @@ use crate::object::map_set_subclass::CollectionBacking;
 use crate::value::{JSValue, TAG_UNDEFINED};
 use perry_abi::{
     RECORD_OP_ABRUPT, RECORD_OP_FINISH, RECORD_OP_FINISH_THROW, RECORD_OP_NEXT,
-    RECORD_OP_NEXT_UNPAIRED, RECORD_OP_PAIR, RECORD_OP_READ, RECORD_OP_STEP,
+    RECORD_OP_NEXT_UNPAIRED, RECORD_OP_NEXT_VIEWED, RECORD_OP_NEXT_VIEWED_KEY, RECORD_OP_PAIR,
+    RECORD_OP_READ, RECORD_OP_STEP,
 };
 
 /// All six words are mutable roots in the caller's native home map (or its
@@ -117,9 +118,16 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
         return make_pair_array(read!(value), read!(index));
     }
     let unpaired = op == RECORD_OP_NEXT_UNPAIRED;
-    let op = if unpaired { RECORD_OP_NEXT } else { op };
-    let collection =
-        read!(protocol) != 0.0 && JSValue::from_bits(read!(next).to_bits()).is_number();
+    let takes_key = op == RECORD_OP_NEXT_VIEWED_KEY;
+    let viewed_array = takes_key || op == RECORD_OP_NEXT_VIEWED;
+    let op = if unpaired || viewed_array {
+        RECORD_OP_NEXT
+    } else {
+        op
+    };
+    let collection = !viewed_array
+        && read!(protocol) != 0.0
+        && JSValue::from_bits(read!(next).to_bits()).is_number();
     if collection && matches!(op, RECORD_OP_STEP | RECORD_OP_NEXT) {
         return f64::from_bits(if step_collection(record, unpaired) {
             crate::value::TAG_TRUE
@@ -138,7 +146,7 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
     let index = read!(index);
     // Closing a collection's intrinsic iterator is unobservable.
     let state = if collection { 2.0 } else { read!(state) };
-    let protocol = read!(protocol);
+    let protocol = if viewed_array { 0.0 } else { read!(protocol) };
     clear_record(record);
     match op {
         RECORD_OP_STEP | RECORD_OP_NEXT if op == RECORD_OP_STEP || protocol != 0.0 => {
@@ -183,10 +191,19 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
             }
             let raw = crate::value::js_nanbox_get_pointer(payload.get_nanbox_f64())
                 as *const super::ArrayHeader;
-            let value = super::js_array_get_f64(raw, index as u32);
+            let value = if takes_key {
+                f64::from_bits(TAG_UNDEFINED)
+            } else {
+                super::js_array_get_f64(raw, index as u32)
+            };
             let current = super::iterator_step::record_current_head(payload.get_nanbox_f64(), true);
             write!(payload, current);
             write!(value, value);
+            if viewed_array {
+                // `clear_record` took the number that says the record has no
+                // iterator to close.
+                write!(next, 0.0);
+            }
             return f64::from_bits(crate::value::TAG_FALSE);
         }
         RECORD_OP_READ => {
@@ -368,6 +385,33 @@ mod tests {
             );
             assert_eq!(record.payload.to_bits(), TAG_UNDEFINED);
             assert_eq!(record.value.to_bits(), TAG_UNDEFINED);
+        }
+    }
+    /// The record of a loop over a view of an array stays one with no iterator.
+    #[test]
+    fn a_viewed_array_steps_by_index_in_protocol_mode() {
+        let _stable = crate::gc::GcSuppressScope::new();
+        unsafe {
+            let array = super::super::js_array_push_f64(super::super::js_array_alloc(1), 17.0);
+            let mut record = ArrayStackRecord {
+                payload: crate::value::js_nanbox_pointer(array as i64),
+                next: 0.0,
+                value: f64::from_bits(TAG_UNDEFINED),
+                index: 0.0,
+                state: 0.0,
+                protocol: 1.0,
+            };
+            assert_eq!(
+                js_array_record_stack_dispatch(&mut record, 9).to_bits(),
+                crate::value::TAG_FALSE
+            );
+            assert_eq!((record.value, record.next), (17.0, 0.0));
+            record.index = 1.0;
+            assert_eq!(
+                js_array_record_stack_dispatch(&mut record, 9).to_bits(),
+                crate::value::TAG_TRUE
+            );
+            assert_eq!(record.payload.to_bits(), TAG_UNDEFINED);
         }
     }
     #[test]

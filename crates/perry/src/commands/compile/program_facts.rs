@@ -1914,9 +1914,8 @@ fn elision_for(
 #[path = "program_facts_projection.rs"]
 mod projection;
 pub(crate) use projection::{
-    alias_intrinsic_calls, array_chain_facts, index_walks, link_imported_consts,
-    namespace_pair_inactive, namespace_pair_proven, namespace_pairs_on, shadow_writes,
-    trunc_locals,
+    alias_intrinsic_calls, array_chain_facts, link_imported_consts, namespace_pair_inactive,
+    namespace_pair_proven, namespace_pairs_on, shadow_writes, trunc_locals,
 };
 use projection::{stable_synthetic_paths, synthetic_module_dirs};
 

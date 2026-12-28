@@ -463,8 +463,6 @@ impl SH for Expr {
             Expr::MapEntries(e) => { tag(h, 295); e.as_ref().hash(h); }
             Expr::MapKeys(e) => { tag(h, 296); e.as_ref().hash(h); }
             Expr::MapValues(e) => { tag(h, 297); e.as_ref().hash(h); }
-            Expr::MapEntryKeyAt { map, idx } => { tag(h, 298); map.as_ref().hash(h); idx.as_ref().hash(h); }
-            Expr::MapEntryValueAt { map, idx } => { tag(h, 299); map.as_ref().hash(h); idx.as_ref().hash(h); }
             Expr::SetNew => tag(h, 300),
             Expr::SetNewFromArray(e) => { tag(h, 301); e.as_ref().hash(h); }
             Expr::SetAdd { set_id, value } => { tag(h, 302); set_id.hash(h); value.as_ref().hash(h); }
@@ -473,7 +471,6 @@ impl SH for Expr {
             Expr::SetSize(e) => { tag(h, 305); e.as_ref().hash(h); }
             Expr::SetClear(e) => { tag(h, 306); e.as_ref().hash(h); }
             Expr::SetValues(e) => { tag(h, 307); e.as_ref().hash(h); }
-            Expr::SetValueAt { set, idx } => { tag(h, 308); set.as_ref().hash(h); idx.as_ref().hash(h); }
             Expr::Sequence(es) => { tag(h, 309); es.hash(h); }
             Expr::DateNow => tag(h, 310),
             Expr::ArrayIterationPatched => tag(h, 7760),
