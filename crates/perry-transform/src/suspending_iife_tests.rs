@@ -26,6 +26,7 @@ fn builder_call(steps: Vec<Stmt>) -> Expr {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }],
             return_type: Type::Any,

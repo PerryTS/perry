@@ -123,6 +123,7 @@ fn lower_constructor_in_scope(
                     default: None,
                     decorators: lower_decorators(ctx, &p.decorators),
                     is_rest,
+                    optional: false,
                     arguments_object: None,
                 });
             }
@@ -157,6 +158,7 @@ fn lower_constructor_in_scope(
                     default: None,
                     decorators: lower_decorators(ctx, &ts_prop.decorators),
                     is_rest: false, // TsParamProp cannot be a rest parameter
+                    optional: false,
                     arguments_object: None,
                 });
             }
@@ -554,6 +556,7 @@ fn lower_class_method_in_scope(
             default: None,
             decorators,
             is_rest,
+            optional: false,
             arguments_object: None,
         });
         param_pats.push(&param.pat);
@@ -946,6 +949,7 @@ fn lower_setter_method_in_scope(
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         });
         param_pats.push(&param.pat);

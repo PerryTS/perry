@@ -467,14 +467,15 @@
     let entry = ctx.strings.entry(method_idx);
     let bytes_global = format!("@{}", entry.bytes_global);
     let name_len = entry.byte_len.to_string();
-    // Bare reads on these classes are PropertyGet in HIR. Asking the property
-    // dispatcher first would return the method itself for a zero-argument call.
-    let entry_point = if class_name == Some("Agent")
-        || (module == "buffer" && matches!(class_name, Some("Blob" | "File")))
-    {
-        "js_native_call_method"
-    } else {
+    // `undefined` and `null` threw before the arguments (`expr/member_base.rs`).
+    // The nullsafe entry answers a call without arguments as a member read, so
+    // only a member whose read the HIR lowers to this node takes it.
+    let may_be_read =
+        perry_hir::lower::is_native_dispatch_member(module, class_name.unwrap_or(""), method);
+    let entry_point = if may_be_read {
         "js_native_call_method_nullsafe"
+    } else {
+        "js_native_call_method"
     };
     let result = ctx.block().call(
         DOUBLE,

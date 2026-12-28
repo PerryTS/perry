@@ -30,14 +30,15 @@ mod process_props;
 mod stdlib_guard;
 
 pub(crate) use member_tail::lower_member_tail;
+pub use native_dispatch::is_native_dispatch_member;
 pub(crate) use native_dispatch::{
     is_classic_stream_getter_name, is_classic_stream_method_name, is_console_instance_method_name,
     is_dgram_socket_method_name, is_dns_resolver_method_name, is_fetch_response_getter_name,
     is_headers_method_name, is_http_client_request_method_name,
     is_http_incoming_message_method_name, is_http_incoming_message_runtime_property_name,
     is_http_server_response_method_name, is_http_server_response_runtime_property_name,
-    is_native_dispatch_member, is_net_server_method_name, is_net_socket_method_name,
-    is_stream_api_member, is_url_pattern_data_property, is_worker_instance_value_property,
+    is_net_server_method_name, is_net_socket_method_name, is_stream_api_member,
+    is_url_pattern_data_property, is_worker_instance_value_property,
     is_worker_messaging_heap_object,
 };
 pub(crate) use private_guard::{

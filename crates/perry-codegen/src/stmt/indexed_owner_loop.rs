@@ -9,6 +9,7 @@
 //! byte spans before the region may attach its own isolated alias scopes.
 use crate::expr::FnCtx;
 use crate::expr::byte_cell::{LaneMem, Owners, lane_align, shared_views};
+use crate::expr::tdz_module_check::{emit_is_declared, loop_can_skip_read, undeclared_in_loop};
 use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64};
 use anyhow::Result;
 use perry_hir::{BinaryOp, CompareOp, Expr, Stmt, UnaryOp, UpdateOp};
@@ -724,7 +725,7 @@ fn numeric_function<'a>(
     }
     let id = match callee {
         Expr::FuncRef(id) => *id,
-        Expr::LocalGet(id) => {
+        Expr::LocalGet(id) if loop_can_skip_read(ctx, *id) => {
             let bodies = ctx.wpfacts.local_bodies.get(id)?;
             if bodies.len() != 1 || bodies[0].closure {
                 return None;
@@ -794,6 +795,9 @@ fn static_interval(ctx: &FnCtx<'_>, p: &Plan, e: &Expr, bound: i64) -> Option<(i
         return Some(w);
     }
     if let Expr::LocalGet(id) = e {
+        if !loop_can_skip_read(ctx, *id) {
+            return None;
+        }
         if *id == p.counter {
             return Some((0, bound.saturating_sub(1)));
         }

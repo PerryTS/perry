@@ -65,3 +65,38 @@ fn a_literal_local_nothing_writes_keeps_its_contents_proof() {
         "a deleted property must not keep the number proof: {deleted}"
     );
 }
+
+/// Whether `"[" + <read> + "]"` joins the read as a proven string. Any other
+/// value takes ToPrimitive first.
+fn joins_as_a_proven_string(read: &str) -> bool {
+    let ir = compile(&format!(
+        r#"
+        const item: any = {{}};
+        function wide(list: (string | object)[], at: number): void {{ list[at] = item; }}
+        function pick(list: string[], at: number): string {{ return list[at]; }}
+        function text(at: number): string {{
+            const names: string[] = ["a", "b"];
+            const local: string = "a";
+            {read}
+        }}
+        console.log(text(1), wide, pick);
+        "#
+    ));
+    !body(&ir, "text").contains("@js_to_primitive_default_for_add(")
+}
+
+#[test]
+fn an_array_element_is_no_proven_string() {
+    assert!(joins_as_a_proven_string(r#"return "[" + local + "]";"#));
+    let reads = [
+        r#"wide(names, 1); return "[" + names[at] + "]";"#,
+        r#"names.push("c"); return "[" + names[at] + "]";"#,
+        r#"wide(names, 1); const name = names[at]; return "[" + name + "]";"#,
+        r#"const name = pick(names, at); return "[" + name + "]";"#,
+    ];
+    let taken: Vec<_> = reads
+        .into_iter()
+        .filter(|read| joins_as_a_proven_string(read))
+        .collect();
+    assert!(taken.is_empty(), "{taken:#?}");
+}

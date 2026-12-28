@@ -149,6 +149,7 @@ fn hoisted_writer(fn_local: u32, target: u32) -> Stmt {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }],
             return_type: Type::Any,

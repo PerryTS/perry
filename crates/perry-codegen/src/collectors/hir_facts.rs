@@ -2408,6 +2408,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }];
         collect_type_facts(
@@ -3185,6 +3186,7 @@ mod tests {
             default: None,
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         };
         let any_const = |id: u32, init: Expr| Stmt::Let {

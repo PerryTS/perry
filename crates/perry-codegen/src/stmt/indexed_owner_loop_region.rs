@@ -315,6 +315,11 @@ pub(in super::super) fn lower(
     }
     // Owner rule (proof only, no guarded copies): an assign-init loop is
     // admitted only when its region needs no entry check at all.
+    let Some(undeclared) = undeclared_in_loop(ctx, body, [bound_expr, start_expr])
+        .filter(|ids| !assigned || ids.is_empty())
+    else {
+        return Ok(false);
+    };
     if assigned
         && !proof_only(
             ctx,
@@ -352,6 +357,10 @@ pub(in super::super) fn lower(
         for e in own.chain([bound_expr, start_expr]) {
             index_locals(e, &mut integers);
         }
+    }
+    for id in undeclared {
+        let declared = emit_is_declared(ctx, id);
+        branch_guard(ctx, &declared, &slow_l);
     }
     let mut values = admit_inputs(ctx, &p, &integers, &slow_l);
     if !p.strings.is_empty() {

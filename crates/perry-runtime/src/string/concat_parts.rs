@@ -555,9 +555,9 @@ fn concat_lit_value_box(lit: *const u8, meta: u64, value: f64) -> f64 {
         let ptr = concat_literal_formatted_number(lit, meta, &num_buf, num_len);
         return f64::from_bits(crate::value::js_nanbox_string(ptr as i64).to_bits());
     }
-    // Not a number: ToString the value first (it may run user code and
+    // Not a number: convert the value first (it may run user code and
     // collect), root that text, then build the prefix string and join.
-    let value_str = crate::value::js_jsvalue_to_string(value);
+    let value_str = super::concat::add_operand_to_string(value);
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_string_ptr(value_str);
     let prefix = crate::string::js_string_from_bytes_known_utf16(
