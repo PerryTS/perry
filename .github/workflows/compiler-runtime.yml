@@ -2525,11 +2525,8 @@ jobs:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C linker-features=-lld"
         run: |
           set -euo pipefail
-          # The auto-optimize path builds its OWN archives, but the driver still
-          # needs the prebuilt ones on disk for its fallback probe — and they are
-          # what the failure mode under test silently substitutes, so a run
-          # without them could not distinguish the two. perry-runtime and
-          # perry-stdlib are rlib-only; the `.a`s come from the -static wrappers.
+          # The kernel gate checks that the linker takes this build's runtime
+          # together with the generated feature installer.
           cargo build-perry --release
           scripts/gc_call_effects/sidecars.sh target/release
           for artifact in perry libperry_runtime.a libperry_stdlib.a libperry_runtime.a.gc-effects; do

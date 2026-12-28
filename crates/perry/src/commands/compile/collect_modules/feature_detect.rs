@@ -1219,7 +1219,7 @@ fn module_features(
         {
             found.uses_dgram = true;
         }
-        // child_process the same way: its stdio pipes are net sockets.
+        // Cluster forks child processes whose stdio pipes need net sockets.
         let imports_child_process_or_create_require = hir_module.imports.iter().any(|import| {
             if import.type_only || import.runtime_erased {
                 return false;
@@ -1228,7 +1228,7 @@ fn module_features(
                 .source
                 .strip_prefix("node:")
                 .unwrap_or(&import.source);
-            bare == "child_process"
+            matches!(bare, "child_process" | "cluster")
                 || (bare == "module"
                     && import.specifiers.iter().any(|specifier| {
                         matches!(
@@ -1241,6 +1241,8 @@ fn module_features(
         if imports_child_process_or_create_require
             || hir_debug.contains("module: \"child_process\"")
             || hir_debug.contains("NativeModuleRef(\"child_process\")")
+            || hir_debug.contains("module: \"cluster\"")
+            || hir_debug.contains("NativeModuleRef(\"cluster\")")
         {
             found.uses_child_process = true;
         }

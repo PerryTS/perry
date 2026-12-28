@@ -57,7 +57,7 @@ unsafe fn assert_lanes_decline(obj: *mut ObjectHeader) {
         );
     }
     // Lane 3, the stable tombstone lane: admitted by the object's flag.
-    let gc = crate::gc::header_from_trusted_user_ptr(obj.cast()) as *mut crate::gc::GcHeader;
+    let gc = crate::gc::header_from_trusted_user_ptr(obj.cast()).cast_mut();
     let flags = (*gc)._reserved;
     (*gc)._reserved = flags | crate::gc::OBJ_FLAG_STABLE_TOMBSTONES;
     let short = crate::JSValue::try_short_string(b"b").expect("a short key");

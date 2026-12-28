@@ -350,6 +350,8 @@ pub(crate) fn atom(
 /// key, or a name that the runtime's own objects use (`name`, `type`).
 /// Both records refer to the same spelling. The seed colours its canonical
 /// atom, and `@llvm.used` keeps the record through section collection.
+/// The second flag byte distinguishes this metadata from the canonical
+/// atom when the Wasm image check walks the linked section.
 fn colour_record(llmod: &mut LlModule, strings: &mut StringPool, key: &str) {
     let Some((bit, slot)) = COLOURS.with(|c| c.borrow().get(key).copied()) else {
         return;
@@ -370,7 +372,7 @@ fn colour_record(llmod: &mut LlModule, strings: &mut StringPool, key: &str) {
     );
     let atom_storage = atom_storage(&llmod.target_triple);
     llmod.add_coalesced_global(&name, format!(
-        "@{name} = weak_odr {atom_storage} {ATOM_TY} {{ i64 {}, ptr {image}, i8 {}, [3 x i8] [i8 1, i8 0, i8 0], i32 {} }}, section \"{sect}\", align 8",
+        "@{name} = weak_odr {atom_storage} {ATOM_TY} {{ i64 {}, ptr {image}, i8 {}, [3 x i8] [i8 1, i8 1, i8 0], i32 {} }}, section \"{sect}\", align 8",
         fnv1a(key.as_bytes()) as i64,
         crate::runtime_abi::ATOM_KIND_STRING,
         bit | (slot << 8)

@@ -10,12 +10,9 @@
 //!
 //! A pending promise carries the declared kind in its own `vf_payload` byte,
 //! so `js_promise_resolve` / `js_promise_reject` look at nothing else for any
-//! other promise. The site that reports a mismatch is kept by address: a
-//! check is attached only to a promise native code minted
-//! (`perry_ffi_promise_new` / the token API, the only promise entries a
-//! handed library may import), which lives in non-moving space and holds its
-//! cross-thread pin until it settles. A rejection is a native-born value and
-//! is not checked, unless the descriptor says `rejects: "error"`.
+//! other promise. The promise owns the static call site and function name
+//! through its traced metadata until settlement. A rejection is checked
+//! only when the descriptor says `rejects: "error"`.
 //!
 //! That rejection is checked in every build
 //! ([`js_native_abi_promise_rejects_error`]): a reason that is not the
@@ -27,8 +24,6 @@ use crate::gc::RuntimeHandleScope;
 use crate::object::descriptors::OwnProperty;
 use crate::promise::{Promise, PromiseState};
 use crate::value::{TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
-use std::collections::HashMap;
-use std::sync::Mutex;
 
 /// The payload kinds, as `verify_facts/native.rs` numbers them.
 const NUMBER: u8 = 1;
@@ -46,21 +41,67 @@ const PREDICATE: &str = "native promise payload";
 /// A JSON text is a finite tree; deeper than this is a cycle or no parse result.
 const MAX_DEPTH: u32 = 4096;
 
-#[derive(Clone, Copy)]
-struct Watch {
-    kind: u8,
-    site: i64,
-    len: i64,
+const CHECK_SITE: u32 = 0;
+const FUNCTION_NAME: u32 = 4;
+type Site = (i64, i64);
+
+// The image addresses are opaque 64-bit words. Store exact 32-bit halves
+// so neither a pointer tag nor a lossy number reaches the array tracer.
+unsafe fn attach_site(promise: *mut Promise, offset: u32, site: Site) {
+    let _publication = crate::gc::GcSuppressScope::new();
+    let meta = crate::object::object_meta_ensure_for_cell(
+        promise as usize,
+        crate::object::MetaReason::OwnedState,
+    )
+    .expect("native promise metadata");
+    let sites = if (*meta).native_state == 0 {
+        let sites = crate::array::js_array_alloc_with_length(8);
+        crate::gc::runtime_store_gc_jsvalue_slot(
+            meta as usize,
+            std::ptr::addr_of_mut!((*meta).native_state) as usize,
+            JSValue::pointer(sites.cast()).bits(),
+        );
+        sites
+    } else {
+        JSValue::from_bits((*meta).native_state)
+            .as_pointer::<crate::array::ArrayHeader>()
+            .cast_mut()
+    };
+    for (index, word) in [(offset, site.0), (offset + 2, site.1)] {
+        crate::array::js_array_set(sites, index, JSValue::number(f64::from(word as u32)));
+        crate::array::js_array_set(
+            sites,
+            index + 1,
+            JSValue::number(f64::from((word >> 32) as u32)),
+        );
+    }
 }
 
-/// The pending checked promises, by address (see the module note).
-static WATCHED: Mutex<Option<HashMap<usize, Watch>>> = Mutex::new(None);
+unsafe fn take_sites(promise: *mut Promise, payload: u8) -> (Site, Site) {
+    let meta = crate::object::cell_meta::promise_cell_meta(promise);
+    let sites = JSValue::from_bits((*meta).native_state).as_pointer::<crate::array::ArrayHeader>();
+    let part = |i| crate::array::js_array_get(sites, i).as_number() as i64;
+    let word = |i| part(i) | (part(i + 1) << 32);
+    let read = |i| (word(i), word(i + 2));
+    let check = if payload & !REJECTS_ENFORCED != 0 {
+        read(CHECK_SITE)
+    } else {
+        (0, 0)
+    };
+    let name = if payload & REJECTS_ENFORCED != 0 {
+        read(FUNCTION_NAME)
+    } else {
+        (0, 0)
+    };
+    crate::gc::runtime_store_gc_jsvalue_slot(
+        meta as usize,
+        std::ptr::addr_of_mut!((*meta).native_state) as usize,
+        0,
+    );
+    (check, name)
+}
 
-/// The functions whose pending promises carry [`REJECTS_ENFORCED`], by the
-/// promise's address, for the `TypeError`'s text alone.
-static ENFORCED: Mutex<Option<HashMap<usize, (usize, usize)>>> = Mutex::new(None);
-
-type Settle = unsafe fn(*mut Promise, f64, bool) -> f64;
+type Settle = unsafe fn(Site, u8, f64, bool) -> f64;
 
 /// [`settles`], stored by the first check that marks a promise. The settlement
 /// paths reach the check only through this word, so a program built without
@@ -120,11 +161,7 @@ pub extern "C" fn perry_verify_facts_native_promise(value: f64, kind: i32, site:
                     std::sync::atomic::Ordering::Relaxed,
                 );
                 (*promise).vf_payload = kind | ((*promise).vf_payload & REJECTS_ENFORCED);
-                WATCHED
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .get_or_insert_with(HashMap::new)
-                    .insert(promise as usize, Watch { kind, site, len });
+                attach_site(promise, CHECK_SITE, (site, len));
             }
         }
     }
@@ -144,19 +181,25 @@ pub(crate) unsafe fn native_promise_settles(
     fulfilled: bool,
 ) -> f64 {
     let payload = std::mem::take(&mut (*promise).vf_payload);
-    let run = |slot: &std::sync::atomic::AtomicUsize, value: f64| match slot
+    let (check_site, name) = take_sites(promise, payload);
+    let run = |slot: &std::sync::atomic::AtomicUsize, site: Site, value: f64| match slot
         .load(std::sync::atomic::Ordering::Relaxed)
     {
         0 => value,
-        f => std::mem::transmute::<usize, Settle>(f)(promise, value, fulfilled),
+        f => std::mem::transmute::<usize, Settle>(f)(
+            site,
+            payload & !REJECTS_ENFORCED,
+            value,
+            fulfilled,
+        ),
     };
     let value = match payload & !REJECTS_ENFORCED {
         0 => value,
-        _ => run(&SETTLE, value),
+        _ => run(&SETTLE, check_site, value),
     };
     match payload & REJECTS_ENFORCED {
         0 => value,
-        _ => run(&ENFORCE, value),
+        _ => run(&ENFORCE, name, value),
     }
 }
 
@@ -183,28 +226,18 @@ pub extern "C" fn js_native_abi_promise_rejects_error(value: f64, name: *const u
                     std::sync::atomic::Ordering::Relaxed,
                 );
                 (*promise).vf_payload |= REJECTS_ENFORCED;
-                ENFORCED
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .get_or_insert_with(HashMap::new)
-                    .insert(promise as usize, name);
+                attach_site(promise, FUNCTION_NAME, (name.0 as i64, name.1 as i64));
             }
         }
     }
 }
 
 /// The settlement half of [`js_native_abi_promise_rejects_error`].
-unsafe fn enforces(promise: *mut Promise, value: f64, fulfilled: bool) -> f64 {
-    let name = ENFORCED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .as_mut()
-        .and_then(|enforced| enforced.remove(&(promise as usize)))
-        .unwrap_or((0, 0));
+unsafe fn enforces(name: Site, _kind: u8, value: f64, fulfilled: bool) -> f64 {
     if fulfilled {
         value
     } else {
-        declared_rejection(name, value)
+        declared_rejection((name.0 as usize, name.1 as usize), value)
     }
 }
 
@@ -228,26 +261,15 @@ unsafe fn declared_rejection(name: (usize, usize), reason: f64) -> f64 {
 }
 
 /// The settlement half of [`perry_verify_facts_native_promise`].
-unsafe fn settles(promise: *mut Promise, value: f64, fulfilled: bool) -> f64 {
-    let watch = WATCHED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .as_mut()
-        .and_then(|watched| watched.remove(&(promise as usize)));
-    match watch {
-        Some(watch) => {
-            let witness = Witness::raw(watch.site, watch.len);
-            if fulfilled {
-                check(witness, watch.kind, value)
-            } else {
-                check_rejection(witness, watch.kind, value)
-            }
-        }
-        None => value,
+unsafe fn settles(site: Site, kind: u8, value: f64, fulfilled: bool) -> f64 {
+    let witness = Witness::raw(site.0, site.1);
+    if fulfilled {
+        check(witness, kind, value)
+    } else {
+        check_rejection(witness, kind, value)
     }
 }
 
-/// `value` is of `kind`, or the witness stops the program. Returns `value`.
 fn check(witness: Witness<true>, kind: u8, value: f64) -> f64 {
     let bits = value.to_bits();
     let ok = match kind & !REJECTS_ERROR {
@@ -422,6 +444,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn both_sites_round_trip_independent_of_attachment_order() {
+        unsafe {
+            let promise = crate::promise::js_promise_new_cross_thread();
+            let site = (i64::MIN + 23, 41);
+            let name = (i64::MAX - 7, 9);
+            attach_site(promise, FUNCTION_NAME, name);
+            attach_site(promise, CHECK_SITE, site);
+            assert_eq!(take_sites(promise, NUMBER | REJECTS_ENFORCED), (site, name));
+            crate::promise::js_promise_resolve(promise, 1.0);
+        }
+    }
+
+    #[test]
     fn array_indices_are_canonical() {
         assert!(is_array_index(b"0"));
         assert!(is_array_index(b"4294967294"));
@@ -509,13 +544,9 @@ mod tests {
             js_native_abi_promise_rejects_error(value, NAME.as_ptr(), NAME.len() as i64);
             crate::promise::js_promise_resolve(promise, 7.0);
             assert_eq!((*promise).value, 7.0);
-            assert!(
-                !ENFORCED
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .unwrap()
-                    .contains_key(&(promise as usize))
+            assert_eq!(
+                (*crate::object::cell_meta::promise_cell_meta(promise)).native_state,
+                0
             );
         }
     }

@@ -387,7 +387,7 @@ DECL = re.compile(
 # `declarations_in_tls` makes the macro boundary explicit rather than relying
 # on DECL's context-free match.
 TLS_BLOCK = re.compile(
-    r"(?m)^[ \t]*(?:(?:crate::)?perry_thread_local|(?:std::)?thread_local)!\s*\{"
+    r"(?m)^[ \t]*(?:(?:(?:crate|perry_runtime)::)?perry_thread_local|(?:std::)?thread_local)!\s*\{"
 )
 
 MAX_SCANNER_DEPTH = 3

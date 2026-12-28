@@ -470,44 +470,46 @@ impl<'a> Body<'a> {
 
     /// Records what `expr` being true (or false) says about locals.
     pub(super) fn narrow(&mut self, expr: &Expr, is_true: bool) -> Result<()> {
-        match expr {
-            Expr::Logical {
-                op, left, right, ..
-            } if (*op == LogicalOp::And && is_true) || (*op == LogicalOp::Or && !is_true) => {
-                if assigned_in(&[], &[Some(right)]).is_empty() {
-                    self.narrow(left, is_true)?;
-                }
-                self.narrow(right, is_true)
-            }
-            Expr::Unary {
-                op: UnaryOp::Not,
-                operand,
-            } => self.narrow(operand, !is_true),
-            Expr::LocalGet(id) if is_true => {
-                self.narrow_local(*id, Order::Ne, Range::new(0, 0));
-                Ok(())
-            }
-            Expr::Compare {
-                op, left, right, ..
-            } => {
-                let order = order_of(*op);
-                let order = if is_true { order } else { negated(order) };
-                if let Expr::LocalGet(id) = &**left {
-                    if let Some(range) = self.range_of(right)? {
-                        // A false comparison is also what NaN gives, but no
-                        // operand with a range is NaN.
-                        self.narrow_local(*id, order, range);
+        let mut pending = vec![(expr, is_true)];
+        while let Some((expr, is_true)) = pending.pop() {
+            match expr {
+                Expr::Logical {
+                    op, left, right, ..
+                } if (*op == LogicalOp::And && is_true) || (*op == LogicalOp::Or && !is_true) => {
+                    pending.push((right.as_ref(), is_true));
+                    if assigned_in(&[], &[Some(right)]).is_empty() {
+                        pending.push((left.as_ref(), is_true));
                     }
                 }
-                if let Expr::LocalGet(id) = &**right {
-                    if let Some(range) = self.range_of(left)? {
-                        self.narrow_local(*id, mirrored(order), range);
+                Expr::Unary {
+                    op: UnaryOp::Not,
+                    operand,
+                } => pending.push((operand.as_ref(), !is_true)),
+                Expr::LocalGet(id) if is_true => {
+                    self.narrow_local(*id, Order::Ne, Range::new(0, 0));
+                }
+                Expr::Compare {
+                    op, left, right, ..
+                } => {
+                    let order = order_of(*op);
+                    let order = if is_true { order } else { negated(order) };
+                    if let Expr::LocalGet(id) = &**left {
+                        if let Some(range) = self.range_of(right)? {
+                            // A false comparison is also what NaN gives, but no
+                            // operand with a range is NaN.
+                            self.narrow_local(*id, order, range);
+                        }
+                    }
+                    if let Expr::LocalGet(id) = &**right {
+                        if let Some(range) = self.range_of(left)? {
+                            self.narrow_local(*id, mirrored(order), range);
+                        }
                     }
                 }
-                Ok(())
+                _ => {}
             }
-            _ => Ok(()),
         }
+        Ok(())
     }
 
     pub(super) fn range_of(&mut self, expr: &Expr) -> Result<Option<Range>> {
@@ -1081,7 +1083,7 @@ impl<'a> Body<'a> {
             } => match op {
                 BinaryOp::UShr => true,
                 BinaryOp::Add | BinaryOp::Mul | BinaryOp::Mod => {
-                    self.is_natural(left) && self.is_natural(right)
+                    crate::walker::all_expr_children(expr,|child|self.is_natural(child))
                 }
                 BinaryOp::BitAnd => [left, right]
                     .iter()
@@ -1411,6 +1413,20 @@ impl<'a> Body<'a> {
 
     /// Whether an expression gives a bigint.
     pub(super) fn is_big(&self, expr: &Expr) -> bool {
+        let mut expr = expr;
+        loop {
+            expr = match expr {
+                Expr::Binary { left, .. } => left,
+                Expr::Unary { op, operand } if *op != UnaryOp::Not => operand,
+                Expr::Logical { right, .. } => right,
+                Expr::Conditional { else_expr, .. } => else_expr,
+                Expr::Sequence(parts) => match parts.last() {
+                    Some(last) => last,
+                    None => return false,
+                },
+                _ => break,
+            };
+        }
         match expr {
             Expr::BigInt(_) | Expr::BigIntCoerce(_) => true,
             Expr::LocalGet(id) | Expr::LocalSet(id, _) | Expr::Update { id, .. } => {
@@ -1420,11 +1436,6 @@ impl<'a> Body<'a> {
                     None => matches!(self.kinds.get(id), Some(Kind::Big(_))),
                 }
             }
-            Expr::Binary { left, .. } => self.is_big(left),
-            Expr::Unary { op, operand } => *op != UnaryOp::Not && self.is_big(operand),
-            Expr::Logical { right, .. } => self.is_big(right),
-            Expr::Conditional { else_expr, .. } => self.is_big(else_expr),
-            Expr::Sequence(exprs) => exprs.last().is_some_and(|expr| self.is_big(expr)),
             Expr::NativeMethodCall { .. } => wrapping(expr).is_some(),
             Expr::Call { .. }
             | Expr::StaticMethodCall { .. }

@@ -105,6 +105,8 @@ fn native_module_first_argument_is_rooted_across_allocating_second_argument() {
 fn a_zero_argument_call_of_a_member_never_read_here_invokes_it() {
     for (module, class, method) in [
         ("buffer", Some("Blob"), "text"),
+        ("buffer", Some("Blob"), "arrayBuffer"),
+        ("buffer", Some("File"), "text"),
         ("buffer", None, "text"),
         ("better-sqlite3", Some("Statement"), "pluck"),
         ("crypto", Some("X509Certificate"), "toLegacyObject"),

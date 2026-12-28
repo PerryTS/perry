@@ -830,11 +830,14 @@ pub extern "C" fn js_async_fn_result(value: f64) -> *mut Promise {
             let scope = crate::gc::RuntimeHandleScope::new();
             let inner = scope.root_raw_mut_ptr(inner);
             let fresh = scope.root_raw_mut_ptr(js_promise_new());
-            super::assimilate::enqueue_native_adoption_job(
-                fresh.get_raw_mut_ptr(),
-                inner.get_raw_mut_ptr(),
-            );
-            return fresh.get_raw_mut_ptr();
+            let (_, adopted) = fresh.across_mut(|| {
+                fresh.with_mut_ptr(|outer| {
+                    inner.with_mut_ptr(|inner| {
+                        super::assimilate::enqueue_native_adoption_job(outer, inner)
+                    })
+                });
+            });
+            return adopted;
         }
     }
     js_promise_resolved(value)

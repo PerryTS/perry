@@ -168,7 +168,7 @@ pub(crate) fn throw_unknown_encoding(value: f64) -> ! {
 /// A string `end` is the encoding, and a string `byteOffset` is the encoding
 /// in its place. Any other `byteOffset` is `+byteOffset`; NaN (`undefined`,
 /// `{}`, `"x"` …) searches the whole buffer. `end` is an exclusive bound: the
-/// length when undefined, 0 when NaN. A number `value` is a byte, whatever the
+/// length when undefined, 0 for non-finite numbers. A number `value` is a byte, whatever the
 /// encoding; a string takes the encoding, an unknown name throwing
 /// `ERR_UNKNOWN_ENCODING`; a byte view (`isUint8Array`) takes it too, an
 /// unknown name searching as utf8. Any other `value` throws
@@ -206,8 +206,7 @@ pub(crate) unsafe fn node_buffer_search(
         len
     } else {
         let end = crate::builtins::js_number_coerce(end);
-        // Saturating, like the offset; the search clamps both to the data.
-        if end.is_nan() { 0 } else { end as i64 }
+        if end.is_finite() { end as i64 } else { 0 }
     };
     let offset = crate::builtins::js_number_coerce(offset);
     let start = match (offset.is_nan(), last) {

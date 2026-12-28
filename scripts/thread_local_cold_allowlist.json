@@ -1,6 +1,6 @@
 {
   "_comment": "Files still declaring raw `thread_local!`. The count is the number of DECLARATIONS that survive into a shipping build \u2014 each one pays `_tlv_get_addr` per read on Darwin \u2014 and it is a ratchet, so adding a `static` to an already-listed file fails whether or not it opens a new block. New code should use `crate::perry_thread_local!` \u2014 see crates/perry-runtime/src/tls_hot.rs. Regenerate with scripts/check_thread_locals.py --update.",
-  "_hot_declarations": 609,
+  "_hot_declarations": 599,
   "files": {
     "crates/perry-audio-miniaudio/src/lib.rs": 8,
     "crates/perry-ext-ads/src/ios_real.rs": 2,
@@ -32,7 +32,6 @@
     "crates/perry-runtime/src/error.rs": 3,
     "crates/perry-runtime/src/event_pump.rs": 1,
     "crates/perry-runtime/src/fs/dir_glob_watch/watch.rs": 7,
-    "crates/perry-runtime/src/fs/dir_glob_watch/watch_backend.rs": 1,
     "crates/perry-runtime/src/fs/filehandle.rs": 4,
     "crates/perry-runtime/src/fs/mod.rs": 5,
     "crates/perry-runtime/src/fs/stream.rs": 4,
@@ -112,7 +111,6 @@
     "crates/perry-stdlib/src/tls.rs": 1,
     "crates/perry-stdlib/src/tls/turnloop_server.rs": 2,
     "crates/perry-stdlib/src/turnloop_client/mod.rs": 1,
-    "crates/perry-stdlib/src/turnloop_client/web.rs": 2,
     "crates/perry-stdlib/src/worker_threads.rs": 16,
     "crates/perry-stdlib/src/worker_threads/environment_data.rs": 1,
     "crates/perry-stdlib/src/worker_threads/inbox.rs": 2,

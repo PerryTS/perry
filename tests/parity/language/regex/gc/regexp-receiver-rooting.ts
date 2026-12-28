@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41
 // #7154: the RECEIVER of `re.test(s)` / `re.exec(s)` must be rooted across the
 // `ToString(s)` coercion the lowering emits below it.
 //
