@@ -466,7 +466,7 @@ unsafe fn copy_by_layout(prefix: f64, source: f64, tail: u32) -> Option<f64> {
     {
         return copy_to_target(prefix, object, word, record, tail);
     }
-    let result = born_on(LayoutWord(word), record);
+    let (result, _suppress) = born_on(LayoutWord(word), record);
     for slot in 0..inline as usize {
         copy_value(result, slot, *fields(object).add(slot));
     }
@@ -523,11 +523,17 @@ unsafe fn copy_to_target(
         tail,
         absent: source.absent,
     };
+    let _suppress;
     let target = match record.spread_target(step) {
         Some(target) => target,
-        None => mint_result(before, &source, step),
+        None => {
+            // The objects have no roots, and a new layout lives only once the
+            // result carries it.
+            _suppress = crate::gc::GcSuppressScope::new();
+            mint_result(before, &source, step)
+        }
     };
-    let result = born_on(target.layout_word(), target);
+    let (result, _suppress) = born_on(target.layout_word(), target);
     let mut next = 0;
     if let Some(before) = &before {
         before.copy_into(result, 0);
@@ -559,7 +565,8 @@ unsafe fn copy_to_target(
 /// The layout of `before`'s keys, then `source`'s that are not among them,
 /// with room for the tail: the step [`copy_to_target`] did not find on the
 /// source's shape. Room the source has past its own keys counts toward the
-/// tail, so `s = { ...s, k: v }` in a loop keeps one layout.
+/// tail, so `s = { ...s, k: v }` in a loop keeps one layout. The caller
+/// suppresses collection.
 #[cold]
 #[inline(never)]
 #[optimize(size)]
@@ -568,8 +575,6 @@ unsafe fn mint_result(
     source: &Copied,
     step: shapes::SpreadStep,
 ) -> shapes::ShapeRecordRef {
-    // The callers' objects have no roots.
-    let _suppress = crate::gc::GcSuppressScope::new();
     let _census = crate::snap_census::first_use();
     let record = source.record;
     let mut inline = source.inline;
@@ -677,22 +682,26 @@ fn allocate_fields(count: u32, tail: u32) -> *mut ObjectHeader {
 }
 
 /// An object on layout `word` (record `record`), its slots not yet written.
-/// No collection runs, so the caller's objects need no roots.
+/// No collection runs while the caller holds the scope, which it does until
+/// they are: its objects need no roots.
 #[inline]
-unsafe fn born_on(word: LayoutWord, record: shapes::ShapeRecordRef) -> *mut ObjectHeader {
+unsafe fn born_on(
+    word: LayoutWord,
+    record: shapes::ShapeRecordRef,
+) -> (*mut ObjectHeader, Option<crate::gc::GcSuppressScope>) {
     let size = meta_form_alloc_bytes(birth_width(record.live_inline_slot_count(), 0));
     let raw = crate::arena::arena_alloc_gc_no_collect(size, 8, crate::gc::GC_TYPE_OBJECT);
     if !raw.is_null() {
         finish_header(raw.cast(), word);
-        return raw.cast();
+        return (raw.cast(), None);
     }
-    let _suppress = crate::gc::GcSuppressScope::new();
+    let suppress = crate::gc::GcSuppressScope::new();
     let raw = crate::arena::arena_alloc_gc(size, 8, crate::gc::GC_TYPE_OBJECT);
     finish_header(raw.cast(), word);
     if !crate::arena::pointer_in_nursery(raw as usize) {
         super::key_add_edge::note_old_carrier(word, record.keys());
     }
-    raw.cast()
+    (raw.cast(), Some(suppress))
 }
 
 #[inline]
