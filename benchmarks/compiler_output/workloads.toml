@@ -1729,7 +1729,7 @@ allowed_missed_reason_kinds = [
   #
   # Notes older than #8489 said Linux-only, release-config, and caused by the
   # string-codegen work. All three were wrong: the gate builds with
-  # `cargo build -p perry` (a DEBUG build), it reproduces on macOS with that
+  # `cargo build --profile dev -p perry` (a DEBUG build), it reproduces on macOS with that
   # profile, and control_flow=3 predates #8448/#8450/#8453/#8454.
   "control_flow",
   "generic_not_vectorized",

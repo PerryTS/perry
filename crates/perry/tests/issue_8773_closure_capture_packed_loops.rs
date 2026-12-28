@@ -10,21 +10,10 @@ fn perry_bin() -> PathBuf {
 }
 
 fn runtime_dir() -> PathBuf {
-    if let Some(target_dir) = std::env::var_os("CARGO_TARGET_DIR") {
-        return PathBuf::from(target_dir).join(if cfg!(debug_assertions) {
-            "debug"
-        } else {
-            "release"
-        });
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("target")
-        .join(if cfg!(debug_assertions) {
-            "debug"
-        } else {
-            "release"
-        })
+    perry_bin()
+        .parent()
+        .expect("Perry binary directory")
+        .to_path_buf()
 }
 
 fn compile(dir: &Path, source: &str, retain_artifacts: bool) -> (PathBuf, String) {
