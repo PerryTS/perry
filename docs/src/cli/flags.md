@@ -68,7 +68,7 @@ web backend and goes away in the next release.
 | `--minify` | Shorten names and whitespace in the output of `--target web-legacy`. |
 | `--app-bundle-id <ID>` | Bundle identifier of the app, required for widget targets. |
 | `--skip-swift-build` | Write the Swift source of an Apple widget without building it. |
-| `--min-windows-version 7\|8\|10` | Oldest Windows version the program must run on (default: `10`). See [Windows 7](../platforms/windows-7.md). |
+| `--min-windows-version 7\|8\|10` | Oldest Windows version the program must run on (default: `10`). Programs need Windows 10 in any case, see [Windows 7 and 8](../platforms/windows.md#windows-7). |
 | `--windows-subsystem auto\|console\|windows` | Whether a Windows program opens a console (default: `auto`: not for a program that uses `perry/ui`). |
 | `--p12-keystore <FILE>` | Keystore that signs a [HarmonyOS](../platforms/harmonyos.md) app (`.p12`). |
 | `--p12-password <PASSWORD>` | Password of the HarmonyOS keystore. |

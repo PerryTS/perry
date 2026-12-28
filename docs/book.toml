@@ -100,3 +100,5 @@ enable = true
 "/plugins/hooks-and-events.html" = "overview.html#hooks"
 "/plugins/native-extensions.html" = "../native-libraries/authoring-guide.html"
 "/plugins/appstore-review.html" = "../native-libraries/overview.html#example-ask-for-a-review-in-the-app-store"
+"/platforms/wasm.html" = "web.html"
+"/platforms/windows-7.html" = "windows.html#windows-7"

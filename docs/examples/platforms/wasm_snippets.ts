@@ -1,5 +1,5 @@
-// demonstrates: per-API wasm/web snippets shown in docs/src/platforms/wasm.md
-// docs: docs/src/platforms/wasm.md
+// demonstrates: per-API wasm/web snippets shown in docs/src/platforms/web-javascript.md
+// docs: docs/src/platforms/web-javascript.md
 // platforms:
 // targets: web
 // run: false
