@@ -294,7 +294,19 @@ and `--inspect=9229`. The set ignores `add()`, `delete()` and `clear()`.
 Like Node, `size` and `forEach()` count repeated aliases, while iteration yields
 each flag once. Membership does not enable Node runtime options in a Perry binary.
 
+## dns
+
+`dns.lookup()` preserves the zone identifier of IPv6 literals such as
+`fe80::1%lo0` and returns family 6 without querying the host resolver.
+
 ## child_process
+
+A `spawn` listener can resolve a promise before the child delivers output.
+Programs using `node:cluster` link the socket support needed for a worker's
+stdio pipes even when they have no direct import of `node:net`.
+
+On Unix, inheriting a closed descriptor in its own extra stdio slot leaves
+the slot closed. Copying it to a different slot fails with `EBADF`.
 
 ```typescript,no-test
 {{#include ../../examples/stdlib/other/snippets.ts:child-process}}

@@ -3,3 +3,5 @@ Fixed a WASI image check that counted a key's colour metadata as a second copy o
 Fixed zero-argument method calls on Blob and File from node:buffer. Buffer searches now treat non-finite end positions as zero, matching Node.
 
 Fixed array destructuring on the web target and preserved the current class and its captures in methods and static blocks.
+
+Preserved IPv6 zones in DNS lookups, linked worker stdio sockets for cluster imports, and fixed child-process event delivery and Unix descriptor inheritance. Closed spare listener descriptors on worker teardown and distinguished interrupted HTTP/2 streams from completed responses.

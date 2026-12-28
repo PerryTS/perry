@@ -285,8 +285,7 @@ pub(super) fn destroy_with_session(handle: i64, error: Option<f64>, code: Option
         }
     }
     if !stream.pending {
-        let lost = (over && state.client && error.is_none())
-            .then(|| super::session::lost_code(stream.session_handle));
+        let lost = (over && state.client && error.is_none()).then_some(server_stream::CANCEL);
         return server_stream::destroy(handle, error, code.or(lost));
     }
     let cause = error.map(|error| {
