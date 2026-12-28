@@ -208,9 +208,24 @@ mod tests {
     }
     #[test]
     fn closed_calls_and_cache_or_loader_escape_are_distinct() {
-        assert_eq!(uses("const {Base} = require('./base'); class C extends Base {} module.exports = C; console.log(process.argv[2]);"), 0);
-        assert_eq!(uses("const fs = require('node:fs'); const path = require('node:path'); process.getBuiltinModule('fs');"), 0);
-        assert_eq!(uses("process.exitCode = 1; process.on('exit', f); process.nextTick(g); console.log(process.platform, process.versions.node);"), 0);
+        assert_eq!(
+            uses(
+                "const {Base} = require('./base'); class C extends Base {} module.exports = C; console.log(process.argv[2]);"
+            ),
+            0
+        );
+        assert_eq!(
+            uses(
+                "const fs = require('node:fs'); const path = require('node:path'); process.getBuiltinModule('fs');"
+            ),
+            0
+        );
+        assert_eq!(
+            uses(
+                "process.exitCode = 1; process.on('exit', f); process.nextTick(g); console.log(process.platform, process.versions.node);"
+            ),
+            0
+        );
         for source in [
             "delete require.cache[require.resolve('./child')];",
             "const r = require; r('./child');",
@@ -259,7 +274,12 @@ mod tests {
     /// closed; a program requiring only builtins is closed.
     #[test]
     fn each_loader_capability_makes_the_program_not_closed() {
-        assert_eq!(uses("const fs = require('fs'); const p = require('node:path'); module.exports = fs.existsSync(p.sep);"), 0);
+        assert_eq!(
+            uses(
+                "const fs = require('fs'); const p = require('node:path'); module.exports = fs.existsSync(p.sep);"
+            ),
+            0
+        );
         for source in [
             // loader capabilities
             "require('module');",

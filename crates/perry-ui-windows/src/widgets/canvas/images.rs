@@ -1,7 +1,7 @@
 //! The images `loadImage` decodes for `drawImage`.
 
-use perry_ui::canvas::images::{promise, Images};
 use perry_ui::canvas::Area;
+use perry_ui::canvas::images::{Images, promise};
 use std::cell::RefCell;
 use std::sync::OnceLock;
 use windows::Win32::Graphics::Gdi::HDC;

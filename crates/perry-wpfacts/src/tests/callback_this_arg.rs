@@ -108,7 +108,9 @@ fn array_from_value_call_without_a_this_arg_keeps_the_program_objects() {
 fn typed_array_from_call_runs_the_map_on_its_this_arg() {
     escapes("(Uint8Array.from as any).call(Uint8Array, [1], g, o);");
     escapes("const C: any = pick ? Uint8Array : Float32Array; C.from.call(C, [1], g, o);");
-    escapes("const C: any = pick ? {} : Float32Array; const f: any = Int8Array.from; f.call(C, [1], g, o);");
+    escapes(
+        "const C: any = pick ? {} : Float32Array; const f: any = Int8Array.from; f.call(C, [1], g, o);",
+    );
     escapes("(Uint8Array.from as any).call(external(), [1], g, o);");
 }
 

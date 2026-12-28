@@ -3,7 +3,7 @@
 use crate::srgb;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{class, msg_send, MainThreadMarker};
+use objc2::{MainThreadMarker, class, msg_send};
 use objc2_app_kit::{NSApplication, NSColor, NSTextField, NSView};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;

@@ -3,8 +3,8 @@
 use super::images;
 use gtk4::cairo::{Context, FontSlant, FontWeight, LineCap, LineJoin, LinearGradient, Operator};
 use perry_ui::canvas::font::CanvasFont;
-use perry_ui::canvas::path::{clockwise_sweep, Point};
-use perry_ui::canvas::{centered_start, Area, Color, DrawCommand, DrawState};
+use perry_ui::canvas::path::{Point, clockwise_sweep};
+use perry_ui::canvas::{Area, Color, DrawCommand, DrawState, centered_start};
 
 pub(super) fn draw(cr: &Context, commands: &[DrawCommand], (width, height): (f64, f64)) {
     let mut state = DrawState::default();

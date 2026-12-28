@@ -8,16 +8,16 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use super::compile_env::{compile_env_value, COMPILE_ENV_VARS};
+use super::compile_env::{COMPILE_ENV_VARS, compile_env_value};
 use super::dev_session::verify_requested;
-use super::link::{file_stamp, ByStamp, LinkInputState, LinkInputs};
+use super::link::{ByStamp, LinkInputState, LinkInputs, file_stamp};
 
 use super::{
+    BuildCacheStats, CompilationContext, CompileArgs, CompileResult,
     optimized_libs::{
         gc_collector_diagnostics_requested, gc_diagnostics_requested, gc_instruments_requested,
         gc_trace_requested, hot_diag_requested,
     },
-    BuildCacheStats, CompilationContext, CompileArgs, CompileResult,
 };
 
 const BUILD_CACHE_MANIFEST_VERSION: u32 = 4;
@@ -44,10 +44,10 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     use super::{
-        absolute_identity, answers_beside, current_env, current_perry_fingerprint,
-        file_fingerprint, file_fingerprint_from_str, Answer, Ask, BuildCacheManifest,
-        BuildCacheProbe, BuildLog, CompilationContext, FileRead, LinkInputs, RestOfBuild,
-        BUILD_CACHE_MANIFEST_VERSION, COMPILE_ENV_VARS,
+        Answer, Ask, BUILD_CACHE_MANIFEST_VERSION, BuildCacheManifest, BuildCacheProbe, BuildLog,
+        COMPILE_ENV_VARS, CompilationContext, FileRead, LinkInputs, RestOfBuild, absolute_identity,
+        answers_beside, current_env, current_perry_fingerprint, file_fingerprint,
+        file_fingerprint_from_str,
     };
 
     #[test]

@@ -1,5 +1,5 @@
-use gtk4::prelude::*;
 use gtk4::Orientation;
+use gtk4::prelude::*;
 
 /// Create a transparent spacer widget that expands to fill available space.
 /// The expand direction is set when added to a parent (see `add_child`):

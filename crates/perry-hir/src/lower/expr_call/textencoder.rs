@@ -7,7 +7,7 @@ use swc_ecma_ast as ast;
 
 use crate::ir::*;
 
-use super::super::{lower_expr, LoweringContext};
+use super::super::{LoweringContext, lower_expr};
 
 /// Keep the receiver and property lookup: encode/encodeInto are ordinary
 /// writable methods. A receiverless intrinsic cannot represent replacement

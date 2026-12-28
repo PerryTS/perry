@@ -18,11 +18,11 @@ use super::super::heap_budget::{
     gc_trigger_absolute_ceiling_bytes, gc_trigger_headroom_floor_bytes,
 };
 use super::super::policy::{
+    GC_STEP_BYTES, GC_THRESHOLD_INITIAL_BYTES, GC_THRESHOLD_MAX_BYTES,
+    GC_TINY_PARSE_BOUNDARY_POLL_INTERVAL, GC_TINY_PARSE_PRESSURE_BASE_BYTES,
     external_side_parse_band_bytes, external_side_parse_pressure_due_with,
     tiny_parse_boundary_poll_next, tiny_parse_pressure_due, tiny_parse_pressure_due_with,
-    tiny_parse_pressure_headroom_bytes, GC_STEP_BYTES, GC_THRESHOLD_INITIAL_BYTES,
-    GC_THRESHOLD_MAX_BYTES, GC_TINY_PARSE_BOUNDARY_POLL_INTERVAL,
-    GC_TINY_PARSE_PRESSURE_BASE_BYTES,
+    tiny_parse_pressure_headroom_bytes,
 };
 
 const MB: usize = 1024 * 1024;
@@ -237,8 +237,8 @@ fn a_finished_collection_moves_the_base_to_the_post_collection_reading() {
 #[test]
 fn a_due_nursery_cap_schedules_the_boundary_collection_below_the_in_use_guard() {
     use super::super::policy::{
-        gc_schedule_parse_boundary_collection_if_pressure, ScavengeNurseryCapTestGuard,
-        GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING,
+        GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING, ScavengeNurseryCapTestGuard,
+        gc_schedule_parse_boundary_collection_if_pressure,
     };
     use super::support::*;
     let _isolation = GcTestIsolationGuard::new();
@@ -426,8 +426,8 @@ fn a_genuinely_large_live_side_set_is_not_due_at_the_floor() {
 #[test]
 fn side_allocation_pressure_schedules_the_boundary_collection_below_both_arena_arms() {
     use super::super::policy::{
-        gc_schedule_parse_boundary_collection_if_pressure, ScavengeNurseryCapTestGuard,
-        GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING,
+        GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING, ScavengeNurseryCapTestGuard,
+        gc_schedule_parse_boundary_collection_if_pressure,
     };
     use super::support::*;
     let _isolation = GcTestIsolationGuard::new();
@@ -484,7 +484,7 @@ fn side_allocation_pressure_schedules_the_boundary_collection_below_both_arena_a
 #[test]
 fn a_finished_collection_moves_the_external_base_to_the_post_collection_reading() {
     use super::super::js_gc_collect;
-    use super::super::policy::{external_side_live_bytes, GC_LAST_COLLECTION_EXTERNAL_SIDE_BYTES};
+    use super::super::policy::{GC_LAST_COLLECTION_EXTERNAL_SIDE_BYTES, external_side_live_bytes};
     let _base = ExternalBaseGuard::set(usize::MAX);
     js_gc_collect();
     let base = GC_LAST_COLLECTION_EXTERNAL_SIDE_BYTES.with(|cell| cell.get());
@@ -512,8 +512,8 @@ fn a_finished_collection_moves_the_external_base_to_the_post_collection_reading(
 #[test]
 fn a_drained_side_byte_still_pays_old_reclaim_until_the_next_full() {
     use super::super::policy::{
-        external_side_live_bytes, external_side_old_reclaim_pressure_bytes,
-        GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL,
+        GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL, external_side_live_bytes,
+        external_side_old_reclaim_pressure_bytes,
     };
     use super::support::*;
     let _isolation = GcTestIsolationGuard::new();
@@ -549,8 +549,8 @@ fn a_drained_side_byte_still_pays_old_reclaim_until_the_next_full() {
 fn a_full_collection_clears_the_drained_debt() {
     use super::super::js_gc_collect;
     use super::super::policy::{
-        external_side_live_bytes, external_side_old_reclaim_pressure_bytes,
-        GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL,
+        GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL, external_side_live_bytes,
+        external_side_old_reclaim_pressure_bytes,
     };
     let restore = GC_EXTERNAL_SIDE_DRAINED_SINCE_FULL.with(|cell| cell.replace(7 * MB));
     assert_ne!(

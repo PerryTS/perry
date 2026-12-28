@@ -129,9 +129,13 @@ fn runtime_boxed_image_handles_and_ready_guard_follow_agent_tls_mode() {
     assert!(single_agent.contains("@__perry_agent_strings_ready_probe = internal global i8 0"));
 
     let worker_agent = emitted("arm64-apple-macosx15.0.0", true);
-    assert!(worker_agent.contains("@probe_.str.0.handle = internal thread_local global double 0.0"));
-    assert!(worker_agent
-        .contains("@__perry_agent_strings_ready_probe = internal thread_local global i8 0"));
+    assert!(
+        worker_agent.contains("@probe_.str.0.handle = internal thread_local global double 0.0")
+    );
+    assert!(
+        worker_agent
+            .contains("@__perry_agent_strings_ready_probe = internal thread_local global i8 0")
+    );
 }
 
 #[test]

@@ -7,9 +7,9 @@
 use super::consumers::{gc_type_for_ptr, raw_ptr_from_value};
 use super::fs_promises::{promise_rejected, promise_undefined};
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
-use crate::object::{js_object_get_field_by_name_f64, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_get_field_by_name_f64};
 use crate::string::js_string_from_bytes;
 use crate::value::JSValue;
 

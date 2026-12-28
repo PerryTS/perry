@@ -48,7 +48,9 @@ fn param_booleans(src: &str, func: &str, i: usize, cfg: FactsConfig) -> (bool, b
 #[test]
 fn the_prototype_of_a_host_function_is_no_nullish_boolean() {
     let src = |f: &str| {
-        format!("function test(p: any): number {{ return p ? 1 : 0; }}\nconsole.log(test(({f} as any).prototype));")
+        format!(
+            "function test(p: any): number {{ return p ? 1 : 0; }}\nconsole.log(test(({f} as any).prototype));"
+        )
     };
     for f in ["setTimeout", "queueMicrotask", "structuredClone", "fetch"] {
         assert!(

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, FactsArrRep, FactsElemRep, FactsRep, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const SRC: &str = "export function storeFlag(a: any, i: number): void { a[i] = false; }\n\
                    export function storeAny(a: any, i: number, v: any): void { a[i] = v; }\n\
@@ -207,7 +207,7 @@ fn a_plain_double_skips_the_kind_test_and_tests_the_old_word_for_a_pointer() {
     // The old word: every heap tag and a bare address, and a "maybe" goes to
     // the miss block, not to the store.
     let store = block(&f, "arep.set.store");
-    for tag in ["32762", "32765", "32767"] {
+    for tag in ["65523", "32765", "32767"] {
         assert!(
             store.contains("icmp eq i64 %") && store.contains(&format!(", {tag}")),
             "{tag}: {store}"

@@ -178,7 +178,10 @@ fn star_alias_and_default_exports_resolve() {
     assert_runs(
         &[
             ("inner.ts", "export const deep = 5;\n"),
-            ("m.ts", "export * from \"./inner\";\nconst x = 1;\nexport { x as y };\nexport default 7;\n"),
+            (
+                "m.ts",
+                "export * from \"./inner\";\nconst x = 1;\nexport { x as y };\nexport default 7;\n",
+            ),
             (
                 "main.ts",
                 "import { deep, y } from \"./m\";\nimport { deep as d2, default as d3 } from \"./m\";\nconsole.log(deep);\n",

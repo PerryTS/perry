@@ -56,11 +56,7 @@ fn unfinished_len(bytes: &[u8], encoding: i32) -> usize {
                 0xF0..=0xF7 => 4,
                 _ => 0,
             };
-            if tail + 1 < width {
-                tail + 1
-            } else {
-                0
-            }
+            if tail + 1 < width { tail + 1 } else { 0 }
         }
         2 | 3 => bytes.len() % 3,
         6 => {

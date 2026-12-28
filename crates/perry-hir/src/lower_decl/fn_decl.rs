@@ -3,7 +3,7 @@ use anyhow::Result;
 use swc_ecma_ast as ast;
 
 use crate::ir::*;
-use crate::lower::{capture_function_source, native_instance_from_return_type, LoweringContext};
+use crate::lower::{LoweringContext, capture_function_source, native_instance_from_return_type};
 use crate::lower_patterns::*;
 use crate::lower_types::*;
 
@@ -135,6 +135,7 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
             default: None,
             decorators: lower_decorators(ctx, &param.decorators),
             is_rest,
+            optional: false,
             arguments_object: None,
         });
         param_pats.push(&param.pat);

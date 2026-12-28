@@ -1,5 +1,5 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
-use crate::filesystem::primitives::{target_o_path, FollowSymlinks, OpenOptions};
+use crate::filesystem::primitives::{FollowSymlinks, OpenOptions, target_o_path};
 use rustix::fs::OFlags;
 use std::io;
 

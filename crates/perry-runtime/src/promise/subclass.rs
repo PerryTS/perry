@@ -15,7 +15,6 @@
 //! then served by unwrapping the backing cell via [`subclass_backing_promise`]
 //! at the runtime dispatch points.
 
-use crate::object::{js_object_get_field_by_name_f64, js_object_set_field_by_name, ObjectHeader};
 use crate::value::{JSValue, POINTER_MASK};
 
 use super::Promise;
@@ -48,10 +47,7 @@ pub(crate) fn subclass_backing_promise(value: f64) -> Option<*mut Promise> {
     }
     unsafe {
         let obj = instance_object_ptr(value)?;
-        let backing = js_object_get_field_by_name_f64(
-            obj as *const ObjectHeader,
-            crate::string::js_string_from_bytes(BACKING_KEY.as_ptr(), BACKING_KEY.len() as u32),
-        );
+        let backing = crate::runtime_state_key!(BACKING_KEY).read_object(obj);
         let bjs = JSValue::from_bits(backing.to_bits());
         if !bjs.is_pointer() {
             return None;
@@ -132,10 +128,12 @@ pub extern "C" fn js_promise_subclass_init(this: f64, executor: f64) -> f64 {
     // #7795: arm the probe gate before the field exists, so no reader can
     // observe a stashed backing cell while the flag still says "never".
     PROMISE_SUBCLASS_EVER.store(true, std::sync::atomic::Ordering::Relaxed);
-    let key = crate::string::js_string_from_bytes(BACKING_KEY.as_ptr(), BACKING_KEY.len() as u32);
     let obj = unsafe { instance_object_ptr(this.get_nanbox_f64()) }
         .expect("rooted Promise subclass receiver must remain an object");
     let backing_bits = promise.get_nanbox_f64().to_bits();
-    js_object_set_field_by_name(obj, key, f64::from_bits(backing_bits));
+    // SAFETY: the live receiver, read from its root after the executor ran.
+    unsafe {
+        crate::runtime_state_key!(BACKING_KEY).put_object(obj, f64::from_bits(backing_bits));
+    }
     this.get_nanbox_f64()
 }

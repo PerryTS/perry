@@ -5,8 +5,8 @@
 //! change how its source literal iterates. Observed through the elements of
 //! the program Array the read fills (`Rep::Arr` elem F64 vs Boxed).
 
-use crate::bindings::{ElemRep, Rep};
 use crate::FactsConfig;
+use crate::bindings::{ElemRep, Rep};
 
 fn elem(body: &str) -> ElemRep {
     let src = format!(
@@ -121,7 +121,9 @@ fn sabotage_birthtoks_misses_the_runs_buffer() {
 
 #[test]
 fn an_escaped_typed_array_may_be_detached() {
-    let e = elem("declare function external(x: unknown): void; const ta = new Float32Array(4); external(ta); fill(a, ta, 0);");
+    let e = elem(
+        "declare function external(x: unknown): void; const ta = new Float32Array(4); external(ta); fill(a, ta, 0);",
+    );
     assert_eq!(e, ElemRep::Boxed);
 }
 

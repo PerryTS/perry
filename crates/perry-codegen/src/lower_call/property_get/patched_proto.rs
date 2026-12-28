@@ -113,7 +113,7 @@ pub(super) fn lower(
 ) -> Result<String> {
     // #11910: the prototype lookup runs before arguments that can observe it.
     if crate::expr::method_site::args_may_observe_lookup(ctx, args) {
-        use crate::lower_call::lookup_first::{lower, Args, Key};
+        use crate::lower_call::lookup_first::{Args, Key, lower};
         return lower(
             ctx,
             object,
@@ -179,7 +179,7 @@ pub(crate) fn lower_spread(
     args: &[CallArg],
 ) -> Result<String> {
     if crate::lower_call::lookup_first::spread_args_may_observe_lookup(ctx, args) {
-        use crate::lower_call::lookup_first::{lower, Args, Key};
+        use crate::lower_call::lookup_first::{Args, Key, lower};
         return lower(
             ctx,
             object,

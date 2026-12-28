@@ -7,8 +7,9 @@
 use super::*;
 use crate::codegen_abi::LayoutWord;
 use crate::{
-    array::{note_array_slot_layout_only, ArrayHeader},
-    js_array_alloc, js_array_push, JSValue, StringHeader,
+    JSValue, StringHeader,
+    array::{ArrayHeader, note_array_slot_layout_only},
+    js_array_alloc, js_array_push,
 };
 
 // ─── Direct JSON parser ────────────────────────────────────────────────────────

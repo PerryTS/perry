@@ -4,11 +4,11 @@
 
 use super::{owned_string_array, ptr_value, set_rooted_object_field, string_value};
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
-use crate::object::{js_object_alloc, js_object_alloc_null_proto_ordinary, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc, js_object_alloc_null_proto_ordinary};
 use crate::value::{JSValue, TAG_UNDEFINED};
 use perry_x509::{
-    encoded, extension, find_issuer, is_ca, may_sign, names_as_issuer, BasicConstraints,
-    Certificate,
+    BasicConstraints, Certificate, encoded, extension, find_issuer, is_ca, may_sign,
+    names_as_issuer,
 };
 use sha2::Digest;
 use x509_cert::attr::AttributeTypeAndValue;
@@ -209,7 +209,7 @@ fn set_text(object: &RuntimeHandle<'_>, name: &str, text: Option<String>) {
 }
 
 fn set_bytes(object: &RuntimeHandle<'_>, name: &str, bytes: Option<&[u8]>) {
-    use crate::buffer::bytes::{from_slice, Brand};
+    use crate::buffer::bytes::{Brand, from_slice};
     let value = bytes.map_or(f64::from_bits(TAG_UNDEFINED), |bytes| {
         from_slice(Brand::Buffer, bytes)
     });

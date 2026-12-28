@@ -2,8 +2,8 @@ use super::*;
 use crate::http::body::{BodyFrame, CHUNK_SIZE};
 use futures_channel::mpsc;
 use futures_util::{
-    future::{select, Either, Shared},
     FutureExt, Stream, StreamExt,
+    future::{Either, Shared, select},
 };
 use std::{
     future::Future,
@@ -11,8 +11,8 @@ use std::{
     task::{Context, Poll},
 };
 use wasmtime::{
-    component::{Source, StreamConsumer, StreamResult},
     StoreContextMut,
+    component::{Source, StreamConsumer, StreamResult},
 };
 type BodyError = Shared<BoxFuture<'static, Option<Error>>>;
 struct Output {

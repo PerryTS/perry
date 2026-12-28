@@ -3,7 +3,7 @@
 //! `js_json_get_*` accessors used by legacy callers.
 
 use super::*;
-use crate::{js_string_from_bytes, StringHeader};
+use crate::{StringHeader, js_string_from_bytes};
 
 /// Return one validated JSON number token and its exclusive end offset.
 /// The tape builder already accepted this input; the checks here keep the

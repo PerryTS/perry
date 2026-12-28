@@ -17,9 +17,9 @@ mod yield_await;
 // `use super::*`) reference. Globs do not propagate transitively in this
 // repo, so spell every cross-module symbol explicitly.
 pub(crate) use abrupt::{
-    build_abrupt_routing, build_completion_resume_stmts, build_finally_run_stmts,
-    build_return_resume_stmts, build_throw_routing, build_yield_star_return_routes,
-    build_yield_star_throw_routes, wrap_dispatch_loop, PendingCompletion,
+    PendingCompletion, build_abrupt_routing, build_completion_resume_stmts,
+    build_finally_run_stmts, build_return_resume_stmts, build_throw_routing,
+    build_yield_star_return_routes, build_yield_star_throw_routes, wrap_dispatch_loop,
 };
 pub(crate) use async_step::build_async_step_driver_direct;
 pub(crate) use call_this::generator_body_uses_call_this;
@@ -698,7 +698,6 @@ pub fn transform_generator_function_with_extra_captures(
         .iter()
         .map(|(id, _, _)| *id)
         .filter(|id| decl_facts.tdz.contains(id))
-        .filter(|id| !fixed_state || shared_with_user.contains(id))
         .collect();
     for state in &mut states {
         strip_tdz_preallocs_in_stmts(&mut state.body, &tdz_hoisted_ids);
@@ -920,7 +919,9 @@ pub fn transform_generator_function_with_extra_captures(
     prealloc_ids.sort();
     prealloc_ids.dedup();
     if fixed_state {
-        prealloc_ids.retain(|id| shared_with_user.contains(id));
+        // A record slot starts as `undefined` and its reads are unchecked, so
+        // a binding with a dead zone needs a cell too.
+        prealloc_ids.retain(|id| shared_with_user.contains(id) || tdz_hoisted_ids.contains(id));
     }
     // The activation's TDZ-seeded cells (`tdz_hoisted`, see the state-body
     // rewrite above) are allocated by their own statement below.
@@ -1421,6 +1422,7 @@ pub fn transform_generator_function_with_extra_captures(
                 name: "__ret_val".to_string(),
                 ty: Type::Any,
                 is_rest: false,
+                optional: false,
                 default: None,
                 decorators: Vec::new(),
                 arguments_object: None,
@@ -1579,6 +1581,7 @@ pub fn transform_generator_function_with_extra_captures(
                         name: "__val".to_string(),
                         ty: Type::Any,
                         is_rest: false,
+                        optional: false,
                         default: None,
                         decorators: Vec::new(),
                         arguments_object: None,
@@ -1589,6 +1592,7 @@ pub fn transform_generator_function_with_extra_captures(
                         name: "__gen_op".to_string(),
                         ty: Type::Any,
                         is_rest: false,
+                        optional: false,
                         default: None,
                         decorators: Vec::new(),
                         arguments_object: None,
@@ -1636,6 +1640,7 @@ pub fn transform_generator_function_with_extra_captures(
                     name: "__throw_val".to_string(),
                     ty: Type::Any,
                     is_rest: false,
+                    optional: false,
                     default: None,
                     decorators: Vec::new(),
                     arguments_object: None,
@@ -1683,6 +1688,7 @@ pub fn transform_generator_function_with_extra_captures(
                     name: "__val".to_string(),
                     ty: Type::Any,
                     is_rest: false,
+                    optional: false,
                     default: None,
                     decorators: Vec::new(),
                     arguments_object: None,
@@ -1771,6 +1777,7 @@ pub fn transform_generator_function_with_extra_captures(
                     name: "__gen_op".into(),
                     ty: Type::Number,
                     is_rest: false,
+                    optional: false,
                     default: None,
                     decorators: Vec::new(),
                     arguments_object: None,
@@ -1781,6 +1788,7 @@ pub fn transform_generator_function_with_extra_captures(
                     name: "__gen_arg".into(),
                     ty: Type::Any,
                     is_rest: false,
+                    optional: false,
                     default: None,
                     decorators: Vec::new(),
                     arguments_object: None,

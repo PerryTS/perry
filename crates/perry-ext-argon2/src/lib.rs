@@ -8,10 +8,10 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use argon2::{
-    password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
     Argon2,
+    password_hash::{PasswordHasher, PasswordVerifier, phc::PasswordHash},
 };
-use perry_ffi::{alloc_string, pool, read_string, JsPromise, JsString, Promise, StringHeader};
+use perry_ffi::{JsPromise, JsString, Promise, StringHeader, alloc_string, pool, read_string};
 
 /// `argon2.hash(password) -> Promise<string>` — Argon2id with
 /// default parameters.

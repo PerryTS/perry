@@ -3,8 +3,8 @@
 //! or view metadata table participates in access or collection.
 
 use crate::typedarray_hook_slots::{
-    clean_ta_ptr, elem_size_for_kind, js_typed_array_new, name_for_kind, throw_range_error,
-    TypedArrayHeader,
+    TypedArrayHeader, clean_ta_ptr, elem_size_for_kind, js_typed_array_new, name_for_kind,
+    throw_range_error,
 };
 
 /// `ToIndex(value)` for a typed-array view's `byteOffset` / `length`

@@ -262,8 +262,8 @@ fn format_reporter_event(kind: i32, event: f64, starts: &mut Vec<f64>) -> String
                     .and_then(|details| object_string(details, b"type"))
                     .unwrap_or_else(|| "test".to_string());
                 format!(
-                        "{indent}ok undefined - {name}{}\n{indent}  ---\n{indent}  type: '{detail_type}'\n{indent}  ...\n",
-                        directive_suffix(data)
+                    "{indent}ok undefined - {name}{}\n{indent}  ---\n{indent}  type: '{detail_type}'\n{indent}  ...\n",
+                    directive_suffix(data)
                 )
             }
             "test:diagnostic" => object_string(data, b"message")

@@ -6,7 +6,7 @@
 //! it to the outer local's LLVM alloca slot so the mutation is visible to the
 //! caller.
 
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 
 use crate::expr::FnCtx;
 use crate::nanbox::POINTER_MASK_I64;

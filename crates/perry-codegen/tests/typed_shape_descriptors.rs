@@ -1,4 +1,4 @@
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::{ObjectType, PropertyInfo, Type};
 use perry_hir::{
     ArrayElement, BinaryOp, CompareOp, Expr, Function, Interface, Module, ModuleInitKind, Stmt,

@@ -13,8 +13,8 @@ use std::{
     marker::PhantomData,
     rc::Rc,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
 };
 pub use suspended::{
@@ -346,11 +346,7 @@ pub unsafe extern "C" fn perry_component_frame_drop(pointer: *mut c_void) {
 pub unsafe extern "C" fn perry_component_frame_resource_scope_end(pointer: *mut c_void) -> i32 {
     let owner = frame(pointer);
     owner.end_resource_scope();
-    if owner.is_failed() {
-        -1
-    } else {
-        0
-    }
+    if owner.is_failed() { -1 } else { 0 }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn perry_component_frame_failed(pointer: *mut c_void) -> i32 {

@@ -1160,11 +1160,13 @@ fn statics2_readable_from_installed_on_constructor_shapes() {
         );
         // Registration writes nothing to the lazy constructor; the first
         // observation of its own keys births the family, which installs `from`.
-        assert!(crate::closure::closure_get_own_dynamic_prop(
-            crate::value::js_nanbox_get_pointer(ctor) as usize,
-            "from",
-        )
-        .is_some());
+        assert!(
+            crate::closure::closure_get_own_dynamic_prop(
+                crate::value::js_nanbox_get_pointer(ctor) as usize,
+                "from",
+            )
+            .is_some()
+        );
         assert_eq!(
             crate::object::get_property_attrs(
                 crate::value::js_nanbox_get_pointer(ctor) as usize,

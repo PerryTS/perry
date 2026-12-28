@@ -24,10 +24,12 @@ fn custody_world_files(source: &str, selected: Option<&str>) -> BTreeMap<String,
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("world.wit");
     std::fs::write(&path, source).unwrap();
-    assert!(canonical_guest(&path, selected)
-        .unwrap_err()
-        .to_string()
-        .contains("async guest functions"));
+    assert!(
+        canonical_guest(&path, selected)
+            .unwrap_err()
+            .to_string()
+            .contains("async guest functions")
+    );
     experimental_async_guest(&path, selected).unwrap()
 }
 
@@ -151,8 +153,10 @@ fn canonical_child_ownership_survives_cancel_acknowledgement_and_return_races() 
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(String::from_utf8_lossy(&output.stdout)
-        .contains("PASS: 14 canonical child ownership cases"));
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("PASS: 14 canonical child ownership cases")
+    );
     // This invokes the real generated simple-resource finish callback. The
     // native trap is SIGILL; the settlement mock would instead abort (SIGABRT).
     use std::os::unix::process::ExitStatusExt;

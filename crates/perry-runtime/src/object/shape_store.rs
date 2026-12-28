@@ -1,6 +1,6 @@
 //! Named [[Set]] answered by the receiver shape, independent of a store site.
 
-use super::{shapes, ObjectHeader};
+use super::{ObjectHeader, shapes};
 
 /// Traced Array named-property holder (a function's store is reached through
 /// `closure::props`); ordinary-band ids already prove ObjectHeaders.

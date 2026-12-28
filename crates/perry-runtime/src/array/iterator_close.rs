@@ -245,10 +245,12 @@ mod tests {
     #[test]
     fn iterator_close_preserves_throw_and_checks_callability() {
         let iter = iterator(17.0);
-        assert!(crate::exception::catch_js_throw(|| {
-            iterator_close_if_not_done(iter, f64::from_bits(value::TAG_FALSE));
-        })
-        .is_err());
+        assert!(
+            crate::exception::catch_js_throw(|| {
+                iterator_close_if_not_done(iter, f64::from_bits(value::TAG_FALSE));
+            })
+            .is_err()
+        );
         assert_eq!(
             iterator_close_on_throw(iter, f64::from_bits(value::TAG_FALSE), 91.0),
             91.0
@@ -258,9 +260,11 @@ mod tests {
             iterator_delegate_return(absent, 1.0).to_bits(),
             value::TAG_UNDEFINED
         );
-        assert!(crate::exception::catch_js_throw(|| {
-            iterator_delegate_throw(absent, 1.0);
-        })
-        .is_err());
+        assert!(
+            crate::exception::catch_js_throw(|| {
+                iterator_delegate_throw(absent, 1.0);
+            })
+            .is_err()
+        );
     }
 }

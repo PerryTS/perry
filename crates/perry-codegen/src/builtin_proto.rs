@@ -167,7 +167,7 @@ fn emit_namespace_generic_call(
     member: &str,
     args: &[perry_hir::Expr],
 ) -> anyhow::Result<String> {
-    use crate::rooting::{operand_may_collect, with_rooted_group, Repr};
+    use crate::rooting::{Repr, operand_may_collect, with_rooted_group};
     use crate::types::{DOUBLE, PTR};
     let collects: Vec<bool> = args.iter().map(|a| operand_may_collect(ctx, a)).collect();
     let later_collects = |i: usize| collects[i..].iter().any(|&c| c);

@@ -2,7 +2,7 @@
 
 use super::array_field_head::{js_array_field_head_store, js_own_data_or_undefined};
 use super::*;
-use crate::array::{js_array_alloc, js_array_push_f64, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_alloc, js_array_push_f64};
 use crate::value::{js_nanbox_pointer, js_nanbox_string};
 
 fn boxed<T>(pointer: *mut T) -> f64 {

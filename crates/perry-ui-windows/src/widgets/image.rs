@@ -19,7 +19,7 @@ use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
+use super::{WidgetKind, alloc_control_id, register_widget};
 
 pub(crate) use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -180,8 +180,8 @@ unsafe extern "system" fn image_wnd_proc(
                     GdipCreateFromHDC(hdc, &mut graphics);
                     if !graphics.is_null() {
                         GdipSetInterpolationMode(graphics, InterpolationMode(7)); // HighQualityBicubic
-                                                                                  // Stretch to fill — layout engine controls aspect ratio
-                                                                                  // via widget dimensions; no letterboxing.
+                        // Stretch to fill — layout engine controls aspect ratio
+                        // via widget dimensions; no letterboxing.
                         GdipDrawImageRectI(graphics, gp_image, 0, 0, w, h);
                         GdipDeleteGraphics(graphics);
                     }
@@ -547,7 +547,7 @@ fn fetch_url_async(hwnd: HWND, url: String) {
             Some(b) if !b.is_empty() => b,
             _ => return,
         };
-        url_bytes_set(target.0 .0 as isize, request, bytes);
+        url_bytes_set(target.0.0 as isize, request, bytes);
         unsafe {
             let _ = PostMessageW(Some(target.0), WM_USER_IMAGE_LOADED, WPARAM(0), LPARAM(0));
         }
@@ -557,17 +557,17 @@ fn fetch_url_async(hwnd: HWND, url: String) {
     // and dispatches to image_wnd_proc, which then invalidates the
     // image HWND for repaint. The match-arm is added to image_wnd_proc.
     let _ = (); // (compile-time anchor — keeps the const above alive when
-                // grep'ing for the message id.)
-                // Make the constant accessible from the wnd-proc match arm via a
-                // module-scope re-export — see `IMAGE_LOADED_MSG` below.
+    // grep'ing for the message id.)
+    // Make the constant accessible from the wnd-proc match arm via a
+    // module-scope re-export — see `IMAGE_LOADED_MSG` below.
 }
 
 /// Cross-thread blocking URL fetch via WinHTTP. Returns the body bytes
 /// on 2xx; None otherwise. Uses sync mode — we're on a worker thread
 /// already, so blocking is fine.
 fn fetch_url_blocking(url: &str) -> Option<Vec<u8>> {
-    use windows::core::PCWSTR;
     use windows::Win32::Networking::WinHttp::*;
+    use windows::core::PCWSTR;
 
     let parsed = parse_url(url)?;
     let host_wide = to_wide(&parsed.host);
@@ -664,11 +664,7 @@ fn fetch_url_blocking(url: &str) -> Option<Vec<u8>> {
         let _ = WinHttpCloseHandle(connect);
         let _ = WinHttpCloseHandle(session);
 
-        if body.is_empty() {
-            None
-        } else {
-            Some(body)
-        }
+        if body.is_empty() { None } else { Some(body) }
     }
 }
 

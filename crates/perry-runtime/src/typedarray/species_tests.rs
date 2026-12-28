@@ -1,7 +1,7 @@
 //! The species shortcut of a typed-array kind whose family is unborn.
 
-use super::species::realm_default;
 use super::KIND_FLOAT32;
+use super::species::realm_default;
 use crate::array::intrinsic_pair_addr_if_bound;
 use crate::object::BuiltinConstructorIdentity::Float32Array;
 use crate::value::js_nanbox_pointer;

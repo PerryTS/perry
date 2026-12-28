@@ -1,8 +1,8 @@
 //! Promise-watch termination: one rejected `next()`, then a finished iterator.
 
 use super::{
-    js_closure_get_capture_f64, reject_promise, remove_abort_listener, resolve_promise_done,
-    undefined_value, ClosureHeader, PROMISE_WATCHERS,
+    ClosureHeader, PROMISE_WATCHERS, js_closure_get_capture_f64, reject_promise,
+    remove_abort_listener, resolve_promise_done, undefined_value,
 };
 
 pub(super) fn abort_error_for_signal(signal: f64) -> f64 {

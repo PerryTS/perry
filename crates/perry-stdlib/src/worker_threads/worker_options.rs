@@ -387,7 +387,16 @@ mod environment_tests {
                 .as_deref(),
             Some("ERR_INVALID_ARG_TYPE")
         );
-        assert_eq!(string_value_to_string(get_object_field_from_value(error.get_nanbox_f64(), "message")).as_deref(), Some("The \"options.env\" property must be of type object or one of undefined, null, or worker_threads.SHARE_ENV. Received type number (42)"));
+        assert_eq!(
+            string_value_to_string(get_object_field_from_value(
+                error.get_nanbox_f64(),
+                "message"
+            ))
+            .as_deref(),
+            Some(
+                "The \"options.env\" property must be of type object or one of undefined, null, or worker_threads.SHARE_ENV. Received type number (42)"
+            )
+        );
         let kinds = scope.root_raw_mut_ptr(perry_runtime::array::js_array_alloc(4));
         for value in [js_bool(true), unsafe {
             perry_runtime::symbol::js_symbol_new_empty()
@@ -425,9 +434,11 @@ mod environment_tests {
             .unwrap();
             let error = scope.root_nanbox_f64(error);
             let message = get_object_field_from_value(error.get_nanbox_f64(), "message");
-            assert!(string_value_to_string(message)
-                .unwrap()
-                .starts_with("The \"options.env\" property"));
+            assert!(
+                string_value_to_string(message)
+                    .unwrap()
+                    .starts_with("The \"options.env\" property")
+            );
         }
     }
 

@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, FactsRep, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::Module;
 
 /// `k` has no local range proof (an element of an ordinary Array): only

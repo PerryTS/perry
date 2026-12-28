@@ -14,10 +14,10 @@
 //! exactly where `concat_formatted_number` does.
 
 use super::concat::{
-    canonicalize_surrogate_pairs, concat_memo_admit, concat_memo_insert, concat_memo_lookup,
-    concat_memo_note_hit, concat_memo_should_probe, concat_memo_slot_and_tag, copy_bytes_small,
-    decimal_len, fast_itoa_u32, format_number_into, js_string_concat, write_decimal,
-    CONCAT_MEMO_MAX_BYTES,
+    CONCAT_MEMO_MAX_BYTES, canonicalize_surrogate_pairs, concat_memo_admit, concat_memo_insert,
+    concat_memo_lookup, concat_memo_note_hit, concat_memo_should_probe, concat_memo_slot_and_tag,
+    copy_bytes_small, decimal_len, fast_itoa_u32, format_number_into, js_string_concat,
+    write_decimal,
 };
 use super::*;
 
@@ -353,7 +353,7 @@ fn concat_parts_simple<const M: usize, const UNROLL: bool>(
                 total_blen,
                 total_u16,
                 flags,
-            ))
+            ));
         }
     };
     unsafe {
@@ -522,6 +522,11 @@ fn concat_parts_general<const M: usize>(
 /// [`CONCAT_LIT_MEMO_ELIGIBLE`].
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_concat_lit_value_box(lit: *const u8, meta: u64, value: f64) -> f64 {
+    super::growing::switched(concat_lit_value_box(lit, meta, value))
+}
+
+#[inline(always)]
+fn concat_lit_value_box(lit: *const u8, meta: u64, value: f64) -> f64 {
     let prefix_blen = lit_blen(meta) as usize;
     let bits = value.to_bits();
     if crate::value::JSValue::from_bits(bits).is_number() {
@@ -550,9 +555,9 @@ pub extern "C" fn js_string_concat_lit_value_box(lit: *const u8, meta: u64, valu
         let ptr = concat_literal_formatted_number(lit, meta, &num_buf, num_len);
         return f64::from_bits(crate::value::js_nanbox_string(ptr as i64).to_bits());
     }
-    // Not a number: ToString the value first (it may run user code and
+    // Not a number: convert the value first (it may run user code and
     // collect), root that text, then build the prefix string and join.
-    let value_str = crate::value::js_jsvalue_to_string(value);
+    let value_str = super::concat::add_operand_to_string(value);
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_string_ptr(value_str);
     let prefix = crate::string::js_string_from_bytes_known_utf16(

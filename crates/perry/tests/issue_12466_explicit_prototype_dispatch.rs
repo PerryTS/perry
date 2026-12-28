@@ -181,13 +181,18 @@ fn instance_explicit_prototype_method_and_shape_miss_ir() {
 fn class_dispatch_mutations_inheritance_and_negative_controls() {
     let dir = tempfile::tempdir().unwrap();
     let binary = compile(dir.path(), MUTATIONS);
-    assert_eq!(run(&binary),
-        "birth 7 14 19 36\ndata 19 36\nown 105\ndelete 7\nreplace 207 221\ngetter 307 321 2\ndefine 357 371\nedge 405 19\nrestore 7\nplain 503\ncontrol 6\n");
+    assert_eq!(
+        run(&binary),
+        "birth 7 14 19 36\ndata 19 36\nown 105\ndelete 7\nreplace 207 221\ngetter 307 321 2\ndefine 357 371\nedge 405 19\nrestore 7\nplain 503\ncontrol 6\n"
+    );
 }
 
 #[test]
 fn prototype_replacement_after_first_call_subclass_edge_and_created_override() {
     let dir = tempfile::tempdir().unwrap();
     let binary = compile(dir.path(), GAPS);
-    assert_eq!(run(&binary), "first 6\nsubclass-edge 106\nrestored 6\nin-place 25\ncreated-edge-own 205\ncreated-own 310\nsubclass-birth 127\n");
+    assert_eq!(
+        run(&binary),
+        "first 6\nsubclass-edge 106\nrestored 6\nin-place 25\ncreated-edge-own 205\ncreated-own 310\nsubclass-birth 127\n"
+    );
 }

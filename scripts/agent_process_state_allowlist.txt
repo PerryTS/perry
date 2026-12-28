@@ -1,6 +1,9 @@
 # Sites that may use the process's own cwd/env/stdio although a program can run
 # as an embedded agent (scripts/check_agent_process_state.py).
 # <path>|<substring of the line>|<reason>
+crates/perry-runtime/src/startup_knobs.rs|Some(std::env::vars_os().filter_map|First process-wide GC initialization reads only PERRY_ diagnostic switches.
+crates/perry-runtime/src/tools_mcp.rs|Box::new(std::io::stdout())|The executable's --mcp-server transport owns the process protocol stream.
+crates/perry-runtime/src/tools_mcp.rs|for line in std::io::stdin().lock().lines()|The --mcp-server reader thread receives the executable's JSON-RPC requests.
 crates/perry-runtime/src/os_process_stream_write.rs|let stdout = std::io::stdout();|stock fallback after the agent branch above it
 crates/perry-runtime/src/os_process_stream_write.rs|let stderr = std::io::stderr();|stock fallback after the agent branch above it
 crates/perry-runtime/src/os_process_streams.rs|match std::io::stdin().lock().read(&mut buf) {|wasm32-wasip1 only (no embedded agents there)

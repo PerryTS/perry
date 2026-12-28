@@ -149,7 +149,10 @@ fn a_replaced_constructor_is_unknown() {
 fn a_later_replacement_is_unknown() {
     let src = format!(
         "{}\nfunction replace() {{ (globalThis as any).CustomEvent = function (t: any, o: any) {{ o.detail.v = new W(2); }}; }}\n",
-        program("replace();", "new CustomEvent(\"observe\", { detail: this });")
+        program(
+            "replace();",
+            "new CustomEvent(\"observe\", { detail: this });"
+        )
     );
     let pf = facts(&src);
     assert!(admits_w(&pf, &src), "{}", verdicts(&pf, &src));

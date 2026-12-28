@@ -106,10 +106,12 @@ fn red_accregion4_spread_of_an_error_injects_nothing() {
         "{K}const a: any = {{ k: new K(), ...new Error(\"e\") }};\nconsole.log(a.k.m());\n"
     );
     let pf = census(&src);
-    assert!(!lines(&pf)
-        .iter()
-        .any(|l| l.starts_with("{\"record\":\"birth-injection\"")
-            && l.contains("\"why\":\"spread of an unmodeled object\"")));
+    assert!(
+        !lines(&pf)
+            .iter()
+            .any(|l| l.starts_with("{\"record\":\"birth-injection\"")
+                && l.contains("\"why\":\"spread of an unmodeled object\""))
+    );
 }
 
 /// Twin: a Map is born with no own property (ECMA-262 24.1.1.1): its spread
@@ -118,8 +120,10 @@ fn red_accregion4_spread_of_an_error_injects_nothing() {
 fn spread_of_an_object_born_without_own_props_injects_nothing() {
     let src = format!("{K}const a: any = {{ k: new K(), ...new Map() }};\nconsole.log(a.k.m());\n");
     let pf = census(&src);
-    assert!(!lines(&pf)
-        .iter()
-        .any(|l| l.starts_with("{\"record\":\"birth-injection\"")
-            && l.contains("\"why\":\"spread of an unmodeled object\"")));
+    assert!(
+        !lines(&pf)
+            .iter()
+            .any(|l| l.starts_with("{\"record\":\"birth-injection\"")
+                && l.contains("\"why\":\"spread of an unmodeled object\""))
+    );
 }

@@ -10,7 +10,7 @@
 //! construct call names that construct's line; without `--debug-symbols` no
 //! marker is emitted (the default build is unchanged).
 
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
 
 /// One construct per line: line N starts at byte index 4 * (N - 1), and a

@@ -66,10 +66,12 @@ fn spooled_functions_preserve_pre_repair_comparisons_and_exact_final_units() {
             reference.estimated_function_ir_bytes(),
             spooled.estimated_function_ir_bytes()
         );
-        assert!(spooled
-            .functions
-            .iter()
-            .all(|f| f.is_spooled() && f.blocks().is_empty()));
+        assert!(
+            spooled
+                .functions
+                .iter()
+                .all(|f| f.is_spooled() && f.blocks().is_empty())
+        );
         let repairs = crate::root_reload::apply_to_module(&mut reference);
         assert!(repairs > 0, "must test real root reload insertion");
         assert_eq!(repairs, crate::root_reload::apply_to_module(&mut spooled));

@@ -505,13 +505,15 @@ fn async_call_rechecks_component_after_promise_init_hook_disposes_it() {
     let args = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
         crate::array::js_array_alloc(0) as i64,
     ));
-    assert!(crate::exception::catch_js_throw(|| submit(
-        component.get_nanbox_f64(),
-        "",
-        "run",
-        args.get_nanbox_f64()
-    ))
-    .is_err());
+    assert!(
+        crate::exception::catch_js_throw(|| submit(
+            component.get_nanbox_f64(),
+            "",
+            "run",
+            args.get_nanbox_f64()
+        ))
+        .is_err()
+    );
     crate::async_hooks::js_async_hook_disable(crate::value::js_nanbox_get_pointer(
         hook.get_nanbox_f64(),
     ));
@@ -540,8 +542,8 @@ fn queued_calls_retain_resource_wrappers_after_the_argument_array_is_mutated() {
     unsafe {
         (&mut (*context::get(component.get_nanbox_f64())).world)["imports"][0]["resources"] =
             serde_json::json!({"item":"r0"});
-        (&mut (*context::get(component.get_nanbox_f64())).world)["exports"][0]["functions"][0]
-            ["params"] = serde_json::json!([{"name":"item", "ty":{"kind":"own", "value":"r0"}}]);
+        (&mut (*context::get(component.get_nanbox_f64())).world)["exports"][0]["functions"][0]["params"] =
+            serde_json::json!([{"name":"item", "ty":{"kind":"own", "value":"r0"}}]);
     }
     let args = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
         crate::array::js_array_alloc_with_length(1) as i64,

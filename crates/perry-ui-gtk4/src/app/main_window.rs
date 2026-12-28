@@ -1,7 +1,7 @@
 //! The options of the main window. Its GTK window exists from `app_run` on, so most of them wait
 //! there.
 
-use super::{AppEntry, APPS, APP_WINDOW};
+use super::{APP_WINDOW, APPS, AppEntry};
 use gtk4::prelude::*;
 use perry_ui::frame::WindowState;
 use perry_ui::main_window::{ActivationPolicy, WindowLevel};

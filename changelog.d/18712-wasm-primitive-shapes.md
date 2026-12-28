@@ -1,0 +1,1 @@
+A `--target web` or `--target wasi --wasi-preview 1` program that holds only numbers, strings, booleans, `null` and `undefined` also links without the tables that describe object layouts: its page is about 20 KB smaller gzipped, and a Hello World is 0.28 MB.

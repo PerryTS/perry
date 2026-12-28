@@ -194,7 +194,8 @@ pub unsafe extern "C" fn js_request_new_from_input(input: f64, init: f64) -> f64
         // The body's bytes are copied before the stream is taken, which may
         // run an async iterable's JS.
         let ptr = js_response_body_init_ptr(body_root.get_nanbox_f64()) as *const StringHeader;
-        let bytes = dispatch::body_bytes_from_header(ptr).or_else(take_pending_fetch_body_bytes);
+        let bytes = dispatch::body_bytes_from_header(ptr).map(Ok);
+        let bytes = bytes.or_else(take_pending_fetch_body).transpose();
         let content_type = take_pending_fetch_body_content_type();
         let stream =
             take_pending_fetch_body_stream().map(|stream| scope.root_nanbox_f64(stream.value()));
@@ -211,12 +212,22 @@ pub unsafe extern "C" fn js_request_new_from_input(input: f64, init: f64) -> f64
                 throw_fetch_type_error("Streaming requests require same-origin or cors mode");
             }
         }
-        request.body = if stream.is_some() {
+        // A file that could not be read is a stream that fails: every reader of
+        // the body and `fetch` raise the error of the read.
+        let (bytes, unread) = match bytes {
+            Ok(bytes) => (bytes, None),
+            Err(error) => {
+                let error = file_error_value(error);
+                let stream = crate::streams::alloc_errored_readable(error);
+                (None, Some(scope.root_nanbox_f64(stream.value())))
+            }
+        };
+        body_stream = stream.or(unread);
+        request.body = if body_stream.is_some() {
             Some(Vec::new())
         } else {
             bytes
         };
-        body_stream = stream;
         if let Some(content_type) = content_type {
             if !request.headers.has("content-type") {
                 request.headers.set("content-type", &content_type);

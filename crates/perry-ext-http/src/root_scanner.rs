@@ -1,5 +1,5 @@
 use super::*;
-use perry_ffi::{iter_handle_entries_of_mut, GcRootVisitor};
+use perry_ffi::{GcRootVisitor, iter_handle_entries_of_mut};
 
 /// Walk every client request, incoming message, and agent closure root.
 /// Raw closure pointers are exposed as mutable slots so copying GC can
@@ -102,6 +102,7 @@ pub(super) fn scan_http_roots(visitor: &mut GcRootVisitor<'_>) {
             visit_value(visitor, full_mark, dest, &mut named);
         }
         visit_value(visitor, full_mark, &mut msg.read.pending_error, &mut named);
+        visit_value(visitor, full_mark, &mut msg.read.errored, &mut named);
         for (wrapper, original) in &mut msg.read.once_targets {
             visitor.visit_i64_slot(wrapper);
             visitor.visit_i64_slot(original);
@@ -174,6 +175,7 @@ pub(super) extern "C" fn retire_client_roots(agent: u64) {
         msg.read.once_targets.clear();
         msg.read.response_on_end_fn = 0;
         msg.read.pending_error = 0;
+        msg.read.errored = 0;
     });
     if let Ok(mut queue) = HTTP_PENDING_EVENTS.lock() {
         queue.retain(|(owner, _)| *owner != agent);

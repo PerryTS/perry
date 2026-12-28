@@ -2,7 +2,7 @@
 //! during teardown. Preserve the original scoped Vec access on these targets.
 //! Scopes and handles carry a thread-bound token, never an escaped TLS address.
 
-use super::{handle_used_after_scope, RuntimeHandleSlot, RUNTIME_HANDLE_STACK};
+use super::{RUNTIME_HANDLE_STACK, RuntimeHandleSlot, handle_used_after_scope};
 use std::cell::RefCell;
 use std::marker::PhantomData;
 

@@ -1,6 +1,6 @@
 //! Run command - compile and launch a TypeScript file in one step
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::Args;
 use console::style;
 use std::path::{Path, PathBuf};
@@ -24,9 +24,9 @@ mod web_runtime;
 
 pub use android::{build_and_run_android, build_and_run_wearos, install_and_launch_android};
 pub use devices::{
-    detect_android_devices, detect_booted_simulators, detect_booted_tv_simulators,
+    DeviceInfo, detect_android_devices, detect_booted_simulators, detect_booted_tv_simulators,
     detect_booted_visionos_simulators, detect_booted_watch_simulators, detect_ios_devices,
-    is_wear_os_device, pick_device, pick_from_list, DeviceInfo,
+    is_wear_os_device, pick_device, pick_from_list,
 };
 pub use entry::{can_compile_locally, resolve_entry_file, resolve_target, rust_target_triple};
 pub use launch::{launch, launch_ios_device, launch_ios_simulator, launch_native};

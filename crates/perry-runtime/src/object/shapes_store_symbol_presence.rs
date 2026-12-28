@@ -1,5 +1,5 @@
 //! Symbol presence derived from the authoritative immutable shape-key prefix.
-use super::{ShapeObjectKind, ShapeRecord, RECORD_KEYS_NO_SYMBOLS};
+use super::{RECORD_KEYS_NO_SYMBOLS, ShapeObjectKind, ShapeRecord};
 
 impl ShapeRecord {
     /// An exact absence proof for a shape-owned immutable prefix. A symbol

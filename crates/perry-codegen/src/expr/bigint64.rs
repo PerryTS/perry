@@ -19,7 +19,7 @@ use perry_hir::{BinaryOp, CompareOp, Expr, UnaryOp};
 use super::FnCtx;
 use crate::collectors::bigint64_locals::{self as proof, Env, Fit};
 use crate::native_value::LoweredValue;
-use crate::types::{DOUBLE, I1, I128, I64};
+use crate::types::{DOUBLE, I1, I64, I128};
 
 /// The lowering's view of the proof environment.
 struct Ctx<'a, 'b>(&'a FnCtx<'b>);

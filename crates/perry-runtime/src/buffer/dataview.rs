@@ -579,11 +579,7 @@ pub(crate) fn wrap_to_u64(n: f64, bits: u32) -> u64 {
         let raw = magnitude.to_bits();
         let e = ((raw >> 52) & 0x7ff) as i64 - 1075;
         let m = (raw & ((1u64 << 52) - 1)) | (1u64 << 52);
-        if e >= 64 {
-            0
-        } else {
-            m << e
-        }
+        if e >= 64 { 0 } else { m << e }
     };
     let wrapped = if truncated < 0.0 {
         low.wrapping_neg()

@@ -2,13 +2,13 @@
 //! its validated words, and a string header remembers that its payload
 //! validated, so a search per JavaScript call binds both in constant work.
 use super::*;
+use crate::regex::RegExpHeader;
 use crate::regex::perex_api as api;
 #[cfg(debug_assertions)]
 use crate::regex::perex_owner::GcProgram;
 use crate::regex::perex_owner::{cell_witness, set_cell_witness};
 use crate::regex::perex_runtime::EngineError;
-use crate::regex::RegExpHeader;
-use crate::string::{StringHeader, STRING_FLAG_WTF8_VALIDATED};
+use crate::string::{STRING_FLAG_WTF8_VALIDATED, StringHeader};
 use crate::value::js_nanbox_string;
 #[cfg(debug_assertions)]
 use perex::binding::ImmutableProgram;

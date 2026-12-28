@@ -7,17 +7,17 @@
 use std::rc::Rc;
 
 use perry_ffi::{
-    build_object_shape, js_function_info, Handle, JsThis, JsValue, RawClosureHeader,
-    TransientRootScope, TransientRootedNanbox,
+    Handle, JsThis, JsValue, RawClosureHeader, TransientRootScope, TransientRootedNanbox,
+    build_object_shape, js_function_info,
 };
 use rusqlite::types::Value as SqliteValue;
 use rusqlite::{Connection, Statement};
 
 use crate::error::Failure;
-use crate::rows::{owned_row, record_from_rooted, Mode, RowShape};
-use crate::statement::{call, check_not_busy, SqliteStmtHandle};
-use crate::{bits, database, js_symbol_well_known_iterator, method, Property};
-use crate::{define, with_connection, SqliteDbHandle};
+use crate::rows::{Mode, RowShape, owned_row, record_from_rooted};
+use crate::statement::{SqliteStmtHandle, call, check_not_busy};
+use crate::{Property, bits, database, js_symbol_well_known_iterator, method};
+use crate::{SqliteDbHandle, define, with_connection};
 
 /// A statement of its own, half way through its rows.
 pub(crate) struct Cursor {
@@ -218,7 +218,7 @@ pub(crate) fn end(stmt_handle: Handle, iteration: u32) -> Result<(), Failure> {
 
 #[test]
 fn an_iterator_expands_parameters_only_once_and_only_for_verbose() {
-    use perry_ffi::bytes::{from_slice, Brand};
+    use perry_ffi::bytes::{Brand, from_slice};
 
     perry_ffi::initialize_runtime_fixture();
     for verbose in [true, false] {

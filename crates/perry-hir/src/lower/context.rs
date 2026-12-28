@@ -130,6 +130,33 @@ impl LoweringContext {
         }
     }
 
+    /// `access`, what a call or a `new` through `name`'s local `id` lowers to
+    /// when the builtin the local holds is known, behind the read of the local
+    /// it leaves out: the callee is read before the arguments are evaluated
+    /// (ECMA-262 13.3.6.1, 13.3.5.1.1), and throws in its dead zone. Only a
+    /// read that can run before the declaration is kept, as in
+    /// [`Self::guard_store`]; `module_tdz` drops the checks of a module-level
+    /// binding from the functions that cannot.
+    pub(crate) fn guard_builtin_alias(
+        &self,
+        id: LocalId,
+        name: &str,
+        access: Expr,
+        byte_offset: u32,
+    ) -> Expr {
+        let nested = self.lookup_local_in_current_scope(name) != Some(id);
+        let read = if self.switch_case_tdz_ids.contains(&id)
+            || (nested && self.early_store_ids.contains(&id))
+        {
+            Expr::LocalGet(id)
+        } else if nested && self.module_lexical_ids.contains(&id) {
+            crate::tdz_check::check(id, name, byte_offset)
+        } else {
+            return access;
+        };
+        Expr::Sequence(vec![read, access])
+    }
+
     pub(crate) fn is_local_immutable(&self, id: LocalId) -> bool {
         self.immutable_locals.contains(&id)
     }
@@ -153,6 +180,17 @@ impl LoweringContext {
 
     pub(crate) fn exit_strict_mode(&mut self) {
         self.strict_mode_stack.pop();
+    }
+
+    /// Run `lower` as class code: all parts of a class are strict (11.2.2),
+    /// its field initializers and computed names too.
+    pub(crate) fn in_class_code<T>(&mut self, lower: impl FnOnce(&mut Self) -> T) -> T {
+        let outer_strict = std::mem::replace(&mut self.current_strict, true);
+        self.enter_strict_mode(true);
+        let lowered = lower(self);
+        self.exit_strict_mode();
+        self.current_strict = outer_strict;
+        lowered
     }
 
     /// If `ast_arg` is a bare `Boolean`, `Number`, or `String` identifier, wrap the
@@ -187,6 +225,7 @@ impl LoweringContext {
                         default: None,
                         decorators: Vec::new(),
                         is_rest: false,
+                        optional: false,
                         arguments_object: None,
                     }],
                     return_type: Type::Any,
@@ -567,11 +606,7 @@ impl LoweringContext {
                 _ => break,
             }
         }
-        if cur != name {
-            Some(cur)
-        } else {
-            None
-        }
+        if cur != name { Some(cur) } else { None }
     }
 
     pub(crate) fn register_class_statics(
@@ -884,6 +919,13 @@ impl LoweringContext {
     /// `Expr::ProxyNew` (#7775).
     pub(crate) fn register_proxy_local(&mut self, id: LocalId) {
         self.proxy_local_ids.insert(id);
+    }
+
+    /// Record that `id` is initialized with `new Map(..)`, if `init` is one.
+    pub(crate) fn note_new_map_local(&mut self, id: LocalId, init: Option<&swc_ecma_ast::Expr>) {
+        if let Some(ty) = init.and_then(|e| super::for_head::new_map_type(self, e)) {
+            self.new_map_locals.insert(id, ty);
+        }
     }
 
     /// Is a bare `name` at THIS point in the lowering a proxy receiver?
@@ -1229,6 +1271,7 @@ impl LoweringContext {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             });
             ctor_body.push(Stmt::Expr(Expr::PropertySet {

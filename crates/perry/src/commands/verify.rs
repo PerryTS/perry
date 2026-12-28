@@ -1,6 +1,6 @@
 //! Verify command - submit compiled binary for runtime verification via perry-verify
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::Args;
 use console::style;
 use perry_http_client::{Client, Form, Request};

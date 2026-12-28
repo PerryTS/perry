@@ -1,8 +1,8 @@
 use super::*;
 use crate::io::sync::wasi::io::poll::HostPollable;
 use crate::{
-    p2::bindings::sockets::{instance_network, network},
     WasiCtx, WasiCtxView, WasiView,
+    p2::bindings::sockets::{instance_network, network},
 };
 use ip_name_lookup::{Host, HostResolveAddressStream};
 use std::{
@@ -78,10 +78,11 @@ fn dns_literals_validate_normalize_and_exhaust_without_native_work() {
             Some(expected)
         );
         for _ in 0..2 {
-            assert!(v
-                .resolve_next_address(Resource::new_borrow(stream.rep()))
-                .unwrap()
-                .is_none());
+            assert!(
+                v.resolve_next_address(Resource::new_borrow(stream.rep()))
+                    .unwrap()
+                    .is_none()
+            );
         }
         HostResolveAddressStream::drop(&mut v, stream).unwrap();
     }

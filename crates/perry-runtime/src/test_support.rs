@@ -380,9 +380,5 @@ pub(crate) fn thread_outcome<R: Send + 'static>(
             .join()
             .unwrap_or_else(|_| unreachable!("a panic aborts the process"))
     };
-    if panics {
-        child_unwind(run)
-    } else {
-        Ok(run())
-    }
+    if panics { child_unwind(run) } else { Ok(run()) }
 }

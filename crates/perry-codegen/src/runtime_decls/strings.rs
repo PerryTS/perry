@@ -86,6 +86,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // (`crates/perry-runtime/src/string.rs:88`)
     module.declare_function("js_string_append", I64, &[I64, I64]);
     module.declare_function("js_string_append_known_heap", I64, &[I64, I64]);
+    module.declare_function("js_string_append_short", I64, &[I64, I64]);
 
     // String methods (Phase B.12).
     // All take/return raw i64 string handles. Length args are i32.
@@ -725,6 +726,8 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // SHORT_STRING_TAG value is decoded by tag instead of being mask-cast into
     // a bogus pointer (which segfaulted on `(a + b)[0]`).
     module.declare_function("js_string_index_get_boxed", DOUBLE, &[DOUBLE, DOUBLE]);
+    // The same read for a key proven a Number, which names no method.
+    module.declare_function("js_string_index_get_number", DOUBLE, &[DOUBLE, DOUBLE]);
     // #2787: NaN-safe JS index coercion (undefined/NaN -> 0, trunc, clamp) for
     // the char-access methods, replacing a raw `fptosi` that is UB on a NaN.
     module.declare_function("js_string_index_to_i32", I32, &[DOUBLE]);
@@ -1051,6 +1054,18 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // #6386: direct DataView accessor entries for statically-typed receivers
     // (kind codes = `DataViewKind` repr(i32) discriminants; trailing i32 is
     // the source-level argc, forwarded for the generic-dispatch fallback).
+    module.declare_function("js_buffer_numeric_plain", I32, &[DOUBLE]);
+    module.declare_function("js_buffer_read_direct", DOUBLE, &[DOUBLE, DOUBLE, I32]);
+    module.declare_function(
+        "js_buffer_write_direct",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, I32],
+    );
+    module.declare_function(
+        "js_buffer_numeric_builtin",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, I32],
+    );
     module.declare_function(
         "js_data_view_get_direct",
         DOUBLE,
@@ -1596,6 +1611,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // RegExp.escape(str) — #2899. Takes/returns NaN-boxed f64 (string).
     module.declare_function("js_regexp_escape", DOUBLE, &[DOUBLE]);
     module.declare_function("js_get_string_pointer_unified", I64, &[DOUBLE]);
+    module.declare_function("js_string_lend_pointer", I64, &[DOUBLE]);
     module.declare_function("js_ffi_arg_ptr", I64, &[DOUBLE]);
     // Strict-equality (`===`) compare for switch case dispatch.
     module.declare_function("js_switch_strict_equals", I32, &[DOUBLE, DOUBLE]);

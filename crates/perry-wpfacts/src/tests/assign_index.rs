@@ -154,6 +154,9 @@ fn every_unknown_key_writer_of_the_array_reaches_the_names() {
         "Object.entries({ cb: new S() }).forEach(([k, v]) => { arr[k] = v; });",
         "const m: any = new Map([[process.argv[2], new S()]]);\nfor (const [k, v] of m) arr[k] = v;",
     ] {
-        assert!(reaches(&format!("{write}\n{ASSIGN}o.cb.go();"), "S"), "{write}");
+        assert!(
+            reaches(&format!("{write}\n{ASSIGN}o.cb.go();"), "S"),
+            "{write}"
+        );
     }
 }

@@ -7,14 +7,69 @@ use super::*;
 const BUDGET_WORK_STEP: u64 = 1 << 22;
 
 impl Model {
-    /// Work no solve has run yet: what was added since the last one (a
-    /// contract check's escapes and the instances they make) is part of
-    /// the unit's facts only once solved.
-    pub(crate) fn unsolved(&self) -> bool {
-        !self.wl.is_empty()
-            || !self.sum.pending.is_empty()
-            || !self.marker_links.is_empty()
-            || self.act.as_ref().is_some_and(|a| !a.woken.is_empty())
+    /// Activation can resume after any intermediate fixpoint. Only the final
+    /// verdict view can shed the indexes that drive propagation.
+    pub(crate) fn release_solver_storage(&mut self) {
+        assert!(self.verdict_view);
+        let interrupted = self.aborted || !self.wl.is_empty() || self.pending.retained_bytes() != 0;
+        for node in &mut self.nodes {
+            node.succ.release_index();
+            node.cons.release_indexes();
+            if interrupted {
+                node.delta = Default::default();
+                node.set_in_wl(false);
+            }
+        }
+        self.pending = Default::default();
+        self.wl = Default::default();
+        self.bufs = Default::default();
+        self.fresh = Default::default();
+        self.fresh_seen = Default::default();
+        self.strs_scratch = Default::default();
+
+        // Verdicts read the interned values directly. Adding TOP for
+        // native-born values can repopulate the set index after solve().
+        self.sets.clear();
+        self.str_set_index = Default::default();
+        self.sum_memo = Default::default();
+        self.sum.ctx_of = Default::default();
+        self.sum.vctx_of = Default::default();
+        self.sum.shared_ctx_of = Default::default();
+        self.sum.trap_ctx_of = Default::default();
+
+        self.visits = Default::default();
+        self.visits_named = Default::default();
+        self.visits_any = Default::default();
+        self.chain_done = Default::default();
+        self.chain_has_done = Default::default();
+        self.chain_recv_done = Default::default();
+        self.walk_nodes = Default::default();
+        self.walk_store_pending = Default::default();
+        self.holder_nodes = Default::default();
+        self.acc_groups = Default::default();
+        self.this_done = Default::default();
+        self.callthis_done = Default::default();
+        self.callee_sites = Default::default();
+        self.via_calls = Default::default();
+        self.this_callable = Default::default();
+        self.idx_done = Default::default();
+        self.idx_atom_done = Default::default();
+        self.idx_call_atom_done = Default::default();
+        self.index_store_done = Default::default();
+        self.const_index_done = Default::default();
+        self.str_store_done = Default::default();
+    }
+
+    /// Queued bindings can reach parameters before the first worklist pop.
+    pub(crate) fn mark_params(&mut self) {
+        for f in 0..self.funcs.len() {
+            for i in 0..self.funcs[f].params.len() {
+                let p = self.funcs[f].params[i];
+                if p != NO_NODE {
+                    self.nodes[p as usize].set_param(true);
+                }
+            }
+        }
     }
 
     /// D2: once the summaries are built, the rules inert bodies attached
@@ -198,8 +253,8 @@ impl Model {
 
     /// Node `n` of `prune_late_escaped`.
     fn prune_beside_top(&mut self, n: usize, late: &[Tok], members: &mut Vec<Tok>) {
-        let (esc, pm, ab) = (&self.esc_writer_bits, &self.param_marker, &self.arg_bits);
-        let cover = |t: Tok| escaped_beside_top(esc, pm, ab, t);
+        let esc = &self.esc_writer_bits;
+        let cover = |t: Tok| escaped_beside_top(esc, t);
         let node = &mut self.nodes[n];
         if !node.pts.contains_tok(TOP) {
             return;
@@ -222,13 +277,13 @@ impl Model {
             let gone: Vec<Tok> = members.iter().copied().filter(|&t| cover(t)).collect();
             self.ledger_again_beside_top(n as NodeId, &gone);
         }
-        let (esc, pm, ab) = (&self.esc_writer_bits, &self.param_marker, &self.arg_bits);
-        let cover = |t: Tok| escaped_beside_top(esc, pm, ab, t);
+        let esc = &self.esc_writer_bits;
+        let cover = |t: Tok| escaped_beside_top(esc, t);
         let node = &mut self.nodes[n];
         let old = std::mem::take(&mut node.pts);
         let before = old.len() as u64;
         node.pts = self.sets.retain(old, |t| !cover(t));
-        let pending = node.delta.len() as u64;
+        let pending = self.pending.len(&node.delta) as u64;
         self.pending.retain(&mut node.delta, |t| !cover(t));
         node.set_dropped(true);
         self.charge_work(before + pending);
@@ -249,7 +304,6 @@ impl Model {
         }
         self.spelled_atoms.get_or_insert(self.atoms.len());
         self.mark_params();
-        self.members_settled.get_mut().clear();
         let mut delta = crate::delta::Delta::default();
         loop {
             self.prof_mark(NO_NODE, "activations");
@@ -260,8 +314,6 @@ impl Model {
             if let Some(f) = self.after_fill.take() {
                 f(self);
             }
-            self.prof_mark(NO_NODE, "marker links");
-            self.replay_marker_links();
             self.prof_mark(NO_NODE, "settle");
             let gap = self.late_esc_cost.max(self.nodes.len() as u64);
             if !self.late_esc.is_empty()
@@ -270,9 +322,8 @@ impl Model {
                 self.prof_mark(NO_NODE, "late escapes");
                 self.prune_late_escaped();
             }
-            // D2: a body the steps above activated (an instance fill, a
-            // marker link) is no longer inert, and the edges it made while
-            // it was are registered only by `wake_activated`: no node is
+            // D2: a body activated above is no longer inert. Its earlier edges
+            // are registered only by `wake_activated`: no node is
             // popped before that, so a popped node's edges are all
             // registered or set aside (`Model::rest_was_sent`).
             let woken = self.act.as_ref().is_some_and(|a| !a.woken.is_empty());
@@ -281,9 +332,9 @@ impl Model {
             }
             let Some(n) = self.wl_pop() else {
                 if self.sum.pending.is_empty()
-                    && self.marker_links.is_empty()
                     && self.act.as_ref().is_none_or(|a| a.woken.is_empty())
                     && !self.settle_own_descs()
+                    && !self.settle_enum_defs()
                     && !self.settle_for_in()
                     && !self.settle_val_runs()
                     && !self.settle_define()
@@ -463,11 +514,7 @@ impl Model {
                     i += 1;
                     continue;
                 }
-                let (covered, checks) = if delta.is_empty() {
-                    (true, 1)
-                } else {
-                    self.copy_coverage(n, s, Tokens::Delivery(&delta, i as u32))
-                };
+                let covered = delta.is_empty() || self.copy_coverage(n, s);
                 let covered = covered
                     || self.subset_known(n, s)
                     || self.offered_known_pop(held, n, s, Tokens::Delivery(&delta, i as u32));
@@ -477,9 +524,9 @@ impl Model {
                     Tokens::Delivery(&delta, i as u32)
                 };
                 let visits = toks.len() as u64;
-                self.charge_work(visits + checks + delivery_overhead);
+                self.charge_work(visits + 1 + delivery_overhead);
                 if let Some(p) = self.prof.as_mut() {
-                    p.step[2] += visits + checks + delivery_overhead;
+                    p.step[2] += visits + 1 + delivery_overhead;
                 }
                 if self.profile.is_some() {
                     self.label_work

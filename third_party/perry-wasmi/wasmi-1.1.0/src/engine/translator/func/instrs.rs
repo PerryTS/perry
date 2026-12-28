@@ -1,5 +1,6 @@
 use super::{Reset, ReusableAllocations};
 use crate::{
+    Engine, Error, ValType,
     core::FuelCostsProvider,
     engine::translator::{
         comparator::{
@@ -12,7 +13,6 @@ use crate::{
     },
     ir::{BranchOffset, Op, Slot},
     module::ModuleHeader,
-    Engine, Error, ValType,
 };
 use alloc::vec::{self, Vec};
 

@@ -1,13 +1,13 @@
-use super::{err_stack_overflow, BaseValueStackOffset, FrameValueStackOffset};
+use super::{BaseValueStackOffset, FrameValueStackOffset, err_stack_overflow};
 use crate::{
-    collections::HeadVec, engine::executor::InstructionPtr, ir::SlotSpan, Instance, TrapCode,
+    Instance, TrapCode, collections::HeadVec, engine::executor::InstructionPtr, ir::SlotSpan,
 };
 use alloc::vec::Vec;
 
 #[cfg(doc)]
 use crate::{
-    engine::executor::stack::ValueStack, engine::EngineFunc, ir::Op, ir::Slot, Global, Memory,
-    Table,
+    Global, Memory, Table, engine::EngineFunc, engine::executor::stack::ValueStack, ir::Op,
+    ir::Slot,
 };
 
 /// The stack of nested function calls.

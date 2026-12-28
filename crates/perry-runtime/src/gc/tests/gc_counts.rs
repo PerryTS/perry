@@ -2,7 +2,7 @@
 //! objects gives known counts, and each count has a twin that changes the heap
 //! and sees the count move.
 
-use super::super::telemetry::{test_last_counts, CollectionCounts, GcLogTestGuard};
+use super::super::telemetry::{CollectionCounts, GcLogTestGuard, test_last_counts};
 use super::super::*;
 use super::support::*;
 

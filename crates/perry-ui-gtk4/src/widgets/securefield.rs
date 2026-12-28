@@ -1,6 +1,6 @@
 use super::input::OnChange;
-use gtk4::prelude::*;
 use gtk4::PasswordEntry;
+use gtk4::prelude::*;
 use perry_ffi::copy_string_from_raw as str_from_header;
 use perry_ui::geisterhand::{self, Event, Widget};
 use perry_ui::js;

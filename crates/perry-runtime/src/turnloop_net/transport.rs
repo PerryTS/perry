@@ -43,7 +43,7 @@ use std::ffi::c_void;
 use std::net::SocketAddr;
 use std::path::Path;
 
-use super::write_queue::{due_failure, hold_failure, Eager};
+use super::write_queue::{Eager, due_failure, hold_failure};
 use super::*;
 use crate::native_payload::{self as np, OwnerLink};
 
@@ -342,6 +342,8 @@ pub(super) fn outstanding() -> usize {
 
 pub(super) fn begin_teardown() {
     TEARDOWN.with(|t| t.set(true));
+    #[cfg(unix)]
+    accept_retry::release_descriptor();
 }
 
 /// Whether agent teardown began: no close-callbacks phase runs again.

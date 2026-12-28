@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
-use swc_common::{Globals, Mark, Span, SyntaxContext, GLOBALS};
+use swc_common::{GLOBALS, Globals, Mark, Span, SyntaxContext};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitMutWith, VisitWith};
 

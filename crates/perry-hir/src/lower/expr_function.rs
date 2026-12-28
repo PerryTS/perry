@@ -284,6 +284,7 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
             default: None,
             decorators: Vec::new(),
             is_rest,
+            optional: false,
             arguments_object: None,
         });
     }
@@ -697,6 +698,7 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
             default: None,
             decorators: Vec::new(),
             is_rest,
+            optional: false,
             arguments_object: None,
         });
         param_pats.push(&param.pat);

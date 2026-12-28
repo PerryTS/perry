@@ -1,8 +1,8 @@
 //! `state_set` propagation, `forEach` rendering and `onChange` dispatch.
 
 use super::{
-    add_binding, ops, owner, persist, state_value, with_core, Bindings, DeferredRebuild,
-    ForEachBinding, NativeOps, Rows,
+    Bindings, DeferredRebuild, ForEachBinding, NativeOps, Rows, add_binding, ops, owner, persist,
+    state_value, with_core,
 };
 use crate::binding::{is_truthy, label_text};
 

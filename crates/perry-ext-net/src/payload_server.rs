@@ -1,6 +1,6 @@
 //! Listener methods and accepted child ownership on ordinary JS objects.
 
-use super::payload_transport::{self as p, ServerFields, SERVER};
+use super::payload_transport::{self as p, SERVER, ServerFields};
 use super::{
     listen_args, payload_closed as closed, payload_events as events, payload_provider as provider,
     payload_socket as socket,

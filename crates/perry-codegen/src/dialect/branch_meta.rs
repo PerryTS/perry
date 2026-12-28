@@ -3,8 +3,8 @@
 use anyhow::Result;
 use inkwell::values::InstructionValue;
 
-use super::text::attach_trailing_metadata;
 use super::FnReader;
+use super::text::attach_trailing_metadata;
 
 impl<'ctx, 'm> FnReader<'ctx, 'm> {
     /// The attachments `BranchMeta::render_into` writes on the text path,

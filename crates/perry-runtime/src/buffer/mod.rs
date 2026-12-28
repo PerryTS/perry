@@ -4,7 +4,7 @@ use std::ptr;
 
 use crate::array::ArrayHeader;
 use crate::string::{
-    js_string_alloc_ascii_uninit, js_string_from_ascii_bytes, js_string_from_bytes, StringHeader,
+    StringHeader, js_string_alloc_ascii_uninit, js_string_from_ascii_bytes, js_string_from_bytes,
 };
 
 mod access;
@@ -40,6 +40,7 @@ mod header_brand_tests;
 mod iter;
 mod mutate;
 mod numeric;
+mod numeric_direct;
 mod numeric_offset;
 mod numeric_read;
 mod numeric_write;
@@ -72,7 +73,7 @@ pub(crate) use view::resolve_data_ptr as resolve_span_data_ptr;
 #[cfg(test)]
 pub(crate) use header::buffer_alloc_foreign;
 pub(crate) use header::buffer_payload_size;
-pub use header::{BufferHeader, BUFFER_TYPE_ID, NODE_BUFFER_CLASS_ID, SMALL_BUF_THRESHOLD};
+pub use header::{BUFFER_TYPE_ID, BufferHeader, NODE_BUFFER_CLASS_ID, SMALL_BUF_THRESHOLD};
 
 // ---- Re-exports: allocation / registry helpers ----
 pub(crate) use access::{
@@ -101,14 +102,15 @@ pub use own_props::{
     buffer_inherited_get, buffer_inherited_has, buffer_own_prop_names, buffer_read_own_prop,
     buffer_set_own_prop,
 };
+pub(crate) use transfer_view::view_as_buffer;
 // The validated detach entry point outside this crate (WHATWG byte streams).
 pub use transfer_view::{
-    is_shared_view, transfer_view, view_extent, view_prefix, view_range, TransferAs,
-    TransferRefusal, UNTRANSFERABLE_MESSAGE,
+    TransferAs, TransferRefusal, UNTRANSFERABLE_MESSAGE, is_shared_view, transfer_view,
+    view_extent, view_prefix, view_range,
 };
 // ---- Re-exports: resizable ArrayBuffer (#10873) ----
 pub use header::resizable_max_byte_length;
-pub(crate) use header::{resizable_info, set_resizable, ResizableInfo};
+pub(crate) use header::{ResizableInfo, resizable_info, set_resizable};
 #[cfg(not(feature = "native-host-objects"))]
 pub(crate) use resizable::alloc_resizable_array_buffer;
 #[cfg(feature = "native-host-objects")]
@@ -128,8 +130,8 @@ pub use view::host::is_length_tracking;
 // buffer registry with `Buffer` / `Uint8Array` but have NO integer-indexed own
 // properties. See `exotic_view`.
 pub use exotic_view::{
-    buffer_brand, canonical_index_key, is_byte_indexed_buffer, is_node_buffer,
-    is_non_indexed_buffer_view, is_uint8_view_buffer, BufferBrand,
+    BufferBrand, buffer_brand, canonical_index_key, is_byte_indexed_buffer, is_node_buffer,
+    is_non_indexed_buffer_view, is_uint8_view_buffer,
 };
 
 // ---- Re-exports: Buffer.from / alloc / concat (FFI) ----
@@ -140,10 +142,10 @@ pub use from::{
     js_array_buffer_new, js_array_buffer_new_value, js_buffer_alloc, js_buffer_alloc_fill_value,
     js_buffer_alloc_unsafe, js_buffer_alloc_unsafe_slow, js_buffer_concat,
     js_buffer_concat_with_length, js_buffer_fill_range, js_buffer_fill_value_range,
-    js_buffer_from_array, js_buffer_from_arraybuffer_slice, js_buffer_from_string,
-    js_buffer_from_value, js_data_view_new, js_encoding_tag_from_value, js_shared_array_buffer_new,
+    js_buffer_from_args, js_buffer_from_array, js_buffer_from_string, js_buffer_from_value,
+    js_data_view_new, js_encoding_tag_from_value, js_shared_array_buffer_new,
     js_shared_array_buffer_new_value, js_uint8array_alloc, js_uint8array_from_array,
-    js_uint8array_new, js_uint8array_view,
+    js_uint8array_new, js_uint8array_view, view_over_array_buffer,
 };
 
 // ---- Re-exports: predicates / byteLength (FFI) ----
@@ -154,13 +156,13 @@ pub use query::{
 };
 
 // ---- Re-exports: toString / print / length / to-array ----
+pub use encode::{StringTooLong, decode_bytes_to_string, utf8_string_or_too_long_error};
 pub(crate) use encode::{buf_bytes_to_utf8_string, try_utf8_string};
 pub use encode::{
     buffer_to_array, js_buffer_length, js_buffer_print, js_buffer_to_string,
     js_buffer_to_string_range, js_value_to_string_with_encoding,
     js_value_to_string_with_encoding_or_radix,
 };
-pub use encode::{decode_bytes_to_string, utf8_string_or_too_long_error, StringTooLong};
 
 // ---- Re-exports: TC39 Uint8Array base64/hex codecs (#2901) ----
 pub use u8_codec::{
@@ -176,14 +178,14 @@ pub use access::{
 };
 
 // ---- Re-exports: DataView numeric accessors (#2878) ----
-pub use dataview::{js_data_view_get, js_data_view_set, DataViewKind};
+pub use dataview::{DataViewKind, js_data_view_get, js_data_view_set};
 
 // ---- Re-exports: copy / write ----
 pub use copy_bytes::js_buffer_copy_bytes_from;
 pub use copy_write::{js_buffer_copy, js_buffer_write, js_buffer_write_len};
 
 // ---- Re-exports: compare / search ----
-pub(crate) use cmp::{buffer_index_of_in, buffer_last_index_of_in, SEARCH_TO_END};
+pub(crate) use cmp::{SEARCH_TO_END, buffer_index_of_in, buffer_last_index_of_in};
 pub use cmp::{
     js_buffer_compare, js_buffer_compare_range, js_buffer_equals, js_buffer_index_of,
     js_buffer_index_of_enc, js_buffer_last_index_of, js_buffer_last_index_of_enc,
@@ -197,12 +199,12 @@ pub use mutate::{js_buffer_swap16, js_buffer_swap32, js_buffer_swap64};
 pub use numeric::{
     js_buffer_read_bigint64_be, js_buffer_read_bigint64_le, js_buffer_read_biguint64_be,
     js_buffer_read_biguint64_le, js_buffer_read_double_be, js_buffer_read_double_le,
-    js_buffer_read_float_be, js_buffer_read_float_le, js_buffer_read_int16_be,
-    js_buffer_read_int16_le, js_buffer_read_int32_be, js_buffer_read_int32_le, js_buffer_read_int8,
-    js_buffer_read_int_be, js_buffer_read_int_le, js_buffer_read_uint16_be,
-    js_buffer_read_uint16_le, js_buffer_read_uint32_be, js_buffer_read_uint32_le,
-    js_buffer_read_uint8, js_buffer_read_uint_be, js_buffer_read_uint_le,
-    js_buffer_write_bigint64_be, js_buffer_write_bigint64_le, js_buffer_write_uint16_le,
+    js_buffer_read_float_be, js_buffer_read_float_le, js_buffer_read_int_be, js_buffer_read_int_le,
+    js_buffer_read_int8, js_buffer_read_int16_be, js_buffer_read_int16_le, js_buffer_read_int32_be,
+    js_buffer_read_int32_le, js_buffer_read_uint_be, js_buffer_read_uint_le, js_buffer_read_uint8,
+    js_buffer_read_uint16_be, js_buffer_read_uint16_le, js_buffer_read_uint32_be,
+    js_buffer_read_uint32_le, js_buffer_write_bigint64_be, js_buffer_write_bigint64_le,
+    js_buffer_write_uint16_le,
 };
 pub(crate) use numeric_read::dispatch_numeric_read;
 pub(crate) use numeric_write::dispatch_numeric_write;
@@ -221,8 +223,8 @@ pub use validate::{js_buffer_validate_concat_list, js_buffer_validate_size};
 
 // ---- Re-exports: iterator surface (FFI + dispatch hook) ----
 pub use iter::{
-    dispatch_buffer_iterator_method, js_buffer_entries, js_buffer_keys, js_buffer_values,
-    BUFFER_ITERATOR_CLASS_ID,
+    BUFFER_ITERATOR_CLASS_ID, dispatch_buffer_iterator_method, js_buffer_entries, js_buffer_keys,
+    js_buffer_values,
 };
 pub(crate) use iter::{dispatch_buffer_iterator_method_builtin, dispatch_buffer_iterator_step};
 

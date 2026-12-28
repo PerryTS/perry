@@ -107,11 +107,15 @@ mod tests {
     #[test]
     fn key_and_accessor_types() {
         assert_eq!(
-            key_type("<std::thread::local::LocalKey<core::cell::RefCell<a::GcStats>>>::with::<a::f::{closure#0}, ()>"),
+            key_type(
+                "<std::thread::local::LocalKey<core::cell::RefCell<a::GcStats>>>::with::<a::f::{closure#0}, ()>"
+            ),
             Some("core::cell::RefCell<a::GcStats>")
         );
         assert_eq!(
-            key_type("<std::thread::local::LocalKey<core::cell::Cell<core::option::Option<fn() -> u8>>>>::try_with::<F, R>"),
+            key_type(
+                "<std::thread::local::LocalKey<core::cell::Cell<core::option::Option<fn() -> u8>>>>::try_with::<F, R>"
+            ),
             Some("core::cell::Cell<core::option::Option<fn() -> u8>>")
         );
         assert_eq!(key_type("<std::thread::local::LocalKey<u8>>"), None);
@@ -120,7 +124,9 @@ mod tests {
             None
         );
         assert_eq!(
-            accessor_type("<a::GC_STATS::{K#0}::{closure#1} as core::ops::function::FnOnce<(core::option::Option<&mut core::option::Option<core::cell::RefCell<a::GcStats>>>,)>>::call_once"),
+            accessor_type(
+                "<a::GC_STATS::{K#0}::{closure#1} as core::ops::function::FnOnce<(core::option::Option<&mut core::option::Option<core::cell::RefCell<a::GcStats>>>,)>>::call_once"
+            ),
             Some("core::cell::RefCell<a::GcStats>")
         );
         assert_eq!(

@@ -8,14 +8,14 @@
 //! resolved/rejected Promises through them.
 
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use crate::event_target_hook_slots::abort_signal_ptr_from_value;
 use crate::object::{
-    js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name, ObjectHeader,
+    ObjectHeader, js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name,
 };
-use crate::string::{js_string_from_bytes, StringHeader};
-use crate::value::{js_jsvalue_to_string, JSValue};
+use crate::string::{StringHeader, js_string_from_bytes};
+use crate::value::{JSValue, js_jsvalue_to_string};
 
 pub(crate) fn promise_value(value: f64) -> f64 {
     // Creating the promise runs `promiseHooks` init hooks and resolving it runs
@@ -612,11 +612,7 @@ fn raw_ptr_from_value(value: f64) -> Option<i64> {
         return None;
     }
     let raw = js.as_pointer::<u8>() as i64;
-    if raw >= 0x10000 {
-        Some(raw)
-    } else {
-        None
-    }
+    if raw >= 0x10000 { Some(raw) } else { None }
 }
 
 fn key_ptr(key: &[u8]) -> *mut StringHeader {

@@ -27,7 +27,7 @@
 //! into the runtime still needs its own), no call safepoints. Complete
 //! executables proven to have no Worker agents omit this pass entirely.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use inkwell::memory_buffer::MemoryBuffer;
 use inkwell::module::Module;
 use inkwell::passes::PassBuilderOptions;
@@ -157,9 +157,9 @@ fn require_unwind_tables(module: &Module<'_>) {
 mod tests {
     use super::super::{global_init, parse_ir_text};
     use super::*;
+    use inkwell::OptimizationLevel;
     use inkwell::context::Context;
     use inkwell::targets::{CodeModel, RelocMode, Target, TargetTriple};
-    use inkwell::OptimizationLevel;
 
     /// A call-free loop in a function with no GC strategy, after O3: the
     /// shape #12633 could not stop.

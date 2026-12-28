@@ -16,9 +16,9 @@ use crate::types::DOUBLE;
 // Collector and boxing-analysis walkers live in dedicated modules.
 
 // Name-mangling helpers from the trunk (also reachable via `super::*`).
+use super::ImportedClass;
 use super::helpers::{scoped_method_name, scoped_static_method_name};
 use super::static_method_registry_key;
-use super::ImportedClass;
 
 /// Build the `(class, method) → symbol` registry and emit extern declares
 /// for imported classes. `class_table` is the merged local+imported lookup;

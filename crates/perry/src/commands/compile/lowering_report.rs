@@ -2225,22 +2225,30 @@ mod tests {
                 .get("unknown_bounds"),
             Some(&1)
         );
-        assert!(!report
-            .summary
-            .direct_field_load_reason_counts
-            .contains_key(NOT_RECORDED));
-        assert!(!report
-            .summary
-            .scalar_replacement_reason_counts
-            .contains_key(NOT_RECORDED));
-        assert!(!report
-            .summary
-            .barrier_emission_reason_counts
-            .contains_key(NOT_RECORDED));
-        assert!(!report
-            .summary
-            .bounds_kept_reason_counts
-            .contains_key(NOT_RECORDED));
+        assert!(
+            !report
+                .summary
+                .direct_field_load_reason_counts
+                .contains_key(NOT_RECORDED)
+        );
+        assert!(
+            !report
+                .summary
+                .scalar_replacement_reason_counts
+                .contains_key(NOT_RECORDED)
+        );
+        assert!(
+            !report
+                .summary
+                .barrier_emission_reason_counts
+                .contains_key(NOT_RECORDED)
+        );
+        assert!(
+            !report
+                .summary
+                .bounds_kept_reason_counts
+                .contains_key(NOT_RECORDED)
+        );
     }
 
     #[test]

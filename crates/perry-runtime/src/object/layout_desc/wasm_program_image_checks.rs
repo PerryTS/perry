@@ -27,17 +27,31 @@ pub(super) fn check_atoms() {
                 (*atom).string,
                 "program image atom must be the intern table's answer"
             );
-            let copies = records::<StaticAtom>(atom_bounds())
-                .filter(|other| atom_bytes(*other).is_some_and(|other_bytes| other_bytes == bytes))
-                .count();
+            let mut copies = 0;
+            let mut colours = 0;
+            for other in records::<StaticAtom>(atom_bounds()) {
+                if atom_bytes(other) != Some(bytes) {
+                    continue;
+                }
+                match (*other)._pad {
+                    [_, 0, 0] => copies += 1,
+                    [1, 1, 0] => colours += 1,
+                    flags => panic!("invalid atom flags {flags:?} for {bytes:?}"),
+                }
+            }
+            assert!(colours <= 1, "duplicate colour record for {bytes:?}");
             assert_eq!(
                 copies, 1,
                 "weak_odr atom must have one program address: {:?}",
                 bytes
             );
             if bytes == b"wrt2cSharedKey" {
-                eprintln!("wasm atom coalescing: wrt2cSharedKey atom={:p} string={:p} intern={:p} copies={copies}",
-                    atom, (*atom).string, interned);
+                eprintln!(
+                    "wasm atom coalescing: wrt2cSharedKey atom={:p} string={:p} intern={:p} copies={copies}",
+                    atom,
+                    (*atom).string,
+                    interned
+                );
             }
             checked += 1;
         }

@@ -1,10 +1,10 @@
 use super::{
-    process_stdin_on, process_stdin_prepend_listener, process_stdin_prepend_once_listener,
-    register_on_runtime_lists, STDIN_END_LISTENERS, STDIN_LISTENER_ONCE, STDIN_LISTENER_PREPEND,
-    STDIN_OFF_FN, STDIN_ON_FN, STDIN_REMOVE_ALL_FN,
+    STDIN_END_LISTENERS, STDIN_LISTENER_ONCE, STDIN_LISTENER_PREPEND, STDIN_OFF_FN, STDIN_ON_FN,
+    STDIN_REMOVE_ALL_FN, process_stdin_on, process_stdin_prepend_listener,
+    process_stdin_prepend_once_listener, register_on_runtime_lists,
 };
-use std::sync::atomic::Ordering;
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 
 static REGISTERED: Mutex<Vec<(String, i64, i32)>> = Mutex::new(Vec::new());
 

@@ -6,30 +6,30 @@
 //! in the sibling `field_init` module.
 
 use anyhow::Result;
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
-use super::field_init::{apply_field_initializers_recursive, FieldInitMode};
+use super::field_init::{FieldInitMode, apply_field_initializers_recursive};
 use super::new_ctor_args::{
-    bind_inline_constructor_params, call_imported_parent_ctor, call_local_constructor_symbol,
-    lower_constructor_arg, marshal_imported_ctor_args, restore_inline_constructor_scope,
-    CaptureFill,
+    CaptureFill, bind_inline_constructor_params, call_imported_parent_ctor,
+    call_local_constructor_symbol, lower_constructor_arg, marshal_imported_ctor_args,
+    restore_inline_constructor_scope,
 };
 use super::new_helpers::{
     collect_decl_local_ids, ctor_body_calls_super, ctor_body_closure_calls_super,
     ctor_body_has_value_return, ctor_chain_uses_new_target, default_ctor_dynamic_parent_owner,
     emit_promise_subclass_init, local_constructor_symbol_exists, node_stream_parent_kind,
 };
-use crate::expr::{lower_expr, lower_js_args_array, nanbox_pointer_inline, FnCtx};
+use crate::expr::{FnCtx, lower_expr, lower_js_args_array, nanbox_pointer_inline};
 use crate::nanbox::double_literal;
-use crate::rooting::{self, open_rooted_group, Repr, RootedGroup};
+use crate::rooting::{self, Repr, RootedGroup, open_rooted_group};
 use crate::types::{DOUBLE, I32, I64, PTR};
 
 pub(super) mod birth_image;
 mod instance;
 use instance::{
-    adopt_constructor_args, construction_runs_user_code, refresh_rooted_args, reload_instance,
-    Instance,
+    Instance, adopt_constructor_args, construction_runs_user_code, refresh_rooted_args,
+    reload_instance,
 };
 
 pub(crate) use super::capture_writeback::emit_class_capture_writeback;

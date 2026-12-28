@@ -16,7 +16,7 @@ use perry_hir::types::Type as HirType;
 use perry_hir::{Expr, Param};
 
 use super::new_helpers::effective_constructor_param_count;
-use crate::expr::{lower_expr, nanbox_pointer_inline, FnCtx};
+use crate::expr::{FnCtx, lower_expr, nanbox_pointer_inline};
 use crate::nanbox::double_literal;
 use crate::rooting::{AccArray, RootedGroup};
 use crate::types::{DOUBLE, I32, I64};

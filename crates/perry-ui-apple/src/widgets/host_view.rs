@@ -1,8 +1,8 @@
 //! Views without content of their own: the surface of a `BloomView` and the slot of an `AdBanner`.
 
-use super::{register_widget, size, NativeView};
+use super::{NativeView, register_widget, size};
 use objc2::rc::Retained;
-use objc2::{define_class, msg_send, MainThreadOnly};
+use objc2::{MainThreadOnly, define_class, msg_send};
 use objc2_foundation::MainThreadMarker;
 
 define_class!(

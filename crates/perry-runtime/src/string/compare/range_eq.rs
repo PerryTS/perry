@@ -8,7 +8,7 @@
 //! indices. None of them allocates, throws or runs user code.
 
 use super::{byte_eq, js_string_key_bytes};
-use crate::string::{is_valid_string_ptr, string_data, StringHeader, STRING_FLAG_WTF8_VALIDATED};
+use crate::string::{STRING_FLAG_WTF8_VALIDATED, StringHeader, is_valid_string_ptr, string_data};
 use crate::value::{JSValue, SHORT_STRING_MAX_LEN};
 
 const UNDECIDED: i32 = -1;
@@ -88,11 +88,7 @@ fn range_eq(
 /// An index counted from the end when negative, within `0..=len`.
 #[inline(always)]
 fn relative(len: i32, i: i32) -> i32 {
-    if i < 0 {
-        (len + i).max(0)
-    } else {
-        i.min(len)
-    }
+    if i < 0 { (len + i).max(0) } else { i.min(len) }
 }
 
 #[unsafe(no_mangle)]

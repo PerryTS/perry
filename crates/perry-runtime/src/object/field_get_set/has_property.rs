@@ -801,7 +801,7 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                         && f >= 0.0
                         && f.fract() == 0.0
                         && f <= i32::MAX as f64
-                        && (f as u32) < crate::buffer::store::raw_length(ta as usize)
+                        && (f as usize) < crate::buffer::store::length(ta as usize)
                 };
                 return if present { nanbox_true } else { nanbox_false };
             }
@@ -880,11 +880,30 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                 if let Some(name) = unsafe { crate::string::js_string_key_bytes(key_val, &mut sso) }
                     .and_then(|b| std::str::from_utf8(b).ok())
                 {
-                    // Own view slots, always present.
+                    // The builtin members answer by name while the receiver
+                    // has its original prototype; the walk below answers
+                    // for a replaced one.
+                    let original_prototype = || {
+                        use crate::buffer::store::{PROTOTYPE_KEY, bag_get};
+                        unsafe { bag_get(obj_addr as usize, PROTOTYPE_KEY) }.is_none()
+                    };
                     if matches!(
                         name,
                         "length" | "byteLength" | "byteOffset" | "BYTES_PER_ELEMENT" | "buffer"
-                    ) {
+                    ) && original_prototype()
+                    {
+                        return nanbox_true;
+                    }
+                    // The name list also holds the accessors of DataView
+                    // (`getInt8`, `setInt8`), which no Buffer inherits.
+                    if crate::object::buffer_dispatch::is_buffer_method_name(name)
+                        && !name.starts_with("get")
+                        && !name.starts_with("set")
+                        && crate::object::builtin_proto::prototype_unwritten(
+                            crate::object::builtin_proto::BuiltinProto::Buffer,
+                        )
+                        && original_prototype()
+                    {
                         return nanbox_true;
                     }
                     // A CanonicalNumericIndexString (`"0"`, `"100"`, `"-1"`,
@@ -904,19 +923,6 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                         }
                         return nanbox_false;
                     }
-                    // A Buffer / `Uint8Array` is a `%TypedArray%`, so inherited
-                    // prototype members (`subarray`, `map`, `join`, `toString`, …)
-                    // count. `typed_array_prototype_chain_has` builds the shared
-                    // prototype intrinsic on demand, so this is order-independent
-                    // (#6164).
-                    if unsafe {
-                        crate::typedarray_props::typed_array_prototype_chain_has(
-                            obj_addr as usize,
-                            name,
-                        )
-                    } {
-                        return nanbox_true;
-                    }
                     // Named keys use the same shaped bag for every byte brand.
                     let key_str = crate::value::js_get_string_pointer_unified(key)
                         as *const crate::StringHeader;
@@ -928,20 +934,19 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                     } {
                         return nanbox_true;
                     }
-                    // #6406: the Buffer-specific surface the %TypedArray% chain
-                    // above does NOT cover — a user own-property (`buf.foo = v`)
-                    // and the `Buffer.prototype` methods (`readUInt8`,
-                    // `writeInt8`, …). Perry keeps buffers outside the object
-                    // model, so both live in the buffer side tables, not on a
-                    // prototype the chain scan can reach. Without this,
-                    // `"writeInt8" in buf` and `"foo" in buf` reported false.
-                    if crate::buffer::buffer_get_own_prop(obj_addr as usize, name).is_some()
-                        || crate::object::buffer_dispatch::is_buffer_method_name(name)
-                    {
+                    if crate::buffer::buffer_get_own_prop(obj_addr as usize, name).is_some() {
                         return nanbox_true;
                     }
                 }
-                return nanbox_false;
+            }
+            // Every other member is on the actual prototype chain.
+            if key_val.is_any_string() || unsafe { crate::symbol::js_is_symbol(key) } != 0 {
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let key = scope.root_nanbox_f64(key);
+                let proto = crate::object::js_object_get_prototype_of(obj);
+                if proto.to_bits() != crate::value::TAG_NULL {
+                    return js_object_has_property(proto, key.get_nanbox_f64());
+                }
             }
             return nanbox_false;
         }
@@ -1356,11 +1361,15 @@ unsafe fn ordinary_has_property(
                 crate::value::js_nanbox_string(key as i64),
             );
         }
-        // An exotic cell on the chain (`Object.create(error)`) is no
-        // `ObjectHeader`: its own arm answers for it and its prototypes.
-        if cur_type
-            .is_some_and(|t| super::super::exotic_expando::exotic_kind_of_gc_type(t).is_some())
-            && crate::value::addr_class::try_read_tracked_gc_header(cur as usize).is_some()
+        // An exotic cell on the chain (`Object.create(error)`, or of a Buffer)
+        // is no `ObjectHeader`: its own arm answers for it and its prototypes.
+        let is_byte_view = cur_type.is_some_and(|t| !crate::gc_type_is_object!(t))
+            && (crate::typedarray_hook_slots::lookup_typed_array_kind(cur as usize).is_some()
+                || crate::buffer::header::is_owned_byte_cell(cur as usize));
+        if is_byte_view
+            || cur_type
+                .is_some_and(|t| super::super::exotic_expando::exotic_kind_of_gc_type(t).is_some())
+                && crate::value::addr_class::try_read_tracked_gc_header(cur as usize).is_some()
         {
             return crate::value::js_is_truthy(js_object_has_property(
                 crate::value::js_nanbox_pointer(cur as i64),

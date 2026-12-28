@@ -1,6 +1,6 @@
 use super::Reply;
 use crate::InvocationId;
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use futures_channel::{mpsc, oneshot};
 use futures_util::task::AtomicWaker;
 use serde_json::Value;

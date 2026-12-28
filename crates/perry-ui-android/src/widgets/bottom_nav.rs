@@ -2,7 +2,7 @@
 //! badge. The icon is the name of a drawable of the app, and stays empty without one.
 
 use super::{argb, dp_to_px, get_activity, get_widget, register_widget};
-use crate::jni_bridge::{self, call, GlobalRef};
+use crate::jni_bridge::{self, GlobalRef, call};
 use jni::errors::Result;
 use jni::objects::JObject;
 use jni::{Env, JValue};

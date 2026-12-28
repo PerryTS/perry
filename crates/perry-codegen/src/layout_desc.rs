@@ -30,8 +30,7 @@ use crate::strings::StringPool;
 /// methods, identity, pad, image keys, then the A1 precompute gc_header_word,
 /// the chain image row (null unless the layout carries one), 24 bytes of
 /// padding (128 bytes LP64; 112 bytes ILP32, the 8-byte alignment rounding).
-pub const DESC_TY: &str =
-    "{ i32, i16, i8, i8, i32, i32, i64, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, ptr, i64, ptr, [24 x i8] }";
+pub const DESC_TY: &str = "{ i32, i16, i8, i8, i32, i32, i64, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32, ptr, i64, ptr, [24 x i8] }";
 pub(crate) mod methods;
 /// `%PerryLayoutKey`: atom, slot, attrs, pad, off (16 bytes on LP64, 12 on ILP32).
 pub const KEY_TY: &str = "{ ptr, i32, i8, i8, i16 }";
@@ -351,6 +350,8 @@ pub(crate) fn atom(
 /// key, or a name that the runtime's own objects use (`name`, `type`).
 /// Both records refer to the same spelling. The seed colours its canonical
 /// atom, and `@llvm.used` keeps the record through section collection.
+/// The second flag byte distinguishes this metadata from the canonical
+/// atom when the Wasm image check walks the linked section.
 fn colour_record(llmod: &mut LlModule, strings: &mut StringPool, key: &str) {
     let Some((bit, slot)) = COLOURS.with(|c| c.borrow().get(key).copied()) else {
         return;
@@ -371,7 +372,7 @@ fn colour_record(llmod: &mut LlModule, strings: &mut StringPool, key: &str) {
     );
     let atom_storage = atom_storage(&llmod.target_triple);
     llmod.add_coalesced_global(&name, format!(
-        "@{name} = weak_odr {atom_storage} {ATOM_TY} {{ i64 {}, ptr {image}, i8 {}, [3 x i8] [i8 1, i8 0, i8 0], i32 {} }}, section \"{sect}\", align 8",
+        "@{name} = weak_odr {atom_storage} {ATOM_TY} {{ i64 {}, ptr {image}, i8 {}, [3 x i8] [i8 1, i8 1, i8 0], i32 {} }}, section \"{sect}\", align 8",
         fnv1a(key.as_bytes()) as i64,
         crate::runtime_abi::ATOM_KIND_STRING,
         bit | (slot << 8)

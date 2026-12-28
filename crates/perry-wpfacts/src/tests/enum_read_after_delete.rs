@@ -75,7 +75,9 @@ fn a_delete_after_the_read_still_counts() {
 
 #[test]
 fn control_no_delete_keeps_the_enumerable_read() {
-    let pf = one("const d: any = { toString: 1 };\nfor (const k in d) { const v = d[k]; console.log(v.wq); }\n");
+    let pf = one(
+        "const d: any = { toString: 1 };\nfor (const k in d) { const v = d[k]; console.log(v.wq); }\n",
+    );
     let r = recv(&pf, "wq");
     assert!(!has_member(&r), "{r}");
 }

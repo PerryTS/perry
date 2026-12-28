@@ -7,7 +7,7 @@ use super::*;
 use crate::client_turnloop::{dial_host, proxy};
 use crate::{is_nullish, is_string_value};
 use perry_ext_net::native_transport as net;
-use perry_ffi::{runtime_get, runtime_set, TransientRootScope};
+use perry_ffi::{TransientRootScope, runtime_get, runtime_set};
 
 /// On the state of a socket opened to a proxy: the proxy's URL, and for https
 /// the options of the peer behind the tunnel.

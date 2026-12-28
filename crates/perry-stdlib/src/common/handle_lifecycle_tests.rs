@@ -1,11 +1,11 @@
 //! The shared-band lifecycle (`perry_ffi::handle_lifecycle`) driven by the
 //! common registry's reclaimable and retired ids, on a real collector.
 use super::handle::{
-    common_handle_registry_domain, drop_handle, handle_exists, parked_handle_count,
-    register_handle, register_reclaimable_handle, retain_strongly, with_handle, Handle,
-    REGISTRATIONS,
+    Handle, REGISTRATIONS, common_handle_registry_domain, drop_handle, handle_exists,
+    parked_handle_count, register_handle, register_reclaimable_handle, retain_strongly,
+    with_handle,
 };
-use perry_ffi::handle_lifecycle::{is_parked, BAND_RESERVE};
+use perry_ffi::handle_lifecycle::{BAND_RESERVE, is_parked};
 use perry_runtime::gc::RuntimeHandleScope;
 
 fn full_traces() -> usize {

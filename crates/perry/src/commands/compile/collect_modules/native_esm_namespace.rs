@@ -244,7 +244,10 @@ mod tests {
         ] {
             let directory = tempfile::tempdir().unwrap();
             let ast = perry_parser::parse_typescript(text, "native.ts").unwrap();
-            assert!(rewrite_static(&ast, directory.path()).unwrap().is_none(), "{text}");
+            assert!(
+                rewrite_static(&ast, directory.path()).unwrap().is_none(),
+                "{text}"
+            );
         }
     }
 

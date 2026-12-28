@@ -1,8 +1,8 @@
 //! Event-loop pump for `MessageChannel` / `BroadcastChannel` inboxes.
 //!
 use super::{
-    call_callback1, call_message_callback1, event_object, SerializedValue, BROADCAST_CHANNELS,
-    CLOSING_PORTS, MESSAGE_PORTS,
+    BROADCAST_CHANNELS, CLOSING_PORTS, MESSAGE_PORTS, SerializedValue, call_callback1,
+    call_message_callback1, event_object,
 };
 use perry_runtime::gc::{RuntimeHandle, RuntimeHandleScope};
 

@@ -3,7 +3,7 @@
 mod asynchronous;
 mod values;
 
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use heck::ToSnakeCase;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -245,7 +245,10 @@ impl Generator<'_> {
         self.resource_adapters()?;
         self.source.push_str("static uint32_t perry_import(void *f, uint32_t interface, uint32_t function, uint32_t args) {\n");
         for (interface, function) in &self.imports {
-            writeln!(self.source, "if (interface == {interface} && function == {function}) return perry_import_{interface}_{function}(f, args);")?;
+            writeln!(
+                self.source,
+                "if (interface == {interface} && function == {function}) return perry_import_{interface}_{function}(f, args);"
+            )?;
         }
         self.source
             .push_str("perry_bad(f, \"Unknown canonical import\"); return 0;\n}\n");
@@ -293,19 +296,34 @@ static void *perry_initialize(void) {
             let ty = *id;
             // wit-bindgen uses a pointer-shaped rep, but the canonical ABI
             // permits an opaque i32. Never allocate or dereference a JS address.
-            writeln!(self.source, "void {stem}_destructor({} *rep) {{\nvoid *f = perry_component_frame_new();\nperry_component_frame_resource_destroy(f, {ty}, (uint32_t)(uintptr_t)rep);\nbool failed = perry_component_frame_failed(f);\nperry_component_frame_drop(f);\nif (failed) __builtin_trap();\n}}", resource.name)?;
+            writeln!(
+                self.source,
+                "void {stem}_destructor({} *rep) {{\nvoid *f = perry_component_frame_new();\nperry_component_frame_resource_destroy(f, {ty}, (uint32_t)(uintptr_t)rep);\nbool failed = perry_component_frame_failed(f);\nperry_component_frame_drop(f);\nif (failed) __builtin_trap();\n}}",
+                resource.name
+            )?;
         }
         self.source.push_str("static uint32_t perry_resource(void *f, uint32_t type, uint32_t operation, uint32_t value) {\nswitch (type) {\n");
         for (id, resource) in &self.resource_operations {
             let stem = resource.name.strip_suffix("_t").unwrap();
             let own = &resource.own_name;
-            writeln!(self.source, "case {}:\nif (operation == 1) {{ {stem}_drop_own(({own}){{ (int32_t)value }}); return 0; }}", id)?;
+            writeln!(
+                self.source,
+                "case {}:\nif (operation == 1) {{ {stem}_drop_own(({own}){{ (int32_t)value }}); return 0; }}",
+                id
+            )?;
             if !resource.local && self.anchor.is_some() {
                 let borrow = &resource.borrow_name;
-                writeln!(self.source, "if (operation == 2) {{ {stem}_drop_borrow(({borrow}){{ (int32_t)value }}); return 0; }}")?;
+                writeln!(
+                    self.source,
+                    "if (operation == 2) {{ {stem}_drop_borrow(({borrow}){{ (int32_t)value }}); return 0; }}"
+                )?;
             }
             if resource.local {
-                writeln!(self.source, "if (operation == 0) return (uint32_t){stem}_new(({} *)(uintptr_t)value).__handle;", resource.name)?;
+                writeln!(
+                    self.source,
+                    "if (operation == 0) return (uint32_t){stem}_new(({} *)(uintptr_t)value).__handle;",
+                    resource.name
+                )?;
             }
             self.source.push_str("break;\n");
         }
@@ -359,7 +377,10 @@ static void *perry_initialize(void) {
             .is_some_and(|ty| wit_bindgen_c::is_arg_by_pointer(self.resolve, &ty));
         if import {
             self.imports.push((i, f));
-            writeln!(emitter.source, "static uint32_t perry_import_{i}_{f}(void *f, uint32_t args) {{\nperry_allocations arena = {{0}}; uint32_t output = 0;")?;
+            writeln!(
+                emitter.source,
+                "static uint32_t perry_import_{i}_{f}(void *f, uint32_t args) {{\nperry_allocations arena = {{0}}; uint32_t output = 0;"
+            )?;
             for (n, param) in function.params.iter().enumerate() {
                 writeln!(
                     emitter.source,
@@ -442,7 +463,11 @@ static void *perry_initialize(void) {
             if params.is_empty() {
                 params.push("void".into());
             }
-            writeln!(emitter.source, "{ret} {cname}({}) {{\nvoid *f = perry_initialize();\nperry_allocations arena = {{0}};", params.join(", "))?;
+            writeln!(
+                emitter.source,
+                "{ret} {cname}({}) {{\nvoid *f = perry_initialize();\nperry_allocations arena = {{0}};",
+                params.join(", ")
+            )?;
             let args = emitter.slot(&format!(
                 "perry_component_frame_array(f, {})",
                 function.params.len()

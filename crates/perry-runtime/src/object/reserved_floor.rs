@@ -223,7 +223,7 @@ mod tests {
     use crate::object::{
         js_object_get_field, js_object_get_own_field_or_undef, js_object_set_field_by_name,
     };
-    use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue};
+    use crate::value::{JSValue, js_nanbox_get_pointer, js_nanbox_pointer};
 
     unsafe fn set_iter_with_10_20_30() -> *mut ObjectHeader {
         let set = crate::set::js_set_alloc(4);

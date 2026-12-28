@@ -170,10 +170,12 @@ mod tests {
 
     #[test]
     fn proves_empty_and_constant_template_output() {
-        assert!(analyze("// empty\n;", "app.ts")
-            .unwrap()
-            .outputs()
-            .is_empty());
+        assert!(
+            analyze("// empty\n;", "app.ts")
+                .unwrap()
+                .outputs()
+                .is_empty()
+        );
         let plan = analyze(
             "const who = 'world'; const greeting = `hello, ${who}`; console.log(greeting); console.error('done');",
             "app.ts",

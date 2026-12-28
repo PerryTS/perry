@@ -189,9 +189,23 @@ fn run(opts: Options) -> Result<i32, Box<dyn std::error::Error>> {
         let s = &store.data().stats;
         let accepts: Vec<String> = s.accepts.iter().map(u32::to_string).collect();
         let connects: Vec<String> = s.connects.iter().map(u32::to_string).collect();
-        std::fs::write(path, format!(
-            "{{\"polls\":{},\"clock_wakeups\":{},\"fd_wakeups\":{},\"max_subs\":{},\"prestat_calls\":{},\"accepts\":[{}],\"connect_attempts\":{},\"connects\":[{}],\"sock_errors\":{},\"discard_calls\":{},\"discard_bytes\":{}}}\n",
-            s.polls, s.clock_wakeups, s.fd_wakeups, s.max_subs, s.prestat_calls, accepts.join(","), s.connect_attempts, connects.join(","), s.sock_errors, s.discard_calls, s.discard_bytes))?;
+        std::fs::write(
+            path,
+            format!(
+                "{{\"polls\":{},\"clock_wakeups\":{},\"fd_wakeups\":{},\"max_subs\":{},\"prestat_calls\":{},\"accepts\":[{}],\"connect_attempts\":{},\"connects\":[{}],\"sock_errors\":{},\"discard_calls\":{},\"discard_bytes\":{}}}\n",
+                s.polls,
+                s.clock_wakeups,
+                s.fd_wakeups,
+                s.max_subs,
+                s.prestat_calls,
+                accepts.join(","),
+                s.connect_attempts,
+                connects.join(","),
+                s.sock_errors,
+                s.discard_calls,
+                s.discard_bytes
+            ),
+        )?;
     }
     Ok(status)
 }

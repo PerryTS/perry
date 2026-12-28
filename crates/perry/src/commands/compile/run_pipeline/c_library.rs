@@ -127,7 +127,9 @@ fn check_exports(library: &Path, functions: &[String]) -> Result<()> {
     let mut functions = functions.to_vec();
     functions.sort();
     if let Some(name) = exported.iter().find(|name| !functions.contains(name)) {
-        bail!("the library exports `{name}`, which is no function of its entry file; this is an error in Perry");
+        bail!(
+            "the library exports `{name}`, which is no function of its entry file; this is an error in Perry"
+        );
     }
     if let Some(name) = functions.iter().find(|name| !exported.contains(name)) {
         bail!("the library does not export `{name}`; this is an error in Perry");
@@ -174,7 +176,9 @@ fn archive(object: &[u8], functions: &[String], is_apple: bool) -> Result<Vec<u8
     let mut sorted = defined.clone();
     sorted.sort();
     if let Some(name) = sorted.iter().find(|name| !expected.contains(name)) {
-        bail!("the library defines `{name}`, which is no function of its entry file; this is an error in Perry");
+        bail!(
+            "the library defines `{name}`, which is no function of its entry file; this is an error in Perry"
+        );
     }
     if let Some(name) = expected.iter().find(|name| !sorted.contains(name)) {
         bail!("the library does not define `{name}`; this is an error in Perry");

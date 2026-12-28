@@ -602,7 +602,7 @@ pub(super) fn locked_read(fam: Family, what: Option<&str>, name: &str) -> bool {
             (LockHolder::Iterator, false),
         ],
         Family::Function | Family::Iterator | Family::Error | Family::Wrapper | Family::Opaque => {
-            return false
+            return false;
         }
     };
     // The lock's one decision on each prototype the lookup passes: a read
@@ -636,7 +636,7 @@ pub(super) fn locked_read(fam: Family, what: Option<&str>, name: &str) -> bool {
 /// may be the holder) writes nothing there. Where the runtime admits the
 /// store the caller keeps the write.
 pub(crate) fn store_admitted(holder: LockHolder, name: &str, image: bool) -> bool {
-    use perry_abi::lock::{read_by_close, refuses, LockKey, LockMutation};
+    use perry_abi::lock::{LockKey, LockMutation, read_by_close, refuses};
     let (key, mutation) = if name == "constructor" {
         (LockKey::Constructor, LockMutation::Replace)
     } else if image {
@@ -1493,7 +1493,7 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
         // ECMA-262 23.2.6: a concrete typed-array constructor's
         // [[Prototype]] is `%TypedArray%`.
         BuiltinNs::TypedArrayKind(_) => {
-            return realm_statics(ns, NsProto::Constructor(BuiltinNs::TypedArray))
+            return realm_statics(ns, NsProto::Constructor(BuiltinNs::TypedArray));
         }
         BuiltinNs::Symbol => (
             NsProto::Function,

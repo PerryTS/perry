@@ -1,7 +1,7 @@
 //! Build output that projects a declaration's public metadata back into its
 //! existing birth expressions. Each macro expands to a literal; no runtime
 //! lookup, metadata object, or catalogue is emitted.
-use super::{facts, source_files, tokens, Token};
+use super::{Token, facts, source_files, tokens};
 use crate::realm_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -158,9 +158,11 @@ mod tests {
         let mut uses = BTreeSet::new();
         let source = r#"static INFO:JsFunctionInfo=realm_decl! { info_expr JsFunctionInfo::of(body as JsBody3); realm { Example.method,spec={length=2},emit=metadata(realm_method); } }; let length=realm_method!(length);"#;
         collect(&tokens(source).unwrap(), &mut declarations, &mut uses).unwrap();
-        assert!(render(&declarations, &uses)
-            .unwrap()
-            .contains("(length) => { 2 }"));
+        assert!(
+            render(&declarations, &uses)
+                .unwrap()
+                .contains("(length) => { 2 }")
+        );
     }
 
     #[test]
@@ -184,21 +186,27 @@ mod tests {
         let output = render(&declarations, &uses).unwrap();
         assert!(output.contains("(length) => { 1 }"));
         assert!(!output.contains("static"));
-        assert!(collect(
-            &tokens("fn_info!(#[realm(Bar, spec={length=2}, emit=metadata(realm_foo))] other,3);")
+        assert!(
+            collect(
+                &tokens(
+                    "fn_info!(#[realm(Bar, spec={length=2}, emit=metadata(realm_foo))] other,3);"
+                )
                 .unwrap(),
-            &mut declarations,
-            &mut uses
-        )
-        .is_err());
+                &mut declarations,
+                &mut uses
+            )
+            .is_err()
+        );
     }
     #[test]
     fn native_block_overrides_project_to_runtime_literals() {
         let mut declarations = BTreeMap::new();
         let mut uses = BTreeSet::new();
         collect(&tokens(r#"realm_decl! { "node:example.method",provider=bound_method,receiver="node:example",spec={length=2},emit=metadata(realm_native_example); } let arity=realm_native_example!(length);"#).unwrap(),&mut declarations,&mut uses).unwrap();
-        assert!(render(&declarations, &uses)
-            .unwrap()
-            .contains("(length) => { 2 }"));
+        assert!(
+            render(&declarations, &uses)
+                .unwrap()
+                .contains("(length) => { 2 }")
+        );
     }
 }

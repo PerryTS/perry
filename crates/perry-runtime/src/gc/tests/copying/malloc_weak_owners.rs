@@ -93,9 +93,11 @@ fn a_malloc_sweeping_minor_prunes_the_utf16_index_of_a_dead_malloc_string() {
     js_shadow_slot_set(0, STRING_TAG | live as u64);
     assert_eq!(js_string_char_code_at(live, 1279), 214.0);
     assert_eq!(js_string_char_code_at(dead, 767), 0xdd80 as f64);
-    assert!(test_utf16_index_entries()
-        .iter()
-        .any(|&(owner, _)| owner == dead as usize));
+    assert!(
+        test_utf16_index_entries()
+            .iter()
+            .any(|&(owner, _)| owner == dead as usize)
+    );
 
     collect_malloc_sweeping_minor(&trigger_guard);
 

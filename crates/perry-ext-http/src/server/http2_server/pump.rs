@@ -7,8 +7,8 @@ use std::collections::VecDeque;
 
 use perry_ffi::{get_handle, get_handle_mut};
 
-use crate::server::request::{handle_to_pointer_f64, IncomingMessage};
-use crate::server::server::{finalize_or_park_request, HttpPendingRequest};
+use crate::server::request::{IncomingMessage, handle_to_pointer_f64};
+use crate::server::server::{HttpPendingRequest, finalize_or_park_request};
 use crate::server::turnloop_serve as serve;
 use crate::server::types::{js_promise_run_microtasks, js_promise_run_microtasks_await_loop};
 
@@ -249,11 +249,7 @@ pub(super) fn emit_close_listeners(session_handle: i64) {
             session.mark_destroyed();
             let said_goodbye = session.goaway_code() == Some(0.0);
             let error = std::mem::replace(&mut session.destroy_error, undefined);
-            if said_goodbye {
-                undefined
-            } else {
-                error
-            }
+            if said_goodbye { undefined } else { error }
         }
         _ => return,
     };

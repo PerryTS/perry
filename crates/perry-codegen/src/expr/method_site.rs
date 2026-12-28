@@ -307,7 +307,7 @@ pub(crate) fn emit_function_value_call(
     merge_l: &str,
     results: &mut Vec<(String, String)>,
 ) {
-    use crate::expr::receiver_range::{emit_field_ptr, emit_handle, RECEIVER_BIAS, RECEIVER_SPAN};
+    use crate::expr::receiver_range::{RECEIVER_BIAS, RECEIVER_SPAN, emit_field_ptr, emit_handle};
     let kind_offset = -(crate::runtime_abi::GC_HEADER_SIZE as i64);
     let kind_mask = (0xFFu16 | (u16::from(crate::runtime_abi::GC_FLAG_FORWARDED) << 8)).to_string();
     let closure_kind = crate::runtime_abi::GC_TYPE_CLOSURE.to_string();
@@ -652,7 +652,7 @@ pub(crate) fn emit_method_site(
     lanes: &[crate::codegen::static_constfn::StaticMethodLane],
 ) -> String {
     use crate::expr::receiver_range::{
-        emit_field_ptr, emit_fused_receiver_test, emit_handle, RECEIVER_BIAS,
+        RECEIVER_BIAS, emit_field_ptr, emit_fused_receiver_test, emit_handle,
     };
     let probe_idx = ctx.new_block("msite.probe");
     let slow_idx = ctx.new_cold_block("msite.slow");
@@ -1224,6 +1224,7 @@ pub(crate) fn emit_method_site_lookup_unless(
     property: &str,
     recv_box: &str,
     method_id: &str,
+    lanes: &[crate::codegen::static_constfn::StaticMethodLane],
     skip: &str,
 ) -> SiteLookup {
     let lookup_idx = ctx.new_block("msite.lookup");
@@ -1233,7 +1234,7 @@ pub(crate) fn emit_method_site_lookup_unless(
     let skip_end = ctx.block().label.clone();
     ctx.block().cond_br(skip, &join_l, &lookup_l);
     ctx.current_block = lookup_idx;
-    let looked = emit_method_site_lookup(ctx, property, recv_box, method_id, &[]);
+    let looked = emit_method_site_lookup(ctx, property, recv_box, method_id, lanes);
     debug_assert!(looked.on_map.is_none(), "a guarded lookup has no Map arm");
     let looked_end = ctx.block().label.clone();
     ctx.block().br(&join_l);

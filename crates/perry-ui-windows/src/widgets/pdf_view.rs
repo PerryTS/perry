@@ -18,18 +18,18 @@ use std::os::windows::ffi::OsStrExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use windows::core::HSTRING;
 use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
 use windows::Storage::StorageFile;
 use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::InvalidateRect;
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::HSTRING;
 
-use super::{alloc_control_id, register_widget, WidgetKind};
+use super::{WidgetKind, alloc_control_id, register_widget};
 use perry_ffi::copy_string_from_raw as str_from_header;
 
 const PDF_SUBCLASS_ID: usize = 0x70_64_66_76; // "pdfv"

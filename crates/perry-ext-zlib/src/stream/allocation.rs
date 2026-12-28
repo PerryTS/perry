@@ -14,15 +14,16 @@
 //! panic=abort, the same outcome as its stock allocator's out-of-memory abort.
 //! State structs placed by [`Placed`] report `ErrorKind::OutOfMemory`.
 use brotli::enc::{
+    PDF, StaticCommand, ZopfliNode,
     cluster::HistogramPair,
     command::Command,
     entropy_encode::HuffmanTree,
     floatX,
     histogram::{ContextType, HistogramCommand, HistogramDistance, HistogramLiteral},
-    s16, v8, StaticCommand, ZopfliNode, PDF,
+    s16, v8,
 };
 use brotli::{Allocator, HuffmanCode, SliceWrapper, SliceWrapperMut};
-use perry_ffi::native_payload::buffer::{BufferOwner, CAllocHook, PayloadBuffer, ALIGN};
+use perry_ffi::native_payload::buffer::{ALIGN, BufferOwner, CAllocHook, PayloadBuffer};
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 

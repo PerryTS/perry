@@ -13,11 +13,11 @@ use super::ir::{self, Callee, JumpId, Machine, NativeModule, Scalar, Value};
 use super::library::Library;
 use super::number::{self, Kind, Range, Typed};
 use super::sum::Sums;
-use super::{is_memory_package, DeclaredVariables};
+use super::{DeclaredVariables, is_memory_package};
+use crate::ImportSpecifier;
 use crate::ir as hir;
 use crate::lower_bail;
 use crate::types::{FuncId, LocalId, Type};
-use crate::ImportSpecifier;
 
 /// The one position a node keeps, as a span an error can carry.
 pub(super) fn position(at: u32) -> Span {

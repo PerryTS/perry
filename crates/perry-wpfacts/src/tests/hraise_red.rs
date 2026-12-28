@@ -8,7 +8,7 @@
 //! `gl`/`a` to it (HandRaise). ECMA-262 13.5.1.2: `delete o[k]` removes the one own property
 //! ToPropertyKey(k) names; the realm's bindings (`Object`, ...) are non-enumerable (17), so no
 //! for-in key of the global object names them. Expected RED on base (1337a157ab): R1, R3.
-use crate::{compute, FactsConfig};
+use crate::{FactsConfig, compute};
 
 fn first_block(src: &str) -> String {
     let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
@@ -67,14 +67,18 @@ fn assert_no_stop(pre: &str) {
 /// RED on base: `delete g[k]`, k one of two String constants, neither `Object`.
 #[test]
 fn hraise_const_key_delete_on_global_keeps_object_binding() {
-    assert_no_stop("const g = globalThis as any;\nconst k = process.argv.length > 9 ? \"foo\" : \"bar\";\ndelete g[k];\n");
+    assert_no_stop(
+        "const g = globalThis as any;\nconst k = process.argv.length > 9 ? \"foo\" : \"bar\";\ndelete g[k];\n",
+    );
 }
 
 /// RED on base: three.js WebGLBindingStates shape, a map value that may be the global object
 /// (`for (w in s) delete s[w]`): only enumerable own keys of the enumerated objects.
 #[test]
 fn hraise_forin_key_delete_on_global_keeps_object_binding() {
-    assert_no_stop("const g = globalThis as any;\ng[\"window\"] = globalThis;\nconst maps: Record<string, any> = { a: { x: 1 }, b: g[\"window\"] };\nfor (const id in maps) { const s = maps[id]; for (const w in s) delete s[w]; }\n");
+    assert_no_stop(
+        "const g = globalThis as any;\ng[\"window\"] = globalThis;\nconst maps: Record<string, any> = { a: { x: 1 }, b: g[\"window\"] };\nfor (const id in maps) { const s = maps[id]; for (const w in s) delete s[w]; }\n",
+    );
 }
 
 /// Control (green on base): a named delete of another global.

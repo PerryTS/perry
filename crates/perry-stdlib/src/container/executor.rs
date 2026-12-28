@@ -21,9 +21,9 @@
 use std::future::Future;
 
 use crate::common::async_bridge::{
-    blocking_thread_stack_size, ensure_gc_scanner_registered, ensure_pump_registered,
-    pin_promise_for_native_resolution, queue_deferred_resolution, queue_promise_resolution,
-    resolution_owner, InflightGuard, ResolutionOwnerScope,
+    InflightGuard, ResolutionOwnerScope, blocking_thread_stack_size, ensure_gc_scanner_registered,
+    ensure_pump_registered, pin_promise_for_native_resolution, queue_deferred_resolution,
+    queue_promise_resolution, resolution_owner,
 };
 
 /// Reject `ptr` with `message`, building the string on the main thread.

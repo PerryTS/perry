@@ -9,7 +9,7 @@
 //! the module that created it marked active.
 
 use super::*;
-use std::ffi::{c_char, CString};
+use std::ffi::{CString, c_char};
 use std::path::Path;
 
 /// `NODE_API_DEFAULT_MODULE_API_VERSION`: what Node assumes for an addon that

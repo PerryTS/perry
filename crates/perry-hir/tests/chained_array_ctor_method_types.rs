@@ -10,7 +10,7 @@
 
 use perry_diagnostics::SourceCache;
 use perry_hir::types::Type;
-use perry_hir::{lower_module, Module, Stmt};
+use perry_hir::{Module, Stmt, lower_module};
 use perry_parser::parse_typescript_with_cache;
 
 fn lower_src(src: &str) -> Module {

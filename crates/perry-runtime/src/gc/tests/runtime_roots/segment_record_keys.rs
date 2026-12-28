@@ -16,7 +16,7 @@
 
 use super::*;
 use crate::array::ArrayHeader;
-use crate::intl::segmenter::{SegmentRecordShape, SEGMENT_RECORD_SHAPE_LIST};
+use crate::intl::segmenter::{SEGMENT_RECORD_SHAPE_LIST, SegmentRecordShape};
 
 /// Empties the cache on entry and exit and pins the GC triggers for the body,
 /// exactly as `IterResultKeysGuard` does.

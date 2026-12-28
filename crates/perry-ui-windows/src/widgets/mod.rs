@@ -43,16 +43,16 @@ pub mod webview;
 pub mod zstack;
 
 use crate::wide::{to_wide, window_text};
+use perry_ui::ControlSize;
 use perry_ui::color;
 use perry_ui::geisterhand::{self, Event, Widget};
-use perry_ui::ControlSize;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{
-    CreateFontW, CreateRoundRectRgn, CreateSolidBrush, GradientFill, InvalidateRect, SetWindowRgn,
-    GRADIENT_FILL_RECT_H, GRADIENT_FILL_RECT_V, GRADIENT_RECT, HBRUSH, HDC, TRIVERTEX,
+    CreateFontW, CreateRoundRectRgn, CreateSolidBrush, GRADIENT_FILL_RECT_H, GRADIENT_FILL_RECT_V,
+    GRADIENT_RECT, GradientFill, HBRUSH, HDC, InvalidateRect, SetWindowRgn, TRIVERTEX,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -1164,9 +1164,9 @@ unsafe fn paint_shadow_for_child(
     shadow: (f64, f64, f64, f64, f64, f64, f64),
 ) {
     use windows::Win32::Graphics::Gdi::{
-        AlphaBlend, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, ScreenToClient,
-        SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-        BLENDFUNCTION, DIB_RGB_COLORS, RGBQUAD,
+        AC_SRC_ALPHA, AC_SRC_OVER, AlphaBlend, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+        CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, RGBQUAD,
+        ScreenToClient, SelectObject,
     };
 
     let (r, g, b, a, blur, ox, oy) = shadow;
@@ -1312,11 +1312,7 @@ unsafe fn paint_shadow_for_child(
             let d = d2.sqrt();
 
             let alpha = if blur_px == 0 {
-                if d == 0.0 {
-                    alpha_base
-                } else {
-                    0.0
-                }
+                if d == 0.0 { alpha_base } else { 0.0 }
             } else {
                 let t = (d / blur_f).min(1.0);
                 let f = 1.0 - t;
@@ -1381,7 +1377,7 @@ pub fn set_opacity(handle: i64, opacity: f64) {
 /// call multiple times. Clamps the input to `[0, 1]`.
 fn apply_opacity(handle: i64, opacity: f64) {
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongW, SetLayeredWindowAttributes, SetWindowLongW, GWL_EXSTYLE, LWA_ALPHA,
+        GWL_EXSTYLE, GetWindowLongW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongW,
         WS_EX_LAYERED,
     };
     let Some(hwnd) = get_hwnd_safe(handle) else {
@@ -1425,7 +1421,7 @@ pub fn set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
     if let Ok(mut state) = BORDER_STATE.lock() {
         let color = (r, g, b, a);
         if let Some(slot) = state.iter_mut().find(|e| e.0 == handle) {
-            slot.1 .0 = Some(color);
+            slot.1.0 = Some(color);
         } else {
             state.push((handle, (Some(color), None)));
         }
@@ -1439,7 +1435,7 @@ pub fn set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
 pub fn set_border_width(handle: i64, width: f64) {
     if let Ok(mut state) = BORDER_STATE.lock() {
         if let Some(slot) = state.iter_mut().find(|e| e.0 == handle) {
-            slot.1 .1 = Some(width);
+            slot.1.1 = Some(width);
         } else {
             state.push((handle, (None, Some(width))));
         }
@@ -1550,8 +1546,8 @@ unsafe extern "system" fn border_subclass_proc(
     refdata: usize,
 ) -> LRESULT {
     use windows::Win32::Graphics::Gdi::{
-        CreatePen, DeleteObject, GetDC, GetStockObject, Rectangle, ReleaseDC, SelectObject,
-        NULL_BRUSH, PS_SOLID,
+        CreatePen, DeleteObject, GetDC, GetStockObject, NULL_BRUSH, PS_SOLID, Rectangle, ReleaseDC,
+        SelectObject,
     };
     use windows::Win32::UI::Shell::DefSubclassProc;
 

@@ -195,6 +195,34 @@ fn ignore_socket_errors(socket: &net::RootedSocket) {
     unsafe { perry_ffi::runtime_call(socket.value(), b"on", &args) };
 }
 
+unsafe extern "C" fn abort_request(
+    closure: *const perry_ffi::RawClosureHeader,
+    _: perry_ffi::JsThis,
+) -> f64 {
+    // SAFETY: `abort_on_close` made this closure with one capture slot.
+    let request = unsafe { perry_ffi::closure_capture_f64(closure, 0) };
+    crate::server::turnloop_serve::note_aborted_handle(super::server::object_handle(request));
+    f64::from_bits(JsValue::UNDEFINED.bits())
+}
+
+/// The connection's parser is done with `request`, whose body is incomplete:
+/// it ends with the socket.
+fn abort_on_close(socket: &net::RootedSocket, request: f64) {
+    let scope = TransientRootScope::enter();
+    let request = scope.root_nanbox(request);
+    let callback = scope.root_addr(perry_ffi::alloc_closure(
+        perry_ffi::js_function_info!(abort_request, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        1,
+    ) as i64);
+    // SAFETY: the closure has the capture slot, and is rooted.
+    unsafe { perry_ffi::set_closure_capture_f64(callback.get() as *mut _, 0, request.get()) };
+    let event = scope.root_nanbox(f64::from_bits(
+        JsValue::from_string_ptr(perry_ffi::alloc_string("close").as_raw()).bits(),
+    ));
+    let args = [event.get(), handle_to_pointer_f64(callback.get())];
+    unsafe { perry_ffi::runtime_call(socket.value(), b"on", &args) };
+}
+
 /// Emit every queued `'clientError'` of one server.
 pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
     use super::server::{exchanges, object, object_handle};
@@ -215,14 +243,20 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
         .flatten()
     {
         count += 1;
-        if let Some(slot) = error.exchange_slot {
-            error.socket = exchanges::take(owner.get(), slot).0;
-        }
         let scope = TransientRootScope::enter();
+        let mut request = scope.root_nanbox(f64::from_bits(JsValue::UNDEFINED.bits()));
+        if let Some(slot) = error.exchange_slot {
+            let saved = exchanges::take(owner.get(), slot);
+            error.socket = saved.0;
+            request = scope.root_nanbox(saved.1);
+        }
         let socket = net::RootedSocket::new(error.socket);
         let listeners = scope.root_addrs(&listeners);
+        if !JsValue::from_bits(request.get().to_bits()).is_undefined() {
+            abort_on_close(&socket, request.get());
+        }
+        let value = scope.root_nanbox(error_value(&error));
         let delivered = if typed {
-            let value = scope.root_nanbox(error_value(&error));
             ignore_socket_errors(&socket);
             let name = perry_ffi::alloc_string("clientError");
             let name = f64::from_bits(JsValue::from_string_ptr(name.as_raw()).bits());
@@ -230,7 +264,6 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
         } else if listeners.is_empty() {
             false
         } else {
-            let value = scope.root_nanbox(error_value(&error));
             ignore_socket_errors(&socket);
             for callback in &listeners {
                 net::call(
@@ -242,14 +275,11 @@ pub(crate) fn drain_client_errors(server_handle: i64) -> i32 {
             }
             true
         };
-        if !delivered && error.head_sent {
-            net::destroy(socket.value());
-        } else if !delivered
-            && socket
-                .write(default_response(&error.code), 0)
-                .is_some_and(|result| result.is_ok())
-        {
-            let _ = net::shutdown(socket.value(), 0);
+        if !delivered {
+            if !error.head_sent {
+                let _ = socket.write(default_response(&error.code), 0);
+            }
+            net::destroy_with(socket.value(), value.get());
         }
         // Nothing parses the peer's remaining bytes: discard them so its EOF
         // is seen and the socket can close.

@@ -10,7 +10,7 @@ use super::static_receiver::static_receiver_class;
 use super::url_search_params::build_url_search_params_method_call;
 use crate::ir::*;
 
-use super::super::{lower_expr, LoweringContext};
+use super::super::{LoweringContext, lower_expr};
 
 fn new_callee_name(ctx: &LoweringContext, new_expr: &ast::NewExpr) -> Option<String> {
     if crate::lower::constructs_written_global(ctx, new_expr) {

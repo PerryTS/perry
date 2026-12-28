@@ -245,7 +245,7 @@ pub(super) fn build_stream_object_with_write(
             set_field_with_stub(start + 3, on_once);
         }
         set_field_with_stub(start + 4, lifecycle); // pause
-                                                   // resume: real flowing-mode start on stdin, no-op on stdout/stderr.
+        // resume: real flowing-mode start on stdin, no-op on stdout/stderr.
         set_field_with_stub(
             start + 5,
             if is_stdin {
@@ -254,8 +254,8 @@ pub(super) fn build_stream_object_with_write(
                 on_once
             },
         ); // resume
-           // #9676: on stdin, `unref`/`ref` are a SYMMETRIC pair that only moves
-           // the event-loop hold; on stdout/stderr `unref` stays the shared no-op.
+        // #9676: on stdin, `unref`/`ref` are a SYMMETRIC pair that only moves
+        // the event-loop hold; on stdout/stderr `unref` stays the shared no-op.
         set_field_with_stub(
             start + 6,
             if is_stdin {

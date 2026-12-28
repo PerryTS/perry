@@ -8,7 +8,7 @@
 //! calls of element tokens (13.38M tokens). `PERRY_FACTS_SABOTAGE=freshroot`
 //! restores one site per token: the fold test goes red.
 
-use crate::model::{Model, TokKind, NO_CTX};
+use crate::model::{Model, NO_CTX, TokKind};
 
 const T_DOM: &str = include_str!("host_surface/t-dom.json");
 

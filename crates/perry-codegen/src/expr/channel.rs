@@ -1,11 +1,11 @@
 //! Channel-vector reduction detection + emission (extracted from `expr.rs`,
 //! issue #1098). Pure move — no logic changes.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_hir::Expr;
 
-use super::{can_lower_expr_as_i32, lower_expr, lower_expr_as_i32, FnCtx};
-use crate::types::{DOUBLE, I32, I64, I8, PTR};
+use super::{FnCtx, can_lower_expr_as_i32, lower_expr, lower_expr_as_i32};
+use crate::types::{DOUBLE, I8, I32, I64, PTR};
 
 /// Return the HIR enum variant name for an expression. Uses Debug
 /// formatting and extracts the leading identifier so we get the actual

@@ -25,11 +25,11 @@
 //! contract — it accepts a closed set precisely so a NEW emission form fails
 //! loudly here instead of diverging silently.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use inkwell::types::BasicTypeEnum;
 use inkwell::values::{BasicValueEnum, IntValue, VectorValue};
 
-use super::{basic_type, be, split_top_level, ty_and_val, FnReader};
+use super::{FnReader, basic_type, be, split_top_level, ty_and_val};
 
 impl<'ctx, 'm> FnReader<'ctx, 'm> {
     /// `insertelement <N x T> VEC, T ELEM, i32 IDX`

@@ -17,7 +17,7 @@ mod memory;
 mod number;
 mod sum;
 
-pub use body::{entries, lower_program, Entry, EntryType, FileError, SourceFile};
+pub use body::{Entry, EntryType, FileError, SourceFile, entries, lower_program};
 pub use interface::{call_native_object, native_module};
 pub use library::Library;
 

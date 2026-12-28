@@ -10,9 +10,9 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use crate::async_context::{capture_context, scan_snapshot_roots_mut, AsyncContextSnapshot};
+use crate::async_context::{AsyncContextSnapshot, capture_context, scan_snapshot_roots_mut};
 
-use super::{set_promise_context_snapshot, Promise};
+use super::{Promise, set_promise_context_snapshot};
 
 const STATE_PENDING: u8 = 0;
 const STATE_QUEUED: u8 = 1;
@@ -771,11 +771,7 @@ pub extern "C" fn js_native_async_has_active() -> i32 {
             .chain(registry.pending.iter())
             .any(|&token_ptr| token_belongs_to_test_thread(token_ptr, thread_id))
     };
-    if has_active {
-        1
-    } else {
-        0
-    }
+    if has_active { 1 } else { 0 }
 }
 
 /// Mutable GC scanner for live native async token slots.

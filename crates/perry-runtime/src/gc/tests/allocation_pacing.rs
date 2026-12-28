@@ -423,7 +423,10 @@ fn a_mid_task_full_does_not_erase_the_later_dead_buffer_opportunity() {
         js_shadow_slot_set(slot, 0);
     }
     let old_before = crate::arena::old_gen_in_use_bytes();
-    assert!(due(old_before, true), "a mid-task trace found these buffers live; their later boundary still needs an opportunity");
+    assert!(
+        due(old_before, true),
+        "a mid-task trace found these buffers live; their later boundary still needs an opportunity"
+    );
     let _boundary = allocation_pacing::BurstBoundaryGuard::enter();
     burst_boundary();
     assert!(gc_safepoint_moving_minor());

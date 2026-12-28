@@ -86,7 +86,7 @@ pub(super) unsafe fn view_class(view_bits: u64) -> Option<(ViewClass, usize)> {
                 perry_runtime::typedarray_hook_slots::elem_size_for_kind(kind).max(1),
             )
         } else if perry_runtime::buffer::is_registered_buffer(addr) {
-            use perry_runtime::buffer::{bytes::Brand, BufferBrand};
+            use perry_runtime::buffer::{BufferBrand, bytes::Brand};
             let brand = match perry_runtime::buffer::buffer_brand(addr) {
                 Some(BufferBrand::Uint8Array) => Brand::Uint8Array,
                 Some(BufferBrand::NodeBuffer) => Brand::Buffer,
@@ -158,11 +158,7 @@ unsafe fn alloc_view_of_kind(class: ViewClass, elem_size: usize, bytes: &[u8]) -
 fn fill_target(extent: ByobExtent, queued: usize, elem_size: usize) -> usize {
     let most = extent.filled + queued.min(extent.len - extent.filled);
     let whole = most - most % elem_size;
-    if whole > 0 {
-        whole
-    } else {
-        most
-    }
+    if whole > 0 { whole } else { most }
 }
 
 /// ReadableByteStreamControllerFillPullIntoDescriptorFromQueue: move queued
@@ -269,7 +265,7 @@ pub unsafe extern "C" fn js_reader_read_with_view(reader_handle: f64, view: f64)
             return reject(
                 "Invalid state: The reader is not attached to a stream",
                 "ERR_INVALID_STATE",
-            )
+            );
         }
         None => return reject("Invalid reader", "ERR_INVALID_THIS"),
     };
@@ -410,11 +406,7 @@ pub(super) unsafe fn park_auto_allocated(stream_id: usize) {
             && s.state == ReadableState::Readable
             && s.chunks_empty()
             && s.byob_pending_is_empty();
-        if wanted {
-            s.auto_allocate
-        } else {
-            0.0
-        }
+        if wanted { s.auto_allocate } else { 0.0 }
     });
     let Some(size) = size.filter(|size| *size > 0.0) else {
         return;

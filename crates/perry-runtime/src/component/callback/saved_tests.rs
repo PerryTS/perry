@@ -77,14 +77,18 @@ fn check_saved(observed: bool) {
         before,
         "saved context must actually move between polls"
     );
-    assert!(JSValue::from_bits(
-        crate::weakref::js_weakref_deref(weak_promise.get_nanbox_f64()).to_bits()
-    )
-    .is_undefined());
-    assert!(!JSValue::from_bits(
-        crate::weakref::js_weakref_deref(weak_store.get_nanbox_f64()).to_bits()
-    )
-    .is_undefined());
+    assert!(
+        JSValue::from_bits(
+            crate::weakref::js_weakref_deref(weak_promise.get_nanbox_f64()).to_bits()
+        )
+        .is_undefined()
+    );
+    assert!(
+        !JSValue::from_bits(
+            crate::weakref::js_weakref_deref(weak_store.get_nanbox_f64()).to_bits()
+        )
+        .is_undefined()
+    );
     assert_eq!(
         crate::async_hooks::resource_state::get(original_id).is_some(),
         observed

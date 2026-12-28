@@ -374,7 +374,7 @@ pub(super) fn emit(route: u8, mut event: NetCompletion, pin: Option<&Pin>) {
             return;
         }
     }
-    event.id = pin.0 .0 as i64;
+    event.id = pin.0.0 as i64;
     event = event.linked();
     let parts = parts(id);
     if event.kind == sink::NET_CLOSED {
@@ -399,7 +399,7 @@ pub(super) fn accepted(_route: u8, id: i64, handle: Handle, pin: &Pin) {
     let route = core.route;
     let mut slot = AcceptSlot(Some(handle));
     let event =
-        NetCompletion::accept(pin.0 .0 as i64, &mut slot as *mut AcceptSlot as i64, None).linked();
+        NetCompletion::accept(pin.0.0 as i64, &mut slot as *mut AcceptSlot as i64, None).linked();
     sink::emit(route, event); // An unclaimed Handle is closed by Drop.
 }
 pub(super) unsafe fn accepted_addr(slot: i64, peer: bool) -> Option<SocketAddr> {

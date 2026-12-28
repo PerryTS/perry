@@ -417,7 +417,7 @@ fn parse_header_value(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_header_value, FieldMap, FieldMapError};
+    use super::{FieldMap, FieldMapError, parse_header_value};
     use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 
     #[test]

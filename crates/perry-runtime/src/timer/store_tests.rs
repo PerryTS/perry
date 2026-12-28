@@ -83,12 +83,16 @@ fn cancel_removes_immediately_and_keeps_the_heap_ordered() {
         for (id, delay) in [(1, 1), (2, 2), (3, 3), (4, 4), (5, 5)] {
             timers.insert_timer(entry_at(id, Class::Timeout, base, delay));
         }
-        assert!(timers
-            .remove_by_id(3, |class| class == Class::Timeout)
-            .is_some());
-        assert!(timers
-            .remove_by_id(1, |class| class == Class::Timeout)
-            .is_some());
+        assert!(
+            timers
+                .remove_by_id(3, |class| class == Class::Timeout)
+                .is_some()
+        );
+        assert!(
+            timers
+                .remove_by_id(1, |class| class == Class::Timeout)
+                .is_some()
+        );
         assert!(
             timers
                 .remove_by_id(3, |class| class == Class::Timeout)
@@ -115,18 +119,26 @@ fn cancel_respects_the_class_filter() {
     with_current(|timers| {
         timers.insert_timer(entry_at(1, Class::Timeout, base, 1));
         timers.insert_check(entry_at(2, Class::Immediate, base, 0));
-        assert!(timers
-            .remove_by_id(1, |class| class == Class::Immediate)
-            .is_none());
-        assert!(timers
-            .remove_by_id(2, |class| matches!(class, Class::Timeout | Class::Interval))
-            .is_none());
-        assert!(timers
-            .remove_by_id(1, |class| class == Class::Timeout)
-            .is_some());
-        assert!(timers
-            .remove_by_id(2, |class| class == Class::Immediate)
-            .is_some());
+        assert!(
+            timers
+                .remove_by_id(1, |class| class == Class::Immediate)
+                .is_none()
+        );
+        assert!(
+            timers
+                .remove_by_id(2, |class| matches!(class, Class::Timeout | Class::Interval))
+                .is_none()
+        );
+        assert!(
+            timers
+                .remove_by_id(1, |class| class == Class::Timeout)
+                .is_some()
+        );
+        assert!(
+            timers
+                .remove_by_id(2, |class| class == Class::Immediate)
+                .is_some()
+        );
     });
 }
 
@@ -211,9 +223,11 @@ fn check_queue_is_fifo_with_a_snapshot_boundary() {
         let horizon = timers.seq_horizon();
         timers.insert_check(entry_at(4, Class::Immediate, base, 0));
 
-        assert!(timers
-            .remove_by_id(2, |class| class == Class::Immediate)
-            .is_some());
+        assert!(
+            timers
+                .remove_by_id(2, |class| class == Class::Immediate)
+                .is_some()
+        );
         assert_eq!(timers.pop_check(horizon).map(|e| e.id), Some(1));
         assert_eq!(
             timers.pop_check(horizon).map(|e| e.id),
@@ -255,9 +269,11 @@ fn interval_rearms_from_the_phase_clock_read() {
             "a re-armed interval can never fire twice in one phase"
         );
         // And it keeps its id, so a later clearInterval still finds it.
-        assert!(timers
-            .remove_by_id(1, |class| class == Class::Interval)
-            .is_some());
+        assert!(
+            timers
+                .remove_by_id(1, |class| class == Class::Interval)
+                .is_some()
+        );
     });
 }
 
@@ -341,16 +357,20 @@ fn poll_queue_cancels_and_stays_out_of_the_heap() {
             timers.insert_pending(entry_at(id, Class::Pending, base, 0));
         }
         timers.promote_pending();
-        assert!(timers
-            .remove_by_id(2, |class| class == Class::Pending)
-            .is_some());
+        assert!(
+            timers
+                .remove_by_id(2, |class| class == Class::Pending)
+                .is_some()
+        );
         assert_eq!(timers.pop_poll().map(|e| e.id), Some(1));
         assert_eq!(timers.pop_poll().map(|e| e.id), Some(3));
         assert!(timers.pop_poll().is_none());
         assert_eq!(timers.refed_timers(), 0, "nothing reached the timers heap");
-        assert!(timers
-            .pop_due(base + Duration::from_secs(1), u64::MAX)
-            .is_none());
+        assert!(
+            timers
+                .pop_due(base + Duration::from_secs(1), u64::MAX)
+                .is_none()
+        );
     });
 }
 
@@ -554,9 +574,11 @@ fn stale_check_placeholder_does_not_steal_a_reused_slab_slot() {
     let base = Instant::now();
     with_current(|timers| {
         let immediate = timers.insert_check(entry_at(1, Class::Immediate, base, 0));
-        assert!(timers
-            .remove_by_id(1, |class| class == Class::Immediate)
-            .is_some());
+        assert!(
+            timers
+                .remove_by_id(1, |class| class == Class::Immediate)
+                .is_some()
+        );
 
         let reused = timers.insert_timer(entry_at(2, Class::Timeout, base, 10));
         assert_eq!(
@@ -585,9 +607,11 @@ fn stale_poll_placeholder_does_not_steal_a_reused_slab_slot() {
     with_current(|timers| {
         let pending = timers.insert_pending(entry_at(1, Class::Pending, base, 0));
         timers.promote_pending();
-        assert!(timers
-            .remove_by_id(1, |class| class == Class::Pending)
-            .is_some());
+        assert!(
+            timers
+                .remove_by_id(1, |class| class == Class::Pending)
+                .is_some()
+        );
 
         let reused = timers.insert_timer(entry_at(2, Class::Timeout, base, 10));
         assert_eq!(

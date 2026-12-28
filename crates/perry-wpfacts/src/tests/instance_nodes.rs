@@ -5,8 +5,8 @@
 //! R-OBS-BIRTH off, the shared node holding the template token alone.
 
 use super::*;
-use crate::bindings::Rep;
 use crate::FactsConfig;
+use crate::bindings::Rep;
 
 /// The facts of the top-level `let` named `local` of function `func`.
 fn local(pf: &ProgramFacts, src: &str, func: &str, local: &str) -> crate::bindings::BindingFacts {
@@ -286,8 +286,6 @@ fn dynamic_new_registers_the_property_read_as_a_binding() {
     let (g, _, _) = crate::generate(
         &[("t.ts", &hir)],
         &FactsConfig::default(),
-        None,
-        None,
         None,
         crate::Hold::Midway,
         std::time::Instant::now(),

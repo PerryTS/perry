@@ -5,7 +5,7 @@
 //! cross runtime then failed the link with
 //! `undefined symbol: _perry_macos_bundle_chdir`.
 
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::{Module, ModuleInitKind};
 
 fn entry_opts(target: Option<&str>) -> CompileOptions {

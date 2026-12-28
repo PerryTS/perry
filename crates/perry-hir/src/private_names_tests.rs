@@ -103,3 +103,22 @@ fn a_computed_key_is_an_entry_before_the_fields_after_it() {
     assert!(unlisted_entry_precedes(fields.clone(), field("b")));
     assert!(unlisted_entry_precedes(fields.clone(), field("c")));
 }
+
+/// The object an upstream chain gives replaces the receiver inside the brand
+/// check, not the check.
+#[test]
+fn a_private_call_after_an_optional_chain_keeps_its_brand_check() {
+    for call in [
+        "b?.a.#m(3)",
+        "b?.a?.#m(3)",
+        "b?.a.#m?.(3)",
+        "b?.a.#m(...[3])",
+    ] {
+        let source = format!(
+            "class A {{ #m(x) {{ return x; }} static t(b) {{ return {call}; }} }} A.t(null);"
+        );
+        let module = lower_src(&source);
+        let body = format!("{:?}", module.classes[0].static_methods);
+        assert!(body.contains("PrivateGuard"), "{call}: {body}");
+    }
+}

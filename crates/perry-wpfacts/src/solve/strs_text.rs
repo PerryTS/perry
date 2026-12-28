@@ -1,7 +1,7 @@
 //! Rule R-HTML-WRAP: the Strings CreateHTML (ECMA-262 B.2.2.2.1),
 //! `normalize` (22.1.3.15) and TrimString (22.1.3.32.1) give for the String
 //! entries of a primitive receiver.
-use super::strs::{str_white_space, PLUS_PREFIXES_K};
+use super::strs::{PLUS_PREFIXES_K, str_white_space};
 use crate::model::*;
 
 impl Model {
@@ -31,7 +31,7 @@ impl Model {
     /// text starts with its tag (up to the attribute value), any other
     /// result is any String.
     pub(crate) fn html_open_strs(&mut self, op: TextOp) -> StrSet {
-        let Some((tag, attr)) = self.html_tag(op).filter(|_| !self.finite_fallback) else {
+        let Some((tag, attr)) = self.html_tag(op) else {
             return STRS_ALL;
         };
         let p = self.prefix_atom(&html_open(tag, attr));
@@ -51,9 +51,7 @@ impl Model {
         // Entries (`None`: any String).
         let known = x.strs >= STRS_SET0;
         let entries = known.then(|| self.str_atoms(x.strs).to_vec());
-        let set = if self.finite_fallback {
-            STRS_ALL
-        } else if let Some((tag, attr)) = self.html_tag(op) {
+        let set = if let Some((tag, attr)) = self.html_tag(op) {
             match self.html_strs(entries, arg, tag, attr) {
                 Some(s) => s,
                 None => return,

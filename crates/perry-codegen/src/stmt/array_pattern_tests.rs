@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, FactsArrRep, FactsElemRep, FactsRep, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::{Expr, Module, Stmt};
 
 /// IR of `src`, in a program that can (`closes`) or cannot give the array

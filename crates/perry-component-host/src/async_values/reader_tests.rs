@@ -5,16 +5,16 @@ use perry_wit::{Type, World};
 use std::{
     collections::BTreeMap,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
 };
 use wasmtime::{
+    Config, Engine, Store,
     component::{
         Component, Func, FutureAny, FutureReader, Instance, Linker, Resource, ResourceType,
         StreamAny, StreamReader, Val,
     },
-    Config, Engine, Store,
 };
 
 pub(super) type Signals = Arc<Mutex<BTreeMap<u32, oneshot::Sender<()>>>>;
@@ -230,13 +230,15 @@ fn compound_future_reads_keep_wide_alignment_and_reuse_nested_allocations() {
                 Val::Tuple(vec![Val::U8(5), Val::String("深い".into())])
             ])
         );
-        assert!(signals
-            .lock()
-            .unwrap()
-            .remove(&id)
-            .unwrap()
-            .send(())
-            .is_err());
+        assert!(
+            signals
+                .lock()
+                .unwrap()
+                .remove(&id)
+                .unwrap()
+                .send(())
+                .is_err()
+        );
         let current = invoke(&mut store, pages, &[]);
         if id == 2 {
             plateau = Some(current.clone());
@@ -271,13 +273,15 @@ fn stream_reads_preserve_partial_final_chunks_and_canonical_continuations() {
         };
         assert_eq!(field(&packet, "count"), &Val::U32(chunk.len() as u32));
         all.extend(chunk.iter().cloned());
-        assert!(signals
-            .lock()
-            .unwrap()
-            .remove(&id)
-            .unwrap()
-            .send(())
-            .is_err());
+        assert!(
+            signals
+                .lock()
+                .unwrap()
+                .remove(&id)
+                .unwrap()
+                .send(())
+                .is_err()
+        );
         match field(&packet, "reader") {
             Val::Option(Some(reader)) => {
                 assert_eq!(field(&packet, "status"), &Val::U32(0));
@@ -352,13 +356,15 @@ fn generic_future_payload_transfers_the_original_host_resource_exactly_once() {
     block_on(resource.resource_drop_async(&mut store)).unwrap();
     assert!(block_on(resource.resource_drop_async(&mut store)).is_err());
     assert_eq!(drops.load(Ordering::SeqCst), 1);
-    assert!(signals
-        .lock()
-        .unwrap()
-        .remove(&1)
-        .unwrap()
-        .send(())
-        .is_err());
+    assert!(
+        signals
+            .lock()
+            .unwrap()
+            .remove(&1)
+            .unwrap()
+            .send(())
+            .is_err()
+    );
 }
 
 #[test]
@@ -431,13 +437,15 @@ fn generated_helpers_cancel_one_of_two_reads_and_keep_the_other_frame_alive() {
     );
     assert_eq!(drops.load(Ordering::SeqCst), 2);
     assert!(sends.pop().unwrap().send(1).is_err());
-    assert!(signals
-        .lock()
-        .unwrap()
-        .remove(&2)
-        .unwrap()
-        .send(())
-        .is_err());
+    assert!(
+        signals
+            .lock()
+            .unwrap()
+            .remove(&2)
+            .unwrap()
+            .send(())
+            .is_err()
+    );
     let future = FutureReader::new(&mut store, async { Ok::<_, wasmtime::Error>(42u64) }).unwrap();
     let future = FutureAny::try_from_future_reader(&mut store, future).unwrap();
     let packet = invoke(
@@ -446,13 +454,15 @@ fn generated_helpers_cancel_one_of_two_reads_and_keep_the_other_frame_alive() {
         &[Val::Future(future), Val::U32(1), Val::U32(3)],
     );
     assert_eq!(field(&packet, "values"), &Val::List(vec![Val::U64(42)]));
-    assert!(signals
-        .lock()
-        .unwrap()
-        .remove(&3)
-        .unwrap()
-        .send(())
-        .is_err());
+    assert!(
+        signals
+            .lock()
+            .unwrap()
+            .remove(&3)
+            .unwrap()
+            .send(())
+            .is_err()
+    );
 }
 
 #[test]
@@ -475,13 +485,15 @@ fn absent_stream_payloads_keep_their_element_counts() {
     assert_eq!(field(&packet, "status"), &Val::U32(1));
     assert_eq!(field(&packet, "reader"), &Val::Option(None));
     assert_eq!(field(&packet, "values"), &Val::List(vec![]));
-    assert!(signals
-        .lock()
-        .unwrap()
-        .remove(&1)
-        .unwrap()
-        .send(())
-        .is_err());
+    assert!(
+        signals
+            .lock()
+            .unwrap()
+            .remove(&1)
+            .unwrap()
+            .send(())
+            .is_err()
+    );
 }
 
 #[test]
@@ -523,8 +535,8 @@ fn cancellation_preserves_partial_owned_payloads_for_native_disposal() {
         task::{Context, Poll},
     };
     use wasmtime::{
-        component::{Destination, StreamProducer, StreamResult},
         StoreContextMut,
+        component::{Destination, StreamProducer, StreamResult},
     };
     struct Item;
     struct Producer(Option<Resource<Item>>);
@@ -669,13 +681,15 @@ fn nested_future_payloads_survive_outer_canonical_memory_cleanup() {
         &Val::List(vec![Val::U64(0xFEDC_BA98_7654_3210)])
     );
     for id in [1, 2] {
-        assert!(signals
-            .lock()
-            .unwrap()
-            .remove(&id)
-            .unwrap()
-            .send(())
-            .is_err());
+        assert!(
+            signals
+                .lock()
+                .unwrap()
+                .remove(&id)
+                .unwrap()
+                .send(())
+                .is_err()
+        );
     }
 }
 
@@ -765,13 +779,15 @@ fn canonical_disposal_consumes_nested_owned_handles_and_recycles_payload_storage
         .unwrap();
         assert_eq!(drops.load(Ordering::SeqCst), 2 * id as usize);
         assert_eq!(future_drops.load(Ordering::SeqCst), id as usize);
-        assert!(signals
-            .lock()
-            .unwrap()
-            .remove(&id)
-            .unwrap()
-            .send(())
-            .is_err());
+        assert!(
+            signals
+                .lock()
+                .unwrap()
+                .remove(&id)
+                .unwrap()
+                .send(())
+                .is_err()
+        );
         let current = invoke(&mut store, pages, &[]);
         if let Some(previous) = &previous {
             assert_eq!(&current, previous);

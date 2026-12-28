@@ -1,12 +1,12 @@
 //! Assign copy identities after LLVM has inlined, cloned and removed code.
 //! Metadata operands remain image constants, including when LLVM joined
 //! failure paths with a phi or select. Nothing here runs outside check mode.
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use inkwell::module::Module;
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
 use llvm_sys::{LLVMLinkage, LLVMOpcode};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub(super) struct Inventory {
     origins: Vec<(String, u64)>,
@@ -260,11 +260,11 @@ impl Copy<'_> {
 mod tests {
     use super::*;
     use inkwell::{
+        OptimizationLevel,
         context::Context,
         memory_buffer::MemoryBuffer,
         passes::PassBuilderOptions,
         targets::{CodeModel, RelocMode, Target, TargetTriple},
-        OptimizationLevel,
     };
     use std::collections::BTreeSet;
 

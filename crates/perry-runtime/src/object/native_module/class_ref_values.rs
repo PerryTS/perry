@@ -262,7 +262,7 @@ pub(crate) fn class_prototype_method_value_at(
 /// has one kind (`proto_member_has_no_string_key` decides it, as the store
 /// below does).
 fn class_kept_method_value(class_id: u32, name: &[u8], known: Option<u32>) -> Option<u64> {
-    use crate::object::class_registry::{class_declaration_value_known, ClassDeclarationValueKind};
+    use crate::object::class_registry::{ClassDeclarationValueKind, class_declaration_value_known};
     let kind =
         if crate::object::class_registry::proto_member_has_no_string_key_bytes(class_id, name) {
             ClassDeclarationValueKind::NonPropertyMethod

@@ -16,7 +16,7 @@ use super::*;
 use super::helpers::backend_disabled_msg;
 
 use super::dev_session::{self, KeptWalks};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use perry_parser::reads;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -69,9 +69,10 @@ mod realm_reach;
 mod session_knobs;
 mod static_shapes;
 use explicit_target::{
-    validate_explicit_target, ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES,
-    WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES,
+    ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES, WATCHOS_WIDGET_TARGET_NAMES,
+    WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES, validate_explicit_target,
 };
+pub(crate) use export_tables::KeptTables;
 pub(crate) use link_stage::AtomCensuses;
 pub(crate) use static_shapes::BirthsPass;
 
@@ -168,7 +169,7 @@ fn compile_target(
     format: OutputFormat,
     use_color: bool,
     verbose: u8,
-    web_ui: Option<&mut bool>,
+    web_host: Option<&mut explicit_target::WebHost>,
 ) -> Result<CompileResult> {
     let started = std::time::SystemTime::now();
     if let Some(walks) = walks.as_deref_mut() {
@@ -289,7 +290,12 @@ fn compile_target(
     module_tdz::apply(&mut ctx);
     class_tdz::apply(&mut ctx);
 
-    if let Some(result) = tiny_program::try_compile(&args, &ctx, format, verbose)? {
+    if let Some(result) =
+        tiny_program::try_compile(&args, &ctx, web_host.is_some(), format, verbose)?
+    {
+        if let Some(host) = web_host {
+            *host = explicit_target::WebHost::Tiny;
+        }
         return Ok(result);
     }
 
@@ -420,21 +426,26 @@ fn compile_target(
         class_canonical_path,
         exported_var_names,
         exported_append_names,
-        exported_func_param_counts,
-        exported_func_has_rest,
-        exported_func_synthetic_arguments,
-        exported_func_rest_and_arguments,
-        exported_func_receivers,
-        exported_func_return_types,
         exported_return_shapes,
-        all_module_exports,
-        all_module_export_origin_names,
+        tables: export_tables,
     } = export_tables::build(
         &ctx,
         &ctx.native_modules,
         &mut exported_object_literals,
         object_literal_writes,
     )?;
+
+    let export_tables::Tables {
+        classes: _,
+        exported_func_param_counts,
+        exported_func_has_rest,
+        exported_func_synthetic_arguments,
+        exported_func_rest_and_arguments,
+        exported_func_receivers,
+        exported_func_return_types,
+        all_module_exports,
+        all_module_export_origin_names,
+    } = &*export_tables;
 
     let target = args.target.clone();
 
@@ -563,7 +574,7 @@ fn compile_target(
         &ctx,
         &args,
         &entry_path,
-        &all_module_exports,
+        all_module_exports,
         program_has_worker,
     );
     // A program that can register a loader hook, or resolve a builtin by a
@@ -757,8 +768,8 @@ fn compile_target(
     // pass releases each module's metadata before visiting the next module;
     // the second pass prepares owned options before releasing the HIR graph.
     let module_options_env = module_options::ModuleOptionsEnv {
-        all_module_export_origin_names: &all_module_export_origin_names,
-        all_module_exports: &all_module_exports,
+        all_module_export_origin_names,
+        all_module_exports,
         all_type_aliases: &all_type_aliases,
         args: &args,
         bundled_extensions: &bundled_extensions,
@@ -777,12 +788,12 @@ fn compile_target(
         entry_path: &entry_path,
         exported_classes: &exported_classes,
         exported_enums: &exported_enums,
-        exported_func_has_rest: &exported_func_has_rest,
-        exported_func_param_counts: &exported_func_param_counts,
-        exported_func_return_types: &exported_func_return_types,
-        exported_func_synthetic_arguments: &exported_func_synthetic_arguments,
-        exported_func_rest_and_arguments: &exported_func_rest_and_arguments,
-        exported_func_receivers: &exported_func_receivers,
+        exported_func_has_rest,
+        exported_func_param_counts,
+        exported_func_return_types,
+        exported_func_synthetic_arguments,
+        exported_func_rest_and_arguments,
+        exported_func_receivers,
         exported_object_literals: &exported_object_literals,
         exported_return_shapes: &exported_return_shapes,
         exported_var_names: &exported_var_names,
@@ -1082,6 +1093,12 @@ fn compile_target(
         &slice_shape_ids,
         &compile_module_job,
     );
+    if let Some(kept) = &ctx.pass_results {
+        let entries = &kept.cache_entries;
+        entries.finish("cache entries", |path| {
+            ctx.native_modules.contains_key(path)
+        });
+    }
     if let Some(report) = &mut source_need {
         report.capture(&ctx, &codegen_modules, &compile_results);
     }
@@ -1119,8 +1136,8 @@ fn compile_target(
         obj_paths.push(path);
     }
 
-    if let Some(ui) = web_ui {
-        *ui = ctx.needs_ui;
+    if let Some(host) = web_host.filter(|_| ctx.needs_ui) {
+        *host = explicit_target::WebHost::Dom;
     }
     link_stage::finish(link_stage::LinkInputs {
         args,

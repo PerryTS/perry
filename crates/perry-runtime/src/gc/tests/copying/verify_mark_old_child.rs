@@ -5,8 +5,8 @@
 use super::*;
 use crate::gc::copying::copied_minor_reclaims;
 use crate::gc::verify::{
-    verify_marked_object_child_marks, verify_marked_object_child_marks_reclaimed_by,
-    MarkInvariantVerifyStats,
+    MarkInvariantVerifyStats, verify_marked_object_child_marks,
+    verify_marked_object_child_marks_reclaimed_by,
 };
 
 #[test]

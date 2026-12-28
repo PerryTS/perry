@@ -1,6 +1,6 @@
 //! `RUNTIME_ENTRIES` classifies exactly the runtime entries that `perry-ffi`
 //! declares.
-use perry_api_manifest::{runtime_reach, RUNTIME_ENTRIES};
+use perry_api_manifest::{RUNTIME_ENTRIES, runtime_reach};
 use std::collections::BTreeSet;
 
 fn declared() -> BTreeSet<String> {

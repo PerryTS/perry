@@ -16,7 +16,7 @@
 //!   `%TypedArray%`, and none of them nor the prototypes carries a
 //!   reflective mark (`setPrototypeOf`, `defineProperty`, `__proto__`);
 //! - S3: the `constructor` and `@@species` loads `species()` builds hold
-//!   only intrinsic typed-array constructors (no ⊤, marker, Proxy, program
+//!   only intrinsic typed-array constructors (no ⊤, Proxy, program
 //!   class or function: a subclass instance's constructor is its class).
 //!
 //! S1 and S2 are needed beside S3: the model's `constructor` read gives
@@ -32,7 +32,7 @@
 //! `PERRY_FACTS_SABOTAGE=sliceowner` skips S1-S3 and the receiver checks and
 //! drops the species construct (its result tokens). The dump prints
 //! `# ta_slice tm= kind=` or `refused=<why>`.
-use crate::model::{Atom, BuiltinNs, Model, NodeId, TmplId, Tok, TokKind, TOP};
+use crate::model::{Atom, BuiltinNs, Model, NodeId, TOP, TmplId, Tok, TokKind};
 use std::collections::HashMap;
 
 /// The typed-array kinds by constructor name.
@@ -69,10 +69,7 @@ pub struct SliceGuards {
 }
 
 pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_TA_SLICE_OWNER").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_TA_SLICE_OWNER")
 }
 
 fn guards(m: &mut Model) {
@@ -213,11 +210,10 @@ fn intrinsic_ctors(m: &Model, n: NodeId) -> bool {
     let node = &m.nodes[n as usize];
     !node.pts.contains_tok(TOP)
         && node.pts.to_sorted().into_iter().all(|t| {
-            !m.is_marker(t)
-                && matches!(
-                    m.toks[t as usize],
-                    TokKind::Builtin(BuiltinNs::TypedArrayKind(_))
-                )
+            matches!(
+                m.toks[t as usize],
+                TokKind::Builtin(BuiltinNs::TypedArrayKind(_))
+            )
         })
 }
 
@@ -255,7 +251,7 @@ pub(crate) fn kinds(
     order.sort_unstable();
     let diag = std::env::var("PERRY_TA_SLICE_DIAG").as_deref() == Ok("1");
     // What a site's own receivers decide: S3, and each receiver token
-    // (not ⊤, a marker, escaped, or with an own `constructor`).
+    // (not ⊤, escaped, or with an own `constructor`).
     for &tm in &order {
         let s = &m.ta_slices[&tm];
         let local = (|| -> Result<(), &'static str> {
@@ -266,7 +262,7 @@ pub(crate) fn kinds(
                 }
             }
             for &t in &s.recvs {
-                if t == TOP || m.is_marker(t) {
+                if t == TOP {
                     return Err("recv:top");
                 }
                 let TokKind::Obj(rtm, _) = m.toks[t as usize] else {

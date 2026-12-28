@@ -1,5 +1,5 @@
 //! The one-pass propagation against a plain per-item search.
-use super::{merge_into, Graph};
+use super::{Graph, merge_into};
 use std::collections::{BTreeSet, VecDeque};
 
 /// Deterministic pseudo-random graphs with cycles, self-loops and isolated

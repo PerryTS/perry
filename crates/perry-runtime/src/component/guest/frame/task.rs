@@ -79,11 +79,7 @@ pub unsafe extern "C" fn perry_component_frame_task_call(
 pub unsafe extern "C" fn perry_component_frame_task_checkpoint(pointer: *mut c_void) -> i32 {
     let owner = frame(pointer);
     let count = owner.task_guard(|_| crate::promise::microtasks::guest_task_checkpoint());
-    if owner.is_failed() {
-        -1
-    } else {
-        count
-    }
+    if owner.is_failed() { -1 } else { count }
 }
 
 /// Consume a native wake hint and check runnable work: 1 ready, 0 no work,
@@ -109,11 +105,7 @@ pub unsafe extern "C" fn perry_component_frame_task_ready(pointer: *mut c_void) 
         );
         i32::from(hint || queued)
     });
-    if owner.is_failed() {
-        -1
-    } else {
-        ready
-    }
+    if owner.is_failed() { -1 } else { ready }
 }
 
 /// Stop this task's queued JS jobs before canonical child cancellation. This
@@ -134,11 +126,7 @@ pub unsafe extern "C" fn perry_component_frame_task_cancel(pointer: *mut c_void)
         task.domain.cancel();
         crate::promise::discard_cancelled_guest_jobs();
     });
-    if owner.is_failed() {
-        -1
-    } else {
-        0
-    }
+    if owner.is_failed() { -1 } else { 0 }
 }
 
 /// Execute a finite C completion callback under this task's saved context.
@@ -159,11 +147,7 @@ pub unsafe extern "C" fn perry_component_frame_task_resume(
         let callback = callback.unwrap_or_else(|| fail("Missing component task callback"));
         callback(data);
     });
-    if owner.is_failed() {
-        -1
-    } else {
-        0
-    }
+    if owner.is_failed() { -1 } else { 0 }
 }
 
 #[cfg(test)]

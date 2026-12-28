@@ -14,7 +14,7 @@
 
 use crate::strings::StringPool;
 
-use super::spec_function_length;
+use perry_hir::expected_argument_count;
 
 /// The LLVM type of one runtime `ClassMemberDecl`.
 const MEMBER_TYPE: &str = "{ ptr, ptr, ptr, i32, i32, i32, i8, i8, i16 }";
@@ -34,34 +34,13 @@ const FLAG_READS_CAPTURES: u8 = perry_abi::layouts::CLASS_MEMBER_READS_CAPTURES;
 /// init emits none of those registrations (`string_pool`).
 const DECL_RECORD: u32 = 64;
 
-/// The class `.length`: the constructor's formal parameters before the first
-/// rest or default one (compiler cap fields are not parameters). The one
-/// formula for the record and for a registration.
+/// The class `.length`: its constructor's. The one formula for the record and
+/// for a registration.
 pub(crate) fn class_spec_length(class: &perry_hir::Class) -> u32 {
     class
         .constructor
         .as_ref()
-        .map(|ctor| {
-            ctor.params
-                .iter()
-                .take_while(|p| {
-                    !p.is_rest
-                        && p.default.is_none()
-                        && !perry_hir::cap_fields::is_cap_field_name(&p.name)
-                })
-                .count() as u32
-        })
-        .unwrap_or(0)
-}
-
-/// A method's spec `.length`: the parameters before the first rest, default
-/// or synthesized `arguments` one. The one formula for the record and for a
-/// registration.
-pub(crate) fn method_spec_length(params: &[perry_hir::Param]) -> u32 {
-    params
-        .iter()
-        .take_while(|p| p.arguments_object.is_none() && !p.is_rest && p.default.is_none())
-        .count() as u32
+        .map_or(0, |ctor| expected_argument_count(&ctor.params))
 }
 
 /// The record slot of a method's spec `.length`, when it fits (`i16`); a
@@ -187,7 +166,7 @@ pub(super) fn class_declaration_globals(
                     0
                 } | if rest { FLAG_REST } else { 0 }
                     | reads_captures(method),
-                set_length: record_method_length(method_spec_length(&method.params))
+                set_length: record_method_length(expected_argument_count(&method.params))
                     .map_or(-1, i32::from),
             });
         }
@@ -228,7 +207,7 @@ pub(super) fn class_declaration_globals(
                 param_count: 1,
                 kind: KIND_SETTER,
                 flags: at_home(setter),
-                set_length: spec_function_length(&setter.params) as i32,
+                set_length: expected_argument_count(&setter.params) as i32,
             });
         }
         for member in class.computed_members.iter().filter(|m| !m.is_static) {
@@ -323,7 +302,9 @@ pub(super) fn class_declaration_globals(
             .collect::<Vec<_>>()
             .join(", ");
         let members_global = if members.is_empty() {
-            format!("@{members_symbol} = private unnamed_addr constant [0 x {MEMBER_TYPE}] zeroinitializer")
+            format!(
+                "@{members_symbol} = private unnamed_addr constant [0 x {MEMBER_TYPE}] zeroinitializer"
+            )
         } else {
             format!(
                 "@{members_symbol} = private unnamed_addr constant [{} x {MEMBER_TYPE}] [{body}]",
@@ -343,6 +324,11 @@ pub(super) fn class_declaration_globals(
             | if default_derived { 4 } else { 0 }
             | if super::string_pool::method_entries::has_instance_captures(class) {
                 perry_abi::layouts::CLASS_DECL_INSTANCE_CAPTURES
+            } else {
+                0
+            }
+            | if constructs_only_super(class) {
+                perry_abi::layouts::CLASS_DECL_ONLY_SUPER
             } else {
                 0
             }
@@ -400,4 +386,56 @@ pub(super) fn class_declaration_globals(
         });
     }
     out
+}
+
+/// See [`perry_abi::layouts::CLASS_DECL_ONLY_SUPER`].
+fn constructs_only_super(class: &perry_hir::Class) -> bool {
+    let accessors = class.getters.iter().chain(&class.setters);
+    class.is_default_derived()
+        && class.fields.is_empty()
+        && class.decorators.is_empty()
+        && !class.methods.iter().any(|m| m.name.starts_with('#'))
+        && !accessors.map(|(name, _)| name).any(|n| n.starts_with('#'))
+        && !super::string_pool::method_entries::has_instance_captures(class)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::constructs_only_super;
+    use crate::codegen::class_hierarchy::tests::class;
+
+    #[test]
+    fn only_a_derived_class_with_nothing_of_its_own_constructs_only_super() {
+        assert!(constructs_only_super(&class("C", Some("P"))));
+        assert!(!constructs_only_super(&class("C", None)));
+        let method = |name: &str| perry_hir::Function {
+            id: 0,
+            byte_offset: 0,
+            name: name.to_string(),
+            type_params: Vec::new(),
+            params: Vec::new(),
+            return_type: perry_hir::types::Type::Any,
+            body: Vec::new(),
+            is_async: false,
+            is_generator: false,
+            is_strict: true,
+            construct_only: false,
+            is_exported: false,
+            captures: Vec::new(),
+            decorators: Vec::new(),
+            was_plain_async: false,
+            was_unrolled: false,
+        };
+        let with = |change: &dyn Fn(&mut perry_hir::Class)| {
+            let mut class = class("C", Some("P"));
+            change(&mut class);
+            constructs_only_super(&class)
+        };
+        assert!(with(&|c| c.methods.push(method("open"))));
+        assert!(!with(&|c| c.methods.push(method("#hidden"))));
+        assert!(!with(&|c| c
+            .getters
+            .push(("#hidden".to_string(), method("get")))));
+        assert!(!with(&|c| c.constructor = Some(method("constructor"))));
+    }
 }

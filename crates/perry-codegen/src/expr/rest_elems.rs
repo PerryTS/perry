@@ -75,7 +75,7 @@ use anyhow::Result;
 use perry_hir::{Expr, Stmt};
 
 use super::FnCtx;
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::types::{DOUBLE, I1, I32, I64};
 
 /// `INT32_TAG` (`0x7FFE_0000_0000_0000`) and its high half.
@@ -86,12 +86,7 @@ const INT32_TAG_HI_I32: &str = "2147352576";
 /// take no rep-keyed tier, no held base and no int32 key (module docs).
 pub(crate) fn tiers_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_REST_TIERS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_REST_TIERS"))
 }
 
 /// THE decoding of an at-rest slot word `raw` (an i64 that is no hole) for
@@ -460,24 +455,14 @@ pub(crate) fn lower_read(ctx: &mut FnCtx<'_>, e: &Expr, floor: u32, want: Want) 
 /// Array keeps its double (main's lowering).
 pub(crate) fn default_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_REST_DEFAULT").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_REST_DEFAULT"))
 }
 
 /// `PERRY_REST_DEFAULT_NUMBER_KEY=0` (`off`, `false`): `a[k] ?? d` takes
 /// the i32 form only for a proven int32 key (main's lowering).
 fn number_key_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_REST_DEFAULT_NUMBER_KEY").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_REST_DEFAULT_NUMBER_KEY"))
 }
 
 /// The int32 a default expression is, when it is an int32 literal (never

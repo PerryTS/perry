@@ -44,7 +44,7 @@
 //! invalidation surface for `delete` / `defineProperty` / typed downgrade that
 //! does not exist today.
 
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 use super::FnCtx;
 

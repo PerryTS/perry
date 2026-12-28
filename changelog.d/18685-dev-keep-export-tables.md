@@ -1,0 +1,1 @@
+- Faster `perry dev` rebuilds: re-exports are propagated over resolved edges, and a session keeps the propagated export tables between builds.

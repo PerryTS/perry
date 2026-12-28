@@ -6,7 +6,7 @@
 //! argument could move an earlier heap value before the FFI call consumed it.
 
 use crate::testing::temp_slots::{assert_rooted_across, first_call_result};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Stmt};
 
@@ -98,23 +98,44 @@ fn native_module_first_argument_is_rooted_across_allocating_second_argument() {
     );
 }
 
+/// The nullsafe entry answers a call without arguments as a member read, which
+/// gives the method itself. A member the HIR never reads through this node is
+/// always called.
 #[test]
-fn x509_zero_argument_method_call_uses_invoking_dispatch() {
-    let module_ir = compile_native_instance_call(
-        "crypto",
-        Some("X509Certificate"),
-        Some(Expr::Number(1.0)),
-        "toLegacyObject",
-        Vec::new(),
-    );
-    let ir = build_function_ir(&module_ir);
+fn a_zero_argument_call_of_a_member_never_read_here_invokes_it() {
+    for (module, class, method) in [
+        ("buffer", Some("Blob"), "text"),
+        ("buffer", Some("Blob"), "arrayBuffer"),
+        ("buffer", Some("File"), "text"),
+        ("buffer", None, "text"),
+        ("better-sqlite3", Some("Statement"), "pluck"),
+        ("crypto", Some("X509Certificate"), "toLegacyObject"),
+        ("http", Some("Agent"), "getName"),
+        ("tls", Some("Server"), "_getServerData"),
+    ] {
+        let module_ir = compile_native_instance_call(
+            module,
+            class,
+            Some(Expr::Number(1.0)),
+            method,
+            Vec::new(),
+        );
+        let ir = build_function_ir(&module_ir);
+        assert!(
+            ir.contains("call double @js_native_call_method("),
+            "{module} {class:?}.{method}() must be called:\n{ir}"
+        );
+        assert!(
+            !ir.contains("@js_native_call_method_nullsafe("),
+            "{module} {class:?}.{method}() must not be read:\n{ir}"
+        );
+    }
+}
 
-    assert!(
-        ir.contains("call double @js_native_call_method("),
-        "X509Certificate method calls must use the invoking dispatcher:\n{ir}"
-    );
-    assert!(
-        !ir.contains("@js_native_call_method_nullsafe("),
-        "the zero-argument property-read fallback returns a bound method closure:\n{ir}"
-    );
+#[test]
+fn a_member_the_hir_reads_through_a_native_call_keeps_the_reading_entry() {
+    let module_ir =
+        compile_native_instance_call("dgram", None, Some(Expr::Number(1.0)), "custom", Vec::new());
+    let ir = build_function_ir(&module_ir);
+    assert!(ir.contains("@js_native_call_method_nullsafe("), "{ir}");
 }

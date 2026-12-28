@@ -78,7 +78,10 @@ impl Registry {
         }
         let state = self.0.lock().unwrap();
         for id in ids {
-            anyhow::ensure!(state.leases.get(&id)==Some(&true),"borrow capability expired, belongs to another component, or came from a synchronous import");
+            anyhow::ensure!(
+                state.leases.get(&id) == Some(&true),
+                "borrow capability expired, belongs to another component, or came from a synchronous import"
+            );
         }
         drop(state);
         Ok(self.acquire(keys.into_iter().collect()))

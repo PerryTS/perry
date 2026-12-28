@@ -1,5 +1,5 @@
 //! Verify the resolved ABI against the call that actually ran.
-use super::{raw_site, FnCtx, MODULE, SITE};
+use super::{FnCtx, MODULE, SITE, raw_site};
 use crate::nanbox::*;
 use crate::types::{DOUBLE, I1, I32, I64};
 use perry_api_manifest::{

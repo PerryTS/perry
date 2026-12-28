@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::record::{self, Stage};
-use super::source_prep::{worker_count, PrepSettings, SourcePrefetch, WalkSources};
+use super::source_prep::{PrepSettings, SourcePrefetch, WalkSources, worker_count};
 use super::*;
 use perry_parser::reads::AskPath;
 

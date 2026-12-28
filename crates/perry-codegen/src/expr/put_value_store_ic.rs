@@ -29,8 +29,8 @@
 
 use crate::types::{DOUBLE, I32, I64, PTR};
 
-use super::write_barrier::{emit_may_carry_heap_pointer_check, emit_satb_marking_check};
 use super::FnCtx;
+use super::write_barrier::{emit_may_carry_heap_pointer_check, emit_satb_marking_check};
 
 /// Emit the static-key store. `obj_box` is the receiver RE-READ after the
 /// RHS; `value_double` is the stored value and `value_bits` the same value as

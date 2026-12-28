@@ -5,7 +5,7 @@ use anyhow::Result;
 
 use super::body::Body;
 use super::class::Member;
-use super::expr::{sum, Use};
+use super::expr::{Use, sum};
 use super::ir::{self, Access, Atomic, BinaryOp as Op, Callee, Cast, Compare, Intrinsic, Machine};
 use super::ir::{Problem, Scalar, Value};
 use super::layout::array_of;

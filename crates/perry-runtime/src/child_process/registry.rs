@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::process::{Command, Stdio};
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
     Mutex,
+    atomic::{AtomicU64, Ordering},
 };
 
 use crate::object::ObjectHeader;

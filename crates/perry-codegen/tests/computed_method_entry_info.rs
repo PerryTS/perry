@@ -1,4 +1,4 @@
-use perry_codegen::{assign_static_shape_ids, compile_module, module_birth_shapes, CompileOptions};
+use perry_codegen::{CompileOptions, assign_static_shape_ids, compile_module, module_birth_shapes};
 use perry_diagnostics::SourceCache;
 use perry_hir::lower_module;
 use perry_parser::parse_typescript_with_cache;

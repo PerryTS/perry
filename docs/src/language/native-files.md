@@ -6,14 +6,7 @@ same program in C, and it is still TypeScript: the file gives the same results i
 Node.js and Bun.
 
 ```typescript
-"use native"
-import { type u8, type u32 } from "@perryts/native"
-
-export function checksum(bytes: Uint8Array): u32 {
-  let sum: u32 = 0
-  for (const byte of bytes) sum = (sum * 31 + byte) >>> 0
-  return sum
-}
+{{#include ../../examples/language/native_checksum.ts}}
 ```
 
 Regular files import and call `checksum` like any other function.
@@ -56,37 +49,7 @@ that was never freed.
 `join(t)` waits until that thread has returned.
 
 ```typescript
-"use native"
-import { alloc, free, join, thread, type Thread, u32 } from "@perryts/native"
-
-class Job {
-  counter: Uint32Array | null = null
-  times: u32 = 0
-  worker: Thread | null = null
-}
-
-function count(job: Job): void {
-  const counter = job.counter
-  if (counter === null) return
-  for (let i = 0; i < job.times; i++) Atomics.add(counter, 0, 1)
-}
-
-export function countOn(threads: u32, times: u32): u32 {
-  const counter = alloc(u32, 1)
-  const jobs = alloc(Job, threads)
-  for (const job of jobs) {
-    job.counter = counter
-    job.times = times
-    job.worker = thread(count, job)
-  }
-  for (const job of jobs) {
-    if (job.worker !== null) join(job.worker)
-  }
-  const total = counter[0]
-  free(jobs)
-  free(counter)
-  return total
-}
+{{#include ../../examples/language/native_threads.ts}}
 ```
 
 - `run` is the name of a function of a native file. It takes one object of a
@@ -147,13 +110,7 @@ CRC-32 of zip files and of `node:zlib`. Start with 0, or go on from the CRC of
 the bytes before:
 
 ```typescript
-"use native"
-import { crc32c, type u32 } from "@perryts/native"
-
-export function pageChecksum(header: Uint8Array, page: Uint8Array): u32 {
-  const crc = crc32c(0, header, 0, header.length)
-  return crc32c(crc, page, 0, page.length)
-}
+{{#include ../../examples/language/native_crc32c.ts}}
 ```
 
 In a native file this is the CRC-32C instruction of the processor, 8 bytes at a

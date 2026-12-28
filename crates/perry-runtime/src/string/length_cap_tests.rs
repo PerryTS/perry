@@ -7,10 +7,10 @@
 //! check is exercised without allocating half a gigabyte.
 
 use super::{
-    js_string_append, js_string_append_chain, js_string_concat, js_string_concat_chain,
-    js_string_from_bytes, js_string_from_bytes_with_capacity, StringHeader, MAX_STRING_LENGTH,
+    MAX_STRING_LENGTH, StringHeader, js_string_append, js_string_append_chain, js_string_concat,
+    js_string_concat_chain, js_string_from_bytes, js_string_from_bytes_with_capacity,
 };
-use crate::error::{ErrorHeader, ERROR_KIND_RANGE_ERROR};
+use crate::error::{ERROR_KIND_RANGE_ERROR, ErrorHeader};
 
 /// A heap string of `text` whose header reports `units` UTF-16 units.
 fn claiming(text: &str, units: usize) -> *mut StringHeader {

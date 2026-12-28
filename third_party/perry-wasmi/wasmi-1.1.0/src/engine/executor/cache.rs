@@ -1,7 +1,7 @@
 use crate::{
-    core::UntypedVal, engine::DedupFuncType, instance::InstanceEntity, ir::index,
-    memory::DataSegment, module::DEFAULT_MEMORY_INDEX, store::StoreInner, table::ElementSegment,
-    Func, Global, Instance, Memory, Table,
+    Func, Global, Instance, Memory, Table, core::UntypedVal, engine::DedupFuncType,
+    instance::InstanceEntity, ir::index, memory::DataSegment, module::DEFAULT_MEMORY_INDEX,
+    store::StoreInner, table::ElementSegment,
 };
 use core::ptr::{self, NonNull};
 

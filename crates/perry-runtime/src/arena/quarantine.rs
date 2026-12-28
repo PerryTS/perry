@@ -105,8 +105,8 @@
 #![cfg_attr(not(perry_gc_instruments), allow(dead_code, unused_imports))]
 
 use super::*;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 
 /// Poison fill word. Chosen so that reading the first 8 bytes as a `GcHeader`
 /// yields `obj_type = 0xDE` — outside every `GC_TYPE_*` constant — and a
@@ -237,11 +237,7 @@ fn page_size() -> usize {
     static CACHED: OnceLock<usize> = OnceLock::new();
     *crate::once_init::get_or_init(&CACHED, || {
         let raw = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        if raw > 0 {
-            raw as usize
-        } else {
-            4096
-        }
+        if raw > 0 { raw as usize } else { 4096 }
     })
 }
 

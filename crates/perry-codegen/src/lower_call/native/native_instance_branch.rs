@@ -468,12 +468,14 @@
     let bytes_global = format!("@{}", entry.bytes_global);
     let name_len = entry.byte_len.to_string();
     // `undefined` and `null` threw before the arguments (`expr/member_base.rs`).
-    // The entry also answers a call without arguments as a member read, which
-    // an Agent's member never is (`is_native_dispatch_member`).
-    let entry_point = if class_name == Some("Agent") {
-        "js_native_call_method"
-    } else {
+    // The nullsafe entry answers a call without arguments as a member read, so
+    // only a member whose read the HIR lowers to this node takes it.
+    let may_be_read =
+        perry_hir::lower::is_native_dispatch_member(module, class_name.unwrap_or(""), method);
+    let entry_point = if may_be_read {
         "js_native_call_method_nullsafe"
+    } else {
+        "js_native_call_method"
     };
     let result = ctx.block().call(
         DOUBLE,

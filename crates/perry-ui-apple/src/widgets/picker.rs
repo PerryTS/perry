@@ -1,6 +1,6 @@
 //! The items of a `Picker`: an `NSPopUpButton` or a `UISegmentedControl`.
 
-use super::{get_widget, NativeView};
+use super::{NativeView, get_widget};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};

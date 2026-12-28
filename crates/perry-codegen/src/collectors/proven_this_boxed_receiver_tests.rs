@@ -26,10 +26,11 @@ fn packed_class_selection_proves_the_boxed_pointer_band_before_dereferencing() {
         "the range must include the POINTER tag, not merely mask it off: {:?}",
         gate.1
     );
-    assert!(gate
-        .1
-        .iter()
-        .any(|line| line.contains("icmp ult i64") && line.ends_with(&span)));
+    assert!(
+        gate.1
+            .iter()
+            .any(|line| line.contains("icmp ult i64") && line.ends_with(&span))
+    );
     assert!(
         !gate
             .1
@@ -60,10 +61,11 @@ fn stolen_method_this_uses_the_boxed_pointer_gate() {
                 .any(|l| l.contains("br i1") && l.contains("label %method_direct.inline_deref"))
         })
         .expect("the public this value must be guarded");
-    assert!(gate
-        .1
-        .iter()
-        .any(|l| l.contains("icmp eq i64") && l.ends_with(", 32765")));
+    assert!(
+        gate.1
+            .iter()
+            .any(|l| l.contains("icmp eq i64") && l.ends_with(", 32765"))
+    );
     assert!(
         !gate
             .1

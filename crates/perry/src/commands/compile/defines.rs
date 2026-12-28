@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use perry_parser::reads::{self, AskPath};
 
 /// Existing package.json literals < perry.json JS expressions < repeated CLI flags.

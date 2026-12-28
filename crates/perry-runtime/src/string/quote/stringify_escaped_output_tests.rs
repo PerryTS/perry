@@ -47,10 +47,12 @@ fn json_escaped_output_matches_complete_oracle_with_bounded_writes() {
         let written = unsafe { plan.write(text.as_ptr(), output.as_mut_ptr().add(16)) };
         assert_eq!(written, expected.len());
         assert_eq!(&output[16..16 + written], expected.as_bytes());
-        assert!(output[..16]
-            .iter()
-            .chain(&output[16 + written..])
-            .all(|&b| b == 0xa5));
+        assert!(
+            output[..16]
+                .iter()
+                .chain(&output[16 + written..])
+                .all(|&b| b == 0xa5)
+        );
         assert_eq!(plan.units as usize, expected.encode_utf16().count());
         unsafe {
             let source = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);

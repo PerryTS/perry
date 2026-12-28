@@ -33,18 +33,13 @@
 //! before.
 
 use crate::expr::FnCtx;
-use perry_hir::folded_call::{Site, SITE_ARRAY_MEMBER, SITE_TYPED_ARRAY};
 use perry_hir::Expr;
+use perry_hir::folded_call::{SITE_ARRAY_MEMBER, SITE_TYPED_ARRAY, Site};
 
 /// `PERRY_FACTS_TYPED_ARRAY_SITES=0` (`off`, `false`) keeps the typed-array
 /// lowering of every annotated receiver. Read per call; a compile-cache
 /// input.
-pub(crate) fn typed_array_sites_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_TYPED_ARRAY_SITES").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+pub(crate) use perry_hir::fact_flags::typed_array_sites as typed_array_sites_enabled;
 
 /// Does the STATIC type of `object` select the typed-array flavour of the
 /// by-name Array lowering? The ten element-typed kinds `is_array_expr`
@@ -74,7 +69,7 @@ pub(crate) fn typed_array_receiver_proven(ctx: &FnCtx<'_>, site: Option<Site>, n
 /// nothing about the member: a name outside this list (`hasOwnProperty` and
 /// the rest of `Object.prototype`, an Array-only `concat`) is found further up
 /// the chain or not at all, so its call is the ordinary one.
-fn typed_array_owns_method(name: &str) -> bool {
+pub(crate) fn typed_array_owns_method(name: &str) -> bool {
     matches!(
         name,
         "at" | "copyWithin"
@@ -204,12 +199,7 @@ fn witness_typed_array(ctx: &mut FnCtx<'_>, object: &Expr, name: &str) -> anyhow
 /// `PERRY_FACTS_ARRAY_METHOD_SITES=0` (`off`, `false`) keeps the run-time
 /// guard of every by-name Array method site. Read per call; a compile-cache
 /// input.
-pub(crate) fn array_sites_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_ARRAY_METHOD_SITES").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+pub(crate) use perry_hir::fact_flags::array_method_sites as array_sites_enabled;
 
 fn diag_on() -> bool {
     std::env::var("PERRY_METHOD_SITE_DIAG").as_deref() == Ok("1")
@@ -281,10 +271,7 @@ pub(crate) fn census_inline_tier(ctx: &FnCtx<'_>, site: Option<Site>, name: &str
 /// the header below address 2 and died with SIGSEGV). Read per call; a
 /// compile-cache input. It exists to measure the test's cost on one build.
 pub(crate) fn annotation_receiver_tests_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_ANNOTATION_RECEIVER_TESTS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_ANNOTATION_RECEIVER_TESTS")
 }
 
 /// Must an inline Array tier (`Expr::ArrayPush`, ...) whose receiver is the

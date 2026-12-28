@@ -51,12 +51,16 @@ fn check() {
     );
     assert!(crate::arena::old_arena_block_range_index(&movable, ordinary).is_some());
     let selected = select_old_page_defrag_pages(true);
-    assert!(!selected
-        .pages
-        .contains(&crate::arena::generation_page_for_addr(holder)));
-    assert!(selected
-        .pages
-        .contains(&crate::arena::generation_page_for_addr(ordinary)));
+    assert!(
+        !selected
+            .pages
+            .contains(&crate::arena::generation_page_for_addr(holder))
+    );
+    assert!(
+        selected
+            .pages
+            .contains(&crate::arena::generation_page_for_addr(ordinary))
+    );
     let reused_holder = unsafe { cell(true) };
     let reused_ordinary = unsafe { cell(false) };
     assert_eq!(

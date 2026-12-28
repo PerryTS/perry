@@ -37,7 +37,7 @@
 
 use super::*;
 use crate::eh_walker::{
-    gc_cfi_hole, gc_cfi_object, gc_cfi_step, GcCfiObject, GcCfiScratch, GcCfiStep,
+    GcCfiObject, GcCfiScratch, GcCfiStep, gc_cfi_hole, gc_cfi_object, gc_cfi_step,
 };
 
 const DWARF_REG_RBP: u16 = 6;

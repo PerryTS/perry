@@ -82,8 +82,12 @@ const NAMED: &[&str] = &[
 fn programs(birth: &str, write: &str, call: &str, key: &str) -> [String; 2] {
     let w = write.replace("KEY", key);
     [
-        format!("function main() {{ const o: any = {birth}; const other: any = {birth}; {w} return {call}; }}\nconsole.log(main());"),
-        format!("function main() {{ const o: any = {birth}; const other: any = {birth}; const r = {call}; {w} return [r, {call}]; }}\nconsole.log(main());"),
+        format!(
+            "function main() {{ const o: any = {birth}; const other: any = {birth}; {w} return {call}; }}\nconsole.log(main());"
+        ),
+        format!(
+            "function main() {{ const o: any = {birth}; const other: any = {birth}; const r = {call}; {w} return [r, {call}]; }}\nconsole.log(main());"
+        ),
     ]
 }
 
@@ -159,7 +163,9 @@ fn a_copy_onto_a_map_subclass_instance_ends_its_native_members() {
         "Object.assign(o, JSON.parse(process.argv[2]));",
         "o[process.argv[2]] = 1;",
     ] {
-        let src = format!("class M extends Map {{}}\nfunction main() {{ const o: any = new M(); {write} return o.get(1); }}\nconsole.log(main());");
+        let src = format!(
+            "class M extends Map {{}}\nfunction main() {{ const o: any = new M(); {write} return o.get(1); }}\nconsole.log(main());"
+        );
         let v = calls(&src, "get", None);
         assert!(none_native(&v), "{src}: {v:?}");
     }

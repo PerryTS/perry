@@ -1,7 +1,7 @@
 //! Installer-filled async lifecycle operations for ordinary runtime paths.
+use crate::ObjectHeader;
 use crate::closure::ClosureHeader;
 use crate::feature_hooks::Hook;
-use crate::ObjectHeader;
 #[derive(Clone, Copy)]
 pub struct AsyncResourceIds {
     pub async_id: u64,

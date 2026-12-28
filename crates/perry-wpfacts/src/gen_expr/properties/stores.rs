@@ -1,7 +1,7 @@
-//! Store sites: construction-phase writers, rooted and element stores.
+//! Construction-phase writers and element stores.
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {
@@ -66,7 +66,6 @@ impl<'a> Gen<'a> {
         // solve is online, so the store may fire inside `cons`.
         self.m.stores[site as usize].key_value = key_value;
         self.mark_fn_phase(fx, e, object, site);
-        self.mark_rooted(e, site);
         self.m.cons(
             recv,
             Cons::Store {
@@ -79,20 +78,10 @@ impl<'a> Gen<'a> {
         site
     }
 
-    /// DECISIONS 149b: a receiver-rooted store's site says so before its
-    /// constraint exists (generation solves online).
-    pub(super) fn mark_rooted(&mut self, e: &Expr, site: SiteId) {
-        if let Some(&deep) = self.rooted_stores.get(&(e as *const Expr as usize)) {
-            self.m.stores[site as usize].rooted = true;
-            self.m.stores[site as usize].deep = deep;
-        }
-    }
-
-    /// An element store (`o[k] = v`): no construction phase, maybe rooted.
+    /// Element stores have no construction phase.
     pub(super) fn store_elem(
         &mut self,
         fx: &Fx,
-        e: &Expr,
         recv: NodeId,
         key: Key,
         key_value: NodeId,
@@ -101,7 +90,6 @@ impl<'a> Gen<'a> {
     ) -> SiteId {
         let site = self.store_site(fx.module, fx.f, desc.into(), None, false);
         self.m.stores[site as usize].key_value = Some(key_value);
-        self.mark_rooted(e, site);
         match key {
             Key::Named(_) => self.m.cons(
                 recv,

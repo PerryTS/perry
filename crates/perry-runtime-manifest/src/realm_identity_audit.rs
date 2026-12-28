@@ -50,8 +50,18 @@ pub(crate) fn fn_bodies(files: &[String]) -> BTreeMap<String, Vec<String>> {
             if name.is_empty() {
                 continue;
             }
-            // The body: the first `{` after the signature (before any `;`).
-            let Some(open) = text[at..].find(['{', ';']).map(|k| at + k) else {
+            // Neither the semicolon nor a const block inside [T; N] ends a signature.
+            let mut brackets = 0usize;
+            let boundary = b[at..].iter().position(|byte| {
+                match byte {
+                    b'[' => brackets += 1,
+                    b']' => brackets = brackets.saturating_sub(1),
+                    b'{' | b';' if brackets == 0 => return true,
+                    _ => {}
+                }
+                false
+            });
+            let Some(open) = boundary.map(|k| at + k) else {
                 break;
             };
             if b[open] == b';' {
@@ -276,6 +286,17 @@ pub(crate) fn declares_identity(d: &Value) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn array_lengths_do_not_terminate_signatures() {
+        let bodies = fn_bodies(&["
+            fn declared(args: [u8; 4]);
+            fn defined(args: [[f64; 6]; 2]) -> [u8; { 1 + 1 }] { read(args) }
+        "
+        .into()]);
+        assert!(!bodies.contains_key("declared"));
+        assert_eq!(bodies["defined"], ["{ read(args) }"]);
+    }
+
     fn crates_root() -> std::path::PathBuf {
         Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/..")).to_path_buf()
     }
@@ -355,13 +376,15 @@ mod tests {
     /// comparison where none is (negative control).
     #[test]
     fn the_scan_follows_named_calls_and_macro_thunks() {
-        let files = vec!["fn engine(a: f64, b: f64) -> bool { helper(a, b) }\n\
+        let files = vec![
+            "fn engine(a: f64, b: f64) -> bool { helper(a, b) }\n\
              fn helper(a: f64, b: f64) -> bool { js_jsvalue_equals(a, b) != 0 }\n\
              fn reader(a: f64) -> f64 { other(a) }\n\
              fn other(a: f64) -> f64 { a }\n\
              search_thunk!(the_search_thunk, crate::array::engine);\n\
              search_thunk!(the_read_thunk, crate::array::reader);\n"
-            .to_string()];
+                .to_string(),
+        ];
         let fns = fn_bodies(&files);
         assert_eq!(
             reaches_identity(&fns, "the_search_thunk"),
@@ -400,7 +423,8 @@ mod tests {
     /// name either.
     #[test]
     fn a_method_call_and_a_free_call_reach_their_own_kind() {
-        let files = vec!["fn get(a: f64) -> bool { js_jsvalue_equals(a, a) != 0 }\n\
+        let files = vec![
+            "fn get(a: f64) -> bool { js_jsvalue_equals(a, a) != 0 }\n\
              fn same(&self, a: f64) -> bool { js_jsvalue_equals(a, a) != 0 }\n\
              fn dotted_free(v: &Bag) -> bool { v.get(0) }\n\
              fn bare_method(a: f64) -> bool { same(a) }\n\
@@ -409,7 +433,8 @@ mod tests {
              fn dotted_method(v: &Bag) -> bool { v.same(0.0) }\n\
              fn path_to_free(a: f64) -> bool { bag::get(a) }\n\
              fn path_to_method(v: &Bag) -> bool { Bag::same(v, 0.0) }\n"
-            .to_string()];
+                .to_string(),
+        ];
         let fns = fn_bodies(&files);
         for other_kind in ["dotted_free", "bare_method"] {
             assert_eq!(reaches_identity(&fns, other_kind), None, "{other_kind}");

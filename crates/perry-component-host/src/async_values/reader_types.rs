@@ -1,6 +1,6 @@
 //! WAT type graph for one canonical async payload. Imports contain resource
 //! types only; composition connects them to the original nominal identities.
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use perry_wit::{Type, World};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -158,8 +158,10 @@ impl<'a> Types<'a> {
                         );
                         count += 1;
                     }
-                    ensure!(!matches!(item, Some(Type::Char)),
-                        "canonical stream<char> is unsupported; use stream<u8> with an explicit encoding");
+                    ensure!(
+                        !matches!(item, Some(Type::Char)),
+                        "canonical stream<char> is unsupported; use stream<u8> with an explicit encoding"
+                    );
                 }
                 let name = if matches!(ty, Type::Future(_)) {
                     "future"

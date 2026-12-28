@@ -2,7 +2,7 @@
 //! range or fd are real error objects (`ErrorHeader`, `GC_TYPE_ERROR`) of
 //! the right kind, with the message they always had and an own `code`.
 
-use crate::error::{ErrorHeader, ERROR_KIND_ERROR, ERROR_KIND_RANGE_ERROR, ERROR_KIND_TYPE_ERROR};
+use crate::error::{ERROR_KIND_ERROR, ERROR_KIND_RANGE_ERROR, ERROR_KIND_TYPE_ERROR, ErrorHeader};
 use crate::string::StringHeader;
 
 unsafe fn text(s: *const StringHeader) -> String {

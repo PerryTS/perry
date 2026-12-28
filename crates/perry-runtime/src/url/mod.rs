@@ -6,7 +6,7 @@
 
 use crate::array::{js_array_alloc, js_array_push_f64};
 use crate::object::{js_object_set_field_f64, js_object_set_keys};
-use crate::{js_object_alloc, js_string_from_bytes, ArrayHeader, ObjectHeader, StringHeader};
+use crate::{ArrayHeader, ObjectHeader, StringHeader, js_object_alloc, js_string_from_bytes};
 
 pub mod abort;
 pub(crate) mod href;

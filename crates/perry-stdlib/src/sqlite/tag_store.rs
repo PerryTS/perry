@@ -11,7 +11,7 @@ use perry_runtime::native_class_ids::SQLITE_TAG_STORE;
 use perry_runtime::native_payload::{
     self, NativePayloadFamily, OpenSerial, PayloadMiss, PayloadPrototype,
 };
-use perry_runtime::{js_array_get, js_array_is_array, js_array_length, ArrayHeader, JSValue};
+use perry_runtime::{ArrayHeader, JSValue, js_array_get, js_array_is_array, js_array_length};
 use std::collections::VecDeque;
 use std::ffi::CString;
 

@@ -1,7 +1,7 @@
 //! Element reads, stores and updates (`o[k]`, typed arrays and buffers).
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {
@@ -199,13 +199,11 @@ impl<'a> Gen<'a> {
                     // A for-in run's key decides the stored key (FVA 4.3b);
                     // rooted as any element store (DECISIONS 149b).
                     let site = self.store_site(fx.module, fx.f, "[]=".into(), None, false);
-                    self.mark_rooted(e, site);
                     let named = self.same_key_proto_src(fx, index, value);
                     if let Some((nm, _)) = named {
                         self.m.stores[site as usize].proto_named = true;
                         let ps = self.store_site(fx.module, fx.f, "[]=-proto".into(), None, false);
                         self.m.stores[ps as usize].proto_of = Some(site);
-                        self.mark_rooted(e, ps);
                         let key = Key::Named(self.m.atom("__proto__"));
                         self.m.cons(
                             o,
@@ -241,7 +239,7 @@ impl<'a> Gen<'a> {
                     // One of a few constant keys: a named store under each.
                     for s in ks {
                         let key = Key::Named(self.m.atom(&s));
-                        self.store_elem(fx, e, o, key, i, v, "[]=");
+                        self.store_elem(fx, o, key, i, v, "[]=");
                     }
                 } else {
                     // A key built from literal parts writes only names
@@ -253,7 +251,7 @@ impl<'a> Gen<'a> {
                         }
                         k => (k, None),
                     };
-                    let site = self.store_elem(fx, e, o, key, i, v, "[]=");
+                    let site = self.store_elem(fx, o, key, i, v, "[]=");
                     // Rule SF-PAIR: what a replaced `Symbol.for` returns
                     // stores under any key.
                     if let Some(w) = widen {
@@ -336,7 +334,7 @@ impl<'a> Gen<'a> {
                     1
                 };
                 self.range_rule(crate::model::RangeOp::Step(step), cur, None, nv);
-                self.store_elem(fx, e, o, key, i, nv, "[]++");
+                self.store_elem(fx, o, key, i, nv, "[]++");
                 nv
             }
             _ => unreachable!(

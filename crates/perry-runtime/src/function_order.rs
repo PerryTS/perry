@@ -12,11 +12,11 @@
 //! TUI stopped at its prompt) keeps everything it recorded. Normal builds
 //! never reference this function.
 
-use std::ffi::{c_char, CStr};
+use std::ffi::{CStr, c_char};
 use std::fs::File;
 use std::io::Write;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 per_test_global! {
     static OUTPUT: OnceLock<Option<File>> = OnceLock::new();

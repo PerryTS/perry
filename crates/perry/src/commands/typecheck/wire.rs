@@ -13,12 +13,15 @@ pub(super) enum ApiError {
 impl fmt::Display for ApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnsupportedVersion(found) => write!(f,
+            Self::UnsupportedVersion(found) => write!(
+                f,
                 "unsupported TypeScript version {found:?}; expected {}. Continuing without type checking. Install typescript@{}",
-                super::SUPPORTED_TYPESCRIPT_VERSION, super::SUPPORTED_TYPESCRIPT_VERSION),
+                super::SUPPORTED_TYPESCRIPT_VERSION,
+                super::SUPPORTED_TYPESCRIPT_VERSION
+            ),
             Self::Io(e) => write!(f, "TypeScript IPC I/O failed: {e}"),
             Self::Protocol(e) => write!(f, "incompatible TypeScript API response: {e}"),
-            Self::Remote {method, message} => write!(f, "TypeScript {method} failed: {message}"),
+            Self::Remote { method, message } => write!(f, "TypeScript {method} failed: {message}"),
         }
     }
 }
@@ -91,7 +94,7 @@ fn read_bin(input: &mut impl Read) -> Result<Vec<u8>, ApiError> {
         marker => {
             return Err(ApiError::Protocol(format!(
                 "expected bin field, received 0x{marker:02x}"
-            )))
+            )));
         }
     };
     if len > MAX_FIELD {

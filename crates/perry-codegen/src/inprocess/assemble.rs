@@ -14,11 +14,11 @@
 //! without one LLVM prints an inline-asm error and calls `exit(1)`.
 
 use super::{default_cpu_for_triple, global_init};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
+use inkwell::OptimizationLevel;
 use inkwell::context::Context;
 use inkwell::targets::{CodeModel, FileType, RelocMode, Target, TargetMachine, TargetTriple};
-use inkwell::OptimizationLevel;
-use std::ffi::{c_void, CStr};
+use std::ffi::{CStr, c_void};
 use std::sync::Mutex;
 
 extern "C" fn collect_diagnostic(

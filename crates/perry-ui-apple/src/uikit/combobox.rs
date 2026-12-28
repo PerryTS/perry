@@ -19,7 +19,7 @@ use crate::widgets::text_input;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2::{define_class, AnyThread, DefinedClass};
+use objc2::{AnyThread, DefinedClass, define_class};
 use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use objc2_ui_kit::UIView;
 use perry_ui::callback::Callback;

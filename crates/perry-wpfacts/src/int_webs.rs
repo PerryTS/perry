@@ -30,25 +30,19 @@
 
 use crate::bindings::{ModuleBindings, Rep};
 use crate::model::range::eval;
-use crate::model::{prim, Iv, RangeOp};
+use crate::model::{Iv, RangeOp, prim};
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Stmt, UnaryOp};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// `PERRY_FACTS_INT_WEBS=0`: locals keep the per-local int-demand answer.
 pub(crate) fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_INT_WEBS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_INT_WEBS")
 }
 
 /// `PERRY_FACTS_PAIR_PARTNERS=0`: a binding that may be `undefined` is
 /// priced as a double wherever a web meets it.
 fn pair_partners() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_PAIR_PARTNERS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_PAIR_PARTNERS")
 }
 
 /// The processor family whose costs price a web.

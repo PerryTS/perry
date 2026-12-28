@@ -38,7 +38,7 @@ pub(crate) mod methods;
 use crate::codegen_abi::{LayoutWord, ShapeId};
 use crate::string::StringHeader;
 use define_field::family_define_own;
-pub(crate) use define_field::{family_define_field, DefinedFill};
+pub(crate) use define_field::{DefinedFill, family_define_field};
 
 /// Bit 30 of the layout word: THE shadow bit (object model §3.6, §6a). One
 /// bit, one meaning, one stamping rule, shared by step 3 and step 4.
@@ -662,13 +662,13 @@ unsafe fn image_atom_symbol(atom: *const StaticAtom) -> Option<*mut crate::symbo
 }
 
 mod atoms;
+pub use atoms::StaticAtom;
 #[cfg(any(
     all(feature = "wasm-image-selftest", target_family = "wasm"),
     all(test, target_os = "windows")
 ))]
 use atoms::atom_bounds;
 pub(crate) use atoms::image_atoms;
-pub use atoms::StaticAtom;
 pub(crate) use atoms::{atom_bytes, coloured_atoms, seed_static_atoms, shadow_name_descriptor};
 
 #[path = "layout_desc/lazy_image.rs"]
@@ -685,6 +685,8 @@ pub(crate) use registration::runtime_layout_installed;
 pub(crate) fn registration_installs() -> u32 {
     registration::RUNTIME_LAYOUT_INSTALLS.with(|n| n.get())
 }
+#[cfg(test)]
+pub(crate) use registration::STARTUP_WALK_ROWS;
 pub(crate) use registration::birth_band_desc_rows;
 pub(crate) use registration::layout_key_word;
 pub(crate) use registration::register_function_layout;
@@ -697,8 +699,6 @@ pub(crate) use registration::register_static_layouts_in;
 pub(crate) use registration::verify_skipped_walk;
 #[cfg(test)]
 pub(crate) use registration::walk_leaves_row;
-#[cfg(test)]
-pub(crate) use registration::STARTUP_WALK_ROWS;
 
 /// Allocate an object of a registered layout: the header, `slot_count`
 /// slots holding the hole marker, and the layout word. The caller (a static
@@ -822,6 +822,18 @@ pub(crate) unsafe fn alloc_arguments_layout(
         super::header::meta_form_alloc_bytes(0) as u32,
         0,
     )
+}
+
+/// [`perry_alloc_layout`] with inline room for one key after the layout's own.
+///
+/// # Safety
+/// As [`perry_alloc_layout`]. Can collect.
+pub(crate) unsafe fn alloc_layout_with_room(desc: *const PerryLayoutDesc) -> *mut ObjectHeader {
+    let Some(id) = layout_word_for_birth(desc) else {
+        eprintln!("Perry internal error: a roomy birth on an unregistered layout");
+        std::process::abort();
+    };
+    alloc_layout_object_sized(&*desc, LayoutWord(id), (*desc).slot_count as usize + 1)
 }
 
 /// Function births alone retain the ordinary inline floor. Keep their
@@ -1695,7 +1707,8 @@ pub(crate) fn family_of_class(class_id: u32) -> Option<(u32, *const PerryLayoutD
 /// Every store of a layout word into an object header goes past this check
 /// (debug builds and `shape-fact-audit`; nothing in release). Compiled code stores an optional key
 /// by comparing the word alone (perry-codegen `expr/family_slot.rs`), so the
-/// word itself must promise, for each key whose slot may hold the hole:
+/// word itself must promise that its slot count matches the object's size and,
+/// for each key whose slot may hold the hole:
 ///
 /// * the slot is inside the object, and
 /// * the slot holds the hole unless the object had a key there before, under
@@ -1723,16 +1736,33 @@ pub(crate) unsafe fn debug_assert_word_admits(
 #[cold]
 #[inline(never)]
 unsafe fn check_word_admits(obj: *const ObjectHeader, previous: u32, target: u32) {
-    use super::{key_attrs, shapes};
+    use super::shapes;
     if previous == target || !shapes::is_layout_word(target) {
         return;
     }
     let Some(record) = shapes::shape_record_for_word(LayoutWord(target)) else {
         return;
     };
-    if !super::key_view::summary_may_have_holes(record.summary()) {
-        return;
+    if super::key_view::summary_may_have_holes(record.summary()) {
+        check_optional_slots(obj, previous, target, record);
     }
+    let gc = crate::gc::header_from_trusted_user_ptr(obj.cast());
+    if crate::gc_type_is_object!((*gc).obj_type) {
+        assert!(
+            record.live_inline_slot_count() <= super::object_inline_capacity(obj),
+            "layout {target:#x}: the slot count matches the object's size"
+        );
+    }
+}
+
+/// The optional keys of [`check_word_admits`].
+unsafe fn check_optional_slots(
+    obj: *const ObjectHeader,
+    previous: u32,
+    target: u32,
+    record: super::shapes::ShapeRecordRef,
+) {
+    use super::{key_attrs, shapes};
     let keys = record.keys() as usize as *const crate::array::ArrayHeader;
     let before = shapes::is_layout_word(previous)
         .then(|| shapes::shape_record_for_word(LayoutWord(previous)))
@@ -1893,7 +1923,7 @@ pub(crate) fn word_is_class_family_layout(word: u32, class_id: u32) -> bool {
 /// (`shapes::family_steps_reach`).
 ///
 /// A shape reached once stays reached (its list never changes and its word is
-/// never reissued), so the walk runs once per family and shape.
+/// never reissued), so a bounded cache can reuse positive results.
 pub(crate) fn word_is_class_family_sibling(word: u32, class_id: u32) -> bool {
     let Some(declaration) = super::class_registry::declarations::class_declaration(class_id) else {
         return false;
@@ -1911,9 +1941,18 @@ fn word_is_family_sibling(word: u32, desc: *const PerryLayoutDesc) -> bool {
         return false;
     }
     SIBLINGS.with(|known| {
-        known.borrow().contains(&(own, word))
-            || super::shapes::family_steps_reach(LayoutWord(own), LayoutWord(word))
-                && known.borrow_mut().insert((own, word))
+        if known.borrow().contains(&(own, word)) {
+            return true;
+        }
+        if !super::shapes::family_steps_reach(LayoutWord(own), LayoutWord(word)) {
+            return false;
+        }
+        let mut known = known.borrow_mut();
+        if known.len() >= 4096 {
+            known.clear();
+        }
+        known.insert((own, word));
+        true
     })
 }
 
@@ -2329,6 +2368,7 @@ pub(crate) fn note_family_relink(previous: LayoutWord, id: LayoutWord) {
 
 #[path = "layout_desc/diagnostics.rs"]
 mod diagnostics;
+use diagnostics::FAMILY_DIAG;
 pub(crate) use diagnostics::diag_note_install;
 pub(crate) use diagnostics::family_diag_on;
 pub(crate) use diagnostics::family_diag_pairs_on;
@@ -2337,7 +2377,6 @@ pub(crate) use diagnostics::note_install_cause;
 use diagnostics::note_other_key;
 pub(crate) use diagnostics::note_out_of_order_pair;
 pub(crate) use diagnostics::note_run;
-use diagnostics::FAMILY_DIAG;
 pub(crate) use diagnostics::{family_diag_init, family_diag_report_before_immediate_exit};
 
 #[path = "layout_desc/store.rs"]
@@ -2500,9 +2539,19 @@ pub(crate) unsafe fn snap_image_replay_birth(
         .then(|| AtomicU64::from_ptr(std::ptr::addr_of!((*fam).serial).cast_mut()));
     if fam_serial != 0 {
         match &serial {
-            Some(s) if s.load(Acquire) == 0 => super::proto_validity::snap_image_set_prototype_serial_next(fam_serial),
-            Some(_) => return Err(format!("layout {layout:#x}: its family serial is drawn before the birth")),
-            None => return Err(format!("layout {layout:#x}: the record draws a family serial and the descriptor names no family")),
+            Some(s) if s.load(Acquire) == 0 => {
+                super::proto_validity::snap_image_set_prototype_serial_next(fam_serial)
+            }
+            Some(_) => {
+                return Err(format!(
+                    "layout {layout:#x}: its family serial is drawn before the birth"
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "layout {layout:#x}: the record draws a family serial and the descriptor names no family"
+                ));
+            }
         }
     }
     let word = if lazy {

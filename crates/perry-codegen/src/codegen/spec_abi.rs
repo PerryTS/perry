@@ -40,7 +40,7 @@
 
 pub(crate) use super::param_guard::SpecParamGuard;
 pub(crate) use crate::collectors::SpecParamRep;
-use crate::types::{LlvmType, DOUBLE, I32, I64};
+use crate::types::{DOUBLE, I32, I64, LlvmType};
 
 // A `TaPtr` parameter and what its entry reads through it.
 const _: () = assert!(!crate::runtime_abi::BYTE_CELLS_MOVE);
@@ -54,10 +54,7 @@ pub(crate) fn spec_abi_enabled() -> bool {
     static CACHED: OnceLock<bool> = OnceLock::new();
     *CACHED.get_or_init(|| {
         crate::linker::builds_for_speed()
-            && !matches!(
-                std::env::var("PERRY_SPECIALIZED_ABI").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            )
+            && perry_hir::fact_flags::switch_on("PERRY_SPECIALIZED_ABI")
     })
 }
 

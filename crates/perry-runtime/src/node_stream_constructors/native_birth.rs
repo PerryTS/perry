@@ -1,11 +1,11 @@
 //! `Readable.call(this)` for a server request, written as slots.
 use super::*;
+use crate::object::ObjectHeader;
 use crate::object::runtime_layouts::{
-    emitter_slot, incoming_slot, readable_slot, INCOMING_MESSAGE,
-    INCOMING_MESSAGE_PROTOTYPE as proto,
+    INCOMING_MESSAGE, INCOMING_MESSAGE_PROTOTYPE as proto, emitter_slot, incoming_slot,
+    readable_slot,
 };
 use crate::object::slot_value::{Bool, LayoutKey, SlotValue, Undef};
-use crate::object::ObjectHeader;
 
 /// [`super::init_readable_native`] on a request just born on its
 /// layout under the sealed, unwritten chain: that chain holds no program hook

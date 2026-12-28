@@ -200,8 +200,10 @@ fn quiet_leaf_pressure_preserves_a_bound_even_with_excess_survivors() {
                 for leaves in [0, floor - 1, floor, window - 1, window, 2 * window] {
                     if !policy::leaf_window_due(cap, small, survivor, leaves).0 {
                         let bound = (survivor + window).max(cap + floor);
-                        assert!(small + leaves < bound,
-                            "cap={cap} small={small} survivor={survivor} leaves={leaves} bound={bound}");
+                        assert!(
+                            small + leaves < bound,
+                            "cap={cap} small={small} survivor={survivor} leaves={leaves} bound={bound}"
+                        );
                     }
                 }
             }

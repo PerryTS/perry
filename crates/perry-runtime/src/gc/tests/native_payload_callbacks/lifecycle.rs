@@ -401,7 +401,12 @@ fn two_hundred_thousand_released_cells_have_flat_rss_and_exact_counts() {
     if rss.len() == 20 {
         let warm = *rss[4..].iter().min().unwrap();
         let peak = *rss[4..].iter().max().unwrap();
-        eprintln!("lifecycle churn: created=200000 finalized={} drops={} warm_rss={warm} peak_rss={peak} delta={}", finalized() - before, DROPS.load(Ordering::SeqCst), peak - warm);
+        eprintln!(
+            "lifecycle churn: created=200000 finalized={} drops={} warm_rss={warm} peak_rss={peak} delta={}",
+            finalized() - before,
+            DROPS.load(Ordering::SeqCst),
+            peak - warm
+        );
         assert!(
             peak - warm < 4 * 1024 * 1024,
             "RSS must stay within 4 MiB after warmup"

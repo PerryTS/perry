@@ -1,5 +1,5 @@
-use perry_ui::styling_matrix::{drift, Platform};
-use perry_ui_test::{Support, FEATURES};
+use perry_ui::styling_matrix::{Platform, drift};
+use perry_ui_test::{FEATURES, Support};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};

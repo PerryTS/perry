@@ -8,8 +8,8 @@
 use super::*;
 
 use perry_runtime::{
-    js_array_alloc, js_array_length, js_nanbox_pointer, js_nanbox_string, js_object_alloc,
-    js_string_from_bytes, ArrayHeader, ClosureHeader, StringHeader,
+    ArrayHeader, ClosureHeader, StringHeader, js_array_alloc, js_array_length, js_nanbox_pointer,
+    js_nanbox_string, js_object_alloc, js_string_from_bytes,
 };
 
 /// `emitter[name](eventName)` with the event name rooted across the call.

@@ -1,6 +1,6 @@
 use super::*;
 use crate::model::prim;
-use perry_hir::{walker::module_for_each_expr, Expr};
+use perry_hir::{Expr, walker::module_for_each_expr};
 use std::collections::BTreeMap;
 
 fn lower(src: &str) -> perry_hir::Module {

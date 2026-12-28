@@ -771,7 +771,7 @@ unsafe fn keyed_lacking_kind(closure: *const ClosureHeader, key: &[u8]) -> Optio
 #[cold]
 #[inline(never)]
 unsafe fn keyed_lacks_by_store(closure: *const ClosureHeader, id: LayoutWord, key: &[u8]) -> bool {
-    use crate::object::runtime_layouts::{atom_hash, BP_ATOM_APPLY, BP_ATOM_BIND, BP_ATOM_CALL};
+    use crate::object::runtime_layouts::{BP_ATOM_APPLY, BP_ATOM_BIND, BP_ATOM_CALL, atom_hash};
     const BIND: u64 = atom_hash(b"bind");
     const CALL: u64 = atom_hash(b"call");
     const APPLY: u64 = atom_hash(b"apply");
@@ -853,7 +853,7 @@ pub(crate) unsafe fn closure_own_prototype_by_shape(
     {
         return None;
     }
-    use crate::object::runtime_layouts::{atom_hash, BP_ATOM_PROTOTYPE};
+    use crate::object::runtime_layouts::{BP_ATOM_PROTOTYPE, atom_hash};
     const PROTOTYPE: u64 = atom_hash(b"prototype");
     match crate::object::layout_probe::closure_bag_own(
         closure,

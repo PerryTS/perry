@@ -10,13 +10,13 @@ use notify::event::{ModifyKind, RenameMode};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use perry_ffi::agent_post::{current_agent, register_retire_hook};
 use perry_ffi::{
-    alloc_closure, alloc_string, build_object_shape, closure_capture_f64, drop_handle,
-    error_value_with_code, gc_register_mutable_root_scanner_named, get_handle, iter_handles_of_mut,
-    js_array_alloc, js_array_get, js_array_length, js_array_push, js_function_info,
-    js_object_alloc_with_shape, js_object_set_field, notify_main_thread, object_field_by_name,
-    read_string, register_agent_event_pump, register_handle, set_closure_capture_f64, ErrorKind,
-    GcRootVisitor, Handle, JsClosure, JsPromise, JsString, JsThis, JsValue, Promise,
-    RawClosureHeader, StringHeader, TransientRootScope,
+    ErrorKind, GcRootVisitor, Handle, JsClosure, JsPromise, JsString, JsThis, JsValue, Promise,
+    RawClosureHeader, StringHeader, TransientRootScope, alloc_closure, alloc_string,
+    build_object_shape, closure_capture_f64, drop_handle, error_value_with_code,
+    gc_register_mutable_root_scanner_named, get_handle, iter_handles_of_mut, js_array_alloc,
+    js_array_get, js_array_length, js_array_push, js_function_info, js_object_alloc_with_shape,
+    js_object_set_field, notify_main_thread, object_field_by_name, read_string,
+    register_agent_event_pump, register_handle, set_closure_capture_f64,
 };
 use perry_perex::{Budget, Limits, Regex};
 use serde::{Deserialize, Serialize};
@@ -1208,18 +1208,22 @@ mod tests {
         let root = Path::new("/tmp/project");
         let matcher = IgnoreMatcher {
             paths: Vec::new(),
-            globs: vec![Regex::compile(
-                br"^(?:.*\.log)$",
-                "",
-                Limits::default(),
-                &mut Budget::new(REGEX_WORK),
-            )
-            .unwrap()],
+            globs: vec![
+                Regex::compile(
+                    br"^(?:.*\.log)$",
+                    "",
+                    Limits::default(),
+                    &mut Budget::new(REGEX_WORK),
+                )
+                .unwrap(),
+            ],
             ..Default::default()
         };
-        assert!(matcher
-            .ignores(root, &root.join(".cache/debug.log"))
-            .unwrap());
+        assert!(
+            matcher
+                .ignores(root, &root.join(".cache/debug.log"))
+                .unwrap()
+        );
         assert!(!matcher.ignores(root, &root.join("src/main.ts")).unwrap());
     }
 
@@ -1234,31 +1238,41 @@ mod tests {
         })
         .unwrap();
         matcher.work = 0;
-        assert!(matcher
-            .ignores(temp.path(), &path)
+        assert!(
+            matcher
+                .ignores(temp.path(), &path)
+                .unwrap_err()
+                .contains("WorkLimit")
+        );
+        assert!(
+            snapshot_tree(temp.path(), &matcher)
+                .unwrap_err()
+                .contains("WorkLimit")
+        );
+        assert!(
+            coalesce(
+                temp.path(),
+                &matcher,
+                &Snapshot::new(),
+                &[Change::Create(path)]
+            )
             .unwrap_err()
-            .contains("WorkLimit"));
-        assert!(snapshot_tree(temp.path(), &matcher)
-            .unwrap_err()
-            .contains("WorkLimit"));
-        assert!(coalesce(
-            temp.path(),
-            &matcher,
-            &Snapshot::new(),
-            &[Change::Create(path)]
-        )
-        .unwrap_err()
-        .contains("WorkLimit"));
-        assert!(IgnoreMatcher::compile(&WatchOptionsKey {
-            ignore_globs: vec!["(".into()],
-            ..Default::default()
-        })
-        .is_err());
-        assert!(IgnoreMatcher::compile(&WatchOptionsKey {
-            ignore_globs: vec![String::new(); MAX_IGNORE_PATTERNS + 1],
-            ..Default::default()
-        })
-        .is_err());
+            .contains("WorkLimit")
+        );
+        assert!(
+            IgnoreMatcher::compile(&WatchOptionsKey {
+                ignore_globs: vec!["(".into()],
+                ..Default::default()
+            })
+            .is_err()
+        );
+        assert!(
+            IgnoreMatcher::compile(&WatchOptionsKey {
+                ignore_globs: vec![String::new(); MAX_IGNORE_PATTERNS + 1],
+                ..Default::default()
+            })
+            .is_err()
+        );
     }
 
     #[test]

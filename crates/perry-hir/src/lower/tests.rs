@@ -1060,7 +1060,7 @@ fn test_plain_class_to_class_heritage_keeps_static_extends_name() {
 /// remain a zero-argument native getter call after local-native rewriting.
 #[test]
 fn test_perry_ui_state_value_uses_native_getter() {
-    use crate::ir::{clear_current_module_source, Expr, Stmt};
+    use crate::ir::{Expr, Stmt, clear_current_module_source};
     use crate::js_transform::fix_local_native_instances;
 
     let source = r#"

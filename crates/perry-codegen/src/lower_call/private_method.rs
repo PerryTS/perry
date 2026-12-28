@@ -20,9 +20,9 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::{
-    emit_private_site_cache, emit_private_site_guard, emit_string_literal_global, lower_expr, FnCtx,
+    FnCtx, emit_private_site_cache, emit_private_site_guard, emit_string_literal_global, lower_expr,
 };
-use crate::rooting::{any_operand_may_collect, with_rooted_group, Repr};
+use crate::rooting::{Repr, any_operand_may_collect, with_rooted_group};
 use crate::types::{DOUBLE, I32, I64, PTR};
 
 /// `Expr::PrivateGuard` wire codes (see `perry_hir::Expr::PrivateGuard`):

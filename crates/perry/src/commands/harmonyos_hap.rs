@@ -44,14 +44,14 @@
 //! dance entirely, at the cost of a two-step workflow. See the v0.5.129
 //! CLAUDE.md entry.
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
 
 /// Minimal 1x1 white PNG — placeholder for the required `resources/base/media/icon.png`.
 /// Real apps provide their own via `perry.harmonyos.icon` in package.json (TBD, future PR).

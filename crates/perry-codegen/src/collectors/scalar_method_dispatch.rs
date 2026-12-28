@@ -1249,9 +1249,11 @@ mod tests {
             written_by_functions: Some(HashSet::from([3, 9])),
             ..stable_facts()
         };
-        assert!(facts
-            .globals_written_by_functions(&HashMap::new())
-            .is_empty());
+        assert!(
+            facts
+                .globals_written_by_functions(&HashMap::new())
+                .is_empty()
+        );
         let globals = HashMap::from([(3, "a".to_string()), (4, "b".to_string())]);
         assert_eq!(
             facts.globals_written_by_functions(&globals),

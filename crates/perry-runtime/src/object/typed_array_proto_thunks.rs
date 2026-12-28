@@ -219,6 +219,46 @@ fn thunk_for(name: &str) -> *const crate::closure::JsFunctionInfo {
     }
 }
 
+/// The code of the builtin method `name` of `%TypedArray%.prototype` or, with
+/// `uint8`, of `Uint8Array.prototype`, when the by-name dispatcher's body for
+/// `name` is that builtin. `toLocaleString` has no by-name body.
+pub(super) fn builtin_method_code(name: &str, uint8: bool) -> Option<*const u8> {
+    match name {
+        "toLocaleString" => return None,
+        "toBase64" if uint8 => return Some(u8_to_base64_thunk as *const u8),
+        "toHex" if uint8 => return Some(u8_to_hex_thunk as *const u8),
+        "setFromBase64" if uint8 => return Some(u8_set_from_base64_thunk as *const u8),
+        "setFromHex" if uint8 => return Some(u8_set_from_hex_thunk as *const u8),
+        _ => {}
+    }
+    // SAFETY: `thunk_for` answers a static function info.
+    let code = unsafe { (*thunk_for(name)).code };
+    (code != ta_generic_thunk as *const u8).then_some(code)
+}
+
+/// The key position of the builtin method `name` in `%TypedArray%.prototype`'s
+/// declaration; no kind prototype declares a key of these names
+/// (`typed_array_method_position` proves both when it is evaluated).
+pub(super) fn method_position(name: &str) -> Option<u32> {
+    use crate::object::runtime_layouts::{atom_hash, typed_array_method_position};
+    macro_rules! positions {
+        ($($method:literal)*) => {
+            match name {
+                $($method => {
+                    const POSITION: u32 =
+                        typed_array_method_position(atom_hash($method.as_bytes()));
+                    Some(POSITION)
+                })*
+                _ => None,
+            }
+        };
+    }
+    positions!("entries" "keys" "values" "at" "copyWithin" "every" "fill" "filter" "find"
+        "findIndex" "findLast" "findLastIndex" "forEach" "includes" "indexOf" "join"
+        "lastIndexOf" "map" "reverse" "reduce" "reduceRight" "set" "slice" "some" "sort"
+        "subarray" "toReversed" "toSorted" "with")
+}
+
 /// Throw `TypeError: <fn> called on incompatible receiver` (Test262's brand
 /// checks assert only the error *type*; the wording is informational). Never
 /// returns.
@@ -990,9 +1030,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
         "set" => {
             // The body itself: a lookup of `set` on the receiver would find
             // this very function when the receiver owns a copy of it.
-            return Some(super::buffer_dispatch::dispatch_builtin_buffer_body(
-                addr, method, args, false,
-            ));
+            return super::buffer_dispatch::dispatch_builtin_buffer_body(addr, method, args, false);
         }
         "entries" | "keys" | "values" => return Some(uint8_iterator(addr, method)),
         _ => {}
@@ -1061,7 +1099,11 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
                 let made = scope.root_nanbox_f64(made);
                 for i in 0..len {
                     let (addr, receiver) = recv.live();
-                    let mapped = cb.call(uint8_get(addr, i) as f64, i as f64, receiver);
+                    let mapped = cb.call(
+                        crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32),
+                        i as f64,
+                        receiver,
+                    );
                     let out =
                         crate::typedarray_props::typed_array_addr_from_value(made.get_nanbox_f64())
                             .unwrap_or(0);
@@ -1079,7 +1121,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             let (addr, receiver) = recv.live();
             let out_addr = out.live().0;
             for i in 0..len {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let mapped = cb.call(value, i as f64, receiver);
                 uint8_set(out_addr, i, to_uint8(mapped));
             }
@@ -1094,10 +1136,10 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             let (addr, receiver) = recv.live();
             let mut kept = Vec::new();
             for i in 0..len {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let keep = cb.call(value, i as f64, receiver);
                 if crate::value::js_is_truthy(keep) != 0 {
-                    kept.push(value as u8);
+                    kept.push(value);
                 }
             }
             if let Some(c) = uint8_custom_species(recv.live().0) {
@@ -1111,13 +1153,13 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
                     let out =
                         crate::typedarray_props::typed_array_addr_from_value(made.get_nanbox_f64())
                             .unwrap_or(0);
-                    crate::typedarray_props::species_result_store(out, i, value as f64);
+                    crate::typedarray_props::species_result_store(out, i, value);
                 }
                 return Some(made.get_nanbox_f64());
             }
             let out = uint8_alloc_keep_brand(recv.live().0, kept.len());
             for (i, value) in kept.into_iter().enumerate() {
-                uint8_set(out as usize, i, value);
+                uint8_set(out as usize, i, value as u8);
             }
             pointer_value(out as usize)
         }
@@ -1129,7 +1171,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             );
             let (addr, receiver) = recv.live();
             for i in 0..len {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let keep = cb.call(value, i as f64, receiver);
                 if crate::value::js_is_truthy(keep) == 0 {
                     return Some(bool_value(false));
@@ -1145,7 +1187,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             );
             let (addr, receiver) = recv.live();
             for i in 0..len {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let keep = cb.call(value, i as f64, receiver);
                 if crate::value::js_is_truthy(keep) != 0 {
                     return Some(bool_value(true));
@@ -1171,7 +1213,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
                 Box::new((0..len).rev())
             };
             for i in indexes {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let keep = cb.call(value, i as f64, receiver);
                 if crate::value::js_is_truthy(keep) != 0 {
                     return Some(value);
@@ -1192,7 +1234,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
                 Box::new((0..len).rev())
             };
             for i in indexes {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let keep = cb.call(value, i as f64, receiver);
                 if crate::value::js_is_truthy(keep) != 0 {
                     return Some(i as f64);
@@ -1208,7 +1250,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             );
             let (addr, receiver) = recv.live();
             for i in 0..len {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let _ = cb.call(value, i as f64, receiver);
             }
             undefined()
@@ -1248,7 +1290,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             // nowhere.
             let acc = scope.root_nanbox_f64(accumulator);
             for i in indexes {
-                let value = uint8_get(addr, i) as f64;
+                let value = crate::buffer::js_buffer_index_get_value(addr as *const _, i as i32);
                 let next = cb.call(acc.get_nanbox_f64(), value, i as f64, receiver);
                 acc.set_nanbox_f64(next);
             }
@@ -1589,7 +1631,8 @@ unsafe fn uint8_codec_body(
     scope.root_nanbox_f64(f64::from_bits(this.bits()));
     let args = scope.root_args(args);
     let addr = uint8_receiver_or_throw(this, method);
-    super::buffer_dispatch::dispatch_builtin_buffer_body(addr, method, args, false)
+    crate::typedarray_hook_slots::uint8_codec()(addr, method, args, false)
+        .unwrap_or_else(|| super::buffer_dispatch::throw_missing(method))
 }
 
 pub(super) extern "C" fn u8_to_base64_thunk(
@@ -1724,8 +1767,8 @@ pub(super) fn install_uint8array_base64_hex_proto_methods(
 
 /// Exact immutable native records reuse the current branded bodies and rest ABI.
 #[cfg(feature = "native-host-objects")]
-pub(crate) fn native_typed_array_methods(
-) -> [(&'static str, u32, &'static crate::closure::JsFunctionInfo); 30] {
+pub(crate) fn native_typed_array_methods()
+-> [(&'static str, u32, &'static crate::closure::JsFunctionInfo); 30] {
     const FLAGS: u32 =
         crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
     [
@@ -1822,8 +1865,8 @@ pub(crate) fn native_typed_array_methods(
     ]
 }
 #[cfg(feature = "native-host-objects")]
-pub(crate) fn native_uint8_codec_methods(
-) -> [(&'static str, u32, &'static crate::closure::JsFunctionInfo); 4] {
+pub(crate) fn native_uint8_codec_methods()
+-> [(&'static str, u32, &'static crate::closure::JsFunctionInfo); 4] {
     const FLAGS: u32 =
         crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
     [
@@ -1846,7 +1889,7 @@ pub(crate) fn native_uint8_codec_methods(
 mod decl_fill_position_tests {
     use super::TYPED_ARRAY_PROTO_METHODS;
     use crate::object::runtime_layouts::{
-        atom_hash, ta_proto_pos as p, TYPED_ARRAY_PROTOTYPE as L,
+        TYPED_ARRAY_PROTOTYPE as L, atom_hash, ta_proto_pos as p,
     };
 
     /// The fill writes method `i` at `FIRST_METHOD + i` and the last three

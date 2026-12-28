@@ -244,11 +244,7 @@ pub fn set_image(handle: i64, name_ptr: *const u8, point_size: f64) {
                     if !config.is_null() {
                         let scaled: *mut AnyObject =
                             msg_send![base, imageWithConfiguration: config];
-                        if !scaled.is_null() {
-                            scaled
-                        } else {
-                            base
-                        }
+                        if !scaled.is_null() { scaled } else { base }
                     } else {
                         base
                     }

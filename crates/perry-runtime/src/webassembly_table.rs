@@ -320,11 +320,7 @@ pub(super) extern "C" fn js_webassembly_table_length(this: f64) -> f64 {
     } else {
         usize::MAX
     };
-    if len == usize::MAX {
-        0.0
-    } else {
-        len as f64
-    }
+    if len == usize::MAX { 0.0 } else { len as f64 }
 }
 
 pub(super) fn make_table_function(external: *mut c_void, context: f64) -> f64 {

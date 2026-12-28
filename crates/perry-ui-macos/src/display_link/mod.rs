@@ -19,7 +19,7 @@ mod core_video;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread};
+use objc2::{AnyThread, define_class, msg_send};
 use objc2_foundation::{NSDefaultRunLoopMode, NSObject, NSRunLoop, NSString};
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;

@@ -16,7 +16,7 @@
 use perry_hir::Expr;
 
 use crate::expr::FnCtx;
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 /// The facts picked the arm for this receiver: a local whose every value is
 /// an arguments object.

@@ -103,7 +103,7 @@ fn windows_keepalive(socket: &Socket) -> io::Result<turnloop::KeepAlive> {
     fn parameter(socket: &Socket, option: i32) -> io::Result<u32> {
         use std::os::windows::io::AsRawSocket;
         use windows_sys::Win32::Networking::WinSock::{
-            getsockopt, WSAGetLastError, IPPROTO_TCP, SOCKET_ERROR,
+            IPPROTO_TCP, SOCKET_ERROR, WSAGetLastError, getsockopt,
         };
         let mut value = 0u32;
         let mut len = std::mem::size_of_val(&value) as i32;
@@ -136,8 +136,8 @@ fn windows_keepalive(socket: &Socket) -> io::Result<turnloop::KeepAlive> {
 fn schedule(socket: &Socket, setting: Schedule) -> io::Result<()> {
     use std::os::windows::io::AsRawSocket;
     use windows_sys::Win32::Networking::WinSock::{
-        setsockopt, WSAGetLastError, IPPROTO_TCP, SOCKET_ERROR, TCP_KEEPCNT, TCP_KEEPIDLE,
-        TCP_KEEPINTVL,
+        IPPROTO_TCP, SOCKET_ERROR, TCP_KEEPCNT, TCP_KEEPIDLE, TCP_KEEPINTVL, WSAGetLastError,
+        setsockopt,
     };
     let (option, value) = match setting {
         Schedule::Idle(value) => (TCP_KEEPIDLE, value.as_secs().max(1) as u32),

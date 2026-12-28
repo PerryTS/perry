@@ -21,7 +21,7 @@ fn loader(expr: &Expr) -> bool {
         Expr::PropertyGet { property, .. } if names_loader(property) => return true,
         Expr::String(name) if names_loader(name) => return true,
         Expr::ExternFuncRef { name, .. } if name == "js_module_create_require_devirt" => {
-            return true
+            return true;
         }
         Expr::DynamicImport {
             deferred_error: Some(_),

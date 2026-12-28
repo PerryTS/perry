@@ -1,5 +1,5 @@
 use super::*;
-use crate::{object::object_ops::throw_object_type_error, JSValue};
+use crate::{JSValue, object::object_ops::throw_object_type_error};
 use std::collections::HashMap;
 
 /// Register a class with its parent class ID in the global registry
@@ -1690,9 +1690,7 @@ pub unsafe extern "C" fn js_class_static_method_call(
     // `X.resolve(...)`, …). Dispatch the spec static with `this` = the subclass
     // receiver so `NewPromiseCapability(X)` constructs the subclass. Resolves the
     // reified static value and calls it with `receiver` as its `this`.
-    if super::promise_parent_in_chain(class_id)
-        && crate::object::promise_static_function_spec(name).is_some()
-    {
+    if super::promise_parent_in_chain(class_id) && crate::object::is_promise_static_function(name) {
         let static_val = crate::object::js_promise_static_function_value(name.as_ptr(), name.len());
         if static_val.to_bits() != crate::value::TAG_UNDEFINED {
             // The reified static thunk reads its `this` constructor from its

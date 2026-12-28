@@ -2,7 +2,7 @@
 //! every load and store of a guarded slot has one in a program with thread
 //! agents, and no other program has any.
 
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Stmt};
 

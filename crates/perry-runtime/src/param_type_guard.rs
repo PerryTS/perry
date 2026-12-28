@@ -7,9 +7,9 @@
 //! function fallback.
 
 use crate::array::ArrayHeader;
+use crate::object::ObjectHeader;
 #[cfg(test)]
 use crate::object::shapes::shape_descriptor_of_receiver;
-use crate::object::ObjectHeader;
 use crate::value::{JSValue, POINTER_MASK, TAG_FALSE, TAG_HOLE, TAG_TRUE};
 use std::collections::HashSet;
 use std::mem::MaybeUninit;
@@ -908,7 +908,7 @@ mod tests {
     /// `field_count` slots. An `Any` lane says nothing about the slot.
     #[test]
     fn a_nominal_node_accepts_an_instance_only_with_f64_lanes_on_its_fields() {
-        use crate::object::field_rep::{with_slot_rep, REP_ANY, REP_F64};
+        use crate::object::field_rep::{REP_ANY, REP_F64, with_slot_rep};
         use crate::object::shapes::{
             object_shape_stamp, publish_shape_result, shape_descriptor_ensure_with_rep,
             stamp_object_shape_id_with_carrier_note,
@@ -1012,7 +1012,7 @@ mod tests {
     #[test]
     fn subclass_param_guards_cross_unbuilt_holders_without_building_them() {
         use crate::object::instanceof::shape_ancestry::UNBUILT_HOLDER_DECLINES;
-        use crate::object::shapes::{identity_prototype_word, PROTO_ID_CLASS};
+        use crate::object::shapes::{PROTO_ID_CLASS, identity_prototype_word};
         let _lock = crate::gc::global_side_table_test_lock();
         const BASE: u32 = 0x6D81;
         const MID: u32 = 0x6D82;

@@ -10,18 +10,18 @@
 //! normalizes them to the `util/types` / `util.types` module keys.
 
 use anyhow::Result;
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
 use crate::rooting::{
     any_operand_may_collect, operand_may_collect, with_operands_rooted, with_rooted_group,
 };
 
 use crate::expr::{
-    emit_typed_feedback_register_site, lower_expr, nanbox_pointer_inline, FnCtx,
-    TypedFeedbackContract, TypedFeedbackKind,
+    FnCtx, TypedFeedbackContract, TypedFeedbackKind, emit_typed_feedback_register_site, lower_expr,
+    nanbox_pointer_inline,
 };
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::type_analysis::{is_global_constructor_expr, receiver_class_name};
 use crate::types::{DOUBLE, I64, PTR};
 
@@ -381,15 +381,15 @@ pub fn try_lower_console_call(
                     _ => "js_console_log_spread",
                 };
                 // The accumulator is allocated AFTER the argument, so
-                // `js_array_alloc` is itself a collection point with `v` live
+                // `js_console_args_alloc` is itself a collection point with `v` live
                 // only in an SSA register. Root `v` across it (#6951). One
                 // release drops the value's slot and the accumulator's — a
                 // truncate is a stack cut, not a single pop.
                 with_rooted_group(ctx, 1, |ctx, group| {
                     let held = group.adopt(ctx, arg, &v, true);
-                    let acc = group.begin_array(ctx, "1");
+                    let acc = group.begin_console_args(ctx, "1");
                     let v = group.reread(ctx, held)?;
-                    group.push_array(ctx, acc, &v);
+                    group.push_console_arg(ctx, acc, &v);
                     let current_arr = group.read_array(ctx, acc);
                     ctx.block().call_void(runtime_fn, &[(I64, &current_arr)]);
                     Ok(())
@@ -421,14 +421,14 @@ pub fn try_lower_console_call(
                 _ => "js_console_log_spread",
             };
             with_rooted_group(ctx, 0, |ctx, group| {
-                let acc = group.begin_array(ctx, &cap);
+                let acc = group.begin_console_args(ctx, &cap);
                 for arg in args.iter() {
                     let v = if let Some(v) = lower_util_types_predicate_arg(ctx, arg)? {
                         v
                     } else {
                         lower_expr(ctx, arg)?
                     };
-                    group.push_array(ctx, acc, &v);
+                    group.push_console_arg(ctx, acc, &v);
                 }
                 let current_arr = group.read_array(ctx, acc);
                 ctx.block().call_void(runtime_fn, &[(I64, &current_arr)]);
@@ -848,9 +848,21 @@ pub(crate) fn lower_split_method_call(
         // A getter or a nullish receiver throws from the lookup.
         crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
         ctx.map_kind_arm = map_arm;
-        let lookup = crate::expr::method_site::emit_method_site_lookup(
-            ctx, property, &recv, &method_id, lanes,
-        );
+        // A plain Buffer reads its builtin accessor, which the call then runs
+        // whatever an argument does to the member.
+        let numeric = match optional {
+            None => super::buffer_numeric::Accessor::of(property, args),
+            Some(_) => None,
+        }
+        .map(|accessor| (accessor, accessor.emit_plain_test(ctx, &recv)));
+        let lookup = match &numeric {
+            Some((_, plain)) => crate::expr::method_site::emit_method_site_lookup_unless(
+                ctx, property, &recv, &method_id, lanes, plain,
+            ),
+            None => crate::expr::method_site::emit_method_site_lookup(
+                ctx, property, &recv, &method_id, lanes,
+            ),
+        };
         ctx.map_kind_arm = false;
         let value = lookup.value.clone();
         let value_root =
@@ -965,16 +977,41 @@ pub(crate) fn lower_split_method_call(
             ctx.block()
                 .phi(DOUBLE, &[(&result, &hot_label), (&value, &cold_end_label)])
         } else {
-            emit_split_call_half(
-                ctx,
-                &lookup,
-                &recv_box,
-                &value,
-                &lowered_args,
-                property,
-                call_byte_offset,
-                &method_id,
-            )
+            let call_half = |ctx: &mut FnCtx<'_>| {
+                emit_split_call_half(
+                    ctx,
+                    &lookup,
+                    &recv_box,
+                    &value,
+                    &lowered_args,
+                    property,
+                    call_byte_offset,
+                    &method_id,
+                )
+            };
+            match &numeric {
+                Some((accessor, plain)) => {
+                    let builtin = ctx.new_block("bufnum.plain");
+                    let other = ctx.new_block("bufnum.other");
+                    let merge = ctx.new_block("bufnum.read_merge");
+                    let builtin_l = ctx.block_label(builtin);
+                    let other_l = ctx.block_label(other);
+                    let merge_l = ctx.block_label(merge);
+                    crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
+                    ctx.block().cond_br(plain, &builtin_l, &other_l);
+                    ctx.current_block = builtin;
+                    let r = accessor.emit_builtin(ctx, &recv_box, &lowered_args);
+                    let r_from = ctx.block().label.clone();
+                    ctx.block().br(&merge_l);
+                    ctx.current_block = other;
+                    let o = call_half(ctx);
+                    let o_from = ctx.block().label.clone();
+                    ctx.block().br(&merge_l);
+                    ctx.current_block = merge;
+                    ctx.block().phi(DOUBLE, &[(&r, &r_from), (&o, &o_from)])
+                }
+                None => call_half(ctx),
+            }
         };
         // The rest of the chain (`recv.m?.(a).x`) runs on the live path,
         // with the call's result bound to its temp.
@@ -1374,6 +1411,8 @@ pub fn try_lower_native_method_str_dispatch(
                 let holder =
                     crate::layout_desc::create_families::holder_read(ctx, object, property);
                 let saved = std::mem::replace(&mut ctx.create_families.method_holder, holder);
+                let direct = super::buffer_numeric::Accessor::of(property, args)
+                    .map(|accessor| accessor.emit_direct(ctx, &recv_box, &lowered_args));
                 ctx.map_kind_arm = map_arm;
                 let result = emit_native_method_str_dispatch_lanes(
                     ctx,
@@ -1384,6 +1423,10 @@ pub fn try_lower_native_method_str_dispatch(
                     &lanes,
                 );
                 ctx.map_kind_arm = false;
+                let result = match direct {
+                    Some(direct) => direct.join(ctx, &result),
+                    None => result,
+                };
                 ctx.create_families.method_holder = saved;
                 // The group is released AFTER the dispatch, not before: the
                 // dispatcher allocates while it reads these values. That is the
@@ -1398,7 +1441,7 @@ pub fn try_lower_native_method_str_dispatch(
 /// MAPMIXED R-KIND-ARM: does the named call `callee(argc args)` carry
 /// `SITE_DIRECT_MAP_ARM` (wpfacts `certify`)? Facts off: no.
 fn map_kind_arm_site(ctx: &FnCtx<'_>, callee: &Expr, argc: usize) -> bool {
-    use perry_hir::folded_call::{direct_map_call, Site, SITE_DIRECT_MAP_ARM};
+    use perry_hir::folded_call::{SITE_DIRECT_MAP_ARM, Site, direct_map_call};
     let Expr::PropertyGet {
         property,
         byte_offset,
@@ -1788,14 +1831,14 @@ fn lower_closure_call_rooted<'a>(
     // is lowered. Rooting a finished list afterwards is worse than doing
     // nothing: by then an earlier operand may already have been swept and the
     // push publishes a dangling pointer into a slot the collector scans.
-    let static_private = crate::expr::private_field_site::static_field_callee(ctx, callee);
+    let private = crate::expr::private_field_site::private_callee(ctx, callee);
     let prelowered_recv: Option<(String, String)> =
         if let Expr::PropertyGet {
             object, property, ..
         } = callee
         {
-            if let Some(site) = &static_private {
-                Some((lower_expr(ctx, site.receiver)?, property.clone()))
+            if let Some(private) = &private {
+                Some((lower_expr(ctx, private.receiver())?, property.clone()))
             } else if member.is_some() || receiver_must_eval_once(object.as_ref()) {
                 Some((lower_expr(ctx, object)?, property.clone()))
             } else {
@@ -1844,8 +1887,8 @@ fn lower_closure_call_rooted<'a>(
     let recv_slot = method_recv.as_ref().map(|_| 0usize);
     let callee_slot = if recv_slot.is_some() { 1 } else { 0 };
 
-    let recv_box = if let (Some(site), Some((obj_v, _))) = (&static_private, &prelowered_recv) {
-        crate::expr::private_field_site::lower_static_get_operands(ctx, site, obj_v)?
+    let recv_box = if let (Some(private), Some((obj_v, _))) = (&private, &prelowered_recv) {
+        private.read(ctx, obj_v)?
     } else if let (Some(member), Some((obj_v, _))) = (member, &prelowered_recv) {
         // A getter or a nullish receiver throws from the read.
         crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);

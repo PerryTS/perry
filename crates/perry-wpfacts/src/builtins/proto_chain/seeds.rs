@@ -17,7 +17,6 @@ pub(in crate::builtins) fn seed_family(m: &Model, t: Tok) -> Option<Family> {
         TokKind::Bound(b) => seed_family(m, m.bound_root[*b as usize]),
         TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
             TmplKind::Class { .. } | TmplKind::FnInst { .. } | TmplKind::ObjCreate { .. } => None,
-            _ if m.virt_protos.contains_key(&t) => None,
             TmplKind::Arr { .. } => Some(Family::Array),
             TmplKind::BObj { what, .. } => Some(members::bobj_family(what)),
             TmplKind::Lit { .. } | TmplKind::Args { .. } => Some(Family::Object),
@@ -123,7 +122,6 @@ pub(crate) fn stand_in_proto_value(m: &mut Model, t: Tok, dst: NodeId) {
 fn born_realm_proto(m: &Model, t: Tok) -> Option<&'static str> {
     use perry_hir::fn_proto::FnProtoKind as K;
     match &m.toks[t as usize] {
-        TokKind::Obj(_, _) if m.virt_protos.contains_key(&t) => None,
         TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
             TmplKind::BObj { what, .. } if *what == members::ARRAY_ITERATOR => {
                 Some("%ArrayIteratorPrototype%")
@@ -216,7 +214,6 @@ pub(crate) fn intrinsic_proto_seeds(m: &mut Model, t: Tok) -> Vec<Tok> {
 /// (`members::ANY_ITERATOR`)?
 fn any_iterator(m: &Model, t: Tok) -> bool {
     match &m.toks[t as usize] {
-        TokKind::Obj(_, _) if m.virt_protos.contains_key(&t) => false,
         TokKind::Obj(tm, _) => matches!(
             &m.tmpls[*tm as usize].kind,
             TmplKind::BObj { what, .. } if *what == members::ANY_ITERATOR

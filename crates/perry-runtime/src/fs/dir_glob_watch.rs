@@ -8,6 +8,8 @@
 use super::*;
 
 mod glob;
+#[cfg(feature = "regex-engine")]
+mod glob_walk;
 mod opendir;
 mod watch;
 mod watch_backend;
@@ -24,7 +26,7 @@ pub(crate) use opendir::js_fs_opendir_value_with_path;
 // sibling (glob iterator) and stay `pub(crate)`.
 pub use glob::js_fs_glob_sync_options;
 pub(crate) use glob::{
-    bun_glob_matches, glob_entry_value, run_bun_glob_result, run_fs_glob_result, FsGlobMatch,
+    FsGlobMatch, bun_glob_matches, glob_entry_value, run_bun_glob_result, run_fs_glob_result,
 };
 
 // Re-export the watch/watchFile entry points + GC scanner + the shared promise

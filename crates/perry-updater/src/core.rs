@@ -5,7 +5,7 @@
 //! / relaunch / path resolution lives in the sibling `desktop` module.
 
 use perry_runtime::buffer::BufferHeader;
-use perry_runtime::{js_string_from_bytes, StringHeader};
+use perry_runtime::{StringHeader, js_string_from_bytes};
 
 use perry_base64::Engine as _;
 use sha2::{Digest, Sha256};
@@ -115,11 +115,7 @@ pub extern "C" fn perry_updater_verify_hash(file_path_val: i64, expected_hex_val
         None => return 0,
     };
 
-    if actual == expected {
-        1
-    } else {
-        0
-    }
+    if actual == expected { 1 } else { 0 }
 }
 
 fn compute_sha256_hex(path: &str) -> Option<String> {

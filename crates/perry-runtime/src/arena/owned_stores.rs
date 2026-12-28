@@ -14,7 +14,7 @@
 //! Two per-thread booleans let programs without young holders skip the bitmap
 //! scan. They summarize where holders may be; they never decide liveness.
 use super::*;
-use crate::gc::{GcHeader, GC_HEADER_SIZE};
+use crate::gc::{GC_HEADER_SIZE, GcHeader};
 
 thread_local! {
     /// A holder may sit in Eden or the active survivor half.

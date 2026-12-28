@@ -12,12 +12,12 @@ mod keyread;
 mod keysnap;
 mod trace;
 
-pub(crate) use capture::{recorded, Capture};
+pub(crate) use capture::{Capture, recorded};
 pub(crate) use census::BirthCensus;
-pub(crate) use collect::{collect, why_json};
+pub(crate) use collect::collect;
 pub(crate) use keyread::keyread;
-pub(crate) use keysnap::keysnap_plan;
 pub use keysnap::KeySnap;
+pub(crate) use keysnap::keysnap_plan;
 pub(crate) use trace::Trace;
 
 pub(crate) fn quote(s: &str) -> String {

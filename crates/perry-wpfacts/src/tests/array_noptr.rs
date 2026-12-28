@@ -4,8 +4,8 @@
 //! node, so one pointer stored anywhere, by any path, takes the claim away.
 
 use super::array_reps::reps_with;
-use crate::bindings::{ElemRep, Rep};
 use crate::FactsConfig;
+use crate::bindings::{ElemRep, Rep};
 
 const READ: &str = "\nlet s = 0;\nfor (let i = 0; i < 4; i++) { if (A[i]) s++; }\nconsole.log(s);";
 

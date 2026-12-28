@@ -155,7 +155,7 @@ fn pthread_bounds() -> Option<(usize, usize)> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::{derive_main_bounds, stack_top, UNLIMITED_MAIN_STACK};
+    use super::{UNLIMITED_MAIN_STACK, derive_main_bounds, stack_top};
 
     const END: usize = 0x7ffc_0000_0000;
 

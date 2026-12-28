@@ -9,7 +9,7 @@ use crate::codegen::{
     ElisionFacts, FactsArrRep, FactsClass, FactsElemRep, FactsField, FactsFieldReadCall, FactsRecv,
     FactsRep, ProgramFactsView,
 };
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 fn lower(src: &str) -> Module {
     let src = src.to_string();

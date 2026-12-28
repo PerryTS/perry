@@ -142,9 +142,11 @@ fn array_descriptor_holder_survives_growth_without_rekeying() {
         assert_eq!(crate::array::array_property_bag(grown), bag);
         assert_eq!(super::super::shapes::object_shape_stamp(bag), shape);
         assert!(get_accessor_descriptor(grown as usize, "x").is_some());
-        assert!(!get_property_attrs(grown as usize, "x")
-            .unwrap()
-            .enumerable());
+        assert!(
+            !get_property_attrs(grown as usize, "x")
+                .unwrap()
+                .enumerable()
+        );
         assert!(
             get_accessor_descriptor(array as usize, "x").is_some(),
             "retained growth alias resolves to the same holder"

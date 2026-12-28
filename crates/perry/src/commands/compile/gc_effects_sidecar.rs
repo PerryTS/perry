@@ -24,15 +24,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_codegen::GcEffects;
 use perry_gc_effects::sidecar::{
-    archive_key, combination_name, sidecar_path, ArchiveKey, Mismatch, Sidecar,
+    ArchiveKey, Mismatch, Sidecar, archive_key, combination_name, sidecar_path,
 };
 
 use super::dev_session::verify_requested;
-use super::library_search::{locate_runtime_library, locate_stdlib_library, LocatedLibrary};
-use super::link::{file_stamp, ByStamp};
+use super::library_search::{LocatedLibrary, locate_runtime_library, locate_stdlib_library};
+use super::link::{ByStamp, file_stamp};
 
 /// What a compilation links, as far as the effects table is concerned.
 pub(super) enum EffectsLinkSet {

@@ -339,8 +339,8 @@ pub unsafe extern "C" fn perry_probe_get_value(
             d: &crate::object::layout_desc::PerryLayoutDesc,
         ) -> bool {
             use crate::object::key_attrs::{
-                keys_entry, ENTRY_ACCESSOR_MASK, ENTRY_NON_WRITABLE, ENTRY_PRIVATE,
-                SUMMARY_BLOCKS_STORE, SUMMARY_PRIVATE,
+                ENTRY_ACCESSOR_MASK, ENTRY_NON_WRITABLE, ENTRY_PRIVATE, SUMMARY_BLOCKS_STORE,
+                SUMMARY_PRIVATE, keys_entry,
             };
             if (*rn).summary() & (SUMMARY_BLOCKS_STORE | SUMMARY_PRIVATE) == 0 {
                 return true;

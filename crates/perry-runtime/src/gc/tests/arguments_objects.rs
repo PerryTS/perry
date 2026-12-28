@@ -1,7 +1,7 @@
 //! Arguments construction must preserve per-call state and trace shared keys.
 
 use super::super::*;
-use super::support::{ptr_bits, CopyingNurseryTestGuard, GcTestIsolationGuard};
+use super::support::{CopyingNurseryTestGuard, GcTestIsolationGuard, ptr_bits};
 use crate::object::*;
 use crate::value::JSValue;
 
@@ -196,9 +196,11 @@ fn arguments_values_callee_and_mapping_survive_moving_gc() {
     assert_ne!(moved_mapped, mapped);
     assert_eq!(crate::r#box::js_box_get(moved_mapped), 9.0);
     assert_eq!(get(moved, "length").bits(), 3.0f64.to_bits());
-    assert!(!get_property_attrs(moved as usize, "length")
-        .unwrap()
-        .enumerable());
+    assert!(
+        !get_property_attrs(moved as usize, "length")
+            .unwrap()
+            .enumerable()
+    );
 }
 
 /// The mapped state is a meta-record child edge, so a copying minor
@@ -289,13 +291,15 @@ fn only_the_private_identity_identifies_an_arguments_object() {
         "an exotic-flagged ordinary object is not an arguments object"
     );
     let with_meta = js_object_alloc(0, 1);
-    assert!(!unsafe {
-        object_meta_ensure(
-            crate::meta_obj_runtime_born!(with_meta),
-            crate::object::MetaReason::RuntimeHandle,
-        )
-    }
-    .is_null());
+    assert!(
+        !unsafe {
+            object_meta_ensure(
+                crate::meta_obj_runtime_born!(with_meta),
+                crate::object::MetaReason::RuntimeHandle,
+            )
+        }
+        .is_null()
+    );
     assert!(!is_arguments_object(with_meta));
     // A restricted object is never mapped, whatever the prologue asks.
     let restricted = arguments(&[1.0], undefined, true);

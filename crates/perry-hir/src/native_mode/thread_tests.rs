@@ -3,7 +3,7 @@
 use super::check_module;
 use super::library::tests::library;
 use super::lower_tests::{hir, lower, lower_files};
-use super::{entries, native_module, SourceFile};
+use super::{SourceFile, entries, native_module};
 
 /// A job, and the function a thread runs with it.
 const JOB: &str = "import { thread, join, type Thread } from \"@perryts/native\"

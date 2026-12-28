@@ -1,5 +1,5 @@
 //! Positive own-slot lookup whose authority is the receiver's live shape.
-use super::{ShapeObjectKind, ShapeSlab, PROTO_ID_DEFAULT, PROTO_ID_NULL, PROTO_ID_PER_OBJECT};
+use super::{PROTO_ID_DEFAULT, PROTO_ID_NULL, PROTO_ID_PER_OBJECT, ShapeObjectKind, ShapeSlab};
 use crate::array::ArrayHeader;
 use crate::codegen_abi::LayoutWord;
 use crate::object::ObjectHeader;

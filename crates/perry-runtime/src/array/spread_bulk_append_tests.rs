@@ -49,11 +49,7 @@ fn assert_bulk(dest: &[f64], src: &[f64]) -> *mut ArrayHeader {
     let mut expected = bits(dest_arr);
     expected.extend(bits(src_arr).into_iter().map(
         |b| {
-            if b == TAG_HOLE {
-                TAG_UNDEFINED
-            } else {
-                b
-            }
+            if b == TAG_HOLE { TAG_UNDEFINED } else { b }
         },
     ));
     let source_before = bits(src_arr);

@@ -10,8 +10,8 @@
 //! replacement (on the prototype, on a subclass or on the instance) is the
 //! one that runs.
 use super::*;
-use crate::object::runtime_layouts::{emitter_slot, incoming_slot as s, readable_slot};
 use crate::object::ObjectHeader;
+use crate::object::runtime_layouts::{emitter_slot, incoming_slot as s, readable_slot};
 
 /// `receiver` as a request born on the IncomingMessage layout's keys whose
 /// prototype is the sealed `IncomingMessage.prototype` with every prototype

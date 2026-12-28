@@ -589,7 +589,7 @@ pub(super) fn emit_computed_method_entries(
                     cid,
                     llvm_name,
                     param_count: f.params.len() as u32,
-                    spec_length: crate::codegen::spec_function_length(&f.params) as u32,
+                    spec_length: perry_hir::expected_argument_count(&f.params),
                     has_user_rest: f
                         .params
                         .iter()

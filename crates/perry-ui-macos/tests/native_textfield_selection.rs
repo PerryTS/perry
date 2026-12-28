@@ -8,8 +8,8 @@ unsafe extern "C" {
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use objc2::rc::Retained;
     use objc2::MainThreadOnly;
+    use objc2::rc::Retained;
     use objc2_app_kit::{
         NSApplication, NSBackingStoreType, NSTextField, NSWindow, NSWindowStyleMask,
     };

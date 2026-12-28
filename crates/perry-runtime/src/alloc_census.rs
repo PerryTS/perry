@@ -25,8 +25,8 @@
 use std::alloc::{GlobalAlloc, Layout};
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicI64, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicI64, AtomicU8, AtomicU64, Ordering};
 
 const CLASSES: usize = 48;
 const FRAMES: usize = 20;
@@ -81,7 +81,7 @@ static SITES: Mutex<Option<Sites>> = Mutex::new(None);
 // Allocator hooks run before runtime TLS exists. Perry's TLS wrapper registers
 // slots in a Vec, which allocates and re-enters this very hook. Const Rust TLS
 // has neither registration nor destructors, including on fresh native threads.
-std::thread_local! {
+thread_local! {
     /// Bytes still to allocate before the next sample. Const-initialised so
     /// the TLS access itself never allocates.
     static CREDIT: Cell<i64> = const { Cell::new(1 << 20) };

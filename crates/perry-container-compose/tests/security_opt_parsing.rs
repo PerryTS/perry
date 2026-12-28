@@ -6,8 +6,8 @@
 //! These tests are the canary: if a future refactor regresses this path,
 //! exactly one named test fails and points at the dropped flag.
 
-use perry_container_compose::backend::{DockerProtocol, SecurityProfile};
 use perry_container_compose::CliProtocol;
+use perry_container_compose::backend::{DockerProtocol, SecurityProfile};
 
 #[test]
 fn merge_seccomp_path() {

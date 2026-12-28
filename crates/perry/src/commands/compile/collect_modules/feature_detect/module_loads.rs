@@ -58,20 +58,20 @@ fn loads(expr: &Expr) -> bool {
         Expr::NativeMethodCall { module, method, .. }
             if is_module(module) && method != "createRequire" && is_loader(module, method) =>
         {
-            return true
+            return true;
         }
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
             if matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
                 if name == EXPORT_READ) =>
         {
             return matches!(args.as_slice(), [Expr::String(module), Expr::String(name)]
-                if is_loader(module, name))
+                if is_loader(module, name));
         }
         Expr::DynamicImport { paths, arg, .. }
             if paths.iter().any(|path| is_module(path))
                 || matches!(arg.as_ref(), Expr::String(path) if is_module(path)) =>
         {
-            return true
+            return true;
         }
         Expr::Closure { body, .. } if super::stmts_any_expr(body, &mut loads) => return true,
         expr if whole_module(expr) => return true,

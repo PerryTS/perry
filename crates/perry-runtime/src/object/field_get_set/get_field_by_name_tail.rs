@@ -409,9 +409,9 @@ pub(crate) fn get_field_by_name_object_tail(
                         );
                     }
                     b"byteOffset" => {
-                        return JSValue::number(crate::typedarray_view::js_typed_array_byte_offset(
-                            ta,
-                        ) as f64)
+                        return JSValue::number(
+                            crate::typedarray_view::js_typed_array_byte_offset(ta) as f64,
+                        );
                     }
                     b"BYTES_PER_ELEMENT" => return JSValue::number(elem_size as f64),
                     // `ta.constructor` (no own override) resolves through the
@@ -661,10 +661,11 @@ pub(crate) fn get_field_by_name_object_tail(
                         return JSValue::from_bits(v.to_bits());
                     }
                 }
-                if !crate::error::js_error_has_own_property(
+                let own = crate::error::js_error_has_own_property(
                     err_ptr,
                     std::str::from_utf8(key_bytes).unwrap_or(""),
-                ) {
+                );
+                if !own {
                     if let Some(value) = super::super::prototype_chain::resolve_inherited_field(
                         err_ptr as usize,
                         key,
@@ -681,7 +682,7 @@ pub(crate) fn get_field_by_name_object_tail(
                         let s = crate::error::js_error_get_name(err_ptr);
                         return JSValue::from_bits(crate::js_nanbox_string(s as i64).to_bits());
                     }
-                    b"stack" => {
+                    b"stack" if own => {
                         let s = crate::error::js_error_get_stack(err_ptr);
                         return JSValue::from_bits(crate::js_nanbox_string(s as i64).to_bits());
                     }

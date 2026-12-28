@@ -16,8 +16,8 @@
 use crate::closure::{ClosureHeader, JsThis};
 use crate::gc::{self, RuntimeHandleScope};
 use crate::native_payload::{self, NativePayloadFamily, PayloadPrototype};
-use crate::promise::{js_promise_new, js_promise_reject, js_promise_resolve, Promise};
-use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue, SHORT_STRING_MAX_LEN};
+use crate::promise::{Promise, js_promise_new, js_promise_reject, js_promise_resolve};
+use crate::value::{JSValue, SHORT_STRING_MAX_LEN, js_nanbox_get_pointer, js_nanbox_pointer};
 use std::cell::{Cell, RefCell};
 use table::IdTable;
 

@@ -369,7 +369,7 @@ pub(crate) fn class_value_get_field(
             // reified Promise static (so `X.resolve.bind(X)` works). Only
             // fires when no user static shadowed it above.
             if super::super::promise_parent_in_chain(class_id)
-                && super::super::promise_static_function_spec(name).is_some()
+                && super::super::is_promise_static_function(name)
             {
                 let v = super::super::js_promise_static_function_value(name_ptr, name_len);
                 if v.to_bits() != crate::value::TAG_UNDEFINED {
@@ -552,7 +552,7 @@ pub(crate) fn get_field_by_name_after_site_miss(
     // reading its ordinary backing would skip the live outer and its policy:
     // the settled read declines a NativeHost shape, and the host's Get answers
     // at the head of `get_field_by_name_past_data_probe`.
-    use super::super::native_get::{try_settled_get_by_name, NamedRead};
+    use super::super::native_get::{NamedRead, try_settled_get_by_name};
     match unsafe { try_settled_get_by_name(obj, key) } {
         Some(NamedRead::Value(value)) => return value,
         Some(NamedRead::InstanceAccessor { holder, position }) => unsafe {
@@ -1489,7 +1489,7 @@ fn get_field_by_name_past_data_probe(
                     // statics as ClassRef receivers (`P.all`, `P.resolve`, ...).
                     if let Some(name) = name.filter(|name| !name.is_empty()) {
                         if super::super::promise_parent_in_chain(class_id)
-                            && super::super::promise_static_function_spec(name).is_some()
+                            && super::super::is_promise_static_function(name)
                         {
                             let value =
                                 super::super::js_promise_static_function_value(name_ptr, name_len);

@@ -1,5 +1,5 @@
 //! #10051: copies of a lexical scope must each execute their TDZ allocation.
-use perry_hir::{types::Type, Expr, Function, Module, Stmt};
+use perry_hir::{Expr, Function, Module, Stmt, types::Type};
 
 fn emit(body: Vec<Stmt>) -> String {
     let _shadow = crate::codegen::helpers::NativeRootsPin::shadow();

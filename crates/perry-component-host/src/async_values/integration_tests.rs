@@ -1,6 +1,6 @@
 use crate::{Driver, DriverCall, Host, Options};
 use futures_lite::future::{block_on, poll_once};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 const NS: &str = "test:producer/data";
 fn driver() -> (Driver, crate::DriverClient) {
@@ -16,7 +16,7 @@ pub(super) fn instance_hook(
     let world=perry_wit::parse("package test:producer; interface data { resource thing; make: async func() -> future<own<thing>>; drops: func() -> u32; consume: func(value: own<thing>); } world plugin { export data; }",None).unwrap();
     let mut text = include_str!("producer.component.wat").to_string();
     let world = if stream {
-        let source="package test:producer; interface data { resource thing; make: async func() -> stream<own<thing>>; drops: func() -> u32; consume: func(value: own<thing>); } world plugin { export data; }";
+        let source = "package test:producer; interface data { resource thing; make: async func() -> stream<own<thing>>; drops: func() -> u32; consume: func(value: own<thing>); } world plugin { export data; }";
         text = text
             .replace("(type $future (future", "(type $future (stream")
             .replace("canon future.", "canon stream.")
@@ -67,28 +67,34 @@ fn composed_native_future_reads_preserve_guest_resource_identity_and_destructor(
     .unwrap()
     .unwrap();
     assert!(owned["$resource"].is_string());
-    assert!(result(
-        &mut driver,
-        &mut client.read_async_value(&value, None).unwrap()
-    )
-    .is_err());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.read_async_value(&value, None).unwrap()
+        )
+        .is_err()
+    );
     assert_eq!(
         result(&mut driver, &mut client.call(NS, "drops", &[]).unwrap()).unwrap(),
         Some(json!(0))
     );
-    assert!(result(
-        &mut driver,
-        &mut client
-            .call(NS, "consume", std::slice::from_ref(&owned))
-            .unwrap()
-    )
-    .unwrap()
-    .is_none());
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[owned]).unwrap()
-    )
-    .is_err());
+    assert!(
+        result(
+            &mut driver,
+            &mut client
+                .call(NS, "consume", std::slice::from_ref(&owned))
+                .unwrap()
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[owned]).unwrap()
+        )
+        .is_err()
+    );
     assert_eq!(
         result(&mut driver, &mut client.call(NS, "drops", &[]).unwrap()).unwrap(),
         Some(json!(1))
@@ -148,11 +154,13 @@ fn composed_native_stream_returns_owned_chunk_before_eof_and_closes_unread_value
         .unwrap(),
         Some(json!({"done":true}))
     );
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[owned]).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[owned]).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(
         result(&mut driver, &mut client.call(NS, "drops", &[]).unwrap()).unwrap(),
         Some(json!(1))
@@ -207,11 +215,13 @@ fn composition_aggregates_imported_host_resource_types_and_preserves_generations
     .unwrap();
     assert_eq!(owned["$hostResource"], "host-77");
     assert_eq!(owned["generation"], 2);
-    assert!(result(
-        &mut driver,
-        &mut client.call("", "consume", &[owned]).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call("", "consume", &[owned]).unwrap()
+        )
+        .is_ok()
+    );
     let future = result(&mut driver, &mut client.call("", "make", &[]).unwrap())
         .unwrap()
         .unwrap();
@@ -260,11 +270,13 @@ fn pruned_provider_resource_names_do_not_create_phantom_helper_imports() {
     )
     .unwrap()
     .unwrap();
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[owned]).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[owned]).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(
         result(&mut driver, &mut client.call(NS, "drops", &[]).unwrap()).unwrap(),
         Some(json!(1))
@@ -274,7 +286,7 @@ fn pruned_provider_resource_names_do_not_create_phantom_helper_imports() {
 #[test]
 fn private_control_import_names_do_not_collide_with_application_imports() {
     use std::sync::Arc;
-    let source="package test:producer; interface data { resource thing; make: async func() -> future<own<thing>>; drops: func() -> u32; consume: func(value: own<thing>); } world plugin { import perry-async-control-0: interface { wait: async func(id: u32); } export data; }";
+    let source = "package test:producer; interface data { resource thing; make: async func() -> future<own<thing>>; drops: func() -> u32; consume: func(value: own<thing>); } world plugin { import perry-async-control-0: interface { wait: async func(id: u32); } export data; }";
     let world = perry_wit::parse(source, None).unwrap();
     let text=include_str!("producer.component.wat").replacen("(component",r#"(component (import "perry-async-control-0" (instance (export "wait" (func async (param "id" u32)))))"#,1);
     let wait: crate::AsyncImport = Arc::new(|_| {
@@ -303,16 +315,18 @@ fn private_control_import_names_do_not_collide_with_application_imports() {
     )
     .unwrap()
     .unwrap();
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[owned]).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[owned]).unwrap()
+        )
+        .is_ok()
+    );
 }
 
 #[test]
 fn production_future_transport_preserves_unicode_large_bytes_and_nested_resources() {
-    let source="package test:compound; interface data { resource thing; record payload { item: own<thing>, text: string, bytes: list<u8> } make: async func() -> future<payload>; drops: func() -> u32; consume: func(value: own<thing>); } world plugin { export data; }";
+    let source = "package test:compound; interface data { resource thing; record payload { item: own<thing>, text: string, bytes: list<u8> } make: async func() -> future<payload>; drops: func() -> u32; consume: func(value: own<thing>); } world plugin { export data; }";
     let world = perry_wit::parse(source, None).unwrap();
     let bytes = wat::parse_str(include_str!("compound-producer.component.wat")).unwrap();
     let options = Options {
@@ -334,17 +348,21 @@ fn production_future_transport_preserves_unicode_large_bytes_and_nested_resource
     assert_eq!(payload["text"], "héllo 🌍");
     let bytes = payload["bytes"].as_array().unwrap();
     assert_eq!(bytes.len(), 3_145_865);
-    assert!(bytes
-        .iter()
-        .enumerate()
-        .all(|(i, value)| value == &json!((i.wrapping_mul(31).wrapping_add(7)) as u8)));
-    assert!(result(
-        &mut driver,
-        &mut client
-            .call(ns, "consume", std::slice::from_ref(&payload["item"]))
-            .unwrap()
-    )
-    .is_ok());
+    assert!(
+        bytes
+            .iter()
+            .enumerate()
+            .all(|(i, value)| value == &json!((i.wrapping_mul(31).wrapping_add(7)) as u8))
+    );
+    assert!(
+        result(
+            &mut driver,
+            &mut client
+                .call(ns, "consume", std::slice::from_ref(&payload["item"]))
+                .unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(
         result(&mut driver, &mut client.call(ns, "drops", &[]).unwrap()).unwrap(),
         Some(json!(1))
@@ -427,12 +445,14 @@ fn payload_free_futures_and_streams_preserve_void_and_unit_counts() {
             assert!(ended);
             assert_eq!(total, 7);
         } else {
-            assert!(result(
-                &mut driver,
-                &mut client.read_async_value(&value, None).unwrap()
-            )
-            .unwrap()
-            .is_none());
+            assert!(
+                result(
+                    &mut driver,
+                    &mut client.read_async_value(&value, None).unwrap()
+                )
+                .unwrap()
+                .is_none()
+            );
         }
         assert_eq!(
             result(&mut driver, &mut client.call(NS, "drops", &[]).unwrap()).unwrap(),
@@ -468,11 +488,13 @@ fn composed_nested_future_payloads_remain_owned_after_outer_read_cleanup() {
     )
     .unwrap()
     .unwrap();
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[owned]).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[owned]).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(
         result(&mut driver, &mut client.call(NS, "drops", &[]).unwrap()).unwrap(),
         Some(json!(1))

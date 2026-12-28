@@ -5,8 +5,8 @@ use std::{
     task::{Context, Poll},
 };
 use wasmtime::{
-    component::{Destination, StreamProducer, StreamResult, VecBuffer},
     StoreContextMut,
+    component::{Destination, StreamProducer, StreamResult, VecBuffer},
 };
 use wasmtime_wasi_io::streams::{InputStream, StreamError};
 

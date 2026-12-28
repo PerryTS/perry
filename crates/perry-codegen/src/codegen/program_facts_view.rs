@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use crate::module::LlModule;
-use crate::read_log::{hash_of, note, Fact, KeySet, Query, SiteSet, SiteTable, Table};
+use crate::read_log::{Fact, KeySet, Query, SiteSet, SiteTable, Table, hash_of, note};
 
 /// The module's view. Slice 2 adds `elision`: the receiver facts of this
 /// module's bindings and the layout facts of the classes they can hold,

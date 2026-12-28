@@ -10,9 +10,9 @@
 //! have to get right.
 
 use super::page_meta::{
-    old_arena_walk_objects_on_pages, old_object_page_overlaps, old_page_meta_for_tests,
-    register_old_object_pages, unregister_old_object_pages, unregister_old_objects_batch,
-    OldPageMeta, GENERATION_PAGE_SIZE,
+    GENERATION_PAGE_SIZE, OldPageMeta, old_arena_walk_objects_on_pages, old_object_page_overlaps,
+    old_page_meta_for_tests, register_old_object_pages, unregister_old_object_pages,
+    unregister_old_objects_batch,
 };
 use super::tests::old_header_and_size as header_and_size;
 use super::*;

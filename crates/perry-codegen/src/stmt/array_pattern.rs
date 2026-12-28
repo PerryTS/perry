@@ -271,12 +271,15 @@ fn pattern(stmts: &[Stmt]) -> Option<Pattern<'_>> {
         5 + at
     };
     let len = tail + 3;
-    let [Stmt::Expr(Expr::Conditional {
-        condition,
-        else_expr: close,
-        ..
-    }), Stmt::Expr(Expr::LocalSet(released, _)), Stmt::Expr(Expr::LocalSet(released_next, _))] =
-        stmts.get(tail..len)?
+    let [
+        Stmt::Expr(Expr::Conditional {
+            condition,
+            else_expr: close,
+            ..
+        }),
+        Stmt::Expr(Expr::LocalSet(released, _)),
+        Stmt::Expr(Expr::LocalSet(released_next, _)),
+    ] = stmts.get(tail..len)?
     else {
         return None;
     };

@@ -25,11 +25,11 @@
 //! * arguments are lowered inside each arm, because a diamond runs one arm.
 
 use anyhow::Result;
-use perry_hir::folded_call::{folded_call, FoldedCall, Receiver};
 use perry_hir::Expr;
+use perry_hir::folded_call::{FoldedCall, Receiver, folded_call};
 use std::cell::Cell;
 
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 use crate::lower_call::property_get::own_override_guard::{
     emit_annotated_array_branch, emit_own_override_branch,
 };
@@ -282,6 +282,9 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
         };
         return Ok(Some(value));
     }
+    if let Some(value) = proven_map_entry(ctx, expr, &call, receiver_expr)? {
+        return Ok(Some(value));
+    }
     // A callback loop makes the checked entry's admission itself, and an arrow
     // literal cannot observe when the method is read.
     if let Some(value) = crate::try_lower!(
@@ -427,6 +430,53 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
     Ok(Some(value))
 }
 
+/// A folded Map node whose site the facts prove (every receiver value a
+/// realm-born Map, the member the realm's built-in on each) is the kind-typed
+/// entry, with no test of its receiver: what the same call lowers to without
+/// the annotation that made the HIR fold it. A get-then-set pair keeps its
+/// one lookup (`map_entry_fusion`); check mode keeps the tests.
+fn proven_map_entry(
+    ctx: &mut FnCtx<'_>,
+    expr: &Expr,
+    call: &FoldedCall<'_>,
+    receiver_expr: &Expr,
+) -> Result<Option<String>> {
+    use perry_hir::folded_call::{SITE_MAP, SITE_MAP_MEMBER_OR_NULLISH, receiver_site};
+    const PROVEN: u16 = SITE_MAP | SITE_MAP_MEMBER_OR_NULLISH;
+    if folded_family(expr) != Some(crate::builtin_proto::BuiltinProto::Map)
+        || ctx.wpfacts_off
+        || !super::collection_brand::enabled()
+        || crate::verify_facts::enabled()
+        || super::map_entry_fusion::is_fused(ctx, expr)
+    {
+        return Ok(None);
+    }
+    let proven = receiver_site(&call.receiver).is_some_and(|site| {
+        ctx.wpfacts
+            .method_sites
+            .get(&(site, call.method.to_string()))
+            .is_some_and(|flags| flags & PROVEN == PROVEN)
+    });
+    if !proven {
+        return Ok(None);
+    }
+    crate::facts_consumed::used();
+    let operands: Vec<&Expr> = std::iter::once(receiver_expr)
+        .chain(call.args.iter().copied())
+        .collect();
+    rooting::with_operands_rooted(ctx, &operands, |ctx, vals| {
+        let blk = ctx.block();
+        let map = crate::expr::unbox_to_i64(blk, &vals[0]);
+        Ok(crate::lower_call::property_get::emit_map_kind_entry(
+            blk,
+            call.method,
+            &map,
+            &vals[1..],
+        ))
+    })
+    .map(Some)
+}
+
 /// The checked entry a folded Array node calls instead of its guard
 /// (#11915), when it has one for its arity, its arguments are order-free
 /// (`args_may_observe_lookup`), and its fold is a plain runtime call.
@@ -465,7 +515,7 @@ fn lower_pre_read_entry(
     call: &FoldedCall<'_>,
     entry: &str,
 ) -> Result<String> {
-    use crate::rooting::{open_rooted_group, Repr};
+    use crate::rooting::{Repr, open_rooted_group};
     let receiver_is_array = crate::type_analysis::is_array_expr(ctx, receiver_expr);
     let receiver_value = lower_expr(ctx, receiver_expr)?;
     let mut group = open_rooted_group(call.args.len() + 1);

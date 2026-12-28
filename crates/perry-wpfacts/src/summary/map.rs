@@ -181,45 +181,6 @@ pub fn map_cons(
         Raise { region } => Raise { region: n(region) },
         HandRaise { region } => HandRaise { region: n(region) },
         RuntimeStore { reason, retained } => RuntimeStore { reason, retained },
-        HandOver { reason, ctor, arg } => HandOver { reason, ctor, arg },
-        OwnOnly { f, dst } => OwnOnly { f, dst: n(dst) },
-        CallerValue { dst, reason } => CallerValue {
-            dst: n(dst),
-            reason,
-        },
-        StoreOut {
-            f,
-            dst,
-            reach,
-            via,
-            named,
-            key,
-            reason,
-            at,
-            to,
-        } => StoreOut {
-            f,
-            dst,
-            reach,
-            via,
-            named,
-            key,
-            reason,
-            at,
-            to,
-        },
-        ContractThis {
-            tmpl,
-            reason,
-            statics,
-            this,
-        } => ContractThis {
-            tmpl,
-            reason,
-            statics,
-            this,
-        },
-        OverrideThis { tmpl, key, reason } => OverrideThis { tmpl, key, reason },
         Guard { test, from, dst } => Guard {
             test,
             from: n(from),
@@ -307,10 +268,19 @@ pub fn map_cons(
             reason,
         },
         Hard { kind, reason } => Hard { kind, reason },
-        Miss { key } => Miss { key },
         DeleteKey { key, reason } => DeleteKey { key, reason },
         AddsKeys => AddsKeys,
-        DefineKey { key, data, reason } => DefineKey { key, data, reason },
+        DefineKey {
+            key,
+            data,
+            reason,
+            en,
+        } => DefineKey {
+            key,
+            data,
+            reason,
+            en: if en == NO_NODE { NO_NODE } else { n(en) },
+        },
         DefineAll {
             o,
             descs,
@@ -639,10 +609,12 @@ pub fn map_cons(
             o,
             reason,
             accessor,
+            en,
         } => DefineKeyed {
             o: n(o),
             reason,
             accessor,
+            en: if en == NO_NODE { NO_NODE } else { n(en) },
         },
         DeleteKeyed {
             o,
@@ -733,6 +705,7 @@ pub fn map_cons(
             at,
             accessor,
             annexb,
+            by_value,
             desc,
         } => DefineAnyKey {
             o: n(o),
@@ -743,6 +716,7 @@ pub fn map_cons(
             at,
             accessor,
             annexb,
+            by_value,
             desc: if desc == NO_NODE { NO_NODE } else { n(desc) },
         },
         Arith { dst, other } => Arith {
@@ -852,12 +826,6 @@ pub fn map_cons(
         BoundCall { reason, bound } => BoundCall { reason, bound },
         ThisTo { origin } => ThisTo { origin },
         CallArgs { call } => CallArgs { call: k(call) },
-        RetInto { call, run } => RetInto { call: k(call), run },
-        ArgInto { call, run, i } => ArgInto {
-            call: k(call),
-            run,
-            i,
-        },
         Spread { into, site } => Spread {
             into: n(into),
             site,
@@ -885,7 +853,6 @@ pub fn map_cons(
         },
         ThisInst { call, ft } => ThisInst { call: k(call), ft },
         NativeThis { call, f } => NativeThis { call: k(call), f },
-        WalkLive => WalkLive,
         BuiltinCallee => BuiltinCallee,
         ProxyCallee { p } => ProxyCallee { p },
         HolderStep { key, pass, stop } => HolderStep {
@@ -1034,9 +1001,6 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | TopSink { .. }
             | Raise { .. }
             | RuntimeStore { .. }
-            | HandOver { .. }
-            | ContractThis { .. }
-            | OverrideThis { .. }
             | TopIfAny { .. }
             | RequireSpec { .. }
             | ImportSpec { .. }
@@ -1073,7 +1037,6 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Brand { .. }
             | NotUndefined { .. }
             | Hard { .. }
-            | Miss { .. }
             | DeleteKey { .. }
             // Rule PXINV: what a Proxy receiver does under a computed key
             // (`delete o[k]`, `Object.hasOwn(o, k)`) and the tests an

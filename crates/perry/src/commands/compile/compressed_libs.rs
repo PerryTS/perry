@@ -25,7 +25,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 
 /// Extension appended to a bundled archive to mark it zstd-compressed.
 const COMPRESSED_EXT: &str = "zst";

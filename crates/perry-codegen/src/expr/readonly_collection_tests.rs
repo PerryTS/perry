@@ -1,4 +1,4 @@
-use crate::{compile_module, CompileOptions, ImportedClass};
+use crate::{CompileOptions, ImportedClass, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
     Class, ClassField, Expr, Function, Interface, InterfaceProperty, Module, Param, Stmt,
@@ -13,6 +13,7 @@ fn number_param(id: u32, name: &str) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -127,6 +128,7 @@ fn executor_class() -> Class {
                     default: None,
                     decorators: Vec::new(),
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 },
                 number_param(2, "componentType"),
@@ -227,6 +229,7 @@ fn imported_archetype() -> ImportedClass {
         getter_return_types: Vec::new(),
         setter_names: Vec::new(),
         parent_name: None,
+        parent_is_global: false,
         field_names: vec!["componentTypeSet".to_string()],
         unlisted_fields: Vec::new(),
         field_types: vec![Type::Generic {

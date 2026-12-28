@@ -3,8 +3,8 @@
 use gtk4::cairo::Context;
 use gtk4::gdk_pixbuf::{InterpType, Pixbuf};
 use gtk4::prelude::*;
-use perry_ui::canvas::images::{promise, Images};
 use perry_ui::canvas::Area;
+use perry_ui::canvas::images::{Images, promise};
 use std::cell::RefCell;
 
 thread_local! {

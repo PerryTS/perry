@@ -6,11 +6,11 @@ use std::sync::OnceLock;
 use crate::string::StringHeader;
 
 use super::cell::Grid;
-use super::color::{parse_color, Color};
-use super::handle_object::{tui_handle_id, tui_object, TuiKind};
+use super::color::{Color, parse_color};
+use super::handle_object::{TuiKind, tui_handle_id, tui_object};
 use super::render;
 use super::style::{Edges, Length};
-use super::tree::{box_add_child, register, Node};
+use super::tree::{Node, box_add_child, register};
 
 // ---------------------------------------------------------------------------
 // Honest tags (#340/#341): the widget handle that crosses into JS.
@@ -468,7 +468,7 @@ pub extern "C" fn js_perry_tui_input_at(value_ptr: *const StringHeader, cursor: 
 /// `js_array_get_f64_unchecked` and converted to a string via the
 /// runtime's `js_jsvalue_to_string`.
 fn read_string_array(items_ptr: i64) -> Vec<String> {
-    use crate::array::{js_array_get_f64_unchecked, js_array_length, ArrayHeader};
+    use crate::array::{ArrayHeader, js_array_get_f64_unchecked, js_array_length};
     use crate::value::js_jsvalue_to_string;
     let arr = items_ptr as *const ArrayHeader;
     if arr.is_null() {
@@ -595,9 +595,11 @@ fn ensure_spinner_ticker() {
         )
         .is_ok()
     {
-        std::thread::spawn(|| loop {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            super::state::STATE_DIRTY.store(true, std::sync::atomic::Ordering::Release);
+        std::thread::spawn(|| {
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                super::state::STATE_DIRTY.store(true, std::sync::atomic::Ordering::Release);
+            }
         });
     }
 }
@@ -653,8 +655,8 @@ pub extern "C" fn js_perry_tui_animated_spinner(interval_ms: f64, frames_ptr: i6
 /// Each outer element must itself be an array; non-array elements are
 /// treated as a one-cell row containing the stringified value.
 fn read_string_2d_array(rows_ptr: i64) -> Vec<Vec<String>> {
-    use crate::array::{js_array_get_f64_unchecked, js_array_length, ArrayHeader};
-    use crate::value::{js_jsvalue_to_string, JSValue};
+    use crate::array::{ArrayHeader, js_array_get_f64_unchecked, js_array_length};
+    use crate::value::{JSValue, js_jsvalue_to_string};
     let arr = rows_ptr as *const ArrayHeader;
     if arr.is_null() {
         return Vec::new();
@@ -695,7 +697,7 @@ fn read_string_2d_array(rows_ptr: i64) -> Vec<Vec<String>> {
 /// Read a JS array of widget handles into a `Vec<i64>`. Used by Tabs
 /// to splice per-tab body widgets into the container.
 fn read_handle_array(handles_ptr: i64) -> Vec<i64> {
-    use crate::array::{js_array_get_f64_unchecked, js_array_length, ArrayHeader};
+    use crate::array::{ArrayHeader, js_array_get_f64_unchecked, js_array_length};
     let arr = handles_ptr as *const ArrayHeader;
     if arr.is_null() {
         return Vec::new();

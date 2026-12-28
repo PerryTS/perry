@@ -3,7 +3,7 @@
 
 use anyhow::Result;
 
-use super::{decide_codegen_units, numeric_remainder, CompileProgress};
+use super::{CompileProgress, decide_codegen_units, numeric_remainder};
 use crate::module::LlModule;
 
 pub(super) struct EmissionOptions {

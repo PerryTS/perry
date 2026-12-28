@@ -1,4 +1,4 @@
-use crate::{core::UntypedVal, immeditate::OutOfBoundsConst, Const16, Error};
+use crate::{Const16, Error, core::UntypedVal, immeditate::OutOfBoundsConst};
 use core::marker::PhantomData;
 
 /// The sign of a value.

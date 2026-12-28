@@ -3,7 +3,7 @@
 //! node_stream_constructors.rs for the 2000-line file-size gate, #1987.
 use super::*;
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use crate::object::{js_object_alloc, js_object_set_field};
 use crate::value::JSValue;
@@ -318,6 +318,15 @@ fn closed_before_end(stream: f64) -> bool {
             == TAG_FALSE
 }
 
+fn premature_close(reason: &crate::gc::RuntimeHandle<'_>) -> bool {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    JSValue::from_bits(reason.get_nanbox_u64()).is_pointer() && {
+        let expected = scope.root_nanbox_f64(string_value(b"ERR_STREAM_PREMATURE_CLOSE"));
+        let code = property_value(reason.get_nanbox_f64(), crate::runtime_state_key!(b"code"));
+        crate::string::js_string_equals_value(code, expected.get_nanbox_f64()) != 0
+    }
+}
+
 /// Error the web stream. A premature close is an AbortError there.
 fn error_web_readable(controller: f64, reason: f64) {
     let Some(error) = web_readable_error() else {
@@ -326,12 +335,7 @@ fn error_web_readable(controller: f64, reason: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let controller = scope.root_nanbox_f64(controller);
     let reason = scope.root_nanbox_f64(reason);
-    let premature = JSValue::from_bits(reason.get_nanbox_u64()).is_pointer() && {
-        let expected = scope.root_nanbox_f64(string_value(b"ERR_STREAM_PREMATURE_CLOSE"));
-        let code = property_value(reason.get_nanbox_f64(), crate::runtime_state_key!(b"code"));
-        crate::string::js_string_equals_value(code, expected.get_nanbox_f64()) != 0
-    };
-    if premature {
+    if premature_close(&reason) {
         reason.set_nanbox_f64(crate::event_target::abort::js_abort_error_value());
     }
     unsafe {
@@ -367,6 +371,14 @@ fn settle_readable_pull(controller: f64, stream: f64, result: f64) {
             result.get_nanbox_f64(),
             crate::runtime_state_key!(b"value"),
         ));
+        if stream.get_nanbox_u64() == TAG_UNDEFINED {
+            // undici's `extractBody`: `Buffer.from(value)`, which throws for a
+            // value that has no bytes.
+            let undefined = f64::from_bits(TAG_UNDEFINED);
+            let bytes =
+                crate::buffer::js_buffer_from_args(value.get_nanbox_f64(), undefined, undefined);
+            value.set_nanbox_f64(box_pointer(bytes as *const u8));
+        }
         unsafe {
             enqueue(controller.get_nanbox_f64(), value.get_nanbox_f64());
         }
@@ -732,20 +744,97 @@ fn fallback_node_readable_to_web(node_stream: f64) -> f64 {
     })
 }
 
+// What the closures of one `Writable.toWeb` share, a GC array.
+const TO_WEB_STREAM: u32 = 0;
+const TO_WEB_CONTROLLER: u32 = 1;
+/// The promise of a write that waits for `'drain'`.
+const TO_WEB_DRAIN: u32 = 2;
+/// The promise of `close()`, which waits for the stream to be done.
+const TO_WEB_CLOSED: u32 = 3;
+
+fn to_web_state<'s>(
+    scope: &'s crate::gc::RuntimeHandleScope,
+    closure: *const ClosureHeader,
+) -> crate::gc::RuntimeHandle<'s> {
+    scope.root_nanbox_f64(js_closure_get_capture_f64(closure, 0))
+}
+
+/// A new promise in `slot`, for the sink to answer with.
+fn to_web_promise(state: &crate::gc::RuntimeHandle<'_>, slot: u32) -> f64 {
+    let promise = box_pointer(crate::promise::js_promise_new() as *const u8);
+    rooted_array_set(state, slot, promise);
+    promise
+}
+
+/// Settle the promise in `slot`, if there is one, and forget it.
+fn settle_to_web(state: &crate::gc::RuntimeHandle<'_>, slot: u32, error: Option<f64>) -> bool {
+    let promise = rooted_array_at(state, slot);
+    if promise.to_bits() == TAG_UNDEFINED {
+        return false;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let promise = scope.root_nanbox_f64(promise);
+    let error = error.map(|error| scope.root_nanbox_f64(error));
+    rooted_array_set(state, slot, f64::from_bits(TAG_UNDEFINED));
+    let promise = crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64())
+        as *mut crate::promise::Promise;
+    match error {
+        Some(error) => crate::promise::js_promise_reject(promise, error.get_nanbox_f64()),
+        None => crate::promise::js_promise_resolve(promise, f64::from_bits(TAG_UNDEFINED)),
+    }
+    true
+}
+
+extern "C" fn node_to_web_writable_start(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    controller: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    rooted_array_set(
+        &to_web_state(&scope, closure),
+        TO_WEB_CONTROLLER,
+        controller,
+    );
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+/// Throws what the `write()` of the stream throws, which fails the web stream.
 extern "C" fn node_to_web_writable_write(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
     chunk: f64,
 ) -> f64 {
-    if !closure.is_null() {
-        let node_stream = js_closure_get_capture_f64(closure, 0);
-        let _ = write_writable_chunk(
-            node_stream,
-            chunk,
-            f64::from_bits(TAG_UNDEFINED),
-            f64::from_bits(TAG_UNDEFINED),
-        );
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let state = to_web_state(&scope, closure);
+    let chunk = scope.root_nanbox_f64(chunk);
+    let stream = || rooted_array_at(&state, TO_WEB_STREAM);
+    let object_mode = property_value(stream(), crate::runtime_state_key!(b"writableObjectMode"));
+    let raw = raw_ptr_from_value(chunk.get_nanbox_f64());
+    if crate::value::js_is_truthy(object_mode) == 0
+        && JSValue::from_bits(chunk.get_nanbox_u64()).is_pointer()
+        && crate::buffer::is_any_array_buffer(raw)
+    {
+        let bytes = crate::buffer::js_uint8array_new(chunk.get_nanbox_f64());
+        chunk.set_nanbox_f64(box_pointer(bytes as *const u8));
     }
+    let args = [chunk.get_nanbox_f64()];
+    let more = unsafe {
+        crate::runtime_state_key!(b"write").call_value(stream(), args.as_ptr(), args.len())
+    };
+    let need_drain = property_value(stream(), crate::runtime_state_key!(b"writableNeedDrain"));
+    if crate::value::js_is_truthy(more) != 0 || crate::value::js_is_truthy(need_drain) == 0 {
+        return f64::from_bits(TAG_UNDEFINED);
+    }
+    to_web_promise(&state, TO_WEB_DRAIN)
+}
+
+extern "C" fn node_to_web_writable_drained(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    settle_to_web(&to_web_state(&scope, closure), TO_WEB_DRAIN, None);
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -753,16 +842,17 @@ extern "C" fn node_to_web_writable_close(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    if !closure.is_null() {
-        let node_stream = js_closure_get_capture_f64(closure, 0);
-        finish_stream_with_args(
-            node_stream,
-            f64::from_bits(TAG_UNDEFINED),
-            f64::from_bits(TAG_UNDEFINED),
-            f64::from_bits(TAG_UNDEFINED),
-        );
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let state = to_web_state(&scope, closure);
+    let stream = || rooted_array_at(&state, TO_WEB_STREAM);
+    let ended = property_value(stream(), crate::runtime_state_key!(b"writableEnded"));
+    if crate::value::js_is_truthy(ended) != 0 {
+        rooted_array_set(&state, TO_WEB_CONTROLLER, f64::from_bits(TAG_UNDEFINED));
+        return f64::from_bits(TAG_UNDEFINED);
     }
-    f64::from_bits(TAG_UNDEFINED)
+    let closed = scope.root_nanbox_f64(to_web_promise(&state, TO_WEB_CLOSED));
+    call_method_no_args(stream(), crate::runtime_state_key!(b"end"));
+    closed.get_nanbox_f64()
 }
 
 extern "C" fn node_to_web_writable_abort(
@@ -770,36 +860,167 @@ extern "C" fn node_to_web_writable_abort(
     _this: crate::closure::JsThis,
     reason: f64,
 ) -> f64 {
-    if !closure.is_null() {
-        destroy_stream(js_closure_get_capture_f64(closure, 0), reason);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let state = to_web_state(&scope, closure);
+    destroy_foreign_readable(rooted_array_at(&state, TO_WEB_STREAM), reason);
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+/// The stream is done, or it failed: so are the write and the `close()` that
+/// wait for it, and a web stream that was still open.
+extern "C" fn node_to_web_writable_done(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    error: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let state = to_web_state(&scope, closure);
+    let failed = !matches!(error.to_bits(), TAG_UNDEFINED | TAG_NULL);
+    let error = scope.root_nanbox_f64(error);
+    if !failed {
+        if settle_to_web(&state, TO_WEB_CLOSED, None) {
+            return f64::from_bits(TAG_UNDEFINED);
+        }
+        error.set_nanbox_f64(crate::event_target::abort::js_abort_error_value());
+    } else if premature_close(&error) {
+        error.set_nanbox_f64(crate::event_target::abort::js_abort_error_value());
+    }
+    settle_to_web(&state, TO_WEB_DRAIN, Some(error.get_nanbox_f64()));
+    settle_to_web(&state, TO_WEB_CLOSED, Some(error.get_nanbox_f64()));
+    let controller = scope.root_nanbox_f64(rooted_array_at(&state, TO_WEB_CONTROLLER));
+    rooted_array_set(&state, TO_WEB_CONTROLLER, f64::from_bits(TAG_UNDEFINED));
+    if controller.get_nanbox_u64() != TAG_UNDEFINED {
+        let args = [error.get_nanbox_f64()];
+        unsafe {
+            crate::runtime_state_key!(b"error").call_value(
+                controller.get_nanbox_f64(),
+                args.as_ptr(),
+                args.len(),
+            )
+        };
     }
     f64::from_bits(TAG_UNDEFINED)
 }
 
+/// `size(chunk)` of the web stream over a byte stream.
+extern "C" fn node_to_web_chunk_size(
+    _closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    chunk: f64,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let chunk = scope.root_nanbox_f64(chunk);
+    // A named read answers nothing for a primitive string.
+    if JSValue::from_bits(chunk.get_nanbox_u64()).is_any_string() {
+        return crate::value::js_value_length_f64(chunk.get_nanbox_f64());
+    }
+    if !matches!(chunk.get_nanbox_u64(), TAG_UNDEFINED | TAG_NULL) {
+        for key in [
+            crate::runtime_state_key!(b"byteLength"),
+            crate::runtime_state_key!(b"length"),
+        ] {
+            let size = property_value(chunk.get_nanbox_f64(), key);
+            if !matches!(size.to_bits(), TAG_UNDEFINED | TAG_NULL) {
+                return size;
+            }
+        }
+    }
+    1.0
+}
+
+/// `Writable.toWeb` of any stream with `write` and `on`, through its public
+/// methods as in node: a socket, an HTTP message or one of node:stream.
 fn node_writable_to_web(node_stream: f64) -> Option<f64> {
     let writable_new = web_writable_new()?;
-    let write = js_closure_alloc(
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(node_stream);
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    if !eos::is_writable(&stream).unwrap_or(false) {
+        let writable = unsafe { writable_new(undefined, undefined, undefined, undefined, 1.0) };
+        let writable = scope.root_nanbox_f64(writable);
+        let closed = call_method_no_args(
+            writable.get_nanbox_f64(),
+            crate::runtime_state_key!(b"close"),
+        );
+        if crate::promise::js_value_is_promise(closed) != 0 {
+            crate::promise::js_promise_mark_internally_handled(
+                crate::value::js_nanbox_get_pointer(closed) as *mut _,
+            );
+        }
+        return Some(writable.get_nanbox_f64());
+    }
+    let state = rooted_empty_array(&scope);
+    rooted_array_push(&state, stream.get_nanbox_f64());
+    for _ in TO_WEB_CONTROLLER..=TO_WEB_CLOSED {
+        rooted_array_push(&state, undefined);
+    }
+    let done = rooted_closure(
+        &scope,
+        crate::fn_info!(node_to_web_writable_done, 1; with_declared(1)),
+        &[&state],
+    );
+    eos::eos(&stream, &eos::EosOptions::ALL, None, &done);
+    let drained = rooted_closure(
+        &scope,
+        crate::fn_info!(node_to_web_writable_drained, 0; with_declared(0)),
+        &[&state],
+    );
+    destination_listener(
+        stream.get_nanbox_f64(),
+        b"drain",
+        drained.get_nanbox_f64(),
+        false,
+    );
+    let start = rooted_closure(
+        &scope,
+        crate::fn_info!(node_to_web_writable_start, 1; with_declared(1)),
+        &[&state],
+    );
+    let write = rooted_closure(
+        &scope,
         crate::fn_info!(node_to_web_writable_write, 1; with_declared(1)),
-        1,
+        &[&state],
     );
-    js_closure_set_capture_f64(write, 0, node_stream);
-    let close = js_closure_alloc(
+    let close = rooted_closure(
+        &scope,
         crate::fn_info!(node_to_web_writable_close, 0; with_declared(0)),
-        1,
+        &[&state],
     );
-    js_closure_set_capture_f64(close, 0, node_stream);
-    let abort = js_closure_alloc(
+    let abort = rooted_closure(
+        &scope,
         crate::fn_info!(node_to_web_writable_abort, 1; with_declared(1)),
-        1,
+        &[&state],
     );
-    js_closure_set_capture_f64(abort, 0, node_stream);
+    let mark = property_value(
+        stream.get_nanbox_f64(),
+        crate::runtime_state_key!(b"writableHighWaterMark"),
+    );
+    let mark = if JSValue::from_bits(mark.to_bits()).is_number() {
+        mark
+    } else {
+        1.0
+    };
+    let object_mode = property_value(
+        stream.get_nanbox_f64(),
+        crate::runtime_state_key!(b"writableObjectMode"),
+    );
+    let strategy = if crate::value::js_is_truthy(object_mode) != 0 {
+        mark
+    } else {
+        let size = rooted_closure(
+            &scope,
+            crate::fn_info!(node_to_web_chunk_size, 1; with_declared(1)),
+            &[],
+        );
+        build_enumerable_object(&[(b"highWaterMark", mark), (b"size", size.get_nanbox_f64())])
+    };
     Some(unsafe {
         writable_new(
-            f64::from_bits(TAG_UNDEFINED),
-            closure_value(write),
-            closure_value(close),
-            closure_value(abort),
-            1.0,
+            start.get_nanbox_f64(),
+            write.get_nanbox_f64(),
+            close.get_nanbox_f64(),
+            abort.get_nanbox_f64(),
+            strategy,
         )
     })
 }
@@ -954,44 +1175,35 @@ extern "C" fn web_to_node_readable_read(
     }
     let node_stream = js_closure_get_capture_f64(closure, 0);
     let reader = js_closure_get_capture_f64(closure, 1);
-    if has_truthy_hidden(
-        node_stream,
-        crate::runtime_state_key!(b"webReadablePumping"),
-    ) {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    set_hidden_value(
-        node_stream,
-        crate::runtime_state_key!(b"webReadablePumping"),
-        f64::from_bits(TAG_TRUE),
-    );
-    pump_web_reader(node_stream, reader);
+    read_web_chunk(node_stream, reader);
     f64::from_bits(TAG_UNDEFINED)
 }
 
-fn pump_web_reader(node_stream: f64, reader: f64) {
+/// One chunk for one `_read`: the stream asks again when it wants more.
+fn read_web_chunk(node_stream: f64, reader: f64) {
     if stream_destroyed(node_stream) || stream_hidden_ended(node_stream) {
         return;
     }
     let Some(read) = web_reader_read() else {
         return;
     };
-    let promise = unsafe { read(reader) };
-    if promise.is_null() {
+    // Each step can collect, and the stream is needed to the end.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(node_stream);
+    let promise = scope.root_raw_mut_ptr(unsafe { read(reader) });
+    if promise.with_mut_ptr(|promise: *mut crate::promise::Promise| promise.is_null()) {
         return;
     }
-    let fulfilled = js_closure_alloc(
-        crate::fn_info!(web_to_node_readable_read_fulfilled, 1; with_declared(1)),
-        2,
-    );
-    js_closure_set_capture_f64(fulfilled, 0, node_stream);
-    js_closure_set_capture_f64(fulfilled, 1, reader);
-    let rejected = js_closure_alloc(
-        crate::fn_info!(web_to_node_readable_read_rejected, 1; with_declared(1)),
-        1,
-    );
-    js_closure_set_capture_f64(rejected, 0, node_stream);
-    crate::promise::js_promise_attach_handlers(promise, fulfilled, rejected);
+    let settled = |info| rooted_closure(&scope, info, &[&stream]);
+    let fulfilled =
+        settled(crate::fn_info!(web_to_node_readable_read_fulfilled, 1; with_declared(1)));
+    let rejected =
+        settled(crate::fn_info!(web_to_node_readable_read_rejected, 1; with_declared(1)));
+    let closure =
+        |handle: &RuntimeHandle<'_>| raw_ptr_from_value(handle.get_nanbox_f64()) as *mut _;
+    promise.with_mut_ptr(|promise| {
+        crate::promise::js_promise_attach_handlers(promise, closure(&fulfilled), closure(&rejected))
+    });
 }
 
 extern "C" fn web_to_node_readable_read_fulfilled(
@@ -1003,20 +1215,13 @@ extern "C" fn web_to_node_readable_read_fulfilled(
         return f64::from_bits(TAG_UNDEFINED);
     }
     let node_stream = js_closure_get_capture_f64(closure, 0);
-    let reader = js_closure_get_capture_f64(closure, 1);
     let done = property_value(result, crate::runtime_state_key!(b"done"));
     if crate::value::js_is_truthy(done) != 0 {
-        set_hidden_value(
-            node_stream,
-            crate::runtime_state_key!(b"webReadablePumping"),
-            f64::from_bits(TAG_FALSE),
-        );
         let _ = push_chunk(node_stream, f64::from_bits(TAG_NULL));
         return f64::from_bits(TAG_UNDEFINED);
     }
     let value = property_value(result, crate::runtime_state_key!(b"value"));
     let _ = push_chunk(node_stream, value);
-    pump_web_reader(node_stream, reader);
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -1027,11 +1232,6 @@ extern "C" fn web_to_node_readable_read_rejected(
 ) -> f64 {
     if !closure.is_null() {
         let node_stream = js_closure_get_capture_f64(closure, 0);
-        set_hidden_value(
-            node_stream,
-            crate::runtime_state_key!(b"webReadablePumping"),
-            f64::from_bits(TAG_FALSE),
-        );
         destroy_stream(node_stream, reason);
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -1203,16 +1403,15 @@ pub extern "C" fn js_node_stream_writable_to_web(node_stream: f64) -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_duplex_to_web(node_stream: f64) -> f64 {
-    match (
-        node_readable_to_web(node_stream),
-        node_writable_to_web(node_stream),
-    ) {
-        (Some(readable), Some(writable)) => web_pair_object(readable, writable),
-        _ => web_pair_object(
-            fallback_node_readable_to_web(node_stream),
-            fallback_node_writable_to_web(node_stream),
-        ),
-    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(node_stream);
+    let side = |web: fn(f64) -> Option<f64>, fallback: fn(f64) -> f64| {
+        let side = web(stream.get_nanbox_f64());
+        scope.root_nanbox_f64(side.unwrap_or_else(|| fallback(stream.get_nanbox_f64())))
+    };
+    let writable = side(node_writable_to_web, fallback_node_writable_to_web);
+    let readable = side(node_readable_to_web, fallback_node_readable_to_web);
+    web_pair_object(readable.get_nanbox_f64(), writable.get_nanbox_f64())
 }
 
 /// node's `ERR_INVALID_ARG_TYPE` for a `fromWeb` operand that is not the web
@@ -1230,7 +1429,7 @@ fn throw_not_web_stream(what: &str, class: &str, value: f64) -> ! {
 /// reader is not a `ReadableStream`: a TypeError, as in node.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_stream_readable_from_web(web_stream: f64, opts: f64) -> f64 {
-    let readable = js_node_stream_readable_new(readable_from_options(opts));
+    let readable = js_node_stream_readable_new(opts);
     if install_web_readable_adapter(readable, web_stream) {
         readable
     } else {

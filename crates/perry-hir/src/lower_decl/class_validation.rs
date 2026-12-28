@@ -1,4 +1,4 @@
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use swc_ecma_ast as ast;
 
 pub fn validate_legacy_decorator_surface(class: &ast::Class, class_name: &str) -> Result<()> {

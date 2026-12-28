@@ -30,6 +30,8 @@ pub struct ReadState {
     pub eof_seen: bool,
     /// `'readable'` already fired for the current buffer contents.
     pub signaled: bool,
+    /// The program got a chunk (`readableDidRead`).
+    pub did_read: bool,
     /// `'end'` was emitted (`readableEnded`).
     pub ended: bool,
     pub closed: bool,
@@ -38,6 +40,8 @@ pub struct ReadState {
     pub close_pending: bool,
     /// NaN-boxed error handed to `destroy(err)`; 0 when there is none.
     pub pending_error: u64,
+    /// `res.errored`, 0 while there is none.
+    pub errored: u64,
     /// `destroy()` took the socket down before the body was read, so the
     /// request gets that error too, before this message does.
     pub request_error: bool,
@@ -232,6 +236,7 @@ pub(crate) unsafe fn deliver_to_consumers(incoming: Handle, bytes: &[u8], end: b
     unsafe {
         let Some((data_listeners, encoding, pipes)) =
             get_handle_mut::<IncomingMessageHandle>(incoming).map(|r| {
+                r.read.did_read |= !bytes.is_empty();
                 (
                     r.listeners.get("data").cloned().unwrap_or_default(),
                     r.encoding.clone(),
@@ -504,6 +509,7 @@ pub(crate) fn read(handle: Handle, size: f64) -> f64 {
             }
             bytes = text;
         }
+        im.read.did_read |= !bytes.is_empty();
         let finished = im.body.is_empty() && im.read.eof_seen && !im.read.ended;
         Some((bytes, im.encoding.clone(), finished))
     })
@@ -562,6 +568,13 @@ pub(crate) fn mark_destroyed(incoming: Handle) {
     });
 }
 
+/// What `res.errored` answers from now on.
+pub(crate) fn set_errored(incoming: Handle, error: f64) {
+    with_handle_mut::<IncomingMessageHandle, _, _>(incoming, |im| {
+        im.read.errored = error.to_bits();
+    });
+}
+
 /// `res.destroy([err])`: drop the buffered body and queue `'error'` (with
 /// `err`) and `'close'`. A message not read to its end also gets `'aborted'`
 /// at once, and takes the socket down with `err`: the request's own `'error'`
@@ -577,6 +590,7 @@ pub(crate) unsafe fn destroy(handle: Handle, error: Option<f64>) -> f64 {
         im.read.destroyed = true;
         im.read.close_pending = true;
         im.read.pending_error = error.map_or(0, f64::to_bits);
+        im.read.errored = im.read.pending_error;
         im.body.clear();
         let unread = !(im.complete && im.read.ended);
         im.read.request_close = unread && request.is_some();
@@ -594,6 +608,7 @@ pub(crate) unsafe fn destroy(handle: Handle, error: Option<f64>) -> f64 {
         if let Some(thrown) = thrown {
             with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
                 im.read.pending_error = thrown.to_bits();
+                im.read.errored = im.read.pending_error;
                 im.read.request_close = false;
             });
         } else if let Some(request) = request {
@@ -830,11 +845,21 @@ pub(crate) unsafe fn unshift(handle: Handle, args: &[f64]) -> f64 {
     bool_value(true)
 }
 
-/// `res.readable`, `res.readableEnded`, `res.closed`, `res.destroyed`.
+/// The stream state a response reports as booleans, and `res.errored`.
 pub(crate) fn state_property(handle: Handle, name: &str) -> f64 {
+    if name == "errored" {
+        let errored = get_handle::<IncomingMessageHandle>(handle).map_or(0, |im| im.read.errored);
+        return if errored == 0 {
+            null_value()
+        } else {
+            f64::from_bits(errored)
+        };
+    }
     let value = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| match name {
         "readable" => !im.read.ended && !im.read.destroyed,
         "readableEnded" => im.read.ended,
+        "readableDidRead" => im.read.did_read,
+        "readableAborted" | "aborted" => im.read.destroyed && !im.read.ended,
         "closed" => im.read.closed,
         _ => im.read.destroyed,
     })

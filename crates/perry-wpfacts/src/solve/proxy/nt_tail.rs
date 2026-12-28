@@ -118,9 +118,6 @@ impl Model {
             TokKind::Func(f, _) => self.fn_inst_template(f),
             _ => return None,
         };
-        if self.foreign.contains_key(&tm) {
-            return None;
-        }
         let birth = self.node_l("proxy-new-target-birth");
         let ctx = self.proxy_fwd_call(call, ThisArg::Undef, birth);
         let inst = self.site_tok(tm, ctx);
@@ -210,8 +207,6 @@ impl Model {
             Cons::InterpRuns { .. } => {}
             // Holds a run's rest arrays only (R-SPREAD-REST), never a Proxy.
             Cons::RestSpread { .. } => {}
-            // FB-WALK-SITE: a Proxy is a value too; the walk feeds its sites.
-            Cons::WalkLive => self.walk_live(n),
             Cons::Load { key, dst, .. } | Cons::ExportsLoad { key, dst, .. } if self.internal_read_atom(key, dst).is_some() => {
                 let t = self.tok(TokKind::Proxy(p));
                 self.load_from(t, t, key, dst);
@@ -325,10 +320,21 @@ impl Model {
                 region,
             } if self.define_site(site) => self.proxy_define_value(p, key, src, site, region),
             // Rule PXDEFP: the definition's key class, the target's.
-            Cons::DefineKey { key, data, reason } => {
+            Cons::DefineKey {
+                key, data, reason, ..
+            } => {
                 if !self.proxy_made(p, ProxyOp::DefineKey(key, data)) {
                     let t = self.proxy_forward(p, "defineProperty", None);
-                    self.cons(t, Cons::DefineKey { key, data, reason });
+                    // Made once per (key, kind), whatever the descriptor.
+                    self.cons(
+                        t,
+                        Cons::DefineKey {
+                            key,
+                            data,
+                            reason,
+                            en: NO_NODE,
+                        },
+                    );
                 }
             }
             // Rule PXDEFP: an accessor the definition installs.
@@ -807,11 +813,6 @@ impl Model {
             | Cons::StrSplit { .. }
             | Cons::ClassReplace { .. }
             | Cons::Captures { .. }
-            // A run's argument and result relays (DECISIONS 44 (b)): the
-            // Proxy is a value that flows to the call's result; only the
-            // markers there map families.
-            | Cons::ArgInto { .. }
-            | Cons::RetInto { .. }
             // Rule PXASSIGN: the Proxy as a value of a copied unnamed key
             // (`fa_s` of a copy source): the Set of it on the target is the
             // ordinary rule; no internal method of the Proxy runs.
@@ -1335,24 +1336,18 @@ impl Model {
             // own escape), and the rule's result is unknown.
             Cons::AddsKeys { .. }
             | Cons::BoundCall { .. }
-            | Cons::CallerValue { .. }
             | Cons::DescriptorKey { .. }
             | Cons::ClassBindingGet { .. }
             | Cons::ClassBindingSet { .. }
             | Cons::CjsPublish { .. }
-            | Cons::ContractThis { .. }
             | Cons::ForInBody { .. }
-            | Cons::HandOver { .. }
-            | Cons::Miss { .. }
             | Cons::NativeParent { .. }
             | Cons::NativeThis { .. }
             | Cons::NewNamed { .. }
             | Cons::NotBuffer { .. }
             | Cons::NotRegExp { .. }
-            | Cons::OverrideThis { .. }
             | Cons::OwnComputedKey { .. }
             | Cons::OwnGate { .. }
-            | Cons::OwnOnly { .. }
             | Cons::OwnTest { .. }
             | Cons::OwnProtoKey { .. }
             | Cons::RegExpPattern { .. }
@@ -1360,7 +1355,6 @@ impl Model {
             | Cons::ImportSpec { .. }
             | Cons::ShareBuffer { .. }
             | Cons::ConvBufferWatch { .. }
-            | Cons::StoreOut { .. }
             | Cons::SuperCtor { .. }
             | Cons::SuperCtorParent { .. }
             | Cons::ThisFrom { .. }

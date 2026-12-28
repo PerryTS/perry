@@ -5,20 +5,20 @@ use super::{
     string_value, throw_plain_type as type_error, undefined_f64 as undef, value_from_f64 as js,
 };
 use perry_runtime::{
-    self as rt,
+    self as rt, ArrayHeader, JSValue,
     closure::{self, ClosureHeader as FnObject, JsThis},
     gc::{RuntimeHandle as Root, RuntimeHandleScope as Scope},
     native_class_ids as ids,
     native_payload::{
-        self as payload, owner, BirthProperty as Prop, NativePayloadFamily as Family,
-        PayloadPrototype as Proto,
+        self as payload, BirthProperty as Prop, NativePayloadFamily as Family,
+        PayloadPrototype as Proto, owner,
     },
-    object, ArrayHeader, JSValue,
+    object,
 };
 use rusqlite::ffi;
 use std::{
     cell::Cell,
-    ffi::{c_int, CStr},
+    ffi::{CStr, c_int},
     ptr,
     rc::Rc,
 };

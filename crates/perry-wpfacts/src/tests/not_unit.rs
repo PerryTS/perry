@@ -62,11 +62,12 @@ fn u5_field_of_a_parse_names_the_type_error_arm() {
         "{C}const o: any = JSON.parse(s);\nconst e: any = o.extensions;\nconsole.log(e.ior);\n"
     ));
     assert!(all(&at(&pf, "ior", false), "OwnDataOrAbsent"));
-    assert!(pf
-        .sites
-        .iter()
-        .filter(|s| s.key == "ior")
-        .all(|s| s.receivers.iter().any(|r| r.ends_with("(TypeError)"))));
+    assert!(
+        pf.sites
+            .iter()
+            .filter(|s| s.key == "ior")
+            .all(|s| s.receivers.iter().any(|r| r.ends_with("(TypeError)")))
+    );
 }
 
 /// Keys `%Object.prototype%` has: the read may give its member.
@@ -386,9 +387,10 @@ fn control_relink_to_an_array_reads_its_length() {
 #[test]
 fn relink_call_stays_the_json_call_refusal() {
     let pf = one(&format!("{C}{RL}try {{ t.m(); }} catch (e) {{}}\n"));
-    assert!(pf
-        .sites
-        .iter()
-        .filter(|s| s.key == "m" && s.is_call)
-        .all(|s| matches!(&s.verdict, Verdict::No(r) if r.contains("json: a call"))));
+    assert!(
+        pf.sites
+            .iter()
+            .filter(|s| s.key == "m" && s.is_call)
+            .all(|s| matches!(&s.verdict, Verdict::No(r) if r.contains("json: a call")))
+    );
 }

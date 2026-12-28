@@ -4,13 +4,13 @@
 //! arguments. Passing the admitted values prevents a second load/INT32
 //! normalization in the body. Other entry paths keep their existing ABI.
 use super::typed_abi::{
-    emit_typed_arg_guard, emit_typed_arg_to_raw, lower_typed_f64_body_with_seed_locals_and_reps,
-    typed_f64_closure_capture_reps, typed_f64_closure_name, typed_param_reps_for_params,
-    TypedParamRep,
+    TypedParamRep, emit_typed_arg_guard, emit_typed_arg_to_raw,
+    lower_typed_f64_body_with_seed_locals_and_reps, typed_f64_closure_capture_reps,
+    typed_f64_closure_name, typed_param_reps_for_params,
 };
-use crate::types::{LlvmType, DOUBLE, I1, I32, I64};
+use crate::types::{DOUBLE, I1, I32, I64, LlvmType};
 use crate::{block::LlBlock, module::LlModule};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_hir::{Expr, Param};
 use std::collections::HashMap;
 

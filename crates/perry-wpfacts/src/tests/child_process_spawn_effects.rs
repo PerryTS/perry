@@ -12,8 +12,8 @@
 //! (`Function.prototype.bind` / Array / Object.prototype "may be
 //! written"). `PERRY_FACTS_SPAWN=0` (sabotage `spawn`) is the control.
 use super::*;
-use crate::model::prim;
 use crate::FactsConfig;
+use crate::model::prim;
 
 /// Each import form a program names the functions by: the named import
 /// (`node:` and bare), a namespace import's member, the module object

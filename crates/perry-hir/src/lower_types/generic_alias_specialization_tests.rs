@@ -45,7 +45,7 @@
 
 use crate::monomorph::generate_specialized_name;
 use crate::types::Type;
-use crate::{lower_module, Expr, Module, Stmt};
+use crate::{Expr, Module, Stmt, lower_module};
 use perry_diagnostics::SourceCache;
 use perry_parser::parse_typescript_with_cache;
 
@@ -150,7 +150,9 @@ fn assert_declared_type_names_the_constructed_class(
     let (declared, constructed) = reg_binding(&module);
 
     let Type::Generic { base, type_args } = &declared else {
-        panic!("`const r = new Reg<{type_arg}, number>()` should infer a Generic declared type, got {declared:?}");
+        panic!(
+            "`const r = new Reg<{type_arg}, number>()` should infer a Generic declared type, got {declared:?}"
+        );
     };
     let derived = generate_specialized_name(base, type_args);
     assert_eq!(

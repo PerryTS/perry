@@ -145,7 +145,7 @@ pub(crate) fn new_event_emitter(proto: f64, options: f64) -> f64 {
 
 pub(crate) fn new_legacy_stream(proto: f64, options: f64) -> f64 {
     use crate::object::runtime_layouts::LEGACY_STREAM as layout;
-    use crate::object::slot_value::{init_key, Bool, Num, Obj, Or, Undef};
+    use crate::object::slot_value::{Bool, Num, Obj, Or, Undef, init_key};
     let scope = crate::gc::RuntimeHandleScope::new();
     let options = scope.root_nanbox_f64(options);
     let instance = emitter_birth(proto, layout::desc(), |obj, events| unsafe {

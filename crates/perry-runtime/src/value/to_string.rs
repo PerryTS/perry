@@ -3,9 +3,9 @@
 use super::to_string_array::array_to_primitive;
 pub(crate) use super::to_string_class_ref::class_ref_to_primitive;
 use super::to_string_primitive::{
-    exotic_own_to_string, function_chain_reaches_function_prototype,
-    function_to_string_via_prototype, ordinary_to_primitive_string,
-    throw_cannot_convert_to_primitive, ExoticOwnToString, FunctionToStringOutcome,
+    ExoticOwnToString, FunctionToStringOutcome, exotic_own_to_string,
+    function_chain_reaches_function_prototype, function_to_string_via_prototype,
+    ordinary_to_primitive_string, throw_cannot_convert_to_primitive,
 };
 use super::*;
 use std::cell::Cell;
@@ -72,9 +72,6 @@ pub(crate) fn js_jsvalue_to_string_impl(
 ) -> *mut crate::string::StringHeader {
     // Explicit `.toString()` skips `[Symbol.toPrimitive]` for this value (#6373).
     let skip_to_primitive = SKIP_TO_PRIMITIVE_ONESHOT.with(|c| c.replace(false));
-    // `String(symbol)` describes the symbol; a symbol that an object converts to
-    // is a TypeError there too (22.1.1.1 step 2.b looks at the argument only).
-    let reject_result = reject_symbol || !skip_to_primitive;
     if is_js_handle(value) {
         let func_ptr = JS_HANDLE_TO_STRING.load(Ordering::SeqCst);
         if !func_ptr.is_null() {
@@ -116,17 +113,66 @@ pub(crate) fn js_jsvalue_to_string_impl(
         let ptr = jsval.as_bigint_ptr();
         crate::bigint_hooks::js_bigint_to_string(ptr)
     } else if jsval.is_reference() {
-        // Arrays stringify via join; other objects use their own conversion.
-        let ptr = (jsval.bits() & POINTER_MASK) as *const u8;
-        // Proxy ids can be SMALLER than the 0x10000 heap floor — check the
-        // registry (a by-value lookup, no deref) before the gate.
+        match crate::object_value_doors::object_door!(REFERENCE_TO_STRING, reference_to_string) {
+            Some(convert) => convert(value, reject_symbol, skip_to_primitive),
+            None => crate::string::js_string_from_bytes(b"[object Object]".as_ptr(), 15),
+        }
+    } else {
+        // Regular number - use js_number_to_string
+        crate::string::js_number_to_string(value)
+    }
+}
+
+/// ToString of an object, a function or a symbol, for [`js_jsvalue_to_string_impl`].
+pub(crate) fn reference_to_string(
+    value: f64,
+    reject_symbol: bool,
+    skip_to_primitive: bool,
+) -> *mut crate::string::StringHeader {
+    // `String(symbol)` describes the symbol; a symbol that an object converts to
+    // is a TypeError there too (22.1.1.1 step 2.b looks at the argument only).
+    let reject_result = reject_symbol || !skip_to_primitive;
+    let jsval = JSValue::from_bits(value.to_bits());
+    // Arrays stringify via join; other objects use their own conversion.
+    let ptr = (jsval.bits() & POINTER_MASK) as *const u8;
+    // Proxy ids can be SMALLER than the 0x10000 heap floor — check the
+    // registry (a by-value lookup, no deref) before the gate.
+    if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
+        // ToString(p) is ToString(ToPrimitive(p, string)) (7.1.17, 7.1.1):
+        // the lookups run the Proxy's get trap, the call has this = p.
+        if !skip_to_primitive {
+            let primitive = crate::proxy_hooks::proxy_to_primitive(value, 2);
+            return js_jsvalue_to_string_impl(primitive, reject_result);
+        }
+        if crate::proxy_hooks::proxy_wraps_callable(value) {
+            let s = "function () { [native code] }";
+            return crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
+        }
+        let target = crate::proxy_hooks::proxy_target(value);
+        if target.to_bits() != value.to_bits() {
+            return js_jsvalue_to_string_impl(target, reject_symbol);
+        }
+        return crate::string::js_string_from_bytes(b"[object Object]".as_ptr(), 15);
+    }
+    // Only a *real heap pointer* (above the whole synthetic handle band)
+    // may enter the object-deref block below. The prior `>= 0x10000` floor
+    // let fetch/Blob/socket/stream handle ids (0x40000+) through, so
+    // `String(new Blob())` reached the ToPrimitive/GC-header derefs and
+    // segfaulted (#6240/#6241). Proxies (a handle-band id) are already
+    // resolved above; any other handle falls through to "[object Object]".
+    if !ptr.is_null() && crate::value::addr_class::is_above_handle_band(ptr as usize) {
+        // A Proxy is a small registered id, not a heap object — the GC-header
+        // probes / ToPrimitive dispatch below would deref the fake pointer
+        // and segfault (e.g. `String(proxy)`). Default `ToString` has no
+        // toString/valueOf trap of its own, so resolve to the target and
+        // stringify that ("[object Object]" for an ordinary object target),
+        // which matches Node for the trap-less case. (Proxy crash cluster.)
         if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
-            // ToString(p) is ToString(ToPrimitive(p, string)) (7.1.17, 7.1.1):
-            // the lookups run the Proxy's get trap, the call has this = p.
-            if !skip_to_primitive {
-                let primitive = crate::proxy_hooks::proxy_to_primitive(value, 2);
-                return js_jsvalue_to_string_impl(primitive, reject_result);
-            }
+            // A callable-target proxy's default ToString runs
+            // Function.prototype.toString with the PROXY as receiver —
+            // never introspectable, so the NativeFunction form (matches
+            // Node: `String(new Proxy(fn, {}))`). Non-callable targets
+            // resolve through the target.
             if crate::proxy_hooks::proxy_wraps_callable(value) {
                 let s = "function () { [native code] }";
                 return crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
@@ -137,308 +183,270 @@ pub(crate) fn js_jsvalue_to_string_impl(
             }
             return crate::string::js_string_from_bytes(b"[object Object]".as_ptr(), 15);
         }
-        // Only a *real heap pointer* (above the whole synthetic handle band)
-        // may enter the object-deref block below. The prior `>= 0x10000` floor
-        // let fetch/Blob/socket/stream handle ids (0x40000+) through, so
-        // `String(new Blob())` reached the ToPrimitive/GC-header derefs and
-        // segfaulted (#6240/#6241). Proxies (a handle-band id) are already
-        // resolved above; any other handle falls through to "[object Object]".
-        if !ptr.is_null() && crate::value::addr_class::is_above_handle_band(ptr as usize) {
-            // A Proxy is a small registered id, not a heap object — the GC-header
-            // probes / ToPrimitive dispatch below would deref the fake pointer
-            // and segfault (e.g. `String(proxy)`). Default `ToString` has no
-            // toString/valueOf trap of its own, so resolve to the target and
-            // stringify that ("[object Object]" for an ordinary object target),
-            // which matches Node for the trap-less case. (Proxy crash cluster.)
-            if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
-                // A callable-target proxy's default ToString runs
-                // Function.prototype.toString with the PROXY as receiver —
-                // never introspectable, so the NativeFunction form (matches
-                // Node: `String(new Proxy(fn, {}))`). Non-callable targets
-                // resolve through the target.
-                if crate::proxy_hooks::proxy_wraps_callable(value) {
-                    let s = "function () { [native code] }";
-                    return crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
-                }
-                let target = crate::proxy_hooks::proxy_target(value);
-                if target.to_bits() != value.to_bits() {
-                    return js_jsvalue_to_string_impl(target, reject_symbol);
-                }
-                return crate::string::js_string_from_bytes(b"[object Object]".as_ptr(), 15);
+        if unsafe { crate::symbol::js_is_symbol(value) } != 0 {
+            if reject_symbol {
+                crate::collection_iter::throw_type_error(
+                    "Cannot convert a Symbol value to a string",
+                );
             }
-            if unsafe { crate::symbol::js_is_symbol(value) } != 0 {
-                if reject_symbol {
-                    crate::collection_iter::throw_type_error(
-                        "Cannot convert a Symbol value to a string",
-                    );
-                }
-                return unsafe {
-                    crate::symbol::js_symbol_to_string(value) as *mut crate::string::StringHeader
-                };
-            }
-            // ToPrimitive(value, string) step 1.b: `[Symbol.toPrimitive]("string")`
-            // first, for a function as for any other object (a function
-            // runs its `toString`/`valueOf` below only when it has none).
-            // A changed result means the user-defined method produced a
-            // string-hint primitive — recurse so strings pass through as-is
-            // and numbers get js_number_to_string. Skipped on the explicit
-            // `x.toString()` path (#6373): a `.toString()` call resolves
-            // `Object.prototype.toString` / an own `toString`, never
-            // `[Symbol.toPrimitive]`.
-            if !skip_to_primitive {
-                let primitive = unsafe { crate::symbol::js_to_primitive(value, 2) };
-                if primitive.to_bits() != value.to_bits() {
-                    return js_jsvalue_to_string_impl(primitive, reject_result);
-                }
-            }
-            // #4101: a function/closure stringifies to its source text via
-            // Function.prototype.toString — covers `String(fn)` and
-            // `` `${fn}` `` rather than "[object Object]".
-            if crate::closure::is_closure_ptr(ptr as usize) {
-                match unsafe { function_to_string_via_prototype(value) } {
-                    FunctionToStringOutcome::Primitive(result) => return result,
-                    FunctionToStringOutcome::TypeError => throw_cannot_convert_to_primitive(),
-                    FunctionToStringOutcome::NoCustomMethod => {
-                        // The default source text is `%Function.prototype%`'s
-                        // `toString`: a function whose chain no longer reaches
-                        // it has no `toString` (nor `valueOf`) to run.
-                        if !unsafe { function_chain_reaches_function_prototype(value) } {
-                            if skip_to_primitive {
-                                crate::error::js_throw_type_error_not_a_function(
-                                    std::ptr::null(),
-                                    0,
-                                    b"toString".as_ptr(),
-                                    8,
-                                );
-                            }
-                            throw_cannot_convert_to_primitive();
-                        }
-                    }
-                }
-                let s = crate::node_vm::function_source_for_closure(ptr as usize);
-                return crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
-            }
-            // A per-evaluation class object is a function: without a
-            // `toString` of the program's its text is the class source, as for
-            // a class ref (`ClassExprFresh`; the object has no
-            // `Function.prototype` of its own to inherit `toString` from).
-            if let Some(source) = crate::object::class_object_default_to_string(value) {
-                return crate::string::js_string_from_bytes(source.as_ptr(), source.len() as u32);
-            }
-            // BufferHeader-backed values need handling before GC-header probes.
-            // ArrayBuffer, SharedArrayBuffer, and DataView inherit object tags.
-            // OrdinaryToPrimitive(O, string) of a buffer, typed array or Date
-            // reads `toString` (then `valueOf`) through [[Get]]: an own
-            // property or a subclass method shadows the built-in conversion
-            // below, which the inherited built-in method performs anyway.
-            // (`js_to_primitive` above found no `@@toPrimitive`.)
-            if !skip_to_primitive
-                && (crate::buffer::is_registered_buffer(ptr as usize)
-                    || crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize)
-                        .is_some()
-                    || crate::date::is_date_cell_addr(ptr as usize))
-            {
-                let primitive =
-                    unsafe { crate::value::exotic_instance_to_primitive(value, 2, true) };
+            return unsafe {
+                crate::symbol::js_symbol_to_string(value) as *mut crate::string::StringHeader
+            };
+        }
+        // ToPrimitive(value, string) step 1.b: `[Symbol.toPrimitive]("string")`
+        // first, for a function as for any other object (a function
+        // runs its `toString`/`valueOf` below only when it has none).
+        // A changed result means the user-defined method produced a
+        // string-hint primitive — recurse so strings pass through as-is
+        // and numbers get js_number_to_string. Skipped on the explicit
+        // `x.toString()` path (#6373): a `.toString()` call resolves
+        // `Object.prototype.toString` / an own `toString`, never
+        // `[Symbol.toPrimitive]`.
+        if !skip_to_primitive {
+            let primitive = unsafe { crate::symbol::js_to_primitive(value, 2) };
+            if primitive.to_bits() != value.to_bits() {
                 return js_jsvalue_to_string_impl(primitive, reject_result);
             }
-            if crate::buffer::is_registered_buffer(ptr as usize) {
-                if crate::buffer::is_non_indexed_buffer_view(ptr as usize) {
-                    let branded = unsafe { crate::object::js_object_to_string(value) };
-                    return (branded.to_bits() & 0x0000_FFFF_FFFF_FFFF)
-                        as *mut crate::string::StringHeader;
-                }
-                // A plain `Uint8Array` stringifies through
-                // `%TypedArray%.prototype.toString` (the element join); only a
-                // Node `Buffer` overrides `toString` with the UTF-8 decode.
-                if crate::buffer::buffer_brand(ptr as usize)
-                    == Some(crate::buffer::BufferBrand::Uint8Array)
-                {
-                    let joined = unsafe {
-                        crate::object::typed_array_proto_thunks::uint8_array_to_string(ptr as usize)
-                    };
-                    return (joined.to_bits() & 0x0000_FFFF_FFFF_FFFF)
-                        as *mut crate::string::StringHeader;
-                }
-                return crate::buffer::js_buffer_to_string(
-                    ptr as *const crate::buffer::BufferHeader,
-                    0,
-                );
-            }
-            // A TypedArray stringifies via %TypedArray%.prototype.toString
-            // (= `Array.prototype.join(",")`), not "[object Object]". Detected
-            // via the registry (a by-value lookup, no deref) before any
-            // GC-header probe — a TypedArrayHeader is NOT an ObjectHeader, so
-            // the ordinary toString/valueOf field path below would bit-cast
-            // garbage. Covers `String(ta)`, `` `${ta}` ``, and the `+` add
-            // fallback. (`Symbol.toPrimitive` overrides were already consulted
-            // above via `js_to_primitive`.)
-            if crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize).is_some() {
-                return crate::typedarray_hook_slots::js_typed_array_join(
-                    ptr as *const crate::typedarray_hook_slots::TypedArrayHeader,
-                    std::ptr::null(),
-                );
-            }
-            // #2089: a Date is a NaN-boxed `DateCell` pointer. `String(date)`,
-            // `` `${date}` ``, and `date.toString()` produce the full local
-            // date string (or "Invalid Date"), not "[object Object]". Detect
-            // before GC-header object dispatch (the 8-byte cell is smaller
-            // than an ObjectHeader), after non-GC native buffer handles.
-            if crate::date::is_date_cell_addr(ptr as usize) {
-                // #6370: an own `toString` (data or accessor) shadows
-                // `Date.prototype.toString` on every coercion site, exactly as
-                // it already does for the explicit `date.toString()` call.
-                match unsafe {
-                    exotic_own_to_string(
-                        ptr as usize,
-                        crate::object::exotic_expando::ExoticKind::Date,
-                        value,
-                    )
-                } {
-                    ExoticOwnToString::Primitive(primitive) => {
-                        return js_jsvalue_to_string_impl(primitive, reject_result)
+        }
+        // #4101: a function/closure stringifies to its source text via
+        // Function.prototype.toString — covers `String(fn)` and
+        // `` `${fn}` `` rather than "[object Object]".
+        if crate::closure::is_closure_ptr(ptr as usize) {
+            match unsafe { function_to_string_via_prototype(value) } {
+                FunctionToStringOutcome::Primitive(result) => return result,
+                FunctionToStringOutcome::TypeError => throw_cannot_convert_to_primitive(),
+                FunctionToStringOutcome::NoCustomMethod => {
+                    // The default source text is `%Function.prototype%`'s
+                    // `toString`: a function whose chain no longer reaches
+                    // it has no `toString` (nor `valueOf`) to run.
+                    if !unsafe { function_chain_reaches_function_prototype(value) } {
+                        if skip_to_primitive {
+                            crate::error::js_throw_type_error_not_a_function(
+                                std::ptr::null(),
+                                0,
+                                b"toString".as_ptr(),
+                                8,
+                            );
+                        }
+                        throw_cannot_convert_to_primitive();
                     }
-                    ExoticOwnToString::UseBuiltin => {}
-                }
-                return crate::date_hook_slots::js_date_to_string(value);
-            }
-            // Temporal (#4686): `String(temporal)`, `` `${temporal}` ``, and
-            // `temporal.toString()` produce the value's canonical ISO-8601 /
-            // IXDTF string, not "[object Object]". Detected here for the same
-            // reason as Date — the cell is smaller than an ObjectHeader.
-            if crate::temporal::is_temporal_cell_addr(ptr as usize) {
-                if let Some(s) = crate::temporal::hooked::iso_string(value) {
-                    return crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
                 }
             }
-            // A RegExp stringifies to `/source/flags` (RegExp.prototype.toString),
-            // not "[object Object]" — covers `String(re)` and `` `${re}` ``.
+            let s = crate::node_vm::function_source_for_closure(ptr as usize);
+            return crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
+        }
+        // A per-evaluation class object is a function: without a
+        // `toString` of the program's its text is the class source, as for
+        // a class ref (`ClassExprFresh`; the object has no
+        // `Function.prototype` of its own to inherit `toString` from).
+        if let Some(source) = crate::object::class_object_default_to_string(value) {
+            return crate::string::js_string_from_bytes(source.as_ptr(), source.len() as u32);
+        }
+        // BufferHeader-backed values need handling before GC-header probes.
+        // ArrayBuffer, SharedArrayBuffer, and DataView inherit object tags.
+        // OrdinaryToPrimitive(O, string) of a buffer, typed array or Date
+        // reads `toString` (then `valueOf`) through [[Get]]: an own
+        // property or a subclass method shadows the built-in conversion
+        // below, which the inherited built-in method performs anyway.
+        // (`js_to_primitive` above found no `@@toPrimitive`.)
+        if !skip_to_primitive
+            && (crate::buffer::is_registered_buffer(ptr as usize)
+                || crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize).is_some()
+                || crate::date::is_date_cell_addr(ptr as usize))
+        {
+            let primitive = unsafe { crate::value::exotic_instance_to_primitive(value, 2, true) };
+            return js_jsvalue_to_string_impl(primitive, reject_result);
+        }
+        if crate::buffer::is_registered_buffer(ptr as usize) {
+            if crate::buffer::is_non_indexed_buffer_view(ptr as usize) {
+                let branded = unsafe { crate::object::js_object_to_string(value) };
+                return (branded.to_bits() & 0x0000_FFFF_FFFF_FFFF)
+                    as *mut crate::string::StringHeader;
+            }
+            // A plain `Uint8Array` stringifies through
+            // `%TypedArray%.prototype.toString` (the element join); only a
+            // Node `Buffer` overrides `toString` with the UTF-8 decode.
+            if crate::buffer::buffer_brand(ptr as usize)
+                == Some(crate::buffer::BufferBrand::Uint8Array)
+            {
+                let joined = unsafe {
+                    crate::object::typed_array_proto_thunks::uint8_array_to_string(ptr as usize)
+                };
+                return (joined.to_bits() & 0x0000_FFFF_FFFF_FFFF)
+                    as *mut crate::string::StringHeader;
+            }
+            return crate::buffer::js_buffer_to_string(
+                ptr as *const crate::buffer::BufferHeader,
+                0,
+            );
+        }
+        // A TypedArray stringifies via %TypedArray%.prototype.toString
+        // (= `Array.prototype.join(",")`), not "[object Object]". Detected
+        // via the registry (a by-value lookup, no deref) before any
+        // GC-header probe — a TypedArrayHeader is NOT an ObjectHeader, so
+        // the ordinary toString/valueOf field path below would bit-cast
+        // garbage. Covers `String(ta)`, `` `${ta}` ``, and the `+` add
+        // fallback. (`Symbol.toPrimitive` overrides were already consulted
+        // above via `js_to_primitive`.)
+        if crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize).is_some() {
+            return crate::typedarray_hook_slots::js_typed_array_join(
+                ptr as *const crate::typedarray_hook_slots::TypedArrayHeader,
+                std::ptr::null(),
+            );
+        }
+        // #2089: a Date is a NaN-boxed `DateCell` pointer. `String(date)`,
+        // `` `${date}` ``, and `date.toString()` produce the full local
+        // date string (or "Invalid Date"), not "[object Object]". Detect
+        // before GC-header object dispatch (the 8-byte cell is smaller
+        // than an ObjectHeader), after non-GC native buffer handles.
+        if crate::date::is_date_cell_addr(ptr as usize) {
+            // #6370: an own `toString` (data or accessor) shadows
+            // `Date.prototype.toString` on every coercion site, exactly as
+            // it already does for the explicit `date.toString()` call.
+            match unsafe {
+                exotic_own_to_string(
+                    ptr as usize,
+                    crate::object::exotic_expando::ExoticKind::Date,
+                    value,
+                )
+            } {
+                ExoticOwnToString::Primitive(primitive) => {
+                    return js_jsvalue_to_string_impl(primitive, reject_result);
+                }
+                ExoticOwnToString::UseBuiltin => {}
+            }
+            return crate::date_hook_slots::js_date_to_string(value);
+        }
+        // Temporal (#4686): `String(temporal)`, `` `${temporal}` ``, and
+        // `temporal.toString()` produce the value's canonical ISO-8601 /
+        // IXDTF string, not "[object Object]". Detected here for the same
+        // reason as Date — the cell is smaller than an ObjectHeader.
+        if crate::temporal::is_temporal_cell_addr(ptr as usize) {
+            if let Some(s) = crate::temporal::hooked::iso_string(value) {
+                return crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
+            }
+        }
+        // A RegExp stringifies to `/source/flags` (RegExp.prototype.toString),
+        // not "[object Object]" — covers `String(re)` and `` `${re}` ``.
 
-            unsafe {
-                // An array: `@@toPrimitive` was looked up above, or this is an
-                // explicit `.toString()`. The operand can be a raw pointer.
-                let array = f64::from_bits(POINTER_TAG | (ptr as u64 & POINTER_MASK));
-                if let Some(primitive) = array_to_primitive(array, 2, true) {
-                    return js_jsvalue_to_string_impl(primitive, reject_result);
-                }
-                // #1653: a boxed server-rendered JSX node stringifies to its
-                // stored HTML (field 0), so `String(<div/>)` / `c.html(<X/>)`
-                // emit real markup instead of "[object Object]".
-                let obj = ptr as *const crate::object::ObjectHeader;
-                if (*obj).class_id == crate::jsx::JSX_NODE_CLASS_ID {
-                    let html = crate::object::js_object_get_field(obj, 0);
-                    return js_jsvalue_to_string_impl(f64::from_bits(html.bits()), reject_symbol);
-                }
+        unsafe {
+            // An array: `@@toPrimitive` was looked up above, or this is an
+            // explicit `.toString()`. The operand can be a raw pointer.
+            let array = f64::from_bits(POINTER_TAG | (ptr as u64 & POINTER_MASK));
+            if let Some(primitive) = array_to_primitive(array, 2, true) {
+                return js_jsvalue_to_string_impl(primitive, reject_result);
             }
-            // WHATWG `URL` / `URLSearchParams` have native `toString`s
-            // (`href` / the query string) that aren't discoverable as object
-            // fields. They must be checked BEFORE OrdinaryToPrimitive, which
-            // would otherwise find the inherited `Object.prototype.toString`
-            // and return "[object Object]" — so `String(url)`, `` `${url}` ``
-            // and `"" + url` diverged from explicit `url.toString()`. Detected
-            // before the GC-header object dispatch like the other native types.
-            //
-            // Normalize the raw heap pointer to a `POINTER_TAG` value first:
-            // the `+`/template concat path delivers the operand as a raw
-            // pointer (upper-16 == 0), and `js_url_href_if_url`'s
-            // `object_from_f64` only recognizes `POINTER_TAG`. `String(url)`
-            // already arrives tagged. Skip the probe for small-handle values
-            // (sockets / timers / widget handles): those are registry ids, not
-            // heap `ObjectHeader`s, so the shape check would dereference
-            // unmapped memory.
-            if !crate::value::addr_class::is_handle_band(ptr as usize) {
-                // Binary size: these are SHAPE probes on a generic path, so the
-                // static reference keeps the whole URL class + parser alive in
-                // every binary even though the runtime check can never pass
-                // without `url-engine`. `uses_url` (zero-false-negative by
-                // construction) is what turns that feature on, so a program
-                // with no URL API cannot own a URL or URLSearchParams here.
-                // `boxed` is bound inside the gate: it feeds only these probes.
-                #[cfg(feature = "url-engine")]
+            // #1653: a boxed server-rendered JSX node stringifies to its
+            // stored HTML (field 0), so `String(<div/>)` / `c.html(<X/>)`
+            // emit real markup instead of "[object Object]".
+            let obj = ptr as *const crate::object::ObjectHeader;
+            if (*obj).class_id == crate::jsx::JSX_NODE_CLASS_ID {
+                let html = crate::object::js_object_get_field(obj, 0);
+                return js_jsvalue_to_string_impl(f64::from_bits(html.bits()), reject_symbol);
+            }
+        }
+        // WHATWG `URL` / `URLSearchParams` have native `toString`s
+        // (`href` / the query string) that aren't discoverable as object
+        // fields. They must be checked BEFORE OrdinaryToPrimitive, which
+        // would otherwise find the inherited `Object.prototype.toString`
+        // and return "[object Object]" — so `String(url)`, `` `${url}` ``
+        // and `"" + url` diverged from explicit `url.toString()`. Detected
+        // before the GC-header object dispatch like the other native types.
+        //
+        // Normalize the raw heap pointer to a `POINTER_TAG` value first:
+        // the `+`/template concat path delivers the operand as a raw
+        // pointer (upper-16 == 0), and `js_url_href_if_url`'s
+        // `object_from_f64` only recognizes `POINTER_TAG`. `String(url)`
+        // already arrives tagged. Skip the probe for small-handle values
+        // (sockets / timers / widget handles): those are registry ids, not
+        // heap `ObjectHeader`s, so the shape check would dereference
+        // unmapped memory.
+        if !crate::value::addr_class::is_handle_band(ptr as usize) {
+            // Binary size: these are SHAPE probes on a generic path, so the
+            // static reference keeps the whole URL class + parser alive in
+            // every binary even though the runtime check can never pass
+            // without `url-engine`. `uses_url` (zero-false-negative by
+            // construction) is what turns that feature on, so a program
+            // with no URL API cannot own a URL or URLSearchParams here.
+            // `boxed` is bound inside the gate: it feeds only these probes.
+            #[cfg(feature = "url-engine")]
+            {
+                let boxed = f64::from_bits(POINTER_TAG | ((ptr as u64) & POINTER_MASK));
+                let url_href = crate::url_hooks::url_href_if_url(boxed);
+                if url_href.to_bits() != crate::value::TAG_UNDEFINED {
+                    return js_jsvalue_to_string_impl(url_href, reject_symbol);
+                }
+                if crate::url_hooks::try_read_as_search_params(
+                    ptr as *mut crate::object::ObjectHeader,
+                )
+                .is_some()
                 {
-                    let boxed = f64::from_bits(POINTER_TAG | ((ptr as u64) & POINTER_MASK));
-                    let url_href = crate::url_hooks::url_href_if_url(boxed);
-                    if url_href.to_bits() != crate::value::TAG_UNDEFINED {
-                        return js_jsvalue_to_string_impl(url_href, reject_symbol);
-                    }
-                    if crate::url_hooks::try_read_as_search_params(
+                    return crate::url_hooks::url_search_params_to_string(
                         ptr as *mut crate::object::ObjectHeader,
-                    )
-                    .is_some()
-                    {
-                        return crate::url_hooks::url_search_params_to_string(
-                            ptr as *mut crate::object::ObjectHeader,
-                        );
-                    }
-                }
-            }
-            // OrdinaryToPrimitive(obj, "string"): the object has no
-            // `[Symbol.toPrimitive]` (checked above) and is not an
-            // array/buffer/JSX/symbol with its own coercion. Per spec, call
-            // the object's own/inherited `toString` (then `valueOf`) with
-            // `this = obj`. A custom `toString` on a plain object, an
-            // `Object.create(proto)` result, or a class instance resolves
-            // here; a primitive result is re-coerced (strings pass through,
-            // numbers via `js_number_to_string`). A plain `{}` (no callable
-            // toString/valueOf) returns None and falls through to the default
-            // `"[object Object]"`. (Built-in Error/Date prototype `toString`s
-            // are not discoverable as object fields in Perry's model, so they
-            // still hit the fallback — a separate, pre-existing gap.)
-            if let Some(primitive) = unsafe { ordinary_to_primitive_string(value) } {
-                if primitive.to_bits() != value.to_bits() {
-                    return js_jsvalue_to_string_impl(primitive, reject_result);
-                }
-            }
-            // #2135: a built-in Error with no user-overridden `toString`
-            // resolves here. `Error.prototype.toString` is `name`/`message`/
-            // `"name: message"`, not Object.prototype's `"[object Object]"`.
-            unsafe {
-                let gc_header = ptr.sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-                if (*gc_header).obj_type == crate::gc::GC_TYPE_ERROR {
-                    return crate::error::js_error_to_string(ptr as *mut crate::error::ErrorHeader);
-                }
-                // #2135: an Error *subclass* (`class X extends Error`) is a
-                // plain class instance, not a `GC_TYPE_ERROR` ErrorHeader, so
-                // it reaches here. `Error.prototype.toString` reads the `name`
-                // and `message` properties (own or inherited) — resolve them
-                // and format `name`/`message`/`"name: message"` rather than
-                // falling through to `"[object Object]"`. `extends_builtin_error`
-                // walks the class-id chain (the same check that backs
-                // `instanceof Error`); its registry lookup never dereferences
-                // `class_id`, so it is safe even for non-class pointers.
-                let obj = ptr as *const crate::object::ObjectHeader;
-                let class_id = (*obj).class_id;
-                if class_id != 0 && crate::object::extends_builtin_error(class_id) {
-                    let name = object_field_to_owned_string(obj, b"name")
-                        .unwrap_or_else(|| "Error".to_string());
-                    let message = object_field_to_owned_string(obj, b"message").unwrap_or_default();
-                    let result = if name.is_empty() {
-                        message
-                    } else if message.is_empty() {
-                        name
-                    } else {
-                        format!("{name}: {message}")
-                    };
-                    return crate::string::js_string_from_bytes(
-                        result.as_ptr(),
-                        result.len() as u32,
                     );
                 }
             }
         }
-        // An object with no `toString` override inherits
-        // `Object.prototype.toString`, which brands Map / Set / WeakMap /
-        // WeakSet / Promise (and any `Symbol.toStringTag`) as "[object Map]"
-        // etc. — not the bare "[object Object]". `String(new Map())` reached
-        // here after finding no override, so reuse that brand detection instead
-        // of hardcoding the generic tag. Ordinary objects still come back
-        // "[object Object]".
-        let branded = unsafe { crate::object::js_object_to_string(value) };
-        (branded.to_bits() & 0x0000_FFFF_FFFF_FFFF) as *mut crate::StringHeader
-    } else {
-        // Regular number - use js_number_to_string
-        crate::string::js_number_to_string(value)
+        // OrdinaryToPrimitive(obj, "string"): the object has no
+        // `[Symbol.toPrimitive]` (checked above) and is not an
+        // array/buffer/JSX/symbol with its own coercion. Per spec, call
+        // the object's own/inherited `toString` (then `valueOf`) with
+        // `this = obj`. A custom `toString` on a plain object, an
+        // `Object.create(proto)` result, or a class instance resolves
+        // here; a primitive result is re-coerced (strings pass through,
+        // numbers via `js_number_to_string`). A plain `{}` (no callable
+        // toString/valueOf) returns None and falls through to the default
+        // `"[object Object]"`. (Built-in Error/Date prototype `toString`s
+        // are not discoverable as object fields in Perry's model, so they
+        // still hit the fallback — a separate, pre-existing gap.)
+        if let Some(primitive) = unsafe { ordinary_to_primitive_string(value) } {
+            if primitive.to_bits() != value.to_bits() {
+                return js_jsvalue_to_string_impl(primitive, reject_result);
+            }
+        }
+        // #2135: a built-in Error with no user-overridden `toString`
+        // resolves here. `Error.prototype.toString` is `name`/`message`/
+        // `"name: message"`, not Object.prototype's `"[object Object]"`.
+        unsafe {
+            let gc_header = ptr.sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+            if (*gc_header).obj_type == crate::gc::GC_TYPE_ERROR {
+                return crate::error::js_error_to_string(ptr as *mut crate::error::ErrorHeader);
+            }
+            // #2135: an Error *subclass* (`class X extends Error`) is a
+            // plain class instance, not a `GC_TYPE_ERROR` ErrorHeader, so
+            // it reaches here. `Error.prototype.toString` reads the `name`
+            // and `message` properties (own or inherited) — resolve them
+            // and format `name`/`message`/`"name: message"` rather than
+            // falling through to `"[object Object]"`. `extends_builtin_error`
+            // walks the class-id chain (the same check that backs
+            // `instanceof Error`); its registry lookup never dereferences
+            // `class_id`, so it is safe even for non-class pointers.
+            let obj = ptr as *const crate::object::ObjectHeader;
+            let class_id = (*obj).class_id;
+            if class_id != 0 && crate::object::extends_builtin_error(class_id) {
+                let name = object_field_to_owned_string(obj, b"name")
+                    .unwrap_or_else(|| "Error".to_string());
+                let message = object_field_to_owned_string(obj, b"message").unwrap_or_default();
+                let result = if name.is_empty() {
+                    message
+                } else if message.is_empty() {
+                    name
+                } else {
+                    format!("{name}: {message}")
+                };
+                return crate::string::js_string_from_bytes(result.as_ptr(), result.len() as u32);
+            }
+        }
     }
+    // An object with no `toString` override inherits
+    // `Object.prototype.toString`, which brands Map / Set / WeakMap /
+    // WeakSet / Promise (and any `Symbol.toStringTag`) as "[object Map]"
+    // etc. — not the bare "[object Object]". `String(new Map())` reached
+    // here after finding no override, so reuse that brand detection instead
+    // of hardcoding the generic tag. Ordinary objects still come back
+    // "[object Object]".
+    let branded = unsafe { crate::object::js_object_to_string(value) };
+    (branded.to_bits() & 0x0000_FFFF_FFFF_FFFF) as *mut crate::StringHeader
 }
 
 /// `value.toString()` as an explicit METHOD CALL (#3146). Unlike the abstract

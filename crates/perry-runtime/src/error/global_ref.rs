@@ -158,11 +158,7 @@ pub extern "C" fn js_global_update(name_value: f64, is_increment: f64, is_prefix
     );
     let numeric = numeric_handle.get_nanbox_f64();
     let stepped = stepped_handle.get_nanbox_f64();
-    if is_prefix {
-        stepped
-    } else {
-        numeric
-    }
+    if is_prefix { stepped } else { numeric }
 }
 
 /// Keepalive anchor for the auto-optimize whole-program build (generated-code

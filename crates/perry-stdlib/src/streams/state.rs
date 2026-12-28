@@ -20,7 +20,7 @@
 //!   record of the id it was keyed by.
 
 use super::byob::{ByobExtent, ByobPending};
-use super::gc::{visit_stream_value_slot, StreamRootVisitor};
+use super::gc::{StreamRootVisitor, visit_stream_value_slot};
 use super::objects::{self, ctrl as ctrl_slot, reader as reader_slot, rs as rs_slot};
 use super::*;
 use perry_runtime::native_class_ids as class_ids;
@@ -449,8 +449,12 @@ impl ReadableStreamData {
         self.close_requested = !self.chunks_empty();
     }
 
+    /// The `k`th queued chunk.
+    pub(super) fn chunk_at(&self, k: usize) -> f64 {
+        objects::queue_get(self.obj(), rs_slot::QUEUE, k as u32)
+    }
+
     /// Number of queued chunks.
-    #[cfg(test)]
     #[inline]
     pub(super) fn chunk_count(&self) -> usize {
         self.chunk_sizes.len()

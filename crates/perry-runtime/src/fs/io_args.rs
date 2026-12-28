@@ -4,8 +4,8 @@
 
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::validators::{
-    add_numerical_separator, format_range_received, throw_invalid_arg_type, throw_out_of_range,
-    validate_int32, validate_integer, MAX_SAFE_INTEGER,
+    MAX_SAFE_INTEGER, add_numerical_separator, format_range_received, throw_invalid_arg_type,
+    throw_out_of_range, validate_int32, validate_integer,
 };
 use crate::value::{JSValue, TAG_NULL, TAG_UNDEFINED};
 

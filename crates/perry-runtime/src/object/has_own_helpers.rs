@@ -262,7 +262,7 @@ pub(super) unsafe fn buffer_own_key_present(
     let Some(index) = super::canonical_array_index(key_name) else {
         return false;
     };
-    index < crate::buffer::store::raw_length(buf as usize)
+    (index as usize) < crate::buffer::store::length(buf as usize)
 }
 
 #[cfg(test)]

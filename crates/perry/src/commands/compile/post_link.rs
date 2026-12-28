@@ -10,7 +10,7 @@ use perry_codegen::target_os_of;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{is_android_target, CompilationContext, ObjectCache};
+use super::{CompilationContext, ObjectCache, is_android_target};
 
 /// Strip debug symbols from the final binary (reduces size
 /// significantly). Skipped for: dylib output, every cross-

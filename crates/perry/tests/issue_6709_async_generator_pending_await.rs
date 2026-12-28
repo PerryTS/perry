@@ -148,8 +148,7 @@ main();
 ///   B {"done":true}
 ///   C {"value":1,"done":false}
 ///   D {"done":true}
-const RETURN_BEFORE_AWAIT_EXPECTED: &str =
-    "A {\"value\":5,\"done\":true}\nB {\"done\":true}\nC {\"value\":1,\"done\":false}\nD {\"done\":true}\n";
+const RETURN_BEFORE_AWAIT_EXPECTED: &str = "A {\"value\":5,\"done\":true}\nB {\"done\":true}\nC {\"value\":1,\"done\":false}\nD {\"done\":true}\n";
 
 #[test]
 fn async_generator_return_before_await_settles_as_iter_result() {

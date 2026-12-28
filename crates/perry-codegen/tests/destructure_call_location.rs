@@ -16,7 +16,7 @@
 //! check; with no `--debug-symbols` context, no location call is emitted (the
 //! default build stays byte-identical / overhead-free).
 
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
 
 fn base_opts() -> CompileOptions {

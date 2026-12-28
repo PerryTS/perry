@@ -218,7 +218,7 @@ fn a_pool_provider_with_nothing_parked_costs_no_observation() {
 /// log drains, or the id would be released while the heap holds it. The store
 /// that publishes the id elsewhere makes no offer of its own.
 fn pool_id_dropped_during_marking(sabotaged: bool) -> usize {
-    use super::super::barrier::satb::{satb_drain, SATB_LOG_SABOTAGED};
+    use super::super::barrier::satb::{SATB_LOG_SABOTAGED, satb_drain};
     let _guard = GcTestIsolationGuard::new();
     clear_marks();
     clear_mark_seeds();

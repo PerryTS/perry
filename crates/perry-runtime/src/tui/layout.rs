@@ -15,13 +15,13 @@
 
 use std::collections::HashMap;
 
-use taffy::prelude::{auto, length, percent, AvailableSpace, NodeId, Size, Style};
+use taffy::prelude::{AvailableSpace, NodeId, Size, Style, auto, length, percent};
 use taffy::{Dimension, Display, LengthPercentage, Rect as TaffyRect, TaffyTree};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::style::{AlignItems, BoxStyle, Edges, FlexDirection, JustifyContent, Length as TuiLen};
-use super::tree::{lookup, Node};
+use super::tree::{Node, lookup};
 
 /// Computed pixel-rect for one widget. Cells, not points; integer
 /// origin + size.
@@ -216,7 +216,7 @@ fn walk_layout(
 mod tests {
     use super::super::cell::Style;
     use super::super::color::Color;
-    use super::super::tree::{box_add_child, register, Node};
+    use super::super::tree::{Node, box_add_child, register};
     use super::*;
 
     #[test]

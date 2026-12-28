@@ -91,7 +91,7 @@ fn native_step_output_is_an_unknown_value_rooted_before_the_body() {
                 .expect("native root publication")
         };
         assert!(
-            ir.find(store).unwrap() < ir.find("call i64 @js_array_alloc").unwrap(),
+            ir.find(store).unwrap() < ir.find("@js_console_args_alloc(i32 ").unwrap(),
             "{mode}: publish the unknown native value before the allocating body"
         );
         assert!(
@@ -135,7 +135,7 @@ fn array_record_literal_materialization_is_an_outlined_rooted_call() {
         crate::testing::temp_slots::assert_rooted_across(
             &ir,
             &result,
-            "js_array_push_f64",
+            "js_console_args_push",
             "the materialized literal must survive the console argument-pack allocation",
         );
     });

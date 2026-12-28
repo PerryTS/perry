@@ -21,7 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 
 use super::super::wasi_flavour::Flavour;
 
@@ -254,11 +254,13 @@ pub(crate) fn feature_installer(
     flavour: Flavour,
     ctx: &super::super::CompilationContext,
     cli_features: &[String],
+    objects: &[PathBuf],
+    event_loop: bool,
     directory: &Path,
     verbose: u8,
 ) -> Result<PathBuf> {
     use crate::commands::stdlib_installs::{
-        installer_callees, runtime_installer_callees, wasi_stdlib_installs, FeatureInstalls,
+        FeatureInstalls, installer_callees, runtime_installer_callees, wasi_stdlib_installs,
     };
     let selected = super::super::optimized_libs::auto_optimized_cross_features(
         ctx,
@@ -272,6 +274,25 @@ pub(crate) fn feature_installer(
         .into_iter()
         .filter_map(|feature| feature.strip_prefix("perry-runtime/").map(str::to_string))
         .collect();
+    let mut selected: std::collections::BTreeSet<String> = selected;
+    // The host calls back into a program with an event loop, an addon or the
+    // stdlib, so the entries its code names do not bound it.
+    let entries = if event_loop || ctx.needs_stdlib || ctx.needs_ui || !cli_features.is_empty() {
+        None
+    } else {
+        super::primitive_program::object_entries(objects)
+    };
+    let holds_objects = entries.as_ref().is_none_or(|entries| !entries.is_empty());
+    if verbose > 0 {
+        eprintln!("  object support: linked={holds_objects}, for {entries:?}");
+    }
+    if holds_objects {
+        selected.insert("object-values".to_string());
+    } else {
+        // The one optional part that works on strings alone: `localeCompare`
+        // compares canonical equivalents through it.
+        selected.retain(|feature| feature == "string-normalize");
+    }
     let symbols = runtime_installer_callees(&FeatureInstalls::Selected(selected));
     // Both archives bundle perry-stdlib (`wasi-node-modules`); its installs are
     // the program's own features plus the adapters.
@@ -343,6 +364,39 @@ pub(crate) fn archive_library(
         output.with_extension("linkdeps.json"),
         serde_json::to_vec_pretty(&manifest)?,
     )?;
+    Ok(())
+}
+
+/// Link a proven tiny program's one object, which defines `_start`, into a
+/// Preview 1 core module: no runtime archive and no libc.
+pub(crate) fn link_tiny(object: &Path, output: &Path, verbose: u8) -> Result<()> {
+    let sdk = find_wasi_sdk();
+    let (linker, linker_arg) = wasm_ld(sdk.as_deref())?;
+    let mut command = Command::new(&linker);
+    command
+        .args(linker_arg)
+        .args(["-m", "wasm32", "--fatal-warnings"]);
+    if std::env::var_os("PERRY_KEEP_SYMBOLS").is_none() {
+        command.arg("--strip-all");
+    }
+    command
+        .arg(object)
+        .args(super::link_pad_args())
+        .args(wasm_ld_extra_args(super::extra_link_args()))
+        .arg("-o")
+        .arg(output);
+    if verbose > 0 {
+        eprintln!("  tiny link: {command:?}");
+    }
+    let linked = command
+        .output()
+        .with_context(|| format!("running {}", linker.display()))?;
+    if !linked.status.success() {
+        bail!(
+            "tiny-program link failed:\n{}",
+            String::from_utf8_lossy(&linked.stderr).trim_end()
+        );
+    }
     Ok(())
 }
 
@@ -836,9 +890,11 @@ mod tests {
         for flavour in [Flavour::P2, Flavour::P1] {
             let args = link(flavour, true);
             assert!(!args.iter().any(|arg| arg.contains("--strip")));
-            assert!(!args
-                .iter()
-                .any(|arg| arg.contains("--compress-relocations")));
+            assert!(
+                !args
+                    .iter()
+                    .any(|arg| arg.contains("--compress-relocations"))
+            );
         }
     }
 

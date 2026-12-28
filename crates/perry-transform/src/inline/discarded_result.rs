@@ -274,7 +274,7 @@ mod tests {
     // ---- through the inliner ------------------------------------------------
 
     use crate::inline::call_inliner::try_inline_simple_call;
-    use crate::inline::{inline_functions, ExactReceiverFact, ExactReceiverFacts, MethodCandidate};
+    use crate::inline::{ExactReceiverFact, ExactReceiverFacts, MethodCandidate, inline_functions};
     use crate::local_occurrences::WriteCensus;
     use perry_hir::types::{FuncId, LocalId, Type};
     use perry_hir::{CompareOp, Function, Module, Param};
@@ -296,6 +296,7 @@ mod tests {
                     default: None,
                     decorators: Vec::new(),
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 })
                 .collect(),

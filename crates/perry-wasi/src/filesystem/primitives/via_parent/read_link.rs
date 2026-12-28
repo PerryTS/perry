@@ -1,6 +1,6 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
 use super::open_parent;
-use crate::filesystem::primitives::{read_link_unchecked, MaybeOwnedFile};
+use crate::filesystem::primitives::{MaybeOwnedFile, read_link_unchecked};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 

@@ -22,7 +22,7 @@ use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 #[cfg(feature = "std")]
 use std::dbg;
-use url::{form_urlencoded, Host, Origin, Url};
+use url::{Host, Origin, Url, form_urlencoded};
 
 /// `std` version of `net`
 #[cfg(feature = "std")]
@@ -207,10 +207,12 @@ fn new_path_windows_fun() {
     assert_from_file_path!("C:\\foo\\ba\0r", "/C:/foo/ba%00r");
 
     // Invalid UTF-8
-    assert!(Url::parse("file:///C:/foo/ba%80r")
-        .unwrap()
-        .to_file_path()
-        .is_err());
+    assert!(
+        Url::parse("file:///C:/foo/ba%80r")
+            .unwrap()
+            .to_file_path()
+            .is_err()
+    );
 
     // test windows canonicalized path
     let path = PathBuf::from(r"\\?\C:\foo\bar");
@@ -402,9 +404,11 @@ fn test_idna() {
         Url::parse("http://☃.net/").unwrap().host(),
         Some(Host::Domain("xn--n3h.net"))
     );
-    assert!("https://r2---sn-huoa-cvhl.googlevideo.com/crossdomain.xml"
-        .parse::<Url>()
-        .is_ok());
+    assert!(
+        "https://r2---sn-huoa-cvhl.googlevideo.com/crossdomain.xml"
+            .parse::<Url>()
+            .is_ok()
+    );
 }
 
 #[test]
@@ -721,9 +725,11 @@ fn test_no_base_url() {
     assert!(no_base_url.path_segments().is_none());
     assert!(no_base_url.path_segments_mut().is_err());
     assert!(no_base_url.set_host(Some("foo")).is_err());
-    assert!(no_base_url
-        .set_ip_host("127.0.0.1".parse().unwrap())
-        .is_err());
+    assert!(
+        no_base_url
+            .set_ip_host("127.0.0.1".parse().unwrap())
+            .is_err()
+    );
 
     no_base_url.set_path("/foo");
     assert_eq!(no_base_url.path(), "%2Ffoo");
@@ -803,11 +809,13 @@ fn test_set_href() {
 
     assert!(set_href(&mut url, "mal//formed").is_err());
 
-    assert!(set_href(
-        &mut url,
-        "https://user:pass@domain.com:9742/path/file.ext?key=val&key2=val2#fragment"
-    )
-    .is_ok());
+    assert!(
+        set_href(
+            &mut url,
+            "https://user:pass@domain.com:9742/path/file.ext?key=val&key2=val2#fragment"
+        )
+        .is_ok()
+    );
     assert_eq!(
         url,
         Url::parse("https://user:pass@domain.com:9742/path/file.ext?key=val&key2=val2#fragment")
@@ -835,8 +843,8 @@ fn test_domain_encoding_quirks() {
 #[cfg(feature = "expose_internals")]
 #[test]
 fn test_expose_internals() {
-    use url::quirks::internal_components;
     use url::quirks::InternalComponents;
+    use url::quirks::internal_components;
 
     let url = Url::parse("https://example.com/path/file.ext?key=val&key2=val2#fragment").unwrap();
     let InternalComponents {
@@ -928,16 +936,52 @@ fn test_syntax_violation_callback_types() {
 
     let data = [
         ("http://mozilla.org/\\foo", Backslash, "backslash"),
-        (" http://mozilla.org", C0SpaceIgnored, "leading or trailing control or space character are ignored in URLs"),
-        ("http://user:pass@mozilla.org", EmbeddedCredentials, "embedding authentication information (username or password) in an URL is not recommended"),
+        (
+            " http://mozilla.org",
+            C0SpaceIgnored,
+            "leading or trailing control or space character are ignored in URLs",
+        ),
+        (
+            "http://user:pass@mozilla.org",
+            EmbeddedCredentials,
+            "embedding authentication information (username or password) in an URL is not recommended",
+        ),
         ("http:///mozilla.org", ExpectedDoubleSlash, "expected //"),
-        ("file:/foo.txt", ExpectedFileDoubleSlash, "expected // after file:"),
-        ("file://mozilla.org/c:/file.txt", FileWithHostAndWindowsDrive, "file: with host and Windows drive letter"),
-        ("http://mozilla.org/^", NonUrlCodePoint, "non-URL code point"),
-        ("http://mozilla.org/#\x000", NullInFragment, "NULL characters are ignored in URL fragment identifiers"),
-        ("http://mozilla.org/%1", PercentDecode, "expected 2 hex digits after %"),
-        ("http://mozilla.org\t/foo", TabOrNewlineIgnored, "tabs or newlines are ignored in URLs"),
-        ("http://user@:pass@mozilla.org", UnencodedAtSign, "unencoded @ sign in username or password")
+        (
+            "file:/foo.txt",
+            ExpectedFileDoubleSlash,
+            "expected // after file:",
+        ),
+        (
+            "file://mozilla.org/c:/file.txt",
+            FileWithHostAndWindowsDrive,
+            "file: with host and Windows drive letter",
+        ),
+        (
+            "http://mozilla.org/^",
+            NonUrlCodePoint,
+            "non-URL code point",
+        ),
+        (
+            "http://mozilla.org/#\x000",
+            NullInFragment,
+            "NULL characters are ignored in URL fragment identifiers",
+        ),
+        (
+            "http://mozilla.org/%1",
+            PercentDecode,
+            "expected 2 hex digits after %",
+        ),
+        (
+            "http://mozilla.org\t/foo",
+            TabOrNewlineIgnored,
+            "tabs or newlines are ignored in URLs",
+        ),
+        (
+            "http://user@:pass@mozilla.org",
+            UnencodedAtSign,
+            "unencoded @ sign in username or password",
+        ),
     ];
 
     for test_case in &data {

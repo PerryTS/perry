@@ -604,7 +604,7 @@ fn a_record_on_a_relay_keeps_its_verdict() {
 /// use leaves an object that arrives later with the join of the sources.
 #[test]
 fn a_relay_does_not_widen_an_interval() {
-    use crate::model::{prim, range::Rg, Iv};
+    use crate::model::{Iv, prim, range::Rg};
     let run = |sabotage: u8| {
         let mut h = Hand::new(sabotage);
         h.m.exact_rules = true;
@@ -627,7 +627,7 @@ fn a_relay_does_not_widen_an_interval() {
         assert_eq!(h.m.store_relay_made > 0, sabotage != 1);
         let f = h.m.atom("f");
         let f = h.m.field(h.objs["b"], f);
-        h.m.nodes[f as usize].range
+        h.m.nodes[f as usize].range()
     };
     // `b.f` holds its first value 0 and the source's interval.
     assert_eq!(run(1), Iv::int(0, 9));

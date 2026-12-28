@@ -11,7 +11,7 @@
 //! compiled integration test in
 //! `crates/perry/tests/issue_6185_thread_owner_tagged_dispatch.rs`.
 
-use crate::agent::{current_agent, enter_worker_agent, owns, retire_agent, PRIMARY_AGENT};
+use crate::agent::{PRIMARY_AGENT, current_agent, enter_worker_agent, owns, retire_agent};
 
 /// #7680: this file used to serialize against itself with a private
 /// `TIMER_QUEUE_TESTS` lock, which — unlike `crate::gc::global_side_table_test_lock()`

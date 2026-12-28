@@ -2,8 +2,8 @@ use super::*;
 
 use crate::array::{js_array_alloc, js_array_push_f64};
 use crate::closure::ClosureHeader;
-use crate::object::{js_object_alloc, ObjectHeader};
-use crate::value::{js_nanbox_pointer, JSValue};
+use crate::object::{ObjectHeader, js_object_alloc};
+use crate::value::{JSValue, js_nanbox_pointer};
 
 /// Validate and canonicalize a `calendar` option per the Unicode Locale
 /// Identifier `type` nonterminal: one or more `-`-joined segments, each 3–8

@@ -1,5 +1,5 @@
 //! A JS number cannot preserve the NaN payload of a guest closure.
-use crate::{gc, web_state, StringHeader};
+use crate::{StringHeader, gc, web_state};
 
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {

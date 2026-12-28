@@ -34,7 +34,7 @@ use perry_hir::{BinaryOp, Expr, UnaryOp};
 use super::exact::{self, Width};
 use super::{FnCtx, I32ChainEnv};
 use crate::expr::{facts_canonical, facts_number};
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 fn sabotaged() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

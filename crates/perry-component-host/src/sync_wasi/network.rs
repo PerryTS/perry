@@ -1,8 +1,8 @@
 use super::{
+    State,
     bindings::wasi::sockets::{instance_network, ip_name_lookup, network},
     native_io::{self, Operation},
     streams::Pollable,
-    State,
 };
 use network::{ErrorCode, IpAddress};
 use std::{
@@ -328,10 +328,12 @@ mod tests {
                 address,
                 Some(IpAddress::Ipv6((0, 0, 0, 0, 0, 0xffff, 0x7f00, 1)))
             ));
-            assert!(state
-                .resolve_next_address(Resource::new_borrow(stream.rep()))
-                .unwrap()
-                .is_none());
+            assert!(
+                state
+                    .resolve_next_address(Resource::new_borrow(stream.rep()))
+                    .unwrap()
+                    .is_none()
+            );
             HostResolveAddressStream::drop(&mut state, stream).unwrap();
         }
     }

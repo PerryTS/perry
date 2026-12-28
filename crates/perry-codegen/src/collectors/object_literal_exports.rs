@@ -117,11 +117,13 @@ fn capability_from_init(
     if param.name != "__perry_obj_iife" {
         return None;
     }
-    let [Expr::New {
-        class_name,
-        args: seed_args,
-        ..
-    }] = args.as_slice()
+    let [
+        Expr::New {
+            class_name,
+            args: seed_args,
+            ..
+        },
+    ] = args.as_slice()
     else {
         return None;
     };

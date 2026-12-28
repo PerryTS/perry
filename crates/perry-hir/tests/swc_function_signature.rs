@@ -1,5 +1,5 @@
 use perry_hir::types::Type;
-use perry_hir::{lower_module, Expr, Stmt};
+use perry_hir::{Expr, Stmt, lower_module};
 use perry_parser::parse_typescript;
 
 #[test]

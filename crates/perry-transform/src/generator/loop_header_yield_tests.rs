@@ -361,6 +361,7 @@ fn header_builder_locals_outlive_the_yield() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,

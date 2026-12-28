@@ -172,21 +172,25 @@ fn consumer_resume_before_connect_keeps_the_request_pending() {
         });
     }
     ENGINE.with(|engine| {
-        assert!(engine
-            .borrow()
-            .requests
-            .values()
-            .any(|request| request.sink.ctx == ctx))
+        assert!(
+            engine
+                .borrow()
+                .requests
+                .values()
+                .any(|request| request.sink.ctx == ctx)
+        )
     });
     cancel_source(ctx);
     RESUME_RESULT.with(|result| {
-        assert!(result
-            .borrow()
-            .as_ref()
-            .unwrap()
-            .as_ref()
-            .unwrap_err()
-            .contains("ABORT_ERR"))
+        assert!(
+            result
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .unwrap_err()
+                .contains("ABORT_ERR")
+        )
     });
 }
 

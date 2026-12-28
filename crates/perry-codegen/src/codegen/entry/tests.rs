@@ -1,5 +1,5 @@
-use crate::{compile_module, AppMetadata, CompileOptions};
-use perry_hir::{types::Type, Expr, Module, ModuleInitKind, Stmt};
+use crate::{AppMetadata, CompileOptions, compile_module};
+use perry_hir::{Expr, Module, ModuleInitKind, Stmt, types::Type};
 
 fn entry_opts(output_type: &str) -> CompileOptions {
     CompileOptions {

@@ -589,11 +589,7 @@ fn guarded_callback(w: &Expr, refs: &Refs) -> Option<usize> {
             found = Some(at);
         }
     });
-    if ambiguous {
-        None
-    } else {
-        found
-    }
+    if ambiguous { None } else { found }
 }
 
 /// The call `e` evaluates before anything else of it: `cb(..)`,

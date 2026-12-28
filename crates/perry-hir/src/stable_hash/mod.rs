@@ -46,7 +46,7 @@ mod widgets;
 #[cfg(test)]
 mod tests;
 
-pub use places::{identify_module, Places};
+pub use places::{Places, identify_module};
 
 use crate::ir::Module;
 use crate::types::Type;

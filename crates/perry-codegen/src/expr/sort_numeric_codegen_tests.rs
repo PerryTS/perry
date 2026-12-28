@@ -3,7 +3,7 @@ use crate::{
     compile_module,
     temp_root_coverage::{entry_opts, module_with_init},
 };
-use perry_hir::{types::Type, BinaryOp, Expr, Param, Stmt};
+use perry_hir::{BinaryOp, Expr, Param, Stmt, types::Type};
 
 fn comparator(effect: bool) -> Expr {
     let mut body = vec![Stmt::Return(
@@ -35,6 +35,7 @@ fn comparator(effect: bool) -> Expr {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             })
             .collect(),

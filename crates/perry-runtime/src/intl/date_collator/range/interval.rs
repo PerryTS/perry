@@ -476,11 +476,7 @@ fn replace_unquoted(pattern: &str, from: char, to: char) -> String {
             if ch == '\'' {
                 quoted = !quoted;
             }
-            if !quoted && ch == from {
-                to
-            } else {
-                ch
-            }
+            if !quoted && ch == from { to } else { ch }
         })
         .collect()
 }

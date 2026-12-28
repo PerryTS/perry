@@ -5,12 +5,12 @@ use super::perex_memory::StorageError;
 use super::perex_owner::{GcProgram, HeapSubject, OwnerError};
 use super::perex_runtime::EngineError;
 use crate::gc::RuntimeHandleScope;
-use crate::string::{StringHeader, STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED};
+use crate::string::{STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED, StringHeader};
+use perex::Budget;
 use perex::binding::{BoundProgram, BoundSubject};
 use perex::executor::ExecError;
 use perex::input::Position;
 use perex::span::{BoundSpan, ReadError, ReadProgress, Span};
-use perex::Budget;
 use std::mem::MaybeUninit;
 
 pub(crate) fn read_error<E>(

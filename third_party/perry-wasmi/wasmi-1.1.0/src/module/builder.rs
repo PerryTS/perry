@@ -1,12 +1,12 @@
 use super::{
-    data::DataSegmentsBuilder, export::ExternIdx, import::FuncTypeIdx, ConstExpr,
-    CustomSectionsBuilder, DataSegments, ElementSegment, ExternTypeIdx, FuncIdx, Global, Import,
-    ImportName, Imported, Module, ModuleHeader, ModuleHeaderInner, ModuleImports, ModuleInner,
+    ConstExpr, CustomSectionsBuilder, DataSegments, ElementSegment, ExternTypeIdx, FuncIdx, Global,
+    Import, ImportName, Imported, Module, ModuleHeader, ModuleHeaderInner, ModuleImports,
+    ModuleInner, data::DataSegmentsBuilder, export::ExternIdx, import::FuncTypeIdx,
 };
 use crate::{
+    Engine, Error, FuncType, GlobalType, MemoryType, TableType,
     collections::Map,
     engine::{DedupFuncType, EngineFuncSpan},
-    Engine, Error, FuncType, GlobalType, MemoryType, TableType,
 };
 use alloc::{boxed::Box, sync::Arc, vec::Vec};
 

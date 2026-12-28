@@ -5,7 +5,7 @@
 #[allow(unused_imports)]
 use crate::filesystem::primitives::open_unchecked;
 use crate::filesystem::primitives::{
-    dir_options, open, open_ambient_dir_impl, readdir_options, FollowSymlinks,
+    FollowSymlinks, dir_options, open, open_ambient_dir_impl, readdir_options,
 };
 use std::path::Path;
 use std::{fs, io};

@@ -4,14 +4,14 @@
 //! value dispatch that reaches it stays there.
 
 use super::stringify::{
-    arm_to_json_result_guard, array_get_to_json, check_stringify_nesting_depth, is_closure_value,
-    is_symbol_value, json_key_non_enumerable, object_get_to_json, object_key_str,
+    ToJson, arm_to_json_result_guard, array_get_to_json, check_stringify_nesting_depth,
+    is_closure_value, is_symbol_value, json_key_non_enumerable, object_get_to_json, object_key_str,
     stringify_value_depth, tracked_keys, write_escaped_string, write_number, write_short_string,
-    write_url_href_json, ToJson,
+    write_url_href_json,
 };
 use super::stringify_shape_template::{shape_template_for, try_emit_shape_element};
 use super::*;
-use crate::{js_string_from_bytes, JSValue, StringHeader};
+use crate::{JSValue, StringHeader, js_string_from_bytes};
 use std::fmt::Write as FmtWrite;
 
 /// SerializeJSONProperty step 2 (`toJSON`) for a heap-valued object member,
@@ -561,7 +561,7 @@ unsafe fn stringify_object_walk(
     }
     let ptr = if to_json_possible && !to_json_resolved {
         *global_proof = false;
-        match object_get_to_json(obj_handle.get_raw_const_ptr::<u8>()) {
+        match obj_handle.with_const_ptr(|p| object_get_to_json(p)) {
             ToJson::Called(to_json_val) => {
                 if depth > MAX_FAST_DEPTH {
                     STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
@@ -808,7 +808,11 @@ unsafe fn stringify_object_walk(
             if !write_heap_string(buf, str_ptr) {
                 buf.push_str("null");
             }
-        } else if crate::value::is_short_string_bits(field_bits) {
+        } else if crate::value::is_short_tag_bits(field_bits) {
+            if crate::value::is_growing_string_bits(field_bits) {
+                write_growing_string(buf, field_bits);
+                continue;
+            }
             // v0.5.213 SSO — decode inline 5-byte string and emit.
             let jsval = JSValue::from_bits(field_bits);
             let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];

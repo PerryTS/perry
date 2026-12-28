@@ -9,7 +9,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::FnCtx;
-use crate::native_export_value::{default_namespace, prepare, PreparedExport};
+use crate::native_export_value::{PreparedExport, default_namespace, prepare};
 use crate::rooting::with_operands_rooted;
 use crate::types::{DOUBLE, I64, PTR};
 use perry_dispatch::native_callable_exports::export_value_symbol;
@@ -28,7 +28,7 @@ fn holder(ctx: &FnCtx<'_>, object: &Expr) -> Option<Holder> {
             return match parts.as_slice() {
                 [Expr::Number(_), path] => module_path_holder(ctx, path),
                 _ => None,
-            }
+            };
         }
         Expr::PropertyGet {
             object, property, ..

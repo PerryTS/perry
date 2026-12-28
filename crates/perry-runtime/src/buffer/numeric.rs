@@ -106,6 +106,12 @@ pub(super) fn throw_buffer_out_of_bounds() -> ! {
     )
 }
 
+/// A Buffer over an ArrayBuffer whose `name` does not fit in it.
+pub(super) fn throw_buffer_argument_out_of_bounds(name: &str) -> ! {
+    let message = format!("\"{name}\" is outside of buffer bounds");
+    throw_range_error_code(b"ERR_BUFFER_OUT_OF_BOUNDS", message.as_bytes())
+}
+
 #[inline]
 fn normalize_integer_write_value(value: f64, min: f64, max: f64) -> f64 {
     if value.is_nan() {

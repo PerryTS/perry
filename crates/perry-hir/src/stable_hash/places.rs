@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use super::{hash_module_with, Djb2Hasher, StableHasher};
+use super::{Djb2Hasher, StableHasher, hash_module_with};
 use crate::ir::Module;
 
 /// The positions of one module, by place.

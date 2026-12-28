@@ -2,7 +2,7 @@
 
 use crate::jni_bridge::in_frame;
 use jni::objects::{JObject, JString};
-use jni::{jni_sig, jni_str, Env, JValue};
+use jni::{Env, JValue, jni_sig, jni_str};
 
 fn with_file<R>(
     file: &str,

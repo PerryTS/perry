@@ -108,11 +108,7 @@ fn stream_value_addr(value: f64) -> Option<usize> {
         return None;
     }
     let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
-    if addr < 0x10000 {
-        None
-    } else {
-        Some(addr)
-    }
+    if addr < 0x10000 { None } else { Some(addr) }
 }
 
 /// #2685: `stream._isArrayBufferView(value)` aliases Node's stream-local

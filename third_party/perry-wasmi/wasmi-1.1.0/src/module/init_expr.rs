@@ -8,8 +8,8 @@
 
 use super::FuncIdx;
 use crate::{
-    core::{wasm, UntypedVal},
-    ExternRef, Func, Ref, Val, F32, F64,
+    ExternRef, F32, F64, Func, Ref, Val,
+    core::{UntypedVal, wasm},
 };
 use alloc::{boxed::Box, vec::Vec};
 use core::{fmt, mem};

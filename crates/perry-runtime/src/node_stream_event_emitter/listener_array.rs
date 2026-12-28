@@ -11,20 +11,15 @@
 use super::*;
 use crate::array::ArrayHeader;
 use crate::gc::RuntimeHandle;
-use crate::object::builtin_proto::{pristine, BuiltinProto};
+use crate::object::builtin_proto::{BuiltinProto, pristine};
 
 /// `list` as a live plain Array whose elements no accessor and no indexed
 /// prototype key diverts, with its header's object flags.
 fn plain_list(list: f64) -> Option<(*mut ArrayHeader, u16)> {
-    let value = JSValue::from_bits(list.to_bits());
-    if !value.is_pointer() {
-        return None;
-    }
-    let addr = value.as_pointer::<u8>() as usize;
-    // SAFETY: the header read validates the address; the Array header is read
-    // only on a live, unforwarded Array.
+    let header = crate::value::addr_class::pointer_value_header(list.to_bits())?;
+    let addr = (list.to_bits() & crate::value::POINTER_MASK) as usize;
+    // SAFETY: the Array header is read only on a live, unforwarded Array.
     unsafe {
-        let header = crate::value::addr_class::try_read_gc_header(addr)?;
         if crate::gc_type_is_not_array!(header.obj_type)
             || header.gc_flags & crate::gc::GC_FLAG_FORWARDED != 0
         {
@@ -36,6 +31,27 @@ fn plain_list(list: f64) -> Option<(*mut ArrayHeader, u16)> {
             && !crate::array::array_index_fast_path_invalid_for(header._reserved))
         .then_some((arr, header._reserved))
     }
+}
+
+/// The listener an emit calls at `index`, or `None` past the end of the list.
+pub(super) fn next(list: &RuntimeHandle<'_>, index: u32) -> Option<f64> {
+    if let Some((arr, _)) = plain_list(list.get_nanbox_f64()) {
+        // SAFETY: `plain_list` answers a live dense Array.
+        unsafe {
+            if index >= (*arr).length {
+                return None;
+            }
+            let held = *crate::array::array_elements_ptr(arr).add(index as usize);
+            if held != crate::value::TAG_HOLE {
+                return Some(f64::from_bits(held));
+            }
+        }
+    }
+    let index = f64::from(index);
+    let length = length(list.get_nanbox_f64());
+    // The length read can run a getter: the root is read again after it.
+    (crate::builtins::js_rel_lt(index, length).to_bits() == crate::value::TAG_TRUE)
+        .then(|| item(list.get_nanbox_f64(), index))
 }
 
 /// `list.length`.
@@ -75,25 +91,89 @@ fn lacks_own(list: f64, name: &[u8]) -> bool {
     })
 }
 
-/// The property bag of the plain Array `list` and its own `kEmitting` count.
-fn own_count(list: f64) -> Option<(f64, f64)> {
+/// The property bag of the plain, unfrozen Array `list`: a live ordinary
+/// object the runtime births.
+fn bag_of(list: f64) -> Option<*mut crate::object::ObjectHeader> {
     let (arr, flags) = plain_list(list)?;
-    // SAFETY: a live Array; its bag, when it has one, is a live ordinary
-    // object the runtime births.
-    unsafe {
-        let bag = (*arr).named;
-        if bag.is_null() || flags & crate::gc::OBJ_FLAG_FROZEN != 0 {
-            return None;
-        }
-        let key = (k_emitting().to_bits() & crate::value::POINTER_MASK) as usize;
-        let count = f64::from_bits(crate::object::shaped_symbols::own_data_value(bag, key)?);
-        (!count.is_nan()).then(|| (crate::value::js_nanbox_pointer(bag as i64), count))
-    }
+    // SAFETY: a live Array.
+    let bag = unsafe { (*arr).named };
+    (!bag.is_null() && flags & crate::gc::OBJ_FLAG_FROZEN == 0).then_some(bag)
+}
+
+/// The property bag of `list`, the slot of its own writable `kEmitting` and
+/// the count it holds.
+fn own_count(list: f64) -> Option<(*mut crate::object::ObjectHeader, u32, f64)> {
+    let bag = bag_of(list)?;
+    let key = (k_emitting().to_bits() & crate::value::POINTER_MASK) as usize;
+    // SAFETY: a live bag and a live symbol.
+    let (slot, bits) =
+        unsafe { crate::object::shaped_symbols::own_writable_slot(bag, key, false) }?;
+    let count = f64::from_bits(bits);
+    (!count.is_nan()).then_some((bag, slot, count))
 }
 
 /// `list[kEmitting]`.
 pub(super) fn emitting(list: f64) -> f64 {
-    own_count(list).map_or_else(|| get_key(list, k_emitting()), |(_, count)| count)
+    own_count(list).map_or_else(|| get_key(list, k_emitting()), |(_, _, count)| count)
+}
+
+/// The slot of a list's count while an emit walks it, valid for as long as
+/// the list's property bag keeps the layout word it was found under: the word
+/// names the key list with its attributes, and an unshadowed word proves that
+/// no key lives outside it.
+#[derive(Clone, Copy)]
+pub(super) struct CountSlot {
+    word: u32,
+    slot: u32,
+}
+
+/// node's `handler[kEmitting]++` before the walk.
+pub(super) fn enter(list: &RuntimeHandle<'_>) -> Option<CountSlot> {
+    let Some((bag, slot, count)) = own_count(list.get_nanbox_f64()) else {
+        step_generic(list, true);
+        return None;
+    };
+    // SAFETY: the slot was found on the live bag.
+    unsafe {
+        let word = (*bag).parent_class_id;
+        crate::object::store_object_field_slot(bag, slot as usize, (count + 1.0).to_bits());
+        (word == (*bag).parent_class_id && word & crate::object::overflow::SHADOW_BIT == 0)
+            .then_some(CountSlot { word, slot })
+    }
+}
+
+/// node's `handler[kEmitting]--` in the `finally` of the walk.
+pub(super) fn leave(list: &RuntimeHandle<'_>, held: Option<CountSlot>) {
+    let value = list.get_nanbox_f64();
+    let found = held
+        .and_then(|held| count_at(value, held))
+        .or_else(|| own_count(value));
+    match found {
+        // SAFETY: the slot was found on the live bag.
+        Some((bag, slot, count)) => unsafe {
+            crate::object::store_object_field_slot(bag, slot as usize, (count - 1.0).to_bits());
+        },
+        None => step_generic(list, false),
+    }
+}
+
+/// [`own_count`] of a list whose bag still has the layout of `held`.
+fn count_at(list: f64, held: CountSlot) -> Option<(*mut crate::object::ObjectHeader, u32, f64)> {
+    let bag = bag_of(list)?;
+    // SAFETY: a live bag; its unchanged word pins the slot, inline.
+    unsafe {
+        if (*bag).parent_class_id != held.word
+            || crate::value::addr_class::honest_header(bag as usize)._reserved
+                & crate::gc::OBJ_FLAG_FROZEN
+                != 0
+        {
+            return None;
+        }
+        let count = f64::from_bits(
+            crate::object::object_field_at_with_live(bag, held.slot, held.slot + 1).bits(),
+        );
+        (!count.is_nan()).then_some((bag, held.slot, count))
+    }
 }
 
 /// `pair[kEmitting] = 0` on a fresh Array.
@@ -103,7 +183,7 @@ pub(super) fn start_count(pair: &RuntimeHandle<'_>) {
         // SAFETY: the rooted fresh Array; the bag is used before anything
         // else allocates.
         let stored = unsafe {
-            let bag = crate::array::array_property_bag_ensure(arr);
+            let bag = crate::array::array_property_bag_ensure_with_room(arr);
             store_symbol(crate::value::js_nanbox_pointer(bag as i64), 0.0)
         };
         if stored {
@@ -151,12 +231,8 @@ pub(super) fn remove_end(list: f64, first: bool) {
     }
 }
 
-pub(super) fn step_emitting(list: &RuntimeHandle<'_>, increment: bool) {
-    if let Some((bag, count)) = own_count(list.get_nanbox_f64()) {
-        if store_symbol(bag, if increment { count + 1.0 } else { count - 1.0 }) {
-            return;
-        }
-    }
+/// The same step on any other value, by its property operations.
+fn step_generic(list: &RuntimeHandle<'_>, increment: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let key = scope.root_nanbox_f64(k_emitting());
     unsafe {
@@ -172,5 +248,53 @@ pub(super) fn step_emitting(list: &RuntimeHandle<'_>, increment: bool) {
             new_count,
             1,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    extern "C" fn listener(_: *const ClosureHeader, _: crate::closure::JsThis) -> f64 {
+        undefined_value()
+    }
+
+    /// A list the emitter made counts its walks in an inline slot, found once per
+    /// walk, and a change during a walk is a change of a copy.
+    #[test]
+    fn a_walk_counts_in_the_slot_it_found() {
+        crate::gc::initialize_runtime_fixture();
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let emitter = scope.root_nanbox_f64(crate::node_stream::js_event_emitter_object_new(
+            undefined_value(),
+        ));
+        let event = scope.root_nanbox_f64(name_key(b"x"));
+        let on = || {
+            let callback = crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(
+                crate::fn_info!(listener, 0),
+                0,
+            ) as i64);
+            super::super::super::js_node_stream_method_on(
+                super::super::super::raw_ptr_from_value(emitter.get_nanbox_f64()) as i64,
+                event.get_nanbox_f64(),
+                callback,
+            );
+        };
+        let list = || listeners_of_fast(emitter.get_nanbox_f64(), event.get_nanbox_f64()).unwrap();
+        on();
+        on();
+        let walked = scope.root_nanbox_f64(list());
+        assert_eq!(emitting(walked.get_nanbox_f64()), 0.0);
+        let outer = enter(&walked);
+        let inner = enter(&walked);
+        assert!(outer.is_some() && inner.is_some());
+        assert_eq!(emitting(walked.get_nanbox_f64()), 2.0);
+        leave(&walked, inner);
+        on();
+        assert_ne!(list().to_bits(), walked.get_nanbox_u64());
+        assert_eq!(length(walked.get_nanbox_f64()), 2.0);
+        assert_eq!(length(list()), 3.0);
+        leave(&walked, outer);
+        assert_eq!(emitting(walked.get_nanbox_f64()), 0.0);
     }
 }

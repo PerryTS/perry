@@ -170,10 +170,14 @@ report("control", control, () => { throw new TypeError("control"); });
             "{name} must throw TypeError without changing the receiver (got:\n{stdout})"
         );
     }
-    assert!(stdout
-        .lines()
-        .any(|line| line.trim() == "own-flat:42:1,2,3"));
-    assert!(stdout
-        .lines()
-        .any(|line| line.trim() == "prototype-flat:43:1,2,3"));
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.trim() == "own-flat:42:1,2,3")
+    );
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.trim() == "prototype-flat:43:1,2,3")
+    );
 }

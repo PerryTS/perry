@@ -165,8 +165,12 @@ fn control_unknown_receiver_does_not_throw() {
     // `undefined`: no control.) An unseen module may write any global
     // (rule G, `super::unseen`).
     for src in [
-        format!("{C}declare function src(): any;\nlet u: any = undefined;\nif (d) u = src();\nconsole.log(u.view);\n"),
-        super::unseen(&format!("{C}declare const g: any;\nlet u: any = undefined;\nif (d) u = g;\nconsole.log(u.view);\n")),
+        format!(
+            "{C}declare function src(): any;\nlet u: any = undefined;\nif (d) u = src();\nconsole.log(u.view);\n"
+        ),
+        super::unseen(&format!(
+            "{C}declare const g: any;\nlet u: any = undefined;\nif (d) u = g;\nconsole.log(u.view);\n"
+        )),
     ] {
         let pf = one(&src);
         assert!(none(&at(&pf, "view", false), "Throws"));
@@ -325,11 +329,12 @@ fn a_absent_key_beside_nullish_names_the_type_error_arm() {
         "{C}const s: any = c ? \"a\" : undefined;\nconsole.log(s.isStackTrace);\n"
     ));
     assert!(all(&at(&pf, "isStackTrace", false), "OwnDataOrAbsent"));
-    assert!(pf
-        .sites
-        .iter()
-        .filter(|s| s.key == "isStackTrace")
-        .all(|s| s.receivers.iter().any(|r| r.ends_with("(TypeError)"))));
+    assert!(
+        pf.sites
+            .iter()
+            .filter(|s| s.key == "isStackTrace")
+            .all(|s| s.receivers.iter().any(|r| r.ends_with("(TypeError)")))
+    );
 }
 
 /// A Number or Boolean wrapper owns no `length` (21.1.3, 20.3.3: no own

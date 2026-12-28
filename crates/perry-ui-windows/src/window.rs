@@ -166,11 +166,11 @@ pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
     let id = perry_ui::window::next_id(&WINDOW_OPS);
 
     {
-        use windows::core::PCWSTR;
         use windows::Win32::Foundation::*;
         use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows::Win32::UI::WindowsAndMessaging::*;
+        use windows::core::PCWSTR;
 
         unsafe {
             let hinstance = GetModuleHandleW(None).unwrap();

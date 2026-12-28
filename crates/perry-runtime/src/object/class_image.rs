@@ -448,7 +448,7 @@ mod tests {
     #[test]
     fn descriptor_roles_are_image_local_and_adopted_by_workers() {
         use crate::object::class_registry::declarations::{
-            class_declaration, js_register_class_declaration, ClassDeclaration,
+            ClassDeclaration, class_declaration, js_register_class_declaration,
         };
         const CID: u32 = 0x32a0_0005;
         static ANON: ClassDeclaration = ClassDeclaration::anonymous();

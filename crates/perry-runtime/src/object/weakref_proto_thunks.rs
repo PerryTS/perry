@@ -39,8 +39,8 @@
 
 use super::*;
 use crate::weakref::{
-    js_finreg_register, js_finreg_unregister, js_weakref_deref, CLASS_ID_FINALIZATION_REGISTRY,
-    CLASS_ID_WEAKMAP, CLASS_ID_WEAKREF, CLASS_ID_WEAKSET,
+    CLASS_ID_FINALIZATION_REGISTRY, CLASS_ID_WEAKMAP, CLASS_ID_WEAKREF, CLASS_ID_WEAKSET,
+    js_finreg_register, js_finreg_unregister, js_weakref_deref,
 };
 
 /// Dynamic-dispatch entry point for weak-wrapper method calls (issues
@@ -283,7 +283,7 @@ pub(super) extern "C" fn finreg_proto_unregister_thunk(
 ///
 /// Arities are the spec `.length` values: `deref` 0, `register` 2 (the
 /// unregister token is optional and does not count), `unregister` 1.
-pub(super) fn install_weakref_proto_methods(
+pub(crate) fn install_weakref_proto_methods(
     builtin_name: &str,
     proto_obj: *mut ObjectHeader,
 ) -> bool {

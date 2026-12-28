@@ -3,7 +3,7 @@ mod ffi;
 mod jni_bridge;
 mod widgets;
 include!("panic_boundary.rs");
-use jni::{objects::JClass, EnvUnowned, JValue};
+use jni::{EnvUnowned, JValue, objects::JClass};
 use std::sync::atomic::{AtomicI64, Ordering};
 static SPLIT: AtomicI64 = AtomicI64::new(0);
 

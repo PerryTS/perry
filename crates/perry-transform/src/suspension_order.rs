@@ -26,24 +26,20 @@ fn runs_code(expr: &Expr) -> bool {
         | Expr::ObjectSuperMethodCall { .. }
         | Expr::Await(..)
         | Expr::Yield { .. } => true,
-        Expr::PropertyGet { object, .. } => runs_code(object),
-        Expr::IndexGet { object, index, .. } => runs_code(object) || runs_code(index),
-        Expr::Logical { left, right, .. }
-        | Expr::Binary { left, right, .. }
-        | Expr::Compare { left, right, .. } => runs_code(left) || runs_code(right),
-        Expr::Unary { operand, .. }
-        | Expr::StringCoerce(operand)
-        | Expr::TemplateStringCoerce(operand) => runs_code(operand),
-        Expr::Conditional {
-            condition,
-            then_expr,
-            else_expr,
-            ..
-        } => runs_code(condition) || runs_code(then_expr) || runs_code(else_expr),
-        Expr::Sequence(parts) | Expr::Array(parts, _) => parts.iter().any(runs_code),
-        Expr::Object(props) => props.iter().any(|(_, value)| runs_code(value)),
         Expr::ArraySpread(_) => true,
-        Expr::ScopedTemp { value, body, .. } => runs_code(value) || runs_code(body),
+        Expr::PropertyGet { .. }
+        | Expr::IndexGet { .. }
+        | Expr::Logical { .. }
+        | Expr::Binary { .. }
+        | Expr::Compare { .. }
+        | Expr::Unary { .. }
+        | Expr::StringCoerce(_)
+        | Expr::TemplateStringCoerce(_)
+        | Expr::Conditional { .. }
+        | Expr::Sequence(_)
+        | Expr::Array(..)
+        | Expr::Object(_)
+        | Expr::ScopedTemp { .. } => perry_hir::walker::any_expr_child(expr, runs_code),
         _ => false,
     }
 }
@@ -81,7 +77,7 @@ mod class_definition;
 
 /// The parts of a callee, a receiver and an assignment target.
 mod references;
-pub use references::{assigned_exports, set_imported_names, ImportedName};
+pub use references::{ImportedName, assigned_exports, set_imported_names};
 pub(crate) use references::{is_check_of_object, scan_module};
 
 /// Visit the operands of `expr` in evaluation order.
@@ -155,10 +151,8 @@ fn for_each_operand(expr: &mut Expr, visit: &mut Visit) {
 /// Evaluating it later gives the same value and is not observable. A literal
 /// of such values stays too: a native call may need its written form.
 fn is_fixed(expr: &Expr) -> bool {
-    match expr {
-        Expr::Object(props) => return props.iter().all(|(_, value)| is_fixed(value)),
-        Expr::Array(items, _) => return items.iter().all(is_fixed),
-        _ => {}
+    if matches!(expr, Expr::Array(..) | Expr::Object(_)) {
+        return perry_hir::walker::all_expr_children(expr, is_fixed);
     }
     matches!(
         expr,
@@ -369,15 +363,18 @@ mod tests {
         };
         let (mut next_id, mut hoisted) = (100, Vec::new());
         hoist(&mut spread_call, &mut next_id, &mut hoisted);
-        let [Stmt::Let {
-            id: 100,
-            init: Some(Expr::ArraySpread(copy)),
-            ..
-        }, Stmt::Let {
-            id: 101,
-            init: Some(Expr::Call { .. }),
-            ..
-        }] = hoisted.as_slice()
+        let [
+            Stmt::Let {
+                id: 100,
+                init: Some(Expr::ArraySpread(copy)),
+                ..
+            },
+            Stmt::Let {
+                id: 101,
+                init: Some(Expr::Call { .. }),
+                ..
+            },
+        ] = hoisted.as_slice()
         else {
             panic!("{hoisted:?}");
         };

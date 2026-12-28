@@ -57,10 +57,10 @@ pub mod fn_infer;
 #[cfg(test)]
 mod fn_infer_tests;
 mod numeric_order;
-pub use numeric_order::{numeric_order_with, pure_numeric_order, NumericCallable, NumericOrder};
+pub use numeric_order::{NumericCallable, NumericOrder, numeric_order_with, pure_numeric_order};
 mod value_types;
 pub(crate) use value_types::coalesce_type;
-pub use value_types::{infer_expr_type, infer_refinable_expr_type, HirTypeEnv, HirTypeFacts};
+pub use value_types::{HirTypeEnv, HirTypeFacts, infer_expr_type, infer_refinable_expr_type};
 
 /// Whether a function BODY reads the dynamic `this` binding — directly via
 /// `Expr::This`, or through a nested arrow that captures it. Plain

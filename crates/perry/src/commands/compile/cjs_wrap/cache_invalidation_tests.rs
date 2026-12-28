@@ -215,9 +215,11 @@ fn deferred_require_cells_are_undefined_seeded_inside_the_factory() {
                     .any(|stmt| matches!(stmt, Stmt::PreallocateBoxes(ids) if ids.contains(&slot))),
                 "a generated require cell needs an undefined seed at factory entry"
             );
-            assert!(!body
-                .iter()
-                .any(|stmt| matches!(stmt, Stmt::PreallocateTdzBoxes(ids) if ids.contains(&slot))));
+            assert!(
+                !body.iter().any(
+                    |stmt| matches!(stmt, Stmt::PreallocateTdzBoxes(ids) if ids.contains(&slot))
+                )
+            );
         }
     });
     assert_eq!(factories, 1);

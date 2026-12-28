@@ -11,7 +11,7 @@
 pub mod emit;
 
 use anyhow::Result;
-use perry_base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use perry_base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use perry_hir::ir::Module;
 
 /// DOM widgets shared with the web-runtime loader, without legacy value or state handling.
@@ -54,7 +54,10 @@ pub fn compile_modules_to_wasm_html(
     let async_inject = if output.async_js.is_empty() {
         String::new()
     } else {
-        format!("\n// === Generated async function implementations ===\nconst __asyncFuncImpls = {{\n{}\n}};\n", output.async_js)
+        format!(
+            "\n// === Generated async function implementations ===\nconst __asyncFuncImpls = {{\n{}\n}};\n",
+            output.async_js
+        )
     };
 
     // If there are FFI imports, generate a comment listing them for the host to provide

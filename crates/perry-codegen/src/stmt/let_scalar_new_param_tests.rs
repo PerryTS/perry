@@ -1,6 +1,6 @@
 //! A scalar-replaced construction gives a parameter that a closure shares the
 //! cell the closure reads.
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 /// A cell made for a value the body holds. The capture's fallback for an empty
 /// slot makes one of a constant.

@@ -4,7 +4,7 @@
 //! such a name from a missing export (UNUSEDIMP1).
 
 use perry_diagnostics::SourceCache;
-use perry_hir::{lower_module, TypeAugmentation, TypeExport};
+use perry_hir::{TypeAugmentation, TypeExport, lower_module};
 use perry_parser::parse_typescript_with_cache;
 
 fn type_exports(src: &str) -> Vec<String> {
@@ -72,6 +72,27 @@ fn value_exports_record_no_type_export() {
         "export const a = 1;\nexport function f() {}\nexport class C {}\nexport interface I {}\nexport type T = number;"
     )
     .is_empty());
+}
+
+#[test]
+fn a_namespace_of_types_is_a_type_export() {
+    assert_eq!(
+        type_exports("export namespace N { export type T = 1; }"),
+        ["N"]
+    );
+    let namespace = "namespace N { export type T = 1; }";
+    assert_eq!(type_exports(&format!("{namespace} export {{ N }};")), ["N"]);
+    assert_eq!(
+        type_exports(&format!("export {{ N as M }}; {namespace}")),
+        ["M"]
+    );
+    assert_eq!(
+        type_exports(&format!("{namespace} export default N;")),
+        ["default"]
+    );
+    let value = "namespace N { export const a = 1; }";
+    assert!(type_exports(&format!("{namespace} {value} export {{ N }};")).is_empty());
+    assert!(type_exports(&format!("{namespace} {value} export default N;")).is_empty());
 }
 
 /// `declare module "./m" { ... }` (module augmentation) adds every name its

@@ -3,7 +3,7 @@
 //! objects, collections of one kind) and whose key the family's intrinsic
 //! chain defines, while no receiver holds the key as an own property and no
 //! builtin prototype is written under the key (by the program, or by a
-//! store into ⊤). Whole program and per unit; per unit is never stronger.
+//! store into ⊤).
 //!
 //! The receivers are typed `any`, so the HIR keeps the generic read/call (a
 //! typed receiver folds to an intrinsic op), and they are the function's own
@@ -11,8 +11,8 @@
 //! same function without the write is a NativeMember.
 use super::*;
 
-fn one(src: &str, units: bool) -> ProgramFacts {
-    modules(&[("t", src)], units, &FactsConfig::default())
+fn one(src: &str) -> ProgramFacts {
+    modules(&[("t", src)], &FactsConfig::default())
 }
 
 /// The verdicts of the sites of key `key` in module `mi` (`call`: method
@@ -38,45 +38,17 @@ fn none_native(v: &[Verdict]) -> bool {
 /// `function main() { <make> <write> return <use>; }`: the control (no
 /// write) is a NativeMember, the negative is not.
 fn control_and_negative(make: &str, write: &str, use_: &str, key: &str, foreign: bool) {
-    for units in [false, true] {
-        let src = |w: &str| {
-            let program =
-                format!("function main() {{ {make} {w} return {use_}; }}\nconsole.log(main());");
-            if foreign {
-                unseen(&program)
-            } else {
-                program
-            }
-        };
-        let pf = facts_with(
-            &src(""),
-            FactsConfig {
-                unit: units,
-                ..FactsConfig::default()
-            },
-        );
-        let v = verdicts_in(&pf, 0, key, true);
-        assert!(
-            native(&v),
-            "control units={units} {}: {v:?}\n{}",
-            src(""),
-            pf.dump_text()
-        );
-        let pf = facts_with(
-            &src(write),
-            FactsConfig {
-                unit: units,
-                ..FactsConfig::default()
-            },
-        );
-        let v = verdicts_in(&pf, 0, key, true);
-        assert!(
-            none_native(&v),
-            "units={units} {}: {v:?}\n{}",
-            src(write),
-            pf.dump_text()
-        );
-    }
+    let src = |w: &str| {
+        let program =
+            format!("function main() {{ {make} {w} return {use_}; }}\nconsole.log(main());");
+        if foreign { unseen(&program) } else { program }
+    };
+    let pf = facts_with(&src(""), FactsConfig::default());
+    let v = verdicts_in(&pf, 0, key, true);
+    assert!(native(&v), "control {}: {v:?}\n{}", src(""), pf.dump_text());
+    let pf = facts_with(&src(write), FactsConfig::default());
+    let v = verdicts_in(&pf, 0, key, true);
+    assert!(none_native(&v), "{}: {v:?}\n{}", src(write), pf.dump_text());
 }
 
 const POSITIVE: &str = r#"
@@ -97,58 +69,42 @@ const POSITIVE: &str = r#"
 
 #[test]
 fn builtin_members_of_each_family_are_native_members() {
-    for units in [false, true] {
-        let pf = one(POSITIVE, units);
-        for (key, call) in [
-            ("charAt", true),
-            ("slice", true),
-            ("push", true),
-            ("join", true),
-            ("set", true),
-            ("get", true),
-            ("size", false),
-            ("add", true),
-            ("has", true),
-        ] {
-            let v = verdicts_in(&pf, 0, key, call);
-            assert!(
-                native(&v),
-                "units={units} .{key}: {v:?}\n{}",
-                pf.dump_text()
-            );
-        }
-        // `length` keeps its own verdict.
-        let v = verdicts_in(&pf, 0, "length", false);
-        assert!(v.contains(&Verdict::OwnLength), "units={units}: {v:?}");
-        // The members a weak kind has.
-        let pf = one(
-            "function main(k: object) { const w: any = new WeakMap(); w.set(k, 1); return w.get(k); } console.log(main({}));",
-            units,
-        );
-        let v = verdicts_in(&pf, 0, "get", true);
-        assert!(native(&v), "units={units}: {v:?}");
+    let pf = one(POSITIVE);
+    for (key, call) in [
+        ("charAt", true),
+        ("slice", true),
+        ("push", true),
+        ("join", true),
+        ("set", true),
+        ("get", true),
+        ("size", false),
+        ("add", true),
+        ("has", true),
+    ] {
+        let v = verdicts_in(&pf, 0, key, call);
+        assert!(native(&v), ".{key}: {v:?}\n{}", pf.dump_text());
     }
+    // `length` keeps its own verdict.
+    let v = verdicts_in(&pf, 0, "length", false);
+    assert!(v.contains(&Verdict::OwnLength), "{v:?}");
+    // The members a weak kind has.
+    let pf = one(
+        "function main(k: object) { const w: any = new WeakMap(); w.set(k, 1); return w.get(k); } console.log(main({}));",
+    );
+    let v = verdicts_in(&pf, 0, "get", true);
+    assert!(native(&v), "{v:?}");
 }
 
 /// A generic site can have a decided outcome for each receiver kind
 /// (R9READ6/R9READ10), or an unresolved arm. Exercise the single module
 /// both as the whole program and as a unit with unknown code beside it.
-fn check_generic(src: &str, key: &str, call: bool, unit: bool, per_kind: bool) {
-    let pf = facts_with(
-        src,
-        FactsConfig {
-            unit,
-            ..FactsConfig::default()
-        },
-    );
+fn check_generic(src: &str, key: &str, call: bool, per_kind: bool) {
+    let pf = facts_with(src, FactsConfig::default());
     let v = verdicts_in(&pf, 0, key, call);
     if per_kind {
-        assert_eq!(v, [Verdict::PerKind], "unit={unit} {src}");
+        assert_eq!(v, [Verdict::PerKind], "{src}");
     } else {
-        assert!(
-            matches!(v.as_slice(), [Verdict::No(_)]),
-            "unit={unit} {src}: {v:?}"
-        );
+        assert!(matches!(v.as_slice(), [Verdict::No(_)]), "{src}: {v:?}");
     }
 }
 
@@ -171,42 +127,38 @@ fn a_receiver_of_two_families_is_no_native_member() {
             true,
         ),
     ] {
-        for units in [false, true] {
-            let src = format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());");
-            check_generic(&src, key, true, units, per_kind);
-        }
+        let src = format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());");
+        check_generic(&src, key, true, per_kind);
     }
 }
 
 /// Obligation 2: the family's prototype defines the key, per collection kind.
 #[test]
 fn a_key_the_family_does_not_define_is_no_native_member() {
-    for units in [false, true] {
-        // A missing Array or String method is a TypeError arm when no
-        // unseen unit can supply the missing member (R9READ10).
-        for (make, use_, key, call, per_kind) in [
-            ("const a: any = [1];", "a.foo()", "foo", true, !units),
-            ("const s: any = new Set();", "s.get(1)", "get", true, false),
-            ("const s: any = new Map();", "s.add(1)", "add", true, false),
-            (
-                "const w: any = new WeakMap();",
-                "w.size",
-                "size",
-                false,
-                false,
-            ),
-            (
-                "const w: any = new WeakSet();",
-                "w.clear()",
-                "clear",
-                true,
-                false,
-            ),
-            ("const s: any = \"ab\";", "s.foo()", "foo", true, !units),
-        ] {
-            let src = format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());");
-            check_generic(&src, key, call, units, per_kind);
-        }
+    // A missing Array or String method is a TypeError arm when no
+    // unseen unit can supply the missing member (R9READ10).
+    for (make, use_, key, call, per_kind) in [
+        ("const a: any = [1];", "a.foo()", "foo", true, true),
+        ("const s: any = new Set();", "s.get(1)", "get", true, false),
+        ("const s: any = new Map();", "s.add(1)", "add", true, false),
+        (
+            "const w: any = new WeakMap();",
+            "w.size",
+            "size",
+            false,
+            false,
+        ),
+        (
+            "const w: any = new WeakSet();",
+            "w.clear()",
+            "clear",
+            true,
+            false,
+        ),
+        ("const s: any = \"ab\";", "s.foo()", "foo", true, true),
+    ] {
+        let src = format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());");
+        check_generic(&src, key, call, per_kind);
     }
 }
 
@@ -260,8 +212,6 @@ fn an_own_key_on_a_receiver_is_no_native_member() {
     // Once unseen code runs, even the global constructor can be replaced.
     let handoff = "(globalThis as any)[process.argv[2]](a);";
     control_and_negative(map, handoff, "a.get(1)", "get", false);
-    // Rule G is the whole-program import rule (Gen::unit_boundary
-    // supplies the other-unit contract in a unit solve).
     for write in ["", handoff] {
         let src = unseen(&format!(
             "function main() {{ {map} {write} return a.get(1); }} console.log(main());"
@@ -278,20 +228,6 @@ fn an_own_key_on_a_receiver_is_no_native_member() {
             verdicts_in(&pf, 0, "get", true)
         );
     }
-    let src = unseen(&format!(
-        "function main() {{ {map} {handoff} return a.get(1); }} console.log(main());"
-    ));
-    let pf = facts_with(
-        &src,
-        FactsConfig {
-            unit: true,
-            ..FactsConfig::default()
-        },
-    );
-    assert!(matches!(
-        verdicts_in(&pf, 0, "get", true).as_slice(),
-        [Verdict::No(_)]
-    ));
     for (make, write, use_, key) in [
         // Handed to unknown code, which may write any key.
         (
@@ -313,64 +249,54 @@ fn an_own_key_on_a_receiver_is_no_native_member() {
 }
 
 /// Obligation 4 (c): a program write onto the family's prototype, in this
-/// module or in another one (per unit: another unit's write).
+/// module or in another one.
 #[test]
 fn a_program_write_onto_a_builtin_prototype_is_no_native_member() {
     let user = "export function run() { const a: any = [1, 2]; return a.indexOf(0); }";
-    for units in [false, true] {
-        let alone = modules(
+    let alone = modules(
+        &[
+            ("main", "import { run } from \"./u\";\nconsole.log(run());"),
+            ("u", user),
+        ],
+        &FactsConfig::default(),
+    );
+    let v = verdicts_in(&alone, 1, "indexOf", true);
+    assert!(native(&v), "control {v:?}\n{}", alone.dump_text());
+    for write in [
+        "(Array.prototype as any).indexOf = function () { return 7; };",
+        "(Object.prototype as any).indexOf = function () { return 7; };",
+        "(Array.prototype as any)[process.argv[2]] = 1;",
+    ] {
+        // The same module.
+        let pf = one(&format!("{write}\n{user}\nconsole.log(run());"));
+        let v = verdicts_in(&pf, 0, "indexOf", true);
+        // DEC 250: the lock refuses each write (a member replace, an
+        // `Object.prototype` add): the read stays the builtin.
+        assert!(native(&v), "{write}: {v:?}");
+        // Another module.
+        let pf = modules(
             &[
-                ("main", "import { run } from \"./u\";\nconsole.log(run());"),
+                (
+                    "main",
+                    &format!("import {{ run }} from \"./u\";\n{write}\nconsole.log(run());"),
+                ),
                 ("u", user),
             ],
-            units,
             &FactsConfig::default(),
         );
-        let v = verdicts_in(&alone, 1, "indexOf", true);
+        let v = verdicts_in(&pf, 1, "indexOf", true);
         assert!(
             native(&v),
-            "control units={units}: {v:?}\n{}",
-            alone.dump_text()
+            "other module {write}: {v:?}\n{}",
+            pf.dump_text()
         );
-        for write in [
-            "(Array.prototype as any).indexOf = function () { return 7; };",
-            "(Object.prototype as any).indexOf = function () { return 7; };",
-            "(Array.prototype as any)[process.argv[2]] = 1;",
-        ] {
-            // The same module.
-            let pf = one(&format!("{write}\n{user}\nconsole.log(run());"), units);
-            let v = verdicts_in(&pf, 0, "indexOf", true);
-            // DEC 250: the lock refuses each write (a member replace, an
-            // `Object.prototype` add): the read stays the builtin.
-            // The same locked native member is final in both modes.
-            assert!(native(&v), "units={units} {write}: {v:?}");
-            // Another module.
-            let pf = modules(
-                &[
-                    (
-                        "main",
-                        &format!("import {{ run }} from \"./u\";\n{write}\nconsole.log(run());"),
-                    ),
-                    ("u", user),
-                ],
-                units,
-                &FactsConfig::default(),
-            );
-            let v = verdicts_in(&pf, 1, "indexOf", true);
-            assert!(
-                native(&v),
-                "units={units} other module {write}: {v:?}\n{}",
-                pf.dump_text()
-            );
-        }
-        // A write under another key keeps it.
-        let pf = one(
-            &format!("(Array.prototype as any).other = 1;\n{user}\nconsole.log(run());"),
-            units,
-        );
-        let v = verdicts_in(&pf, 0, "indexOf", true);
-        assert!(native(&v), "units={units}: {v:?}");
     }
+    // A write under another key keeps it.
+    let pf = one(&format!(
+        "(Array.prototype as any).other = 1;\n{user}\nconsole.log(run());"
+    ));
+    let v = verdicts_in(&pf, 0, "indexOf", true);
+    assert!(native(&v), "{v:?}");
 }
 
 /// Obligation 4 (d) under DEC 250: a store into ⊤ may write a builtin
@@ -380,11 +306,10 @@ fn a_program_write_onto_a_builtin_prototype_is_no_native_member() {
 /// lock, both lost the proof.)
 #[test]
 fn a_store_into_top_writes_no_locked_native_member() {
-    for units in [false, true] {
-        for store in ["ext.indexOf = 1;", "ext[process.argv[3]] = 1;"] {
-            let src = |s: &str| {
-                format!(
-                    r#"
+    for store in ["ext.indexOf = 1;", "ext[process.argv[3]] = 1;"] {
+        let src = |s: &str| {
+            format!(
+                r#"
                     const ext: any = (globalThis as any)[process.argv[2]];
                     {s}
                     function main() {{
@@ -394,15 +319,14 @@ fn a_store_into_top_writes_no_locked_native_member() {
                     }}
                     console.log(main());
                 "#
-                )
-            };
-            let pf = one(&src(""), units);
-            let v = verdicts_in(&pf, 0, "indexOf", true);
-            assert!(native(&v), "control units={units}: {v:?}");
-            let pf = one(&src(store), units);
-            let v = verdicts_in(&pf, 0, "indexOf", true);
-            assert!(native(&v), "units={units} {store}: {v:?}");
-        }
+            )
+        };
+        let pf = one(&src(""));
+        let v = verdicts_in(&pf, 0, "indexOf", true);
+        assert!(native(&v), "control {v:?}");
+        let pf = one(&src(store));
+        let v = verdicts_in(&pf, 0, "indexOf", true);
+        assert!(native(&v), "{store}: {v:?}");
     }
 }
 
@@ -414,37 +338,32 @@ fn a_store_into_top_writes_no_locked_native_member() {
 /// `constructor` is exempt from the lock and the accessor is installed.
 #[test]
 fn an_object_prototype_accessor_is_no_native_member() {
-    for units in [false, true] {
-        for (define, kill) in [
-            ("", false),
-            (
-                r#"Object.defineProperty(Object.prototype, "zz", { get() { return 1; } });"#,
-                true,
-            ),
-            (
-                r#"Object.defineProperty(Object.prototype, "constructor", { get() { return 1; } });"#,
-                true,
-            ),
-        ] {
-            let pf = one(
-                &format!(
-                    r#"
+    for (define, kill) in [
+        ("", false),
+        (
+            r#"Object.defineProperty(Object.prototype, "zz", { get() { return 1; } });"#,
+            true,
+        ),
+        (
+            r#"Object.defineProperty(Object.prototype, "constructor", { get() { return 1; } });"#,
+            true,
+        ),
+    ] {
+        let pf = one(&format!(
+            r#"
                 {define}
                 class P {{ x = 1; }}
                 const p = new P();
                 function main() {{ const a: any = [1, 2]; return a.indexOf(0); }}
                 console.log(main(), p.x);
             "#
-                ),
-                units,
-            );
-            let v = verdicts_in(&pf, 0, "indexOf", true);
-            assert!(native(&v), "units={units} {define}: {v:?}");
-            let e = tmpl(&pf, "P").escape.clone();
-            assert_eq!(e.is_some(), kill, "units={units} {define}: {e:?}");
-            if kill && !units {
-                assert!(e.unwrap().contains("E23"), "units={units} {define}");
-            }
+        ));
+        let v = verdicts_in(&pf, 0, "indexOf", true);
+        assert!(native(&v), "{define}: {v:?}");
+        let e = tmpl(&pf, "P").escape.clone();
+        assert_eq!(e.is_some(), kill, "{define}: {e:?}");
+        if kill {
+            assert!(e.unwrap().contains("E23"), "{define}");
         }
     }
 }
@@ -456,62 +375,26 @@ fn interpreted_code_guards_a_native_member() {
         dynamic_code: Some("test-interpreter".into()),
         ..FactsConfig::default()
     };
-    for units in [false, true] {
-        let pf = modules(
-            &[(
-                "t",
-                r#"
+    let pf = modules(
+        &[(
+            "t",
+            r#"
                 new Function(process.argv[2])();
                 function main() { const a: any = [1, 2]; return a.indexOf(0); }
                 console.log(main());
             "#,
-            )],
-            units,
-            &cfg,
-        );
-        assert!(pf.interp.is_some(), "units={units}");
-        let v = verdicts_in(&pf, 0, "indexOf", true);
-        assert!(native(&v), "units={units}: {v:?}");
-    }
+        )],
+        &cfg,
+    );
+    assert!(pf.interp.is_some());
+    let v = verdicts_in(&pf, 0, "indexOf", true);
+    assert!(native(&v), "{v:?}");
 }
 
-/// Per unit never stronger than whole. Values another unit made (a
-/// parameter of an exported function) are NativeMember whole only.
 #[test]
-fn per_unit_is_never_stronger_than_whole() {
-    let srcs = [
-        POSITIVE,
-        "function f(v: any) { return v.slice(1) + v.join(\",\"); } console.log(f([1, 2, 3]));",
-        "function main() { const a: any = [1]; a.push = (x: number) => x; return a.push(2); } console.log(main());",
-        "(Array.prototype as any).indexOf = function () { return 7; }; function main() { const a: any = [1]; return a.indexOf(0); } console.log(main());",
-    ];
-    for src in srcs {
-        let w = one(src, false);
-        let u = one(src, true);
-        for s in u
-            .sites
-            .iter()
-            .filter(|s| s.verdict == Verdict::NativeMember)
-        {
-            let whole = w.sites.iter().find(|x| {
-                x.module == s.module
-                    && x.byte_offset == s.byte_offset
-                    && x.key == s.key
-                    && x.is_call == s.is_call
-            });
-            assert!(
-                whole.is_some_and(|x| x.verdict == Verdict::NativeMember),
-                "{src}: .{} per unit NativeMember, whole {:?}",
-                s.key,
-                whole.map(|x| &x.verdict)
-            );
-        }
-    }
-    // The parameter case: proven whole.
-    let w = one(
-        "function f(v: any) { return v.slice(1) + v.join(\",\"); } console.log(f([1, 2, 3]));",
-        false,
-    );
+fn an_array_parameter_keeps_its_native_join() {
+    let w =
+        one("function f(v: any) { return v.slice(1) + v.join(\",\"); } console.log(f([1, 2, 3]));");
     assert!(
         native(&verdicts_in(&w, 0, "join", true)),
         "{}",
@@ -533,12 +416,10 @@ fn a_regexp_method_call_is_a_native_member() {
         }
         console.log(main("e2"));
     "#;
-    for units in [false, true] {
-        let pf = one(src, units);
-        for key in ["test", "exec"] {
-            let v = verdicts_in(&pf, 0, key, true);
-            assert!(native(&v), "units={units} {key}: {v:?}\n{}", pf.dump_text());
-        }
+    let pf = one(src);
+    for key in ["test", "exec"] {
+        let v = verdicts_in(&pf, 0, key, true);
+        assert!(native(&v), "{key}: {v:?}\n{}", pf.dump_text());
     }
 }
 
@@ -546,26 +427,24 @@ fn a_regexp_method_call_is_a_native_member() {
 /// a RegExp or another family.
 #[test]
 fn a_regexp_key_not_described_or_a_mixed_receiver_is_no_native_member() {
-    for units in [false, true] {
-        for (make, use_, key, per_kind) in [
-            ("const r: any = /a/;", "r.toString()", "toString", false),
-            ("const r: any = /a/;", "r.foo()", "foo", false),
-            (
-                "const r: any = process.argv.length > 2 ? /a/ : \"a\";",
-                "r.test(\"a\")",
-                "test",
-                !units,
-            ),
-            (
-                "const r: any = process.argv.length > 2 ? /a/ : new Set();",
-                "r.test(\"a\")",
-                "test",
-                false,
-            ),
-        ] {
-            let src = format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());");
-            check_generic(&src, key, true, units, per_kind);
-        }
+    for (make, use_, key, per_kind) in [
+        ("const r: any = /a/;", "r.toString()", "toString", false),
+        ("const r: any = /a/;", "r.foo()", "foo", false),
+        (
+            "const r: any = process.argv.length > 2 ? /a/ : \"a\";",
+            "r.test(\"a\")",
+            "test",
+            true,
+        ),
+        (
+            "const r: any = process.argv.length > 2 ? /a/ : new Set();",
+            "r.test(\"a\")",
+            "test",
+            false,
+        ),
+    ] {
+        let src = format!("function main() {{ {make} return {use_}; }}\nconsole.log(main());");
+        check_generic(&src, key, true, per_kind);
     }
 }
 
@@ -600,12 +479,12 @@ fn an_own_key_or_escape_write_on_a_regexp_is_no_native_member() {
 fn a_sealed_regexp_prototype_write_keeps_the_native_member() {
     // `Object.prototype.test = f` is shadowed by the own `RegExp.prototype.test`.
     for w in ["RegExp", "Object"] {
-        for units in [false, true] {
-            let src = &format!("function main() {{ const r: any = /a/; ({w}.prototype as any).test = function () {{ return false; }}; return r.test(\"a\"); }}\nconsole.log(main());");
-            let pf = one(src, units);
-            let v = verdicts_in(&pf, 0, "test", true);
-            assert!(native(&v), "units={units}: {v:?}\n{}", pf.dump_text());
-        }
+        let src = &format!(
+            "function main() {{ const r: any = /a/; ({w}.prototype as any).test = function () {{ return false; }}; return r.test(\"a\"); }}\nconsole.log(main());"
+        );
+        let pf = one(src);
+        let v = verdicts_in(&pf, 0, "test", true);
+        assert!(native(&v), "{v:?}\n{}", pf.dump_text());
     }
 }
 
@@ -651,50 +530,35 @@ fn a_buffer_reader_is_a_native_member_until_buffer_prototype_is_written() {
             ("(0, eval)(process.argv[2]);".to_string(), Global),
             ("new Function(process.argv[2])();".to_string(), Global),
         ] {
-            for unit in [false, true] {
-                let src = |w: &str| {
-                    format!(
+            let src = |w: &str| {
+                format!(
                     "function main() {{ const b = Buffer.alloc(8); {w} return b.{key}(0); }}\nconsole.log(main());"
                 )
-                };
-                let cfg = FactsConfig {
-                    unit,
-                    ..FactsConfig::default()
-                };
-                let control = verdicts_in(&facts_with(&src(""), cfg.clone()), 0, key, true);
-                if unit {
-                    assert!(
-                        matches!(control.as_slice(), [Verdict::No(_)]),
-                        "{key}: {control:?}"
-                    );
-                } else {
-                    assert_eq!(control, [Verdict::NativeMember], "{key}");
-                }
-                let cfg = FactsConfig {
-                    dynamic_code: (scope != Program).then(|| "E14 test: dynamic code".into()),
-                    ..cfg
-                };
-                let pf = facts_with(&src(&write), cfg);
-                if scope != Program {
-                    assert!(pf.interp.is_some(), "unit={unit} {write}");
-                }
-                let v = verdicts_in(&pf, 0, key, true);
-                // Only direct eval reaches the local b. Interpreted code
-                // writes no intrinsic prototype member (INTERP PREMISE).
-                if !unit && scope == Global {
-                    assert_eq!(v, [Verdict::NativeMember], "{write}");
-                } else {
-                    assert!(
-                        matches!(v.as_slice(), [Verdict::No(_)]),
-                        "unit={unit} {write}: {v:?}"
-                    );
-                }
+            };
+            let cfg = FactsConfig::default();
+            let control = verdicts_in(&facts_with(&src(""), cfg.clone()), 0, key, true);
+            assert_eq!(control, [Verdict::NativeMember], "{key}");
+            let cfg = FactsConfig {
+                dynamic_code: (scope != Program).then(|| "E14 test: dynamic code".into()),
+                ..cfg
+            };
+            let pf = facts_with(&src(&write), cfg);
+            if scope != Program {
+                assert!(pf.interp.is_some(), "{write}");
+            }
+            let v = verdicts_in(&pf, 0, key, true);
+            // Only direct eval reaches the local b. Interpreted code
+            // writes no intrinsic prototype member (INTERP PREMISE).
+            if scope == Global {
+                assert_eq!(v, [Verdict::NativeMember], "{write}");
+            } else {
+                assert!(matches!(v.as_slice(), [Verdict::No(_)]), "{write}: {v:?}");
             }
         }
     }
 }
 
-fn modules(mods: &[(&str, &str)], per_unit: bool, cfg: &FactsConfig) -> ProgramFacts {
+fn modules(mods: &[(&str, &str)], cfg: &FactsConfig) -> ProgramFacts {
     let hirs: Vec<(String, perry_hir::Module)> = mods
         .iter()
         .map(|(name, src)| {
@@ -711,10 +575,7 @@ fn modules(mods: &[(&str, &str)], per_unit: bool, cfg: &FactsConfig) -> ProgramF
         .collect();
     let list: Vec<(String, &perry_hir::Module)> =
         hirs.iter().map(|(p, h)| (p.clone(), h)).collect();
-    match per_unit {
-        true => crate::compute(&list, cfg),
-        false => crate::compute(&list, cfg),
-    }
+    crate::compute(&list, cfg)
 }
 
 #[test]
@@ -730,7 +591,9 @@ fn a_computed_own_store_shadows_only_a_member_its_key_can_name() {
             ("o[Math.random()] = 1;", false),
             ("o[Symbol()] = 1;", false),
         ] {
-            let src = format!("function main() {{ const o: any = {birth}; const other: any = {birth}; {write} return {call}; }} console.log(main());");
+            let src = format!(
+                "function main() {{ const o: any = {birth}; const other: any = {birth}; {write} return {call}; }} console.log(main());"
+            );
             let pf = facts(&src);
             let v = verdicts_in(&pf, 0, key, true);
             if shadows {
@@ -748,7 +611,9 @@ fn a_getter_only_member_refuses_set_but_an_own_definition_shadows_it() {
         ("o[process.argv[2]] = 1;", false),
         ("Object.defineProperty(o, 'size', { value: 1 });", true),
     ] {
-        let src = format!("function main() {{ const o: any = new Map(); {write} return o.size; }} console.log(main());");
+        let src = format!(
+            "function main() {{ const o: any = new Map(); {write} return o.size; }} console.log(main());"
+        );
         let v = verdicts_in(&facts(&src), 0, "size", false);
         if shadows {
             assert!(matches!(v.as_slice(), [Verdict::No(_)]), "{src}: {v:?}");
@@ -784,35 +649,25 @@ fn import_only_preserves_the_map_until_a_foreign_call_receives_it() {
             if native_rust {
                 assert_eq!(import.module_kind, perry_hir::ModuleKind::NativeRust);
             }
-            for unit in [false, true] {
-                let cfg = FactsConfig {
-                    unit,
-                    max_work: Some(50_000_000),
-                    ..FactsConfig::default()
-                };
-                let pf = compute(&[("t.ts".into(), &hir)], &cfg);
-                let mut sites = pf
-                    .sites
-                    .iter()
-                    .filter(|s| s.module == 0 && s.is_call && s.key == "get");
-                let site = sites.next().expect("map call site");
-                assert!(sites.next().is_none(), "{specifier}, unit={unit}");
+            let cfg = FactsConfig {
+                max_work: Some(50_000_000),
+                ..FactsConfig::default()
+            };
+            let pf = compute(&[("t.ts".into(), &hir)], &cfg);
+            let mut sites = pf
+                .sites
+                .iter()
+                .filter(|s| s.module == 0 && s.is_call && s.key == "get");
+            let site = sites.next().expect("map call site");
+            assert!(sites.next().is_none(), "{specifier}");
+            assert!(!site.top, "{specifier}, handoff={handoff}: {site:?}");
+            if handoff {
                 assert!(
-                    !site.top,
-                    "{specifier}, unit={unit}, handoff={handoff}: {site:?}"
+                    matches!(site.verdict, Verdict::No(_)),
+                    "{specifier}{site:?}"
                 );
-                if handoff {
-                    assert!(
-                        matches!(site.verdict, Verdict::No(_)),
-                        "{specifier}, unit={unit}: {site:?}"
-                    );
-                } else {
-                    assert_eq!(
-                        site.verdict,
-                        Verdict::NativeMember,
-                        "{specifier}, unit={unit}"
-                    );
-                }
+            } else {
+                assert_eq!(site.verdict, Verdict::NativeMember, "{specifier}");
             }
         }
     }
@@ -835,27 +690,15 @@ fn a_dataview_accessor_is_a_native_member_until_its_key_may_be_written() {
                 "function main() {{ const v = new DataView(new ArrayBuffer(8)); {w} return {call}; }}\nconsole.log(main());"
             )
         };
-        for unit in [false, true] {
-            let cfg = FactsConfig {
-                unit,
-                ..FactsConfig::default()
-            };
-            let pf = facts_with(&src(""), cfg.clone());
-            let control = verdicts_in(&pf, 0, key, true);
-            if unit {
-                assert!(
-                    matches!(control.as_slice(), [Verdict::No(_)]),
-                    "{key}: {control:?}"
-                );
-            } else {
-                assert_eq!(
-                    control,
-                    [Verdict::NativeMember],
-                    "{key}\n{}",
-                    pf.dump_text()
-                );
-            }
-        }
+        let cfg = FactsConfig::default();
+        let pf = facts_with(&src(""), cfg.clone());
+        let control = verdicts_in(&pf, 0, key, true);
+        assert_eq!(
+            control,
+            [Verdict::NativeMember],
+            "{key}\n{}",
+            pf.dump_text()
+        );
         for write in [
             format!("(DataView.prototype as any).{key} = function () {{ return 7; }};"),
             format!("Object.assign(DataView.prototype, {{ {key}() {{ return 7; }} }});"),
@@ -895,15 +738,12 @@ fn a_dataview_accessor_is_a_native_member_until_its_key_may_be_written() {
 /// R-NULLISH-FAMILY: `null`/`undefined` beside DataView or typed-array
 /// objects is a TypeError arm of the NativeMember (7.3.2 GetV, 7.1.18
 /// ToObject throw before any lookup). Another object beside them, an own
-/// key, the Buffer family, a typed-array method call or unit mode keep the
+/// key, the Buffer family or a typed-array method call keep the
 /// site unproven.
 #[test]
 fn nullish_beside_a_dataview_or_typed_array_is_its_typeerror_arm() {
-    let site = |src: &str, key: &str, call: bool, unit: bool| {
-        let cfg = FactsConfig {
-            unit,
-            ..FactsConfig::default()
-        };
+    let site = |src: &str, key: &str, call: bool| {
+        let cfg = FactsConfig::default();
         let pf = facts_with(src, cfg);
         let s = pf
             .sites
@@ -915,7 +755,9 @@ fn nullish_beside_a_dataview_or_typed_array_is_its_typeerror_arm() {
         (s.verdict, s.receivers)
     };
     let prog = |make: &str, use_: &str| {
-        format!("function main(i: number) {{ {make} return {use_}; }}\nconsole.log(main(process.argv.length));")
+        format!(
+            "function main(i: number) {{ {make} return {use_}; }}\nconsole.log(main(process.argv.length));"
+        )
     };
     let dv = "new DataView(new ArrayBuffer(8))";
     for (nn, arm) in [
@@ -949,24 +791,21 @@ fn nullish_beside_a_dataview_or_typed_array_is_its_typeerror_arm() {
             ),
         ] {
             let src = prog(&make, use_);
-            let (v, r) = site(&src, key, call, false);
+            let (v, r) = site(&src, key, call);
             assert_eq!(v, Verdict::NativeMember, "{src}: {r:?}");
             assert!(r.iter().any(|r| r == arm), "{src}: {r:?}");
             assert!(
                 r.iter().any(|r| !r.ends_with("(TypeError)")),
                 "{src}: {r:?}"
             );
-            // Unit mode never proves a DataView/typed-array member beside nullish.
-            if call {
-                let (v, _) = site(&src, key, call, true);
-                assert!(matches!(v, Verdict::No(_)), "unit {src}: {v:?}");
-            }
         }
     }
     for (make, use_, key, call) in [
         // Another object beside the family.
         (
-            format!("class Fake {{ getUint32(o: number) {{ return o; }} }} const v: any = i > 6 ? new Fake() : i > 5 ? null : {dv};"),
+            format!(
+                "class Fake {{ getUint32(o: number) {{ return o; }} }} const v: any = i > 6 ? new Fake() : i > 5 ? null : {dv};"
+            ),
             "v.getUint32(0)",
             "getUint32",
             true,
@@ -979,15 +818,35 @@ fn nullish_beside_a_dataview_or_typed_array_is_its_typeerror_arm() {
             true,
         ),
         // Buffer is out of scope.
-        ("const b: any = i > 5 ? null : Buffer.alloc(4);".to_string(), "b.readUInt8(0)", "readUInt8", true),
+        (
+            "const b: any = i > 5 ? null : Buffer.alloc(4);".to_string(),
+            "b.readUInt8(0)",
+            "readUInt8",
+            true,
+        ),
         // An Array or a String beside the typed array.
-        ("const a: any = i > 6 ? [1] : i > 5 ? undefined : new Uint8Array(4);".to_string(), "a.length", "length", false),
-        ("const a: any = i > 6 ? \"ab\" : i > 5 ? undefined : new Uint8Array(4);".to_string(), "a.length", "length", false),
+        (
+            "const a: any = i > 6 ? [1] : i > 5 ? undefined : new Uint8Array(4);".to_string(),
+            "a.length",
+            "length",
+            false,
+        ),
+        (
+            "const a: any = i > 6 ? \"ab\" : i > 5 ? undefined : new Uint8Array(4);".to_string(),
+            "a.length",
+            "length",
+            false,
+        ),
         // A typed-array method call stays out of the rule.
-        ("const a: any = i > 5 ? null : new Uint8Array(4);".to_string(), "a.subarray(1)", "subarray", true),
+        (
+            "const a: any = i > 5 ? null : new Uint8Array(4);".to_string(),
+            "a.subarray(1)",
+            "subarray",
+            true,
+        ),
     ] {
         let src = prog(&make, use_);
-        let (v, r) = site(&src, key, call, false);
+        let (v, r) = site(&src, key, call);
         assert_ne!(v, Verdict::NativeMember, "{src}: {r:?}");
     }
 }

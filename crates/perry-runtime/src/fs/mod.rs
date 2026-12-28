@@ -17,7 +17,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::closure::ClosureHeader;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::{POINTER_MASK, POINTER_TAG};
 
 mod callbacks;

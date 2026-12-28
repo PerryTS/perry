@@ -366,11 +366,13 @@ unsafe extern "C" fn reenter_transaction(
 ) -> f64 {
     let stmt = perry_runtime::closure::js_closure_get_capture_f64(closure, 0) as Handle;
     let db = get_handle::<SqliteStmtHandle>(stmt).unwrap().db_handle;
-    assert!(get_handle::<SqliteDbHandle>(db)
-        .unwrap()
-        .conn
-        .try_lock()
-        .is_ok());
+    assert!(
+        get_handle::<SqliteDbHandle>(db)
+            .unwrap()
+            .conn
+            .try_lock()
+            .is_ok()
+    );
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let p = params(&scope, &[value]);
     let row = scope.root_nanbox_f64(js_sqlite_stmt_get(stmt, p));

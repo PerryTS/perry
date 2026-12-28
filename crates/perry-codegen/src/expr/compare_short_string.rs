@@ -1,7 +1,7 @@
 //! Word-sized ASCII ordering for generic heap-string relations. Bounds and
 //! actual bytes are checked; all other strings retain the UTF-16 helper.
 use super::{FnCtx, STRING_HEADER_BYTE_LEN_OFFSET, STRING_HEADER_SIZE};
-use crate::types::{I1, I32, I64, I8};
+use crate::types::{I1, I8, I32, I64};
 
 pub(super) fn heap_string_order(ctx: &mut FnCtx<'_>, a: &str, b: &str) -> String {
     if !matches!(

@@ -2,10 +2,10 @@
 //!
 //! Contains `lower_call`, `lower_new`, and `lower_native_method_call`.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::Expr;
 
-use crate::expr::{variant_name, FnCtx};
+use crate::expr::{FnCtx, variant_name};
 
 // Tier 1.3 (v0.5.332): the perry/ui, perry/ui-instance, perry/system,
 // perry/i18n dispatch tables moved to `perry_dispatch` so the JS and
@@ -41,6 +41,9 @@ pub(crate) mod birth_lanes;
 #[cfg(test)]
 mod birth_lanes_tests;
 pub(crate) mod buffer_intrinsic;
+mod buffer_numeric;
+#[cfg(test)]
+mod buffer_numeric_tests;
 mod builtin;
 mod builtin_table_gate;
 mod capture_writeback;
@@ -178,7 +181,7 @@ use options::{
 // arg/ret kind types. The dispatch consumers below
 // (`native_module_lookup`, `lower_native_module_dispatch`) live in
 // `native_module_dispatch.rs` now and pull these in via `super::`.
-use native_table::{NativeArgKind, NativeModSig, NativeRetKind, NATIVE_MODULE_TABLE};
+use native_table::{NATIVE_MODULE_TABLE, NativeArgKind, NativeModSig, NativeRetKind};
 use ui_styling::apply_inline_style;
 
 // Re-export `ui_tables.rs` items under their pre-split `super::<name>`
@@ -197,8 +200,8 @@ pub(super) use native_module_dispatch::{lower_native_module_dispatch, native_mod
 // And the closure-analysis helpers — `native.rs` uses them via
 // `super::` for the perry/thread thread-safety check.
 pub(super) use closure_analysis::{
-    collect_closure_introduced_ids, find_outer_writes_stmt, find_thread_hazard_in_body,
-    hazardous_module_global_ids, is_thread_transferable_global_type, ThreadClosureHazard,
+    ThreadClosureHazard, collect_closure_introduced_ids, find_outer_writes_stmt,
+    find_thread_hazard_in_body, hazardous_module_global_ids, is_thread_transferable_global_type,
 };
 
 // Re-export pub(crate) so callers outside this module (e.g.
@@ -209,13 +212,13 @@ pub(crate) use native::lower_native_method_call;
 // (codegen.rs / expr.rs / stmt.rs) so `crate::lower_call::lower_new`
 // etc. keep resolving after the split.
 pub(crate) use builtin::lower_global_intrinsic_new;
-pub(crate) use field_init::{apply_field_initializers_recursive, FieldInitMode};
+pub(crate) use field_init::{FieldInitMode, apply_field_initializers_recursive};
 pub(crate) use new::{
     emit_class_capture_writeback, lower_new, lower_new_checked, lower_new_member_captured,
 };
 pub(crate) use new_ctor_args::{
-    bind_inline_constructor_params, box_inline_constructor_params, call_imported_parent_ctor,
-    restore_inline_constructor_scope, store_inline_constructor_param, CaptureFill,
+    CaptureFill, bind_inline_constructor_params, box_inline_constructor_params,
+    call_imported_parent_ctor, restore_inline_constructor_scope, store_inline_constructor_param,
 };
 // The derived-ctor no-super static-throw predicates (shared with the
 // standalone-ctor-symbol path in `codegen/method.rs`, which is the default
@@ -233,8 +236,8 @@ pub(crate) use new_helpers::{
 // `expr/this_super_call.rs`, which are the two places a derived constructor can
 // reach the base.
 pub(crate) use new_helpers::{
-    emit_native_instance_base_init, exotic_builtin_base_in_chain, native_instance_base_in_chain,
-    NativeInstanceBase,
+    NativeInstanceBase, emit_native_instance_base_init, exotic_builtin_base_in_chain,
+    native_instance_base_in_chain,
 };
 // `extract_options_fields` is consumed by `expr.rs` as
 // `crate::lower_call::extract_options_fields` — keep that path stable.
@@ -558,7 +561,7 @@ fn emit_plain_body_call(
     decline_l: &str,
     merge_l: &str,
 ) -> (String, String) {
-    use crate::types::{I16, I64, I8, PTR};
+    use crate::types::{I8, I16, I64, PTR};
     let info_offset = crate::target_layout::closure_info_offset_bytes(ctx.target_triple);
     let plain_idx = ctx.new_block("ccall.plain");
     let plain_l = ctx.block_label(plain_idx);
@@ -1076,9 +1079,9 @@ fn lower_call_routes(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Resul
         return Ok(v);
     }
 
-    // `recv.#f(args)` of a static private field: its value is called, never a
-    // method found by name.
-    if crate::expr::private_field_site::static_field_callee(ctx, callee).is_some() {
+    // `recv.#f(args)` of a private field or accessor: its value is called,
+    // never a method found by name.
+    if crate::expr::private_field_site::private_callee(ctx, callee).is_some() {
         if let Some(v) = console_promise::try_lower_closure_call_fallthrough(ctx, callee, args)? {
             return Ok(v);
         }

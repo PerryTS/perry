@@ -2,17 +2,17 @@
 
 use super::from_source::{captured, capturing};
 use super::{
-    box_promise, build_iter_result, byob, close_pending, js_array_alloc, js_array_push,
-    js_closure_alloc, js_closure_get_capture_ptr, js_closure_set_capture_ptr, js_object_alloc,
-    js_object_set_field, js_object_set_keys, js_promise_mark_internally_handled, js_promise_new,
-    js_promise_reject, js_promise_rejected, js_promise_resolve, js_promise_state, js_promise_then,
-    js_readable_stream_cancel_inner, js_readable_stream_get_reader, js_stream_unwrap_handle,
-    js_string_from_bytes, make_type_error_with_code, maybe_pull, objects,
-    provider_js_ffi_root_get_nanbox, provider_js_ffi_root_push_nanbox,
-    provider_js_ffi_root_scope_enter, provider_js_ffi_root_scope_exit, reader_rec,
-    reject_type_error, rejected_type_error_with_code, rs_rec, state, stream_id, stream_value,
-    with_rs, ArrayHeader, ClosureHeader, JSValue, JsFunctionInfo, ObjectHeader, Promise,
-    ReadableState, ReaderRef, RsRef, POINTER_MASK, TAG_UNDEFINED,
+    ArrayHeader, ClosureHeader, JSValue, JsFunctionInfo, ObjectHeader, POINTER_MASK, Promise,
+    ReadableState, ReaderRef, RsRef, TAG_UNDEFINED, box_promise, build_iter_result, byob,
+    close_pending, js_array_alloc, js_array_push, js_closure_alloc, js_closure_get_capture_ptr,
+    js_closure_set_capture_ptr, js_object_alloc, js_object_set_field, js_object_set_keys,
+    js_promise_mark_internally_handled, js_promise_new, js_promise_reject, js_promise_rejected,
+    js_promise_resolve, js_promise_state, js_promise_then, js_readable_stream_cancel_inner,
+    js_readable_stream_get_reader, js_stream_unwrap_handle, js_string_from_bytes,
+    make_type_error_with_code, maybe_pull, objects, provider_js_ffi_root_get_nanbox,
+    provider_js_ffi_root_push_nanbox, provider_js_ffi_root_scope_enter,
+    provider_js_ffi_root_scope_exit, reader_rec, reject_type_error, rejected_type_error_with_code,
+    rs_rec, state, stream_id, stream_value, with_rs,
 };
 
 const NOT_ATTACHED: &str = "Invalid state: The reader is not attached to a stream";

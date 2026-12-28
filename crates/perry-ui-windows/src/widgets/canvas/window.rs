@@ -1,13 +1,13 @@
 //! The canvas's window class.
 
-use super::{draw, RECORDINGS};
+use super::{RECORDINGS, draw};
 use crate::wide::to_wide;
 use crate::widgets::{find_handle_by_hwnd, get_hwnd, get_parking_hwnd};
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::PCWSTR;
 
 fn register_class() {
     static REGISTERED: std::sync::Once = std::sync::Once::new();

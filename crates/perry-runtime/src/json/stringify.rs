@@ -6,11 +6,12 @@
 //! and the replacer path call into.
 
 use super::*;
-use crate::{js_string_from_bytes, JSValue, StringHeader};
+use crate::{JSValue, StringHeader, js_string_from_bytes};
 
 pub(crate) use super::stringify_scalars::{
     bigint_apply_to_json, serialize_bigint, throw_bigint_serialize, write_escaped_string,
-    write_escaped_wtf8_bytes, write_heap_string, write_number, write_short_string,
+    write_escaped_wtf8_bytes, write_growing_string, write_heap_string, write_number,
+    write_short_string,
 };
 // The homogeneous-array shape template lives in a sibling (file-size gate);
 // both the object and the array emitter below drive it.
@@ -366,7 +367,9 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     );
     // The user callback may have installed/removed `Object.prototype.toJSON`.
     invalidate_object_proto_tojson_state();
-    ToJson::Called(result)
+    ToJson::Called(f64::from_bits(crate::value::flat_string_bits(
+        result.to_bits(),
+    )))
 }
 
 /// Check if an array has a callable `toJSON` method. An own expando lives in
@@ -431,7 +434,9 @@ pub(crate) unsafe fn array_get_to_json(
     );
     // The user callback may have installed/removed `Object.prototype.toJSON`.
     invalidate_object_proto_tojson_state();
-    ToJson::Called(result)
+    ToJson::Called(f64::from_bits(crate::value::flat_string_bits(
+        result.to_bits(),
+    )))
 }
 
 /// The primitive a boxed primitive wrapper serializes as, read from the
@@ -502,7 +507,11 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
         return;
     }
     // SSO (v0.5.213): decode inline 5-byte string, emit escaped.
-    if crate::value::is_short_string_bits(bits) {
+    if crate::value::is_short_tag_bits(bits) {
+        if crate::value::is_growing_string_bits(bits) {
+            write_growing_string(buf, bits);
+            return;
+        }
         let jsval = JSValue::from_bits(bits);
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let n = jsval.short_string_to_buf(&mut scratch);
@@ -813,7 +822,11 @@ pub(crate) unsafe fn stringify_value_depth(
         return;
     }
     // SSO (v0.5.213): decode inline 5-byte string, emit escaped.
-    if crate::value::is_short_string_bits(bits) {
+    if crate::value::is_short_tag_bits(bits) {
+        if crate::value::is_growing_string_bits(bits) {
+            write_growing_string(buf, bits);
+            return;
+        }
         let jsval = JSValue::from_bits(bits);
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let n = jsval.short_string_to_buf(&mut scratch);
@@ -824,7 +837,6 @@ pub(crate) unsafe fn stringify_value_depth(
         }
         return;
     }
-
     if tag == BIGINT_TAG {
         serialize_bigint(value, buf);
         return;
@@ -1199,7 +1211,11 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
             if !write_heap_string(buf, str_ptr) {
                 buf.push_str("null");
             }
-        } else if crate::value::is_short_string_bits(elem_bits) {
+        } else if crate::value::is_short_tag_bits(elem_bits) {
+            if crate::value::is_growing_string_bits(elem_bits) {
+                write_growing_string(buf, elem_bits);
+                continue;
+            }
             let jsval = JSValue::from_bits(elem_bits);
             let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
             let n = jsval.short_string_to_buf(&mut scratch);

@@ -3,7 +3,7 @@
 use perry_parser::reads::{self, AskPath};
 use std::path::Path;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 #[derive(Clone, Debug, Default)]
 pub(crate) enum JsxMode {

@@ -1,5 +1,5 @@
 //! Shared Node EventEmitter unhandled-error construction.
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 
 pub(crate) fn read_event_name(event_ptr: *const StringHeader) -> Option<String> {
     if event_ptr.is_null() {

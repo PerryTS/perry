@@ -63,6 +63,40 @@ fn jsvalue_params_and_return_cross_in_float_registers() {
     );
 }
 
+/// The library may decode a value with a `perry-ffi` that does not know a
+/// growing string, so no module of the program makes one.
+#[test]
+fn a_program_with_a_native_library_makes_no_growing_string() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    if package(root).is_none() {
+        return;
+    }
+    std::fs::write(
+        root.join("text.ts"),
+        r#"
+const o = { s: "" };
+export function grow() { for (let i = 0; i < 200; i++) o.s += "piece"; return o.s; }
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.ts"),
+        r#"
+import { word } from "natfix";
+import { grow } from "./text";
+console.log(word(grow).toString(16), word(() => grow() + "!").toString(16));
+const text = grow();
+console.log(text.length, text === "piece".repeat(600));
+"#,
+    )
+    .unwrap();
+    // `STRING_TAG >> 47`, with the bit that marks a growing word clear.
+    let (code, out) = compile_run(root, &[], "grow");
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(out, "fffe fffe\n3000 true\n");
+}
+
 #[test]
 fn native_library_call_flows_reach_the_program() {
     check(MAIN, MAIN_EXPECTED);

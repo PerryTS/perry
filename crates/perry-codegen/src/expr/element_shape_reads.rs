@@ -51,8 +51,6 @@ use crate::types::{DOUBLE, I1, I32, I64};
 
 /// `STRING_TAG >> 48` — a heap `StringHeader` pointer in the low 48 bits.
 const STRING_TAG_TOP16: &str = crate::nanbox::STRING_TAG_TOP16_I64;
-/// `SHORT_STRING_TAG >> 48` — an SSO immediate.
-const SHORT_STRING_TAG_TOP16: &str = crate::nanbox::SHORT_STRING_TAG_TOP16_I64;
 
 /// `TAG_TRUE` (`0x7FFC_0000_0000_0004`) as a decimal i64 literal.
 const TAG_TRUE_I64: &str = "9222246136947933188";
@@ -177,7 +175,7 @@ pub(crate) fn lower_cloned_string_length(
     let top16 = ctx.block().lshr(I64, &bits, "48");
     // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_heap = ctx.block().icmp_eq(I64, &top16, STRING_TAG_TOP16);
-    let is_sso = ctx.block().icmp_eq(I64, &top16, SHORT_STRING_TAG_TOP16);
+    let is_sso = super::nanbox_inline::emit_is_inline_string(ctx.block(), &bits);
     let is_string = ctx.block().or(I1, &is_heap, &is_sso);
 
     let dispatch_idx = ctx.new_block("element_shape.strlen");
@@ -207,7 +205,7 @@ pub(crate) fn lower_cloned_string_length(
     ctx.block().br(&done_label);
 
     ctx.current_block = sso_idx;
-    let sso_len = super::string_length::lower_sso_length(ctx, &bits);
+    let sso_len = super::string_length::lower_sso_length(ctx, &bits, None);
     let sso_end = ctx.block().label.clone();
     ctx.block().br(&done_label);
 
@@ -303,7 +301,6 @@ mod tests {
     #[test]
     fn string_tag_literals_match_the_runtime() {
         assert_eq!(STRING_TAG_TOP16, (0x7FFFu64).to_string());
-        assert_eq!(SHORT_STRING_TAG_TOP16, (0x7FF9u64).to_string());
     }
 
     #[test]

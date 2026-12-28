@@ -102,7 +102,10 @@ fn zipalign_uses_distinct_arguments_and_replaces_the_apk() {
     let apk = temp.path().join("app & sample.apk");
     let tool = temp.path().join("fake zipalign");
     std::fs::write(&apk, b"original").unwrap();
-    script(&tool, "test \"$1\" = -f || exit 1\ntest \"$2\" = 4 || exit 1\ncat \"$3\" > \"$4\"\nprintf aligned >> \"$4\"");
+    script(
+        &tool,
+        "test \"$1\" = -f || exit 1\ntest \"$2\" = 4 || exit 1\ncat \"$3\" > \"$4\"\nprintf aligned >> \"$4\"",
+    );
     align_apk(&apk, &tool).unwrap();
     assert_eq!(std::fs::read(&apk).unwrap(), b"originalaligned");
 }
@@ -115,10 +118,12 @@ fn failed_zipalign_preserves_original_apk_and_reports_failure() {
     let tool = temp.path().join("zipalign");
     std::fs::write(&apk, b"original").unwrap();
     script(&tool, "exit 7");
-    assert!(align_apk(&apk, &tool)
-        .unwrap_err()
-        .to_string()
-        .contains("zipalign failed"));
+    assert!(
+        align_apk(&apk, &tool)
+            .unwrap_err()
+            .to_string()
+            .contains("zipalign failed")
+    );
     assert_eq!(std::fs::read(apk).unwrap(), b"original");
 }
 
@@ -136,7 +141,10 @@ fn windows_sdk_fixture(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
         &tools.join("zipalign.exe"),
         "cat \"$3\" > \"$4\"\nprintf aligned >> \"$4\"",
     );
-    script(&tools.join("apksigner.bat"), "test \"$1\" = sign || exit 2\ntest -f \"$3\" || exit 3\ntest \"$(cat \"${10}\")\" = originalaligned || exit 4\nprintf signed > \"${10}.signed\"");
+    script(
+        &tools.join("apksigner.bat"),
+        "test \"$1\" = sign || exit 2\ntest -f \"$3\" || exit 3\ntest \"$(cat \"${10}\")\" = originalaligned || exit 4\nprintf signed > \"${10}.signed\"",
+    );
     let apk = root.join("app & sample.apk");
     std::fs::write(&apk, b"original").unwrap();
     (home, sdk, apk)
@@ -191,7 +199,10 @@ fn apksigner_batch_launch_preserves_paths_with_spaces_and_ampersands() {
     std::fs::write(&key, b"key").unwrap();
     std::fs::write(&apk, b"apk").unwrap();
     // The APK is argument 10; shift to it without interpolating a command line.
-    let batch = format!("@echo off\r\nif not \"%~1\"==\"sign\" exit /b 2\r\nif not exist \"%~3\" exit /b 3\r\n{}copy /y \"%~1\" \"%~1.signed\" >nul\r\n", "shift\r\n".repeat(9));
+    let batch = format!(
+        "@echo off\r\nif not \"%~1\"==\"sign\" exit /b 2\r\nif not exist \"%~3\" exit /b 3\r\n{}copy /y \"%~1\" \"%~1.signed\" >nul\r\n",
+        "shift\r\n".repeat(9)
+    );
     std::fs::write(&signer, batch).unwrap();
     sign_with_apksigner(&apk, &key, &signer).unwrap();
     assert_eq!(

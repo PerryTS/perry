@@ -684,11 +684,7 @@ impl PeerToJudge {
                 &mut threw,
             )
         };
-        if threw != 0 {
-            Err(answer)
-        } else {
-            Ok(answer)
-        }
+        if threw != 0 { Err(answer) } else { Ok(answer) }
     }
 }
 

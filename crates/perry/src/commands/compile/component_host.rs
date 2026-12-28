@@ -2,7 +2,7 @@
 //! target WASI and never link this native archive.
 use super::wasi_flavour::Flavour;
 use super::{library_search, types::CompilationContext};
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::path::PathBuf;
 
 pub(super) const REGISTER: &str = "perry_component_host_register";
@@ -20,6 +20,8 @@ pub(super) fn library(ctx: &CompilationContext, target: Option<&str>) -> Result<
     };
     match library_search::find_library(name, target) {
         Some(path) => Ok(Some(path)),
-        None => bail!("perry/component requires {name}; build the matching optional engine with cargo build --release -p perry-component-host"),
+        None => bail!(
+            "perry/component requires {name}; build the matching optional engine with cargo build --release -p perry-component-host"
+        ),
     }
 }

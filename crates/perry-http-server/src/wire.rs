@@ -467,10 +467,12 @@ mod tests {
             assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text:?}");
         }
         // ...and a framing that DOES frame its own body keeps one.
-        assert!(encode_head(200, None, &[], Framing::Chunked)
-            .expect("head")
-            .encoder
-            .is_some());
+        assert!(
+            encode_head(200, None, &[], Framing::Chunked)
+                .expect("head")
+                .encoder
+                .is_some()
+        );
     }
 
     #[test]

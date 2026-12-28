@@ -4,7 +4,7 @@
 //! JS ignores surplus args to argless methods (`"  x ".trim(1)` is legal and
 //! returns the trimmed string), so codegen must lower these without erroring.
 
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Module, Stmt};
 

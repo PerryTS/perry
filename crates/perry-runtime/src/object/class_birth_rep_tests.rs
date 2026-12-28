@@ -16,11 +16,11 @@
 //!     or outlined, stamps the one (keys, proto, rep) id and fills its `F64`
 //!     lanes.
 
-use super::field_rep::{slot_rep, REP_ANY, REP_F64};
+use super::ObjectHeader;
+use super::field_rep::{REP_ANY, REP_F64, slot_rep};
 use super::shapes::{
     js_object_layout_for_class_keys, object_shape_stamp, shape_descriptor_for_word,
 };
-use super::ObjectHeader;
 use crate::codegen_abi::LayoutWord;
 
 const CID: u32 = 0x5117;
@@ -227,7 +227,7 @@ fn generalizing_an_instance_moves_the_instance_not_the_class_birth_id() {
 /// packs as before.
 #[test]
 fn a_region_word_refuses_a_boxed_store_into_an_f64_lane() {
-    use super::shapes::{js_region_loop_pack, REGION_GUARD_WORD_EMPTY};
+    use super::shapes::{REGION_GUARD_WORD_EMPTY, js_region_loop_pack};
     let k = keys(b"ra\0rb\0", 2);
     let typed = js_object_layout_for_class_keys(k, 2, CID, REP_F64);
     let untyped = js_object_layout_for_class_keys(k, 2, CID, REP_ANY);
@@ -272,7 +272,7 @@ fn a_region_word_refuses_a_boxed_store_into_an_f64_lane() {
 #[test]
 fn a_region_prime_value_tests_a_requested_number_read_on_a_non_identity_lane() {
     use super::shapes::{
-        js_region_loop_prime, REGION_GUARD_WORD_EMPTY, REGION_LOOP_WORD_VALUE_TEST,
+        REGION_GUARD_WORD_EMPTY, REGION_LOOP_WORD_VALUE_TEST, js_region_loop_prime,
     };
     use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -315,9 +315,11 @@ fn a_region_prime_value_tests_a_requested_number_read_on_a_non_identity_lane() {
 
     // A deprecated lane is no longer an identity fact for a new learned
     // region: its R is served by the value test.
-    assert!(super::shapes::shape_record_for_word(LayoutWord(typed))
-        .expect("typed shape record")
-        .deprecate_rep_slot(0));
+    assert!(
+        super::shapes::shape_record_for_word(LayoutWord(typed))
+            .expect("typed shape record")
+            .deprecate_rep_slot(0)
+    );
     let word = prime(typed, a, 0, 0, 1);
     assert_ne!(word, REGION_GUARD_WORD_EMPTY);
     assert!(tested(word), "a deprecated lane must ask for a value test");
@@ -492,7 +494,7 @@ fn every_birth_path_of_a_rep_literal_and_class_stamps_one_shape_and_fills_its_f6
 #[test]
 fn a_region_constfn_shape_keeps_numeric_admission_and_refuses_special_stores() {
     use super::field_rep::REP_SPECIAL;
-    use super::shapes::{js_region_loop_pack, js_region_loop_prime, REGION_GUARD_WORD_EMPTY};
+    use super::shapes::{REGION_GUARD_WORD_EMPTY, js_region_loop_pack, js_region_loop_prime};
     use super::static_shapes::ConstFnStaticEntry;
     use core::sync::atomic::{AtomicU64, Ordering};
 

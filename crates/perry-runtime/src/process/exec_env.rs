@@ -6,7 +6,7 @@
 //! file under the 2000-line gate. Pure code move — no behavior change.
 
 use super::*;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 
 /// process.loadEnvFile(path?) — read a `.env`-formatted file from disk and

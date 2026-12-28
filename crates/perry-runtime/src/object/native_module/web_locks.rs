@@ -485,8 +485,8 @@ fn web_locks_reject_stolen(promises: Vec<*mut crate::promise::Promise>) {
     }
 }
 
-fn web_locks_take_next_process_item(
-) -> Option<(WebLocksProcessItem, Vec<*mut crate::promise::Promise>)> {
+fn web_locks_take_next_process_item()
+-> Option<(WebLocksProcessItem, Vec<*mut crate::promise::Promise>)> {
     WORKER_THREADS_WEB_LOCKS.with(|state| {
         let mut state = state.borrow_mut();
         for index in 0..state.pending.len() {

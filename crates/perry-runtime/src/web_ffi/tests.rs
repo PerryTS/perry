@@ -1,5 +1,5 @@
 use super::*;
-use crate::closure::{js_closure_alloc, JsFunctionInfo};
+use crate::closure::{JsFunctionInfo, js_closure_alloc};
 use crate::codegen_abi::{JsBody0, JsBody2};
 use crate::{gc, string, value};
 
@@ -49,11 +49,7 @@ fn call_with(id: i32, words: &[f64]) -> (i32, u64) {
 }
 
 extern "C" fn pair(_: *const ClosureHeader, this: JsThis, a: f64, b: f64) -> f64 {
-    if this.bits() == value::TAG_TRUE {
-        b
-    } else {
-        a
-    }
+    if this.bits() == value::TAG_TRUE { b } else { a }
 }
 static PAIR: JsFunctionInfo = JsFunctionInfo::of(pair as JsBody2<ClosureHeader>).with_declared(2);
 
@@ -180,7 +176,7 @@ fn a_throw_reports_an_error_by_class_and_any_other_value_as_itself() {
 
 /// A page whose object 1 is a promise and which records what it is told to release.
 pub mod page {
-    use crate::web_ffi::{hold, Settled};
+    use crate::web_ffi::{Settled, hold};
     use std::cell::RefCell;
 
     crate::perry_thread_local! {
@@ -301,7 +297,7 @@ fn the_page_answers_what_the_program_side_does_not() {
     assert_eq!(typeof_of(object.get_nanbox_f64()), "object");
 
     // The fake page returns the callee's id plus the argument count, minus it for `new`.
-    let args = [boxed("a"), boxed("b")];
+    let args = [1.0, 2.0];
     let called = unsafe {
         crate::closure::native_call_value_this(
             function.get_nanbox_f64(),
@@ -311,6 +307,19 @@ fn the_page_answers_what_the_program_side_does_not() {
         )
     };
     assert_eq!(called, 3.0);
+    unsafe {
+        use crate::object::method_call::{js_method_call_value_text, member_value_is_callable};
+        assert!(member_value_is_callable(function.get_nanbox_f64()));
+        assert!(!member_value_is_callable(object.get_nanbox_f64()));
+        let called = js_method_call_value_text(
+            function.get_nanbox_f64(),
+            object.get_nanbox_f64(),
+            args.as_ptr(),
+            args.len(),
+            c"o.greet.call".as_ptr(),
+        );
+        assert_eq!(called, 3.0);
+    }
     let constructed =
         unsafe { members::call_page(function.get_nanbox_f64(), 0.0, args.as_ptr(), 2, true) };
     assert_eq!(constructed, Some(-1.0));

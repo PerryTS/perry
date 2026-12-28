@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, FactsArrRep, FactsElemRep, FactsRep, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const SRC: &str = "let g: number[] = [], n = 1;\n\
     export function setG(): number { g = [1]; return 5; }\n\

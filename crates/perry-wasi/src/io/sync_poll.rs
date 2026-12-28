@@ -5,8 +5,8 @@
 use crate::io::{bindings::wasi::io::poll as async_poll, poll::DynPollable};
 use futures_lite::future::block_on;
 
-use wasmtime::component::{Resource, ResourceTable};
 use wasmtime::Result;
+use wasmtime::component::{Resource, ResourceTable};
 
 impl crate::io::sync::wasi::io::poll::Host for ResourceTable {
     fn poll(&mut self, pollables: Vec<Resource<DynPollable>>) -> Result<Vec<u32>> {

@@ -8,11 +8,11 @@
 
 use std::ptr;
 
+use super::{BIGINT_TAG, POINTER_MASK, TAG_UNDEFINED};
+use super::{CloneMessage, CloneNode, CloneSlot, SerializedValue, VIEW_KIND_DATA_VIEW};
 use super::{
     fs_thread_codec, key_thread_codec, store_thread_array_slot, store_thread_object_field,
 };
-use super::{CloneMessage, CloneNode, CloneSlot, SerializedValue, VIEW_KIND_DATA_VIEW};
-use super::{BIGINT_TAG, POINTER_MASK, TAG_UNDEFINED};
 use crate::codegen_abi::LayoutWord;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::value::{JSValue, POINTER_TAG};
@@ -237,14 +237,14 @@ impl<'s, 'm> Reader<'s, 'm> {
             }
             SerializedValue::StringRef(index) => self.string(*index as usize),
             SerializedValue::ShapeObject { shape, start } => {
-                return self.shape_object(slot.unwrap(), *shape as usize, *start as usize)
+                return self.shape_object(slot.unwrap(), *shape as usize, *start as usize);
             }
             SerializedValue::SlotArray {
                 start,
                 len,
                 properties,
             } => {
-                return self.slot_array(slot.unwrap(), *start as usize, *len as usize, *properties)
+                return self.slot_array(slot.unwrap(), *start as usize, *len as usize, *properties);
             }
             SerializedValue::Inline(bits) => *bits,
             SerializedValue::Hole => crate::value::TAG_HOLE,
@@ -257,7 +257,7 @@ impl<'s, 'm> Reader<'s, 'm> {
             // #2089: a fresh DateCell in this thread's arena.
             SerializedValue::Date(ts) => crate::date_hook_slots::alloc_date_cell(*ts).to_bits(),
             SerializedValue::Array(elements) => {
-                return self.array(slot.unwrap(), ArrayElements::Values(elements))
+                return self.array(slot.unwrap(), ArrayElements::Values(elements));
             }
             SerializedValue::Object {
                 final_constfn,
@@ -273,7 +273,7 @@ impl<'s, 'm> Reader<'s, 'm> {
                     *parent_class_id,
                     fields,
                     keys.as_deref(),
-                )
+                );
             }
             SerializedValue::Closure {
                 info,
@@ -316,7 +316,7 @@ impl<'s, 'm> Reader<'s, 'm> {
                     message.as_deref(),
                     stack.as_deref(),
                     cause.as_deref(),
-                )
+                );
             }
             SerializedValue::RegExp { source, flags } => self.regexp(source, flags),
             SerializedValue::DetachedFileHandle => match fs_thread_codec() {

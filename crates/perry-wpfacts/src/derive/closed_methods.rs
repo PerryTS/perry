@@ -1,10 +1,10 @@
 //! The calls a dispatch on the receiver's class alone may answer.
 
 use super::absence::instance_absent;
-use super::{lookup_holders, TemplateFacts};
+use super::{TemplateFacts, lookup_holders};
+use crate::r#gen::Gen;
 use crate::model::*;
 use crate::pts::FxHashMap;
-use crate::r#gen::Gen;
 
 /// Does every receiver of a call of `key` resolve it to the one method its class
 /// or an ancestor declares under that name (`SiteFacts::closed_methods`)?
@@ -53,11 +53,7 @@ pub(super) fn closed_methods(
     let mut targets: Vec<ClassTarget> = Vec::new();
     let mut absent: Vec<u32> = Vec::new();
     let mut every_class = true;
-    let mut objects = toks
-        .iter()
-        .copied()
-        .filter(|&t| !m.closed_marker(t))
-        .peekable();
+    let mut objects = toks.iter().copied().peekable();
     let decided = objects.peek().is_some()
         && objects.all(|t| {
             let TokKind::Obj(tm, _) = &m.toks[t as usize] else {

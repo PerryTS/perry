@@ -6,12 +6,12 @@ use crate::native_value::{
     BufferIndexUnit, ExpectedNativeRep, LoweredValue, MaterializationReason,
 };
 use crate::rooting;
-use crate::types::{DOUBLE, F32, I16, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, F32, I8, I16, I32, I64, PTR};
 
 use super::{
-    attach_buffer_view_facts, bounds_for_buffer_access_width, buffer_alias_metadata_suffix,
+    FnCtx, attach_buffer_view_facts, bounds_for_buffer_access_width, buffer_alias_metadata_suffix,
     buffer_view_lowered_value, can_lower_expr_as_i32, effective_alias_state_for_access,
-    int_range_expr, is_numeric_expr, lower_expr, lower_expr_native, FnCtx,
+    int_range_expr, is_numeric_expr, lower_expr, lower_expr_native,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -240,12 +240,7 @@ fn lower_value_i32(ctx: &mut FnCtx<'_>, value: &Expr) -> Result<String> {
 /// `valueOf` / `toString` / `Symbol.toPrimitive` call and no TypeError.
 pub(crate) fn byte_store_tonumber_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_BYTE_STORE_TONUMBER").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_BYTE_STORE_TONUMBER"))
 }
 
 /// Does a byte store (`Uint8ArraySet`, `BufferIndexSet`) of `value` need the

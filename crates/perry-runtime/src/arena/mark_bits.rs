@@ -32,8 +32,8 @@
 //! when it dies. The metadata words are cleared with the marks when the block
 //! is emptied or handed out again ([`MarkBits::clear_block`]).
 
-use super::region::{ALIGN, META};
 use super::OBJECT_START_SHIFT;
+use super::region::{ALIGN, META};
 
 /// Heap bytes described by one bitmap word.
 const BYTES_PER_WORD: usize = 64 << OBJECT_START_SHIFT;

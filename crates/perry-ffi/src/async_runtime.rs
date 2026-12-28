@@ -36,7 +36,7 @@
 
 use std::ffi::c_void;
 
-use crate::{alloc_string, NativeAsyncCompletion, Promise, StringHeader};
+use crate::{NativeAsyncCompletion, Promise, StringHeader, alloc_string};
 
 unsafe extern "C" {
     fn perry_ffi_promise_new() -> *mut Promise;

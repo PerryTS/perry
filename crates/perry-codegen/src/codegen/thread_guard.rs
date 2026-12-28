@@ -107,7 +107,7 @@ pub(crate) fn install(llmod: &mut LlModule, executable: bool) {
     }
     for (name, tags) in [
         (WRITE, &[][..]),
-        (READ, &["32765", "32767", "32762"][..]),
+        (READ, &["32765", "32767"][..]),
         (READ_OBJECT, &["32765"][..]),
     ] {
         llmod.add_outlined_helper(body(name, tags, executable));
@@ -133,6 +133,10 @@ fn body(name: &str, tags: &[&str], executable: bool) -> LlFunction {
         for other in &tags[1..] {
             let is = b.icmp_eq(I64, &tag, other);
             heap = b.or(I1, &heap, &is);
+        }
+        if tags.len() > 1 {
+            let other = crate::expr::nanbox_inline::emit_is_growing_string_or_bigint(b, &bits);
+            heap = b.or(I1, &heap, &other);
         }
         b.cond_br(&heap, "agent.1", "pass.3");
     } else {

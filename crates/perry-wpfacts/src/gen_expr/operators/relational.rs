@@ -1,7 +1,7 @@
 //! Comparisons, `instanceof` and `in`.
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {

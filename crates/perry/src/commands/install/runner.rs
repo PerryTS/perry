@@ -4,12 +4,12 @@
 //! installer runs THROUGH it, adding network-time malware scanning to the
 //! existing install-time scan + script gate.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::process::Command;
 
+use super::InstallArgs;
 use super::detect::Installer;
 use super::firewall::{self, FirewallStatus};
-use super::InstallArgs;
 
 /// Build and run the underlying installer command. Inherits stdio so
 /// the user sees the installer's native progress output in real time.

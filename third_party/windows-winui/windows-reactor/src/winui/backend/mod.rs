@@ -1413,7 +1413,9 @@ impl Backend for WinUIBackend {
                             Some(root) => {
                                 if let Err(e) = d.cast::<Xaml::IUIElement>()?.put_XamlRoot(&root) {
                                     if cfg!(debug_assertions) {
-                                        eprintln!("windows-reactor: ContentDialog.SetXamlRoot failed: {e}");
+                                        eprintln!(
+                                            "windows-reactor: ContentDialog.SetXamlRoot failed: {e}"
+                                        );
                                     }
                                 }
                                 if let Err(e) = d.ShowAsync() {
@@ -3606,7 +3608,9 @@ impl Backend for WinUIBackend {
                 );
             }
             (Event::AutoSuggestQuerySubmitted, _) => {
-                panic!("WinUIBackend::attach_event: AutoSuggestQuerySubmitted on non-AutoSuggestBox {id}")
+                panic!(
+                    "WinUIBackend::attach_event: AutoSuggestQuerySubmitted on non-AutoSuggestBox {id}"
+                )
             }
             (Event::AutoSuggestSuggestionChosen, Handle::AutoSuggestBox(asb)) => {
                 revokers.push(
@@ -3627,7 +3631,9 @@ impl Backend for WinUIBackend {
                 );
             }
             (Event::AutoSuggestSuggestionChosen, _) => {
-                panic!("WinUIBackend::attach_event: AutoSuggestSuggestionChosen on non-AutoSuggestBox {id}")
+                panic!(
+                    "WinUIBackend::attach_event: AutoSuggestSuggestionChosen on non-AutoSuggestBox {id}"
+                )
             }
             // ── W17: SplitView ───────────────────────────────────────
             (Event::SplitViewPaneClosed, Handle::SplitView(sv)) => {

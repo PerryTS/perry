@@ -1,7 +1,7 @@
 //! What a debug build checks.
 
 use super::ir::NativeModule;
-use super::{lower_program, native_module, SourceFile};
+use super::{SourceFile, lower_program, native_module};
 
 #[test]
 fn only_a_debug_build_checks() {

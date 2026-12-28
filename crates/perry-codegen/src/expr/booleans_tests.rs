@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const SRC: &str = "export function pick(flag: boolean, n: number): number {\n\
                      if (flag) return n + 1;\n\

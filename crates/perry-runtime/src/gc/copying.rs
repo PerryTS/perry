@@ -1,8 +1,8 @@
 mod preflight;
-use super::copying_parent_facts::{weak_holder_fact, ParentRemembering};
+use super::copying_parent_facts::{ParentRemembering, weak_holder_fact};
 use super::copying_phase::{
-    finalize_dead_copied_minor_from_space_side_allocations, CopyingMinorPhase as Phase,
-    CopyingMinorPhaseDiag as PhaseDiag,
+    CopyingMinorPhase as Phase, CopyingMinorPhaseDiag as PhaseDiag,
+    finalize_dead_copied_minor_from_space_side_allocations,
 };
 use super::*;
 pub(super) use preflight::CopyingNurseryPreflight;
@@ -288,10 +288,10 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     }
 
     pub(super) fn rewrite_value_bits(&self, bits: u64) -> Option<u64> {
-        let (addr, is_nanbox, tag) = self.heap.ptrs.decode_bits(bits)?;
+        let (addr, is_nanbox) = self.heap.ptrs.decode_bits(bits)?;
         let new_addr = self.rewrite_raw_addr(addr)?;
         Some(if is_nanbox {
-            tag | (new_addr as u64 & POINTER_MASK)
+            crate::value::with_heap_ref_addr(bits, new_addr)
         } else {
             new_addr as u64
         })
@@ -783,7 +783,7 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
             if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
                 continue;
             }
-            self.scan_object_fields::<DIAGNOSTICS>(header);
+            self.scan_grey::<DIAGNOSTICS>(header);
         }
         self.worklist.clear();
         self.scan_from = 0;
@@ -820,6 +820,17 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
                 *slot = new_bits;
             }
         }
+    }
+
+    #[inline(always)]
+    unsafe fn scan_grey<const DIAGNOSTICS: bool>(&mut self, header: *mut GcHeader) {
+        #[cfg(target_family = "wasm")]
+        if !DIAGNOSTICS && !PAR {
+            // SAFETY: `PAR` is false here, so the two types are the same.
+            let serial = &mut *(self as *mut Self).cast::<CopyingNurseryCollector>();
+            return super::object_support::copy_scan(serial, header);
+        }
+        self.scan_object_fields::<DIAGNOSTICS>(header);
     }
 
     pub(super) unsafe fn scan_object_fields<const DIAGNOSTICS: bool>(
@@ -1314,7 +1325,7 @@ impl RememberedWalkDiag {
         self.slots += 1;
         match ptrs
             .decode_bits(*slot)
-            .and_then(|(addr, _, _)| ptrs.classify(addr))
+            .and_then(|(addr, _)| ptrs.classify(addr))
         {
             Some(p) if matches!(p.kind, K::Eden | K::FromSurvivor | K::YoungLarge) => {
                 if (*p.header).gc_flags & GC_FLAG_FORWARDED != 0 {
@@ -1856,7 +1867,12 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         }
         // WRT: remembered realm-image cells are roots (`gc::image_cells`).
         let _phase = super::pin::CopyingWalkPhaseGuard::enter("image_cells");
-        unsafe { super::image_cells::visit_image_roots_copying::<DIAGNOSTICS>(&mut collector) };
+        if let Some(visit) = crate::object_value_doors::object_door!(
+            in crate::gc::object_support, IMAGE_COPY,
+            super::image_cells::visit_image_roots_copying::<DIAGNOSTICS>
+        ) {
+            unsafe { visit(&mut collector) };
+        }
     }
     if let Some(diag) = phase_diag.as_mut().filter(|_| DIAGNOSTICS) {
         diag.record(Phase::RememberedSetYoungLogs, remembered_phase_start);
@@ -2103,10 +2119,11 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         };
         // Enqueue FinalizationRegistry cleanup jobs on every trigger kind —
         // see the matching WeakProcessing comment in cycle.rs (2026-07-09 GC audit).
-        crate::weakref::process_weak_targets_from_registry(
-            &collector.heap.ptrs,
-            /* enqueue_callbacks = */ true,
-        );
+        #[cfg(target_family = "wasm")]
+        use super::object_support::process_weak_targets;
+        #[cfg(not(target_family = "wasm"))]
+        use crate::weakref::process_weak_targets_from_registry as process_weak_targets;
+        process_weak_targets(&collector.heap.ptrs, /* enqueue_callbacks = */ true);
         if DIAGNOSTICS {
             trace_phase_record(trace, "weak_processing", phase_start)
         };

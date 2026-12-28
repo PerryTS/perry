@@ -2,13 +2,13 @@
 //! slots in the response's existing traced private state. On payload release its names move
 //! into the private JS state alongside those same values.
 use super::super::response_payload::{self as heap, Key};
-use super::super::types::{read_string_header, TAG_TRUE, TAG_UNDEFINED};
+use super::super::types::{TAG_TRUE, TAG_UNDEFINED, read_string_header};
 use super::{
-    is_legacy_response_handle, response_state, response_state_mut, ResponseState, ServerResponse,
+    ResponseState, ServerResponse, is_legacy_response_handle, response_state, response_state_mut,
 };
 use perry_ffi::{
-    alloc_string, get_handle, get_handle_mut, ArrayHeader, JsValue, ObjectHeader, StringHeader,
-    TransientRootScope,
+    ArrayHeader, JsValue, ObjectHeader, StringHeader, TransientRootScope, alloc_string, get_handle,
+    get_handle_mut,
 };
 use std::collections::HashMap;
 

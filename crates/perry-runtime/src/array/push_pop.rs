@@ -6,10 +6,10 @@ use std::ptr;
 
 #[path = "push_pop/growth.rs"]
 mod growth;
-use growth::initialize_growth_slack;
-pub(super) use growth::install_array_growth_forwarding_with;
 #[cfg(test)]
 pub(crate) use growth::GrowInPlaceTestGuard;
+use growth::initialize_growth_slack;
+pub(super) use growth::install_array_growth_forwarding_with;
 
 #[path = "push_pop/guards.rs"]
 mod guards;
@@ -1079,6 +1079,36 @@ pub(super) unsafe fn js_array_push_f64_resolved(
     arr
 }
 
+/// The argument array of one console call, with room for `count` values.
+///
+/// A distinct entry from `js_array_alloc`: a program whose only arrays come
+/// from here holds none of its own (`perry`'s `link::primitive_program`).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_console_args_alloc(count: u32) -> *mut ArrayHeader {
+    js_array_alloc(count)
+}
+
+/// Append an argument to an array of [`js_console_args_alloc`]. The room was
+/// allocated with it, so the array does not move.
+///
+/// # Safety
+/// `args` is live and has had fewer than `count` arguments appended.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_console_args_push(args: *mut ArrayHeader, value: f64) {
+    let length = (*args).length;
+    assert!(length < (*args).capacity, "console argument array is full");
+    // GC_STORE_AUDIT(BARRIERED): the resolved store performs the layout note
+    // and write barrier as part of the slot write.
+    store_array_slot_resolved(
+        args,
+        length as usize,
+        value,
+        array_object_flags_resolved(args),
+    );
+    (*args).length = length + 1;
+    crate::array::ek_note_published(args, length as usize);
+}
+
 /// A receiver an append can store into through [`js_array_push_f64_resolved`]
 /// without the tracked-allocation resolver or the complete exotic predicate:
 /// a live, non-forwarded, sane ordinary Array whose own header carries no
@@ -1330,7 +1360,7 @@ fn push_array_spec_path(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
     let scope = gc::RuntimeHandleScope::new();
     let arr_handle = scope.root_raw_mut_ptr(arr);
     let value_handle = scope.root_nanbox_f64(value);
-    let length = unsafe { (*arr_handle.get_raw_mut_ptr::<ArrayHeader>()).length };
+    let length = arr_handle.with_const_ptr(|arr: *const ArrayHeader| unsafe { (*arr).length });
 
     if length == u32::MAX {
         // 2^32-1 is a named property, not an Array index. The element Set is
@@ -2327,7 +2357,7 @@ fn unshift_array_spec_path(arr: *mut ArrayHeader, items: &[f64]) -> *mut ArrayHe
         .iter()
         .map(|value| scope.root_nanbox_f64(*value))
         .collect();
-    let length = unsafe { (*arr_handle.get_raw_mut_ptr::<ArrayHeader>()).length };
+    let length = arr_handle.with_const_ptr(|arr: *const ArrayHeader| unsafe { (*arr).length });
     let count = u32::try_from(item_handles.len()).unwrap_or_else(|_| {
         crate::array::array_length_range_error();
     });

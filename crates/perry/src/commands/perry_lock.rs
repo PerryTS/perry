@@ -1,6 +1,6 @@
 //! #498 — pinned SHA-256 checksums for `perry.nativeLibrary` archives.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;

@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use crate::module::LlModule;
-use crate::types::{DOUBLE, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I8, I32, I64, PTR};
 
 use super::opts::{NamespaceEntry, NamespaceEntryKind};
 
@@ -254,12 +254,7 @@ pub(crate) fn inline_shadow_slot_enabled() -> bool {
 pub(crate) fn inline_hot_small_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_INLINE_HOT_SMALL").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_INLINE_HOT_SMALL"))
 }
 
 /// LLVM `-inlinehint-threshold` used for `inlinehint`-marked callees when the
@@ -513,12 +508,7 @@ pub(crate) fn check_contracts() -> bool {
 pub(crate) fn write_barriers_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_WRITE_BARRIERS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_WRITE_BARRIERS"))
 }
 
 thread_local! {
@@ -568,10 +558,7 @@ pub(crate) fn jscvt_enabled() -> bool {
 }
 
 pub(crate) fn set_jscvt_for_target(triple: &str) {
-    let env_off = matches!(
-        std::env::var("PERRY_JSCVT").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    );
+    let env_off = !perry_hir::fact_flags::switch_on("PERRY_JSCVT");
     let target_has_jscvt = (triple.starts_with("arm64") || triple.starts_with("aarch64"))
         && target_os_of(triple) == Some("macos");
     JSCVT.with(|c| c.set(target_has_jscvt && !env_off));
@@ -828,11 +815,7 @@ pub(super) fn collect_return_class(
             } => {
                 let lhs = resolve_class(then_expr, func_returns_class)?;
                 let rhs = resolve_class(else_expr, func_returns_class)?;
-                if lhs == rhs {
-                    Some(lhs)
-                } else {
-                    None
-                }
+                if lhs == rhs { Some(lhs) } else { None }
             }
             Expr::Sequence(exprs) => exprs
                 .last()
@@ -1152,7 +1135,7 @@ fn has_numeric_version_suffix(component: &str, prefix: &str) -> bool {
 
 #[cfg(test)]
 mod target_os_tests {
-    use super::{default_target_triple, resolve_target_triple, target_os_of, TARGET_NAMES};
+    use super::{TARGET_NAMES, default_target_triple, resolve_target_triple, target_os_of};
 
     #[test]
     fn target_aliases_resolve_and_classify_to_the_rust_target_os() {
@@ -1603,7 +1586,7 @@ mod sanitize_tests {
 #[cfg(test)]
 mod guarded_specialization_preinline_tests {
     use super::{
-        guarded_specialization_fits_preinline_budget, GUARDED_SPECIALIZATION_PREINLINE_MAX_IR_BYTES,
+        GUARDED_SPECIALIZATION_PREINLINE_MAX_IR_BYTES, guarded_specialization_fits_preinline_budget,
     };
 
     #[test]
@@ -1710,12 +1693,7 @@ mod native_roots_target_tests {
 pub(super) fn callee_binding_resolution_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_CALLEE_BINDING_RESOLUTION").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_CALLEE_BINDING_RESOLUTION"))
 }
 
 /// Populate `resolved_plain_callback_targets` for loop-called immutable callee

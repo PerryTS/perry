@@ -1,10 +1,10 @@
 //! What `util.inspect` prints of a `ReadableStream`, `WritableStream` or
 //! `TransformStream`.
 
-use super::state::{rs_exists, with_rs, with_ts, with_ws, RsRef, TsRef, WsRef};
-use super::{js_stream_handle_kind, stream_id, stream_value, ReadableState, WritableState};
-use perry_runtime::builtins::NativeInspect;
+use super::state::{RsRef, TsRef, WsRef, rs_exists, with_rs, with_ts, with_ws};
+use super::{ReadableState, WritableState, js_stream_handle_kind, stream_id, stream_value};
 use perry_runtime::JSValue;
+use perry_runtime::builtins::NativeInspect;
 
 pub(crate) fn describe(value: f64) -> Option<NativeInspect> {
     let id = stream_id(value);

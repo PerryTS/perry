@@ -1,5 +1,5 @@
 //! Test/support utility for core modules carrying wit-bindgen metadata.
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();

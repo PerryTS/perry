@@ -45,7 +45,7 @@ crate::perry_thread_local! {
 
 #[path = "atom_entry.rs"]
 mod atom_entry;
-use atom_entry::{AtomEntry, ATOM_ENTRY_LAYOUT};
+use atom_entry::{ATOM_ENTRY_LAYOUT, AtomEntry};
 
 /// Residual canonical index for runtime-created static keys and unloadable
 /// output. Executable literals are linker-coalesced image objects and do not

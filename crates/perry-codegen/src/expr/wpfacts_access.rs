@@ -43,9 +43,9 @@ use perry_hir::Expr;
 
 use crate::nanbox::POINTER_MASK_I64;
 use crate::native_value::{BoundsState, BufferAccessMode, LoweredValue, NativeRep, SemanticKind};
-use crate::types::{DOUBLE, I32, I64, I8};
+use crate::types::{DOUBLE, I8, I32, I64};
 
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 
 /// `perry_wpfacts_check_field` flag bits (perry-runtime `wpfacts_check.rs`).
 pub(crate) const WPF_STORE: u32 = 1;

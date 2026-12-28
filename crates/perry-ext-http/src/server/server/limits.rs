@@ -9,7 +9,7 @@
 //! exception and reads as `undefined`, or as the previous receipt limit: it
 //! must not unwind the native frames of a completion or of `res.end()`.
 
-use super::{idle_close, idle_close_ms, object, object_handle, with_base_server, HttpServer};
+use super::{HttpServer, idle_close, idle_close_ms, object, object_handle, with_base_server};
 use std::time::Duration;
 
 use perry_ffi::{JsValue, TransientRootScope, TransientRootedNanbox};
@@ -42,11 +42,7 @@ fn advertised(value: JsValue) -> f64 {
     } else {
         value.to_number()
     };
-    if ms.is_finite() {
-        ms
-    } else {
-        0.0
-    }
+    if ms.is_finite() { ms } else { 0.0 }
 }
 
 /// What a request that arrives now takes from its server (node's

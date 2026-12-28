@@ -30,7 +30,7 @@
 //! the binary hasn't been swapped post-build. CI publication +
 //! determinism work can build on top.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io::Read;
@@ -245,10 +245,12 @@ mod tests {
         assert!(!binary.with_extension("attest.json").exists());
         assert_eq!(verify_against_sidecar(&binary).unwrap(), manifest);
         std::fs::write(&binary, b"modified executable").unwrap();
-        assert!(verify_against_sidecar(&binary)
-            .unwrap_err()
-            .to_string()
-            .contains("MISMATCH"));
+        assert!(
+            verify_against_sidecar(&binary)
+                .unwrap_err()
+                .to_string()
+                .contains("MISMATCH")
+        );
     }
 
     #[test]

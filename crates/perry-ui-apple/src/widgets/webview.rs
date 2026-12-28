@@ -3,12 +3,12 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
+use objc2::{AnyThread, DefinedClass, class, define_class, msg_send};
 use objc2_foundation::{NSObject, NSString};
 use perry_ffi::copy_string_from_raw;
 use perry_ui::{js, webview};
 
-use super::{get_widget, NativeView};
+use super::{NativeView, get_widget};
 use perry_ui::callback::Callback;
 
 /// The text of a nullable `NSString`.

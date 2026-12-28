@@ -521,6 +521,14 @@ fn print_static_request(path: &str, requested: u32, got: u32) {
 ///   per link, the same for every image linked into the binary.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_shape_run_static_seed() {
+    if let Some(seed) = crate::object_value_doors::object_door!(SHAPE_SEED, run_static_seed) {
+        seed();
+    }
+}
+
+/// The body of [`js_shape_run_static_seed`]: a program without objects reads
+/// no shape record.
+pub(crate) fn run_static_seed() {
     if !crate::state::state().shapes.claim_static_seed() {
         return;
     }
@@ -621,7 +629,7 @@ crate::perry_thread_local! {
 /// worker's realm copy reads a cell's word.
 #[cfg(debug_assertions)]
 pub(crate) fn debug_assert_static_row_born(word: u32) {
-    use crate::codegen_abi::{LayoutWord, LAYOUT_TAG, NATIVE_LAYOUT_ROWS};
+    use crate::codegen_abi::{LAYOUT_TAG, LayoutWord, NATIVE_LAYOUT_ROWS};
     let word = LayoutWord(word);
     if word.0 & LAYOUT_TAG == 0 || word.band() != 0 {
         return;
@@ -1225,7 +1233,7 @@ pub(crate) unsafe fn canonical_keys_for_names(names: &[&[u8]]) -> super::ObjectK
 /// The agent's shape table exists; collection is suppressed.
 pub(crate) unsafe fn function_family_keys(constructing: bool) -> Option<super::ObjectKeys> {
     use super::key_attrs::{ENTRY_NON_CONFIGURABLE, ENTRY_NON_ENUMERABLE, ENTRY_NON_WRITABLE};
-    use super::layout_desc::{layout_key_off, PerryLayoutKey, StaticAtom};
+    use super::layout_desc::{PerryLayoutKey, StaticAtom, layout_key_off};
     use perry_abi::FUNCTION_FAMILY_KEYS as KEYS;
     // `length` and `name`: non-writable, non-enumerable; a constructing
     // family's `prototype`: writable, non-enumerable, non-configurable

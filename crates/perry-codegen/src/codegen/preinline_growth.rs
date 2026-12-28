@@ -10,7 +10,7 @@
 use crate::{function::LlFunction, inst::LlInst, module::LlModule};
 
 use super::{
-    guarded_specialization_source_small_max_ir_bytes, GUARDED_SPECIALIZATION_PREINLINE_MAX_IR_BYTES,
+    GUARDED_SPECIALIZATION_PREINLINE_MAX_IR_BYTES, guarded_specialization_source_small_max_ir_bytes,
 };
 
 // A recursive or unusually deep unconditional-inline chain is not a bounded

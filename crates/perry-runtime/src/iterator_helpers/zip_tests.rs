@@ -1,6 +1,6 @@
 use super::zip::{zip_keyed_thunk, zip_thunk};
 use crate::closure::JsThis;
-use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue, TAG_NULL};
+use crate::value::{JSValue, TAG_NULL, js_nanbox_get_pointer, js_nanbox_pointer};
 
 fn init() {
     crate::gc::js_gc_init();
@@ -147,10 +147,12 @@ fn zip_keyed_builds_null_prototype_records() {
             undefined(),
         );
         let record = next(it).unwrap();
-        assert!(JSValue::from_bits(
-            crate::object::object_ops::get_prototype_of_resolved(record).to_bits()
-        )
-        .is_null());
+        assert!(
+            JSValue::from_bits(
+                crate::object::object_ops::get_prototype_of_resolved(record).to_bits()
+            )
+            .is_null()
+        );
         assert_eq!(super::get(record, b"a"), 1.0);
         assert_eq!(super::get(record, b"b"), 10.0);
         assert!(next(it).is_none());

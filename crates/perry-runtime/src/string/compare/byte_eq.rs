@@ -45,7 +45,7 @@ mod tests {
 
     #[test]
     fn pointer_admission_excludes_the_entire_sentinel_range() {
-        use crate::string::{is_valid_string_ptr, StringHeader};
+        use crate::string::{StringHeader, is_valid_string_ptr};
         for address in 0..0x1000 {
             assert!(!is_valid_string_ptr(address as *const StringHeader));
         }

@@ -67,7 +67,7 @@
 //! and exits 88; `PERRY_FACTS_STOP_AT_UNKNOWN=2` prints the next one,
 //! `PERRY_FACTS_UNKNOWN_SEEDS=1` prints `SEED #k reach=.. reason=..` lines.
 
-use crate::model::{Cons, Model, NodeId, Tok, NO_NODE, TOP};
+use crate::model::{Cons, Model, NO_NODE, NodeId, TOP, Tok};
 use crate::pts::{FxHashMap, FxHashSet};
 use crate::topstop::NOPOS;
 use std::panic::Location;
@@ -168,10 +168,9 @@ fn emit(capture: bool, s: String) {
 }
 
 /// The solver module of `l` (`gen/glue` for `.../src/gen/glue.rs`).
-fn module(l: Loc) -> &'static str {
-    let f = l.file();
-    let f = f.rsplit_once("perry-wpfacts/src/").map_or(f, |(_, r)| r);
-    f.strip_suffix(".rs").unwrap_or(f)
+fn module(l: Loc) -> std::borrow::Cow<'static, str> {
+    let file = l.file();
+    crate::provenance::short(file.strip_suffix(".rs").unwrap_or(file))
 }
 
 /// A program path, short: from its last `node_modules/` on.
@@ -662,12 +661,7 @@ impl Model {
             e.1 += r(c);
         }
         let mut v: Vec<_> = by.into_iter().collect();
-        v.sort_by(|a, b| {
-            b.1 .1
-                .cmp(&a.1 .1)
-                .then(b.1 .0.cmp(&a.1 .0))
-                .then(a.0.cmp(b.0))
-        });
+        v.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(b.1.0.cmp(&a.1.0)).then(a.0.cmp(b.0)));
         for (id, (n, rr)) in v {
             b.push_str(&format!("SEEDCLASS {id} seeds={n} reach={rr}\n"));
         }

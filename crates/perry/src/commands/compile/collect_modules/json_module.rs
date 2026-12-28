@@ -4,7 +4,7 @@
 //! literal emits an allocation and property-store sequence for every member;
 //! data sets such as `mime-db` consequently produced megabytes of machine code.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use std::path::Path;
 
 pub(super) fn synthesize_json_module(raw: &str, canonical: &Path) -> Result<String> {

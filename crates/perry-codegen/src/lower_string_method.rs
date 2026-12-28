@@ -3,16 +3,18 @@
 //! Contains `lower_string_method`, `lower_string_self_append`,
 //! `lower_string_coerce_concat`, and `lower_string_concat`.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::Expr;
 
-use crate::expr::{i32_bool_to_nanbox, lower_expr, nanbox_string_inline, unbox_str_handle, FnCtx};
+use crate::expr::{
+    FnCtx, i32_bool_to_nanbox, lend_str_handle, lower_expr, nanbox_string_inline, unbox_str_handle,
+};
 use crate::lower_string_concat::{
-    emit_string_concat_chain, str_operand_handle_tag_dispatched, CONCAT_CHAIN_MAX_PARTS,
+    CONCAT_CHAIN_MAX_PARTS, emit_string_concat_chain, str_operand_handle_tag_dispatched,
 };
 use crate::rooting::{
-    open_rooted_group, operand_may_collect, with_rooted_accumulator, with_rooted_group, Arg,
-    EmittedValue, Repr, RootedGroup,
+    Arg, EmittedValue, Repr, RootedGroup, open_rooted_group, operand_may_collect,
+    with_rooted_accumulator, with_rooted_group,
 };
 use crate::type_analysis::string_value_is_runtime_guaranteed;
 
@@ -23,8 +25,8 @@ use crate::types::{DOUBLE, I1, I32, I64, PTR};
 use char_code_at::lower_char_code_at_inline;
 pub(crate) use char_code_at::reset_utf16_cursor;
 use coerce::{
-    dispatch_coercions_may_collect, later_coercion_may_collect, lower_coerced_args,
-    pre_coerce_index, pre_coerce_number, pre_coerce_string, StringCoercion,
+    StringCoercion, dispatch_coercions_may_collect, later_coercion_may_collect, lower_coerced_args,
+    pre_coerce_index, pre_coerce_number, pre_coerce_string,
 };
 pub(crate) use part_eq::try_lower_strict_eq as try_lower_part_strict_eq;
 
@@ -194,7 +196,7 @@ pub(crate) fn try_lower_certified_string(
 /// The proof of a method call the whole-program facts certify: a string
 /// receiver that reads the original builtin, with operands it takes directly.
 fn certified_string_proof(ctx: &FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Option<StringProof> {
-    use perry_hir::folded_call::{direct_string_call, Site, SITE_DIRECT_STRING};
+    use perry_hir::folded_call::{SITE_DIRECT_STRING, Site, direct_string_call};
     let Expr::PropertyGet {
         property,
         byte_offset,
@@ -432,7 +434,7 @@ fn lower_string_method_pristine(
     group: &RootedGroup<'_>,
     recv: EmittedValue,
 ) -> Result<String> {
-    use crate::builtin_proto::{emit_patched_test, BuiltinProto};
+    use crate::builtin_proto::{BuiltinProto, emit_patched_test};
     let direct_idx = ctx.new_block("strpristine.direct");
     let generic_idx = ctx.new_cold_block("strpristine.generic");
     let merge_idx = ctx.new_block("strpristine.merge");
@@ -618,9 +620,10 @@ fn coerce_concat_arg_to_box(ctx: &mut FnCtx<'_>, arg: &Expr, raw_box: &str) -> S
         return raw_box.to_string();
     }
 
+    // The ToString that throws for a Symbol.
     let handle = ctx
         .block()
-        .call(I64, "js_string_coerce", &[(DOUBLE, raw_box)]);
+        .call(I64, "js_template_string_coerce", &[(DOUBLE, raw_box)]);
     crate::expr::nanbox_string_result(ctx.block(), &handle)
 }
 
@@ -651,7 +654,7 @@ fn lower_string_method_dispatch(
             )?;
             let from_i32 = pre_coerce_index(ctx, &arg_group, args, 1, false)?;
             let recv_box = reread_recv(ctx, group, recv);
-            let recv_handle = unbox_str_handle(ctx.block(), &recv_box);
+            let recv_handle = lend_str_handle(ctx.block(), &recv_box);
             let needle_handle = arg_group.reread_emitted(ctx, needle);
             let blk = ctx.block();
             let result_i32 = if let Some(from_i32) = from_i32 {
@@ -686,7 +689,7 @@ fn lower_string_method_dispatch(
                 .unwrap_or_else(|| "2147483647".to_string());
             let recv_box = reread_recv(ctx, group, recv);
             let blk = ctx.block();
-            let recv_handle = unbox_str_handle(blk, &recv_box);
+            let recv_handle = lend_str_handle(blk, &recv_box);
             let runtime_fn = if property == "slice" {
                 "js_string_slice"
             } else {

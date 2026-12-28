@@ -319,7 +319,11 @@ unsafe fn emit_primitive(bits: u64, buf: &mut String) {
                 buf.push_str("null");
             }
         }
-        _ if crate::value::is_short_string_bits(bits) => {
+        _ if crate::value::is_short_tag_bits(bits) => {
+            if crate::value::is_growing_string_bits(bits) {
+                write_growing_string(buf, bits);
+                return;
+            }
             let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
             let len = JSValue::from_bits(bits).short_string_to_buf(&mut scratch);
             emit_short_primitive(&scratch[..len], buf);

@@ -18,6 +18,10 @@
 //! `pub use class_registry::*` glob in `object/mod.rs`). Pure relocation.
 
 pub use super::class_handles::{
+    FetchHandleKindProbeFn, HandleMethodDispatchFn, HandleOwnPropertyNamesDispatchFn,
+    HandlePropertyDispatchFn, HandlePropertySetDispatchFn, HandlePrototypeDispatchFn,
+    HttpClientHandleKindProbeFn, HttpServerHandleKind, HttpServerHandleKindProbeFn,
+    NetSocketHandleProbeFn, StreamHandleKindProbeFn, StreamHandleProbeFn, TlsHandleKindProbeFn,
     fetch_handle_kind_probe, handle_method_dispatch, handle_own_property_names_dispatch,
     handle_property_dispatch, handle_property_set_dispatch, handle_prototype_dispatch,
     handle_receiver_value, http_client_handle_kind_probe, http_server_handle_kind_probe,
@@ -28,11 +32,7 @@ pub use super::class_handles::{
     js_register_net_socket_handle_probe, js_register_stream_handle_kind_probe,
     js_register_stream_handle_probe, js_register_tls_handle_kind_probe, net_socket_handle_probe,
     stream_expando_set, stream_handle_id, stream_handle_kind_probe, stream_handle_probe,
-    tls_handle_kind_probe, FetchHandleKindProbeFn, HandleMethodDispatchFn,
-    HandleOwnPropertyNamesDispatchFn, HandlePropertyDispatchFn, HandlePropertySetDispatchFn,
-    HandlePrototypeDispatchFn, HttpClientHandleKindProbeFn, HttpServerHandleKind,
-    HttpServerHandleKindProbeFn, NetSocketHandleProbeFn, StreamHandleKindProbeFn,
-    StreamHandleProbeFn, TlsHandleKindProbeFn,
+    tls_handle_kind_probe,
 };
 use super::*;
 
@@ -40,11 +40,13 @@ pub(crate) mod borrowed_method;
 mod builtin_alias_construct;
 mod class_meta;
 mod construct;
+pub(crate) use builtin_alias_construct::construct_weak;
+pub(crate) use construct::construct_collection;
 #[cfg(feature = "regex-engine")]
 pub(crate) use construct::construct_two_rooted;
+pub(crate) use construct::{OrdinaryInstanceof, ordinary_compiled_function_has_instance};
 pub(crate) use construct::{construct_rooted_arguments, scan_current_new_target_root_mut};
 pub(crate) use construct::{construct_stream_family, constructor_prototype_bits};
-pub(crate) use construct::{ordinary_compiled_function_has_instance, OrdinaryInstanceof};
 pub(in crate::object) use construct::{
     web_text_construct, web_url_construct, web_webcrypto_construct, web_webfetch_construct,
 };
@@ -56,8 +58,9 @@ pub(crate) use decl_accessors::{
     invoke_instance_getter,
 };
 pub use declarations::{
-    js_register_class_declaration, ClassDeclaration, ClassMemberDecl, CLASS_MEMBER_GETTER,
-    CLASS_MEMBER_METHOD, CLASS_MEMBER_REST, CLASS_MEMBER_SETTER, CLASS_MEMBER_SYNTHETIC_ARGUMENTS,
+    CLASS_MEMBER_GETTER, CLASS_MEMBER_METHOD, CLASS_MEMBER_REST, CLASS_MEMBER_SETTER,
+    CLASS_MEMBER_SYNTHETIC_ARGUMENTS, ClassDeclaration, ClassMemberDecl,
+    js_register_class_declaration,
 };
 mod decl_prototype_birth;
 mod dispatch;
@@ -107,8 +110,15 @@ pub(crate) use state::async_resource_prototype_value;
 pub(crate) use state::class_decl_prototype_object_root_store;
 pub(crate) use state::retire_displaced_decl_prototype;
 pub(crate) use state::stashed_dynamic_parent_value;
+pub use state::{
+    AccessorDecl, CLASS_DYNAMIC_PARENT_VALUE, CLASS_METHOD_BIND_LENGTHS, CLASS_OBJECT_VALUES,
+    CLASS_PARENT_CLOSURES, CLASS_PROTOTYPE_OBJECTS, CLASS_STATIC_ACCESSORS,
+    CLASS_STATIC_METHOD_BIND_LENGTHS, CLASS_STATIC_METHODS, CLASS_STRING_MEMBER_ORDERS,
+    REGISTERED_CLASS_IDS,
+};
 pub(crate) use state::{
-    builtin_parent_ctor_in_chain, class_decl_prototype_object, class_decl_prototype_value,
+    CLASS_OBJECT_EVER, ClassDeclarationValueKind, builtin_parent_ctor_in_chain,
+    class_decl_prototype_object, class_decl_prototype_value,
     class_decl_prototype_value_for_instance_class, class_decl_prototype_value_selected,
     class_declaration_value, class_declaration_value_known, class_declaration_value_store,
     class_declaration_value_store_known, class_delete_own_dynamic_prop,
@@ -128,42 +138,38 @@ pub(crate) use state::{
     creation_realm_object_prototype_bits, decl_prototype_identity_id, global_object_prototype_bits,
     is_bound_native_constructor_closure_value, is_non_constructable_builtin_function_value,
     parent_closure_in_chain, proto_member_has_no_string_key_bytes, template_has_class_objects,
-    throw_non_constructable_builtin_function, ClassDeclarationValueKind, CLASS_OBJECT_EVER,
-};
-pub use state::{
-    AccessorDecl, CLASS_DYNAMIC_PARENT_VALUE, CLASS_METHOD_BIND_LENGTHS, CLASS_OBJECT_VALUES,
-    CLASS_PARENT_CLOSURES, CLASS_PROTOTYPE_OBJECTS, CLASS_STATIC_ACCESSORS, CLASS_STATIC_METHODS,
-    CLASS_STATIC_METHOD_BIND_LENGTHS, CLASS_STRING_MEMBER_ORDERS, REGISTERED_CLASS_IDS,
+    throw_non_constructable_builtin_function,
 };
 
 // ── prototype_objects.rs ────────────────────────────────────────────────────
-pub(crate) use prototype_objects::{
-    class_holder_prototype, class_holder_word, class_holder_word_selected, class_prototype_object,
-    ensure_function_prototype_object, object_proto_chain_symbol_slot, resolve_proto_chain_field,
-    resolve_proto_chain_field_noting_miss, resolve_proto_chain_field_with_receiver,
-    resolve_proto_chain_symbol, synthetic_class_prototype_object, SYNTHETIC_CLASS_ID_BASE,
-};
 pub use prototype_objects::{
-    js_set_function_prototype, js_set_prototype_property, NEXT_SYNTHETIC_CLASS_ID,
+    NEXT_SYNTHETIC_CLASS_ID, js_set_function_prototype, js_set_prototype_property,
+};
+pub(crate) use prototype_objects::{
+    SYNTHETIC_CLASS_ID_BASE, class_holder_prototype, class_holder_word, class_holder_word_selected,
+    class_prototype_object, ensure_function_prototype_object, object_proto_chain_symbol_slot,
+    resolve_proto_chain_field, resolve_proto_chain_field_noting_miss,
+    resolve_proto_chain_field_with_receiver, resolve_proto_chain_symbol,
+    synthetic_class_prototype_object,
 };
 #[cfg(test)]
-pub(crate) use prototype_objects::{test_alloc_synthetic_class_id, SYNTHETIC_CLASS_ID_END};
+pub(crate) use prototype_objects::{SYNTHETIC_CLASS_ID_END, test_alloc_synthetic_class_id};
 
 // ── class_meta.rs ───────────────────────────────────────────────────────────
 #[cfg(test)]
 pub(crate) use class_meta::test_text_encoding_stream_new_with_constructor;
 pub(crate) use class_meta::text_decoder_bool_option;
-pub use class_meta::{
-    class_length_for_id, class_name_for_id, class_ref_inspect_label, class_ref_to_string,
-    class_source_for_id, js_compression_stream_new, js_decompression_stream_new,
-    js_register_class_id, js_register_class_length, js_register_class_name,
-    js_register_class_source, js_register_class_source_static, js_text_decoder_stream_new,
-    js_text_encoder_stream_new, CLASS_LENGTHS, CLASS_NAMES,
-};
 pub(crate) use class_meta::{
-    identify_global_builtin_constructor, report_dispatch_miss,
-    text_encoding_stream_new_with_constructor, CLASS_ID_COMPRESSION_STREAM,
-    CLASS_ID_DECOMPRESSION_STREAM, CLASS_ID_TEXT_DECODER_STREAM, CLASS_ID_TEXT_ENCODER_STREAM,
+    CLASS_ID_COMPRESSION_STREAM, CLASS_ID_DECOMPRESSION_STREAM, CLASS_ID_TEXT_DECODER_STREAM,
+    CLASS_ID_TEXT_ENCODER_STREAM, identify_global_builtin_constructor, report_dispatch_miss,
+    text_encoding_stream_new_with_constructor,
+};
+pub use class_meta::{
+    CLASS_LENGTHS, CLASS_NAMES, class_length_for_id, class_name_for_id, class_ref_inspect_label,
+    class_ref_to_string, class_source_for_id, js_compression_stream_new,
+    js_decompression_stream_new, js_register_class_id, js_register_class_length,
+    js_register_class_name, js_register_class_source, js_register_class_source_static,
+    js_text_decoder_stream_new, js_text_encoder_stream_new,
 };
 // ── prototype_methods.rs ────────────────────────────────────────────────────
 #[cfg(test)]

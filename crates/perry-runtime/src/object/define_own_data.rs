@@ -279,10 +279,10 @@ pub(crate) unsafe fn define_fresh_own_from_shape(
     let key_ptr = match definition_admitted(receiver.get_nanbox_u64(), key.get_nanbox_f64()) {
         Some(Admitted::Fresh(key_ptr)) => key_ptr,
         Some(Admitted::Overflow(key_ptr)) => {
-            return define_fresh_overflow_data(receiver, key_ptr, descriptor)
+            return define_fresh_overflow_data(receiver, key_ptr, descriptor);
         }
         Some(Admitted::Own(pos)) => {
-            return redefine_unchanged_own_data(receiver.get_nanbox_u64(), pos, descriptor)
+            return redefine_unchanged_own_data(receiver.get_nanbox_u64(), pos, descriptor);
         }
         None => return false,
     };

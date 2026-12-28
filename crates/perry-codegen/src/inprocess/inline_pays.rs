@@ -15,9 +15,9 @@
 //! Everything else gets call-site `noinline`, like a site [`prepare`] refuses
 //! for want of a stack map: the call stays a call with its own frame.
 
+use llvm_sys::LLVMLinkage;
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
-use llvm_sys::LLVMLinkage;
 use std::collections::{HashMap, HashSet};
 
 /// Hot instructions of a body (with what is inlined into it) a site copies.

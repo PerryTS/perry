@@ -1,6 +1,6 @@
 //! Reads through an agent's ordinary shape directory: its address, its
 //! property-atom index, and the positional key front of a record.
-use super::{ShapeSlab, PROTO_ID_PER_OBJECT};
+use super::{PROTO_ID_PER_OBJECT, ShapeSlab};
 use crate::array::ArrayHeader;
 use crate::codegen_abi::LayoutWord;
 

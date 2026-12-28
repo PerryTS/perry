@@ -8,18 +8,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use perry_hir::{ModuleKind, PatchedBuiltins, ProtoCensus};
-use perry_parser::reads::{self, digest_of, digest_of_text, Digest, Question};
+use perry_parser::reads::{self, Digest, Question, digest_of, digest_of_text};
 use perry_transform::inline::{
     FunctionCandidate, GrowthStep, MethodCandidate, MethodImport, ProgramGrowth,
 };
 
 use super::super::foreign_native_census;
 use super::super::is_in_compile_package_dir;
+use super::super::module_tdz;
 use super::super::native_files::NativeFiles;
 use super::super::resolve::ResolveScope;
 use super::super::types::CompilationContext;
-use super::assigned_imports::Assigned;
 use super::MAX_CROSS_MODULE_INLINE_PRIOR_MODULES;
+use super::assigned_imports::Assigned;
 use crate::commands::compile::{NativeAddonModule, NativeLibraryManifest};
 
 type Resolved = Option<(PathBuf, ModuleKind)>;
@@ -261,6 +262,17 @@ impl<'a> WalkView<'a> {
             (),
             |ctx, ()| ctx.native_modules.len() <= MAX_CROSS_MODULE_INLINE_PRIOR_MODULES,
             |offers| digest_of(offers),
+        )
+    }
+
+    /// Is `module`, about to finish, known to be outside every import cycle?
+    pub(super) fn is_outside_cycles(&self, path: &Path, module: &perry_hir::Module) -> bool {
+        // The module's own edges are as fixed as the module: collecting it
+        // asked where they lead.
+        self.ask(
+            module_tdz::load_edges(self.ctx, path, module),
+            module_tdz::is_outside_cycles,
+            |outside| digest_of(outside),
         )
     }
 

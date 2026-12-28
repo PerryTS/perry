@@ -4,7 +4,7 @@ use super::*;
 use crate::object::prototype_chain::{
     object_link_class_default_prototype, object_set_user_prototype, object_static_prototype,
 };
-use crate::object::{js_object_alloc, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc};
 
 fn bits(obj: *mut ObjectHeader) -> u64 {
     crate::value::js_nanbox_pointer(obj as i64).to_bits()

@@ -105,7 +105,8 @@ fn a_built_in_parent_is_no_static_super_target() {
          }\n\
          console.log(mk('x').message);\n",
     );
-    assert!(!pf
-        .super_unrelinked
-        .contains_key(&tmpl(&pf, "Tagged").class_id.unwrap()));
+    assert!(
+        !pf.super_unrelinked
+            .contains_key(&tmpl(&pf, "Tagged").class_id.unwrap())
+    );
 }

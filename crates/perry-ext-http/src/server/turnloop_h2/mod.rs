@@ -23,7 +23,7 @@ pub(crate) mod target;
 #[path = "tests.rs"]
 mod tests;
 
-pub(crate) use conn::{connect_client, ClientTls};
+pub(crate) use conn::{ClientTls, connect_client};
 pub(crate) use native_server::listen;
 pub(crate) use stream::{
     destroy_stream, forget_request, h2_begin_stream, h2_finish_body, h2_hold_body, h2_send_body,

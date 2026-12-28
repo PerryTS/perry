@@ -44,8 +44,8 @@ pub(super) fn stmts_any_expr(
 /// A BigInt64/BigUint64 view lowers to a numeric `kind` that the HIR debug
 /// text never spells by name, yet every element read produces a BigInt.
 pub(super) fn module_uses_bigint_typed_array(module: &perry_hir::Module) -> bool {
-    use perry_hir::walker::walk_expr_children;
     use perry_hir::Expr;
+    use perry_hir::walker::walk_expr_children;
     use perry_hir::{TYPED_ARRAY_KIND_BIGINT64, TYPED_ARRAY_KIND_BIGUINT64};
 
     fn uses(expr: &Expr) -> bool {
@@ -56,7 +56,7 @@ pub(super) fn module_uses_bigint_typed_array(module: &perry_hir::Module) -> bool
                     TYPED_ARRAY_KIND_BIGINT64 | TYPED_ARRAY_KIND_BIGUINT64
                 ) =>
             {
-                return true
+                return true;
             }
             Expr::Closure { body, .. } if stmts_any_expr(body, &mut uses) => return true,
             _ => {}
@@ -81,8 +81,8 @@ pub(super) fn module_uses_bigint_typed_array(module: &perry_hir::Module) -> bool
 /// through the namespace object. A `"Math"` string that is no property key
 /// is not a use.
 pub(super) fn module_uses_global_math(module: &perry_hir::Module) -> bool {
-    use perry_hir::walker::walk_expr_children;
     use perry_hir::Expr;
+    use perry_hir::walker::walk_expr_children;
 
     fn is_math_member(name: &str) -> bool {
         matches!(
@@ -132,10 +132,11 @@ pub(super) fn module_uses_global_math(module: &perry_hir::Module) -> bool {
             Expr::PropertyGet {
                 object, property, ..
             } if matches!(object.as_ref(), Expr::GlobalGet(0)) && is_math_member(property) => {
-                return true
+                return true;
             }
-            Expr::IndexGet { index, .. } | Expr::RegionOut { index, .. } if matches!(index.as_ref(), Expr::String(s) if s == "Math") => {
-                return true
+            Expr::IndexGet { index, .. } | Expr::RegionOut { index, .. } if matches!(index.as_ref(), Expr::String(s) if s == "Math") =>
+            {
+                return true;
             }
             Expr::Closure { body, .. } if stmts_any_expr(body, &mut uses) => return true,
             _ => {}
@@ -167,8 +168,8 @@ pub(super) fn module_uses_global_math(module: &perry_hir::Module) -> bool {
 /// than treating every unrelated `on`/`emit` property as a process operation.
 /// Dedicated process intrinsics and explicit imports are handled separately.
 pub(super) fn module_uses_process_object(module: &perry_hir::Module) -> bool {
-    use perry_hir::walker::walk_expr_children;
     use perry_hir::Expr;
+    use perry_hir::walker::walk_expr_children;
 
     fn uses(expr: &Expr) -> bool {
         match expr {
@@ -244,8 +245,8 @@ pub(super) fn process_ref(expr: &perry_hir::Expr) -> bool {
 /// method name their member. `process.getBuiltinModule` by name is
 /// `uses_get_builtin_module`.
 pub(super) fn module_reads_process_by_value(module: &perry_hir::Module) -> bool {
-    use perry_hir::walker::walk_expr_children;
     use perry_hir::Expr;
+    use perry_hir::walker::walk_expr_children;
 
     fn reads(expr: &Expr) -> bool {
         match expr {
@@ -283,15 +284,15 @@ pub(super) fn module_reads_process_by_value(module: &perry_hir::Module) -> bool 
 /// Whether the module reads a member of `process` under a key that is not a
 /// literal: it may read `getBuiltinModule`, and then load any builtin.
 pub(super) fn module_reads_process_by_key(module: &perry_hir::Module) -> bool {
-    use perry_hir::walker::walk_expr_children;
     use perry_hir::Expr;
+    use perry_hir::walker::walk_expr_children;
 
     fn reads(expr: &Expr) -> bool {
         match expr {
             Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. }
                 if process_ref(object) && !matches!(index.as_ref(), Expr::String(_)) =>
             {
-                return true
+                return true;
             }
             Expr::Closure { body, .. } if stmts_any_expr(body, &mut reads) => return true,
             _ => {}
@@ -373,8 +374,8 @@ pub(super) fn module_registers_computed_process_event(module: &perry_hir::Module
 /// so a text count above this number is another use of `performance`. A site
 /// the walk misses, or two sites at one position, only make that count larger.
 pub(super) fn performance_now_calls(module: &perry_hir::Module) -> usize {
-    use perry_hir::walker::walk_expr_children;
     use perry_hir::Expr;
+    use perry_hir::walker::walk_expr_children;
 
     fn visit(expr: &Expr, sites: &mut std::collections::BTreeSet<u32>) {
         if let Expr::Call { callee, args, .. } = expr {
@@ -409,8 +410,8 @@ pub(super) fn performance_now_calls(module: &perry_hir::Module) -> usize {
 /// `node:process`. A local or parameter that happens to be named `report` is
 /// not a use. `process` used as a value is `module_reads_process_by_value`.
 pub(super) fn module_names_process_report(module: &perry_hir::Module) -> bool {
-    use perry_hir::walker::walk_expr_children;
     use perry_hir::Expr;
+    use perry_hir::walker::walk_expr_children;
 
     fn names(expr: &Expr) -> bool {
         match expr {
@@ -450,8 +451,8 @@ pub(super) fn module_names_process_report(module: &perry_hir::Module) -> bool {
 }
 
 pub(super) fn module_uses_webassembly_namespace(module: &perry_hir::Module) -> bool {
-    use perry_hir::walker::walk_expr_children;
     use perry_hir::Expr;
+    use perry_hir::walker::walk_expr_children;
 
     fn is_global_object_value(expr: &Expr) -> bool {
         matches!(expr, Expr::GlobalThisExpr)
@@ -662,8 +663,8 @@ pub(super) fn module_uses_json_format(module: &perry_hir::Module) -> bool {
 /// `x.crypto` / `const { crypto } = x` in a module that also uses the global
 /// object as a value (`x` may be it).
 pub(super) fn module_reads_crypto_of_global_object(module: &perry_hir::Module) -> bool {
-    use perry_hir::walker::walk_expr_children;
     use perry_hir::Expr;
+    use perry_hir::walker::walk_expr_children;
 
     #[derive(Default)]
     struct Seen {

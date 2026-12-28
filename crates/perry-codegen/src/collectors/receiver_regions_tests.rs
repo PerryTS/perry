@@ -407,9 +407,11 @@ fn test_buffer_view(data_slot: &str) -> crate::native_value::BufferViewSlot {
 #[test]
 fn non_moving_buffer_view_uses_descriptor_lookup_and_in_place_degradation() {
     let mut table = ReceiverDescriptorTable::default();
-    assert!(table
-        .materialize_buffer_view(OBJ, test_buffer_view("%data"))
-        .is_none());
+    assert!(
+        table
+            .materialize_buffer_view(OBJ, test_buffer_view("%data"))
+            .is_none()
+    );
     assert!(table.contains_buffer_view(OBJ));
     table.buffer_view_mut(OBJ).unwrap().alias = crate::native_value::AliasState::MayAlias;
     let (view_id, view) = table.buffer_views().next().unwrap();
@@ -430,17 +432,19 @@ fn non_moving_buffer_view_uses_descriptor_lookup_and_in_place_degradation() {
 #[test]
 fn ordinary_loop_descriptor_carries_conditional_array_validation() {
     let mut table = ReceiverDescriptorTable::default();
-    assert!(table
-        .materialize_region_validated_array(
-            OBJ,
-            "%region.box".into(),
-            "%region.handle".into(),
-            "%region.source".into(),
-            ReceiverArrayValidationKind::Numeric,
-            "%region.valid".into(),
-            &[RegionEnder::BackEdgePoll],
-        )
-        .expect("the poll is covered by the refresh recipe"));
+    assert!(
+        table
+            .materialize_region_validated_array(
+                OBJ,
+                "%region.box".into(),
+                "%region.handle".into(),
+                "%region.source".into(),
+                ReceiverArrayValidationKind::Numeric,
+                "%region.valid".into(),
+                &[RegionEnder::BackEdgePoll],
+            )
+            .expect("the poll is covered by the refresh recipe")
+    );
 
     let expected = ReceiverArrayAccess {
         valid_i1: "%region.valid".into(),

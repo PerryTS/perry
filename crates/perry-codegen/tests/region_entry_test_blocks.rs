@@ -3,7 +3,7 @@
 //! `str_addref` block would write the entry branch into the block saved before the tests,
 //! leaving the last block without a terminator (invalid IR), and the addref would never
 //! be released.
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_diagnostics::SourceCache;
 use perry_hir::lower_module;
 use perry_parser::parse_typescript_with_cache;

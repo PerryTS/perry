@@ -32,7 +32,7 @@ mod methods;
 mod namespace_calls;
 mod namespace_lookup;
 pub(crate) use buffer_statics::{
-    buffer_static_call, folded_static as buffer_folded_static, BufferStatic,
+    BufferStatic, buffer_static_call, folded_static as buffer_folded_static,
 };
 pub(crate) use builtin_resolver::{builtin_resolver_result, cjs_default_module_tok};
 mod namespace_members;
@@ -59,8 +59,8 @@ pub(crate) mod effects_for_tests {
 
 pub(crate) use accessor_lookup::{
     annexb_lookup, annexb_lookup_prim, is_realm_accessor, lookup_native_descriptor,
-    lookup_own_native_descriptor, native_getter_call, realm_accessor_call, realm_accessor_recv,
-    realm_accessor_run, realm_getter_on, value_getter_key,
+    lookup_own_native_descriptor, native_getter_call, realm_accessor_call, realm_getter_on,
+    value_getter_key,
 };
 pub use call_effects::dynamic_code::{
     async_hook_may_run, async_resource, interpreted_code_runs, set_dyn_eval,
@@ -70,9 +70,9 @@ pub(crate) use call_effects::dynamic_code::{
     function_ctor_runs_code, indirect_eval, interp_replaced_pair_call,
 };
 pub(crate) use call_effects::host_events::{
-    dynamic_module_raise, host_report_readers, is_worker_constructor, worker_construct,
+    WorkerSite, dynamic_module_raise, host_report_readers, is_worker_constructor, worker_construct,
     worker_filename, worker_host, worker_options, worker_reports, worker_slot_atom,
-    worker_value_on, WorkerSite,
+    worker_value_on,
 };
 pub(crate) use call_effects::results::runtime_global_event;
 use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok, ret_undescribed};
@@ -87,21 +87,21 @@ use call_effects::site_births::{
     object_ctor_result, site_dense_arr, site_index_copy, site_new_array, site_slice_arr, site_tmpl,
     site_view,
 };
-pub use call_effects::unknown::other_unit_accessor;
 use call_effects::unknown::{
-    implicit_args, unknown_method, unknown_method_at, unknown_method_proto, unknown_ns_method,
-    unknown_prim_method, Recv,
+    Recv, implicit_args, unknown_method, unknown_method_at, unknown_method_proto,
+    unknown_ns_method, unknown_prim_method,
 };
 pub(crate) use collections::construct_into;
 pub(crate) use collections::name_fold_own;
-use collections::{array_method, array_method_on, bobj_method, function_method, iterate};
 pub(crate) use collections::{WK_ASYNC_ITERATOR, WK_CONCAT_SPREADABLE, WK_ITERATOR, WK_PREFIX};
+use collections::{array_method, array_method_on, bobj_method, function_method, iterate};
 pub use constructors::{construct_named, new_builtin_ns};
 pub(crate) use constructors::{
     construct_realm, is_search_params_ctor, new_target_collection_adder, realm_global_constructor,
     search_params_own_iterator, super_collection_adder,
 };
 pub(crate) use effects::strkey_set;
+pub(crate) use effects::{DeclaredArm, internal_atom};
 pub(crate) use effects::{
     construct_layout, declared_initializer, declared_member, declared_member_receiver,
     declared_proto_getter, declared_proto_method, declared_receiver_method, declared_static,
@@ -110,10 +110,9 @@ pub(crate) use effects::{
 };
 pub(crate) use effects::{declares_open, getter_load, interpretable, setter_run};
 pub(crate) use effects::{host_construct_birth, run_host_construct};
-pub(crate) use effects::{internal_atom, DeclaredArm};
-pub(crate) use esm_exports::{esm_sync_may_run, SYNC_BUILTIN_ESM_EXPORTS};
+pub(crate) use esm_exports::{SYNC_BUILTIN_ESM_EXPORTS, esm_sync_may_run};
 pub(crate) use intrinsic::brand_this::primitive_this_throws;
-pub(crate) use intrinsic::family::{declared_box, declared_family, native_described, NativeFamily};
+pub(crate) use intrinsic::family::{NativeFamily, declared_box, declared_family, native_described};
 #[cfg(test)]
 pub(crate) use intrinsic::locked_chain::lock_key;
 pub(crate) use intrinsic::locked_chain::{
@@ -128,8 +127,8 @@ use intrinsic::member_native::{
 };
 pub use intrinsic::prototype_calls::intrinsic_proto_own;
 pub(crate) use intrinsic::prototype_calls::{
-    error_to_string, method_on_prim, native_prims, native_prototype_call,
-    object_proto_method_to_object, ARRAY_BOXED_PRIMS,
+    ARRAY_BOXED_PRIMS, error_to_string, method_on_prim, native_prims, native_prototype_call,
+    object_proto_method_to_object,
 };
 use intrinsic::prototype_calls::{opaque_member, undescribed_member};
 pub(crate) use intrinsic::receivers::{
@@ -151,7 +150,7 @@ pub(crate) use methods::{accessor_callable, accessor_receiver, annexb_define, pr
 use namespace_calls::dispatch::error_tok;
 pub(crate) use namespace_calls::dispatch::is_extensible_ops;
 pub use namespace_calls::dispatch::{
-    call_builtin_ns, module_instance_require, MODULE_INSTANCE_REQUIRE,
+    MODULE_INSTANCE_REQUIRE, call_builtin_ns, module_instance_require,
 };
 pub(crate) use namespace_calls::host_calls::ns_is_ordinary;
 use namespace_calls::host_calls::{console_args, host_call, stream_write};
@@ -163,11 +162,11 @@ pub(crate) use namespace_calls::modules::{
 pub(crate) use namespace_calls::statics::PROCESS_EVENTS_WITH_ARGS;
 use namespace_calls::statics::{ns_method, ns_method_inner};
 pub(crate) use namespace_calls::statics::{process_emitter_call, process_listener_registered};
+pub(crate) use namespace_lookup::{
+    NATIVE_ERRORS, TYPED_ARRAYS, builtin_module_tok, node_module_ns, ns_by_name, ns_parent,
+};
 use namespace_lookup::{
     builtin_module_names, builtin_module_names_of, node_module, same_builtin, vm_member,
-};
-pub(crate) use namespace_lookup::{
-    builtin_module_tok, node_module_ns, ns_by_name, ns_parent, NATIVE_ERRORS, TYPED_ARRAYS,
 };
 pub(crate) use namespace_members::natives::{
     constructs_this, declared_present, host_native, host_of, host_written, namespace_native,
@@ -185,27 +184,28 @@ pub(crate) use namespace_members::presence::{
     program_fn_chain_member,
 };
 pub(crate) use namespace_members::realm_accessors::{
-    realm_born_setter, realm_ctor_prototype, realm_getter_load, realm_proto_getter,
+    RealmSetter, realm_born_setter, realm_ctor_prototype, realm_getter_load, realm_proto_getter,
     realm_proto_getter_keys, realm_proto_named, realm_proto_of, realm_proto_setter,
-    realm_proto_setter_keys, realm_proto_value, realm_setter_store, RealmSetter,
+    realm_proto_setter_keys, realm_proto_value, realm_setter_store,
 };
 pub use native_protocol::sentinel_user_global;
+pub use native_protocol::{
+    GlobalAnyRead, WriteValue, canonical_native_proto, cjs_linked, global_any_field,
+    global_any_names, global_any_new, global_def_field, global_field, global_num_field,
+    global_user_key, global_user_method, global_value_written, is_builtin_module,
+    merged_realm_proto, native_accessor_known, native_accessor_written, native_nonplain_written,
+    native_parent_ctor, native_parent_ctor_named, native_parent_keys, native_parent_of,
+    native_parent_summarized, native_parent_value, native_proto, native_writers_why,
+    native_written, native_written_but_program_accessor, native_written_by, note_foreign_holds,
+    note_global_holder, note_global_in_top, note_handed_to_unknown, note_native_accessor,
+    note_native_data_write, note_native_set_write, note_native_write, note_realm_held,
+    program_global_fn, require_parts, runtime_global_call, settle_native_given,
+    summarized_member_call,
+};
 pub(crate) use native_protocol::{anon_tmpl, ee_store, unresolved_namespace};
 pub(crate) use native_protocol::{
     array_methods_writes, census_native_op_writes, census_native_written, typed_metadata_writes,
     write_covered,
-};
-pub use native_protocol::{
-    canonical_native_proto, cjs_linked, global_any_field, global_any_names, global_any_new,
-    global_def_field, global_field, global_num_field, global_user_key, global_user_method,
-    global_value_written, is_builtin_module, merged_realm_proto, native_accessor_known,
-    native_accessor_written, native_nonplain_written, native_parent_ctor, native_parent_ctor_named,
-    native_parent_keys, native_parent_of, native_parent_summarized, native_parent_value,
-    native_proto, native_writers_why, native_written, native_written_but_program_accessor,
-    native_written_by, note_foreign_holds, note_global_holder, note_global_in_top,
-    note_handed_to_unknown, note_native_accessor, note_native_data_write, note_native_set_write,
-    note_native_write, note_realm_held, program_global_fn, require_parts, runtime_global_call,
-    settle_native_given, summarized_member_call, GlobalAnyRead, WriteValue,
 };
 use native_protocol::{native_method, native_skips, opaque_written};
 pub use promise_settle::{adopt, adopt_r, rejecter, resolver};

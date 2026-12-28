@@ -43,7 +43,7 @@ impl<T> ip_name_lookup::HostWithStore<T> for WasiSockets {
                             turnloop::ErrorKind::Cancelled | turnloop::ErrorKind::ResourceLimit
                         ) =>
                     {
-                        return Err(error.into())
+                        return Err(error.into());
                     }
                     Err(_) => return Ok(Err(ErrorCode::NameUnresolvable)),
                 }

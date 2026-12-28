@@ -10,16 +10,16 @@ pub(crate) mod proxy;
 pub(crate) mod tls;
 mod wire;
 
-use crate::agent::{env_proxy, Connection};
+use crate::agent::{Connection, env_proxy};
 use crate::tls_client::TlsOptions;
-use crate::{push_event, ClientRequestHandle, PendingHttpEvent};
+use crate::{ClientRequestHandle, PendingHttpEvent, push_event};
 use perry_ext_net::native_transport::RootedSocket;
 use perry_ffi::turnloop_net as tl;
 use perry_ffi::{Handle, JsValue, TransientRootScope};
 pub(crate) use pool::PoolKey;
 pub(crate) use protocol::dial_host;
 use std::sync::atomic::{AtomicU64, Ordering};
-pub(crate) use wire::{render, HeadOf};
+pub(crate) use wire::{HeadOf, render};
 pub(crate) const SUBSYSTEM: u8 = 6;
 const NO_LOOP_CODE: &str = "ENOTSUP";
 
@@ -351,11 +351,7 @@ pub(crate) fn dispatch(request: Request<'_>) -> Route {
         report_no_loop(request_handle);
         return Route::Refused;
     }
-    if direct {
-        Route::Direct
-    } else {
-        Route::Posted
-    }
+    if direct { Route::Direct } else { Route::Posted }
 }
 
 /// Start an exchange on the loop thread.

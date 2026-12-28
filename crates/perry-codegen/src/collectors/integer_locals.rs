@@ -69,8 +69,8 @@ use super::*;
 /// and the float/BigInt kinds).
 fn typed_array_kind_elem_fits_i32(kind: u8) -> bool {
     use perry_hir::{
-        TYPED_ARRAY_KIND_INT16, TYPED_ARRAY_KIND_INT32, TYPED_ARRAY_KIND_INT8,
-        TYPED_ARRAY_KIND_UINT16, TYPED_ARRAY_KIND_UINT8, TYPED_ARRAY_KIND_UINT8_CLAMPED,
+        TYPED_ARRAY_KIND_INT8, TYPED_ARRAY_KIND_INT16, TYPED_ARRAY_KIND_INT32,
+        TYPED_ARRAY_KIND_UINT8, TYPED_ARRAY_KIND_UINT8_CLAMPED, TYPED_ARRAY_KIND_UINT16,
     };
     matches!(
         kind,
@@ -1070,7 +1070,7 @@ fn exact_range_deps(
     deps: &mut HashSet<u32>,
     recurse: &dyn Fn(&Expr, &mut HashSet<u32>) -> bool,
 ) -> Option<super::exact_i32_range::Range> {
-    use super::exact_i32_range::{exact_range, wrapped_operator_range, Range};
+    use super::exact_i32_range::{Range, exact_range, wrapped_operator_range};
     let found = std::cell::RefCell::new(HashSet::new());
     let range = exact_range(
         e,

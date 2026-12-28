@@ -190,7 +190,7 @@ pub fn app_run(app_handle: i64) {
             });
             host.set_presenter(presenter(restored));
             if restored == WindowState::Maximized {
-                use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWMAXIMIZED};
+                use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWMAXIMIZED, ShowWindow};
                 unsafe {
                     let _ = ShowWindow(hwnd, SW_SHOWMAXIMIZED);
                 }

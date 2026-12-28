@@ -62,37 +62,6 @@ impl Model {
             Cons::RuntimeStore { reason, retained } => {
                 format!("runtimestore {n} {retained} {reason}")
             }
-            Cons::HandOver { reason, ctor, arg } => format!("handover {n} {reason} {ctor} {arg}"),
-            Cons::OwnOnly { f, dst } => format!("ownonly {n} {f} {dst}"),
-            Cons::CallerValue { dst, reason } => format!("callervalue {n} {dst} {reason}"),
-            Cons::StoreOut {
-                f,
-                dst,
-                reach,
-                via,
-                named,
-                key,
-                reason,
-                ..
-            } => format!(
-                "storeout {n} {f} {dst} {reach} {} {} {reason}",
-                via.get()
-                    .map_or("-".to_string(), |v| esc_key(&self.atoms[v as usize])),
-                self.key_name(Key::of_parts(*named, *key))
-            ),
-            Cons::ContractThis {
-                tmpl,
-                reason,
-                statics,
-                this,
-            } => format!(
-                "contractthis {n} {tmpl} {reason} {} {}",
-                *statics as u8, *this as i64
-            ),
-            Cons::OverrideThis { tmpl, key, reason } => format!(
-                "overridethis {n} {tmpl} {} {reason}",
-                self.key_name(Key::Named(*key))
-            ),
             Cons::SameObject {
                 left,
                 right,
@@ -175,10 +144,14 @@ impl Model {
                 )
             }
             Cons::AddsKeys => format!("addskeys {n}"),
-            Cons::Miss { key } => format!("miss {n} {}", self.key_name(*key)),
-            Cons::DefineKey { key, data, reason } => {
+            Cons::DefineKey {
+                key,
+                data,
+                reason,
+                en,
+            } => {
                 format!(
-                    "definekey {n} {} {} {reason}",
+                    "definekey {n} {} {} {reason} {en}",
                     self.key_name(Key::Named(*key)),
                     *data as u8
                 )
@@ -363,7 +336,8 @@ impl Model {
                 o,
                 reason,
                 accessor,
-            } => format!("definekeyed {n} {o} {reason} {}", *accessor as u8),
+                en,
+            } => format!("definekeyed {n} {o} {reason} {} {en}", *accessor as u8),
             Cons::DeleteKeyed {
                 o,
                 reason,
@@ -387,8 +361,17 @@ impl Model {
             Cons::DefineAnyKey { .. } => {
                 let d = self.define_any(c).expect("a computed define");
                 format!(
-                    "defineanykey {n} {} {} {} {} {} {} {} {} {}",
-                    d.o, d.key, d.value, d.get, d.set, d.site, d.reason, d.accessor as u8, d.desc
+                    "defineanykey {n} {} {} {} {} {} {} {} {} {} {}",
+                    d.o,
+                    d.key,
+                    d.value,
+                    d.get,
+                    d.set,
+                    d.site,
+                    d.reason,
+                    d.accessor as u8,
+                    d.desc,
+                    d.en
                 )
             }
             Cons::AccessorKeyed { holder, f, setter } => {
@@ -396,8 +379,6 @@ impl Model {
             }
             Cons::ThisTo { origin } => format!("thisto {n} {origin}"),
             Cons::CallArgs { call } => format!("callargs {n} {call}"),
-            Cons::RetInto { call, run } => format!("retinto {n} {call} {run}"),
-            Cons::ArgInto { call, run, i } => format!("arginto {n} {call} {run} {i}"),
             Cons::Spread { into, site } => format!("spread {n} {into} {site}"),
             Cons::JsonCopy { dst, site, arr, at } => {
                 format!("jsoncopy {n} {dst} {site} {arr} {at}")
@@ -409,7 +390,6 @@ impl Model {
             Cons::OwnProtoKey { obj, val, this } => format!("ownprotokey {n} {obj} {val} {this}"),
             Cons::ThisInst { call, ft } => format!("thisinst {n} {call} {ft}"),
             Cons::NativeThis { call, f } => format!("nativethis {n} {call} {f}"),
-            Cons::WalkLive => format!("walklive {n}"),
             Cons::BuiltinCallee => format!("builtincallee {n}"),
             Cons::ProxyCallee { p } => format!("proxycallee {n} {p}"),
             Cons::HolderStep { key, pass, stop } => {

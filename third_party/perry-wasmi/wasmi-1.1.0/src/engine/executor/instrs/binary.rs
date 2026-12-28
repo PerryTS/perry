@@ -1,8 +1,8 @@
 use super::{Executor, UntypedValueExt};
 use crate::{
+    Error, TrapCode,
     core::wasm,
     ir::{Const16, ShiftAmount, Sign, Slot},
-    Error, TrapCode,
 };
 use core::num::{NonZeroI32, NonZeroI64, NonZeroU32, NonZeroU64};
 

@@ -9,7 +9,7 @@ use super::dispatch::{
     self, boolean, integral_arg, is_undefined, number_i128, ok_or_throw, raw_arg, string,
     to_integer_if_integral,
 };
-use super::{alloc_temporal_cell, temporal_value_ref, TemporalValue};
+use super::{TemporalValue, alloc_temporal_cell, temporal_value_ref};
 use crate::value::JSValue;
 use temporal_rs::Duration;
 

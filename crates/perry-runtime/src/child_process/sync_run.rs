@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use crate::value::JSValue;
 
 use super::{
-    cp_decode_status, cp_get_field, cp_io_error_code, cp_object_ptr, cp_read_kill_signal,
-    cp_read_stdio, cp_stdio_slots, cp_value_to_bytes, CpExit, CpStdio, CP_SIGTERM,
+    CP_SIGTERM, CpExit, CpStdio, cp_decode_status, cp_get_field, cp_io_error_code, cp_object_ptr,
+    cp_read_kill_signal, cp_read_stdio, cp_stdio_slots, cp_value_to_bytes,
 };
 
 const CP_DEFAULT_MAX_BUFFER: usize = 1024 * 1024;
@@ -73,11 +73,7 @@ fn cp_read_option_number(opts_val: f64, key: &[u8]) -> Option<f64> {
         return None;
     }
     let n = js_value.to_number();
-    if n.is_finite() {
-        Some(n)
-    } else {
-        None
-    }
+    if n.is_finite() { Some(n) } else { None }
 }
 
 fn cp_is_input_byte_value(value: f64) -> bool {

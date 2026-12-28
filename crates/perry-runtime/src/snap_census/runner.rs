@@ -190,11 +190,7 @@ fn gkey_loc(key: &[u8]) -> u64 {
         h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
     }
     let id = (h >> 2) | 0xC000_0000_0000_0000;
-    if id == TOMBSTONE {
-        id - 1
-    } else {
-        id
-    }
+    if id == TOMBSTONE { id - 1 } else { id }
 }
 
 /// Open-addressing set of nonzero words.
@@ -1635,11 +1631,7 @@ fn tls_image_row(st: &mut State) {
 }
 
 pub(super) fn walk_origin_now() -> u8 {
-    if on() {
-        state().walk_origin
-    } else {
-        0
-    }
+    if on() { state().walk_origin } else { 0 }
 }
 
 fn init_enter_with(addr: usize, forced: Option<Reach>) {
@@ -3129,7 +3121,7 @@ fn note_loc(st: &mut State, top: usize, word: usize, w: u64, write: bool, pc: us
             } else {
                 None
             };
-            if let Some((rule, (cause, cause_pc))) = hit.filter(|h| h.1 .0 != top as u32) {
+            if let Some((rule, (cause, cause_pc))) = hit.filter(|h| h.1.0 != top as u32) {
                 st.inits[top].conflict = Some(Conflict {
                     rule,
                     word,
@@ -4289,8 +4281,16 @@ fn write_report(st: &mut State) {
     let _ = writeln!(
         f,
         "#repw\trule={}\twords={}\twrites={}\towned={}\treads={}\tr2={}\tr3={}\tserial={}\tkeyname={}\tsymid={}",
-        st.r1 as u8, st.repw.len, st.repw_writes, st.repw_owned, st.repw_reads, st.r2 as u8, st.r3 as u8,
-        st.serial as u8, st.keyname as u8, st.symid as u8
+        st.r1 as u8,
+        st.repw.len,
+        st.repw_writes,
+        st.repw_owned,
+        st.repw_reads,
+        st.r2 as u8,
+        st.r3 as u8,
+        st.serial as u8,
+        st.keyname as u8,
+        st.symid as u8
     );
     for (id, i) in st
         .inits
@@ -5599,6 +5599,7 @@ pub(super) fn style_bit(bit: bool, tty: bool, depth: u8) {
 
 /// The text of a string value (heap or inline), or None.
 fn string_text(bits: u64) -> Option<String> {
+    let bits = crate::value::flat_string_bits(bits);
     let v = crate::value::JSValue::from_bits(bits);
     if v.is_short_string() {
         let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];

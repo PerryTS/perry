@@ -40,6 +40,14 @@ pub(crate) fn number_method_receiver(value: f64) -> f64 {
     if jv.is_number() {
         return value;
     }
+    match crate::object_value_doors::object_door!(NUMBER_RECEIVER, number_object_receiver) {
+        Some(unbox) => unbox(value),
+        None => value,
+    }
+}
+
+/// [`number_method_receiver`] of a value that is not a plain number.
+pub(crate) fn number_object_receiver(value: f64) -> f64 {
     if let Some((class_id, payload)) = crate::builtins::boxed_primitive_payload(value) {
         // 0xFFFF_00D0 == CLASS_ID_BOXED_NUMBER (see formatting::boxed_primitives).
         if class_id == 0xFFFF_00D0 {
@@ -898,11 +906,7 @@ fn exact_fraction_digits(x: f64) -> usize {
     // Normalize `m` to odd: each trailing zero bit is a factor of two that
     // belongs in the exponent. This is what makes `6.0` cost 0 rather than 50.
     let e = e + m.trailing_zeros() as i32;
-    if e >= 0 {
-        0
-    } else {
-        (-e) as usize
-    }
+    if e >= 0 { 0 } else { (-e) as usize }
 }
 
 fn spec_to_fixed(value: f64, dp: usize) -> String {

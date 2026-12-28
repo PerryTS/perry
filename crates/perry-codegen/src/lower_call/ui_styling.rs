@@ -14,7 +14,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, unbox_to_i64, FnCtx};
+use crate::expr::{FnCtx, lower_expr, unbox_to_i64};
 use crate::types::{DOUBLE, I1, I32, I64, VOID};
 
 // `extract_options_fields` and `get_raw_string_ptr` stay in

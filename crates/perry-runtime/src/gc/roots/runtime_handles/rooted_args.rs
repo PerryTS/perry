@@ -157,10 +157,12 @@ impl<'scope> RootedArgs<'scope> {
                 _scope: PhantomData,
             };
         };
-        debug_assert!(handles
-            .iter()
-            .enumerate()
-            .all(|(i, h)| h.index == first.index + i));
+        debug_assert!(
+            handles
+                .iter()
+                .enumerate()
+                .all(|(i, h)| h.index == first.index + i)
+        );
         Self {
             first: first.index,
             len: handles.len(),

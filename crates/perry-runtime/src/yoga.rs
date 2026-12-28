@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use taffy::compute_leaf_layout;
-use taffy::prelude::{auto, length, percent, FromLength, FromPercent, TaffyAuto};
+use taffy::prelude::{FromLength, FromPercent, TaffyAuto, auto, length, percent};
 use taffy::{
     AlignContent, AlignItems, AvailableSpace, Display, FlexDirection, FlexWrap, JustifyContent,
     Layout, LengthPercentage, LengthPercentageAuto, NodeId, Overflow, Point, Position, Rect, Size,
@@ -737,7 +737,7 @@ fn measure_leaf(
             return Size {
                 width: known_dims.width.unwrap_or(0.0),
                 height: known_dims.height.unwrap_or(0.0),
-            }
+            };
         }
     };
 
@@ -808,11 +808,7 @@ fn read_obj_number(root: u32, name: &[u8]) -> Option<f32> {
     }
     let obj = (bits & POINTER_MASK) as *const crate::object::ObjectHeader;
     let v = crate::object::js_object_get_field_by_name_f64(obj, key);
-    if v.is_finite() {
-        Some(v as f32)
-    } else {
-        None
-    }
+    if v.is_finite() { Some(v as f32) } else { None }
 }
 
 fn store_layout(m: &mut HashMap<u32, YogaNode>, taffy: &TaffyTree<u32>, handle: u32) {

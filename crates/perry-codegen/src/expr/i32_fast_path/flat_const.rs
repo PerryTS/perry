@@ -9,7 +9,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::super::{lower_expr, FlatConstInfo, FnCtx};
+use super::super::{FlatConstInfo, FnCtx, lower_expr};
 use super::{can_lower_expr_as_i32, lower_expr_as_i32};
 use crate::types::{DOUBLE, I1, I32};
 

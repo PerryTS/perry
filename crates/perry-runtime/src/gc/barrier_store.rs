@@ -288,7 +288,7 @@ macro_rules! validated_parent_hit_test {
             }
             return;
         }
-        let child_addr = (child & POINTER_MASK) as usize;
+        let child_addr = crate::value::heap_ref_addr(child);
         if child_addr == 0
             || parent_user == 0
             || !super::barrier::incremental_mark_barrier_globally_idle()

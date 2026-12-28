@@ -1,8 +1,8 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
-use crate::filesystem::sys;
-use crate::filesystem::File;
-use crate::p2::bindings::filesystem::types;
 use crate::TrappableError;
+use crate::filesystem::File;
+use crate::filesystem::sys;
+use crate::p2::bindings::filesystem::types;
 use bytes::{Bytes, BytesMut};
 use perry_component_io::BlockingRequest;
 use std::io;

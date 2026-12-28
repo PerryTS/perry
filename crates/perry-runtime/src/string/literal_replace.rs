@@ -1,6 +1,7 @@
 //! String-pattern replacement without the RegExp engine. Matching and template
 //! offsets use UTF-16 units, including the interior of an astral character.
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
+use crate::object_value_doors::object_door;
 use crate::string::StringHeader;
 use crate::value::{js_nanbox_pointer, js_nanbox_string};
 
@@ -8,16 +9,23 @@ pub(crate) fn text<'a>(
     scope: &'a RuntimeHandleScope,
     value: &RuntimeHandle<'_>,
 ) -> RuntimeHandle<'a> {
-    let primitive = if crate::proxy::reflect_value_is_object(value.get_nanbox_f64()) {
-        scope.root_nanbox_f64(to_primitive(value, true))
-    } else {
-        scope.root_nanbox_f64(value.get_nanbox_f64())
+    let primitive = match object_door!(TEXT_PRIMITIVE, text_primitive) {
+        Some(convert) => convert(value),
+        None => value.get_nanbox_f64(),
     };
+    let primitive = scope.root_nanbox_f64(primitive);
     if unsafe { crate::symbol::js_is_symbol(primitive.get_nanbox_f64()) } != 0 {
         crate::collection_iter::throw_type_error("Cannot convert a Symbol value to a string");
     }
     let string = crate::value::js_jsvalue_to_string_coerce(primitive.get_nanbox_f64());
     scope.root_string_ptr(string)
+}
+pub(crate) fn text_primitive(value: &RuntimeHandle<'_>) -> f64 {
+    if crate::proxy::reflect_value_is_object(value.get_nanbox_f64()) {
+        to_primitive(value, true)
+    } else {
+        value.get_nanbox_f64()
+    }
 }
 fn get(value: &RuntimeHandle<'_>, name: &[u8]) -> f64 {
     let key = super::canonical_key(name);
@@ -221,6 +229,9 @@ pub(crate) fn call(method: &RuntimeHandle<'_>, this: f64, arguments: &[f64]) -> 
         }
     }
 }
+fn is_function(value: &RuntimeHandle<'_>) -> bool {
+    object_door!(IS_CALLABLE, callable).is_some_and(|test| test(value))
+}
 pub(crate) fn replace(all: bool, receiver: f64, search: f64, replacement: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let receiver = scope.root_nanbox_f64(receiver);
@@ -228,8 +239,8 @@ pub(crate) fn replace(all: bool, receiver: f64, search: f64, replacement: f64) -
     let replacement = scope.root_nanbox_f64(replacement);
     let input = text(&scope, &receiver);
     let needle = text(&scope, &search);
-    let functional = callable(&replacement);
-    let template = if functional {
+    let functional = object_door!(CALL_FUNCTION, call).filter(|_| is_function(&replacement));
+    let template = if functional.is_some() {
         None
     } else {
         Some(units(&text(&scope, &replacement)))
@@ -252,7 +263,7 @@ pub(crate) fn replace(all: bool, receiver: f64, search: f64, replacement: f64) -
                 position,
                 needle_units.len(),
             );
-        } else {
+        } else if let Some(call) = functional {
             let result = call(
                 &replacement,
                 f64::from_bits(crate::value::TAG_UNDEFINED),

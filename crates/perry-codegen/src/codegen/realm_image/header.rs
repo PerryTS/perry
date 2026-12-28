@@ -10,9 +10,9 @@
 //! constructability) are read from the word itself, so the check also
 //! rejects any bit outside the derivation's vocabulary.
 use perry_abi::realm_header::{
-    array_reserved, closure_reserved, members_need_descriptors, object_class_id, object_reserved,
     ArrayElements, ClosureBirth, Integrity, MemberAttrs, ObjectBirth, ObjectExotic, ObjectLayout,
-    PrototypeMark,
+    PrototypeMark, array_reserved, closure_reserved, members_need_descriptors, object_class_id,
+    object_reserved,
 };
 use perry_hir::realm_manifest::{RealmDeclaration, RealmHeaderFacts, RealmValue};
 

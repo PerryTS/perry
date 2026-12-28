@@ -9,11 +9,11 @@ use perry_hir::Expr;
 
 use crate::nanbox::double_literal;
 use crate::rooting::{
-    any_operand_may_collect, with_rooted_accumulator, with_rooted_group, Arg, Repr,
+    Arg, Repr, any_operand_may_collect, with_rooted_accumulator, with_rooted_group,
 };
 use crate::types::{DOUBLE, I32, I64, PTR};
 
-use super::{emit_root_nanbox_store_for_expr, lower_expr, nanbox_pointer_inline, FnCtx};
+use super::{FnCtx, emit_root_nanbox_store_for_expr, lower_expr, nanbox_pointer_inline};
 
 /// Initialize a class evaluation's lexical self-binding `owner` with the
 /// evaluated class value `class_box`. `evaluation` is the `ClassExprFresh`

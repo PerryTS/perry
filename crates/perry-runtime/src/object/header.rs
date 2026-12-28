@@ -11,7 +11,7 @@
 #![allow(dead_code)]
 
 use super::{ObjectHeader, ObjectMeta};
-use crate::gc::{GcHeader, GC_HEADER_SIZE, GC_TYPE_OBJECT};
+use crate::gc::{GC_HEADER_SIZE, GC_TYPE_OBJECT, GcHeader};
 
 /// The `obj_type` byte of an ordinary object's `GcHeader` (the byte at `obj - 8`).
 ///

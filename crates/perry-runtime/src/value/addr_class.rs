@@ -36,7 +36,7 @@
 //! [`HANDLE_BAND_MAX`]; perry-stdlib re-exports these constants and its unit
 //! tests assert the containment.
 
-use crate::gc::{GcHeader, GC_HEADER_SIZE};
+use crate::gc::{GC_HEADER_SIZE, GcHeader};
 
 /// Exclusive upper bound of the small-handle id space. Payloads below this are
 /// registry handles (or null/garbage), never dereferenceable heap pointers.

@@ -1,17 +1,4 @@
-//! DECISIONS 212 (PTH, 2026-10-27): a published method that leaves its
-//! unit as a value runs on receivers its unit never saw. `C.get` is published
-//! with its class, then leaves through an object no contract describes
-//! (`C.box()`'s instance); `main` calls it with `{ pad: 0, raw: "s" }` as `this`.
-//! The site `this.raw` is not T0 on `C` alone: whole program sees the literal
-//! too (`s`, as node).
-//!
-//! Two halves. A reader that holds a published method as a value (a
-//! result, a field, an array element, the prototype's key) admits the
-//! method's class's instances as receivers and publishes them, and reports
-//! any other receiver (`Gen::stand_in_fn_of`, as a call on the class's
-//! stand-in, DECISIONS 107/85). The owner lets a contract function that
-//! leaves through no contract (DECISIONS 203) be called with any receiver
-//! and any arguments (`Model::escape`).
+//! A method passed as a value can run with a receiver from a different module.
 
 use super::*;
 use perry_hir::Module;
@@ -45,34 +32,8 @@ fn read_site<'a>(pf: &'a ProgramFacts, key: &str) -> &'a crate::SiteFacts {
         .unwrap_or_else(|| panic!("a.ts .{key} in\n{}", pf.dump_text()))
 }
 
-fn rank(v: &crate::Verdict) -> u8 {
-    match v {
-        crate::Verdict::T0Mono
-        | crate::Verdict::T0Set
-        | crate::Verdict::OwnLength
-        | crate::Verdict::NativeMember
-        | crate::Verdict::Dead
-        | crate::Verdict::Throws
-        | crate::Verdict::OwnDataOrAbsent
-        | crate::Verdict::IntrinsicCall
-        | crate::Verdict::NsExport
-        | crate::Verdict::AccessorGet
-        | crate::Verdict::AccessorSet
-        | crate::Verdict::KnownObjectStore
-        | crate::Verdict::PerKind
-        | crate::Verdict::ProxyTrap
-        | crate::Verdict::HostMember { .. }
-        | crate::Verdict::HostGet { .. }
-        | crate::Verdict::HostSet { .. } => 2,
-        crate::Verdict::E0 => 1,
-        crate::Verdict::AddsKey => 0,
-        crate::Verdict::No(_) => 0,
-    }
-}
-
-/// Whole program sees the other receiver: another unit's literal is among
-/// the read's receivers (or the read is unproven), so no T0 claim on `C`
-/// alone. Both receivers hold `raw` as own data, so the read may be decided
+/// A second receiver must prevent a monomorphic claim on the class alone.
+/// Both receivers hold `raw` as own data, so the read may be decided
 /// over the two of them (OwnDataOrAbsent) or behind the entry guard (E0).
 fn whole_sees_other(sw: &crate::SiteFacts, w: &ProgramFacts) {
     assert!(
@@ -92,28 +53,9 @@ fn whole_sees_other(sw: &crate::SiteFacts, w: &ProgramFacts) {
     );
 }
 
-/// Per unit claims what whole program claims of the read `this.<key>` in
-/// `a.ts`: never more (the owner's rule), and not less (the receivers the
-/// units publish keep it): both prove it behind the entry guard only,
-/// since a receiver of another layout reaches it.
-fn same_claim(mods: &[(&str, &str)], key: &str) {
-    let h = hirs(mods);
-    let (u, w) = (run(&h, true), run(&h, false));
-    let (su, sw) = (read_site(&u, key), read_site(&w, key));
-    whole_sees_other(sw, &w);
-    assert!(
-        rank(&su.verdict) <= rank(&sw.verdict),
-        "per unit stronger: {:?} vs whole {:?}\nper unit:\n{}",
-        su.verdict,
-        sw.verdict,
-        u.dump_text()
-    );
-    assert_eq!(
-        su.verdict,
-        sw.verdict,
-        "per unit as whole program:\n{}",
-        u.dump_text()
-    );
+fn check_receivers(mods: &[(&str, &str)], key: &str) {
+    let pf = run(&hirs(mods));
+    whole_sees_other(read_site(&pf, key), &pf);
 }
 
 const CLASS: &str = "export class C {\n    raw: any;\n    constructor() { this.raw = 1; }\n    get() { return this.raw; }\n";
@@ -126,17 +68,21 @@ fn class_with(statics: &str) -> String {
 #[test]
 fn a_method_returned_inside_an_undescribed_object_runs_on_any_receiver() {
     // The MBW2 program: Box's instance is described by no contract.
-    let a = class_with("    static box() { function Box(this: any) { this.get = C.prototype.get; } return new (Box as any)(); }\n");
+    let a = class_with(
+        "    static box() { function Box(this: any) { this.get = C.prototype.get; } return new (Box as any)(); }\n",
+    );
     let m =
         format!("{MAIN}const g = C.box().get;\nconsole.log(g.call({{ pad: 0, raw: \"s\" }}));\n");
-    same_claim(&[("a", &a), ("main", &m)], "raw");
+    check_receivers(&[("a", &a), ("main", &m)], "raw");
 }
 
 #[test]
 fn a_method_stored_into_the_callers_object_runs_on_its_receivers() {
     let a = class_with("    static put(o: any) { o.get = C.prototype.get; }\n");
-    let m = format!("{MAIN}const o: any = {{}};\nC.put(o);\nconsole.log(o.get.call({{ pad: 0, raw: \"s\" }}));\n");
-    same_claim(&[("a", &a), ("main", &m)], "raw");
+    let m = format!(
+        "{MAIN}const o: any = {{}};\nC.put(o);\nconsole.log(o.get.call({{ pad: 0, raw: \"s\" }}));\n"
+    );
+    check_receivers(&[("a", &a), ("main", &m)], "raw");
 }
 
 #[test]
@@ -145,7 +91,7 @@ fn a_method_returned_in_an_array_runs_on_its_receivers() {
     let m = format!(
         "{MAIN}const g: any = C.arr()[0];\nconsole.log(g.call({{ pad: 0, raw: \"s\" }}));\n"
     );
-    same_claim(&[("a", &a), ("main", &m)], "raw");
+    check_receivers(&[("a", &a), ("main", &m)], "raw");
 }
 
 #[test]
@@ -154,7 +100,7 @@ fn a_method_read_off_the_prototype_runs_on_its_receivers() {
     let m = format!(
         "{MAIN}const g: any = C.prototype.get;\nconsole.log(g.call({{ pad: 0, raw: \"s\" }}));\n"
     );
-    same_claim(&[("a", &a), ("main", &m)], "raw");
+    check_receivers(&[("a", &a), ("main", &m)], "raw");
 }
 
 #[test]
@@ -162,7 +108,7 @@ fn a_method_read_off_an_instance_runs_on_its_receivers() {
     let a = class_with("");
     let m =
         format!("{MAIN}const g: any = c.get;\nconsole.log(g.call({{ pad: 0, raw: \"s\" }}));\n");
-    same_claim(&[("a", &a), ("main", &m)], "raw");
+    check_receivers(&[("a", &a), ("main", &m)], "raw");
 }
 
 #[test]
@@ -172,14 +118,14 @@ fn a_method_in_a_published_literal_runs_on_its_receivers() {
         class_with("")
     );
     let m = "import { C, box } from \"./a\";\nconst c = new C();\nconsole.log(c.get());\nconsole.log(box.get.call({ pad: 0, raw: \"s\" }));\n";
-    same_claim(&[("a", &a), ("main", m)], "raw");
+    check_receivers(&[("a", &a), ("main", m)], "raw");
 }
 
 #[test]
 fn a_method_in_an_instance_field_runs_on_any_receiver() {
     let a = "export class C {\n    raw: any; fn: any;\n    constructor() { this.raw = 1; this.fn = C.prototype.get; }\n    get() { return this.raw; }\n}\n";
     let m = format!("{MAIN}console.log(c.fn.call({{ pad: 0, raw: \"s\" }}));\n");
-    same_claim(&[("a", a), ("main", &m)], "raw");
+    check_receivers(&[("a", a), ("main", &m)], "raw");
 }
 
 #[test]
@@ -191,7 +137,7 @@ fn a_method_passed_to_another_units_function_runs_on_its_receivers() {
     );
     let b = "export function run(g: any) { return g.call({ pad: 0, raw: \"s\" }); }\n";
     let m = format!("{MAIN}console.log(C.go());\n");
-    same_claim(&[("b", b), ("a", &a), ("main", &m)], "raw");
+    check_receivers(&[("b", b), ("a", &a), ("main", &m)], "raw");
 }
 
 #[test]
@@ -204,7 +150,7 @@ fn a_method_stored_on_a_returned_map_runs_on_any_receiver() {
     let m = format!(
         "{MAIN}const g: any = C.box().g;\nconsole.log(g.call({{ pad: 0, raw: \"s\" }}));\n"
     );
-    same_claim(&[("a", &a), ("main", &m)], "raw");
+    check_receivers(&[("a", &a), ("main", &m)], "raw");
 }
 
 #[test]
@@ -217,22 +163,7 @@ fn a_method_stored_on_a_returned_function_runs_on_any_receiver() {
     let m = format!(
         "{MAIN}const g: any = C.box().g;\nconsole.log(g.call({{ pad: 0, raw: \"s\" }}));\n"
     );
-    same_claim(&[("a", &a), ("main", &m)], "raw");
-}
-
-/// Per unit never claims more than whole program of `this.<key>` in `a.ts`.
-fn never_stronger(mods: &[(&str, &str)], key: &str) {
-    let h = hirs(mods);
-    let (u, w) = (run(&h, true), run(&h, false));
-    let (su, sw) = (read_site(&u, key), read_site(&w, key));
-    whole_sees_other(sw, &w);
-    assert!(
-        rank(&su.verdict) <= rank(&sw.verdict),
-        "per unit stronger: {:?} vs whole {:?}\nper unit:\n{}",
-        su.verdict,
-        sw.verdict,
-        u.dump_text()
-    );
+    check_receivers(&[("a", &a), ("main", &m)], "raw");
 }
 
 #[test]
@@ -242,7 +173,7 @@ fn a_method_under_a_computed_key_of_a_published_literal_runs_on_any_receiver() {
         class_with("")
     );
     let m = "import { C, box } from \"./a\";\nconst c = new C();\nconsole.log(c.get());\nconst kk = [\"g\"][0];\nconsole.log(box[kk].call({ pad: 0, raw: \"s\" }));\n";
-    never_stronger(&[("a", &a), ("main", m)], "raw");
+    check_receivers(&[("a", &a), ("main", m)], "raw");
 }
 
 #[test]
@@ -252,17 +183,11 @@ fn a_method_in_a_published_literal_the_census_broke_runs_on_any_receiver() {
         class_with("")
     );
     let m = "import { C, box } from \"./a\";\nconst c = new C();\nconsole.log(c.get());\ndelete box.n;\nconsole.log(box.get.call({ pad: 0, raw: \"s\" }));\n";
-    same_claim(&[("a", &a), ("main", m)], "raw");
+    check_receivers(&[("a", &a), ("main", m)], "raw");
 }
 
-fn run(h: &[(String, Module)], unit: bool) -> ProgramFacts {
+fn run(h: &[(String, Module)]) -> ProgramFacts {
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
-    match unit {
-        true => crate::compute(&list, &cfg),
-        false => crate::compute(&list, &cfg),
-    }
+    let cfg = FactsConfig::default();
+    crate::compute(&list, &cfg)
 }

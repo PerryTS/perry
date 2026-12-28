@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2::{define_class, msg_send, ClassType};
+use objc2::{ClassType, define_class, msg_send};
 use objc2_ui_kit::UIResponder;
 
 use perry_ui_apple::app;

@@ -1,7 +1,7 @@
 //! The birth of an array from a spread reads its operands after the collection
 //! that its own allocation runs.
 use super::*;
-use crate::array::{js_array_alloc, js_array_push_f64, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_alloc, js_array_push_f64};
 
 fn words(array: *const ArrayHeader) -> Vec<u64> {
     unsafe {

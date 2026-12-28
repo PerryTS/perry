@@ -19,6 +19,7 @@ impl Model {
                 o,
                 reason,
                 accessor,
+                en,
             } => {
                 for k in self.keyed_names(n, o, 0) {
                     let dk = k.unwrap_or_else(|| self.atom(crate::STAR_KEY));
@@ -30,6 +31,7 @@ impl Model {
                                 key,
                                 data: !accessor,
                                 reason,
+                                en,
                             },
                         ),
                         None => self.cons(
@@ -50,7 +52,7 @@ impl Model {
             Cons::MapKeyed { t, node, get } => self.map_keyed(n, t, node, get),
             Cons::DeleteEnum { reason } => {
                 for &t in toks {
-                    if t != TOP && builtins::global_object(self, t) && !self.unit_mode {
+                    if t != TOP && builtins::global_object(self, t) {
                         self.delete_global_enum(t, reason);
                     } else {
                         self.mark_hard(t, Hard::E7Delete, reason);

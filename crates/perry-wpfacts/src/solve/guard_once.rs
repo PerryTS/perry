@@ -18,8 +18,7 @@
 //! unchanged node takes it.
 //!
 //! Both hold only of values whose verdict is fixed when their token is
-//! made (`Model::guard_plain`). A marker admits a test only while no value
-//! is beside it and leaves a wake per guard (DECISIONS 74, 75); a
+//! made (Model::guard_plain). A
 //! native-born value, a Proxy and a builtin prototype taken as a value are
 //! applied per guard before the test (`Model::apply_tokens`). A set that
 //! holds one is replayed for every guard, as without the rule.
@@ -31,17 +30,16 @@
 //! has one verdict per test, and the one token that admitted stands for
 //! all of it. Each guard is applied, in its place in the list, to the
 //! values that are not plain and to that witness: they admit the test
-//! exactly when the whole delta does, a marker finds the same answer
-//! beside it (its wake is left when nothing admits), and what a guard does
-//! per native-born value, Proxy or builtin prototype it does as before.
+//! exactly when the whole delta does, and each guard runs
+//! on each native-born value, Proxy or builtin prototype as before.
 //! The pop costs guards + tokens, not their product.
 //!
 //! Cost only: every set, edge, reach mask and wake is the same with and
 //! without the rule (`tests::guard_once`).
 use super::*;
 use crate::delta::Delta;
-use crate::model::guard::{Admit, GuardOnceSabotage};
 use crate::model::GuardSeen;
+use crate::model::guard::{Admit, GuardOnceSabotage};
 
 /// How a pop treats the entries of its node.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -108,13 +106,8 @@ impl Model {
 
     /// Token `t` admits `test` (`ctor`: `guard_ctor` of the test).
     pub(crate) fn guard_admits(&self, test: u8, ctor: Option<Tok>, t: Tok) -> bool {
-        // A marker beside its values is no value (DECISIONS 74): the test
-        // waits for them, and fires if the marker leaves (75). A marker
-        // with none beside it holds anything.
         t == TOP
-            || if self.is_marker(t) {
-                !self.beside_values(t)
-            } else if let Some(c) = ctor {
+            || if let Some(c) = ctor {
                 t != c
             } else if test == guard::NOT_CALLABLE {
                 !crate::builtins::surely_callable(self, t)
@@ -153,7 +146,7 @@ impl Model {
     }
 
     /// Every token of `toks` reaches a guard's test as itself, with a
-    /// verdict fixed when the token was made: none is a marker, a
+    /// verdict fixed at creation. This excludes every
     /// native-born value, a Proxy or a builtin prototype taken as a value
     /// (`Model::apply_tokens`, `native_proto_alias`). Under BLAST ⊤ is
     /// applied apart, for its ledger: nothing is shared then.
@@ -163,9 +156,7 @@ impl Model {
 
     /// `guard_plain` of one token.
     fn guard_plain_tok(&self, t: Tok) -> bool {
-        let markers = self.guard_once_sabotage != GuardOnceSabotage::Marker;
         !(self.is_native_value(t)
-            || markers && (self.is_marker(t) || self.beside_markers.contains(&t))
             || matches!(
                 self.toks[t as usize],
                 TokKind::Proxy(_) | TokKind::NativeProto(..)

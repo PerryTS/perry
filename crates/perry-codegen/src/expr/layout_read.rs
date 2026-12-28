@@ -26,7 +26,7 @@
 //! the object's own data and immutable layout facts.
 
 use crate::nanbox::TAG_HOLE_I64;
-use crate::types::{DOUBLE, I16, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I8, I16, I32, I64, PTR};
 use perry_hir::Expr;
 
 use super::FnCtx;

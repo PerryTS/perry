@@ -6,49 +6,51 @@ use super::*;
 /// the hoisting pre-scan, export registration and lowering all see an
 /// ordinary `var`. `None` (no such alias) lowers the original with no clone.
 pub(crate) fn rewrite_import_equals_aliases(ast_module: &ast::Module) -> Option<ast::Module> {
-    let is_alias = |item: &ast::ModuleItem| {
-        matches!(
-            item,
-            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::TsImportEquals(d))
-                if !d.is_type_only && matches!(d.module_ref, ast::TsModuleRef::TsEntityName(_))
-        )
+    let alias = |item: &ast::ModuleItem| match item {
+        ast::ModuleItem::ModuleDecl(ast::ModuleDecl::TsImportEquals(d)) => import_alias_as_var(d),
+        _ => None,
     };
-    if !ast_module.body.iter().any(is_alias) {
+    if !ast_module.body.iter().any(|item| alias(item).is_some()) {
         return None;
     }
     let mut out = ast_module.clone();
     for item in &mut out.body {
-        let ast::ModuleItem::ModuleDecl(ast::ModuleDecl::TsImportEquals(d)) = item else {
-            continue;
-        };
-        let ast::TsModuleRef::TsEntityName(entity) = &d.module_ref else {
-            continue;
-        };
-        if d.is_type_only {
-            continue;
+        if let Some(var) = alias(item) {
+            *item = var;
         }
-        let var = ast::Decl::Var(Box::new(ast::VarDecl {
-            span: d.span,
-            ctxt: Default::default(),
-            kind: ast::VarDeclKind::Var,
-            declare: false,
-            decls: vec![ast::VarDeclarator {
-                span: d.span,
-                name: ast::Pat::Ident(d.id.clone().into()),
-                init: Some(Box::new(ts_entity_expr(entity))),
-                definite: false,
-            }],
-        }));
-        *item = if d.is_export {
-            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(ast::ExportDecl {
-                span: d.span,
-                decl: var,
-            }))
-        } else {
-            ast::ModuleItem::Stmt(ast::Stmt::Decl(var))
-        };
     }
     Some(out)
+}
+
+/// The `var` an `import G = Ns.Member` declares. The built-in write scan reads
+/// the alias as this too.
+pub(crate) fn import_alias_as_var(d: &ast::TsImportEqualsDecl) -> Option<ast::ModuleItem> {
+    let ast::TsModuleRef::TsEntityName(entity) = &d.module_ref else {
+        return None;
+    };
+    if d.is_type_only {
+        return None;
+    }
+    let var = ast::Decl::Var(Box::new(ast::VarDecl {
+        span: d.span,
+        ctxt: Default::default(),
+        kind: ast::VarDeclKind::Var,
+        declare: false,
+        decls: vec![ast::VarDeclarator {
+            span: d.span,
+            name: ast::Pat::Ident(d.id.clone().into()),
+            init: Some(Box::new(ts_entity_expr(entity))),
+            definite: false,
+        }],
+    }));
+    Some(if d.is_export {
+        ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(ast::ExportDecl {
+            span: d.span,
+            decl: var,
+        }))
+    } else {
+        ast::ModuleItem::Stmt(ast::Stmt::Decl(var))
+    })
 }
 
 /// `A.B.C` of a TypeScript entity name as the member expression it reads.

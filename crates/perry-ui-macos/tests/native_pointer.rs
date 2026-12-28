@@ -2,8 +2,8 @@
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use objc2::rc::Retained;
     use objc2::MainThreadOnly;
+    use objc2::rc::Retained;
     use objc2_app_kit::{
         NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSWindow,
         NSWindowStyleMask,
@@ -11,7 +11,7 @@ fn main() {
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use objc2_foundation::MainThreadMarker;
     use perry_ffi::JsThis;
-    use perry_runtime::closure::{js_closure_alloc, ClosureHeader};
+    use perry_runtime::closure::{ClosureHeader, js_closure_alloc};
     use perry_ui_macos::{pointer, widgets};
     use std::cell::RefCell;
 

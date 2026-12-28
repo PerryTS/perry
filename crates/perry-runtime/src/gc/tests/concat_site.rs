@@ -8,7 +8,7 @@
 
 use super::super::*;
 use super::support::*;
-use crate::string::{js_string_concat_site_value, js_string_from_bytes, CONCAT_SITE_SLOTS};
+use crate::string::{CONCAT_SITE_SLOTS, js_string_concat_site_value, js_string_from_bytes};
 use crate::value::{POINTER_MASK, STRING_TAG};
 
 fn fresh_table() -> &'static mut [u64; CONCAT_SITE_SLOTS] {

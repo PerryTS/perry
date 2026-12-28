@@ -1,10 +1,10 @@
 //! Bounded HTTP/1 message decoder shared by the client and server.
-use super::{after, deadline, Error, FieldMap};
-use crate::http::body::{IncomingBodySender, StreamContext, CHUNK_SIZE};
+use super::{Error, FieldMap, after, deadline};
+use crate::http::body::{CHUNK_SIZE, IncomingBodySender, StreamContext};
 use bytes::Bytes;
 use futures_util::io::{AsyncRead, AsyncReadExt};
 use std::time::Duration;
-use turnloop::{backend::Platform, ExecutorHandle, Instant};
+use turnloop::{ExecutorHandle, Instant, backend::Platform};
 use turnloop_http::http1::{Decoder, Event, Head, Header, Limits, Mode};
 
 pub(crate) fn fields(headers: Vec<Header>, context: StreamContext) -> Result<FieldMap, Error> {

@@ -5,6 +5,37 @@ use crate::block::LlBlock;
 use crate::nanbox::{BIGINT_TAG_I64, POINTER_TAG_I64, STRING_TAG_I64};
 use crate::types::{DOUBLE, F32, I1, I32, I64};
 
+/// Bit 47: set in a growing string, clear in an inline one.
+pub(crate) const GROWING_STRING_BIT: u64 = 1 << 47;
+
+/// Whether `bits` is a string with its bytes in the word (no growing string).
+pub(crate) fn emit_is_inline_string(blk: &mut LlBlock, bits: &str) -> String {
+    let top17 = blk.lshr(I64, bits, "47");
+    blk.icmp_eq(I64, &top17, crate::nanbox::INLINE_STRING_TOP17_I64)
+}
+
+/// Whether `bits` is a growing string.
+pub(crate) fn emit_is_growing_string(blk: &mut LlBlock, bits: &str) -> String {
+    let top17 = blk.lshr(I64, bits, "47");
+    blk.icmp_eq(I64, &top17, crate::nanbox::GROWING_STRING_TOP17_I64)
+}
+
+/// Whether `bits` is a growing string or a BigInt: their top 17 bits are
+/// neighbours (65523, and 65524 or 65525), so one range test answers both.
+pub(crate) fn emit_is_growing_string_or_bigint(blk: &mut LlBlock, bits: &str) -> String {
+    let top17 = blk.lshr(I64, bits, "47");
+    let from_growing = blk.sub(I64, &top17, crate::nanbox::GROWING_STRING_TOP17_I64);
+    blk.icmp_ult(I64, &from_growing, "3")
+}
+
+/// Whether a text of `len` bytes can be equal to a growing string. A program
+/// makes them from `GROWING_STRING_MIN_BYTES` on, and the test switch, set
+/// while compiling, from 6 bytes on (a shorter text is never one).
+pub(crate) fn may_equal_growing_string(len: usize) -> bool {
+    let switch = std::env::var_os("PERRY_GROWING_STRINGS").is_some_and(|v| v == "1");
+    len >= perry_abi::GROWING_STRING_MIN_BYTES || (switch && len > 5)
+}
+
 /// The one NaN a Perry value is allowed to be: `0x7FF8_0000_0000_0000`.
 /// Emitted as LLVM's hexadecimal double form so the parser cannot round-trip
 /// the payload away.

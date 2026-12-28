@@ -16,9 +16,11 @@ fn iterator_with_return(body: Option<()>) -> f64 {
 fn closing_an_iterator_without_return_completes_normally() {
     let _scope = RuntimeHandleScope::new();
     let iterator = iterator_with_return(None);
-    assert!(catching(|| {
-        close(iterator, None);
-        undefined()
-    })
-    .is_ok());
+    assert!(
+        catching(|| {
+            close(iterator, None);
+            undefined()
+        })
+        .is_ok()
+    );
 }

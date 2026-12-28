@@ -27,14 +27,18 @@ fn jsx_runtime_follows_nearest_jsonc_config_and_extends_without_crossing_depende
         &dir.path().join("src/react/tsconfig.json"),
         r#"{"compilerOptions":{"jsxImportSource":"react"}}"#,
     );
-    assert!(JsxMode::Auto
-        .runtime_for(&dir.path().join("src/react/main.tsx"))
-        .unwrap()
-        .is_none());
-    assert!(JsxMode::Auto
-        .runtime_for(&dir.path().join("node_modules/widget/main.tsx"))
-        .unwrap()
-        .is_none());
+    assert!(
+        JsxMode::Auto
+            .runtime_for(&dir.path().join("src/react/main.tsx"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        JsxMode::Auto
+            .runtime_for(&dir.path().join("node_modules/widget/main.tsx"))
+            .unwrap()
+            .is_none()
+    );
     // A watch/rebuild must reread the file, not reuse a process-global config.
     write(
         &dir.path().join("tsconfig.base.json"),

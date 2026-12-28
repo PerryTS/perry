@@ -4,8 +4,8 @@
 use super::perex_replace::{bytes, captured, function, get, put, regex, text};
 use super::*;
 use crate::regex::perex_api as api;
-use crate::regex::perex_replace_direct::{direct_replaces, DisableDirectReplaceForTest};
-use crate::value::{js_nanbox_string, TAG_UNDEFINED};
+use crate::regex::perex_replace_direct::{DisableDirectReplaceForTest, direct_replaces};
+use crate::value::{TAG_UNDEFINED, js_nanbox_string};
 
 /// Replace through the public ABI; the output bytes and the receiver's final
 /// `lastIndex`, and whether the direct path served it.

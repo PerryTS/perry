@@ -1,20 +1,20 @@
-use super::ec_sign::{parse_ec_public_key_pem, EcPublicKey, EcSigningKey};
-use super::ecdh_curve::{throw_invalid_curve, EcdhCurve};
+use super::ec_sign::{EcPublicKey, EcSigningKey, parse_ec_public_key_pem};
+use super::ecdh_curve::{EcdhCurve, throw_invalid_curve};
 use super::key_encoding::{der_input_pem, der_labels, throw_invalid};
 use super::key_material::{PrivateKeyMaterial, PublicKeyMaterial};
 use super::unsupported_key::key_refusal;
-pub(super) use crate::common::handle::{get_handle_mut, Handle};
+pub(super) use crate::common::handle::{Handle, get_handle_mut};
 pub(super) use aes::{Aes128, Aes192, Aes256};
 pub(super) use cbc::{
-    cipher::{
-        block_padding::{NoPadding, Pkcs7},
-        BlockModeDecrypt, BlockModeEncrypt, KeyIvInit,
-    },
     Decryptor, Encryptor,
+    cipher::{
+        BlockModeDecrypt, BlockModeEncrypt, KeyIvInit,
+        block_padding::{NoPadding, Pkcs7},
+    },
 };
 pub(super) use ecb::cipher::{
-    block_padding::{NoPadding as EcbNoPadding, Pkcs7 as EcbPkcs7},
     KeyInit as EcbKeyInit,
+    block_padding::{NoPadding as EcbNoPadding, Pkcs7 as EcbPkcs7},
 };
 pub(super) use hkdf::Hkdf;
 pub(super) use md5::{Digest as Md5Digest, Md5};
@@ -22,10 +22,11 @@ pub(super) use num_bigint::BigUint as RsaBigUint;
 pub(super) use p256::elliptic_curve::sec1::ToSec1Point;
 pub(super) use perry_base64::Engine as _;
 pub(super) use perry_runtime::{
-    js_object_alloc, js_object_get_field_by_name, js_object_set_field_by_name,
-    js_string_from_bytes, JSValue, ObjectHeader, StringHeader,
+    JSValue, ObjectHeader, StringHeader, js_object_alloc, js_object_get_field_by_name,
+    js_object_set_field_by_name, js_string_from_bytes,
 };
 pub(super) use rand::{Rng, RngExt};
+pub(super) use rsa::Oaep;
 pub(super) use rsa::pkcs1v15::{Pkcs1v15Sign, Signature as RsaPkcs1v15Signature};
 pub(super) use rsa::pss::{
     Signature as RsaPssSignature, SigningKey as RsaPssSigningKey,
@@ -34,7 +35,6 @@ pub(super) use rsa::pss::{
 pub(super) use rsa::sha2::{Sha256 as RsaSha256, Sha384 as RsaSha384, Sha512 as RsaSha512};
 pub(super) use rsa::signature::{RandomizedSigner, SignatureEncoding, Verifier};
 pub(super) use rsa::traits::{PrivateKeyParts, PublicKeyParts};
-pub(super) use rsa::Oaep;
 pub(super) use rsa::{BoxedUint, PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey};
 pub(super) use sha1::Sha1;
 pub(super) use sha2::{Digest as Sha256Digest, Sha224, Sha256, Sha384, Sha512, Sha512_256};
@@ -468,8 +468,8 @@ pub(super) fn rsa_public_key_to_pem(public_key: &RsaPublicKey) -> Option<String>
 }
 
 pub(crate) use crate::webcrypto::pq::{
-    pq_decapsulate, pq_encapsulate, pq_private_key_from_pem, pq_public_key_from_pem, pq_public_pem,
-    pq_sign, pq_verify, PqAlgorithm,
+    PqAlgorithm, pq_decapsulate, pq_encapsulate, pq_private_key_from_pem, pq_public_key_from_pem,
+    pq_public_pem, pq_sign, pq_verify,
 };
 
 pub(super) const ED25519_PRIVATE_PREFIX: &str = "PERRY-ED25519-PRIVATE:";
@@ -776,9 +776,7 @@ pub(super) fn js_bool(b: bool) -> f64 {
 }
 
 pub(super) fn js_is_function(value: f64) -> bool {
-    let js = JSValue::from_bits(value.to_bits());
-    js.is_pointer()
-        && perry_runtime::closure::is_closure_ptr((js.bits() & 0x0000_FFFF_FFFF_FFFF) as usize)
+    !perry_runtime::closure::extract_closure_ptr(value).is_null()
 }
 
 pub(super) fn js_truthy(v: f64) -> bool {
@@ -880,6 +878,7 @@ pub(super) unsafe fn name_argument(ptr: i64, name: &str) -> Vec<u8> {
 /// The stored bytes of a string value: UTF-8, except that a lone surrogate
 /// keeps its own three bytes. `None` for any other value.
 pub(super) unsafe fn js_string_bytes(bits: u64) -> Option<Vec<u8>> {
+    let bits = perry_runtime::value::flat_string_bits(bits);
     if perry_runtime::value::is_short_string_bits(bits) {
         let v = JSValue::from_bits(bits);
         let mut buf = [0u8; perry_runtime::value::SHORT_STRING_MAX_LEN];

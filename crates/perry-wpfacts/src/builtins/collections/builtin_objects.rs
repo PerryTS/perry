@@ -5,7 +5,7 @@ use super::arrays::array_method;
 use super::calls::{
     cb_call, cb_call_in, cb_call_read, cb_run_in, maybe_absent, method_call, to_prim,
 };
-use super::iteration::{entry_pairs, iter_over, iterate, iterator_method, WK_ITERATOR};
+use super::iteration::{WK_ITERATOR, entry_pairs, iter_over, iterate, iterator_method};
 use super::species::{
     capability_executor, promise_species, regexp_species, regexp_species_constructor, then_finally,
 };

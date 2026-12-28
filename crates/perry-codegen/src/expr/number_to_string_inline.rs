@@ -15,7 +15,7 @@
 //! and compares equal to `0.0`, so it prints `"0"` like the runtime.
 
 use super::FnCtx;
-use crate::nanbox::{double_literal, i64_literal, SHORT_STRING_TAG};
+use crate::nanbox::{SHORT_STRING_TAG, double_literal, i64_literal};
 use crate::types::{DOUBLE, I1, I32, I64};
 
 /// Bit offset of an SSO string's length byte. Must match

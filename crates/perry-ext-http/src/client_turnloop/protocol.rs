@@ -3,7 +3,7 @@
 //! retirement guards here. The rooted Socket runner performs copied effects
 //! after this borrow ends, using its existing generational handle capability.
 
-use super::{tls, wire, Outbound, PoolKey};
+use super::{Outbound, PoolKey, tls, wire};
 use crate::PendingHttpEvent;
 use bytes::Bytes;
 use perry_ffi::Handle;

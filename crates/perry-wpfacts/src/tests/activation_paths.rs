@@ -423,16 +423,20 @@ fn owned_async_module_body_is_active_only_when_its_module_runs() {
         ..FactsConfig::default()
     };
     let inactive = crate::activation(&[("t.ts".into(), &hir)], &cfg);
-    assert!(inactive
-        .live_dynamic_imports()
-        .expect("complete")
-        .is_empty());
+    assert!(
+        inactive
+            .live_dynamic_imports()
+            .expect("complete")
+            .is_empty()
+    );
     hir.async_init_function = Some(id);
     let active = crate::activation(&[("t.ts".into(), &hir)], &cfg);
-    assert!(active
-        .live_dynamic_imports()
-        .expect("complete")
-        .contains(&("t.ts".into(), "./target.ts".into())));
+    assert!(
+        active
+            .live_dynamic_imports()
+            .expect("complete")
+            .contains(&("t.ts".into(), "./target.ts".into()))
+    );
 }
 
 /// ACT3 (D2): a class whose static block runs feeds its methods' `this`

@@ -640,8 +640,10 @@ mod tests {
             !headers.iter().any(|(name, _)| *name == "Authorization"),
             "a token was sent to the public registry: {headers:?}"
         );
-        assert!(headers
-            .iter()
-            .any(|(name, value)| *name == "Accept" && value.contains("install-v1")));
+        assert!(
+            headers
+                .iter()
+                .any(|(name, value)| *name == "Accept" && value.contains("install-v1"))
+        );
     }
 }

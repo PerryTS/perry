@@ -39,17 +39,17 @@ pub mod throw_class;
 #[cfg(feature = "analyzer")]
 pub use archive::build_graph;
 #[cfg(feature = "analyzer")]
-pub use graph::{classify, without_indirect_seeds, Classification, Graph, Mode, Node, Stats};
+pub use graph::{Classification, Graph, Mode, Node, Stats, classify, without_indirect_seeds};
 #[cfg(feature = "analyzer")]
-pub use rules::{load_rules, Rule, SEEDS};
+pub use rules::{Rule, SEEDS, load_rules};
 #[cfg(feature = "analyzer")]
 pub use table::shadowed_symbols;
 pub use table::{
-    parse_table, read_table, write_table, Class, Entry, PassSource, Table, ThrowClass,
+    Class, Entry, PassSource, Table, ThrowClass, parse_table, read_table, write_table,
 };
 
 #[cfg(feature = "analyzer")]
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 #[cfg(feature = "analyzer")]
 use std::path::{Path, PathBuf};
 

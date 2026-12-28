@@ -7,7 +7,7 @@ use perry_container_compose::types::{
     ComposeDependsOn, ComposeNetwork, ComposeService, ComposeSpec, ContainerSpec, DependsOnSpec,
 };
 use proptest::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 // ============ Property 2: ContainerSpec CLI argument round-trip ============

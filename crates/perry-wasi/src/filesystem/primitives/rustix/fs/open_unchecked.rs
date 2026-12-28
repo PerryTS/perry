@@ -1,7 +1,7 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
 use super::compute_oflags;
-use crate::filesystem::primitives::{stat_unchecked, OpenOptions, OpenUncheckedError};
-use rustix::fs::{openat, Mode};
+use crate::filesystem::primitives::{OpenOptions, OpenUncheckedError, stat_unchecked};
+use rustix::fs::{Mode, openat};
 use rustix::io;
 use std::fs;
 use std::path::Path;

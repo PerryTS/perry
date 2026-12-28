@@ -81,7 +81,9 @@ fn a_spread_function_value_gives_no_named_member() {
 /// element CreateListFromArrayLike reads.
 #[test]
 fn a_written_own_number_key_of_a_function_is_read() {
-    let (v, _, d) = later_witness("L[0] = box;\nfunction g(a: any) { console.log(a.witness); }\ng.apply(null, L);\nReflect.apply(g, null, L);");
+    let (v, _, d) = later_witness(
+        "L[0] = box;\nfunction g(a: any) { console.log(a.witness); }\ng.apply(null, L);\nReflect.apply(g, null, L);",
+    );
     assert!(v.iter().all(|v| *v != Verdict::Throws), "{d}");
 }
 
@@ -89,7 +91,9 @@ fn a_written_own_number_key_of_a_function_is_read() {
 /// (a builtin prototype keeps its own store model, as for an ordinary object).
 #[test]
 fn a_written_proto_number_key_of_a_function_is_read() {
-    let (v, _, d) = later_witness("const P: any = {};\nP[0] = box;\nObject.setPrototypeOf(L, P);\nfunction g(a: any) { console.log(a.witness); }\nReflect.apply(g, null, L);");
+    let (v, _, d) = later_witness(
+        "const P: any = {};\nP[0] = box;\nObject.setPrototypeOf(L, P);\nfunction g(a: any) { console.log(a.witness); }\nReflect.apply(g, null, L);",
+    );
     assert!(v.iter().all(|v| *v != Verdict::Throws), "{d}");
 }
 
@@ -97,7 +101,9 @@ fn a_written_proto_number_key_of_a_function_is_read() {
 /// through a bound function and `Reflect.apply`.
 #[test]
 fn a_spread_array_of_functions_keeps_them() {
-    let (v, t, d) = later_witness("function g(a: any) { const h: any = a(); console.log(h.witness); }\nconst arr = [() => box];\ng(...arr);\nconst G: any = g.bind(null); G(...arr);\nconst G2: any = G.bind(null); G2(...arr);\nReflect.apply(g, null, arr);");
+    let (v, t, d) = later_witness(
+        "function g(a: any) { const h: any = a(); console.log(h.witness); }\nconst arr = [() => box];\ng(...arr);\nconst G: any = g.bind(null); G(...arr);\nconst G2: any = G.bind(null); G2(...arr);\nReflect.apply(g, null, arr);",
+    );
     assert!(
         t.iter().all(|t| !t) && v.iter().all(|v| *v != Verdict::Throws),
         "{d}"
@@ -108,7 +114,9 @@ fn a_spread_array_of_functions_keeps_them() {
 /// (`builtin:ObjectProtoMethod` among them).
 #[test]
 fn an_unknown_key_on_a_function_still_reads_named_members() {
-    let src = format!("{SETUP}const k: string = process.argv[2];\nconst m: any = L[k];\nconst o: any = {{ m }};\nconsole.log(o.m);");
+    let src = format!(
+        "{SETUP}const k: string = process.argv[2];\nconst m: any = L[k];\nconst o: any = {{ m }};\nconsole.log(o.m);"
+    );
     let d = facts(&src).dump_text();
     let m = d
         .lines()

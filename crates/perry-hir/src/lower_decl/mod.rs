@@ -50,7 +50,7 @@ pub(crate) use body_stmt::{
     find_native_return_in_stmts, finish_for_with_property_array_hoist, lower_body_stmt,
 };
 pub(crate) use class_captures::{
-    append_new_args_in_declaring_body, synthesize_class_captures, CaptureDefinition,
+    CaptureDefinition, append_new_args_in_declaring_body, synthesize_class_captures,
 };
 pub(crate) use class_computed::fresh_class_static_init_order;
 pub(crate) use class_computed::prepare_ordered_class_computed_names;
@@ -72,12 +72,12 @@ pub(crate) use enum_decl::{
 };
 pub(crate) use fn_decl::lower_fn_decl;
 pub(crate) use helpers::{
-    append_synthetic_arguments_param, body_has_use_strict, body_uses_arguments,
-    collect_let_decls_in_stmt, expr_uses_arguments, for_head_first_decl_keeps_init_slot,
-    is_inspect_custom_key, is_symbol_iterator_key, literal_computed_key,
-    lower_well_known_computed_method, mapped_argument_parameter_ids, param_pat_uses_arguments,
-    params_are_simple_arguments_list, params_use_arguments, prepend_param_prologue,
-    symbol_well_known_key, with_static_member_context, WellKnownComputedMethod,
+    WellKnownComputedMethod, append_synthetic_arguments_param, body_has_use_strict,
+    body_uses_arguments, collect_let_decls_in_stmt, expr_uses_arguments,
+    for_head_first_decl_keeps_init_slot, is_inspect_custom_key, is_symbol_iterator_key,
+    literal_computed_key, lower_well_known_computed_method, mapped_argument_parameter_ids,
+    param_pat_uses_arguments, params_are_simple_arguments_list, params_use_arguments,
+    prepend_param_prologue, symbol_well_known_key, with_static_member_context,
 };
 pub(crate) use interface_decl::{
     enter_interface_scope, exit_interface_scope, lower_interface_decl,

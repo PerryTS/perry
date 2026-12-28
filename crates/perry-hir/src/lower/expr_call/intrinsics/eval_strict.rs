@@ -4,7 +4,7 @@ use crate::types::Type;
 use anyhow::Result;
 use swc_ecma_ast as ast;
 
-use super::super::super::{lower_expr, LoweringContext};
+use super::super::super::{LoweringContext, lower_expr};
 
 /// Constant source folds before this point. Remaining eval/Function calls
 /// reach the linked interpreter; the program write summary disables proofs

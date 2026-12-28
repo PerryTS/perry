@@ -30,11 +30,11 @@ use std::borrow::Cow;
 
 use perry_runtime::array::{js_array_alloc, js_array_length, js_array_push_f64};
 use perry_runtime::buffer::BufferHeader;
-use perry_runtime::closure::{is_closure_ptr, js_closure_call1, ClosureHeader};
+use perry_runtime::closure::{ClosureHeader, is_closure_ptr, js_closure_call1};
 use perry_runtime::{
-    js_object_alloc_null_proto_ordinary, js_object_get_field_by_name,
-    js_object_get_own_field_or_undef, js_object_keys, js_object_set_field_by_name,
-    js_string_from_bytes, ArrayHeader, JSValue, ObjectHeader, StringHeader,
+    ArrayHeader, JSValue, ObjectHeader, StringHeader, js_object_alloc_null_proto_ordinary,
+    js_object_get_field_by_name, js_object_get_own_field_or_undef, js_object_keys,
+    js_object_set_field_by_name, js_string_from_bytes,
 };
 
 // Suppress unused — `Handle` is re-exported for symmetry with other modules.

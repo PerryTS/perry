@@ -4,14 +4,14 @@
 //! that takes a rep (`shape_descriptor_ensure_with_rep`) and stamp them on a
 //! live object whose lanes hold Numbers.
 
-use super::field_rep::{slot_rep, with_slot_rep, REP_ANY, REP_F64, REP_F64_DEPRECATED};
+use super::ObjectHeader;
+use super::field_rep::{REP_ANY, REP_F64, REP_F64_DEPRECATED, slot_rep, with_slot_rep};
 use super::field_rep_store::{migrate_deprecated_receiver, normalized_shape};
 use super::shapes::{
     object_shape_descriptor, object_shape_stamp, publish_shape_result,
     shape_descriptor_ensure_with_rep, shape_descriptor_for_word,
     stamp_object_shape_id_with_carrier_note,
 };
-use super::ObjectHeader;
 use crate::codegen_abi::LayoutWord;
 
 extern "C" fn constfn_body_a(
@@ -416,13 +416,15 @@ fn a_restamp_and_a_bound_change_keep_the_lanes() {
             LayoutWord(id),
             "a same-edge restamp is the same shape"
         );
-        let grown =
-            super::shapes::publish_object_live_slot_count(obj, d.live_inline_slot_count + 1);
-        assert_eq!(
-            slot_rep(rep_of(grown), 0),
-            REP_F64,
-            "a bound change moves no slot"
-        );
+        // Two bounds the object can have.
+        for bound in [d.live_inline_slot_count - 1, d.live_inline_slot_count] {
+            let moved = super::shapes::publish_object_live_slot_count(obj, bound);
+            assert_eq!(
+                slot_rep(rep_of(moved), 0),
+                REP_F64,
+                "a bound change moves no slot"
+            );
+        }
     }
 }
 
@@ -713,9 +715,11 @@ fn constfn_lane_past_word_zero_is_learned_verified_and_generalized() {
         super::field_rep_store::assert_field_rep_lanes(obj, Some(after), 41);
         // A same-body store keeps the lane.
         crate::object::js_object_set_field_by_name(obj, key("m39"), bits(a));
-        assert!(super::shapes::object_shape_record(obj)
-            .unwrap()
-            .constfn_info(39)
-            .is_some());
+        assert!(
+            super::shapes::object_shape_record(obj)
+                .unwrap()
+                .constfn_info(39)
+                .is_some()
+        );
     }
 }

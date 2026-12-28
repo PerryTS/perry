@@ -1,6 +1,6 @@
 use super::*;
 
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_6869676857617465724d61726b")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -13,9 +13,7 @@ use super::*;
 )]
 pub(super) static IMAGE_0: ImageString<14> = image(*b"highWaterMark\0");
 
-wasm_string_image!(IMAGE_0);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_6869676857617465724d61726b")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -31,9 +29,7 @@ pub(super) static ATOM_0: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_0);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_627566666572")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -46,9 +42,7 @@ wasm_atom!(ATOM_0);
 )]
 pub(super) static IMAGE_1: ImageString<7> = image(*b"buffer\0");
 
-wasm_string_image!(IMAGE_1);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_627566666572")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -64,9 +58,7 @@ pub(super) static ATOM_1: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_1);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_627566666572496e646578")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -79,9 +71,7 @@ wasm_atom!(ATOM_1);
 )]
 pub(super) static IMAGE_2: ImageString<12> = image(*b"bufferIndex\0");
 
-wasm_string_image!(IMAGE_2);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_627566666572496e646578")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -97,9 +87,7 @@ pub(super) static ATOM_2: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_2);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_6c656e677468")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -112,9 +100,7 @@ wasm_atom!(ATOM_2);
 )]
 pub(super) static IMAGE_3: ImageString<7> = image(*b"length\0");
 
-wasm_string_image!(IMAGE_3);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_6c656e677468")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -130,9 +116,7 @@ pub(super) static ATOM_3: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_3);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_7069706573")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -145,9 +129,7 @@ wasm_atom!(ATOM_3);
 )]
 pub(super) static IMAGE_4: ImageString<6> = image(*b"pipes\0");
 
-wasm_string_image!(IMAGE_4);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_7069706573")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -163,9 +145,7 @@ pub(super) static ATOM_4: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_4);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_6177616974447261696e57726974657273")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -178,9 +158,7 @@ wasm_atom!(ATOM_4);
 )]
 pub(super) static IMAGE_5: ImageString<18> = image(*b"awaitDrainWriters\0");
 
-wasm_string_image!(IMAGE_5);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_6177616974447261696e57726974657273")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -196,9 +174,7 @@ pub(super) static ATOM_5: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_5);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_636f726b6564")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -211,9 +187,7 @@ wasm_atom!(ATOM_5);
 )]
 pub(super) static IMAGE_6: ImageString<7> = image(*b"corked\0");
 
-wasm_string_image!(IMAGE_6);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_636f726b6564")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -229,9 +203,7 @@ pub(super) static ATOM_6: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_6);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_6f6e7772697465")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -244,9 +216,7 @@ wasm_atom!(ATOM_6);
 )]
 pub(super) static IMAGE_7: ImageString<8> = image(*b"onwrite\0");
 
-wasm_string_image!(IMAGE_7);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_6f6e7772697465")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -262,9 +232,7 @@ pub(super) static ATOM_7: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_7);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_77726974656c656e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -277,9 +245,7 @@ wasm_atom!(ATOM_7);
 )]
 pub(super) static IMAGE_8: ImageString<9> = image(*b"writelen\0");
 
-wasm_string_image!(IMAGE_8);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_77726974656c656e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -295,9 +261,7 @@ pub(super) static ATOM_8: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_8);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_6275666665726564496e646578")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -310,9 +274,7 @@ wasm_atom!(ATOM_8);
 )]
 pub(super) static IMAGE_9: ImageString<14> = image(*b"bufferedIndex\0");
 
-wasm_string_image!(IMAGE_9);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_6275666665726564496e646578")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -328,9 +290,7 @@ pub(super) static ATOM_9: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_9);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_70656e64696e676362")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -343,9 +303,7 @@ wasm_atom!(ATOM_9);
 )]
 pub(super) static IMAGE_10: ImageString<10> = image(*b"pendingcb\0");
 
-wasm_string_image!(IMAGE_10);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_70656e64696e676362")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -361,9 +319,7 @@ pub(super) static ATOM_10: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_10);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d7365617263682d706172616d732d656e74726965733e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -376,9 +332,7 @@ wasm_atom!(ATOM_10);
 )]
 pub(super) static IMAGE_11: ImageString<35> = image(*b"#<perry:url-search-params-entries>\0");
 
-wasm_string_image!(IMAGE_11);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d7365617263682d706172616d732d656e74726965733e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -394,9 +348,7 @@ pub(super) static ATOM_11: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_11);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d7365617263682d706172616d732d6f776e65723e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -409,9 +361,7 @@ wasm_atom!(ATOM_11);
 )]
 pub(super) static IMAGE_12: ImageString<33> = image(*b"#<perry:url-search-params-owner>\0");
 
-wasm_string_image!(IMAGE_12);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d7365617263682d706172616d732d6f776e65723e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -427,9 +377,7 @@ pub(super) static ATOM_12: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_12);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d687265663e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -442,9 +390,7 @@ wasm_atom!(ATOM_12);
 )]
 pub(super) static IMAGE_13: ImageString<18> = image(*b"#<perry:url-href>\0");
 
-wasm_string_image!(IMAGE_13);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d687265663e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -460,9 +406,7 @@ pub(super) static ATOM_13: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_13);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d70726f746f636f6c3e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -475,9 +419,7 @@ wasm_atom!(ATOM_13);
 )]
 pub(super) static IMAGE_14: ImageString<22> = image(*b"#<perry:url-protocol>\0");
 
-wasm_string_image!(IMAGE_14);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d70726f746f636f6c3e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -493,9 +435,7 @@ pub(super) static ATOM_14: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_14);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d686f73743e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -508,9 +448,7 @@ wasm_atom!(ATOM_14);
 )]
 pub(super) static IMAGE_15: ImageString<18> = image(*b"#<perry:url-host>\0");
 
-wasm_string_image!(IMAGE_15);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d686f73743e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -526,9 +464,7 @@ pub(super) static ATOM_15: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_15);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d686f73746e616d653e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -541,9 +477,7 @@ wasm_atom!(ATOM_15);
 )]
 pub(super) static IMAGE_16: ImageString<22> = image(*b"#<perry:url-hostname>\0");
 
-wasm_string_image!(IMAGE_16);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d686f73746e616d653e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -559,9 +493,7 @@ pub(super) static ATOM_16: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_16);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d706f72743e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -574,9 +506,7 @@ wasm_atom!(ATOM_16);
 )]
 pub(super) static IMAGE_17: ImageString<18> = image(*b"#<perry:url-port>\0");
 
-wasm_string_image!(IMAGE_17);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d706f72743e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -592,9 +522,7 @@ pub(super) static ATOM_17: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_17);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d706174686e616d653e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -607,9 +535,7 @@ wasm_atom!(ATOM_17);
 )]
 pub(super) static IMAGE_18: ImageString<22> = image(*b"#<perry:url-pathname>\0");
 
-wasm_string_image!(IMAGE_18);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d706174686e616d653e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -625,9 +551,7 @@ pub(super) static ATOM_18: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_18);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d7365617263683e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -640,9 +564,7 @@ wasm_atom!(ATOM_18);
 )]
 pub(super) static IMAGE_19: ImageString<20> = image(*b"#<perry:url-search>\0");
 
-wasm_string_image!(IMAGE_19);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d7365617263683e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -658,9 +580,7 @@ pub(super) static ATOM_19: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_19);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d686173683e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -673,9 +593,7 @@ wasm_atom!(ATOM_19);
 )]
 pub(super) static IMAGE_20: ImageString<18> = image(*b"#<perry:url-hash>\0");
 
-wasm_string_image!(IMAGE_20);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d686173683e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -691,9 +609,7 @@ pub(super) static ATOM_20: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_20);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d6f726967696e3e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -706,9 +622,7 @@ wasm_atom!(ATOM_20);
 )]
 pub(super) static IMAGE_21: ImageString<20> = image(*b"#<perry:url-origin>\0");
 
-wasm_string_image!(IMAGE_21);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d6f726967696e3e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -724,9 +638,7 @@ pub(super) static ATOM_21: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_21);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d7365617263682d706172616d733e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -739,9 +651,7 @@ wasm_atom!(ATOM_21);
 )]
 pub(super) static IMAGE_22: ImageString<27> = image(*b"#<perry:url-search-params>\0");
 
-wasm_string_image!(IMAGE_22);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d7365617263682d706172616d733e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -757,9 +667,7 @@ pub(super) static ATOM_22: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_22);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d757365726e616d653e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -772,9 +680,7 @@ wasm_atom!(ATOM_22);
 )]
 pub(super) static IMAGE_23: ImageString<22> = image(*b"#<perry:url-username>\0");
 
-wasm_string_image!(IMAGE_23);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d757365726e616d653e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -790,9 +696,7 @@ pub(super) static ATOM_23: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_23);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_233c70657272793a75726c2d70617373776f72643e")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -805,9 +709,7 @@ wasm_atom!(ATOM_23);
 )]
 pub(super) static IMAGE_24: ImageString<22> = image(*b"#<perry:url-password>\0");
 
-wasm_string_image!(IMAGE_24);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_233c70657272793a75726c2d70617373776f72643e")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -823,9 +725,7 @@ pub(super) static ATOM_24: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_24);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_76616c7565")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -838,9 +738,7 @@ wasm_atom!(ATOM_24);
 )]
 pub(super) static IMAGE_25: ImageString<6> = image(*b"value\0");
 
-wasm_string_image!(IMAGE_25);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_76616c7565")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -856,9 +754,7 @@ pub(super) static ATOM_25: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_25);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_646f6e65")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -871,9 +767,7 @@ wasm_atom!(ATOM_25);
 )]
 pub(super) static IMAGE_26: ImageString<5> = image(*b"done\0");
 
-wasm_string_image!(IMAGE_26);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_646f6e65")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -889,9 +783,7 @@ pub(super) static ATOM_26: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_26);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_696e646578")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -904,9 +796,7 @@ wasm_atom!(ATOM_26);
 )]
 pub(super) static IMAGE_27: ImageString<6> = image(*b"index\0");
 
-wasm_string_image!(IMAGE_27);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_696e646578")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -922,9 +812,7 @@ pub(super) static ATOM_27: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_27);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_696e707574")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -937,9 +825,7 @@ wasm_atom!(ATOM_27);
 )]
 pub(super) static IMAGE_28: ImageString<6> = image(*b"input\0");
 
-wasm_string_image!(IMAGE_28);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_696e707574")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -955,9 +841,7 @@ pub(super) static ATOM_28: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_28);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_67726f757073")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -970,9 +854,7 @@ wasm_atom!(ATOM_28);
 )]
 pub(super) static IMAGE_29: ImageString<7> = image(*b"groups\0");
 
-wasm_string_image!(IMAGE_29);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_67726f757073")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -988,9 +870,7 @@ pub(super) static ATOM_29: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_29);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_696e6469636573")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -1003,9 +883,7 @@ wasm_atom!(ATOM_29);
 )]
 pub(super) static IMAGE_30: ImageString<8> = image(*b"indices\0");
 
-wasm_string_image!(IMAGE_30);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_696e6469636573")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -1021,9 +899,7 @@ pub(super) static ATOM_30: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_30);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_666173744368756e6b")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -1036,9 +912,7 @@ wasm_atom!(ATOM_30);
 )]
 pub(super) static IMAGE_31: ImageString<10> = image(*b"fastChunk\0");
 
-wasm_string_image!(IMAGE_31);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_666173744368756e6b")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -1054,9 +928,7 @@ pub(super) static ATOM_31: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_31);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_706970654f6e44617461")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -1069,9 +941,7 @@ wasm_atom!(ATOM_31);
 )]
 pub(super) static IMAGE_32: ImageString<11> = image(*b"pipeOnData\0");
 
-wasm_string_image!(IMAGE_32);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_706970654f6e44617461")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -1087,9 +957,7 @@ pub(super) static ATOM_32: StaticAtom = StaticAtom {
     index: 0,
 };
 
-wasm_atom!(ATOM_32);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_image_literal_0_706970655061757365")]
 #[cfg_attr(
     target_vendor = "apple",
@@ -1102,9 +970,7 @@ wasm_atom!(ATOM_32);
 )]
 pub(super) static IMAGE_33: ImageString<10> = image(*b"pipePause\0");
 
-wasm_string_image!(IMAGE_33);
-
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[unsafe(export_name = "perry_atom_706970655061757365")]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
@@ -1119,5 +985,3 @@ pub(super) static ATOM_33: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: 0,
 };
-
-wasm_atom!(ATOM_33);

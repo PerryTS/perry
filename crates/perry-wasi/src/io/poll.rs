@@ -4,8 +4,8 @@
 
 use std::{any::Any, future::Future, pin::Pin};
 use wasmtime::{
-    component::{Resource, ResourceTable},
     Result,
+    component::{Resource, ResourceTable},
 };
 
 pub type DynFuture<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;

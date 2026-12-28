@@ -1,0 +1,1 @@
+The compiler uses smaller nodes for whole-program analysis and releases temporary indexes before deriving optimization facts. The analysis uses a single solver and continues compilation without partial facts if it reaches its budget.

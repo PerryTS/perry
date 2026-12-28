@@ -3,7 +3,7 @@
 //! `dispatch` (TypeScript) and `perry_intent_dispatch` (C, for App Intents
 //! and MCP hosts) call one by id with a JSON object of named arguments.
 
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{CStr, CString, c_char};
 use std::sync::Mutex;
 
 use crate::value::{TAG_TRUE, TAG_UNDEFINED};
@@ -21,6 +21,13 @@ struct Tool {
 
 per_test_global! {
     static TOOLS: Mutex<Vec<Tool>> = Mutex::new(Vec::new());
+}
+
+fn release_tools_in_freed_ranges(freed: &crate::arena::thread_exit::FreedRanges) {
+    TOOLS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .retain(|tool| !freed.holds_value(tool.class));
 }
 
 /// The table is a Rust-owned container of class values.
@@ -57,6 +64,10 @@ pub extern "C" fn js_perry_tool_register(
     is_static: f64,
     mcp: f64,
 ) -> f64 {
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    REGISTER.call_once(|| {
+        crate::arena::thread_exit::register_thread_exit_range_hook(release_tools_in_freed_ranges);
+    });
     let params = text(params);
     let tool = Tool {
         id: text(id),

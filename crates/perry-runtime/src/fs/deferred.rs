@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 
 use super::validate;
@@ -72,11 +72,7 @@ fn is_write_mode(mode: f64) -> bool {
 
 /// The flag a write opens its path with when the options name none.
 pub(crate) fn default_write_flag(mode: f64) -> &'static str {
-    if is_append_file_mode(mode) {
-        "a"
-    } else {
-        "w"
-    }
+    if is_append_file_mode(mode) { "a" } else { "w" }
 }
 
 fn is_promise_mode(mode: f64) -> bool {

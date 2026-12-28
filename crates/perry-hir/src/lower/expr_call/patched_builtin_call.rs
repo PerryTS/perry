@@ -22,7 +22,7 @@ use swc_ecma_ast as ast;
 
 use crate::ir::*;
 use crate::patched_builtins::{
-    is_builtin_namespace, lowered_namespace_call_form, static_member_name, NamespaceCallForm,
+    NamespaceCallForm, is_builtin_namespace, lowered_namespace_call_form, static_member_name,
 };
 
 use super::super::LoweringContext;
@@ -264,7 +264,7 @@ pub(super) fn named_builtin_call(
     };
     let member = match unwrap_call_callee_ts_wrappers(callee) {
         ast::Expr::Ident(id) if global(id.sym.as_ref()) => {
-            return of(None, id.sym.to_string(), false)
+            return of(None, id.sym.to_string(), false);
         }
         ast::Expr::Member(member) => member,
         _ => return None,

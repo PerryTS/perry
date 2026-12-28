@@ -2,8 +2,8 @@
 #![cfg(test)]
 
 use crate::types::Type;
-use crate::{infer_expr_type, HirTypeEnv};
-use crate::{lower_module, Expr, Module, Stmt};
+use crate::{Expr, Module, Stmt, lower_module};
+use crate::{HirTypeEnv, infer_expr_type};
 use perry_diagnostics::SourceCache;
 use perry_parser::parse_typescript_with_cache;
 

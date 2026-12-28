@@ -3,9 +3,9 @@ use std::collections::HashSet;
 use perry_hir::{Expr, Param, Stmt};
 
 use crate::block::LlBlock;
-use crate::expr::{nanbox_pointer_inline, FnCtx};
+use crate::expr::{FnCtx, nanbox_pointer_inline};
 use crate::nanbox::double_literal;
-use crate::types::{DOUBLE, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I8, I32, I64, PTR};
 
 /// Internal-only declared type used by the direct-call clone whose trailing
 /// synthetic `arguments` slot carries the already boxed argument count.
@@ -1059,7 +1059,7 @@ mod length_only_tests {
 
 #[cfg(test)]
 mod elision_tests {
-    use super::{arguments_elision, reads_only_argument_count, ArgumentsElision};
+    use super::{ArgumentsElision, arguments_elision, reads_only_argument_count};
     use perry_hir::types::Type;
     use perry_hir::{ArgumentsObjectMeta, Expr, Param, Stmt};
 
@@ -1075,6 +1075,7 @@ mod elision_tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }
     }

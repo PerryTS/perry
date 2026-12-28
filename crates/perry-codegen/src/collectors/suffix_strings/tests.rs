@@ -115,10 +115,12 @@ fn rejects_escapes_aliases_captures_and_unsupported_updates() {
         assert!(!selected(&stmts), "must reject {extra:?}");
     }
     assert!(collect(&body(), &HashSet::from([1]), &HashMap::new()).is_empty());
-    assert!(collect(
-        &body(),
-        &HashSet::new(),
-        &HashMap::from([(1, "global".into())])
-    )
-    .is_empty());
+    assert!(
+        collect(
+            &body(),
+            &HashSet::new(),
+            &HashMap::from([(1, "global".into())])
+        )
+        .is_empty()
+    );
 }

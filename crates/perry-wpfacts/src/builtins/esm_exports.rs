@@ -17,7 +17,7 @@ pub(crate) const SYNC_BUILTIN_ESM_EXPORTS: &str = "node:module.syncBuiltinESMExp
 /// `t`: the read of `key` on the node that holds the module's `default`
 /// export from the first possible sync on.
 pub(super) fn synced_read(m: &mut Model, t: Tok, ns: BuiltinNs, key: Key, dst: NodeId) {
-    if m.unit_mode || matches!(key, Key::Named(a) if &*m.atoms[a as usize] == "default") {
+    if matches!(key, Key::Named(a) if &*m.atoms[a as usize] == "default") {
         return;
     }
     let exports = match m.esm_synced_exports.get(&t) {

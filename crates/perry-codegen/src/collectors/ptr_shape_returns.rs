@@ -114,7 +114,7 @@ use super::ptr_shape::{
     chain_method_map, ptr_shape_locals_enabled,
 };
 use super::ptr_shape_report as report;
-use super::{walk_stmts, ModuleDispatchFacts};
+use super::{ModuleDispatchFacts, walk_stmts};
 
 /// The producer-side view of one candidate body — the three things
 /// [`producer_return_class`] needs, and nothing else.
@@ -743,11 +743,7 @@ fn seeded_class_of_local(stmts: &[Stmt], want: u32) -> Option<&str> {
             }
         }
     });
-    if count == 1 {
-        found
-    } else {
-        None
-    }
+    if count == 1 { found } else { None }
 }
 
 /// Collect the value expressions of every `return` **of this function** —

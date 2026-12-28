@@ -4,11 +4,11 @@
 //! test. Cost only: each fixture is solved with and without the rule
 //! (`Model::guard_once_off`) and holds the same sets, edges, reach masks
 //! and wakes. The negative controls are `guardonce-test`,
-//! `guardonce-marker`, `guardonce-attach-fired` and `guardattach-stale`.
+//! `guardonce-attach-fired` and `guardattach-stale`.
 
 use super::*;
 use crate::model::guard::{self, GuardOnceSabotage as Sabotage};
-use crate::model::{prim, BuiltinNs, Cons, GuardWake, Model, NodeId, Tok, TokKind, NO_FN};
+use crate::model::{BuiltinNs, Cons, Model, NO_FN, NodeId, Tok, TokKind, prim};
 
 fn toks(m: &mut Model, from: u32, n: u32) -> Vec<Tok> {
     (from..from + n).map(|i| m.tok(TokKind::ModNs(i))).collect()
@@ -29,20 +29,7 @@ fn state(m: &Model) -> String {
     }
     let mut masks: Vec<_> = m.edge_reach.iter().map(|(k, v)| (*k, *v)).collect();
     masks.sort_unstable();
-    let mut wakes: Vec<(Tok, Vec<(NodeId, NodeId)>)> = (m.beside_guard.iter())
-        .map(|(t, w)| {
-            let mut edges: Vec<_> = (w.iter())
-                .filter_map(|w| match w {
-                    GuardWake::Edge(a, b) => Some((*a, *b)),
-                    GuardWake::Rule(..) => None,
-                })
-                .collect();
-            edges.sort_unstable();
-            (*t, edges)
-        })
-        .collect();
-    wakes.sort_unstable();
-    out + &format!("{masks:?}\n{wakes:?}\n")
+    out + &format!("{masks:?}\n")
 }
 
 /// A node `n` with `guards` guards of `test`, all from `from` (which holds
@@ -181,63 +168,6 @@ fn a_verdict_is_one_tests() {
     assert_ne!(is_true, 0, "guardonce-test fires the other test's guards");
 }
 
-/// A token that is an argument marker beside its values.
-fn beside_marker(m: &mut Model, id: u32) -> Tok {
-    let t = m.tok(TokKind::ModNs(id));
-    let w = (t >> 6) as usize;
-    if m.arg_bits.len() <= w {
-        m.arg_bits.resize(w + 1, 0);
-    }
-    m.arg_bits[w] |= 1 << (t & 63);
-    m.beside_markers.insert(t);
-    t
-}
-
-/// A marker beside its values arrives at a node with guards, then leaves
-/// beside: (guards that hold `x` before, wakes recorded, after, state).
-fn marker_pop(off: bool, sabotage: Sabotage) -> (usize, usize, usize, String) {
-    let mut f = fix(off, sabotage);
-    f.guards(guard::TRUTHY, 12);
-    let mk = beside_marker(&mut f.m, 500);
-    f.m.add_tok(f.n, mk);
-    f.solve();
-    let before = f.holds(&f.dsts);
-    let wakes = f.m.beside_guard.get(&mk).map_or(0, Vec::len);
-    f.m.leave_beside(mk);
-    f.solve();
-    (before, wakes, f.holds(&f.dsts), state(&f.m))
-}
-
-/// (4) A marker in the delta: every guard is applied, records its wake and
-/// fires when the marker leaves. The negative control shares the verdict:
-/// no wake, and the edges never follow.
-#[test]
-fn a_marker_in_the_delta_is_applied_to_every_guard() {
-    let (before, wakes, after, s_on) = marker_pop(false, Sabotage::None);
-    assert_eq!((before, wakes, after), (0, 12, 12));
-    let (.., s_off) = marker_pop(true, Sabotage::None);
-    assert_eq!(s_on, s_off);
-    let (before, wakes, after, _) = marker_pop(false, Sabotage::Marker);
-    assert_eq!((before, wakes), (0, 0));
-    assert_eq!(after, 0, "guardonce-marker loses the edges");
-}
-
-/// A marker and a value in one delta: the value admits every guard.
-#[test]
-fn a_marker_beside_a_value_in_one_delta() {
-    let run = |off: bool| {
-        let mut f = fix(off, Sabotage::None);
-        f.guards(guard::TRUTHY, 12);
-        let mk = beside_marker(&mut f.m, 500);
-        let t = toks(&mut f.m, 1000, 1);
-        f.m.add(f.n, &[mk, t[0]], 0);
-        f.solve();
-        assert_eq!(f.holds(&f.dsts), 12);
-        state(&f.m)
-    };
-    assert_eq!(run(false), run(true));
-}
-
 /// A guard attached inside a clause to a node that holds a value (its edge
 /// carries the clause's mask), then a pop that admits it: is the edge
 /// still masked?
@@ -334,24 +264,6 @@ fn a_kept_verdict_is_of_one_set() {
     assert!(!third, "guardattach-stale loses the third guard's edge");
 }
 
-/// A marker in the set: no verdict is kept, each attach records its wake.
-#[test]
-fn a_marker_in_the_set_keeps_no_verdict() {
-    let run = |off: bool| {
-        let mut f = fix(off, Sabotage::None);
-        let mk = beside_marker(&mut f.m, 500);
-        f.m.add_tok(f.n, mk);
-        f.solve();
-        f.guards(guard::TRUTHY, 5);
-        assert_eq!(f.m.beside_guard.get(&mk).map_or(0, Vec::len), 5);
-        f.m.leave_beside(mk);
-        f.solve();
-        assert_eq!(f.holds(&f.dsts), 5);
-        state(&f.m)
-    };
-    assert_eq!(run(false), run(true));
-}
-
 /// Guards among other rules, past the length a list is searched in place:
 /// the set of rules still finds each, and the pop applies the others in
 /// place.
@@ -381,39 +293,27 @@ fn guards_among_other_rules() {
         f.m.add(f.n, &t[1..], 0);
         f.solve();
         assert_eq!(f.holds(&f.dsts), 30);
-        assert!(outs
-            .iter()
-            .all(|&d| has(&f.m, d, t[0]) && has(&f.m, d, t[1])));
+        assert!(
+            outs.iter()
+                .all(|&d| has(&f.m, d, t[0]) && has(&f.m, d, t[1]))
+        );
         state(&f.m)
     };
     assert_eq!(run(false), run(true));
 }
 
 /// The kinds of token a guard is applied to one by one.
-const SPECIAL: [&str; 6] = [
-    "marker beside",
-    "bare marker",
-    "native-born",
-    "Proxy",
-    "prototype",
-    "Function.prototype",
-];
+const SPECIAL: [&str; 4] = ["native-born", "Proxy", "prototype", "Function.prototype"];
 
 /// The token of `SPECIAL[kind]`.
 fn special_tok(m: &mut Model, kind: usize) -> Tok {
     match kind {
-        0 => beside_marker(m, 500),
-        1 => {
-            let t = beside_marker(m, 501);
-            m.beside_markers.remove(&t);
-            t
-        }
-        2 => {
+        0 => {
             let t = m.tok(TokKind::ModNs(502));
             m.native_value_born(t);
             t
         }
-        3 => {
+        1 => {
             let (target, handler) = (m.node_l("target"), m.node_l("handler"));
             m.proxies.push(crate::solve::proxy::ProxyRec {
                 target,
@@ -424,7 +324,7 @@ fn special_tok(m: &mut Model, kind: usize) -> Tok {
             });
             m.tok(TokKind::Proxy(m.proxies.len() as u32 - 1))
         }
-        4 => m.tok(TokKind::native_proto("Array")),
+        2 => m.tok(TokKind::native_proto("Array")),
         _ => m.tok(TokKind::native_proto("Function")),
     }
 }
@@ -435,7 +335,7 @@ fn every_test(f: &mut Fix) -> Vec<Vec<NodeId>> {
 }
 
 /// Special token `kind` in the middle of `beside` in one pop, before every
-/// test's guards; the marker then leaves, and a last object arrives.
+/// test's guards. A last object arrives on the next pop.
 /// Returns the tests that admitted the first pop, and the state.
 fn mixed_pop(
     kind: usize,
@@ -452,10 +352,7 @@ fn mixed_pop(
     f.m.add(f.n, &t, prim);
     f.solve();
     let first = tests.iter().map(|d| f.holds(d) == 2).collect();
-    let mut out = state(&f.m);
-    f.m.leave_beside(special);
-    f.solve();
-    out += &state(&f.m);
+    let out = state(&f.m);
     let last = toks(&mut f.m, 3000, 1);
     f.m.add_tok(f.n, last[0]);
     f.solve();
@@ -510,7 +407,7 @@ fn a_split_keeps_each_special_value() {
             "{name}: guardsplit-drop"
         );
     }
-    for kind in [0, 2, 5] {
+    for kind in [0, 3] {
         let name = SPECIAL[kind];
         assert!(
             differs(kind, Sabotage::SplitPlain),
@@ -544,7 +441,7 @@ fn a_proxy_beside_plain_values_keeps_its_own_verdict() {
         let dsts = f.guards(test, 12);
         let mut t: Vec<Tok> = plain.iter().map(|k| f.m.tok(k.clone())).collect();
         if let Some(at) = at {
-            let proxy = special_tok(&mut f.m, 3);
+            let proxy = special_tok(&mut f.m, 1);
             t.insert(at, proxy);
         }
         f.m.add(f.n, &t, 0);
@@ -571,28 +468,21 @@ fn a_proxy_beside_plain_values_keeps_its_own_verdict() {
     }
 }
 
-/// `guards` guards of each of two tests, then `width` objects and a marker
-/// in one pop: `TRUTHY` is admitted, `IS_TRUE` leaves its wakes.
 fn split_work(guards: usize, width: u32, off: bool) -> (u64, String) {
     let mut f = fix(off, Sabotage::None);
     let truthy = f.guards(guard::TRUTHY, guards);
     let is_true = f.guards(guard::IS_TRUE, guards);
-    let mk = beside_marker(&mut f.m, 500);
+    let proto = special_tok(&mut f.m, 2);
     let mut t = toks(&mut f.m, 1000, width);
-    t.push(mk);
+    t.push(proto);
     f.m.add(f.n, &t, 0);
     let work = f.solve();
     assert_eq!((f.holds(&truthy), f.holds(&is_true)), (guards, 0));
-    assert_eq!(f.m.beside_guard.get(&mk).map_or(0, Vec::len), guards);
-    f.m.leave_beside(mk);
-    f.solve();
     (work, state(&f.m))
 }
 
-/// One marker beside k objects under N guards: the work grows as k + N.
-/// Without the rule each guard is charged the delta.
 #[test]
-fn one_marker_does_not_multiply_guards_by_tokens() {
+fn a_prototype_does_not_multiply_guards_by_tokens() {
     let (n, k) = (200usize, 200u32);
     let (w1, s1) = split_work(n, k, false);
     let (w2, _) = split_work(2 * n, 2 * k, false);

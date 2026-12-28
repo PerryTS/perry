@@ -1,6 +1,6 @@
 //! #11409: capability maps must not randomize external-global declarations.
 use super::opts::{ImportedObjectLiteralMethod, ObjectLiteralMethodCandidate};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::Module;
 use std::collections::HashMap;
 use std::sync::Arc;

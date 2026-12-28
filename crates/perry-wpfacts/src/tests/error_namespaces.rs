@@ -60,7 +60,9 @@ fn each_error_constructor_is_its_own_with_error_as_its_prototype() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     // `TypeError` is not `Error`.
-    assert!(!receivers_of("", "TypeError")
-        .iter()
-        .any(|t| t == "builtin:Error"));
+    assert!(
+        !receivers_of("", "TypeError")
+            .iter()
+            .any(|t| t == "builtin:Error")
+    );
 }

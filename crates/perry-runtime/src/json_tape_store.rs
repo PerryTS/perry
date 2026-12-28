@@ -42,7 +42,7 @@
 //! waiting for any collector. That is the path `field_access` takes after #7537's scan
 //! flip, so it does not depend on GC timing.
 
-use std::alloc::{alloc, dealloc, Layout};
+use std::alloc::{Layout, alloc, dealloc};
 use std::cell::{Cell, RefCell};
 
 use crate::json_tape::TapeEntry;

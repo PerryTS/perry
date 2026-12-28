@@ -4,8 +4,8 @@
 use perry_runtime_manifest::NodeApiReach;
 use std::collections::BTreeSet;
 
-use super::super::dynamic_code::DynamicGroup;
 use super::super::CompilationContext;
+use super::super::dynamic_code::DynamicGroup;
 
 /// Whether a run-time string can reach `group`: an interpreted body,
 /// `process.getBuiltinModule`, or a `globalThis` value used by a run-time key.
@@ -100,6 +100,7 @@ pub(crate) const GC_INSTRUMENT_KNOBS: &[&str] = &[
     "PERRY_GC_VERIFY_CLASSIFIER",
     "PERRY_STACK_SYMBOLS",
     "PERRY_FIELD_REPR_VERIFY",
+    "PERRY_GROWING_STRINGS",
 ];
 
 fn all_instruments_requested() -> bool {
@@ -629,6 +630,9 @@ pub(crate) fn auto_optimized_cross_features(
     }
     if ctx.uses_collections || ctx.uses_computed_member_keys || values_from_outside(ctx) {
         cross_features.push("perry-runtime/collection-dispatch".to_string());
+    }
+    if ctx.uses_object_statics || ctx.uses_computed_member_keys || values_from_outside(ctx) {
+        cross_features.push("perry-runtime/object-statics".to_string());
     }
     // Only the closed-DOM proof rules out every read of a global.
     if !ctx.web_dom_is_closed {

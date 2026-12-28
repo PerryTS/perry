@@ -1,5 +1,5 @@
-use perry_container_compose::types::ContainerSpec;
 use perry_container_compose::ContainerBackend;
+use perry_container_compose::types::ContainerSpec;
 use std::sync::Arc;
 
 mod common;

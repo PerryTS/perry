@@ -17,7 +17,7 @@ use crate::native_value::{
     SemanticKind,
 };
 use crate::type_analysis::is_string_expr;
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
 pub(crate) fn lower_let(
     ctx: &mut FnCtx<'_>,

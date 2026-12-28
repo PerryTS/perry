@@ -20,7 +20,7 @@ unsafe fn derive_bits(algo_bits: f64, base_key_bits: f64, length_bits: f64) -> *
     let base_mat = match lookup_crypto_key(base_addr) {
         Some(m) => m,
         None => {
-            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey")
+            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey");
         }
     };
     let algo_name = extract_algo_name(algo_bits.get_nanbox_u64()).unwrap_or_default();
@@ -117,7 +117,7 @@ unsafe fn derive_key(
     let base_mat = match lookup_crypto_key(base_addr) {
         Some(m) => m,
         None => {
-            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey")
+            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey");
         }
     };
     let algo_name = extract_algo_name(algo_bits.get_nanbox_u64()).unwrap_or_default();
@@ -137,7 +137,7 @@ unsafe fn derive_key(
             return reject_with_dom_exception(
                 "NotSupportedError",
                 "Unrecognized derived-key algorithm name",
-            )
+            );
         }
     };
     let derived_upper = derived_name.to_ascii_uppercase();

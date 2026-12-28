@@ -23,12 +23,12 @@
 //!    writes, silent IO-error degradation, lock-free shared `&self`
 //!    access (each cache key is per-module so writes never conflict).
 
-use super::compile_env::{compile_env_value as object_cache_env_value, COMPILE_ENV_VARS};
+use super::compile_env::{COMPILE_ENV_VARS, compile_env_value as object_cache_env_value};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use perry_parser::reads::AskPath;
 
@@ -515,6 +515,14 @@ fn compute_object_cache_key_with_env(
     h.field(
         "ptc",
         if perry_codegen::program_proper_tail_calls() {
+            "1"
+        } else {
+            "0"
+        },
+    );
+    h.field(
+        "growing_strings_off",
+        if perry_codegen::program_growing_strings_off() {
             "1"
         } else {
             "0"
@@ -1683,4 +1691,5 @@ impl ObjectCache {
 #[cfg(test)]
 mod object_cache_tests;
 mod reads;
-pub use reads::{check_key_slice, ToldEntry};
+pub(crate) use reads::KeptEntries;
+pub use reads::{ToldEntry, check_key_slice};

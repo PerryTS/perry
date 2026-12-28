@@ -1,5 +1,5 @@
-use gtk4::prelude::*;
 use gtk4::ProgressBar;
+use gtk4::prelude::*;
 
 /// Create an indeterminate progress bar.
 pub fn create() -> i64 {

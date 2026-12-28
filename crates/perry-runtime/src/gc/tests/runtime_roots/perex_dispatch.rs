@@ -4,9 +4,9 @@ use crate::object::ObjectHeader;
 use crate::regex::perex_dispatch as dispatch;
 use crate::regex::perex_memory::MemoryBudget;
 use crate::regex::perex_runtime::EngineError;
-use crate::regex::{perex_api as api, RegExpHeader};
+use crate::regex::{RegExpHeader, perex_api as api};
 use crate::string::StringHeader;
-use crate::value::{js_nanbox_pointer, js_nanbox_string, TAG_NULL, TAG_UNDEFINED};
+use crate::value::{TAG_NULL, TAG_UNDEFINED, js_nanbox_pointer, js_nanbox_string};
 use perex::Budget;
 
 thread_local! { static ORDER: Cell<u32> = const { Cell::new(0) }; }
@@ -379,16 +379,18 @@ fn perex_dispatch_validates_override_results_and_keeps_one_work_allowance() {
     let memory = MemoryBudget::new(api::SCRATCH_BYTES);
     let mut budget = Budget::new(3);
     for expected in [2, 1, 0] {
-        assert!(api::finish(dispatch::execute(
-            &receiver,
-            &input,
-            false,
-            &mut budget,
-            &memory,
-            &mut crate::regex::perex_runtime::poll,
-            None,
-        ))
-        .is_some());
+        assert!(
+            api::finish(dispatch::execute(
+                &receiver,
+                &input,
+                false,
+                &mut budget,
+                &memory,
+                &mut crate::regex::perex_runtime::poll,
+                None,
+            ))
+            .is_some()
+        );
         assert_eq!(budget.remaining(), expected);
     }
     assert!(matches!(

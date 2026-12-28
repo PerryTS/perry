@@ -50,7 +50,7 @@ use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
 use super::names::{Binding, Names};
-use super::{is_global_object, peel, static_member_name, str_arg, ANY_MEMBER};
+use super::{ANY_MEMBER, is_global_object, peel, static_member_name, str_arg};
 
 /// A node-core namespace value: the module key and the member path below it.
 pub(crate) type NsPath = (String, String);
@@ -275,6 +275,8 @@ impl Visit for BindingCollector<'_> {
             if let Some(ns) = r.expr.value.as_str().and_then(module_key) {
                 self.bind(&d.id, ns);
             }
+        } else if let Some(var) = crate::lower::import_alias_as_var(d) {
+            var.visit_with(self);
         }
     }
 

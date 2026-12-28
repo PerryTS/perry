@@ -280,7 +280,7 @@ impl Iterator for SlotCandidates<'_> {
 }
 
 use super::shapes_store::{
-    ShapeRecord, RECORD_FLAG_CACHE_CARRIER, RECORD_FLAG_EXTERNAL_CARRIER, RECORD_FLAG_FACTS_INDEXED,
+    RECORD_FLAG_CACHE_CARRIER, RECORD_FLAG_EXTERNAL_CARRIER, RECORD_FLAG_FACTS_INDEXED, ShapeRecord,
 };
 
 /// Carry a key index across a delete, instead of re-hashing every key name.

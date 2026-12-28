@@ -1,6 +1,5 @@
 edition = "2024"
-# The 2024 style (sort order, formatting) is adopted in its own reformat commit.
-style_edition = "2021"
+style_edition = "2024"
 
 # Realm attributes deliberately share their original fn_info! source line:
 # source positions are part of the runtime binary equivalence proof.

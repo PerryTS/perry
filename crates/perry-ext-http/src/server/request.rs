@@ -8,13 +8,13 @@
 use std::collections::{BTreeMap, HashMap};
 
 use perry_ffi::{
-    alloc_string, register_handle, JsClosure, JsValue, RawClosureHeader, StringHeader,
+    JsClosure, JsValue, RawClosureHeader, StringHeader, alloc_string, register_handle,
 };
 
 use crate::response_headers::is_single_value_header;
 use crate::server::http2_server::client_stream::READ_AHEAD;
 use crate::server::http2_server::stream_state::Transport;
-use crate::server::types::{jsvalue_to_owned_string, read_string_header, PTR_MASK, STRING_TAG};
+use crate::server::types::{PTR_MASK, STRING_TAG, jsvalue_to_owned_string, read_string_header};
 
 /// Per-request handle backing `IncomingMessage` JS-side. Stored in
 /// the perry-ffi handle registry; both Rust (request dispatch path)
@@ -474,11 +474,7 @@ pub(crate) fn incoming_http_version_part(handle: i64, minor: bool) -> f64 {
         .next()
         .and_then(|p| p.parse::<f64>().ok())
         .unwrap_or(1.0);
-    if minor {
-        minor_v
-    } else {
-        major
-    }
+    if minor { minor_v } else { major }
 }
 
 /// `req.headers` — JSON-stringify the lowercase-keyed header map.

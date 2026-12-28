@@ -45,7 +45,10 @@ fn a_ruled_out_branch_is_not_part_of_the_program() {
         let source = format!("{c}{body}");
         for (platform, function) in [(0, 0), (4, 1)] {
             let text = format!("{:?}", bodies(platform, &source));
-            assert!(text.contains(&format!("External({function})")), "{body}\n{text}");
+            assert!(
+                text.contains(&format!("External({function})")),
+                "{body}\n{text}"
+            );
             assert_eq!(text.matches("External(").count(), 1, "{body}\n{text}");
             assert!(!text.contains("If("), "{body}\n{text}");
         }

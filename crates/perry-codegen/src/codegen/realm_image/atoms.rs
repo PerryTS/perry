@@ -222,7 +222,7 @@ impl RealmAtoms {
             RealmValue::Dynamic(provider) => {
                 return Err(format!(
                     "live realm value requires its birth provider: {provider}"
-                ))
+                ));
             }
         })
     }

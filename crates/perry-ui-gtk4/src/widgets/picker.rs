@@ -1,6 +1,6 @@
-use super::input::{quietly, OnChange};
-use gtk4::prelude::*;
+use super::input::{OnChange, quietly};
 use gtk4::StringList;
+use gtk4::prelude::*;
 use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;

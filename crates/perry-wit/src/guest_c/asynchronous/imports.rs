@@ -33,7 +33,10 @@ impl Generator<'_> {
         if let Some(ty) = function.result {
             writeln!(emitter.source, "{} result;", emitter.ctype(ty))?;
         }
-        writeln!(emitter.source, "}} {stem}_state;\nstatic void {stem}_finish(void *pointer) {{\n{stem}_state *data = pointer;\nvoid *f = data->base.frame;")?;
+        writeln!(
+            emitter.source,
+            "}} {stem}_state;\nstatic void {stem}_finish(void *pointer) {{\n{stem}_state *data = pointer;\nvoid *f = data->base.frame;"
+        )?;
         let result = if let Some(ty) = function.result {
             emitter.lift(ty, "data->result")?
         } else {
@@ -48,7 +51,10 @@ impl Generator<'_> {
                 .source
                 .push_str("perry_require(!perry_component_frame_failed(f));\n");
         }
-        writeln!(emitter.source, "(void)perry_component_frame_import_resolve(f, {result});\n}}\nstatic void {stem}_destroy(perry_child *child) {{\n{stem}_state *data = ({stem}_state *)child;")?;
+        writeln!(
+            emitter.source,
+            "(void)perry_component_frame_import_resolve(f, {result});\n}}\nstatic void {stem}_destroy(perry_child *child) {{\n{stem}_state *data = ({stem}_state *)child;"
+        )?;
         emitter.source.push_str("if (!child->params_consumed) {\n");
         for (n, param) in function.params.iter().enumerate() {
             let input = if aggregate {
@@ -68,7 +74,10 @@ impl Generator<'_> {
             emitter.source.push_str("}\n");
         }
         emitter.source.push_str("perry_allocations_end(&data->arena, false);\nperry_component_frame_drop(child->frame);\nfree(data);\n}\n");
-        writeln!(emitter.source, "static uint32_t {stem}(void *f, uint32_t args) {{\nperry_task *parent = perry_active_task;\nif (!parent || !parent->asynchronous) {{ perry_bad(f, \"Async import requires an async export task\"); return 0; }}\n{stem}_state *data = calloc(1, sizeof(*data));\nif (!data) {{ perry_bad(f, \"Component allocation failed\"); return 0; }}\nperry_allocations arena = {{0}};\n(void)args;\ndata->base.frame = f;\ndata->base.finish = {stem}_finish;\ndata->base.destroy = {stem}_destroy;")?;
+        writeln!(
+            emitter.source,
+            "static uint32_t {stem}(void *f, uint32_t args) {{\nperry_task *parent = perry_active_task;\nif (!parent || !parent->asynchronous) {{ perry_bad(f, \"Async import requires an async export task\"); return 0; }}\n{stem}_state *data = calloc(1, sizeof(*data));\nif (!data) {{ perry_bad(f, \"Component allocation failed\"); return 0; }}\nperry_allocations arena = {{0}};\n(void)args;\ndata->base.frame = f;\ndata->base.finish = {stem}_finish;\ndata->base.destroy = {stem}_destroy;"
+        )?;
         for (n, param) in function.params.iter().enumerate() {
             let input = emitter.slot(&format!("perry_component_frame_array_get(f, args, {n})"));
             let destination = if aggregate {
@@ -98,7 +107,11 @@ impl Generator<'_> {
         if function.result.is_some() {
             args.push("&data->result".into());
         }
-        writeln!(emitter.source, "{snake}_subtask_status_t status = {cname}({});\nperry_child_start(parent, &data->base, status);\nreturn promise;\n}}", args.join(", "))?;
+        writeln!(
+            emitter.source,
+            "{snake}_subtask_status_t status = {cname}({});\nperry_child_start(parent, &data->base, status);\nreturn promise;\n}}",
+            args.join(", ")
+        )?;
         self.source.push_str(&emitter.source);
         Ok(())
     }

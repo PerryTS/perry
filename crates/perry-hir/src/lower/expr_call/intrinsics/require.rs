@@ -3,7 +3,7 @@ use super::*;
 use anyhow::Result;
 use swc_ecma_ast as ast;
 
-use super::super::super::{lower_expr, LoweringContext};
+use super::super::super::{LoweringContext, lower_expr};
 
 #[cfg(test)]
 mod tests;
@@ -239,7 +239,10 @@ pub(crate) fn try_import_meta_require(
         return Ok(None);
     }
     if call.args.len() != 1 || call.args[0].spread.is_some() {
-        crate::lower_bail!(call.span, "import.meta.require requires one non-spread path argument for ahead-of-time module resolution");
+        crate::lower_bail!(
+            call.span,
+            "import.meta.require requires one non-spread path argument for ahead-of-time module resolution"
+        );
     }
     let arg = strip_require_wrappers(&call.args[0].expr);
     if let ast::Expr::Lit(ast::Lit::Str(specifier)) = arg {

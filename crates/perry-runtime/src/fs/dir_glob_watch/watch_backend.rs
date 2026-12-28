@@ -30,14 +30,14 @@
 //! routinely delivers two `'change'` events per write on Linux, so consumers
 //! already debounce.
 //!
-//! The walker is used only as [`PollHandle`]: the fallback when the native
+//! The walker is the fallback when the native
 //! watch cannot be established (inotify watch limit, an unsupported target,
 //! or `PERRY_FS_WATCH_POLL=1`). It runs on its own thread — the walk never
 //! blocks the loop — and paces itself to at most 1/[`POLL_DUTY_DIVISOR`] of
 //! one core: each walk's duration times [`POLL_DUTY_DIVISOR`], clamped to
 //! [[`POLL_MIN_INTERVAL_MS`], [`POLL_MAX_INTERVAL_MS`]].
 //!
-//! WASI runs no threads, so there every watcher is a [`TimerPoll`]: the same
+//! WASI runs no threads, so there every watcher uses `timer_poll::TimerPoll`: the same
 //! walk and pacing, driven by a runtime interval on the JS thread.
 
 use crate::agent_state::fs;
@@ -586,7 +586,10 @@ pub(super) enum Backend {
     },
     /// The walker fallback; the handle is held for its `Drop`, which stops
     /// the thread.
+    #[cfg(not(target_os = "wasi"))]
     Poll { _handle: PollHandle },
+    #[cfg(any(target_os = "wasi", test))]
+    Timer(timer_poll::TimerPoll),
 }
 
 impl Backend {
@@ -604,6 +607,9 @@ impl Backend {
         let resolved = fs::canonicalize(path)
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| path.to_string());
+        #[cfg(target_os = "wasi")]
+        return Backend::Timer(timer_poll::TimerPoll::spawn(id, resolved, recursive));
+        #[cfg(not(target_os = "wasi"))]
         Backend::Poll {
             _handle: PollHandle::spawn(id, resolved, recursive),
         }
@@ -710,9 +716,6 @@ pub(super) fn poll_interval_for(walk: Duration) -> Duration {
     )
 }
 
-#[cfg(target_os = "wasi")]
-use timer_poll::TimerPoll as PollHandle;
-
 #[cfg(not(target_os = "wasi"))]
 pub(super) struct PollHandle {
     active: Arc<AtomicBool>,
@@ -795,7 +798,7 @@ fn poll_loop(id: usize, path: &str, recursive: bool, queue: &EventQueue, active:
 mod timer_poll {
     use super::*;
     use crate::closure::{
-        js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+        ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
     };
 
     struct Walk {
@@ -806,13 +809,8 @@ mod timer_poll {
         due: Instant,
     }
 
-    thread_local! {
-        /// Watcher id → walker state, read by that watcher's interval.
-        static WALKS: RefCell<HashMap<usize, Walk>> = RefCell::new(HashMap::new());
-    }
-
     pub(in crate::fs::dir_glob_watch) struct TimerPoll {
-        id: usize,
+        walk: Walk,
         timer: i64,
     }
 
@@ -824,7 +822,6 @@ mod timer_poll {
                 recursive,
                 due: Instant::now(),
             };
-            WALKS.with(|walks| walks.borrow_mut().insert(id, walk));
             let tick = js_closure_alloc(crate::fn_info!(tick, 0; with_declared(0)), 1);
             js_closure_set_capture_f64(tick, 0, id as f64);
             let timer =
@@ -832,24 +829,23 @@ mod timer_poll {
             // The watcher keeps the loop alive (`persistent`, `ref`), not this:
             // an unref'd timer still fires while something else does.
             crate::timer::js_timer_unref(timer);
-            TimerPoll { id, timer }
+            TimerPoll { walk, timer }
+        }
+
+        pub(in crate::fs::dir_glob_watch) fn step(&mut self, id: usize) {
+            self.walk.step(id);
         }
     }
 
     impl Drop for TimerPoll {
         fn drop(&mut self) {
             crate::timer::clearInterval(self.timer);
-            let _ = WALKS.try_with(|walks| walks.borrow_mut().remove(&self.id));
         }
     }
 
     extern "C" fn tick(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
         let id = js_closure_get_capture_f64(closure, 0) as usize;
-        WALKS.with(|walks| {
-            if let Some(walk) = walks.borrow_mut().get_mut(&id) {
-                walk.step(id);
-            }
-        });
+        super::super::watch::poll_timer(id);
         f64::from_bits(crate::value::TAG_UNDEFINED)
     }
 
@@ -886,6 +882,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("perry-timer-poll-{}", std::process::id()));
         std::fs::create_dir(&dir).expect("create an exclusively owned test directory");
         let poll = timer_poll::TimerPoll::spawn(7, dir.to_string_lossy().into_owned(), false);
+        super::super::watch::install_test_timer(7, Backend::Timer(poll));
         let tick = || {
             std::thread::sleep(Duration::from_millis(2 * POLL_MIN_INTERVAL_MS));
             crate::timer::js_timer_tick();
@@ -901,7 +898,7 @@ mod tests {
         assert_eq!(tick(), [(7, "rename", "a".to_string())]);
         std::fs::write(dir.join("a"), b"22").unwrap();
         assert_eq!(tick(), [(7, "change", "a".to_string())]);
-        drop(poll);
+        super::super::watch::remove_test_timer(7);
         std::fs::write(dir.join("b"), b"1").unwrap();
         assert!(tick().is_empty(), "a closed watcher must stop polling");
         std::fs::remove_dir_all(&dir).unwrap();

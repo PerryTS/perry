@@ -24,23 +24,17 @@ fn proven(v: &Verdict) -> bool {
     !matches!(v, Verdict::No(_))
 }
 
-/// The site of `key` after `marker` is proven in both modes.
 fn proves(src: &str, marker: &str, key: &str) {
-    for per_unit in [false, true] {
-        let v = verdict_at(&facts_of(src, per_unit), src, marker, key);
-        assert!(proven(&v), "per_unit={per_unit} {marker} .{key}: {v:?}");
-    }
+    let v = verdict_at(&facts_of(src), src, marker, key);
+    assert!(proven(&v), "{marker} .{key}: {v:?}");
 }
 
 fn unproven(src: &str, marker: &str, key: &str) {
-    for per_unit in [false, true] {
-        let v = verdict_at(&facts_of(src, per_unit), src, marker, key);
-        assert!(!proven(&v), "per_unit={per_unit} {marker} .{key}: {v:?}");
-    }
+    let v = verdict_at(&facts_of(src), src, marker, key);
+    assert!(!proven(&v), "{marker} .{key}: {v:?}");
 }
 
-const SPLIT: &str =
-    "function f(s: string) { const p = s.split(/(,)?\\s+/); return (p[1] ?? \"\").length; }\n\
+const SPLIT: &str = "function f(s: string) { const p = s.split(/(,)?\\s+/); return (p[1] ?? \"\").length; }\n\
                      console.log(f(\"a b\"), f(\"c\"));\n";
 
 /// Split elements are substrings and intrinsic captures: String|undefined.
@@ -191,13 +185,8 @@ fn written_exec_split_capture_call_is_dead() {
          if (this.lastIndex !== 1) return null; this.lastIndex = 2; const r: any = [\"b\", h]; r.index = 1; return r; };\n\
          function f(s: string, re: RegExp) { const parts: any[] = s.split(re); const x = parts[1]; if (typeof x === \"function\") return x(); return 0; }\n\
          console.log(f(\"abc\", /b/));\n";
-    for per_unit in [false, true] {
-        let v = verdict_at(&facts_of(src, per_unit), src, "return x()", "()");
-        assert!(
-            matches!(v, Verdict::Dead),
-            "per_unit={per_unit} return x() .(): {v:?}"
-        );
-    }
+    let v = verdict_at(&facts_of(src), src, "return x()", "()");
+    assert!(matches!(v, Verdict::Dead), "return x() .(): {v:?}");
 }
 
 /// The control: a subclass `exec` runs, and the capture it returns is the
@@ -221,10 +210,7 @@ fn subclass_exec_split_capture_call_is_unknown() {
 /// `p[@@match]`, `p.source`, `p.flags` and ToStrings its operands
 /// (22.2.4.1): a store into ⊤ under `lastIndex` reaches neither the
 /// `lastIndex` reads of `@@split` / `exec` nor the species construct, so
-/// another module's split elements stay Strings (chess tests/run.ts: whole
-/// merged a ⊤ and a String `fen`). Per unit is never stronger than whole;
-/// a cross-unit `string` parameter's split is not proven per unit today,
-/// with or without the store.
+/// another module's split elements stay Strings.
 #[test]
 fn store_through_top_under_last_index_keeps_split_elements() {
     let b = "export function cmd(raw: string): string { const w = raw.trim().split(/\\s+/); return (w[0] ?? \"\").toLowerCase(); }\n";
@@ -233,7 +219,7 @@ fn store_through_top_under_last_index_keeps_split_elements() {
         "import { cmd } from \"./b\";\nfor (const o of [{ n: 1 }, { n: 2 }]) (o as any).lastIndex = 1;\nconsole.log(cmd(\"A b\"));\n",
     ];
     for m in main {
-        let pf = facts_of_modules(&[("b", b), ("main", m)], false);
+        let pf = facts_of_modules(&[("b", b), ("main", m)]);
         let v = pf
             .sites
             .iter()
@@ -250,25 +236,21 @@ fn store_through_top_under_last_index_keeps_split_elements() {
 #[test]
 fn stored_last_index_is_read_back() {
     let src = "class K { k = 1; }\nconst r: any = /a/g;\nr.lastIndex = new K();\nconsole.log(r.lastIndex.k);\n";
-    let v = verdict_at(&facts_of(src, false), src, "console.log(r.lastIndex", "k");
+    let v = verdict_at(&facts_of(src), src, "console.log(r.lastIndex", "k");
     assert!(proven(&v), "whole r.lastIndex.k: {v:?}");
 }
 
-fn facts_of(src: &str, per_unit: bool) -> ProgramFacts {
+fn facts_of(src: &str) -> ProgramFacts {
     let path = "main.ts".to_string();
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = perry_hir::lower_module(&module, "main", &path).expect("lowers");
     let list: Vec<(String, &perry_hir::Module)> = vec![(path, &hir)];
     let mut cfg = FactsConfig::default();
     cfg.max_work.get_or_insert(50_000_000);
-    match per_unit {
-        true => crate::compute(&list, &cfg),
-        false => crate::compute(&list, &cfg),
-    }
+    crate::compute(&list, &cfg)
 }
 
-/// Two modules: what `tests` sees of the program, per unit or whole.
-fn facts_of_modules(mods: &[(&str, &str)], per_unit: bool) -> ProgramFacts {
+fn facts_of_modules(mods: &[(&str, &str)]) -> ProgramFacts {
     let hirs: Vec<(String, perry_hir::Module)> = mods
         .iter()
         .map(|(name, src)| {
@@ -287,8 +269,5 @@ fn facts_of_modules(mods: &[(&str, &str)], per_unit: bool) -> ProgramFacts {
         hirs.iter().map(|(p, h)| (p.clone(), h)).collect();
     let mut cfg = FactsConfig::default();
     cfg.max_work.get_or_insert(50_000_000);
-    match per_unit {
-        true => crate::compute(&list, &cfg),
-        false => crate::compute(&list, &cfg),
-    }
+    crate::compute(&list, &cfg)
 }

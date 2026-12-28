@@ -202,11 +202,7 @@ pub(crate) fn time_clip(t: f64) -> f64 {
     }
     let i = t.trunc();
     // Normalize -0 to +0 (TimeClip step 3: `ToInteger(time) + (+0)`).
-    if i == 0.0 {
-        0.0
-    } else {
-        i
-    }
+    if i == 0.0 { 0.0 } else { i }
 }
 
 /// Apply the ECMA-262 `0..=99 => 1900 + y` rebasing for an integral year
@@ -1318,7 +1314,7 @@ pub extern "C" fn js_date_to_json(timestamp: f64) -> *mut crate::StringHeader {
 mod tests;
 
 pub use crate::date_layout::{
-    date_cell_timestamp, is_date_cell_addr, is_date_value, is_registered_date_bits, DateCell,
+    DateCell, date_cell_timestamp, is_date_cell_addr, is_date_value, is_registered_date_bits,
 };
 
 #[cfg(feature = "intl-datetime")]

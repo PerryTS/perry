@@ -6,11 +6,11 @@ use std::sync::RwLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ring::aead::{self, Aad, LessSafeKey, Nonce, UnboundKey};
-use ring::digest::{digest, SHA256};
+use ring::digest::{SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
 use rustls::server::ProducesTickets;
 
-use super::{throw_received, ServerTls};
+use super::{ServerTls, throw_received};
 use perry_ffi::{ErrorKind, JsValue};
 
 const NAME_LEN: usize = 16;

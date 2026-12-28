@@ -90,11 +90,7 @@ fn copy_minor_relocated_objects(stderr: &str) -> u64 {
                 }
             }
 
-            if in_place {
-                0
-            } else {
-                copied + promoted
-            }
+            if in_place { 0 } else { copied + promoted }
         })
         .sum()
 }

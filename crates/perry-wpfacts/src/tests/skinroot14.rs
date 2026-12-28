@@ -51,7 +51,9 @@ const OBJ2: &str = "const o2 = { m() { return 2; } };\n";
 /// (b) the skin shape: a view whose field holds the method, called as its
 /// method; `o` is another field of it.
 fn view_call(view: &str, f: &str) -> String {
-    format!("{OBJ}const v: any = {view};\nv.k = o;\nv.r = {f};\ntry {{ v.r(1); }} catch (e) {{}}\nconst r = v.k.m();\n")
+    format!(
+        "{OBJ}const v: any = {view};\nv.k = o;\nv.r = {f};\ntry {{ v.r(1); }} catch (e) {{}}\nconst r = v.k.m();\n"
+    )
 }
 
 #[test]
@@ -90,7 +92,9 @@ fn red_skinroot14_buffer_method_on_data_view_only_throws() {
 /// the method's path; `o` is not claimed.
 #[test]
 fn keep_skinroot14_maybe_buffer_subclass_receiver() {
-    let src = format!("{OBJ}class B extends ArrayBuffer {{ k: any = o; }}\nconst v: any = Math.random() > 0.5 ? new B(8) : new Int8Array(4);\nv.k = o;\nv.r = ArrayBuffer.prototype.resize;\ntry {{ v.r(1); }} catch (e) {{}}\nconst r = v.k.m();\n");
+    let src = format!(
+        "{OBJ}class B extends ArrayBuffer {{ k: any = o; }}\nconst v: any = Math.random() > 0.5 ? new B(8) : new Int8Array(4);\nv.k = o;\nv.r = ArrayBuffer.prototype.resize;\ntry {{ v.r(1); }} catch (e) {{}}\nconst r = v.k.m();\n"
+    );
     let v = m_calls(&src);
     assert!(
         !mono(&v),
@@ -101,7 +105,9 @@ fn keep_skinroot14_maybe_buffer_subclass_receiver() {
 /// (a) the GLTFLoader shape: what a same-object for-in read finds on a
 /// buffer is stored on an object and called as its method.
 fn forin(subject: &str, pre: &str) -> String {
-    format!("{OBJ}const b: any = {subject};\n{pre}const t: any = {{ k: o }};\nfor (const name in b) {{ t[name] = b[name]; }}\ntry {{ t.push(1); }} catch (e) {{}}\ntry {{ t.slice(1); }} catch (e) {{}}\nconst r = t.k.m();\n")
+    format!(
+        "{OBJ}const b: any = {subject};\n{pre}const t: any = {{ k: o }};\nfor (const name in b) {{ t[name] = b[name]; }}\ntry {{ t.push(1); }} catch (e) {{}}\ntry {{ t.slice(1); }} catch (e) {{}}\nconst r = t.k.m();\n"
+    )
 }
 
 #[test]

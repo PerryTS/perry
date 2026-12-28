@@ -97,6 +97,7 @@ fn compile(kind: &str, body: Vec<Stmt>) -> String {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let mut module = Module::new("atomics_inline_contract");

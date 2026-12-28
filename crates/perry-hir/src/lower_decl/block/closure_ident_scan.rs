@@ -40,7 +40,7 @@
 
 use std::collections::HashSet;
 use swc_ecma_ast as ast;
-use swc_ecma_visit::{noop_visit_type, Visit, VisitWith};
+use swc_ecma_visit::{Visit, VisitWith, noop_visit_type};
 
 /// What a direct `eval(..)` adds to the collected names, in a closure or not
 /// (the eval itself can create the closure that reads a class): no identifier

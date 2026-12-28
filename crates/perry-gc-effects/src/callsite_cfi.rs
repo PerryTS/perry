@@ -11,8 +11,8 @@ mod rows;
 
 use gimli::{BaseAddresses, CieOrFde, EhFrame, Format, UnwindContext, UnwindSection};
 use object::{
-    elf, pod, read::elf::ElfFile64, LittleEndian as Le, Object, ObjectSection, ObjectSymbol,
-    SectionKind, SymbolIndex, SymbolKind,
+    LittleEndian as Le, Object, ObjectSection, ObjectSymbol, SectionKind, SymbolIndex, SymbolKind,
+    elf, pod, read::elf::ElfFile64,
 };
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -171,11 +171,7 @@ fn target(file: &File<'_>, r: &Rela) -> Target {
                             .and_then(|i| file.section_by_index(i).ok())
                             .is_some_and(|s| s.kind() == SectionKind::Text)
                 });
-            if code {
-                Target::Code
-            } else {
-                Target::Any
-            }
+            if code { Target::Code } else { Target::Any }
         }
         _ => Target::Any,
     }

@@ -1,14 +1,14 @@
 //! UDP owners and address capabilities. Native packet operations stay on the
 //! Turnloop thread; permission futures stay on the calling agent.
 use super::{
-    tcp::{self, Failure, Family},
     SocketAddrUse, SocketPolicy, WasiSocketsCtx,
+    tcp::{self, Failure, Family},
 };
-use crate::p2::{bindings::sockets::network::ErrorCode, SocketError, SocketResult};
+use crate::p2::{SocketError, SocketResult, bindings::sockets::network::ErrorCode};
 use perry_component_io::{Resource, ResourceRequest, Submitter};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::SocketAddr;
-use turnloop::{backend::Platform, AsyncDatagram, SocketOption, SocketOptionKind};
+use turnloop::{AsyncDatagram, SocketOption, SocketOptionKind, backend::Platform};
 mod native;
 #[cfg(test)]
 mod tests;
@@ -182,7 +182,7 @@ impl UdpSocket {
         let destination = match (self.remote, destination) {
             (None, None) => return Err(ErrorCode::InvalidArgument.into()),
             (Some(expected), Some(actual)) if expected != actual => {
-                return Err(ErrorCode::InvalidArgument.into())
+                return Err(ErrorCode::InvalidArgument.into());
             }
             (Some(remote), _) | (None, Some(remote)) => remote,
         };
@@ -299,7 +299,7 @@ impl UdpConnection {
         let destination = match (self.remote, destination) {
             (None, None) => return Err(ErrorCode::InvalidArgument.into()),
             (Some(expected), Some(actual)) if expected != actual => {
-                return Err(ErrorCode::InvalidArgument.into())
+                return Err(ErrorCode::InvalidArgument.into());
             }
             (Some(remote), _) | (None, Some(remote)) => remote,
         };

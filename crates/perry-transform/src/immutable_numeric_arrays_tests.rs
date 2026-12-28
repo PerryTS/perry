@@ -1,6 +1,6 @@
 use super::*;
-use perry_hir::types::Type;
 use perry_hir::Function;
+use perry_hir::types::Type;
 
 fn function(body: Vec<Stmt>) -> Function {
     Function {

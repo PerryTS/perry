@@ -249,8 +249,8 @@ fn function_by_id(hir: &HirModule, id: FuncId) -> Option<&Function> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_hir::types::Type;
     use perry_hir::Param;
+    use perry_hir::types::Type;
 
     fn param(name: &str, rest: bool) -> Param {
         Param {
@@ -261,6 +261,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: rest,
+            optional: false,
             arguments_object: None,
         }
     }

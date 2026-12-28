@@ -101,13 +101,18 @@ pub(super) unsafe fn call_undeclared_member(
     )
 }
 
-/// perry installs collection dispatch unless the program names no collection
+/// perry installs collection dispatch and the constructors unless the program names no collection
 /// (`optimized_libs::features`).
 static DISPATCH: Hook<Dispatch> = Hook::empty();
 
 pub(crate) fn install() {
     crate::perry_install_once!({
         DISPATCH.set(dispatch_map_set_installed);
+        crate::collection_hook_slots::install_constructors(
+            crate::object::class_registry::construct_collection,
+            crate::object::collection_proto_thunks::install_collection_proto_methods,
+            crate::object::global_this::install_map_statics,
+        );
     });
 }
 
@@ -237,17 +242,12 @@ unsafe fn dispatch_map_set_installed(
         }
         return result;
     }
-    // Check Map/Set registries for raw or NaN-boxed pointers.
+    // Check Map/Set registries for NaN-boxed pointers.
     // Maps/Sets are allocated with plain alloc (no GcHeader), so they can't be
     // dispatched through the ObjectHeader path below.
     {
         let check_ptr = if jsval.is_pointer() {
             (raw_bits & 0x0000_FFFF_FFFF_FFFF) as usize
-        } else if !object.is_nan()
-            && crate::value::addr_class::is_above_handle_band(raw_bits as usize)
-            && (raw_bits >> 48) == 0
-        {
-            raw_bits as usize
         } else {
             0
         };
@@ -374,203 +374,6 @@ unsafe fn dispatch_map_set_installed(
                     // Any other name: the tower's `call_undeclared_member`.
                     _ => return None,
                 });
-            }
-            // Buffer / Uint8Array dispatch — allocated raw, not behind a
-            // GcHeader, so it can't be discovered through the ObjectHeader
-            // path below. Tracked in BUFFER_REGISTRY. Routes Node-style
-            // numeric read/write/search/swap method family through
-            // `crate::buffer` helpers.
-            if crate::buffer::is_registered_buffer(check_ptr) {
-                return Some(dispatch_buffer_method(
-                    check_ptr,
-                    method_name,
-                    args_ptr,
-                    args_len,
-                ));
-            }
-        }
-    }
-
-    None
-}
-
-pub(super) unsafe fn dispatch_raw_pointer(
-    root_scope: &crate::gc::RuntimeHandleScope,
-    object_handle: &crate::gc::RuntimeHandle,
-    arg_handles: &[crate::gc::RuntimeHandle],
-    object: f64,
-    method_name: &str,
-    method_name_ptr: *const i8,
-    method_name_len: usize,
-    args_ptr: *const f64,
-    args_len: usize,
-) -> Option<f64> {
-    let jsval = JSValue::from_bits(object.to_bits());
-    let raw_bits = object.to_bits();
-    let refreshed_args = || crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles);
-    let _ = (root_scope, object_handle, &refreshed_args, raw_bits, jsval);
-    let _ = (method_name_ptr, method_name_len);
-    // Handle raw pointer values without NaN-box tags.
-    // Perry sometimes bitcasts I64 pointers to F64 without NaN-boxing (POINTER_TAG).
-    // These appear as subnormal floats with bits in the valid heap address range
-    // (above the handle band, below 0x0000_FFFF_FFFF_FFFF, upper 16 bits = 0).
-    if !jsval.is_pointer()
-        && !object.is_nan()
-        && crate::value::addr_class::is_above_handle_band(raw_bits as usize)
-        && (raw_bits >> 48) == 0
-    {
-        // Looks like a raw heap pointer — re-wrap as POINTER_TAG and retry
-        let reboxed = f64::from_bits(0x7FFD_0000_0000_0000u64 | raw_bits);
-        let reboxed_jsval = JSValue::from_bits(reboxed.to_bits());
-        let obj = reboxed_jsval.as_pointer::<ObjectHeader>();
-        // Validate GcHeader before accessing
-        let gc_header =
-            (obj as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-        if crate::gc_type_is_object!((*gc_header).obj_type) {
-            // Check for native module namespace
-            if (*obj).class_id == NATIVE_MODULE_CLASS_ID {
-                // #853: same dead-after-return as the first arm above.
-                return Some(
-                    crate::object::native_module::call_native_module_dispatch_hook(
-                        obj,
-                        method_name,
-                        args_ptr,
-                        args_len,
-                    ),
-                );
-            }
-            // #9068: raw-pointer builtin iterators need lazy helper methods to
-            // enter the iterator-helper dispatcher before their protocol-only
-            // class-id dispatchers return `undefined` for the method name.
-            if crate::array::is_builtin_iterator_class_id(obj as usize) {
-                if let Some(result) = crate::iterator_helpers::hooks::on_builtin(
-                    obj as *mut ObjectHeader,
-                    method_name,
-                    args_ptr,
-                    args_len,
-                ) {
-                    return Some(result);
-                }
-            }
-            // Issue #1206: same class-id check as the NaN-boxed path above
-            // so a raw-pointer iterator value (uncommon, but possible after
-            // a bitcast) still routes through the iterator dispatcher.
-            if (*obj).class_id == crate::buffer::BUFFER_ITERATOR_CLASS_ID {
-                return Some(crate::buffer::dispatch_buffer_iterator_method(
-                    obj as *mut ObjectHeader,
-                    method_name,
-                ));
-            }
-            // #321: same array-iterator class-id check as the NaN-boxed path.
-            if (*obj).class_id == crate::array::ARRAY_ITERATOR_CLASS_ID {
-                return Some(crate::array::dispatch_array_iterator_method(
-                    obj as *mut ObjectHeader,
-                    method_name,
-                ));
-            }
-            // #2856/#9098: same intrinsic-only Map/Set iterator class-id
-            // checks as the NaN-boxed path. Non-intrinsic names must continue
-            // into ordinary method lookup so own overrides are callable.
-            if (*obj).class_id == crate::collection_iter_object::MAP_ITERATOR_CLASS_ID
-                && crate::collection_iter_object::is_intrinsic_iterator_method(method_name)
-            {
-                return Some(crate::collection_iter_object::dispatch_map_iterator_method(
-                    obj as *mut ObjectHeader,
-                    method_name,
-                ));
-            }
-            if (*obj).class_id == crate::collection_iter_object::SET_ITERATOR_CLASS_ID
-                && crate::collection_iter_object::is_intrinsic_iterator_method(method_name)
-            {
-                return Some(crate::collection_iter_object::dispatch_set_iterator_method(
-                    obj as *mut ObjectHeader,
-                    method_name,
-                ));
-            }
-            if (*obj).class_id == crate::string::STRING_ITERATOR_CLASS_ID {
-                return Some(crate::string::dispatch_string_iterator_method(
-                    obj as *mut ObjectHeader,
-                    method_name,
-                ));
-            }
-            if (*obj).class_id == crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID
-                && crate::collection_iter_object::is_intrinsic_iterator_method(method_name)
-            {
-                if let Some(value) =
-                    crate::regex::hooked_iterator_method(obj as *mut ObjectHeader, method_name)
-                {
-                    return Some(value);
-                }
-            }
-            // #2874: lazy iterator-helper objects, same as the NaN-boxed path.
-            if (*obj).class_id == crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID {
-                return Some(crate::iterator_helpers::hooks::DISPATCH.installed()(
-                    obj as *mut ObjectHeader,
-                    method_name,
-                    args_ptr,
-                    args_len,
-                ));
-            }
-
-            // Field name scan on this object
-            let keys_view = crate::object::object_keys(obj);
-            let keys = keys_view.arr();
-            if !keys.is_null() {
-                let keys_ptr = keys as usize;
-                if (keys_ptr as u64) >> 48 == 0 && keys_ptr >= 0x10000 {
-                    let key_count = keys_view.count() as usize;
-                    if key_count <= 65536 {
-                        let method_bytes = method_name.as_bytes();
-                        for i in 0..key_count {
-                            let key_val = crate::array::js_array_get(keys, i as u32);
-                            if crate::string::js_string_key_matches_bytes(key_val, method_bytes) {
-                                let field_val =
-                                    crate::object::field_get_set::js_object_get_key_field(
-                                        obj as *mut _,
-                                        i as u32,
-                                    );
-                                if field_val.is_pointer() {
-                                    return Some(crate::closure::js_native_call_value(
-                                        f64::from_bits(field_val.bits()),
-                                        crate::closure::plain_call_receiver(),
-                                        args_ptr,
-                                        args_len,
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // A class instance's method: the property its prototype chain's
-            // shapes name (`class_holder`), as for a NaN-boxed receiver.
-            let class_id = (*obj).class_id;
-            if class_id != 0 {
-                let scope = crate::gc::RuntimeHandleScope::new();
-                let recv = scope.root_nanbox_f64(reboxed);
-                if !super::class_holder::name_is_not_a_prototype_method(method_name.as_bytes()) {
-                    let key = super::class_holder::MethodKey::bytes(method_name.as_bytes());
-                    if let Some(value) =
-                        super::class_holder::class_instance_method_value(&recv, &key)
-                    {
-                        let args = refreshed_args();
-                        return Some(super::class_holder::call_chain_value(
-                            value,
-                            &recv,
-                            args.as_ptr(),
-                            args.len(),
-                        ));
-                    }
-                } else if let Some(result) = super::class_holder::call_non_property_member(
-                    reboxed,
-                    class_id,
-                    method_name,
-                    args_ptr,
-                    args_len,
-                ) {
-                    return Some(result);
-                }
             }
         }
     }

@@ -1163,10 +1163,12 @@ mod r0_bucket_tests {
         local.alloc_context = None;
         local.alloc_ordinal = None;
         let json: serde_json::Value = serde_json::from_str(&render_json_with(&[local], 0)).unwrap();
-        assert!(json["summary"]["by_alloc_context"]
-            .as_array()
-            .unwrap()
-            .is_empty());
+        assert!(
+            json["summary"]["by_alloc_context"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(json["summary"]["by_rule"].as_array().unwrap().len(), 1);
     }
 }

@@ -27,9 +27,9 @@
 //! typed-array family the third part is empty over every body.
 
 use super::nodes::{self, Node};
-use super::{families, index, FamilySet};
-use crate::pts::FxHashSet;
+use super::{FamilySet, families, index};
 use crate::r#gen::{Gen, PendingWalk};
+use crate::pts::FxHashSet;
 use perry_hir::{Expr, Module};
 
 type Mark<'f> = dyn FnMut(FamilySet, &dyn Fn() -> String) + 'f;
@@ -145,7 +145,7 @@ impl Scan<'_, '_, '_> {
             "bigint" => {
                 return (self.mark)(families::family_bit("bigint"), &|| {
                     "L3:a BigInt method".into()
-                })
+                });
             }
             "fetch" | "Headers" | "readable_stream" | "readable_stream_reader" => {
                 let set = ["fetch", "Headers", "ReadableStream"]

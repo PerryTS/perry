@@ -256,7 +256,7 @@ fn regexp_cache_is_the_only_root_and_rekeys_after_actual_movement() {
 fn regexp_active_binding_survives_eviction_and_relocation() {
     use crate::regex::perex_memory::MemoryBudget;
     use crate::regex::{perex_api as api, perex_runtime as host};
-    use perex::{binding::BoundSubject, Budget};
+    use perex::{Budget, binding::BoundSubject};
     let _guard = CopyingNurseryTestGuard::new(0);
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -285,18 +285,20 @@ fn regexp_active_binding_survives_eviction_and_relocation() {
     );
     let subject =
         BoundSubject::new(crate::regex::perex_glob::NativeText("active-binding")).unwrap();
-    assert!(host::find(
-        &program,
-        &subject,
-        0,
-        host::CaptureMode::Full,
-        &mut Budget::new(api::WORK),
-        &MemoryBudget::new(api::SCRATCH_BYTES),
-        api::QUANTUM,
-        &mut host::poll
-    )
-    .unwrap()
-    .is_some());
+    assert!(
+        host::find(
+            &program,
+            &subject,
+            0,
+            host::CaptureMode::Full,
+            &mut Budget::new(api::WORK),
+            &MemoryBudget::new(api::SCRATCH_BYTES),
+            api::QUANTUM,
+            &mut host::poll
+        )
+        .unwrap()
+        .is_some()
+    );
     drop(program);
     drop(scope);
     gc_collect_minor();

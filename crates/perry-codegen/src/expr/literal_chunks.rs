@@ -8,10 +8,10 @@
 //! source order; it is the expression's value only after the last call. A
 //! chunk function's body initializes its slots with [`lower_slot_init`].
 
-use anyhow::{anyhow, bail, ensure, Result};
+use anyhow::{Result, anyhow, bail, ensure};
 use perry_hir::Expr;
 
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 use crate::nanbox::POINTER_MASK_I64;
 use crate::rooting::{self, Arg, Repr};
 use crate::types::{DOUBLE, I32, I64};

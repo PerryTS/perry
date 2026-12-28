@@ -39,8 +39,8 @@ use perry_hir::{Class, Expr, Module, Stmt};
 #[path = "effects_fate.rs"]
 mod fate;
 pub use fate::{
-    body_fates, direct_target, fn_key, key_unit, BodyOnly, Fate, FateProof, Fates, FnFates, FnKey,
-    Name, ParamFate, Proof, Unit, Why,
+    BodyOnly, Fate, FateProof, Fates, FnFates, FnKey, Name, ParamFate, Proof, Unit, Why,
+    body_fates, direct_target, fn_key, key_unit,
 };
 
 /// A closed function: see the module comment.

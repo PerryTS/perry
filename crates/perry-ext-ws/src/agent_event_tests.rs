@@ -43,17 +43,21 @@ fn retiring_an_agent_discards_only_its_pending_events() {
         })
         .join()
         .unwrap();
-        assert!(WS_PENDING_EVENTS
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(agent, _)| *agent == owner));
+        assert!(
+            WS_PENDING_EVENTS
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(agent, _)| *agent == owner)
+        );
         perry_runtime::agent::retire_agent(owner);
-        assert!(!WS_PENDING_EVENTS
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(agent, _)| *agent == owner));
+        assert!(
+            !WS_PENDING_EVENTS
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(agent, _)| *agent == owner)
+        );
     })
     .join()
     .unwrap();

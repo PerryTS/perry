@@ -169,9 +169,9 @@ use std::collections::{HashMap, HashSet};
 use perry_hir::types::Type;
 use perry_hir::{Class, Expr, Stmt};
 
+use super::ModuleDispatchFacts;
 use super::pointer_locals::is_definitely_non_pointer_type;
 use super::ptr_shape::{chain_admissible, ptr_shape_locals_enabled};
-use super::ModuleDispatchFacts;
 
 /// Element-shape facts for one lowered region.
 #[derive(Debug, Default, Clone)]
@@ -722,8 +722,11 @@ fn is_record_index_zero(e: &Expr) -> bool {
 /// `arrayRecordPayload(s, p := mode ? GetIterator(s) : s, s := undefined)`
 /// bound to `p`: returns `(s, mode)`.
 fn record_payload_source(id: u32, init: &Expr) -> Option<(u32, &Expr)> {
-    let [Expr::LocalGet(source), Expr::LocalSet(payload, value), Expr::LocalSet(released, undef)] =
-        runtime_call(init, "arrayRecordPayload")?
+    let [
+        Expr::LocalGet(source),
+        Expr::LocalSet(payload, value),
+        Expr::LocalSet(released, undef),
+    ] = runtime_call(init, "arrayRecordPayload")?
     else {
         return None;
     };
@@ -805,20 +808,29 @@ impl<'a> ArrayWalk<'a> {
         bound: (u32, u32),
     ) -> Option<&'b [Stmt]> {
         let (index, root) = bound;
-        let [Stmt::Expr(Expr::LocalSet(value, read)), Stmt::Expr(Expr::LocalSet(state, state_value)), Stmt::Let {
-            id: local,
-            init: Some(Expr::LocalGet(bound_value)),
-            ..
-        }, rest @ ..] = body
+        let [
+            Stmt::Expr(Expr::LocalSet(value, read)),
+            Stmt::Expr(Expr::LocalSet(state, state_value)),
+            Stmt::Let {
+                id: local,
+                init: Some(Expr::LocalGet(bound_value)),
+                ..
+            },
+            rest @ ..,
+        ] = body
         else {
             return None;
         };
-        let [mode, Expr::LocalGet(previous), Expr::IndexGet {
-            object, index: key, ..
-        }
-        | Expr::RegionOut {
-            object, index: key, ..
-        }] = runtime_call(read, "arrayRecordForValue")?
+        let [
+            mode,
+            Expr::LocalGet(previous),
+            Expr::IndexGet {
+                object, index: key, ..
+            }
+            | Expr::RegionOut {
+                object, index: key, ..
+            },
+        ] = runtime_call(read, "arrayRecordForValue")?
         else {
             return None;
         };

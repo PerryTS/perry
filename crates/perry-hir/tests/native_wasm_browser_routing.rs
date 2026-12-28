@@ -1,5 +1,5 @@
 #![cfg(feature = "native-frontend-host")]
-use perry_hir::{lower_module_full, Expr, Module, Stmt};
+use perry_hir::{Expr, Module, Stmt, lower_module_full};
 
 fn lower(body: &str) -> Module {
     let source = format!("function go(first:any, second:any, third:any) {{ {body} }}");
@@ -124,5 +124,7 @@ fn native_wasm_replacement_shadow_alias_and_borrowed_call_are_observable() {
         "const W=first.WebAssembly; return W.instantiate(second(),third());",
         "const f=first.WebAssembly.instantiate; return f.call(first.WebAssembly,second(),third());",
         "return new WebAssembly.Module(first());",
-    ] {no_static(&lower(body));}
+    ] {
+        no_static(&lower(body));
+    }
 }

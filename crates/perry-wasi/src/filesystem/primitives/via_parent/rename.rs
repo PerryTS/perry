@@ -1,8 +1,8 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
 use super::open_parent;
+use crate::filesystem::primitives::{MaybeOwnedFile, rename_unchecked, strip_dir_suffix};
 #[cfg(unix)]
 use crate::filesystem::primitives::{append_dir_suffix, path_has_trailing_slash};
-use crate::filesystem::primitives::{rename_unchecked, strip_dir_suffix, MaybeOwnedFile};
 use std::path::Path;
 use std::{fs, io};
 

@@ -9,7 +9,7 @@ fn main() {
     use objc2_core_foundation::{CGPoint, CGSize};
     use objc2_foundation::{MainThreadMarker, NSDate, NSRunLoop, NSString};
     use perry_ffi::JsThis;
-    use perry_runtime::closure::{js_closure_alloc, ClosureHeader};
+    use perry_runtime::closure::{ClosureHeader, js_closure_alloc};
     use perry_ui_macos::widgets::{self, image_gallery, scrollview};
     use std::cell::{Cell, RefCell};
 

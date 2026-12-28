@@ -1,9 +1,20 @@
 use super::*;
 
+/// The names of `Array.prototype` that are no method of a typed array. `length`
+/// is an accessor there (23.2.3.21): `ta.length()` calls the Number its getter
+/// returns.
 pub(super) fn typed_array_lacks_array_method(name: &str) -> bool {
     matches!(
         name,
-        "flat" | "flatMap" | "push" | "pop" | "shift" | "unshift" | "splice" | "toSpliced"
+        "length"
+            | "flat"
+            | "flatMap"
+            | "push"
+            | "pop"
+            | "shift"
+            | "unshift"
+            | "splice"
+            | "toSpliced"
     )
 }
 
@@ -13,6 +24,7 @@ pub(super) fn typed_array_lacks_array_method(name: &str) -> bool {
 pub(super) unsafe fn dispatch_absent_typed_array_array_method(
     ta: *mut crate::typedarray_hook_slots::TypedArrayHeader,
     method_name: &str,
+    method_key: &class_holder::MethodKey<'_>,
     arg_handles: &[crate::gc::RuntimeHandle],
 ) -> f64 {
     let key = crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32);
@@ -22,12 +34,7 @@ pub(super) unsafe fn dispatch_absent_typed_array_array_method(
     if let Some(result) = call_primitive_closure_value(receiver, value, args.as_ptr(), args.len()) {
         return result;
     }
-    crate::error::js_throw_type_error_not_a_function(
-        std::ptr::null(),
-        0,
-        method_name.as_ptr(),
-        method_name.len(),
-    )
+    throw_member_not_a_function(method_key, "", method_name)
 }
 
 /// Dispatch a `%TypedArray%` instance method on an already-resolved
@@ -62,16 +69,6 @@ pub(crate) unsafe fn typed_array_method_tower(
     // The callback methods' optional 2nd argument binds the callback's `this`.
     let this_arg = || args.at(1);
     let r = match method_name {
-        // `length` is an accessor of `%TypedArray%.prototype` (23.2.3.21),
-        // never a method: `ta.length()` calls the Number the getter returns,
-        // a TypeError (ECMA-262 7.3.14 Call). A member READ that reaches the
-        // by-name dispatcher answers in `js_native_call_method_nullsafe`.
-        "length" => crate::error::js_throw_type_error_not_a_function(
-            std::ptr::null(),
-            0,
-            method_name.as_ptr(),
-            method_name.len(),
-        ),
         "at" => crate::typedarray_hook_slots::js_typed_array_at(ta, arg0()),
         "sort" => {
             // #2796: validate the comparator (function | undefined) before sorting.

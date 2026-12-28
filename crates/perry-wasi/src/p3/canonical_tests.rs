@@ -1,4 +1,4 @@
-use super::tests::{with_store, State};
+use super::tests::{State, with_store};
 use crate::WasiCtx;
 use futures_lite::future::{block_on, poll_fn, race, zip};
 use std::sync::atomic::{AtomicBool, Ordering};

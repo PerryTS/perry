@@ -33,6 +33,7 @@ fn scalar_loop(poison: Option<Expr>) -> String {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         })
         .collect();
@@ -161,6 +162,7 @@ fn scalar_loop(poison: Option<Expr>) -> String {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         body,

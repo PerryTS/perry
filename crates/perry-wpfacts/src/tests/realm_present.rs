@@ -101,7 +101,9 @@ fn a_reachable_write_or_delete_keeps_undefined() {
 #[test]
 fn a_builtin_then_never_fulfils_with_the_thenable() {
     let f = |t: &str| {
-        let b = format!("const t: any = {{ then: {t}, zz: 1 }}; Promise.resolve(t).then((x: any) => {{ holder.xv = x; }}, () => 0);");
+        let b = format!(
+            "const t: any = {{ then: {t}, zz: 1 }}; Promise.resolve(t).then((x: any) => {{ holder.xv = x; }}, () => 0);"
+        );
         !xv(&b).2.is_empty()
     };
     let bad: Vec<&str> = ["Int8Array", "Map", "Math.max", "Array", "Object"]

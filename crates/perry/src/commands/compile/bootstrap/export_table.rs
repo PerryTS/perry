@@ -2,9 +2,9 @@
 //! checks of `named_exports`: an exported name is resolved once per graph,
 //! however many modules import it.
 
+use super::super::CompilationContext;
 use super::super::kept_answers::{Asked, KeptAnswers, Request};
 use super::super::resolve::resolve_import_known;
-use super::super::CompilationContext;
 use perry_hir::{Export, ImportSpecifier, Module, ModuleKind, TypeExport};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -265,7 +265,7 @@ impl<'a> ExportTable<'a> {
                     Availability::Present(binding) => match star {
                         None => star = Some(binding),
                         Some(Some(first)) if binding.is_some_and(|b| b != first) => {
-                            return Availability::Ambiguous
+                            return Availability::Ambiguous;
                         }
                         // Agreeing, or one side's identity unknown: not proven ambiguous.
                         Some(_) => {}
@@ -291,7 +291,7 @@ impl<'a> ExportTable<'a> {
                         source, imported, ..
                     } => match self.follow(node, source, imported, space, request) {
                         found @ (Availability::Present(_) | Availability::Ambiguous) => {
-                            return found
+                            return found;
                         }
                         found => merge(&mut result, found),
                     },

@@ -1,7 +1,7 @@
 //! Owned, 8-aligned native bytes. The GC wrapper stays in its own heap;
 //! only this allocation crosses threads. Allocation and free both use Rust's
 //! process-global allocator (as SharedArrayBuffer does), including remote frees.
-use std::alloc::{alloc, alloc_zeroed, dealloc, handle_alloc_error, Layout};
+use std::alloc::{Layout, alloc, alloc_zeroed, dealloc, handle_alloc_error};
 use std::sync::Mutex;
 
 #[derive(Debug)]
@@ -263,7 +263,7 @@ impl Clone for TransferredBacking {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::buffer::{js_array_buffer_new, BufferHeader};
+    use crate::buffer::{BufferHeader, js_array_buffer_new};
     use crate::gc::RuntimeHandleScope;
     use crate::thread::{deserialize_nanbox_on_current_thread, serialize_message};
     use crate::value::{JSValue, POINTER_MASK};
@@ -465,23 +465,27 @@ mod tests {
         {
             crate::buffer::js_buffer_set(source, 0, 123);
         }
-        assert!(unsafe {
-            serialize_message(
-                JSValue::pointer(source.cast()).bits(),
-                &[source as usize, source as usize],
-                None,
-            )
-        }
-        .is_err());
+        assert!(
+            unsafe {
+                serialize_message(
+                    JSValue::pointer(source.cast()).bits(),
+                    &[source as usize, source as usize],
+                    None,
+                )
+            }
+            .is_err()
+        );
         let refuse = |_: u64| true;
-        assert!(unsafe {
-            serialize_message(
-                JSValue::pointer(source.cast()).bits(),
-                &[source as usize],
-                Some(&refuse),
-            )
-        }
-        .is_err());
+        assert!(
+            unsafe {
+                serialize_message(
+                    JSValue::pointer(source.cast()).bits(),
+                    &[source as usize],
+                    Some(&refuse),
+                )
+            }
+            .is_err()
+        );
         assert!(!crate::buffer::is_detached_buffer(source as usize));
         assert_eq!(byte_address(root.get_raw_mut_ptr::<BufferHeader>()), data);
         assert_eq!(

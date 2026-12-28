@@ -8,10 +8,10 @@
 //! reads and writes through it first (a `with`-environment frame), so later
 //! native code sees what the eval created. Functions without such an eval
 //! lower exactly as before.
-use super::{lower_expr, LoweringContext};
+use super::{LoweringContext, lower_expr};
 use crate::{
-    types::{LocalId, Type},
     Expr, Stmt,
+    types::{LocalId, Type},
 };
 use anyhow::Result;
 use swc_ecma_ast as ast;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::fast_hash::{new_ptr_hash_map, new_ptr_hash_set, PtrHashMap};
+use crate::fast_hash::{PtrHashMap, new_ptr_hash_map, new_ptr_hash_set};
 use crate::object::class_image::ImageTable;
 use std::borrow::Cow;
 use std::sync::RwLock;
@@ -103,8 +103,8 @@ pub(crate) fn class_has_name(class_id: u32) -> bool {
 /// split the two because an enum costs 8 bytes on each of ~60,000 borrowed
 /// entries, and a bundle carries orders of magnitude fewer classes than
 /// functions, so a second table would buy nothing here.
-fn class_source_registry(
-) -> &'static std::sync::Mutex<std::collections::HashMap<u32, RegisteredClassSource>> {
+fn class_source_registry()
+-> &'static std::sync::Mutex<std::collections::HashMap<u32, RegisteredClassSource>> {
     static REGISTRY: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<u32, RegisteredClassSource>>,
     > = std::sync::OnceLock::new();

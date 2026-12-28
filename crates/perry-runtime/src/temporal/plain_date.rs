@@ -5,7 +5,7 @@
 
 use super::dispatch::{self, boolean, ok_or_throw, raw_arg, string, undefined};
 use super::{
-    alloc_temporal_cell, temporal_value_ref, temporal_value_ref_or_subclass, TemporalValue,
+    TemporalValue, alloc_temporal_cell, temporal_value_ref, temporal_value_ref_or_subclass,
 };
 use crate::value::JSValue;
 use temporal_rs::{Calendar, PlainDate, PlainTime, TimeZone};

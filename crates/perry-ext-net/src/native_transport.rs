@@ -520,6 +520,10 @@ pub fn has_ref(owner: f64) -> bool {
 pub fn destroy(owner: f64) {
     socket::destroy(owner, p::undefined());
 }
+/// `socket.destroy(error)`.
+pub fn destroy_with(owner: f64, error: f64) {
+    socket::destroy(owner, error);
+}
 /// Destroy a socket whose name did not resolve, after its `'lookup'` event.
 pub fn destroy_lookup_error(owner: f64, code: &str, message: &str) {
     let scope = TransientRootScope::enter();

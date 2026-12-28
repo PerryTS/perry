@@ -7,13 +7,13 @@ use std::collections::HashMap;
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{
-    DrawTextW, FillRect, InvalidateRect, SelectObject, SetBkMode, SetTextColor, DT_CALCRECT,
-    DT_SINGLELINE, DT_VCENTER, HDC, HGDIOBJ, TRANSPARENT,
+    DT_CALCRECT, DT_SINGLELINE, DT_VCENTER, DrawTextW, FillRect, HDC, HGDIOBJ, InvalidateRect,
+    SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{action, alloc_control_id, register_widget, WidgetKind};
+use super::{WidgetKind, action, alloc_control_id, register_widget};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 

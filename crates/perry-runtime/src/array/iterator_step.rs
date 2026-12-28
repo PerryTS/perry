@@ -1,7 +1,7 @@
 //! Native IteratorStepValue for compiler-owned consumers.
 use crate::iter_result::IteratorStep;
 use crate::object::ObjectHeader;
-use crate::value::{js_nanbox_get_pointer, JSValue, TAG_UNDEFINED};
+use crate::value::{JSValue, TAG_UNDEFINED, js_nanbox_get_pointer};
 
 /// The out slot belongs to the generated frame. Write it only after all
 /// allocating/reentrant work is finished, so no unrooted value crosses a GC.

@@ -1,5 +1,5 @@
 //! Witness the normal continuation after either step driver path.
-use super::{compare::typeof_literal_tag, FnCtx};
+use super::{FnCtx, compare::typeof_literal_tag};
 use crate::nanbox::{self, double_literal};
 use crate::types::{DOUBLE, I1, I32, I64};
 use crate::verify_facts::{self, Fact};

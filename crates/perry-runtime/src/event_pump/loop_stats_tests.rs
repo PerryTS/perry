@@ -3,8 +3,8 @@
 //! proves its wait actually ran.
 
 use super::*;
-use std::sync::atomic::Ordering;
 use std::sync::PoisonError;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {

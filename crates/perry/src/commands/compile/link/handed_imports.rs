@@ -456,7 +456,7 @@ impl<'a> Runtime<'a> {
                     return Err(format!(
                         "is storage the runtime allocates (`{name}` has no section in {})",
                         self.archives[ai].path.display()
-                    ))
+                    ));
                 }
             }
         }
@@ -518,7 +518,7 @@ impl<'a> Runtime<'a> {
                     return Err(format!(
                         "refers to storage of the runtime (`{}`)",
                         c_name(macho, name)
-                    ))
+                    ));
                 }
                 Ref::Undefined(name) => {
                     let name = c_name(macho, name);

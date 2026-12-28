@@ -36,7 +36,7 @@ unsafe fn sign(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise {
     let algo_name = match extract_hmac_or_hash(algo_bits.get_nanbox_u64()) {
         Some(s) => s,
         None => {
-            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name")
+            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name");
         }
     };
     let algo_upper = algo_name.to_ascii_uppercase();
@@ -44,7 +44,7 @@ unsafe fn sign(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise {
     let mat = match lookup_crypto_key(key_addr) {
         Some(m) => m,
         None => {
-            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey")
+            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey");
         }
     };
     let extra = signature_member(algo_bits.get_nanbox_u64(), &algo_upper);
@@ -111,7 +111,7 @@ unsafe fn sign(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise {
                 let signing_key = match P256EcdsaSigningKey::from_slice(&key_bytes) {
                     Ok(k) => k,
                     Err(_) => {
-                        return reject_with_dom_exception("OperationError", "The operation failed")
+                        return reject_with_dom_exception("OperationError", "The operation failed");
                     }
                 };
                 let sig: P256EcdsaSignature = signing_key.sign(&data_bytes);
@@ -121,7 +121,7 @@ unsafe fn sign(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise {
                 let signing_key = match P384EcdsaSigningKey::from_slice(&key_bytes) {
                     Ok(k) => k,
                     Err(_) => {
-                        return reject_with_dom_exception("OperationError", "The operation failed")
+                        return reject_with_dom_exception("OperationError", "The operation failed");
                     }
                 };
                 let sig: P384EcdsaSignature = signing_key.sign(&data_bytes);
@@ -131,7 +131,7 @@ unsafe fn sign(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise {
                 let signing_key = match P521EcdsaSigningKey::from_slice(&key_bytes) {
                     Ok(k) => k,
                     Err(_) => {
-                        return reject_with_dom_exception("OperationError", "The operation failed")
+                        return reject_with_dom_exception("OperationError", "The operation failed");
                     }
                 };
                 let mut rng = rand::rng();
@@ -270,7 +270,7 @@ unsafe fn verify(algo_bits: f64, key_bits: f64, sig_bits: f64, data_bits: f64) -
     let algo_name = match extract_hmac_or_hash(algo_bits.get_nanbox_u64()) {
         Some(s) => s,
         None => {
-            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name")
+            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name");
         }
     };
     let algo_upper = algo_name.to_ascii_uppercase();
@@ -278,7 +278,7 @@ unsafe fn verify(algo_bits: f64, key_bits: f64, sig_bits: f64, data_bits: f64) -
     let mat = match lookup_crypto_key(key_addr) {
         Some(m) => m,
         None => {
-            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey")
+            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey");
         }
     };
     let extra = signature_member(algo_bits.get_nanbox_u64(), &algo_upper);
@@ -388,7 +388,7 @@ unsafe fn verify(algo_bits: f64, key_bits: f64, sig_bits: f64, data_bits: f64) -
                 let verifying_key = match P256EcdsaVerifyingKey::from_sec1_bytes(&key_bytes) {
                     Ok(k) => k,
                     Err(_) => {
-                        return reject_with_dom_exception("OperationError", "The operation failed")
+                        return reject_with_dom_exception("OperationError", "The operation failed");
                     }
                 };
                 let sig = match P256EcdsaSignature::from_slice(&provided_sig) {
@@ -401,7 +401,7 @@ unsafe fn verify(algo_bits: f64, key_bits: f64, sig_bits: f64, data_bits: f64) -
                 let verifying_key = match P384EcdsaVerifyingKey::from_sec1_bytes(&key_bytes) {
                     Ok(k) => k,
                     Err(_) => {
-                        return reject_with_dom_exception("OperationError", "The operation failed")
+                        return reject_with_dom_exception("OperationError", "The operation failed");
                     }
                 };
                 let sig = match P384EcdsaSignature::from_slice(&provided_sig) {
@@ -414,7 +414,7 @@ unsafe fn verify(algo_bits: f64, key_bits: f64, sig_bits: f64, data_bits: f64) -
                 let verifying_key = match P521EcdsaVerifyingKey::from_sec1_bytes(&key_bytes) {
                     Ok(k) => k,
                     Err(_) => {
-                        return reject_with_dom_exception("OperationError", "The operation failed")
+                        return reject_with_dom_exception("OperationError", "The operation failed");
                     }
                 };
                 let sig = match P521EcdsaSignature::from_slice(&provided_sig) {
@@ -763,7 +763,7 @@ unsafe fn argon2_derive(
             return Err((
                 "TypeError",
                 "Failed to normalize algorithm: passed algorithm cannot be converted to 'Argon2Params' because 'parallelism' is required in 'Argon2Params'.",
-            ))
+            ));
         }
     };
     if parallelism == 0 || parallelism > 0xFF_FFFF {
@@ -775,7 +775,7 @@ unsafe fn argon2_derive(
             return Err((
                 "TypeError",
                 "Failed to normalize algorithm: passed algorithm cannot be converted to 'Argon2Params' because 'memory' is required in 'Argon2Params'.",
-            ))
+            ));
         }
     };
     if memory < parallelism.saturating_mul(8).max(8) {
@@ -790,7 +790,7 @@ unsafe fn argon2_derive(
             return Err((
                 "TypeError",
                 "Failed to normalize algorithm: passed algorithm cannot be converted to 'Argon2Params' because 'passes' is required in 'Argon2Params'.",
-            ))
+            ));
         }
     };
     if passes == 0 {

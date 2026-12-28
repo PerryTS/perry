@@ -32,7 +32,7 @@
 //! generic fallback called the guard-ridden public body, discarding a receiver
 //! proof the enclosing block had already established.
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Class, ClassField, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
@@ -155,6 +155,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -843,10 +844,7 @@ fn guarded_boolean_method_truthiness_is_native_only_on_the_proven_arm() {
         .find(|(label, _)| label.starts_with("method_direct.merge"))
         .unwrap_or_else(|| panic!("no guarded method merge in:\n{probe}"));
     assert!(
-        merge
-            .1
-            .iter()
-            .any(|line| line.contains(" = phi double ")),
+        merge.1.iter().any(|line| line.contains(" = phi double ")),
         "truthiness publication replaced the override's actual JS value instead of merging it in parallel:\n{probe}"
     );
 }
@@ -1929,22 +1927,28 @@ fn class_array_dispatch_consumes_own_subclass_shape_without_a_second_tower() {
         .into_iter()
         .find(|(label, _)| label.starts_with("method_direct.sub0."))
         .expect("the subclass arm must be live");
-    assert!(subclass
-        .1
-        .iter()
-        .any(|line| line.contains("__Derived__bump$pshape(")));
-    assert!(!subclass
-        .1
-        .iter()
-        .any(|line| line.contains("__Derived__bump(")));
+    assert!(
+        subclass
+            .1
+            .iter()
+            .any(|line| line.contains("__Derived__bump$pshape("))
+    );
+    assert!(
+        !subclass
+            .1
+            .iter()
+            .any(|line| line.contains("__Derived__bump("))
+    );
     let inherited = blocks(&caller)
         .into_iter()
         .find(|(label, _)| label.starts_with("method_direct.sub1."))
         .expect("the inherited arm must be live");
-    assert!(inherited
-        .1
-        .iter()
-        .any(|line| line.contains("__Counter__bump(")));
+    assert!(
+        inherited
+            .1
+            .iter()
+            .any(|line| line.contains("__Counter__bump("))
+    );
     assert!(!inherited.1.iter().any(|line| line.contains("$pshape(")));
     assert!(caller.contains("@js_native_call_method_by_id("));
     assert!(!caller.contains("@js_native_call_method_by_id_learn("));
@@ -1975,7 +1979,9 @@ fn class_dispatch_compares_the_authoritative_packed_word() {
         2
     );
     assert!(
-        read.1.iter().any(|l| l.contains("and i32") && l.ends_with("3145728")),
+        read.1
+            .iter()
+            .any(|l| l.contains("and i32") && l.ends_with("3145728")),
         "the class tower must reject linked/null ShapeId kinds before exposing the packed word\n{:?}",
         read.1
     );
@@ -1991,10 +1997,12 @@ fn class_dispatch_compares_the_authoritative_packed_word() {
         .into_iter()
         .find(|(label, _)| label.starts_with("method_probe.merge"))
         .unwrap();
-    assert!(merge
-        .1
-        .iter()
-        .any(|l| l.contains("phi i1") && l.matches("[ 0,").count() == 2));
+    assert!(
+        merge
+            .1
+            .iter()
+            .any(|l| l.contains("phi i1") && l.matches("[ 0,").count() == 2)
+    );
     assert!(merge.1.iter().any(|l| l.contains("br i1")
         && l.contains("label %pconst.admitted")
         && l.contains("label %pconst.selected")));
@@ -2105,10 +2113,12 @@ fn class_array_subclass_callback_keeps_its_public_body() {
         .into_iter()
         .find(|(label, _)| label.starts_with("method_direct.sub0."))
         .expect("the existing guard must remain");
-    assert!(subclass
-        .1
-        .iter()
-        .any(|line| line.contains("__Derived__bump(")));
+    assert!(
+        subclass
+            .1
+            .iter()
+            .any(|line| line.contains("__Derived__bump("))
+    );
     assert!(!subclass.1.iter().any(|line| line.contains("$pshape(")));
 }
 

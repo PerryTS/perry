@@ -2,7 +2,7 @@
 
 use super::*;
 use perry_runtime::agent::{enter_worker_agent, retire_agent};
-use perry_runtime::gc::{js_gc_collect, RuntimeHandleScope};
+use perry_runtime::gc::{RuntimeHandleScope, js_gc_collect};
 use perry_runtime::object::handle_expando::{handle_expando_get, handle_expando_set};
 
 /// Two full collections: the first one ages an id that was just parked.

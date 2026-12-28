@@ -111,7 +111,7 @@ pub(crate) fn proxy_set_with_receiver(
         receiver_handle.get_nanbox_f64(),
     )
 }
+pub(crate) use crate::object::property_ops::put_value::IC_SLOT_OVERFLOW_BIT;
 #[cfg(test)]
 pub(crate) use crate::object::property_ops::put_value::record_fixture;
-pub(crate) use crate::object::property_ops::put_value::IC_SLOT_OVERFLOW_BIT;
 pub use crate::object::property_ops::put_value::*;

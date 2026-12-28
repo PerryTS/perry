@@ -8,8 +8,7 @@
 
 use super::*;
 
-const BUN: &str =
-    "var __commonJS = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);\n";
+const BUN: &str = "var __commonJS = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);\n";
 
 const FOO: &str =
     "class Foo { a: number; b: number; constructor(x: number) { this.a = x; this.b = 2; } }";

@@ -2,7 +2,7 @@
 //! numeric typed array) read from its own header, shared by the annotated
 //! `.length` lowering and the unknown-receiver `.length` site.
 
-use crate::types::{I1, I64, I8, PTR};
+use crate::types::{I1, I8, I64, PTR};
 
 use super::FnCtx;
 

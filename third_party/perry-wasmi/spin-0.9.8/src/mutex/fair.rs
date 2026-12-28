@@ -5,8 +5,8 @@
 //! starvation of threads that are waiting for the lock.
 
 use crate::{
-    atomic::{AtomicUsize, Ordering},
     RelaxStrategy, Spin,
+    atomic::{AtomicUsize, Ordering},
 };
 use core::{
     cell::UnsafeCell,
@@ -578,9 +578,9 @@ unsafe impl<R: RelaxStrategy> lock_api_crate::RawMutex for FairMutex<(), R> {
 mod tests {
     use std::prelude::v1::*;
 
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::channel;
-    use std::sync::Arc;
     use std::thread;
 
     type FairMutex<T> = super::FairMutex<T>;

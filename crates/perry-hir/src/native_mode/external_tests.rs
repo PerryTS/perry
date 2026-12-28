@@ -148,12 +148,20 @@ fn c_gets_numbers_and_addresses_only() {
         ),
         ("declare function f(x: Date): i32", "`Date`", "Date"),
         ("declare function f(x: i32[]): i32", "alloc", "i32[]"),
-        ("declare function f(x: unknown): i32", "`unknown`", "unknown"),
+        (
+            "declare function f(x: unknown): i32",
+            "`unknown`",
+            "unknown",
+        ),
         ("declare function f(x: bigint): i32", "`u64`", "bigint"),
         ("declare function f(x: void): i32", "`void`", "void"),
         ("declare function f(x): i32", "name with a type", "x"),
         ("declare function f(x?: i32): i32", "name with a type", "x"),
-        ("declare function f(...x: i32[]): i32", "name with a type", "...x"),
+        (
+            "declare function f(...x: i32[]): i32",
+            "name with a type",
+            "...x",
+        ),
         ("declare function f(x: i32)", "returns", "declare function"),
         ("declare function f<T>(x: i32): i32", "generic", "<T>"),
         // Without `declare` it is a function that lost its body.

@@ -91,9 +91,5 @@ fn excerpt_around_offset(source: &str, lo: usize) -> Option<String> {
         }
         cursor = next + 1;
     }
-    if out.is_empty() {
-        None
-    } else {
-        Some(out)
-    }
+    if out.is_empty() { None } else { Some(out) }
 }

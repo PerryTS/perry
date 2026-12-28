@@ -205,7 +205,10 @@ fn bodies_rebinding_wrapper_names() {
     ] {
         assert_eq!(uses(source), 0, "a closed program:\n{source}");
         let wrapped = wrap(source, &path, true);
-        assert!(!wrapped.contains("__perry_cjs_factory"), "{source}\n{wrapped}");
+        assert!(
+            !wrapped.contains("__perry_cjs_factory"),
+            "{source}\n{wrapped}"
+        );
         lowers(&wrapped, &path);
     }
 }
@@ -234,8 +237,7 @@ fn a_rebound_extends_parent_is_snapshotted_flat() {
 /// neither hides it nor stops the flat form.
 #[test]
 fn an_import_takes_a_name_the_body_does_not_use() {
-    let source =
-        "const { sep } = require('node:path');\nvar _req_0 = 2, _lazyreq_4;\nexports.a = _req_0 + sep;\n";
+    let source = "const { sep } = require('node:path');\nvar _req_0 = 2, _lazyreq_4;\nexports.a = _req_0 + sep;\n";
     let path = PathBuf::from("/tmp/c3/names.cjs");
     let closed = wrap(source, &path, true);
     assert!(

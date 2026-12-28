@@ -42,8 +42,8 @@
 
 use super::*;
 use crate::codegen_abi::LayoutWord;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 static CENSUS_PATH: OnceLock<Option<String>> = OnceLock::new();
 static SIGNAL_PENDING: AtomicBool = AtomicBool::new(false);

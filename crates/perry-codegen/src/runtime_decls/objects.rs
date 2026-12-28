@@ -637,6 +637,11 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
         &[I64, I64, I32, DOUBLE],
     );
     module.declare_function(
+        "js_typed_feedback_array_set_f64_extend_sloppy",
+        I64,
+        &[I64, I64, I32, DOUBLE],
+    );
+    module.declare_function(
         "js_typed_feedback_plain_array_index_set_guard",
         I32,
         &[I64, DOUBLE, I32, DOUBLE, I32],

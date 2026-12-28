@@ -1,7 +1,7 @@
 //! `this` and `super` calls, reads and stores.
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {

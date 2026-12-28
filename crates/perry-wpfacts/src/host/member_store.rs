@@ -28,7 +28,7 @@ pub(crate) fn program_member(m: &Model, t: Tok, key: Key) -> bool {
     let Some(h) = super::current() else {
         return false;
     };
-    if m.unit_mode || m.foreign_code() {
+    if m.foreign_code() {
         return false;
     }
     let (TokKind::NativeProto(base, _), Key::Named(a)) = (&m.toks[t as usize], key) else {

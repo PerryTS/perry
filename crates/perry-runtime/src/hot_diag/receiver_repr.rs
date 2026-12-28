@@ -7,7 +7,7 @@
 // See the parent module: without `hot-diag` nothing arms these probes.
 #![cfg_attr(not(perry_hot_diag), allow(dead_code, unused_imports))]
 
-use super::{sink_from_env, write_sink, Sink};
+use super::{Sink, sink_from_env, write_sink};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};

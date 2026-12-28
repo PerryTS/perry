@@ -16,6 +16,7 @@ pub fn rewrite_producer_body(
     out_param: LocalId,
     producers: &HashMap<FuncId, ProducerInfo>,
     out_param_ids: &HashMap<FuncId, LocalId>,
+    outside_list: &HashSet<LocalId>,
 ) {
     // 1. Insert the synthetic param at the END of the param list.
     func.params.push(perry_hir::Param {
@@ -26,6 +27,7 @@ pub fn rewrite_producer_body(
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     });
 
@@ -70,6 +72,7 @@ pub fn rewrite_producer_body(
         &mut func.body,
         producers,
         out_param_ids,
+        outside_list,
         &mut next_local,
         Some(out_param),
     );

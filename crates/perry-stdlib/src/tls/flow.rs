@@ -9,10 +9,10 @@
 //! with its state under the same names. A [`Tick`] is one of its `nextTick`s.
 
 use super::*;
-use perry_runtime::closure::{call_value, JsThis};
+use perry_runtime::closure::{JsThis, call_value};
 use perry_runtime::gc::RuntimeHandleScope;
 use perry_runtime::object::handle_expando::{
-    handle_expando_get, handle_expando_set, CLOSE_ERROR_KEY,
+    CLOSE_ERROR_KEY, handle_expando_get, handle_expando_set,
 };
 use perry_runtime::promise::microtasks::run_poll_callback_checkpoint;
 use std::collections::VecDeque;
@@ -629,17 +629,15 @@ unsafe fn unshift(handle: i64, chunk: f64, encoding: f64) -> f64 {
 
 // ── Writing ─────────────────────────────────────────────────────────────────
 
+/// Throws for a chunk that is no string and no view, `undefined` and `null` too.
 fn chunk_bytes(chunk: f64, encoding: f64) -> Vec<u8> {
-    if js_is_undefined_or_null(chunk) || is_closure_value(chunk) {
-        return Vec::new();
-    }
-    perry_runtime::validators::refuse_key_chunk(chunk);
     // SAFETY: both are live values, which the conversion roots.
     unsafe { perry_ext_net::jsvalue_to_encoded_socket_bytes(chunk, encoding) }.unwrap_or_default()
 }
 
-/// `(chunk, encoding, callback)`, each of the last two optional.
-fn write_args(args: &[f64]) -> (Vec<u8>, i64) {
+/// `(chunk, encoding, callback)`, each of the last two optional; with `end` the
+/// chunk too.
+fn write_args(args: &[f64], end: bool) -> (Vec<u8>, i64) {
     let scope = RuntimeHandleScope::new();
     let arg = |i: usize| args.get(i).copied().unwrap_or_else(undefined);
     let callback = args.iter().copied().find(|arg| is_closure_value(*arg));
@@ -649,13 +647,17 @@ fn write_args(args: &[f64]) -> (Vec<u8>, i64) {
     } else {
         arg(1)
     };
-    let bytes = chunk_bytes(arg(0), encoding);
+    let bytes = if end && (js_is_undefined_or_null(arg(0)) || is_closure_value(arg(0))) {
+        Vec::new()
+    } else {
+        chunk_bytes(arg(0), encoding)
+    };
     let callback = callback.and_then(|callback| pointer_addr(callback.get_nanbox_f64()));
     (bytes, callback.unwrap_or(0) as i64)
 }
 
 fn write(handle: i64, args: &[f64]) -> f64 {
-    let (bytes, callback) = write_args(args);
+    let (bytes, callback) = write_args(args, false);
     let accepted = with_flow(handle, |flow| {
         if let Some(refusal) = flow.refuses_bytes() {
             flow.refuse(handle, callback, refusal);
@@ -675,7 +677,7 @@ fn write(handle: i64, args: &[f64]) -> f64 {
 }
 
 fn end(handle: i64, args: &[f64]) -> f64 {
-    let (bytes, callback) = write_args(args);
+    let (bytes, callback) = write_args(args, true);
     let first = with_flow(handle, |flow| {
         let refusal = match flow.refuses_bytes() {
             Some(ENDED_BY_PEER) if !bytes.is_empty() => Some(AFTER_END),
@@ -756,7 +758,7 @@ pub(super) fn was_accepted(handle: i64) -> bool {
 /// `write()` and `end()` of a closed socket: the callback gets the error in the
 /// next tick.
 pub(super) fn after_close(handle: i64, method: &str, args: &[f64]) -> f64 {
-    let (bytes, callback) = write_args(args);
+    let (bytes, callback) = write_args(args, method == "end");
     let ends = method == "end";
     let scope = RuntimeHandleScope::new();
     let callback = scope.root_nanbox_f64(boxed(callback));

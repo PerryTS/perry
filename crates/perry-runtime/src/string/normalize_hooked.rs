@@ -67,7 +67,7 @@ fn normalize_run_impl(run: &str, form: NormalizeForm) -> String {
 }
 
 fn canonical_impl(a: Wtf8Str<'_>, b: Wtf8Str<'_>, compare: CompareFn) -> f64 {
-    use unicode_normalization::{is_nfc_quick, IsNormalized, UnicodeNormalization};
+    use unicode_normalization::{IsNormalized, UnicodeNormalization, is_nfc_quick};
     // Non-ASCII text is still usually *already* NFC — precomposed letters,
     // CJK and emoji all are; only combining marks and decomposable
     // singletons are not. The quick check is a table lookup per scalar and
@@ -103,7 +103,7 @@ fn collation_normalize_impl(s: &str) -> String {
 }
 
 fn base_collation_key_impl(s: &str, preserve_case: bool) -> String {
-    use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+    use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
     s.nfd()
         .filter(|ch| !is_combining_mark(*ch))
         .flat_map(|ch| {

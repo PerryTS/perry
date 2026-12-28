@@ -1,6 +1,6 @@
 use super::emit_app_intents;
 use perry_hir::ir::{ToolDecl, ToolParam};
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 fn object(value: Value) -> Map<String, Value> {
     match value {

@@ -54,8 +54,8 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use super::extern_timers::fill_arg_buffer;
-use super::imported_call::{lower_imported_call, ImportedCallee};
-use crate::expr::{lower_expr, nanbox_pointer_inline, unbox_to_i64, FnCtx};
+use super::imported_call::{ImportedCallee, lower_imported_call};
+use crate::expr::{FnCtx, lower_expr, nanbox_pointer_inline, unbox_to_i64};
 use crate::nanbox::double_literal;
 use crate::rooting::with_operands_rooted;
 use crate::types::{DOUBLE, I32, I64, PTR};

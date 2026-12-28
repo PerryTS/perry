@@ -11,17 +11,17 @@ mod http;
 use http::*;
 
 use crate::{Host, Import, Imports, Interrupt, Options, ResourceHook};
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use perry_abi::component_host::{
-    Buffer, Callback, ComponentHostOps, FreeCallback, ResourceCallback, ABI_VERSION, ERROR, OK,
-    RELEASED_ERROR,
+    ABI_VERSION, Buffer, Callback, ComponentHostOps, ERROR, FreeCallback, OK, RELEASED_ERROR,
+    ResourceCallback,
 };
 use perry_wit::World;
 use std::cell::{Cell, UnsafeCell};
 use std::ffi::c_void;
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
     Arc,
+    atomic::{AtomicU64, Ordering},
 };
 
 struct Bridge {

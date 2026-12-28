@@ -9,12 +9,12 @@ use super::consumers::{
     buffer_from_bytes, bytes_to_array_buffer_value, bytes_to_text_value, bytes_to_uint8_array_value,
 };
 use super::fs_promises::{promise_rejected, promise_value};
-use crate::closure::{js_closure_alloc, js_closure_get_capture_ptr, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc, js_closure_get_capture_ptr};
 use crate::iter_result::iterator_result;
-use crate::object::{js_object_alloc, js_object_set_field_by_name, ObjectHeader};
-use crate::string::{js_string_from_bytes, StringHeader};
-use crate::value::bool_value;
+use crate::object::{ObjectHeader, js_object_alloc, js_object_set_field_by_name};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
+use crate::value::bool_value;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
@@ -135,11 +135,7 @@ extern "C" fn blob_slice_method(
             return default;
         }
         let n = value as i64;
-        if n < 0 {
-            (len + n).max(0)
-        } else {
-            n.min(len)
-        }
+        if n < 0 { (len + n).max(0) } else { n.min(len) }
     };
     let lo = normalize(start, 0);
     let hi = normalize(end, len);
@@ -283,11 +279,7 @@ extern "C" fn file_blob_slice_method(
             return default;
         }
         let n = value as i64;
-        if n < 0 {
-            (len + n).max(0)
-        } else {
-            n.min(len)
-        }
+        if n < 0 { (len + n).max(0) } else { n.min(len) }
     };
     let lo = normalize(start, 0);
     let hi = normalize(end, len);
@@ -780,7 +772,7 @@ fn read_file_blob_range(state: &FileBlobState, start: u64, end: u64) -> Result<V
     Ok(bytes)
 }
 
-fn not_readable_error_value() -> f64 {
+pub fn not_readable_error_value() -> f64 {
     let obj = js_object_alloc(0, 4);
     set_named_value(obj, b"name", bytes_to_text_value(b"NotReadableError"));
     set_named_value(

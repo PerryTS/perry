@@ -39,19 +39,14 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::{lower_expr, typed_feedback_emission_enabled, FnCtx};
+use super::{FnCtx, lower_expr, typed_feedback_emission_enabled};
 use crate::codegen::{FactsArrRep, FactsElemRep, FactsRep};
 use crate::types::I32;
 
 /// `PERRY_FACTS_WALK_INDEXED=0` turns the indexed walk off.
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_WALK_INDEXED").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_WALK_INDEXED"))
 }
 
 /// Why local `id` is no indexed receiver, or its representation

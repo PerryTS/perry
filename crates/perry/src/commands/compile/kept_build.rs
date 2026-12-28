@@ -128,7 +128,9 @@ impl KeptBuild {
                 ),
                 Ok(rest) => {
                     if let Some(part) = kept.rest.first_difference(rest) {
-                        anyhow::bail!("dev session: the kept build is not what a full build finds: {part}");
+                        anyhow::bail!(
+                            "dev session: the kept build is not what a full build finds: {part}"
+                        );
                     }
                 }
             }

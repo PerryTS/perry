@@ -4,7 +4,7 @@
 //! An element site (`IndexGet`, `IndexSet`, `IndexUpdate`, `PutValueSet`, by
 //! its `element_offset`) has kind `K` when, at every copy of the site and
 //! every summary instance's copy of it, the receiver node holds no
-//! primitive (no `null`, no `undefined`), no ⊤, no marker, and only births
+//! primitive (no `null`, no `undefined`), no ⊤, and only births
 //! of typed-array OWNERS of kind `K`: tokens `Obj(tm, _)` of a template a
 //! program `new K(n)` made (`gen/indexed_owner.rs`, `begin_indexed_owner`)
 //! whose constructor argument holds primitives and no object
@@ -74,16 +74,13 @@
 //! R-TA-SITE-NULLISH site) or `refused=<why>`.
 
 use crate::bindings::ModuleBindings;
-use crate::model::{prim, Model, NodeId, TmplKind, TokKind, TOP};
 use crate::r#gen::Gen;
+use crate::model::{Model, NodeId, TOP, TmplKind, TokKind, prim};
 use std::collections::BTreeMap;
 
 /// `PERRY_FACTS_TA_ELEMENTS=0` turns the fact off.
 pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_TA_ELEMENTS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_TA_ELEMENTS")
 }
 
 /// The bit of a published kind whose site's receiver may also be `null` or
@@ -120,7 +117,7 @@ pub(crate) fn primitive_birth(input: u16) -> bool {
 ///   TypedArray(...args): InitializeTypedArrayFromTypedArray and
 ///   InitializeTypedArrayFromList / FromArrayLike allocate a fresh buffer
 ///   of the source's length). Only an ArrayBuffer or SharedArrayBuffer
-///   argument makes a view; ⊤, a marker whose values are not beside it and
+///   argument makes a view; ⊤, and
 ///   any other object are refused.
 fn owner_kind(m: &Model, tm: u32) -> Option<u8> {
     let kind = *m.ta_elem.get(&tm)?;
@@ -134,7 +131,6 @@ fn owner_kind(m: &Model, tm: u32) -> Option<u8> {
     );
     let source = |v: u32| {
         copies
-            && !m.is_marker(v)
             && match m.toks[v as usize] {
                 TokKind::Obj(src, _) => {
                     m.is_arr(v)
@@ -156,8 +152,8 @@ fn owner_kind(m: &Model, tm: u32) -> Option<u8> {
             .pts
             .to_sorted()
             .into_iter()
-            .all(|v| v != TOP && (m.beside_values(v) || source(v)));
-    (admitted && !m.foreign.contains_key(&tm)).then_some(kind)
+            .all(|v| v != TOP && (source(v)));
+    (admitted).then_some(kind)
 }
 
 /// The owner kind of template `tm`: a program birth (`owner_kind`) or a
@@ -184,7 +180,7 @@ fn view_kind(
         let TokKind::Obj(stm, _) = m.toks[t as usize] else {
             return None;
         };
-        if t == TOP || m.is_marker(t) {
+        if t == TOP {
             return None;
         }
         let k = owner(m, slices, stm).or_else(|| view_kind(m, slices, kept, stm, depth + 1))?;
@@ -231,7 +227,7 @@ fn elem_kind(
         let TokKind::Obj(stm, _) = m.toks[t as usize] else {
             return None;
         };
-        if t == TOP || m.is_marker(t) {
+        if t == TOP {
             return None;
         }
         let k = elem_kind(m, slices, kept, stm, depth + 1)?;
@@ -268,7 +264,7 @@ fn roots(m: &Model, tm: u32, depth: u32, out: &mut std::collections::HashSet<u32
         return false;
     }
     srcs.iter().all(|&t| match m.toks[t as usize] {
-        TokKind::Obj(stm, _) if t != TOP && !m.is_marker(t) => roots(m, stm, depth + 1, out),
+        TokKind::Obj(stm, _) if t != TOP => roots(m, stm, depth + 1, out),
         _ => false,
     })
 }
@@ -348,9 +344,6 @@ fn node_kind(m: &Model, views: &Views, n: NodeId) -> Result<(u8, bool, bool), &'
         let TokKind::Obj(tm, _) = m.toks[t as usize] else {
             return Err("receiver:not-typed-array");
         };
-        if m.is_marker(t) {
-            return Err("receiver:marker");
-        }
         let k = match owner(m, &views.slices, tm) {
             Some(k) => k,
             None if m.ta_views.contains_key(&tm) && views.open(m, tm) => {
@@ -406,7 +399,7 @@ pub(crate) fn collect(
     mut probe: Option<&mut Vec<String>>,
 ) {
     let m = &g.m;
-    if !enabled() || m.aborted || m.unit_mode {
+    if !enabled() || m.aborted {
         return;
     }
     let with_copies = |n: NodeId| std::iter::once(n).chain(g.copies.of(n).iter().copied());

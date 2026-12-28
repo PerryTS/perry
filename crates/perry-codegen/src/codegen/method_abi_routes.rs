@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use perry_hir::Module as HirModule;
 
 use super::typed_clone_sets::record_typed_clone_rejection;
-use super::{param_guard, typed_abi, CompileOptions};
+use super::{CompileOptions, param_guard, typed_abi};
 use crate::collectors::ModuleDispatchFacts;
 
 /// The method ABI routes `lower_module` hands to `CrossModuleCtx`, each field

@@ -7,7 +7,7 @@
 //! invariant parts of its target — they are what the bulk of the
 //! `built-ins/Proxy/*/...throws` tests exercise.
 
-use super::{extract_pointer, throw_type_error, TAG_UNDEFINED};
+use super::{TAG_UNDEFINED, extract_pointer, throw_type_error};
 
 /// A target's own-property descriptor, reduced to the fields the invariant
 /// checks need. Built from `[[GetOwnProperty]]` (FromPropertyDescriptor), so a
@@ -211,7 +211,9 @@ pub(super) fn enforce_define_property_invariant(
                 );
             }
             if setting_config_false {
-                throw_type_error("proxy defineProperty trap added a non-configurable property absent from the target");
+                throw_type_error(
+                    "proxy defineProperty trap added a non-configurable property absent from the target",
+                );
             }
             return;
         }

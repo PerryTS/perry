@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::{walk_stmts, Unit};
+use super::{Unit, walk_stmts};
 use crate::ir::*;
 use crate::types::{FuncId, GlobalId, LocalId};
 

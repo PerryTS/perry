@@ -182,10 +182,12 @@ fn parent_events_are_counted_per_agent_and_drained_by_their_own_pump() {
         // A retired parent's events are dropped rather than queued for ever.
         worker_pump::purge_parent_events_for_test(other);
         push_parent_event(other, WorkerEvent::Online(0));
-        assert!(!PARENT_EVENTS
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(parent, _)| *parent == other));
+        assert!(
+            !PARENT_EVENTS
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(parent, _)| *parent == other)
+        );
     });
 }

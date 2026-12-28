@@ -1851,9 +1851,11 @@ mod tests {
         let loop_stmt = make_for(1, 0, 1, vec![Stmt::Expr(ivar(1)); 300], CompareOp::Lt);
         let unrolled = try_unroll(&loop_stmt).expect("one copy has no code growth");
         assert_eq!(unrolled.len(), 300);
-        assert!(unrolled
-            .iter()
-            .all(|stmt| matches!(stmt, Stmt::Expr(Expr::Integer(0)))));
+        assert!(
+            unrolled
+                .iter()
+                .all(|stmt| matches!(stmt, Stmt::Expr(Expr::Integer(0))))
+        );
     }
 
     #[test]

@@ -181,7 +181,15 @@ pub(super) fn lookup_holders(
                 Some(n) if present_from_start(m, p, a) => out.push((p, n)),
                 Some(_) => {
                     if WHY_LOOKUP.get().is_some_and(|w| w.as_deref() == Some(key)) {
-                        eprintln!("WHY_LOOKUP R9BIRTH6 holder {:?} not present from the start: hard={} esc={} top={} own={} gf={}", m.toks[p as usize], m.hard.contains_key(&p), m.is_escaped(p), m.global_in_top, m.global_written_own, m.global_fields.iter().any(|(k, _)| *k == a));
+                        eprintln!(
+                            "WHY_LOOKUP R9BIRTH6 holder {:?} not present from the start: hard={} esc={} top={} own={} gf={}",
+                            m.toks[p as usize],
+                            m.hard.contains_key(&p),
+                            m.is_escaped(p),
+                            m.global_in_top,
+                            m.global_written_own,
+                            m.global_fields.iter().any(|(k, _)| *k == a)
+                        );
                     }
                     return Err("the key may be read before its store has run (R9BIRTH6)".into());
                 }

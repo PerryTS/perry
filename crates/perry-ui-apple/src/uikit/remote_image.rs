@@ -6,7 +6,7 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_core_foundation::CGSize;
 use objc2_foundation::NSString;
 
-use crate::queue::{in_background, later_on_main, Carried};
+use crate::queue::{Carried, in_background, later_on_main};
 
 /// Upper bound for the decoded-image cache (bytes of pixel data).
 const CACHE_BYTES: usize = 160 * 1024 * 1024;

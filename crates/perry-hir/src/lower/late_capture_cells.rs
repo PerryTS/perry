@@ -29,7 +29,7 @@ use crate::tdz_check;
 use crate::types::LocalId;
 use crate::walker::walk_expr_children_mut;
 
-use super::loop_head_cells::{each_part_mut, Part};
+use super::loop_head_cells::{Part, each_part_mut};
 
 /// The bindings a cell is made for ahead of their declaration, and the name
 /// the ReferenceError of a read in the dead zone reports. A binding without a
@@ -421,7 +421,7 @@ fn is_empty_cell(id: LocalId) -> Expr {
 /// Does evaluating `e` always read the binding `id` first, with its check?
 fn always_checks(e: &Expr, id: LocalId) -> bool {
     match e {
-        Expr::Binary { left, right, .. } => always_checks(left, id) || always_checks(right, id),
+        Expr::Binary { .. } => crate::walker::any_expr_child(e, |child| always_checks(child, id)),
         Expr::Sequence(items) => match items.first() {
             Some(Expr::Conditional { condition, .. }) => {
                 let condition = match condition.as_ref() {

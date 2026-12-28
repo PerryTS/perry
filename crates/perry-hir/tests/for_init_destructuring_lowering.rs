@@ -7,7 +7,7 @@
 //! inside a function body (two separate for-init lowering paths).
 
 use perry_diagnostics::SourceCache;
-use perry_hir::{lower_module, Module};
+use perry_hir::{Module, lower_module};
 
 fn lower_result(src: &str) -> Result<Module, String> {
     let src = src.to_string();

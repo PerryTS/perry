@@ -426,9 +426,11 @@ mod tests {
     #[test]
     fn invalid_utf8_in_a_text_frame_is_refused() {
         let mut decoder = Decoder::default();
-        assert!(decoder
-            .step(&server_frame(true, 0x1, &[0xFF, 0xFE]))
-            .is_err());
+        assert!(
+            decoder
+                .step(&server_frame(true, 0x1, &[0xFF, 0xFE]))
+                .is_err()
+        );
     }
 
     #[test]

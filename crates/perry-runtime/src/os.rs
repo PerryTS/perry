@@ -2,7 +2,7 @@
 
 use crate::array::ArrayHeader;
 use crate::object::ObjectHeader;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use std::cell::RefCell;
 use std::collections::HashMap;
 #[cfg(unix)]
@@ -896,7 +896,7 @@ pub extern "C" fn js_process_version() -> *mut StringHeader {
 /// report `"0"`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_versions() -> f64 {
-    use crate::value::{js_nanbox_string, JSValue};
+    use crate::value::{JSValue, js_nanbox_string};
 
     // Fill the declared record slots. Order MUST match the
     // js_object_set_field calls below — slot indices are positional.
@@ -1145,6 +1145,7 @@ pub(crate) use process_streams::test_set_stdin_data_listener;
 #[cfg(not(feature = "ohos-napi"))]
 pub(crate) use process_streams::write_through_stream_override;
 pub use process_streams::{
+    STDIN_LISTENER_ONCE, STDIN_LISTENER_PREPEND, StdinListener, StdinListeners,
     add_stdin_listener_entry, disable_process_stdin_keypress_events,
     enable_process_stdin_keypress_events, ensure_process_stdin_reader, is_process_stdin_handle,
     js_process_stderr, js_process_stdin, js_process_stdout, mark_process_stdin_destroyed,
@@ -1153,7 +1154,6 @@ pub use process_streams::{
     scan_process_stream_singleton_roots_mut, set_process_stdin_raw_state, stdin_chunk_jsvalue_opt,
     stdin_encoding_flush_jsvalue, stdin_has_encoding, stdin_is_detached,
     stdin_keypress_events_enabled, stdin_listeners_keep_loop_alive, stdin_push_bytes,
-    StdinListener, StdinListeners, STDIN_LISTENER_ONCE, STDIN_LISTENER_PREPEND,
 };
 pub(crate) use process_streams::{is_process_output_stream, process_stdin_needs_pump};
 pub(crate) use process_streams::{process_stream_write_value, write_chunk_to_fd};
@@ -1259,7 +1259,7 @@ pub extern "C" fn js_os_eol() -> *mut StringHeader {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_os_cpus() -> *mut ArrayHeader {
     use crate::array::{js_array_alloc, js_array_push};
-    use crate::value::{js_nanbox_string, JSValue};
+    use crate::value::{JSValue, js_nanbox_string};
 
     #[derive(Clone, Copy, Default)]
     struct CpuTimes {

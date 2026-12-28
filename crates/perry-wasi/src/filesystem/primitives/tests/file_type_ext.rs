@@ -4,7 +4,7 @@
 use super::sys_common::io::tmpdir;
 #[cfg(unix)]
 use crate::filesystem::primitives::FileTypeExt;
-use crate::filesystem::primitives::{open, open_ambient_dir, Metadata, OpenOptions};
+use crate::filesystem::primitives::{Metadata, OpenOptions, open, open_ambient_dir};
 use std::path::Path;
 
 #[test]

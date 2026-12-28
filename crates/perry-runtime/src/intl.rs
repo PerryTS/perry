@@ -11,17 +11,17 @@
     allow(dead_code, unused_imports)
 )]
 
+use crate::StringHeader;
 use crate::array::{js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64};
 use crate::proxy_hooks::{proxy_get, proxy_has, proxy_is_proxy};
-use crate::StringHeader;
 use crate::{builtins, closure, feature_hooks, gc, object, string, symbol, value};
 use closure::ClosureHeader;
 use object::{
-    js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name,
-    set_builtin_property_attrs, ObjectHeader, PropertyAttrs,
+    ObjectHeader, PropertyAttrs, js_object_alloc, js_object_get_field_by_name_f64,
+    js_object_set_field_by_name, set_builtin_property_attrs,
 };
 use string::{js_string_from_bytes, str_bytes_from_jsvalue};
-use value::{js_jsvalue_to_string, js_nanbox_pointer, JSValue};
+use value::{JSValue, js_jsvalue_to_string, js_nanbox_pointer};
 
 mod ctor_guard;
 pub(crate) mod hooked;
@@ -104,7 +104,7 @@ use canon_aliases::canonicalize_unicode_extension_types;
 #[cfg(feature = "intl-collation")]
 pub(crate) use date_collator::locale_compare_with_config;
 pub(crate) use date_collator::{
-    resolve_collator_locale, temporal_locale_string, temporal_locale_string_at, TemporalLocaleCtx,
+    TemporalLocaleCtx, resolve_collator_locale, temporal_locale_string, temporal_locale_string_at,
 };
 pub(crate) use list_relative_plural::{
     canonicalize_calendar_id, canonicalize_offset_time_zone, is_valid_offset_time_zone,

@@ -4,14 +4,14 @@
 //! it bound.
 use super::*;
 use crate::array::ArrayHeader;
+use crate::regex::RegExpHeader;
 use crate::regex::perex_api::{self as api, Reuse};
 use crate::regex::perex_memory::MemoryBudget;
 use crate::regex::perex_owner::HeapSubject;
-use crate::regex::RegExpHeader;
 use crate::string::StringHeader;
 use crate::value::{js_nanbox_pointer, js_nanbox_string};
-use perex::binding::BoundSubject;
 use perex::Budget;
+use perex::binding::BoundSubject;
 
 pub(super) fn text<'s>(scope: &'s RuntimeHandleScope, bytes: &[u8]) -> RuntimeHandle<'s> {
     scope.root_string_ptr(crate::string::js_string_from_bytes(

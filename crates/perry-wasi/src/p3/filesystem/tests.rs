@@ -1,6 +1,6 @@
 use super::{types::*, *};
 use crate::filesystem::{Descriptor, FsPerms, WasiFilesystem, WasiFilesystemCtxView};
-use crate::p3::tests::{with_store, State};
+use crate::p3::tests::{State, with_store};
 use crate::pipe::MemoryOutputPipe;
 use futures_channel::oneshot;
 use futures_lite::future::block_on;
@@ -10,11 +10,11 @@ use std::{
     task::{Context, Poll},
 };
 use wasmtime::{
+    StoreContextMut,
     component::{
         Accessor, FutureConsumer, FutureReader, Resource, Source, StreamConsumer, StreamReader,
         StreamResult,
     },
-    StoreContextMut,
 };
 
 type Host = WasiFilesystem;
@@ -240,10 +240,12 @@ fn metadata_paths_and_directory_batches_preserve_capabilities() {
                 Host::get_type(&fs, borrow(&file)).await.unwrap(),
                 DescriptorType::RegularFile
             ));
-            assert!(Host::get_flags(&fs, borrow(&file))
-                .await
-                .unwrap()
-                .contains(DescriptorFlags::READ | DescriptorFlags::WRITE));
+            assert!(
+                Host::get_flags(&fs, borrow(&file))
+                    .await
+                    .unwrap()
+                    .contains(DescriptorFlags::READ | DescriptorFlags::WRITE)
+            );
             Host::set_size(&fs, borrow(&file), 42).await.unwrap();
             Host::sync_data(&fs, borrow(&file)).await.unwrap();
             Host::sync(&fs, borrow(&file)).await.unwrap();
@@ -261,9 +263,11 @@ fn metadata_paths_and_directory_batches_preserve_capabilities() {
                     .unwrap();
             assert_eq!((hash.lower, hash.upper), (path_hash.lower, path_hash.upper));
             let second = open(&fs, &dir, "entry-000", DescriptorFlags::READ).await;
-            assert!(Host::is_same_object(&fs, borrow(&file), borrow(&second))
-                .await
-                .unwrap());
+            assert!(
+                Host::is_same_object(&fs, borrow(&file), borrow(&second))
+                    .await
+                    .unwrap()
+            );
             fs.with(|mut s| {
                 HostDescriptor::drop(&mut s.get(), file)?;
                 HostDescriptor::drop(&mut s.get(), second)
@@ -394,11 +398,13 @@ fn readonly_and_wrong_descriptor_errors_complete_typed_futures() {
                 HostDescriptor::drop(&mut s.get(), dir)
             })
             .unwrap();
-            assert!(Host::stat(&fs, Resource::new_borrow(u32::MAX))
-                .await
-                .unwrap_err()
-                .downcast()
-                .is_err());
+            assert!(
+                Host::stat(&fs, Resource::new_borrow(u32::MAX))
+                    .await
+                    .unwrap_err()
+                    .downcast()
+                    .is_err()
+            );
         }))
         .unwrap();
         assert_eq!(
@@ -465,11 +471,13 @@ fn signed_file_timestamps_and_stopped_driver_are_not_success_stubs() {
             // Retain the resource table but replace its driver's owner. The old
             // descriptors must fail rather than silently use the new driver.
             accessor.with(|mut s| s.get().ctx = Some(crate::WasiCtx::new(1).unwrap()));
-            assert!(Host::stat(&fs, borrow(&file))
-                .await
-                .unwrap_err()
-                .downcast()
-                .is_err());
+            assert!(
+                Host::stat(&fs, borrow(&file))
+                    .await
+                    .unwrap_err()
+                    .downcast()
+                    .is_err()
+            );
             fs.with(|mut s| {
                 HostDescriptor::drop(&mut s.get(), file)?;
                 HostDescriptor::drop(&mut s.get(), dir)

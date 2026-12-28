@@ -116,11 +116,11 @@ use std::collections::{HashMap, HashSet};
 use perry_hir::types::Type;
 use perry_hir::{Class, Expr, Function, Stmt};
 
-use super::ptr_shape::{
-    chain_admissible, chain_classes, chain_field_names, chain_method_map, ptr_shape_locals_enabled,
-    PtrShapeLocal, ThisFlowAnalysis,
-};
 use super::ModuleDispatchFacts;
+use super::ptr_shape::{
+    PtrShapeLocal, ThisFlowAnalysis, chain_admissible, chain_classes, chain_field_names,
+    chain_method_map, ptr_shape_locals_enabled,
+};
 
 /// `PERRY_PTR_SHAPE_THIS` gate. Enabled by default; `=0`/`off`/`false`
 /// disables proven-`this` method clones (every `this.field` keeps today's
@@ -131,10 +131,7 @@ pub fn ptr_shape_this_enabled() -> bool {
     static CACHED: OnceLock<bool> = OnceLock::new();
     *CACHED.get_or_init(|| {
         crate::linker::builds_for_speed()
-            && !matches!(
-                std::env::var("PERRY_PTR_SHAPE_THIS").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            )
+            && perry_hir::fact_flags::switch_on("PERRY_PTR_SHAPE_THIS")
     })
 }
 

@@ -3,9 +3,9 @@
 //! batch adapter, not to this construction interface.
 use super::REACH_ALL;
 use super::{
-    call_nodes, cons_fields, is_slot, map_call, map_cons, read_dst, Summary, CALL, CAP_OWN, SLOT,
+    CALL, CAP_OWN, SLOT, Summary, call_nodes, cons_fields, is_slot, map_call, map_cons, read_dst,
 };
-use crate::model::{CallId, CallSite, Cons, FnIdx, Key, NodeId, TmplId, NO_NODE};
+use crate::model::{CallId, CallSite, Cons, FnIdx, Key, NO_NODE, NodeId, TmplId};
 use crate::pts::{FxHashMap, FxHashSet};
 
 /// An environment operand addresses the supplied lexical port, not its

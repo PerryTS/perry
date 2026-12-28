@@ -226,14 +226,14 @@ mod updater_table;
 pub use audio_table::PERRY_AUDIO_TABLE;
 pub use background_table::PERRY_BACKGROUND_TABLE;
 pub use cjs_default_modules::{
-    cjs_default_base_module, cjs_default_namespace_name, has_cjs_default_namespace,
-    CJS_DEFAULT_NAMESPACE_MODULES,
+    CJS_DEFAULT_NAMESPACE_MODULES, cjs_default_base_module, cjs_default_namespace_name,
+    has_cjs_default_namespace,
 };
 pub use i18n_table::PERRY_I18N_TABLE;
 pub use ios_table::PERRY_IOS_TABLE;
 pub use media_table::PERRY_MEDIA_TABLE;
 pub use system_table::PERRY_SYSTEM_TABLE;
-pub use ui_call::{ui_call_shape, UiCall, UiSlot};
+pub use ui_call::{UiCall, UiSlot, ui_call_shape};
 pub use ui_hand_table::PERRY_UI_HAND_TABLE;
 pub use ui_instance_table::PERRY_UI_INSTANCE_TABLE;
 pub use ui_table::PERRY_UI_TABLE;

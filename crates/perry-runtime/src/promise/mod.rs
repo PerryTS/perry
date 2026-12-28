@@ -14,7 +14,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
 use crate::async_context::{
-    capture_context, restore_context, scan_snapshot_roots_mut, AsyncContextSnapshot,
+    AsyncContextSnapshot, capture_context, restore_context, scan_snapshot_roots_mut,
 };
 
 mod all_slot;
@@ -25,9 +25,9 @@ mod await_reaction;
 pub mod checked_dispatch;
 pub mod combinators;
 mod job_queue;
+use job_queue::EnqueuePromiseJob;
 pub(crate) use job_queue::discard_cancelled_guest_jobs;
 pub(crate) use job_queue::eligible_guest_jobs_pending;
-use job_queue::EnqueuePromiseJob;
 #[cfg(test)]
 mod cross_thread_pin_tests;
 pub(crate) mod host_calls;
@@ -47,8 +47,8 @@ pub use host_jobs::{
 };
 #[cfg(feature = "native-host-rejections")]
 pub use host_rejections::{
-    perry_install_promise_tracker_v1, perry_promise_has_handler_v1,
-    perry_remove_promise_tracker_v1, HostPromiseTrackerV1,
+    HostPromiseTrackerV1, perry_install_promise_tracker_v1, perry_promise_has_handler_v1,
+    perry_remove_promise_tracker_v1,
 };
 pub mod native_async;
 pub(crate) mod operation_owner;
@@ -99,17 +99,17 @@ pub use microtasks::{
     js_promise_run_microtasks_await_loop, js_promise_run_microtasks_event_loop,
 };
 pub use native_async::{
+    NativeAsyncCompletion, PERRY_NATIVE_ASYNC_ALREADY_COMPLETED,
+    PERRY_NATIVE_ASYNC_CLEANUP_ON_CANCEL, PERRY_NATIVE_ASYNC_CLEANUP_ON_REJECT,
+    PERRY_NATIVE_ASYNC_CLEANUP_ON_SUCCESS, PERRY_NATIVE_ASYNC_INVALID, PERRY_NATIVE_ASYNC_OK,
+    PERRY_NATIVE_ASYNC_THREAD_MAIN, PERRY_NATIVE_ASYNC_WRONG_THREAD,
     js_native_async_completion_attach_handle, js_native_async_completion_cancel,
     js_native_async_completion_new, js_native_async_completion_promise,
     js_native_async_completion_reject_bits, js_native_async_completion_reject_promise_bits,
     js_native_async_completion_reject_string, js_native_async_completion_resolve_bits,
     js_native_async_completion_resolve_promise_bits, js_native_async_drop_promise_token,
     js_native_async_has_active, js_native_async_process_pending, native_async_promise_has_token,
-    scan_native_async_completion_roots_mut, NativeAsyncCompletion,
-    PERRY_NATIVE_ASYNC_ALREADY_COMPLETED, PERRY_NATIVE_ASYNC_CLEANUP_ON_CANCEL,
-    PERRY_NATIVE_ASYNC_CLEANUP_ON_REJECT, PERRY_NATIVE_ASYNC_CLEANUP_ON_SUCCESS,
-    PERRY_NATIVE_ASYNC_INVALID, PERRY_NATIVE_ASYNC_OK, PERRY_NATIVE_ASYNC_THREAD_MAIN,
-    PERRY_NATIVE_ASYNC_WRONG_THREAD,
+    scan_native_async_completion_roots_mut,
 };
 pub(crate) use reactions::js_promise_attach_settle_listener;
 pub(crate) use rejection::mark_rejection_handled;

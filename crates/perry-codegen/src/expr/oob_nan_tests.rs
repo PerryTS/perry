@@ -31,6 +31,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -264,19 +265,23 @@ fn string_concat_of_an_element_is_untouched() {
 
 /// R-COLD-ARM on the typed-array read and the guarded add: the arms that
 /// call a helper are cold arms. Their calls say `cold` at the site and every
-/// conditional branch into one of them weighs it 1 : 2000.
+/// branch choosing between a hot arm and a cold arm weighs the latter 1 : 2000.
 #[test]
 fn the_helper_arms_of_a_read_and_an_add_are_cold() {
     if !crate::module::cold_paths_enabled() {
         return;
     }
-    let text = ir(&module(
-        "Uint8Array",
-        "Int32Array",
-        add(read(1, 3), read(2, 4)),
-    ));
-    let f = body(&text);
-    let mut arms = 0;
+    let m = module("Uint8Array", "Int32Array", add(read(1, 3), read(2, 4)));
+    for target in crate::testing::NATIVE_TARGETS {
+        let mut opts = super::class_field_barrier_tests::ir_opts();
+        opts.target = Some(target.to_string());
+        let text = String::from_utf8(compile_module(&m, opts).unwrap()).unwrap();
+        assert_cold_arms(body(&text));
+    }
+}
+
+fn assert_cold_arms(f: &str) {
+    let mut arms = std::collections::BTreeSet::new();
     for stem in [
         "ta.read.any_kind",
         "guarded_add.dynamic",
@@ -294,26 +299,32 @@ fn the_helper_arms_of_a_read_and_an_add_are_cold() {
             for call in calls {
                 assert!(call.contains(") cold"), "{label}: {call}");
             }
-            for br in f.lines().filter(|l| {
-                l.contains("br i1") && l.contains(&format!("%{label},"))
-                    || l.contains("br i1")
-                        && l.trim_end()
-                            .split(", !prof")
-                            .next()
-                            .unwrap()
-                            .ends_with(&format!("%{label}"))
-            }) {
-                let cold_first = br.contains(&format!("br i1 "))
-                    && br.split("label %").nth(1).unwrap().starts_with(label);
-                let want = if cold_first {
-                    "i32 1, i32 2000}"
-                } else {
-                    "i32 2000, i32 1}"
-                };
-                assert!(br.ends_with(want), "{label}: {br}");
-            }
-            arms += 1;
+            arms.insert(label);
         }
     }
-    assert!(arms >= 2, "no cold arm found:\n{f}");
+    assert!(arms.len() >= 2, "no cold arm found:\n{f}");
+    let mut weighted = 0;
+    for br in f.lines().filter(|l| l.contains("br i1")) {
+        let mut targets = br
+            .split("label %")
+            .skip(1)
+            .map(|s| s.split(',').next().unwrap().trim());
+        let first = targets.next().unwrap();
+        let second = targets.next().unwrap();
+        if first.starts_with("stack_guard.overflow.") {
+            continue;
+        }
+        let cold = |label| arms.contains(crate::testing::past_stack_guard(f, label).as_str());
+        match (cold(first), cold(second)) {
+            (false, false) => continue,
+            (true, true) => {
+                assert!(!br.contains("!prof"), "both successors are cold: {br}");
+                continue;
+            }
+            (true, false) => assert!(br.ends_with("i32 1, i32 2000}"), "{br}"),
+            (false, true) => assert!(br.ends_with("i32 2000, i32 1}"), "{br}"),
+        }
+        weighted += 1;
+    }
+    assert!(weighted > 0, "no hot/cold branch found:\n{f}");
 }

@@ -45,14 +45,14 @@
 //! so `arr.slice(1, 2)`, `arr.includes(x)`, `arr.join(",")` and every no-arg
 //! method emit byte-identical IR.
 //!
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::Expr;
 
 use crate::expr::{
-    emit_root_nanbox_store_on_block, lower_js_args_array, nanbox_pointer_inline,
-    nanbox_string_result, unbox_to_i64, FnCtx,
+    FnCtx, emit_root_nanbox_store_on_block, lower_js_args_array, nanbox_pointer_inline,
+    nanbox_string_result, unbox_to_i64,
 };
-use crate::nanbox::{double_literal, TAG_UNDEFINED};
+use crate::nanbox::{TAG_UNDEFINED, double_literal};
 use crate::rooting;
 use crate::types::{DOUBLE, I32, I64, PTR};
 
@@ -182,7 +182,7 @@ pub(crate) fn try_lower_proven_spread_push(
     callee: &Expr,
     args: &[perry_hir::CallArg],
 ) -> Result<Option<String>> {
-    use perry_hir::folded_call::{named_callee, Site, SITE_ARRAY_MEMBER};
+    use perry_hir::folded_call::{SITE_ARRAY_MEMBER, Site, named_callee};
     let Expr::PropertyGet {
         object,
         property,

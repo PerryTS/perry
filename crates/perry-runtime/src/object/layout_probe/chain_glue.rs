@@ -11,7 +11,7 @@
 //! an unlisted builtin kind) is a boundary: a miss at or past it runs the
 //! complete walk from it, which is the existing exact path.
 use super::*;
-use crate::object::chain_desc::{self as cd, act, ChainDesc, ChainNode, Found, OwnKey};
+use crate::object::chain_desc::{self as cd, ChainDesc, ChainNode, Found, OwnKey, act};
 
 const SLOT: u32 = crate::object::owned_state_bag::CHAIN_NODE;
 const PTR_TAG: u64 = 0x7FFD_0000_0000_0000;
@@ -299,7 +299,7 @@ unsafe fn image_desc(n: *mut ChainNode) -> *const ChainDesc {
 #[cfg(any(test, perry_diagnostics))]
 pub(crate) mod image_verify {
     use super::*;
-    use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
+    use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
 
     static STATE: AtomicU8 = AtomicU8::new(0);
     #[cfg(test)]

@@ -2,7 +2,7 @@ use super::integration_tests::{instance, instance_hook, result};
 use crate::{AsyncValueType, Driver, DriverClient, Host, Options};
 use futures_lite::future::{block_on, poll_once};
 use perry_wit::{Type, World};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 thread_local! {
  static LATE:RefCell<Option<(DriverClient,Value,crate::InvocationId,bool)>>=const{RefCell::new(None)};
@@ -11,7 +11,7 @@ thread_local! {
 }
 const NS: &str = "test:producer/data";
 fn scalar_host() -> (Driver, DriverClient, World) {
-    let source="package test:factory; world plugin { export data: func(value: future<tuple<u64,string,list<u8>>>) -> future<tuple<u64,string,list<u8>>>; export strings: func(value: stream<string>) -> stream<string>; export void: func(value: future) -> future; export units: func(value: stream) -> stream; export nested: func(value: future<future<u32>>) -> future<future<u32>>; }";
+    let source = "package test:factory; world plugin { export data: func(value: future<tuple<u64,string,list<u8>>>) -> future<tuple<u64,string,list<u8>>>; export strings: func(value: stream<string>) -> stream<string>; export void: func(value: future) -> future; export units: func(value: stream) -> stream; export nested: func(value: future<future<u32>>) -> future<future<u32>>; }";
     let world = perry_wit::parse(source, None).unwrap();
     let host = Host::new(
         &wat::parse_str(include_str!("factory-echo.component.wat")).unwrap(),
@@ -83,10 +83,12 @@ fn production_factory_future_transfers_nominal_resource_and_cancellation_returns
     let mut duplicate = client
         .write_async_value(&writer, std::slice::from_ref(&original))
         .unwrap();
-    assert!(result(&mut driver, &mut duplicate)
-        .unwrap_err()
-        .to_string()
-        .contains("pending write"));
+    assert!(
+        result(&mut driver, &mut duplicate)
+            .unwrap_err()
+            .to_string()
+            .contains("pending write")
+    );
     let mut cancel = client.cancel_async_write(&writer).unwrap();
     assert!(result(&mut driver, &mut cancel).is_ok());
     let cancelled = result(&mut driver, &mut write).unwrap().unwrap();
@@ -95,11 +97,13 @@ fn production_factory_future_transfers_nominal_resource_and_cancellation_returns
     assert_eq!(drops(&mut driver, &client), json!(0));
     let returned = cancelled["remaining"][0].clone();
     assert_ne!(returned, original);
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[original]).unwrap()
-    )
-    .is_err());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[original]).unwrap()
+        )
+        .is_err()
+    );
     let mut retry = client.write_async_value(&writer, &[returned]).unwrap();
     let received = result(
         &mut driver,
@@ -113,11 +117,13 @@ fn production_factory_future_transfers_nominal_resource_and_cancellation_returns
         json!({"written":1,"remaining":[],"cancelled":false,"closed":true})
     );
     assert!(client.write_async_value(&writer, &[json!(null)]).is_err());
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[received]).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[received]).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(drops(&mut driver, &client), json!(1));
 }
 
@@ -147,11 +153,13 @@ fn production_factory_cancel_outcome_follows_submission_order_not_timing() {
     assert_eq!(late["cancelled"], true);
     assert_eq!(late["written"], 0);
     assert_ne!(late["remaining"][0], original);
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[original]).unwrap()
-    )
-    .is_err());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[original]).unwrap()
+        )
+        .is_err()
+    );
     assert_eq!(drops(&mut driver, &client), json!(0));
 }
 
@@ -173,20 +181,24 @@ fn production_factory_stream_partial_write_returns_unconsumed_resource_and_close
     assert_eq!(written["written"], 1);
     assert_eq!(written["remaining"].as_array().unwrap().len(), 1);
     assert_eq!(written["closed"], false);
-    assert!(result(
-        &mut driver,
-        &mut client
-            .call(NS, "consume", &[received["value"][0].clone()])
-            .unwrap()
-    )
-    .is_ok());
-    assert!(result(
-        &mut driver,
-        &mut client
-            .call(NS, "consume", &[written["remaining"][0].clone()])
-            .unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client
+                .call(NS, "consume", &[received["value"][0].clone()])
+                .unwrap()
+        )
+        .is_ok()
+    );
+    assert!(
+        result(
+            &mut driver,
+            &mut client
+                .call(NS, "consume", &[written["remaining"][0].clone()])
+                .unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(drops(&mut driver, &client), json!(2));
     drop(client.close_async_writer(&writer).unwrap());
     assert_eq!(
@@ -209,10 +221,12 @@ fn close_pending_stream_writer_discards_unwritten_owner_and_keeps_store_reusable
     assert!(block_on(poll_once(&mut driver)).is_none());
     assert!(block_on(poll_once(&mut write)).is_none());
     drop(client.close_async_writer(&writer).unwrap());
-    assert!(result(&mut driver, &mut write)
-        .unwrap_err()
-        .to_string()
-        .contains("cancelled"));
+    assert!(
+        result(&mut driver, &mut write)
+            .unwrap_err()
+            .to_string()
+            .contains("cancelled")
+    );
     assert_eq!(drops(&mut driver, &client), json!(1));
     assert_eq!(
         result(
@@ -235,10 +249,12 @@ fn collecting_stream_writer_cancels_owned_write_and_stale_duplicates_preserve_st
     assert!(block_on(poll_once(&mut write)).is_none());
     drop(client.collect_async_writer(&writer).unwrap());
     drop(client.collect_async_writer(&writer).unwrap());
-    assert!(result(&mut driver, &mut write)
-        .unwrap_err()
-        .to_string()
-        .contains("cancelled"));
+    assert!(
+        result(&mut driver, &mut write)
+            .unwrap_err()
+            .to_string()
+            .contains("cancelled")
+    );
     assert_eq!(drops(&mut driver, &client), json!(1));
     assert_eq!(
         result(
@@ -248,24 +264,30 @@ fn collecting_stream_writer_cancels_owned_write_and_stale_duplicates_preserve_st
         .unwrap(),
         Some(json!({"done":true}))
     );
-    assert!(result(
-        &mut driver,
-        &mut client.collect_async_writer(&writer).unwrap()
-    )
-    .is_ok());
-    assert!(result(
-        &mut driver,
-        &mut client
-            .collect_async_writer(&json!({"$writer":"foreign:stale"}))
-            .unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.collect_async_writer(&writer).unwrap()
+        )
+        .is_ok()
+    );
+    assert!(
+        result(
+            &mut driver,
+            &mut client
+                .collect_async_writer(&json!({"$writer":"foreign:stale"}))
+                .unwrap()
+        )
+        .is_ok()
+    );
     let next = owned(&mut driver, &client);
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[next]).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[next]).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(drops(&mut driver, &client), json!(2));
 }
 
@@ -318,11 +340,13 @@ fn future_writer_collection_rechecks_ownership_after_a_completion_hook_submits_i
     for mut control in CONTROLS.with(|queue| std::mem::take(&mut *queue.borrow_mut())) {
         assert!(result(&mut driver, &mut control).is_ok());
     }
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[received]).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[received]).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(drops(&mut driver, &client), json!(1));
 }
 
@@ -335,11 +359,13 @@ fn collecting_live_unfinished_future_writer_uses_the_explicit_store_abort_path()
     let mut retired = false;
     for _ in 0..128 {
         if let Some(result) = block_on(poll_once(&mut driver)) {
-            assert!(result
-                .err()
-                .expect("live future must retire")
-                .to_string()
-                .contains("Store retired"));
+            assert!(
+                result
+                    .err()
+                    .expect("live future must retire")
+                    .to_string()
+                    .contains("Store retired")
+            );
             retired = true;
             break;
         }
@@ -348,11 +374,13 @@ fn collecting_live_unfinished_future_writer_uses_the_explicit_store_abort_path()
         retired,
         "an unwritten live future cannot be silently dropped"
     );
-    assert!(block_on(poll_once(&mut collect))
-        .unwrap()
-        .unwrap_err()
-        .to_string()
-        .contains("producer aborted"));
+    assert!(
+        block_on(poll_once(&mut collect))
+            .unwrap()
+            .unwrap_err()
+            .to_string()
+            .contains("producer aborted")
+    );
     assert!(client.call(NS, "drops", &[]).is_err());
 }
 
@@ -377,9 +405,10 @@ fn production_factories_reject_foreign_types_writers_and_invalid_payloads_withou
     let mut invalid = a.write_async_value(&writer, &[json!(3)]).unwrap();
     assert!(result(&mut first, &mut invalid).is_err());
     assert!(a.write_async_value(&writer, &[]).is_err());
-    assert!(a
-        .write_async_value(&writer, &[original.clone(), original.clone()])
-        .is_err());
+    assert!(
+        a.write_async_value(&writer, &[original.clone(), original.clone()])
+            .is_err()
+    );
     let mut write = a.write_async_value(&writer, &[original]).unwrap();
     let received = result(&mut first, &mut a.read_async_value(&reader, None).unwrap())
         .unwrap()
@@ -398,13 +427,15 @@ fn production_factories_reject_foreign_types_writers_and_invalid_payloads_withou
     .unwrap();
     assert_eq!(returned["closed"], true);
     assert_eq!(returned["written"], 0);
-    assert!(result(
-        &mut second,
-        &mut b
-            .call(NS, "consume", &[returned["remaining"][0].clone()])
-            .unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut second,
+            &mut b
+                .call(NS, "consume", &[returned["remaining"][0].clone()])
+                .unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(drops(&mut second, &b), json!(1));
 }
 
@@ -497,11 +528,13 @@ fn production_factory_unit_stream_and_queued_cancellation_preserve_counts() {
         assert_eq!(written["remaining"].as_array().unwrap().len(), remaining);
     }
     assert_eq!(remaining, 0);
-    assert!(result(
-        &mut driver,
-        &mut client.close_async_writer(&writer).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.close_async_writer(&writer).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(
         result(
             &mut driver,
@@ -547,24 +580,30 @@ fn native_factory_quota_reserves_both_ends_before_running_concurrent_factories()
     assert_eq!(pairs.len(), 512);
     assert_eq!(rejected, 32);
     for pair in pairs {
-        assert!(result(
-            &mut driver,
-            &mut client.close_async_value(&pair["value"]).unwrap()
-        )
-        .is_ok());
-        assert!(result(
-            &mut driver,
-            &mut client.close_async_writer(&pair["writer"]).unwrap()
-        )
-        .is_ok());
+        assert!(
+            result(
+                &mut driver,
+                &mut client.close_async_value(&pair["value"]).unwrap()
+            )
+            .is_ok()
+        );
+        assert!(
+            result(
+                &mut driver,
+                &mut client.close_async_writer(&pair["writer"]).unwrap()
+            )
+            .is_ok()
+        );
     }
     let (reader, writer) = pair(&mut driver, &client, &ty);
     assert!(result(&mut driver, &mut client.close_async_value(&reader).unwrap()).is_ok());
-    assert!(result(
-        &mut driver,
-        &mut client.close_async_writer(&writer).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.close_async_writer(&writer).unwrap()
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -596,19 +635,23 @@ fn explicit_producer_abort_retires_only_its_component_and_dropping_started_write
         }
         assert!(retired);
         if let Some(call) = abort_call.as_mut() {
-            assert!(block_on(call)
-                .unwrap_err()
-                .to_string()
-                .contains("producer aborted"));
+            assert!(
+                block_on(call)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("producer aborted")
+            );
         }
         assert!(client.call(NS, "drops", &[]).is_err());
     }
     let owner = owned(&mut other, &client_other);
-    assert!(result(
-        &mut other,
-        &mut client_other.call(NS, "consume", &[owner]).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut other,
+            &mut client_other.call(NS, "consume", &[owner]).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(drops(&mut other, &client_other), json!(1));
 }
 
@@ -625,11 +668,13 @@ fn queued_writer_close_preserves_uncommitted_arguments_and_mailbox_rejection_lea
     drop(client.close_async_writer(&writer).unwrap());
     assert!(result(&mut driver, &mut skipped).is_err());
     assert_eq!(drops(&mut driver, &client), json!(0));
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[owner]).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[owner]).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(drops(&mut driver, &client), json!(1));
     assert_eq!(
         result(
@@ -647,12 +692,14 @@ fn queued_writer_close_preserves_uncommitted_arguments_and_mailbox_rejection_lea
     let calls: Vec<_> = (0..63)
         .map(|_| client.call(NS, "drops", &[]).unwrap())
         .collect();
-    assert!(client
-        .close_async_writer(&writer)
-        .err()
-        .unwrap()
-        .to_string()
-        .contains("too many pending"));
+    assert!(
+        client
+            .close_async_writer(&writer)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("too many pending")
+    );
     for mut call in calls {
         assert!(result(&mut driver, &mut call).is_ok());
     }
@@ -666,19 +713,23 @@ fn queued_writer_close_preserves_uncommitted_arguments_and_mailbox_rejection_lea
         result(&mut driver, &mut write).unwrap().unwrap()["cancelled"],
         false
     );
-    assert!(result(
-        &mut driver,
-        &mut client
-            .call(NS, "consume", &[received["value"][0].clone()])
-            .unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client
+                .call(NS, "consume", &[received["value"][0].clone()])
+                .unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(drops(&mut driver, &client), json!(2));
-    assert!(result(
-        &mut driver,
-        &mut client.close_async_writer(&writer).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.close_async_writer(&writer).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(
         result(
             &mut driver,
@@ -725,11 +776,13 @@ fn writer_handles_survive_quiescent_host_recovery_and_restart_of_the_driver() {
         result(&mut driver, &mut write).unwrap().unwrap()["written"],
         1
     );
-    assert!(result(
-        &mut driver,
-        &mut client.close_async_writer(&writer).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.close_async_writer(&writer).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(
         result(
             &mut driver,
@@ -769,11 +822,13 @@ fn native_factory_nested_futures_keep_both_writers_and_exact_payload_types() {
     .unwrap()
     .unwrap();
     assert!(result(&mut driver, &mut outer_call).is_ok());
-    assert!(result(
-        &mut driver,
-        &mut client.read_async_value(&inner_read, None).unwrap()
-    )
-    .is_err());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.read_async_value(&inner_read, None).unwrap()
+        )
+        .is_err()
+    );
     let mut inner_call = client
         .write_async_value(&inner_write, &[json!(42)])
         .unwrap();
@@ -841,31 +896,37 @@ fn post_return_writer_controls_win_before_commit_without_dropping_consumed_owner
             assert_eq!(written["written"], 1);
             assert_eq!(written["cancelled"], true);
             assert_eq!(drops(&mut driver, &client), json!(0));
-            assert!(result(
-                &mut driver,
-                &mut client
-                    .call(NS, "consume", &[written["remaining"][0].clone()])
-                    .unwrap()
-            )
-            .is_ok());
+            assert!(
+                result(
+                    &mut driver,
+                    &mut client
+                        .call(NS, "consume", &[written["remaining"][0].clone()])
+                        .unwrap()
+                )
+                .is_ok()
+            );
         }
         for mut control in CONTROLS.with(|q| std::mem::take(&mut *q.borrow_mut())) {
             assert!(result(&mut driver, &mut control).is_ok());
         }
-        assert!(result(
-            &mut driver,
-            &mut client
-                .call(NS, "consume", &[received["value"][0].clone()])
-                .unwrap()
-        )
-        .is_ok());
+        assert!(
+            result(
+                &mut driver,
+                &mut client
+                    .call(NS, "consume", &[received["value"][0].clone()])
+                    .unwrap()
+            )
+            .is_ok()
+        );
         assert_eq!(drops(&mut driver, &client), json!(2));
         if !close {
-            assert!(result(
-                &mut driver,
-                &mut client.close_async_writer(&writer).unwrap()
-            )
-            .is_ok());
+            assert!(
+                result(
+                    &mut driver,
+                    &mut client.close_async_writer(&writer).unwrap()
+                )
+                .is_ok()
+            );
         }
         assert_eq!(
             result(
@@ -905,11 +966,13 @@ fn native_factory_reader_can_be_returned_by_an_import_and_consumed_inside_the_gu
     IMPORT.with(|slot| *slot.borrow_mut() = Some((reader.clone(), take.id())));
     assert!(block_on(poll_once(&mut driver)).is_none());
     assert!(block_on(poll_once(&mut take)).is_none());
-    assert!(result(
-        &mut driver,
-        &mut client.read_async_value(&reader, None).unwrap()
-    )
-    .is_err());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.read_async_value(&reader, None).unwrap()
+        )
+        .is_err()
+    );
     let mut write = client.write_async_value(&writer, &[json!(42)]).unwrap();
     assert_eq!(result(&mut driver, &mut take).unwrap(), Some(json!(42)));
     assert_eq!(
@@ -955,10 +1018,12 @@ fn native_factory_owned_future_is_read_inside_the_original_resource_defining_gue
         1
     );
     assert_eq!(drops(&mut driver, &client), json!(0));
-    assert!(result(
-        &mut driver,
-        &mut client.call(NS, "consume", &[owner]).unwrap()
-    )
-    .is_ok());
+    assert!(
+        result(
+            &mut driver,
+            &mut client.call(NS, "consume", &[owner]).unwrap()
+        )
+        .is_ok()
+    );
     assert_eq!(drops(&mut driver, &client), json!(1));
 }

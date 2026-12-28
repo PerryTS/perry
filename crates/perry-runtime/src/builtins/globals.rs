@@ -23,7 +23,7 @@ pub extern "C" fn js_text_encoder_encode(value: f64) -> i64 {
 /// Takes a raw buffer/Uint8Array pointer (i64) and returns a StringHeader pointer.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_text_decoder_decode(buf_ptr: i64) -> i64 {
-    use crate::buffer::{js_buffer_to_string, BufferHeader};
+    use crate::buffer::{BufferHeader, js_buffer_to_string};
     if buf_ptr == 0 || (buf_ptr as usize) < 0x1000 {
         return js_string_from_bytes(std::ptr::null(), 0) as i64;
     }

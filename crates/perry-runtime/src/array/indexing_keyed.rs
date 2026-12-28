@@ -139,7 +139,7 @@ pub extern "C" fn js_array_get_index_or_string(arr: *const ArrayHeader, idx: f64
     if arr.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
-    let bits = idx.to_bits();
+    let bits = crate::value::flat_string_bits(idx.to_bits());
     let top16 = bits >> 48;
     if crate::value::is_heap_string_bits(bits) {
         let key = (bits & 0x0000_FFFF_FFFF_FFFF) as *const crate::StringHeader;
@@ -211,7 +211,7 @@ pub extern "C" fn js_array_set_index_or_string(
     if arr.is_null() {
         return arr;
     }
-    let bits = idx.to_bits();
+    let bits = crate::value::flat_string_bits(idx.to_bits());
     let top16 = bits >> 48;
     // STRING_TAG (0x7FFF) heap pointer — dispatch through the string-key
     // helper which parses the numeric value and routes appropriately.
@@ -272,10 +272,11 @@ pub extern "C" fn js_array_set_index_or_string(
         let scope = crate::gc::RuntimeHandleScope::new();
         let arr_handle = scope.root_raw_mut_ptr(arr);
         let ((), arr) = arr_handle.across_mut::<ArrayHeader, _>(|| unsafe {
-            crate::symbol::js_object_set_symbol_property(
+            crate::symbol::set_symbol_property_with_strictness(
                 crate::value::js_nanbox_pointer(arr as i64),
                 idx,
                 value,
+                0,
             );
         });
         return arr;
@@ -358,8 +359,9 @@ pub(crate) fn js_array_set_index_or_string_with_strictness(
             let scope = crate::gc::RuntimeHandleScope::new();
             let owner = scope.root_raw_mut_ptr(arr);
             let receiver = crate::value::js_nanbox_pointer(arr as i64);
-            crate::proxy::js_put_value_set(receiver, idx, value, receiver, 1);
-            return owner.get_raw_mut_ptr();
+            let (_, current) = owner
+                .across_mut(|| crate::proxy::js_put_value_set(receiver, idx, value, receiver, 1));
+            return current;
         }
     }
     js_array_set_index_or_string(arr, idx, value)

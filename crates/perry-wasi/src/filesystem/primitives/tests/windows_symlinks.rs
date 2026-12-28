@@ -33,12 +33,16 @@ fn windows_symlinks() {
     assert!(h::metadata(&start, "dir_symlink_file").is_err());
     assert!(h::metadata(&start, "file_symlink_dir").is_err());
 
-    assert!(check!(h::symlink_metadata(&start, "file_symlink_dir"))
-        .file_type()
-        .is_symlink());
-    assert!(check!(h::symlink_metadata(&start, "dir_symlink_file"))
-        .file_type()
-        .is_symlink());
+    assert!(
+        check!(h::symlink_metadata(&start, "file_symlink_dir"))
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        check!(h::symlink_metadata(&start, "dir_symlink_file"))
+            .file_type()
+            .is_symlink()
+    );
 }
 
 #[test]

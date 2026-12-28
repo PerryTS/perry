@@ -31,10 +31,10 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::nanbox::double_literal;
-use crate::rooting::{any_operand_may_collect, with_rooted_group, RootedGroup};
+use crate::rooting::{RootedGroup, any_operand_may_collect, with_rooted_group};
 use crate::types::{DOUBLE, I32, I64, PTR};
 
-use super::{emit_string_literal_global, nanbox_pointer_inline, FnCtx};
+use super::{FnCtx, emit_string_literal_global, nanbox_pointer_inline};
 
 /// Flatten an argument list's optional slots into one ordered operand list.
 ///

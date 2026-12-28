@@ -504,9 +504,11 @@ fn the_default_runtime_order_packs_the_listed_functions_and_the_list_is_current(
 
     // Off: no run, and the same named code as on.
     let off_symbols = symbol_addresses(&off);
-    assert!(off_symbols
-        .iter()
-        .all(|s| !s.2.starts_with("__perry_rt_hot_text_")));
+    assert!(
+        off_symbols
+            .iter()
+            .all(|s| !s.2.starts_with("__perry_rt_hot_text_"))
+    );
     let names = |symbols: &[(u64, String, String)]| {
         let mut names: Vec<String> = symbols
             .iter()
@@ -869,9 +871,11 @@ fn the_default_runtime_data_order_packs_the_listed_data_and_the_list_is_current(
         names
     };
     let off_symbols = symbol_addresses(&off);
-    assert!(off_symbols
-        .iter()
-        .all(|s| !s.2.starts_with("__perry_rt_hot_rodata_")
-            && !s.2.starts_with("__perry_rt_hot_relro_")));
+    assert!(
+        off_symbols
+            .iter()
+            .all(|s| !s.2.starts_with("__perry_rt_hot_rodata_")
+                && !s.2.starts_with("__perry_rt_hot_relro_"))
+    );
     assert_eq!(named(&symbols), named(&off_symbols), "layout only");
 }

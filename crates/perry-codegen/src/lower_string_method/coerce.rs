@@ -41,8 +41,8 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{unbox_str_handle, FnCtx};
-use crate::rooting::{any_operand_may_collect, open_rooted_group, EmittedValue, Repr, RootedGroup};
+use crate::expr::{FnCtx, unbox_str_handle};
+use crate::rooting::{EmittedValue, Repr, RootedGroup, any_operand_may_collect, open_rooted_group};
 use crate::type_analysis::{
     expr_produces_canonical_raw_f64, is_numeric_expr, is_string_expr,
     string_value_is_runtime_guaranteed,

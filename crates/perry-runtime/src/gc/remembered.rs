@@ -1,4 +1,4 @@
-use super::restore_walk::{visit_old_parent_owed_slots, RestoreWalk};
+use super::restore_walk::{RestoreWalk, visit_old_parent_owed_slots};
 use super::*;
 
 // Evacuation copies land in OLD_ARENA after the remembered-set scan
@@ -569,8 +569,8 @@ impl OldToYoungRememberedRebuildState {
 /// at the first minor of every thread, when the young generation is at its
 /// fullest: on binary-trees at n = 3 it visited 131 k young objects to find no
 /// parent, about 20 M instructions.
-pub(super) fn rebuild_minor_old_to_young_remembered_set<const DIAGNOSTICS: bool>(
-) -> StickyRememberedSet {
+pub(super) fn rebuild_minor_old_to_young_remembered_set<const DIAGNOSTICS: bool>()
+-> StickyRememberedSet {
     let mut state = OldToYoungRememberedRebuildState::new(false);
     if let Some(cursor) = state.arena_cursor.as_mut() {
         cursor.skip_blocks_where(arming_walk_skips_block);

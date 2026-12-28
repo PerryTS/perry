@@ -8,14 +8,14 @@
 //!
 //! On older Linux, fall back to `manually::open`.
 
-use crate::filesystem::primitives::{manually, OpenOptions};
+use crate::filesystem::primitives::{OpenOptions, manually};
 use std::path::Path;
 use std::{fs, io};
 #[cfg(target_os = "linux")]
 use {
     super::super::super::fs::compute_oflags,
     crate::filesystem::primitives::errors,
-    rustix::fs::{openat2, Mode, OFlags, RawMode, ResolveFlags},
+    rustix::fs::{Mode, OFlags, RawMode, ResolveFlags, openat2},
     rustix::path::Arg,
     std::sync::atomic::AtomicBool,
     std::sync::atomic::Ordering::Relaxed,

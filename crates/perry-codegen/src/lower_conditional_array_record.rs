@@ -172,25 +172,29 @@ pub(crate) fn abrupt_args(catch: &perry_hir::CatchClause, finally: &[Stmt]) -> O
     // finally_inline wraps both arms with one compiler-owned exit flag.
     // Unwrap only the exact paired guard, and carry an already-exited
     // completion as state 2 so its original exception bypasses close.
-    if let [Stmt::If {
-        condition: flag_test,
-        then_branch,
-        else_branch: Some(body),
-    }] = catch.body.as_slice()
+    if let [
+        Stmt::If {
+            condition: flag_test,
+            then_branch,
+            else_branch: Some(body),
+        },
+    ] = catch.body.as_slice()
     {
         let flag = exit_flag(flag_test)?;
         if !matches!(then_branch.as_slice(), [Stmt::Throw(Expr::LocalGet(id))] if id == error) {
             return None;
         }
-        let [Stmt::If {
-            condition:
-                Expr::Unary {
-                    op: perry_hir::UnaryOp::Not,
-                    operand,
-                },
-            then_branch: once,
-            else_branch: None,
-        }] = finally
+        let [
+            Stmt::If {
+                condition:
+                    Expr::Unary {
+                        op: perry_hir::UnaryOp::Not,
+                        operand,
+                    },
+                then_branch: once,
+                else_branch: None,
+            },
+        ] = finally
         else {
             return None;
         };
@@ -219,11 +223,14 @@ pub(crate) fn abrupt_args(catch: &perry_hir::CatchClause, finally: &[Stmt]) -> O
     if !name.starts_with("__forof_err_") {
         return None;
     }
-    let [Stmt::If {
-        condition,
-        then_branch,
-        else_branch: None,
-    }, Stmt::Throw(Expr::LocalGet(again))] = catch.body.as_slice()
+    let [
+        Stmt::If {
+            condition,
+            then_branch,
+            else_branch: None,
+        },
+        Stmt::Throw(Expr::LocalGet(again)),
+    ] = catch.body.as_slice()
     else {
         return None;
     };
@@ -244,15 +251,18 @@ pub(crate) fn abrupt_args(catch: &perry_hir::CatchClause, finally: &[Stmt]) -> O
     {
         return None;
     }
-    let [Stmt::If {
-        condition: normal,
-        then_branch: normal_body,
-        else_branch: None,
-    }, Stmt::If {
-        condition: release,
-        then_branch: releases,
-        else_branch: None,
-    }] = finally
+    let [
+        Stmt::If {
+            condition: normal,
+            then_branch: normal_body,
+            else_branch: None,
+        },
+        Stmt::If {
+            condition: release,
+            then_branch: releases,
+            else_branch: None,
+        },
+    ] = finally
     else {
         return None;
     };
@@ -285,7 +295,7 @@ pub(crate) fn abrupt_args(catch: &perry_hir::CatchClause, finally: &[Stmt]) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_hir::{types::Type, CatchClause};
+    use perry_hir::{CatchClause, types::Type};
 
     fn rt(name: &str, args: Vec<Expr>) -> Expr {
         Expr::NativeMethodCall {

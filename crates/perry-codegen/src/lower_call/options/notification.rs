@@ -5,13 +5,13 @@
 //! no behavior change. Switches on `trigger.type` (compile-time string
 //! literal) to pick the interval/calendar/location runtime fn.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::Expr;
 
 use super::{
     branch_values, config_or, config_reads_of, extract_literal_options, with_config_reads,
 };
-use crate::expr::{lower_expr, unbox_to_i64, FnCtx};
+use crate::expr::{FnCtx, lower_expr, unbox_to_i64};
 use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I64, VOID};
 

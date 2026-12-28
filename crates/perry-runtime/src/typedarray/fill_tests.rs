@@ -37,9 +37,11 @@ fn fill_clamps_range_and_converts_per_kind() {
     assert_eq!(read(c, 3), [255.0; 3]);
     let f = typed_array_alloc(KIND_FLOAT32, 2);
     fill(f, -0.0, &[]);
-    assert!(read(f, 2)
-        .iter()
-        .all(|x| x.to_bits() == (-0.0f64).to_bits()));
+    assert!(
+        read(f, 2)
+            .iter()
+            .all(|x| x.to_bits() == (-0.0f64).to_bits())
+    );
     let b = typed_array_alloc(KIND_FLOAT64, 4);
     fill(b, 1.5, &[num(1.0)]);
     assert_eq!(read(b, 4), [0.0, 1.5, 1.5, 1.5]);

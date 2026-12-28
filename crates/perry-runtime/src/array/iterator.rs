@@ -56,8 +56,8 @@ pub extern "C" fn js_typed_array_for_of_admits(value: f64) -> f64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_for_of_to_array(val_f64: f64) -> f64 {
-    use crate::gc::{GcHeader, GC_HEADER_SIZE, GC_TYPE_LAZY_ARRAY, GC_TYPE_MAP, GC_TYPE_SET};
-    use crate::value::{js_nanbox_pointer, JSValue};
+    use crate::gc::{GC_HEADER_SIZE, GC_TYPE_LAZY_ARRAY, GC_TYPE_MAP, GC_TYPE_SET, GcHeader};
+    use crate::value::{JSValue, js_nanbox_pointer};
 
     let jsv = JSValue::from_bits(val_f64.to_bits());
     if let Some(entries) = entries_array_for_small_handle_value(val_f64) {
@@ -184,12 +184,12 @@ pub(crate) fn entries_array_for_small_handle_id(id: i64) -> Option<*mut ArrayHea
 /// payload pointer already extracted by `js_nanbox_get_pointer`.
 #[inline]
 fn js_map_entries_for_for_of(raw_ptr: i64) -> *mut ArrayHeader {
-    crate::map::js_map_entries(raw_ptr as *const crate::map::MapHeader)
+    crate::collection_hook_slots::js_map_entries(raw_ptr as *const crate::map::MapHeader)
 }
 
 #[inline]
 fn js_set_to_array_for_for_of(raw_ptr: i64) -> *mut ArrayHeader {
-    crate::set::js_set_to_array(raw_ptr as *const crate::set::SetHeader)
+    crate::collection_hook_slots::js_set_to_array(raw_ptr as *const crate::set::SetHeader)
 }
 
 fn is_callable_value(value: f64) -> bool {
@@ -198,9 +198,9 @@ fn is_callable_value(value: f64) -> bool {
 }
 
 fn named_field(value: f64, name: &[u8]) -> f64 {
-    use crate::object::{js_object_get_field_by_name, ObjectHeader};
+    use crate::object::{ObjectHeader, js_object_get_field_by_name};
     use crate::string::js_string_from_bytes;
-    use crate::value::{js_nanbox_get_pointer, TAG_UNDEFINED};
+    use crate::value::{TAG_UNDEFINED, js_nanbox_get_pointer};
 
     let ptr = js_nanbox_get_pointer(value);
     if ptr == 0 {
@@ -913,7 +913,7 @@ fn spread_values_into(
     value: f64,
     dest: Option<&crate::gc::RuntimeHandle<'_>>,
 ) -> (*mut ArrayHeader, bool) {
-    use crate::value::{js_nanbox_get_pointer, JSValue, POINTER_MASK};
+    use crate::value::{JSValue, POINTER_MASK, js_nanbox_get_pointer};
 
     // #7498: the spread receiver is a GC-managed value, and this function
     // carries it across a dozen classification probes AND the whole
@@ -1118,7 +1118,7 @@ fn spread_values_into(
             if !crate::object::iterator_prototypes::set_iteration_not_pristine() =>
         {
             return (
-                crate::set::js_set_to_array(s as *const crate::set::SetHeader),
+                crate::collection_hook_slots::js_set_to_array(s as *const crate::set::SetHeader),
                 false,
             );
         }
@@ -1126,7 +1126,7 @@ fn spread_values_into(
             if !crate::object::iterator_prototypes::map_iteration_not_pristine() =>
         {
             return (
-                crate::map::js_map_entries(m as *const crate::map::MapHeader),
+                crate::collection_hook_slots::js_map_entries(m as *const crate::map::MapHeader),
                 false,
             );
         }
@@ -1150,13 +1150,13 @@ fn spread_values_into(
     ) {
         Some(crate::object::map_set_subclass::CollectionBacking::Map(m)) => {
             return (
-                crate::map::js_map_entries(m as *const crate::map::MapHeader),
+                crate::collection_hook_slots::js_map_entries(m as *const crate::map::MapHeader),
                 false,
             );
         }
         Some(crate::object::map_set_subclass::CollectionBacking::Set(s)) => {
             return (
-                crate::set::js_set_to_array(s as *const crate::set::SetHeader),
+                crate::collection_hook_slots::js_set_to_array(s as *const crate::set::SetHeader),
                 false,
             );
         }

@@ -4,7 +4,7 @@
 //! `Number(a & b)` elided its coercion (the BigInt passed through). Each
 //! assertion is paired with the Number shape that must keep its fast path.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, Param, Stmt};
 
@@ -21,6 +21,7 @@ pub(super) fn param(id: u32, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

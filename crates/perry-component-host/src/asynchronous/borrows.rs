@@ -1,13 +1,13 @@
 //! Import borrows retain scoped capabilities until accepted forwarding work
 //! completes. Only this import's aliases are removed at its settlement.
-use crate::{borrowed::Registry, InvocationId, StoreData};
+use crate::{InvocationId, StoreData, borrowed::Registry};
 use anyhow::{Context, Result};
 use futures_util::FutureExt;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
     Arc,
+    atomic::{AtomicBool, Ordering},
 };
-use wasmtime::{component::Accessor, AsContextMut, StoreContextMut};
+use wasmtime::{AsContextMut, StoreContextMut, component::Accessor};
 
 pub(crate) fn release(mut store: StoreContextMut<'_, StoreData>, ids: &[String]) -> Result<()> {
     store.data().borrowed.close(ids);

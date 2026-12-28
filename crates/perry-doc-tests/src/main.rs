@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use serde::Serialize;
 
@@ -486,7 +486,7 @@ fn read_banner(path: &Path) -> Result<Banner> {
                         return Err(anyhow!(
                             "{}: unknown doc-example requirement `{requirement}`",
                             path.display()
-                        ))
+                        ));
                     }
                 }
             }
@@ -1162,7 +1162,7 @@ fn find_repo_root() -> Result<PathBuf> {
                 return Err(anyhow!(
                     "could not find repo root (no Cargo.toml with crates/ above {})",
                     cwd.display()
-                ))
+                ));
             }
         }
     }

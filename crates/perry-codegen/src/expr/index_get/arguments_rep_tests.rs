@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use crate::codegen::{ElisionFacts, ProgramFactsView};
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const SRC: &str = "export function g(a: any): any { return a.length + a[1]; }\n\
                    export function h(a: any): number { return a[0] * 2; }\n";

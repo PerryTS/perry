@@ -15,21 +15,27 @@ fn assert_additive_pause_telemetry_fields(
         pause_budget["ordinary_pause_stats_include"].as_bool(),
         Some(ordinary)
     );
-    assert!(pause_budget["max_observed_step_pause_us"]
-        .as_u64()
-        .is_some());
+    assert!(
+        pause_budget["max_observed_step_pause_us"]
+            .as_u64()
+            .is_some()
+    );
     assert!(event["pause_steps"].as_array().is_some());
-    assert!(event["phase_progression"]
-        .as_array()
-        .expect("phase_progression should be an array")
-        .iter()
-        .any(|phase| phase.as_str() == Some("build_valid_pointer_set")));
+    assert!(
+        event["phase_progression"]
+            .as_array()
+            .expect("phase_progression should be an array")
+            .iter()
+            .any(|phase| phase.as_str() == Some("build_valid_pointer_set"))
+    );
     for key in ["start", "end", "max_observed"] {
         assert!(event["debt"][key]["arena_debt_bytes"].as_u64().is_some());
         assert!(event["debt"][key]["malloc_debt_objects"].as_u64().is_some());
-        assert!(event["debt"][key]["old_reclaim_debt_bytes"]
-            .as_u64()
-            .is_some());
+        assert!(
+            event["debt"][key]["old_reclaim_debt_bytes"]
+                .as_u64()
+                .is_some()
+        );
     }
 }
 

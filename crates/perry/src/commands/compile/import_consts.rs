@@ -22,9 +22,9 @@ use perry_transform::module_const_fold::{
     fold_imported_consts, importable_bindings, literal_exports,
 };
 
-use super::import_cycles::{export_source, import_target, source_target, ImportGraph, Target};
-use super::kept_answers::{Asked, KeptAnswers, Request};
 use super::CompilationContext;
+use super::import_cycles::{ImportGraph, Target, export_source, import_target, source_target};
+use super::kept_answers::{Asked, KeptAnswers, Request};
 
 /// Reads folded and the modules they are in.
 #[derive(Debug, Default, PartialEq)]

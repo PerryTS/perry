@@ -17,8 +17,8 @@ use super::runtime_roots::force_next_general_arena_alloc_slow;
 use super::support::*;
 use crate::array::ArrayHeader;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
-use crate::object::canonical_keys::{self, SharedLayout};
 use crate::object::ObjectHeader;
+use crate::object::canonical_keys::{self, SharedLayout};
 use crate::value::POINTER_MASK;
 
 fn nursery_key(name: &str) -> *mut crate::StringHeader {

@@ -89,7 +89,7 @@
 //! escapes `mem2reg` is a root the collector never rewrites.
 
 use crate::testing::NativeRootsPin;
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
@@ -273,6 +273,7 @@ pub(crate) fn probe_module(name: &str, body: Vec<Stmt>) -> Module {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,

@@ -13,13 +13,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::Result;
 
+use super::ParseCache;
 use super::collect_modules::record::{
-    differences, finished_as_recorded, ModuleRecord, StageKey, WalkRecords,
+    ModuleRecord, StageKey, WalkRecords, differences, finished_as_recorded,
 };
 use super::collect_modules::reexport_prune::scan::KeptTexts;
 use super::pass_results::KeptPasses;
 use super::types::CompilationContext;
-use super::ParseCache;
 
 #[derive(Default)]
 pub struct DevSession {

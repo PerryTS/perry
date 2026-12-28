@@ -1,0 +1,1 @@
+Whole-program facts: a `for...in` loop over a class instance is followed key by key, as over an object literal: its keys are the own fields and what the program added to the prototypes, not the methods and `constructor` (which are not enumerable). A loop that copies one instance into another no longer mixes every method into every field.

@@ -1,8 +1,8 @@
 //! Exercise cross-task canonical stream wakeups using a maintained-C fixture.
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use futures_lite::future::{block_on, poll_once};
 use perry_component_host::{AsyncImports, Driver, DriverCall, Host, Imports, Options};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
 
 fn tick(driver: &mut Driver) {
@@ -32,7 +32,9 @@ fn main() -> Result<()> {
         .collect::<Vec<_>>()
         .join("\n");
     exercise(&bytes, &perry_wit::parse(&public_source, None)?)?;
-    println!("PASS: 128 reverse-order wake pairs, blocked and early wake coalescing, extra-export subtyping, idle after every pair");
+    println!(
+        "PASS: 128 reverse-order wake pairs, blocked and early wake coalescing, extra-export subtyping, idle after every pair"
+    );
     Ok(())
 }
 

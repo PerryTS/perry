@@ -48,12 +48,12 @@
 //! I/O to the owning agent's turnloop loop.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use std::sync::LazyLock as Lazy;
 
-use perry_runtime::agent::{current_agent, AgentId};
+use perry_runtime::agent::{AgentId, current_agent};
 
 /// Issue #859: pin a Promise so the GC can't sweep it while a pool
 /// job or native thread is computing its eventual resolution.

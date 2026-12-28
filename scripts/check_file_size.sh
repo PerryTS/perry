@@ -20,38 +20,34 @@ THRESHOLD="${PERRY_FILE_SIZE_THRESHOLD:-2000}"
 # comments OK; `--update` rewrites it).
 ALLOWLIST=$(cat <<'EOF'
 # Representation-aware HIR fact collection; further decomposition is tracked in #1435.
-crates/perry-codegen/src/collectors/hir_facts.rs	2595
+crates/perry-codegen/src/collectors/hir_facts.rs	2673
 # Representation-aware expression dispatch; further decomposition is tracked in #1435.
-crates/perry-codegen/src/expr/mod.rs	2906
+crates/perry-codegen/src/expr/mod.rs	3264
 # Representation-aware map core; further decomposition is tracked in #1435.
-crates/perry-runtime/src/map.rs	3064
+crates/perry-runtime/src/map.rs	2984
 # Representation-aware set core; further decomposition is tracked in #1435.
-crates/perry-runtime/src/set.rs	2111
 # Representation feedback core; further decomposition is tracked in #1435.
-crates/perry-runtime/src/typed_feedback.rs	2437
+crates/perry-runtime/src/typed_feedback.rs	2432
 # Snapshot census runner (instr-only, #13935); split after #14259 lands (snap census owner).
-crates/perry-runtime/src/snap_census/runner.rs	4942
+crates/perry-runtime/src/snap_census/runner.rs	4943
 # Native ABI proof cases; test organization is a separate follow-up.
-crates/perry-codegen/tests/native_proof_regressions.rs	16097
+crates/perry-codegen/tests/native_proof_regressions.rs	16348
 # Lowering report schema and its emitters; split emitters in a follow-up.
-crates/perry/src/commands/compile/lowering_report.rs	2321
+crates/perry/src/commands/compile/lowering_report.rs	2329
 # CallInliner argument and return remapping share one walker; split the traversal in a follow-up.
-crates/perry-transform/src/inline/call_inliner.rs	2075
 # Shape registry table and publication invariants require a coordinated split.
 # The count includes snapshot target guards and the shapes_fill_last sibling module declaration and export.
-crates/perry-runtime/src/object/shapes.rs	5352
+crates/perry-runtime/src/object/shapes.rs	5045
 # Generated upstream WinRT collections bindings; preserve the vendor snapshot.
 third_party/windows-winui/windows-collections/src/bindings.rs	3094
-# Generated upstream WinRT async bindings; preserve the vendor snapshot.
-third_party/windows-winui/windows-future/src/bindings.rs	2015
 # Generated upstream WinUI bindings; preserve the vendor snapshot.
-third_party/windows-winui/windows-reactor/src/bindings.rs	26441
+third_party/windows-winui/windows-reactor/src/bindings.rs	26430
 # Upstream Windows Reactor backend; preserve layout for vendor comparisons.
-third_party/windows-winui/windows-reactor/src/winui/backend/mod.rs	4035
+third_party/windows-winui/windows-reactor/src/winui/backend/mod.rs	4041
 # Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
 third_party/perry-wasmi/wasmi-1.1.0/src/engine/executor/instrs.rs	2537
 # Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
-third_party/perry-wasmi/wasmi-1.1.0/src/engine/translator/func/mod.rs	2311
+third_party/perry-wasmi/wasmi-1.1.0/src/engine/translator/func/mod.rs	2313
 # Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.
 third_party/perry-wasmi/wasmi_ir-1.1.0/src/for_each_op.rs	4238
 # Vendored upstream wasmi crate source; preserve layout so the native-extension patch compares against upstream.

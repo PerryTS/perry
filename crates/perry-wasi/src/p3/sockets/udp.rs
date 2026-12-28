@@ -1,10 +1,10 @@
 //! Concurrent datagrams serialize each direction independently. Cancellation
 //! retains cleanup acknowledgements so the next call cannot steal a completion.
-use super::{slot::Slot, types::*, SocketResult};
+use super::{SocketResult, slot::Slot, types::*};
 use crate::sockets::{
+    WasiSockets, WasiSocketsCtxView,
     tcp::Family,
     udp::{ReceiveTask, SendTask, UdpConnection, UdpSocket as Native},
-    WasiSockets, WasiSocketsCtxView,
 };
 use futures_util::lock::{Mutex as AsyncMutex, MutexGuard};
 use std::{

@@ -494,7 +494,7 @@ fn throw_repeat_range_error(count: f64) -> ! {
 
 #[cfg(test)]
 mod pad_length_tests {
-    use super::{to_length, MAX_STRING_LENGTH};
+    use super::{MAX_STRING_LENGTH, to_length};
 
     /// #2786/#2880: ToLength for pad targets — NaN/negative → 0, fractional
     /// truncates, +Infinity maps to the spec maximum (2^53 - 1) which the

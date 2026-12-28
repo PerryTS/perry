@@ -14,10 +14,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 mod linked;
 use perry_codegen::codegen::source_need::flow::{
-    category_mask, Category, Class3, Ent, Need, Reason,
+    Category, Class3, Ent, Need, Reason, category_mask,
 };
 use perry_codegen::codegen::source_need::{self, StoredKey};
 

@@ -10,8 +10,8 @@
 //! whatever reuses its storage) — `attributes_survive_a_moving_minor`.
 
 use super::super::*;
-use super::support::{collect_minor_trace, CopyingNurseryTestGuard, GcTriggerThresholdTestGuard};
-use crate::object::canonical_keys::{extend_key_with_entry, CanonicalKeys, SharedLayout};
+use super::support::{CopyingNurseryTestGuard, GcTriggerThresholdTestGuard, collect_minor_trace};
+use crate::object::canonical_keys::{CanonicalKeys, SharedLayout, extend_key_with_entry};
 use crate::object::key_attrs::{self, ENTRY_ACCESSOR, ENTRY_HAS_GET, ENTRY_NON_ENUMERABLE};
 
 #[test]

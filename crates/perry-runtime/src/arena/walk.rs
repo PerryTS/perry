@@ -978,7 +978,7 @@ pub(crate) fn for_each_young_region_header(
 /// synchronous minor that may move (`evacuation_policy_initial_decision`).
 /// Walks the nursery's blocks only, parsed as the allocator laid them out.
 pub(crate) fn nursery_tenured_bytes() -> usize {
-    use crate::gc::{GcHeader, GC_FLAG_FORWARDED, GC_FLAG_TENURED};
+    use crate::gc::{GC_FLAG_FORWARDED, GC_FLAG_TENURED, GcHeader};
 
     sync_inline_arena_state();
     let mut bytes = 0usize;

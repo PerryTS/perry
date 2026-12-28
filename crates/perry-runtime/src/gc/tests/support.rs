@@ -1255,7 +1255,7 @@ pub(super) unsafe fn restamp_with_rep(obj: *mut crate::object::ObjectHeader, rep
 
 /// A field representation with an `F64` lane on each of `slots`.
 pub(super) fn f64_lanes(slots: impl IntoIterator<Item = u32>) -> u64 {
-    use crate::object::field_rep::{with_slot_rep, REP_ANY, REP_F64};
+    use crate::object::field_rep::{REP_ANY, REP_F64, with_slot_rep};
     slots
         .into_iter()
         .fold(REP_ANY, |rep, slot| with_slot_rep(rep, slot, REP_F64))

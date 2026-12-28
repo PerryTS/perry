@@ -374,11 +374,7 @@ fn choose_pivot<T: SortWord>(v: &[T], le: &mut impl FnMut(T, T) -> bool) -> usiz
         let y = !le(v[c], v[a]);
         if x == y {
             let z = !le(v[c], v[b]);
-            if z ^ x {
-                c
-            } else {
-                b
-            }
+            if z ^ x { c } else { b }
         } else {
             a
         }
@@ -984,14 +980,18 @@ mod tests {
                         _ => calls % 2 == 0,
                     }
                 });
-                assert!(order[..17]
-                    .iter()
-                    .chain(&order[17 + n..])
-                    .all(|x| *x == GUARD));
-                assert!(scratch[..17]
-                    .iter()
-                    .chain(&scratch[17 + n..])
-                    .all(|x| *x == GUARD));
+                assert!(
+                    order[..17]
+                        .iter()
+                        .chain(&order[17 + n..])
+                        .all(|x| *x == GUARD)
+                );
+                assert!(
+                    scratch[..17]
+                        .iter()
+                        .chain(&scratch[17 + n..])
+                        .all(|x| *x == GUARD)
+                );
                 order[17..17 + n].sort_unstable();
                 assert_eq!(order[17..17 + n], (0..n as u32).collect::<Vec<_>>());
             }

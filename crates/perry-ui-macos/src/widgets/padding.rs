@@ -1,6 +1,6 @@
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2::{define_class, msg_send, DefinedClass};
+use objc2::{DefinedClass, define_class, msg_send};
 use objc2_app_kit::{NSEvent, NSSecureTextFieldCell, NSText, NSTextFieldCell, NSView};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::{NSEdgeInsets, NSObjectProtocol, NSString};

@@ -3,7 +3,7 @@ use crate::{
     graph::{crate_of, temp_label},
     instructions::rx,
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 #[cfg(feature = "analyzer")]
 use std::collections::HashSet;
 use std::{
@@ -101,11 +101,7 @@ pub struct Entry {
 }
 impl Entry {
     pub fn throws_name(&self) -> &'static str {
-        if self.throws {
-            "yes"
-        } else {
-            "no"
-        }
+        if self.throws { "yes" } else { "no" }
     }
 }
 impl Entry {

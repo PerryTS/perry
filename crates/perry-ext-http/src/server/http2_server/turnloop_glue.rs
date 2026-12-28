@@ -288,22 +288,33 @@ pub(crate) fn register_turnloop_stream_handle(
     conn_id: i64,
     h2_id: i64,
 ) -> i64 {
+    register_stream(session_handle, Some((conn_id, h2_id)))
+}
+
+pub(super) fn register_stream(session_handle: i64, peer: Option<(i64, i64)>) -> i64 {
+    use super::stream_state::StreamState;
+    let client = peer.is_none();
+    let (conn_id, h2_id) = peer.unwrap_or_default();
     register_handle(Http2StreamHandle {
         owner_agent: perry_ffi::agent_post::current_agent(),
         session_handle,
         id: h2_id,
-        pending: false,
+        pending: client,
         closed: false,
         destroyed: false,
         aborted: false,
         rst_code: 0,
-        headers_sent: false,
+        headers_sent: client,
         sent_headers: f64::from_bits(TAG_UNDEFINED),
         sent_entries: None,
         listeners: HashMap::new(),
         turnloop_conn: conn_id,
         exchange: None,
-        state: Some(super::stream_state::StreamState::new()),
+        state: Some(if client {
+            StreamState::client()
+        } else {
+            StreamState::new()
+        }),
         close_queued: false,
     })
 }

@@ -16,6 +16,7 @@ use anyhow::Result;
 
 use crate::OutputFormat;
 
+use super::CompilationContext;
 use super::apple_info_plist::{
     inject_ads_info_plist, inject_app_group_entitlement, inject_google_auth_info_plist,
     inject_ios_deeplinks, inject_ios_push_entitlement,
@@ -23,7 +24,6 @@ use super::apple_info_plist::{
 use super::resources::stage_native_library_artifacts;
 use super::targets::compile_metallib_for_bundle;
 use super::widget_build;
-use super::CompilationContext;
 
 /// Build an iOS `.app` bundle. Takes individual `args` fields rather than
 /// `&CompileArgs` because the orchestrator has already partial-moved

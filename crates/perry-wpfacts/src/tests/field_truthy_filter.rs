@@ -195,13 +195,21 @@ fn unknown_key_store_on_the_prototype_passes() {
 #[test]
 fn named_store_into_top_passes_where_top_may_be_the_instance() {
     // The instance escaped: ⊤ may be it.
-    passes(&src("", TEST, "(globalThis as any).keep = a; const u: any = (globalThis as any)[process.argv[2]]; u.isColor = true;"));
+    passes(&src(
+        "",
+        TEST,
+        "(globalThis as any).keep = a; const u: any = (globalThis as any)[process.argv[2]]; u.isColor = true;",
+    ));
 }
 
 #[test]
 fn named_store_into_top_passes_where_top_may_be_the_class() {
     // The class escaped: ⊤ may be it, and its prototype the store target.
-    passes(&src("", TEST, "(globalThis as any).K = Attr; const u: any = (globalThis as any)[process.argv[2]]; u.prototype.isColor = true;"));
+    passes(&src(
+        "",
+        TEST,
+        "(globalThis as any).K = Attr; const u: any = (globalThis as any)[process.argv[2]]; u.prototype.isColor = true;",
+    ));
 }
 
 /// Nothing of Attr reached unknown code and the add to `Object.prototype`

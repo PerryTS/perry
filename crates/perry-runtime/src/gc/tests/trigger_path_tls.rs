@@ -20,7 +20,7 @@
 //! hole; this test is the *runtime* half — it asserts the mechanism is live on
 //! the path the profile named.
 
-use crate::tls_hot::{published_slots, HOT_SLOT_CAPACITY};
+use crate::tls_hot::{HOT_SLOT_CAPACITY, published_slots};
 
 /// Every trigger-path declaration named above must own a hot slot, and
 /// driving `gc_check_trigger` must actually populate slots on the calling

@@ -48,11 +48,13 @@ fn fallback_private_name_and_closed_identity_survive_public_shadowing() {
         broadcast_channel_id(boxed_object(fake.get_raw_mut_ptr())),
         None
     );
-    assert!(crate::exception::catch_js_throw(|| name_getter(
-        std::ptr::null(),
-        JsThis::from_f64(boxed_object(fake.get_raw_mut_ptr()))
-    ))
-    .is_err());
+    assert!(
+        crate::exception::catch_js_throw(|| name_getter(
+            std::ptr::null(),
+            JsThis::from_f64(boxed_object(fake.get_raw_mut_ptr()))
+        ))
+        .is_err()
+    );
 }
 
 #[test]

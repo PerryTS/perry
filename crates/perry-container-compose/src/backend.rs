@@ -13,9 +13,9 @@ mod detect;
 mod docker;
 mod lima;
 
+pub use apple::AppleContainerProtocol;
 #[cfg(test)]
 pub(crate) use apple::split_image_reference;
-pub use apple::AppleContainerProtocol;
 pub use cli_backend::CliBackend;
 pub use detect::{detect_backend, platform_candidates, probe_all_candidates};
 pub use docker::DockerProtocol;
@@ -393,12 +393,14 @@ mod tests {
             args
         );
         assert!(args.contains(&"--read-only".to_string()));
-        assert!(args
-            .windows(2)
-            .any(|w| w[0] == "--user" && w[1] == "nobody"));
-        assert!(args
-            .windows(2)
-            .any(|w| w[0] == "--cap-drop" && w[1] == "ALL"));
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--user" && w[1] == "nobody")
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--cap-drop" && w[1] == "ALL")
+        );
 
         // Every flag must precede the image; the container command
         // (`echo hi`) must stay after it.

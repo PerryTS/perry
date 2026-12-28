@@ -1,5 +1,5 @@
 use super::*;
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use perry_base64::Engine as _;
 use std::cell::{Cell, RefCell};
 

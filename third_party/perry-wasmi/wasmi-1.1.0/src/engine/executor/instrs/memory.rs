@@ -1,13 +1,13 @@
 use super::{Executor, InstructionPtr};
 use crate::{
-    engine::{utils::unreachable_unchecked, ResumableOutOfFuelError},
+    Error, TrapCode,
+    engine::{ResumableOutOfFuelError, utils::unreachable_unchecked},
     errors::MemoryError,
     ir::{
-        index::{Data, Memory},
         Op, Slot,
+        index::{Data, Memory},
     },
     store::{PrunedStore, StoreError, StoreInner},
-    Error, TrapCode,
 };
 
 impl Executor<'_> {
@@ -96,10 +96,10 @@ impl Executor<'_> {
                 }
             }
             Err(StoreError::External(MemoryError::OutOfFuel { required_fuel })) => {
-                return Err(Error::from(ResumableOutOfFuelError::new(required_fuel)))
+                return Err(Error::from(ResumableOutOfFuelError::new(required_fuel)));
             }
             Err(StoreError::External(MemoryError::ResourceLimiterDeniedAllocation)) => {
-                return Err(Error::from(TrapCode::GrowthOperationLimited))
+                return Err(Error::from(TrapCode::GrowthOperationLimited));
             }
             Err(error) => {
                 panic!("`table.grow`: internal interpreter error: {error}")

@@ -1,7 +1,7 @@
 use super::*;
 use crate::gc::tests::support::{
-    register_runtime_handle_root_scanner_for_tests, CopyingNurseryTestGuard,
-    GcTriggerThresholdTestGuard,
+    CopyingNurseryTestGuard, GcTriggerThresholdTestGuard,
+    register_runtime_handle_root_scanner_for_tests,
 };
 use crate::gc::*;
 

@@ -8,7 +8,7 @@
 //! sides to rediscover what the declaration already stated. A field the
 //! declaration does NOT describe must keep the dynamic helper.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::{ObjectType, PropertyInfo, Type};
 use perry_hir::{BinaryOp, Expr, Function, Module, ModuleInitKind, Param};
 use std::collections::HashMap;
@@ -81,6 +81,7 @@ fn concat_probe_ir(property: &str) -> String {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }],
             return_type: Type::String,

@@ -88,11 +88,7 @@ fn write_receiver_fd(this: f64) -> i32 {
         (bits & crate::value::POINTER_MASK) as *const crate::object::ObjectHeader,
         string_key(b"fd"),
     );
-    if fd == 2.0 {
-        2
-    } else {
-        1
-    }
+    if fd == 2.0 { 2 } else { 1 }
 }
 
 /// Write `chunk` to `fd` (2 is stderr, anything else stdout) and schedule the

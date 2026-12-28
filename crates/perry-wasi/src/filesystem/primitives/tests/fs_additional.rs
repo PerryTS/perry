@@ -57,14 +57,16 @@ fn readdir_write() {
     #[cfg(any(target_os = "android", target_os = "linux"))]
     {
         use crate::filesystem::primitives::OpenOptionsExt;
-        assert!(p::open(
-            &start,
-            Path::new("dir"),
-            p::OpenOptions::new()
-                .write(true)
-                .custom_flags(rustix::fs::OFlags::DIRECTORY.bits() as i32)
-        )
-        .is_err());
+        assert!(
+            p::open(
+                &start,
+                Path::new("dir"),
+                p::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(rustix::fs::OFlags::DIRECTORY.bits() as i32)
+            )
+            .is_err()
+        );
     }
 }
 
@@ -259,11 +261,13 @@ fn trailing_slash() {
     #[cfg(windows)]
     {
         assert!(check!(check!(h::open(&start, "file/../file")).metadata()).is_file());
-        assert!(check!(p::Metadata::from_file(&check!(p::open_dir(
-            &start,
-            Path::new("file/..")
-        ))))
-        .is_dir());
+        assert!(
+            check!(p::Metadata::from_file(&check!(p::open_dir(
+                &start,
+                Path::new("file/..")
+            ))))
+            .is_dir()
+        );
         assert!(check!(check!(h::open(&start, "file/.")).metadata()).is_file());
         assert!(p::open_dir(&start, Path::new("file/../file/")).is_err());
         assert!(p::open_dir(&start, Path::new("file/./")).is_err());
@@ -313,11 +317,13 @@ fn trailing_slash_in_dir() {
     #[cfg(windows)]
     {
         assert!(check!(check!(h::open(&start, "dir/file/../file")).metadata()).is_file());
-        assert!(check!(p::Metadata::from_file(&check!(p::open_dir(
-            &start,
-            Path::new("dir/file/..")
-        ))))
-        .is_dir());
+        assert!(
+            check!(p::Metadata::from_file(&check!(p::open_dir(
+                &start,
+                Path::new("dir/file/..")
+            ))))
+            .is_dir()
+        );
         assert!(check!(check!(h::open(&start, "dir/file/.")).metadata()).is_file());
         assert!(h::open(&start, "dir/file/../file/").is_err());
         let _ = check!(h::open(&start, "dir/file/../file/."));
@@ -836,9 +842,11 @@ fn symlink_hard_link() {
         &start,
         Path::new("hard_link")
     ));
-    assert!(check!(h::symlink_metadata(&start, "hard_link"))
-        .file_type()
-        .is_symlink());
+    assert!(
+        check!(h::symlink_metadata(&start, "hard_link"))
+            .file_type()
+            .is_symlink()
+    );
     let _ = check!(h::open(&start, "file"));
     assert!(h::open(&start, "file.renamed").is_err());
     let _ = check!(h::open(&start, "symlink"));
@@ -868,9 +876,11 @@ fn symlink_hard_link() {
     assert!(h::open(&start, "file.renamed").is_err());
     assert!(h::open(&start, "symlink").is_err());
     assert!(h::open(&start, "hard_link").is_err());
-    assert!(check!(h::symlink_metadata(&start, "hard_link"))
-        .file_type()
-        .is_symlink());
+    assert!(
+        check!(h::symlink_metadata(&start, "hard_link"))
+            .file_type()
+            .is_symlink()
+    );
 }
 
 #[test]

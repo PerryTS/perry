@@ -39,7 +39,7 @@ use crate::native_value::{
 };
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
-use super::{lower_expr, lower_expr_native, FnCtx};
+use super::{FnCtx, lower_expr, lower_expr_native};
 
 const UINT32_KIND: u64 = 5;
 

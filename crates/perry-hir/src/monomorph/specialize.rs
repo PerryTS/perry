@@ -32,6 +32,7 @@ pub fn specialize_function(func: &Function, type_args: &[Type], new_id: FuncId) 
                     .map(|d| substitute_expr(d, &substitutions)),
                 decorators: p.decorators.clone(),
                 is_rest: p.is_rest,
+                optional: p.optional,
                 arguments_object: p.arguments_object.clone(),
             })
             .collect(),
@@ -109,6 +110,7 @@ pub fn specialize_class(class: &Class, type_args: &[Type], new_id: ClassId) -> C
                         .map(|d| substitute_expr(d, &substitutions)),
                     decorators: p.decorators.clone(),
                     is_rest: p.is_rest,
+                    optional: p.optional,
                     arguments_object: p.arguments_object.clone(),
                 })
                 .collect(),
@@ -147,6 +149,7 @@ pub fn specialize_class(class: &Class, type_args: &[Type], new_id: ClassId) -> C
                                 .map(|d| substitute_expr(d, &substitutions)),
                             decorators: p.decorators.clone(),
                             is_rest: p.is_rest,
+                            optional: p.optional,
                             arguments_object: p.arguments_object.clone(),
                         })
                         .collect(),
@@ -216,6 +219,7 @@ pub fn specialize_class(class: &Class, type_args: &[Type], new_id: ClassId) -> C
                                     .map(|d| substitute_expr(d, &substitutions)),
                                 decorators: p.decorators.clone(),
                                 is_rest: p.is_rest,
+                                optional: p.optional,
                                 arguments_object: p.arguments_object.clone(),
                             })
                             .collect(),
@@ -265,6 +269,7 @@ pub fn specialize_class(class: &Class, type_args: &[Type], new_id: ClassId) -> C
                                 .map(|d| substitute_expr(d, &substitutions)),
                             decorators: p.decorators.clone(),
                             is_rest: p.is_rest,
+                            optional: p.optional,
                             arguments_object: p.arguments_object.clone(),
                         })
                         .collect(),

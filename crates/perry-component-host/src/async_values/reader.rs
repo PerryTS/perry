@@ -1,15 +1,14 @@
 //! Build the canonical read/disposal helper composed into production hosts.
 //! The persistent native driver keeps early-return producer tasks alive.
 use super::{
-    reader_cleanup,
+    HEAP, reader_cleanup,
     reader_dispose::Disposal,
-    reader_types::{quote, Resources, Types},
-    HEAP,
+    reader_types::{Resources, Types, quote},
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use perry_wit::{
-    canonical::{layout, LayoutKind},
     Field, Type, World,
+    canonical::{LayoutKind, layout},
 };
 
 pub(super) fn generate(

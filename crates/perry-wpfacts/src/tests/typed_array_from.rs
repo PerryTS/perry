@@ -39,10 +39,16 @@ case!(
     true,
     "const o: any = new ValueOf(); Float32Array.from({ length: 1 }, () => o); console.log(g(o));"
 );
-case!(from_map_gets_this_arg, true,
- "const o: any = new Svc(); Float32Array.from([1], function (this: any) { this.leak(); return 0; }, o); console.log(g(o));");
-case!(from_map_gets_the_element, true,
- "const o: any = new Svc(); Float32Array.from([o], (v: any) => { v.leak(); return 0; }); console.log(g(o));");
+case!(
+    from_map_gets_this_arg,
+    true,
+    "const o: any = new Svc(); Float32Array.from([1], function (this: any) { this.leak(); return 0; }, o); console.log(g(o));"
+);
+case!(
+    from_map_gets_the_element,
+    true,
+    "const o: any = new Svc(); Float32Array.from([o], (v: any) => { v.leak(); return 0; }); console.log(g(o));"
+);
 case!(
     from_array_like_elements_are_coerced,
     true,
@@ -53,7 +59,13 @@ case!(
     true,
     "const o: any = new ValueOf(); Uint32Array.of(o); console.log(g(o));"
 );
-case!(from_source_is_not_handed_on, false,
- "const o: any = new Svc(); const t = Float32Array.from([o], (v: any) => v.size); console.log(g(o), t[0]);");
-case!(from_map_closure_is_not_handed_on, false,
- "const o: any = new Svc(); const t = Int16Array.from({ length: 4 }, (_v: any, k: number) => k + g(o)); console.log(t[1]);");
+case!(
+    from_source_is_not_handed_on,
+    false,
+    "const o: any = new Svc(); const t = Float32Array.from([o], (v: any) => v.size); console.log(g(o), t[0]);"
+);
+case!(
+    from_map_closure_is_not_handed_on,
+    false,
+    "const o: any = new Svc(); const t = Int16Array.from({ length: 4 }, (_v: any, k: number) => k + g(o)); console.log(t[1]);"
+);

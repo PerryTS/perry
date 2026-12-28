@@ -42,9 +42,9 @@
 
 use super::store::{self, Class, Entry};
 use super::{
+    PROFILE_CALLBACK_TIMERS_FIRED, PROFILE_INTERVAL_TIMERS_FIRED, PROFILE_PROMISE_TIMERS_FIRED,
     call_timer_callback_entry, enter_timer_callback_dispatch, in_timer_callback_dispatch,
-    leave_timer_callback_dispatch, PROFILE_CALLBACK_TIMERS_FIRED, PROFILE_INTERVAL_TIMERS_FIRED,
-    PROFILE_PROMISE_TIMERS_FIRED,
+    leave_timer_callback_dispatch,
 };
 
 crate::perry_thread_local! {

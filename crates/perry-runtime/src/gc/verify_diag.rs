@@ -57,11 +57,7 @@ pub(super) struct EvacuationVerifyStats {
 }
 
 fn yes_no(value: bool) -> &'static str {
-    if value {
-        "yes"
-    } else {
-        "no"
-    }
+    if value { "yes" } else { "no" }
 }
 
 fn type_name(obj_type: u8) -> &'static str {
@@ -146,6 +142,7 @@ fn rewrite_visitor_name(kind: GcRewriteDescriptorKind) -> &'static str {
         GcRewriteDescriptorKind::MetaOnly => "MetaOnlyFields",
         GcRewriteDescriptorKind::RegexProgram => "RegexProgramFields",
         GcRewriteDescriptorKind::RecordArray => "RecordArrayElems",
+        GcRewriteDescriptorKind::GrowingString => "GrowingStringBuffer",
         GcRewriteDescriptorKind::NativeHandle => "NativeHandleOwner",
         GcRewriteDescriptorKind::Buffer => "BufferBacking",
     }
@@ -290,11 +287,7 @@ trait UnknownTypeFallback {
 
 impl UnknownTypeFallback for &'static str {
     fn or_else_unknown(self, fallback: Self) -> Self {
-        if self == "unknown" {
-            fallback
-        } else {
-            self
-        }
+        if self == "unknown" { fallback } else { self }
     }
 }
 

@@ -367,7 +367,7 @@ fn a_body_nobody_reads_is_bounded_by_its_window() {
 #[test]
 fn a_request_the_program_has_gets_its_body_as_events() {
     use super::super::stream::{hand_out, on_data, on_reset};
-    use crate::server::http2_server::{Http2PendingEvent, H2_PENDING_EVENTS};
+    use crate::server::http2_server::{H2_PENDING_EVENTS, Http2PendingEvent};
     let f = Fixture::new();
     let request = incoming();
     let stream = crate::server::http2_server::register_turnloop_stream_handle(f.session, f.conn, 1);

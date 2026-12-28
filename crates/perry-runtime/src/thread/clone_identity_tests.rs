@@ -1,9 +1,9 @@
 use super::clone_write::IDENTITIES_REBUILT;
 use super::*;
-use crate::array::{js_array_alloc, js_array_get_f64, js_array_push_f64, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_alloc, js_array_get_f64, js_array_push_f64};
 use crate::gc::{CopyingNurseryTestGuard, GcTriggerThresholdTestGuard, RuntimeHandleScope};
-use crate::object::{js_object_alloc, js_object_get_field_by_name_f64, ObjectHeader};
-use crate::value::{js_nanbox_pointer, JSValue};
+use crate::object::{ObjectHeader, js_object_alloc, js_object_get_field_by_name_f64};
+use crate::value::{JSValue, js_nanbox_pointer};
 
 fn text(value: &str) -> f64 {
     let ptr = crate::string::js_string_from_bytes(value.as_ptr(), value.len() as u32);

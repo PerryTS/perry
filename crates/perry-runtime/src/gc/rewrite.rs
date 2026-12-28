@@ -265,7 +265,10 @@ pub(super) fn rewrite_forwarded_references<const DIAGNOSTICS: bool>(
         }
     }
     rewrite_remembered_dirty_ranges::<DIAGNOSTICS>(valid_ptrs);
-    super::image_cells::rewrite_image_roots(valid_ptrs);
+    if let Some(rewrite) = crate::object_value_doors::object_door!(in crate::gc::object_support, IMAGE_REWRITE, super::image_cells::rewrite_image_roots)
+    {
+        rewrite(valid_ptrs);
+    }
     rewrite_heap_objects::<DIAGNOSTICS>(valid_ptrs);
 }
 

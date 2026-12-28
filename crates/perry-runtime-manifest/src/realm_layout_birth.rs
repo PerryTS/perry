@@ -1,5 +1,5 @@
 //! Prototype allocations derive their header from the runtime layout they own.
-use super::{birth, info, tokens, Token};
+use super::{Token, birth, info, tokens};
 use crate::realm_json::Value;
 use perry_abi::realm_header::{ObjectLayout, PrototypeMark};
 

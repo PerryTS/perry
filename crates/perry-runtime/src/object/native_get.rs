@@ -4,7 +4,7 @@
 //! allocate in the JS heap, collect, or invoke user code. A miss is NOT an
 //! absent-property verdict: the caller must run the existing generic Get.
 
-use super::{shapes, ObjectHeader};
+use super::{ObjectHeader, shapes};
 use crate::codegen_abi::LayoutWord;
 use crate::value::JSValue;
 

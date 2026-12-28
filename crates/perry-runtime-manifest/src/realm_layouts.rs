@@ -1,7 +1,7 @@
 //! Build-only projection of the runtime_layout! declarations. The runtime
 //! macro and this reader consume the same keys, slot map and scalar facts.
 use crate::realm_json::Value;
-use crate::realm_source::{rust_tokens as tokens, Token};
+use crate::realm_source::{Token, rust_tokens as tokens};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -721,7 +721,7 @@ pub(crate) fn read_with_atoms(
                     Some(t) => {
                         return Err(format!(
                             "unexpected `{t}` after layout key {identifier} in {name}"
-                        ))
+                        ));
                     }
                 };
                 let mut attributes = attr_at.map_or(Ok(0), |at| constants.value(&key[at + 1..]))?;
@@ -741,7 +741,9 @@ pub(crate) fn read_with_atoms(
                         )
                         != 0
                     {
-                        return Err(format!("{name}.{identifier}: accessor halves already supply the accessor flags"));
+                        return Err(format!(
+                            "{name}.{identifier}: accessor halves already supply the accessor flags"
+                        ));
                     }
                     attributes |= u64::from(flags);
                 }
@@ -1124,9 +1126,11 @@ mod tests {
         );
         assert!(declarations[2].get("births").is_none());
         declarations.remove(0);
-        assert!(attach_births(&mut declarations)
-            .unwrap_err()
-            .contains("undeclared birth Array"));
+        assert!(
+            attach_births(&mut declarations)
+                .unwrap_err()
+                .contains("undeclared birth Array")
+        );
     }
 
     /// F4 (rule LAYOUT-BIRTH): `born(L)` is the layout's program keys with
@@ -1198,9 +1202,11 @@ mod tests {
             );
         }
         let mut untyped = decls(r#"{"atom":{"kind":0,"text":"socket"}}"#);
-        assert!(resolve_born(&mut untyped)
-            .unwrap_err()
-            .contains("key socket has no declared value type"));
+        assert!(
+            resolve_born(&mut untyped)
+                .unwrap_err()
+                .contains("key socket has no declared value type")
+        );
     }
 
     #[test]

@@ -119,11 +119,13 @@ fn a_long_queue_survives_a_collection_and_drains_in_order() {
 
     drain_turns();
     CALLS.with(|calls| {
-        assert!(calls
-            .borrow()
-            .iter()
-            .copied()
-            .eq((0..COUNT).map(|index| (index, false))))
+        assert!(
+            calls
+                .borrow()
+                .iter()
+                .copied()
+                .eq((0..COUNT).map(|index| (index, false)))
+        )
     });
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),

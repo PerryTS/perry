@@ -24,12 +24,12 @@ use super::native_this_alias::{
 };
 use crate::closure::ClosureHeader;
 use crate::codegen_abi::LayoutWord;
+use crate::object::ObjectHeader;
 use crate::object::runtime_layouts as layouts;
 use crate::object::runtime_layouts::INCOMING_MESSAGE as im;
 use crate::object::slot_value::{Arg, Bool, LayoutKey, Null, Num, Obj, Or, SlotValue, Str, Undef};
-use crate::object::ObjectHeader;
-use crate::value::bool_value;
 use crate::value::JSValue;
+use crate::value::bool_value;
 
 /// Which http prototype.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -676,7 +676,7 @@ extern "C" fn http_getter_thunk(
         match name {
             b"writableEnded" => return field(b"finished"),
             b"headersSent" => {
-                return bool_value(crate::value::js_is_truthy(field(b"_header")) != 0)
+                return bool_value(crate::value::js_is_truthy(field(b"_header")) != 0);
             }
             b"closed" => return field(b"_closed"),
             b"headersDistinct" => return distinct_view(field(b"rawHeaders")),
@@ -1544,7 +1544,7 @@ pub unsafe extern "C" fn js_node_http_response_first_finish_listener(
     listener: f64,
 ) -> bool {
     use crate::node_stream::instance_birth as birth;
-    use crate::object::runtime_layouts::{emitter_slot, STREAM_EVENTS_OUTGOING as events};
+    use crate::object::runtime_layouts::{STREAM_EVENTS_OUTGOING as events, emitter_slot};
     let receiver = crate::object::field_get_set::runtime_read_site::object_receiver;
     let slot = |obj: *mut ObjectHeader, slot: u32| {
         *((obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64)
@@ -1600,7 +1600,7 @@ pub unsafe extern "C" fn js_node_http_response_set_max_requests_per_socket(respo
 #[inline(always)]
 unsafe fn message_init(this: f64, req: Option<f64>) {
     use crate::object::field_get_set::runtime_read_site::object_receiver;
-    use crate::object::runtime_layouts::{emitter_slot, response_slot as s, SERVER_RESPONSE as sr};
+    use crate::object::runtime_layouts::{SERVER_RESPONSE as sr, emitter_slot, response_slot as s};
     let scope = crate::gc::RuntimeHandleScope::new();
     let this = scope.root_nanbox_f64(this);
     let req = req.map(|request| scope.root_nanbox_f64(request));

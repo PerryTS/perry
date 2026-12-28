@@ -4,9 +4,9 @@
 //! into Number arithmetic ignores the sign bit, so the mirror of the tag band
 //! (a negative NaN whose `fneg` image is a pointer tag) never passes it.
 
-use crate::testing::root_slots::{function_slice, value_slot_binds};
 use crate::testing::NativeRootsPin;
-use crate::{compile_module, CompileOptions};
+use crate::testing::root_slots::{function_slice, value_slot_binds};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, Param, Stmt};
 
@@ -24,6 +24,7 @@ fn param(id: u32, ty: Type) -> Param {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

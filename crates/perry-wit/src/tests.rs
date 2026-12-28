@@ -47,14 +47,18 @@ fn preserves_versioned_interfaces_and_structured_types() {
     assert_eq!(world.name, "perry:transform/plugin@1.0.0");
     assert_eq!(world.imports[0].name, "perry:transform/logging@1.0.0");
     assert_eq!(world.exports[0].name, "perry:transform/transform@1.0.0");
-    assert!(world
-        .types
-        .values()
-        .any(|d| matches!(d.ty, Type::Record(_))));
-    assert!(world
-        .types
-        .values()
-        .any(|d| matches!(d.ty, Type::Result { .. })));
+    assert!(
+        world
+            .types
+            .values()
+            .any(|d| matches!(d.ty, Type::Record(_)))
+    );
+    assert!(
+        world
+            .types
+            .values()
+            .any(|d| matches!(d.ty, Type::Result { .. }))
+    );
     let json = serde_json::to_string(&world).unwrap();
     assert_eq!(serde_json::from_str::<World>(&json).unwrap(), world);
     assert_eq!(
@@ -122,10 +126,12 @@ fn resources_keep_identity_ownership_and_method_signatures() {
     .unwrap();
     let interface = &world.exports[0];
     assert_eq!(interface.resources.len(), 1);
-    assert!(interface
-        .functions
-        .iter()
-        .any(|f| matches!(f.kind, FunctionKind::Constructor(_))));
+    assert!(
+        interface
+            .functions
+            .iter()
+            .any(|f| matches!(f.kind, FunctionKind::Constructor(_)))
+    );
     let method = interface
         .functions
         .iter()
@@ -329,7 +335,9 @@ fn flags_respect_the_component_binary_format_limit() {
             .map(|i| format!("bit{i}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let source = format!("package test:flag-profile; interface api {{ flags bits {{ {flags} }} echo: func(value: bits) -> bits; }} world plugin {{ import api; export api; }}");
+        let source = format!(
+            "package test:flag-profile; interface api {{ flags bits {{ {flags} }} echo: func(value: bits) -> bits; }} world plugin {{ import api; export api; }}"
+        );
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("world.wit");
         std::fs::write(&input, &source).unwrap();
@@ -337,14 +345,18 @@ fn flags_respect_the_component_binary_format_limit() {
             parse(&source, None).unwrap();
             assert!(canonical_guest(&input, None).is_ok());
         } else {
-            assert!(parse(&source, None)
-                .unwrap_err()
-                .to_string()
-                .contains("32 flags"));
-            assert!(canonical_guest(&input, None)
-                .unwrap_err()
-                .to_string()
-                .contains("32 flags"));
+            assert!(
+                parse(&source, None)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("32 flags")
+            );
+            assert!(
+                canonical_guest(&input, None)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("32 flags")
+            );
         }
     }
 }
@@ -440,12 +452,14 @@ fn async_calling_conventions_survive_manifest_round_trips_and_legacy_defaults() 
     let legacy = parse(TRANSFORM, None).unwrap();
     let json = serde_json::to_string(&legacy).unwrap();
     assert!(!json.contains("\"async\":"));
-    assert!(serde_json::from_str::<World>(&json)
-        .unwrap()
-        .exports
-        .iter()
-        .flat_map(|i| &i.functions)
-        .all(|f| !f.async_));
+    assert!(
+        serde_json::from_str::<World>(&json)
+            .unwrap()
+            .exports
+            .iter()
+            .flat_map(|i| &i.functions)
+            .all(|f| !f.async_)
+    );
 }
 
 #[test]
@@ -469,18 +483,22 @@ fn p3_http_host_binding_keeps_exact_handler_version_and_async_exports() {
 #[test]
 fn character_streams_are_rejected_before_emitting_unloadable_bindings() {
     for payload in ["char", "letter"] {
-        let source = format!("package test:chars; interface data {{ type letter = char; get: func() -> stream<{payload}>; }} world plugin {{ export data; }}");
+        let source = format!(
+            "package test:chars; interface data {{ type letter = char; get: func() -> stream<{payload}>; }} world plugin {{ export data; }}"
+        );
         let error = parse(&source, None).unwrap_err();
         assert!(
             format!("{error:#}").contains("stream<char> is unsupported"),
             "{error:#}"
         );
     }
-    assert!(parse(
-        "package test:chars; world plugin { export get: func() -> future<char>; }",
-        None
-    )
-    .is_ok());
+    assert!(
+        parse(
+            "package test:chars; world plugin { export get: func() -> future<char>; }",
+            None
+        )
+        .is_ok()
+    );
 }
 
 #[cfg(unix)]
@@ -493,18 +511,44 @@ fn experimental_async_exports_compile_without_changing_the_public_contract() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("world.wit");
         std::fs::write(&input, source).unwrap();
-        assert!(canonical_guest(&input, None).unwrap_err().to_string().contains("async guest functions"));
+        assert!(
+            canonical_guest(&input, None)
+                .unwrap_err()
+                .to_string()
+                .contains("async guest functions")
+        );
         let world = parse(source, None).unwrap();
         let files = experimental_async_guest(&input, None).unwrap();
         let adapter = String::from_utf8(files["perry_adapter.c"].clone()).unwrap();
-        let contract = serde_json::to_vec(&world).unwrap().iter().map(u8::to_string).collect::<Vec<_>>().join(",");
+        let contract = serde_json::to_vec(&world)
+            .unwrap()
+            .iter()
+            .map(u8::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
         assert!(adapter.contains(&format!("perry_contract[] = {{{contract}}}")));
         assert!(adapter.contains("perry_component_frame_task_checkpoint"));
         assert!(!adapter.contains("perry_component_frame_call(f,"));
         assert!(!adapter.contains("CALLBACK_CODE_YIELD"));
-        for (name, bytes) in files { std::fs::write(dir.path().join(name), bytes).unwrap(); }
-        let output = std::process::Command::new("clang").args(["-std=c11", "-Wall", "-Werror", "-Wno-unused-function", "-fsyntax-only"]).arg(dir.path().join("perry_adapter.c")).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        for (name, bytes) in files {
+            std::fs::write(dir.path().join(name), bytes).unwrap();
+        }
+        let output = std::process::Command::new("clang")
+            .args([
+                "-std=c11",
+                "-Wall",
+                "-Werror",
+                "-Wno-unused-function",
+                "-fsyntax-only",
+            ])
+            .arg(dir.path().join("perry_adapter.c"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
 
@@ -523,10 +567,12 @@ fn experimental_async_exports_reject_unqualified_async_values() {
         let dir = tempfile::tempdir().unwrap();
         let input = dir.path().join("world.wit");
         std::fs::write(&input, source).unwrap();
-        assert!(experimental_async_guest(&input, None)
-            .unwrap_err()
-            .to_string()
-            .contains(expected));
+        assert!(
+            experimental_async_guest(&input, None)
+                .unwrap_err()
+                .to_string()
+                .contains(expected)
+        );
     }
 }
 
@@ -548,8 +594,24 @@ fn experimental_async_imports_compile_with_the_backends_indirect_and_flat_signat
         assert!(adapter.contains("perry_component_frame_import_begin(f)"));
         assert!(adapter.contains("perry_component_frame_import_resolve(f,"));
         assert!(!adapter.contains("CALLBACK_CODE_YIELD"));
-        for (name, bytes) in files { std::fs::write(dir.path().join(name), bytes).unwrap(); }
-        let output = std::process::Command::new("clang").args(["-std=c11", "-Wall", "-Werror", "-Wno-unused-function", "-fsyntax-only"]).arg(dir.path().join("perry_adapter.c")).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        for (name, bytes) in files {
+            std::fs::write(dir.path().join(name), bytes).unwrap();
+        }
+        let output = std::process::Command::new("clang")
+            .args([
+                "-std=c11",
+                "-Wall",
+                "-Werror",
+                "-Wno-unused-function",
+                "-fsyntax-only",
+            ])
+            .arg(dir.path().join("perry_adapter.c"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }

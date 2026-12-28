@@ -2,13 +2,13 @@
 //! Split out of `collect_modules.rs` to keep that file under the file-size gate.
 
 use super::{
-    collect_js_module_imports, collect_modules, env_defines_for_lowering,
+    ModuleWalk, collect_js_module_imports, collect_modules, env_defines_for_lowering,
     expand_dynamic_import_glob, file_loader_import_sources, package_has_unsupported_node_addon,
-    refuse_compile_package_native_addon, ModuleWalk,
+    refuse_compile_package_native_addon,
 };
+use crate::OutputFormat;
 use crate::commands::compile::{CompilationContext, DefineValue};
 use crate::commands::progress::VerboseProgress;
-use crate::OutputFormat;
 use std::collections::{BTreeMap, HashSet};
 
 #[test]
@@ -36,10 +36,12 @@ fn approved_node_addon_is_recorded_as_a_relocatable_graph_member() {
     allowed
         .native_addon_packages
         .insert("demo-addon".to_string());
-    assert!(ModuleWalk::run(&mut allowed, |walk| {
-        super::native_addon::collect_or_refuse_node_addon(walk, &addon, None)
-    })
-    .unwrap());
+    assert!(
+        ModuleWalk::run(&mut allowed, |walk| {
+            super::native_addon::collect_or_refuse_node_addon(walk, &addon, None)
+        })
+        .unwrap()
+    );
     let record = allowed
         .native_addons
         .get("demo-addon/binding.node")
@@ -76,10 +78,12 @@ fn platform_payload_inherits_only_a_declared_wrapper_opt_in() {
 
     let mut ctx = CompilationContext::new(dir.path().to_path_buf());
     ctx.native_addon_packages.insert("@demo/addon".to_string());
-    assert!(ModuleWalk::run(&mut ctx, |walk| {
-        super::native_addon::collect_or_refuse_node_addon(walk, &addon, None)
-    })
-    .unwrap());
+    assert!(
+        ModuleWalk::run(&mut ctx, |walk| {
+            super::native_addon::collect_or_refuse_node_addon(walk, &addon, None)
+        })
+        .unwrap()
+    );
     let record = ctx
         .native_addons
         .get("@demo/addon-win32-x64-msvc/addon.node")
@@ -715,9 +719,10 @@ fn statically_reachable_untrusted_js_package_keeps_runtime_refusal_routing() {
 
     assert!(!ctx.aot_discovered_modules.contains(&canonical_entry));
     assert!(!ctx.native_modules.contains_key(&canonical_entry));
-    assert!(ctx
-        .js_modules
-        .contains_key(&canonical_entry.to_string_lossy().to_string()));
+    assert!(
+        ctx.js_modules
+            .contains_key(&canonical_entry.to_string_lossy().to_string())
+    );
 }
 
 fn guard_compile_package(
@@ -839,10 +844,11 @@ fn assert_dynamic_asset_import(source: &str, filename: &str, bytes: &[u8]) {
 
     let canonical_asset = asset.canonicalize().unwrap();
     assert!(ctx.file_loader_asset_paths.contains(&canonical_asset));
-    assert!(ctx
-        .embedded_assets
-        .iter()
-        .any(|(name, path)| path == &canonical_asset && name.ends_with(filename)));
+    assert!(
+        ctx.embedded_assets
+            .iter()
+            .any(|(name, path)| path == &canonical_asset && name.ends_with(filename))
+    );
     assert!(ctx.native_modules.contains_key(&canonical_asset));
 }
 
@@ -1372,8 +1378,16 @@ fn generated_native_namespaces_compile_without_package_opt_ins() {
         let cache = cache.canonicalize().unwrap();
         std::fs::write(&entry, source).unwrap();
         let ctx = collect_with_package_policy(&cache, &entry, &[], &[]).unwrap();
-        assert!(ctx.js_runtime_importers.is_empty(), "{:?}", ctx.js_runtime_importers);
-        assert!(ctx.native_modules.keys().any(|path| path.starts_with(&cache)));
+        assert!(
+            ctx.js_runtime_importers.is_empty(),
+            "{:?}",
+            ctx.js_runtime_importers
+        );
+        assert!(
+            ctx.native_modules
+                .keys()
+                .any(|path| path.starts_with(&cache))
+        );
         let generated = ctx
             .native_modules
             .iter()
@@ -1734,17 +1748,21 @@ fn package_aliases_keep_transitive_star_exports_and_effectful_forwarding_depende
         assert!(module("inner.js").exports.iter().any(|e| matches!(
             e, perry_hir::Export::ExportAll { source } if source == "to"
         )));
-        assert!(module("node_modules/to/index.js")
-            .exports
-            .iter()
-            .any(|e| matches!(
-                e, perry_hir::Export::Named { exported, .. } if exported == "a"
-            )));
-        if forwarded {
-            assert!(module("outer.js")
-                .imports
+        assert!(
+            module("node_modules/to/index.js")
+                .exports
                 .iter()
-                .any(|i| i.source == "./pure.js"));
+                .any(|e| matches!(
+                    e, perry_hir::Export::Named { exported, .. } if exported == "a"
+                ))
+        );
+        if forwarded {
+            assert!(
+                module("outer.js")
+                    .imports
+                    .iter()
+                    .any(|i| i.source == "./pure.js")
+            );
         }
     }
 }

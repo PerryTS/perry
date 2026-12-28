@@ -5,9 +5,9 @@
 use super::*;
 
 use perry_runtime::{
-    js_array_alloc, js_array_length, js_array_push_f64, js_nanbox_get_pointer, js_nanbox_pointer,
-    js_promise_new, js_promise_reject, js_promise_resolve, ArrayHeader, ClosureHeader, JSValue,
-    Promise, StringHeader,
+    ArrayHeader, ClosureHeader, JSValue, Promise, StringHeader, js_array_alloc, js_array_length,
+    js_array_push_f64, js_nanbox_get_pointer, js_nanbox_pointer, js_promise_new, js_promise_reject,
+    js_promise_resolve,
 };
 
 // FIFO queues of argument arrays and waiting promises, followed by the

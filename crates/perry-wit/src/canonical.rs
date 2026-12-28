@@ -4,7 +4,7 @@
 //! size, alignment, field offset and variant payload offset to wit-parser.
 //! Neither the host nor its Wasm helper has to invent an aggregate layout.
 use crate::{Type, World};
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use wit_parser::{Int, Resolve, SizeAlign, Type as Wit, TypeDef, TypeDefKind as Kind, TypeId};

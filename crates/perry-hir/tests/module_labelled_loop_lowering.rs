@@ -5,7 +5,7 @@
 //! loop's HIR and with it every tier decision downstream.
 
 use perry_diagnostics::SourceCache;
-use perry_hir::{lower_module, Module, Stmt};
+use perry_hir::{Module, Stmt, lower_module};
 
 fn lower(src: &str) -> Module {
     let src = src.to_string();

@@ -8,8 +8,8 @@
 //! (`perry_host_language_prototype_new_v1`), then the constructor
 //! (`perry_host_language_intrinsic_new_v1`).
 use super::{
-    define_data, factory_function, get_prototype_from_constructor, method, ordinary, symbol_data,
-    text, Identity, Spec, METHOD,
+    Identity, METHOD, Spec, define_data, factory_function, get_prototype_from_constructor, method,
+    ordinary, symbol_data, text,
 };
 use crate::gc::RuntimeHandleScope;
 

@@ -30,10 +30,6 @@ pub struct ReceiverValue {
     /// Birth kind, including flow-only arrays absent from ProgramFacts.templates.
     pub template_kind: Option<TmplKind>,
     pub display: String,
-    /// An unresolved marker stands for arbitrary values of another unit.
-    pub marker: bool,
-    /// A closed marker records uses; its callers' values are beside it.
-    pub closed_marker: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,7 +38,7 @@ pub struct ElementFacts {
     /// SWC 1-based source offset; zero means unlocated/synthetic HIR.
     pub byte_offset: u32,
     pub op: ElementOp,
-    /// Explicit TOP or an unresolved receiver marker.
+    /// The receiver set contains TOP.
     pub top: bool,
     pub receivers: Vec<ReceiverValue>,
     /// Primitive kinds (`model::prim`), alongside the object/function tokens.
@@ -102,10 +98,8 @@ pub(crate) fn receiver_set(m: &Model, recvs: &[NodeId]) -> ReceiverSet {
 }
 
 impl ReceiverSet {
-    pub fn top(&self, m: &Model) -> bool {
-        self.toks
-            .iter()
-            .any(|&t| t == TOP || (m.is_marker(t) && !m.closed_marker(t)))
+    pub fn top(&self) -> bool {
+        self.toks.contains(&TOP)
     }
 
     pub fn values(&self, m: &Model) -> Vec<ReceiverValue> {
@@ -117,11 +111,9 @@ impl ReceiverSet {
                 shape: m.toks.shape(t),
                 template_kind: m.tmpl_of(t).map(|tm| m.tmpls[tm as usize].kind.clone()),
                 display: match m.toks[t as usize] {
-                    TokKind::Obj(tm, _) if !m.is_marker(t) => m.tmpls[tm as usize].display.clone(),
+                    TokKind::Obj(tm, _) => m.tmpls[tm as usize].display.clone(),
                     _ => m.tok_name(t),
                 },
-                marker: m.is_marker(t),
-                closed_marker: m.closed_marker(t),
             })
             .collect()
     }
@@ -178,7 +170,7 @@ pub(crate) fn element_facts(g: &Gen) -> Vec<ElementFacts> {
                 module: site.module,
                 byte_offset: site.byte_offset,
                 op: site.op,
-                top: set.top(m),
+                top: set.top(),
                 receivers: set.values(m),
                 prims: set.prims,
                 key,

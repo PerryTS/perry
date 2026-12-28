@@ -1,7 +1,7 @@
 //! Extract the data and singleton closures built by the structured stack
 //! factory. An unrecognised statement fails compiler table generation.
 
-use super::{info, tokens, Token};
+use super::{Token, info, tokens};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -66,8 +66,13 @@ fn result(ts: &[Token<'_>]) -> Result<String, String> {
         .iter()
         .find_map(|t| t.string.as_ref())
         .ok_or("stack method does not return a constant")?;
-    if !literal.is_ascii() || literal.contains(['"', '\\']) ||
-        s != format!("lets=js_string_from_bytes(b{literal:?}.as_ptr(),{});crate::value::js_nanbox_string(sasi64)", literal.len()) {
+    if !literal.is_ascii()
+        || literal.contains(['"', '\\'])
+        || s != format!(
+            "lets=js_string_from_bytes(b{literal:?}.as_ptr(),{});crate::value::js_nanbox_string(sasi64)",
+            literal.len()
+        )
+    {
         return Err(format!("unrecognised stack string expression {s}"));
     }
     Ok(format!("String({literal:?})"))

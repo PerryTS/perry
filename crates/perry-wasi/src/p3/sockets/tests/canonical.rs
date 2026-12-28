@@ -208,11 +208,13 @@ fn canonical_tcp_connect_suspends_without_retaining_the_store() {
                                     32_768,
                                 )
                                 .unwrap();
-                                assert!(HostTcpSocket::get_keep_alive_enabled(
-                                    &mut view,
-                                    borrow(&socket)
-                                )
-                                .unwrap());
+                                assert!(
+                                    HostTcpSocket::get_keep_alive_enabled(
+                                        &mut view,
+                                        borrow(&socket)
+                                    )
+                                    .unwrap()
+                                );
                                 assert_eq!(
                                     HostTcpSocket::get_hop_limit(&mut view, borrow(&socket))
                                         .unwrap(),

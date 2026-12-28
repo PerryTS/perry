@@ -4,16 +4,16 @@ mod op;
 mod visit;
 
 use crate::{
-    core::{simd::IntoLaneIdx, FuelCostsProvider, Typed, TypedVal},
+    Error, TrapCode, V128, ValType,
+    core::{FuelCostsProvider, Typed, TypedVal, simd::IntoLaneIdx},
     engine::translator::{
-        func::{utils::Input, Operand},
+        func::{Operand, utils::Input},
         utils::{Instr, Wrap},
     },
     ir::{
+        Address32, IntoShiftAmount, Offset8, Offset64, Offset64Lo, Op, Slot,
         index::{self, Memory},
-        Address32, IntoShiftAmount, Offset64, Offset64Lo, Offset8, Op, Slot,
     },
-    Error, TrapCode, ValType, V128,
 };
 use wasmparser::MemArg;
 

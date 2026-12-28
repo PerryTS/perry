@@ -303,8 +303,6 @@ impl<'a> Gen<'a> {
             ctor_phase_of,
             birth,
             ctor_fn: None,
-            rooted: false,
-            deep: false,
             key_value: None,
             proto_named: false,
             assign: false,

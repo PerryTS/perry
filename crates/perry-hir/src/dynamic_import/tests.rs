@@ -376,6 +376,7 @@ fn collect_param_string_literal_union_from_function() {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
             Param {
@@ -389,6 +390,7 @@ fn collect_param_string_literal_union_from_function() {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
         ],
@@ -433,6 +435,7 @@ fn collect_param_string_literal_union_from_type_alias() {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
             Param {
@@ -443,6 +446,7 @@ fn collect_param_string_literal_union_from_type_alias() {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
             Param {
@@ -453,6 +457,7 @@ fn collect_param_string_literal_union_from_type_alias() {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
             Param {
@@ -463,6 +468,7 @@ fn collect_param_string_literal_union_from_type_alias() {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
         ],
