@@ -17,7 +17,7 @@ use crate::error::Failure;
 use crate::rows::{Mode, RowShape, owned_row, record_from_rooted};
 use crate::statement::{SqliteStmtHandle, call, check_not_busy};
 use crate::{Property, bits, database, js_symbol_well_known_iterator, method};
-use crate::{SqliteDbHandle, define, with_connection};
+use crate::{SqliteDbHandle, define, settle, shared, with_connection};
 
 /// A statement of its own, half way through its rows.
 pub(crate) struct Cursor {
@@ -178,14 +178,22 @@ fn record(value: JsValue, done: bool) -> f64 {
     bits(JsValue::from_object_ptr(record))
 }
 
-/// Run `f` on the cursor of an iterator, or `None` once it is done.
+/// Run `f` on the cursor of an iterator, or `None` once it is done. No lock is
+/// held: a SQL function runs JS in `f`.
 fn with_cursor<R>(
     stmt_handle: Handle,
     iteration: u32,
     f: impl FnOnce(&mut Cursor) -> R,
 ) -> Option<R> {
+    let mut cursor = take_cursor(stmt_handle, iteration)?;
+    let result = f(&mut cursor);
+    perry_ffi::with_handle::<SqliteStmtHandle, _, _>(stmt_handle, |stmt| stmt.put_cursor(cursor));
+    Some(result)
+}
+
+fn take_cursor(stmt_handle: Handle, iteration: u32) -> Option<Cursor> {
     perry_ffi::with_handle::<SqliteStmtHandle, _, _>(stmt_handle, |stmt| {
-        stmt.with_cursor(iteration, f)
+        stmt.take_cursor(iteration)
     })
     .flatten()
 }
@@ -197,8 +205,12 @@ pub(crate) fn step(stmt_handle: Handle, iteration: u32) -> Result<Option<Row>, F
         Some(sql) => database::log(db_handle, &sql),
         None => Ok(()),
     };
-    let row =
-        logged.and_then(|()| with_cursor(stmt_handle, iteration, Cursor::step).unwrap_or(Ok(None)));
+    let row = logged.and_then(
+        |()| match with_cursor(stmt_handle, iteration, Cursor::step) {
+            Some(row) => settle(&*shared(db_handle)?, row),
+            None => Ok(None),
+        },
+    );
     if !matches!(row, Ok(Some(_))) {
         end(stmt_handle, iteration)?;
     }
@@ -209,9 +221,11 @@ pub(crate) fn step(stmt_handle: Handle, iteration: u32) -> Result<Option<Row>, F
 pub(crate) fn end(stmt_handle: Handle, iteration: u32) -> Result<(), Failure> {
     let db_handle = call(stmt_handle)?.db_handle;
     check_not_busy(db_handle, false)?;
-    if with_cursor(stmt_handle, iteration, |_| ()).is_some() {
+    if let Some(cursor) = take_cursor(stmt_handle, iteration) {
+        drop(cursor);
         perry_ffi::with_handle::<SqliteStmtHandle, _, _>(stmt_handle, SqliteStmtHandle::unlock);
         perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, SqliteDbHandle::remove_iterator);
+        settle(&*shared(db_handle)?, Ok(()))?;
     }
     Ok(())
 }

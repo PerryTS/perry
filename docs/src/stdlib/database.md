@@ -105,8 +105,19 @@ them off.
 database file. Write it to a file to open it: `new Database()` does not take a
 `Buffer`. `db.loadExtension(path)` loads a compiled SQLite extension.
 
+`db.function(name, options, fn)` adds a function to the SQL of a connection, and
+`db.aggregate(name, { start, step, inverse, result })` an aggregate; with
+`inverse` it is also a window function. What they throw leaves the call that ran
+the SQL. They cannot use the same database: it is busy until they return.
+
+```js
+db.function("slug", { deterministic: true }, (text) => text.toLowerCase());
+db.aggregate("total", { start: 0, step: (sum, value) => sum + value });
+db.prepare("SELECT slug(name), total(age) FROM users GROUP BY name").all();
+```
+
 These methods of a database are not implemented, and a call throws `TypeError`:
-`explain`, `backup`, `function`, `aggregate` and `table`.
+`explain`, `backup` and `table`.
 
 ### Experimental better-sqlite3 classes
 
