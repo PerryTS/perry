@@ -22,6 +22,11 @@
    "why": "the link-time feature slot (perry-runtime/src/feature_hooks.rs, also used by perry-stdlib): an AtomicUsize holding only the bits of a plain `fn` pointer (set() asserts size_of::<F>() == usize and stores a code address; 0 = uninstalled). It never holds a heap or arena address, so thread exit cannot leave it dangling."
   },
   {
+   "type": "Members",
+   "verdict": "no_heap_address",
+   "why": "object/global_this/member_slots.rs: a newtype over Hook, whose verdict above applies: it holds only the bits of a plain `fn` pointer."
+  },
+  {
    "type": "CatchStackKey",
    "verdict": "per_thread",
    "why": "exception/marks.rs: the static is a const selector `fn(&CatchStacks) -> &RefCell<CatchStack<T>>`; every `with` resolves it inside CATCH_STACKS, a perry_thread_local! record, so the stack (and any address on it) belongs to the calling thread and dies with it. The 11 statics replaced per-file thread_local! stacks in 167d6a95a5."
@@ -542,14 +547,6 @@
    ],
    "verdict": "no_heap_address",
    "why": "Code address of the stdlib extern \"C\" getter for worker_threads.resourceLimits, stored by js_register_worker_threads_namespace_getters (native_module.rs:414-418); function pointer."
-  },
-  {
-   "file": "crates/perry-runtime/src/object/native_module.rs",
-   "names": [
-    "NATIVE_MODULE_VTABLE_PTR"
-   ],
-   "verdict": "no_heap_address",
-   "why": "Address of the static NATIVE_MODULE_VTABLE_IMPL, stored by install_native_module_vtable (native_module.rs:544); address of a static."
   },
   {
    "file": "crates/perry-runtime/src/object/native_module.rs",

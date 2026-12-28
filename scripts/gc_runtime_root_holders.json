@@ -311,7 +311,7 @@
           "crates/perry-runtime/src/gc/cycle.rs": "e6cf0c550bc44d41e26a9cd42f1655776ae238ad5f7c2eece493f35c307118fe",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "99610a92af4a05bb1cd84f348863fdb34fde65527d97187c6a70cc6163005169",
           "crates/perry-runtime/src/arena/inline.rs": "b4e410b2361b98926740747fd9dfd0cada7d91d87ec7856faa6f3f766dfca1dd",
-          "crates/perry-runtime/src/gc/mod.rs": "5fff5bd8a00f0ad9119bef5795032a5cc82153dcdbf04f8d15b2153971102484",
+          "crates/perry-runtime/src/gc/mod.rs": "797e094cd8d39def16d7e1033a74467c4dc768e862cf521e1fa3076f21d03808",
           "crates/perry-runtime/src/gc/policy.rs": "3a6679e9d25fd35667f802b68eaba148c2ac761c8aec942c425484ab8362692e",
           "crates/perry-runtime/src/gc/progress.rs": "59fa687d08fe32cc9fa679d9f6d18dad2205aa7f8fa2b625000402dc560bc73b",
           "crates/perry-runtime/src/gc/allocation_pacing.rs": "77a11af40bc23cf5d176aead4d2f8aef1265a39545db9730e48a549112b62809",
@@ -332,7 +332,7 @@
           "crates/perry-runtime/src/gc/policy/promotion_handoff.rs": "717a097c737b562f6edbbb1655377f092089ab3c345ba8b0e7378b5fcea4bf90",
           "crates/perry-runtime/src/gc/policy/rebaseline.rs": "12bced097a911c63cba313f503537f65e05562feabf5cd69eb9adb4a27d364be",
           "crates/perry-runtime/src/gc/policy/safepoint.rs": "bd6cc5cf9ab3adeb9374cb2df1684f397b1780c3276a8c0977642868ad4a4240",
-          "crates/perry-runtime/src/gc/policy/suppress.rs": "95ac49e22bd8f170891fb20422bf3d13512ec11ebbb8c816c5003053011bdeb0"
+          "crates/perry-runtime/src/gc/policy/suppress.rs": "686205100f2d614c73488a0adceae1ec9b443b168b67741197503a026c233fb7"
         }
       }
     },
@@ -2234,7 +2234,7 @@
           "crates/perry-runtime/src/gc/barrier/satb.rs": "c63b6e15f864f4aa449b4e9c82edec62729833f06dfb0bf916e067a9b43ef9df",
           "crates/perry-runtime/src/gc/barrier/mod.rs": "99610a92af4a05bb1cd84f348863fdb34fde65527d97187c6a70cc6163005169",
           "crates/perry-runtime/src/gc/policy/budgeted.rs": "915e5e884ad8811691bd59ec00ea22101ba01fddfcb5b78e272c183ff853feaa",
-          "crates/perry-runtime/src/gc/mod.rs": "5fff5bd8a00f0ad9119bef5795032a5cc82153dcdbf04f8d15b2153971102484",
+          "crates/perry-runtime/src/gc/mod.rs": "797e094cd8d39def16d7e1033a74467c4dc768e862cf521e1fa3076f21d03808",
           "crates/perry-runtime/src/gc/minor_in_cycle.rs": "747edababede130e41a4af3067efeb21d95b6c2832a110dbf29c138975e714d5"
         }
       }
