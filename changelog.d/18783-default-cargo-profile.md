@@ -1,1 +1,0 @@
-build: a cargo command without a profile uses `perry-dev`, so `cargo build`, `test`, `check` and `clippy` share `target/perry-dev` with `scripts/dev_build.sh`; `--profile dev` gives the plain debug build. A cross-compile also finds the platform libraries in `target/<triple>/perry-dev`.
