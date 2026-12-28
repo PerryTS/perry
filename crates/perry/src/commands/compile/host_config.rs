@@ -856,8 +856,8 @@ pub(super) fn apply_pkg_and_toml_config(
 
     // #5206 — strict-eval precedence (last wins): package.json
     // `perry.eval`/`perry.strict` (read above) → perry.toml `[perry] eval` /
-    // `[perry] strict` → env `PERRY_ALLOW_EVAL=1` (forces OFF, back-compat) →
-    // CLI `--strict-eval`. The toml read is folded into the i18n/app-metadata
+    // `[perry] strict` → env `PERRY_ALLOW_EVAL=1` (forces OFF, back-compat).
+    // The toml read is folded into the i18n/app-metadata
     // perry.toml parse below; here we apply the env + CLI layers.
     if let Some(dir) = {
         let mut d = Some(project_root.to_path_buf());
@@ -906,9 +906,6 @@ pub(super) fn apply_pkg_and_toml_config(
         }
     }
     // CLI flags opt in.
-    if args.strict_eval {
-        ctx.strict_eval = true;
-    }
     if args.strict_dynamic_import {
         ctx.strict_dynamic_import = true;
     }

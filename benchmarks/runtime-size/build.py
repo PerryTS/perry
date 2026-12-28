@@ -96,7 +96,7 @@ def main():
                PERRY_NO_CACHE="1", PERRY_DISABLE_BUILD_CACHE="1", PERRY_KEEP_SYMBOLS="1",
                PERRY_LL_OPT_LEVEL="2", PERRY_SPECIALIZED_ABI="1")
     subprocess.run([str(compiler), "compile", str(HERE / "scan.ts"), "--no-cache",
-                    "-o", str(output / "scan"), "--strict-eval", "--strict-dynamic-import",
+                    "-o", str(output / "scan"), "--strict-dynamic-import",
                     "--strict-unimplemented"], cwd=source, env=env, check=True)
     shutil.copyfile(output / "scan", output / "scan.symbols")
     subprocess.run(["strip", str(output / "scan")], check=True)

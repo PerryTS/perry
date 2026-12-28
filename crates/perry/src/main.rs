@@ -537,7 +537,7 @@ fn main_inner() -> Result<()> {
         Commands::Check(args) => commands::check::run(args, cli.format, use_color, cli.verbose),
         Commands::Init(args) => commands::init::run(args, cli.format, use_color),
         Commands::Install(args) => commands::install::run(args, cli.format, use_color),
-        Commands::Doctor(args) => commands::doctor::run(args, cli.format, use_color),
+        Commands::Doctor(args) => commands::doctor::run(args, cli.format, use_color, cli.verbose),
         Commands::Explain(args) => commands::explain::run(args, cli.format, use_color),
         #[cfg(feature = "publish-cli")]
         Commands::Publish(args) => commands::publish::run(args, cli.format, use_color, cli.verbose),
