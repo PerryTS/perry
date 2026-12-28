@@ -1,8 +1,12 @@
 """benchmarks/bench.py: every case is found and readable, and the release limits decide as written."""
+import contextlib
+import io
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from benchmarks import bench
 from benchmarks.bench import page
@@ -119,6 +123,29 @@ class Page(unittest.TestCase):
     def test_the_second_measurement_decides(self):
         first, second = result(1, a=120e6)["cases"]["a"], result(1, a=100e6)["cases"]["a"]
         self.assertEqual(bench.lower(first, second)["perry"]["instructions"], 100e6)
+
+
+class BrokenRuns(unittest.TestCase):
+    def test_a_run_that_stops_half_way_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out, baseline = Path(folder, "out.json"), Path(folder, "baseline.json")
+            baseline.write_text(json.dumps({"commit": "x", "limits": LIMITS, "engines": {}, "cases": {"gc/binary-trees": case(100)}}))
+            quiet = contextlib.redirect_stdout(io.StringIO())
+            argv = ["bench.py", "run", "gc/binary-trees", "http/hello", "--perry", sys.executable, "--against", "", "--out", str(out)]
+            with quiet, mock.patch.object(sys, "argv", argv), mock.patch.object(bench, "row", return_value=""), \
+                    mock.patch.object(bench, "run_case", side_effect=[case(100), KeyboardInterrupt]), self.assertRaises(KeyboardInterrupt):
+                bench.main()
+            self.assertEqual(json.loads(out.read_text())["cases"]["gc/binary-trees"]["status"], "ok")
+            with quiet, mock.patch.object(sys, "argv", ["bench.py", "check", str(out), "--baseline", str(baseline)]):
+                self.assertEqual(bench.main(), 1)
+
+    def test_a_server_that_hangs_is_a_failed_run(self):
+        silent = "import time; time.sleep(60)"
+        no_answer = "import socket,sys,time; s=socket.create_server(('127.0.0.1',int(sys.argv[2]))); print('up',flush=True); time.sleep(60)"
+        for program in (silent, no_answer):
+            with self.subTest(program), mock.patch.object(bench, "TIMEOUT_S", 2), mock.patch.object(bench, "counted", lambda cmd: (cmd, None)):
+                sample = bench.once([sys.executable, "-c", program], 1, "hello", bench.HERE)
+                self.assertEqual(sample["exit"], "killed")
 
 
 if __name__ == "__main__":
