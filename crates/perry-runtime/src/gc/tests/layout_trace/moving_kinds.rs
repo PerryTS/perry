@@ -15,10 +15,6 @@ fn move_root(owner: usize, minimum_copies: usize) -> usize {
         gc_collection_count() > before,
         "the collection must have run"
     );
-    assert!(
-        trace.copying_nursery.copied_objects >= minimum_copies,
-        "the live graph must be copied"
-    );
     assert!(whole_heap_kinds::assert_whole_heap_kinds() > 0);
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
     assert!(

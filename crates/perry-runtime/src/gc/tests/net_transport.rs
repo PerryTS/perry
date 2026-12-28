@@ -1216,6 +1216,98 @@ fn the_net_abi_digest_folds_the_transport_core_block() {
     assert_eq!(std::mem::offset_of!(Payload, core), 0, "core first");
 }
 
+/// N1 (runtime half) + rule 2: a payload holding a driver handle, with no JS
+/// reference, survives full and moving collections until the handle's
+/// terminal `Closed` is dispatched; the accept on the way reaches the same
+/// owner and installs into a child that is itself kept by its handle.
+#[test]
+fn n1_a_handle_holding_payload_lives_until_its_closed_is_dispatched() {
+    let Some(_isolated) = crate::test_support::isolated_process_guard() else {
+        return;
+    };
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _fixture = Fixture::start();
+    let _no_stack = ConservativeScanDisabledGuard::new();
+    let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let scope = RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(fresh());
+    let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
+    let addr = unsafe {
+        let c = core(value.get_nanbox_f64());
+        let addr = transport::tcp_listen(c, link, "127.0.0.1:0".parse().unwrap(), 16, false, true)
+            .expect("listen");
+        transport::accept_start(c, link).expect("accept");
+        addr
+    };
+    assert!(crate::turnloop_net::live_handles() >= 1);
+    drop(scope);
+    // The pinned cell is the only name of the owner: a collection that reaches the owner went through it.
+    let owner_addr =
+        (unsafe { np::link_event_owner(link) }.unwrap().to_bits() & POINTER_MASK) as usize;
+    let _ = gc_collect_minor();
+    assert!(
+        crate::gc::collection_reached(owner_addr),
+        "the pinned cell must keep its otherwise unreferenced owner through a young collection"
+    );
+    full();
+    full();
+    assert_eq!(
+        DROPS.load(Ordering::SeqCst),
+        0,
+        "a payload holding a driver handle must survive every collection"
+    );
+    assert_eq!(refs(link), 1, "the installed handle holds exactly one ref");
+    let before_finalized = finalized();
+
+    INSTALL_ACCEPTED.with(|f| f.set(true));
+    let _client = std::net::TcpStream::connect(addr).expect("connect to the listener");
+    assert!(
+        pump_until(|| count(NET_ACCEPT, link) == 1),
+        "the accept must reach the unreferenced listener"
+    );
+    let accept = last(NET_ACCEPT, link).unwrap();
+    assert_eq!(
+        accept.owner,
+        unsafe { np::link_event_owner(link) }.map(f64::to_bits)
+    );
+    let child = OwnerLink(CHILD.with(Cell::get));
+    assert_ne!(child.0, 0, "the sink installed the connection");
+    assert_eq!(refs(child), 1, "the accepted handle pins its own payload");
+    full();
+    assert_eq!(DROPS.load(Ordering::SeqCst), 0);
+
+    // Rule 3: close moves each handle into the driver's close, and the
+    // payload is released at once; the cell stays while the Closed is owed.
+    assert!(destroy(link));
+    assert!(destroy(child));
+    assert_eq!(DROPS.load(Ordering::SeqCst), 2, "release drops T now");
+    assert_eq!(
+        refs(link),
+        2,
+        "the owed Closed and its close-phase entry keep refs after release"
+    );
+    full();
+    assert_eq!(finalized(), before_finalized, "no cell dies while owed");
+    assert!(
+        pump_until(|| count(NET_CLOSED, link) == 1 && count(NET_CLOSED, child) == 1),
+        "both Closed completions must be dispatched"
+    );
+    assert!(last(NET_CLOSED, link).unwrap().owner.is_some());
+    assert_eq!(refs(link), 0);
+    assert_eq!(refs(child), 0);
+    full();
+    assert_eq!(
+        finalized(),
+        before_finalized + 2,
+        "after the last terminal completion the cycles are garbage"
+    );
+    assert_eq!(
+        DROPS.load(Ordering::SeqCst),
+        2,
+        "the drop ran exactly once each"
+    );
+}
+
 #[test]
 fn every_net_transport_sabotage_makes_its_witness_red() {
     let exe = std::env::current_exe().unwrap();

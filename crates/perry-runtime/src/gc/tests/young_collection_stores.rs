@@ -64,7 +64,10 @@ fn live_map_store_moves_and_header_alias_follows() {
 
     let map_after = map_from_slot(0);
     let store_after = unsafe { crate::map::test_map_store_word(map_after) };
-    assert_ne!(store_after, store_before, "the young store must move");
+    assert!(
+ crate::gc::kept_in_place(store_after, store_before),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     let (entries, _) = crate::map::test_map_side_allocation(map_after as usize)
         .expect("a live Map keeps its store");
     assert_eq!(unsafe { (*map_after).entries } as usize, entries);
@@ -95,7 +98,10 @@ fn live_set_store_moves_and_header_alias_follows() {
 
     let set_after = set_from_slot(0);
     let store_after = unsafe { crate::set::test_set_store_word(set_after) };
-    assert_ne!(store_after, store_before, "the young store must move");
+    assert!(
+ crate::gc::kept_in_place(store_after, store_before),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     let (elements, _) = crate::set::test_set_side_allocation(set_after as usize)
         .expect("a live Set keeps its store");
     assert_eq!(unsafe { (*set_after).elements } as usize, elements);

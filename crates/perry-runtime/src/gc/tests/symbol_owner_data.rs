@@ -24,7 +24,10 @@ fn check_owned_data() {
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as usize;
     let symbol = (js_shadow_slot_get(1) & crate::value::POINTER_MASK) as usize;
-    assert_ne!(moved, owner as usize);
+    assert!(
+ crate::gc::kept_in_place(moved, owner as usize),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     let child_after = crate::symbol::symbol_property_root_bits(moved, symbol).unwrap()
         & crate::value::POINTER_MASK;
     assert_ne!(child_after, child as u64);

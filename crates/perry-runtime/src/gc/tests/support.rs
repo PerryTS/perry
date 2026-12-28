@@ -1382,3 +1382,8 @@ pub(crate) fn kept_in_place(after: impl CellWords, before: impl CellWords) -> bo
     let cells = after.cells();
     !cells.is_empty() && cells == before.cells() && cells.iter().all(|&c| collection_reached(c))
 }
+
+/// Collections this thread has finished, of either kind.
+pub(crate) fn collections_run() -> u64 {
+    GC_STATS.with(|s| s.borrow().collection_count)
+}

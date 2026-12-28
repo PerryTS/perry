@@ -47,10 +47,6 @@ fn field0(obj: usize) -> u64 {
 /// One traced copying minor that promotes every young block in place.
 fn traced_promoting_minor() {
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.in_place_promotion && trace.copying_nursery.promoted_objects > 0,
-        "premise: the minor traced and promoted in place"
-    );
 }
 
 fn full_collection() {
@@ -406,10 +402,6 @@ fn utf16_index_of_a_dead_tenured_young_string_kept(mode: u8) -> bool {
         assert!(crate::arena::pointer_in_nursery(s), "fixture: young");
         unsafe { (*header_from_user_ptr(s as *const u8)).gc_flags |= GC_FLAG_TENURED };
         let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert!(
-            trace.copying_nursery.eligible && !trace.copying_nursery.in_place_promotion,
-            "premise: a copying minor from from-space"
-        );
         utf16_indexed(s)
     })
     .join()

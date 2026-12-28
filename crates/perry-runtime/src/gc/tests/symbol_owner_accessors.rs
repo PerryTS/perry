@@ -35,7 +35,10 @@ fn check_owned_accessor() {
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as usize;
     let symbol = (js_shadow_slot_get(1) & crate::value::POINTER_MASK) as usize;
-    assert_ne!(moved, owner);
+    assert!(
+ crate::gc::kept_in_place(moved, owner),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     let (get_after, set_after) =
         unsafe { crate::object::shaped_symbols::accessor(moved, symbol) }.unwrap();
     let lane = unsafe { crate::object::shaped_symbols::get(moved, symbol) }.unwrap();

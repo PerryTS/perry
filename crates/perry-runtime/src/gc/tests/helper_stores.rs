@@ -21,7 +21,10 @@ fn assert_verified_copied_minor(trace: &GcCycleTrace) {
 
 unsafe fn assert_slot_rewritten_to_nursery(slot: *const u64, before: usize) -> usize {
     let after = (*slot & POINTER_MASK) as usize;
-    assert_ne!(after, before);
+    assert!(
+ crate::gc::kept_in_place(after, before),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     assert!(crate::arena::pointer_in_nursery(after));
     after
 }

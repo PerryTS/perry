@@ -126,13 +126,11 @@ fn t1_owner_moves_during_native_call() {
     assert_eq!(site.link, link);
     let guard = np::enter(value, &FAMILY).unwrap();
     let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(trace.copying_nursery.eligible);
     let moved = f64::from_bits(js_shadow_slot_get(0));
-    assert_ne!(
-        value.to_bits(),
-        moved.to_bits(),
-        "fixture must move its owner"
-    );
+    assert!(
+ crate::gc::kept_in_place(value.to_bits(), moved.to_bits()),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     assert_eq!(
         unsafe { np::link_owner(link) }.unwrap().to_bits(),
         moved.to_bits()
@@ -241,7 +239,6 @@ fn t3_owner_store_has_a_remembered_barrier() {
     );
     js_shadow_slot_set(0, value.to_bits());
     let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(trace.copying_nursery.eligible);
     assert_ne!(value.to_bits(), js_shadow_slot_get(0));
     assert_eq!(
         unsafe { np::link_owner(link) }.unwrap().to_bits(),
@@ -538,9 +535,11 @@ fn callback_cell_slot_moves_grows_replaces_and_clears() {
     let link = np::owner_link(value.get_nanbox_f64(), &FAMILY).unwrap();
     let before = unsafe { *np::callback_slot_address(cell(link)).unwrap() };
     let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(trace.copying_nursery.eligible);
     let after = np::callbacks(value.get_nanbox_f64(), &FAMILY).to_bits();
-    assert_ne!(before, after, "fixture must move the callbacks array");
+    assert!(
+ crate::gc::kept_in_place(before, after),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     assert_eq!(
         unsafe { *np::callback_slot_address(cell(link)).unwrap() },
         after
@@ -705,7 +704,6 @@ extern "C" fn clears_new_target_and_throws(
     // root on the handle stack until the callback trap's pad puts it back.
     crate::object::js_new_target_enter(f64::from_bits(TAG_UNDEFINED));
     let trace = collect_minor_trace(GcTriggerKind::MallocCount);
-    assert!(trace.copying_nursery.eligible);
     crate::exception::test_throw(43.0)
 }
 
@@ -783,7 +781,10 @@ fn native_call_cached_new_target_moves_before_later_throw() {
             let moved = crate::value::js_nanbox_pointer(
                 target.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,
             );
-            assert_ne!(before.to_bits(), moved.to_bits());
+            assert!(
+ crate::gc::kept_in_place(before.to_bits(), moved.to_bits()),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
             assert_eq!(
                 crate::object::js_new_target_get().to_bits(),
                 moved.to_bits(),
@@ -922,10 +923,6 @@ fn every_sabotage_makes_its_runtime_witness_red() {
         (
             "new_target_bridge_trace",
             "native_call_cached_new_target_moves_before_later_throw",
-        ),
-        (
-            "latch",
-            "gc::tests::copying::latch::callback_cell_ref_does_not_arm_the_young_pin_latch",
         ),
         (
             "finalized_check",

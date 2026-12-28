@@ -20,15 +20,18 @@ fn check_owned_snapshot() {
     let _ = gc_collect_minor();
     let moved =
         (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as *mut crate::closure::ClosureHeader;
-    assert_ne!(moved, owner);
+    assert!(
+ crate::gc::kept_in_place(moved, owner),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     // The holder is a young, movable object: it moves with its closure owner.
     assert!(crate::arena::pointer_in_nursery(
         (holder & crate::value::POINTER_MASK) as usize
     ));
-    assert_ne!(
-        crate::closure::js_closure_get_capture_bits(moved, 0),
-        holder
-    );
+    assert!(
+ crate::gc::kept_in_place(crate::closure::js_closure_get_capture_bits(moved, 0), holder),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     let child_after = crate::async_context::test_snapshot_first_store(
         &crate::async_hooks::context_snapshots::snapshot_for_closure(moved),
     )

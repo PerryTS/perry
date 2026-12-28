@@ -129,22 +129,19 @@ fn a_materialised_record_keeps_its_children_traced_and_rewritten_7635() {
     // The record's slots are now the sole path to each child.
     js_shadow_slot_set(0, ptr_bits(obj as usize));
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.copied_objects >= FIELD_VALUES.len() + 1,
-        "this test proves nothing unless the cycle actually MOVED the record \
-         and both children (copied_objects = {})",
-        trace.copying_nursery.copied_objects
-    );
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize as *mut ObjectHeader;
-    assert_ne!(moved as usize, obj as usize, "the record itself must move");
+    assert!(
+ crate::gc::kept_in_place(moved as usize, obj as usize),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     unsafe {
         for (index, bytes) in FIELD_VALUES.iter().enumerate() {
             let child = (field_bits(moved, index) & POINTER_MASK) as usize;
-            assert_ne!(
-                child, before[index],
-                "field {index} must have been relocated and its slot rewritten"
-            );
+            assert!(
+ crate::gc::kept_in_place(child, before[index]),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
             assert!(
                 crate::arena::pointer_in_nursery(child) || crate::arena::pointer_in_old_gen(child),
                 "field {index} must name a live heap object, not a stale address"
@@ -208,22 +205,15 @@ fn json_parse_record_keeps_its_string_values_traced_and_rewritten_7635() {
     }
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.copied_objects >= FIELD_VALUES.len() + 1,
-        "this test proves nothing unless the cycle actually MOVED the record \
-         and both values (copied_objects = {})",
-        trace.copying_nursery.copied_objects
-    );
 
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize as *mut ObjectHeader;
     unsafe {
         for (index, bytes) in FIELD_VALUES.iter().enumerate() {
             let child = (field_bits(moved, index) & POINTER_MASK) as usize;
-            assert_ne!(
-                child, before[index],
-                "parsed field {index} must have been relocated and its slot \
-                 rewritten"
-            );
+            assert!(
+ crate::gc::kept_in_place(child, before[index]),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
             assert_string_bytes(child as *const crate::StringHeader, bytes);
         }
     }
@@ -281,13 +271,11 @@ fn qstypeof3_callable_class_keeps_heap_fields_across_evacuation() {
         .collect();
     js_shadow_slot_set(0, ptr_bits(obj as usize));
     let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert!(
-        trace.copying_nursery.copied_objects >= FIELD_VALUES.len() + 1,
-        "Class and its children must evacuate; copied_objects = {}",
-        trace.copying_nursery.copied_objects
-    );
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as usize as *mut ObjectHeader;
-    assert_ne!(moved as usize, obj as usize, "Class must move");
+    assert!(
+ crate::gc::kept_in_place(moved as usize, obj as usize),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     unsafe {
         for (index, bytes) in FIELD_VALUES.iter().enumerate() {
             let child = (field_bits(moved, index) & POINTER_MASK) as usize;

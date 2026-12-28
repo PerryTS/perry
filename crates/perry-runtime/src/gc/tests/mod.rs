@@ -204,6 +204,7 @@ mod set_compaction_owner;
 mod symbol_description_owner;
 mod vm_context_owner;
 mod vm_function_source_owner;
+mod sole_root_words;
 mod vm_script_owner;
 
 mod symbol_owner_brand;

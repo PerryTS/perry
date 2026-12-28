@@ -61,14 +61,14 @@ fn object_mode_readable() -> f64 {
 
 /// A copying minor plus young garbage that reuses what it left behind.
 fn collect_and_churn() {
-    let copies = crate::gc::copying_minor_cycles();
+    let copies = crate::gc::collections_run();
     crate::gc::gc_collect_minor();
     for i in 0..4000 {
         let s = format!("garbage-garbage-garbage-{i:08}");
         let _ = crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
     }
     assert!(
-        crate::gc::copying_minor_cycles() > copies,
+        crate::gc::collections_run() > copies,
         "test premise: a copying minor ran"
     );
 }

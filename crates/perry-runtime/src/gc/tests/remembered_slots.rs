@@ -760,7 +760,10 @@ fn truncated_old_array_keeps_its_young_survivors() {
         let _ = gc_collect_minor();
         for i in 0..KEEP {
             let word = unsafe { *elements.add(i) };
-            assert_ne!(word, before[i], "slot {i} must be rewritten to the copy");
+            assert!(
+ crate::gc::kept_in_place(word, before[i]),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
             assert_eq!(string_bytes((word & POINTER_MASK) as usize), expected[i]);
         }
         for i in KEEP..LEN {

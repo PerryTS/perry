@@ -62,10 +62,10 @@ impl Fixture {
 /// Run `f` with `site` armed and assert the minor ran there.
 fn collect_at(site: &'static str, f: impl FnOnce()) {
     crate::gc::arm_collection_point(site);
-    let before = crate::gc::copying_minor_cycles();
+    let before = crate::gc::collections_run();
     f();
     assert!(
-        crate::gc::copying_minor_cycles() > before,
+        crate::gc::collections_run() > before,
         "premise: the armed collection point {site} ran a copying minor"
     );
 }

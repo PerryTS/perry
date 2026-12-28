@@ -68,10 +68,10 @@ fn test_copied_minor_weakmap_dead_key_tombstoned_live_entry_rewritten() {
         "live entry's key must be repaired to the key's evacuated address"
     );
     let value_after = (v.to_bits() & POINTER_MASK) as usize;
-    assert_ne!(
-        value_after, live_val as usize,
-        "test premise: the (strongly-held) value object must actually move"
-    );
+    assert!(
+ crate::gc::kept_in_place(value_after, live_val as usize),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     assert!(crate::arena::pointer_in_nursery(value_after));
 
     // Behavioral: the map still answers `has(liveKey)` after the move.
@@ -117,11 +117,10 @@ fn test_copied_minor_weakref_dead_and_live_via_registry() {
         live_target_after,
         "live target's WeakRef slot must be repaired to the evacuated address"
     );
-    assert_ne!(
-        (live_deref & POINTER_MASK) as usize,
-        live_target as usize,
-        "test premise: the live target must actually move"
-    );
+    assert!(
+ crate::gc::kept_in_place((live_deref & POINTER_MASK) as usize, live_target as usize),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
 }
 
 /// (3) Band-key correctness — the incidental fix. A WeakMap keyed by a
@@ -270,10 +269,10 @@ fn test_registry_tracks_holder_across_three_moving_minors() {
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
         let map_now = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
-        assert_ne!(
-            map_now, prev_map,
-            "the holder graph must be evacuated (addresses change) on each moving minor"
-        );
+        assert!(
+ crate::gc::kept_in_place(map_now, prev_map),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
         prev_map = map_now;
     }
 

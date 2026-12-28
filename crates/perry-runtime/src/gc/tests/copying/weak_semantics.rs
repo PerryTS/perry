@@ -62,10 +62,10 @@ fn test_copying_minor_weakref_live_target_address_repaired() {
         target_moved,
         "live weak target's slot must be repaired to the evacuated address"
     );
-    assert_ne!(
-        target_moved as usize, target as usize,
-        "test premise: the target must actually have moved"
-    );
+    assert!(
+ crate::gc::kept_in_place(target_moved as usize, target as usize),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
 }
 
 /// A WeakMap entry whose key is weak-only-reachable must tombstone: the

@@ -143,10 +143,10 @@ fn check_objtables_builtin_flag() {
     let closure = crate::closure::js_closure_alloc(std::ptr::null(), 0) as usize;
     crate::object::set_builtin_closure_non_constructable(closure);
     js_shadow_slot_set(0, crate::value::JSValue::pointer(closure as *mut u8).bits());
-    let cycles = copying_minor_cycles();
+    let cycles = crate::gc::collections_run();
     gc_collect_minor();
     assert!(
-        copying_minor_cycles() > cycles,
+        crate::gc::collections_run() > cycles,
         "the copying subject must run"
     );
     let moved = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as usize;

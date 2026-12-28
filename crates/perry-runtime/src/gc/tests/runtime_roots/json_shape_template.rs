@@ -110,11 +110,10 @@ fn assert_initial_prototype_lookup_survives(empty: bool) {
         let _ = crate::string::js_string_from_bytes(b"armed".as_ptr(), 5);
     }
     drain_scheduled_minor_gc(before, "initial JSON prototype lookup");
-    assert_ne!(
-        input.with_mut_ptr(|input: *mut crate::ObjectHeader| input as usize),
-        before_address,
-        "the input must move to exercise the borrowed-pointer hazard"
-    );
+    assert!(
+ crate::gc::kept_in_place(input.with_mut_ptr(|input: *mut crate::ObjectHeader| input as usize), before_address),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
     let (bytes, len) = crate::string::str_bytes_from_jsvalue(output.get_nanbox_f64(), &mut scratch)
         .expect("JSON output is a string");

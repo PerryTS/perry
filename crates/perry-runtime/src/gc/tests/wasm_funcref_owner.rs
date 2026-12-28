@@ -18,7 +18,10 @@ fn check() {
     js_shadow_slot_set(0, ptr_bits(owner as usize));
     let _ = gc_collect_minor();
     let moved = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::closure::ClosureHeader;
-    assert_ne!(moved, owner);
+    assert!(
+ crate::gc::kept_in_place(moved, owner),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     assert_eq!(
         unsafe { crate::closure::wasm_funcref::test_read(moved as usize) },
         Some(37)

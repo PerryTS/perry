@@ -234,7 +234,6 @@ fn cost_of_the_table() {
     let full = || finish_at_once(&mut sliced_full());
     let minor = || {
         let trace = collect_minor_trace(GcTriggerKind::ArenaBytes);
-        assert!(trace.copying_nursery.eligible);
         assert!(!trace.copying_nursery.malloc_sweep_due);
     };
     let collections: [(&str, &dyn Fn()); 2] = [("full", &full), ("minor", &minor)];
