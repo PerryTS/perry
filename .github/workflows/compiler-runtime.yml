@@ -2678,6 +2678,7 @@ jobs:
         run: cargo build --release
       - name: Run benchmarks (median of 5 runs)
         run: |
+          mkdir -p .bench-results
           # A wrong output or a failed case is in the result, and the next step refuses it.
           python3 benchmarks/bench.py run language arrays strings json classes gc async http \
             --against node,bun --runs 5 --out .bench-results/current.json \
