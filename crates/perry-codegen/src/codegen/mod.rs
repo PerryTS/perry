@@ -56,6 +56,8 @@ mod module_constants;
 pub use module_constants::platform_number;
 mod typed_clone_sets;
 pub(super) use compile_progress::CompileProgress;
+pub(crate) use compile_progress::report_job;
+pub use compile_progress::{JobProgress, with_job_progress};
 
 #[cfg(test)]
 mod argument_shape_clone_tests;
@@ -1880,6 +1882,7 @@ fn lower_module(
             if done == hir.functions.len() || done % function_bodies_progress_step == 0 {
                 progress.items(
                     "top-level function bodies",
+                    0.2..0.65,
                     done,
                     hir.functions.len(),
                     function_bodies_started,

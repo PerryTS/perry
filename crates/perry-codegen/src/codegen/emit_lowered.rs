@@ -109,6 +109,10 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
     } else {
         decide_codegen_units(callable_count, llmod.estimated_function_ir_bytes())
     };
+    super::report_job(super::JobProgress::Units {
+        done: 0,
+        total: n_units,
+    });
     if llmod.has_function_spool() && !opts.emit_ir_only {
         progress.phase(
             2,

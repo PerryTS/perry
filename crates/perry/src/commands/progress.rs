@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::OutputFormat;
+use crate::compile_line::{self, Event};
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -45,6 +46,12 @@ impl VerboseProgress {
     }
 
     pub(crate) fn heartbeat(&self, snapshot: ProgressSnapshot<'_>) {
+        if compile_line::active() {
+            if snapshot.stage == "lower" {
+                compile_line::tell(Event::Files(snapshot.visited.unwrap_or(0)));
+            }
+            return;
+        }
         if !self.heartbeat_enabled {
             return;
         }

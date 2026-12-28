@@ -123,6 +123,24 @@ perry compile app.ts --print-hir
 perry compile widget.ts --target ios-widget --app-bundle-id com.myapp.widget
 ```
 
+A compile that takes more than a second shows one line at the bottom of the
+terminal, with the step, a percentage of the whole compile and the time so far:
+
+```text
+Compiling  [#############-----------]  58%  optimizing 9/15  1:12
+```
+
+The percentage appears once every file is read, and it stands still during the
+whole-program analysis, which has no count: there only the time runs. Warnings,
+errors and the result are printed above the line, a repeated warning once, and
+the line goes away at the end. `perry run` and `perry dev` show the same line
+while they compile.
+
+With `-v`, with `TERM=dumb`, on Windows, or when stderr is not a terminal (CI, a
+pipe, a file), Perry prints its steps as plain lines instead; `-q` shows no
+progress line either. Set `PERRY_CODEGEN_PROGRESS=1` to get the plain lines of
+code generation in a terminal.
+
 ## run
 
 Compile and launch your app in one step.

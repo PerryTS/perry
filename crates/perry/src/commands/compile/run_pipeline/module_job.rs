@@ -577,7 +577,9 @@ pub(super) fn run_all(
                 };
                 let started = Instant::now();
                 let result = perry_codegen::workers::with_budget(&codegen_budget, charge, || {
-                    compile_module_job(path, hir_module, opts)
+                    crate::compile_line::module_job(index, || {
+                        compile_module_job(path, hir_module, opts)
+                    })
                 });
                 if std::env::var("PERRY_CODEGEN_UNIT_TIMINGS").is_ok() || memory_trace {
                     let mib = |bytes: u64| bytes as f64 / 1_048_576.0;

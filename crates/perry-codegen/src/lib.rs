@@ -207,6 +207,7 @@ pub use codegen::{
 };
 // Whether the stacks of a target list the frames of copied loop helpers.
 pub use codegen::copied_frames_named;
+pub use codegen::{JobProgress, with_job_progress};
 
 // The `.next/server/**` predicate the driver and the entry seed share.
 pub use codegen::is_nextjs_runtime_module;

@@ -59,6 +59,41 @@ fn a_failed_module_is_named_before_the_last_module_finishes() {
     );
 }
 
+/// What reads a log finds the steps as plain lines, and no line that moves.
+#[test]
+fn a_compile_without_a_terminal_prints_its_steps_as_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("entry.ts");
+    std::fs::write(dir.path().join("dep.ts"), "export const a = [1];\n").unwrap();
+    std::fs::write(&entry, "import { a } from './dep';\nconsole.log(a);\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_perry"))
+        .arg("compile")
+        .arg(&entry)
+        .args(["--no-cache", "--no-link", "-o"])
+        .arg(dir.path().join("out"))
+        .env("PERRY_NO_AUTO_OPTIMIZE", "1")
+        .env_remove("PERRY_CODEGEN_PROGRESS")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}{stderr}");
+    for step in [
+        "Collecting modules...\n",
+        "Found 2 module(s)",
+        "Generating code...\n",
+    ] {
+        assert!(stdout.contains(step), "no {step:?}:\n{stdout}");
+    }
+    assert!(
+        stderr.contains("[perry] codegen: modules finished 2/2"),
+        "{stderr}"
+    );
+    let text = format!("{stdout}{stderr}");
+    assert!(!text.contains(['\x1b', '\r']), "{text:?}");
+    assert!(!text.contains("Compiling  "), "{text}");
+}
+
 #[test]
 fn a_failed_unit_is_not_reported_as_finished() {
     let stderr = compile_over_budget("2");

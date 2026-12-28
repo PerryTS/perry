@@ -108,7 +108,7 @@ Available on all commands:
 | Flag | Description |
 |------|-------------|
 | `--format text\|json` | Output format (default: `text`) |
-| `-v, --verbose` | Increase verbosity (repeatable: `-v`, `-vv`, `-vvv`) |
+| `-v, --verbose` | Increase verbosity (repeatable: `-v`, `-vv`, `-vvv`); prints plain lines instead of the [progress line](commands.md#compile) |
 | `-q, --quiet` | Suppress non-error output |
 | `--no-color` | Disable ANSI color codes |
 

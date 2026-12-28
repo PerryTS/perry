@@ -1,0 +1,777 @@
+//! The one progress line of a compile, for a person at a terminal.
+//!
+//! While the line is on, everything the process and its children print goes
+//! through one pipe (`screen`), whose reader is the only writer of the
+//! terminal: it prints whole lines above the progress line and leaves out the
+//! notes the line replaces. Without a line nothing is redirected.
+#![cfg_attr(not(unix), allow(dead_code))]
+
+use super::terminal_progress::ProgressBar;
+use crate::OutputFormat;
+use perry_codegen::JobProgress;
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// Codegen's own progress lines; a user who sets it wants those lines.
+const LINES: &str = "PERRY_CODEGEN_PROGRESS";
+
+struct Line {
+    progress: Mutex<Progress>,
+    bar: ProgressBar,
+}
+
+static LINE: Mutex<Option<Arc<Line>>> = Mutex::new(None);
+
+fn line() -> Option<Arc<Line>> {
+    LINE.lock().unwrap().clone()
+}
+
+pub fn active() -> bool {
+    line().is_some()
+}
+
+/// Ends the line when the compile returns.
+pub struct Shown {
+    #[cfg(unix)]
+    _screen: screen::Screen,
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        LINE.lock().unwrap().take();
+    }
+}
+
+/// Shows the line for the compile that starts now, unless its output is for a
+/// program, a file or a reader who asked for more or for less.
+pub fn show(format: OutputFormat, quiet: bool, verbose: u8) -> Option<Shown> {
+    // Read once: the first compile of a `perry dev` session sets it.
+    static ASKED: OnceLock<bool> = OnceLock::new();
+    let asked = *ASKED.get_or_init(|| std::env::var_os(LINES).is_some());
+    let dumb = std::env::var_os("TERM").is_some_and(|term| term == "dumb");
+    if quiet || verbose > 0 || asked || dumb || !matches!(format, OutputFormat::Text) || active() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        let (screen, term) = screen::Screen::open()?;
+        let line = Arc::new(Line {
+            progress: Mutex::default(),
+            bar: ProgressBar::compile(term),
+        });
+        let screen = screen.start(line.clone())?;
+        *LINE.lock().unwrap() = Some(line);
+        tell(Event::Files(0));
+        Some(Shown { _screen: screen })
+    }
+    #[cfg(not(unix))]
+    None
+}
+
+/// Turns codegen's progress lines off while the line shows what they say, and
+/// on for a log.
+pub fn choose_codegen_lines(format: OutputFormat) {
+    let value = match (active(), format) {
+        (true, _) | (_, OutputFormat::Json) => "0",
+        (false, OutputFormat::Text) => "1",
+    };
+    if active() || std::env::var_os(LINES).is_none() {
+        // SAFETY: set before the compile starts the threads that read it.
+        unsafe { std::env::set_var(LINES, value) };
+    }
+}
+
+pub fn tell(event: Event) {
+    let Some(line) = line() else { return };
+    let mut progress = line.progress.lock().unwrap();
+    progress.apply(event);
+    line.bar.set_step(progress.step(), progress.percent());
+}
+
+/// Runs the codegen job of module `index` of [`Event::Modules`].
+pub fn module_job<R>(index: usize, job: impl FnOnce() -> R) -> R {
+    if !active() {
+        return job();
+    }
+    let sink = Rc::new(move |progress| tell(Event::Job(index, progress)));
+    let result = perry_codegen::with_job_progress(sink, job);
+    tell(Event::JobDone(index));
+    result
+}
+
+/// What a compile has done.
+pub enum Event {
+    /// So many source files are read. How many there are is known at the end.
+    Files(usize),
+    /// Every file is read: the program has so many functions and methods, and
+    /// is analysed as a whole or not.
+    Program {
+        callables: usize,
+        analysed: bool,
+    },
+    /// The analysis is over; the code of these modules follows. A module's
+    /// number is its size, in any unit.
+    Modules(Vec<u64>),
+    Job(usize, JobProgress),
+    JobDone(usize),
+    Linking,
+}
+
+/// The parts of a compile's time, summing to 100.
+struct Shares {
+    read: f64,
+    analyse: f64,
+    lower: f64,
+    optimize: f64,
+}
+
+impl Shares {
+    /// Means of measured compiles of some seconds, with 100 functions, and
+    /// the shares of a bundle with 2,800; between them by the logarithm of the
+    /// size. The analysis grows faster than the program, the link hardly
+    /// grows. The same size can differ much: the analysis was 5% of one
+    /// program and 80% of another.
+    fn of(callables: usize, analysed: bool) -> Self {
+        let size = ((callables.max(1) as f64 / 100.0).ln() / 28f64.ln()).clamp(0.0, 1.0);
+        let between = |small: f64, large: f64| small + (large - small) * size;
+        let read = between(22.0, 7.0);
+        let analyse = if analysed { between(25.0, 47.0) } else { 1.0 };
+        let lower = between(13.0, 14.0);
+        let optimize = 30.0;
+        let link = between(10.0, 2.0);
+        let all = (read + analyse + lower + optimize + link) / 100.0;
+        Self {
+            read: read / all,
+            analyse: analyse / all,
+            lower: lower / all,
+            optimize: optimize / all,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Job {
+    /// The part of the program's code this module is, from 0 to 1.
+    size: f64,
+    lowered: f64,
+    done: usize,
+    units: usize,
+    finished: bool,
+}
+
+impl Job {
+    fn percent(&self, shares: &Shares) -> f64 {
+        let optimized = match (self.finished, self.units) {
+            (true, _) => 1.0,
+            (_, 0) => 0.0,
+            (_, units) => self.done as f64 / units as f64,
+        };
+        self.size * (shares.lower * self.lowered + shares.optimize * optimized)
+    }
+}
+
+#[derive(Default)]
+enum Step {
+    #[default]
+    Reading,
+    Analysing,
+    Generating,
+    Linking,
+}
+
+/// How far a compile is: a function of its events alone.
+#[derive(Default)]
+struct Progress {
+    step: Step,
+    files: usize,
+    /// Unknown until every file is read.
+    shares: Option<Shares>,
+    jobs: Vec<Job>,
+    /// Sums over `jobs`.
+    generated: f64,
+    lowered: usize,
+    finished: usize,
+    done: usize,
+    units: usize,
+    shown: u8,
+}
+
+impl Progress {
+    fn apply(&mut self, event: Event) {
+        match event {
+            Event::Files(files) => self.files = self.files.max(files),
+            Event::Program {
+                callables,
+                analysed,
+            } => {
+                self.shares = Some(Shares::of(callables, analysed));
+                self.step = Step::Analysing;
+            }
+            Event::Modules(sizes) => {
+                let all: f64 = sizes.iter().map(|size| *size as f64).sum::<f64>().max(1.0);
+                self.jobs = sizes
+                    .iter()
+                    .map(|size| Job {
+                        size: *size as f64 / all,
+                        ..Job::default()
+                    })
+                    .collect();
+                (self.generated, self.lowered, self.finished) = (0.0, 0, 0);
+                (self.done, self.units) = (0, 0);
+                self.step = Step::Generating;
+            }
+            Event::Job(index, progress) => self.job(index, |job| match progress {
+                JobProgress::Lowered(part) => job.lowered = part,
+                JobProgress::Units { done, total } => {
+                    job.lowered = 1.0;
+                    (job.done, job.units) = (done, total);
+                }
+            }),
+            Event::JobDone(index) => self.job(index, |job| {
+                job.lowered = 1.0;
+                job.done = job.units;
+                job.finished = true;
+            }),
+            Event::Linking => self.step = Step::Linking,
+        }
+        if let Some(percent) = self.reached() {
+            self.shown = self.shown.max(percent.clamp(0.0, 99.0) as u8);
+        }
+    }
+
+    fn job(&mut self, index: usize, change: impl FnOnce(&mut Job)) {
+        let (Some(job), Some(shares)) = (self.jobs.get_mut(index), &self.shares) else {
+            return;
+        };
+        let before = (
+            job.percent(shares),
+            job.lowered >= 1.0,
+            job.done,
+            job.units,
+            job.finished,
+        );
+        change(job);
+        self.generated += job.percent(shares) - before.0;
+        self.lowered += usize::from(job.lowered >= 1.0) - usize::from(before.1);
+        self.done = self.done + job.done - before.2;
+        self.units = self.units + job.units - before.3;
+        self.finished += usize::from(job.finished) - usize::from(before.4);
+    }
+
+    fn reached(&self) -> Option<f64> {
+        let shares = self.shares.as_ref()?;
+        let analysed = shares.read + shares.analyse;
+        Some(match self.step {
+            Step::Reading => 0.0,
+            Step::Analysing => shares.read,
+            Step::Generating => analysed + self.generated,
+            Step::Linking => analysed + shares.lower + shares.optimize,
+        })
+    }
+
+    fn percent(&self) -> Option<u8> {
+        self.shares.as_ref().map(|_| self.shown)
+    }
+
+    fn step(&self) -> String {
+        match self.step {
+            Step::Reading if self.files > 1 => format!("reading files {}", self.files),
+            Step::Reading => "reading files".into(),
+            Step::Analysing => "analysing the program".into(),
+            Step::Generating if self.lowered == self.jobs.len() && self.units > 1 => {
+                format!("optimizing {}/{}", self.done, self.units)
+            }
+            Step::Generating if self.lowered == self.jobs.len() => "optimizing".into(),
+            Step::Generating if self.jobs.len() > 1 => {
+                format!(
+                    "generating code {}/{} files",
+                    self.finished,
+                    self.jobs.len()
+                )
+            }
+            Step::Generating => "generating code".into(),
+            Step::Linking => "linking".into(),
+        }
+    }
+}
+
+/// Which lines go above the progress line.
+#[derive(Default)]
+struct Notes {
+    seen: HashSet<Vec<u8>>,
+    repeating: bool,
+}
+
+impl Notes {
+    /// `line` has its end of line. Says no to the notes the progress line
+    /// replaces, and to a warning that was printed before with the lines that
+    /// belong to it; the lines of other messages may repeat.
+    fn keep(&mut self, line: &[u8]) -> bool {
+        let step = [
+            &b"Collecting modules..."[..],
+            b"Generating code...",
+            b"Linking (",
+            b"[perry] codegen: ",
+            b"perry: dynamic reach: ",
+            b"perry: in-process LLVM backend active",
+        ];
+        let text = String::from_utf8_lossy(line);
+        if step.iter().any(|note| line.starts_with(note))
+            || (text.starts_with("Found ") && text.contains(" module(s): "))
+        {
+            return false;
+        }
+        let warning = text.trim_start().starts_with("Warning: ");
+        let known = !self.seen.insert(line.to_vec());
+        self.repeating = known && (warning || (self.repeating && line.starts_with(b" ")));
+        !self.repeating
+    }
+}
+
+#[cfg(unix)]
+mod screen {
+    //! The terminal of a compile that shows its line.
+
+    use super::{Line, Notes};
+    use std::cell::UnsafeCell;
+    use std::fs::File;
+    use std::io::{IsTerminal, PipeReader, PipeWriter, Read, Write};
+    use std::mem::MaybeUninit;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+    use std::sync::Arc;
+    use std::sync::Once;
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+    use std::thread::JoinHandle;
+
+    /// Written to the pipe after the last output, to end its reader: children
+    /// may keep the pipe open.
+    const END: &[u8] = b"\0perry: end of output\0";
+
+    /// Signals that end the process. A fault comes back when the handler
+    /// returns, to the handler that knows its address; the others are raised
+    /// again.
+    const FAULTS: [libc::c_int; 4] = [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc::SIGTRAP];
+    const ENDS: [libc::c_int; 5] = [
+        libc::SIGABRT,
+        libc::SIGINT,
+        libc::SIGTERM,
+        libc::SIGHUP,
+        libc::SIGQUIT,
+    ];
+
+    /// What a signal handler needs to give the terminal back.
+    static REDIRECTED: AtomicBool = AtomicBool::new(false);
+    static READER_DONE: AtomicBool = AtomicBool::new(false);
+    static TERMINAL: AtomicI32 = AtomicI32::new(-1);
+    static STDOUT: AtomicI32 = AtomicI32::new(-1);
+    static PIPE: AtomicI32 = AtomicI32::new(-1);
+
+    struct Actions(UnsafeCell<[MaybeUninit<libc::sigaction>; 9]>);
+    // SAFETY: written by `Screen::start` before the handler that reads it is
+    // installed; one screen is open at a time.
+    unsafe impl Sync for Actions {}
+    static BEFORE: Actions = Actions(UnsafeCell::new([const { MaybeUninit::uninit() }; 9]));
+
+    fn signals() -> impl Iterator<Item = (usize, libc::c_int)> {
+        FAULTS.into_iter().chain(ENDS).enumerate()
+    }
+
+    pub(super) struct Opened {
+        terminal: OwnedFd,
+        stdout: Option<OwnedFd>,
+        reader: PipeReader,
+        writer: PipeWriter,
+    }
+
+    /// Stdout and stderr of the process, on a pipe until this is dropped.
+    pub(super) struct Screen {
+        reader: Option<JoinHandle<()>>,
+        _fds: (OwnedFd, Option<OwnedFd>, PipeWriter),
+    }
+
+    fn duplicate(fd: RawFd) -> Option<OwnedFd> {
+        // SAFETY: a new descriptor that nothing else owns.
+        unsafe {
+            let new = libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3);
+            (new >= 0).then(|| OwnedFd::from_raw_fd(new))
+        }
+    }
+
+    impl Screen {
+        /// `None` when stderr is no terminal.
+        pub(super) fn open() -> Option<(Opened, console::Term)> {
+            if !std::io::stderr().is_terminal() {
+                return None;
+            }
+            let terminal = duplicate(libc::STDERR_FILENO)?;
+            let stdout = match std::io::stdout().is_terminal() {
+                true => Some(duplicate(libc::STDOUT_FILENO)?),
+                false => None,
+            };
+            let (reader, writer) = std::io::pipe().ok()?;
+            let file = || terminal.try_clone().ok().map(File::from);
+            let term = console::Term::read_write_pair(file()?, file()?);
+            let opened = Opened {
+                terminal,
+                stdout,
+                reader,
+                writer,
+            };
+            Some((opened, term))
+        }
+    }
+
+    impl Opened {
+        pub(super) fn start(self, line: Arc<Line>) -> Option<Screen> {
+            let _ = std::io::stdout().flush();
+            TERMINAL.store(self.terminal.as_raw_fd(), Ordering::SeqCst);
+            let stdout = self.stdout.as_ref().map_or(-1, AsRawFd::as_raw_fd);
+            STDOUT.store(stdout, Ordering::SeqCst);
+            PIPE.store(self.writer.as_raw_fd(), Ordering::SeqCst);
+            READER_DONE.store(false, Ordering::SeqCst);
+            let input = self.reader;
+            let reader = std::thread::Builder::new()
+                .name("perry-screen".into())
+                .spawn(move || {
+                    read(input, &line);
+                    line.bar.finish_and_clear();
+                    READER_DONE.store(true, Ordering::SeqCst);
+                })
+                .ok()?;
+            // `process::exit` runs no destructor.
+            static AT_EXIT: Once = Once::new();
+            // SAFETY: the descriptors are open until the screen is dropped,
+            // and the handlers call async-signal-safe functions.
+            unsafe {
+                AT_EXIT.call_once(|| {
+                    libc::atexit(give_back);
+                });
+                libc::dup2(self.writer.as_raw_fd(), libc::STDERR_FILENO);
+                if stdout >= 0 {
+                    libc::dup2(self.writer.as_raw_fd(), libc::STDOUT_FILENO);
+                }
+                REDIRECTED.store(true, Ordering::SeqCst);
+                install();
+            }
+            Some(Screen {
+                reader: Some(reader),
+                _fds: (self.terminal, self.stdout, self.writer),
+            })
+        }
+    }
+
+    impl Drop for Screen {
+        fn drop(&mut self) {
+            let Some(reader) = self.reader.take() else {
+                return;
+            };
+            let _ = std::io::stdout().flush();
+            end_output();
+            let _ = reader.join();
+            // SAFETY: puts back what `install` replaced.
+            unsafe {
+                for (i, signal) in signals() {
+                    let before = (*BEFORE.0.get())[i].as_ptr();
+                    libc::sigaction(signal, before, std::ptr::null_mut());
+                }
+            }
+        }
+    }
+
+    unsafe fn install() {
+        // SAFETY: plain sigaction calls over storage of this module.
+        unsafe {
+            for (i, signal) in signals() {
+                let before = (*BEFORE.0.get())[i].as_mut_ptr();
+                libc::sigaction(signal, std::ptr::null(), before);
+                // `nohup`: the signal does not end this process.
+                if (*before).sa_sigaction == libc::SIG_IGN {
+                    continue;
+                }
+                let mut action: libc::sigaction = std::mem::zeroed();
+                let handler: extern "C" fn(libc::c_int) = on_signal;
+                action.sa_sigaction = handler as libc::sighandler_t;
+                action.sa_flags = libc::SA_ONSTACK;
+                libc::sigemptyset(&mut action.sa_mask);
+                libc::sigaction(signal, &action, std::ptr::null_mut());
+            }
+        }
+    }
+
+    extern "C" fn on_signal(signal: libc::c_int) {
+        give_back();
+        // SAFETY: async-signal-safe calls; the action was stored before this
+        // handler was installed.
+        unsafe {
+            for (i, known) in signals() {
+                if known == signal {
+                    let before = (*BEFORE.0.get())[i].as_ptr();
+                    libc::sigaction(signal, before, std::ptr::null_mut());
+                }
+            }
+            if !FAULTS.contains(&signal) {
+                libc::raise(signal);
+            }
+        }
+    }
+
+    /// Points the process at the terminal again and tells the reader that
+    /// nothing follows.
+    fn end_output() {
+        if !REDIRECTED.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        // SAFETY: async-signal-safe calls on descriptors that are open while
+        // `REDIRECTED` is set.
+        unsafe {
+            libc::dup2(TERMINAL.load(Ordering::SeqCst), libc::STDERR_FILENO);
+            let stdout = STDOUT.load(Ordering::SeqCst);
+            if stdout >= 0 {
+                libc::dup2(stdout, libc::STDOUT_FILENO);
+            }
+            libc::write(PIPE.load(Ordering::SeqCst), END.as_ptr().cast(), END.len());
+        }
+    }
+
+    /// For a process that ends here: waits until the terminal has everything
+    /// that was printed and no progress line.
+    extern "C" fn give_back() {
+        end_output();
+        for _ in 0..100 {
+            if READER_DONE.load(Ordering::SeqCst) {
+                return;
+            }
+            let pause = libc::timespec {
+                tv_sec: 0,
+                tv_nsec: 10_000_000,
+            };
+            // SAFETY: async-signal-safe.
+            unsafe { libc::nanosleep(&pause, std::ptr::null_mut()) };
+        }
+        // The signal stopped a thread the reader waits for.
+        let clear = b"\r\x1b[2K";
+        // SAFETY: async-signal-safe.
+        unsafe { libc::write(libc::STDERR_FILENO, clear.as_ptr().cast(), clear.len()) };
+    }
+
+    fn read(mut input: PipeReader, line: &Line) {
+        let mut notes = Notes::default();
+        let mut buffer = vec![0; 1 << 16];
+        let mut pending: Vec<u8> = Vec::new();
+        // The start of the pending line is already on the screen.
+        let mut open = false;
+        loop {
+            let mut ready = libc::pollfd {
+                fd: input.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // A line without its end that waits this long is a question or the
+            // last word of a tool: show it.
+            let timeout = if pending.is_empty() { -1 } else { 200 };
+            // SAFETY: one valid pollfd.
+            if unsafe { libc::poll(&mut ready, 1, timeout) } == 0 {
+                line.bar.print(&pending);
+                pending.clear();
+                open = true;
+                continue;
+            }
+            match input.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => pending.extend_from_slice(&buffer[..n]),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+            let end = pending.windows(END.len()).position(|part| part == END);
+            if let Some(end) = end {
+                pending.truncate(end);
+            }
+            let mut start = 0;
+            while let Some(length) = pending[start..].iter().position(|byte| *byte == b'\n') {
+                let text = &pending[start..=start + length];
+                if std::mem::take(&mut open) || notes.keep(text) {
+                    line.bar.print(text);
+                }
+                start += length + 1;
+            }
+            pending.drain(..start);
+            if end.is_some() {
+                break;
+            }
+        }
+        line.bar.print(&pending);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::super::{Event, Progress};
+        use super::*;
+        use std::sync::Mutex;
+        use std::time::Duration;
+
+        #[test]
+        fn output_stays_whole_above_the_line_and_the_line_goes_away() {
+            let mut file = tempfile::tempfile().unwrap();
+            let end = || file.try_clone().unwrap();
+            let line = Line {
+                progress: Mutex::new(Progress::default()),
+                bar: super::super::ProgressBar::compile(console::Term::read_write_pair(
+                    end(),
+                    end(),
+                )),
+            };
+            let (input, mut output) = std::io::pipe().unwrap();
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    read(input, &line);
+                    line.bar.finish_and_clear();
+                });
+                output
+                    .write_all(b"Collecting modules...\nerror: a\n")
+                    .unwrap();
+                line.progress.lock().unwrap().apply(Event::Files(2));
+                line.bar.set_step("reading files 2".into(), None);
+                std::thread::sleep(Duration::from_millis(1700));
+                output.write_all(b"go on? ").unwrap();
+                std::thread::sleep(Duration::from_millis(700));
+                output.write_all(b"yes\nlast").unwrap();
+                output.write_all(END).unwrap();
+            });
+            std::io::Seek::rewind(&mut file).unwrap();
+            let mut text = String::new();
+            file.read_to_string(&mut text).unwrap();
+            let clear = "\r\x1b[2K";
+            // A question keeps the line away until it is answered.
+            let (before, after) = text.split_once("go on? yes\n").expect(&text);
+            assert!(before.starts_with(&format!(
+                "error: a\n{clear}Compiling  reading files 2  0:01"
+            )));
+            assert!(before.ends_with(clear), "{text:?}");
+            assert!(after.ends_with(&format!("{clear}last")), "{text:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn units(done: usize, total: usize) -> JobProgress {
+        JobProgress::Units { done, total }
+    }
+
+    /// The percentages after each event, which must never fall or reach 100.
+    fn percents(progress: &mut Progress, events: Vec<Event>) -> Vec<Option<u8>> {
+        let mut last = progress.percent();
+        events
+            .into_iter()
+            .map(|event| {
+                progress.apply(event);
+                let now = progress.percent();
+                assert!(now >= last && now < Some(100), "{last:?} then {now:?}");
+                last = now;
+                now
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_percentage_waits_for_the_size_of_the_program() {
+        let mut progress = Progress::default();
+        assert_eq!(
+            percents(&mut progress, vec![Event::Files(3), Event::Files(1)]),
+            [None, None]
+        );
+        assert_eq!(progress.step(), "reading files 3");
+        let program = Event::Program {
+            callables: 2800,
+            analysed: true,
+        };
+        assert!(percents(&mut progress, vec![program])[0].is_some());
+    }
+
+    #[test]
+    fn the_percentage_rises_with_the_work_and_ends_below_100() {
+        for (callables, analysed) in [(1, true), (300, false), (300, true), (100_000, true)] {
+            let mut progress = Progress::default();
+            let mut events = vec![
+                Event::Program {
+                    callables,
+                    analysed,
+                },
+                Event::Modules(vec![900, 100, 0]),
+                Event::Job(1, JobProgress::Lowered(0.5)),
+                // Taken from the cache.
+                Event::JobDone(2),
+                Event::Job(0, JobProgress::Lowered(0.7)),
+                Event::Job(0, units(0, 4)),
+                // The real count of units differs from the plan.
+                Event::Job(0, units(1, 9)),
+                // A failed job ends without its units.
+                Event::JobDone(1),
+            ];
+            events.extend((2..=9).map(|done| Event::Job(0, units(done, 9))));
+            events.extend([Event::JobDone(0), Event::Linking]);
+            let seen = percents(&mut progress, events);
+            let distinct: HashSet<_> = seen.iter().collect();
+            assert!(distinct.len() > 8, "{seen:?}");
+            // Linking follows the last module without a jump.
+            let [.., before, after] = seen[..] else {
+                panic!()
+            };
+            assert!(after.unwrap() - before.unwrap() <= 1, "{seen:?}");
+        }
+    }
+
+    #[test]
+    fn a_step_is_named_with_its_count() {
+        let mut progress = Progress::default();
+        let mut step = |event| {
+            progress.apply(event);
+            progress.step()
+        };
+        step(Event::Program {
+            callables: 10,
+            analysed: true,
+        });
+        assert_eq!(
+            step(Event::Modules(vec![5, 5])),
+            "generating code 0/2 files"
+        );
+        assert_eq!(step(Event::JobDone(0)), "generating code 1/2 files");
+        assert_eq!(step(Event::Job(1, units(0, 15))), "optimizing 0/15");
+        assert_eq!(step(Event::Job(1, units(9, 15))), "optimizing 9/15");
+        assert_eq!(step(Event::Modules(vec![5])), "generating code");
+        assert_eq!(step(Event::Job(0, units(0, 1))), "optimizing");
+        assert_eq!(step(Event::Linking), "linking");
+    }
+
+    #[test]
+    fn a_repeated_warning_is_told_once_and_errors_stay_whole() {
+        let mut notes = Notes::default();
+        let mut kept = |text: &str| -> String {
+            text.split_inclusive('\n')
+                .filter(|line| notes.keep(line.as_bytes()))
+                .collect()
+        };
+        let window = "  Warning: unknown identifier 'window'\n";
+        assert_eq!(kept(&window.repeat(3)), window);
+        let two = "  Warning: could not link\n    a.ts\n";
+        assert_eq!(kept(&two.repeat(2)), two);
+        let error = "error: a\n  {\n  }\n  {\n  }\n";
+        assert_eq!(kept(&error.repeat(2)), error.repeat(2));
+        assert_eq!(
+            kept("Collecting modules...\nFound 1 module(s): 1 native\n"),
+            ""
+        );
+        assert_eq!(kept("Wrote executable: a\n"), "Wrote executable: a\n");
+    }
+
+    #[test]
+    fn a_quiet_a_verbose_and_a_json_compile_show_nothing() {
+        assert!(show(OutputFormat::Text, true, 0).is_none());
+        assert!(show(OutputFormat::Text, false, 1).is_none());
+        assert!(show(OutputFormat::Json, false, 0).is_none());
+    }
+}

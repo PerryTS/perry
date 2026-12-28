@@ -18,7 +18,7 @@ mod test_env_lock;
 mod update_checker;
 mod update_policy;
 
-use crate::cli::{dotenv, logger, terminal_progress, utc};
+use crate::cli::{compile_line, dotenv, logger, terminal_progress, utc};
 
 // mimalloc for the compiler process (compiled programs get theirs from perry-runtime).
 // Not in test builds: the dev-dependency perry-runtime already sets a global allocator there.
@@ -539,7 +539,7 @@ fn main_inner() -> Result<()> {
             commands::run::run(args, cli.format, use_color, cli.verbose, cli.quiet)
         }
         #[cfg(feature = "watch-cli")]
-        Commands::Dev(args) => commands::dev::run(args, cli.format, use_color, cli.verbose),
+        Commands::Dev(args) => commands::dev::run(args, cli.quiet, use_color, cli.verbose),
         Commands::Check(args) => commands::check::run(args, cli.format, use_color, cli.verbose),
         Commands::Init(args) => commands::init::run(args, cli.format, use_color),
         Commands::Install(args) => commands::install::run(args, cli.format, use_color),

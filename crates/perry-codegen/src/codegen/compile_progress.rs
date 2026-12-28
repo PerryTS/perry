@@ -1,9 +1,44 @@
 //! Per-module codegen progress reporting and the shared heartbeat thread.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::time::{Duration, Instant};
+
+/// How far the module job on this thread is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum JobProgress {
+    /// The share of the module's lowering that is done, from 0 to 1.
+    Lowered(f64),
+    /// LLVM units with an object, of those the module is split into.
+    Units { done: usize, total: usize },
+}
+
+type JobSink = Rc<dyn Fn(JobProgress)>;
+
+thread_local! {
+    static JOB: RefCell<Option<JobSink>> = const { RefCell::new(None) };
+}
+
+/// Runs `job`, one module's codegen, telling `sink` how far it is.
+pub fn with_job_progress<R>(sink: JobSink, job: impl FnOnce() -> R) -> R {
+    struct Restore(Option<JobSink>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            JOB.set(self.0.take());
+        }
+    }
+    let _restore = Restore(JOB.replace(Some(sink)));
+    job()
+}
+
+pub(crate) fn report_job(progress: JobProgress) {
+    let sink = JOB.with_borrow(Clone::clone);
+    if let Some(sink) = sink {
+        sink(progress);
+    }
+}
 
 pub(crate) struct CompileProgress {
     enabled: bool,
@@ -142,8 +177,24 @@ impl CompileProgress {
         }
     }
 
-    pub(crate) fn items(&self, label: &str, done: usize, total: usize, started: Instant) {
-        if !self.enabled || total == 0 {
+    /// `share`: the part of the module's lowering, from 0 to 1, that these
+    /// items are.
+    pub(crate) fn items(
+        &self,
+        label: &str,
+        share: std::ops::Range<f64>,
+        done: usize,
+        total: usize,
+        started: Instant,
+    ) {
+        if total == 0 {
+            return;
+        }
+        let part = done as f64 / total as f64;
+        report_job(JobProgress::Lowered(
+            share.start + (share.end - share.start) * part,
+        ));
+        if !self.enabled {
             return;
         }
         let elapsed = started.elapsed().as_secs_f64();

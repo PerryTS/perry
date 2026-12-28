@@ -847,6 +847,10 @@ fn compile_module_units_native_with_workers(
             if let Some(charge) = &mut charge {
                 charge.set(waiting_bytes + unit_memory);
             }
+            crate::codegen::report_job(crate::codegen::JobProgress::Units {
+                done,
+                total: unit_total,
+            });
             if show_progress {
                 let elapsed = llvm_started.elapsed().as_secs_f64();
                 let eta = if done < unit_total {
