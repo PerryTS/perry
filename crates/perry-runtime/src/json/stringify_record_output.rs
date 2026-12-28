@@ -128,8 +128,7 @@ unsafe fn record_value_piece(bits: u64) -> Option<Piece> {
             && crate::string::header_proves_utf8(header)
         {
             let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-            let (source, len) =
-                crate::string::str_bytes_from_jsvalue(f64::from_bits(bits), &mut scratch)?;
+            let (source, len) = crate::value::flat_str_bytes(f64::from_bits(bits), &mut scratch)?;
             if source.is_null() || len > u32::MAX - 2 {
                 return None;
             }

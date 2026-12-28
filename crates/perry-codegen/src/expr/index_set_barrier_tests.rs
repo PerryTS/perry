@@ -257,7 +257,7 @@ fn the_element_store_barrier_sits_behind_a_live_value_test() {
     // Every heap tag the runtime's `decode_heap_addr` accepts must be compared
     // against. Dropping one is the direction that STRANDS a child, so the whole
     // comparand set is pinned, not just its shape.
-    for tag in ["32765", "32767", "32762"] {
+    for tag in ["32765", "32767", "65523"] {
         assert!(
             body.contains(&format!(", {tag}\n")) || body.contains(&format!(", {tag}")),
             "the value gate never compares against tag {tag}; a value carrying \
@@ -531,7 +531,7 @@ fn the_fast_arm_layout_note_is_gated_on_the_pointer_classification_and_shape_bit
         fast.matches("select i1").count() >= 2
             && fast.matches(", 32765").count() >= 2
             && fast.matches(", 32767").count() >= 2
-            && fast.matches(", 32762").count() >= 2
+            && fast.matches(", 65523").count() >= 2
             && fast.matches("icmp uge i64").count() >= 2
             && fast.matches("icmp ule i64").count() >= 2
             && fast.contains("icmp ne i1"),

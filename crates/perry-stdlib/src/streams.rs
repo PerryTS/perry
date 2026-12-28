@@ -699,6 +699,7 @@ pub(crate) unsafe fn alloc_uint8array_from_bytes(bytes: &[u8]) -> u64 {
 }
 
 unsafe fn read_bytes_from_chunk(chunk_bits: u64) -> Option<Vec<u8>> {
+    let chunk_bits = perry_runtime::value::flat_string_bits(chunk_bits);
     let top = chunk_bits >> 48;
     let addr = if top == 0x7FFD || perry_runtime::value::is_heap_string_bits(chunk_bits) {
         (chunk_bits & POINTER_MASK) as usize
@@ -721,6 +722,7 @@ unsafe fn read_bytes_from_chunk(chunk_bits: u64) -> Option<Vec<u8>> {
 }
 
 unsafe fn raw_pointer_addr(bits: u64) -> Option<usize> {
+    let bits = perry_runtime::value::flat_string_bits(bits);
     let top = bits >> 48;
     if top == 0x7FFD || perry_runtime::value::is_heap_string_bits(bits) {
         Some((bits & POINTER_MASK) as usize)

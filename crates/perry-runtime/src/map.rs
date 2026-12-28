@@ -1051,7 +1051,9 @@ pub(crate) fn normalize_zero(key: f64) -> f64 {
     }
     if key == 0.0 {
         0.0
-    } else if key.is_nan() && crate::value::JSValue::from_bits(key.to_bits()).is_number() {
+    } else if !key.is_nan() || crate::value::is_heap_string_bits(key.to_bits()) {
+        key
+    } else if crate::value::JSValue::from_bits(key.to_bits()).is_number() {
         // SameValueZero treats every NaN as the same key (23.1.3.x). The
         // bits-keyed side-table and the bit-equality fast path in `jsvalue_eq`
         // would otherwise bucket distinct NaN payloads separately. Canonicalize
@@ -1059,7 +1061,8 @@ pub(crate) fn normalize_zero(key: f64) -> f64 {
         // values (objects/strings/bigints), whose payloads must be preserved.
         f64::NAN
     } else {
-        key
+        // A stored key is never a growing string.
+        crate::value::flat_string_value(key)
     }
 }
 

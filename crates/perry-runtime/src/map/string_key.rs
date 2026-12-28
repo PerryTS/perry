@@ -92,6 +92,12 @@ impl StrKey {
     pub(super) fn decode(bits: u64) -> Option<Self> {
         match bits >> 48 {
             SSO_UPPER => {
+                if crate::value::is_growing_string_bits(bits) {
+                    let flat = crate::value::JSValue::from_bits(bits).as_string_ptr();
+                    let (ptr, len) =
+                        unsafe { (crate::string::string_data(flat), (*flat).byte_len) };
+                    return Some(StrKey::Heap { ptr, len });
+                }
                 let (len, data) = short_string_parts(bits);
                 Some(StrKey::Short { len, data })
             }
