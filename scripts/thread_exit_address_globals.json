@@ -219,14 +219,6 @@
    "why": "Runtime and stdlib turnloop COMPLETED each initialized0, only fetch_add on completion and load for diagnostic count. Identically named variables elsewhere defeat global lexical counter proof."
   },
   {
-   "file": "crates/perry-runtime/src/wasm_image.rs",
-   "names": [
-    "RANGES"
-   ],
-   "verdict": "process_global_allocation",
-   "why": "OnceLock boxed slice is immutable inventory of static wasm image allocation bounds (wasm_image.rs28), never a thread arena. Existing index records image ranges, not per-object memo."
-  },
-  {
    "file": "crates/perry-runtime/src/webassembly_host.rs",
    "names": [
     "HOST_OPS"

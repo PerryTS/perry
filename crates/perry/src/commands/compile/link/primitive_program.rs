@@ -105,6 +105,7 @@ const PRIMITIVE_ENTRIES: &[&str] = &[
     "js_string_append",
     "js_string_append_chain",
     "js_string_append_known_heap",
+    "js_string_append_short",
     "js_string_b_at0",
     "js_string_b_at1",
     "js_string_b_charAt0",
