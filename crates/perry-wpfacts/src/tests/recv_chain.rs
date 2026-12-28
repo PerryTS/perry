@@ -20,7 +20,6 @@ fn facts_with(src: &str, sabotage: Option<&str>) -> crate::ProgramFacts {
     let h = vec![(path, hir)];
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
     let cfg = FactsConfig {
-        unit_io: true,
         sabotage: sabotage.map(str::to_string),
         ..Default::default()
     };

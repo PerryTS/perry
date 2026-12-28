@@ -51,15 +51,15 @@ impl Model {
                     );
                 }
                 for &t in toks {
-                    if t == TOP || self.is_marker(t) {
+                    if t == TOP {
                         self.add_tok(dst, t);
                         continue;
                     }
                     // The token's own read of `key` (the test's `Load`, on
                     // this token alone): it passes once that read may pass
-                    // `test` (`guard::TRUTHY`: an object, function, marker,
+                    // `test` (`guard::TRUTHY`: an object, function,
                     // ⊤, or any primitive kind but `undefined`/`null`/`false`;
-                    // `IS_FALSE`: the `false` kind, a marker or ⊤; ...).
+                    // `IS_FALSE`: the `false` kind, ⊤; ...).
                     // The read depends on (token, key) alone: one pair per
                     // (token, key) for every test and output
                     // (`Model::ft_reads`); each test adds its own guard,
@@ -108,7 +108,6 @@ impl Model {
                 // "function"; a token whose kind may go either way stays.
                 for &t in toks {
                     let pass = t == TOP
-                        || self.is_marker(t)
                         || if function {
                             !crate::builtins::never_callable(self, t)
                         } else {
@@ -129,7 +128,7 @@ impl Model {
                     self.cur_range = saved;
                 }
                 for &t in toks {
-                    if t == TOP || self.is_marker(t) {
+                    if t == TOP {
                         self.add_tok(dst, t);
                         continue;
                     }
@@ -191,7 +190,7 @@ impl Model {
                     // An array-like keeps its place: the runtime's array arm
                     // iterates it (`js_get_iterator`), and the consumers
                     // that hold it as their record's payload step it there.
-                    if t == TOP || self.is_marker(t) || self.is_array_like(t) {
+                    if t == TOP || self.is_array_like(t) {
                         self.add_tok(dst, t);
                         continue;
                     }
@@ -240,14 +239,12 @@ impl Model {
             Cons::Falsy { dst } => {
                 // ES ToBoolean: every object is truthy, so no object or
                 // function token is the result; ⊤ is, as its falsy
-                // primitives. A marker stands for a caller's value.
+                // primitives.
                 let falsy = guard::prims(guard::FALSY);
                 let mut p = prim & falsy;
                 for &t in toks {
                     if t == TOP {
                         p |= falsy;
-                    } else if self.is_marker(t) {
-                        self.add_tok(dst, t);
                     }
                 }
                 // Rule KEY2c, ECMA-262 7.1.2 ToBoolean: the one falsy String
@@ -256,9 +253,8 @@ impl Model {
                 let str_falsy = p & prim::STR != 0;
                 p &= !prim::STR;
                 if p != 0 {
-                    // The host's falsy Numbers: within its interval unless ⊤
-                    // or a marker adds falsy values of its own.
-                    let own = !toks.iter().any(|&t| t == TOP || self.is_marker(t));
+                    // TOP can add falsy numbers outside the known interval.
+                    let own = !toks.iter().any(|&t| t == TOP);
                     let host = own.then(|| self.rg(n));
                     let saved = std::mem::replace(&mut self.cur_range, host);
                     self.add_prim(dst, p);

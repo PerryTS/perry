@@ -1145,10 +1145,7 @@ pub const TRANSITION_HASH_MUL_SHAPE: u64 = 0x9E3779B97F4A7C15;
 pub const TRANSITION_HASH_MUL_KEY: u64 = 0xC6BC279692B5C323;
 pub const TRANSITION_ENTRY_SIZE: usize = 32;
 
-/// #9287 probe plumbing: the emitted hit path bumps this when compiled with
-/// `PERRY_TRANSITION_IC_PROBE=1`. A broken inline hit falls through to the
-/// miss handler and is CORRECT, only slow -- invisible to any output diff --
-/// so the fails-on-baseline proof asserts this COUNT, not program output.
+/// Exported for native callers that report transition hits via `js_transition_ic_probe_report`.
 #[unsafe(no_mangle)]
 pub static PERRY_TRANSITION_IC_HITS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);

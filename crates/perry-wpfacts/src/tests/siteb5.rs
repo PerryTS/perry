@@ -9,10 +9,7 @@ fn facts_at(path: &str, src: &str) -> crate::ProgramFacts {
     let hir = perry_hir::lower_module(&module, "a", path).expect("lowers");
     let h = vec![(path.to_string(), hir)];
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)
 }
 
@@ -31,10 +28,7 @@ fn whole(mods: &[(&str, String)]) -> crate::ProgramFacts {
             (path, hir)
         })
         .collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     let list: Vec<(String, &Module)> = hirs.iter().map(|(p, m)| (p.clone(), m)).collect();
     crate::compute(&list, &cfg)
 }

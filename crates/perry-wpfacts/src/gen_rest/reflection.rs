@@ -421,14 +421,14 @@ impl<'a> Gen<'a> {
                     self.dynimport_seen.insert((mi, p.clone()));
                 }
                 let imports = self.imports_of(mi as usize);
-                let mut outside = false;
+
                 for p in paths {
                     let loads = imports
                         .iter()
                         .find(|i| &i.source == p && (i.is_dynamic || i.is_dynamic_target))
                         .and_then(|i| i.resolved_path.as_ref())
                         .and_then(|r| self.path_index.get(r).copied());
-                    outside |= loads.is_none();
+
                     // The site loads its target: its body runs.
                     if let Some(t) = loads.filter(|t| self.dynamic_only.contains(t)) {
                         let f = self.init_fn_of[&t];
@@ -474,14 +474,6 @@ impl<'a> Gen<'a> {
                 // (ERR_MODULE_NOT_FOUND; also an invalid options TypeError,
                 // a loader's read or parse error). Per unit a path whose
                 // module is another unit's resolves to that unit's value.
-                if self.m.unit_mode && outside {
-                    crate::family_reach::top_origin(
-                        &mut self.m,
-                        None,
-                        std::panic::Location::caller(),
-                    );
-                    self.m.add_tok(out, TOP);
-                }
                 let spec = self.tmp("dynimport specifier");
                 self.m.edge(a, spec);
                 let hooked = self.m.import_hook_url;

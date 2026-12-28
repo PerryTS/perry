@@ -139,18 +139,12 @@ fn one_record_access(ctx: &FnCtx<'_>, p: &Plan) -> bool {
 /// runtime is then told every key is stored, which is exactly the condition
 /// under which it never publishes a spill word, so no copy is needed.
 fn effective_stored_mask(stored: u32, keys: usize) -> u32 {
-    let off = matches!(
-        std::env::var("PERRY_REGION_SPILL").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    );
+    let off = !perry_hir::fact_flags::switch_on("PERRY_REGION_SPILL");
     if off { (1u32 << keys) - 1 } else { stored }
 }
 
 fn disabled() -> bool {
-    matches!(
-        std::env::var("PERRY_REGIONS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    ) || region_guard::disabled()
+    !perry_hir::fact_flags::switch_on("PERRY_REGIONS") || region_guard::disabled()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
@@ -622,10 +616,7 @@ fn begin_with(
 /// `PERRY_REGION_JOINT=0` (compile time): a body region plans its own
 /// binding alone (A/B).
 fn joint_body_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_REGION_JOINT").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_REGION_JOINT")
 }
 
 /// `extra`: the enclosing loop's invariant receivers (eligible, never written

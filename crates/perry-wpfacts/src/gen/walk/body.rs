@@ -19,7 +19,6 @@ impl<'a> Gen<'a> {
         if fn_ctor {
             self.note_fn_phase(fxi, crate::ctor_phase::analyze_fn(f, self.m.ns_pairs));
         }
-        self.rooted_stores.extend(crate::rooted::stores(&f.body));
         // DECISIONS 225: a body generation walks once it can run.
         if self.defer_walk(fxi, PendingWalk::Fn(mi, fxi, f, class, ctor_of)) {
             return;

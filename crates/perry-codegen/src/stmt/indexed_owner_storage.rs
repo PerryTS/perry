@@ -202,12 +202,7 @@ pub(super) fn proof_reuse() -> bool {
 /// arrays (the lowering before views reached the region).
 pub(super) fn admit_views() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_REGION_VIEWS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_REGION_VIEWS"))
 }
 
 /// An unproven receiver: the cell's header admits an owner of `kind`, or a
