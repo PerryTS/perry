@@ -139,7 +139,8 @@ fn a_binding_has_no_trusted_type() {
         let (ty, date_node) = declared(src, name);
         assert_eq!(ty, expected, "{src}");
         assert!(!date_node, "{src}");
-    }    let own = "for (const x of rows) { const y = [1, 2]; y[0] = x[0]; }";
+    }
+    let own = "for (const x of rows) { const y = [1, 2]; y[0] = x[0]; }";
     let (ty, _) = declared(own, "y");
     assert!(matches!(ty, Type::Array(_)), "{own}: {ty:?}");
 }
