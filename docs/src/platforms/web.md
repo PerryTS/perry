@@ -29,7 +29,7 @@ file. Use one directory for each program. A new build replaces its own files, bu
 HTML or JavaScript that you have changed: choose another directory then.
 
 `node dist/perry-host.js` runs the page in a terminal, with Node 26. A program that uses
-`perry/ui` needs a browser; see [which parts of the UI work](../ui/web-dom.md).
+`perry/ui` needs a browser; see [which parts of the UI work](../internals/web-ui.md).
 `--output-type` for libraries and `--no-link` do not work with pages.
 
 ## perry run web

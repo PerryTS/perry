@@ -1,5 +1,5 @@
-// demonstrates: per-API animation snippets shown in docs/src/ui/animation.md
-// docs: docs/src/ui/animation.md
+// demonstrates: per-API animation snippets shown in docs/src/ui/canvas.md
+// docs: docs/src/ui/canvas.md
 // platforms: macos, linux, windows
 
 import { App, Text, Button, VStack } from "perry/ui"

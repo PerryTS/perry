@@ -1,5 +1,5 @@
 // demonstrates: auto-reactive animateOpacity driven by a State toggle
-// docs: docs/src/ui/animation.md
+// docs: docs/src/ui/canvas.md
 // platforms: macos, linux, windows
 // targets: ios-simulator, tvos-simulator, watchos-simulator, web
 
