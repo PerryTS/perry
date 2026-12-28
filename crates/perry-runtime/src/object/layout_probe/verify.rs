@@ -71,7 +71,7 @@ pub(crate) unsafe fn check(obj: usize, key_bits: u64) {
 }
 
 /// The slow entry's accessor for `key_bits` on the object at `obj`
-/// (found by the layout walk, [`probe_accessor_word`]): the getter
+/// (found by the lookup, [`lookup::find`]): the getter
 /// `[[Get]]` would call, by the complete descriptor walk
 /// (`__lookupGetter__`), must be that accessor's.
 #[cold]

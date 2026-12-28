@@ -442,7 +442,7 @@
       "path": "crates/perry-runtime/src/object/layout_probe.rs",
       "function": "store_grown",
       "body_sha256": "d3d2a42bb98bc3551ca0a826f36a3cbaf55213d1ced036b4a95c92037c620b38",
-      "claim": "Reviewed 2026-12-02 (introduced by f827ae5df9): perry_store_or_put calls store_grown only on write::ADD_GROW, which only probe_add in layout_probe/write.rs returns, after it returned ADD_DECLINED for every key not tagged exactly STRING_TAG; its other arms (1, write::ADD_INTERCEPTED and the [[Set]] fallback) do not call it.",
+      "claim": "Reviewed 2026-12-02 (introduced by f827ae5df9): perry_store_or_put calls store_grown only on write::ADD_GROW, which only probe_add in layout_probe/write.rs returns, after it returned ADD_DECLINED for every key not tagged exactly STRING_TAG; its other arms (1, write::ADD_INTERCEPTED and the [[Set]] fallback) do not call it. Re-audited 2026-12-29: only the accessor lookup changed (its module and a test helper); perry_store_or_put still calls store_grown on write::ADD_GROW alone, and probe_add still returns ADD_DECLINED first for every key that is not a heap string.",
       "rule": "mask-cast",
       "support_files": [
         "crates/perry-runtime/src/object/layout_probe.rs",
@@ -466,6 +466,54 @@
       "claim": "An inline string takes the no-connection answer. An inline string has at most five bytes, and the shortest WebSocket URL (`ws://` and a host) has six, so no URL that could connect is lost.",
       "rule": "heap-tag-only",
       "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/lookup.rs",
+      "function": "of_named",
+      "body_sha256": "e43b6a4a39f4172f1898c9b82e93ec751699184fd1c0be7e13c1e136401383e2",
+      "claim": "Reviewed 2026-12-29: the masked word is read as a StringHeader only when its tag is exactly STRING_TAG. A string in any other form fails that test and the POINTER_TAG test after it and returns None, which says nothing about the key: js_object_get_keyed_slow, the one caller, goes on to the overflow table and the complete keyed read.",
+      "rule": "mask-cast",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/lookup.rs",
+      "function": "of_named",
+      "body_sha256": "e43b6a4a39f4172f1898c9b82e93ec751699184fd1c0be7e13c1e136401383e2",
+      "claim": "Reviewed 2026-12-29: the masked word is read as a StringHeader only when its tag is exactly STRING_TAG. A string in any other form fails that test and the POINTER_TAG test after it and returns None, which says nothing about the key: js_object_get_keyed_slow, the one caller, goes on to the overflow table and the complete keyed read.",
+      "rule": "heap-tag-only",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/lookup.rs",
+      "function": "get",
+      "body_sha256": "346e738eb8353d6b1c1e6c13b3b620668d846142afbc1cbb369c7c26ff1586f0",
+      "claim": "Reviewed 2026-12-29: a Key holds a property atom (STRING_TAG) or a symbol, never a text or an inline string (Key::of_atom, Key::of_value and Key::of_named make no other). The test tells an atom from a symbol, and the header goes only to diag_accessor, which prints in diagnostic mode; the value read does not depend on it.",
+      "rule": "mask-cast",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/lookup.rs",
+      "function": "get",
+      "body_sha256": "346e738eb8353d6b1c1e6c13b3b620668d846142afbc1cbb369c7c26ff1586f0",
+      "claim": "Reviewed 2026-12-29: a Key holds a property atom (STRING_TAG) or a symbol, never a text or an inline string (Key::of_atom, Key::of_value and Key::of_named make no other). The test tells an atom from a symbol, and the header goes only to diag_accessor, which prints in diagnostic mode; the value read does not depend on it.",
+      "rule": "heap-tag-only",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/lookup.rs",
+      "function": "spells_a_private_name",
+      "body_sha256": "5747bd56557133d8e6a6992707a0b199b305772639955a57ae2f691296da75de",
+      "claim": "Reviewed 2026-12-30: a Key holds a property atom (STRING_TAG) or a symbol, never a text or an inline string (Key::of_atom, Key::of_value and Key::of_named make no other). The test tells an atom from a symbol; a symbol does not begin with `#`.",
+      "rule": "mask-cast",
+      "support_files": []
+    },
+    {
+      "path": "crates/perry-runtime/src/object/lookup.rs",
+      "function": "spells_a_private_name",
+      "body_sha256": "5747bd56557133d8e6a6992707a0b199b305772639955a57ae2f691296da75de",
+      "claim": "Reviewed 2026-12-30: a Key holds a property atom (STRING_TAG) or a symbol, never a text or an inline string (Key::of_atom, Key::of_value and Key::of_named make no other). The test tells an atom from a symbol; a symbol does not begin with `#`.",
+      "rule": "heap-tag-only",
+      "support_files": []
     }
   ],
   "support_files": {
@@ -479,7 +527,7 @@
     "crates/perry-runtime/src/object/layout_probe/computed.rs": "6265a19653aa5ddfb299d6fa1d37ecf18c0726c872988706a2aea2d9e8de9a31",
     "crates/perry-runtime/src/object/property_key.rs": "fcd8efb511fc8db7e73d9e6b49c8063726297f660de922497fd2e6ed097a55fd",
     "crates/perry-runtime/src/object/key_add_edge.rs": "bf72ea3ad60f2ea7d4462eea637b847d0ccd4f43311d8a0375a7332e5739cb8a",
-    "crates/perry-runtime/src/object/layout_probe.rs": "a95b6f2737f1338548c0758abbff2feb605f94806ad9ce50cf0ed66667520614",
+    "crates/perry-runtime/src/object/layout_probe.rs": "1cecaa1e0d8088f438dcf0876b726f270b99b6157036082eb3821cc785310152",
     "crates/perry-runtime/src/object/layout_probe/write.rs": "5057ebc271413f8282a785563f93c27e7039dba7747f6a1b4eba7fb3440bd9b4",
     "crates/perry-runtime/src/object/global_this/host_string_intrinsics.rs": "e7549189d1e195b2c79384cf2989232e7684852b9adb3be5d38a015c3f18616b"
   }

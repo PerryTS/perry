@@ -1876,12 +1876,26 @@ use inherited::prototype_of;
 use inherited::realm_default_link;
 use inherited::walks_from;
 
-#[path = "layout_probe/accessor.rs"]
-mod accessor;
+#[path = "lookup.rs"]
+pub(crate) mod lookup;
 #[cfg(test)]
-use accessor::accessor_in;
-use accessor::accessor_slot_bits;
-pub(crate) use accessor::{probe_accessor, probe_accessor_slot, probe_accessor_word};
+use lookup::accessor_in;
+use lookup::accessor_slot_bits;
+
+/// The pair word the lookup finds for `key`, when the first holder has an accessor.
+#[cfg(test)]
+unsafe fn found_pair(obj: *const ObjectHeader, key_bits: u64, hash: u64) -> Option<u64> {
+    match lookup::find(
+        obj,
+        lookup::Key {
+            bits: key_bits,
+            hash,
+        },
+    ) {
+        lookup::Own::Pair(pair) => Some(pair),
+        _ => None,
+    }
+}
 
 /// The value of `obj`'s own PRIVATE entry `key_bits` (a property atom,
 /// `hash` its hash), read by its layout as the probe reads a public key;
