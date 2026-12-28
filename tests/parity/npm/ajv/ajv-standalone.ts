@@ -6,7 +6,7 @@
 //
 // The validator here is committed (vendored); a real project declares the
 // regeneration step under package.json `perry.codegen` and Perry runs it
-// before compiling. See docs/src/getting-started/project-config.md.
+// before compiling. See docs/src/cli/package-json.md.
 import validate from "../../../fixtures/programs/ajv_user_validator.generated.cjs";
 
 const cases: any[] = [
