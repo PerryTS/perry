@@ -1,14 +1,17 @@
 use super::*;
 
 pub(in crate::derive) fn template_facts(
-    m: &mut Model,
+    writes: &crate::owner_writes::OwnerWrites<'_>,
     tm: TmplId,
     global: &Option<String>,
     objproto_hard: &Option<String>,
+    star: Atom,
 ) -> TemplateFacts {
-    // The template's own token and every birth-site token: one layout.
-    m.tok(TokKind::Obj(tm, NO_CTX));
+    let m = writes.model();
+    // The template's own token (`derive` made it) and every birth-site
+    // token: one layout.
     let ts = m.tmpl_toks(tm);
+    m.charge_derive(1 + ts.len());
     let tpl = m.tmpls[tm as usize].clone();
     // Only code that may write a token beyond a builtin contract changes
     // its layout; a contract writes only what it states (Phase B).
@@ -59,7 +62,6 @@ pub(in crate::derive) fn template_facts(
     // (`Template::chain_miss`), or through keys made by [[Set]] (a
     // constructor's `this.k =`). A literal's birth keys are defined
     // (CreateDataProperty): no prototype accessor runs for them.
-    let star = m.atom(crate::STAR_KEY);
     let set_born = match &tpl.kind {
         TmplKind::Lit { .. }
         | TmplKind::Class {
@@ -356,7 +358,7 @@ pub(in crate::derive) fn template_facts(
             } else {
                 0
             };
-            crate::bindings::arr_rep_beside(m, &nodes, ignored)
+            crate::bindings::arr_rep_beside(writes, &nodes, ignored)
                 .map_or(crate::bindings::Rep::Boxed, crate::bindings::Rep::Arr)
         } else {
             crate::bindings::Rep::Boxed

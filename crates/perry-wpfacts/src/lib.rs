@@ -61,6 +61,7 @@ mod method_sites;
 pub mod model;
 mod named_lengths;
 pub mod native_effects;
+mod owner_writes;
 mod provenance;
 pub mod pts;
 mod push_fills;
@@ -1348,10 +1349,12 @@ fn activation_pass<'a>(
     Ok(Some((a, std::mem::take(&mut g.dynimport_seen))))
 }
 
-/// What an analysis its caller stopped returns (`FactsConfig::stop`): no
+/// What an analysis returns that its caller stopped (`FactsConfig::stop`) or
+/// whose budget ended after the solve: no
 /// fact, `Stats::aborted`, and how far it got. The graph is dropped here.
-fn stopped_facts(g: r#gen::Gen, t0: std::time::Instant) -> ProgramFacts {
+fn stopped_facts(g: r#gen::Gen, t0: std::time::Instant, rounds: usize) -> ProgramFacts {
     ProgramFacts {
+        activation_rounds: rounds,
         bound_error: Some(g.m.bound_error("precise solve", t0)),
         stats: Stats {
             modules: g.modules.len(),
@@ -1440,12 +1443,12 @@ fn compute_act<'a>(
         }
         (g, gen_ms, t1, activation, first_solve_ms)
     };
-    // The caller asked to stop: nothing more is computed, so the graph can
-    // go at once.
+    // The caller asked to stop, or the budget ended in a pass after the
+    // solve: nothing more is computed, so the graph can go at once.
     macro_rules! stop_point {
         () => {
-            if g.m.stopped() {
-                return stopped_facts(g, t0);
+            if g.m.derive_over() {
+                return stopped_facts(g, t0, rounds);
             }
         };
     }

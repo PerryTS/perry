@@ -30,6 +30,7 @@ use crate::bindings::{Enc, ModuleBindings, Rep};
 use crate::derive::{SiteFacts, Verdict};
 use crate::r#gen::Gen;
 use crate::model::{NodeId, TOP, TokKind};
+use crate::owner_writes::OwnerWrites;
 
 /// One call site as gen walks it (`Gen::call_sites_at`).
 #[derive(Clone, Debug)]
@@ -200,9 +201,10 @@ pub(crate) fn collect(
     // A node the solve did not create (`NO_NODE`, a unit's missing
     // interface term) is no fact: Boxed.
     let live = |n: NodeId| (n as usize) < m.nodes.len();
+    let w = &OwnerWrites::new(m);
     let rep1 = |n: NodeId| -> Rep {
         if live(n) {
-            crate::bindings::rep_of_node(g, n)
+            crate::bindings::rep_of_node(g, w, n)
         } else {
             Rep::Boxed
         }
@@ -223,6 +225,9 @@ pub(crate) fn collect(
     for (fx, f) in m.funcs.iter().enumerate() {
         if f.func_id == u32::MAX {
             continue;
+        }
+        if m.derive_over() {
+            return;
         }
         let Some(hir) = sig_body(g, f.module, f.func_id) else {
             continue;
@@ -247,7 +252,7 @@ pub(crate) fn collect(
                 .get(&p.id)
                 .copied()
                 .filter(|&n| live(n))
-                .map(|n| crate::bindings::facts_of_binding(g, &binding_nodes, n));
+                .map(|n| crate::bindings::facts_of_binding(g, w, &binding_nodes, n));
             let rep = match &p.default {
                 Some(d) if !is_literal(d) || earlier_nonliteral => {
                     earlier_nonliteral |= !is_literal(d);
@@ -311,7 +316,7 @@ pub(crate) fn collect(
         let this_class = if hir.closure {
             None
         } else {
-            one_class(g, &this_nodes)
+            one_class(g, w, &this_nodes)
         };
         let ret_zero_tol = m.zs_record
             && matches!(ret, Rep::I32)
@@ -346,7 +351,7 @@ pub(crate) fn collect(
             && (key.0 != t.0
                 || recs
                     .iter()
-                    .any(|r| refusal(g, &all, sig, &defaults[t], &r.args).is_some()))
+                    .any(|r| refusal(g, w, &all, sig, &defaults[t], &r.args).is_some()))
         {
             demoted.insert(*t);
         }
@@ -375,7 +380,7 @@ pub(crate) fn collect(
                     let lits = &defaults[&t];
                     let refused = recs
                         .iter()
-                        .find_map(|r| refusal(g, &all, sig, lits, &r.args));
+                        .find_map(|r| refusal(g, w, &all, sig, lits, &r.args));
                     if refused.is_none() {
                         typed.push((key, t));
                     }
@@ -489,6 +494,7 @@ impl<'m> InstsOf<'m> {
 pub(crate) fn call_borders(g: &Gen<'_>, sites: &[SiteFacts]) -> crate::int_webs::Borders {
     let m = &g.m;
     let live = |n: NodeId| (n as usize) < m.nodes.len();
+    let w = &OwnerWrites::new(m);
     let insts_of = InstsOf::new(m);
     let mut ret: std::collections::HashMap<(u32, u32), Option<(i64, i64)>> = Default::default();
     for (fx, f) in m.funcs.iter().enumerate() {
@@ -518,13 +524,13 @@ pub(crate) fn call_borders(g: &Gen<'_>, sites: &[SiteFacts]) -> crate::int_webs:
         }
         if nodes
             .iter()
-            .map(|&n| crate::bindings::rep_of_node(g, n))
+            .map(|&n| crate::bindings::rep_of_node(g, w, n))
             .reduce(Rep::join)
             != Some(Rep::I32)
         {
             continue;
         }
-        let range = crate::bindings::int_range_of_nodes(g, &nodes)
+        let range = crate::bindings::int_range_of_nodes(g, w, &nodes)
             .unwrap_or((i64::from(i32::MIN), i64::from(i32::MAX)));
         ret.insert((f.module, f.func_id), Some(range));
     }
@@ -671,6 +677,7 @@ fn literal_defaults(params: &[perry_hir::Param]) -> Vec<Option<f64>> {
 /// the reason (the `# typed_call` probe's `why`); `None` when every one does.
 fn refusal(
     g: &Gen<'_>,
+    w: &OwnerWrites<'_>,
     all: &dyn Fn(NodeId) -> Vec<NodeId>,
     sig: &Signature,
     lits: &[Option<f64>],
@@ -707,7 +714,7 @@ fn refusal(
                     if (n as usize) >= g.m.nodes.len() {
                         return Some((i, "no-node"));
                     }
-                    let b = crate::bindings::facts_of_node(g, n);
+                    let b = crate::bindings::facts_of_node(g, w, n);
                     let mut prims = b.prims;
                     if let Some(v) = lit.filter(|_| prims & prim::UNDEF != 0) {
                         prims &= !prim::UNDEF;
@@ -760,13 +767,13 @@ fn single_body(g: &Gen<'_>, n: NodeId) -> Option<(u32, u32)> {
 
 /// The one class every node holds when they hold instances of it and
 /// nothing else (E2).
-fn one_class(g: &Gen<'_>, nodes: &[NodeId]) -> Option<u32> {
+fn one_class(g: &Gen<'_>, w: &OwnerWrites<'_>, nodes: &[NodeId]) -> Option<u32> {
     let mut one: Option<u32> = None;
     for &n in nodes {
         if (n as usize) >= g.m.nodes.len() {
             return None;
         }
-        let b = crate::bindings::facts_of_node(g, n);
+        let b = crate::bindings::facts_of_node(g, w, n);
         if b.other || b.prims != 0 || b.class_ids.len() != 1 {
             return None;
         }

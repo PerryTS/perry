@@ -550,7 +550,7 @@ pub struct Template {
     pub has_computed_members: bool,
     /// A program store wrote a named key (not an index) on an instance:
     /// `Model::writers` holds (this template, that key). It revokes the
-    /// metadata contract (`owner_metadata_written`). Set by the solve; a
+    /// metadata contract (`OwnerWrites::written`). Set by the solve; a
     /// template made as a copy of another starts without it.
     pub named_writes: bool,
     /// Synthetic function whose `this` runs the class field initializers.
@@ -1521,6 +1521,10 @@ pub struct Model {
     /// (`Model::phase_work`) beside `work`, so a phase whose cost is in
     /// building the graph stops at the budget too. Not in `Stats::work`.
     pub gen_units: std::cell::Cell<u64>,
+    /// The tokens, nodes and writers the passes after the solve read to
+    /// answer their questions (`Model::charge_derive`): part of the facts
+    /// phase's budget too. Not in `Stats::work`.
+    pub derive_units: std::cell::Cell<u64>,
     /// `gen_units` count toward the budget: a model the compile's pipeline
     /// generated (`generate`); a model a unit test builds by hand measures
     /// the solver's `work` alone. `PERRY_FACTS_SABOTAGE=work` (the old
@@ -2309,7 +2313,7 @@ pub struct Model {
     pub eval_deps: Vec<Vec<u32>>,
     /// The modules each module reaches through `eval_deps`, as a bit set,
     /// computed when an ordered-writer check first asks (`derive`).
-    pub eval_reach: FxHashMap<u32, Vec<u64>>,
+    pub eval_reach: std::cell::RefCell<FxHashMap<u32, Vec<u64>>>,
     pub adds_keys: FxHashMap<TmplId, u32>,
     /// The part of `adds_keys` that came from a named store of a key the
     /// template did not list as a birth key when the store was seen
@@ -4360,6 +4364,13 @@ impl Model {
     /// A Worker of the program may run module `mi` (`worker_side`).
     pub(crate) fn worker_side_module(&self, mi: u32) -> bool {
         self.worker_side.get(mi as usize).copied().unwrap_or(true)
+    }
+
+    /// A pass after the solve read `amount` tokens, nodes or writers.
+    #[inline]
+    pub(crate) fn charge_derive(&self, amount: usize) {
+        self.derive_units
+            .set(self.derive_units.get() + amount as u64);
     }
 
     pub(crate) fn charge_work(&self, amount: u64) {

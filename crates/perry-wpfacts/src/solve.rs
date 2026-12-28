@@ -201,7 +201,7 @@ impl Model {
         self.work_before
             .saturating_add(self.work_total())
             .saturating_add(if self.gen_budget && !self.work_sabotage {
-                self.gen_units.get()
+                self.gen_units.get() + self.derive_units.get()
             } else {
                 0
             })
@@ -228,6 +228,14 @@ impl Model {
                 .steps
                 .store(self.phase_work(), std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    /// A pass after the solve may leave: the caller asked to stop, or the
+    /// phase's budget ended here. What it left undone is never read
+    /// (`compute_act` claims nothing then). A solve that stopped at its limit
+    /// keeps its shapes for the dump.
+    pub(crate) fn derive_over(&self) -> bool {
+        self.stopped() || (!self.aborted && self.work_exceeded())
     }
 
     pub(crate) fn work_exceeded(&self) -> bool {
