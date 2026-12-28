@@ -636,6 +636,9 @@ unsafe fn object_assign_string_source(
 /// Proxy's trap is user code, so the caller roots both across the call.
 pub(crate) unsafe fn own_property_is_enumerable(source: f64, key: f64) -> bool {
     use super::descriptors::OwnProperty;
+    if is_builtin_error_stack(source, key) {
+        return false;
+    }
     match super::descriptors::own_property(source, key) {
         Some(OwnProperty::Data(_, attrs) | OwnProperty::Accessor(_, _, attrs)) => {
             attrs.enumerable()
@@ -653,6 +656,21 @@ pub(crate) unsafe fn own_property_is_enumerable(source: f64, key: f64) -> bool {
         }
         None => false,
     }
+}
+
+/// Is `key` the `stack` of an Error that the program neither stored nor
+/// redefined? It is not enumerable, and its descriptor would format the trace.
+unsafe fn is_builtin_error_stack(source: f64, key: f64) -> bool {
+    use super::exotic_expando::{ExoticKind, exotic_expando_kind_of_value, value_lookup};
+    let Some((addr, kind @ ExoticKind::Error)) = exotic_expando_kind_of_value(source) else {
+        return false;
+    };
+    let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    crate::string::js_string_key_bytes(JSValue::from_bits(key.to_bits()), &mut short)
+        == Some(b"stack".as_slice())
+        && super::get_property_attrs(addr, "stack").is_none()
+        && super::get_accessor_descriptor(addr, "stack").is_none()
+        && value_lookup(kind, addr, "stack").is_none()
 }
 
 /// Copy own enumerable properties via [[OwnPropertyKeys]], [[GetOwnProperty]]

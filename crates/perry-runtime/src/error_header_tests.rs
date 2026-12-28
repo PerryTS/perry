@@ -173,6 +173,18 @@ fn an_errors_keys_are_ordered_and_a_copy_takes_its_symbols() {
             crate::array::js_array_length(symbols as *const crate::array::ArrayHeader),
             1
         );
+
+        // A getter takes the copy through the descriptor of each key.
+        crate::object::descriptor_state::set_accessor_descriptor(
+            addr,
+            "g".to_string(),
+            crate::object::descriptor_state::AccessorDescriptor { get: 0, set: 0 },
+        );
+        crate::object::js_object_literal_spread(
+            crate::value::js_nanbox_pointer(crate::object::js_object_alloc(0, 0) as i64),
+            value,
+        );
+        assert!((*err).stack.is_null(), "a copy does not format the trace");
     }
 }
 
