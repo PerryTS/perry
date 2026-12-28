@@ -729,7 +729,13 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     // take their [[Set]] path before any direct-property fast path.
     if crate::proxy_hooks::proxy_is_proxy(obj) != 0 {
         return crate::typedarray_props::store_keeping_value(value, |value| {
-            crate::proxy_hooks::proxy_set(obj, index, value());
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let proxy = scope.root_nanbox_f64(obj);
+            let key = scope.root_nanbox_f64(index);
+            let stored = crate::proxy_hooks::proxy_set(obj, index, value());
+            if strict != 0 && stored.to_bits() != crate::value::TAG_TRUE {
+                crate::error::throw_refused_write(proxy.get_nanbox_f64(), key.get_nanbox_f64());
+            }
         });
     }
     // A primitive holds no property: its prototype chain is asked for a setter,

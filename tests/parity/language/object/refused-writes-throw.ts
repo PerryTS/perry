@@ -54,3 +54,18 @@ Object.freeze(Declared);
 try { (Declared as any)[have] = 2; } catch (e: any) { console.log(e.constructor.name); }
 console.log((Declared as any)[have]);
 console.log(attempt(() => Object.defineProperty(Declared, "d", { value: 1 })), attempt(() => { (Declared as any).e = 1; }));
+// A Proxy refuses by its target or by its trap.
+const store = (o: any, key: any) => {
+  try {
+    o[key] = 1;
+    return "silent";
+  } catch (e: any) {
+    return e.constructor.name;
+  }
+};
+for (const level of ["freeze", "seal", "preventExtensions"] as const) {
+  const locked: any = Object[level](new Proxy({}, {}));
+  console.log(level, store(locked, fresh), store(locked, "n"), store(locked, 3), fresh in locked);
+}
+const refusing = new Proxy({}, { set: () => false });
+console.log(store(refusing, fresh), store(refusing, "n"), store(refusing, 3), store(new Proxy({}, {}), fresh));
