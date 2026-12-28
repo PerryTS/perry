@@ -1,5 +1,5 @@
 //! Package an ordinary Preview 1 executable, not the legacy web backend's ABI.
-use super::explicit_target::{WebHost, WEB_PAGE_TARGET};
+use super::explicit_target::{WEB_PAGE_TARGET, WebHost};
 use super::{CompileArgs, CompileResult, OutputFormat, ParseCache};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
