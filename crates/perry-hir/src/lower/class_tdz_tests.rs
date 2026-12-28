@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{ImportedClassRead, apply_local, guard_imported, strip_unused_markers};
+use super::{ImportedClassRead, apply_in_cycle, guard_imported, strip_unused_markers};
 use crate::ir::*;
 use crate::tdz_check;
 
@@ -47,7 +47,6 @@ fn straight_line_reads_after_the_declaration_carry_no_check() {
          export {};",
     );
     assert!(has_marker(&module));
-    apply_local(&mut module, false);
     assert!(class_checks(&module).is_empty(), "{module:#?}");
     strip_unused_markers(&mut module);
     assert!(!has_marker(&module));
@@ -62,7 +61,6 @@ fn reads_that_can_run_before_the_declaration_are_checked() {
          class C {}\n\
          export {};",
     );
-    apply_local(&mut module, false);
     // `early`'s body and the top-level read.
     assert_eq!(class_checks(&module), ["C", "C"], "{module:#?}");
     strip_unused_markers(&mut module);
@@ -75,26 +73,46 @@ fn the_class_own_body_reads_its_inner_binding() {
         "class C { static make() { return new C(); } m() { return C; } static s = C.name; }\n\
          export {};",
     );
-    apply_local(&mut module, true);
+    apply_in_cycle(&mut module);
     assert!(class_checks(&module).is_empty(), "{module:#?}");
 }
 
 #[test]
 fn an_exported_function_is_checked_only_in_an_import_cycle() {
     let source = "export function make() { return new C(); }\nexport class C {}";
-    let mut acyclic = lower(source);
-    apply_local(&mut acyclic, false);
+    let acyclic = lower(source);
     assert!(class_checks(&acyclic).is_empty(), "{acyclic:#?}");
     let mut cyclic = lower(source);
-    apply_local(&mut cyclic, true);
+    apply_in_cycle(&mut cyclic);
     assert_eq!(class_checks(&cyclic), ["C"], "{cyclic:#?}");
 }
 
 #[test]
 fn an_earlier_class_body_is_checked() {
-    let mut module = lower("class A { m() { return new B(); } }\nclass B {}\nexport {};");
-    apply_local(&mut module, false);
+    let module = lower("class A { m() { return new B(); } }\nclass B {}\nexport {};");
     assert_eq!(class_checks(&module), ["B"], "{module:#?}");
+}
+
+/// The inliner copies a check with its access. Where the copy runs only after the
+/// declaration, the check goes.
+#[test]
+fn a_copied_check_is_dropped_where_the_class_is_declared() {
+    let mut module = lower(
+        "early();\n\
+         class C {}\n\
+         later();\n\
+         function early() { return new C(); }\n\
+         function later() {}\n\
+         export {};",
+    );
+    let copy = module.functions[0].body.clone();
+    module.functions[1].body = copy.clone();
+    module.init.push(copy[0].clone());
+    super::super::module_tdz::drop_needless_class_checks(&mut module);
+    let checked = |body: &[Stmt]| format!("{body:?}").contains(tdz_check::TDZ_CHECK);
+    assert!(checked(&module.functions[0].body), "{module:#?}");
+    assert!(!checked(&module.functions[1].body), "{module:#?}");
+    assert!(!checked(&module.init[1..]), "{module:#?}");
 }
 
 #[test]
@@ -127,13 +145,12 @@ fn imported_reads_carry_the_binding_read_in_their_own_shape() {
 
 #[test]
 fn a_function_a_static_element_calls_reads_the_outer_binding() {
-    let mut module = lower(
+    let module = lower(
         "function outer() { return typeof C; }\n\
          class C { static inner = typeof C; static a = outer(); static { outer(); } }\n\
          outer();\n\
          export {};",
     );
-    apply_local(&mut module, false);
     // Only `outer`'s read: the static elements themselves read the inner binding.
     assert_eq!(class_checks(&module), ["C"], "{module:#?}");
 }
@@ -158,7 +175,6 @@ fn removing_markers_keeps_each_class_on_its_first_statement() {
         before.iter().all(|s| s.contains("StaticFieldSet")),
         "{before:?}"
     );
-    apply_local(&mut module, false);
     strip_unused_markers(&mut module);
     assert!(!has_marker(&module));
     assert_eq!(first(&module), before);
@@ -189,4 +205,26 @@ fn an_immediately_constructed_class_in_a_function_is_evaluated_each_time() {
     assert!(body.contains("NewDynamic"), "{body}");
     let top = lower("const o = new (class { v = 1; })();");
     assert!(!format!("{:?}", top.init).contains("NewDynamic"));
+}
+
+/// The body of a class sees its inner binding, which is initialized while the
+/// static elements run, and so does a class nested in it at any depth.
+/// A generator that is declared in a class body becomes a function of the module.
+/// It reads the inner binding, as a closure there does, and one outside the body
+/// the outer binding.
+/// Lowering checks what the module alone shows, and a later pass over the module
+/// gives no access a second check.
+#[test]
+fn an_access_is_checked_once() {
+    let mut module = lower(
+        "let first = 1;\n\
+         early({});\n\
+         export function early(v: any) { return [new C(), C.n, v instanceof C, v.x instanceof C, C.n = 1]; }\n\
+         class C { static n = 0; }\n\
+         export {};",
+    );
+    assert_eq!(class_checks(&module), ["C"; 5], "{module:#?}");
+    let lowered = format!("{module:?}");
+    apply_in_cycle(&mut module);
+    assert_eq!(format!("{module:?}"), lowered);
 }

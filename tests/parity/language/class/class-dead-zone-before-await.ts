@@ -1,0 +1,25 @@
+// A class is read before its argument or the assigned value awaits: when the read
+// throws, nothing after it runs.
+let ran = "";
+const step = async (n: number) => { ran += n; return n; };
+const settle = async (f: () => Promise<unknown>): Promise<string> => {
+  ran = "";
+  let out: string;
+  try { out = "value " + String(await f()); } catch (e) { out = String(e); }
+  return `${out} | ran "${ran}"`;
+};
+const forms = { construct, store, call };
+let started = Promise.resolve();
+for (const [label, form] of Object.entries(forms)) {
+  // Each form starts before the classes are declared.
+  const early = settle(form);
+  started = started.then(async () => console.log("early", label, "|", await early));
+}
+class Box { static n = 0; x: number; constructor(x: number) { this.x = x; } static twice(n: number) { return n * 2; } }
+started.then(async () => {
+  for (const [label, form] of Object.entries(forms)) console.log("late", label, "|", await settle(form));
+});
+
+async function construct() { return new Box(await step(1)).x; }
+async function store() { Box.n = await step(3); return Box.n; }
+async function call() { return Box.twice(await step(5)); }

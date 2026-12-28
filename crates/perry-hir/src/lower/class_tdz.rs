@@ -13,7 +13,7 @@
 //! with no such read keeps exactly the HIR it had.
 //!
 //! Which reads carry a check:
-//! - in the defining module ([`apply_local`]), the `module_tdz` reach rule:
+//! - in the defining module ([`apply_local`], [`apply_in_cycle`]), the `module_tdz` reach rule:
 //!   top-level code before the marker, and function and class bodies whose
 //!   reach position is at or before it, except the class's own body. Exported
 //!   functions reach from the start only when the module is in an import cycle.
@@ -30,7 +30,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ir::*;
 use crate::tdz_check;
-use crate::types::{LocalId, Type};
+use crate::types::{FuncId, LocalId, Type};
 use crate::walker::walk_expr_children_mut;
 
 use super::module_tdz::{ModuleTdzFacts, function_positions};
@@ -120,65 +120,120 @@ pub(super) fn shift_decl_stmts(module: &mut Module, at: usize, delta: i64) {
     }
 }
 
-/// Checks the reads in `module` of its own classes that can run before their
-/// declaration. `in_cycle`: an importer of `module` can run before its body.
-pub fn apply_local(module: &mut Module, in_cycle: bool) {
-    if module.is_commonjs_wrap() {
-        return;
+/// The classes of `module` as their declarations stand in its init: what a check
+/// of a read of one needs.
+struct Declared {
+    /// Class -> its marker's init index and id.
+    decl: HashMap<String, (usize, LocalId)>,
+    /// Class -> its marker's init index.
+    positions: HashMap<String, usize>,
+    /// Class -> its start marker's init index.
+    starts: HashMap<String, usize>,
+    /// The init index of the last marker: code that runs after it needs no check.
+    last: usize,
+}
+
+impl Declared {
+    /// `None` when `module` declares no class with a marker.
+    fn of(module: &Module) -> Option<Self> {
+        if module.is_commonjs_wrap() {
+            return None;
+        }
+        let marks = markers(module);
+        let last = marks.iter().map(|(index, ..)| *index).max()?;
+        let mut positions = HashMap::new();
+        let mut decl = HashMap::new();
+        for (index, id, class) in marks {
+            positions.insert(class.clone(), index);
+            decl.insert(class, (index, id));
+        }
+        Some(Declared {
+            decl,
+            positions,
+            starts: starts(module),
+            last,
+        })
     }
-    let marks = markers(module);
-    let Some(last) = marks.iter().map(|(index, ..)| *index).max() else {
+
+    fn reach(&self, module: &Module, in_cycle: bool) -> HashMap<FuncId, usize> {
+        function_positions(
+            module,
+            &ModuleTdzFacts {
+                lexical_ids: &HashSet::new(),
+                class_positions: &self.positions,
+                exports_may_run_early: in_cycle,
+                nested_vars: &[],
+            },
+        )
+    }
+}
+
+/// Checks the reads in `module` of its own classes that can run before their
+/// declaration, as far as the module alone shows. Lowering ends with this, while
+/// each body is where it was written: the inliner copies a check with its access,
+/// and an `await` in the access runs after it.
+pub(crate) fn apply_local(module: &mut Module) {
+    let Some(declared) = Declared::of(module) else {
         return;
     };
-    let positions: HashMap<String, usize> = marks
-        .iter()
-        .map(|(index, _, class)| (class.clone(), *index))
-        .collect();
-    let decl: HashMap<String, (usize, LocalId)> = marks
-        .iter()
-        .map(|(index, id, class)| (class.clone(), (*index, *id)))
-        .collect();
-    let no_lexical = HashSet::new();
-    let reach = function_positions(
-        module,
-        &ModuleTdzFacts {
-            lexical_ids: &no_lexical,
-            class_positions: &positions,
-            exports_may_run_early: in_cycle,
-            nested_vars: &[],
-        },
-    );
-    let own_statements: Vec<(usize, usize, String)> = starts(module)
-        .into_iter()
-        .filter_map(|(class, start)| Some((start, positions.get(&class).copied()?, class)))
-        .collect();
+    let reach = declared.reach(module, false);
     let guard = |threshold: usize, own: Option<String>| Local {
-        decl: &decl,
+        decl: &declared.decl,
         threshold,
         own,
     };
+    let own_statements: Vec<(usize, usize, &String)> = declared
+        .starts
+        .iter()
+        .filter_map(|(class, start)| Some((*start, *declared.positions.get(class)?, class)))
+        .collect();
     for (index, stmt) in module.init.iter_mut().enumerate() {
-        if index >= last {
+        if index >= declared.last {
             break;
         }
         let own = own_statements
             .iter()
             .find(|(start, end, _)| (*start..*end).contains(&index))
-            .map(|(.., class)| class.clone());
+            .map(|(.., class)| (*class).clone());
         rw_stmt(stmt, &guard(index + 1, own));
     }
     for function in &mut module.functions {
         if let Some(&position) = reach.get(&function.id) {
-            if position <= last {
+            if position <= declared.last {
                 rw_function(function, &guard(position, None));
             }
         }
     }
     for class in &mut module.classes {
-        let position = positions.get(&class.name).copied().unwrap_or(0);
-        if position <= last {
+        let position = declared.positions.get(&class.name).copied().unwrap_or(0);
+        if position <= declared.last {
             let own = Some(class.name.clone());
             rw_class(class, &guard(position, own));
+        }
+    }
+}
+
+/// Checks the reads in `module`, which is in an import cycle, that only an
+/// importer can run before the declaration: those of the functions its exports
+/// make reachable earlier than [`apply_local`] knew. Only the whole program shows
+/// the cycle, so this runs after the transforms.
+pub fn apply_in_cycle(module: &mut Module) {
+    let Some(declared) = Declared::of(module) else {
+        return;
+    };
+    let alone = declared.reach(module, false);
+    let reach = declared.reach(module, true);
+    for function in &mut module.functions {
+        let Some(&threshold) = reach.get(&function.id) else {
+            continue;
+        };
+        if alone.get(&function.id).is_none_or(|at| threshold < *at) {
+            let guard = Local {
+                decl: &declared.decl,
+                threshold,
+                own: None,
+            };
+            rw_function(function, &guard);
         }
     }
 }
@@ -595,12 +650,27 @@ fn rw_expr(expr: &mut Expr, g: &dyn Guard) {
     if tdz_check::for_each_check_value_mut(expr, &mut |value| rw_expr(value, g)) {
         return;
     }
+    // An access that has its check already.
+    if let Expr::Sequence(parts) = expr {
+        if let [check, access] = parts.as_mut_slice() {
+            let checked = tdz_check::checked_binding(check);
+            let needed = g.check_for(access);
+            if checked.is_some() && checked == needed.as_ref().and_then(tdz_check::checked_binding)
+            {
+                walk_expr_children_mut(access, &mut |child| rw_expr(child, g));
+                return;
+            }
+        }
+    }
     walk_expr_children_mut(expr, &mut |child| rw_expr(child, g));
     if let Some(check) = g.check_for(expr) {
         // The left operand runs before the class is read.
         if let (Expr::InstanceOf { expr: left, ty, .. }, Some(id)) =
             (&mut *expr, tdz_check::checked_binding(&check))
         {
+            if tdz_check::checked_binding(left) == Some(id) {
+                return;
+            }
             if !is_pure(left) {
                 let value = std::mem::replace(left.as_mut(), Expr::Undefined);
                 **left = tdz_check::check_then(id, ty, value, 0);
