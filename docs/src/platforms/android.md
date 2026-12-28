@@ -94,7 +94,7 @@ For full control, provide custom drawable and theme XML files:
 }
 ```
 
-See [Project Configuration](../getting-started/project-config.md#splash) for the full config reference.
+See [Project Configuration](../cli/package-json.md#splash) for the full config reference.
 
 ## Device Check from Native Libraries
 

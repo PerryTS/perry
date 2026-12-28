@@ -179,6 +179,13 @@ Build output settings.
 | `eval` | string | `"defer"` | `"error"` refuses `eval` and `Function` with a text known only at run time. See [Refusing code run from text](../language/limitations.md#refusing-eval). |
 | `dynamicImport` | string | `"defer"` | `"error"` is `--strict-dynamic-import`. |
 | `strict` | bool | `false` | Turns on both of the above and `--strict-unimplemented`. |
+| `jsx` | string or table | — | How JSX is compiled, see [`jsx`](package-json.md#jsx). |
+| `cacheDir` | string | `node_modules/.cache/perry` | See [Cache directory](cache-dir.md). |
+
+### `[update]`
+
+The update notice of your own app. The fields are in
+[Updates in your apps](../updater/overview.md#settings-of-the-notice).
 
 ### `[macos]`
 
@@ -564,12 +571,13 @@ The global config is managed by `perry setup` commands:
 
 ---
 
-## perry.toml vs package.json
+## perry.toml and package.json
 
-Perry reads configuration from both files. Here's what goes where:
+`perry.toml` describes the app: name, version, icons, platforms, signing. The `perry` object of
+`package.json` says how packages are compiled and what they may do, see the
+[package.json reference](package-json.md). If both have a setting, `perry.toml` wins.
 
-| Setting | File | Section |
-|---------|------|---------|
+---------|------|---------|
 | Compile packages natively | `package.json` | `perry.compilePackages` |
 | Splash screen | `package.json` | `perry.splash` |
 | Project name, version, entry | `perry.toml` | `[project]` |
