@@ -234,3 +234,27 @@ fn a_class_registered_under_another_key_reports_its_binding() {
         });
     }
 }
+
+/// The body of a class sees its inner binding, which is initialized while the
+/// static elements run, and so does a class nested in it at any depth.
+#[test]
+fn a_class_nested_in_a_class_reads_its_inner_binding() {
+    for name in ["class C", "const B = class C"] {
+        for used in ["new C()", "C.n"] {
+            let mut module = lower(&format!(
+                "{name} {{\n\
+                 static n = 1;\n\
+                 static make() {{\n\
+                 class D {{ static go() {{\n\
+                 class E {{ static go() {{ return {used}; }} }}\n\
+                 return E.go(); }} }}\n\
+                 return D.go(); }}\n\
+                 static x = C.make();\n\
+                 }}\n\
+                 export {{}};"
+            ));
+            apply_local(&mut module, false);
+            assert!(class_checks(&module).is_empty(), "{module:#?}");
+        }
+    }
+}
