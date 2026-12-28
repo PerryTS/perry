@@ -304,6 +304,8 @@ each flag once. Membership does not enable Node runtime options in a Perry binar
 A `spawn` listener can resolve a promise before the child delivers output.
 Programs using `node:cluster` link the socket support needed for a worker's
 stdio pipes even when they have no direct import of `node:net`.
+`cluster.disconnect()` calls each worker's `disconnect` method and runs the
+completion callbacks once all workers have disconnected.
 
 On Unix, inheriting a closed descriptor in its own extra stdio slot leaves
 the slot closed. Copying it to a different slot fails with `EBADF`.

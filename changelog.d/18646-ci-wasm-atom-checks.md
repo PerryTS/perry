@@ -4,4 +4,4 @@ Fixed zero-argument method calls on Blob and File from node:buffer. Buffer searc
 
 Fixed array destructuring on the web target and preserved the current class and its captures in methods and static blocks.
 
-Preserved IPv6 zones in DNS lookups, linked worker stdio sockets for cluster imports, and fixed child-process event delivery and Unix descriptor inheritance. Closed spare listener descriptors on worker teardown and distinguished interrupted HTTP/2 streams from completed responses.
+Preserved IPv6 zones in DNS lookups, fixed worker shutdown through `cluster.disconnect()`, linked worker stdio sockets for cluster imports, and fixed child-process event delivery and Unix descriptor inheritance. Closed spare listener descriptors on worker teardown and distinguished interrupted HTTP/2 streams from completed responses.
