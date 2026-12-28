@@ -108,6 +108,12 @@ class V3 extends Local { constructor(o: any) { const fs: any[] = []; fs.push(() 
 T("called from a list", () => { const o: any = {}; return [new V3(o) === o, o.n]; });
 class G1 extends Local { a = { n: 1 }; constructor(n: number) { const f = () => { super({ n, pad: [n, `p${n}`] }); (this as any).b = [n]; }; f(); (this as any).c = `c${n}`; } }
 T("many, while allocating", () => { let sum = 0; for (let i = 0; i < 300; i++) { const made: any = new G1(i); sum += made.n + made.b[0] + made.a.n + made.c.length + made.pad[1].length; } return sum; });
+// `this` is bound before the field initializers run (ECMA-262 13.3.7.1).
+const boom = (): any => { throw new Error("boom"); };
+class I1 extends Plain { x: any = boom(); constructor(out: any) { const f = () => { super(); }; try { f(); } catch (e: any) { out.caught = e.message; } out.own = this.base; const read = () => this.base; out.arrow = read(); try { f(); } catch (e: any) { out.again = e.name; } } }
+class I2 extends Local { x: any = boom(); constructor(o: any, out: any) { const f = () => super(o); const read = () => this === o; try { super(o); } catch (e: any) { out.caught = e.message; } out.arrow = read(); try { f(); } catch (e: any) { out.again = e.name; } } }
+T("throwing field, arrow super", () => { const out: any = {}; new I1(out); return JSON.stringify(out); });
+T("throwing field, own super", () => { const o: any = {}, out: any = {}; return [new I2(o, out) === o, JSON.stringify(out)]; });
 class B1 extends Map<any, any> { constructor(out: any) { const f = () => { super(); }; f(); out.f = f; } }
 T("Map twice", () => { const out: any = {}; new B1(out); try { out.f(); return "no error"; } catch (e: any) { return e.name; } });
 class Y1 extends Local { constructor(o: any) { return (async () => { await 0; super(o); (this as any).late = 1; return this; })() as any; } }

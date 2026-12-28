@@ -63,6 +63,11 @@ pub fn arrow_super_cell_read(cell: LocalId) -> Expr {
     cell_read(cell)
 }
 
+/// Stores the `this` that `super(...)` bound.
+pub fn arrow_super_cell_store(cell: LocalId) -> Expr {
+    cell_store(cell, 0)
+}
+
 /// `params` are the constructor's: `body` starts with a copy of their default
 /// values, and both name the same closures.
 pub(super) fn bind_constructor_arrows(

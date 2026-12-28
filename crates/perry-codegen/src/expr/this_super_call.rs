@@ -261,11 +261,17 @@ pub(crate) fn bind_derived_this_to(ctx: &mut FnCtx<'_>, bound: &str) -> Result<(
 
 fn bind_derived_this(ctx: &mut FnCtx<'_>, bound: Option<&str>) -> Result<()> {
     if ctx.super_called_stack.is_empty() {
-        return bind_from_arrow(ctx, bound);
+        bind_from_arrow(ctx, bound)?;
+    } else {
+        bind_own_this(ctx);
+        if let (Some(bound), Some(slot)) = (bound, ctx.this_stack.last().cloned()) {
+            ctx.block().store(DOUBLE, bound, &slot);
+        }
     }
-    bind_own_this(ctx);
-    if let (Some(bound), Some(slot)) = (bound, ctx.this_stack.last().cloned()) {
-        ctx.block().store(DOUBLE, bound, &slot);
+    // The HIR stores the cell after the whole call, which a throwing field
+    // initializer never reaches; `this` is bound before the initializers run.
+    if let Some(cell) = arrow_super_cell(ctx) {
+        lower_expr(ctx, &perry_hir::arrow_super_cell_store(cell))?;
     }
     Ok(())
 }
