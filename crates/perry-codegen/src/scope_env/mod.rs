@@ -176,6 +176,12 @@ impl ScopeMap {
         self.slots.get(&id).map_or(id, |slot| slot.rep)
     }
 
+    /// `id` and the key of its group: what a set of cell bindings must hold
+    /// for a body that names `id`, since a nested closure captures the key.
+    pub(crate) fn with_capture_key(&self, id: u32) -> [u32; 2] {
+        [id, self.capture_key(id)]
+    }
+
     pub fn is_empty(&self) -> bool {
         self.slots.is_empty()
     }
