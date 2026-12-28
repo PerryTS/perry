@@ -1707,6 +1707,7 @@ mod native_proto_member;
 mod native_push;
 mod native_value_call;
 mod nparg_error_args;
+mod ns_default_name;
 mod ns_inherit;
 mod ns_receiver;
 mod offset_twins;
