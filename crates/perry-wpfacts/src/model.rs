@@ -2798,6 +2798,16 @@ pub struct Model {
     /// (`proto_first_holds`); checked again whenever the worklist empties.
     pub proto_first_reads: Vec<(Tok, Atom, NodeId)>,
     pub proto_first_seen: crate::pts::FxHashSet<(Tok, Atom, NodeId)>,
+    /// Rule R-NULL-END: reads that took no `undefined` because the
+    /// receiver's intrinsic chain defines the key under a lock
+    /// (`builtins::locked_chain_defines`) and the receiver's chain reaches
+    /// it; followed to the end whenever the worklist empties
+    /// (`settle_null_end`).
+    pub null_end_reads: Vec<(Tok, Atom, NodeId)>,
+    pub null_end_seen: crate::pts::FxHashSet<(Tok, Atom, NodeId)>,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=nullend`): a null prototype
+    /// gives such a read no `undefined`, whenever it arrives.
+    pub null_end_sabotage: bool,
     /// Named stores that wrote no own property: the lookup of the key on
     /// the receiver finds a realm accessor (`realm_accessor_sure`), whose
     /// setter runs instead (10.1.9.2 step 7). Checked again whenever the

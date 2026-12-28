@@ -17,6 +17,137 @@ impl Model {
         true
     }
 
+    /// Rule R-NULL-END (ECMA-262 10.1.8.1 OrdinaryGet step 2: a null
+    /// [[GetPrototypeOf]] ends the lookup with undefined; 10.1.2.1
+    /// OrdinarySetPrototypeOf, B.2.2.1.2, 13.2.5.5 `__proto__: null`): a
+    /// locked member of the receiver's intrinsic chain is found only while
+    /// the receiver's chain reaches it. May `t`'s own prototype be null?
+    pub(crate) fn proto_may_be_null(&self, t: Tok) -> bool {
+        self.proto_node.get(&t).is_some_and(|&pn| {
+            let n = &self.nodes[pn as usize];
+            n.dropped() || n.prim & prim::NULL != 0
+        }) || matches!(self.toks[t as usize], TokKind::ModNs(_))
+            || self.tmpl_of(t).is_some_and(|tm| {
+                let tp = &self.tmpls[tm as usize];
+                tp.null_proto
+                    || matches!(tp.kind, TmplKind::BObj { what, .. }
+                        if builtins::born_without_proto(what))
+            })
+    }
+
+    /// A read of `a` on `t` that the locked intrinsic chain answers
+    /// without `undefined` (rule R-NULL-END): filed, and its chain followed
+    /// to the end once the worklist is empty (`settle_null_end`). False when
+    /// the receiver's own prototype may be null already.
+    fn null_end_read(&mut self, t: Tok, a: Atom, dst: NodeId) -> bool {
+        if self.null_end_sabotage {
+            return true;
+        }
+        if self.proto_may_be_null(t) {
+            return false;
+        }
+        if self.null_end_seen.insert((t, a, dst)) {
+            self.null_end_reads.push((t, a, dst));
+        }
+        true
+    }
+
+    /// Rule R-NULL-END: may OrdinaryGet (10.1.8.1) of `a` on `t` end without
+    /// a holder? `t`'s birth chain defines `a` under a lock
+    /// (`builtins::locked_chain_defines`), but every link the chain may pass
+    /// is followed: an object with a sure own `a` ends the lookup there, a
+    /// prototype that may be null ends it with `undefined`, an intrinsic
+    /// prototype a link was born with answers where that link's chain
+    /// defines `a` under a lock, and a Proxy passes it on to its target where
+    /// its forward arm is open (10.5.8 step 6; a trap's result reaches the
+    /// read by itself). ⊤ may be any object. A prototype node still empty is
+    /// a link the solve has not reached: no path yet. Every answer only
+    /// turns from false to true as the solve grows.
+    fn chain_may_miss(&mut self, t: Tok, a: Atom) -> bool {
+        let mut seen: Vec<Tok> = vec![t];
+        let mut work: Vec<Tok> = vec![t];
+        while let Some(o) = work.pop() {
+            if o == TOP {
+                return true;
+            }
+            let links = if let TokKind::Proxy(p) = self.toks[o as usize] {
+                self.proxy_forward(p, "get", None)
+            } else {
+                if o != t && (self.stops_at(o, Key::Named(a)) || self.surely_own_data(o, a)) {
+                    continue;
+                }
+                self.proto_node(o)
+            };
+            if !matches!(self.toks[o as usize], TokKind::Proxy(_)) && self.proto_may_be_null(o) {
+                return true;
+            }
+            for p in self.nodes[links as usize].pts.to_sorted() {
+                if self.collapsed_end(o, p) {
+                    if o == t || builtins::locked_chain_defines(self, o, a) {
+                        continue;
+                    }
+                    if matches!(self.toks[p as usize], TokKind::ObjectProto) {
+                        if self.ends_at_object_proto(o)
+                            && builtins::object_final_read(&self.atoms[a as usize])
+                            && !builtins::object_proto_lacks(&self.atoms[a as usize])
+                        {
+                            continue;
+                        }
+                        return true;
+                    }
+                }
+                if !seen.contains(&p) {
+                    seen.push(p);
+                    work.push(p);
+                }
+            }
+        }
+        false
+    }
+
+    /// Does `ObjectProto` on the chain of link `o` stand for a chain that
+    /// passes `%Object.prototype%`? An ordinary object's or a class
+    /// prototype's does, and an intrinsic prototype's whose [[Prototype]] the
+    /// realm declares; a built-in object the model does not describe may
+    /// have any chain.
+    fn ends_at_object_proto(&self, o: Tok) -> bool {
+        match self.toks[o as usize] {
+            TokKind::Obj(tm, _) => !matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { .. }),
+            TokKind::Proto(_) | TokKind::Func(..) | TokKind::ClassObj(_) => true,
+            TokKind::NativeProto(..) => self.birth_protos.contains_key(&o),
+            _ => false,
+        }
+    }
+
+    /// Once the worklist is empty: the reads rule R-NULL-END filed whose
+    /// chain may now end without the member read `undefined`. True when that
+    /// made new work.
+    pub(crate) fn settle_null_end(&mut self) -> bool {
+        if self.null_end_reads.is_empty() {
+            return false;
+        }
+        let reads = std::mem::take(&mut self.null_end_reads);
+        let mut kept = Vec::with_capacity(reads.len());
+        let mut miss: crate::pts::FxHashMap<(Tok, Atom), bool> = Default::default();
+        for (t, a, dst) in reads {
+            let m = match miss.get(&(t, a)) {
+                Some(&m) => m,
+                None => {
+                    let m = self.chain_may_miss(t, a);
+                    miss.insert((t, a), m);
+                    m
+                }
+            };
+            if m {
+                self.add_prim(dst, prim::UNDEF);
+            } else {
+                kept.push((t, a, dst));
+            }
+        }
+        self.null_end_reads = kept;
+        !self.wl.is_empty()
+    }
+
     /// EvaluateCall's GetV then Call (ECMA-262 13.3.6.1, 7.3.20) of the
     /// method call `call` on object `t` under `key`: it calls what [[Get]]
     /// of the key on `t` reads, with `t` as `this`.
@@ -397,8 +528,20 @@ impl Model {
         // (`builtins::locked_chain_defines`: the locked member can be
         // neither replaced nor deleted) finds that member past every own
         // key; what an own key holds reaches the read through its field.
-        let chain_defined =
-            matches!(key, Key::Named(a) if builtins::locked_chain_defines(self, t, a));
+        // Rule R-NULL-END: only while the receiver's chain reaches it
+        // (`null_end_read` files the read: its chain is followed later).
+        let chain_defined = match key {
+            Key::Named(a) => {
+                !present
+                    && !private
+                    && !realm
+                    && !first
+                    && !ctor_proto
+                    && builtins::locked_chain_defines(self, t, a)
+                    && self.null_end_read(t, a, dst)
+            }
+            Key::Any(_) => false,
+        };
         if !present && !private && !realm && !first && !ctor_proto && !chain_defined {
             self.add_prim(dst, prim::UNDEF);
         }

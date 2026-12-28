@@ -522,7 +522,7 @@ impl Model {
     /// `also`: a second trap whose forward the same rule on the target
     /// stands for; the arm is open with either. Negative control
     /// `PERRY_FACTS_SABOTAGE=px_arm`: the target itself, both arms always.
-    fn proxy_forward(&mut self, p: u32, name: &str, also: Option<&str>) -> NodeId {
+    pub(super) fn proxy_forward(&mut self, p: u32, name: &str, also: Option<&str>) -> NodeId {
         let t = self.proxies[p as usize].target;
         if self.px_arm_sabotage {
             return t;
