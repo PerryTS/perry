@@ -499,7 +499,7 @@ fn generate_single_byte_encodings(out_dir: &str) {
 /// `perry_diagnostics` / `perry_gc_instruments` / `perry_hot_diag` cfgs.
 /// They are OFF in a release or production build and ON when
 /// `PERRY_RUNTIME_INSTRUMENTS=1` (the instrumented prebuilt variant,
-/// `scripts/build_instr_runtime.sh`) or when the build is a debug-profile one
+/// `scripts/build/instr_runtime.sh`) or when the build is a debug-profile one
 /// (`cargo build` / `cargo test`, whose unit tests exercise them).
 ///
 /// An env var rather than a feature: a feature can only be added by Cargo's
@@ -533,7 +533,7 @@ fn emit_instrument_cfgs() -> bool {
     variant
 }
 
-/// The CTEVAL runner's runtime (`scripts/build_cteval_runtime.sh`, archives
+/// The CTEVAL runner's runtime (`scripts/build/cteval_runtime.sh`, archives
 /// `libperry_runtime_cteval.a` / `libperry_stdlib_cteval.a`) compiles under
 /// `cfg(perry_cteval_runner)`: every runtime funnel that enters a callee's
 /// body checks the callee while a candidate init runs (`cteval_callee!`).

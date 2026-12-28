@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Callable
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts/wasi"))
 import wasi_imports_check  # noqa: E402
 import wasi_run  # noqa: E402
 

@@ -134,7 +134,7 @@ impl ContentNames {
 /// or `.str.<N>.handle` for a pool built without a module prefix?
 ///
 /// Kept in step with `REWRITTEN_LOAD_RE`'s `strhandle` alternative in
-/// `scripts/gc_root_dominance_check.py`. Narrow on purpose: `@perry_global_*`
+/// `scripts/gc/gc_root_dominance_check.py`. Narrow on purpose: `@perry_global_*`
 /// is a module-level variable the PROGRAM assigns, so re-reading it could
 /// observe a later assignment instead of the value a call was given. That
 /// population needs rooting, not reloading, and does not match.

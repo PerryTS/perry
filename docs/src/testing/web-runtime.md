@@ -121,15 +121,15 @@ node --test tests/web-runtime/unicode.test.mjs   # installers and behavior, both
 
 ## Performance harness
 
-`scripts/web_runtime_perf.cjs` compiles the same UI programs with `--target web-legacy`
+`scripts/bench/web_runtime_perf.cjs` compiles the same UI programs with `--target web-legacy`
 and `--target web`, serves them from `127.0.0.1` and measures both in
 Chromium and WebKit. It needs the environment above, `python3` and
 `playwright-core` with both browsers. It reports numbers and has no thresholds;
 it is not part of CI.
 
 ```sh
-node scripts/web_runtime_perf.cjs > "$reports/perf.json"            # 3 runs
-node scripts/web_runtime_perf.cjs --runs 10 > "$reports/perf.json"  # less noise
+node scripts/bench/web_runtime_perf.cjs > "$reports/perf.json"            # 3 runs
+node scripts/bench/web_runtime_perf.cjs --runs 10 > "$reports/perf.json"  # less noise
 ```
 
 The programs are `docs/examples/ui/counter.ts`, generated lists of 10, 100 and
@@ -147,5 +147,5 @@ p95 across runs; times are milliseconds.
 | `compileStartAtMs`, `compiledAtMs`, `instantiatedAtMs`, `appRunAtMs` | timestamps since navigation, `--target web` only |
 
 `bytes` sums raw, gzip and br over every emitted file, as
-`scripts/web_runtime_size.py` defines them. A browser without JSPI fails the run.
+`scripts/bench/web_runtime_size.py` defines them. A browser without JSPI fails the run.
 

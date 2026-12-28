@@ -79,12 +79,12 @@ also be unique because CI names its output and result markers by basename.
 Add a relocated `.ts` entry there when it already participates in compile
 smoke; a parity skip does not imply a compile-smoke skip.
 
-`scripts/gc_repsel_matrix.sh` runs every case in a `gc/` or `representation/`
-folder on every collector arm (`scripts/gc_corpus_sources.py` lists them), so
+`scripts/gc/gc_repsel_matrix.sh` runs every case in a `gc/` or `representation/`
+folder on every collector arm (`scripts/gc/gc_corpus_sources.py` lists them), so
 putting a case there is its registration. The GC root-dominance check compiles the
-same folders plus the paths of `scripts/gc_root_dominance_corpus.txt`.
+same folders plus the paths of `scripts/gc/gc_root_dominance_corpus.txt`.
 
-The WASI runner's `gap` suite and `scripts/wasi_ir_check.sh` name a fixed sample
+The WASI runner's `gap` suite and `scripts/wasi/wasi_ir_check.sh` name a fixed sample
 of cases by id.
 
 `expected/` mirrors the test's path and is looked up by it alone.
@@ -99,7 +99,7 @@ against a prebuilt compiler, `--mode auto` with auto-optimize, which is what
 users ship, `--mode web`, which compiles a page directory with `--target web` and runs its
 `perry-host.js` under Node, and `--mode web-legacy`, which compiles with
 `--target web-legacy` and runs the emitted page under Node through
-`scripts/parity_web_host.cjs`.
+`scripts/test/parity_web_host.cjs`.
 
 Each subject carries one snapshot per platform and mode of its cases that do
 not pass. The snapshot is checked in both directions: a new failure is red,
@@ -129,8 +129,8 @@ listed as such, by name; it is never absorbed into a margin on a floor.
 
 ## What a pull request runs
 
-A table, `scripts/test_owners.py`, maps source paths to subjects, in the shape
-of `SOURCE_SUITE_MAP` in `scripts/ci_e2e_scope.py`; the `parity-scoped` job
+A table, `scripts/ci/test_owners.py`, maps source paths to subjects, in the shape
+of `SOURCE_SUITE_MAP` in `scripts/ci/ci_e2e_scope.py`; the `parity-scoped` job
 runs what it selects. Its self-test fails on a row that matches no tracked file
 or names a subject that does not exist. A path no row owns is cross-cutting.
 
@@ -146,8 +146,8 @@ A pull request does not run the other folders. A change that breaks a case
 outside the folders it selects shows in the next sweep (every folder but
 `node-suite/`, fast mode) or nightly (every case, auto mode); when a path turns
 out to reach a subject its row does not name, add the subject to the row.
-Rust suites keep their own selection (`scripts/ci_test_scope.py`,
-`scripts/ci_e2e_scope.py`).
+Rust suites keep their own selection (`scripts/ci/ci_test_scope.py`,
+`scripts/ci/ci_e2e_scope.py`).
 
 ## Transition
 

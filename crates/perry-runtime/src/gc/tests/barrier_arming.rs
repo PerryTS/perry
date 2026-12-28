@@ -1,7 +1,7 @@
 //! #7187 Phase A — lazy write-barrier arming.
 //!
 //! Kept in its own file rather than appended to `barrier.rs`, which is already
-//! at the 2 000-line cap `scripts/check_file_size.sh` enforces.
+//! at the 2 000-line cap `scripts/check/check_file_size.sh` enforces.
 
 use super::super::*;
 use super::barrier::assert_heap_child_marked;

@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 
-spec = importlib.util.spec_from_file_location('common', Path(__file__).resolve().parents[2] / 'scripts/perf_objops_lane.py')
+spec = importlib.util.spec_from_file_location('common', Path(__file__).resolve().parents[2] / 'benchmarks/allocstate/common.py')
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 p = argparse.ArgumentParser()

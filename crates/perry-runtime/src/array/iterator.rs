@@ -936,7 +936,7 @@ fn spread_values_into(
     // Root it FIRST — before anything here allocates — and SHADOW the argument
     // with readers, so the pre-collection address is not nameable below. Every
     // handle is NaN-boxed, so a read-back is `get_nanbox_f64` and this module
-    // stays out of `scripts/raw_handle_debt.py`'s ledger.
+    // stays out of `scripts/check/raw_handle_debt.py`'s ledger.
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_h = scope.root_nanbox_f64(value);
     let value = &value_h;
@@ -1597,7 +1597,7 @@ fn drain_iterator_into(dest: *mut ArrayHeader, iter_f64: f64) -> *mut ArrayHeade
     //
     // Every handle here is NaN-boxed rather than `root_raw_*_ptr`, so reading
     // one back is a `get_nanbox_f64` at the point of use and the module stays
-    // out of `scripts/raw_handle_debt.py`'s ledger.
+    // out of `scripts/check/raw_handle_debt.py`'s ledger.
     let scope = crate::gc::RuntimeHandleScope::new();
 
     // The iterator is rooted FIRST, before anything in this function allocates:

@@ -47,7 +47,7 @@
 //! which is the same rule P1 set for the net layer and P5 kept for the HTTP
 //! one. A consumer that carries handle *ids* through [`Request`] keeps that
 //! property; one that cached a `*mut` here would not, and would be invisible to
-//! `scripts/gc_root_dominance_check.py` (see
+//! `scripts/gc/gc_root_dominance_check.py` (see
 //! `docs/src/internals/gc-rooting-invariant.md`).
 
 mod conn;

@@ -19,7 +19,7 @@ git rev-list --count HEAD..origin/main       # must print 0
 git status --short                          # must print nothing
 
 # Fast policy and script checks.
-python3 scripts/ci_plan.py --self-test
+python3 scripts/ci/ci_plan.py --self-test
 BASE_SHA=origin/main scripts/run_lint_gates.sh
 npm ci --ignore-scripts --no-audit --no-fund
 npm run test:scripts
@@ -32,7 +32,7 @@ cargo test --workspace --exclude perry-ui-ios --exclude perry-ui-tvos \
   --exclude perry-ui-watchos --exclude perry-ui-gtk4 \
   --exclude perry-ui-android --exclude perry-ui-windows
 python3 scripts/parity.py run --mode auto
-./scripts/run_doc_tests.sh
+./scripts/test/run_doc_tests.sh
 ```
 
 Prepare the release candidate. Perry's normal merges already advance the
@@ -62,10 +62,10 @@ than a cleanup owed afterwards (that shape never ran once: see
 [changelog.d/README.md](../../../changelog.d/README.md)):
 
 ```bash
-./scripts/cut_release_notes.sh --fold "v$VERSION" --dry-run   # what would move
-./scripts/cut_release_notes.sh --fold "v$VERSION"             # moves + commits
+./scripts/release/cut_release_notes.sh --fold "v$VERSION" --dry-run   # what would move
+./scripts/release/cut_release_notes.sh --fold "v$VERSION"             # moves + commits
 git push                                                     # on release/v$VERSION
-python3 scripts/check_changelog_archive.py                   # archive is well formed
+python3 scripts/check/check_changelog_archive.py                   # archive is well formed
 ```
 
 Every fragment is archived under the first release that shipped it, so this is
@@ -112,7 +112,7 @@ gh secret set SOCKET_API_TOKEN --repo PerryTS/perry
 ```
 
 Before the first nine-package release, an npm organization owner must confirm
-that every name in `scripts/publish/constants.mts` exists and has this single
+that every name in `scripts/release/publish/constants.mts` exists and has this single
 Trusted Publisher configuration:
 
 - provider: GitHub Actions
@@ -191,7 +191,7 @@ run of **Repeat release jobs without a runner** says which jobs were repeated,
 or why none was. To see the decision for a run without repeating anything:
 
 ```bash
-python3 scripts/release_retry.py --repo PerryTS/perry --run-id <run id>
+python3 scripts/release/release_retry.py --repo PerryTS/perry --run-id <run id>
 ```
 
 To pause before each repeat, set a wait timer on the `release-retry`
@@ -361,7 +361,7 @@ what `npm install @perryts/perry` gives you. The only detector was a user readin
 versions tab.
 
 `npm-publish-freshness.yml` runs daily and calls
-`scripts/check_npm_publish_freshness.py`, which reads the full packument for every
+`scripts/ci/check_npm_publish_freshness.py`, which reads the full packument for every
 package under `npm/` and compares it against `[workspace.package] version`:
 
 | signal | budget | why |
@@ -370,13 +370,13 @@ package under `npm/` and compares it against `[workspace.package] version`:
 | patch distance | 500 | every merge bumps the workspace patch, so this is a commit count in disguise. A backstop for a cadence spike inside an unexpired age budget — not a release-cadence rule. |
 | platform packages match the launcher | none | `npm/perry/package.json.tmpl` pins its optionalDependencies to its own exact version, so a partial publish breaks installs while both halves sit inside their budgets. |
 
-Budgets live in `scripts/npm_publish_freshness.json`. A failing run files one sticky
+Budgets live in `scripts/ci/npm_publish_freshness.json`. A failing run files one sticky
 issue and updates it in place; it closes itself once the registry has caught up.
 
 ```bash
-python3 scripts/check_npm_publish_freshness.py --self-test       # proves it can fail
-python3 scripts/check_npm_publish_freshness.py --check-manifest  # offline
-python3 scripts/check_npm_publish_freshness.py --dry-run         # real registry, no issue writes
+python3 scripts/ci/check_npm_publish_freshness.py --self-test       # proves it can fail
+python3 scripts/ci/check_npm_publish_freshness.py --check-manifest  # offline
+python3 scripts/ci/check_npm_publish_freshness.py --dry-run         # real registry, no issue writes
 ```
 
 An unreachable or unparseable registry is **red, not a skip** — this detector exists

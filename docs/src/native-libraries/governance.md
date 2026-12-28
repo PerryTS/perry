@@ -24,7 +24,7 @@ tests, and the change has a note for users. Until then its removal breaks progra
 ## The crates
 
 The decision for each crate stands in `workspace-architecture.json`, and the names of the packages in
-`crates/perry/well_known_bindings.toml`. `python3 scripts/binding_governance.py --table` makes this
+`crates/perry/well_known_bindings.toml`. `python3 scripts/check/binding_governance.py --table` makes this
 table from both, and CI compares it.
 
 <!-- BEGIN GENERATED BINDING GOVERNANCE -->
@@ -63,10 +63,10 @@ and `perry` itself refuse the table. So nobody can raise the version without loo
 Node.js modules, other names of the same package (`alias-of`) and packages of Perry need no entry.
 
 ```bash
-node scripts/binding_pins.mjs --materialize bcrypt   # get the source, to compare versions
-node scripts/binding_pins.mjs --set bcrypt 6.0.0     # write version, hash and date
-node scripts/binding_pins.mjs --check                # what CI runs
-node scripts/binding_pins.mjs --check --refresh      # also report newer versions
+node scripts/check/binding_pins.mjs --materialize bcrypt   # get the source, to compare versions
+node scripts/check/binding_pins.mjs --set bcrypt 6.0.0     # write version, hash and date
+node scripts/check/binding_pins.mjs --check                # what CI runs
+node scripts/check/binding_pins.mjs --check --refresh      # also report newer versions
 ```
 
 Do not edit the version or the hash by hand.

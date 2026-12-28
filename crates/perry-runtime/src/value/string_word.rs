@@ -1,7 +1,7 @@
 //! The one reader of string values: is this word a string, which form does it
 //! have, where are its bytes, how long is it. Code elsewhere asks here instead
 //! of testing `STRING_TAG` or `SHORT_STRING_TAG`
-//! (`scripts/check_string_tag_tests.py`), so a new form has one place to be
+//! (`scripts/check/check_string_tag_tests.py`), so a new form has one place to be
 //! taught. `JSValue::is_string` and its siblings are these functions.
 //!
 //! Every test is on the top 16 bits, so tests in a row share one shift and

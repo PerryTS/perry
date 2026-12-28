@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fastify-replay: tier-3 fixture that delegates to the existing
-# scripts/run_fastify_tests.sh. That script spins up a Perry-compiled
+# scripts/test/run_fastify_tests.sh. That script spins up a Perry-compiled
 # Fastify server, hits it with curl, and asserts response bodies + status
 # codes. We don't duplicate that logic here — we just translate its
 # pass/fail into the tier-3 fixture contract.
@@ -32,7 +32,7 @@ SUMMARY_FILE="$(pwd)/run_fastify_summary.json"
 set +e
 PERRY_BIN="$PERRY_BIN" \
 PERRY_TEST_SUMMARY_OUT="$SUMMARY_FILE" \
-    "$REPO_ROOT/scripts/run_fastify_tests.sh" > run_fastify.log 2>&1
+    "$REPO_ROOT/scripts/test/run_fastify_tests.sh" > run_fastify.log 2>&1
 rc=$?
 set -e
 

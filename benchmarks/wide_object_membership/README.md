@@ -124,6 +124,6 @@ python3 benchmarks/wide_object_membership/measure.py fixed \
   the already-validated compiler and archives coherent. The focused fixture
   and all runtime tests completed independently.
 - Test-registration and GC runtime-root-holder audits pass.
-- `pre-tag-check.sh --quick` passes every check except the pre-existing public
+- `pre_tag_check.sh --quick` passes every check except the pre-existing public
   benchmark evidence freshness gate. Its registered public source/harness
   inputs are unchanged by this branch, as are all version and release metadata.
