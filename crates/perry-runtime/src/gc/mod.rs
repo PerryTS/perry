@@ -72,6 +72,7 @@ pub use policy::*;
 /// safepoint. See `gc/policy/safepoint.rs`.
 pub(crate) use policy::{external_birth_point, runtime_loop_safepoint};
 pub(crate) use policy::{compiled_allocation_point, foreign_release_point_is_free};
+pub use policy::js_gc_native_entry;
 pub(crate) use policy::{gc_boundary_safepoint_poll, gc_runtime_safepoint_poll};
 #[cfg(test)]
 pub(crate) use policy::{

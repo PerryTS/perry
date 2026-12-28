@@ -181,6 +181,7 @@ use rebaseline::{gc_finish_arena_trigger_collection, gc_finish_malloc_trigger_co
 
 mod safepoint;
 pub use safepoint::js_gc_loop_safepoint;
+pub use safepoint::js_gc_native_entry;
 pub(in crate::gc) use safepoint::{
     GC_MOVING_DEFER_SLACK_BYTES, contract_scan_heal_guard, moving_defer_within_slack,
 };

@@ -581,6 +581,44 @@ fn serve_foreign_at_compiled_allocation() {
     // arming retired the watermark) and retires it when nothing is left.
 }
 
+/// Scan targets, R-RELEASE-ENTRY: the body of [`js_gc_native_entry`], which
+/// compiled code calls directly before it calls a runtime symbol that may
+/// re-enter the program (every native function, method dispatcher,
+/// constructor and call by value is one: `Reenters` in the archive's effects
+/// table). A loop that creates foreign native handles without an inline
+/// allocation and without reaching a microtask boundary owes their releases
+/// to no other point (the births are external births entered from runtime
+/// frames, which run leaf releases only).
+///
+/// Why the point is free: the symbol is called by compiled code alone, so the
+/// frame above holds JS values, which the scan reads, and no runtime borrow,
+/// lock or half-made update; and the compiled caller already assumes that the
+/// call it is about to make runs arbitrary code, so it holds no fact a release
+/// could break. Runtime frames further up called compiled code back and
+/// allow anything it does, except inside a no-collect region or under a root
+/// lock, which [`foreign_release_point_is_free`] reads.
+///
+/// What is owed here was queued by a collection that found the cell dead:
+/// no argument the caller has evaluated for the call can name it. A release
+/// that allocates may collect; the caller's values are in its frame.
+///
+/// The request stays armed (other work may be owed to the precise safepoint):
+/// the next evaluated allocation slow path retires it.
+/// Precise targets: nothing; their compiled poll serves the request.
+#[inline(always)]
+pub(crate) fn compiled_native_entry_point() {
+    if GC_SAFEPOINT_PENDING.with(Cell::get) && crate::pheap::scan::scanning() {
+        serve_foreign_at_compiled_allocation();
+    }
+}
+
+/// See [`compiled_native_entry_point`]. No runtime, stdlib or extension
+/// function calls this symbol: the frame above is compiled code.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_gc_native_entry() {
+    compiled_native_entry_point();
+}
+
 /// Scan targets: the allocation slow path of an external birth (a byte store's
 /// backing, a JSON tape, a native payload's bytes, an addon's external
 /// memory). Such a birth bumps no page-heap window, so no cell slow path

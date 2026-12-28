@@ -146,6 +146,68 @@ fn the_inline_slow_alloc_symbol_runs_owed_foreign_releases_on_scan_targets() {
     assert_eq!(crate::native_handle::deferred_release_count(), 0);
 }
 
+/// R-RELEASE-ENTRY: the symbol compiled code calls before a native call runs
+/// the foreign releases owed before it. Control: the runtime-side way into the
+/// same operation (a native handle born from a runtime frame, the allocation
+/// slow path a runtime function enters) leaves them owed.
+#[test]
+fn the_native_entry_symbol_runs_owed_foreign_releases_on_scan_targets() {
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    let _guard = GcTestIsolationGuard::new();
+    crate::pheap::scan::test_force_scan();
+    owe_one_release(&DROPS);
+    // A second handle is born and dies with the first release owed: the
+    // birth is entered from this (runtime) frame.
+    owe_one_release(&DROPS);
+    test_allocation_slow_path();
+    assert_eq!(
+        DROPS.load(Ordering::SeqCst),
+        0,
+        "a foreign release ran at a birth a runtime function entered"
+    );
+    assert_eq!(crate::native_handle::deferred_release_count(), 2);
+    // Control: with the service removed the entry leaves them owed too.
+    test_sabotage_scan_service(true);
+    js_gc_native_entry();
+    assert_eq!(DROPS.load(Ordering::SeqCst), 0);
+    test_sabotage_scan_service(false);
+    js_gc_native_entry();
+    assert_eq!(
+        DROPS.load(Ordering::SeqCst),
+        2,
+        "js_gc_native_entry did not run the owed foreign releases"
+    );
+    assert_eq!(crate::native_handle::deferred_release_count(), 0);
+}
+
+/// The entry runs nothing inside a no-collect region (compiled code a runtime
+/// function called back from one), and nothing on a precise target.
+#[test]
+fn the_native_entry_symbol_respects_no_collect_regions_and_precise_targets() {
+    static DROPS: AtomicUsize = AtomicUsize::new(0);
+    let _guard = GcTestIsolationGuard::new();
+    owe_one_release(&DROPS);
+    js_gc_native_entry();
+    assert_eq!(
+        DROPS.load(Ordering::SeqCst),
+        0,
+        "the entry ran a release on a precise target"
+    );
+    crate::pheap::scan::test_force_scan();
+    {
+        let _region = GcSuppressScope::new();
+        js_gc_native_entry();
+        assert_eq!(
+            DROPS.load(Ordering::SeqCst),
+            0,
+            "the entry ran a foreign release inside a no-collect region"
+        );
+    }
+    js_gc_native_entry();
+    assert_eq!(DROPS.load(Ordering::SeqCst), 1);
+    assert_eq!(crate::native_handle::deferred_release_count(), 0);
+}
+
 thread_local! {
     /// State a runtime frame holds across an allocation and a release reaches.
     static HELD: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };

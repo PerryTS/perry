@@ -1197,6 +1197,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
         VOID,
         &[],
     );
+    module.declare_function("js_gc_native_entry", VOID, &[]);
     module.declare_function("js_process_remove_listener", DOUBLE, &[I64, I64]);
     module.declare_function("js_process_off", DOUBLE, &[I64, I64]);
     module.declare_function("js_process_remove_all_listeners", DOUBLE, &[I64]);

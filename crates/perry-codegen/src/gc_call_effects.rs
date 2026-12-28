@@ -128,6 +128,11 @@ pub(crate) const OVERRIDES: &[(&str, GcCallEffect, &str)] = &[
     ),
 ];
 
+/// The runtime symbol compiled code calls before a native call that may
+/// re-enter (R-RELEASE-ENTRY, `gc/policy/safepoint.rs`): one load and one
+/// branch inside it when nothing is owed. Compiled code is its only caller.
+pub(crate) const NATIVE_ENTRY: &str = "js_gc_native_entry";
+
 /// The runtime call-effect facts one compilation reads.
 ///
 /// Built once per compilation and carried explicitly (`CompileOptions::
@@ -256,6 +261,19 @@ impl GcEffects {
     /// `invoke`.
     pub(crate) fn runtime_throws(&self, name: &str) -> bool {
         self.rows.get(name).is_none_or(|f| f.throws)
+    }
+
+    /// R-RELEASE-ENTRY: whether compiled code enters native code that may
+    /// run anything when it calls `name`: a symbol of the linked archives
+    /// whose class is `Reenters`. Such a call is where a scan target runs the
+    /// foreign native releases it owes ([`NATIVE_ENTRY`]); the caller holds
+    /// nothing across it that arbitrary code could break. A name no table
+    /// row speaks for (a compiled function, a codegen-defined helper) is not
+    /// one: compiled code has its own entries.
+    pub(crate) fn enters_native(&self, name: &str) -> bool {
+        self.rows
+            .get(name)
+            .is_some_and(|f| f.class == RuntimeClass::Reenters)
     }
 
     /// Classify one direct LLVM callee name, without the leading `@`.

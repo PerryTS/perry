@@ -467,7 +467,9 @@ pub(crate) fn drain_leaf_releases() -> bool {
 /// safepoint), the host's precise safepoint, an explicit `gc()`, and the
 /// allocation slow path compiled code enters itself
 /// (`js_inline_arena_slow_alloc`, whose caller is compiled code by its
-/// symbol). An allocation slow path or an external birth reached from a
+/// symbol), and the entry compiled code calls before a native call that may
+/// re-enter (`js_gc_native_entry`, R-RELEASE-ENTRY: compiled code is its only
+/// caller). An allocation slow path or an external birth reached from a
 /// runtime function is NOT one: it runs leaf releases only.
 pub(crate) fn drain_foreign_releases() -> bool {
     debug_assert!(
