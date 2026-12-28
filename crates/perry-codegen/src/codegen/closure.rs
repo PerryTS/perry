@@ -742,7 +742,7 @@ pub(super) fn compile_closure(
     let mut closure_boxed_vars: HashSet<u32> = closure_relevant_ids
         .iter()
         .filter(|id| module_boxed_vars.contains(id))
-        .copied()
+        .flat_map(|id| cross_module.scope_map.with_capture_key(*id))
         .collect();
     super::arguments::add_arguments_mapped_boxes(params, Some(body), &mut closure_boxed_vars);
     // The region proofs that hold for the whole body: the parameter is never

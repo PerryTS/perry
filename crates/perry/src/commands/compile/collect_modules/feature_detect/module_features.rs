@@ -31,7 +31,9 @@ module_features! {
     has_opaque_imports,
     loads_builtins_by_value,
     may_take_uncaught,
+    constructs_global_webfetch_class,
     names_crypto_library_member,
+    names_global_webfetch_member,
     needs_stdlib,
     needs_wasm_runtime,
     reaches_node_module_by_value,
@@ -123,8 +125,17 @@ impl ModuleFeatures {
                 ctx.needs_stdlib = true;
                 ctx.uses_crypto_builtins = true;
             }
+            // The lowered HIR keeps no trace of what a name is bound to; the
+            // scan of the AST resolved it. The names of a full reach, or of an
+            // escaped global object, can each be a key of it.
+            let reads_fetch_global = ctx.global_object_escapes
+                || ctx.realm_reach.is_full()
+                || super::FETCH_GLOBALS
+                    .iter()
+                    .any(|name| ctx.realm_reach.names.contains(*name));
+            ctx.uses_fetch |= ctx.constructs_global_webfetch_class && reads_fetch_global;
             // The result of a `fetch()` has the fetch types' methods.
-            if ctx.uses_fetch {
+            if ctx.uses_fetch || (ctx.names_global_webfetch_member && reads_fetch_global) {
                 ctx.uses_global_webfetch = true;
                 ctx.needs_stdlib = true;
             }

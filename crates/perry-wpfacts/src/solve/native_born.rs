@@ -295,6 +295,7 @@ impl Model {
                 key, src, region, ..
             } => self.native_value_set(t, key, src, region),
             Cons::Call { call } | Cons::New { call } => self.foreign_call(call, t, None),
+            Cons::NewViewSpecies { call, view } => self.view_species(call, view, t),
             Cons::CallThis { call, this } => self.foreign_call(call, t, Some(this)),
             // `v.m( ... )` / `v[k]( ... )`: [[Get]], then Call( f, v, args ).
             Cons::MCall { key, call } => self.native_value_method(t, key, call),

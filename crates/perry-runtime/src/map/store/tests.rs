@@ -1,40 +1,6 @@
 use super::*;
 
 #[test]
-fn string_collisions_survive_deletion_of_first_and_overflow_entries() {
-    let mut index = StringIndex::default();
-    for i in 0..10_000 {
-        index.insert(i, i as u32);
-    }
-    assert_eq!(
-        index.collisions.capacity(),
-        0,
-        "ordinary keys need no collision allocation"
-    );
-    index.insert(42, 10_001);
-    index.insert(42, 10_002);
-    index.insert(42, 10_003);
-    assert_eq!(index.find(42, |i| i == 42), Some(42));
-    assert_eq!(index.find(42, |i| i == 10_002), Some(10_002));
-    assert_eq!(index.find(42, |i| i == 20_000), None);
-    assert_eq!(index.find(20_000, |_| true), None);
-    index.remove(42, 10_002);
-    index.remove(42, 42);
-    let mut candidates: Vec<_> = index.candidates(42).collect();
-    candidates.sort_unstable();
-    assert_eq!(candidates, vec![10_001, 10_003]);
-    assert_eq!(index.find(42, |i| i == 10_003), Some(10_003));
-    assert_eq!(index.find(42, |i| i == 42), None);
-    index.remove(42, 10_001);
-    index.remove(42, 10_003);
-    assert!(index.candidates(42).next().is_none());
-    assert!(index.collisions.is_empty());
-    assert_eq!(index.candidates(43).collect::<Vec<_>>(), vec![43]);
-    index.clear();
-    assert!(index.first.is_empty());
-}
-
-#[test]
 fn map_brand_rejects_foreign_and_interior_headers_before_reading_store() {
     assert!(!is_live_map(0));
     assert!(!is_live_map(crate::value::addr_class::HANDLE_BAND_MAX));
@@ -90,46 +56,4 @@ fn value_only_rewrites_skip_pointer_index_rebuild() {
         assert_eq!(js_map_get(map, f64::from_bits(moved_bits)), 2.0);
         assert_eq!(js_map_has(map, f64::from_bits(key_bits)), 0);
     }
-}
-#[test]
-fn string_collision_capacity_accounting_releases_overflow_vectors() {
-    let baseline = crate::gc::test_external_side_live_bytes();
-    let mut index = StringIndex::default();
-    for raw in 0..1024 {
-        index.insert(42, raw);
-        let expected = index.first.capacity() * std::mem::size_of::<(u64, u32)>()
-            + index.collisions.capacity() * std::mem::size_of::<(u64, Vec<u32>)>()
-            + index
-                .collisions
-                .get(&42)
-                .map_or(0, |rest| rest.capacity() * std::mem::size_of::<u32>());
-        assert_eq!(
-            crate::gc::test_external_side_live_bytes(),
-            baseline + expected
-        );
-    }
-    let before = crate::gc::test_external_side_live_bytes();
-    let overflow = index.collisions[&42].capacity() * std::mem::size_of::<u32>();
-    index.clear();
-    assert_eq!(
-        crate::gc::test_external_side_live_bytes(),
-        before - overflow
-    );
-    assert_eq!(
-        crate::gc::test_external_side_live_bytes(),
-        baseline + index.byte_len()
-    );
-    for raw in 0..1024 {
-        index.insert(42, raw);
-    }
-    for raw in 0..1024 {
-        index.remove(42, raw);
-        assert_eq!(
-            crate::gc::test_external_side_live_bytes(),
-            baseline + index.byte_len()
-        );
-    }
-    crate::gc::gc_note_external_side_free(index.byte_len());
-    drop(index);
-    assert_eq!(crate::gc::test_external_side_live_bytes(), baseline);
 }

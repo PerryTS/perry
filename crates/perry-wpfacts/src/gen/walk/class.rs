@@ -311,6 +311,7 @@ impl<'a> Gen<'a> {
             proto_checked: self.set_checked,
             proto_of: None,
             in_loop: self.order_ok.then_some(self.loop_depth > 0),
+            run_own: RunOwn::No,
             define_attrs: None,
         });
         id

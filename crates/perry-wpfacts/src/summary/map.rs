@@ -156,6 +156,10 @@ pub fn map_cons(
             this,
         },
         New { call } => New { call: k(call) },
+        NewViewSpecies { call, view } => NewViewSpecies {
+            call: k(call),
+            view,
+        },
         NewProgram { call } => NewProgram { call: k(call) },
         FromArrayLike { dst } => FromArrayLike { dst: n(dst) },
         ReflectNew { call, new_target } => ReflectNew {
@@ -217,7 +221,11 @@ pub fn map_cons(
             d,
             region: n(region),
         },
-        TypeIs { mask, dst } => TypeIs { mask, dst: n(dst) },
+        TypeIs { mask, unknown, dst } => TypeIs {
+            mask,
+            unknown,
+            dst: n(dst),
+        },
         ProtoObjects { dst } => ProtoObjects { dst: n(dst) },
         NotRegExp { dst } => NotRegExp { dst: n(dst) },
         NotBuffer { shared, dst } => NotBuffer {
@@ -281,6 +289,7 @@ pub fn map_cons(
             reason,
             en: if en == NO_NODE { NO_NODE } else { n(en) },
         },
+        NoGetter { key, get } => NoGetter { key, get: n(get) },
         DefineAll {
             o,
             descs,
@@ -992,6 +1001,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | Store { .. }
             | Call { .. }
             | New { .. }
+            | NewViewSpecies { .. }
             | NewProgram { .. }
             | FromArrayLike { .. }
             | ReflectNew { .. }
@@ -1046,6 +1056,7 @@ pub(super) fn gen_kind(c: &Cons) -> bool {
             | OwnProp { .. }
             | Meta { .. }
             | DefineKey { .. }
+            | NoGetter { .. }
             | DefineAll { .. }
             | AddsKeys
             | Implicit { .. }

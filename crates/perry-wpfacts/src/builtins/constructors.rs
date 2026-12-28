@@ -39,6 +39,7 @@ pub(crate) fn new_target_collection_adder(
         src,
         Cons::TypeIs {
             mask: prim::ALL & !(prim::UNDEF | prim::NULL),
+            unknown: true,
             dst: given,
         },
     );

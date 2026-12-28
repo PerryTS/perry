@@ -20,16 +20,27 @@ pub(super) struct BindingOrigin {
 /// True when `module` actually defines `name`, as opposed to importing or
 /// re-exporting it. A definition stops origin resolution.
 pub(super) fn defines_local_binding(module: &Module, name: &str) -> bool {
-    module.functions.iter().any(|f| f.name == name)
-        || module.classes.iter().any(|c| c.name == name)
-        || module.globals.iter().any(|g| g.name == name)
-        || module.enums.iter().any(|e| e.name == name)
-        // Module-scoped `const` / `let` declarations live as direct `Stmt::Let`
-        // entries in `Module::init`, not in `Module::globals`. They are still
-        // real local definitions and must stop a re-export origin walk.
-        || module.init.iter().any(|stmt| {
-            matches!(stmt, Stmt::Let { name: local, .. } if local == name)
-        })
+    local_definitions(module).any(|defined| defined == name)
+}
+
+/// The names `module` defines.
+pub fn local_definitions(module: &Module) -> impl Iterator<Item = &str> {
+    let functions = module.functions.iter().map(|f| f.name.as_str());
+    let classes = module.classes.iter().map(|c| c.name.as_str());
+    let globals = module.globals.iter().map(|g| g.name.as_str());
+    let enums = module.enums.iter().map(|e| e.name.as_str());
+    // Module-scoped `const` / `let` declarations live as direct `Stmt::Let`
+    // entries in `Module::init`, not in `Module::globals`. They are still
+    // real local definitions and must stop a re-export origin walk.
+    let init = module.init.iter().filter_map(|stmt| match stmt {
+        Stmt::Let { name, .. } => Some(name.as_str()),
+        _ => None,
+    });
+    functions
+        .chain(classes)
+        .chain(globals)
+        .chain(enums)
+        .chain(init)
 }
 
 /// True when `module` exports its own binding `name` under that same name.

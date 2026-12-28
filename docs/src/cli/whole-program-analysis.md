@@ -64,6 +64,10 @@ In a container or a CI job with a memory limit, half of **that limit**
 counts, however much memory the computer has: with 4 GB the analysis stops
 at 2 GB. Give the job more memory, or set the limit yourself.
 
+Where less than that is left for generating the code, that is the limit: when
+`PERRY_CODEGEN_MEMORY_MB` sets what the compiler may hold, and on Linux when
+other programs hold most of the memory. The warning then names both causes.
+
 Set another limit in gigabytes with `--facts-memory` or
 `PERRY_FACTS_MAX_MEMORY`; the option takes precedence, and zero means
 unlimited. The budget is a separate limit: `--facts-budget unlimited` does
@@ -78,7 +82,8 @@ The next build of the same source with the same options and limit skips the
 analysis at once and says so. An edit, another option or another limit makes
 Perry try again.
 
-On a terminal, Perry prints a line every minute while the analysis runs.
+On a terminal, Perry prints a line every ten seconds while the analysis runs.
+`PERRY_CODEGEN_PROGRESS=1` prints it elsewhere too.
 
 ## Finding unknown values in the compiler
 

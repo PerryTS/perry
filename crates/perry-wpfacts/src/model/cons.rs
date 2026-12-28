@@ -566,6 +566,15 @@ pub enum Cons {
     CallThis { call: CallId, this: Tok },
     /// The node is a `new` callee.
     New { call: CallId },
+    /// The node holds the species `subarray` constructs its result with
+    /// (ECMA-262 23.2.3.30 steps 14-19, TypedArraySpeciesCreate) for the
+    /// view `view`. An intrinsic typed-array constructor is `new` by
+    /// `call`, whose arguments stand for the view's internal slots: it
+    /// hands them to no program code. Every other value is constructed
+    /// with the list the clause gives, « buffer, beginByteOffset,
+    /// newLength », buffer the view's [[ViewedArrayBuffer]]
+    /// (`Model::view_species`).
+    NewViewSpecies { call: CallId, view: Tok },
     /// The node holds the constructor a built-in makes its result with
     /// (the `this` of `Array.from`/`Array.of`, an array's species): a
     /// program constructor (a class or function of the program's code) is
@@ -764,8 +773,14 @@ pub enum Cons {
     /// flow into `dst`; no object or function token (typeof gives
     /// "object" / "function"), but ⊤ (unknown values, which
     /// may be of that type) pass. A rule of the program text, like
-    /// `NotNullish`.
-    TypeIs { mask: u16, dst: NodeId },
+    /// `NotNullish`. `unknown` false: ⊤ does not pass either, only
+    /// the primitives (`Cons::NoGetter`: the caller gives what an unknown
+    /// value stands for).
+    TypeIs {
+        mask: u16,
+        unknown: bool,
+        dst: NodeId,
+    },
     /// A failed `x instanceof ArrayBuffer` (`shared`: `SharedArrayBuffer`)
     /// of the intrinsic binding: the values but the built-in buffer objects
     /// of that kind flow into `dst`. The compiled program answers the bare
@@ -909,6 +924,14 @@ pub enum Cons {
         reason: u32,
         en: NodeId,
     },
+    /// The node holds the objects an accessor descriptor defines `key` on,
+    /// and `get` holds its [[Get]]. An accessor property whose [[Get]] is
+    /// undefined reads `undefined` (ECMA-262 10.1.8.1 OrdinaryGet step 6):
+    /// where `get` may be `undefined`, so may the property's value, for
+    /// every read of it: by name, as an element, by an algorithm that takes
+    /// all own values. A descriptor that is no accessor literal stores its
+    /// `value`, absent ones included, and needs no such rule.
+    NoGetter { key: Atom, get: NodeId },
     /// `Object.defineProperties(o, map)`: the node holds the maps. A literal
     /// with exactly its birth keys defines each of them by the descriptor
     /// under it (`DefineDesc`); any other map defines its own values
@@ -1963,6 +1986,7 @@ impl Cons {
             Cons::Call { .. } => "call",
             Cons::CallThis { .. } => "callthis",
             Cons::New { .. } => "new",
+            Cons::NewViewSpecies { .. } => "newviewspecies",
             Cons::NewProgram { .. } => "newprogram",
             Cons::FromArrayLike { .. } => "fromarraylike",
             Cons::ReflectNew { .. } => "reflectnew",
@@ -2022,6 +2046,7 @@ impl Cons {
             Cons::Meta { .. } => "meta",
             Cons::AddsKeys => "addskeys",
             Cons::DefineKey { .. } => "definekey",
+            Cons::NoGetter { .. } => "nogetter",
             Cons::DefineAll { .. } => "defineall",
             Cons::DefineDesc { .. } => "definedesc",
             Cons::Implicit { .. } => "implicit",
@@ -2290,6 +2315,7 @@ impl Cons {
             | Cons::Call { .. }
             | Cons::CallThis { .. }
             | Cons::New { .. }
+            | Cons::NewViewSpecies { .. }
             | Cons::NewProgram { .. }
             | Cons::FromArrayLike { .. }
             | Cons::ReflectNew { .. }
@@ -2305,6 +2331,7 @@ impl Cons {
             | Cons::DeleteIdx { .. }
             | Cons::Meta { .. }
             | Cons::DefineKey { .. }
+            | Cons::NoGetter { .. }
             | Cons::DefineAll { .. }
             | Cons::Implicit { .. }
             | Cons::HasInstance { .. }

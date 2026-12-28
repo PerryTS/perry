@@ -134,6 +134,7 @@ pub(crate) fn collect_module_finish(
         let step = growth.step_to(perry_transform::inline::program_growth());
         ctx.view.note_growth_step(step);
         ctx.out.loop_copy_growth = Some(step);
+        perry_hir::lower::module_tdz::drop_needless_class_checks(&mut hir_module);
         // Post-inline HIR cleanups, in ONE call because they share their
         // ordering constraint — `perry_transform::post_inline_cleanups`:
         // static-trip-count for-loop unroll, then redundant property-read

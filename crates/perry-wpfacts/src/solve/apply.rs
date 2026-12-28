@@ -77,6 +77,7 @@ impl Model {
             Cons::Call { .. }
             | Cons::CallThis { .. }
             | Cons::New { .. }
+            | Cons::NewViewSpecies { .. }
             | Cons::NewProgram { .. }
             | Cons::FromArrayLike { .. }
             | Cons::ReflectNew { .. }
@@ -156,6 +157,7 @@ impl Model {
             | Cons::BirthField { .. }
             | Cons::ThisFrom { .. } => self.apply_super_ctor(c, toks),
             Cons::Accessor { .. }
+            | Cons::NoGetter { .. }
             | Cons::CaptureStack { .. }
             | Cons::AnnexBDefine { .. }
             | Cons::AnnexBLookup { .. }

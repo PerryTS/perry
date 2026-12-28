@@ -21,11 +21,11 @@ perry-ffi.workspace = true
 perry-ui = { path = "../perry-ui" }
 perry-audio-miniaudio = { workspace = true }
 # The UI archive bundles the runtime that Android apps link (the standalone
-# runtime archive isn't linked on Android), so it carries the engines that
-# compiled code installs on first use (`js_runtime_install_*`): without them an
-# app using a RegExp / URL / Temporal fails to load ("cannot locate symbol
-# js_regexp_literal").
-perry-runtime = { path = "../perry-runtime", default-features = false, features = ["regex-engine", "temporal", "url-engine"] }
+# runtime archive isn't linked on Android) next to libperry_stdlib.a, which
+# bundles one too. Both have the features of libperry_runtime.a: a function
+# they lack stays undefined, and the app fails to load ("cannot locate symbol";
+# scripts/check_stdlib_runtime_build.sh).
+perry-runtime = { path = "../perry-runtime" }
 # Issue #552: native image processing (sharp). perry-stdlib doesn't cross-compile
 # to Android; perry-ext-sharp is the OpenSSL-free standalone with the same FFI
 # surface (`image` crate + perry-ffi only). Force-linked via `extern crate` in

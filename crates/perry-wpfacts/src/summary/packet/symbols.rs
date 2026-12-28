@@ -70,6 +70,11 @@ impl Model {
                 self.packet_token(this, packet)
             ),
             Cons::New { call } => format!("New call={:?}", call),
+            Cons::NewViewSpecies { call, view } => format!(
+                "NewViewSpecies call={:?} view={:?}",
+                call,
+                self.packet_token(view, packet)
+            ),
             Cons::NewProgram { call } => format!("NewProgram call={:?}", call),
             Cons::FromArrayLike { dst } => format!("FromArrayLike dst={:?}", dst),
             Cons::ReflectNew { call, new_target } => {
@@ -153,7 +158,9 @@ impl Model {
             Cons::SpreadForeign { tm, dst } => {
                 format!("SpreadForeign tm={tm} dst={:?}", dst)
             }
-            Cons::TypeIs { mask, dst } => format!("TypeIs mask={mask:#x} dst={:?}", dst),
+            Cons::TypeIs { mask, unknown, dst } => {
+                format!("TypeIs mask={mask:#x} unknown={unknown} dst={:?}", dst)
+            }
             Cons::ProtoObjects { dst } => format!("ProtoObjects dst={:?}", dst),
             Cons::NotRegExp { dst } => format!("NotRegExp dst={:?}", dst),
             Cons::CallableValues { dst } => format!("CallableValues dst={dst:?}"),
@@ -190,6 +197,11 @@ impl Model {
                 "DeleteKey key={:?} reason={:?}",
                 self.atoms[key as usize].clone(),
                 self.reasons.get(reason as usize)
+            ),
+            Cons::NoGetter { key, get } => format!(
+                "NoGetter key={:?} get={:?}",
+                self.atoms[key as usize].clone(),
+                get
             ),
             Cons::DefineKey {
                 key,

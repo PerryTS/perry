@@ -80,9 +80,6 @@ pub(super) fn lower_class_value_binding(
         // registered: it would leak out of the class body.
         let class_id = ctx.fresh_class(bind_name);
         ctx.register_class(bind_name.to_string(), class_id);
-        // The bind-name local holds ITS OWN class (see
-        // inferred_class_bindings).
-        ctx.inferred_class_bindings.insert(bind_name.to_string());
     }
     // Resolves the inner name inside the body, and guards assignments to it.
     ctx.pending_class_inner_name = own_name;
@@ -90,6 +87,13 @@ pub(super) fn lower_class_value_binding(
     if let Some(display_name) = display_name {
         ctx.class_display_names
             .insert(lowered_class.id, display_name);
+    }
+    // The marker of a class declaration (`class_tdz`): it checks the reads that
+    // name the class, not the binding (`new BindName(..)`). A `var` has no dead
+    // zone.
+    let class_offset = class.span.lo.0;
+    if !is_var {
+        push_class_start(ctx, module, &lowered_class, class_offset);
     }
     // The heritage is evaluated first. A parent that is a runtime value (an
     // unknown class, a lexical value binding) is registered here, where its
@@ -120,11 +124,14 @@ pub(super) fn lower_class_value_binding(
             &lowered_class.static_methods,
         ),
     );
-    push_class_dedup(module, lowered_class);
     // Register the alias so `new X()` -> `new X()` (a no-op lookup that marks
     // the binding as a class).
     ctx.class_expr_aliases
         .insert(bind_name.to_string(), bind_name.to_string());
     emit_class_expression_value_binding(ctx, module, bind_name, mutable, is_var);
+    if !is_var {
+        push_class_binding(ctx, module, &lowered_class, class_offset);
+    }
+    push_class_dedup(module, lowered_class);
     Ok(())
 }

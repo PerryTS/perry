@@ -44,7 +44,7 @@ pub fn take_index_walks(module: &mut Module, proven: &BTreeSet<u32>, check: bool
 
 /// Hand `f` every statement list of `module`, an outer list before those in
 /// it.
-fn each_list(module: &mut Module, f: &mut dyn FnMut(&mut Vec<Stmt>)) {
+pub(crate) fn each_list(module: &mut Module, f: &mut dyn FnMut(&mut Vec<Stmt>)) {
     let mut pick = Lists(f);
     pick.list(&mut module.init);
     for global in &mut module.globals {

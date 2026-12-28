@@ -341,3 +341,47 @@ fn an_unnameable_export_binding_keeps_the_module_conservative() {
 #[cfg(feature = "native-frontend-host")]
 #[path = "native_host_tests.rs"]
 mod native_host_tests;
+
+/// Two importers and two call sites of one import ask the same question of a
+/// star barrel; a name it does not have, and one that another module of the
+/// barrel has, are other questions.
+#[test]
+fn calls_through_a_star_barrel_reach_the_declaring_module() {
+    let a = lower("export function one(f: any) { return 1; }", "a.ts");
+    let b = lower("export function two(f: any) { return String(f); }", "b.ts");
+    let barrel = lower("export * from './a'; export * from './b';", "barrel.ts");
+    let caller = |name: &str| {
+        lower(
+            "import { one, two, three } from './barrel'; \
+             function p() {} function q() {} function r() {} function s() {} \
+             one(p); one(q); two(r); three(s);",
+            name,
+        )
+    };
+    let (entry, other) = (caller("entry.ts"), caller("other.ts"));
+    let need = run_links(
+        &[
+            ("entry.ts", &entry),
+            ("other.ts", &other),
+            ("barrel.ts", &barrel),
+            ("a.ts", &a),
+            ("b.ts", &b),
+        ],
+        &[
+            ("entry.ts", "./barrel", "barrel.ts"),
+            ("other.ts", "./barrel", "barrel.ts"),
+            ("barrel.ts", "./a", "a.ts"),
+            ("barrel.ts", "./b", "b.ts"),
+        ],
+    );
+    for (mi, module) in [&entry, &other].into_iter().enumerate() {
+        let reasons = |name: &str| {
+            let e = need.entity(Ent::Func(mi, fid(module, name)));
+            need.reasons(e.expect("entity"))
+        };
+        assert!(reasons("p").is_empty(), "{:?}", reasons("p"));
+        assert!(reasons("q").is_empty(), "{:?}", reasons("q"));
+        assert!(reasons("r").contains(&Reason::ToStringBuiltin.name()));
+        assert_eq!(reasons("s"), [Reason::IndirectCallArg.name()]);
+    }
+}

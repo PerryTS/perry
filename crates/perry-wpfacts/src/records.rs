@@ -315,7 +315,9 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         }
         // Stores into the record or its layout.
         Cons::Store { key: k, .. } => Reject(R2Write(key(k))),
-        Cons::DeleteKey { key: a, .. } | Cons::DefineKey { key: a, .. } => {
+        Cons::DeleteKey { key: a, .. }
+        | Cons::DefineKey { key: a, .. }
+        | Cons::NoGetter { key: a, .. } => {
             Reject(R2Write(m.atoms[*a as usize].clone()))
         }
         Cons::DefineAll { .. }
@@ -357,7 +359,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::RegExpPattern { .. }
         | Cons::ViewedBuffer { .. } => Reject(R5Escape(c.kind_name().into())),
         // Prototype and construction.
-        Cons::ProtoKey { .. } | Cons::Chain { .. } | Cons::EnumChain { .. } | Cons::ForInAcc { .. } | Cons::DescriptorKey { .. } | Cons::ForInMeet { .. } | Cons::ProtoFrom { .. } | Cons::ProtoGiven { .. } | Cons::ProtoObjects { .. } | Cons::ProtoOf { .. } | Cons::ProtoMethods { .. } | Cons::ProtoValues { .. } | Cons::ProtoClosure { .. } | Cons::CreateProto { .. } | Cons::ParentGiven { .. } | Cons::ChainUnion { .. } | Cons::Super { .. } | Cons::SuperFrom { .. } | Cons::ReflectRecv { .. } | Cons::SuperCtor { .. } | Cons::SuperCtorParent { .. } | Cons::NativeParent { .. } | Cons::PlainKey { .. } | Cons::StoreTopProto { .. } | Cons::ChainSet { .. } | Cons::ChainRecv { .. } | Cons::FwdLoad { .. } | Cons::FwdStore { .. } | Cons::DefineOwn { .. } | Cons::HolderStep { .. } | Cons::VisitHolders { .. } | Cons::VisitStop { .. } | Cons::HasInstance { .. } | Cons::New { .. } | Cons::NewNamed { .. } | Cons::NewProgram { .. } | Cons::NewTargetHard { .. } | Cons::ReflectNew { .. } | Cons::ReflectNewTarget { .. } | Cons::ThisFrom { .. } | Cons::ThisTo { .. } | Cons::ThisInst { .. } | Cons::BuiltinCallee | Cons::ProxyCallee { .. } => Reject(R5Proto(c.kind_name().into())),
+        Cons::ProtoKey { .. } | Cons::Chain { .. } | Cons::EnumChain { .. } | Cons::ForInAcc { .. } | Cons::DescriptorKey { .. } | Cons::ForInMeet { .. } | Cons::ProtoFrom { .. } | Cons::ProtoGiven { .. } | Cons::ProtoObjects { .. } | Cons::ProtoOf { .. } | Cons::ProtoMethods { .. } | Cons::ProtoValues { .. } | Cons::ProtoClosure { .. } | Cons::CreateProto { .. } | Cons::ParentGiven { .. } | Cons::ChainUnion { .. } | Cons::Super { .. } | Cons::SuperFrom { .. } | Cons::ReflectRecv { .. } | Cons::SuperCtor { .. } | Cons::SuperCtorParent { .. } | Cons::NativeParent { .. } | Cons::PlainKey { .. } | Cons::StoreTopProto { .. } | Cons::ChainSet { .. } | Cons::ChainRecv { .. } | Cons::FwdLoad { .. } | Cons::FwdStore { .. } | Cons::DefineOwn { .. } | Cons::HolderStep { .. } | Cons::VisitHolders { .. } | Cons::VisitStop { .. } | Cons::HasInstance { .. } | Cons::New { .. } | Cons::NewViewSpecies { .. } | Cons::NewNamed { .. } | Cons::NewProgram { .. } | Cons::NewTargetHard { .. } | Cons::ReflectNew { .. } | Cons::ReflectNewTarget { .. } | Cons::ThisFrom { .. } | Cons::ThisTo { .. } | Cons::ThisInst { .. } | Cons::BuiltinCallee | Cons::ProxyCallee { .. } => Reject(R5Proto(c.kind_name().into())),
         Cons::NativeThis { .. } => Reject(R5Native {
             site: "native".into(),
             slot: "this".into(),
@@ -939,6 +941,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                         mcall_recv.entry(*call).or_insert(n as NodeId);
                     }
                     Cons::New { call }
+                    | Cons::NewViewSpecies { call, .. }
                     | Cons::NewNamed { call, .. }
                     | Cons::NewProgram { call }
                     | Cons::ReflectNew { call, .. } => {
@@ -1930,6 +1933,7 @@ impl<'a, 'g> Scan<'a, 'g> {
                 Cons::Store { .. }
                 | Cons::DeleteKey { .. }
                 | Cons::DefineKey { .. }
+                | Cons::NoGetter { .. }
                 | Cons::DefineAll { .. }
                 | Cons::DefineDesc { .. }
                 | Cons::AddsKeys

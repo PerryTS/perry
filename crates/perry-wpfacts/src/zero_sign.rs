@@ -277,6 +277,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::AddsKeys
         | Cons::Call { .. }
         | Cons::New { .. }
+        | Cons::NewViewSpecies { .. }
         | Cons::NewProgram { .. }
         | Cons::ReflectNew { .. }
         | Cons::ReflectNewTarget { .. }
@@ -287,6 +288,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons, ruled: &mut Ruled) -> Use {
         | Cons::ThisTo { .. }
         | Cons::DeleteKey { .. }
         | Cons::DefineKey { .. }
+        | Cons::NoGetter { .. }
         | Cons::DefineAll { .. }
         | Cons::DefineDesc { .. }
         | Cons::CreateProto { .. }

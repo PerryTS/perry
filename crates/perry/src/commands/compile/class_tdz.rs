@@ -216,7 +216,9 @@ fn link(
             if let Some(reads) = own_reads.get(path) {
                 class_tdz::guard_own_classes(module, reads);
             }
-            class_tdz::apply_local(module, cyclic);
+            if cyclic {
+                class_tdz::apply_in_cycle(module);
+            }
             class_tdz::strip_unused_markers(module);
         }
     }

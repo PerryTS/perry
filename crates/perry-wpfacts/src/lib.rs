@@ -667,6 +667,14 @@ fn generate<'a>(
             }
         }
     }
+    g.m.run_own_sabotage = match cfg.sabotage.as_deref() {
+        Some("runown-once") => crate::model::RunOwnSabotage::Once,
+        Some("runown-first") => crate::model::RunOwnSabotage::First,
+        Some("runown-written") => crate::model::RunOwnSabotage::Written,
+        Some("runown-record") => crate::model::RunOwnSabotage::Record,
+        Some("runown-other") => crate::model::RunOwnSabotage::Other,
+        _ => crate::model::RunOwnSabotage::None,
+    };
     g.m.range_sabotage = cfg.sabotage.as_deref() == Some("range");
     g.m.rerun_sabotage = cfg.sabotage.as_deref() == Some("rerunlists");
     g.m.guard_once_sabotage = match cfg.sabotage.as_deref() {
@@ -758,6 +766,7 @@ fn generate<'a>(
     g.m.del_definite_sabotage = cfg.sabotage.as_deref() == Some("delkeydefinite");
     g.m.numkey_wrong = cfg.sabotage.as_deref() == Some("numkey-wrong");
     g.m.mapkeys_sabotage = cfg.sabotage.as_deref() == Some("mapkeys");
+    g.m.nogetter_sabotage = cfg.sabotage.as_deref() == Some("nogetter");
     g.m.store_relay_sabotage = match cfg.sabotage.as_deref() {
         Some("storerelay") => 1,
         Some("storerelay-nogrow") => 2,
@@ -863,6 +872,7 @@ fn generate<'a>(
     g.m.ta_slice_off = !ta_slice::enabled();
     g.m.ta_proto_sabotage = cfg.sabotage.as_deref() == Some("taproto");
     g.m.ta_slice_sabotage = cfg.sabotage.as_deref() == Some("sliceowner");
+    g.m.view_species_sabotage = cfg.sabotage.as_deref() == Some("viewspecies");
     g.m.ta_from_sabotage = cfg.sabotage.as_deref() == Some("tafrom");
     g.m.bytes_operand_off = !perry_hir::fact_flags::switch_on("PERRY_FACTS_BYTES_OPERAND");
     g.m.bytes_operand_sabotage = cfg.sabotage.as_deref() == Some("bytesoperand");

@@ -24,6 +24,7 @@ mod own_store;
 mod owner_cv;
 mod param_key;
 pub(crate) mod ret_param;
+pub(crate) mod run_own;
 pub(crate) mod settled;
 pub(crate) mod trip_bound;
 pub(crate) use own_guard::Region;
@@ -586,6 +587,10 @@ pub struct Gen<'a> {
     /// `Model::once_fns`, every at-most-once body (rule ONCE) to
     /// `FuncInfo::at_most_once`.
     pub(crate) once_ids: Vec<FxHashMap<u32, once::Once>>,
+    /// R-RUN-OWN: per module, its run-own locals (`run_own`), and the
+    /// bodies whose stores may use them.
+    pub(crate) run_own: Vec<run_own::RunOwnLocals>,
+    pub(crate) run_own_fns: crate::pts::FxHashSet<FnIdx>,
     /// Rule R-EXPORTS-KEY: per module, the reads tied to one `require_x()`
     /// (`exports_key::module_exports`), emitted as `Cons::ExportsLoad`.
     pub(crate) exports_keys: Vec<exports_key::ModuleExports>,
@@ -1078,6 +1083,8 @@ impl<'a> Gen<'a> {
             roots: Vec::new(),
             init_fn_of: FxHashMap::default(),
             once_ids: Vec::new(),
+            run_own: Vec::new(),
+            run_own_fns: Default::default(),
             exports_keys: Vec::new(),
             exportskey_sabotage: false,
             sitew_sabotage: false,
@@ -1443,6 +1450,9 @@ impl<'a> Gen<'a> {
         if let (true, Some(once::Once::Ordered { reload })) = (is_closure, once) {
             let f = self.m.funcs.len() as FnIdx;
             self.m.once_fns.insert(f, (mi, reload));
+            if self.run_own.get(mi as usize).is_some_and(|o| o.is_body(id)) {
+                self.run_own_fns.insert(f);
+            }
         }
         let at_most_once = once.and_then(once::Once::at_most_once);
         let fx = self.m.funcs.len() as FnIdx;

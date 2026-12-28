@@ -179,6 +179,7 @@ impl<'a> Gen<'a> {
                     format!(".{property}="),
                     owner,
                     None,
+                    self.run_own(fx, object),
                 );
                 v
             }
@@ -229,6 +230,7 @@ impl<'a> Gen<'a> {
                     format!(".{property}++"),
                     owner,
                     None,
+                    self.run_own(fx, object),
                 );
                 nv2
             }

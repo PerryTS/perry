@@ -40,6 +40,9 @@ pub(crate) unsafe fn call_replacer(
     value_f64: f64,
     holder_f64: f64,
 ) -> f64 {
+    // The function can answer with another value: the verdict of the lookup that
+    // came before it has no walk to go to.
+    TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
     let result = crate::closure::js_closure_call2(
         replacer,
         crate::closure::JsThis::from_f64(holder_f64),
@@ -123,73 +126,59 @@ unsafe fn apply_to_json(value: f64) -> f64 {
 ///
 /// Without a replacer, the writers of a view's bytes know its inherited
 /// `toJSON`, so a view is asked only when it has properties of its own.
+#[inline(always)]
 unsafe fn apply_to_json_lookup(value: f64, has_replacer: bool) -> ToJson<f64> {
+    let bits = value.to_bits();
+    // Step 2 is for an object or a BigInt.
+    if !crate::value::is_reference_bits(bits) && bits & 0xFFFF_0000_0000_0000 != BIGINT_TAG {
+        return ToJson::Absent(value);
+    }
+    reference_or_bigint_to_json(value, has_replacer)
+}
+
+unsafe fn reference_or_bigint_to_json(value: f64, has_replacer: bool) -> ToJson<f64> {
     if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
         return super::stringify_proxy::to_json(value);
     }
-    let bits = value.to_bits();
-    // A BigInt is a primitive, not a POINTER_TAG value — `extract_pointer`
-    // below never matches it, so without this check `BigInt.prototype.toJSON`
-    // is silently skipped for a top-level/replacer-walked BigInt (test262
-    // JSON/stringify/value-bigint-order). Mirror the no-replacer path's
-    // `serialize_bigint`, which already applies this.
-    if (bits & 0xFFFF_0000_0000_0000) == BIGINT_TAG {
-        if let Some(converted) = super::stringify::bigint_apply_to_json(value) {
-            return ToJson::Called(converted);
-        }
-        return ToJson::Absent(value);
-    }
-    if let Some(ptr) = extract_pointer(bits) {
-        // A small-handle-band id (revocable-Proxy id, fetch/zlib/stream
-        // handle) is never a dereferenceable heap pointer.
-        if crate::value::addr_class::is_handle_band(ptr as usize) {
-            return ToJson::Absent(value);
-        }
-        // #5989: a mis-aligned or out-of-range pointer is a corrupted value, not
-        // a real GC object; `gc_obj_type` below would deref its `GcHeader` and
-        // SIGBUS. Guard by magnitude + 8-byte alignment (mirrors
-        // `is_object_pointer`'s pre-load sanity) — skip the toJSON probe.
-        if !ptr_derefable(ptr as usize) {
-            return ToJson::Absent(value);
-        }
+    let Some(ptr) = extract_pointer(value.to_bits()) else {
+        // `BigInt.prototype.toJSON` applies to a top-level or replacer-walked
+        // BigInt too (test262 JSON/stringify/value-bigint-order), as in the
+        // no-replacer path's `serialize_bigint`.
+        return match super::stringify::bigint_apply_to_json(value) {
+            Some(converted) => ToJson::Called(converted),
+            None => ToJson::Absent(value),
+        };
+    };
+    // The kind is 0 for a native id and for a word that is no heap address
+    // (#5989). Buffers and typed arrays have kinds of their own.
+    match gc_obj_type(ptr) {
         // An array can carry an own `toJSON` expando too (test262
-        // JSON/stringify/value-tojson-result) — checked via the array-named-
-        // property side table, not `object_get_to_json` (arrays have no
-        // `keys_array`). Buffers and typed arrays carry their own GC types
-        // and are excluded too (see `stringify_value`'s matching guards).
-        if crate::gc_type_is_array!(gc_obj_type(ptr))
-            && !crate::buffer::is_registered_buffer(ptr as usize)
-            && crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize).is_none()
-        {
-            return match super::stringify::array_get_to_json(ptr as *const crate::ArrayHeader) {
+        // JSON/stringify/value-tojson-result), checked via the array-named-
+        // property side table: arrays have no `keys_array`.
+        crate::gc_array_type_pat!() => {
+            match super::stringify::array_get_to_json(ptr as *const crate::ArrayHeader) {
                 ToJson::Called(to_json_val) => ToJson::Called(to_json_val),
                 ToJson::Absent(live) => {
                     ToJson::Absent(f64::from_bits(make_pointer_bits(live as *const u8)))
                 }
-            };
+            }
         }
-        if is_buffer_family(ptr)
-            && (has_replacer || super::stringify_proxy::view_has_own_names(ptr))
+        crate::gc_object_type_pat!() => match object_get_to_json(ptr) {
+            ToJson::Called(to_json_val) => ToJson::Called(to_json_val),
+            ToJson::Absent(live) => ToJson::Absent(f64::from_bits(make_pointer_bits(live))),
+        },
+        // A cell that keeps its properties in a bag: the verdict is handed to
+        // its own walk, as a proxy's is.
+        kind if super::stringify_proxy::keeps_properties_in_bag(kind) => {
+            super::stringify_proxy::bagged_to_json(value, ptr)
+        }
+        _ if is_buffer_family(ptr)
+            && (has_replacer || super::stringify_proxy::view_has_own_names(ptr)) =>
         {
-            return match super::stringify::call_to_json(value) {
-                ToJson::Called(to_json_val) => ToJson::Called(to_json_val),
-                ToJson::Absent(live) => ToJson::Absent(f64::from_bits(make_pointer_bits(live))),
-            };
+            super::stringify_proxy::to_json(value)
         }
-        // Plain JS objects and Error cells carry a `toJSON` worth probing
-        // (an Error's resolves through [[Get]]); buffers and other native
-        // layouts don't, and probing them would walk an unrelated layout.
-        if (crate::gc_type_is_object!(gc_obj_type(ptr))
-            || gc_obj_type(ptr) == crate::gc::GC_TYPE_ERROR)
-            && !crate::buffer::is_registered_buffer(ptr as usize)
-        {
-            return match object_get_to_json(ptr) {
-                ToJson::Called(to_json_val) => ToJson::Called(to_json_val),
-                ToJson::Absent(live) => ToJson::Absent(f64::from_bits(make_pointer_bits(live))),
-            };
-        }
+        _ => ToJson::Absent(value),
     }
-    ToJson::Absent(value)
 }
 
 /// Write a non-pointer (or fully-resolved) JSON scalar. Returns `true` when the
@@ -377,11 +366,11 @@ pub(super) unsafe fn dispatch_pointer_with_replacer(
                 buf.push_str("null");
             }
         }
-        crate::gc::GC_TYPE_ERROR => {
+        kind if super::stringify_proxy::keeps_properties_in_bag(kind) => {
             // An Error is an ordinary object to JSON (#928: `{}` only when it
             // has no own enumerable property); its members are read through
             // internal operations, with the replacer applied to each.
-            super::stringify_proxy::stringify_error(
+            super::stringify_proxy::stringify_bagged(
                 replaced,
                 buf,
                 indent,
@@ -389,12 +378,6 @@ pub(super) unsafe fn dispatch_pointer_with_replacer(
                 super::stringify_proxy::Replacer::Function(replacer),
                 true,
             );
-        }
-        crate::gc::GC_TYPE_MAP | crate::gc::GC_TYPE_SET => {
-            // Map/Set have a non-ObjectHeader layout; Node serializes both
-            // as "{}". Must not reach the catch-all (segfault) — same fix as
-            // the plain-stringify paths in `stringify.rs`.
-            buf.push_str("{}");
         }
         _ => {
             // Untagged pointer: structural fallback (no replacer recursion is
@@ -480,11 +463,8 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
     let actual_fields = keys_len;
     let use_pretty = !indent.is_empty();
     let inner_depth = depth + 1;
-    // A function replacer only sees own ENUMERABLE keys (EnumerableOwnProperty
-    // Names); gated for the common no-descriptor case.
-    // A per-object attribute (a builtin accessor installs no process gate)
-    // must filter too: an accessor key's slot holds its accessor pair
-    // (`accessor_pair.rs`), never a value to serialize.
+    // Only own ENUMERABLE keys are serialized. SerializeJSONObject takes the keys
+    // once, so hiding one later does not count.
     let filter_non_enum =
         crate::object::key_attrs::object_summary(ptr as *const crate::ObjectHeader)
             & crate::object::key_attrs::SUMMARY_KEY_BITS
@@ -510,6 +490,11 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
             member_scope.root_nanbox_f64(nanbox_string_f64(fallback_ptr))
         });
         let obj = obj_root.get_raw_const_ptr::<crate::ObjectHeader>();
+        // An accessor key's slot holds its accessor pair (`accessor_pair.rs`),
+        // never a value. Asked per member: user code can give a later one a getter.
+        let has_key_attrs = crate::object::key_attrs::object_summary(obj)
+            & crate::object::key_attrs::SUMMARY_KEY_BITS
+            != 0;
         let keys_elements = keys_root
             .with_const_ptr::<crate::ArrayHeader, _>(|keys_root_ptr| {
                 crate::object::keys_array_dense_slots(keys_root_ptr)
@@ -601,7 +586,7 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         } else {
             f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, at).bits())
         };
-        if filter_non_enum && f < keys_len {
+        if has_key_attrs && f < keys_len {
             if let Some(gv) = crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64()) {
                 field_val = gv;
             }
@@ -616,8 +601,8 @@ pub(crate) unsafe fn stringify_object_with_replacer_pretty(
         );
         let replaced_bits = replaced.to_bits();
 
-        // Omit the property if the replacer returns undefined or a function.
-        if replaced_bits == TAG_UNDEFINED || is_closure_value(replaced_bits) {
+        // Omit the property if the replacer returns a value without a JSON text.
+        if !serializable_member(replaced) {
             continue;
         }
 
@@ -803,6 +788,8 @@ pub unsafe extern "C" fn js_json_stringify_with_replacer(
         // Fall back to normal stringify if replacer is null
         return js_json_stringify(value, type_hint);
     }
+    // The root's `toJSON` and the root replacer call below belong to this call.
+    stringify_enter();
     // #9445: the root `toJSON` and the root replacer call below both run user
     // code. The replacer closure and the `""` key are young heap cells held in
     // bare locals across them and are consumed AFTER (the key by the replacer
@@ -841,31 +828,10 @@ pub unsafe extern "C" fn js_json_stringify_with_replacer(
 
     // If replacer returns undefined for root, return undefined.
     if replaced_bits == TAG_UNDEFINED {
+        stringify_exit();
         return std::ptr::null_mut();
     }
 
-    // Non-reentrant fast path (issue #67): same depth-counter trick as
-    // js_json_stringify — skip shape_cache save for the outermost call.
-    let prior_depth = stringify_enter();
-    // Defensive: clear the one-shot `toJSON` suppression guard at the outermost
-    // entry so a throw during a prior stringify can't leak it across calls.
-    if prior_depth == 0 {
-        SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-        // #10696: the `Object.prototype`-has-`toJSON` verdict is NOT force
-        // invalidated here any more. "Arbitrary user code ran since the last
-        // stringify" is exactly what the live signature comparison in
-        // `object_proto_may_have_to_json` detects, on every probe rather than
-        // only at entry; forcing it made the first probe of every call a
-        // guaranteed recompute. See the note at the matching entry in
-        // `stringify_api.rs` for the route-by-route argument. The
-        // invalidations around user CALLBACKS (`call_replacer`,
-        // `object_get_to_json`, `array_get_to_json`) stay.
-    }
-    let saved_cache = if prior_depth > 0 {
-        Some(take_shape_cache())
-    } else {
-        None
-    };
     let estimated = estimate_json_size(value_root.get_nanbox_f64(), type_hint);
     let mut buf = take_stringify_buf();
     if buf.capacity() < estimated {
@@ -883,10 +849,6 @@ pub unsafe extern "C" fn js_json_stringify_with_replacer(
 
     let result = json_string_from_native_output_bytes(buf.as_bytes());
     restore_stringify_buf(buf);
-    match saved_cache {
-        Some(s) => restore_shape_cache(s),
-        None => clear_shape_cache(),
-    }
     stringify_exit();
     result
 }
@@ -1021,8 +983,8 @@ pub(crate) unsafe fn stringify_value_pretty(
         // An Error's own enumerable properties (an fs error's `errno`/`code`/
         // `syscall`/`path`) and its `toJSON` are read through internal
         // operations, as in the compact walk.
-        if gc_obj_type(ptr) == crate::gc::GC_TYPE_ERROR {
-            super::stringify_proxy::stringify_error(
+        if super::stringify_proxy::keeps_properties_in_bag(gc_obj_type(ptr)) {
+            super::stringify_proxy::stringify_bagged(
                 value,
                 buf,
                 indent,
@@ -1041,19 +1003,6 @@ pub(crate) unsafe fn stringify_value_pretty(
             super::stringify::write_url_href_json(ptr as *mut crate::ObjectHeader, buf);
             return;
         }
-        if matches!(
-            gc_obj_type(ptr),
-            crate::gc::GC_TYPE_MAP
-                | crate::gc::GC_TYPE_SET
-                // A Promise has no enumerable own properties either — Node emits `{}`.
-                // Perry's PromiseHeader is not an ObjectHeader, so the generic walk
-                // below read its slots as fields (it fell all the way through to the
-                // StringHeader fallback and emitted `""`).
-                | crate::gc::GC_TYPE_PROMISE
-        ) {
-            buf.push_str("{}");
-            return;
-        }
         // An empty object (incl. a class instance with no own fields — only
         // prototype methods/getters) fails `is_object_pointer` and would be
         // misdetected as an array by the `else` fallback below. Emit "{}" after
@@ -1067,7 +1016,7 @@ pub(crate) unsafe fn stringify_value_pretty(
                 if let ToJson::Called(to_json_val) = object_get_to_json(ptr) {
                     arm_to_json_result_guard(to_json_val);
                     stringify_value_pretty(to_json_val, TYPE_UNKNOWN, buf, indent, depth);
-                    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+                    end_to_json_verdict();
                     return;
                 }
             }
@@ -1125,6 +1074,7 @@ pub(crate) unsafe fn stringify_object_pretty(
     depth: usize,
 ) {
     check_stringify_nesting_depth(depth);
+    let resolved_by_parent = TO_JSON_RESOLVED_FOR.with(|c| c.replace(0)) == ptr as usize;
     let ptr = super::stringify_object::refresh_environment_receiver(ptr);
 
     // Same deref-safety gate the plain path applies in `is_object_pointer`: the
@@ -1151,13 +1101,18 @@ pub(crate) unsafe fn stringify_object_pretty(
     }
     STRINGIFY_STACK.with(|s| s.borrow_mut().push(ptr as usize));
 
-    // Check for toJSON method
-    let ptr = match object_get_to_json(ptr) {
+    // Check for toJSON method, unless the parent did.
+    let lookup = if resolved_by_parent {
+        ToJson::Absent(ptr)
+    } else {
+        object_get_to_json(ptr)
+    };
+    let ptr = match lookup {
         ToJson::Called(to_json_val) => {
             STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
             arm_to_json_result_guard(to_json_val);
             stringify_value_pretty(to_json_val, TYPE_UNKNOWN, buf, indent, depth);
-            SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+            end_to_json_verdict();
             return;
         }
         // The lookup can have run a getter and moved the object: the walk
@@ -1202,10 +1157,8 @@ pub(crate) unsafe fn stringify_object_pretty(
     // Iterate keys_len, not min(...): ≥9-field objects keep overflow values in
     // OVERFLOW_FIELDS (see the function-replacer walk above / plain #307 fix).
     let actual_fields = keys_len;
-    // Only own ENUMERABLE keys are serialized (gated for the common case).
-    // A per-object attribute (a builtin accessor installs no process gate)
-    // must filter too: an accessor key's slot holds its accessor pair
-    // (`accessor_pair.rs`), never a value to serialize.
+    // Only own ENUMERABLE keys are serialized. SerializeJSONObject takes the keys
+    // once, so hiding one later does not count.
     let filter_non_enum =
         crate::object::key_attrs::object_summary(ptr as *const crate::ObjectHeader)
             & crate::object::key_attrs::SUMMARY_KEY_BITS
@@ -1224,6 +1177,11 @@ pub(crate) unsafe fn stringify_object_pretty(
     for j in 0..actual_fields {
         let f = key_order.as_ref().map_or(j, |order| order[j as usize]);
         let obj = obj_root.get_raw_const_ptr::<crate::ObjectHeader>();
+        // An accessor key's slot holds its accessor pair (`accessor_pair.rs`),
+        // never a value. Asked per member: user code can give a later one a getter.
+        let has_key_attrs = crate::object::key_attrs::object_summary(obj)
+            & crate::object::key_attrs::SUMMARY_KEY_BITS
+            != 0;
         let keys_elements = keys_root
             .with_const_ptr::<crate::ArrayHeader, _>(|keys_root_ptr| {
                 crate::object::keys_array_dense_slots(keys_root_ptr)
@@ -1288,7 +1246,7 @@ pub(crate) unsafe fn stringify_object_pretty(
             f64::from_bits(crate::object::field_get_set::js_object_get_key_field(obj, at).bits())
         };
         // Own accessor properties: serialize the getter's return value.
-        if filter_non_enum && f < keys_len {
+        if has_key_attrs && f < keys_len {
             if let Some(gv) = crate::object::json_object_getter_value(obj, key_h.get_nanbox_f64()) {
                 field_val = gv;
             }
@@ -1302,11 +1260,7 @@ pub(crate) unsafe fn stringify_object_pretty(
         let field_val = match apply_to_json_lookup(field_val, true) {
             ToJson::Called(v) | ToJson::Absent(v) => v,
         };
-        let field_bits = field_val.to_bits();
-        if field_bits == TAG_UNDEFINED
-            || is_closure_value(field_bits)
-            || super::stringify::is_symbol_value(field_bits)
-        {
+        if !serializable_member(field_val) {
             continue;
         }
         let key_name: Vec<u8> = if f < keys_len {
@@ -1344,7 +1298,7 @@ pub(crate) unsafe fn stringify_object_pretty(
             indent,
             inner_indent_count,
         );
-        SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+        end_to_json_verdict();
     }
 
     if first {
@@ -1410,11 +1364,7 @@ unsafe fn stringify_elements_backed_pretty(
                 )
             });
         }
-        let bits = value.to_bits();
-        if bits == TAG_UNDEFINED
-            || is_closure_value(bits)
-            || super::stringify::is_symbol_value(bits)
-        {
+        if !serializable_member(value) {
             continue;
         }
         let _value_h = iter_scope.root_nanbox_f64(value);
@@ -1434,7 +1384,7 @@ unsafe fn stringify_elements_backed_pretty(
             None => stringify_value_pretty(value, TYPE_UNKNOWN, buf, indent, inner_depth),
             Some(r) => {
                 if !write_replaced_scalar(buf, value) {
-                    let inner_ptr = extract_pointer(bits).unwrap();
+                    let inner_ptr = extract_pointer(value.to_bits()).unwrap();
                     r.with_const_ptr(|replacer| {
                         dispatch_pointer_with_replacer(
                             inner_ptr,
@@ -1468,7 +1418,7 @@ pub(crate) unsafe fn stringify_array_pretty(
     check_stringify_nesting_depth(depth);
     // This walk never probes the array's own `toJSON`: a guard armed for it
     // would suppress the first element's instead.
-    SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+    end_to_json_verdict();
     // #7269: resolve GC_FLAG_FORWARDED array-growth stubs before any header
     // read. `ptr_is_tracked_heap_object` below only confirms the address is a
     // live tracked allocation — a forwarded stub still passes that check
@@ -1527,21 +1477,20 @@ pub(crate) unsafe fn stringify_array_pretty(
         } else {
             // An element's `toJSON` receives its stringified index.
             set_to_json_key_index(i as usize);
-            // A BigInt's `toJSON` comes from its prototype; an object's runs
-            // inside the serializer.
-            let elem = if elem_bits & 0xFFFF_0000_0000_0000 == BIGINT_TAG {
-                match apply_to_json_lookup(elem, true) {
-                    ToJson::Called(result) => {
-                        arm_to_json_result_guard(result);
-                        result
-                    }
-                    ToJson::Absent(_) => super::stringify::throw_bigint_serialize(),
+            let elem = match apply_to_json_lookup(elem, true) {
+                ToJson::Absent(_) if elem_bits & 0xFFFF_0000_0000_0000 == BIGINT_TAG => {
+                    super::stringify::throw_bigint_serialize()
                 }
-            } else {
-                elem
+                ToJson::Called(v) | ToJson::Absent(v) => v,
             };
-            stringify_value_pretty(elem, TYPE_UNKNOWN, buf, indent, inner_indent_count);
-            SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+            if serializable_member(elem) {
+                // As for an object's member: the walk asks for no `toJSON` again.
+                arm_to_json_result_guard(elem);
+                stringify_value_pretty(elem, TYPE_UNKNOWN, buf, indent, inner_indent_count);
+            } else {
+                buf.push_str("null");
+            }
+            end_to_json_verdict();
         }
         if i + 1 < len {
             buf.push(',');
@@ -1558,6 +1507,7 @@ pub(crate) unsafe fn stringify_array_pretty(
 #[path = "replacer/property_list.rs"]
 mod property_list;
 pub(crate) use property_list::extract_string_array;
+pub(super) use property_list::serializable_member;
 #[cfg(test)]
 pub(crate) use property_list::stringify_object_with_array_replacer;
 pub(crate) use property_list::stringify_value_with_array_replacer;
@@ -1769,28 +1719,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
     let closure_replacer = (replacer_is_function && array_replacer.is_none())
         .then(|| crate::closure::extract_closure_ptr(replacer_f64));
 
-    // Non-reentrant fast path (issue #67): same depth-counter trick as
-    // js_json_stringify — skip shape_cache save for the outermost call.
-    let prior_depth = stringify_enter();
-    // Defensive: clear the one-shot `toJSON` suppression guard at the outermost
-    // entry so a throw during a prior stringify can't leak it across calls.
-    if prior_depth == 0 {
-        SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-        // #10696: the `Object.prototype`-has-`toJSON` verdict is NOT force
-        // invalidated here any more. "Arbitrary user code ran since the last
-        // stringify" is exactly what the live signature comparison in
-        // `object_proto_may_have_to_json` detects, on every probe rather than
-        // only at entry; forcing it made the first probe of every call a
-        // guaranteed recompute. See the note at the matching entry in
-        // `stringify_api.rs` for the route-by-route argument. The
-        // invalidations around user CALLBACKS (`call_replacer`,
-        // `object_get_to_json`, `array_get_to_json`) stay.
-    }
-    let saved_cache = if prior_depth > 0 {
-        Some(take_shape_cache())
-    } else {
-        None
-    };
+    stringify_enter();
     let mut buf = take_stringify_buf();
 
     if let Some(ref allowed_keys) = array_replacer {
@@ -1810,10 +1739,6 @@ pub unsafe extern "C" fn js_json_stringify_full(
             root_scope.root_nanbox_f64(apply_to_json(value_root.get_nanbox_f64()));
         if !property_list::serializable_member(value_after_to_json.get_nanbox_f64()) {
             restore_stringify_buf(buf);
-            match saved_cache {
-                Some(s) => restore_shape_cache(s),
-                None => clear_shape_cache(),
-            }
             stringify_exit();
             return TAG_UNDEFINED as i64;
         }
@@ -1855,13 +1780,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
             || is_closure_value(replaced_bits)
             || is_symbol_value(replaced_bits)
         {
-            // Restore shape cache and leave the call before early return
-            // (we already entered it and took the cache).
             restore_stringify_buf(buf);
-            match saved_cache {
-                Some(s) => restore_shape_cache(s),
-                None => clear_shape_cache(),
-            }
             stringify_exit();
             return TAG_UNDEFINED as i64;
         }
@@ -1912,10 +1831,6 @@ pub unsafe extern "C" fn js_json_stringify_full(
             || is_symbol_value(after_bits)
         {
             restore_stringify_buf(buf);
-            match saved_cache {
-                Some(s) => restore_shape_cache(s),
-                None => clear_shape_cache(),
-            }
             stringify_exit();
             return TAG_UNDEFINED as i64;
         }
@@ -1929,40 +1844,34 @@ pub unsafe extern "C" fn js_json_stringify_full(
         if after_bits != root_bits {
             arm_to_json_result_guard(value_after_to_json);
         }
+        // The root's `toJSON` lookup just ran and found nothing callable;
+        // hand that verdict to the root's own walk instead of repeating
+        // it there (#10696), except to the indented walk of an array, which
+        // does not ask. The kinds are those that `apply_to_json` probes.
+        if after_bits == root_bits
+            && let Some(ptr) = extract_pointer(after_bits)
+            && match gc_obj_type(ptr) {
+                crate::gc_object_type_pat!() => true,
+                crate::gc_array_type_pat!() => !use_pretty,
+                _ => false,
+            }
+        {
+            TO_JSON_RESOLVED_FOR.with(|c| c.set(ptr as usize));
+        }
         if use_pretty {
             // No replacer, but has spacer — pretty-print
             stringify_value_pretty(value_after_to_json, TYPE_UNKNOWN, &mut buf, &indent_str, 0);
         } else {
-            // The root's `toJSON` lookup just ran and found nothing callable;
-            // hand that verdict to the root's own walk instead of repeating
-            // it there (#10696). The guard repeats `apply_to_json`'s, so the
-            // token names only an object it really probed.
-            if after_bits == root_bits {
-                if let Some(ptr) = extract_pointer(after_bits) {
-                    if !crate::value::addr_class::is_handle_band(ptr as usize)
-                        && ptr_derefable(ptr as usize)
-                        && crate::gc_type_is_object!(gc_obj_type(ptr))
-                        && !crate::buffer::is_registered_buffer(ptr as usize)
-                    {
-                        TO_JSON_RESOLVED_FOR.with(|c| c.set(ptr as usize));
-                    }
-                }
-            }
             // Plain stringify
             stringify_value(value_after_to_json, TYPE_UNKNOWN, &mut buf);
-            TO_JSON_RESOLVED_FOR.with(|c| c.set(0));
         }
-        SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
+        end_to_json_verdict();
     }
 
     let result = super::stringify_small::inline_ascii_output(buf.as_bytes()).unwrap_or_else(|| {
         JSValue::string_ptr(json_string_from_native_output_bytes(buf.as_bytes()))
     });
     restore_stringify_buf(buf);
-    match saved_cache {
-        Some(s) => restore_shape_cache(s),
-        None => clear_shape_cache(),
-    }
     stringify_exit();
     result.bits() as i64
 }
