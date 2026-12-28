@@ -55,9 +55,22 @@ async function inSwitch(op: number) {
 async function awaitedName(n: string) { class A { [await w(n, n)]() { return n; } } return (new A() as any)[n](); }
 async function awaitedStatic(n: string) { class A { static [await w(n, n)]() { return n; } } return (A as any)[n](); }
 
+// An argument that the constructor does not read is evaluated too.
+const unread: [string, () => unknown][] = [
+  ["encoder", () => new (Encoder as any)(s("a", 1), s("b", 2)).encoding],
+  ["url", () => new (U as any)({ toString: () => s("text", "x") }, "http://a.b", s("c", 3)).href],
+  ["params", () => new (Params as any)("a=1", s("b", 2)).get("a")],
+  ["decoder", () => new (Decoder as any)("utf-8", {}, s("c", 3)).encoding],
+  ["direct encoder", () => new (TextEncoder as any)(s("a", 1)).encoding],
+  ["direct decoder", () => new (TextDecoder as any)("utf-8", {}, s("c", 3)).encoding],
+  ["direct url", () => new (URL as any)("x", "http://a.b", s("c", 3)).href],
+  ["direct params", () => new (URLSearchParams as any)("a=1", s("b", 2)).get("a")],
+];
+
 async function main() {
   for (const result of early) await report("before", result);
   for (const [name, f] of forms) await report("after", start(name, f));
+  for (const [name, f] of unread) await report("unread", start(name, f));
   for (const op of [0, 1]) await report("switch", start(String(op), () => inSwitch(op)));
   for (const n of ["k", "l"]) for (const f of [awaitedName, awaitedStatic]) await report("class", start(f.name, () => f(n)));
 }

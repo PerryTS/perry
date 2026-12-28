@@ -227,6 +227,17 @@ pub(crate) fn lower_url_encoding_constructor(
     class_name: &str,
     args: Option<&[ast::ExprOrSpread]>,
 ) -> Result<Option<Expr>> {
+    // The nodes below hold no further argument, and a `new` evaluates each one.
+    let held = match class_name {
+        "TextEncoder" => 0,
+        "URLSearchParams" => 1,
+        "URL" | "URLPattern" | "TextDecoder" => 2,
+        _ => usize::MAX,
+    };
+    if args.is_some_and(|args| args.len() > held) {
+        let args = lower_optional_args(ctx, args)?;
+        return Ok(Some(global_property_new_dynamic(class_name, args, 0)));
+    }
     match class_name {
         "URL" => {
             let args = lower_optional_args(ctx, args)?;
