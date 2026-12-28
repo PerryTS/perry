@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from benchmarks import bench
+from benchmarks.bench import page
 
 LIMITS = {"ms_pct": 20, "rss_pct": 30}
 
@@ -70,6 +71,54 @@ class Limits(unittest.TestCase):
         runs = [{"ms": ms, "instructions": n, "rss_kb": 100} for ms, n in ((10, 1000), (12, 1010), (11, 990))]
         got = bench.summary(runs)
         self.assertEqual((got["ms"], got["instructions"], got["instructions_spread_pct"], got["ms_mad"]), (11, 1000, 2.0, 1))
+
+
+def result(day, build="perry-dev", **cases):
+    entries = {n: c if isinstance(c, dict) else {"status": "ok", "perry": {
+        "instructions": c, "instructions_spread_pct": 0.1, "ms": 5, "rss_kb": 9000}} for n, c in cases.items()}
+    return {"schema": 1, "date": f"2026-01-{day:02}T00:00:00", "commit": f"{day:040}", "machine": "m", "build": build,
+            "runs": 3, "engines": {}, "cases": entries}
+
+
+class Page(unittest.TestCase):
+    def slower(self, *results):
+        return list(page.worse(page.compare(page.like(results, results[-1]), results[-1])))
+
+    def test_a_slowdown_beyond_the_noise(self):
+        self.assertEqual(self.slower(result(1, a=100e6, b=100e6), result(2, a=102e6, b=104e6)), ["b"])
+
+    def test_a_wide_spread_hides_a_small_change(self):
+        noisy = result(2, a=104e6)
+        noisy["cases"]["a"]["perry"]["instructions_spread_pct"] = 6
+        self.assertEqual(self.slower(result(1, a=100e6), noisy), [])
+
+    def test_only_the_same_machine_and_build_compare(self):
+        self.assertEqual(self.slower(result(1, "release", a=100e6), result(2, a=200e6)), [])
+
+    def test_a_case_compares_with_the_last_run_that_has_it(self):
+        self.assertEqual(self.slower(result(1, a=100e6), result(2, b=1e6), result(3, a=200e6)), ["a"])
+
+    def test_a_case_that_broke_is_on_top(self):
+        results = [result(1, a=100e6), result(2, a={"status": "wrong output", "why": "x"})]
+        self.assertIn("| a | does not work any more |", page.top(results))
+
+    def test_time_decides_without_a_counter(self):
+        old, new = {"ms": 100, "ms_spread_pct": 2}, {"ms": 115, "ms_spread_pct": 3}
+        self.assertEqual([c[0] for c in page.changes(old, new)], ["time"])
+        self.assertEqual(page.changes(old, {**new, "ms_spread_pct": 20}), [])
+
+    def test_small_steps_add_up(self):
+        results = [result(day, a=100e6 * 1.02**day) for day in range(1, 6)]
+        self.assertEqual(self.slower(*results), [])
+        self.assertIn("Slower little by little", page.top(results))
+
+    def test_the_page_shows_every_case_and_its_trend(self):
+        text = page.page([result(1, **{"s/a": 100e6}), result(2, **{"s/a": 150e6, "compile/x": {"status": "ok", "perry": {"compile_ms": 5}}})])
+        self.assertIn("| a | 150 M | ▁█ |", text)
+
+    def test_the_second_measurement_decides(self):
+        first, second = result(1, a=120e6)["cases"]["a"], result(1, a=100e6)["cases"]["a"]
+        self.assertEqual(bench.lower(first, second)["perry"]["instructions"], 100e6)
 
 
 if __name__ == "__main__":
