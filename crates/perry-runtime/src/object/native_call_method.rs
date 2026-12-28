@@ -70,7 +70,7 @@ pub use object_proto::js_value_to_locale_string;
 use object_proto::{call_builtin_object_proto_method, is_ordinary_object_receiver};
 pub(crate) use object_proto::{
     call_object_proto_name, cell_method_get, js_object_default_value_of,
-    js_object_is_prototype_of_value, js_object_prototype_to_locale_string, named_method_cell,
+    js_object_prototype_to_locale_string, named_method_cell,
 };
 pub(crate) use proto_dispatch::try_dispatch_instance_method_value;
 pub(crate) use proto_dispatch::{fn_proto_receiver_not_callable, throw_fn_proto_not_callable_on};
