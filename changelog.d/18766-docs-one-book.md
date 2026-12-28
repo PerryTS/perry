@@ -1,0 +1,1 @@
+The book now holds all the documentation. It gains pages for WASI, `node:wasi` and `perry/component`, and the threading page warns that a named function called on a worker must not read module-scope objects. The old plans, audits and receipts outside the book are deleted.
