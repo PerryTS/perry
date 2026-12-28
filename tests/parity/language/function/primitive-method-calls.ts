@@ -81,3 +81,10 @@ console.log(message(() => late.forEach(() => 0)), message(() => n.get(1)));
 map.note = 1;
 map.get = () => "own";
 console.log(map.get("z"), map.has("z"));
+
+// An index of a string is its own, whatever its prototype holds.
+added(String.prototype, "1", () => "prototype");
+added(String.prototype, "9", () => "prototype");
+const one = pick("1");
+const kind = (f: () => unknown) => message(f).split(":")[0];
+console.log(kind(() => late["1"]()), kind(() => late[one]()), late["9"](), late[pick("9")]());
