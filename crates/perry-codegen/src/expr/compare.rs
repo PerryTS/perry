@@ -43,7 +43,7 @@ use crate::type_analysis::{
 };
 use crate::types::{DOUBLE, I1, I8, I32, I64};
 
-use super::{FnCtx, lower_expr, lower_expr_value, unbox_str_handle, unbox_to_i64};
+use super::{FnCtx, lend_str_handle, lower_expr, lower_expr_value, unbox_to_i64};
 use crate::native_value::{LoweredValue, MaterializationReason, NativeRep, materialize_js_value};
 
 /// Runtime ABI values returned by `js_value_typeof_tag`. The classifier owns
@@ -2207,8 +2207,8 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                 {
                     let blk = ctx.block();
                     // Issue #214: SSO-safe unbox.
-                    let l_handle = unbox_str_handle(blk, &l);
-                    let r_handle = unbox_str_handle(blk, &r);
+                    let l_handle = lend_str_handle(blk, &l);
+                    let r_handle = lend_str_handle(blk, &r);
                     let cmp_i32 = blk.call(
                         I32,
                         "js_string_compare",

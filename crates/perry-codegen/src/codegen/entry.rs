@@ -788,6 +788,9 @@ pub(super) fn compile_module_entry(
             if !crate::expr::proto_key_guard::allowed() {
                 blk.call_void("js_proto_key_guard_arm", &[]);
             }
+            if crate::function::program_growing_strings_off() {
+                blk.call_void("js_growing_strings_off", &[]);
+            }
             if direct_members_len > 0 {
                 blk.call_void(
                     "js_builtin_write_guard_arm",

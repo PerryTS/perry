@@ -1811,6 +1811,7 @@ js_global_or_console_property_by_name	f64	ptr
 js_global_unbuilt_get	f64	i32u
 js_global_update	f64	f64,f64,f64
 js_globalthis_seed_async_local_storage	void	
+js_growing_strings_off	void	
 js_gt	i64	i64,i64
 js_handle_array_get	f64	f64,i32s
 js_handle_array_length	i32s	f64
@@ -4112,6 +4113,7 @@ js_string_is_well_formed	f64	ptr
 js_string_italics	ptr	ptr
 js_string_last_index_of	i32s	ptr,ptr
 js_string_last_index_of_from	i32s	ptr,ptr,f64,i32s
+js_string_lend_pointer	i64	f64
 js_string_length	i32u	ptr
 js_string_length__Str	i32u	ptr
 js_string_link	ptr	ptr,ptr

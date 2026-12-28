@@ -238,6 +238,9 @@ pub extern "C" fn js_value_length_property_key_f64(
     if jsval.is_short_string() {
         return jsval.short_string_utf16_len() as f64;
     }
+    if is_growing_string_bits(jsval.bits()) {
+        return crate::string::growing::utf16_len(jsval.bits()) as f64;
+    }
     if let Some(length) = crate::array::array_value_length(value) {
         return length;
     }
@@ -303,6 +306,9 @@ fn value_length_property(value: f64) -> f64 {
     }
 
     if jsval.is_string() {
+        if is_growing_string_bits(jsval.bits()) {
+            return crate::string::growing::utf16_len(jsval.bits()) as f64;
+        }
         return crate::string::js_string_length(jsval.as_string_ptr()) as f64;
     }
     if jsval.is_number() || jsval.is_bool() {

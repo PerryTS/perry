@@ -6,28 +6,31 @@ use crate::value::{GROWING_STRING_TAG, JSValue, SHORT_STRING_MAX_LEN, with_heap_
 /// `PERRY_GROWING_STRINGS=1`: `+` and the slices answer in the growing form
 /// wherever it can express the result, so an ordinary program or test suite
 /// exercises every reader.
+#[cfg(any(test, perry_gc_instruments))]
 pub(super) fn switch_is_on() -> bool {
     use std::sync::OnceLock;
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("PERRY_GROWING_STRINGS").is_some_and(|v| v == "1"))
+        && !OFF.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+const CELL_BYTES: usize = std::mem::size_of::<GrowingString>();
+
 fn new_cell(utf16_len: u32, byte_len: u32, flags: u32) -> *mut GrowingString {
-    let c = crate::arena::arena_alloc_gc(
-        std::mem::size_of::<GrowingString>(),
-        8,
-        crate::gc::GC_TYPE_GROWING_STRING,
-    ) as *mut GrowingString;
+    let raw = crate::arena::arena_alloc_gc(CELL_BYTES, 8, crate::gc::GC_TYPE_GROWING_STRING);
+    unsafe { init_cell(raw, utf16_len, byte_len, flags) }
+}
+
+unsafe fn init_cell(raw: *mut u8, utf16_len: u32, byte_len: u32, flags: u32) -> *mut GrowingString {
+    let c = raw.cast::<GrowingString>();
     // GC_STORE_AUDIT(POINTER_FREE): the edge is null until `set_buffer`.
-    unsafe {
-        c.write(GrowingString {
-            utf16_len,
-            byte_len,
-            start: 0,
-            flags,
-            buffer: ptr::null_mut(),
-        });
-    }
+    c.write(GrowingString {
+        utf16_len,
+        byte_len,
+        start: 0,
+        flags,
+        buffer: ptr::null_mut(),
+    });
     c
 }
 
@@ -35,33 +38,71 @@ fn boxed(c: *mut GrowingString) -> f64 {
     f64::from_bits(with_heap_ref_addr(GROWING_STRING_TAG, c as usize))
 }
 
-/// `(utf16 length, flags)` of any string value.
-fn facts(value: f64, data: *const u8, len: u32, ascii: bool) -> (u32, u32) {
-    let v = JSValue::from_bits(value.to_bits());
-    if is_growing_string_bits(v.bits()) {
-        let c = cell_of(v.bits());
-        return unsafe { ((*c).utf16_len, (*c).flags) };
+/// `(bytes, byte length, utf16 length, flags)` of any string value.
+fn parts(value: f64, sso: &mut [u8; SHORT_STRING_MAX_LEN]) -> Option<(*const u8, u32, u32, u32)> {
+    let bits = value.to_bits();
+    unsafe {
+        if is_growing_string_bits(bits) {
+            let c = cell_of(bits);
+            let data = string_data((*c).buffer).add((*c).start as usize);
+            return Some((data, (*c).byte_len, (*c).utf16_len, (*c).flags));
+        }
+        if crate::value::is_heap_string_bits(bits) {
+            let h = JSValue::from_bits(bits).as_string_ptr();
+            return Some((string_data(h), (*h).byte_len, (*h).utf16_len, (*h).flags));
+        }
     }
-    if ascii {
-        return (len, STRING_FLAG_WTF8_VALIDATED);
+    let (data, len, ascii) = str_bytes_ascii_from_jsvalue(value, sso)?;
+    let (units, flags) = if ascii {
+        (len, STRING_FLAG_WTF8_VALIDATED)
+    } else {
+        raw_string_metadata(data, len)
+    };
+    Some((data, len, units, flags))
+}
+
+/// Whether `bits` ends an open buffer.
+fn ends_open_buffer(bits: u64) -> bool {
+    unsafe {
+        let c = cell_of(bits);
+        let b = (*c).buffer;
+        (*b).refcount == OPEN && (*c).start + (*c).byte_len == (*b).byte_len
     }
-    if crate::value::is_heap_string_bits(v.bits()) {
-        let h = v.as_string_ptr();
-        return unsafe { ((*h).utf16_len, (*h).flags) };
+}
+
+/// `l + r` where `l` is a growing string or carries all of [`STRING_APPENDS`].
+/// `None` takes the ordinary path: a header of `l` is out, another value
+/// continued its buffer, or [`append`] cannot express the result.
+#[inline(never)]
+pub(crate) fn append_long(l: f64, r: f64) -> Option<f64> {
+    if is_growing_string_bits(l.to_bits()) {
+        if !ends_open_buffer(l.to_bits()) {
+            return None;
+        }
+    } else {
+        let h = JSValue::from_bits(l.to_bits()).as_string_ptr().cast_mut();
+        unsafe { (*h).flags &= !STRING_APPENDS };
+        if OFF.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
     }
-    raw_string_metadata(data, len)
+    append(l, r)
+}
+
+/// Room for an eighth more, so the copies stay a constant factor of the text
+/// and little is wasted when nobody appends again. A short text gets up to a
+/// quarter when the next piece, if as long as this one, needs it.
+fn buffer_capacity(total: u32, piece: u32) -> u32 {
+    total.saturating_add(piece.max(64).min(total / 4).max(total / 8).max(16))
 }
 
 /// `l + r` for two strings, written behind `l` when `l` ends an open buffer
 /// with room. `None`: not two strings, an inline result, or a join that could
 /// pair two surrogates.
-#[inline(never)]
 pub(crate) fn append(l: f64, r: f64) -> Option<f64> {
     let (mut ls, mut rs) = ([0u8; SHORT_STRING_MAX_LEN], [0u8; SHORT_STRING_MAX_LEN]);
-    let (ldata, llen, lascii) = str_bytes_ascii_from_jsvalue(l, &mut ls)?;
-    let (rdata, rlen, rascii) = str_bytes_ascii_from_jsvalue(r, &mut rs)?;
-    let (lunits, lflags) = facts(l, ldata, llen, lascii);
-    let (runits, rflags) = facts(r, rdata, rlen, rascii);
+    let (ldata, llen, lunits, lflags) = parts(l, &mut ls)?;
+    let (rdata, rlen, runits, rflags) = parts(r, &mut rs)?;
     if (lflags | rflags) & STRING_FLAG_HAS_LONE_SURROGATES != 0
         || rlen == 0
         || llen as usize + rlen as usize <= SHORT_STRING_MAX_LEN
@@ -70,24 +111,59 @@ pub(crate) fn append(l: f64, r: f64) -> Option<f64> {
     }
     check_string_length(lunits as usize + runits as usize);
     let total = llen.checked_add(rlen)?;
-    let flags = lflags & rflags & STRING_FLAG_WTF8_VALIDATED;
+    let units = lunits + runits;
+    let mut flags = lflags & rflags & STRING_FLAG_WTF8_VALIDATED;
+    if !is_growing_string_bits(l.to_bits()) {
+        flags |= UNUSED_BUFFER;
+    }
+    let has_room = is_growing_string_bits(l.to_bits())
+        && ends_open_buffer(l.to_bits())
+        && unsafe {
+            let b = (*cell_of(l.to_bits())).buffer;
+            (*b).capacity - (*b).byte_len >= rlen
+        };
+    let storage = if has_room {
+        let old = cell_of(l.to_bits());
+        Some(unsafe { ((*old).buffer, (*old).start) })
+    } else {
+        string_storage_alloc_no_collect(buffer_capacity(total, rlen)).map(|(b, to)| unsafe {
+            init_string_header(b, 0, 0, buffer_capacity(total, rlen), OPEN, 0);
+            ptr::copy_nonoverlapping(ldata, to, llen as usize);
+            (b, 0)
+        })
+    };
+    if let Some((buffer, start)) = storage {
+        let raw = crate::arena::arena_alloc_gc_no_collect(
+            CELL_BYTES,
+            8,
+            crate::gc::GC_TYPE_GROWING_STRING,
+        );
+        if !raw.is_null() {
+            // Nothing moved, so `rdata` still holds.
+            unsafe {
+                let c = init_cell(raw, units, total, flags);
+                write_tail(buffer, start, c, rdata, rlen);
+                if crate::gc::incremental_mark_barrier_globally_idle() {
+                    // GC_STORE_AUDIT(INIT): the cell was born young just now,
+                    // so no old-to-young edge appears.
+                    (*c).buffer = buffer;
+                    (*c).start = start;
+                } else {
+                    set_buffer(c, buffer, start);
+                }
+                return Some(boxed(c));
+            }
+        }
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let (l, r) = (scope.root_nanbox_f64(l), scope.root_nanbox_f64(r));
-    let has_room = is_growing_string_bits(l.get_nanbox_u64())
-        && unsafe {
-            let c = cell_of(l.get_nanbox_u64());
-            let b = (*c).buffer;
-            (*b).refcount == OPEN
-                && (*c).start + llen == (*b).byte_len
-                && (*b).capacity - (*b).byte_len >= rlen
-        };
     let fresh = (!has_room).then(|| {
-        let capacity = total.saturating_mul(2);
+        let capacity = buffer_capacity(total, rlen);
         let (b, _) = string_storage_alloc(capacity);
         unsafe { init_string_header(b, 0, 0, capacity, OPEN, 0) };
         scope.root_string_ptr(b)
     });
-    let c = new_cell(lunits + runits, total, flags);
+    let c = new_cell(units, total, flags);
     // Nothing allocates below: every address is read again from its root.
     unsafe {
         let lbits = l.get_nanbox_u64();
@@ -102,16 +178,34 @@ pub(crate) fn append(l: f64, r: f64) -> Option<f64> {
                 })
             }
         };
-        let end = string_data(buffer).cast_mut().add((start + llen) as usize);
-        ptr::copy_nonoverlapping(rdata, end, rlen as usize);
-        (*buffer).byte_len = start + total;
+        write_tail(buffer, start, c, rdata, rlen);
         set_buffer(c, buffer, start);
     }
     Some(boxed(c))
 }
 
+/// Writes the last `rlen` bytes of `c` into `buffer`, where `c` is to start
+/// at `start`. The header describes the longest string that starts at 0, for
+/// [`lend`].
+#[inline(always)]
+unsafe fn write_tail(
+    buffer: *mut StringHeader,
+    start: u32,
+    c: *mut GrowingString,
+    rdata: *const u8,
+    rlen: u32,
+) {
+    let end = start + (*c).byte_len;
+    let to = string_data(buffer).cast_mut().add((end - rlen) as usize);
+    super::super::concat::copy_bytes_small(rdata, to, rlen as usize);
+    (*buffer).byte_len = end;
+    (*buffer).utf16_len = (*c).utf16_len;
+    (*buffer).flags = (*c).flags;
+}
+
 /// The code units of `value` from `from` on, as a view of the same buffer.
 /// `None` unless `value` is ASCII and the rest is no inline string.
+#[cfg(any(test, perry_gc_instruments))]
 pub(crate) fn suffix(value: f64, from: u32) -> Option<f64> {
     let (_, len, ascii) = str_bytes_ascii_from_jsvalue(value, &mut [0; SHORT_STRING_MAX_LEN])?;
     let rest = len.checked_sub(from)?;
@@ -141,6 +235,7 @@ pub(crate) fn suffix(value: f64, from: u32) -> Option<f64> {
 
 /// A heap string in the growing form: a view into the middle of a buffer that
 /// other bytes surround, so a reader that ignores `start` or the length fails.
+#[cfg(any(test, perry_gc_instruments))]
 pub(super) fn from_flat(value: f64) -> f64 {
     let v = JSValue::from_bits(value.to_bits());
     if !crate::value::is_heap_string_bits(v.bits()) {
