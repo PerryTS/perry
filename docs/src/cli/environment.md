@@ -60,6 +60,7 @@ release.
 | `PERRY_FACTS_MODE` | `production`, `dev`, `off` (`production`) | Selects how the whole-program analysis is used. | `--facts` |
 | `PERRY_FACTS_MAX_WORK` | work units, `0` for no limit (no limit) | Stops the whole-program analysis after this much work. | `--facts-budget` |
 | `PERRY_FACTS_MAX_MEMORY` | gigabytes, `0` for no limit (half of the free memory) | Stops the whole-program analysis when the compiler holds this much memory. | `--facts-memory` |
+| `PERRY_FACTS_BUDGET_SECS` | seconds, `0` for no limit (1800) | Stops the whole-program analysis after this time. | — |
 | `PERRY_FACTS_STOP_AT_UNKNOWN` | number | Stops at the n-th value that the analysis cannot know and explains it. | `--facts dev --facts-stop-at` |
 | `PERRY_FACTS_UNKNOWN_SEEDS` | `1` | Lists every value that the analysis cannot know. | `--facts dev --facts-list-unknown` |
 | `PERRY_CODEGEN_MEMORY_MB` | megabytes (a share of the free memory) | Sets the memory that the compiler tries to stay within. |  |
