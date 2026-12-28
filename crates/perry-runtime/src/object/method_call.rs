@@ -367,7 +367,7 @@ unsafe fn prepare_value_key(recv: f64, key: f64) -> f64 {
     let object = proxy
         || bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
         || bits & crate::value::TAG_MASK == crate::value::HANDLE_TAG;
-    if !object {
+    if !object || crate::symbol::js_is_symbol(recv) != 0 {
         return direct;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1197,8 +1197,7 @@ unsafe fn spec_get(recv: f64, name: &[u8]) -> f64 {
 /// ECMA-262 10.1.8.1 step 2), and when a getter or a trap on the chain
 /// produced it: the inherited reads below would run that code a second time.
 /// `false` for any other receiver: the generic get reads the whole chain of a
-/// Number, String, Boolean or BigInt, which those reads decline, and nothing of
-/// a Symbol's, which only they walk. Either way the chain is read once.
+/// primitive, which those reads decline, so the chain is read once.
 unsafe fn undefined_was_read(recv: f64, name: &[u8], key: f64) -> bool {
     if recv.to_bits() & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
         return false;
@@ -1237,8 +1236,8 @@ unsafe fn weak_receiver_inherited_get(
     prototype_get(recv, key)
 }
 
-/// The generic field get answers a Symbol, a Promise and a native handle (a
-/// `Response`, a `FormData`) with their family's own members only: what
+/// The generic field get answers a Promise and a native handle (a `Response`, a
+/// `FormData`) with their family's own members only: what
 /// `%Object.prototype%` gives them (`toLocaleString`, `hasOwnProperty`) reads
 /// as absent. `None` for any other receiver.
 unsafe fn native_receiver_inherited_get(
@@ -1246,10 +1245,7 @@ unsafe fn native_receiver_inherited_get(
     key: *const crate::string::StringHeader,
 ) -> Option<f64> {
     let value = crate::value::JSValue::from_bits(recv.to_bits());
-    if !value.is_handle()
-        && crate::symbol::js_is_symbol(recv) == 0
-        && crate::promise::js_value_is_promise(recv) == 0
-    {
+    if !value.is_handle() && crate::promise::js_value_is_promise(recv) == 0 {
         return None;
     }
     prototype_get(recv, key)

@@ -342,9 +342,11 @@ pub(crate) fn exotic_has_own_property(kind: ExoticKind, addr: usize, name: &str)
 /// attribute entry exists. A built-in slot that the spec defines as
 /// non-enumerable (Error's `message`/`stack`) stays non-enumerable even after a
 /// plain `err.message = x` write (which is a `[[Set]]` — it never changes
-/// attributes); a user-added expando (`err.foo = 1`) defaults to enumerable.
-pub(crate) fn exotic_default_enumerable(kind: ExoticKind, name: &str) -> bool {
-    !(kind == ExoticKind::Error && matches!(name, "message" | "stack"))
+/// attributes); a user-added expando (`err.foo = 1`), a deleted builtin slot
+/// that a write creates again included, defaults to enumerable.
+pub(crate) fn exotic_default_enumerable(kind: ExoticKind, addr: usize, name: &str) -> bool {
+    kind != ExoticKind::Error
+        || !unsafe { crate::error::js_error_has_builtin_own_property(addr as *mut _, name) }
 }
 
 /// Is every enumerable key of `bag`, the property bag of the cell at `addr`, an
@@ -360,13 +362,7 @@ pub(crate) unsafe fn bag_lists_own_enumerable_keys(
     bag: *const super::ObjectHeader,
 ) -> bool {
     let hidden = |name: &str| {
-        super::is_internal_runtime_key(name)
-            || !exotic_default_enumerable(kind, name)
-            || (kind == ExoticKind::Error
-                && crate::error::js_error_has_builtin_own_property(
-                    addr as *mut crate::error::ErrorHeader,
-                    name,
-                ))
+        super::is_internal_runtime_key(name) || !exotic_default_enumerable(kind, addr, name)
     };
     let keys = super::object_keys(bag);
     let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
@@ -408,7 +404,7 @@ pub(crate) fn exotic_own_keys(kind: ExoticKind, addr: usize, enumerable_only: bo
         keys.retain(|k| {
             super::get_property_attrs(addr, k)
                 .map(|a| a.enumerable())
-                .unwrap_or_else(|| exotic_default_enumerable(kind, k))
+                .unwrap_or_else(|| exotic_default_enumerable(kind, addr, k))
         });
     }
     keys
@@ -429,21 +425,8 @@ pub(crate) unsafe fn exotic_define_own_property(
 ) -> bool {
     // Error instances expose `message`/`stack` as builtin own properties
     // (writable, non-enumerable, configurable) even before any user write.
-    let is_error_builtin = kind == ExoticKind::Error && {
-        #[cfg(feature = "native-host-objects")]
-        if crate::gc::host_active() {
-            crate::error::js_error_has_builtin_own_property(
-                addr as *mut crate::error::ErrorHeader,
-                name,
-            )
-        } else {
-            matches!(name, "message" | "stack")
-        }
-        #[cfg(not(feature = "native-host-objects"))]
-        {
-            matches!(name, "message" | "stack")
-        }
-    };
+    let is_error_builtin = kind == ExoticKind::Error
+        && crate::error::js_error_has_builtin_own_property(addr as *mut _, name);
     let existing_accessor = { super::get_accessor_descriptor(addr, name) };
     let existing_value = value_lookup(kind, addr, name);
     #[cfg(feature = "native-host-objects")]
@@ -463,7 +446,7 @@ pub(crate) unsafe fn exotic_define_own_property(
     let cur_attrs = if exists {
         Some(super::get_property_attrs(addr, name).unwrap_or({
             if is_error_builtin {
-                super::PropertyAttrs::new(true, false, true)
+                crate::error::builtin_slot_attrs(addr as *const _)
             } else {
                 super::PropertyAttrs::new(true, true, true)
             }
@@ -485,8 +468,15 @@ pub(crate) unsafe fn exotic_define_own_property(
 
     if let Some(cur) = cur_attrs {
         if !cur.configurable() {
+            let _no_collect = crate::gc::GcSuppressScope::new();
+            let builtin_slot = || {
+                (kind == ExoticKind::Error)
+                    .then(|| crate::error::builtin_slot_value(addr as *mut _, name))
+                    .flatten()
+            };
             let cur_value = existing_value
                 .map(f64::from_bits)
+                .or_else(builtin_slot)
                 .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
             if !super::nonconfigurable_redefine_allowed(
                 cur,
@@ -688,6 +678,63 @@ mod tests {
             exotic_expando_kind_of_value(date),
             Some((_, ExoticKind::Date))
         ));
+    }
+
+    fn key(name: &str) -> f64 {
+        let text = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        crate::value::js_nanbox_string(text as i64)
+    }
+
+    /// Freezing a Map drops `configurable` and `writable` of its own string
+    /// and symbol properties: a delete and a store are refused.
+    #[test]
+    fn a_frozen_map_keeps_its_own_properties() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let map = crate::value::js_nanbox_pointer(crate::map::js_map_alloc(4) as i64);
+        let map = scope.root_nanbox_f64(map);
+        let symbol = scope.root_nanbox_f64(unsafe { crate::symbol::js_symbol_new_empty() });
+        for name in [key("p"), symbol.get_nanbox_f64()] {
+            exotic_put_value_set(map.get_nanbox_f64(), name, 1.0, map.get_nanbox_f64(), 1);
+        }
+        crate::object::js_object_freeze(map.get_nanbox_f64());
+        for name in [key("p"), symbol.get_nanbox_f64()] {
+            let deleted = crate::object::js_object_delete_dynamic_value(map.get_nanbox_f64(), name);
+            assert_eq!(deleted, 0);
+        }
+        let addr = crate::value::js_nanbox_get_pointer(map.get_nanbox_f64()) as usize;
+        let stored =
+            unsafe { exotic_set_property(addr, ExoticKind::Map, "p", 2.0, map.get_nanbox_f64()) };
+        assert!(!stored);
+        assert_eq!(
+            value_lookup(ExoticKind::Map, addr, "p"),
+            Some(1.0f64.to_bits())
+        );
+    }
+
+    /// A deleted builtin slot of an Error is gone, and a store makes an
+    /// ordinary enumerable property of that name.
+    #[test]
+    fn a_deleted_error_stack_is_no_builtin_slot() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let error = crate::value::js_nanbox_pointer(crate::error::js_error_new() as i64);
+        let error = scope.root_nanbox_f64(error);
+        let addr = || crate::value::js_nanbox_get_pointer(error.get_nanbox_f64()) as usize;
+        let own = || unsafe {
+            crate::error::js_error_has_builtin_own_property(addr() as *mut _, "stack")
+        };
+        assert!(own());
+        let stack = key("stack");
+        let deleted = crate::object::js_object_delete_dynamic_value(error.get_nanbox_f64(), stack);
+        assert_eq!(deleted, 1);
+        assert!(!own());
+        exotic_put_value_set(
+            error.get_nanbox_f64(),
+            key("stack"),
+            1.0,
+            error.get_nanbox_f64(),
+            1,
+        );
+        assert_eq!(exotic_own_keys(ExoticKind::Error, addr(), true), ["stack"]);
     }
 
     /// The Number whose bits are the address of a live exotic cell is a
