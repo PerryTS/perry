@@ -32,7 +32,7 @@ use crate::native_value::{
     BoundsState, BufferAccessMode, LoweredValue, MaterializationReason, NativeRep, SemanticKind,
 };
 use crate::type_analysis::{
-    is_array_expr, is_map_expr, is_set_expr, is_string_expr, is_url_search_params_expr,
+    is_array_expr, is_map_expr, is_set_expr, is_url_search_params_expr,
     is_url_search_params_subclass_expr, receiver_class_name, receiver_is_error_type,
 };
 use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
@@ -447,7 +447,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             && (matches!(object.as_ref(), Expr::LocalGet(id) if ctx.array_record_length_local == Some(*id))
                 || crate::expr::index_get::proven_array::receiver_is_proven_array(ctx, object)
                 || is_array_expr(ctx, object)
-                || is_string_expr(ctx, object)
+                || crate::type_analysis::reads_as_string(ctx, object)
                 || match crate::type_analysis::static_type_of(ctx, object) {
                     // A `Function`-typed receiver is a closure, not a
                     // String/Array — its `.length` is the spec param

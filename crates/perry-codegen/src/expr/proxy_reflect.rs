@@ -40,7 +40,7 @@ use perry_hir::Expr;
 use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::native_value::MaterializationReason;
 use crate::rooting::{Repr, any_operand_may_collect, with_operands_rooted, with_rooted_group};
-use crate::type_analysis::{is_array_expr, is_string_expr, receiver_class_name};
+use crate::type_analysis::{is_array_expr, reads_as_string, receiver_class_name};
 use crate::types::{DOUBLE, I32, I64, LlvmType, PTR};
 
 use super::{
@@ -717,7 +717,7 @@ pub(crate) fn put_value_index_fast_path(
     let key_is_static_string_or_symbol = matches!(
         key,
         Expr::String(_) | Expr::WtfString(_) | Expr::SymbolFor(_) | Expr::WellKnownSymbol(_)
-    ) || is_string_expr(ctx, key);
+    ) || reads_as_string(ctx, key);
     // Representation-selection Phase 2: a receiver statically typed as a
     // numeric typed array also belongs on `index_set::lower`'s typed-array
     // arm — that file carries the proven-view / checked-native element-store
