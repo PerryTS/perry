@@ -355,7 +355,7 @@ test('pipeline.mts: no mode flag is a usage error, not a default action', () => 
 test('pipeline.mts: OIDC publication and release receipt are pinned to one commit', () => {
   const src = readFileSync(path.join(PUBLISH_DIR, 'pipeline.mts'), 'utf8')
   const workflow = readFileSync(
-    path.join(PUBLISH_DIR, '../../.github/workflows/release-packages.yml'),
+    path.join(PUBLISH_DIR, '../../../.github/workflows/release-packages.yml'),
     'utf8',
   )
   assert.match(src, /'--ref',\s*candidate\.ref/)
@@ -386,7 +386,7 @@ test('pipeline.mts: OIDC publication and release receipt are pinned to one commi
 
 test('release runbook pins the direct-publish OIDC identity and action', () => {
   const runbook = readFileSync(
-    path.join(PUBLISH_DIR, '../../docs/src/contributing/releasing.md'),
+    path.join(PUBLISH_DIR, '../../../docs/src/contributing/releasing.md'),
     'utf8',
   )
   assert.match(runbook, /workflow filename: `release-packages\.yml`/)
@@ -431,7 +431,7 @@ test('pipeline.mts: two conflicting mode flags fail closed instead of picking on
 
 test('workflow: Socket is explicit, optional, and runs before npm publication', () => {
   const workflow = readFileSync(
-    path.join(PUBLISH_DIR, '../../.github/workflows/release-packages.yml'),
+    path.join(PUBLISH_DIR, '../../../.github/workflows/release-packages.yml'),
     'utf8',
   )
   assert.match(workflow, /socket_scan:[\s\S]*default: false/)

@@ -1722,8 +1722,8 @@ idxset.bounded_numeric_merge.5:
         )
         tier = (
             REPO_ROOT
-            / "scripts"
-            / "release_sweep_tiers"
+            / "scripts/release"
+            / "sweep_tiers"
             / "tier13_native_abi_evidence.sh"
         ).read_text(encoding="utf-8")
         smoke = (

@@ -33,7 +33,7 @@ each PR.
 #     <NN>/<name>.log        — raw output of each tier
 ```
 
-On Windows: `scripts\release_sweep.ps1` is a thin wrapper that detects
+On Windows: `scripts\release\release_sweep.ps1` is a thin wrapper that detects
 Git Bash / WSL / MSYS and execs `release_sweep.sh`. Native PowerShell
 port of the orchestrator is intentionally out of scope (the bash
 orchestrator is the source of truth; the tier registry is one place,

@@ -12,14 +12,14 @@
 # anyway for `git`), and WSL is a single-line winget install.
 #
 # Usage:
-#   .\scripts\release_sweep.ps1                                    # run all
-#   .\scripts\release_sweep.ps1 --tier=11                          # one tier
-#   .\scripts\release_sweep.ps1 --gate-0.6.0 --allow-skip=8,9,10   # gate
+#   .\scripts\release\release_sweep.ps1                                    # run all
+#   .\scripts\release\release_sweep.ps1 --tier=11                          # one tier
+#   .\scripts\release\release_sweep.ps1 --gate-0.6.0 --allow-skip=8,9,10   # gate
 
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Resolve-Path "$PSScriptRoot\..\.."
-$BashScript = Join-Path $RepoRoot "scripts\release_sweep.sh"
+$BashScript = Join-Path $RepoRoot "scripts\release\release_sweep.sh"
 
 if (-not (Test-Path $BashScript)) {
     Write-Error "release_sweep.sh not found at $BashScript"

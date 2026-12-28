@@ -217,7 +217,7 @@ check("every platform package is an optionalDependency of @perryts/perry", () =>
 });
 check("every archive kind ships independently and only hosts are wrapper dependencies", () => {
   const published = new Set(execFileSync(process.execPath, [
-    path.join(REPO_ROOT, "scripts", "publish", "constants.mts"), "--print-packages",
+    path.join(REPO_ROOT, "scripts/release/publish/constants.mts"), "--print-packages",
   ], { encoding: "utf8" }).trim().split("\n"));
   const triples = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "npm", "packaged-triples.json"), "utf8"));
   const kinds = new Set(fs.readFileSync(path.join(REPO_ROOT, "npm", "archive-kinds.rules"), "utf8")

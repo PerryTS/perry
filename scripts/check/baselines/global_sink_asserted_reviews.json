@@ -65,13 +65,13 @@
   "crates/perry-runtime/src/wasm_discard.rs::STATE": {
     "claim": "The lexical audit joins assertion names across all files. This private WASIp1 allocator static collides with unrelated STATE/CALLS test names, but wasm_discard.rs contains no tests or child modules and no assertion reads this static. Private visibility prevents another module from reading it. The source pin forces review if that visibility, a child module, or a test is added; production discard state remains process-wide. Re-audited 2026-12-02 against 6abd093cb0..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/wasm_discard.rs": "fee59d338cc3954fffebbcded066e7784aa724e12c0fea46a47ce0bef414c373"
+      "crates/perry-runtime/src/wasm_discard.rs": "1d09daef74263ccff5eb87639b5583d0c5aa01b6c607819a0385326fb38c707c"
     }
   },
   "crates/perry-runtime/src/wasm_discard.rs::CALLS": {
     "claim": "The lexical audit joins assertion names across all files. This private WASIp1 allocator static collides with unrelated STATE/CALLS test names, but wasm_discard.rs contains no tests or child modules and no assertion reads this static. Private visibility prevents another module from reading it. The source pin forces review if that visibility, a child module, or a test is added; production discard state remains process-wide. Re-audited 2026-12-02 against 6abd093cb0..405195eb01: only 6a178083e1 (edition-2024 spellings: unsafe(no_mangle), unsafe extern, unsafe(link_section)).",
     "source_sha256": {
-      "crates/perry-runtime/src/wasm_discard.rs": "fee59d338cc3954fffebbcded066e7784aa724e12c0fea46a47ce0bef414c373"
+      "crates/perry-runtime/src/wasm_discard.rs": "1d09daef74263ccff5eb87639b5583d0c5aa01b6c607819a0385326fb38c707c"
     }
   },
   "crates/perry-runtime/src/gc/roots/stack_maps_frame_walk.rs::ON": {
@@ -350,7 +350,7 @@
     "source_sha256": {
       "crates/perry-runtime/src/object/host_realm_drop_tests.rs": "067dbd99e4f27a254cecc14f3939c7d552c1587ae52e5f439156d5ad4f499cc7",
       "crates/perry-runtime/src/object/class_registry/class_meta.rs": "c0f38f8e84738615976933b6d2ede3eb93dbafe9169699a70422b6ed3612436d",
-      "crates/perry-runtime/src/value/addr_class/image_tests.rs": "671127d18290177aa158e67388deb422234b2631a99598aeb417a35f59eaf33e"
+      "crates/perry-runtime/src/value/addr_class/image_tests.rs": "859658d06cb71c7466e0c532e2939ae4399196a45b7615219bb7a7a7ffa00026"
     }
   },
   "crates/perry-runtime/src/object/runtime_layouts/hole_tests.rs::CLASS_HOLEY": {
@@ -365,7 +365,7 @@
     "source_sha256": {
       "crates/perry-runtime/src/process/environment.rs": "62ae56a1857b7b37d031e4be2bd173aacad8729faec754c879e3a1ebe54d4a30",
       "crates/perry-runtime/src/object/class_registry/class_meta.rs": "c0f38f8e84738615976933b6d2ede3eb93dbafe9169699a70422b6ed3612436d",
-      "crates/perry-runtime/src/value/addr_class/image_tests.rs": "671127d18290177aa158e67388deb422234b2631a99598aeb417a35f59eaf33e"
+      "crates/perry-runtime/src/value/addr_class/image_tests.rs": "859658d06cb71c7466e0c532e2939ae4399196a45b7615219bb7a7a7ffa00026"
     }
   },
   "crates/perry-runtime/src/builtin_write_guard.rs::MEMBERS": {

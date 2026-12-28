@@ -77,7 +77,7 @@ log to surface tier transitions.
 
 **Windows:**
 ```ps1
-.\scripts\release_sweep.ps1
+.\scripts\release\release_sweep.ps1
 # (auto-detects Git Bash / WSL / MSYS and execs release_sweep.sh)
 ```
 

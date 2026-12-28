@@ -73,7 +73,7 @@ synchronously and stay attentive.
 
 **Windows (any of):**
 ```powershell
-.\scripts\release_sweep.ps1     # auto-detects Git Bash / WSL / MSYS
+.\scripts\release\release_sweep.ps1     # auto-detects Git Bash / WSL / MSYS
 # or, from Git Bash:
 bash ./scripts/release/release_sweep.sh
 ```
