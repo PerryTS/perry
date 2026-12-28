@@ -57,7 +57,13 @@ For stricter type checking, Perry can integrate with Microsoft's TypeScript chec
 perry file.ts --type-check
 ```
 
-This starts the native compiler of the project's `typescript` package (7.1.2), loads the project tsconfig and requests diagnostics and resolved types over IPC. Reported type errors stop compilation. Missing tooling, project-load failures or unavailable diagnostics can leave compilation running without checking; this option is not a guaranteed standalone type-check gate.
+The project needs a `tsconfig.json` and this version of TypeScript, because Perry works with no other:
+
+```bash
+npm install --save-dev typescript@7.1.2
+```
+
+Type errors and errors in the `tsconfig.json` stop the compile. If TypeScript is missing or has another version, Perry prints a warning and compiles without checking, so in CI run `tsc` as well. Perry uses the nearest `node_modules/typescript`, or the `tsc` in `PATH` if the project has none.
 
 Without `--type-check`, Perry relies on its own inference engine, which handles common patterns but doesn't perform full TypeScript type checking.
 

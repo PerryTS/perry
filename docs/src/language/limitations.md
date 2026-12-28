@@ -243,7 +243,7 @@ spyOn(Buffer, "from");         // TypeError: Cannot replace built-in member from
   exits), and `new Date()` after `globalThis[key] = FakeDate`.
 
 Write the name in the source, or compile with
-[`--allow-computed-builtin-writes`](../cli/flags.md#runtime-flags), to make the
+[`--allow-computed-builtin-writes`](../cli/flags.md#checks-and-security), to make the
 stores that throw work.
 
 ## Weak references and finalization
