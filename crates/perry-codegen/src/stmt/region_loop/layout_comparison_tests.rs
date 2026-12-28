@@ -29,6 +29,7 @@ fn ir(body: Vec<Stmt>, in_loop: bool) -> String {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let protected = Stmt::Try {

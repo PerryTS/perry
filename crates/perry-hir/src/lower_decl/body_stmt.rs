@@ -328,6 +328,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
                 let func = lower_fn_decl(ctx, fn_decl)?;
                 let func_id = func.id;
                 ctx.register_func(func_name.clone(), func_id);
+                ctx.note_in_class_bodies(&func_id.to_string());
                 ctx.pending_functions.push(func);
                 // Also bind the local name so a downstream `LocalGet(name)`
                 // resolves to the FuncRef. We use a Let with `init: Some(FuncRef)`

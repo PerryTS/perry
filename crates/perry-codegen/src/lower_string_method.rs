@@ -6,7 +6,9 @@
 use anyhow::{Result, bail};
 use perry_hir::Expr;
 
-use crate::expr::{FnCtx, i32_bool_to_nanbox, lower_expr, nanbox_string_inline, unbox_str_handle};
+use crate::expr::{
+    FnCtx, i32_bool_to_nanbox, lend_str_handle, lower_expr, nanbox_string_inline, unbox_str_handle,
+};
 use crate::lower_string_concat::{
     CONCAT_CHAIN_MAX_PARTS, emit_string_concat_chain, str_operand_handle_tag_dispatched,
 };
@@ -618,9 +620,10 @@ fn coerce_concat_arg_to_box(ctx: &mut FnCtx<'_>, arg: &Expr, raw_box: &str) -> S
         return raw_box.to_string();
     }
 
+    // The ToString that throws for a Symbol.
     let handle = ctx
         .block()
-        .call(I64, "js_string_coerce", &[(DOUBLE, raw_box)]);
+        .call(I64, "js_template_string_coerce", &[(DOUBLE, raw_box)]);
     crate::expr::nanbox_string_result(ctx.block(), &handle)
 }
 
@@ -651,7 +654,7 @@ fn lower_string_method_dispatch(
             )?;
             let from_i32 = pre_coerce_index(ctx, &arg_group, args, 1, false)?;
             let recv_box = reread_recv(ctx, group, recv);
-            let recv_handle = unbox_str_handle(ctx.block(), &recv_box);
+            let recv_handle = lend_str_handle(ctx.block(), &recv_box);
             let needle_handle = arg_group.reread_emitted(ctx, needle);
             let blk = ctx.block();
             let result_i32 = if let Some(from_i32) = from_i32 {
@@ -686,7 +689,7 @@ fn lower_string_method_dispatch(
                 .unwrap_or_else(|| "2147483647".to_string());
             let recv_box = reread_recv(ctx, group, recv);
             let blk = ctx.block();
-            let recv_handle = unbox_str_handle(blk, &recv_box);
+            let recv_handle = lend_str_handle(blk, &recv_box);
             let runtime_fn = if property == "slice" {
                 "js_string_slice"
             } else {

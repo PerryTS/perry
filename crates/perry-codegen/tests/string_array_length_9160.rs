@@ -15,6 +15,7 @@ fn string_array_param() -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

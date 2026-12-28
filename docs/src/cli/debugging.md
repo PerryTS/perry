@@ -87,4 +87,5 @@ read them and links none of their reporting code, so setting one there does noth
 | `PERRY_TRACE_ASYNC` | async step resumptions with backtrace |
 | `PERRY_UNCAUGHT_BACKTRACE` | native backtrace on an uncaught exception |
 | `PERRY_SOURCE_READ_LOG=<path>` | one line per retained function/class source read |
+| `PERRY_GROWING_STRINGS=1` | not a report: `+` and slices answer in the growing string form ([memory model](../internals/memory-model.md)); set it at compile time too |
 | `PERRY_ITER_BT` | iterator-result TypeError site, value and backtrace |

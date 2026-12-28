@@ -292,7 +292,8 @@ pub fn intersect_exact_receiver_facts(
 /// prototype; a write to any evaluation's `prototype` goes through the
 /// binding, which `collect_module_prototype_facts` counts as opaque.
 pub(crate) fn constructed_class(init: &Expr) -> Option<&String> {
-    match init {
+    // A dead-zone check in front adds only a throw.
+    match perry_hir::tdz_check::without_checks(init) {
         Expr::New { class_name, .. } => Some(class_name),
         Expr::Conditional {
             condition,
@@ -376,6 +377,8 @@ pub fn invalidate_exact_receivers_for_expr(expr: &Expr, facts: &mut ExactReceive
                 invalidate_exact_receivers_for_expr(child, facts)
             });
         }
+        // It throws or does nothing.
+        check if perry_hir::tdz_check::is_read_check(check) => {}
         Expr::Call { .. } | Expr::RegionCall { .. }
         | Expr::CallSpread { .. }
         | Expr::NativeMethodCall { .. }

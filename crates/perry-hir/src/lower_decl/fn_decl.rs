@@ -135,6 +135,7 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
             default: None,
             decorators: lower_decorators(ctx, &param.decorators),
             is_rest,
+            optional: false,
             arguments_object: None,
         });
         param_pats.push(&param.pat);

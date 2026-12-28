@@ -393,7 +393,7 @@ fn to_length(value: f64) -> usize {
     number.floor().min(MAX_SAFE_INTEGER) as usize
 }
 
-unsafe fn json_is_array(value: f64) -> bool {
+pub(super) unsafe fn json_is_array(value: f64) -> bool {
     let mut current = value;
     for _ in 0..64 {
         if crate::proxy_hooks::proxy_is_proxy(current) != 0 {
@@ -824,20 +824,17 @@ pub unsafe extern "C" fn js_json_parse_with_reviver(
     let scope = crate::gc::RuntimeHandleScope::new();
     let text_handle = scope.root_string_ptr(text_ptr);
     // A reviver that is not callable is ignored (JSON.parse step 3): only an
-    // allocator-owned closure is kept (and rooted), as on the thunk path.
-    let reviver_ptr = if reviver_ptr != 0 && crate::closure::is_closure_ptr(reviver_ptr as usize) {
-        reviver_ptr
-    } else {
-        0
-    };
-    let reviver = reviver_ptr as *const crate::closure::ClosureHeader;
+    // allocator-owned callback is kept (and rooted), as on the thunk path.
+    let reviver = crate::closure::extract_closure_ptr(f64::from_bits(
+        JSValue::pointer(reviver_ptr as *const u8).bits(),
+    ));
     let reviver_handle = scope.root_raw_const_ptr(reviver);
 
     // First, parse normally
     let parsed = js_json_parse(text_handle.get_raw_const_ptr::<StringHeader>());
     let parsed_handle = scope.root_nanbox_u64(parsed.bits());
 
-    if reviver.is_null() || (reviver_ptr as u64) < 0x1000 {
+    if reviver.is_null() {
         return JSValue::from_bits(parsed_handle.get_nanbox_u64());
     }
 

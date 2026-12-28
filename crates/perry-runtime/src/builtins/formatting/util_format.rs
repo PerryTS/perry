@@ -166,7 +166,7 @@ pub extern "C" fn js_util_format(arr_ptr: *const crate::array::ArrayHeader) -> f
         let len = (*s_ptr).byte_len as usize;
         let data = (s_ptr as *const u8).add(std::mem::size_of::<crate::string::StringHeader>());
         let bs = std::slice::from_raw_parts(data, len);
-        std::str::from_utf8(bs).unwrap_or("").to_string()
+        crate::util_usv::printable_text(bs).into_owned()
     }
     // Node's `%d` is `Number(value)`, `%i` is `parseInt(value)` and `%f` is
     // `parseFloat(value)`; a Symbol formats as `NaN` for all three.

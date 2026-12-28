@@ -275,6 +275,8 @@ impl Visit for BindingCollector<'_> {
             if let Some(ns) = r.expr.value.as_str().and_then(module_key) {
                 self.bind(&d.id, ns);
             }
+        } else if let Some(var) = crate::lower::import_alias_as_var(d) {
+            var.visit_with(self);
         }
     }
 

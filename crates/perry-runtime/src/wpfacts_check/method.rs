@@ -108,13 +108,14 @@ unsafe fn receiver_without_own_key<'a>(
     if !object {
         return Err("the receiver is not an object");
     }
-    let name: &[u8] = match key.to_bits() & TAG_MASK {
+    let key = crate::value::flat_string_bits(key.to_bits());
+    let name: &[u8] = match key & TAG_MASK {
         STRING_TAG => {
-            let ptr = (key.to_bits() & POINTER_MASK) as *const crate::StringHeader;
+            let ptr = (key & POINTER_MASK) as *const crate::StringHeader;
             std::slice::from_raw_parts(crate::string::string_data(ptr), (*ptr).byte_len as usize)
         }
         SHORT_STRING_TAG => {
-            let n = crate::JSValue::from_bits(key.to_bits()).short_string_to_buf(scratch);
+            let n = crate::JSValue::from_bits(key).short_string_to_buf(scratch);
             &scratch[..n]
         }
         _ => return Err("the site's key is not a string"),

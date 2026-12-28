@@ -1,0 +1,1 @@
+fix(hir): a class read before its declaration throws the ReferenceError where the program reads it, as in Node: `new C()` and static fields of `const C = class {}`, `class D extends C` inside a function, `new C(await x)`, and modules with a top-level `await`. The checks are placed before the inliner and the async transform move code.

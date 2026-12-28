@@ -609,7 +609,7 @@ pub unsafe fn object_prototype_to_string(value: f64) -> f64 {
             if let Some(func_ptr) = lookup_to_string_tag_hook(class_id) {
                 let getter = crate::closure::body_call::js_bare_body_fn!(func_ptr as *const u8; a0);
                 let result_f64 = getter(value);
-                let rbits = result_f64.to_bits();
+                let rbits = crate::value::flat_string_bits(result_f64.to_bits());
                 if crate::value::is_heap_string_bits(rbits) {
                     let str_ptr = (rbits & POINTER_MASK) as *const crate::string::StringHeader;
                     if !str_ptr.is_null() {

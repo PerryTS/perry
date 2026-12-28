@@ -79,6 +79,7 @@ fn witness(mut body: Vec<Stmt>) -> String {
             default: None,
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,

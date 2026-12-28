@@ -185,6 +185,7 @@ fn push_module(elem: Type, value: Expr, classes: Vec<Class>) -> Module {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Void,
@@ -499,7 +500,7 @@ fn the_guard_branches_on_the_live_bits_not_on_a_constant() {
     );
     // ...and the live-bits tests themselves: POINTER_TAG / STRING_TAG /
     // BIGINT_TAG top-16 comparands, plus the bare-heap-address floor.
-    for needle in ["lshr i64", "32765", "32767", "32762", "4096"] {
+    for needle in ["lshr i64", "32765", "32767", "65523", "4096"] {
         assert!(
             inbounds.contains(needle),
             "the live-bits predicate lost `{needle}`, so it no longer covers \

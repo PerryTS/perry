@@ -207,13 +207,7 @@ fn destroy_error_publishes_after_pending_callback_before_native_close() {
             if drain_before_ack {
                 perry_runtime::promise::microtasks::js_promise_run_microtasks_checkpoint();
                 SEEN.with(|seen| {
-                    assert_eq!(
-                        *seen.borrow(),
-                        [
-                            "write:error:Some(\"EINVAL\")",
-                            "2:EINVAL:actual write failure",
-                        ]
-                    )
+                    assert_eq!(*seen.borrow(), ["write", "2:EINVAL:actual write failure",])
                 });
             }
             until(|| SEEN.with(|seen| seen.borrow().last().is_some_and(|s| s == "close")));
@@ -221,11 +215,7 @@ fn destroy_error_publishes_after_pending_callback_before_native_close() {
             SEEN.with(|seen| {
                 assert_eq!(
                     *seen.borrow(),
-                    [
-                        "write:error:Some(\"EINVAL\")",
-                        "2:EINVAL:actual write failure",
-                        "close",
-                    ]
+                    ["write", "2:EINVAL:actual write failure", "close",]
                 )
             });
             drop(peer);

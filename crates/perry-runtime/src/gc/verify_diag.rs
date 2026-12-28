@@ -142,6 +142,7 @@ fn rewrite_visitor_name(kind: GcRewriteDescriptorKind) -> &'static str {
         GcRewriteDescriptorKind::MetaOnly => "MetaOnlyFields",
         GcRewriteDescriptorKind::RegexProgram => "RegexProgramFields",
         GcRewriteDescriptorKind::RecordArray => "RecordArrayElems",
+        GcRewriteDescriptorKind::GrowingString => "GrowingStringBuffer",
         GcRewriteDescriptorKind::NativeHandle => "NativeHandleOwner",
         GcRewriteDescriptorKind::Buffer => "BufferBacking",
     }

@@ -84,6 +84,22 @@ pub fn program_proper_tail_calls() -> bool {
     PROPER_TAIL_CALLS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+static GROWING_STRINGS_OFF: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The program may hand values to code Perry did not compile, which can hold a
+/// `perry-ffi` that does not know a growing string: its entry turns that form
+/// off for the whole process. Set by the driver before module codegen; part of
+/// the object-cache key.
+pub fn set_program_growing_strings_off(off: bool) {
+    GROWING_STRINGS_OFF.store(off, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// See [`set_program_growing_strings_off`].
+pub fn program_growing_strings_off() -> bool {
+    GROWING_STRINGS_OFF.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub struct LlFunction {
     pub name: String,
     pub return_type: LlvmType,

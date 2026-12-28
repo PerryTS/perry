@@ -22,7 +22,7 @@ pub(super) fn length(owner: usize) -> Option<u32> {
         )?;
         let value = JSValue::from_bits(payload.to_bits());
         if value.is_string() {
-            let ptr = (value.bits() & crate::value::POINTER_MASK) as *const StringHeader;
+            let ptr = value.as_string_ptr();
             return Some(crate::string::js_string_length(ptr));
         }
         let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];

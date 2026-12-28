@@ -16,6 +16,7 @@ fn read_ir_shape(class: &str, dedicated: bool, global: bool, key: Expr, addition
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let object = Box::new(Expr::LocalGet(1));
@@ -199,6 +200,7 @@ fn byte_scanning_reuses_the_number_loop_scope() {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 };
                 module.functions.push(Function {

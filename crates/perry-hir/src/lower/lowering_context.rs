@@ -412,6 +412,9 @@ pub struct LoweringContext {
     /// nested class's heritage and body still see an enclosing class's own
     /// name, exactly like any other binding of that enclosing class scope.
     pub(crate) enclosing_class_inner_names: Vec<(String, String, Option<usize>)>,
+    /// A class, or a function by its id -> the classes whose bodies it is written
+    /// in: see `class_tdz::apply_local`.
+    pub(crate) class_bodies: HashMap<String, Vec<String>>,
     /// Active lexical self-bindings for named class expressions that can be
     /// evaluated more than once. The source name is deliberately separate
     /// from the compiler-private local so the binding remains visible only
@@ -901,6 +904,9 @@ pub struct LoweringContext {
     pub(crate) type_only_import_names: HashSet<String>,
     /// Names whose `export default` exports a type (`type_only_names::find`).
     pub(crate) type_only_names: HashSet<String>,
+    /// Names of the module that are only namespaces of types
+    /// (`type_only_names::find`): an export of one exports nothing.
+    pub(crate) type_only_namespaces: HashSet<String>,
     /// Local names the module's `import` declarations bind to a value, native
     /// modules included; see `LoweringContext::import_is_shadowed`.
     pub(crate) import_declaration_names: HashSet<String>,
@@ -965,6 +971,12 @@ pub struct LoweringContext {
     /// was silent — a plain `const a = { v: 42 }; a.v` read `undefined` merely
     /// because some never-called function elsewhere also named a proxy `a`.
     pub(crate) proxy_local_ids: HashSet<LocalId>,
+    /// Locals whose initializer is `new Map(..)`, with the `Map` type it
+    /// names. No type of the local (see `for_head::new_map_type`): only a
+    /// loop, which asks the value itself, reads it.
+    pub(crate) new_map_locals: HashMap<LocalId, Type>,
+    /// The same for instance fields, by class and field name.
+    pub(crate) new_map_fields: HashMap<(String, String), Type>,
     /// #809: locals whose initializer is an object literal or
     /// `Object.create(...)` — i.e. provably a plain object, never a Date.
     /// Consulted by `static_receiver_class` so `obj.toJSON()` /

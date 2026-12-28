@@ -257,11 +257,17 @@ impl Model {
                 self.atoms[key as usize].clone(),
                 self.reasons.get(reason as usize)
             ),
-            Cons::DefineKey { key, data, reason } => format!(
-                "DefineKey key={:?} data={:?} reason={:?}",
+            Cons::DefineKey {
+                key,
+                data,
+                reason,
+                en,
+            } => format!(
+                "DefineKey key={:?} data={:?} reason={:?} en={:?}",
                 self.atoms[key as usize].clone(),
                 data,
-                self.reasons.get(reason as usize)
+                self.reasons.get(reason as usize),
+                en
             ),
             Cons::DefineAll {
                 o,
@@ -581,11 +587,13 @@ impl Model {
                 o,
                 reason,
                 accessor,
+                en,
             } => format!(
-                "DefineKeyed o={:?} reason={:?} accessor={:?}",
+                "DefineKeyed o={:?} reason={:?} accessor={:?} en={:?}",
                 o,
                 self.reasons.get(reason as usize),
-                accessor
+                accessor,
+                en
             ),
             Cons::DeleteKeyed {
                 o,

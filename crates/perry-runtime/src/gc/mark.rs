@@ -231,7 +231,7 @@ pub(super) fn enclosing_arena_objects(addrs: &[usize], out: &mut [usize]) {
 #[inline]
 fn conservative_candidate(word: u64) -> Option<(usize, bool)> {
     if crate::value::is_heap_ref_bits(word) {
-        let ptr = (word & POINTER_MASK) as usize;
+        let ptr = crate::value::heap_ref_addr(word);
         return (ptr != 0).then_some((ptr, false));
     }
     (0x1000..=0x0000_FFFF_FFFF_FFFF)
@@ -364,7 +364,7 @@ pub(crate) fn try_mark_value(value_bits: u64, valid_ptrs: &ValidPointerSet) -> b
         }
         return false;
     }
-    let ptr_val = (value_bits & POINTER_MASK) as usize;
+    let ptr_val = crate::value::heap_ref_addr(value_bits);
     if ptr_val == 0 {
         return false;
     }
