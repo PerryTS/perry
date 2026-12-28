@@ -38,8 +38,6 @@
 //! assignment's value) is a receiver read from `a` here too; the walker
 //! refuses a store whose receiver may resolve to `a` that way.
 //!
-//! A program whose solve has a marker gets no fact, as it gets no held
-//! length; nor does a per-unit solve.
 //!
 //! `PERRY_FACTS_NAMED_LENGTHS=0` records and exports nothing (and the
 //! walker asks nothing: the loop is lowered as before the fact existed).
@@ -54,12 +52,7 @@ use crate::model::{FnIdx, NO_FN, NO_NODE, NodeId, ThisArg, Tok};
 use crate::pts::FxHashMap;
 
 /// `PERRY_FACTS_NAMED_LENGTHS=0` turns the fact off.
-pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_NAMED_LENGTHS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+pub use perry_hir::fact_flags::named_lengths as enabled;
 
 /// One length event on a token: the function it is placed in (`None`:
 /// nowhere) and the node its receiver was read from.
@@ -73,18 +66,9 @@ pub(crate) fn collect(
     mut probe: Option<&mut Vec<String>>,
 ) {
     let m = &g.m;
-    if !m.named_lengths || m.aborted || m.unit_mode {
+    if !m.named_lengths || m.aborted {
         return;
     }
-    // A marker stands for values that are not in the node that holds it:
-    // a receiver that holds one may be any Array.
-    if !m.param_marker.is_empty() || m.arg_bits.iter().any(|&w| w != 0) {
-        if let Some(p) = probe.as_deref_mut() {
-            p.push("# named_len off=markers".to_string());
-        }
-        return;
-    }
-    // The local a receiver node was read from, when it was read from one.
     let name = |recv: NodeId| -> NodeId {
         let recv = g.copies.orig(recv).unwrap_or(recv);
         m.name_of.get(&recv).copied().unwrap_or(recv)

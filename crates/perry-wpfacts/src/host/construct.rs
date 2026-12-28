@@ -27,9 +27,6 @@ pub(crate) fn entry(m: &Model, t: Tok) -> Option<&'static RealmEntry> {
     let TmplKind::BObj { what, .. } = m.tmpls[tm as usize].kind else {
         return None;
     };
-    if m.is_marker(t) {
-        return None;
-    }
     h.entry(&format!("{what}.{CONSTRUCT}"))
 }
 
@@ -125,8 +122,7 @@ pub(crate) fn brand_slot(m: &mut Model, t: Tok, proto: &str) -> Option<crate::mo
             literal_shape: false,
             ..
         }
-    ) || m.is_marker(t)
-    {
+    ) {
         return None;
     }
     let a = implements(m, proto);

@@ -1,6 +1,6 @@
 //! Rule R-ARGS-RUN: the rest array or `arguments` object of the run no
 //! site, object or value keys (the no-context run: an escaped function's
-//! unknown callers, a widened run) is born in that run, one token per
+//! unknown callers) is born in that run, one token per
 //! (template, the run's function value) (`Maker::Run`). Each call creates a
 //! fresh object from its own argumentsList (ECMA-262 10.2.11 steps 22/26,
 //! 10.4.4.6 step 6, 10.4.4.7 step 17, 8.6.3), so calls of different

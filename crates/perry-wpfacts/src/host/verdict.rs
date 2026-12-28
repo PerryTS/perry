@@ -26,7 +26,7 @@ fn start(
     name: &str,
 ) -> Option<&'static RealmEntry> {
     match &m.toks[t as usize] {
-        TokKind::Obj(tm, _) if !m.is_marker(t) => match m.tmpls[*tm as usize].kind {
+        TokKind::Obj(tm, _) => match m.tmpls[*tm as usize].kind {
             TmplKind::BObj { what, .. } => h.entry(what),
             _ => None,
         },

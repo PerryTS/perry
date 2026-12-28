@@ -26,34 +26,31 @@ pub(in crate::derive) fn judge(
         } else {
             prim
         };
-        if throws && prim == 0 && !top && toks.iter().all(|&t| m.closed_marker(t)) {
+        if throws && prim == 0 && !top && toks.is_empty() {
             let arms = vec!["ReferenceError (absent global)".to_string()];
             return (arms, false, Verdict::PerKind, true, FxHashMap::default());
         }
-        if prim == 0 && toks.iter().all(|&t| m.closed_marker(t)) {
+        if prim == 0 && toks.is_empty() {
             return (Vec::new(), false, Verdict::Dead, true, FxHashMap::default());
         }
-        if !m.unit_mode {
-            if let Some(name) = intrinsic_callee(m, toks, prim) {
-                if !m.unseen_builtin_writer() {
-                    return (
-                        vec![name],
-                        false,
-                        Verdict::IntrinsicCall,
-                        true,
-                        FxHashMap::default(),
-                    );
-                }
-                let why =
-                    "intrinsic callee: unknown code holds the realm and may replace the member";
+        if let Some(name) = intrinsic_callee(m, toks, prim) {
+            if !m.unseen_builtin_writer() {
                 return (
-                    Vec::new(),
+                    vec![name],
                     false,
-                    Verdict::No(why.into()),
+                    Verdict::IntrinsicCall,
                     true,
                     FxHashMap::default(),
                 );
             }
+            let why = "intrinsic callee: unknown code holds the realm and may replace the member";
+            return (
+                Vec::new(),
+                false,
+                Verdict::No(why.into()),
+                true,
+                FxHashMap::default(),
+            );
         }
         return match callee_set(m, runtime, toks, prim, top_recv) {
             Ok(t) if t.len() == 1 => (Vec::new(), top, Verdict::T0Mono, true, t),
@@ -211,20 +208,6 @@ pub(in crate::derive) fn judge(
                         Verdict::No("receiver from unmodeled code (TOP)".into())
                     }
                 });
-            }
-            // A closed function's parameter marker (decision 13): what
-            // its callers pass is the stand-ins beside it; the marker
-            // only records the uses for its contract. A published method's
-            // receiver marker with published receivers too (DECISIONS 107).
-            TokKind::Obj(..) if m.closed_marker(t) => {}
-            // Any other marker stands for another unit's values with
-            // nothing beside it (DECISIONS 119): it reads as ⊤.
-            TokKind::Obj(..) if m.is_marker(t) => {
-                top = true;
-                receivers.push(m.tok_name(t));
-                verdict.get_or_insert(Verdict::No(
-                    "receiver is another unit's value (marker)".into(),
-                ));
             }
             TokKind::Obj(tm, _) => {
                 let Some(tf) = by_id.get(tm) else {
@@ -617,7 +600,6 @@ pub(in crate::derive) fn judge(
             // A read only: the site stays generic (PerKind, no claim).
             TokKind::NativeProto(_, Some(crate::model::BuiltinNs::Array))
                 if !s.is_call
-                    && !m.unit_mode
                     && !m.unseen_builtin_writer()
                     && crate::builtins::native_described(
                         m,
@@ -722,10 +704,7 @@ pub(in crate::derive) fn judge(
             }
         }
     }
-    // A closed marker names no receiver: its callers' values sit beside it.
-    // With nothing beside it no receiver flows, and a proof names the
-    // receivers it is over (the value-call rule, `callee_set`).
-    let none = toks.iter().all(|&t| m.closed_marker(t));
+    let none = toks.is_empty();
     // The primitives beside the objects: the operation's own dispatch on
     // each value's kind (7.3.2 GetV, 7.1.18 ToObject). A nullish value
     // names its TypeError arm; a String, Number or Boolean reads its

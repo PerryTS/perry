@@ -8,7 +8,7 @@ pub(crate) fn capture_stack_on(m: &mut Model, call: CallId, t: Tok) {
     let literal = matches!(m.toks[t as usize], TokKind::Obj(tm, _) if
         matches!(m.tmpls[tm as usize].kind, TmplKind::Lit { .. } | TmplKind::Class { literal_shape: true, .. }));
     let reason = m.reason("Error.captureStackTrace installs an own stack getter");
-    let known = !m.is_marker(t) && (literal || global_object(m, t));
+    let known = literal || global_object(m, t);
     let target = m.node_l("stack-target");
     m.add_tok(target, t);
     let key = m.atom("stack");

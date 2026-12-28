@@ -121,9 +121,7 @@ fn computed_store_give_names_its_top_receiver() {
     assert!(w.iter().any(|x| x.2 != "null"), "no proto field: {w:?}");
 }
 
-/// F2: `Object.setPrototypeOf(unknown(), v)` gives by call; the write names its (top) target
-/// where code beside the program runs (per unit here). Whole program the target is no
-/// intrinsic (P-N1, owner 2026-11-23; K10): the give records no write onto ⊤ at all.
+/// Only an unseen module lets the unknown target stand for an intrinsic.
 #[test]
 fn set_prototype_of_give_names_its_top_target() {
     let src = format!("{HEAD}Object.setPrototypeOf(unknown(), v);\n");
@@ -140,17 +138,7 @@ fn set_prototype_of_give_names_its_top_target() {
         })
         .count();
     assert_eq!(top_writes, 0, "whole program: no write onto ⊤ (P-N1)");
-    let cfg = FactsConfig {
-        diagnostics: true,
-        birth_census: true,
-        // DECISIONS 217: the Node treatment of a computed or copied
-        // `__proto__` key (`--allow-computed-proto-writes`); the default is
-        // `tests::computed_proto_writes`.
-        computed_proto_writes: true,
-        unit: true,
-        ..Default::default()
-    };
-    let pf = facts_with(&src, cfg);
+    let pf = census(&super::unseen(&src));
     let w = given_writes(&pf, "TOP");
     assert!(!w.is_empty(), "no any-key write");
     for (source, _, proto) in &w {
