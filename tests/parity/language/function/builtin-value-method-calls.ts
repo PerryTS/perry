@@ -126,6 +126,34 @@ const again = pick(new Set());
 again.add(again.forEach);
 show("own set callback", () => again.forEach(again.forEach, again));
 
+// The inherited iterator is the built-in function, whatever a class names `entries` or `values`.
+const over = () => ["override"][Symbol.iterator]();
+class Tagged extends Map<any, any> { entries(): any { return over(); } values(): any { return over(); } }
+class Marked extends Set<any> { entries(): any { return over(); } values(): any { return over(); } }
+class Walker extends Map<any, any> { *[Symbol.iterator](): any { yield "own"; yield* super[Symbol.iterator](); } entries(): any { return over(); } }
+class Deep extends Tagged { *base() { yield* super[Symbol.iterator](); } }
+for (const [name, c] of [["map", new Tagged([[1, 2]])], ["set", new Marked([1])], ["walker", new Walker([[1, 2]])], ["deep", new Deep([[1, 2]])]] as [string, any][]) {
+  show(`${name} subclass iterator`, () => {
+    const it = c[Symbol.iterator];
+    const seen: any[] = [];
+    for (const x of c) seen.push(x);
+    return [[...it.call(c)], [...c], [...c[Symbol.iterator]()], seen, Array.from(c), [...c.entries()], [...c.values()], typeof it, it.name];
+  });
+}
+class TaggedMap extends Map<any, any> { entries(): any { return over(); } }
+class TaggedSet extends Set<any> { values(): any { return over(); } }
+const ownMap = pick(new Map([[1, 2]]));
+ownMap.entries = over;
+const ownSet = pick(new Set([1]));
+ownSet.values = over;
+for (const [name, c] of [["map one override", new TaggedMap([[1, 2]])], ["set one override", new TaggedSet([1])], ["map own entries", ownMap], ["set own values", ownSet]] as [string, any][]) {
+  show(name, () => { const it = c[Symbol.iterator]; return [[...it.call(c)], [...c], [...c[Symbol.iterator]()], Array.from(c), [...c.entries()], [...c.values()]]; });
+}
+show("super iterator", () => [...pick(new Deep([[3, 4]])).base()]);
+show("same iterator", () => [pick(new Tagged())[Symbol.iterator] === Map.prototype.entries, pick(new Marked())[Symbol.iterator] === Set.prototype.values]);
+show("unbound iterator", () => { const it = pick(new Tagged())[Symbol.iterator]; return it(); });
+show("no string name", () => pick(new Map())["@@iterator"]());
+
 // Collections while the calls run.
 let kept = 0;
 for (let i = 0; i < 20000; i++) {
