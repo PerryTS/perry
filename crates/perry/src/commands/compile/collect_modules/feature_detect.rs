@@ -1107,7 +1107,7 @@ fn module_features(
         const FETCH_NAMES: [&str; 7] = [
             "Headers", "Request", "Response", "Blob", "File", "FormData", "fetch",
         ];
-        found.names_fetch_surface = FETCH_NAMES
+        found.names_global_webfetch_member = FETCH_NAMES
             .iter()
             .any(|name| hir_debug.contains(&format!("\"{name}\"")));
         if globals_are_perrys
