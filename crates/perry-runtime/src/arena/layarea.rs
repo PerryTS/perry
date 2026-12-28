@@ -219,6 +219,7 @@ unsafe fn close(st: &mut LayState) -> u64 {
     let tail = st.limit - st.offset;
     if tail != 0 && !PREFILL.load(Ordering::Relaxed) {
         // Not prefilled: the unused tail becomes one inert cell.
+        // GC_STORE_AUDIT(INIT): allocator filler in chunk space no cell occupies; no reference is overwritten.
         (st.data.add(st.offset) as *mut u64).write(filler(tail));
     }
     st.used_bytes += st.offset as u64;
@@ -235,6 +236,7 @@ unsafe fn install(st: &mut LayState, ptr: *mut u8, chunk: usize) {
         // Every suffix of the chunk parses: 8-byte inert cells.
         std::slice::from_raw_parts_mut(ptr as *mut u64, chunk / 8).fill(FILLER_WORD);
     } else {
+        // GC_STORE_AUDIT(INIT): allocator filler at the head of a chunk just taken; no cell exists there yet.
         (ptr as *mut u64).write(filler(chunk));
     }
     st.data = ptr;

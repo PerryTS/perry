@@ -2682,6 +2682,31 @@ mod cmark_tests {
             false,
         );
     }
+    /// CHECK=3: the cleared slot's old value is DROPPED by the program, so no trace at the
+    /// end can miss it; the t0 copy still shows the overwrite whose log entry was lost.
+    #[test]
+    fn t0_copy_catches_a_dropped_word_without_a_log_entry() {
+        for (sab, want) in [(0, false), (SAB_NOLOG, true), (SAB_EARLYEND, true)] {
+            set_verify(false);
+            cmark::configure(true, 3, sab);
+            let mut h = CmHost::default();
+            let (p, kids) = family();
+            h.roots.push(p);
+            assert!(cmark::request_start());
+            collect_young(&mut h);
+            assert!(cmark::phase() == cmark::Phase::Marking);
+            let before = cmark::t0_violations();
+            put(kids[0], 0, 0);
+            cmark::run_to_end();
+            assert!(cmark::phase() == cmark::Phase::Done);
+            collect_full(&mut h);
+            assert_eq!(
+                cmark::t0_violations() != before,
+                want,
+                "sabotage word {sab}"
+            );
+        }
+    }
     /// M2: a word shaped like a reference to a slot that holds no old cell.
     #[test]
     #[should_panic(expected = "fmark on a cell that is not old")]
