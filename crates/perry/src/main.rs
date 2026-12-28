@@ -111,7 +111,6 @@ pub enum Platform {
     Wearos,
     Linux,
     Windows,
-    // A page directory: a Preview 1 module plus `perry-host.js`.
     Web,
     // A deprecated spelling of `web`, accepted with a warning.
     #[value(hide = true)]

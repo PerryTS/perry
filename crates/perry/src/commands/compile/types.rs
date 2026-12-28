@@ -16,24 +16,18 @@ use serde::{Deserialize, Serialize};
 /// Format of the `--emit-intents` manifest.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum IntentsFormat {
-    // Perry's manifest (`perry_intents`), every `@tool` field verbatim.
     #[default]
     Json,
-    // Human-readable documentation, one section per tool.
     Markdown,
-    // An MCP `tools/list` result with a JSON Schema per tool.
     Mcp,
-    // A Swift App Intents source calling `perry_intent_dispatch`.
     Swift,
 }
 
 /// JavaScript host compatibility surface exposed to compiled code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum JavaScriptPlatform {
-    // Preserve Perry's Node-compatible globals (the historical default).
     #[default]
     Node,
-    // Install a real `globalThis.Bun` namespace backed by Perry's Bun shims.
     Bun,
 }
 
@@ -41,15 +35,12 @@ pub enum JavaScriptPlatform {
 /// 2026-12-17). See docs/src/cli/whole-program-analysis.md.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum FactsMode {
-    // The default: the analysis runs within its work budget
-    // (`--facts-budget`, default none); past it the program is compiled
-    // without whole-program optimization and the build still finishes.
+    // Past the `--facts-budget` the build finishes without whole-program optimization.
     Production,
     // No whole-program analysis (`PERRY_PROGRAM_FACTS=0`).
     Off,
-    // For perry's developers: no budget, and the analysis stops at the
-    // first value it cannot know (`--facts-stop-at`), naming it; with
-    // `--facts-list-unknown` it lists every such value instead.
+    // No budget: the analysis stops at the first value it cannot know, or lists
+    // every one with `--facts-list-unknown`.
     Dev,
 }
 
@@ -549,18 +540,14 @@ pub struct CompileArgs {
 /// Output format for `--opt-report`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum OptReportFormat {
-    // Human-readable, ranked, grouped by actionability tier.
     Text,
-    // Stable JSON schema for tooling.
     Json,
 }
 
 /// Output format for `--statepoint-report`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum StatepointReportFormat {
-    // Human-readable root-pressure summary and ranked callees.
     Text,
-    // Stable JSON schema for tooling.
     Json,
 }
 
