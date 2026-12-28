@@ -352,7 +352,7 @@ pub unsafe extern "C" fn js_url_create_object_url(blob_handle: f64) -> *mut Stri
 /// `URL.revokeObjectURL(url)` — drop the registry entry, if any.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_url_revoke_object_url(url: f64) {
-    let bits = url.to_bits();
+    let bits = perry_runtime::value::flat_string_bits(url.to_bits());
     if !perry_runtime::value::is_heap_string_bits(bits) {
         return;
     }

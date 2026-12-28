@@ -529,7 +529,7 @@ pub extern "C" fn js_native_abi_check_string_ptr(value: f64) -> i64 {
 /// Validate a manifest `ptr` parameter and return the raw payload.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_abi_check_ptr(value: f64) -> i64 {
-    let bits = value.to_bits();
+    let bits = crate::value::flat_string_bits(value.to_bits());
     let js_value = JSValue::from_bits(bits);
     if js_value.is_pointer() || js_value.is_string() {
         return (bits & POINTER_MASK) as i64;

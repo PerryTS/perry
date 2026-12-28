@@ -45,6 +45,7 @@ fn pointer_of(bits: u64) -> Option<usize> {
 /// no RuntimeHeap owner, so it is copied into a managed string (identity of a
 /// string primitive is unobservable). Every other value is returned as is.
 fn host_owned(bits: u64) -> u64 {
+    let bits = crate::value::flat_string_bits(bits);
     if !crate::value::is_heap_string_bits(bits) {
         return bits;
     }
@@ -321,6 +322,7 @@ pub extern "C" fn perry_host_structured_error_new_v1(name: u64, message: u64, st
     // (SSO) string lacks. Materializing one allocates, so it happens in
     // place, after every input is rooted.
     for root in [&message_root, &stack_root] {
+        root.set_nanbox_u64(crate::value::flat_string_bits(root.get_nanbox_u64()));
         if JSValue::from_bits(root.get_nanbox_u64()).is_short_string() {
             let header = crate::string::js_string_materialize_to_heap(root.get_nanbox_f64());
             root.set_nanbox_u64(JSValue::string_ptr(header).bits());
@@ -380,6 +382,7 @@ pub extern "C" fn perry_host_structured_error_set_cause_v1(error: u64, cause: u6
 }
 
 unsafe fn string_bytes(bits: u64) -> Option<Vec<u8>> {
+    let bits = crate::value::flat_string_bits(bits);
     if !crate::value::is_heap_string_bits(bits) {
         return None;
     }

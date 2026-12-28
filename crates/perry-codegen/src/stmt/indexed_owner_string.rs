@@ -50,7 +50,9 @@ pub(super) fn admit(ctx: &mut FnCtx<'_>, id: u32, slow: &str) -> Storage {
     ctx.block().cond_br(&short, &short_l, slow);
 
     ctx.current_block = short_block;
-    let high = ctx.block().and(I64, &bits, "551911719040");
+    let high = ctx
+        .block()
+        .and(I64, &bits, super::sarray::SHORT_NON_ASCII_MASK);
     let ascii = ctx.block().icmp_eq(I64, &high, "0");
     branch_guard(ctx, &ascii, slow);
     let length = ctx.block().lshr(I64, &bits, "40");
