@@ -57,16 +57,32 @@ impl<'a> Gen<'a> {
                     .iter()
                     .map(|(n, _)| n.as_str()),
             );
+            // Rule R-NS-DEFAULT-NAME: a declaration's own name is a key
+            // of the namespace only when the module exports it under that
+            // name (ECMA-262 16.2.1.7.1 ParseModule: `export default class
+            // C` has ExportName "default" and LocalName "C"; 16.2.1.6.2
+            // GetExportedNames; 10.4.6). A declaration the export list
+            // names under other names only (`export default C`,
+            // `export { C as D }`) gives those names alone.
+            let renamed_only = |name: &str| {
+                !self.m.ns_default_name_sabotage
+                    && !names.contains(&name)
+                    && self.exports_of(mi).iter().any(
+                        |e| matches!(e, Export::Named { local, exported } if local == name && exported != name),
+                    )
+            };
+            let mut declared: Vec<&str> = Vec::new();
             for f in self.functions_of(mi) {
-                if f.is_exported {
-                    names.push(&f.name);
+                if f.is_exported && !renamed_only(&f.name) {
+                    declared.push(&f.name);
                 }
             }
             for c in self.classes_of(mi) {
-                if c.is_exported {
-                    names.push(&c.name);
+                if c.is_exported && !renamed_only(&c.name) {
+                    declared.push(&c.name);
                 }
             }
+            names.extend(declared);
             names.extend(self.exported_objects_of(mi).iter().map(|n| n.as_str()));
             let ns = self.mods[mi].ns_tok;
             for n in names {
@@ -139,6 +155,24 @@ impl<'a> Gen<'a> {
                     }
                 }
             }
+            // The namespace of a wrapped CommonJS module (its `_cjs` binding)
+            // or of a JSON module also holds the evaluated `module.exports`
+            // under that name, the value of `default` (the driver's namespace
+            // entries, `run_pipeline/dynamic_imports/namespaces.rs`). Its key
+            // is not the module's own export, so a read may still be absent.
+            let me = self.m.atom("module.exports");
+            if !own.contains(&(mi, me))
+                && (self.mods[mi as usize].path.ends_with(".json")
+                    || module
+                        .init
+                        .iter()
+                        .any(|s| matches!(s, perry_hir::Stmt::Let { name, .. } if name == "_cjs")))
+            {
+                let da = self.m.atom("default");
+                let en = self.export_node(mi, da);
+                let f = self.m.field(ns, me);
+                self.m.edge(en, f);
+            }
             for (name, fid) in self.exported_functions_of(mi as usize) {
                 if let Some(&fx) = self.mods[mi as usize].funcs.get(fid) {
                     let a = self.m.atom(name);
@@ -156,8 +190,11 @@ impl<'a> Gen<'a> {
                     let fx = self.mods[mi as usize].funcs[&f.id];
                     let t = self.m.funcs[fx as usize].token;
                     self.m.add_tok(en, t);
-                    let fl = self.m.field(ns, a);
-                    self.m.edge(en, fl);
+                    // Rule R-NS-DEFAULT-NAME: no namespace key, no value.
+                    if own.contains(&(mi, a)) {
+                        let fl = self.m.field(ns, a);
+                        self.m.edge(en, fl);
+                    }
                 }
             }
             for c in self.classes_of(mi as usize) {
@@ -167,8 +204,11 @@ impl<'a> Gen<'a> {
                     let tm = self.mods[mi as usize].classes[&c.name];
                     let t = self.m.tok(TokKind::ClassObj(tm));
                     self.m.add_tok(en, t);
-                    let fl = self.m.field(ns, a);
-                    self.m.edge(en, fl);
+                    // Rule R-NS-DEFAULT-NAME: no namespace key, no value.
+                    if own.contains(&(mi, a)) {
+                        let fl = self.m.field(ns, a);
+                        self.m.edge(en, fl);
+                    }
                 }
             }
             for name in self.exported_objects_of(mi as usize) {
