@@ -17,6 +17,22 @@ const calls = (round: string) => {
   no.finally(() => log.push(`${round} finally`)).catch(() => 0);
   return ok.finally(() => 2).then((v: number) => log.push(`${round} kept ${v}`));
 };
+// The same call many times: which way it is answered must not show.
+const many = async (count: number) => {
+  const p = pick(Promise.resolve(1));
+  const seen = { called: 0, distinct: 0, sum: 0 };
+  let last: any = p;
+  const all: any[] = [];
+  for (let i = 0; i < count; i++) {
+    const next = p.then((v: number) => (seen.called++, v + i));
+    if (next !== last && next !== p) seen.distinct++;
+    last = next;
+    all.push(next);
+  }
+  for (const v of await Promise.all(all)) seen.sum += v;
+  return JSON.stringify(seen);
+};
+console.log(await many(1100));
 await calls("before");
 console.log(log.splice(0).join("\n"));
 
