@@ -403,9 +403,7 @@ impl<'a> Gen<'a> {
                             unreachable!()
                         };
                         let payload = self.local(fx.module, *p);
-                        let arr = self.tmp("for-value-arr");
-                        self.m.cons(payload, Cons::ArrayRecordEntry { dst: arr });
-                        let it = self.iterate(arr);
+                        let it = self.iterate(payload);
                         self.m.edge(it, out);
                     }
                     _ => self.m.edge(args[2], out),
