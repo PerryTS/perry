@@ -1072,6 +1072,16 @@ pub unsafe extern "C" fn js_register_class_computed_accessor(
                 super::declarations::MemberName::Str(name),
                 property_key.get_nanbox_f64(),
             );
+        } else if is_class_object_value(owner.get_nanbox_f64()) {
+            // As for a computed method: an own property of this evaluation,
+            // under the name that it computed.
+            let class = crate::value::js_nanbox_get_pointer(owner.get_nanbox_f64());
+            super::install_evaluation_static_accessor(
+                class as *mut ObjectHeader,
+                &name,
+                (getter_ptr as usize, setter_ptr as usize),
+                None,
+            );
         } else {
             {
                 let mut guard = CLASS_STATIC_ACCESSORS.write().unwrap();

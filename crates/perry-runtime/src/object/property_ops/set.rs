@@ -732,6 +732,22 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
     if crate::object::obj_value_has_own_key(target, key) {
         return Some(OwnSetDescriptor::Data { writable: true });
     }
+    // An Error's `message`, `stack`, `cause` and `errors` are own properties in
+    // its cell, which is no key list.
+    use crate::object::exotic_expando::{ExoticKind, exotic_expando_kind_of_value};
+    // The own-key probe can collect.
+    let target = f64::from_bits(target_handle.get_nanbox_u64());
+    if let Some((addr, ExoticKind::Error)) = exotic_expando_kind_of_value(target) {
+        // SAFETY: the kind names a live Error cell, and nothing collects here.
+        unsafe {
+            if crate::error::js_error_has_builtin_own_property(addr as *mut _, &key_name) {
+                let attrs = crate::error::builtin_slot_attrs(addr as *const _);
+                return Some(OwnSetDescriptor::Data {
+                    writable: attrs.writable(),
+                });
+            }
+        }
+    }
     None
 }
 

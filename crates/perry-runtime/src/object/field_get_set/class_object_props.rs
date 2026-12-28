@@ -370,7 +370,8 @@ pub(crate) unsafe fn finish_class_evaluation_prototype(
 /// class's function object owns them (`class_value_mint`): `length` and `name`
 /// (ClassDefinitionEvaluation's SetFunctionLength / SetFunctionName, `{ !w, !e,
 /// c }`), then every ClassBody static method as a data property `{ w, !e, c }`
-/// whose value is that declaration bound to this object. They are real
+/// whose value is that declaration bound to this object, and every static
+/// accessor as an accessor property `{ !e, c }` of the same kind. They are real
 /// properties of THIS object, so `getOwnPropertyNames` lists them, `delete`
 /// removes them, and a deleted one stays gone: the object's own keys are the
 /// authority, not the template's registry (which every evaluation of the class
@@ -442,12 +443,28 @@ pub(crate) unsafe fn define_class_object_own_properties(
         // One per evaluation, so evaluations never share a method value; its
         // home is this class object, the evaluation its body runs in however
         // it is called (`js_static_method_entry_enter_home`). An accessor has
-        // no entry.
+        // no entry: its two halves are at home here in the same way.
         let Some(code) =
             super::super::class_registry::parent_static::class_own_static_method_code_bytes(
                 class_id, &name,
             )
         else {
+            if let Some(raw) =
+                super::super::class_registry::class_registered_static_accessor_ptrs_bytes(
+                    class_id, &name,
+                )
+            {
+                class.with_mut_ptr::<ObjectHeader, _>(|class| {
+                    super::super::class_registry::install_evaluation_static_accessor(
+                        class,
+                        &name,
+                        raw,
+                        super::super::class_registry::class_own_setter_length_bytes(
+                            class_id, &name, true,
+                        ),
+                    )
+                });
+            }
             continue;
         };
         let f = super::class_object_template::static_method_value(code);
