@@ -9,7 +9,7 @@ mod ascii_char_images {
     use super::*;
     macro_rules! ascii_image {
         ($name:ident, $bytes:literal, $symbol:literal) => {
-            #[used(linker)]
+            #[cfg_attr(not(target_family = "wasm"), used(linker))]
             #[linkage = "weak_odr"]
             #[unsafe(export_name = concat!("perry_image_literal_0_", $symbol))]
             #[cfg_attr(
@@ -22,7 +22,6 @@ mod ascii_char_images {
                 unsafe(link_section = "perry_strings")
             )]
             static $name: ImageString<2> = image_bytes(concat!($bytes, "\0").as_bytes());
-            wasm_string_image!($name);
         };
     }
     ascii_image!(I00, "\u{0}", "00");
@@ -154,7 +153,7 @@ mod ascii_char_images {
 
     // The empty string: the program literal `""` folds with it as well, so a
     // key `""` has one atom like every other spelling (`empty_string_atom`).
-    #[used(linker)]
+    #[cfg_attr(not(target_family = "wasm"), used(linker))]
     #[linkage = "weak_odr"]
     #[unsafe(export_name = "perry_image_literal_0_")]
     #[cfg_attr(
@@ -167,7 +166,6 @@ mod ascii_char_images {
         unsafe(link_section = "perry_strings")
     )]
     static IEMPTY: ImageString<1> = image_bytes(b"\0");
-    wasm_string_image!(IEMPTY);
 }
 
 /// The leading words of an image string: its GC header, then the string.

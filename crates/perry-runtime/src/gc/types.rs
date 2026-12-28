@@ -1512,7 +1512,17 @@ pub(crate) fn gc_type_rewrite_hook_kind(obj_type: u8) -> GcRewriteHookKind {
 /// more of the object's reference slots. Shared by every rewrite call site
 /// (remembered-set dirty-slot scan, copying field scan, verify/force-evacuate
 /// rewrites) so a new hook kind only needs wiring here.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use self::rewrite_hook_body as run_gc_rewrite_hook;
+
+#[cfg(target_family = "wasm")]
 pub(crate) fn run_gc_rewrite_hook(obj_type: u8, user_ptr: usize) {
+    if gc_type_rewrite_hook_kind(obj_type) != GcRewriteHookKind::None {
+        super::object_support::run_rewrite_hook(obj_type, user_ptr);
+    }
+}
+
+pub(crate) fn rewrite_hook_body(obj_type: u8, user_ptr: usize) {
     match gc_type_rewrite_hook_kind(obj_type) {
         GcRewriteHookKind::None => {}
         GcRewriteHookKind::WeakStorageIndex => unsafe {
@@ -1530,7 +1540,17 @@ pub(crate) fn run_gc_rewrite_hook(obj_type: u8, user_ptr: usize) {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use self::move_hook_body as gc_type_after_payload_move;
+
+#[cfg(target_family = "wasm")]
 pub(crate) fn gc_type_after_payload_move(obj_type: u8, old_user: usize, new_user: usize) {
+    if gc_type_has_move_hook(obj_type) {
+        super::object_support::run_move_hook(obj_type, old_user, new_user);
+    }
+}
+
+pub(crate) fn move_hook_body(obj_type: u8, old_user: usize, new_user: usize) {
     match gc_type_info(obj_type).map_or(GcMoveHookKind::None, |info| info.move_hook_kind) {
         GcMoveHookKind::None => {}
         GcMoveHookKind::MapForeachStack => {
@@ -1573,7 +1593,18 @@ pub(crate) fn gc_type_clear_dead_payload_side_tables(obj_type: u8, _user_ptr: us
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use self::finalize_hook_body as gc_type_finalize_unmarked_payload;
+
+#[cfg(target_family = "wasm")]
 pub(crate) unsafe fn gc_type_finalize_unmarked_payload(obj_type: u8, user_ptr: *mut u8) {
+    let kind = gc_type_info(obj_type).map_or(GcFinalizeHookKind::None, |i| i.finalize_hook_kind);
+    if !matches!(kind, GcFinalizeHookKind::None) {
+        super::object_support::run_finalize_hook(obj_type, user_ptr);
+    }
+}
+
+pub(crate) unsafe fn finalize_hook_body(obj_type: u8, user_ptr: *mut u8) {
     match gc_type_info(obj_type).map_or(GcFinalizeHookKind::None, |info| info.finalize_hook_kind) {
         GcFinalizeHookKind::None => {}
         GcFinalizeHookKind::InterpFunction => {

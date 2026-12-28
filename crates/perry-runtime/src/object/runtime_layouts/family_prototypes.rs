@@ -20,7 +20,7 @@ const fn same_spelling(a: &str, b: &str) -> bool {
 }
 
 /// `Symbol.match` as a layout key (a well-known symbol atom).
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
@@ -36,7 +36,6 @@ static ATOM_SYMBOL_MATCH: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: WELL_KNOWN_SYMBOL_MATCH,
 };
-wasm_atom!(ATOM_SYMBOL_MATCH);
 const WELL_KNOWN_SYMBOL_MATCH: u32 = 7;
 const _: () = assert!(
     same_spelling(
@@ -47,7 +46,7 @@ const _: () = assert!(
 );
 
 /// `Symbol.matchAll` as a layout key (a well-known symbol atom).
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
@@ -63,7 +62,6 @@ static ATOM_SYMBOL_MATCH_ALL: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: WELL_KNOWN_SYMBOL_MATCH_ALL,
 };
-wasm_atom!(ATOM_SYMBOL_MATCH_ALL);
 const WELL_KNOWN_SYMBOL_MATCH_ALL: u32 = 8;
 const _: () = assert!(
     same_spelling(
@@ -74,7 +72,7 @@ const _: () = assert!(
 );
 
 /// `Symbol.replace` as a layout key (a well-known symbol atom).
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
@@ -90,7 +88,6 @@ static ATOM_SYMBOL_REPLACE: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: WELL_KNOWN_SYMBOL_REPLACE,
 };
-wasm_atom!(ATOM_SYMBOL_REPLACE);
 const WELL_KNOWN_SYMBOL_REPLACE: u32 = 9;
 const _: () = assert!(
     same_spelling(
@@ -101,7 +98,7 @@ const _: () = assert!(
 );
 
 /// `Symbol.search` as a layout key (a well-known symbol atom).
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
@@ -117,7 +114,6 @@ static ATOM_SYMBOL_SEARCH: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: WELL_KNOWN_SYMBOL_SEARCH,
 };
-wasm_atom!(ATOM_SYMBOL_SEARCH);
 const WELL_KNOWN_SYMBOL_SEARCH: u32 = 10;
 const _: () = assert!(
     same_spelling(
@@ -128,7 +124,7 @@ const _: () = assert!(
 );
 
 /// `Symbol.split` as a layout key (a well-known symbol atom).
-#[used(linker)]
+#[cfg_attr(not(target_family = "wasm"), used(linker))]
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
 #[cfg_attr(
@@ -144,7 +140,6 @@ static ATOM_SYMBOL_SPLIT: StaticAtom = StaticAtom {
     _pad: [0; 3],
     index: WELL_KNOWN_SYMBOL_SPLIT,
 };
-wasm_atom!(ATOM_SYMBOL_SPLIT);
 const WELL_KNOWN_SYMBOL_SPLIT: u32 = 11;
 const _: () = assert!(
     same_spelling(
