@@ -276,7 +276,7 @@ pub(crate) fn default_call(
             ctx.pending_declares
                 .push((target.clone(), DOUBLE, vec![DOUBLE; args.len() + 1]));
             let result = ctx.block().call(DOUBLE, &target, &call_args);
-            super::super_constructor::bind(ctx, &result);
+            super::super_constructor::bind(ctx, &result)?;
             crate::lower_call::apply_field_initializers_recursive(
                 ctx,
                 &class.name,
@@ -324,7 +324,7 @@ pub(crate) fn spread(
                 if let Some(save) = save.as_ref() {
                     crate::rooting::new_target_restore(ctx, save);
                 }
-                super::super_constructor::bind(ctx, &result);
+                super::super_constructor::bind(ctx, &result)?;
                 crate::lower_call::apply_field_initializers_recursive(
                     ctx,
                     &class.name,
@@ -345,7 +345,7 @@ pub(crate) fn spread(
                     "js_class_super_construct_apply",
                     &[(DOUBLE, &parent), (DOUBLE, &this), (DOUBLE, &array)],
                 );
-                super::super_constructor::bind(ctx, &result);
+                super::super_constructor::bind(ctx, &result)?;
                 crate::lower_call::apply_field_initializers_recursive(
                     ctx,
                     &class.name,

@@ -117,6 +117,14 @@ named re-exports and namespace re-exports). Rewritten dependencies retain
 source declaration order for module initialization; requests that converge
 on one target keep their first occurrence. Each specifier is mapped once.
 
+#### `eval` and `strict`
+
+`"eval": "error"` makes the build fail when the program or a package runs a text
+known only at run time through `eval` or `Function`. `"strict": true` does this too,
+and refuses dynamic imports and Node APIs that Perry does not have. The default is
+`"eval": "defer"`. What the check sees and what it does not is in
+[Limitations](../language/limitations.md#refusing-eval).
+
 #### `dynamicCode`
 
 A program with a run-time `new Function(...)` or `eval(...)` body (ajv and
