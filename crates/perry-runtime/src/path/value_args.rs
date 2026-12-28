@@ -56,7 +56,7 @@ pub extern "C" fn js_path_arg_header(value: f64) -> i64 {
 static KEEP_PATH_ARG_HEADER: extern "C" fn(f64) -> i64 = js_path_arg_header;
 
 pub(crate) fn path_arg_header(value: f64) -> *const StringHeader {
-    let bits = value.to_bits();
+    let bits = crate::value::flat_string_bits(value.to_bits());
     if JSValue::from_bits(bits).is_short_string() {
         return js_string_materialize_to_heap(value) as *const StringHeader;
     }

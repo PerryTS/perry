@@ -15,7 +15,7 @@ use crate::lower_array_method::lower_array_method;
 use crate::lower_string_method::{
     is_known_string_method_name, lower_string_method, lower_string_method_from_proven_box,
 };
-use crate::rooting::{any_operand_may_collect, open_rooted_group, Repr};
+use crate::rooting::{Repr, any_operand_may_collect, open_rooted_group};
 use crate::type_analysis::{
     is_array_expr, is_string_expr, is_typed_array_expr, receiver_class_name,
 };
@@ -25,7 +25,8 @@ mod builtin_kind_guard;
 pub(crate) mod completed_object;
 mod dynamic_dispatch;
 pub(crate) use dynamic_dispatch::{
-    lower_function_spread_call, method_target_is_cased, try_lower_instance_method_spread_call,
+    lower_function_spread_call, lower_value_spread_call, method_target_is_cased,
+    try_lower_instance_method_spread_call,
 };
 pub(crate) use dynamic_dispatch::{try_lower_proven_method_call, witness_proven_method};
 mod fetch_chain;
@@ -53,7 +54,7 @@ pub(crate) use helpers::{
 /// offset)`.
 fn proven_string_member(ctx: &FnCtx<'_>, callee: &Expr) -> Option<(bool, u32)> {
     use perry_hir::folded_call::{
-        named_callee, Site, SITE_STRING_MEMBER, SITE_STRING_MEMBER_OR_NULLISH,
+        SITE_STRING_MEMBER, SITE_STRING_MEMBER_OR_NULLISH, Site, named_callee,
     };
     let Expr::PropertyGet {
         property,
@@ -147,7 +148,7 @@ fn try_lower_tag_guarded_string_method(
     // below, whose runtime entry performs the real `Get` and call — one byte
     // compare and an unlikely branch, ahead of the tag test and the arguments.
     {
-        use crate::builtin_proto::{emit_patched_test, BuiltinProto};
+        use crate::builtin_proto::{BuiltinProto, emit_patched_test};
         let patched = emit_patched_test(ctx, BuiltinProto::String);
         ctx.block().cond_br(&patched, &generic_label, &tag_label);
     }
@@ -206,6 +207,7 @@ fn emit_is_string_tag(ctx: &mut FnCtx<'_>, recv_box: &str) -> String {
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(recv_box);
     let tag = blk.lshr(I64, &bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_heap_string = blk.icmp_eq(I64, &tag, crate::nanbox::STRING_TAG_TOP16_I64);
     let is_short_string = blk.icmp_eq(I64, &tag, crate::nanbox::SHORT_STRING_TAG_TOP16_I64);
     blk.or(I1, &is_heap_string, &is_short_string)
@@ -403,6 +405,24 @@ pub fn try_lower_property_get_method_call(
         object,
         property,
     )? {
+        // A name typed arrays do not define has no built-in to select: the call
+        // names its callee, for the TypeError of a member that is no function.
+        if !crate::method_site::typed_array_owns_method(property) {
+            let mut operands = vec![object.as_ref()];
+            operands.extend(args.iter());
+            return crate::rooting::with_operands_rooted(ctx, &operands, |ctx, values| {
+                let (recv, args) = values.split_first().expect("the receiver is operand 0");
+                Ok(Some(
+                    super::console_promise::emit_native_method_str_dispatch_plain(
+                        ctx,
+                        property,
+                        call_byte_offset,
+                        recv,
+                        args,
+                    ),
+                ))
+            });
+        }
         return own_override_guard::emit_dispatcher(ctx, object, property, args, call_byte_offset)
             .map(Some);
     }

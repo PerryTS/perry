@@ -14,8 +14,8 @@ mod cross_module_natives;
 mod imports;
 mod local_natives;
 
-pub use cross_module_natives::{fix_cross_module_native_instances, ExportedNativeInstance};
-pub use imports::{transform_js_imports, JsImportInfo};
+pub use cross_module_natives::{ExportedNativeInstance, fix_cross_module_native_instances};
+pub use imports::{JsImportInfo, transform_js_imports};
 pub use local_natives::fix_local_native_instances;
 
 #[cfg(test)]

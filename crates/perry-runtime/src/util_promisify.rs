@@ -19,21 +19,18 @@
 //!    null/undefined the promise resolves with `value`; otherwise it
 //!    rejects with `err`.
 //!
-//! Out of scope: `promisify.custom` (needs Symbol support),
-//! multi-value resolution (Node returns the first non-error arg only,
-//! which is what we do — that matches the common case), and ad-hoc
-//! `.call(thisArg, …)` binding (the wrapper forwards args
-//! transparently but doesn't reach into `this`).
+//! A callback with several results resolves with the first one, or with an
+//! object of them for the functions of `CUSTOM_PROMISIFY_ARGS`.
 
 use std::cell::Cell;
 
-use crate::array::{js_array_alloc, js_array_length, js_array_push_f64, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_alloc, js_array_length, js_array_push_f64};
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use crate::promise::{
-    js_promise_attach_handlers, js_promise_new, js_promise_reject, js_promise_resolve,
-    js_value_is_promise, ClosurePtr, Promise,
+    ClosurePtr, Promise, js_promise_attach_handlers, js_promise_new, js_promise_reject,
+    js_promise_resolve, js_value_is_promise,
 };
 use crate::string::js_string_from_bytes;
 use crate::value::{
@@ -78,12 +75,7 @@ pub(crate) fn promisify_custom_symbol() -> f64 {
 }
 
 fn is_callable_closure(value: f64) -> bool {
-    let bits = value.to_bits();
-    if (bits & TAG_MASK) != POINTER_TAG {
-        return false;
-    }
-    let ptr = (bits & POINTER_MASK) as usize;
-    crate::closure::is_closure_ptr(ptr)
+    !crate::closure::extract_closure_ptr(value).is_null()
 }
 
 fn validate_original_function(fn_value: f64) {
@@ -158,11 +150,9 @@ fn register_thunks_once() {
         // Outer thunk: fixed_arity = 0 with a rest param, so dispatch
         // bundles ALL forwarded args into one array and we receive them
         // as `(closure, rest_array_nanbox)`.
-        // Inner callback: declared arity 2 — `(err, value)`. Registering
+        // Inner callback: declared arity 3 — `(err, value, second)`. Registering
         // the arity lets dispatch pad with `undefined` when callers
         // invoke it as `cb(err)` only, matching Node's contract.
-        // crypto.generateKeyPair promisify wrapper: outer is a rest function;
-        // inner callback takes `(err, publicKey, privateKey)`.
         crate::builtins::register_function_name_if_absent(
             unsafe { &*deprecate_info() },
             "deprecated",
@@ -170,6 +160,16 @@ fn register_thunks_once() {
         flag.set(true);
     });
 }
+
+/// node's `customPromisifyArgs`: the functions whose promise is an object of
+/// the results of the callback, under these names.
+const CUSTOM_PROMISIFY_ARGS: [(&str, &str, [&str; 2]); 5] = [
+    ("crypto", "generateKeyPair", ["publicKey", "privateKey"]),
+    ("fs", "read", ["bytesRead", "buffer"]),
+    ("fs", "readv", ["bytesRead", "buffers"]),
+    ("fs", "write", ["bytesWritten", "buffer"]),
+    ("fs", "writev", ["bytesWritten", "buffer"]),
+];
 
 /// `util.promisify(fn)` — returns a wrapper closure as a NaN-boxed f64.
 #[unsafe(no_mangle)]
@@ -193,36 +193,19 @@ pub extern "C" fn js_util_promisify(fn_value: f64) -> f64 {
         if module == "child_process" && (method == "exec" || method == "execFile") {
             return crate::child_process::make_promisified_child_process(&method);
         }
-        // Node attaches a `customPromisifyArgs` of `['publicKey','privateKey']`
-        // to `crypto.generateKeyPair`, so `promisify(generateKeyPair)` resolves
-        // to a `{ publicKey, privateKey }` object rather than the single first
-        // result the general wrapper yields. Without this, the awaited result
-        // is just the public-key PEM string and `result.publicKey` is
-        // undefined. Build a dedicated wrapper whose inner callback collects
-        // the three `(err, publicKey, privateKey)` arguments into that object.
-        if module == "crypto" && method == "generateKeyPair" {
-            register_thunks_once();
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let fn_handle = scope.root_nanbox_f64(fn_value);
-            let closure = js_closure_alloc(crate::fn_info!(gkp_outer_thunk, 1; with_rest(0)), 1);
-            if closure.is_null() {
-                return TAG_UNDEFINED_F64;
-            }
-            let closure_handle = scope.root_raw_mut_ptr(closure);
-            js_closure_set_capture_f64(
-                closure_handle.get_raw_mut_ptr(),
-                0,
-                fn_handle.get_nanbox_f64(),
-            );
-            return nanbox_pointer(closure_handle.get_raw_const_ptr::<ClosureHeader>() as *const u8);
-        }
     }
 
     register_thunks_once();
 
     let scope = crate::gc::RuntimeHandleScope::new();
     let fn_handle = scope.root_nanbox_f64(fn_value);
-    let closure = js_closure_alloc(crate::fn_info!(outer_thunk, 1; with_rest(0)), 1);
+    let names = unsafe { crate::object::bound_native_callable_module_and_method(fn_value) }
+        .and_then(|(module, method)| {
+            CUSTOM_PROMISIFY_ARGS
+                .iter()
+                .position(|(owner, name, _)| (*owner, *name) == (&*module, &*method))
+        });
+    let closure = js_closure_alloc(crate::fn_info!(outer_thunk, 1; with_rest(0)), 2);
     if closure.is_null() {
         return TAG_UNDEFINED_F64;
     }
@@ -231,6 +214,11 @@ pub extern "C" fn js_util_promisify(fn_value: f64) -> f64 {
         closure_handle.get_raw_mut_ptr(),
         0,
         fn_handle.get_nanbox_f64(),
+    );
+    js_closure_set_capture_f64(
+        closure_handle.get_raw_mut_ptr(),
+        1,
+        names.map_or(TAG_UNDEFINED_F64, |row| row as f64),
     );
     let wrapper = scope.root_nanbox_f64(nanbox_pointer(
         closure_handle.get_raw_const_ptr::<ClosureHeader>() as *const u8,
@@ -291,7 +279,7 @@ fn function_length(value: f64) -> u32 {
         return 0;
     }
     let closure = jv.as_pointer::<ClosureHeader>();
-    if closure.is_null() {
+    if !crate::closure::is_closure_ptr(closure as usize) {
         return 0;
     }
     if let Some(len) = crate::object::builtin_closure_length(closure as usize) {
@@ -374,10 +362,10 @@ extern "C" fn outer_thunk(
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
 
-    let fn_value = if closure.is_null() {
-        TAG_UNDEFINED_F64
+    let [fn_value, names] = if closure.is_null() {
+        [TAG_UNDEFINED_F64; 2]
     } else {
-        js_closure_get_capture_f64(closure, 0)
+        [0, 1].map(|slot| js_closure_get_capture_f64(closure, slot))
     };
     let fn_handle = scope.root_nanbox_f64(fn_value);
     // Node calls `original` with the wrapper's own receiver
@@ -395,8 +383,8 @@ extern "C" fn outer_thunk(
     // address is never nameable on the early-return path.
     let (cb_closure, promise_after_alloc) = promise_handle.across_mut::<Promise, _>(|| {
         js_closure_alloc(
-            crate::fn_info!(inner_callback_thunk, 2; with_declared(2)),
-            1,
+            crate::fn_info!(inner_callback_thunk, 3; with_declared(3)),
+            2,
         )
     });
     if cb_closure.is_null() {
@@ -408,6 +396,7 @@ extern "C" fn outer_thunk(
         0,
         promise_handle.get_raw_const_ptr::<Promise>() as i64,
     );
+    js_closure_set_capture_f64(cb_handle.get_raw_mut_ptr(), 1, names);
     let cb_value = nanbox_pointer(cb_handle.get_raw_const_ptr::<ClosureHeader>() as *const u8);
     let cb_value_handle = scope.root_nanbox_f64(cb_value);
 
@@ -483,154 +472,17 @@ extern "C" fn outer_thunk(
     nanbox_promise(promise_handle.get_raw_mut_ptr())
 }
 
-/// Inner callback body: `(closure, err, value) -> undefined`.
+/// Inner callback body: `(closure, err, value, second) -> undefined`.
 ///
 /// Standard Node convention: a null/undefined `err` means the call
-/// succeeded with `value`. Anything else is a rejection.
+/// succeeded with `value`, or with an object of both values for a function of
+/// `CUSTOM_PROMISIFY_ARGS`. Anything else is a rejection.
 extern "C" fn inner_callback_thunk(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
     err: f64,
     value: f64,
-) -> f64 {
-    if closure.is_null() {
-        return TAG_UNDEFINED_F64;
-    }
-    let promise_ptr = crate::closure::closure_capture_ref(closure, 0) as *mut Promise;
-    if promise_ptr.is_null() {
-        return TAG_UNDEFINED_F64;
-    }
-    if err_is_nullish(err) {
-        js_promise_resolve(promise_ptr, value);
-    } else {
-        js_promise_reject(promise_ptr, err);
-    }
-    TAG_UNDEFINED_F64
-}
-
-/// Outer body for `promisify(crypto.generateKeyPair)`. Mirrors
-/// [`outer_thunk`] but installs a 3-arg inner callback so the resolved
-/// value is Node's `{ publicKey, privateKey }` object (via
-/// `customPromisifyArgs`) rather than just the public key.
-extern "C" fn gkp_outer_thunk(
-    closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
-    rest_value: f64,
-) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-
-    let fn_value = if closure.is_null() {
-        TAG_UNDEFINED_F64
-    } else {
-        js_closure_get_capture_f64(closure, 0)
-    };
-    let fn_handle = scope.root_nanbox_f64(fn_value);
-    // Node calls `original` with the wrapper's own receiver
-    // (`ReflectApply(original, this, args)`).
-    let this_handle = scope.root_nanbox_f64(this.as_f64());
-
-    let promise_ptr = js_promise_new();
-    if promise_ptr.is_null() {
-        return TAG_UNDEFINED_F64;
-    }
-    let promise_handle = scope.root_raw_mut_ptr(promise_ptr);
-
-    // Inner `(err, publicKey, privateKey)` callback capturing the promise.
-    // #7341: as above — alloc and re-read as one step.
-    let (cb_closure, promise_after_alloc) = promise_handle.across_mut::<Promise, _>(|| {
-        js_closure_alloc(
-            crate::fn_info!(gkp_inner_callback_thunk, 3; with_declared(3)),
-            1,
-        )
-    });
-    if cb_closure.is_null() {
-        return nanbox_promise(promise_after_alloc);
-    }
-    let cb_handle = scope.root_raw_mut_ptr(cb_closure);
-    crate::closure::closure_set_capture_ref(
-        cb_handle.get_raw_mut_ptr(),
-        0,
-        promise_handle.get_raw_const_ptr::<Promise>() as i64,
-    );
-    let cb_value = nanbox_pointer(cb_handle.get_raw_const_ptr::<ClosureHeader>() as *const u8);
-    let cb_value_handle = scope.root_nanbox_f64(cb_value);
-
-    // Compose `[...rest, inner_cb]` — same shape as `outer_thunk`.
-    let rest_bits = rest_value.to_bits();
-    let rest_arr_ptr = if (rest_bits & TAG_MASK) == POINTER_TAG {
-        (rest_bits & POINTER_MASK) as *const ArrayHeader
-    } else {
-        std::ptr::null()
-    };
-    let rest_len = if rest_arr_ptr.is_null() {
-        0
-    } else {
-        js_array_length(rest_arr_ptr) as usize
-    };
-
-    let mut combined = js_array_alloc((rest_len + 1) as u32);
-    if !rest_arr_ptr.is_null() && rest_len > 0 {
-        let rest_data = unsafe {
-            crate::array::array_elements_ptr(rest_arr_ptr as *const ArrayHeader) as *const f64
-        };
-        for i in 0..rest_len {
-            let v = unsafe { *rest_data.add(i) };
-            combined = js_array_push_f64(combined, v);
-        }
-    }
-    combined = js_array_push_f64(combined, cb_value_handle.get_nanbox_f64());
-    let combined_handle = scope.root_raw_mut_ptr(combined);
-
-    let mut called = false;
-    // Runs under the trap shim (`exception::trap`). Loop shape: the rejection
-    // handler runs under the next `trap`, so a throw out of it (promise hooks
-    // can run JS) lands back here, under this entry.
-    loop {
-        let completed = crate::exception::trap(|| {
-            if !called {
-                called = true;
-                let arr = combined_handle.get_raw_const_ptr::<ArrayHeader>();
-                let data = unsafe {
-                    crate::array::array_elements_ptr(arr as *const ArrayHeader) as *const f64
-                };
-                let n = js_array_length(arr) as usize;
-                unsafe {
-                    crate::closure::js_native_call_value(
-                        fn_handle.get_nanbox_f64(),
-                        crate::closure::JsThis::from_f64(this_handle.get_nanbox_f64()),
-                        data,
-                        n,
-                    );
-                }
-            } else {
-                // #7341: `js_get_exception` can allocate, so pair it with the
-                // re-read.
-                let (exc, promise_after_exc) = promise_handle.across_mut::<Promise, _>(|| {
-                    let exc = crate::exception::js_get_exception();
-                    crate::exception::js_clear_exception();
-                    exc
-                });
-                js_promise_reject(promise_after_exc, exc);
-            }
-        });
-        if completed.is_some() {
-            break;
-        }
-    }
-
-    nanbox_promise(promise_handle.get_raw_mut_ptr())
-}
-
-/// Inner callback for the generateKeyPair promisify wrapper:
-/// `(closure, err, publicKey, privateKey)`. On success resolves with a
-/// freshly-built `{ publicKey, privateKey }` object (matching Node's
-/// `customPromisifyArgs`); otherwise rejects with `err`.
-extern "C" fn gkp_inner_callback_thunk(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    err: f64,
-    public_key: f64,
-    private_key: f64,
+    second: f64,
 ) -> f64 {
     if closure.is_null() {
         return TAG_UNDEFINED_F64;
@@ -643,40 +495,27 @@ extern "C" fn gkp_inner_callback_thunk(
         js_promise_reject(promise_ptr, err);
         return TAG_UNDEFINED_F64;
     }
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let promise_handle = scope.root_raw_mut_ptr(promise_ptr);
-    let pub_handle = scope.root_nanbox_f64(public_key);
-    let priv_handle = scope.root_nanbox_f64(private_key);
-
-    let obj = crate::object::js_object_alloc(0, 2);
-    if obj.is_null() {
-        // Fall back to resolving with the public key alone rather than hang.
-        js_promise_resolve(
-            promise_handle.get_raw_mut_ptr(),
-            pub_handle.get_nanbox_f64(),
-        );
+    let row = js_closure_get_capture_f64(closure, 1);
+    if row.to_bits() == TAG_UNDEFINED {
+        js_promise_resolve(promise_ptr, value);
         return TAG_UNDEFINED_F64;
     }
-    let obj_handle = scope.root_raw_mut_ptr(obj);
-
-    let pub_key = js_string_from_bytes(b"publicKey".as_ptr(), b"publicKey".len() as u32);
-    let pub_key_handle = scope.root_string_ptr(pub_key);
-    crate::object::js_object_set_field_by_name(
-        obj_handle.get_raw_mut_ptr::<crate::object::ObjectHeader>(),
-        pub_key_handle.get_raw_const_ptr::<crate::StringHeader>(),
-        pub_handle.get_nanbox_f64(),
-    );
-    let priv_key = js_string_from_bytes(b"privateKey".as_ptr(), b"privateKey".len() as u32);
-    let priv_key_handle = scope.root_string_ptr(priv_key);
-    crate::object::js_object_set_field_by_name(
-        obj_handle.get_raw_mut_ptr::<crate::object::ObjectHeader>(),
-        priv_key_handle.get_raw_const_ptr::<crate::StringHeader>(),
-        priv_handle.get_nanbox_f64(),
-    );
-
-    let obj_value =
-        nanbox_pointer(obj_handle.get_raw_const_ptr::<crate::object::ObjectHeader>() as *const u8);
-    js_promise_resolve(promise_handle.get_raw_mut_ptr(), obj_value);
+    let (_, _, names) = CUSTOM_PROMISIFY_ARGS[row as usize];
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let promise = scope.root_raw_mut_ptr(promise_ptr);
+    let values = [value, second].map(|value| scope.root_nanbox_f64(value));
+    let result = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 2));
+    for (name, value) in names.iter().zip(&values) {
+        let key = scope.root_string_ptr(js_string_from_bytes(name.as_ptr(), name.len() as u32));
+        crate::object::js_object_set_field_by_name(
+            result.get_raw_mut_ptr::<crate::object::ObjectHeader>(),
+            key.get_raw_const_ptr::<crate::StringHeader>(),
+            value.get_nanbox_f64(),
+        );
+    }
+    let result =
+        nanbox_pointer(result.get_raw_const_ptr::<crate::object::ObjectHeader>() as *const u8);
+    js_promise_resolve(promise.get_raw_mut_ptr(), result);
     TAG_UNDEFINED_F64
 }
 
@@ -1029,7 +868,7 @@ fn make_falsy_rejection_error(reason: f64) -> f64 {
 #[cfg(test)]
 mod callable_then_field_tests {
     use super::callable_then_field;
-    use crate::value::{addr_class, POINTER_TAG};
+    use crate::value::{POINTER_TAG, addr_class};
 
     fn handle_boxed(addr: usize) -> f64 {
         f64::from_bits(POINTER_TAG | (addr as u64))

@@ -144,8 +144,8 @@ pub(crate) unsafe fn root_native_property_key<'scope>(
     key: f64,
 ) -> crate::gc::RuntimeHandle<'scope> {
     let key = scope.root_nanbox_f64(key);
-    let bits = key.get_nanbox_u64();
-    if bits & crate::value::TAG_MASK == crate::value::STRING_TAG {
+    let bits = crate::value::flat_string_bits(key.get_nanbox_u64());
+    if crate::value::is_heap_string_bits(bits) {
         let header = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
         if !header.is_null() && crate::string::is_property_atom(header) {
             let len = (*header).byte_len as usize;
@@ -167,8 +167,8 @@ pub unsafe fn root_native_callback_value<'scope>(
     value: f64,
 ) -> crate::gc::RuntimeHandle<'scope> {
     let value = scope.root_nanbox_f64(value);
-    let bits = value.get_nanbox_u64();
-    if bits & crate::value::TAG_MASK != crate::value::STRING_TAG {
+    let bits = crate::value::flat_string_bits(value.get_nanbox_u64());
+    if !crate::value::is_heap_string_bits(bits) {
         return value;
     }
     let header = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;

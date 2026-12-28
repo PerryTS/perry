@@ -317,8 +317,9 @@ pub(super) unsafe fn dispatch_handle(
         // Detect buffers via the BUFFER_REGISTRY first and route through the
         // dedicated dispatcher.
         if crate::buffer::is_registered_buffer(raw_ptr) {
-            return Some(dispatch_buffer_method(
+            return Some(crate::object::buffer_dispatch::call_buffer_method(
                 raw_ptr,
+                key,
                 method_name,
                 args_ptr,
                 args_len,
@@ -342,30 +343,9 @@ pub(super) unsafe fn dispatch_handle(
                 return Some(dispatch_absent_typed_array_array_method(
                     ta,
                     method_name,
+                    key,
                     arg_handles,
                 ));
-            }
-        }
-
-        // Builtin-prototype borrowing is lowered to a direct receiver call
-        // (`[].slice.call(arguments, 1)` -> `arguments.slice(1)`). Arguments
-        // objects do not expose Array methods as properties, but this dynamic
-        // dispatch path preserves the borrowed Array.prototype.slice behavior.
-        if method_name == "slice" {
-            if let Some(args_arr) =
-                crate::object::arguments_object_to_array(raw_ptr as *const ObjectHeader)
-            {
-                let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-                let arg_value = |i: usize| -> f64 {
-                    if i < args_len && !args_ptr.is_null() {
-                        *args_ptr.add(i)
-                    } else {
-                        undefined
-                    }
-                };
-                let result =
-                    crate::array::js_array_slice_values(args_arr, arg_value(0), arg_value(1));
-                return Some(f64::from_bits(JSValue::pointer(result as *mut u8).bits()));
             }
         }
 
@@ -527,18 +507,8 @@ pub(super) unsafe fn dispatch_handle(
                                 undefined
                             }
                         };
-                        let result = if let Some(args_arr) =
-                            crate::object::arguments_object_to_array(
-                                raw_ptr as *const crate::object::ObjectHeader,
-                            ) {
-                            crate::array::js_array_slice_values(
-                                args_arr,
-                                arg_value(0),
-                                arg_value(1),
-                            )
-                        } else {
-                            crate::array::js_array_slice_values(arr, arg_value(0), arg_value(1))
-                        };
+                        let result =
+                            crate::array::js_array_slice_values(arr, arg_value(0), arg_value(1));
                         return Some(f64::from_bits(JSValue::pointer(result as *mut u8).bits()));
                     }
                     // Issue #321 (effect Context/Layer): defensive `splice`

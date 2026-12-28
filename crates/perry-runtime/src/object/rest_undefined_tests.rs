@@ -21,7 +21,7 @@ fn rest_preserves_undefined_and_reads_live_overflow_positions() {
     assert_eq!(js_object_delete_field(source, deleted), 1);
     let exclude = crate::array::js_array_alloc_with_length(1);
     crate::array::js_array_set(exclude, 0, crate::JSValue::string_ptr(omit));
-    let rest = js_object_rest(source, exclude);
+    let rest = js_object_rest(crate::value::js_nanbox_pointer(source as i64), exclude);
     let keys = crate::object::js_object_keys(rest);
     assert_eq!(crate::array::js_array_length(keys), 2);
     unsafe {

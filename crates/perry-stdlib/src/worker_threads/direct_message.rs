@@ -2,14 +2,16 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use perry_runtime::string::js_string_from_bytes;
-use perry_runtime::thread::{deserialize_nanbox_on_current_thread, SerializedValue};
+use perry_runtime::thread::{SerializedValue, deserialize_nanbox_on_current_thread};
 use perry_runtime::value::JSValue;
 
-use super::{is_undefined, js_bool, WorkerCommand, CURRENT_WORKER_ID, WORKERS};
+use super::{CURRENT_WORKER_ID, WORKERS, WorkerCommand, is_undefined, js_bool};
 
 pub(super) enum DirectMessageResult {
     Delivered,
     Failed,
+    /// A listener threw.
+    Errored,
 }
 
 #[derive(Clone, Copy)]
@@ -17,6 +19,7 @@ enum WorkerMessagingError {
     Failed,
     SameThread,
     Timeout,
+    Errored,
 }
 
 impl WorkerMessagingError {
@@ -25,6 +28,7 @@ impl WorkerMessagingError {
             WorkerMessagingError::Failed => "ERR_WORKER_MESSAGING_FAILED",
             WorkerMessagingError::SameThread => "ERR_WORKER_MESSAGING_SAME_THREAD",
             WorkerMessagingError::Timeout => "ERR_WORKER_MESSAGING_TIMEOUT",
+            WorkerMessagingError::Errored => "ERR_WORKER_MESSAGING_ERRORED",
         }
     }
 
@@ -33,6 +37,9 @@ impl WorkerMessagingError {
             WorkerMessagingError::Failed => "Cannot find the destination thread or listener",
             WorkerMessagingError::SameThread => "Cannot sent a message to the same thread",
             WorkerMessagingError::Timeout => "Sending a message to another thread timed out",
+            WorkerMessagingError::Errored => {
+                "The destination thread threw an error while processing the message"
+            }
         }
     }
 }
@@ -45,6 +52,13 @@ pub extern "C" fn js_worker_threads_post_message_to_thread(
     transfer_list: f64,
     timeout: f64,
 ) -> f64 {
+    // node: a number in the place of the transfer list is the timeout.
+    let (transfer_list, timeout) =
+        if is_undefined(timeout) && JSValue::from_bits(transfer_list.to_bits()).is_number() {
+            (timeout, transfer_list)
+        } else {
+            (transfer_list, timeout)
+        };
     let Some(target_thread_id) = thread_id_from_value(thread_id) else {
         return rejected_worker_messaging_promise(WorkerMessagingError::Failed);
     };
@@ -53,30 +67,57 @@ pub extern "C" fn js_worker_threads_post_message_to_thread(
         return rejected_worker_messaging_promise(WorkerMessagingError::SameThread);
     }
 
-    let (sender, message) =
+    let (target, message) =
         match prepare_direct_message(source_thread_id, target_thread_id, value, transfer_list) {
             Ok(prepared) => prepared,
             Err(error) => return rejected_worker_messaging_promise(error),
         };
+    let timeout = timeout_duration(timeout);
+    let unreadable = matches!(&target, Target::Worker(sender) if sender.unreadable_startup);
+    if unreadable || matches!(message, SerializedValue::UnreadableMessage(_)) {
+        // No acknowledgement can arrive. Only a deadline needs a native waiter.
+        let Some(delay) = timeout else {
+            return perry_runtime::value::js_nanbox_pointer(perry_runtime::js_promise_new() as i64);
+        };
+        let promise = unsafe { super::async_shim::js_promise_new_for_native_resolution() } as usize;
+        spawn_waiter(move || {
+            std::thread::sleep(delay);
+            queue_worker_messaging_rejection(promise, WorkerMessagingError::Timeout);
+        });
+        return perry_runtime::value::js_nanbox_pointer(promise as i64);
+    }
     let (ack_tx, ack_rx) = mpsc::channel::<DirectMessageResult>();
-
     let promise = unsafe { super::async_shim::js_promise_new_for_native_resolution() };
     let promise_ptr = promise as usize;
-    let timeout = timeout_duration(timeout);
-    if sender
-        .send(WorkerCommand::DirectMessage {
-            message,
-            source_thread_id,
-            ack: ack_tx,
-        })
-        .is_err()
-    {
+    let sent = match target {
+        Target::Worker(sender) => sender
+            .send(WorkerCommand::DirectMessage {
+                message,
+                source_thread_id,
+                ack: ack_tx,
+            })
+            .is_ok(),
+        Target::Main => {
+            super::push_parent_event(
+                perry_runtime::agent::PRIMARY_AGENT,
+                super::WorkerEvent::DirectMessage(message, source_thread_id, ack_tx),
+            );
+            true
+        }
+    };
+    if !sent {
         queue_worker_messaging_rejection(promise_ptr, WorkerMessagingError::Failed);
     } else {
-        std::thread::spawn(move || wait_for_direct_message_ack(promise_ptr, ack_rx, timeout));
+        spawn_waiter(move || wait_for_direct_message_ack(promise_ptr, ack_rx, timeout));
     }
 
     perry_runtime::value::js_nanbox_pointer(promise as i64)
+}
+
+enum Target {
+    /// Thread 0, which has no record among the workers.
+    Main,
+    Worker(super::WorkerSender),
 }
 
 fn prepare_direct_message(
@@ -84,13 +125,15 @@ fn prepare_direct_message(
     target_thread_id: u64,
     value: f64,
     transfer: f64,
-) -> Result<(super::WorkerSender, SerializedValue), WorkerMessagingError> {
+) -> Result<(Target, SerializedValue), WorkerMessagingError> {
     let lookup = || {
-        WORKERS
-            .lock()
-            .unwrap()
-            .get(&target_thread_id)
-            .and_then(|worker| worker.alive.then(|| worker.sender.clone()))
+        if target_thread_id == 0 {
+            return Some(Target::Main);
+        }
+        let workers = WORKERS.lock().unwrap();
+        let worker = workers.get(&target_thread_id)?;
+        let sender = || Target::Worker(worker.sender.clone());
+        worker.alive.then(sender)
     };
     let early_sender = if source_thread_id == 0 {
         Some(lookup().ok_or(WorkerMessagingError::Failed)?)
@@ -129,11 +172,11 @@ pub(super) fn deliver_worker_message(
     let mut args = perry_runtime::js_array_alloc(0);
     args = perry_runtime::js_array_push(args, JSValue::from_bits(bits));
     args = perry_runtime::js_array_push(args, JSValue::number(source_thread_id as f64));
-    let delivered = perry_runtime::os::js_process_emit(event_bits, args);
-    if delivered.to_bits() == js_bool(true).to_bits() {
-        DirectMessageResult::Delivered
-    } else {
-        DirectMessageResult::Failed
+    let emit = || perry_runtime::os::js_process_emit(event_bits, args);
+    match perry_runtime::exception::catch_thrown(emit) {
+        Ok(heard) if heard.to_bits() == js_bool(true).to_bits() => DirectMessageResult::Delivered,
+        Ok(_) => DirectMessageResult::Failed,
+        Err(_) => DirectMessageResult::Errored,
     }
 }
 
@@ -170,6 +213,16 @@ fn timeout_duration(timeout: f64) -> Option<Duration> {
     Some(Duration::from_millis(timeout as u64))
 }
 
+/// Run `wait` on a thread of its own, which settles promises for the calling
+/// agent: the thread has no agent, so it would settle them for the primary one.
+fn spawn_waiter(wait: impl FnOnce() + Send + 'static) {
+    let owner = super::async_shim::resolution_owner();
+    std::thread::spawn(move || {
+        let _owner = super::async_shim::ResolutionOwnerScope::enter(owner);
+        wait();
+    });
+}
+
 fn wait_for_direct_message_ack(
     promise_ptr: usize,
     ack_rx: Receiver<DirectMessageResult>,
@@ -190,6 +243,9 @@ fn wait_for_direct_message_ack(
         }
         Ok(DirectMessageResult::Failed) => {
             queue_worker_messaging_rejection(promise_ptr, WorkerMessagingError::Failed);
+        }
+        Ok(DirectMessageResult::Errored) => {
+            queue_worker_messaging_rejection(promise_ptr, WorkerMessagingError::Errored);
         }
         Err(error) => queue_worker_messaging_rejection(promise_ptr, error),
     }
@@ -340,5 +396,23 @@ mod admission_tests {
         });
         assert_eq!(outcome.err(), Some(123.0));
         assert_eq!(std::sync::Arc::strong_count(&agent), before);
+    }
+}
+
+#[cfg(all(test, feature = "async-bridge"))]
+mod waiter_tests {
+    use super::*;
+    use crate::common::async_bridge::{ResolutionOwnerScope, resolution_owner};
+
+    #[test]
+    fn a_waiter_settles_for_the_agent_that_sent_the_message() {
+        let sender = 7;
+        let (tx, rx) = mpsc::channel();
+        {
+            let _agent = ResolutionOwnerScope::enter(sender);
+            spawn_waiter(move || tx.send(resolution_owner()).unwrap());
+        }
+        assert_eq!(rx.recv().unwrap(), sender);
+        assert_ne!(resolution_owner(), sender);
     }
 }

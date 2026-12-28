@@ -1,6 +1,6 @@
 //! Connect the versioned logger directly, preserving the Perry exports.
-use anyhow::{ensure, Result};
-use wac_graph::{types::Package, CompositionGraph, EncodeOptions};
+use anyhow::{Result, ensure};
+use wac_graph::{CompositionGraph, EncodeOptions, types::Package};
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();

@@ -17,7 +17,7 @@ mod cjs;
 pub(super) use cjs::filenames as cjs_filenames;
 
 /// One source-derived candidate that names a script.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct WorkerUrlCandidate {
     /// Canonical path of the module holding the literal.
     importer: PathBuf,

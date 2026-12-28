@@ -106,6 +106,7 @@ fn quiet_arrays(g: &Gen<'_>) -> std::collections::HashSet<(At, String)> {
                     && node.pts.to_sorted().iter().all(|t| {
                         !m.hard.contains_key(t)
                             && !m.super_relink.contains(t)
+                            && m.birth_proto_kept(*t)
                             && m.tmpl_of(*t)
                                 .is_some_and(|tm| !m.record_arrays.contains_key(&tm))
                     })
@@ -264,7 +265,7 @@ impl Calls {
 }
 
 pub(super) fn certify(pf: &mut ProgramFacts, g: &Gen<'_>, cfg: &crate::FactsConfig) {
-    use perry_hir::folded_call::{direct_map_call, Site, SITE_DIRECT_MAP, SITE_MAP};
+    use perry_hir::folded_call::{SITE_DIRECT_MAP, SITE_MAP, Site, direct_map_call};
     let args = arguments(g);
     let numeric_results = numeric_results(g);
     let mut strings = std::collections::BTreeSet::new();

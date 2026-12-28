@@ -8,16 +8,16 @@ use super::{
     helpers,
 };
 use crate::http::{
+    Error, FieldMap,
     body::{BodyReceiver, IncomingBody},
     p2::{WasiHttp, WasiHttpCtxView},
-    Error, FieldMap,
 };
 use futures_channel::oneshot;
 use futures_util::future::BoxFuture;
 use std::sync::Arc;
 use wasmtime::{
-    component::{Access, FutureReader, Resource, StreamReader},
     AsContextMut,
+    component::{Access, FutureReader, Resource, StreamReader},
 };
 
 pub struct Request {

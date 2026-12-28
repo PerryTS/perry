@@ -1,0 +1,1 @@
+A use of a `const` whose value the compiler knows throws a ReferenceError when the declaration has not run: a call of a function alias, a store by a constant string key, a read of a constant array element, a loop bound or a function called in a loop, and the options of `new Headers(init)` and `new Response(body, init)`.

@@ -70,6 +70,7 @@ pub const RUNTIME_ENTRIES: &[(&str, RuntimeReach)] = &[
     // On a Proxy or an instance of an Array subclass it runs the traps
     // or the `push` it finds.
     ("js_array_push", Program),
+    ("js_array_remove_value", Program),
     ("js_array_set", Program),
     ("js_bigint_from_string", Program),
     ("js_buffer_to_string", Program),

@@ -124,12 +124,11 @@ fn hash_value(value: f64, insert: bool) -> Option<u32> {
         {
             let kind = header.obj_type;
             if kind == crate::gc::GC_TYPE_BIGINT {
-                unsafe {
-                    crate::bigint::BigIntHeader::all_limbs(
+                hasher.write_u64(unsafe {
+                    crate::bigint::BigIntHeader::value_hash(
                         addr as *const crate::bigint::BigIntHeader,
                     )
-                }
-                .hash(&mut hasher);
+                });
             } else if matches!(
                 kind,
                 crate::gc_object_type_pat!()
@@ -172,11 +171,11 @@ fn hash_value(value: f64, insert: bool) -> Option<u32> {
 #[inline(always)]
 fn string_hash(bits: u64) -> Option<u32> {
     use crate::codegen_abi::{set_string_index_hash, string_content_hash};
-    let hash = if bits >> 48 == crate::value::SHORT_STRING_TAG >> 48 {
-        let len = ((bits & crate::value::SHORT_STRING_LEN_MASK)
-            >> crate::value::SHORT_STRING_LEN_SHIFT) as usize;
-        let bytes = (bits & crate::value::SHORT_STRING_DATA_MASK).to_le_bytes();
-        string_content_hash(&bytes[..len.min(crate::value::SHORT_STRING_MAX_LEN)])
+    let hash = if crate::value::is_short_string_bits(bits) {
+        let (len, data) = crate::value::short_string_parts(bits);
+        string_content_hash(
+            &data.to_le_bytes()[..(len as usize).min(crate::value::SHORT_STRING_MAX_LEN)],
+        )
     } else {
         let ptr = extract_string_ptr_from_value(bits);
         if crate::value::addr_class::is_handle_band(ptr as usize) {
@@ -224,7 +223,7 @@ use crate::codegen_abi::SET_INDEX_EMPTY as EMPTY;
 trait SetIndexLookup {
     unsafe fn find(&self, set: *const SetHeader, value: f64, hash: u32) -> Option<usize>;
     unsafe fn find_number_bits(&self, set: *const SetHeader, bits: u64, hash: u32)
-        -> Option<usize>;
+    -> Option<usize>;
     unsafe fn find_by(
         &self,
         set: *const SetHeader,
@@ -372,6 +371,14 @@ pub(super) unsafe fn rebuild_index(set: *mut SetHeader) {
         }
     }
     install_owned_index(set, index);
+}
+
+/// Gives `set`, whose elements are those of `from` at the same raw indices, a
+/// copy of its index.
+pub(super) unsafe fn copy_index(set: *mut SetHeader, from: *const SetHeader) {
+    if let Some(source) = index_ptr(from).as_ref() {
+        install_owned_index(set, Box::new(source.clone_owned()));
+    }
 }
 
 unsafe fn install_owned_index(set: *mut SetHeader, mut index: Box<SetIndex>) {
@@ -600,9 +607,11 @@ mod tests {
             let pos = index.find(set, 7.0, 7).unwrap();
             index.remove_bucket(pos);
             assert!(index.find_number_bits(set, 7.0f64.to_bits(), 7).is_none());
-            assert!(index
-                .find_number_bits(set, (-3.5f64).to_bits(), 7)
-                .is_some());
+            assert!(
+                index
+                    .find_number_bits(set, (-3.5f64).to_bits(), 7)
+                    .is_some()
+            );
             // Both insertion/general probes and admitted-number probes must
             // use the same numeric hash in a mixed index.
             for value in [7.0f64, -3.5, f64::INFINITY, f64::NEG_INFINITY] {

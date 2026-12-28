@@ -6,11 +6,12 @@
 //! and the replacer path call into.
 
 use super::*;
-use crate::{js_string_from_bytes, JSValue, StringHeader};
+use crate::{JSValue, StringHeader, js_string_from_bytes};
 
 pub(crate) use super::stringify_scalars::{
     bigint_apply_to_json, serialize_bigint, throw_bigint_serialize, write_escaped_string,
-    write_escaped_wtf8_bytes, write_heap_string, write_number, write_short_string,
+    write_escaped_wtf8_bytes, write_growing_string, write_heap_string, write_number,
+    write_short_string,
 };
 // The homogeneous-array shape template lives in a sibling (file-size gate);
 // both the object and the array emitter below drive it.
@@ -300,7 +301,11 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     let is_proxy = crate::proxy_hooks::proxy_is_proxy(recv) != 0;
     // An Error cell is an ordinary object to JSON: its own or inherited
     // `toJSON` resolves through [[Get]] below, as a proxy's does.
-    let is_error = !is_proxy && gc_obj_type(ptr) == crate::gc::GC_TYPE_ERROR;
+    // So is a view with properties of its own.
+    let is_error = !is_proxy
+        && (gc_obj_type(ptr) == crate::gc::GC_TYPE_ERROR
+            || super::replacer::is_buffer_family(ptr)
+                && super::stringify_proxy::view_has_own_names(ptr));
     if !is_proxy
         && !is_error
         && (crate::gc_type_is_not_object!(gc_obj_type(ptr))
@@ -316,9 +321,11 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     if !is_proxy && !is_error && to_json_definitely_absent(ptr) {
         return ToJson::Absent(ptr);
     }
-    // `js_object_get_field_by_name` expects a raw (masked) heap pointer for the
-    // ordinary-object path; the receiver `this` is the same value NaN-boxed
-    // with POINTER_TAG.
+    call_to_json(recv)
+}
+
+/// `toJSON` of `recv` by its ordinary [[Get]], and the call if it is a function.
+pub(super) unsafe fn call_to_json(recv: f64) -> ToJson<*const u8> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let recv_handle = scope.root_nanbox_f64(recv);
 
@@ -366,7 +373,9 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     );
     // The user callback may have installed/removed `Object.prototype.toJSON`.
     invalidate_object_proto_tojson_state();
-    ToJson::Called(result)
+    ToJson::Called(f64::from_bits(crate::value::flat_string_bits(
+        result.to_bits(),
+    )))
 }
 
 /// Check if an array has a callable `toJSON` method. An own expando lives in
@@ -431,7 +440,9 @@ pub(crate) unsafe fn array_get_to_json(
     );
     // The user callback may have installed/removed `Object.prototype.toJSON`.
     invalidate_object_proto_tojson_state();
-    ToJson::Called(result)
+    ToJson::Called(f64::from_bits(crate::value::flat_string_bits(
+        result.to_bits(),
+    )))
 }
 
 /// The primitive a boxed primitive wrapper serializes as, read from the
@@ -477,6 +488,12 @@ pub(crate) unsafe fn arm_to_json_result_guard(result: f64) {
 }
 
 #[inline]
+unsafe fn stringify_view(ptr: *const u8, buf: &mut String, depth: u32) -> bool {
+    use super::stringify_proxy::{Replacer, try_stringify_view};
+    try_stringify_view(ptr, buf, "", depth as usize, Replacer::None, false)
+}
+
+#[inline]
 pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut String) {
     let bits: u64 = value.to_bits();
 
@@ -494,7 +511,7 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
     }
 
     let tag = bits & 0xFFFF_0000_0000_0000;
-    if tag == STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
         if !write_heap_string(buf, str_ptr) {
             buf.push_str("null");
@@ -502,7 +519,11 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
         return;
     }
     // SSO (v0.5.213): decode inline 5-byte string, emit escaped.
-    if tag == crate::value::SHORT_STRING_TAG {
+    if crate::value::is_short_tag_bits(bits) {
+        if crate::value::is_growing_string_bits(bits) {
+            write_growing_string(buf, bits);
+            return;
+        }
         let jsval = JSValue::from_bits(bits);
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let n = jsval.short_string_to_buf(&mut scratch);
@@ -619,13 +640,17 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
         // unrelated memory and the resulting dispatch could segfault on
         // is_object_pointer's `keys_array` deref.
         if crate::buffer::is_registered_buffer(ptr as usize) {
-            stringify_buffer(ptr, buf);
+            if !stringify_view(ptr, buf, 0) {
+                stringify_buffer(ptr, buf);
+            }
             return;
         }
         // Issue #5111: TypedArray (no GcHeader on small ones) detection BEFORE
         // gc_obj_type, same rationale as the buffer check above.
         if crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize).is_some() {
-            stringify_typed_array(ptr, buf);
+            if !stringify_view(ptr, buf, 0) {
+                stringify_typed_array(ptr, buf);
+            }
             return;
         }
         // A Symbol is POINTER_TAG'd but allocated as GC_TYPE_STRING (see
@@ -805,7 +830,7 @@ pub(crate) unsafe fn stringify_value_depth(
     }
 
     let tag = bits & 0xFFFF_0000_0000_0000;
-    if tag == STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
         if !write_heap_string(buf, str_ptr) {
             buf.push_str("null");
@@ -813,7 +838,11 @@ pub(crate) unsafe fn stringify_value_depth(
         return;
     }
     // SSO (v0.5.213): decode inline 5-byte string, emit escaped.
-    if tag == crate::value::SHORT_STRING_TAG {
+    if crate::value::is_short_tag_bits(bits) {
+        if crate::value::is_growing_string_bits(bits) {
+            write_growing_string(buf, bits);
+            return;
+        }
         let jsval = JSValue::from_bits(bits);
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let n = jsval.short_string_to_buf(&mut scratch);
@@ -824,7 +853,6 @@ pub(crate) unsafe fn stringify_value_depth(
         }
         return;
     }
-
     if tag == BIGINT_TAG {
         serialize_bigint(value, buf);
         return;
@@ -924,12 +952,16 @@ pub(crate) unsafe fn stringify_value_depth(
         // Issue #639: Buffer/Uint8Array detection BEFORE gc_obj_type — see
         // the matching branch in `stringify_value`.
         if crate::buffer::is_registered_buffer(ptr as usize) {
-            stringify_buffer(ptr, buf);
+            if !stringify_view(ptr, buf, depth) {
+                stringify_buffer(ptr, buf);
+            }
             return;
         }
         // Issue #5111: TypedArray detection BEFORE gc_obj_type (see above).
         if crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize).is_some() {
-            stringify_typed_array(ptr, buf);
+            if !stringify_view(ptr, buf, depth) {
+                stringify_typed_array(ptr, buf);
+            }
             return;
         }
         // A Symbol — see the matching branch in `stringify_value`.
@@ -1194,12 +1226,16 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
 
         if elem_bits == TAG_UNDEFINED {
             buf.push_str("null");
-        } else if elem_tag == STRING_TAG {
+        } else if crate::value::is_heap_string_bits(elem_bits) {
             let str_ptr = (elem_bits & POINTER_MASK) as *const StringHeader;
             if !write_heap_string(buf, str_ptr) {
                 buf.push_str("null");
             }
-        } else if elem_tag == crate::value::SHORT_STRING_TAG {
+        } else if crate::value::is_short_tag_bits(elem_bits) {
+            if crate::value::is_growing_string_bits(elem_bits) {
+                write_growing_string(buf, elem_bits);
+                continue;
+            }
             let jsval = JSValue::from_bits(elem_bits);
             let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
             let n = jsval.short_string_to_buf(&mut scratch);

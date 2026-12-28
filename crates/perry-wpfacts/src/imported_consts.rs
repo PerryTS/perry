@@ -27,8 +27,8 @@ use std::collections::{BTreeMap, HashSet};
 use perry_hir::{Export, Expr, Import, ImportSpecifier, Module, Stmt};
 
 use crate::bindings::{BindingFacts, ModuleBindings, Rep};
-use crate::model::{prim, TokKind, TOP};
 use crate::r#gen::Gen;
+use crate::model::{TOP, TokKind, prim};
 
 /// The importer's name `local` is the `const` `origin` of `module`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,7 +46,7 @@ const IN_WORD: u16 = prim::NUM | prim::BOOL | prim::NULL | prim::UNDEF;
 
 /// Fill `ModuleBindings::imported_consts` (module docs).
 pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [ModuleBindings]) {
-    if g.m.aborted || g.view.is_some() {
+    if g.m.aborted {
         return;
     }
     let mut settled: BTreeMap<u32, bool> = BTreeMap::new();

@@ -45,9 +45,9 @@ mod streams;
 mod tests;
 
 use crate::{
+    WasiView,
     clocks::{WasiClocks, WasiClocksCtxView},
     random::WasiRandom,
-    WasiView,
 };
 use wasmtime::component::Linker;
 

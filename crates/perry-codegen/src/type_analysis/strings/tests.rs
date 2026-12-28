@@ -8,12 +8,12 @@
 //! sides to rediscover what the declaration already stated. A field the
 //! declaration does NOT describe must keep the dynamic helper.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::{ObjectType, PropertyInfo, Type};
 use perry_hir::{BinaryOp, Expr, Function, Module, ModuleInitKind, Param};
 use std::collections::HashMap;
 
-fn rec_alias() -> HashMap<String, Type> {
+fn rec_alias() -> crate::TypeAliases {
     let mut properties = HashMap::new();
     properties.insert(
         "kind".to_string(),
@@ -41,7 +41,7 @@ fn rec_alias() -> HashMap<String, Type> {
             index_signature: None,
         }),
     );
-    aliases
+    aliases.into_iter().collect()
 }
 
 /// `function probe(r: Rec): string { return "t:" + r.<property>; }`
@@ -81,6 +81,7 @@ fn concat_probe_ir(property: &str) -> String {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }],
             return_type: Type::String,

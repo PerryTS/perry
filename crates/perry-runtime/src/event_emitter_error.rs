@@ -1,5 +1,5 @@
 //! Shared Node EventEmitter unhandled-error construction.
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 
 pub(crate) fn read_event_name(event_ptr: *const StringHeader) -> Option<String> {
     if event_ptr.is_null() {
@@ -31,7 +31,7 @@ unsafe fn read_inspected(value: f64) -> String {
 /// to `undefined`. This replaces the previous behaviour of throwing the raw
 /// first argument (so `emit("error", "boom")` now throws an `ERR_UNHANDLED_ERROR`
 /// `Error` rather than the bare `"boom"` string).
-pub(crate) fn throw_unhandled_error_event(args: &[f64]) -> ! {
+pub fn throw_unhandled_error_event(args: &[f64]) -> ! {
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     let first = args.first().copied().unwrap_or(undefined);
 

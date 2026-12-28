@@ -1,4 +1,4 @@
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::{ObjectType, PropertyInfo, Type};
 use perry_hir::{
     ArrayElement, BinaryOp, CompareOp, Expr, Function, Interface, Module, ModuleInitKind, Stmt,
@@ -37,7 +37,7 @@ fn empty_opts() -> CompileOptions {
         constructor_param_counts: Default::default(),
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -561,6 +561,34 @@ fn c262_array_spread_uses_strict_iterator_append_and_preserves_holes() {
         ir.contains("call i64 @js_array_spread_append"),
         "spread operands should go through strict iterator materialization"
     );
+}
+
+#[test]
+fn a_leading_spread_is_the_birth_of_the_array_literal() {
+    let list = |value| Stmt::Let {
+        lexical: false,
+        byte_offset: 0,
+        id: 1,
+        name: "iter".to_string(),
+        ty: Type::Any,
+        mutable: false,
+        init: Some(Expr::Array(vec![Expr::Number(value)], None)),
+    };
+    let literal = Expr::ArraySpread(vec![
+        ArrayElement::Spread(Expr::LocalGet(1)),
+        ArrayElement::Expr(Expr::Number(1.0)),
+        ArrayElement::Spread(Expr::LocalGet(1)),
+    ]);
+    let module = base_module(
+        "leading_spread.ts",
+        vec![list(2.0), Stmt::Return(Some(literal), 0)],
+        Vec::new(),
+    );
+    let ir = ir_for(module);
+    let count = |callee: &str| ir.matches(&format!("call i64 @{callee}(")).count();
+    assert_eq!(count("js_array_spread_first"), 1, "{ir}");
+    assert_eq!(count("js_array_spread_append"), 1, "{ir}");
+    assert_eq!(count("js_array_literal_push"), 1, "{ir}");
 }
 
 #[test]

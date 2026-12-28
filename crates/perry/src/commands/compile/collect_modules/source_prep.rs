@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 use super::super::cjs_wrap::{
     dead_branches::BranchDefines, extract_builtin_name_literals, extract_loader_call_specifiers,
@@ -37,10 +37,10 @@ use super::super::cjs_wrap::{
 };
 use super::super::package_wildcard::{PackageWildcard, RequirePackages};
 use super::super::{
-    is_declaration_file, is_in_compile_package, is_in_compile_package_dir,
-    is_in_perry_native_package, is_js_file, is_recognized_text_asset, CompilationContext,
-    DefineValue,
+    CompilationContext, DefineValue, is_declaration_file, is_in_compile_package,
+    is_in_compile_package_dir, is_in_perry_native_package, is_js_file, is_recognized_text_asset,
 };
+use super::ModuleWalk;
 use super::import_helpers::collect_js_module_imports;
 use super::import_meta_require::import_meta_require_may_apply;
 use super::json_module::synthesize_json_module;
@@ -48,7 +48,6 @@ use super::node_specifier_literals;
 use super::static_require_transform::transform_static_literal_requires_with_bunfs;
 use super::walk_config::WalkConfig;
 use super::wasm_asset::is_wasm_asset;
-use super::ModuleWalk;
 
 /// Classification inputs of one module. Importers can extend the last two
 /// while the walk runs.
@@ -574,6 +573,9 @@ pub(super) struct PrepSettings {
     recorded: bool,
     /// Modules an earlier walk prepared, which this walk takes from there.
     earlier: HashSet<PathBuf>,
+    /// Modules the walk takes over from an earlier build unless their files
+    /// changed, and then it submits them itself: no guess needs one prepared.
+    entered_before: HashSet<PathBuf>,
 }
 
 impl PrepSettings {
@@ -593,6 +595,7 @@ impl PrepSettings {
                 WalkSources::Reuse(earlier) => earlier.modules.keys().cloned().collect(),
                 WalkSources::Keep(_) => HashSet::new(),
             },
+            entered_before: super::record::entered_before(ctx),
         })
     }
 
@@ -844,7 +847,10 @@ impl PreparedSources {
             unreachable!("checked above")
         };
         if prepared_source != source {
-            return Err(anyhow!("prepared source of {} changed after macro expansion; build-time effects cannot be repeated", canonical.display()));
+            return Err(anyhow!(
+                "prepared source of {} changed after macro expansion; build-time effects cannot be repeated",
+                canonical.display()
+            ));
         }
         Ok(Some(module))
     }
@@ -912,6 +918,13 @@ enum Slot {
     Taken,
 }
 
+/// Who asked for a path to be prepared.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AskedBy {
+    Walk,
+    Guess,
+}
+
 #[derive(Default)]
 struct State {
     /// Paths the walk pushed; the last pushed is the walk's next pop.
@@ -923,6 +936,13 @@ struct State {
     slots: HashMap<PathBuf, Slot>,
     ready_bytes: usize,
     finished: bool,
+}
+
+impl State {
+    fn next(&mut self) -> Option<(PathBuf, AskedBy)> {
+        let walk = self.walk_queue.pop().map(|path| (path, AskedBy::Walk));
+        walk.or_else(|| Some((self.guess_queue.pop()?, AskedBy::Guess)))
+    }
 }
 
 /// Modules prepared ahead of one walk. Lives for that walk only.
@@ -1009,18 +1029,15 @@ impl SourcePrefetch {
 
     pub(super) fn work(&self, settings: &PrepSettings) {
         loop {
-            let path = {
+            let (path, asked_by) = {
                 let mut state = self.lock();
                 loop {
                     if state.finished {
                         return;
                     }
                     if state.ready_bytes <= READY_BYTES_LIMIT {
-                        if let Some(path) = state.walk_queue.pop() {
-                            break path;
-                        }
-                        if let Some(path) = state.guess_queue.pop() {
-                            break path;
+                        if let Some(next) = state.next() {
+                            break next;
                         }
                     }
                     state = self
@@ -1029,51 +1046,74 @@ impl SourcePrefetch {
                         .unwrap_or_else(|poison| poison.into_inner());
                 }
             };
-            let Ok(canonical) = path.ask_canonicalize() else {
-                continue;
-            };
-            {
-                let mut state = self.lock();
-                if state.slots.contains_key(&canonical) {
-                    continue;
-                }
-                state
-                    .slots
-                    .insert(canonical.clone(), Slot::InFlight { released: false });
-            }
-            // A panic here is the walk's to report: it prepares the module
-            // inline, the same function on the same input.
-            let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                settings.prefetch(&canonical)
-            }))
-            .ok()
-            .flatten();
-            // The module's own relative imports are likely the walk's next
-            // modules. A wrong guess costs only work: results are keyed by
-            // canonical path and are pure functions of it.
-            let guesses = match &value {
-                Some(Prefetched {
-                    read:
-                        Ok(ReadSource::Prepared {
-                            prepared: Ok(prepared),
-                            ..
-                        }),
-                    ..
-                }) => collect_js_module_imports(&canonical, &prepared.source),
-                _ => Vec::new(),
-            };
-            let mut state = self.lock();
-            if let Some(slot) = state.slots.get_mut(&canonical) {
-                if matches!(slot, Slot::InFlight { released: true }) {
-                    *slot = Slot::Taken;
-                } else {
-                    let bytes = value.as_ref().map_or(0, Prefetched::bytes);
-                    *slot = Slot::Ready(value.map(Box::new), bytes);
-                    state.ready_bytes += bytes;
-                }
-            }
-            state.guess_queue.extend(guesses.into_iter().rev());
-            self.changed.notify_all();
+            self.prepare(settings, &path, asked_by);
         }
     }
+
+    fn prepare(&self, settings: &PrepSettings, path: &Path, asked_by: AskedBy) {
+        let Ok(canonical) = path.ask_canonicalize() else {
+            return;
+        };
+        if asked_by == AskedBy::Guess && settings.entered_before.contains(&canonical) {
+            return;
+        }
+        {
+            let mut state = self.lock();
+            if state.slots.contains_key(&canonical) {
+                return;
+            }
+            state
+                .slots
+                .insert(canonical.clone(), Slot::InFlight { released: false });
+        }
+        // A panic here is the walk's to report: it prepares the module
+        // inline, the same function on the same input.
+        let value = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            settings.prefetch(&canonical)
+        }))
+        .ok()
+        .flatten();
+        // The module's own relative imports are likely the walk's next
+        // modules. A wrong guess costs only work: results are keyed by
+        // canonical path and are pure functions of it.
+        let guesses = match &value {
+            Some(Prefetched {
+                read:
+                    Ok(ReadSource::Prepared {
+                        prepared: Ok(prepared),
+                        ..
+                    }),
+                ..
+            }) => collect_js_module_imports(&canonical, &prepared.source),
+            _ => Vec::new(),
+        };
+        let mut state = self.lock();
+        if let Some(slot) = state.slots.get_mut(&canonical) {
+            if matches!(slot, Slot::InFlight { released: true }) {
+                *slot = Slot::Taken;
+            } else {
+                let bytes = value.as_ref().map_or(0, Prefetched::bytes);
+                *slot = Slot::Ready(value.map(Box::new), bytes);
+                state.ready_bytes += bytes;
+            }
+        }
+        state.guess_queue.extend(guesses.into_iter().rev());
+        self.changed.notify_all();
+    }
+}
+
+/// The files prepared for a walk that submits `submitted` and claims none.
+#[cfg(test)]
+pub(super) fn prepared_from(settings: &PrepSettings, submitted: &[PathBuf]) -> Vec<PathBuf> {
+    let prefetch = SourcePrefetch::default();
+    prefetch.submit(submitted);
+    loop {
+        let next = prefetch.lock().next();
+        let Some((path, asked_by)) = next else {
+            break;
+        };
+        prefetch.prepare(settings, &path, asked_by);
+    }
+    let state = prefetch.lock();
+    state.slots.keys().cloned().collect()
 }

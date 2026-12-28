@@ -181,7 +181,7 @@ fn hir_inferred_types_reuse_imported_function_return_facts() {
     let classes = HashMap::new();
     let interfaces = HashMap::new();
     let class_stack = Vec::new();
-    let enums = HashMap::new();
+    let enums = crate::EnumTable::default();
     let facts = CodegenTypeFacts {
         proven_local_types: &local_types,
         reassigned_locals: &reassigned_locals,
@@ -222,7 +222,7 @@ fn codegen_type_facts_invalidate_reassigned_local_hints() {
     let classes = HashMap::new();
     let interfaces = HashMap::new();
     let class_stack = Vec::new();
-    let enums = HashMap::new();
+    let enums = crate::EnumTable::default();
     let facts = CodegenTypeFacts {
         proven_local_types: &local_types,
         reassigned_locals: &reassigned_locals,
@@ -244,7 +244,7 @@ fn hir_inferred_types_reuse_codegen_contextual_class_facts() {
     let imported_func_return_types = HashMap::new();
     let class_stack = vec!["Widget".to_string()];
     let interfaces = HashMap::new();
-    let enums = HashMap::from([(
+    let enums = crate::EnumTable::of([(
         ("Mode".to_string(), "Auto".to_string()),
         perry_hir::EnumValue::String("auto".to_string()),
     )]);
@@ -540,7 +540,7 @@ fn function_return_type_is_conservative() {
     let classes = HashMap::new();
     let interfaces = HashMap::new();
     let class_stack = Vec::new();
-    let enums = HashMap::new();
+    let enums = crate::EnumTable::default();
     let facts = CodegenTypeFacts {
         proven_local_types: &local_types,
         reassigned_locals: &reassigned_locals,

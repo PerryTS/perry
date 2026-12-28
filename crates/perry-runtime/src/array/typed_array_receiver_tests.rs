@@ -43,7 +43,7 @@ use crate::array::{
     js_array_alloc, js_array_copy_within, js_array_fill, js_array_fill_range, js_array_push_f64,
     js_array_reverse,
 };
-use crate::typedarray::{js_typed_array_get, js_typed_array_set, TypedArrayHeader};
+use crate::typedarray::{TypedArrayHeader, js_typed_array_get, js_typed_array_set};
 
 fn data_view_receiver() -> *mut crate::buffer::BufferHeader {
     let value = crate::buffer::bytes::from_slice(crate::buffer::bytes::Brand::DataView, &[0; 4]);

@@ -25,7 +25,7 @@ use perry_hir::{Class, Expr, Stmt};
 use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I32};
 
-use super::{emit_root_nanbox_store_for_expr, lower_expr, FnCtx};
+use super::{FnCtx, emit_root_nanbox_store_for_expr, lower_expr};
 
 /// `(slot count, guarded)` for `class`: one past the highest index its
 /// constructor publishes, and whether that publish is guarded. Zero slots for

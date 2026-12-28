@@ -1,4 +1,5 @@
 use super::*;
+use perry_hir::Function;
 
 fn property(object: Expr, name: &str) -> Expr {
     Expr::PropertyGet {

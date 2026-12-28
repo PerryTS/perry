@@ -700,9 +700,18 @@ fn persistent_symbols_have_a_leaf_header_at_p_minus_eight() {
 fn each_compatible_b4_sabotage_turns_its_witness_red() {
     assert!(!fault("unused"));
     for (fault, witness) in [
-        ("attach_moves_bytes", "gc::tests::u8_inline_cache::thirty_one_pins_expando_and_buffer_keep_inline_bytes_in_place"),
-        ("pin_overflow", "gc::tests::u8_inline_cache::thirty_second_pin_uses_a_hidden_property_and_unpins_cleanly"),
-        ("inline_detach_decommit", "gc::tests::buffer_b4::pinned_inline_detach_retains_pages_until_the_last_unpin"),
+        (
+            "attach_moves_bytes",
+            "gc::tests::u8_inline_cache::thirty_one_pins_expando_and_buffer_keep_inline_bytes_in_place",
+        ),
+        (
+            "pin_overflow",
+            "gc::tests::u8_inline_cache::thirty_second_pin_uses_a_hidden_property_and_unpins_cleanly",
+        ),
+        (
+            "inline_detach_decommit",
+            "gc::tests::buffer_b4::pinned_inline_detach_retains_pages_until_the_last_unpin",
+        ),
         (
             "pool_root",
             "gc::tests::buffer_b4::pool_identity_alignment_rollover_and_root_are_real_owner_edges",

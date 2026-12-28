@@ -11,6 +11,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use perry_hir::lower::class_tdz::{self, ImportedClassRead};
 use perry_hir::{Export, Import, ImportSpecifier, Module};
@@ -72,12 +73,7 @@ fn link(
     let mut plans: Vec<(PathBuf, ImportedClassRead, Origin, Import)> = Vec::new();
     // A module's reads of its own classes through a self-import.
     let mut own_reads: HashMap<PathBuf, Vec<(ImportedClassRead, String)>> = HashMap::new();
-    let graph = Graph {
-        modules: &*modules,
-        reexports,
-        resolved: RefCell::new(HashMap::new()),
-        names: RefCell::new(HashMap::new()),
-    };
+    let graph = Graph::new(modules, reexports);
     for path in &paths {
         if !in_cycle(path) {
             continue;
@@ -97,15 +93,14 @@ fn link(
             };
             let mut reads: Vec<(ImportedClassRead, Origin)> = Vec::new();
             let members = |namespace: &str, of: &PathBuf, via: Hops, reads: &mut Vec<_>| {
-                for member in graph.names(of) {
-                    if let Some(mut origin) = graph.origin(of, &member) {
-                        origin.hops.splice(0..0, via.iter().cloned());
-                        let read = ImportedClassRead::Namespace {
-                            namespace: namespace.to_string(),
-                            member,
-                        };
-                        reads.push((read, origin));
-                    }
+                for (member, origin) in graph.members(of).iter() {
+                    let mut origin = origin.clone();
+                    origin.hops.splice(0..0, via.iter().cloned());
+                    let read = ImportedClassRead::Namespace {
+                        namespace: namespace.to_string(),
+                        member: member.clone(),
+                    };
+                    reads.push((read, origin));
                 }
             };
             for specifier in &import.specifiers {
@@ -267,11 +262,21 @@ struct Origin {
 struct Graph<'a> {
     modules: &'a perry_hir::ModuleMap,
     reexports: &'a Reexports,
-    /// `(module, name)` -> its resolution, for each one no cycle cut short,
+    /// Module -> name -> its resolution, for each one no cycle cut short,
     /// so a barrel reached by many routes resolves once.
-    resolved: RefCell<HashMap<(PathBuf, String), Resolved>>,
+    resolved: RefCell<HashMap<PathBuf, HashMap<String, Resolved>>>,
     /// Module -> every name its namespace has.
-    names: RefCell<HashMap<PathBuf, Vec<String>>>,
+    names: RefCell<HashMap<PathBuf, Rc<Names>>>,
+    /// Module -> [`exported_classes`].
+    classes: RefCell<HashMap<PathBuf, Rc<HashMap<&'a str, String>>>>,
+    /// Module -> [`Graph::members`].
+    members: RefCell<HashMap<PathBuf, Rc<Vec<(String, Origin)>>>>,
+}
+
+/// The names of a namespace, in export order; one may be there twice.
+struct Names {
+    in_order: Vec<String>,
+    set: HashSet<String>,
 }
 
 /// What an exported name resolves to.
@@ -284,7 +289,18 @@ enum Resolved {
     Cycle,
 }
 
-impl Graph<'_> {
+impl<'a> Graph<'a> {
+    fn new(modules: &'a perry_hir::ModuleMap, reexports: &'a Reexports) -> Self {
+        Self {
+            modules,
+            reexports,
+            resolved: RefCell::default(),
+            names: RefCell::default(),
+            classes: RefCell::default(),
+            members: RefCell::default(),
+        }
+    }
+
     fn reexport_target(&self, module: &PathBuf, source: &str) -> Option<PathBuf> {
         self.reexports
             .get(&(module.clone(), source.to_string()))
@@ -308,17 +324,22 @@ impl Graph<'_> {
         name: &str,
         stack: &mut HashSet<(PathBuf, String)>,
     ) -> (Resolved, bool) {
-        let key = (path.clone(), name.to_string());
-        if let Some(resolved) = self.resolved.borrow().get(&key) {
-            return (resolved.clone(), false);
+        let known = |of: &HashMap<PathBuf, HashMap<String, Resolved>>| {
+            of.get(path).and_then(|names| names.get(name)).cloned()
+        };
+        if let Some(resolved) = known(&self.resolved.borrow()) {
+            return (resolved, false);
         }
+        let key = (path.clone(), name.to_string());
         if !stack.insert(key.clone()) {
             return (Resolved::Cycle, true);
         }
         let (resolved, cut) = self.resolve_uncached(path, name, stack);
         stack.remove(&key);
         if !cut {
-            self.resolved.borrow_mut().insert(key, resolved.clone());
+            let mut known = self.resolved.borrow_mut();
+            let names = known.entry(key.0).or_default();
+            names.insert(key.1, resolved.clone());
         }
         (resolved, cut)
     }
@@ -332,7 +353,13 @@ impl Graph<'_> {
         let Some(module) = self.modules.get(path) else {
             return (Resolved::NotClass, false);
         };
-        if let Some(class) = exported_classes(module).get(name) {
+        let classes = Rc::clone(
+            self.classes
+                .borrow_mut()
+                .entry(path.clone())
+                .or_insert_with(|| Rc::new(exported_classes(module))),
+        );
+        if let Some(class) = classes.get(name) {
             let origin = Origin {
                 module: path.clone(),
                 class: class.clone(),
@@ -384,7 +411,7 @@ impl Graph<'_> {
             let Some(target) = self.reexport_target(path, source) else {
                 continue;
             };
-            if !self.names(&target).iter().any(|n| n == name) {
+            if !self.names(&target).set.contains(name) {
                 continue;
             }
             let (resolved, star_cut) = through(source.clone(), target, name);
@@ -394,7 +421,7 @@ impl Graph<'_> {
                 Resolved::NotClass => return (Resolved::NotClass, cut),
                 Resolved::Class(origin) => match &found {
                     Some(f) if (&f.module, &f.class) != (&origin.module, &origin.class) => {
-                        return (Resolved::NotClass, cut)
+                        return (Resolved::NotClass, cut);
                     }
                     Some(_) => {}
                     None => found = Some(origin),
@@ -447,15 +474,31 @@ impl Graph<'_> {
             })
     }
 
-    /// Every name `module`'s namespace has, through `export *`.
-    fn names(&self, module: &PathBuf) -> Vec<String> {
-        if let Some(names) = self.names.borrow().get(module) {
-            return names.clone();
+    /// The classes `module`'s namespace has, by name.
+    fn members(&self, module: &PathBuf) -> Rc<Vec<(String, Origin)>> {
+        if let Some(members) = self.members.borrow().get(module) {
+            return Rc::clone(members);
         }
-        let mut out = Vec::new();
-        self.names_in(module, &mut HashSet::new(), &mut out);
-        self.names.borrow_mut().insert(module.clone(), out.clone());
-        out
+        let names = self.names(module);
+        let class = |name: &String| Some((name.clone(), self.origin(module, name)?));
+        let members = Rc::new(names.in_order.iter().filter_map(class).collect::<Vec<_>>());
+        let mut known = self.members.borrow_mut();
+        known.insert(module.clone(), Rc::clone(&members));
+        members
+    }
+
+    /// Every name `module`'s namespace has, through `export *`.
+    fn names(&self, module: &PathBuf) -> Rc<Names> {
+        if let Some(names) = self.names.borrow().get(module) {
+            return Rc::clone(names);
+        }
+        let mut in_order = Vec::new();
+        self.names_in(module, &mut HashSet::new(), &mut in_order);
+        let set = in_order.iter().cloned().collect();
+        let names = Rc::new(Names { in_order, set });
+        let mut known = self.names.borrow_mut();
+        known.insert(module.clone(), Rc::clone(&names));
+        names
     }
 
     fn names_in(&self, path: &PathBuf, seen: &mut HashSet<PathBuf>, out: &mut Vec<String>) {

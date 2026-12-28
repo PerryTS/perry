@@ -733,7 +733,7 @@ pub(crate) fn get_property(target: f64, key: f64, receiver: f64) -> Option<f64> 
     let key =
         scope.root_nanbox_f64(unsafe { crate::object::js_to_property_key(key.get_nanbox_f64()) });
     if (family_id == 15 || is_typed_brand_family(family_id))
-        && key.get_nanbox_u64() & crate::value::TAG_MASK == crate::value::STRING_TAG
+        && crate::value::is_heap_string_bits(key.get_nanbox_u64())
     {
         let string = (key.get_nanbox_u64() & POINTER_MASK) as *const crate::StringHeader;
         let bytes = unsafe {

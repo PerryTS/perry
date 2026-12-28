@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use perry_hir::Function;
 
 use crate::expr::FnCtx;
@@ -14,22 +14,22 @@ use crate::native_value::{
 };
 use crate::stmt;
 use crate::strings::StringPool;
-use crate::types::{LlvmType, DOUBLE, I1, I32, I64, PTR};
+use crate::types::{DOUBLE, I1, I32, I64, LlvmType, PTR};
 
 use super::helpers::precise_root_analysis_enabled;
-use super::helpers::{inline_hot_small_enabled, inline_hot_small_size_cap, INLINE_HOT_SMALL_MIN};
+use super::helpers::{INLINE_HOT_SMALL_MIN, inline_hot_small_enabled, inline_hot_small_size_cap};
 use super::opts::CrossModuleCtx;
 use super::spec_abi::{
-    spec_function_name, spec_rep_llvm_ty, spec_ta_kind_class_name, spec_ta_kind_elem_width,
-    SpecFnPlan,
+    SpecFnPlan, spec_function_name, spec_rep_llvm_ty, spec_ta_kind_class_name,
+    spec_ta_kind_elem_width,
 };
 use super::typed_abi::{
-    emit_typed_arg_guard, emit_typed_arg_to_raw, generic_function_body_name, lower_typed_f64_body,
-    lower_typed_i1_body, lower_typed_i32_body, lower_typed_string_body, typed_f64_function_name,
-    typed_i1_function_name, typed_i32_function_name, typed_param_reps_for_params,
-    typed_string_function_name, TypedFunctionTrampolineKind, TypedParamRep,
+    TypedFunctionTrampolineKind, TypedParamRep, emit_typed_arg_guard, emit_typed_arg_to_raw,
+    generic_function_body_name, lower_typed_f64_body, lower_typed_i1_body, lower_typed_i32_body,
+    lower_typed_string_body, typed_f64_function_name, typed_i1_function_name,
+    typed_i32_function_name, typed_param_reps_for_params, typed_string_function_name,
 };
-use super::typed_entry::{emit_tiered_entry_dispatch, typed_entry_arg_guard, EntryArgGuard};
+use super::typed_entry::{EntryArgGuard, emit_tiered_entry_dispatch, typed_entry_arg_guard};
 
 /// Internal body name for a self-recursive allocator whose arena-state pointer
 /// is threaded through recursive calls (#8591).
@@ -660,7 +660,7 @@ pub(super) fn compile_function(
     module_globals: &HashMap<u32, String>,
     module_global_types: &HashMap<u32, perry_hir::types::Type>,
     import_function_prefixes: &HashMap<String, String>,
-    enums: &HashMap<(String, String), perry_hir::EnumValue>,
+    enums: &crate::EnumTable,
     static_field_globals: &HashMap<(String, String), String>,
     class_ids: &HashMap<String, u32>,
     func_signatures: &HashMap<u32, (usize, bool, bool)>,
@@ -922,6 +922,7 @@ pub(super) fn compile_function(
     let _ = lf.create_block("entry");
     let _verify_body = crate::verify_facts::body_scope(&lf.name);
     crate::verify_facts::raw_body_entry(lf, f.id);
+    let _cold = crate::verify_facts::cold_body(f.id);
 
     let mut boxed_vars = module_boxed_vars.clone();
     super::arguments::add_arguments_mapped_boxes(&f.params, Some(&f.body), &mut boxed_vars);
@@ -1496,7 +1497,7 @@ pub(super) fn compile_function(
         for_in: Default::default(),
         numeric_order_functions: cross_module.numeric_order_functions,
         numeric_order_closures: cross_module.numeric_order_closures,
-        numeric_order_ready: Default::default(),
+        initialized_lets: Default::default(),
         program_has_worker: cross_module.program_has_worker,
         program_has_tla: cross_module.program_has_tla,
         program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
@@ -1590,6 +1591,7 @@ pub(super) fn compile_function(
         closure_captures: HashMap::new(),
         current_closure_ptr: None,
         current_closure_slot: None,
+        step_cells: None,
         enums,
         is_async_fn: f.is_async,
         is_strict_fn: f.is_strict,
@@ -1843,6 +1845,7 @@ pub(super) fn compile_function(
         guarded_this_class: None,
         proven_shape_params: std::collections::HashMap::new(),
         typed_i32_methods: &cross_module.typed_i32_methods,
+        typed_f64_receiver_methods: &cross_module.typed_f64_receiver_methods,
         typed_i1_methods: &cross_module.typed_i1_methods,
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
@@ -2259,161 +2262,10 @@ pub(super) fn compile_function(
     Ok(())
 }
 
-/// P2 (CWN 11-09): a typed function's boxed entry takes the attributes of
-/// the public symbol main emitted (`plan.sig_public`): the guarded
-/// trampoline's (`emit_public_spec_function_trampoline`: an optimization
-/// boundary, admitted to the early inliner by the size of the body it
-/// enters, here `F$sig`), the typed_abi trampoline's (none), or the public
-/// body's (`apply_public_inline_attrs`).
-fn apply_boxed_entry_inline_attrs(
-    llmod: &mut LlModule,
-    f: &Function,
-    public_name: &str,
-    plan: &SpecFnPlan,
-    cross_module: &CrossModuleCtx,
-) {
-    use super::spec_abi::MainPublic;
-    let sig_name = super::spec_abi::spec_entry_name(public_name, plan);
-    let statements = f.body.len();
-    let admit = std::env::var("PERRY_SPEC_INLINE").as_deref() != Ok("0")
-        && !f.is_async
-        && !f.is_generator
-        && !f.was_plain_async;
-    let callable_worker = llmod.callable_worker;
-    let preinline = admit
-        && !callable_worker
-        && llmod
-            .function_estimated_ir_bytes(&sig_name)
-            .is_some_and(|ir_bytes| {
-                super::helpers::guarded_specialization_admits_preinline(ir_bytes, statements)
-            });
-    let Some(entry) = llmod.function_named_mut(public_name) else {
-        return;
-    };
-    match plan.sig_public {
-        MainPublic::GuardedSpec => {
-            entry.no_inline = true;
-            entry.pre_statepoint_inline = preinline;
-            entry.frame_gated_preinline = true;
-            if admit && callable_worker {
-                entry.defer_body_preinline(statements, sig_name);
-            }
-        }
-        MainPublic::TypedTrampoline => {}
-        MainPublic::Body | MainPublic::SpecBody => {
-            apply_public_inline_attrs(entry, f, cross_module)
-        }
-    }
-}
-
-/// The inline attributes of `f`'s public body. Backend-bounding chunks and
-/// split regions never inline (#8595). P2 (CWN 11-09): a typed function's
-/// boxed entry is that public symbol and takes the same attributes.
-///
-/// Small leaf functions (≤ 8 statements) get alwaysinline so LLVM
-/// exposes their operations to the caller's optimizer context — critical
-/// for vectorizing clamp helpers and similar patterns. Excluded:
-/// async/generator functions, AND functions rewritten by the
-/// async-to-generator pre-pass (was_plain_async=true). Inlining the
-/// rewritten wrapper into its caller breaks GC-root coverage of the
-/// step closure's iter capture, hanging async chains (issue #447).
-/// Inline-hot-small (PERRY_INLINE_HOT_SMALL, default ON): bias — do not
-/// force — LLVM toward inlining a *small* function that has a *hot* (in-loop)
-/// call site. `inlinehint` only raises LLVM's inline threshold for this
-/// callee; its `-O3` growth budget still refuses cold/oversized inlines, so
-/// cold utility functions never bloat the binary (that is the anti-bloat
-/// property, proved by the binary-size gate). We skip `alwaysinline`
-/// functions (the hint would be redundant) and async/generator forms.
-/// Try-containing functions are ordinary inline candidates: invoke-based EH needs no
-/// noinline (#7302).
-pub(super) fn apply_public_inline_attrs(
-    lf: &mut crate::function::LlFunction,
-    f: &Function,
-    cross_module: &CrossModuleCtx,
-) {
-    let entry_outline_chunk = super::entry_outline::is_entry_chunk(f);
-    let split_region = super::split_regions::is_region_function(f);
-    lf.no_inline = entry_outline_chunk || split_region;
-    let plain = !entry_outline_chunk
-        && !split_region
-        && !f.is_async
-        && !f.is_generator
-        && !f.was_plain_async;
-    if plain && f.body.len() <= 8 {
-        lf.force_inline = true;
-    }
-    if plain
-        && !lf.force_inline
-        && inline_hot_small_enabled()
-        && (INLINE_HOT_SMALL_MIN..=inline_hot_small_size_cap()).contains(&f.body.len())
-        && cross_module.hot_loop_callees.contains(&f.id)
-    {
-        lf.inline_hint = true;
-    }
-}
-
-/// A counted body is called with a constant count, which lets the inliner fold
-/// its branches and drop its `Error.stack` frame; the public symbol it replaces
-/// kept the frame. `closed_targets::apply` keeps it a call unless the body is
-/// frame-silent, the rule a size-admitted specialized clone already follows.
-fn keep_counted_frame(lf: &mut crate::function::LlFunction) {
-    lf.frame_gated_inline = true;
-}
-
-/// The public `perry_fn_*` symbol of a this-reading function: every direct
-/// call binds no receiver, so it forwards to the receiver-taking body with
-/// `undefined`.
-fn emit_public_receiverless_forwarder(
-    llmod: &mut LlModule,
-    f: &Function,
-    public_name: &str,
-    receiver_body_name: &str,
-) {
-    let params: Vec<(LlvmType, String)> = f
-        .params
-        .iter()
-        .map(|p| (DOUBLE, format!("%arg{}", p.id)))
-        .collect();
-    let wf = llmod.define_function(public_name, DOUBLE, params.clone());
-    wf.force_inline = true;
-    let _ = wf.create_block("entry");
-    let mut call_args: Vec<(LlvmType, &str)> =
-        vec![(I64, crate::expr::body_call::JS_THIS_UNDEFINED)];
-    call_args.extend(params.iter().map(|(ty, a)| (*ty, a.as_str())));
-    let blk = wf.block_mut(0).unwrap();
-    let value = blk.call(DOUBLE, receiver_body_name, &call_args);
-    blk.ret(DOUBLE, &value);
-}
-
-/// R-ARGC: the public `perry_fn_*` symbol of an argument-counting function.
-/// A caller that only knows the public ABI (another module, a spread call)
-/// passes the argument bundle; the body wants its length. The length read
-/// can collect, so the arguments cross it in rooted slots.
-fn emit_public_bundle_adapter(
-    llmod: &mut LlModule,
-    f: &Function,
-    public_name: &str,
-    counted_body: &str,
-) {
-    let names: Vec<String> = f.params.iter().map(|p| format!("%arg{}", p.id)).collect();
-    let params = names.iter().map(|n| (DOUBLE, n.clone())).collect();
-    let wf = llmod.define_function(public_name, DOUBLE, params);
-    wf.enable_shadow_frame(names.len() as u32);
-    let _ = wf.create_block("entry");
-    let slots: Vec<String> = names
-        .iter()
-        .enumerate()
-        .map(|(i, name)| crate::call_entry::bind(wf, i, DOUBLE, name))
-        .collect();
-    let (bundle, declared) = slots.split_last().expect("a counting function has a slot");
-    let blk = wf.block_mut(0).unwrap();
-    let bundle = blk.load(DOUBLE, bundle);
-    let bundle = blk.bitcast_double_to_i64(&bundle);
-    let count = blk.call(I32, "js_array_length", &[(I64, &bundle)]);
-    let count = blk.uitofp(I32, &count, DOUBLE);
-    let mut values: Vec<String> = declared.iter().map(|s| blk.load(DOUBLE, s)).collect();
-    values.push(count);
-    let args: Vec<(LlvmType, &str)> = values.iter().map(|v| (DOUBLE, v.as_str())).collect();
-    let value = blk.call(DOUBLE, counted_body, &args);
-    blk.ret(DOUBLE, &value);
-}
+#[path = "function_entry_adapters.rs"]
+mod entry_adapters;
+pub(super) use entry_adapters::apply_public_inline_attrs;
+use entry_adapters::{
+    apply_boxed_entry_inline_attrs, emit_public_bundle_adapter, emit_public_receiverless_forwarder,
+    keep_counted_frame,
+};

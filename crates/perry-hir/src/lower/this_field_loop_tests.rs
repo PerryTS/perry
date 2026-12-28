@@ -5,8 +5,8 @@
 
 #![cfg(test)]
 
-use crate::ir::{Expr, Stmt};
 use crate::Module;
+use crate::ir::{Expr, Stmt};
 use perry_diagnostics::SourceCache;
 
 fn lower(src: &str) -> Module {

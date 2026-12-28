@@ -113,6 +113,15 @@ pub const HEADERS: u32 = 0xFFFF_002A;
 pub(crate) const ASYNC_RESOURCE_LEGACY: u32 = 0xFFFF_0079;
 pub const ASYNC_LOCAL_STORAGE_LEGACY: u32 = 0xFFFF_0078;
 
+// The classic streams of `node:stream`, which emitted code names as the parent
+// of `class X extends Readable` (perry-codegen `expr/instance_misc1.rs`).
+pub(crate) const STREAM_CLASS_ID: u32 = 0xFFFF_0070;
+pub(crate) const STREAM_READABLE_CLASS_ID: u32 = 0xFFFF_0071;
+pub(crate) const STREAM_WRITABLE_CLASS_ID: u32 = 0xFFFF_0072;
+pub(crate) const STREAM_DUPLEX_CLASS_ID: u32 = 0xFFFF_0073;
+pub(crate) const STREAM_TRANSFORM_CLASS_ID: u32 = 0xFFFF_0074;
+pub(crate) const STREAM_PASS_THROUGH_CLASS_ID: u32 = 0xFFFF_0075;
+
 /// The first id in the native-state range and the last one, inclusive. Every
 /// family between them carries a `native_state` word the far side of a
 /// `postMessage` could not reconstruct.

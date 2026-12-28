@@ -22,13 +22,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "language/class/parent-class-object-reads": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "language/class/prop-plan-cache-invalidation": {
       "status": "parity_fail",
       "issue": null,

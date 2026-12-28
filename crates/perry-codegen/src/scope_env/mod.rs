@@ -196,10 +196,6 @@ impl ScopeMap {
         self.int_cell_names.get(&id).map(String::as_str)
     }
 
-    pub fn group_count(&self) -> usize {
-        self.members.len()
-    }
-
     pub fn binding_count(&self) -> usize {
         self.slots.len()
     }

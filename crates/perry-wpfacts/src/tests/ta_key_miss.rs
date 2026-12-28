@@ -27,13 +27,12 @@ fn verdict_of(
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let mut hir = perry_hir::lower_module(&module, "a", &path).expect("lowers");
     if inline {
-        let (a, b, c, d) = Default::default();
-        perry_transform::inline_functions(&mut hir, &a, &b, &c, &d);
+        let (a, b, c) = Default::default();
+        perry_transform::inline_functions(&mut hir, &a, &b, &c);
     }
     let h: Vec<(String, Module)> = vec![(path, hir)];
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
     let cfg = FactsConfig {
-        unit_io: true,
         diagnostics: true,
         sabotage: sabotage.map(str::to_string),
         dynamic_code: dynamic.then(|| "test linked interpreter".into()),
@@ -96,11 +95,17 @@ fn key_miss_published_for_an_untouched_chain() {
         ("plain".into(), verdict(""), "quiet"),
         ("plain, a key of the program".into(), verdict_k(""), "quiet"),
         // A Number key alone needs no claim: the inner read has no entry.
-        ("number key".into(), verdict_in(&src, "s[i]", None, false), "none"),
+        (
+            "number key".into(),
+            verdict_in(&src, "s[i]", None, false),
+            "none",
+        ),
         // Stores under other names and under Numbers change nothing.
         (
             "other names".into(),
-            verdict("w.other = 7; t[1] = 2; w[\"null\"] = 3; w[s[1]] = 4; for (let i = 0; i < t.length; i++) t[i] = s[i & 3] + i; t.set(s); t.fill(1, 2); Object.assign(t, { other: 1 });"),
+            verdict(
+                "w.other = 7; t[1] = 2; w[\"null\"] = 3; w[s[1]] = 4; for (let i = 0; i < t.length; i++) t[i] = s[i & 3] + i; t.set(s); t.fill(1, 2); Object.assign(t, { other: 1 });",
+            ),
             "quiet",
         ),
     ]);
@@ -112,43 +117,145 @@ fn key_miss_published_for_an_untouched_chain() {
 fn writes(h: &str) -> Vec<(&'static str, String)> {
     vec![
         ("named", format!("const h: any = {h}; h.undefined = 7;")),
-        ("quoted", format!("const h: any = {h}; h[\"undefined\"] = 7;")),
-        ("computed undefined", format!("const h: any = {h}; {KEY} h[k] = 7;")),
-        ("computed string", format!("const h: any = {h}; h[process.argv[2]] = 7;")),
-        ("getter", format!("Object.defineProperty({h}, \"undefined\", {{ get() {{ return 5; }} }});")),
-        ("setter", format!("Object.defineProperty({h}, \"undefined\", {{ set(v: any) {{}} }});")),
-        ("data define", format!("Object.defineProperty({h}, \"undefined\", {{ value: 7 }});")),
-        ("define unknown key", format!("Object.defineProperty({h}, process.argv[2], {{ value: 7 }});")),
-        ("define undefined key", format!("{KEY} Object.defineProperty({h}, k, {{ value: 7 }});")),
-        ("defineProperties", format!("Object.defineProperties({h}, {{ undefined: {{ value: 7 }} }});")),
-        ("defineProperties getter", format!("Object.defineProperties({h}, {{ undefined: {{ get() {{ return 5; }} }} }});")),
-        ("defineProperties unknown", format!("Object.defineProperties({h}, JSON.parse(process.argv[2]));")),
+        (
+            "quoted",
+            format!("const h: any = {h}; h[\"undefined\"] = 7;"),
+        ),
+        (
+            "computed undefined",
+            format!("const h: any = {h}; {KEY} h[k] = 7;"),
+        ),
+        (
+            "computed string",
+            format!("const h: any = {h}; h[process.argv[2]] = 7;"),
+        ),
+        (
+            "getter",
+            format!("Object.defineProperty({h}, \"undefined\", {{ get() {{ return 5; }} }});"),
+        ),
+        (
+            "setter",
+            format!("Object.defineProperty({h}, \"undefined\", {{ set(v: any) {{}} }});"),
+        ),
+        (
+            "data define",
+            format!("Object.defineProperty({h}, \"undefined\", {{ value: 7 }});"),
+        ),
+        (
+            "define unknown key",
+            format!("Object.defineProperty({h}, process.argv[2], {{ value: 7 }});"),
+        ),
+        (
+            "define undefined key",
+            format!("{KEY} Object.defineProperty({h}, k, {{ value: 7 }});"),
+        ),
+        (
+            "defineProperties",
+            format!("Object.defineProperties({h}, {{ undefined: {{ value: 7 }} }});"),
+        ),
+        (
+            "defineProperties getter",
+            format!("Object.defineProperties({h}, {{ undefined: {{ get() {{ return 5; }} }} }});"),
+        ),
+        (
+            "defineProperties unknown",
+            format!("Object.defineProperties({h}, JSON.parse(process.argv[2]));"),
+        ),
         ("assign", format!("Object.assign({h}, {{ undefined: 7 }});")),
-        ("assign unknown", format!("Object.assign({h}, JSON.parse(process.argv[2]));")),
-        ("assign computed", format!("Object.assign({h}, {{ [process.argv[2]]: 7 }});")),
-        ("assign undefined key", format!("{KEY} Object.assign({h}, {{ [k]: 7 }});")),
-        ("assign getter source", format!("Object.assign({h}, {{ get undefined() {{ return 7; }} }});")),
-        ("assign unknown object", format!("Object.assign({h}, (globalThis as any)[process.argv[2]]);")),
-        ("assign spread", format!("Object.assign({h}, ...JSON.parse(process.argv[2]));")),
-        ("assign proxy source", format!("Object.assign({h}, new Proxy({{}}, {{ ownKeys: () => [\"undefined\"], getOwnPropertyDescriptor: () => ({{ value: 7, enumerable: true, configurable: true }}), get: () => 7 }}));")),
-        ("assign map entries", format!("Object.assign({h}, Object.fromEntries([[process.argv[2], 7]]));")),
-        ("reflect apply", format!("Reflect.apply(Object.assign, null, [{h}, JSON.parse(process.argv[2])]);")),
-        ("assign call", format!("Object.assign.call(null, {h}, JSON.parse(process.argv[2]));")),
-        ("held assign", format!("const asg = Object.assign; asg({h}, JSON.parse(process.argv[2]));")),
-        ("reflect set", format!("Reflect.set({h}, \"undefined\", 7);")),
-        ("reflect set unknown key", format!("Reflect.set({h}, process.argv[2], 7);")),
-        ("reflect set undefined key", format!("{KEY} Reflect.set({h}, k, 7);")),
-        ("reflect define", format!("Reflect.defineProperty({h}, \"undefined\", {{ value: 7 }});")),
-        ("legacy getter", format!("const h: any = {h}; h.__defineGetter__(\"undefined\", () => 5);")),
-        ("reflect set receiver", format!("Reflect.set({{}}, \"undefined\", 7, {h});")),
-        ("this store", format!("function g(this: any) {{ this.undefined = 7; }} g.call({h});")),
-        ("bound this store", format!("function g(this: any) {{ this.undefined = 7; }} g.bind({h})();")),
-        ("super store", format!("const o = {{ m() {{ super.undefined = 7; }} }}; o.m.call({h});")),
+        (
+            "assign unknown",
+            format!("Object.assign({h}, JSON.parse(process.argv[2]));"),
+        ),
+        (
+            "assign computed",
+            format!("Object.assign({h}, {{ [process.argv[2]]: 7 }});"),
+        ),
+        (
+            "assign undefined key",
+            format!("{KEY} Object.assign({h}, {{ [k]: 7 }});"),
+        ),
+        (
+            "assign getter source",
+            format!("Object.assign({h}, {{ get undefined() {{ return 7; }} }});"),
+        ),
+        (
+            "assign unknown object",
+            format!("Object.assign({h}, (globalThis as any)[process.argv[2]]);"),
+        ),
+        (
+            "assign spread",
+            format!("Object.assign({h}, ...JSON.parse(process.argv[2]));"),
+        ),
+        (
+            "assign proxy source",
+            format!(
+                "Object.assign({h}, new Proxy({{}}, {{ ownKeys: () => [\"undefined\"], getOwnPropertyDescriptor: () => ({{ value: 7, enumerable: true, configurable: true }}), get: () => 7 }}));"
+            ),
+        ),
+        (
+            "assign map entries",
+            format!("Object.assign({h}, Object.fromEntries([[process.argv[2], 7]]));"),
+        ),
+        (
+            "reflect apply",
+            format!("Reflect.apply(Object.assign, null, [{h}, JSON.parse(process.argv[2])]);"),
+        ),
+        (
+            "assign call",
+            format!("Object.assign.call(null, {h}, JSON.parse(process.argv[2]));"),
+        ),
+        (
+            "held assign",
+            format!("const asg = Object.assign; asg({h}, JSON.parse(process.argv[2]));"),
+        ),
+        (
+            "reflect set",
+            format!("Reflect.set({h}, \"undefined\", 7);"),
+        ),
+        (
+            "reflect set unknown key",
+            format!("Reflect.set({h}, process.argv[2], 7);"),
+        ),
+        (
+            "reflect set undefined key",
+            format!("{KEY} Reflect.set({h}, k, 7);"),
+        ),
+        (
+            "reflect define",
+            format!("Reflect.defineProperty({h}, \"undefined\", {{ value: 7 }});"),
+        ),
+        (
+            "legacy getter",
+            format!("const h: any = {h}; h.__defineGetter__(\"undefined\", () => 5);"),
+        ),
+        (
+            "reflect set receiver",
+            format!("Reflect.set({{}}, \"undefined\", 7, {h});"),
+        ),
+        (
+            "this store",
+            format!("function g(this: any) {{ this.undefined = 7; }} g.call({h});"),
+        ),
+        (
+            "bound this store",
+            format!("function g(this: any) {{ this.undefined = 7; }} g.bind({h})();"),
+        ),
+        (
+            "super store",
+            format!("const o = {{ m() {{ super.undefined = 7; }} }}; o.m.call({h});"),
+        ),
         (
             "field by return override",
-            format!("class A {{ constructor() {{ return {h} as any; }} }} class B extends A {{ undefined = 7; }} new B();"),
+            format!(
+                "class A {{ constructor() {{ return {h} as any; }} }} class B extends A {{ undefined = 7; }} new B();"
+            ),
         ),
-        ("setter receiver", format!("const o = {{ set x(v: any) {{ (this as any).undefined = v; }} }}; Reflect.set(o, \"x\", 7, {h});")),
+        (
+            "setter receiver",
+            format!(
+                "const o = {{ set x(v: any) {{ (this as any).undefined = v; }} }}; Reflect.set(o, \"x\", 7, {h});"
+            ),
+        ),
     ]
 }
 
@@ -251,7 +358,9 @@ fn key_miss_refused_through_an_unknown_alias() {
     // The written object may be the prototype; the key is unknown.
     check(vec![(
         "alias".into(),
-        verdict_k("const o: any = process.argv.length > 2 ? Uint8Array.prototype : {}; o[process.argv[2]] = 7;"),
+        verdict_k(
+            "const o: any = process.argv.length > 2 ? Uint8Array.prototype : {}; o[process.argv[2]] = 7;",
+        ),
         "chain:written",
     )]);
 }
@@ -318,15 +427,51 @@ fn key_miss_refused_for_other_key_kinds_and_receivers() {
     // A receiver that may be a plain Array, a Proxy, a Buffer, or a subclass
     // instance.
     for (what, recv, want) in [
-        ("array", "const r: any = process.argv.length > 2 ? t : [1, 2];", "receiver:not-typed-array"),
-        ("proxy", "const r: any = process.argv.length > 2 ? t : new Proxy(t, {});", "receiver:not-typed-array"),
-        ("buffer", "const r: any = Buffer.alloc(8);", "receiver:not-typed-array"),
-        ("unknown", "const r: any = JSON.parse(process.argv[2]);", "receiver:primitive"),
-        ("bare subclass", "class X extends Uint8Array {}\nconst r: any = new X(4);", "receiver:top"),
-        ("subclass field", "class X extends Uint8Array { undefined = 7; }\nconst r: any = new X(4);", "receiver:top"),
-        ("other kind", "const r: any = process.argv.length > 2 ? t : new Float64Array(4);", "quiet"),
-        ("null too", "const r: any = process.argv.length > 2 ? t : null;", "quiet"),
-        ("data view", "const r: any = new DataView(t.buffer);", "receiver:not-typed-array"),
+        (
+            "array",
+            "const r: any = process.argv.length > 2 ? t : [1, 2];",
+            "receiver:not-typed-array",
+        ),
+        (
+            "proxy",
+            "const r: any = process.argv.length > 2 ? t : new Proxy(t, {});",
+            "receiver:not-typed-array",
+        ),
+        (
+            "buffer",
+            "const r: any = Buffer.alloc(8);",
+            "receiver:not-typed-array",
+        ),
+        (
+            "unknown",
+            "const r: any = JSON.parse(process.argv[2]);",
+            "receiver:primitive",
+        ),
+        (
+            "bare subclass",
+            "class X extends Uint8Array {}\nconst r: any = new X(4);",
+            "receiver:top",
+        ),
+        (
+            "subclass field",
+            "class X extends Uint8Array { undefined = 7; }\nconst r: any = new X(4);",
+            "receiver:top",
+        ),
+        (
+            "other kind",
+            "const r: any = process.argv.length > 2 ? t : new Float64Array(4);",
+            "quiet",
+        ),
+        (
+            "null too",
+            "const r: any = process.argv.length > 2 ? t : null;",
+            "quiet",
+        ),
+        (
+            "data view",
+            "const r: any = new DataView(t.buffer);",
+            "receiver:not-typed-array",
+        ),
         (
             "subclass",
             "class X extends Uint8Array {}\n(X.prototype as any).undefined = 7;\nconst r: any = new X(4);",
@@ -334,7 +479,11 @@ fn key_miss_refused_for_other_key_kinds_and_receivers() {
         ),
     ] {
         let src = format!("{HEAD}{recv}\n{KEY}\nconsole.log(r[k]);\n");
-        cases.push((what.to_string(), verdict_in(&src, "r[k]", None, false), want));
+        cases.push((
+            what.to_string(),
+            verdict_in(&src, "r[k]", None, false),
+            want,
+        ));
     }
     check(cases);
 }
@@ -480,14 +629,25 @@ fn key_miss_refused_by_a_holder_mixed_with_an_object() {
         "Object.getPrototypeOf(Uint8Array.prototype)",
         "Object.prototype",
     ] {
-        let p = format!("const c: any = {{ a: process.argv.length > 99 }};\nconst p: any = c.a ? c : {holder};\n");
+        let p = format!(
+            "const c: any = {{ a: process.argv.length > 99 }};\nconst p: any = c.a ? c : {holder};\n"
+        );
         for (what, write) in [
             ("named", "p[\"undefined\"] = 7;"),
-            ("computed", "p[process.argv.length > 99 ? \"x\" : \"undef\" + \"ined\"] = 7;"),
+            (
+                "computed",
+                "p[process.argv.length > 99 ? \"x\" : \"undef\" + \"ined\"] = 7;",
+            ),
             ("undefined key", "const k: any = s[9]; p[k] = 7;"),
-            ("getter", "Object.defineProperty(p, \"undefined\", { get() { return 7; }, configurable: true });"),
+            (
+                "getter",
+                "Object.defineProperty(p, \"undefined\", { get() { return 7; }, configurable: true });",
+            ),
             ("assign", "Object.assign(p, { undefined: 7 });"),
-            ("assign unknown", "Object.assign(p, JSON.parse(process.argv[2]));"),
+            (
+                "assign unknown",
+                "Object.assign(p, JSON.parse(process.argv[2]));",
+            ),
             ("relink", "Object.setPrototypeOf(p, { undefined: 7 });"),
         ] {
             let want = match what {

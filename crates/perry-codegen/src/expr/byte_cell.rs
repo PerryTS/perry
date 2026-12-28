@@ -1,6 +1,6 @@
 //! One header-word admission and owner/view resolution for byte cells.
 use super::FnCtx;
-use crate::types::{LlvmType, DOUBLE, F32, I1, I16, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64, LlvmType, PTR};
 
 /// Which owners an admission lets through. Every caller names its choice:
 /// the choice is a claim about how the caller accesses the elements.
@@ -539,12 +539,7 @@ pub(crate) fn resolve(
 /// header was read inline).
 fn spec_entry_inline_data() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_SPEC_ENTRY_DATA").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_SPEC_ENTRY_DATA"))
 }
 
 /// The length and data pointer of a specialized entry's typed-array
@@ -641,12 +636,7 @@ pub(crate) fn plain_owner(blk: &mut crate::block::LlBlock, ho: &str, owners: Own
 /// R-SAB-VIEW is on unless `PERRY_SAB_VIEWS` is `0`, `off` or `false`.
 pub(crate) fn shared_views() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_SAB_VIEWS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_SAB_VIEWS"))
 }
 
 /// Stores additionally reject a frozen receiver before deriving a writable access.
@@ -863,7 +853,7 @@ mod native_owner_tests;
 
 #[cfg(test)]
 mod tests {
-    use perry_hir::{types::Type, Expr, Stmt};
+    use perry_hir::{Expr, Stmt, types::Type};
 
     fn add_indexed_loop_read(function: &mut perry_hir::Function) {
         let mut body = std::mem::take(&mut function.body);
@@ -979,6 +969,7 @@ mod tests {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 }],
                 return_type: Type::Number,
@@ -1102,6 +1093,7 @@ mod tests {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }],
             return_type: Type::Number,

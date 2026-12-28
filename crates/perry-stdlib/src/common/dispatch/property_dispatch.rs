@@ -14,6 +14,11 @@ static PROP_HTTP_SERVER: Hook<PropertyArm> = Hook::empty();
 static PROP_HTTP_CLIENT: Hook<PropertyArm> = Hook::empty();
 static PROP_FETCH: Hook<PropertyArm> = Hook::empty();
 static PROP_CRYPTO: Hook<PropertyArm> = Hook::empty();
+static PROP_READLINE: Hook<PropertyArm> = Hook::empty();
+
+pub(crate) fn install_readline(arm: PropertyArm) {
+    PROP_READLINE.set(arm);
+}
 
 /// Dispatch a property access on a handle-based object.
 #[unsafe(no_mangle)]
@@ -91,6 +96,8 @@ pub unsafe extern "C" fn js_handle_property_dispatch(
     }
 
     try_arm!(PROP_CRYPTO, handle, property_name);
+
+    try_arm!(PROP_READLINE, handle, property_name);
 
     // Unknown handle type - return undefined
     f64::from_bits(0x7FFC_0000_0000_0001)

@@ -5,7 +5,7 @@
 //! failed.
 
 use super::*;
-use rustls::pki_types::{pem::PemObject, CertificateDer, ServerName};
+use rustls::pki_types::{CertificateDer, ServerName, pem::PemObject};
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
@@ -106,7 +106,12 @@ fn snapshot_events() -> Vec<String> {
             PendingTlsEvent::SocketFlow(..) => "end".to_string(),
             PendingTlsEvent::SocketClose(_) => "close".to_string(),
             PendingTlsEvent::SocketGone(_) => "gone".to_string(),
-            PendingTlsEvent::SocketError(_, message) => format!("error:{message}"),
+            PendingTlsEvent::SocketError(_, SocketFailure::Net(syscall, code)) => {
+                format!("error:{syscall} {code}")
+            }
+            PendingTlsEvent::SocketError(_, SocketFailure::Tls(message, _)) => {
+                format!("error:{message}")
+            }
             _ => unreachable!(),
         })
         .collect()
@@ -355,6 +360,48 @@ fn an_unread_socket_leaves_the_rest_to_the_kernel() {
     assert_eq!(received(&seen), SENT);
     client.join().unwrap();
     close_server(server);
+}
+
+/// A program tests `writableEnded` before it writes; what it writes anyway
+/// destroys the socket.
+#[test]
+fn an_accepted_socket_tells_that_its_write_side_ended() {
+    let _owner = own_the_loop_and_the_tls_event_queue();
+    let (server, port) = listening_server();
+    let client = std::thread::spawn(move || {
+        let tcp = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let name = ServerName::try_from("localhost").unwrap();
+        let conn = rustls::ClientConnection::new(client_config(true), name).unwrap();
+        let _ = rustls::StreamOwned::new(conn, tcp).read_to_end(&mut Vec::new());
+    });
+    let mut seen = Vec::new();
+    drive(
+        &mut seen,
+        false,
+        |_| {},
+        |seen| seen.iter().any(|e| e.starts_with("secure:")),
+    );
+    let id = seen.iter().find_map(|event| event.strip_prefix("secure:"));
+    let id: i64 = id.unwrap().parse().unwrap();
+    let is = |name: &str| JSValue::from_bits(flow::property(id, name).unwrap().to_bits()).as_bool();
+    assert!(is("writable") && !is("writableEnded") && !is("destroyed"));
+    unsafe { flow::dispatch(id, "end", &[]) };
+    assert!(!is("writable") && is("writableEnded") && !is("destroyed"));
+    unsafe { flow::dispatch(id, "write", &[boxed_text("late")]) };
+    assert!(is("destroyed") && is("readableAborted"));
+    drive(
+        &mut seen,
+        false,
+        |_| {},
+        |seen| seen.iter().any(|e| e == "close"),
+    );
+    client.join().unwrap();
+    close_server(server);
+}
+
+fn boxed_text(text: &str) -> f64 {
+    let text = perry_runtime::js_string_from_bytes(text.as_ptr(), text.len() as u32);
+    perry_runtime::value::js_nanbox_string(text as i64)
 }
 
 #[test]
@@ -690,7 +737,7 @@ fn a_silent_client_is_dropped_when_its_time_is_over() {
 /// after `close()` released through the event queue once nothing names it.
 #[test]
 fn a_listening_servers_record_is_kept_until_it_is_closed_and_unnamed() {
-    use perry_runtime::gc::{js_gc_collect, RuntimeHandleScope};
+    use perry_runtime::gc::{RuntimeHandleScope, js_gc_collect};
     use perry_runtime::object::handle_expando::{handle_expando_get, handle_expando_set};
 
     /// Two full collections: the first one ages an id that was just parked.

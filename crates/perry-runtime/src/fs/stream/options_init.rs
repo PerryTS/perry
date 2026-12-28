@@ -72,8 +72,6 @@ pub(super) fn init_write_state_from_options(
     } else {
         state.mode_error = Some(invalid_write_mode(options_value));
     }
-    state.high_water_mark =
-        option_usize_default(options_value, b"highWaterMark", WRITE_STREAM_DEFAULT_HWM);
     state.start = option_u64(options_value, b"start");
     state.position = state.start.unwrap_or(0);
     state.auto_close = option_bool_default(options_value, b"autoClose", true);
@@ -84,27 +82,12 @@ pub(super) fn init_write_state_from_options(
     {
         state.fd = Some(fd);
         state.owner = handle.map(FdOwner::FileHandle).unwrap_or(FdOwner::External);
-        state.opened = fd_is_registered(fd);
-        state.position =
-            if matches!(state.flags.as_str(), "a" | "a+" | "ax" | "ax+") || fd_append_mode(fd) {
-                end_position_for_fd(fd)
-            } else {
-                state.start.unwrap_or_else(|| current_position_for_fd(fd))
-            };
-        if !state.opened {
-            state.error_msg = Some("bad file descriptor".to_string());
-        }
         return state;
     }
 
     if let Some(fd) = numeric_fd_value(path_value) {
         state.fd = Some(fd);
         state.owner = FdOwner::External;
-        state.opened = fd_is_registered(fd);
-        state.position = state.start.unwrap_or_else(|| current_position_for_fd(fd));
-        if !state.opened {
-            state.error_msg = Some("bad file descriptor".to_string());
-        }
         return state;
     }
 
@@ -112,7 +95,7 @@ pub(super) fn init_write_state_from_options(
     // turn (`_construct` → `fs.open` on the pool): `fd` stays `null` and
     // `pending` true until then, and a `process.exit()` in this tick leaves
     // no file behind. The throwing validation stays here, on the calling
-    // turn; `write_stream_open_step` performs the open.
+    // turn; `write_stream_open_turn` performs the open.
     crate::fs::validate::validate_path("path", path_value);
     if let Some(decoded) =
         unsafe { decode_path_value(path_value).and_then(crate::fs::FsPath::into_utf8) }

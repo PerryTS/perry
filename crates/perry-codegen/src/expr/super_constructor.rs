@@ -9,7 +9,7 @@ pub(crate) mod no_heritage_tests;
 #[path = "super_constructor_scalar_tests.rs"]
 mod scalar_tests;
 
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 use crate::types::{DOUBLE, I32, I64, PTR};
 use anyhow::Result;
 use perry_hir::{Class, Expr};

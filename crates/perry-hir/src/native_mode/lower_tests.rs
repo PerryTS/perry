@@ -1,5 +1,5 @@
 use super::ir::{BinaryOp, Machine, NativeModule, Stmt, Value};
-use super::{call_native_object, lower_program, native_module, FileError, SourceFile};
+use super::{FileError, SourceFile, call_native_object, lower_program, native_module};
 
 const HEADER: &str = "\"use native\"\nimport { addressOf, alloc, arena, free, fromAddress, u8, type i32, u32, u64, type i64, type Arena, type Structs } from \"@perryts/native\"\n";
 
@@ -11,6 +11,14 @@ pub(super) fn hir(body: &str) -> crate::Module {
 
 /// Lowers native files that import each other by name.
 pub(super) fn lower_files(files: &[(&str, &str)]) -> Result<NativeModule, FileError> {
+    lower_files_for(4, files)
+}
+
+/// The same for the system with this number.
+pub(super) fn lower_files_for(
+    platform: u32,
+    files: &[(&str, &str)],
+) -> Result<NativeModule, FileError> {
     let modules: Vec<crate::Module> = files
         .iter()
         .map(|(_, body)| native_module(&hir(body)))
@@ -29,7 +37,7 @@ pub(super) fn lower_files(files: &[(&str, &str)]) -> Result<NativeModule, FileEr
             place: None,
         })
         .collect();
-    lower_program(&sources, None)
+    lower_program(&sources, None, platform)
 }
 
 pub(super) fn lower(body: &str) -> NativeModule {
@@ -73,6 +81,54 @@ fn a_limit_a_loop_does_not_change_becomes_an_integer() {
     assert!(text(fixed).contains("ToInt64Saturating"));
     let changed = fixed.replace("c++", "n -= 1");
     assert!(!text(&changed).contains("ToInt64Saturating"));
+}
+
+#[test]
+fn a_bigint_made_a_number_is_compared_as_the_integer_it_is() {
+    let count = |limit: &str, test: &str| {
+        text(&format!(
+            "export function f(n: {limit}): u32 {{
+               let c: u32 = 0
+               {test} c++
+               return c
+             }}"
+        ))
+    };
+    for limit in ["i64", "u64"] {
+        let inline = count(limit, "for (let i = 0; i < Number(n); i++)");
+        assert!(!inline.contains("F64"), "{inline}");
+        let mirrored = count(limit, "for (let i = 0; Number(n) > i; i++)");
+        assert!(!mirrored.contains("F64"), "{mirrored}");
+        // The variable is a number for everything but the comparison.
+        let kept = count(
+            limit,
+            "const end = Number(n); for (let i = 0; i < end; i++)",
+        );
+        assert!(!kept.contains("ToInt64Saturating"), "{kept}");
+        assert!(!kept.contains("FLt"), "{kept}");
+    }
+}
+
+#[test]
+fn a_bigint_made_a_number_rounds_where_that_shows() {
+    let rounds = |test: &str| {
+        text(&format!(
+            "export function f(a: i64, b: i64, x: number): boolean {{
+               const end = Number(a)
+               return {test}
+             }}"
+        ))
+    };
+    for test in [
+        "Number(a) === Number(b)",
+        "end === Number(b)",
+        "end < x",
+        "end - 1 < 5",
+        "end === 9007199254740992",
+    ] {
+        let text = rounds(test);
+        assert!(text.contains("Compare(F"), "{test}: {text}");
+    }
 }
 
 #[test]

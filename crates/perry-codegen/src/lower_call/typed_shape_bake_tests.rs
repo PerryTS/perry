@@ -2,7 +2,7 @@
 //! allocation writes one header image with no object layout-state bits, for
 //! both pointer-free and pointer-bearing classes.
 
-use crate::{compile_module, AppMetadata, CompileOptions, ImportedClass};
+use crate::{AppMetadata, CompileOptions, ImportedClass, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
     BinaryOp, Class, ClassField, CompareOp, Expr, Function, Module, ModuleInitKind, Param, Stmt,
@@ -63,7 +63,7 @@ fn ir_opts() -> CompileOptions {
         constructor_param_counts: Default::default(),
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -146,6 +146,7 @@ fn two_field_ctor(f0: &str, f1: &str, f1_ty: Type) -> Function {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
             Param {
@@ -156,6 +157,7 @@ fn two_field_ctor(f0: &str, f1: &str, f1_ty: Type) -> Function {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
         ],
@@ -312,6 +314,7 @@ fn loop_new_module_with(name: &str, f1_ty: Type, first: Expr, second: Expr) -> M
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Number,
@@ -494,6 +497,7 @@ fn imported_remote() -> ImportedClass {
         getter_return_types: Vec::new(),
         setter_names: Vec::new(),
         parent_name: None,
+        parent_is_global: false,
         field_names: vec!["child".to_string()],
         unlisted_fields: Vec::new(),
         field_types: vec![Type::Union(vec![

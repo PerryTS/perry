@@ -64,6 +64,8 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
         &[PTR, I32, PTR, I32, PTR, I32, I32],
     );
     module.declare_function("js_array_push_f64", I64, &[I64, DOUBLE]);
+    module.declare_function("js_console_args_alloc", I64, &[I32]);
+    module.declare_function("js_console_args_push", VOID, &[I64, DOUBLE]);
     module.declare_function(
         "js_array_append_set",
         DOUBLE,
@@ -80,10 +82,12 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     module.declare_function("llvm.expect.i1", I1, &[I1, I1]);
     module.declare_function("llvm.experimental.noalias.scope.decl", VOID, &["metadata"]);
     module.declare_function("js_array_push_guard", VOID, &[I64, I32]);
+    // A field push that grew its Array: the head back into the field, and the
+    // reads that find the field's object, neither running program code.
+    module.declare_function("js_array_field_head_store", VOID, &[DOUBLE, DOUBLE, DOUBLE]);
+    module.declare_function("js_own_data_or_undefined", DOUBLE, &[DOUBLE, DOUBLE]);
     module.declare_function("js_array_push_hole", I64, &[I64]);
     module.declare_function("js_array_numeric_push_f64_unboxed", I64, &[I64, DOUBLE]);
-    // Refs #488: bulk push for `arr.push(...src)` spread call.
-    module.declare_function("js_array_push_spread_f64", I64, &[I64, I64]);
     module.declare_function("js_array_get_f64", DOUBLE, &[I64, I32]);
     // The indexed inline cache's lazy tier: `lazy_get`'s two non-allocating
     // branches, reached once the receiver's GC header proves a live
@@ -383,6 +387,8 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
     // Spread `[...x]` — strict GetIterator/materialization.
     module.declare_function("js_array_clone_for_spread", I64, &[DOUBLE]);
     module.declare_function("js_array_spread_append", I64, &[I64, DOUBLE]);
+    module.declare_function("js_array_spread_first", I64, &[DOUBLE, I32]);
+    module.declare_function("js_array_literal_push", I64, &[I64, DOUBLE]);
     // The spread drain of an iterator the site obtained itself.
     module.declare_function("js_array_spread_append_iterator", I64, &[I64, DOUBLE]);
     // Generator / iterator protocol: walk `.next()`/`.value` loop and collect into array.
@@ -446,7 +452,6 @@ pub fn declare_phase_b_arrays(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
-    module.declare_function("js_iterator_rest_to_array", DOUBLE, &[DOUBLE, DOUBLE]);
     // #1831: `yield*` iterator resolution — `operand[Symbol.iterator]()` or the
     // operand itself when already an iterator. Returns a NaN-boxed JSValue.
     module.declare_function("js_get_iterator", DOUBLE, &[DOUBLE]);

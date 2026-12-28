@@ -92,9 +92,6 @@ static KEEP_V8_NAMESPACE: extern "C" fn(*const u8, usize) -> f64 = js_v8_namespa
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_V8_THROW_NOT_BUILDING: extern "C" fn() -> f64 = js_v8_throw_not_building_snapshot;
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_V8_PROMISE_HOOK_REGISTER: extern "C" fn() -> f64 = js_v8_promise_hook_register;
 
 const TAG_UNDEFINED_BITS: u64 = 0x7FFC_0000_0000_0001;
 
@@ -745,15 +742,6 @@ pub extern "C" fn js_v8_noop_undefined() -> f64 {
     undefined()
 }
 
-/// [`js_v8_noop_undefined`] as a JS body (the function object
-/// `v8.promiseHooks.onInit(fn)` returns).
-extern "C" fn v8_noop_undefined_body(
-    _closure: *const crate::closure::ClosureHeader,
-    _this: crate::closure::JsThis,
-) -> f64 {
-    undefined()
-}
-
 /// `v8.startupSnapshot.isBuildingSnapshot()` — Node returns the *number* `0`
 /// (never building a snapshot under Perry), NOT a boolean.
 #[unsafe(no_mangle)]
@@ -778,15 +766,6 @@ pub extern "C" fn js_v8_throw_not_building_snapshot() -> f64 {
         "Operation not allowed when not building startup snapshot.",
         "ERR_NOT_BUILDING_SNAPSHOT",
     )
-}
-
-/// `v8.promiseHooks.onInit(fn)` &c. — Node returns a callable that removes the
-/// hook. We have no real promise-lifecycle hooks, so return a no-op callable so
-/// `const stop = onInit(fn); stop()` round-trips.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_v8_promise_hook_register() -> f64 {
-    let c = crate::closure::js_closure_alloc_singleton(crate::fn_info!(v8_noop_undefined_body, 0));
-    crate::value::js_nanbox_pointer(c as i64)
 }
 
 extern "C-unwind" fn gc_profiler_dispose_body(
@@ -949,7 +928,7 @@ pub extern "C" fn js_v8_gc_profiler_report() -> f64 {
 #[cfg(test)]
 mod heap_snapshot_options_tests {
     use super::is_valid_heap_snapshot_options;
-    use crate::value::{addr_class, POINTER_TAG};
+    use crate::value::{POINTER_TAG, addr_class};
 
     fn handle_boxed(addr: usize) -> f64 {
         f64::from_bits(POINTER_TAG | (addr as u64))

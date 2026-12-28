@@ -200,10 +200,6 @@ pub fn get_system_dpi_compat() -> u32 {
         }
         let dpi = GetDeviceCaps(hdc, LOGPIXELSY);
         let _ = ReleaseDC(std::ptr::null_mut(), hdc);
-        if dpi > 0 {
-            dpi as u32
-        } else {
-            96
-        }
+        if dpi > 0 { dpi as u32 } else { 96 }
     }
 }

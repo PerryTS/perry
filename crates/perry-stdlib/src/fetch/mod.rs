@@ -4,7 +4,7 @@
 //! client engine (`crate::turnloop_client`).
 //! Provides fetch() function for making HTTP requests.
 
-use perry_runtime::{js_string_from_bytes, JSValue, StringHeader};
+use perry_runtime::{JSValue, StringHeader, js_string_from_bytes};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -215,28 +215,35 @@ pub(crate) fn global_dispatcher_proxy() -> Option<(String, Option<String>)> {
 
 /// Request headers `fetch` refuses outright, and the failure to reject with.
 ///
-/// The Fetch standard's forbidden-header list is mostly *ignored* — a value is
-/// dropped and the request goes out — but `Expect` is different in undici: it
-/// throws, so `fetch()` rejects. Perry did neither thing consistently. On the
-/// reqwest path the header went on the wire and the request SUCCEEDED, which is
-/// a silent divergence from Node. On the turnloop path it reached
-/// `Http1Connection::start`, which read `expect: 100-continue` on a non-empty
-/// body as "park the upload until the server says 100" — `can_send_body()` went
-/// false and the very next `send_body` failed `UND_ERR_INVALID_ARG "request
-/// body is not writable"`, so the POST never left the process and the promise
-/// rejected with a message naming the body rather than the header.
-///
-/// So the same program gave three different answers depending on transport, and
-/// none of them was Node's. Deciding it before the request is built is what makes the
-/// answer transport-independent.
-///
-/// It is the HTTP dispatcher that refuses it, so a `blob:` or `data:` fetch,
-/// which never reaches one, carries the header without complaint.
-fn forbidden_header_failure(headers: &[(String, String)]) -> Option<transport_error::FetchFailure> {
-    headers
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("expect"))
-        .map(|_| transport_error::FetchFailure::forbidden_header("expect"))
+/// Most of the Fetch standard's forbidden headers are only ignored, but undici's
+/// dispatcher throws for these. A `blob:` or `data:` fetch never reaches the
+/// dispatcher, and carries them without complaint. They are refused before the
+/// request is built: `Http1Connection::start` would take `expect` as "park the
+/// upload", and drops the framing headers.
+fn forbidden_header_failure(
+    headers: &[(String, String)],
+    body_length: Option<usize>,
+) -> Option<transport_error::FetchFailure> {
+    use transport_error::FetchFailure;
+    headers.iter().find_map(|(name, value)| {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "expect" => FetchFailure::forbidden_header("expect"),
+            name @ ("transfer-encoding" | "upgrade" | "keep-alive") => {
+                FetchFailure::invalid_header(name)
+            }
+            name @ "content-length" => {
+                if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                    return Some(FetchFailure::invalid_header(name));
+                }
+                // A length that overflows is no body's either.
+                if body_length.is_none_or(|body| value.parse() == Ok(body)) {
+                    return None;
+                }
+                FetchFailure::body_length_mismatch()
+            }
+            _ => return None,
+        })
+    })
 }
 
 fn alloc_fetch_handle_id() -> usize {
@@ -362,13 +369,20 @@ struct FetchResponse {
     /// downstream pulls (TanStack Start / React SSR relies on that).
     /// The stream's value bits (traced by the fetch GC scanner).
     body_stream: Option<u64>,
-    /// A `Bun.file(path)` body whose read failed: the path and OS error
-    /// number, raised when the body is sent (`js_bun_http_response_body_error`).
+    /// The failed read of a file body, raised when the body is sent
+    /// (`js_bun_http_response_body_error`).
     file_error: Option<BodyFileError>,
 }
 
-/// The path and OS error number of a `Bun.file` body that could not be read.
-type BodyFileError = (String, i32);
+/// Why the file behind a body could not be read. Not a JS value, so that a
+/// record can keep it without a GC root.
+#[derive(Clone)]
+pub(super) enum BodyFileError {
+    /// A `Bun.file`: its path and the OS error number.
+    BunFile(String, i32),
+    /// A blob of `fs.openAsBlob` whose file is gone or has changed.
+    Blob,
+}
 
 /// Return the one `Headers` registry handle that backs `response.headers`.
 ///
@@ -458,9 +472,9 @@ pub(super) fn set_pending_fetch_body_file_error(error: BodyFileError) {
     PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(Some(Err(error))));
 }
 
-/// Consume a response whose `Bun.file` body could not be read and return the
-/// error reading it raises (node's fs error for `open`, as Bun reports it), or
-/// `None` for any other response, which is left untouched.
+/// Consume a response whose file body could not be read and return the
+/// error reading it raises (for a `Bun.file`, node's fs error for `open`, as
+/// Bun reports it), or `None` for any other response, which is left untouched.
 pub(super) fn take_response_file_error(id: usize) -> Option<f64> {
     let error = take_file_error(id, true)?;
     Some(file_error_value(error))
@@ -475,8 +489,13 @@ pub(super) fn take_file_error(id: usize, consume_body: bool) -> Option<BodyFileE
 }
 
 /// Allocates, so no caller holds the registry's lock (the collector takes it).
-pub(super) fn file_error_value((path, errno): BodyFileError) -> f64 {
-    perry_runtime::bun_compat::bun_file_read_error(&path, errno)
+pub(super) fn file_error_value(error: BodyFileError) -> f64 {
+    match error {
+        BodyFileError::BunFile(path, errno) => {
+            perry_runtime::bun_compat::bun_file_read_error(&path, errno)
+        }
+        BodyFileError::Blob => perry_runtime::node_submodules::blob::not_readable_error_value(),
+    }
 }
 
 pub(super) fn set_pending_fetch_body_bytes(bytes: Option<Vec<u8>>) {
@@ -484,12 +503,8 @@ pub(super) fn set_pending_fetch_body_bytes(bytes: Option<Vec<u8>>) {
 }
 
 /// The bytes of a binary body classified by `js_response_body_init_ptr`
-/// (which then returned a null body pointer), if any: none of them for a file
-/// that could not be read.
-fn take_pending_fetch_body_bytes() -> Option<Vec<u8>> {
-    take_pending_fetch_body().map(Result::unwrap_or_default)
-}
-
+/// (which then returned a null body pointer), if any, or why its file could
+/// not be read: never an empty body in its place.
 fn take_pending_fetch_body() -> Option<Result<Vec<u8>, BodyFileError>> {
     PENDING_FETCH_BODY_BYTES.with(|pending| pending.replace(None))
 }
@@ -804,7 +819,14 @@ pub unsafe extern "C" fn js_fetch_with_options(
     let form_data_content_type = form_data_body
         .as_ref()
         .map(|(_, content_type)| content_type.clone());
-    let pending_bytes = take_pending_fetch_body_bytes();
+    let pending_bytes = match take_pending_fetch_body().transpose() {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let error = transport_error::fetch_failed_bits(file_error_value(error));
+            queue_promise_resolution(promise_ptr, false, error);
+            return promise;
+        }
+    };
     let body_bytes = form_data_body
         .map(|(body, _)| body)
         .or_else(|| fetch_request_body_bytes(body_ptr))
@@ -1036,11 +1058,7 @@ pub extern "C" fn js_fetch_stream_close(handle: f64) -> f64 {
     let _fetch_roots = lifecycle::pin_handles(&[handle]);
     let id = handle as usize;
     let mut g = STREAM_HANDLES.lock().unwrap();
-    if g.remove(&id).is_some() {
-        1.0
-    } else {
-        0.0
-    }
+    if g.remove(&id).is_some() { 1.0 } else { 0.0 }
 }
 
 // ========================================================================
@@ -1164,33 +1182,6 @@ pub unsafe extern "C" fn js_response_blob(handle: f64) -> *mut perry_runtime::Pr
 // Codegen passes them through as DOUBLE arg kinds — no `fptosi` needed.
 // See `lower_call.rs::module=="blob"` arm.
 
-/// blob.size — body byte length as f64.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_blob_size(handle: f64) -> f64 {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
-    let id = handle_id(handle);
-    BLOB_REGISTRY
-        .lock()
-        .unwrap()
-        .get(&id)
-        .map(|b| b.body.len() as f64)
-        .unwrap_or(0.0)
-}
-
-/// blob.type — content_type as `*mut StringHeader` (codegen NaN-boxes with STRING_TAG).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_blob_type(handle: f64) -> *mut StringHeader {
-    let _fetch_roots = lifecycle::pin_handles(&[handle]);
-    let id = handle_id(handle);
-    let ct = BLOB_REGISTRY
-        .lock()
-        .unwrap()
-        .get(&id)
-        .map(|b| b.content_type.clone())
-        .unwrap_or_default();
-    js_string_from_bytes(ct.as_ptr(), ct.len() as u32)
-}
-
 /// blob.arrayBuffer() — allocates a `BufferHeader` holding the body bytes,
 /// resolves the promise with it NaN-boxed as POINTER_TAG. Mirrors
 /// `js_response_array_buffer` (closes #227 path). `new Uint8Array(buf)` and
@@ -1294,11 +1285,7 @@ pub unsafe extern "C" fn js_blob_slice(
             return default;
         }
         let n = v as i64;
-        if n < 0 {
-            (len + n).max(0)
-        } else {
-            n.min(len)
-        }
+        if n < 0 { (len + n).max(0) } else { n.min(len) }
     };
     let s = normalize(start, 0);
     let e = normalize(end, len);

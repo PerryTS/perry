@@ -35,7 +35,7 @@
 //! that stores somewhere else (CLAUDE.md: "a gate must assert its subject was
 //! live").
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Module, ModuleInitKind, Param, Stmt};
 
@@ -74,7 +74,7 @@ pub(super) fn ir_opts() -> CompileOptions {
         constructor_param_counts: Default::default(),
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -149,6 +149,7 @@ fn hoisted_writer(fn_local: u32, target: u32) -> Stmt {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }],
             return_type: Type::Any,

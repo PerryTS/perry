@@ -9,7 +9,7 @@
 //! behavior, so output parity cannot detect losing the emitted mechanism.
 //! Assert on CALL/LABEL forms, and separately keep large cold births outlined.
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
     BinaryOp, Class, ClassField, CompareOp, Expr, Function, Module, ModuleInitKind, Param, Stmt,
@@ -78,7 +78,7 @@ fn ir_opts() -> CompileOptions {
         constructor_param_counts: Default::default(),
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -308,6 +308,7 @@ fn walk_module(recurse: bool) -> Module {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Named("Cell".to_string()),
@@ -964,7 +965,7 @@ fn native_host_births_use_runtime_allocators_without_standalone_arena_tls() {
 #[cfg(feature = "native-frontend-host")]
 #[test]
 fn native_lineage_definition_calls_use_actual_code_origins_and_static_function_kind() {
-    let source="export function ordinary(){return 1;} export function make(){return ()=>2;} const obj={method(){return 3;}}; globalThis.saved=obj.method; globalThis.arrow=make(); class C { constructor(){} method(){return 4;} } globalThis.C=C;";
+    let source = "export function ordinary(){return 1;} export function make(){return ()=>2;} const obj={method(){return 3;}}; globalThis.saved=obj.method; globalThis.arrow=make(); class C { constructor(){} method(){return 4;} } globalThis.C=C;";
     perry_hir::set_current_module_source(source.into());
     let ast = perry_parser::parse_typescript(source, "definition.ts").unwrap();
     let mut module = perry_hir::lower_module_full(
@@ -1186,22 +1187,53 @@ fn browser_constructor_properties_and_worker_compile_through_actual_callee_value
     ] {
         let ast = perry_parser::parse_typescript(source, "browser.cts").unwrap();
         let module = perry_hir::lower_module_full_with_browser_context(
-            &ast, "browser_constructor", "browser.cts", 41, None, None, None,
-            true, false, &[], false, Some(perry_hir::BrowserCodeType::Module),
-        ).unwrap().0;
+            &ast,
+            "browser_constructor",
+            "browser.cts",
+            41,
+            None,
+            None,
+            None,
+            true,
+            false,
+            &[],
+            false,
+            Some(perry_hir::BrowserCodeType::Module),
+        )
+        .unwrap()
+        .0;
         assert!(!format!("{module:?}").contains("WorkerNew"));
-        let routing=crate::NativeRouting::new([]);
-        let providers=crate::providers::program_providers([&module], &crate::providers::ProviderInputs {
-            routing:&routing, entry_install_hooks:&[], uses_crypto_builtins:false,
-        });
-        assert!(providers.is_empty(), "phantom provider in {source}: {providers:?}");
-        let mut opts=ir_opts();opts.output_type="staticlib".into();
-        let ir=String::from_utf8(compile_module(&module,opts).unwrap()).unwrap();
-        assert!(!ir.lines().any(|line| line.contains("call ") && (line.contains("@js_ws_") || line.contains("@js_worker_new") || line.contains("@js_file_new") || line.contains("@js_date_new"))), "standalone constructor in {source}");
+        let routing = crate::NativeRouting::new([]);
+        let providers = crate::providers::program_providers(
+            [&module],
+            &crate::providers::ProviderInputs {
+                routing: &routing,
+                entry_install_hooks: &[],
+                uses_crypto_builtins: false,
+            },
+        );
+        assert!(
+            providers.is_empty(),
+            "phantom provider in {source}: {providers:?}"
+        );
+        let mut opts = ir_opts();
+        opts.output_type = "staticlib".into();
+        let ir = String::from_utf8(compile_module(&module, opts).unwrap()).unwrap();
+        assert!(
+            !ir.lines().any(|line| line.contains("call ")
+                && (line.contains("@js_ws_")
+                    || line.contains("@js_worker_new")
+                    || line.contains("@js_file_new")
+                    || line.contains("@js_date_new"))),
+            "standalone constructor in {source}"
+        );
         if !source.contains("class ")
             && (source.contains("globalThis.WebSocket") || source.contains("new Worker("))
         {
-            assert!(ir.contains("call double @js_new_function_construct_site("), "actual constructor dispatch in {source}");
+            assert!(
+                ir.contains("call double @js_new_function_construct_site("),
+                "actual constructor dispatch in {source}"
+            );
         }
     }
 }

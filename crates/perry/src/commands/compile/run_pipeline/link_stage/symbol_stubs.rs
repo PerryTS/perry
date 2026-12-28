@@ -271,7 +271,13 @@ pub(super) fn generate(
                 }
             }
             if let OutputFormat::Text = format {
-                eprintln!("  Generating stubs for {} missing symbols ({} data, {} functions, {} identity)", missing.len(), md.len(), mf.len(), mi.len());
+                eprintln!(
+                    "  Generating stubs for {} missing symbols ({} data, {} functions, {} identity)",
+                    missing.len(),
+                    md.len(),
+                    mf.len(),
+                    mi.len()
+                );
                 for s in missing {
                     eprintln!("    - {}", s);
                 }

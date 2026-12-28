@@ -7,14 +7,14 @@
 //! legacy hand-rolled formatter when this returns `None` (an unmapped option
 //! combination) or when the feature is off.
 
+use icu_datetime::DateTimeFormatter;
+use icu_datetime::DateTimeFormatterPreferences;
+use icu_datetime::NoCalendarFormatter;
 use icu_datetime::fieldsets;
 use icu_datetime::fieldsets::builder::{DateFields, FieldSetBuilder};
 use icu_datetime::input::{Date, DateTime, Time};
 use icu_datetime::options::{Alignment, Length, TimePrecision, YearStyle};
 use icu_datetime::preferences::HourCycle;
-use icu_datetime::DateTimeFormatter;
-use icu_datetime::DateTimeFormatterPreferences;
-use icu_datetime::NoCalendarFormatter;
 use icu_locale_core::Locale;
 use writeable::{Part, PartsWrite, Writeable};
 
@@ -24,12 +24,12 @@ mod default_numeric_patterns;
 #[cfg(feature = "intl-full-data")]
 mod full_time;
 #[cfg(feature = "intl-full-data")]
-pub(crate) use compose::{format_parts, zone_name, FullReq};
+pub(crate) use compose::{FullReq, format_parts, zone_name};
 use default_numeric_patterns::YMD_PATTERNS;
 mod two_digit_numeric_patterns;
 use two_digit_numeric_patterns::YMMDD_PATTERNS;
 mod numeric_time;
-pub(crate) use numeric_time::{format_numeric_time_parts, NumericTimeReq};
+pub(crate) use numeric_time::{NumericTimeReq, format_numeric_time_parts};
 
 /// dateStyle / timeStyle length.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -734,7 +734,7 @@ pub(crate) fn default_calendar(locale: &str) -> Option<&'static str> {
 /// `calendar`. A `calendar` option is not part of the resolved locale
 /// (`th-TH` with `calendar: "gregory"` resolves to `th-TH`).
 pub(crate) fn locale_with_calendar(locale: &str, calendar: &str) -> Option<String> {
-    use icu_locale_core::extensions::unicode::{key, Value};
+    use icu_locale_core::extensions::unicode::{Value, key};
     if default_calendar(locale)? == calendar {
         return None;
     }

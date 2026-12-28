@@ -115,7 +115,7 @@ pub(crate) mod set_methods;
 /// than inline in `global_this::populate_builtin_prototype_methods` to keep
 /// that file under the 2000-line size gate. #3662.
 #[optimize(size)]
-pub(super) fn install_collection_proto_methods(
+pub(crate) fn install_collection_proto_methods(
     builtin_name: &str,
     proto_obj: *mut ObjectHeader,
 ) -> bool {
@@ -123,7 +123,7 @@ pub(super) fn install_collection_proto_methods(
     use super::layout_desc::DeclFill;
     match builtin_name {
         "Map" => {
-            use crate::object::runtime_layouts::{map_proto_pos as p, MAP_PROTOTYPE as L};
+            use crate::object::runtime_layouts::{MAP_PROTOTYPE as L, map_proto_pos as p};
             // R-DECL-FILL: born on its declared layout, filled slot by slot.
             // SAFETY: the Map prototype newborn, on `MAP_PROTOTYPE` (abort else).
             let f = CollectionFill(unsafe { DeclFill::of(proto_obj, L::desc(), L::WORD) });
@@ -211,7 +211,7 @@ pub(super) fn install_collection_proto_methods(
             );
         }
         "Set" => {
-            use crate::object::runtime_layouts::{set_proto_pos as p, SET_PROTOTYPE as L};
+            use crate::object::runtime_layouts::{SET_PROTOTYPE as L, set_proto_pos as p};
             // R-DECL-FILL: born on its declared layout, filled slot by slot.
             // SAFETY: the Set prototype newborn, on `SET_PROTOTYPE` (abort else).
             let f = CollectionFill(unsafe { DeclFill::of(proto_obj, L::desc(), L::WORD) });

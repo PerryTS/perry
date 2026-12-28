@@ -77,15 +77,18 @@ mod write_queue;
 pub(crate) mod tests;
 
 pub(crate) use closing::{pending as close_queued, ready as close_ready, run as close_phase};
+#[cfg(unix)]
+pub(crate) use defer_eof::deliver_parked_eof;
 pub(crate) use defer_eof::{
     check_phase_begin, check_phase_end, deliver_due_eof, pending as eof_parked, poll_phase_begin,
 };
-pub use errors::{map_error, NodeError};
+pub use defer_eof::{check_phases, wake_at_phase};
+pub use errors::{NodeError, map_error};
 pub use sink::{
-    register_link_sink, register_sink, sink_installed, NetCompletion, SinkFn, MAX_LINK_ROUTES,
-    MAX_SUBSYSTEMS,
+    MAX_LINK_ROUTES, MAX_SUBSYSTEMS, NetCompletion, SinkFn, register_link_sink, register_sink,
+    sink_installed,
 };
-pub use transport::{TransportCore, TransportPayload, TRANSPORT_CORE_WORDS};
+pub use transport::{TRANSPORT_CORE_WORDS, TransportCore, TransportPayload};
 // P6: the completion kinds, for an in-tree subsystem. A separately linked
 // binding reads them through `perry_ffi::turnloop_net`, which declares its
 // own copy; perry-stdlib has a Cargo edge to this crate and must not need a
@@ -1045,6 +1048,18 @@ pub fn peer_addr(id: i64) -> Option<SocketAddr> {
 /// driver or still waiting behind the one in flight.
 pub fn queued_bytes(id: i64) -> usize {
     NET.with(|net| write_queue::total_queued(&net.borrow(), id))
+}
+
+/// Whether the peer sent something, or ended, that the loop has not read yet.
+pub fn has_unread(id: i64) -> bool {
+    with_driver(|driver| {
+        NET.with(|net| {
+            let net = net.borrow();
+            let entry = net.entries.get(&id);
+            entry.is_some_and(|entry| write_queue::unread(driver, entry.handle))
+        })
+    })
+    .unwrap_or(false)
 }
 
 /// Whether `id` names a live turnloop-backed handle on this thread.

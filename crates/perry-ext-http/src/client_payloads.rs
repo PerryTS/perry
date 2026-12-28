@@ -118,6 +118,12 @@ fn incoming_edges(msg: &IncomingMessageHandle, out: &mut Vec<u64>) {
     if msg.read.pending_error != 0 {
         out.push(msg.read.pending_error);
     }
+    if msg.read.destroy_callback != 0 {
+        out.push(msg.read.destroy_callback);
+    }
+    if msg.read.errored != 0 {
+        out.push(msg.read.errored);
+    }
     for &(wrapper, original) in &msg.read.once_targets {
         out.extend([address_word(wrapper), address_word(original)]);
     }

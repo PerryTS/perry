@@ -70,14 +70,14 @@ pub(crate) use streams::cp_release_loop_streams;
 pub(crate) use streams::on_stream_completion;
 #[cfg(not(unix))]
 use streams::{
-    cp_pipe_from_child_stderr, cp_pipe_from_child_stdout, cp_pipe_from_file, cp_spawn_reader,
-    CpPipe,
+    CpPipe, cp_pipe_from_child_stderr, cp_pipe_from_child_stdout, cp_pipe_from_file,
+    cp_spawn_reader,
 };
 mod exec_async;
 mod pipe_sockets;
 #[cfg(unix)]
 use exec_async::cp_exec_collect;
-use exec_async::{cp_abort_child, cp_exec_fire_close, CpExecOutput};
+use exec_async::{CpExecOutput, cp_abort_child, cp_exec_fire_close};
 pub(super) use exec_async::{cp_defer_exec_callback, cp_exec_async};
 #[cfg(not(unix))]
 use exec_async::{cp_exec_data, cp_is_exec};
@@ -568,7 +568,7 @@ pub(super) fn cp_register_windows_live_child(
 ) -> u64 {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::System::Threading::{
-        GetExitCodeProcess, WaitForSingleObject, INFINITE,
+        GetExitCodeProcess, INFINITE, WaitForSingleObject,
     };
 
     let super::windows_fork::WindowsForkChild {
@@ -1482,44 +1482,59 @@ pub(crate) fn cp_reactor_pump() {
     CP_PUMPING.with(|p| p.set(false));
 }
 
+/// Turns that a reaped child's output gets before its `exit`.
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+const OUTPUT_TURNS: usize = 4;
+
 fn cp_reactor_pump_inner() {
     // --- Phase 0: emit `spawn` for newly-registered children. ---
     // Snapshot under a brief lock, then emit OUTSIDE the lock (emit calls user
     // callbacks which allocate / can trigger GC; the GC root scanner also locks
     // CP_LIVE, so holding it across an allocation would deadlock the same
     // thread).
-    let to_spawn: Vec<(u64, u64)> = {
+    let to_spawn: Vec<u64> = {
         let guard = cp_live_lock();
         match guard.as_ref() {
             Some(map) => map
                 .iter()
                 .filter(|(_, lc)| crate::agent::owns(lc.owner) && !lc.spawned)
-                .map(|(h, lc)| (*h, lc.cp_bits))
+                .map(|(h, _)| *h)
                 .collect(),
             None => Vec::new(),
         }
     };
-    for &(handle, cp_bits) in &to_spawn {
+    for &handle in &to_spawn {
+        // Earlier listeners can move every child in the registry.
+        let Some(cp_bits) = cp_lookup_cp_bits(handle) else {
+            continue;
+        };
         cp_loop_turn(|| {
             cp_emit(f64::from_bits(cp_bits), "spawn", &[]);
         });
+        crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
         if let Some(map) = cp_live_lock().as_mut() {
             if let Some(lc) = map.get_mut(&handle) {
                 lc.spawned = true;
             }
         }
     }
-    // #9535: `spawn` is a complete host-callback turn. Give an await loop or
-    // the outer promise-job runner control before delivering lifecycle events
-    // that a short-lived child may already have queued.
-    if !to_spawn.is_empty() {
+    // A listener can spawn another child. Give that child its spawn event
+    // before consuming any of its queued output.
+    if !to_spawn.is_empty()
+        && cp_live_lock().as_ref().is_some_and(|map| {
+            map.values()
+                .any(|lc| crate::agent::owns(lc.owner) && !lc.spawned)
+        })
+    {
         return;
     }
 
-    // Unix stdio lives in net.Socket, not turnloop_proc's handle table.
-    // Drive its completions only after spawn has had its callback turn.
-    #[cfg(all(unix, not(target_arch = "wasm32")))]
-    crate::event_pump::settle_loop_once();
+    // Unix stdio lives in net.Socket. On Windows the first turn can just
+    // arm the pipe read, so collect its completion after spawn as well.
+    #[cfg(not(target_arch = "wasm32"))]
+    if cfg!(unix) || !to_spawn.is_empty() {
+        crate::event_pump::settle_loop_once();
+    }
 
     // --- Phase A: drain queued data/eof/exited events. ---
     let events = cp_take_own_events();
@@ -1709,10 +1724,16 @@ fn cp_reactor_pump_inner() {
     // A reaped peer has closed its descriptors. Collect its socket completions
     // before onexit destroys stdin and cancels pending writes with a generic
     // error. Socket-backed stdio does not populate turnloop_proc's table.
+    // libuv gives the rest of the output and its end ahead of the exit. The bound
+    // is for a pipe that a grandchild keeps open.
     #[cfg(all(unix, not(target_arch = "wasm32")))]
-    if reaped_child {
+    for _ in 0..if reaped_child { OUTPUT_TURNS } else { 0 } {
+        crate::turnloop_net::poll_phase_begin();
         crate::event_pump::settle_loop_once();
         crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
+        while crate::turnloop_net::deliver_parked_eof() {
+            crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
+        }
     }
 
     // --- Phase B: emit `exit` once a child has exited, and `close` once every

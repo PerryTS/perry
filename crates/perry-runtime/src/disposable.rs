@@ -31,8 +31,8 @@
 
 use crate::array::{js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64};
 use crate::closure::{
-    is_closure_ptr, js_closure_alloc, js_closure_call0, js_closure_get_capture_ptr,
-    js_closure_set_capture_ptr, native_call_value_this, ClosureHeader, JsThis,
+    ClosureHeader, JsThis, is_closure_ptr, js_closure_alloc, js_closure_call0,
+    js_closure_get_capture_ptr, js_closure_set_capture_ptr, native_call_value_this,
 };
 use crate::object::{
     js_object_alloc, js_object_get_field_f64, js_object_set_field_by_name, js_object_set_field_f64,
@@ -40,8 +40,8 @@ use crate::object::{
 };
 use crate::string::js_string_from_bytes;
 use crate::value::{
-    js_is_truthy, js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string, JSValue, TAG_FALSE,
-    TAG_TRUE, TAG_UNDEFINED,
+    JSValue, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED, js_is_truthy, js_nanbox_get_pointer,
+    js_nanbox_pointer, js_nanbox_string,
 };
 use crate::{ArrayHeader, ObjectHeader};
 
@@ -450,12 +450,6 @@ pub extern "C" fn js_disposable_stack_dispose(stack: *mut ObjectHeader) -> f64 {
     undefined()
 }
 
-/// `stack[Symbol.dispose]()` — alias of `dispose()`.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_disposable_stack_symbol_dispose(stack: *mut ObjectHeader) -> f64 {
-    js_disposable_stack_dispose(stack)
-}
-
 /// `stack.move()` → a new stack that takes ownership of the disposers; the
 /// receiver is marked disposed (without running them). Throws ReferenceError
 /// if already disposed.
@@ -498,12 +492,6 @@ pub extern "C" fn js_async_disposable_stack_dispose_async(stack: *mut ObjectHead
     }
     let promise = crate::promise::js_promise_resolved(undefined());
     js_nanbox_pointer(promise as i64)
-}
-
-/// `asyncStack[Symbol.asyncDispose]()` — alias of `disposeAsync()`.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_async_disposable_stack_symbol_async_dispose(stack: *mut ObjectHeader) -> f64 {
-    js_async_disposable_stack_dispose_async(stack)
 }
 
 // ---------------------------------------------------------------------------
@@ -645,20 +633,12 @@ static KEEP_DISPOSABLE_STACK_DISPOSE: extern "C" fn(*mut ObjectHeader) -> f64 =
     js_disposable_stack_dispose;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_DISPOSABLE_STACK_SYMBOL_DISPOSE: extern "C" fn(*mut ObjectHeader) -> f64 =
-    js_disposable_stack_symbol_dispose;
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
 static KEEP_DISPOSABLE_STACK_MOVE: extern "C" fn(*mut ObjectHeader) -> f64 =
     js_disposable_stack_move;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_ASYNC_DISPOSABLE_STACK_DISPOSE_ASYNC: extern "C" fn(*mut ObjectHeader) -> f64 =
     js_async_disposable_stack_dispose_async;
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_ASYNC_DISPOSABLE_STACK_SYMBOL_ASYNC_DISPOSE: extern "C" fn(*mut ObjectHeader) -> f64 =
-    js_async_disposable_stack_symbol_async_dispose;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_SUPPRESSED_ERROR_NEW: extern "C" fn(f64, f64, f64) -> f64 = js_suppressed_error_new;

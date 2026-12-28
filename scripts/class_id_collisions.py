@@ -66,13 +66,26 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 CRATES = ROOT / "crates"
 
 # `pub const FOO_CLASS_ID: u32 = 0xFFFF_0009;` and the pub(crate)/plain forms.
-# The value may carry `_` separators and any case.
+# `CLASS_ID_FOO` counts too. The value may carry `_` separators and any case.
 DECL = re.compile(
     r"^\s*(?:pub\s*(?:\(\s*[^)]*\s*\)\s*)?)?const\s+"
-    r"(?P<name>[A-Z0-9_]*CLASS_ID)\s*:\s*u32\s*=\s*"
+    r"(?P<name>[A-Z0-9_]*CLASS_ID[A-Z0-9_]*)\s*:\s*u32\s*=\s*"
     r"(?P<value>0[xX][0-9A-Fa-f_]+)\s*;",
     re.MULTILINE,
 )
+
+# The modules that hand out ids name them without `CLASS_ID`.
+OWNERS = ("crates/perry-abi/src/native_class_ids.rs", "crates/perry-runtime/src/native_class_ids.rs")
+OWNED = re.compile(
+    r"^\s*(?:pub\s*(?:\(\s*[^)]*\s*\)\s*)?)?const\s+"
+    r"(?P<name>[A-Z0-9_]+)\s*:\s*u32\s*=\s*"
+    r"(?P<value>0[xX][0-9A-Fa-f_]+)\s*;",
+    re.MULTILINE,
+)
+
+# `"DataView" => 0xFFFF002B,`: the ids emitted code names as a native parent.
+PARENTS = "crates/perry-codegen/src/expr/instance_misc1.rs"
+PARENT = re.compile(r'^\s*"(?P<name>\w+)"\s*=>\s*(?P<value>0xFFFF[0-9A-Fa-f_]+),', re.MULTILINE)
 
 # A scan that matches nothing is indistinguishable from a clean scan. This is
 # the floor, not a target: raise it when the set genuinely grows, never lower
@@ -80,22 +93,34 @@ DECL = re.compile(
 MIN_CONSTANTS = 12
 
 
+def family(name: str) -> str:
+    """What a name stands for: `CLASS_ID_DATA_VIEW` and `"DataView"` are one family."""
+    words = name.replace("CLASS_ID", "").upper().split("_")
+    # The start of the block is the id of its first family.
+    if words[-2:] == ["BLOCK", "START"]:
+        return "ABORTCONTROLLER"
+    # `STREAM_READABLE` is `"Readable"` and `BOXED_NUMBER` is `"Number"`.
+    if words[0] == "STREAM" and len(words) > 1:
+        words = words[1:]
+    return "".join(w for w in words if w not in ("RESERVED", "LEGACY", "BOXED"))
+
+
 def collect() -> dict[int, list[tuple[str, str]]]:
     """value -> [(constant name, repo-relative file:line), ...]"""
     found: dict[int, list[tuple[str, str]]] = defaultdict(list)
     for path in sorted(CRATES.rglob("*.rs")):
-        if "/target/" in str(path):
+        # A test's own `CLASS_ID` is local to it and mirrors nothing.
+        if "/target/" in str(path) or "/tests/" in str(path) or path.stem.endswith("tests"):
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if "CLASS_ID" not in text:
-            continue
-        for m in DECL.finditer(text):
+        rel = path.relative_to(ROOT)
+        pattern = OWNED if str(rel) in OWNERS else PARENT if str(rel) == PARENTS else DECL
+        for m in pattern.finditer(text):
             value = int(m.group("value").replace("_", ""), 16)
             line = text.count("\n", 0, m.start()) + 1
-            rel = path.relative_to(ROOT)
             found[value].append((m.group("name"), f"{rel}:{line}"))
     return found
 
@@ -132,7 +157,7 @@ def main() -> int:
     collisions = {
         v: entries
         for v, entries in found.items()
-        if len({name for name, _ in entries}) > 1
+        if len({family(name) for name, _ in entries}) > 1
     }
 
     # The mirror has its own failure mode, in the opposite direction: one name

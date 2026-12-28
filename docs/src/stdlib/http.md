@@ -11,6 +11,10 @@ TLS opts, ALPN-negotiated HTTP/2, WebSocket upgrade dispatch — works
 unmodified, so unmodified Node servers (Express / Koa / Polka / hono via
 `@hono/node-server` / etc.) compile and run natively (issue #577).
 
+An HTTP/2 client stream interrupted by a lost session reports
+`NGHTTP2_CANCEL` in `rstCode` even if the peer sent a graceful GOAWAY.
+Streams that have already received their complete response can finish normally.
+
 ### `http.createServer(handler)`
 
 ```typescript,no-test
@@ -327,6 +331,21 @@ answer or an error that comes after the client's first message arrived: the
 client gets the certificate of the last matching `addContext()` name, or else the
 server's. So do not rely on `SNICallback` to refuse clients.
 
+### Secrets of a TLS connection
+
+`socket.exportKeyingMaterial(length, label[, context])` gives the value of RFC 5705
+(TLS 1.2) and RFC 8446 (TLS 1.3), the same at both ends and as in Node and OpenSSL.
+It works on the sockets of `tls` and `https`, of clients and servers.
+
+These have no value in Perry, because its TLS library does not give it out:
+
+- `getSession()`, `getFinished()` and `getPeerFinished()` return `undefined`, as
+  Node does before the handshake. A program that calls a method of the result
+  has to check it first.
+- The `session` option of `tls.connect` is ignored. `isSessionReused()` tells a client
+  whether its connection resumed a session, which an `https.Agent` does with its own;
+  a server always reads `false`.
+
 ### `http2.createSecureServer({ key, cert }, handler)`
 
 ```typescript,no-test
@@ -336,6 +355,17 @@ server's. So do not rely on `SNICallback` to refuse clients.
 Driven through `hyper-util`'s `auto::Builder`, so an HTTP/1.1 client
 (curl without `--http2`) and an HTTP/2 client (curl with `--http2`)
 hit the same handler over the same port.
+
+An HTTP/2 request reaches the handler and `'stream'` listeners with its headers,
+and its body follows as it arrives. A body that nobody reads holds the client
+back at one window (64 KB) and takes no more memory. When the answer has ended
+and nothing read the body, the stream is closed without an error, as in Node.
+
+A client that resets more than 1000 streams at once, or 33 each second after
+that, loses its connection with a GOAWAY, as in Node. The options
+`streamResetBurst` and `streamResetRate` of the server change the two numbers,
+and only take effect together. A client that sends more than its window allows
+loses its connection too.
 
 ### `server.listen()` of `tls` and `http2` servers
 

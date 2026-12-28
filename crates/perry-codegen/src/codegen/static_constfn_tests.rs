@@ -191,12 +191,14 @@ fn literal_proof_rejects_duplicates_and_rebindable_rest_bodies() {
         first,
         literal_final("p", &[("m".into(), safe.clone())], 0).unwrap()
     );
-    assert!(literal_final(
-        "p",
-        &[("m".into(), safe.clone()), ("m".into(), safe.clone())],
-        0
-    )
-    .is_none());
+    assert!(
+        literal_final(
+            "p",
+            &[("m".into(), safe.clone()), ("m".into(), safe.clone())],
+            0
+        )
+        .is_none()
+    );
     assert!(literal_final("p", &[("__proto__".into(), safe.clone())], 0).is_none());
     assert!(literal_final("p", &[("m".into(), closure(3, true))], 0).is_none());
     let mut rest = safe;
@@ -209,6 +211,7 @@ fn literal_proof_rejects_duplicates_and_rebindable_rest_bodies() {
             default: None,
             decorators: Vec::new(),
             is_rest: true,
+            optional: false,
             arguments_object: None,
         });
     }
@@ -400,6 +403,7 @@ fn closed_literal_constructor_emits_a_separate_final_shape() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Void,
@@ -447,9 +451,11 @@ fn closed_literal_constructor_emits_a_separate_final_shape() {
         "ordinary allocation and final content must coexist"
     );
     assert_eq!(final_shape.rep, 3);
-    assert!(births
-        .iter()
-        .any(|b| b.shape.constfn.is_empty() && b.shape.rep == 0));
+    assert!(
+        births
+            .iter()
+            .any(|b| b.shape.constfn.is_empty() && b.shape.rep == 0)
+    );
     let assigned =
         super::super::static_shape_ids::assign_static_shape_ids(births.iter().map(|b| &b.shape));
     let mut options = opts("executable");
@@ -460,9 +466,11 @@ fn closed_literal_constructor_emits_a_separate_final_shape() {
         1,
         "completed record must call the finalizer once"
     );
-    assert!(super::super::static_shape_ids::take_module_static_seeds()
-        .iter()
-        .any(|(_, s)| s == &final_shape));
+    assert!(
+        super::super::static_shape_ids::take_module_static_seeds()
+            .iter()
+            .any(|(_, s)| s == &final_shape)
+    );
 }
 
 fn user_class(name: &str, id: u32, method_id: u32) -> Class {
@@ -688,9 +696,11 @@ fn general_class_records_follow_registration_and_finalize_the_completed_result()
     // Class facts are minted by the cached defining object after registration,
     // while startup seed sidecars carry literal prototypes and, as list-only
     // rows (R-CLASS-KEY-CELL), class contents' key lists.
-    assert!(super::super::static_shape_ids::take_module_static_seeds()
-        .iter()
-        .all(|(_, shape)| matches!(shape.proto, BirthProto::Literal | BirthProto::Class(_))));
+    assert!(
+        super::super::static_shape_ids::take_module_static_seeds()
+            .iter()
+            .all(|(_, shape)| matches!(shape.proto, BirthProto::Literal | BirthProto::Class(_)))
+    );
     let warm = String::from_utf8(crate::compile_module(&m, options.clone()).unwrap()).unwrap();
     assert_eq!(ir, warm);
     options.output_type = "dylib".into();
@@ -721,9 +731,11 @@ fn class_replacement_returns_never_produce_a_final_record() {
         cap_args_appended: 0,
     }));
     let births = crate::module_birth_shapes(&m, opts("executable")).unwrap();
-    assert!(births
-        .iter()
-        .all(|b| b.shape.constfn.is_empty() || b.shape.proto == BirthProto::Literal));
+    assert!(
+        births
+            .iter()
+            .all(|b| b.shape.constfn.is_empty() || b.shape.proto == BirthProto::Literal)
+    );
     assert!(
         births.iter().any(|b| !b.shape.constfn.is_empty()),
         "unrelated final ids keep the finalizer supplier active"
@@ -856,8 +868,11 @@ fn completed_class_mints_unbox_the_registered_keys_word() {
             .lines()
             .find(|line| line.trim_start().starts_with(&format!("{pointer} = ")))
             .unwrap();
-        assert!(definition.contains(" = and i64 ") && definition.ends_with(crate::nanbox::POINTER_MASK_I64),
-            "native mint must receive an unboxed address from its JSValue root: {call}\n{definition}");
+        assert!(
+            definition.contains(" = and i64 ")
+                && definition.ends_with(crate::nanbox::POINTER_MASK_I64),
+            "native mint must receive an unboxed address from its JSValue root: {call}\n{definition}"
+        );
         let word = definition
             .split("and i64 ")
             .nth(1)
@@ -935,7 +950,7 @@ fn completed_builder_publishes_the_spill_layout_and_declared_callee() {
         .shape;
     assert_eq!(shape.live, 2);
     assert_eq!(shape.rep, 5, "only the first two numeric lanes are inline");
-    let capabilities = crate::collectors::exported_object_literal_capabilities(&module);
+    let (capabilities, _) = crate::exported_object_literal_method_facts(&module);
     let capability = &capabilities["N"];
     assert_eq!(capability.final_shape.as_ref(), Some(shape));
     assert_eq!(capability.methods[0].field_index, 35);

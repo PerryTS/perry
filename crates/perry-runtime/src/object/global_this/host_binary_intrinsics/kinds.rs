@@ -5,8 +5,8 @@
 //! family 38 / constructor 138; the typed-array brand `b` (1..=11,
 //! `obj_type & 0x1f`, brand 0 is Uint8Array = kind 1) is kind `3 + b`,
 //! prototype family `44 + b` (45..=55) and constructor family `144 + b`.
+use super::{Identity, get_prototype_from_constructor};
 use super::{attach, boxed, define_data, descriptor, factory_function, fail, symbol, text};
-use super::{get_prototype_from_constructor, Identity};
 use crate::{closure::JsFunctionInfo, gc::RuntimeHandleScope, value::POINTER_MASK};
 
 /// Allocation-realm prototype family of `DataView.prototype`.
@@ -56,11 +56,7 @@ pub(super) fn factory_identity(kind: u32) -> Option<Identity> {
 
 /// `length` of the kind-3..=14 constructors: DataView 1, typed arrays 3.
 pub(super) fn constructor_length(kind: u32) -> u32 {
-    if kind == DATA_VIEW_FACTORY_KIND {
-        1
-    } else {
-        3
-    }
+    if kind == DATA_VIEW_FACTORY_KIND { 1 } else { 3 }
 }
 
 /// The family of a host-owned byte cell of these kinds, by its type byte:

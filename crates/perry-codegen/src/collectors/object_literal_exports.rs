@@ -117,11 +117,13 @@ fn capability_from_init(
     if param.name != "__perry_obj_iife" {
         return None;
     }
-    let [Expr::New {
-        class_name,
-        args: seed_args,
-        ..
-    }] = args.as_slice()
+    let [
+        Expr::New {
+            class_name,
+            args: seed_args,
+            ..
+        },
+    ] = args.as_slice()
     else {
         return None;
     };
@@ -231,12 +233,6 @@ fn capability_from_init(
         final_shape: None,
         methods,
     })
-}
-
-pub(crate) fn exported_object_literal_capabilities(
-    hir: &Module,
-) -> HashMap<String, ExportedObjectLiteralCapability> {
-    object_literal_facts(hir).0
 }
 
 pub(crate) fn object_literal_facts(

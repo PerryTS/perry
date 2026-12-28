@@ -114,7 +114,8 @@
       "perry-transform",
       "perry-ui-model",
       "perry-update-manifest",
-      "perry-wpfacts"
+      "perry-wpfacts",
+      "perry-x509"
     ]
   },
   "crates": {

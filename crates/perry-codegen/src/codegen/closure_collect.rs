@@ -14,9 +14,6 @@ use perry_hir::Module as HirModule;
 
 // Collector and boxing-analysis walkers live in dedicated modules.
 
-// `spec_function_length` is a trunk free fn (also reachable via `super::*`).
-use super::spec_function_length;
-
 /// Result bundle of the module-wide closure collection pass.
 pub(crate) struct ModuleClosures<'a> {
     pub closure_writes: crate::collectors::ClosureWrites<'a>,
@@ -556,6 +553,9 @@ pub(crate) fn select_trusted_box_closures(
     excluded_func_ids: &std::collections::HashSet<u32>,
     scope_map: &crate::scope_env::ScopeMap,
 ) -> std::collections::HashMap<u32, TrustedBoxClosure> {
+    if !crate::linker::builds_for_speed() {
+        return Default::default();
+    }
     let mut candidates: Vec<(usize, u32, TrustedBoxClosure)> = closures
         .iter()
         .filter_map(|(func_id, expr)| {
@@ -763,7 +763,7 @@ pub(crate) fn collect_module_closures(hir: &HirModule) -> ModuleClosures<'_> {
         .iter()
         .filter_map(|(fid, expr)| {
             if let perry_hir::Expr::Closure { params, .. } = expr {
-                Some((*fid, spec_function_length(params) as u32))
+                Some((*fid, perry_hir::expected_argument_count(params)))
             } else {
                 None
             }

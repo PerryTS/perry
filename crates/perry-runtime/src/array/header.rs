@@ -63,8 +63,17 @@ pub(crate) unsafe fn array_object_flags_resolved(arr: *const ArrayHeader) -> u16
 /// `arr` must satisfy [`array_object_flags_resolved`]'s contract.
 #[inline(always)]
 pub(crate) unsafe fn array_has_plain_shape_resolved(arr: *const ArrayHeader) -> bool {
+    array_has_default_prototype_resolved(arr) && (*arr).named.is_null()
+}
+
+/// Is the array's prototype `%Array.prototype%`?
+///
+/// # Safety
+///
+/// `arr` must satisfy [`array_object_flags_resolved`]'s contract.
+#[inline(always)]
+pub(crate) unsafe fn array_has_default_prototype_resolved(arr: *const ArrayHeader) -> bool {
     array_object_flags_resolved(arr) & crate::gc::GC_ARRAY_CUSTOM_PROTO == 0
-        && (*arr).named.is_null()
 }
 
 /// Does the array own any property beyond its elements? Its named layout
@@ -78,6 +87,14 @@ pub(crate) fn array_has_named_layout(arr: *const ArrayHeader) -> bool {
     let live = clean_arr_ptr(arr);
     // SAFETY: `clean_arr_ptr` returned the live head or null.
     !live.is_null() && unsafe { !(*live).named.is_null() }
+}
+
+/// Is `length` past the dense store? The elements out there live in the named
+/// layout, so a walk of `0..length` visits up to 2^32 - 1 absent indices.
+pub(crate) fn array_is_sparse(arr: *const ArrayHeader) -> bool {
+    let live = clean_arr_ptr(arr);
+    // SAFETY: `clean_arr_ptr` returned the live head or null.
+    !live.is_null() && unsafe { (*live).length > (*live).capacity }
 }
 
 /// The element-kind fact of an array's layout (object model step 7): do its
@@ -111,6 +128,18 @@ pub(crate) unsafe fn array_has_element_descriptors_resolved(live: *const ArrayHe
     }
     let named = (*live).named;
     !named.is_null() && named_layout_holds_element_descriptors(named)
+}
+
+/// May an element of `live` be an accessor? A frozen or sealed array holds
+/// element attributes too, and its slots still hold its values.
+///
+/// # Safety
+/// As for [`array_has_element_descriptors_resolved`].
+pub(crate) unsafe fn array_has_element_accessors_resolved(live: *const ArrayHeader) -> bool {
+    array_has_element_descriptors_resolved(live)
+        && crate::object::key_attrs::object_home_summary((*live).named)
+            & crate::object::key_attrs::SUMMARY_ACCESSOR
+            != 0
 }
 
 #[cfg(test)]

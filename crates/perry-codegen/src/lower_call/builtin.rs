@@ -17,7 +17,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::{
-    lower_array_literal, lower_expr, nanbox_pointer_inline, unbox_pointer_or_null, FnCtx,
+    FnCtx, lower_array_literal, lower_expr, nanbox_pointer_inline, unbox_pointer_or_null,
 };
 use crate::nanbox::double_literal;
 use crate::rooting::{self, RootedGroup};
@@ -1269,13 +1269,13 @@ pub(super) fn lower_builtin_new<'a>(
             // Initializer evaluation and string coercion can collect, so keep
             // that emitted value in the surrounding constructor root group and
             // re-read it at every use below.  In particular, a dynamic header
-            // value may run `toString()` before `js_headers_set` consumes the
+            // value may run `toString()` before `js_headers_append` consumes the
             // handle (#8087's native statepoint corpus caught this window).
             let h_root = group.adopt_emitted(ctx, rooting::Repr::Boxed, &h, !args.is_empty());
             if !args.is_empty() {
                 if let Some(props) = extract_options_fields(ctx, &args[0]) {
                     for (k, vexpr) in &props {
-                        // Both operands reach `js_headers_set` boxed; the
+                        // Both operands reach `js_headers_append` boxed; the
                         // value's coercion runs there with the object rooted.
                         let pair = [Expr::String(k.clone()), vexpr.clone()];
                         let (kv, pair_group) =
@@ -1283,7 +1283,7 @@ pub(super) fn lower_builtin_new<'a>(
                         let h = group.reread_emitted(ctx, h_root);
                         ctx.block().call(
                             DOUBLE,
-                            "js_headers_set",
+                            "js_headers_append",
                             &[(DOUBLE, &h), (DOUBLE, &kv[0]), (DOUBLE, &kv[1])],
                         );
                         pair_group.release(ctx);

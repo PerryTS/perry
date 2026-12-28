@@ -21,7 +21,7 @@ pub(in crate::codegen) fn compile_static_method(
     module_globals: &HashMap<u32, String>,
     module_global_types: &HashMap<u32, perry_hir::types::Type>,
     import_function_prefixes: &HashMap<String, String>,
-    enums: &HashMap<(String, String), perry_hir::EnumValue>,
+    enums: &crate::EnumTable,
     static_field_globals: &HashMap<(String, String), String>,
     class_ids: &HashMap<String, u32>,
     func_signatures: &HashMap<u32, (usize, bool, bool)>,
@@ -93,6 +93,7 @@ pub(in crate::codegen) fn compile_static_method(
     let _ = lf.create_block("entry");
     let _verify_body = crate::verify_facts::body_scope(&lf.name);
     crate::verify_facts::raw_body_entry(lf, f.id);
+    let _cold = crate::verify_facts::cold_body(f.id);
 
     let current_closure_slot = if generator_owner {
         lf.reserve_shadow_slot().map(|idx| {
@@ -264,7 +265,7 @@ pub(in crate::codegen) fn compile_static_method(
         for_in: Default::default(),
         numeric_order_functions: cross_module.numeric_order_functions,
         numeric_order_closures: cross_module.numeric_order_closures,
-        numeric_order_ready: Default::default(),
+        initialized_lets: Default::default(),
         program_has_worker: cross_module.program_has_worker,
         program_has_tla: cross_module.program_has_tla,
         program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
@@ -357,6 +358,7 @@ pub(in crate::codegen) fn compile_static_method(
         closure_captures: HashMap::new(),
         current_closure_ptr: generator_owner.then(|| "%generator_owner".into()),
         current_closure_slot,
+        step_cells: None,
         enums,
         is_async_fn: f.is_async,
         is_strict_fn: f.is_strict,
@@ -603,6 +605,7 @@ pub(in crate::codegen) fn compile_static_method(
         guarded_this_class: None,
         proven_shape_params: std::collections::HashMap::new(),
         typed_i32_methods: &cross_module.typed_i32_methods,
+        typed_f64_receiver_methods: &cross_module.typed_f64_receiver_methods,
         typed_i1_methods: &cross_module.typed_i1_methods,
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,

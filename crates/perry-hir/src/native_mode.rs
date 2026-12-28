@@ -8,6 +8,7 @@ mod body;
 mod class;
 mod debug;
 mod expr;
+mod header;
 mod interface;
 pub mod ir;
 mod layout;
@@ -16,7 +17,7 @@ mod memory;
 mod number;
 mod sum;
 
-pub use body::{entries, lower_program, Entry, EntryType, FileError, SourceFile};
+pub use body::{Entry, EntryType, FileError, SourceFile, entries, lower_program};
 pub use interface::{call_native_object, native_module};
 pub use library::Library;
 
@@ -32,20 +33,37 @@ use crate::lower_bail;
 #[cfg(test)]
 mod array_tests;
 #[cfg(test)]
+mod checksum_tests;
+#[cfg(test)]
 mod class_tests;
 #[cfg(test)]
 mod debug_tests;
+#[cfg(test)]
+mod external_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
 mod lower_tests;
 #[cfg(test)]
+mod platform_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thread_tests;
 
 /// The npm name and the compiler's own name of the memory package.
 pub fn is_memory_package(source: &str) -> bool {
     matches!(source, "@perryts/native" | "perry/native")
 }
+
+/// The module of the memory package that declares functions of the C library:
+/// for Perry a native file like any other.
+fn is_c_module(source: &str) -> bool {
+    source == "@perryts/native/c"
+}
+
+/// Perry's constant for the system a program is compiled for.
+const PLATFORM: &str = "__platform__";
 
 /// Each number array class with the element type `alloc` takes for it.
 const NUMBER_ARRAYS: [(&str, &str); 10] = [
@@ -286,7 +304,9 @@ impl Check {
     fn top_level_decl(&self, decl: &ast::Decl) -> Result<()> {
         match decl {
             ast::Decl::Class(class) => self.class(&class.class),
+            ast::Decl::Fn(function) if function.declare => self.c_function(&function.function),
             ast::Decl::Fn(function) => self.function(&function.function),
+            ast::Decl::Var(vars) if vars.declare => platform_constant(vars),
             ast::Decl::Var(vars) => {
                 for var in self.variables(vars)? {
                     match &var.init {
@@ -457,6 +477,61 @@ impl Check {
         }
     }
 
+    /// `declare function name(params): result`: the C function of that name.
+    /// What C would get as a string, a function or a struct by value has no
+    /// form here yet.
+    fn c_function(&self, function: &ast::Function) -> Result<()> {
+        no_type_parameters(function.type_params.as_deref())?;
+        for param in &function.params {
+            let ast::Pat::Ident(name) = &param.pat else {
+                lower_bail!(
+                    param.span,
+                    "a parameter of a C function is a name with a type, such as `fd: i32`"
+                );
+            };
+            let Some(ty) = name.type_ann.as_ref().filter(|_| !name.id.optional) else {
+                lower_bail!(
+                    param.span,
+                    "a parameter of a C function is a name with a type, such as `fd: i32`"
+                );
+            };
+            self.c_type(&ty.type_ann)?;
+            self.ty(&ty.type_ann)?;
+        }
+        match &function.return_type {
+            Some(ty) => {
+                self.c_type(&ty.type_ann)?;
+                self.return_type(&ty.type_ann)
+            }
+            None => lower_bail!(
+                function.span,
+                "declare what the C function returns, `void` if it returns nothing"
+            ),
+        }
+    }
+
+    /// What a C function would take or return and a native file has no form
+    /// for.
+    fn c_type(&self, ty: &ast::TsType) -> Result<()> {
+        match ty {
+            ast::TsType::TsKeywordType(keyword)
+                if keyword.kind == ast::TsKeywordTypeKind::TsStringKeyword =>
+            {
+                lower_bail!(
+                    keyword.span,
+                    "a C function declared in a native file takes and returns no string; pass \
+                     the bytes in a `Uint8Array` that ends with 0"
+                )
+            }
+            ast::TsType::TsFnOrConstructorType(function) => lower_bail!(
+                function.span(),
+                "a C function declared in a native file takes and returns no function; C \
+                 cannot call native code back yet"
+            ),
+            _ => Ok(()),
+        }
+    }
+
     fn param(&self, param: &ast::Param) -> Result<()> {
         no_decorators(&param.decorators)?;
         match &param.pat {
@@ -488,7 +563,8 @@ impl Check {
         if vars.declare {
             lower_bail!(
                 vars.span,
-                "a native file cannot `declare` outside variables"
+                "a native file cannot `declare` outside variables, except \
+                 `declare const __platform__: number` at its top level"
             );
         }
         for var in &vars.decls {
@@ -769,7 +845,7 @@ impl Check {
             return Ok(());
         }
         match &*name.sym {
-            "Math" | "BigInt" | "Number" | "NaN" | "Infinity" => Ok(()),
+            "Math" | "BigInt" | "Number" | "Atomics" | "NaN" | "Infinity" => Ok(()),
             "undefined" => lower_bail!(
                 name.span,
                 "native code does not have `undefined`; use `null`"
@@ -854,6 +930,29 @@ impl Check {
     }
 }
 
+/// `declare const __platform__: number`, the number of the system the program
+/// is compiled for. A native file can declare no other outside variable.
+fn platform_constant(vars: &ast::VarDecl) -> Result<()> {
+    let is_platform = |var: &ast::VarDeclarator| {
+        let ast::Pat::Ident(name) = &var.name else {
+            return false;
+        };
+        let is_number = name.type_ann.as_ref().is_some_and(|ty| {
+            matches!(&*ty.type_ann, ast::TsType::TsKeywordType(keyword)
+                if keyword.kind == ast::TsKeywordTypeKind::TsNumberKeyword)
+        });
+        &*name.id.sym == PLATFORM && is_number
+    };
+    if vars.kind == ast::VarDeclKind::Const && vars.decls.iter().all(is_platform) {
+        return Ok(());
+    }
+    lower_bail!(
+        vars.span,
+        "a native file cannot `declare` outside variables, except \
+         `declare const __platform__: number`"
+    )
+}
+
 fn check_import(import: &ast::ImportDecl) -> Result<()> {
     if import.type_only {
         return Ok(());
@@ -876,7 +975,7 @@ fn check_import(import: &ast::ImportDecl) -> Result<()> {
     }
     let source = import.src.value.to_string_lossy();
     let is_file = source.starts_with("./") || source.starts_with("../");
-    if imports_a_value && !is_file && !is_memory_package(&source) {
+    if imports_a_value && !is_file && !is_memory_package(&source) && !is_c_module(&source) {
         lower_bail!(
             import.span,
             "a native file cannot call `{source}`; it imports from other native files \
@@ -896,6 +995,11 @@ fn check_constant(expr: &ast::Expr) -> Result<()> {
         ast::Expr::TsAs(inner) => check_constant(&inner.expr),
         ast::Expr::TsSatisfies(inner) => check_constant(&inner.expr),
         ast::Expr::TsConstAssertion(inner) => check_constant(&inner.expr),
+        ast::Expr::Cond(choice) => {
+            check_constant(&choice.test)?;
+            check_constant(&choice.cons)?;
+            check_constant(&choice.alt)
+        }
         ast::Expr::Unary(unary)
             if matches!(
                 unary.op,

@@ -13,14 +13,14 @@ use std::collections::HashMap;
 
 use crate::array::ArrayHeader;
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
-    js_closure_set_capture_ptr, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
+    js_closure_set_capture_ptr,
 };
 use crate::object::{
-    js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name, ObjectHeader,
+    ObjectHeader, js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name,
 };
 use crate::value::{
-    js_nanbox_pointer, JSValue, POINTER_MASK, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
+    JSValue, POINTER_MASK, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED, js_nanbox_pointer,
 };
 
 mod ffi;
@@ -36,17 +36,16 @@ pub(crate) use record::Slot;
 // path (used by `object::native_module_dispatch`) keeps resolving.
 pub use ffi::{
     js_dgram_create_socket, js_dgram_socket_add_membership, js_dgram_socket_add_source_membership,
-    js_dgram_socket_address, js_dgram_socket_bind, js_dgram_socket_chain, js_dgram_socket_close,
-    js_dgram_socket_connect, js_dgram_socket_disconnect, js_dgram_socket_drop_membership,
+    js_dgram_socket_address, js_dgram_socket_bind, js_dgram_socket_close, js_dgram_socket_connect,
+    js_dgram_socket_disconnect, js_dgram_socket_drop_membership,
     js_dgram_socket_drop_source_membership, js_dgram_socket_emit, js_dgram_socket_event_names,
     js_dgram_socket_get_recv_buffer_size, js_dgram_socket_get_send_buffer_size,
-    js_dgram_socket_listener_count, js_dgram_socket_noop, js_dgram_socket_on, js_dgram_socket_once,
-    js_dgram_socket_ref, js_dgram_socket_remote_address, js_dgram_socket_remove_listener,
-    js_dgram_socket_send, js_dgram_socket_sendto, js_dgram_socket_set_broadcast,
-    js_dgram_socket_set_multicast_interface, js_dgram_socket_set_multicast_loopback,
-    js_dgram_socket_set_multicast_ttl, js_dgram_socket_set_recv_buffer_size,
-    js_dgram_socket_set_send_buffer_size, js_dgram_socket_set_ttl, js_dgram_socket_unref,
-    js_dgram_socket_zero,
+    js_dgram_socket_listener_count, js_dgram_socket_on, js_dgram_socket_once, js_dgram_socket_ref,
+    js_dgram_socket_remote_address, js_dgram_socket_remove_listener, js_dgram_socket_send,
+    js_dgram_socket_sendto, js_dgram_socket_set_broadcast, js_dgram_socket_set_multicast_interface,
+    js_dgram_socket_set_multicast_loopback, js_dgram_socket_set_multicast_ttl,
+    js_dgram_socket_set_recv_buffer_size, js_dgram_socket_set_send_buffer_size,
+    js_dgram_socket_set_ttl, js_dgram_socket_unref, js_dgram_socket_zero,
 };
 
 // Listener storage / emit (used by trunk SOCKET_METHODS thunks + FFI siblings).
@@ -347,7 +346,7 @@ pub(crate) fn str_value(value: &str) -> f64 {
 }
 
 pub(crate) fn raw_ptr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
+    let bits = crate::value::flat_string_bits(value.to_bits());
     let jsval = JSValue::from_bits(bits);
     if jsval.is_pointer() || jsval.is_string() || jsval.is_bigint() {
         return (bits & POINTER_MASK) as usize;
@@ -447,8 +446,7 @@ pub(crate) fn string_eq(value: f64, expected: &[u8]) -> bool {
 }
 
 pub(crate) fn is_callable_value(value: f64) -> bool {
-    let raw = raw_ptr_from_value(value);
-    raw >= 0x10000 && !crate::closure::get_valid_func_ptr(raw as *const ClosureHeader).is_null()
+    !crate::closure::extract_closure_ptr(value).is_null()
 }
 
 pub(crate) fn collect_args(args: *const ArrayHeader) -> Vec<f64> {
@@ -645,11 +643,7 @@ pub(crate) fn is_number_like(value: f64) -> bool {
 
 pub(crate) fn number_value(value: f64) -> Option<f64> {
     let jsval = JSValue::from_bits(value.to_bits());
-    if jsval.is_number() {
-        Some(value)
-    } else {
-        None
-    }
+    if jsval.is_number() { Some(value) } else { None }
 }
 
 pub(crate) fn port_from_value(value: f64, allow_zero: bool) -> u16 {
@@ -811,7 +805,7 @@ pub(crate) fn call_function(callback: f64, this: f64, args: &[f64]) -> f64 {
 #[cfg(test)]
 mod gc_type_for_ptr_tests {
     use super::object_ptr_from_value;
-    use crate::value::{addr_class, JSValue};
+    use crate::value::{JSValue, addr_class};
 
     /// #7531: `object_ptr_from_value` (via `gc_type_for_ptr`) is reachable
     /// with any receiver a caller passes -- including a Socket method

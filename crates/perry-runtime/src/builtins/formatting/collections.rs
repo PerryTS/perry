@@ -10,7 +10,7 @@
 
 use super::colors::{special, styled, uncoloured};
 use super::value_repr::more_items_label;
-use super::{format_jsvalue, inspect_settings, InspectSettings};
+use super::{InspectSettings, format_jsvalue, inspect_settings};
 use crate::string::StringHeader;
 
 /// Format a single Map key/value or Set element the way Node's `util.inspect`

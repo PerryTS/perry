@@ -4,9 +4,9 @@
 //! wasmi Store. Calls cannot invoke JS or collect, and borrow fresh memory on
 //! every invocation, including after memory.grow. Dropping the cell releases
 //! its preopens and descriptors without waiting for the interpreter to die.
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{CString, c_char, c_void};
 use std::task::{Context, Poll, Waker};
-use wasi_common::{sync::WasiCtxBuilder, WasiCtx};
+use wasi_common::{WasiCtx, sync::WasiCtxBuilder};
 
 #[derive(serde::Deserialize)]
 struct Config {

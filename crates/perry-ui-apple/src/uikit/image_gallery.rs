@@ -10,7 +10,7 @@
 use crate::widgets::keep_alive;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
+use objc2::{AnyThread, DefinedClass, class, define_class, msg_send};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use objc2_ui_kit::UIView;

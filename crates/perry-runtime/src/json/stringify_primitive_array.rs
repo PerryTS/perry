@@ -75,23 +75,25 @@ pub(super) unsafe fn emit_validated(arr: *const crate::ArrayHeader, buf: &mut St
             TAG_NULL | TAG_UNDEFINED => buf.push_str("null"),
             TAG_TRUE => buf.push_str("true"),
             TAG_FALSE => buf.push_str("false"),
-            _ => match bits & crate::value::TAG_MASK {
-                STRING_TAG => {
-                    let ptr = (bits & POINTER_MASK) as *const StringHeader;
-                    if !write_heap_string(buf, ptr) {
-                        buf.push_str("null");
-                    }
+            _ if crate::value::is_heap_string_bits(bits) => {
+                let ptr = (bits & POINTER_MASK) as *const StringHeader;
+                if !write_heap_string(buf, ptr) {
+                    buf.push_str("null");
                 }
-                crate::value::SHORT_STRING_TAG => {
-                    let value = JSValue::from_bits(bits);
-                    let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-                    let n = value.short_string_to_buf(&mut scratch);
-                    if !write_short_string(buf, &scratch[..n]) {
-                        buf.push_str("null");
-                    }
+            }
+            _ if crate::value::is_short_tag_bits(bits) => {
+                if crate::value::is_growing_string_bits(bits) {
+                    write_growing_string(buf, bits);
+                    continue;
                 }
-                _ => write_number(buf, f64::from_bits(bits)),
-            },
+                let value = JSValue::from_bits(bits);
+                let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
+                let n = value.short_string_to_buf(&mut scratch);
+                if !write_short_string(buf, &scratch[..n]) {
+                    buf.push_str("null");
+                }
+            }
+            _ => write_number(buf, f64::from_bits(bits)),
         }
     }
     buf.push(']');

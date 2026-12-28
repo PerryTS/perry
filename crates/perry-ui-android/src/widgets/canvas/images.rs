@@ -3,10 +3,10 @@
 use super::draw::rect_f;
 use crate::jni_bridge::call;
 use crate::jni_bridge::{self, GlobalRef};
-use jni::objects::JObject;
 use jni::JValue;
-use perry_ui::canvas::images::{promise, Images};
+use jni::objects::JObject;
 use perry_ui::canvas::Area;
+use perry_ui::canvas::images::{Images, promise};
 use std::sync::Mutex;
 
 /// Shared between threads, as the canvases are.
@@ -144,7 +144,16 @@ pub(super) fn draw(
         "(Landroid/graphics/RectF;)Z",
         JValue::Object(&target)
     );
-    call!(env, canvas, "drawBitmap", "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V", JValue::Object(image.native.as_obj()), JValue::Object(&JObject::null()), JValue::Object(&whole), JValue::Object(paint));
+    call!(
+        env,
+        canvas,
+        "drawBitmap",
+        "(Landroid/graphics/Bitmap;Landroid/graphics/Rect;Landroid/graphics/RectF;Landroid/graphics/Paint;)V",
+        JValue::Object(image.native.as_obj()),
+        JValue::Object(&JObject::null()),
+        JValue::Object(&whole),
+        JValue::Object(paint)
+    );
     call!(env, canvas, "restore", "()V");
     Ok(())
 }

@@ -1,0 +1,1 @@
+A closure that a parameter default runs throws the `ReferenceError` for a parameter that has no value yet: `function f(a = (() => b + 1)(), b = 3)` returned `undefined` from `f()`, and a closure that looped over a later array parameter crashed. A closure that runs after the defaults still reads the parameter's value.

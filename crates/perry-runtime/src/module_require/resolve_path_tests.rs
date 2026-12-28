@@ -173,11 +173,9 @@ fn registered_keys_are_verbatim_and_runtime_spellings_meet_them() {
     // A canonical key, as the compiler emits it, published like a CJS wrapper.
     let key = base.join("real/m.js").to_string_lossy().into_owned();
     let _registered = RegisteredFiles(vec![key.clone()]);
-    assert!(
-        MODULE_PATH_REGISTRY
-            .with(|registry| registry
-                .register_final_exports(key.clone(), crate::value::TAG_UNDEFINED))
-    );
+    assert!(MODULE_PATH_REGISTRY.with(|registry| {
+        registry.register_final_exports(key.clone(), crate::value::TAG_UNDEFINED)
+    }));
     // The key itself names the module; aliases computed at run time
     // canonicalize to the same key (one spelling per module, #10851).
     for spelling in [

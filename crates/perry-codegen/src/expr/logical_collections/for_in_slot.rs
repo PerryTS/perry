@@ -28,7 +28,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::FnCtx;
-use crate::types::{DOUBLE, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I8, I32, I64, PTR};
 
 /// `FACT_SLOTS` (bit 60 of the fact) as bit 28 of `fact >> 32`.
 const SLOTS_HI: u64 = 1 << 28;

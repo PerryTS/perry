@@ -1,0 +1,1 @@
+- `perry dev` sessions hold less memory: both module walks of a debug build number classes in the same band, and a module the two walks make alike is held once. Debug binaries grow by about 0.5 MB; default builds are unchanged.

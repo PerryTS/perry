@@ -6,7 +6,7 @@ use super::*;
 use std::collections::HashMap;
 
 use perry_ffi::{
-    get_handle, get_handle_mut, iter_handle_ids_of, iter_handles_of, register_handle, JsValue,
+    JsValue, get_handle, get_handle_mut, iter_handle_ids_of, iter_handles_of, register_handle,
 };
 
 use crate::server::ensure_gc_scanner_registered;
@@ -72,15 +72,6 @@ impl Http2SessionHandle {
     /// The code of the peer's GOAWAY, until an error replaces it.
     pub(super) fn goaway_code(&self) -> Option<f64> {
         numeric_value(self.destroy_error)
-    }
-}
-
-/// The code of a client stream that ended with the connection of `session`.
-pub(super) fn lost_code(session: i64) -> u32 {
-    let session = get_handle::<Http2SessionHandle>(session);
-    match session.and_then(|session| session.goaway_code()) {
-        Some(0.0) => 0,
-        _ => super::server_stream::CANCEL,
     }
 }
 
@@ -229,10 +220,10 @@ pub unsafe extern "C" fn js_node_http2_connect(
         let value = perry_ffi::JsValue::from_bits(authority_f64.to_bits());
         if !(value.is_undefined() || value.is_any_string() || value.is_pointer()) {
             perry_ffi::throw_with_code(
-            "The \"authority\" argument must be of type string or an instance of Object or URL.",
-            "ERR_INVALID_ARG_TYPE",
-            perry_ffi::ErrorKind::TypeError,
-        );
+                "The \"authority\" argument must be of type string or an instance of Object or URL.",
+                "ERR_INVALID_ARG_TYPE",
+                perry_ffi::ErrorKind::TypeError,
+            );
         }
         let callback = if listener != 0 {
             listener

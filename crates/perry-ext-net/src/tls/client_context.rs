@@ -8,8 +8,8 @@ use rustls::client::danger::ServerCertVerifier;
 use perry_ffi::JsValue;
 
 use super::algorithms::Algorithms;
-use super::identity::{certified_keys, ClientKeys, Identity};
-use crate::server_tls::{throw_option_error, OptionError};
+use super::identity::{ClientKeys, Identity, certified_keys};
+use crate::server_tls::{OptionError, throw_option_error};
 
 /// The options that a `secureContext` decides alone when a connection has one.
 #[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]

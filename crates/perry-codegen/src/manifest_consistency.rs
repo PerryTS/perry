@@ -11,7 +11,7 @@
 //! carries no copy of this check; its other checks (the parameter counts, the reverse
 //! module/binding direction) stay there.
 
-use perry_api_manifest::{ApiKind, API_MANIFEST};
+use perry_api_manifest::{API_MANIFEST, ApiKind};
 
 #[test]
 fn every_dispatch_entry_has_manifest_counterpart() {

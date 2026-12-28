@@ -70,6 +70,12 @@ pub(super) unsafe fn array_has_integrity_level(arr: *const ArrayHeader) -> bool 
     crate::array::array_object_flags_resolved(arr) & INTEGRITY_FLAGS != 0
 }
 
+/// A Map, Set, Date, Error, Promise or Temporal cell. Its own properties live
+/// in a property bag, which the object index helpers do not reach.
+fn is_exotic(recv: f64) -> bool {
+    crate::object::exotic_expando::exotic_expando_kind_of_value(recv).is_some()
+}
+
 /// `Set(O, ToString(k), v, true)` for an array-like object receiver (and a
 /// restricted Array, [`restricted_array_value`]: the strict store throws
 /// where the write fails).
@@ -78,7 +84,7 @@ fn al_set(recv: f64, k: i64, v: f64) {
         unsafe { super::push_pop::proxy_set_str_key(recv, k.to_string().as_bytes(), v) };
         return;
     }
-    if !as_real_array(recv).is_null() {
+    if !as_real_array(recv).is_null() || is_exotic(recv) {
         crate::value::js_dyn_index_set_strict(recv, k as f64, v, 1);
         return;
     }
@@ -91,11 +97,13 @@ pub(super) fn al_delete(recv: f64, k: i64) {
         unsafe { super::push_pop::proxy_delete_str_key_or_throw(recv, k.to_string().as_bytes()) };
         return;
     }
-    if !as_real_array(recv).is_null() {
-        // A sealed or frozen Array's elements are non-configurable.
+    let array = !as_real_array(recv).is_null();
+    if array || is_exotic(recv) {
+        // A sealed or frozen object's elements are non-configurable.
         if crate::object::js_object_delete_dynamic_value(recv, k as f64) == 0 {
+            let kind = if array { "[object Array]" } else { "#<Object>" };
             crate::collection_iter::throw_type_error(&format!(
-                "Cannot delete property '{k}' of [object Array]"
+                "Cannot delete property '{k}' of {kind}"
             ));
         }
         return;
@@ -109,6 +117,17 @@ pub(super) fn al_delete(recv: f64, k: i64) {
 /// none (getter-only `length`, test262 splice/S15.4.4.12_A6.1_T3), matching
 /// `Set(..., true)` on a non-writable slot.
 pub(super) fn al_set_length(recv: f64, len: i64) {
+    if is_exotic(recv) {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let recv = scope.root_nanbox_f64(recv);
+        let key = crate::string::js_string_from_bytes(b"length".as_ptr(), 6);
+        let (key, recv) = (
+            crate::value::js_nanbox_string(key as i64),
+            recv.get_nanbox_f64(),
+        );
+        crate::proxy::js_put_value_set(recv, key, len as f64, recv, 1);
+        return;
+    }
     let raw_addr = (recv.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
     if let Some(acc) = crate::object::get_accessor_descriptor(raw_addr, "length") {
         if acc.set != 0 {

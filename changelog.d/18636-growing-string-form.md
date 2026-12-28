@@ -1,0 +1,1 @@
+- The runtime, the collector and the emitted code know a third form of a string, one that can grow in place. No program makes one yet; the instrumented runtime does with `PERRY_GROWING_STRINGS=1`.

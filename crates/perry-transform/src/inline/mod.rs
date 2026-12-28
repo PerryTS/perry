@@ -23,7 +23,7 @@ mod imul;
 mod loop_helper;
 pub(crate) use loop_helper::Copies as LoopHelperCopies;
 pub use loop_helper::{
-    program_growth, set_frames_named, set_program_growth, GrowthStep, ProgramGrowth,
+    GrowthStep, ProgramGrowth, program_growth, set_frames_named, set_program_growth,
 };
 mod numeric_loop;
 mod operand_order;
@@ -32,7 +32,8 @@ mod super_detect;
 // Public re-exports (explicit named — globs don't propagate transitively
 // through `pub(crate) use crate::inline::*` consumers).
 pub use candidates::{
-    FunctionCandidate, FunctionCandidates, MethodCandidate, RequiredExternImport,
+    FunctionCandidate, FunctionCandidates, MethodCandidate, MethodCandidates, MethodImport,
+    RequiredExternImport, ShapeClasses, collect_anon_refs, copied_shape_class,
 };
 pub use cross_module::{
     gather_cross_module_anon_classes, gather_cross_module_functions, gather_cross_module_methods,
@@ -45,7 +46,7 @@ pub(crate) use analysis::{
     scalar_aggregate_loop_param,
 };
 pub(crate) use call_inliner::{inline_calls_in_stmts, scalar_aggregate_call_len};
-pub(crate) use clamp::{is_clamp3, is_clamp_u8};
+pub(crate) use clamp::{is_clamp_u8, is_clamp3};
 pub(crate) use closure_analysis::{
     body_contains_closure_capturing, body_contains_super_call, body_references_dynamic_this,
     collect_closure_captured_local_ids, collect_declared_local_ids, collect_mutated_local_ids,
@@ -97,7 +98,6 @@ pub fn inline_functions(
     module: &mut Module,
     extra_methods: &HashMap<(String, String), MethodCandidate>,
     extra_functions: &HashMap<(String, String), FunctionCandidate>,
-    extra_class_fields: &HashMap<(String, String), String>,
     extra_anon_classes: &HashMap<String, &Class>,
 ) {
     let last = module.classes.iter().map(|c| c.id).max().unwrap_or(0);
@@ -106,7 +106,6 @@ pub fn inline_functions(
         module,
         extra_methods,
         extra_functions,
-        extra_class_fields,
         extra_anon_classes,
         &class_ids,
         true,
@@ -120,10 +119,9 @@ pub fn inline_functions(
 /// needs (captured-class factory specialization among them).
 pub fn inline_functions_with_class_ids(
     module: &mut Module,
-    extra_methods: &HashMap<(String, String), MethodCandidate>,
+    extra_methods: &dyn MethodCandidates,
     extra_functions: &dyn FunctionCandidates,
-    extra_class_fields: &HashMap<(String, String), String>,
-    extra_anon_classes: &HashMap<String, &Class>,
+    extra_anon_classes: &dyn ShapeClasses,
     class_ids: &perry_hir::ClassIds,
     inline_calls: bool,
 ) {
@@ -136,7 +134,6 @@ pub fn inline_functions_with_class_ids(
     inline_functions_inner(
         module,
         extra_methods,
-        extra_class_fields,
         extra_anon_classes,
         class_ids,
         &mut positions,
@@ -282,9 +279,8 @@ fn impure_scalar_aggregate_init_is_safe(stmts: &[Stmt], target: &Function) -> bo
 
 fn inline_functions_inner(
     module: &mut Module,
-    extra_methods: &HashMap<(String, String), MethodCandidate>,
-    extra_class_fields: &HashMap<(String, String), String>,
-    extra_anon_classes: &HashMap<String, &Class>,
+    extra_methods: &dyn MethodCandidates,
+    extra_anon_classes: &dyn ShapeClasses,
     class_ids: &perry_hir::ModuleClassIds,
     positions: &mut ForeignPositions,
     inline_calls: bool,
@@ -304,123 +300,14 @@ fn inline_functions_inner(
     // candidate that the destination module hasn't already synthesized
     // locally. Hash-named, so dedup is by-name and definitionally safe.
     {
-        use perry_hir::walker::walk_expr_children;
-        fn collect_anon_refs(stmts: &[Stmt], out: &mut HashSet<String>) {
-            for s in stmts {
-                walk_stmt_exprs(s, &mut |e| collect_anon_refs_in_expr(e, out));
-            }
-        }
-        fn collect_anon_refs_in_expr(e: &Expr, out: &mut HashSet<String>) {
-            if let Expr::New { class_name, .. } = e {
-                if class_name.starts_with("__AnonShape_") {
-                    out.insert(class_name.clone());
-                }
-            }
-            walk_expr_children(e, &mut |c| collect_anon_refs_in_expr(c, out));
-        }
-        fn walk_stmt_exprs(s: &Stmt, f: &mut impl FnMut(&Expr)) {
-            match s {
-                Stmt::Let { init, .. } => {
-                    if let Some(e) = init {
-                        f(e);
-                    }
-                }
-                Stmt::Expr(e) | Stmt::Throw(e) | Stmt::Return(Some(e), _) => f(e),
-                Stmt::Return(None, _) | Stmt::Break | Stmt::Continue => {}
-                Stmt::LabeledBreak(_) | Stmt::LabeledContinue(_) => {}
-                Stmt::If {
-                    condition,
-                    then_branch,
-                    else_branch,
-                } => {
-                    f(condition);
-                    for s in then_branch {
-                        walk_stmt_exprs(s, f);
-                    }
-                    if let Some(eb) = else_branch {
-                        for s in eb {
-                            walk_stmt_exprs(s, f);
-                        }
-                    }
-                }
-                Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
-                    f(condition);
-                    for s in body {
-                        walk_stmt_exprs(s, f);
-                    }
-                }
-                Stmt::For {
-                    init,
-                    condition,
-                    update,
-                    body,
-                } => {
-                    if let Some(s) = init {
-                        walk_stmt_exprs(s, f);
-                    }
-                    if let Some(c) = condition {
-                        f(c);
-                    }
-                    if let Some(u) = update {
-                        f(u);
-                    }
-                    for s in body {
-                        walk_stmt_exprs(s, f);
-                    }
-                }
-                Stmt::Switch {
-                    discriminant,
-                    cases,
-                    ..
-                } => {
-                    f(discriminant);
-                    for c in cases {
-                        if let Some(t) = &c.test {
-                            f(t);
-                        }
-                        for s in &c.body {
-                            walk_stmt_exprs(s, f);
-                        }
-                    }
-                }
-                Stmt::Try {
-                    body,
-                    catch,
-                    finally,
-                    ..
-                } => {
-                    for s in body {
-                        walk_stmt_exprs(s, f);
-                    }
-                    if let Some(c) = catch {
-                        for s in &c.body {
-                            walk_stmt_exprs(s, f);
-                        }
-                    }
-                    if let Some(fi) = finally {
-                        for s in fi {
-                            walk_stmt_exprs(s, f);
-                        }
-                    }
-                }
-                Stmt::Labeled { body, .. } => walk_stmt_exprs(body.as_ref(), f),
-                Stmt::PreallocateBoxes(_)
-                | Stmt::PreallocateTdzBoxes(_)
-                | Stmt::ReleaseBoxes(_) => {}
-            }
-        }
-
-        let mut needed: HashSet<String> = HashSet::new();
-        for cand in extra_methods.values() {
-            collect_anon_refs(&cand.func.body, &mut needed);
-        }
+        let mut needed = extra_methods.shape_classes();
         // Cross-module free-function candidates have already been localized
         // into `module.functions` before this pass. Scan the destination's
         // function bodies as well so any content-addressed result-record
         // shapes referenced by those private clones receive their class
         // definitions before codegen.
         for function in &module.functions {
-            collect_anon_refs(&function.body, &mut needed);
+            candidates::collect_anon_refs(&function.body, &mut needed);
         }
         let already_present: HashSet<String> =
             module.classes.iter().map(|c| c.name.clone()).collect();
@@ -430,20 +317,16 @@ fn inline_functions_inner(
         // local (a boxed one read as a plain slot, a constructor analysed in
         // place of a function). So the copy gets ids of this module.
         let mut frame_ids: Option<perry_hir::lexical_frames::FrameIds> = None;
-        let mut needed_names: Vec<String> = needed.into_iter().collect();
-        needed_names.sort();
-        for name in needed_names {
+        for name in needed {
             if already_present.contains(&name) {
                 continue;
             }
-            if let Some(src_cls) = extra_anon_classes.get(&name) {
-                let mut cloned = (**src_cls).clone();
-                cloned.id = class_ids.fresh(&cloned.name);
+            if let Some(src_cls) = extra_anon_classes.shape_class(&name) {
+                let id = class_ids.fresh(&src_cls.name);
                 let frame_ids = frame_ids
                     .get_or_insert_with(|| perry_hir::lexical_frames::FrameIds::new(module));
-                perry_hir::lexical_frames::relocated_class(&mut cloned, frame_ids);
-                positions.class(&mut cloned);
-                module.classes.push(cloned);
+                let copy = candidates::shape_class_copy(src_cls, id, frame_ids, positions);
+                module.classes.push(copy);
             }
         }
     }
@@ -562,13 +445,9 @@ fn inline_functions_inner(
     let mut class_names: HashMap<String, String> = HashMap::new();
     // (class_name, field_name) → field's class type (when the field is
     // declared as `Type::Named(class)`). Populated from this module's local
-    // classes plus any cross-module classes the driver supplies via
-    // `extra_class_fields`. Used by the receiver-class resolver to decide
-    // whether to inline `someLocal.field.method(...)` chains.
+    // classes. For the receiver-class resolver to decide whether to inline
+    // `someLocal.field.method(...)` chains, which no call site asks yet.
     let mut class_field_types: HashMap<(String, String), String> = HashMap::new();
-    for (k, v) in extra_class_fields {
-        class_field_types.insert(k.clone(), v.clone());
-    }
     for class in &module.classes {
         for f in &class.fields {
             if let Type::Named(field_class) = &f.ty {
@@ -579,7 +458,8 @@ fn inline_functions_inner(
     // An inlined body reads its imports by name alone, so a name that means
     // another binding here is renamed. A requirement the destination already
     // imports needs no new import.
-    let names = extern_imports::DestinationNames::new(module, extra_methods);
+    let required = extra_methods.required_imports();
+    let names = extern_imports::DestinationNames::new(module, &required);
     // Admitting a candidate only makes it AVAILABLE to call sites; most
     // admitted candidates are never inlined here. So a missing requirement is
     // only queued now, and `pending_extern_imports.apply` adds the import
@@ -588,24 +468,29 @@ fn inline_functions_inner(
     // adding one eagerly ran module bodies Node runs later or never, and in
     // an import cycle re-entered a module whose exports were not populated.
     let mut pending_extern_imports = extern_imports::PendingExternImports::default();
+    // A path that names a module not in `ctx.native_modules` would still
+    // fail at codegen, but the harvester never populates
+    // `required_extern_imports` from such a path.
+    for (class, name, origin) in &required {
+        let (local, missing) = names.local_for(name, origin);
+        if missing && prototype_facts.method_table_is_stable(&module.classes, class) {
+            pending_extern_imports.queue(&local, name, origin);
+        }
+    }
     // In the order of their names: the positions a candidate gets are the
     // same in every compile.
-    let mut foreign: Vec<_> = extra_methods.iter().collect();
-    foreign.sort_unstable_by_key(|&(k, _)| k);
-    method_candidates.extend(foreign.into_iter().filter_map(|(k, v)| {
-        if !prototype_facts.method_table_is_stable(&module.classes, &k.0) {
-            return None;
+    let mut foreign = Vec::new();
+    for (class, methods) in candidates::methods_in_reach(module, extra_methods) {
+        if prototype_facts.method_table_is_stable(&module.classes, &class) {
+            let of_class = methods.into_iter();
+            foreign.extend(of_class.map(|(name, v)| ((class.clone(), name.to_owned()), v)));
         }
-        // A path that names a module not in `ctx.native_modules` would still
-        // fail at codegen, but the harvester never populates
-        // `required_extern_imports` from such a path.
+    }
+    method_candidates.extend(foreign.into_iter().map(|(k, v)| {
         let mut candidate = v.clone();
         let mut renames = HashMap::new();
         for (name, origin) in &v.required_extern_imports {
-            let (local, missing) = names.local_for(name, origin);
-            if missing {
-                pending_extern_imports.queue(&local, name, origin);
-            }
+            let (local, _) = names.local_for(name, origin);
             if local != *name {
                 renames.insert(name.clone(), local);
             }
@@ -614,7 +499,7 @@ fn inline_functions_inner(
             cross_module::rename_externs(&mut candidate.func.body, &renames);
         }
         positions.provisional(&mut candidate.func);
-        Some((k.clone(), candidate))
+        (k, candidate)
     }));
     for class in &module.classes {
         class_names.insert(class.name.clone(), class.name.clone());
@@ -935,6 +820,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         });
 
@@ -971,6 +857,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }];
         let mut next_local_id = 100;
@@ -1007,6 +894,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }];
         let mut next_local_id = 100;
@@ -1069,7 +957,7 @@ mod tests {
             (("C".to_string(), "m".to_string()), needs("SAME", "/c.ts")),
             (("D".to_string(), "m".to_string()), needs("FREE", "/d.ts")),
         ]);
-        let names = extern_imports::DestinationNames::new(&dest, &candidates);
+        let names = extern_imports::DestinationNames::new(&dest, &candidates.required_imports());
         let origin = |path: &str| ImportOrigin::new(path, path);
         assert_eq!(
             names.local_for("SAME", &origin("/c.ts")),
@@ -1125,7 +1013,6 @@ mod tests {
             &extra_methods,
             &HashMap::new(),
             &HashMap::new(),
-            &HashMap::new(),
         );
 
         let sources: Vec<&str> = module.imports.iter().map(|i| i.source.as_str()).collect();
@@ -1171,7 +1058,6 @@ mod tests {
         inline_functions(
             &mut module,
             &extra_methods,
-            &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
         );
@@ -1251,7 +1137,6 @@ mod tests {
             &extra_methods,
             &HashMap::new(),
             &HashMap::new(),
-            &HashMap::new(),
         );
 
         let dump = format!("{:?}", module.init);
@@ -1302,7 +1187,6 @@ mod tests {
             &mut module,
             &extra_methods,
             &HashMap::<(String, String), FunctionCandidate>::new(),
-            &HashMap::new(),
             &extra_anon_classes,
             &class_ids,
             true,
@@ -1325,7 +1209,6 @@ mod tests {
             &mut second,
             &extra_methods,
             &HashMap::<(String, String), FunctionCandidate>::new(),
-            &HashMap::new(),
             &extra_anon_classes,
             &class_ids,
             true,
@@ -1354,6 +1237,7 @@ mod tests {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
                 byte_offset: 0,
             });
@@ -1558,7 +1442,6 @@ mod tests {
             &HashMap::new(),
             &extra_functions,
             &HashMap::new(),
-            &HashMap::new(),
         );
 
         let dump = format!("{:?}", destination.functions[0].body);
@@ -1672,6 +1555,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         });
         let mut root = function(
@@ -1789,6 +1673,7 @@ mod tests {
                 default: Some(constructor),
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             });
             assert!(
@@ -2165,7 +2050,6 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
-            &HashMap::new(),
         );
 
         let dump = format!("{:?}", module.classes[0].methods[0].body);
@@ -2241,7 +2125,6 @@ mod tests {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
-            &HashMap::new(),
         );
 
         let dump = format!("{:?}", module.classes[0].methods[0].body);
@@ -2279,7 +2162,6 @@ mod tests {
 
         inline_functions(
             &mut module,
-            &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),

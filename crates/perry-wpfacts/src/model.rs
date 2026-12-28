@@ -128,21 +128,20 @@ pub struct OnceWrap {
 
 /// The parts `Cons::EventsPart` keeps (rule EE-ADD).
 pub mod events_part {
-    /// The `_events` maps of the program: objects and markers, no ⊤.
+    /// The `_events` maps of the program: objects, no ⊤.
     pub const MAP: u8 = 0;
-    /// Of `events[type]`: `typeof` "function"; ⊤ and markers.
+    /// Of `events[type]`: `typeof` "function"; ⊤.
     pub const FN: u8 = 1;
-    /// Of `events[type]`: the other objects (a list); ⊤ and markers.
+    /// Of `events[type]`: the other objects (a list); ⊤.
     pub const LIST: u8 = 2;
     /// Of `_events`: its primitives only, no token (rule EE-NEW).
     pub const PRIM: u8 = 3;
-    /// Of an emitter: the objects of the program (a fact unit's template)
-    /// and markers, whose `_events` the program may leave unset (rule EE-NEW);
+    /// Program emitters can leave their _events map unset (rule EE-NEW).
     /// no ⊤, no realm-born object (the runtime always gave it a map).
     pub const OWNER: u8 = 4;
     /// Rule EE-STORE: of a value a program stores into an emitter's own
     /// runtime map (`[[EventsOwner]]`), the lists that are no mirror list
-    /// (`[[EventsListOwner]]`); ⊤ and markers.
+    /// (`[[EventsListOwner]]`); ⊤.
     pub const STORED_LIST: u8 = 5;
     /// Rule EE-STORE: the mirror lists alone.
     pub const MIRROR_LIST: u8 = 6;
@@ -153,8 +152,7 @@ pub mod events_part {
 
 /// Primitive kind bits carried next to the object tokens of a node.
 /// What a test value must be able to hold for a [`Cons::Guard`] to let its
-/// branch through. ⊤ and parameter or argument markers (another unit's or
-/// an unseen caller's value) can hold anything; every other token is an
+/// branch through. TOP can hold anything. Every other token is an
 /// object or a function: truthy, neither `undefined` nor `null`, and no
 /// String (its ToPrimitive may return one or a number).
 pub mod guard;
@@ -408,12 +406,7 @@ pub enum Native {
     Family(u32),
 }
 
-/// An object every unit shares (decision 151): the runtime's own objects
-/// (`Object.prototype` and the builtin prototypes, the builtin namespaces and
-/// the global object, builtin function values) are one object for the whole
-/// program, and ⊤ may be any of them. A value contract names them
-/// (`ValueContract::shared`); what one unit does to them is every unit's
-/// ([`SharedWrite`]).
+/// Runtime objects shared by the whole program.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Shared {
     Top,
@@ -422,87 +415,6 @@ pub enum Shared {
     Builtin(BuiltinNs),
     BuiltinFn,
     NativeProto(String),
-}
-
-/// What a unit's solve can observe of the [`Shared`] objects: the ones its
-/// code reaches (their fields, members, prototype lookups), and the keys of
-/// its lookups that still pass a native prototype or read a program-owned
-/// global (`Model::native_missing`), which a write of ⊤ under the key would
-/// turn opaque. The driver solves a unit again only for a write it can see
-/// (`units::run`).
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SharedReads {
-    /// The shared objects it reads fields of, by key (`None`: under a
-    /// computed key, so every key).
-    pub objects: std::collections::BTreeMap<Shared, Option<std::collections::BTreeSet<String>>>,
-    pub keys: std::collections::BTreeSet<String>,
-}
-
-impl SharedReads {
-    /// It reads `s` under key `k` (`None`: a computed write, any key).
-    fn reads(&self, s: &Shared, k: Option<&String>) -> bool {
-        match (self.objects.get(s), k) {
-            (None, _) => false,
-            (Some(None), _) | (Some(Some(_)), None) => true,
-            (Some(Some(ks)), Some(k)) => ks.contains(k),
-        }
-    }
-
-    pub fn sees(&self, w: &SharedWrite) -> bool {
-        match w {
-            SharedWrite::Handed(_) => false,
-            // E23: every lookup.
-            SharedWrite::Accessor(Shared::ObjectProto, _) => true,
-            SharedWrite::Store(Shared::Top, k) => match k {
-                Some(k) => self.keys.contains(k),
-                None => !self.keys.is_empty(),
-            },
-            SharedWrite::Accessor(Shared::Top, k) => self.keys.contains(k),
-            SharedWrite::Accessor(s, k) => self.reads(s, Some(k)) || self.keys.contains(k),
-            SharedWrite::Store(s, k) => {
-                self.reads(s, k.as_ref())
-                    || match k {
-                        Some(k) => self.keys.contains(k),
-                        None => !self.keys.is_empty(),
-                    }
-            }
-            SharedWrite::Unmodeled(s) => self.objects.contains_key(s) || !self.keys.is_empty(),
-            // Every chain reaches Object.prototype.
-            SharedWrite::Hard(Shared::ObjectProto, _) => true,
-            // DECISIONS 234: a key may be gone from any escaped object.
-            SharedWrite::Hard(Shared::Top, Hard::E5DefineProperty) => true,
-            SharedWrite::Removed(_) => true,
-            SharedWrite::Hard(s, _) => self.objects.contains_key(s),
-        }
-    }
-}
-
-/// What a unit does to a [`Shared`] object that other units' lookups can
-/// see: published by every unit (`ProgramFacts::shared_out`) and replayed in
-/// every unit's solve (`Model::replay_shared`), as whole-program facts see
-/// every module's writes in one solve.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum SharedWrite {
-    /// A store under a key (`None`: computed) (`Model::store_into`).
-    Store(Shared, Option<String>),
-    /// An accessor installed under a key (`Cons::AccessorInstall`).
-    Accessor(Shared, String),
-    /// The object reached unmodeled code (`Model::escape`): any key of it
-    /// may be written.
-    Unmodeled(Shared),
-    /// The object escaped (`Model::escape`): unknown code holds it, and per
-    /// unit that includes the other units' code. It is ⊤ there, so every
-    /// unit's store into ⊤ may be a store into it (`units::shared_closure`).
-    Handed(Shared),
-    /// A HARD mark (`Model::mark_hard`: `defineProperty`, `delete`,
-    /// `setPrototypeOf` ...) on the object: on `Object.prototype` every
-    /// chain through it is HARD, as the whole program derives it.
-    Hard(Shared, Hard),
-    /// DECISIONS 234: a delete, defineProperty or `with` under a key
-    /// (`None`: computed) on an object ⊤ denotes: it may remove or redefine
-    /// that key of any escaped object (`top_reshape`). A delete or define on
-    /// a parameter marker travels as `Hard` (the callers pass the objects).
-    Removed(Option<String>),
 }
 
 /// What gen knows of the Array a `new Array(...)` call births
@@ -796,11 +708,6 @@ pub struct FuncInfo {
     /// The function whose body creates this closure (`NO_FN` for
     /// declarations, methods and builtins).
     pub parent: FnIdx,
-    /// Another unit's function seen through a contract that lets any unit
-    /// use it (a stand-in's method, a function contract's stand-in; not a
-    /// closed one, whose users its owner knows): published onward, it
-    /// leaves with that contract (DECISIONS 120, `Model::escape`).
-    pub forwarded: bool,
     /// RULE RP (`gen/ret_param.rs`): every completion of the body returns
     /// the unreassigned plain parameter at this position, so a direct call
     /// returns the argument it passes there (ECMA-262 10.2.1.3).
@@ -819,8 +726,74 @@ pub struct DefineAny {
     pub site: SiteId,
     pub reason: u32,
     pub accessor: bool,
+    /// A define of `__defineGetter__` / `__defineSetter__` (rule
+    /// R-ANNEXB-ANY, `Model::unknown_annexb_accessor`).
+    pub annexb: bool,
     /// The descriptor node of a value call (`NO_NODE`: the direct call).
     pub desc: NodeId,
+    /// The node of the direct call's descriptor's `enumerable` (`NO_NODE`:
+    /// not known; a value call reads it from `desc`).
+    pub en: NodeId,
+}
+
+impl Model {
+    /// The rule of define `d` (`Model::define_any` reads it back).
+    pub fn define_rule(&mut self, d: DefineAny) -> Cons {
+        // A data define has a site of its own, an accessor define none.
+        debug_assert_eq!(d.accessor, d.site == u32::MAX);
+        if !d.accessor {
+            let r = self.define_reasons.insert(d.site, d.reason);
+            debug_assert!(r.is_none_or(|r| r == d.reason));
+        }
+        Cons::DefineAnyKey {
+            o: d.o,
+            key: d.key,
+            value: d.value,
+            get: d.get,
+            set: d.set,
+            at: if d.accessor { d.reason } else { d.site },
+            accessor: d.accessor,
+            annexb: d.annexb,
+            by_value: d.desc != NO_NODE,
+            desc: if d.desc != NO_NODE { d.desc } else { d.en },
+        }
+    }
+
+    /// The define a `Cons::DefineAnyKey` stands for.
+    pub fn define_any(&self, c: &Cons) -> Option<DefineAny> {
+        let Cons::DefineAnyKey {
+            o,
+            key,
+            value,
+            get,
+            set,
+            at,
+            accessor,
+            annexb,
+            by_value,
+            desc,
+        } = *c
+        else {
+            return None;
+        };
+        let (site, reason) = match accessor {
+            true => (u32::MAX, at),
+            false => (at, self.define_reasons[&at]),
+        };
+        Some(DefineAny {
+            o,
+            key,
+            value,
+            get,
+            set,
+            site,
+            reason,
+            accessor,
+            annexb,
+            desc: if by_value { desc } else { NO_NODE },
+            en: if by_value { NO_NODE } else { desc },
+        })
+    }
 }
 
 impl DefineAny {
@@ -1007,26 +980,6 @@ impl CallSite {
     }
 }
 
-/// What a published class's method did to its receiver (`Model::recv_log`).
-#[derive(Clone, Copy, Debug)]
-pub enum RecvEffect {
-    Store(Key, NodeId, SiteId),
-    Hard(Hard, u32),
-    Escape(u32),
-}
-
-/// What another unit's method does to its receiver (DECISIONS 57): its use
-/// and reach marks (`MARK_*`) and the keys it stores (`None`: any key).
-#[derive(Clone, Debug)]
-pub struct ThisContract {
-    pub uses: u8,
-    pub reach: u8,
-    pub stores: Option<Vec<String>>,
-    /// What the method stores under each key of `stores`, in order
-    /// (DECISIONS 179): the values its flow describes, ⊤ where none does.
-    pub values: Vec<NodeId>,
-}
-
 /// What a settled window read on the way (`gen::settled::Win`): global
 /// names, keys an inert construction stored through `[[Set]]` and the
 /// classes it constructed (R9READ5).
@@ -1098,6 +1051,21 @@ pub enum EnumFiled {
 }
 
 impl Key {
+    /// Whether the key is one name, and its atom or shape.
+    pub fn parts(self) -> (bool, u32) {
+        match self {
+            Key::Named(a) => (true, a),
+            Key::Any(s) => (false, s),
+        }
+    }
+
+    pub fn of_parts(named: bool, key: u32) -> Self {
+        match named {
+            true => Key::Named(key),
+            false => Key::Any(key),
+        }
+    }
+
     /// A computed key of no known shape.
     pub const fn any() -> Key {
         Key::Any(0)
@@ -1117,1030 +1085,33 @@ impl Key {
     }
 }
 
-/// A write that may reach a builtin prototype ([`Model::native_writes`]):
-/// why, and whether it may install an ACCESSOR. A plain store (`O[k] = v`,
-/// [[Set]], ECMA-262 10.1.9.2 OrdinarySetWithOwnDescriptor) creates or
-/// updates a data property or calls an existing setter; it never installs
-/// an accessor, so it answers no accessor descriptor query. Accessors come
-/// from definitions (`Object.defineProperty`, `__defineGetter__`, accessor
-/// syntax), a prototype change, or code the solver cannot see.
-/// A definition installs exactly what its descriptor says (ECMA-262 6.2.6.5
-/// ToPropertyDescriptor, 10.1.6.3 ValidateAndApplyPropertyDescriptor): a
-/// known getter or setter installed through ⊤ is named here (`getters`,
-/// `setters`) and answers an accessor query with itself; `accessor` is a
-/// write that may install a function the record does not name (⊤).
-/// What the writes stored (ECMA-262 10.1.9.2: a store makes or updates a
-/// data property holding its value): a plain store's value is a program
-/// node (`stored`, the union over the record's stores); a delete stores
-/// nothing (`absent`: the key may now be missing); every other writer
-/// (unknown code, a definition, an accessor, a prototype given) stores a
-/// value the record does not name (`opaque`).
-#[derive(Clone, Debug)]
-pub struct NativeWrite {
-    pub reason: u32,
-    pub accessor: bool,
-    pub getters: Vec<Tok>,
-    pub setters: Vec<Tok>,
-    pub opaque: bool,
-    /// An unrepresented data value may have been stored. A known getter
-    /// makes an ordinary Get opaque without adding a descriptor [[Value]].
-    pub opaque_data: bool,
-    /// The union of this write entry's data values, when a descriptor observes it.
-    pub descriptor_value: Option<NodeId>,
-    pub stored: Vec<NodeId>,
-    /// Some write may expose this key to EnumerateObjectProperties.
-    pub enumerable: bool,
-    /// Values of this entry linked to an enumerable read, owned by that entry.
-    pub enum_values: Option<NodeId>,
-    pub absent: bool,
-    /// Every write of this entry was a named program [[Set]]
-    /// (`native_protocol::note_native_set_write`): none defined, deleted or
-    /// handed the key to unknown code. A [[Set]] that meets an accessor runs
-    /// its setter and keeps the accessor (ECMA-262 10.1.9.2 steps 3-7);
-    /// every other writer may replace it (10.1.6.3, 10.1.10).
-    pub sets_only: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DescriptorPart {
-    Value,
-    Getter,
-    Setter,
-}
-
-/// A lookup that passed a native prototype not defining its key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum NativeMiss {
-    /// A value read into this node.
-    Load(NodeId),
-    /// An accessor descriptor query (the getter, or the setter if true)
-    /// answered into this node.
-    Lookup(NodeId, bool),
-    ShapedLookup(NodeId, bool, KeyShapeId),
-    OwnField(NodeId, Key, DescriptorPart),
-    Enumerable(NodeId),
-    /// A method call with this receiver.
-    Call(Tok, CallId),
-    /// A program-owned global (`builtins::global_user_key`) read into the
-    /// first node; the second is the global's field.
-    Global(NodeId, NodeId),
-    /// A method call on a primitive receiver of these kinds.
-    PrimCall(u16, CallId),
-    /// `new Name(...)` of a declared global constructor.
-    New(CallId),
-    /// A store of this node at this site that met a declared getter-only
-    /// accessor (`builtins::getter_only`) and wrote nothing: once the key
-    /// may be written natively (the accessor replaced), it is stored again.
-    Store(NodeId, SiteId),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ChainAct {
-    /// Return the installed accessor function, without invoking its body.
-    Lookup { dst: NodeId, setter: bool },
-    /// Load into the first node. The second is the throw region the access
-    /// runs in (ECMA-262 10.1.8.1 step 7: a getter runs inside the [[Get]]):
-    /// what a getter it runs throws reaches it.
-    Load(NodeId, NodeId),
-    /// A call runs in its call site's region (`CallSite::region`).
-    Call(CallId),
-    /// Store the first node; the second is the access's throw region
-    /// (10.1.9.2 step 7: a setter runs inside the [[Set]]).
-    Store(NodeId, NodeId),
-}
-
-/// HARD escape families (design section 4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Hard {
-    E5DefineProperty,
-    E6SetPrototypeOf,
-    E7Delete,
-    E8Freeze,
-    /// `Object.seal` (SetIntegrityLevel sealed, 7.3.15).
-    E8Seal,
-    /// `Object.preventExtensions` / `Reflect.preventExtensions`
-    /// ([[PreventExtensions]] alone).
-    E8PreventExtensions,
-    E9Proxy,
-    E10ObjectCreate,
-    E11ReflectConstruct,
-    E15With,
-    E21NativeParent,
-    B1Exposed,
-    B2BufferResize,
-    B3Transfer,
-    B4Resizable,
-}
-
-impl Hard {
-    pub fn code(self) -> &'static str {
-        match self {
-            Hard::E5DefineProperty => "E5",
-            Hard::E6SetPrototypeOf => "E6",
-            Hard::E7Delete => "E7",
-            Hard::E8Freeze | Hard::E8Seal | Hard::E8PreventExtensions => "E8",
-            Hard::E9Proxy => "E9",
-            Hard::E10ObjectCreate => "E10",
-            Hard::E11ReflectConstruct => "E11",
-            Hard::E15With => "E15",
-            Hard::E21NativeParent => "E21",
-            Hard::B1Exposed => "B1",
-            Hard::B2BufferResize => "B2",
-            Hard::B3Transfer => "B3",
-            Hard::B4Resizable => "B4",
-        }
-    }
-}
-
-/// What a builtin protocol touch reads on the touched value: the keys it
-/// looks up (getters included) and calls with the value as `this`, and the
-/// values it reads. The site that issues the touch knows its protocol (the
-/// operator, the syntax or the runtime helper); ECMA-262 fixes each key set.
-/// Where the runtime's formatter shows a value (perry-runtime
-/// builtins/formatting.rs): its nesting `depth` (a console argument is 0)
-/// and the inspect depth `limit` in effect (`INSPECT_DEPTH_LIMIT`, default
-/// 2; `%o` 4, `console.dir(x, opts)` the options' depth). An ordinary object
-/// past the limit prints as `[Object]` with no read and no hook lookup;
-/// nothing is read past `INSPECT_HARD_CAP` (rule R2, `Model::implicit`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct InspectAt {
-    pub depth: u8,
-    pub limit: u8,
-}
-
-/// formatting.rs:592 / :1502 / :1169: `depth > 10` prints `[...]`.
-pub const INSPECT_HARD_CAP: u8 = 10;
-/// formatting.rs:226: Node's `util.inspect` default depth.
-pub const INSPECT_DEFAULT_LIMIT: u8 = 2;
-/// util_format.rs:415: `%o` formats with depth 4.
-pub const INSPECT_PCT_O_LIMIT: u8 = 4;
-
-impl InspectAt {
-    /// A console argument under the default limit.
-    pub const DEFAULT_ARG: InspectAt = InspectAt {
-        depth: 0,
-        limit: INSPECT_DEFAULT_LIMIT,
-    };
-
-    /// A console argument under `limit` (capped: a limit past the hard cap
-    /// reads what the cap allows).
-    pub const fn arg(limit: u8) -> InspectAt {
-        InspectAt {
-            depth: 0,
-            limit: if limit > INSPECT_HARD_CAP {
-                INSPECT_HARD_CAP
-            } else {
-                limit
-            },
-        }
-    }
-
-    /// The members of a value shown here.
-    pub fn member(self) -> InspectAt {
-        InspectAt {
-            depth: self.depth + 1,
-            limit: self.limit,
-        }
-    }
-
-    /// A function's own properties (formatting.rs:338 `format_jsvalue(v, 1)`).
-    pub fn fn_member(self) -> InspectAt {
-        InspectAt {
-            depth: 1,
-            limit: self.limit,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Protocol {
-    /// ToPrimitive (ECMA-262 7.1.1), and through it ToString, ToNumber,
-    /// ToNumeric and ToPropertyKey: `@@toPrimitive`, else
-    /// OrdinaryToPrimitive's `valueOf` and `toString`. What they return is a
-    /// primitive or is discarded: nothing runs on it.
-    ToPrimitive,
-    /// GetIterator (7.4.3): `@@iterator`; it returns an iterator.
-    Iterate,
-    /// IteratorNext / IteratorClose: `next`, `return`, `throw`; they return
-    /// iterator results.
-    IterNext,
-    /// IteratorComplete / IteratorValue: reads `done` and `value`, calls
-    /// nothing.
-    IterResult,
-    /// Async iteration of a value (the async twin of `Iterate`; undici's
-    /// `ReadableStreamFrom`, what a `Response` body that is no stream,
-    /// buffer, Blob, FormData or URLSearchParams runs):
-    /// `@@asyncIterator`; it returns an async iterator.
-    AsyncIterate,
-    /// The async iterator's `next()` and `return()`; what each returns is
-    /// awaited (its `then` called with the runtime's resolvers, a promise's
-    /// settled value adopted, `builtins::adopt`) and the settled value is
-    /// an iterator result of byte chunks.
-    AsyncIterNext,
-    /// An awaited async iterator result: reads `done` and `value`; each is
-    /// a byte chunk `Buffer.from` reads (`BufferFrom`).
-    AsyncIterResult,
-    /// Node's `Buffer.from(object)` (lib/buffer.js `from` / `fromObject` /
-    /// `fromArrayLike`): `valueOf()` (what it returns is read the same way)
-    /// and `@@toPrimitive("string")` with the value as `this`; `length`,
-    /// `buffer`, `type`, `data` and the elements are read, each element
-    /// ToNumber'd (here: every own value ToPrimitive'd, a superset).
-    BufferFrom,
-    /// SerializeJSONProperty (25.5.2.2): step 2 looks up `toJSON` and calls
-    /// it; what it returns replaces the value and is serialized by the steps
-    /// after it (`JsonValue`). The value itself is, once the lookup may give
-    /// a value that is not callable (rule JSON-TOJSON, `Cons::JsonOwn`).
-    Json,
-    /// SerializeJSONProperty from step 3 on, of a value that is not asked for
-    /// `toJSON` (again): its own values are read, each serialized in turn as
-    /// a property of its own (`Json`).
-    JsonValue,
-    /// InstanceofOperator (13.10.2): `@@hasInstance`. OrdinaryHasInstance
-    /// reads `prototype`, which no program can make an accessor of a
-    /// function (it is non-configurable).
-    HasInstance,
-    /// [[OwnPropertyKeys]] and for-in enumeration: no lookup on an ordinary
-    /// object (a Proxy is ⊤).
-    OwnKeys,
-    /// The runtime's value formatter on an argument a format specifier may
-    /// consume (`console.*`, perry-runtime builtins/formatting.rs and
-    /// formatting/util_format.rs): the `[util.inspect.custom]` hook (a
-    /// class's under `INSPECT_CUSTOM_METHOD`; an object's symbol-keyed one
-    /// is a computed store, which every named key sees), ToPrimitive for
-    /// `%s`/`%d`/`%i`/`%f`, and `%j`'s JSON.stringify of the argument
-    /// (`Json` on the argument, whose own reads serialize its values).
-    /// Every value it shows (own properties, elements, entries) is
-    /// formatted as `InspectShown`; what a hook or
-    /// `toJSON` returns is formatted in turn. Getters run only under
-    /// `console.dir(x, {getters})`; the reads here run them always.
-    Inspect(InspectAt),
-    /// The runtime's value formatter on a value it shows (`format_jsvalue`,
-    /// perry-runtime builtins/formatting.rs; Node lib/internal/util/
-    /// inspect.js `formatValue`): the `[util.inspect.custom]` hook only;
-    /// no ToPrimitive, `toString` or `toJSON` runs on a shown value (the
-    /// coercions belong to the format specifiers, which consume only
-    /// arguments). Every value it shows and what a hook returns is
-    /// formatted the same way.
-    InspectShown(InspectAt),
-    /// The formatter showing a Proxy's TARGET (`format_proxy_value`; Node
-    /// `formatValue` after `getProxyDetails`): its own values, each
-    /// `InspectShown`. No hook is looked up on it here: the Proxy's
-    /// `[util.inspect.custom]` is read off the target and called with
-    /// `this` = the Proxy (`Model::proxy_inspect_shown`).
-    InspectTarget(InspectAt),
-    /// Node's `util.inspect(v, { depth: -1 })`, what an argument-type
-    /// error's message runs on an object without a named constructor
-    /// (lib/internal/errors.js `determineSpecificType`; node 26
-    /// lib/internal/util/inspect.js `formatValue` / `formatRaw`): the
-    /// `[util.inspect.custom]` hook (what it returns is formatted the same
-    /// way), `@@toStringTag`, and for the types it prints before the depth
-    /// check an Error's `stack` / `message` / `name` / `errors` / `cause`,
-    /// a typed array's `length`, an ArrayBuffer's `byteLength`, a URL's
-    /// `href`. Each value read is
-    /// formatted the same way and ToString'd. No other key is read: own
-    /// values are not shown at depth -1. To name the value it runs
-    /// `v instanceof C` for the `constructor` data values on its chain
-    /// (`getConstructorName`; `instance_of_reads`) and prints their `name`
-    /// (`determineSpecificType`: `'name' in value.constructor`, then its
-    /// [[Get]] and ToString).
-    ShallowInspect,
-    /// StructuredSerialize (HTML 2.7.3), what `structuredClone` runs: a
-    /// [[Get]] of every own value (own getters run), each serialized in
-    /// turn; it calls nothing else (a function or a Proxy throws).
-    Clone,
-    /// R-BYTES-OPERAND: the data operand of `fs.writeFileSync` /
-    /// `fs.appendFileSync`. The runtime (fs/stream/write_file_input.rs
-    /// `write_file_sync_result`; node `validateStringAfterArrayBufferView`,
-    /// then `binding.writeBuffer`) takes a String or an ArrayBufferView and
-    /// copies its bytes natively: on a typed array, Buffer or DataView
-    /// (`TmplKind::BObj`) it runs no [[Get]] (an integer-indexed exotic
-    /// object has no index accessors, 10.4.5, and no named accessor is
-    /// read), calls nothing, and never writes, detaches, transfers or
-    /// wraps the buffer, so the buffer is not observed. It reads
-    /// `byteLength` (node's [[Get]] of `data.byteLength`: an accessor there
-    /// runs) and the elements (a DataView: none). Every other value (⊤, a marker, a
-    /// Proxy, a subclass instance, any other object or function) is
-    /// touched exactly as `Any`: the TypeError path may format it.
-    BytesOperand,
-    /// A runtime helper that reflects over the value or mixes protocols
-    /// (a builtin method's argument, a typed-array source, a native
-    /// parent constructor's argument): runtime code, which looks up by name
-    /// only the keys some runtime protocol names (`runtime_keys`: the
-    /// runtime spells every name it looks up, 11-24 decision), and a
-    /// function handed to it may be called back with anything.
-    Any,
-    /// The value is handed to PROGRAM code the model does not run at this
-    /// touch (the receiver of an accessor found on an unknown holder): that
-    /// code may look up and call any key on it, and a function may be
-    /// called back with anything. Where the model runs the code it is
-    /// handed to, the touch is `Any`: a `Reflect.get` receiver (the getters
-    /// and the Proxy get trap run with it as `this`/Receiver:
-    /// `Cons::SuperFrom`), a `JSON.stringify` replacer or space (the runtime
-    /// calls the replacer, which the touch itself models: a function is
-    /// called back with anything, `json_replacer_calls`; a replacer list is
-    /// read, its items ToString-ed).
-    Callback,
-}
-
-impl Model {
-    /// R-BYTES-OPERAND: the protocol a `BytesOperand` touch runs on token
-    /// `t`: itself on a typed array, Buffer or DataView the program made
-    /// (`TmplKind::BObj`), `Any` on every other value (the sabotage keeps
-    /// it on every value).
-    pub fn bytes_operand_on(&self, t: Tok, proto: Protocol) -> Protocol {
-        if proto != Protocol::BytesOperand || self.bytes_operand_sabotage {
-            return proto;
-        }
-        match self.toks[t as usize] {
-            TokKind::Obj(tm, _)
-                if t != TOP
-                    && !self.is_marker(t)
-                    && matches!(
-                        self.tmpls[tm as usize].kind,
-                        TmplKind::BObj {
-                            what: "TypedArray" | "Buffer" | "DataView",
-                            ..
-                        }
-                    ) =>
-            {
-                proto
-            }
-            _ => Protocol::Any,
-        }
-    }
-}
-
-impl Protocol {
-    pub const ALL: [Protocol; 20] = [
-        Protocol::ToPrimitive,
-        Protocol::Iterate,
-        Protocol::IterNext,
-        Protocol::IterResult,
-        Protocol::AsyncIterate,
-        Protocol::AsyncIterNext,
-        Protocol::AsyncIterResult,
-        Protocol::BufferFrom,
-        Protocol::Json,
-        Protocol::JsonValue,
-        Protocol::HasInstance,
-        Protocol::OwnKeys,
-        Protocol::Inspect(InspectAt::DEFAULT_ARG),
-        Protocol::InspectShown(InspectAt::DEFAULT_ARG),
-        Protocol::InspectTarget(InspectAt::DEFAULT_ARG),
-        Protocol::ShallowInspect,
-        Protocol::Clone,
-        Protocol::BytesOperand,
-        Protocol::Any,
-        Protocol::Callback,
-    ];
-
-    /// Every key a protocol the runtime runs on a value looks up and calls,
-    /// or reads and runs a protocol on, on its chain (`keys` and `reads` of
-    /// every protocol; `Any` names none of its own). `instance_of_reads`
-    /// values only meet InstanceofOperator (ECMA-262 13.10.2), which reads
-    /// their `@@hasInstance` and `prototype` and hands them to no code.
-    pub fn runtime_keys() -> Vec<&'static str> {
-        let mut out: Vec<&'static str> = Vec::new();
-        for p in Protocol::ALL {
-            let keys = p.keys().unwrap_or(&[]);
-            for &k in keys.iter().chain(p.reads()) {
-                if !out.contains(&k) {
-                    out.push(k);
-                }
-            }
-        }
-        out
-    }
-
-    /// The keys looked up and called; `None`: any key.
-    pub fn keys(self) -> Option<&'static [&'static str]> {
-        Some(match self {
-            Protocol::ToPrimitive => &[WK_TO_PRIMITIVE, "valueOf", "toString"],
-            Protocol::Iterate => &[crate::builtins::WK_ITERATOR],
-            Protocol::IterNext => &["next", "return", "throw"],
-            Protocol::AsyncIterate => &[crate::builtins::WK_ASYNC_ITERATOR],
-            Protocol::AsyncIterNext => &["next", "return"],
-            Protocol::BufferFrom => &["valueOf", WK_TO_PRIMITIVE],
-            Protocol::Json => &["toJSON"],
-            Protocol::HasInstance => &[WK_HAS_INSTANCE],
-            Protocol::Inspect(_) => &[
-                INSPECT_CUSTOM_METHOD,
-                WK_TO_PRIMITIVE,
-                "valueOf",
-                "toString",
-                "toJSON",
-            ],
-            Protocol::ShallowInspect | Protocol::InspectShown(_) => &[INSPECT_CUSTOM_METHOD],
-            Protocol::IterResult
-            | Protocol::AsyncIterResult
-            | Protocol::OwnKeys
-            | Protocol::InspectTarget(_)
-            | Protocol::Clone
-            | Protocol::JsonValue
-            | Protocol::BytesOperand => &[],
-            Protocol::Any | Protocol::Callback => return None,
-        })
-    }
-
-    /// The keys whose values are read (and touched again for JSON).
-    pub fn reads(self) -> &'static [&'static str] {
-        match self {
-            Protocol::IterResult | Protocol::AsyncIterResult => &["done", "value"],
-            Protocol::ShallowInspect => &[
-                WK_TO_STRING_TAG,
-                "stack",
-                "message",
-                "name",
-                "errors",
-                "cause",
-                "byteLength",
-                "href",
-            ],
-            _ => &[],
-        }
-    }
-
-    /// The keys whose values on the touched value's chain the touch runs
-    /// InstanceofOperator on, the touched value on the left (a user
-    /// `@@hasInstance` gets it as its argument). Node's `getConstructorName`
-    /// (lib/internal/util/inspect.js) does so for each own data
-    /// `constructor` of the value and its prototypes that is a named
-    /// function, until one holds; the read here is the `[[Get]]`'s values
-    /// on the whole chain, a superset.
-    pub fn instance_of_reads(self) -> &'static [&'static str] {
-        match self {
-            Protocol::ShallowInspect => &["constructor"],
-            _ => &[],
-        }
-    }
-
-    /// The protocols run on each value the touch reads (`reads`, or every
-    /// own value under `reads_all`).
-    pub fn read_touches(self) -> &'static [Protocol] {
-        match self {
-            Protocol::Json | Protocol::JsonValue => &[Protocol::Json],
-            Protocol::Inspect(_) => &[Protocol::InspectShown(InspectAt::DEFAULT_ARG)],
-            Protocol::InspectShown(_) | Protocol::InspectTarget(_) => {
-                &[Protocol::InspectShown(InspectAt::DEFAULT_ARG)]
-            }
-            Protocol::Clone => &[Protocol::Clone],
-            Protocol::AsyncIterResult => &[Protocol::BufferFrom],
-            Protocol::BufferFrom => &[Protocol::ToPrimitive],
-            Protocol::ShallowInspect => &[Protocol::ShallowInspect, Protocol::ToPrimitive],
-            _ => &[],
-        }
-    }
-
-    /// Every value read off the object is touched again by the same
-    /// protocol (JSON serializes it, the formatter shows it).
-    pub fn reads_all(self) -> bool {
-        matches!(
-            self,
-            Protocol::Json
-                | Protocol::JsonValue
-                | Protocol::Inspect(_)
-                | Protocol::InspectShown(_)
-                | Protocol::InspectTarget(_)
-                | Protocol::Clone
-                | Protocol::BufferFrom
-        )
-    }
-
-    /// The use bit of a touch by this protocol (`MARK_TOUCH*`).
-    pub fn touch_bit(self) -> u8 {
-        match self {
-            Protocol::ToPrimitive => MARK_TOUCH_PRIMITIVE,
-            Protocol::Iterate => MARK_TOUCH_ITERATE,
-            Protocol::IterNext => MARK_TOUCH_ITER_NEXT,
-            Protocol::IterResult => MARK_TOUCH_ITER_RESULT,
-            Protocol::HasInstance => MARK_TOUCH_HAS_INSTANCE,
-            Protocol::Json
-            | Protocol::JsonValue
-            | Protocol::Inspect(_)
-            | Protocol::InspectShown(_)
-            | Protocol::InspectTarget(_)
-            | Protocol::ShallowInspect
-            | Protocol::Clone
-            | Protocol::OwnKeys
-            | Protocol::AsyncIterate
-            | Protocol::AsyncIterNext
-            | Protocol::AsyncIterResult
-            | Protocol::BufferFrom
-            | Protocol::BytesOperand
-            | Protocol::Any
-            | Protocol::Callback => MARK_TOUCH,
-        }
-    }
-
-    /// The protocols the touch bits of `uses` name, each once.
-    pub fn of_touches(uses: u8) -> impl Iterator<Item = Protocol> {
-        [
-            Protocol::Any,
-            Protocol::ToPrimitive,
-            Protocol::Iterate,
-            Protocol::IterNext,
-            Protocol::IterResult,
-            Protocol::HasInstance,
-        ]
-        .into_iter()
-        .filter(move |p| uses & p.touch_bit() != 0)
-    }
-
-    /// The protocol run on what the called methods return.
-    pub fn of_result(self) -> Option<Protocol> {
-        match self {
-            Protocol::Iterate => Some(Protocol::IterNext),
-            Protocol::IterNext => Some(Protocol::IterResult),
-            Protocol::AsyncIterate => Some(Protocol::AsyncIterNext),
-            Protocol::AsyncIterNext => Some(Protocol::AsyncIterResult),
-            Protocol::BufferFrom => Some(Protocol::BufferFrom),
-            // What `toJSON` returns replaces the value (step 2.b): it is not
-            // asked for `toJSON` again.
-            Protocol::Json => Some(Protocol::JsonValue),
-            Protocol::Inspect(at) => Some(Protocol::Inspect(at)),
-            Protocol::InspectShown(at) => Some(Protocol::InspectShown(at)),
-            Protocol::ShallowInspect => Some(Protocol::ShallowInspect),
-            Protocol::Any => Some(Protocol::Any),
-            Protocol::Callback => Some(Protocol::Callback),
-            Protocol::ToPrimitive
-            | Protocol::IterResult
-            | Protocol::AsyncIterResult
-            | Protocol::HasInstance
-            | Protocol::OwnKeys
-            | Protocol::InspectTarget(_)
-            | Protocol::Clone
-            | Protocol::JsonValue
-            | Protocol::BytesOperand => None,
-        }
-    }
-
-    /// What the called methods return is awaited before `of_result` runs
-    /// on it (`builtins::adopt`).
-    pub fn awaits_result(self) -> bool {
-        matches!(self, Protocol::AsyncIterNext)
-    }
-
-    /// Where an inspection protocol shows the value (`None`: another protocol).
-    pub fn inspect_at(self) -> Option<InspectAt> {
-        match self {
-            Protocol::Inspect(at) | Protocol::InspectShown(at) | Protocol::InspectTarget(at) => {
-                Some(at)
-            }
-            _ => None,
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Protocol::ToPrimitive => "toprimitive",
-            Protocol::Iterate => "iterate",
-            Protocol::IterNext => "iternext",
-            Protocol::IterResult => "iterresult",
-            Protocol::AsyncIterate => "asynciterate",
-            Protocol::AsyncIterNext => "asynciternext",
-            Protocol::AsyncIterResult => "asynciterresult",
-            Protocol::BufferFrom => "bufferfrom",
-            Protocol::Json => "json",
-            Protocol::JsonValue => "jsonvalue",
-            Protocol::HasInstance => "hasinstance",
-            Protocol::OwnKeys => "ownkeys",
-            Protocol::Inspect(_) => "inspect",
-            Protocol::InspectShown(_) => "inspectshown",
-            Protocol::InspectTarget(_) => "inspecttarget",
-            Protocol::ShallowInspect => "shallowinspect",
-            Protocol::Clone => "clone",
-            Protocol::BytesOperand => "bytesoperand",
-            Protocol::Any => "any",
-            Protocol::Callback => "callback",
-        }
-    }
-}
-
-/// ToPropertyDescriptor (ECMA-262 6.2.6.5) reads each of these keys of the
-/// descriptor with [[Get]], in this order: a getter on any of them runs,
-/// with `this` = the descriptor, whichever keys the definition then uses.
-pub const DESCRIPTOR_KEYS: [&str; 6] = [
-    "enumerable",
-    "configurable",
-    "value",
-    "writable",
-    "get",
-    "set",
-];
-
-/// `Symbol.toPrimitive` / `Symbol.hasInstance` as HIR folds them
-/// (`Gen::read_key`).
-pub const WK_TO_PRIMITIVE: &str = "@@__perry_wk_toPrimitive";
-pub const WK_HAS_INSTANCE: &str = "@@__perry_wk_hasInstance";
-pub const WK_TO_STRING_TAG: &str = "@@__perry_wk_toStringTag";
-/// The ordered lookups of ToPrimitive followed by Object.prototype.toString.
-/// ObjTagProbe uses each position to interpret its result.
-/// Rule R-KEY-OBJECT: the bit of an `ObjTagProbe` position that says the
-/// probe is ToPropertyKey's (`Model::key_objects`).
-pub(crate) const OBJKEY_PROBE: u8 = 0x10;
-pub(crate) const OBJECT_TAG_KEYS: [&str; 4] =
-    [WK_TO_PRIMITIVE, "toString", "valueOf", WK_TO_STRING_TAG];
-/// A class's `[util.inspect.custom]()` as HIR names it (perry-hir
-/// lower_decl/class_members.rs); the formatter calls it by that name
-/// (`class_method_slot_target`, perry-runtime builtins/formatting.rs).
-pub const INSPECT_CUSTOM_METHOD: &str = "__perry_inspect_custom__";
-
+#[path = "model_records.rs"]
+mod records;
+pub use records::{
+    AnyWriters, ChainAct, DESCRIPTOR_KEYS, DescriptorPart, FieldWriters, Hard,
+    INSPECT_CUSTOM_METHOD, INSPECT_DEFAULT_LIMIT, INSPECT_HARD_CAP, INSPECT_PCT_O_LIMIT, InspectAt,
+    LitSpread, LoadRelay, LoadRelayFire, LoadRelayUse, NativeMiss, NativeWrite, Node, ObjKeyMemo,
+    Protocol, StoreName, StoreRelay, StoreSite, WK_HAS_INSTANCE, WK_TO_PRIMITIVE, WK_TO_STRING_TAG,
+    WorkProfile,
+};
+pub(crate) use records::{OBJECT_TAG_KEYS, OBJKEY_PROBE};
 mod cons;
-/// Work waiting for a marker to stand for a value of its own.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum GuardWake {
-    Edge(NodeId, NodeId),
-    Rule(NodeId, Cons),
-}
-
 mod filed;
+mod id_set;
+mod labels;
 mod node_constraints;
 mod node_vec;
+pub mod once;
 mod succ_list;
 pub use cons::*;
 pub use filed::Filed;
+pub use labels::Labels;
 pub(crate) use node_constraints::GuardSeen;
 pub use node_constraints::NodeConstraints;
 pub use node_vec::NodeVec;
 pub use succ_list::SuccList;
 pub mod range;
 pub use range::{Iv, RangeOp, Rg};
-
-/// DECISIONS 118: (function, parameter, into its reach, via, key).
-pub type StoreFlowKey = (FnIdx, u32, bool, Option<Atom>, Key);
-
-/// DECISIONS 118: one stored key of a contract function's parameter.
-#[derive(Clone, Debug, Default)]
-pub struct StoreFlow {
-    pub from: Vec<u32>,
-    /// DECISIONS 136: what parameter `j`'s argument holds under `via`
-    /// (its keyed reach), or reaches (`None`), stored here.
-    pub from_reach: Vec<(u32, Option<Atom>)>,
-    pub top: bool,
-    pub prim: u16,
-    /// DECISIONS 176: this unit's values stored here (its own instances,
-    /// other units' stand-ins), handed to the caller's unit as a result is
-    /// (`Gen::publish_result`); `vals_top` once no contract describes them.
-    pub vals: Option<NodeId>,
-    pub vals_top: bool,
-}
-
-#[derive(Default, Clone, Debug)]
-pub struct Node {
-    #[cfg(test)]
-    pub(crate) packet_owner: Option<crate::summary::packet::Identity>,
-    #[cfg(test)]
-    pub(crate) packet_interface: Option<(
-        crate::summary::packet::Identity,
-        crate::summary::packet::Binding,
-    )>,
-    #[cfg(test)]
-    pub(crate) intrinsic_top: Option<String>,
-    #[cfg(test)]
-    pub(crate) field_origin: Option<crate::summary::packet::FieldOrigin>,
-    #[cfg(test)]
-    pub(crate) lexical_cell: Option<crate::summary::packet::Cell>,
-    pub pts: Pts,
-    pub prim: u16,
-    pub delta: crate::delta::Pending,
-    pub dprim: u16,
-    /// The string constants the node may hold (`StrSet`): `STRS_NONE`
-    /// without a string, `STRS_TOP` or `STRS_ALL` for any string, else an interned set of
-    /// at most `STRS_K` atoms (`Model::str_sets`). Nonzero exactly when
-    /// `prim` has `prim::STR`. It only grows. `STRS_RUN` marks a set that
-    /// may hold a String a rule made.
-    pub strs: StrSet,
-    /// The strings last delivered along every out-edge (a pop whose
-    /// delivery carried STR, `solve_fixpoint`): each successor holds them,
-    /// so a later pop sends only the atoms gained since (`Model::strs_delta`).
-    pub strs_sent: StrSet,
-    /// `Model::strs_epoch` of the pop that delivered `strs_sent`.
-    pub strs_sent_at: u32,
-    /// `Model::strs_epoch` when the node's strings went from any string to
-    /// a finite set (a reflective one, `strs_join`), dropping the atoms it
-    /// held before; 0 when they never did. A finite node's atoms hold every
-    /// set it joined since then (`Model::join_strs_delta`).
-    pub strs_restart: u32,
-    /// Rule SYM-ID (DECISIONS 243 (6)): the identities of the Symbols the
-    /// node may hold (`StrSet` of symbol key atoms: `@@__perry_wk_<name>`,
-    /// `@@__perry_sf_<s>`, `@@__perry_sy_<site>`): `STRS_NONE` without a
-    /// Symbol, `STRS_TOP` for a Symbol of unknown identity. Nonzero exactly
-    /// when `prim` has `prim::SYMBOL`. It only grows.
-    pub syms: StrSet,
-    pub succ: SuccList,
-    pub cons: NodeConstraints,
-    /// Successor set, once the list is long (exact edge dedup for hubs: a
-    /// function's return node can be offered the same edge millions of
-    /// times).
-    pub succ_set: Option<std::rc::Rc<crate::pts::FxHashSet<NodeId>>>,
-    /// An observation node: a parameter-derived node of a summarized
-    /// function's shared body. It holds the union over every call for the
-    /// read sites; only read rules apply to it, it never feeds a node that
-    /// is not an observation node, and its effects are skipped.
-    pub obs: bool,
-    /// The run this node belongs to (DECISIONS 44 (b)): an instance + 1, or
-    /// `FN_RUN | f` for a function with one body for every call (another
-    /// unit's function); 0: none. Its fresh slots, the field nodes of its
-    /// argument markers' families, the temporaries of its calls. What it
-    /// holds is one run's.
-    pub frame: u32,
-    /// No value leaves the node (no successor, its rules only use what it
-    /// holds): a value entering it reaches no run (DECISIONS 44 (b)).
-    pub sink: bool,
-    /// The integer interval of the Numbers it holds (`range::Iv`).
-    pub range: range::Iv,
-    /// Growths of `range` so far (widening, `range::WIDEN_STEPS`).
-    pub rsteps: u8,
-    /// The code interval of the Strings it holds (`range::CHAR_ANY`: each
-    /// is `""` or one code unit); ⊤ says nothing.
-    pub crange: range::Iv,
-    /// Growths of `crange` so far.
-    pub csteps: u8,
-    /// The node's one-bit fields (`node_flags!` below): read and written
-    /// through their accessors.
-    flags: u32,
-}
-
-// The node record stays at 168 bytes (it is the solve's largest array).
-#[cfg(all(not(test), target_pointer_width = "64"))]
-const _: () = assert!(std::mem::size_of::<Node>() == 168);
-
-/// One-bit fields of a node, stored as bits of `Node::flags`: `f()` reads
-/// one, `set_f(v)` writes it.
-macro_rules! node_flags {
-    ($($(#[$doc:meta])* $bit:literal $get:ident $set:ident;)*) => {
-        impl Node {
-            $(
-                $(#[$doc])*
-                #[inline]
-                pub fn $get(&self) -> bool {
-                    self.flags & (1 << $bit) != 0
-                }
-                #[inline]
-                pub fn $set(&mut self, v: bool) {
-                    if v {
-                        self.flags |= 1 << $bit;
-                    } else {
-                        self.flags &= !(1 << $bit);
-                    }
-                }
-            )*
-        }
-    };
-}
-
-node_flags! {
-    /// Refuted own-test evidence, outside the value lattice. Only
-    /// OwnTest(Refuted) propagates it; value-copy edges do not.
-    0 own_refuted set_own_refuted;
-    /// `strs` grew since the node was last popped.
-    1 dstrs set_dstrs;
-    /// `syms` grew since the node was last popped.
-    2 dsyms set_dsyms;
-    3 in_wl set_in_wl;
-    /// A field node of a marker (its any-key, keyed and all-fields
-    /// nodes): it holds the marker's reach markers as themselves.
-    4 of_marker set_of_marker;
-    /// NATIVE-SITE (widened): a node a builtin model made past the work
-    /// bound, shared by every run of the model at its call
-    /// (`Model::native_site`): it is of no run (`Model::set_native_frame`).
-    5 native_shared set_native_shared;
-    /// R-CONST-SRC: a constant source node (`Model::tok_src`,
-    /// `Model::prim_src`). It holds its one value and takes no in-edge;
-    /// the checked builds assert that. A call other callers join takes
-    /// its own node in its place (`Model::own_call_operands`).
-    6 const_src set_const_src;
-    /// ENUM3: a field node whose key a store or a definition made an
-    /// enumerable property of its object (`Model::field`); one only a read
-    /// made (`Model::field_r`) is none until a write comes (ECMA-262
-    /// 10.1.8.1 OrdinaryGet makes no property; 10.1.11 OrdinaryOwnPropertyKeys
-    /// lists the properties there are). Not a class body's method, getter or
-    /// setter, nor a class's `prototype` or `constructor` (15.7.14
-    /// ClassDefinitionEvaluation, 10.2.8 MakeMethod with enumerable false).
-    7 enum_key set_enum_key;
-    /// DEADFN15: a rest array arriving here may be reached by another
-    /// activation of its function (`Model::rest_front_watch`).
-    8 front_watch set_front_watch;
-    /// The interval grew since the node was last delivered.
-    9 drange set_drange;
-    /// The result node of a `Cons::Range` rule: its interval is the rule's.
-    10 ruled set_ruled;
-    /// The result node of a code-interval rule (`RangeOp::SClip`).
-    11 cruled set_cruled;
-    /// The node is an int consumer's operand: an element key, a bitwise
-    /// operand (`demand`).
-    12 int_use set_int_use;
-    /// −0 tolerance (`zero_sign`): every use of the node's value is one the
-    /// solve sees (an expression the generator classified, a copy, a rule, a
-    /// field or element slot, a function's result). A node without it is
-    /// used by code the solve does not see, so the sign of a zero it holds
-    /// counts as observed.
-    13 zs_known set_zs_known;
-    /// −0 tolerance: a use observes the sign of a zero the node holds (a
-    /// division, `Object.is`, a native argument, any unclassified use).
-    14 zs_use set_zs_use;
-    /// −0 tolerance: one of its values can reach a use that observes the
-    /// sign of a zero (`zero_sign::solve`).
-    15 zsign set_zsign;
-    /// −0 tolerance: the node keeps its integer interval although it may
-    /// hold `-0`, which no use observes (`zero_sign::solve`).
-    16 zs_tol set_zs_tol;
-    /// Rule INT-OR-NAN (ECMA-262 7.1.4 ToNumber): some Number it holds may
-    /// be other than NaN, an infinity, `-0` or an integer in
-    /// `[-2^53, 2^53]`. Beside `range`: a node whose interval is top because
-    /// it may hold NaN (`++` of a function) keeps the fact that it holds no
-    /// fraction. Grows like `range`: a value copy carries it (`Rg::frac`),
-    /// any other Number arrival sets it, a rule's result takes it from the
-    /// rule only.
-    17 frac set_frac;
-    /// One of its values can reach an int consumer (`demand::solve`).
-    18 int_demand set_int_demand;
-    /// A delivery left out a marker that reads as ⊤ here (DECISIONS 42):
-    /// this node no longer holds every value of its sources, so it never
-    /// takes a source's set by sharing (`copy_to`, `try_copy_delivery`).
-    19 dropped set_dropped;
-    /// A parameter node (an instance's, a function's): it holds its
-    /// argument marker in place of the markers that arrive (DECISIONS 44).
-    20 param set_param;
-    /// A parameter slot only the instance's calls write: its argument
-    /// marker is the caller's argument at each call's result
-    /// (DECISIONS 44 (b)).
-    21 rel set_rel;
-    /// The result node of a run: what it returns of no parameter of the
-    /// run leaves through it as one marker (MRK, `Model::crosses`).
-    22 result set_result;
-    /// Rule R-GATE-RANGE: a gate relay (DEADARM `live-read`, R2
-    /// `guard-read`, `gen_expr/regions.rs`). Once its gate opens it holds
-    /// its one source's values unchanged, so it holds its source's interval:
-    /// a delivery grows it like a rule result (`solve::grow_rule_range`), with
-    /// no widening of its own. The source widens where a cycle needs it.
-    23 relay set_relay;
-    /// Rule R-THIS-CALLABLE: a method node whose `this` half runs
-    /// (`Cons::ThisTo`): `Model::this_callable` lists the functions it holds.
-    24 this_callee set_this_callee;
-}
-
-/// A store site: where, and whether it is a construction-phase writer for
-/// instances of a class whose constructor chain contains it.
-#[derive(Clone, Debug)]
-pub struct StoreSite {
-    pub module: u32,
-    /// Rule 3 (`gen::proto_first`): `C.prototype.K = lit` in a static
-    /// block of class `C` (the template) that runs before any instance of
-    /// `C` or of a subclass can exist.
-    pub proto_first: Option<TmplId>,
-    pub func: FnIdx,
-    pub desc: String,
-    /// `this.f = v` in the constructor of this template, before `this`
-    /// leaks (construction phase).
-    pub ctor_phase_of: Option<TmplId>,
-    /// A literal birth initializer (construction by definition).
-    pub birth: bool,
-    /// `this.f = v` in this function's body before `this` leaks: a
-    /// construction-phase writer for `new f()` instances.
-    pub ctor_fn: Option<FnIdx>,
-    /// DECISIONS 149b: the object stored into is reached from `func`'s
-    /// receiver by a chain of loads (`rooted.rs`).
-    pub rooted: bool,
-    /// DECISIONS 149d: rooted, and the object is a load (not `this`): it
-    /// holds a reach marker of the receiver.
-    pub deep: bool,
-    /// The evaluated key of an indexed source store. Its solved scalar kind
-    /// distinguishes element effects from arbitrary named-property writes.
-    pub key_value: Option<NodeId>,
-    /// SKINROOT11: a same-key copy `D[k] = S[k]` (or through one
-    /// `const v = S[k]`), `k` a for-in key (a String) of one version: it
-    /// sets D's prototype only under the key `"__proto__"` (B.2.2.1.2), and
-    /// then its value is `S["__proto__"]` (10.1.8.1). Gen lowers that case
-    /// as its own named store `D["__proto__"] = S["__proto__"]` (another
-    /// site); this site's store gives no prototype.
-    pub proto_named: bool,
-    /// An `Object.assign` copy (20.1.2.1): each key is written by
-    /// Set(to, key, v, true), so a source own key `"__proto__"` runs the
-    /// Object.prototype setter; a spread / rest copy defines (13.2.5.5).
-    pub assign: bool,
-    /// An object spread or object rest copy (CopyDataProperties, ECMA-262
-    /// 7.3.25): each key is written by CreateDataPropertyOrThrow, a
-    /// [[DefineOwnProperty]] that calls no setter, the `__proto__` accessor
-    /// included (10.1.6.3): `Model::own_define_site`.
-    pub copy_define: bool,
-    /// DECISIONS 217 (OPT2): the compiled program checks this [[Set]]
-    /// site's key before the write: every site a [[Set]] node with a
-    /// non-literal key makes (`perry_hir::proto_key::checked_set_key`, set in
-    /// `Gen::expr` through `Gen::set_checked`), an `Object.assign` copy, a
-    /// dynamic `Reflect.set`. Without
-    /// `--allow-computed-proto-writes` such a site never stores under
-    /// `"__proto__"` (`Model::store_into`): the program stops first. Every
-    /// other site keeps the Node treatment.
-    pub proto_checked: bool,
-    /// SKINROOT12: on the named store `D["__proto__"] = S["__proto__"]` of
-    /// a same-key copy, the copy's site. That store runs into a receiver
-    /// only when the copy's key may be `"__proto__"` there: when the copy's
-    /// store into that receiver reaches its `__proto__` case
-    /// (`Model::proto_copy_hit`); before that it waits
-    /// (`Model::proto_copy_wait`).
-    pub proto_of: Option<SiteId>,
-    /// RPG1b: where the store runs in its function, when the walk made it
-    /// at a statement of a function body: `Some(true)` inside a loop
-    /// (body, condition or update), `Some(false)` not. `None`: a site no
-    /// body walk ordered (a birth definition, a replay, a parameter
-    /// default, a synthetic store); it is never an ordered writer.
-    pub in_loop: Option<bool>,
-    /// Rule BD-A: the birth store of a constructor's literal-descriptor
-    /// define (`CtorPhase::birth_defines`), with the key's attribute entry
-    /// (`perry_abi::LAYOUT_KEY_*`): it creates the key, runs no setter, and
-    /// a non-enumerable one makes no for-in key.
-    pub define_attrs: Option<u8>,
-}
-
-#[derive(Default, Clone, Debug)]
-pub struct FieldWriters {
-    pub ctor: Vec<SiteId>,
-    /// Post-birth store sites: a set (one probe per store), walked in
-    /// site order (BOUND1 R-WORK).
-    pub post: std::collections::BTreeSet<SiteId>,
-}
-
-/// The computed-key writers of a template (`Model::any_writers`): birth
-/// sites, and post-birth sites with the key each stored under.
-#[derive(Clone, Debug, Default)]
-pub struct AnyWriters {
-    pub ctor: Vec<SiteId>,
-    /// Post-birth (site, key) stores: a set (one probe per store), walked
-    /// in (site, key) order (BOUND1 R-WORK).
-    pub post: std::collections::BTreeSet<(SiteId, Key)>,
-}
-
-/// Where the solve work went (PERRY_FACTS_PROFILE only): by the popped node
-/// it was spent for (or the phase outside the worklist), by rule kind
-/// (inclusive of what the rule triggers), by propagation step, and a growth
-/// line every `WorkProfile::STEP` work.
-#[derive(Default)]
-pub struct WorkProfile {
-    /// The work since `at.1` is charged to node `at.0` (`NO_NODE`: phase `at.2`).
-    pub at: (NodeId, u64, &'static str),
-    pub node: FxHashMap<NodeId, u64>,
-    pub phase: FxHashMap<&'static str, u64>,
-    /// Rule kind: (applications, work, attach replays, attach replay work).
-    pub kind: FxHashMap<&'static str, (u64, u64, u64, u64)>,
-    /// Pop charge (delta x constraints), fast copy deliveries, copy visits and
-    /// checks, `copy_to` extra.
-    pub step: [u64; 4],
-    pub next_curve: u64,
-    /// Per declared native (`builtins::effects`): the runs of its
-    /// declaration and the source call sites they were for.
-    pub natives: FxHashMap<&'static str, (u64, crate::pts::FxHashSet<CallId>)>,
-}
-
-impl WorkProfile {
-    pub const STEP: u64 = 5_000_000;
-}
-
-/// An object literal with spreads: the keys it defines itself, and per
-/// spread site the keys every source so far surely holds (`None`: no source
-/// yet). A key is sure when the literal defines it or one spread copies it
-/// from every source.
-#[derive(Default, Clone, Debug)]
-pub struct LitSpread {
-    pub named: Vec<Atom>,
-    pub sites: Vec<(SiteId, Option<Vec<Atom>>)>,
-}
-
-/// DECISIONS 241: the join's values of one function's own properties
-/// (`Model::fn_joined`).
-#[derive(Default, Clone, Debug)]
-pub struct FnJoined {
-    pub keys: Vec<(Atom, NodeId)>,
-    pub any: Option<NodeId>,
-}
-
-/// NATIVE-RUN (CASCADE3): which model a widened builtin run is, for its
-/// shared nodes (`Model::native_site_key`): the builtin function or
-/// namespace dispatched at the call (`NO_RUN` when the run names none),
-/// and its receiver when that is a runtime object (`Object.prototype`, a
-/// builtin prototype or namespace; `NO_RUN` for any other receiver). Two
-/// models dispatched at one call never share a node: each attaches its
-/// own rules to its own nodes. A runtime object's run shares none with a
-/// program object's: an effect a model decides for one receiver (an exact
-/// key on a runtime object, CASCADE F2) is never applied to the other's
-/// values. Runtime objects are finitely many, so the nodes stay finite.
-pub type NativeRun = (Tok, Tok);
-pub const NO_RUN: Tok = u32::MAX;
-
-/// Rule R-SHARED-RELAY: what a store name has (`Model::store_relays`).
-pub enum StoreRelay {
-    /// Applied once, directly.
-    First,
-    /// Its set holds the unknown value: always direct.
-    Never,
-    /// Node `x` is stored into each object of `covered` (sorted); `counts`
-    /// (sorted) are the store applications that run counted, by object.
-    Made {
-        x: NodeId,
-        covered: Box<[Tok]>,
-        counts: Box<[(Tok, u8, TmplId, Atom)]>,
-    },
-}
 
 #[derive(Default)]
 pub struct Model {
@@ -2161,8 +1132,10 @@ pub struct Model {
     pub tmpls: Vec<Template>,
     pub funcs: Vec<FuncInfo>,
     pub nodes: NodeVec<Node>,
+    /// The reason of each data define site (`Model::define_any`).
+    pub define_reasons: FxHashMap<SiteId, u32>,
     pub node_names: Vec<String>,
-    pub labels: NodeVec<&'static str>,
+    pub labels: Labels,
     /// Points-to entries ever inserted (work bound; see `max_pts`).
     pub pts_entries: u64,
     pub max_pts: u64,
@@ -2509,6 +1482,9 @@ pub struct Model {
     pub rest_tmpls: crate::pts::FxHashSet<TmplId>,
     pub rest_refused: FxHashMap<TmplId, String>,
     pub max_work: u64,
+    /// The caller's stop flag (`FactsConfig::stop`), read with the bounds
+    /// (`Model::stopped`).
+    pub stop: Option<&'static std::sync::atomic::AtomicBool>,
     /// Work the compile's earlier passes over the same program already did
     /// (the activation pass, an earlier round, a restart): `max_work` is one
     /// budget for the whole facts phase (`Model::phase_work`).
@@ -2625,10 +1601,6 @@ pub struct Model {
     /// exports itself (those shadow every `export *`).
     pub star_from: FxHashMap<Tok, Vec<Tok>>,
     pub ns_own: crate::pts::FxHashSet<(Tok, Atom)>,
-    /// The names of `ns_own` a module exports to its other units only
-    /// (`DeclUnitView::unit_exports`, §12.3): no namespace key, so no
-    /// namespace read resolves them (`derive::callee::resolve_export`).
-    pub ns_unit_only: crate::pts::FxHashSet<(Tok, Atom)>,
     pub all_fields: FxHashMap<Tok, NodeId>,
     /// `Model::hole`: what an Array's iteration reads at a hole.
     pub holes: FxHashMap<Tok, NodeId>,
@@ -2638,6 +1610,9 @@ pub struct Model {
     /// Rest parameter arrays (`Model::is_rest_arr`): index-exact
     /// (`Model::index_slot`) from their birth.
     pub rest_param_tmpls: crate::pts::FxHashSet<TmplId>,
+    /// `rest_template_tok`'s last answer per function, with the id of the
+    /// interned set (`Pts::set_id`) it was found in.
+    pub(crate) rest_template_memo: crate::pts::FxHashMap<FnIdx, (u64, Option<Tok>)>,
     /// Rule R-FROM-ARGS: `Array.from(arguments)` templates of a strict
     /// function's own (unmapped) `arguments` object, each with that
     /// object's template. ECMA-262 23.1.2.1 step 5 with 10.4.4.6 step 20
@@ -2672,6 +1647,23 @@ pub struct Model {
     /// stands at the index its position gives (the slots take them one by
     /// one), so the store moves no element: the array stays index-exact.
     pub(crate) rest_spread_sites: crate::pts::FxHashSet<SiteId>,
+    /// Rule R-REST-LEN: the store sites of call bindings into a rest array
+    /// (`Model::rest_store`, the expanded call's): the arguments such a
+    /// store writes are counted by the call's `Cons::RestLen`, so it is no
+    /// length event of the rest array it fills.
+    pub(crate) rest_bind_sites: crate::pts::FxHashSet<SiteId>,
+    /// Rule R-REST-LEN: rest arrays whose length node was made before a
+    /// call was bound to their run (`Model::settle_rest_len`).
+    pub(crate) rest_len_watch: Vec<Tok>,
+    /// The highest length an append or index store asked for while the
+    /// Array's length interval was still empty (no birth bound yet): the
+    /// first birth interval is raised to it (`Model::arr_len_first`).
+    pub(crate) len_raised_empty: crate::pts::FxHashMap<Tok, i64>,
+    /// Negative control (`FactsConfig::sabotage` = `restlen`): a rest array
+    /// is one shorter than the arguments its call passes.
+    pub rest_len_sabotage: bool,
+    /// Rule R-IDX-SELF (`solve/idx_self.rs`).
+    pub(crate) idx_self: crate::solve::idx_self::IdxSelf,
     /// Negative controls of rule R-SPREAD-REST (`PERRY_FACTS_SABOTAGE=`):
     /// `restspread`: the rule is off (a spread call stores every argument
     /// at an unknown index of the rest array). `restspread-other`: an index
@@ -2680,6 +1672,22 @@ pub struct Model {
     /// the spread's values. `restspread-swap`: index `j` reads the position
     /// after its own.
     pub rest_spread_sabotage: u8,
+    /// Rules R-SLICE-POS, R-CONCAT-POS (`solve/index_copy.rs`): the arrays
+    /// `slice` and `concat` made that keep the positions of their sources.
+    pub(crate) index_copies: FxHashMap<Tok, Vec<crate::solve::IndexCopySrc>>,
+    /// (copy, source, index) of each slot that waits for the source's
+    /// start or lengths (`Model::settle_index_copies`).
+    pub(crate) index_copy_open: Vec<(Tok, u32, u32)>,
+    /// What the chain of an index copy's source holds under a number.
+    pub(crate) index_copy_chain: FxHashMap<Tok, NodeId>,
+    /// `concat`'s items (`crate::solve::ConcatItem`) by the node given.
+    pub(crate) concat_items: FxHashMap<NodeId, crate::solve::ConcatItem>,
+    /// The same of a receiver, by its token.
+    pub(crate) concat_receivers: FxHashMap<Tok, crate::solve::ConcatItem>,
+    /// `slicepos`: the rules are off. `slicepos-next`: slot `i` takes the
+    /// position after its own. `slicepos-spreads`: an Array argument of
+    /// `concat` is never an element itself.
+    pub index_copy_sabotage: u8,
     /// DEADFN15: the function whose rest parameter makes template `tm`.
     pub rest_owner: std::collections::HashMap<TmplId, FnIdx>,
     /// DEADFN15: the function and loop depth of each source call site.
@@ -2773,6 +1781,19 @@ pub struct Model {
     /// of a String is any one-unit String, a `replace` is exact for one
     /// constant per operand only (rule R-STR-FINITE off).
     pub str_finite_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=splitconst`): rule
+    /// R-SPLIT-CONST leaves out the last piece.
+    pub(crate) split_const_sabotage: bool,
+    /// The native method runs on what ToString (22.1.3 `String.prototype`
+    /// methods) or unboxing makes of a receiver that is not that primitive
+    /// (`builtins::converted_method`): the String entries of the call's
+    /// `this` node are not the text the method works on.
+    pub(crate) this_converted: bool,
+    /// Negative controls of rule R-HTML-WRAP (`PERRY_FACTS_SABOTAGE`):
+    /// `htmltag` gives `sub` the tag of `sup`, `htmlrun` wraps constants the
+    /// solver made too, `textthis` reads the `this` node of a converted
+    /// receiver, `normkeep` keeps the whole known prefix in `normalize`.
+    pub(crate) text_sabotage: Option<&'static str>,
     /// Negative control (`PERRY_FACTS_SABOTAGE=borniter`): an iterator a
     /// realm declaration makes is an opaque object of its prototype (rule
     /// R-BORN-ITER off).
@@ -2858,6 +1879,9 @@ pub struct Model {
     /// Negative control of rule R-PFX-COMMON-HEAD (`PERRY_FACTS_SABOTAGE=pfxhead`):
     /// a string product past the prefix limit keeps no head, as before the rule.
     pub pfx_head_sabotage: bool,
+    /// Wrong-fact control of rule SUM-ONE-MASK (`PERRY_FACTS_SABOTAGE=onemask`):
+    /// a joined entry excludes the characters of one of its products.
+    pub one_mask_sabotage: bool,
     /// Wrong-fact control of rule R-KEY-CONCAT (`PERRY_FACTS_SABOTAGE=keyconcat`,
     /// verify-facts must stop): a key sum names only the key `"wrong-key"`.
     pub key_concat_sabotage: bool,
@@ -2933,6 +1957,21 @@ pub struct Model {
     /// function value without outer terms is one template token
     /// `Func(g, NO_CTX)` for every run of its enclosing body again.
     pub fnbirth_off: bool,
+    /// Test-only negative control (`FactsConfig::sabotage` = `envrun`): the
+    /// captured variables only a closure writes are one for all runs of the
+    /// closure's maker, as without rule R-ENV-RUN.
+    pub env_run_off: bool,
+    /// Test-only negative control (`FactsConfig::sabotage` = `armcopy`): a
+    /// closure that reaches its maker's result only through a copy made in
+    /// an arm of a conditional does not make the function a closure maker,
+    /// as before.
+    pub arm_copy_off: bool,
+    /// The nodes of a body that hold its active function object (ECMA-262
+    /// 9.4 execution contexts; `Expr::CurrentStepClosure`: the step an await
+    /// resumes). A run of a closure is one of its own function object, with
+    /// that object's environment, so its copy holds the run's token
+    /// (`CAP_ACTIVE`), never the template's.
+    pub active_fn: crate::pts::FxHashMap<FnIdx, Vec<NodeId>>,
     /// Negative control (`PERRY_FACTS_GATE_CALLEE=0`, or
     /// `PERRY_FACTS_SABOTAGE=gatecallee`): rule R-GATE-CALLEE off, a call
     /// through a DEADARM gate copy of a plain callee holder has one run
@@ -2943,6 +1982,12 @@ pub struct Model {
     /// run's rest array / `arguments` object is the template token again
     /// (an observation token: unsound).
     pub argsrun_off: bool,
+    /// Negative control (`PERRY_FACTS_ARGSFN=0`, or
+    /// `PERRY_FACTS_SABOTAGE=argsfn`): rule R-ARGS-FN off, the rest array /
+    /// `arguments` object of a run a layout, site or value keys is born per
+    /// (template, the run's birth context) again, shared by the runs of
+    /// every function value there (a join: sound, less exact).
+    pub argsfn_off: bool,
     /// Negative control (`PERRY_FACTS_ARGSKEY=0`, or
     /// `PERRY_FACTS_SABOTAGE=argskey`): rule R-ARGS-KEY off, a constant-index
     /// read `arguments[j]` keys no run (rule M3 sees parameters only).
@@ -3009,6 +2054,9 @@ pub struct Model {
     /// Sabotage `nonewtargetadder`: `Reflect.construct` of a collection with
     /// another new target calls no `set` / `add`.
     pub(crate) new_target_adder_sabotage: bool,
+    /// Sabotage `nobirthproto`: every builtin object counts as having the
+    /// prototype it was born with (`Model::birth_proto_kept`).
+    pub(crate) birth_proto_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=copyholes`): a species
     /// result that keeps its receiver's indices takes none of its holes.
     pub copy_holes_sabotage: bool,
@@ -3238,22 +2286,48 @@ pub struct Model {
     /// NUMAPP: a numeric name). Rule R-MAP-KEYS: a descriptor map whose
     /// every add is one of these holds the keys those stores name.
     pub adds_by_key: FxHashMap<TmplId, u32>,
-    /// Rule R-SHARED-RELAY (`solve/store_relay.rs`): the relay of each store
-    /// name (interned set of the receiver, key, site, throw region).
-    pub store_relays: FxHashMap<(u64, Key, SiteId, NodeId), StoreRelay>,
-    /// While a relay is made: the store applications `store_into` counted,
-    /// (object of the set, kind, template, key), and the object being
-    /// stored into.
-    pub store_relay_rec: Option<Vec<(Tok, u8, TmplId, Atom)>>,
-    pub store_relay_cur: Tok,
+    /// Rule R-SHARED-RELAY (`solve/store_relay.rs`): the relays of each store
+    /// name (key, site, throw region).
+    pub store_relays: FxHashMap<(Key, SiteId, NodeId), StoreName>,
+    /// While a relay is stored into an object: the store applications
+    /// `store_into` counted (kind, template, key).
+    pub store_relay_rec: Option<Vec<(u8, TmplId, Atom)>>,
     /// Relays made and store applications that went through one
     /// (`Stats::store_relays`, `Stats::store_relay_uses`).
     pub store_relay_made: u64,
     pub store_relay_uses: u64,
-    /// Negative control of rule R-SHARED-RELAY
-    /// (`PERRY_FACTS_SABOTAGE=storerelay`): every store application is
-    /// direct.
-    pub store_relay_sabotage: bool,
+    /// Negative controls of rule R-SHARED-RELAY (`PERRY_FACTS_SABOTAGE`):
+    /// `storerelay` (1: off, every application is direct),
+    /// `storerelay-nogrow` (2), `-nojoin` (3), `-early` (4), `-anyobj` (5),
+    /// `-noregion` (6), `-nosite` (7): one condition of the rule is left
+    /// out; `-held` (8): the relay is an ordinary node (`relay_node`).
+    pub store_relay_sabotage: u8,
+    /// Rule R-SHARED-RELAY for reads (`solve/load_relay.rs`): the relay of
+    /// each read name (interned set of the receiver, key), the scope of the
+    /// read rule being applied, relays made and uses
+    /// (`Stats::load_relays`, `Stats::load_relay_uses`).
+    pub load_relays: FxHashMap<(u64, Key), LoadRelay>,
+    pub load_relay_fire: Option<LoadRelayFire>,
+    pub load_relay_made: u64,
+    pub load_relay_uses: u64,
+    /// `PERRY_FACTS_SABOTAGE=loadrelay` (1: every read direct),
+    /// `loadrelay-noconfirm` (2) .. `loadrelay-noclause` (5),
+    /// `loadrelay-held` (6: the relay is an ordinary node, `relay_node`):
+    /// negative controls (`solve/load_relay.rs`).
+    pub load_relay_sabotage: u8,
+    /// The sources of each relay node, sorted (`load_relay_end`), and the
+    /// uses by an application that covered a part of its receiver's set
+    /// (`Stats::load_relay_part_uses`).
+    pub load_relay_srcs: FxHashMap<NodeId, Vec<NodeId>>,
+    pub load_relay_part_uses: u64,
+    /// Rule KEY-REPLAY (`Model::key_replay_memo`): per key node, what the
+    /// last look at its whole set found, and the replays it answered
+    /// (`Stats::key_replays`). `PERRY_FACTS_SABOTAGE=keyreplay` (1: off),
+    /// `keyreplay-nogeneral` (2), `keyreplay-noroute` (3),
+    /// `keyreplay-noopen` (4), `keyreplay-stale` (5): negative controls.
+    pub objkey_memo: FxHashMap<NodeId, ObjKeyMemo>,
+    pub key_replays: u64,
+    pub key_replay_sabotage: u8,
     /// The keys a named data descriptor created after birth on a template's
     /// objects (rule D2, ECMA-262 10.1.6.3 step 2): data under the
     /// descriptor's attributes (absent = false: non-writable, non-enumerable,
@@ -3317,8 +2391,6 @@ pub struct Model {
     pub late_esc_cost: u64,
     pub reasons: Vec<String>,
     pub reason_index: FxHashMap<String, u32>,
-    pub top_node: NodeId,
-    pub prim_nodes: [NodeId; 8],
     pub all_prim_node: NodeId,
     /// The new targets of the program's `Reflect.construct` calls.
     pub reflect_new_targets: NodeId,
@@ -3422,7 +2494,7 @@ pub struct Model {
     /// OWN1 census (PERRY_FACTS_PROFILE): own-only reads generated, gates
     /// that made one ordinary, object/⊤ keys that ran the full lookup.
     pub own_read_census: [u64; 3],
-    pub callthis_done: crate::pts::FxHashSet<(NodeId, CallId, Tok)>,
+    pub callthis_done: once::CallThisDone,
     /// (prototype node, receiver, stored value node) of a `StoreTopProto`:
     /// one rule per store, not per receiver. An unknown prototype on the
     /// chain may hold a setter that gets the value of every store through
@@ -3458,7 +2530,6 @@ pub struct Model {
     /// `Cons::ProtoKey`: per `dst`, the node holding the prototypes read
     /// through a receiver that names no native (it loads the key into `dst`).
     pub proto_key_relays: FxHashMap<NodeId, NodeId>,
-    pub relay_done: crate::pts::FxHashSet<(CallId, NodeId)>,
     pub callee_sites: FxHashMap<NodeId, Vec<(CallId, Tok)>>,
     /// The calls bound through each (method node, receiver): a summarized
     /// target's instance for the call takes exactly the receivers whose
@@ -3472,12 +2543,6 @@ pub struct Model {
     /// Rule R-EFFECT-READ: the read node of a declared effect's [[Get]] per
     /// (operand node, key, region) (`builtins::effects::effect_read`).
     pub effect_reads: FxHashMap<(NodeId, Option<Key>, NodeId), NodeId>,
-    /// FB-RECV-BIND: the receivers the method lookups found each function
-    /// value on (`Model::fb_bind`).
-    pub fb_lookup_this: FxHashMap<Tok, NodeId>,
-    /// FB-RECV-BIND: the lookup node that feeds the `this` term of the run
-    /// `bind_instance` binds now (`Model::fb_bind_run`).
-    pub fb_run_this: Option<NodeId>,
     pub builtin_callee: crate::pts::FxHashSet<NodeId>,
     /// Shared accessor walks: (receiver, start, key, load/store/call) → the
     /// node the walk's accessors feed (load/call) or read from (store).
@@ -3494,10 +2559,6 @@ pub struct Model {
     /// Accessor groups: (holder, key or Any) → the shared nodes every
     /// lookup that reaches the holder's accessors uses (`AccGroup`).
     pub acc_groups: FxHashMap<(Tok, Key), AccGroup>,
-    /// Finite fallback: the one call of a non-function accessor value per
-    /// (value, setter), joined by every group it hangs off
-    /// (`fallback_group_call`): receiver, stored value, result and throw region.
-    pub fallback_group_calls: FxHashMap<(Tok, bool), (NodeId, NodeId, NodeId, NodeId)>,
     /// The nodes the escape walks of `escaped_accessor_runs` store from or
     /// load into: an accessor group hit by an act on one of them is an
     /// access by unknown code (`group_hit`, `LAY_ESC`).
@@ -3516,14 +2577,14 @@ pub struct Model {
     pub(crate) strs_src_at: u32,
     /// The solve's interned points-to sets (`crate::pts::SetTable`).
     pub sets: crate::pts::SetTable,
-    /// Set by `add_tokens` when it leaves a delivered token out of the node
-    /// (a marker that crossed into the node's own marker, a member that is
-    /// the node's ⊤). A caller that learns a subset pair (rule SUBSET-EDGE)
-    /// clears it before its delivery.
+    /// SUBSET-EDGE learns a pair only when delivery retained every token.
     pub(crate) left_out: bool,
-    /// Negative control (`FactsConfig::sabotage` = `submemo-marker`): rule
-    /// SUBSET-MEMO skips a delivery also while a parameter marker is live.
-    pub submemo_marker_sabotage: bool,
+    /// Rule OFFERED's epoch (`Model::later_changed`): the number of events
+    /// so far that change what an arrival does at a node that holds ⊤.
+    pub(crate) later_epoch: u64,
+    pub offered_node_sabotage: bool,
+    pub offered_epoch_sabotage: bool,
+    pub offered_pop_sabotage: bool,
     /// Negative controls of the copy edges' invariant (`tests::copy_edge`).
     pub copy_edge_sabotage: CopyEdgeSabotage,
     /// Pops of a node whose body waits in `Act::woken` (its edges are not
@@ -3593,12 +2654,6 @@ pub struct Model {
     /// reached that holder (the receiver itself or a prototype in its
     /// closure), so installing an accessor replays only those.
     pub any_walk_holders: FxHashMap<Tok, Vec<(Tok, Key, ChainAct)>>,
-    /// Published literals whose own accessors leave to other units
-    /// (`leave_walk`): the node what they return loads into.
-    pub leave_loads: FxHashMap<Tok, NodeId>,
-    /// This unit's literals whose own getters became contract functions
-    /// (`Gen::note_own_getters`): only theirs are contract getters.
-    pub getter_owners: crate::pts::FxHashSet<Tok>,
     /// Source token of a spread -> its targets (and the spread site): a key
     /// the source gains later is copied too (`Model::field`).
     pub spread_to: FxHashMap<Tok, Vec<(Tok, SiteId)>>,
@@ -3632,6 +2687,10 @@ pub struct Model {
     /// R-FNPROTO-NOENUM: the functions born with an own `prototype`
     /// (`Model::born_proto_fn`), by the syntactic kind gen registers.
     pub born_proto_fns: crate::pts::FxHashSet<FnIdx>,
+    /// R-FN-CTOR: the methods and accessors of the program's classes and
+    /// object literals (`Module::non_constructor_funcs`): made without
+    /// MakeConstructor (ECMA-262 15.4.4).
+    pub method_fns: crate::pts::FxHashSet<FnIdx>,
     /// R-FNPROTO-NOENUM (b): the store sites `X[k] = v` in `for (k in X)`,
     /// `X` the one binding the loop enumerates (`Gen::enum_delete_subject`):
     /// the object stored into is the object enumerated
@@ -3739,15 +2798,9 @@ pub struct Model {
     /// whether the receiver's own builtin members were skipped too).
     /// Once the key no longer shadows,
     /// the lookup takes them.
-    pub shadowed: FxHashMap<Tok, Filed<(Atom, ChainAct, bool)>>,
-    /// The receivers of `shadowed` by the key they skipped and by each class
-    /// `Model::shadows` consults for them (the template of an object; the
-    /// classes a receiver token or marker stands for, also those
-    /// `register_virt` adds later). An event that can revoke a shadow names
-    /// its key (`reshape`, `top_reshape`) or its classes (`note_inst`,
-    /// `flush_present_reads`) and re-checks the lookups filed under it; an
-    /// event of every key re-checks all (`flush_shadowed(None)`). Entries
-    /// stay once filed (`shadowed_keyed`, `shadowed_classed`: filed once).
+    pub shadowed: FxHashMap<Tok, Filed<(Atom, ChainAct)>>,
+    /// Index shadowed lookups by the key and classes whose changes can invalidate
+    /// them.
     pub shadowed_by_key: FxHashMap<Atom, Vec<Tok>>,
     pub shadowed_by_class: FxHashMap<TmplId, Vec<Tok>>,
     pub shadowed_keyed: crate::pts::FxHashSet<(Tok, Atom)>,
@@ -3763,10 +2816,8 @@ pub struct Model {
     /// holds, and whether it has taken the own `length` field
     /// (`Model::ta_len_open`, once an own `length` may exist).
     pub ta_len_gates: FxHashMap<Tok, (NodeId, bool)>,
-    /// DECISIONS 234: keys a delete or defineProperty through ⊤ may have
-    /// removed or redefined (`top_reshaped_any`: every key), in any unit
-    /// (`SharedWrite::Hard(Shared::Top, ..)`). ⊤ denotes escaped objects
-    /// only (DECISIONS 150): it revokes no other object's key.
+    /// A delete or definition through TOP can invalidate own keys only on escaped
+    /// objects.
     pub top_reshaped_keys: crate::pts::FxHashSet<Atom>,
     pub top_reshaped_any: bool,
     /// HOSTINDEX: named reads of host instances the declared prototype
@@ -3803,6 +2854,9 @@ pub struct Model {
     /// 23.1.3.36 step 3): a callee without [[Call]] is no throw there, the
     /// result is the String of Object.prototype.toString (20.1.3.6).
     pub tostring_join_calls: crate::pts::FxHashSet<CallId>,
+    /// What the program put under `join` where `Array.prototype.toString`
+    /// looks it up on this array (`builtins::collections::arrays`).
+    pub array_program_join: crate::pts::FxHashMap<Tok, NodeId>,
     /// The runtime's own runs of a step closure: the first run of an async
     /// activation and each resume after an `await` or an async generator's
     /// queue (`Gen::async_callback`). No program call: the callee is the
@@ -3894,6 +2948,43 @@ pub struct Model {
     /// Shared chain unions that stopped at a declared member: resumed when
     /// that prototype is mutated.
     pub stopped_shared: FxHashMap<Tok, Vec<(Key, NodeId, bool)>>,
+    /// R-STOP-OWN: class prototypes a HARD mark other than a definition
+    /// reached. A definition (ECMA-262 10.1.6.3
+    /// ValidateAndApplyPropertyDescriptor) creates or changes a property and
+    /// removes none, so a prototype outside this set still has every member
+    /// it was born with (`stopping_members`).
+    pub stop_lost: crate::pts::FxHashSet<Tok>,
+    /// Wrong-fact control `stopown`: no HARD mark loses the stop.
+    pub stopown_sabotage: bool,
+    /// R-STOP-OWN: lookups that ended at an own member of this prototype
+    /// (`Model::stop_visit`). An accessor installed there later runs for
+    /// them (`visits_of_key`), as for the lookups of `visits`; apart from
+    /// `visits` because no walk starts again behind a stop
+    /// (`deferred_walks`).
+    pub stop_visits: FxHashMap<Tok, crate::pts::FxHashSet<(Tok, Key, ChainAct)>>,
+    /// Wrong-fact control `stopvisit`: a stopped lookup is not recorded.
+    pub stopvisit_sabotage: bool,
+    /// The definitions under a named key of class prototype `t`, by (`t`,
+    /// key): the node of each descriptor's `enumerable` (`NO_NODE`:
+    /// not known). Asked when needed (`Model::member_enumerable`): a value
+    /// the node gets later counts.
+    pub member_defs: FxHashMap<(Tok, Atom), Vec<NodeId>>,
+    /// The definitions whose descriptor held no true `enumerable` when they
+    /// were met: (token, key, the node of `enumerable`), looked at again in
+    /// `settle_enum_defs`.
+    pub enum_defs: crate::pts::FxHashSet<(Tok, Atom, NodeId)>,
+    /// Wrong-fact control `enumdefine`: no definition makes a key enumerable.
+    pub enumdefine_sabotage: bool,
+    /// `Model::define_enumerable`.
+    pub define_en: FxHashMap<(NodeId, Atom), NodeId>,
+    /// Wrong-fact control `forininst`: a member of a class prototype is
+    /// taken as not enumerable whatever was done to the prototype.
+    pub forininst_sabotage: bool,
+    /// The descriptors of R-DESCS-KEYED (map, key) whose `enumerable` is
+    /// `false` alone so far.
+    pub descs_hidden: crate::pts::FxHashSet<(Tok, Atom)>,
+    /// Wrong-fact control `namesdefine`: `proto_keys` lacks the defined names.
+    pub namesdefine_sabotage: bool,
     /// Keys some accessor may be defined under (known at generation): only
     /// lookups of these keys walk the chain per receiver.
     pub accessor_atoms: crate::pts::FxHashSet<Atom>,
@@ -4027,9 +3118,6 @@ pub struct Model {
     /// by the nodes of the value their capability is resolved and rejected
     /// with.
     pub executors: FxHashMap<(NodeId, NodeId), Tok>,
-    /// The function standing for another unit's accessors on the shared
-    /// objects (`builtins::other_unit_accessor`).
-    pub other_accessor: Option<Tok>,
     /// The bodies of closure expressions and of function declarations
     /// (`bindings::BodyRef`: what codegen may call without the dispatcher).
     pub closures: crate::pts::FxHashSet<FnIdx>,
@@ -4080,6 +3168,17 @@ pub struct Model {
     /// runtime's; it reaches `esc_raise` only when the program may register
     /// a process listener, which is handed the value.
     pub host_report: NodeId,
+    /// R-HOSTREPORT: what ends a Worker is read once more to be sent to the
+    /// parent (`builtins::worker_reports`): per read of the own properties, the
+    /// node of the getters it calls and the node of what they return. `None`:
+    /// the program constructs no Worker.
+    pub worker_report: Option<[(NodeId, NodeId); 3]>,
+    /// The throw regions of the modules only `import()` loads: the import
+    /// rejects with what they throw, but a Worker may run such a module too.
+    pub dynamic_raises: Vec<NodeId>,
+    /// Negative control `workerreport`: what ends a Worker has no reader
+    /// beside the printed report's.
+    pub worker_report_off: bool,
     /// W-HOST: the process object's `[[ProcessEvent]]`, what the realm emits
     /// on it beside reports: the `worker` event's Worker (worker_surface.rs
     /// `emit_process_worker_event`) and the object a program hands
@@ -4103,18 +3202,8 @@ pub struct Model {
     /// The native call being dispatched: a value it hands to unknown code
     /// may run there, throwing into the call's region.
     pub cur_native_call: Option<CallId>,
-    /// NATIVE-SITE: the builtin model run in progress past the work bound
-    /// (`Model::with_native`): its call, and how many nodes it made so far
-    /// at each (model run, code position under `builtins/`).
-    pub native_site: Option<(CallId, FxHashMap<(NativeRun, &'static str, u32, u32), u32>)>,
-    /// NATIVE-SITE: the node the first widened run of a builtin model at a
-    /// call made at (model run, code position, ordinal); the runs of later
-    /// receivers of the same model at the call make no node there, they
-    /// join it.
-    pub native_site_nodes: FxHashMap<(CallId, NativeRun, &'static str, u32, u32, u32), NodeId>,
-    /// The native calls being dispatched (`Model::native_frame`), innermost
-    /// last: (call, the builtin function or namespace run, its receiver).
-    pub native_callees: Vec<(CallId, Tok, Option<Tok>)>,
+    /// The innermost known builtin and its call, captured by delayed declarations.
+    pub(crate) cur_native_callee: Option<(CallId, Tok)>,
     /// The class objects unknown code can reach (escaped): a `Reflect.construct`
     /// whose target may be unknown constructs each of them (`Cons::ReflectNew` here).
     pub escaped_classes: NodeId,
@@ -4166,11 +3255,6 @@ pub struct Model {
     /// `PERRY_WPF_KEYREAD=1` only (`diagnostics::keysnap_plan`): the nodes
     /// snapshotted when the realm is first held; `None` otherwise.
     pub keysnap: Option<Box<crate::diagnostics::KeySnap>>,
-    /// No interpreted code can run in the program (no dynamic code, no
-    /// dynamic code reach, no direct eval scope): what this unit publishes
-    /// reaches compiled units only, which use another unit's stand-in
-    /// through its contract (DECISIONS 120, `Model::escape`).
-    pub interp_free: bool,
     /// The bound value per (birth site, root target, whether the target is
     /// itself a bound value).
     pub bound_index: FxHashMap<(CallId, Tok, bool, usize, bool, ArgList), u32>,
@@ -4296,19 +3380,8 @@ pub struct Model {
     /// fail, of which only a failed [[Set]] that would have created a key
     /// matters to a fact (`objproto_frozen_sets_fail`).
     pub objproto_frozen: Option<(Hard, u32)>,
-    /// Per unit: what this unit's code does to the shared objects
-    /// ([`SharedWrite`]), not counting what it replays of other units'.
-    pub shared_out: std::collections::BTreeSet<SharedWrite>,
-    /// Writing for other units' code: replaying their shared writes
-    /// (`Model::replay_shared`), or the unit boundary standing in for what
-    /// they do with this unit's values (`Gen::unit_boundary`). Each unit
-    /// publishes its own writes; these are not this unit's.
-    pub shared_replay: bool,
-    /// The boundary's store standing in for other units' stores into what
-    /// this unit gives them (`Gen::unit_boundary`): not this unit's write.
-    pub other_units_store: Option<NodeId>,
-    /// This run is one unit of a per-unit solve (`Config::unit`).
-    pub unit_mode: bool,
+    /// Shared objects handed directly to unknown code.
+    pub handed_shared: crate::pts::FxHashSet<Shared>,
     /// Prototype nodes of escaped values (`Model::escape_inner`): what
     /// escapes there is reached along a chain, not handed over as a value.
     pub chain_sinks: crate::pts::FxHashSet<NodeId>,
@@ -4387,6 +3460,10 @@ pub struct Model {
     /// answer it may change (`builtins::native_protocol::reached`).
     /// `native_missing` holds the lookups no replay has seen yet.
     pub native_parked: std::collections::BTreeMap<(Atom, Tok), Vec<NativeMiss>>,
+    /// The accessor queries among them (`NativeMiss::reads_accessors_only`):
+    /// a plain store or a delete never answers one, so its replay leaves
+    /// them.
+    pub native_parked_accessors: std::collections::BTreeMap<(Atom, Tok), Vec<NativeMiss>>,
     /// The keys of [`Model::native_answer_nodes`], by (key, native
     /// prototype), with the same node: what a write may refill.
     pub native_answer_keys: std::collections::BTreeMap<(Atom, Tok), NodeId>,
@@ -4521,13 +3598,18 @@ pub struct Model {
     pub str_store_done: crate::pts::FxHashSet<(NodeId, NodeId, NodeId, SiteId, Atom)>,
     /// (key node, holder, destination, entry) a rule-M3 `IdxKey` read has
     /// been made for: one per string constant or known prefix of the key.
-    pub idx_atom_done: crate::pts::FxHashSet<(NodeId, Tok, NodeId, Atom)>,
+    pub idx_atom_done: once::AtomsDone,
     /// (key node, holder, call, entry) a rule-M3-CALL `IdxKeyCall` lookup
     /// has been made for: one per string constant or known prefix of the key.
     pub idx_call_atom_done: crate::pts::FxHashSet<(NodeId, Tok, CallId, Atom)>,
     /// The interned string-constant sets (`StrSet`) and their index.
     pub str_sets: Vec<Box<[Atom]>>,
     pub str_set_index: crate::solve::strs::StrSetIndex,
+    /// Per set of `str_sets`: does it hold a span (`strs::SET_SPAN`), any
+    /// other entry (`strs::SET_ENTRY`).
+    pub(crate) str_set_class: Vec<u8>,
+    /// What the `+` rules made of large sets (`strs::SumMemo`).
+    pub(crate) sum_memo: crate::solve::strs::SumMemo,
     /// One source node per string literal atom (`Gen::str_literal`).
     pub str_literals: crate::pts::FxHashMap<Atom, NodeId>,
     /// For-in bodies that define a property under their key.
@@ -4589,11 +3671,6 @@ pub struct Model {
     /// published under each constant path (`Gen::cjs_path_node`).
     pub cjs_union: NodeId,
     pub cjs_unknown: NodeId,
-    /// DECISIONS 171: cell nodes nothing in the unit consumed when it was
-    /// seeded (`Gen::seed_cell`); the first successor or constraint of one
-    /// moves it to `cell_woken`, and the unit seeds it then.
-    pub cell_watch: crate::pts::FxHashSet<NodeId>,
-    pub cell_woken: Vec<NodeId>,
     pub cjs_paths: FxHashMap<Atom, NodeId>,
     /// Rule CJS-FRESH-KEY (`cjs_fresh_key`): the names of compiled modules
     /// the runtime never caches a record of its own making under. Set once,
@@ -4605,6 +3682,9 @@ pub struct Model {
     pub require_parts: Option<(Tok, Tok)>,
     /// The GC-rooted ordinary object held in the realm's NULL_STUB_SLOT.
     pub unresolved_namespace: Option<Tok>,
+    /// The `prototype` object MakeConstructor gives a host function
+    /// (`builtins::host_prototype`), one for all of them.
+    pub host_prototype: Option<Tok>,
     /// The records the runtime's `link_parent` (`module_require.rs`) links
     /// to the requiring module's record (`builtins::cjs_linked`).
     pub cjs_linked: Option<NodeId>,
@@ -4684,6 +3764,15 @@ pub struct Model {
     /// (`Model::native_recv`); each receiver the call runs with adds its
     /// token to it.
     pub native_recvs: FxHashMap<(CallId, &'static str), NodeId>,
+    /// ToObject of a node's values (7.1.18), one node per (value node, the
+    /// four wrapper tokens of the birth) (`builtins::to_object`): the
+    /// result depends on nothing else, so each run of a native body over
+    /// the same operand reads the same node.
+    pub to_objects: FxHashMap<(NodeId, [Tok; 4]), NodeId>,
+    /// `Object(value)` results stated (`builtins::object_ctor_result`):
+    /// (call, the ordinary object's token, the ToObject node). The result
+    /// does not depend on the receiver the call runs with.
+    pub object_ctors: crate::pts::FxHashSet<(CallId, Tok, NodeId)>,
     /// GLOBK G2: the global object's fields under String keys the solver
     /// cannot name: what the program stores there under a key proven a
     /// String (ECMA-262 7.1.19, 10.1.9), one field per key shape (0: any
@@ -4759,8 +3848,9 @@ pub struct Model {
     /// HARD), by `DefineAny::id`: two defines under one key node (one local
     /// key) each install their own descriptor.
     /// The second node holds the receivers whose HARD mark writes every
-    /// field.
-    pub define_any_old: crate::pts::FxHashMap<(NodeId, NodeId), (NodeId, NodeId)>,
+    /// field. The flag: the receivers of an Annex B define under an unknown
+    /// key (R-ANNEXB-ANY), which take none of its functions by name.
+    pub define_any_old: crate::pts::FxHashMap<((NodeId, NodeId), bool), (NodeId, NodeId)>,
     /// PROCON4: the receiver node of a computed-key data define on a host
     /// object whose own properties the realm declares, by `DefineAny::id`.
     /// One per key: `Some(key)` for each String constant of a key of
@@ -4853,29 +3943,7 @@ pub struct Model {
     pub worker_side: Vec<bool>,
     /// Explain: builtin function values minted, by the arm that minted them.
     pub bf_mints: FxHashMap<&'static str, u32>,
-    /// Per unit (design §17.16 (b)): the global object's program-owned
-    /// fields are cells (`global:<key>`), made at the unit boundary. A field
-    /// first named later holds ⊤ and sets `global_late`: the unit then
-    /// publishes `global:*` unknown, as for a global unmodeled code writes.
-    pub global_cells: bool,
-    pub global_late: bool,
-    /// This unit's own code (not a replayed write of another unit's,
-    /// `shared_replay`) put the globals in reach of unmodeled code: the
-    /// global object reached ⊤, a computed key of it was written, a global
-    /// was named after the boundary. Its `global:*` write says so; a
-    /// replayed one is its writer's, published there already.
     pub global_written_own: bool,
-    /// DECISIONS 94: arrays published through an element cell
-    /// (`arr:<name>`, `Gen::arr_leaves`) and other units' arrays this unit
-    /// holds, each with the seed of cell `arr:<name>#named`: a named field
-    /// of one holds what that seed holds (⊤ once another unit stored a
-    /// named key) and what is stored there escapes (no contract describes
-    /// it). `arr_named`: the ones this unit stored a named key into.
-    pub cell_arrs: FxHashMap<Tok, NodeId>,
-    pub arr_named: crate::pts::FxHashSet<Tok>,
-    /// What was stored under a named key into an array, per array (in unit
-    /// mode; sunk if the array turns out to be shared, `Gen::arr_leaves`).
-    pub arr_named_srcs: FxHashMap<Tok, Vec<NodeId>>,
     /// Targets of a possible [[Prototype]] write (TOP included).
     pub super_relink: crate::pts::FxHashSet<Tok>,
     /// The `JSON.parse` objects of `super_relink` whose [[Prototype]] write
@@ -4921,10 +3989,6 @@ pub struct Model {
     /// SKINROOT12: a copy's named `__proto__` stores (value node, site) into
     /// a receiver whose copy store has not reached `__proto__` yet.
     pub proto_copy_wait: crate::pts::FxHashMap<(SiteId, Tok), Vec<(NodeId, SiteId)>>,
-    /// Another unit's classes this unit gives as a class object's parent:
-    /// their constructor runs on a receiver their unit does not see. The
-    /// census reports each (`Gen::reports`, `extends <class>`).
-    pub relinked_parents: crate::pts::FxHashSet<TmplId>,
     /// Source constructor of a type-specialized instance layout (compiler data).
     pub constructor_origins: FxHashMap<TmplId, TmplId>,
     pub constructor_this_done: crate::pts::FxHashSet<(CallId, TmplId, Tok)>,
@@ -4945,51 +4009,6 @@ pub struct Model {
     /// stored answer attaches a `Cons::CallThis` that makes the next one).
     pub replaying: bool,
     pub replay_q: Vec<(NodeId, Cons, u32)>,
-    /// Past the work bound (`Model::past_work_bound`): a call that would
-    /// make a new calling context runs the function's shared instance
-    /// (`Model::bind_layout`), so the solve reaches a coarser fixpoint.
-    pub widened: bool,
-    /// Selected before generation on a fresh fallback solve. A generated
-    /// string uses an unrestricted key, including a class's own prototype.
-    pub finite_fallback: bool,
-    /// Rule FB-RECV (finite fallback only; `PERRY_FACTS_FBRECV=0` turns it
-    /// off): a method call binds a builtin method once per (call, callee);
-    /// what the method does with each receiver that does not depend on
-    /// which method it is runs once per (call, receiver)
-    /// (`solve::native_value::FB_RECV`).
-    pub fb_recv: bool,
-    /// Rule FB-RECV-BIND (finite fallback only; `PERRY_FACTS_FBBIND=0`
-    /// turns it off): the receivers a method lookup finds a summarized
-    /// function on are inputs of the function's runs, never a part of a
-    /// binding. Each joins the function value's one lookup node
-    /// (`fb_lookup_this`) once; a method call binds the run once per
-    /// (call, function), its `this` term fed by that node
-    /// (`Model::fb_bind_run`): Σ (function, receiver) + Σ (call,
-    /// function), never calls × functions × receivers.
-    pub fb_bind: bool,
-    /// Rule FB-ONE-RUN, builtin half (finite fallback only;
-    /// `PERRY_FACTS_FBONERUN=0` turns it off): a builtin model whose steps
-    /// do not branch on its receiver runs once per (call, native,
-    /// receiver class) on a receiver node (`fb_class_recv`) each receiver
-    /// token joins, never once per (call, native, receiver).
-    pub fb_one_run: bool,
-    /// FB-ONE-RUN: the receiver node of each (call, native, receiver
-    /// class) run.
-    pub fb_class_recv: FxHashMap<(CallId, Tok, u8), NodeId>,
-    /// Rule FB-WALK-SITE, step 1 (finite fallback only;
-    /// `PERRY_FACTS_FBWALK=0` turns it off): a load, call or lookup walk
-    /// node (`Model::shared_act`) and its raise node make their site edges
-    /// when they first hold a value (`Cons::WalkLive`); until then the
-    /// sites wait here, as a store walk's sources wait for a consumer
-    /// (`walk_store_pending`). An empty walk costs no edges.
-    pub fb_walk: bool,
-    /// FB-WALK-SITE: the site nodes each empty walk node waits to feed.
-    pub walk_live_pending: FxHashMap<NodeId, Vec<NodeId>>,
-    /// Finite fallback: the longest explicit argument list of a program
-    /// call (`Model::finite_call_list`), computed at the first made call.
-    pub finite_arity: Option<usize>,
-    /// Legacy report field. A fallback fixed point has no second work bound.
-    pub widened_stop: bool,
     pub pops: u64,
     /// Calls/`new` of a ⊤ callee: with the interpreter linked, one could be
     /// the Function constructor or `vm` (E14).
@@ -5009,182 +4028,9 @@ pub struct Model {
     /// With the profile: where the solve work went (`WorkProfile`).
     pub prof: Option<Box<WorkProfile>>,
     pub fn_inst: FxHashMap<FnIdx, TmplId>,
-    /// Per-unit contracts (design §11.2): the methods of a published class
-    /// run on its receiver token (`Model::publish_class`), one per published
-    /// class whose chain inside the unit holds the method.
-    pub published_this: FxHashMap<FnIdx, Vec<Tok>>,
-    /// A published class's receiver token -> its class.
-    pub recv_class: FxHashMap<Tok, TmplId>,
-    /// Receiver tokens and receiver markers (DECISIONS 59): their prototype
-    /// chain (the published classes they stand for), and the method keys a
-    /// named load resolves through it instead of the own field.
-    pub virt_protos: FxHashMap<Tok, Vec<TmplId>>,
-    pub virt_by_class: FxHashMap<TmplId, Vec<Tok>>,
-    /// Named-load nodes on those tokens, and their keys per token.
-    pub virt_nodes: FxHashMap<(Tok, Atom), NodeId>,
-    pub virt_tok_keys: FxHashMap<Tok, Vec<Atom>>,
-    /// Keys an instance of a published class may hold as own keys (stored
-    /// by the class code), and classes whose instances may hold any key (a
-    /// computed store, a hard operation, an escape).
-    pub virt_revoked: crate::pts::FxHashSet<(TmplId, Atom)>,
-    pub virt_open: crate::pts::FxHashSet<TmplId>,
-    /// DECISIONS 231(c): keys the code of this unit stores, with known
-    /// values, into an instance or receiver of each published class or a
-    /// subclass (`virt_store`), and the node holding those values: the own
-    /// field a receiver of the class reads.
-    pub virt_stored: FxHashMap<(TmplId, Atom), NodeId>,
-    /// Published classes an instance or receiver of which escaped: a store
-    /// into ⊤ under a key (any unit's, `top_stored`) may be a store into it.
-    pub virt_escaped: crate::pts::FxHashSet<TmplId>,
     /// The keys stored into ⊤ (this unit's stores and the replayed ones);
     /// `None`: under a computed key.
     pub top_stored: crate::pts::FxHashSet<Option<Atom>>,
-    /// DECISIONS 231(b): argument markers that stood for receiver markers
-    /// only and now stand for another value too: every key may be an own
-    /// key of what they denote, as for an opened class (`virt_own`).
-    pub virt_tok_open: crate::pts::FxHashSet<Tok>,
-    /// The argument markers (no reach) each marker is a member of, for the
-    /// receiver classes an argument marker stands for (`virt_member`).
-    pub virt_member_of: FxHashMap<Tok, Vec<Tok>>,
-    /// Census: keys a subclass of another unit defines, per published
-    /// class (`override <k> of <display>`; `*`: any key).
-    pub override_keys: FxHashMap<TmplId, Vec<Atom>>,
-    /// The callee node of a call of an override-only key on a receiver of
-    /// a published class (`Model::override_node`, DECISIONS 97): it holds
-    /// one function token per (class, key), the method another unit's
-    /// subclass defines under the key.
-    pub override_fns: FxHashMap<(TmplId, Atom), NodeId>,
-    /// A published class's receiver token -> the instances other units
-    /// hold: the one they construct, then each one this unit gives them
-    /// through a contract (`Model::give_out`). What a method does to its
-    /// receiver happens to each of them.
-    pub contract_recv: FxHashMap<Tok, Vec<Tok>>,
-    /// What the methods did to a receiver token so far: replayed on an
-    /// instance given out later.
-    pub recv_log: FxHashMap<Tok, Vec<RecvEffect>>,
-    /// A published class -> its receiver token.
-    pub contract_recv_of: FxHashMap<TmplId, Tok>,
-    /// DECISIONS 125: the call by which other units construct a published
-    /// class (`Model::publish_class`): its instance is the class's own
-    /// token `Obj(tm, NO_CTX)`, the one its receiver token and the
-    /// published receivers (DECISIONS 107) stand for (`Model::site_tok`).
-    pub contract_new: crate::pts::FxHashSet<CallId>,
-    /// DECISIONS 116: published classes no other unit names (given out
-    /// through a contract result or value): their methods run on the
-    /// instances given out only.
-    pub sealed: crate::pts::FxHashSet<TmplId>,
-    /// The `this` nodes of the methods that run on the instances given out
-    /// (`Model::escape_this`: a sealed class's methods, DECISIONS 116, and
-    /// the methods run on published receivers, DECISIONS 125), which every
-    /// later `give_out` reaches.
-    pub given_this: FxHashMap<FnIdx, Vec<NodeId>>,
-    /// The receiver contracts of other units' methods this unit calls
-    /// (`Cons::ContractThis`'s `this`, DECISIONS 57).
-    pub this_contracts: Vec<ThisContract>,
-    /// The keys a published method stores into its receiver marker
-    /// (DECISIONS 57); in `this_open` when a key is computed.
-    pub this_stores: FxHashMap<FnIdx, Vec<Atom>>,
-    /// The override-only keys a published method calls on its receiver
-    /// (DECISIONS 97): only another unit's subclass defines them, so the
-    /// readers run the call (`FnContract::this_calls`).
-    pub this_calls: FxHashMap<FnIdx, Vec<Atom>>,
-    pub this_open: crate::pts::FxHashSet<FnIdx>,
-    /// The same for a contract function's parameter (DECISIONS 84): the
-    /// keys it stores into the argument, by (function, parameter index).
-    pub param_stores: FxHashMap<(FnIdx, u32), Vec<Atom>>,
-    pub param_open: crate::pts::FxHashSet<(FnIdx, u32)>,
-    /// What a contract function stores under a named key into its argument
-    /// or into what that reaches (DECISIONS 118), under any key into what
-    /// an argument or its receiver reaches (DECISIONS 149), by (function,
-    /// parameter, into its reach, key): the parameters whose arguments are
-    /// stored, and whether another value (⊤ to the reader) or primitives
-    /// are.
-    pub store_flows: FxHashMap<StoreFlowKey, StoreFlow>,
-    pub store_out_done: crate::pts::FxHashSet<(NodeId, FnIdx, u32, bool, Option<Atom>, Key, Tok)>,
-    /// DECISIONS 149d: per (stored node, function) the node of its values
-    /// that are not the function's markers (`Cons::OwnOnly`).
-    pub rooted_own: FxHashMap<(NodeId, FnIdx), NodeId>,
-    /// Per stored node, its value as this unit's own instances hold it
-    /// (`Cons::CallerValue`).
-    pub caller_value: FxHashMap<NodeId, NodeId>,
-    /// DECISIONS 118, argument markers: the named-key stores into one (each
-    /// replayed on every marker that links in later), the `StoreOut`s it is
-    /// the source of (function, parameter, reason: a member other than that
-    /// parameter's marker escapes), the parameter node it is the marker of,
-    /// and the links not replayed yet (the solver loop replays them).
-    pub arg_stores: FxHashMap<Tok, Vec<(Key, NodeId, SiteId)>>,
-    pub arg_store_done: crate::pts::FxHashSet<(Tok, Key, NodeId)>,
-    pub arg_src_watch: FxHashMap<Tok, Vec<(FnIdx, u32, u32)>>,
-    /// DECISIONS 152: the markers handed to a closed class's constructor
-    /// (marker, constructor token, argument), published per parameter by
-    /// the function the marker is of; per argument marker the reasons a
-    /// member that is no parameter marker escapes with, as members link in.
-    pub handed: crate::pts::FxHashSet<(Tok, Tok, u32)>,
-    pub handover_watch: FxHashMap<Tok, Vec<u32>>,
-    /// DECISIONS 136: a store flow whose stored value is (what) an argument
-    /// marker (reaches): (stored marker, flow, reason) per argument marker
-    /// whose members it stands for, replayed as members link in; the
-    /// receiver reach marker stored into when the store met it
-    /// (DECISIONS 151).
-    pub arg_src_flows: FxHashMap<Tok, Vec<(Tok, StoreFlowKey, u32, Option<Tok>)>>,
-    /// `arg_src_flows` entries by (argument marker, entry): each once.
-    pub arg_src_flow_done: crate::pts::FxHashSet<(Tok, Tok, StoreFlowKey, u32, Option<Tok>)>,
-    /// An argument marker's reach marker -> the argument marker.
-    pub arg_reach_base: FxHashMap<Tok, Tok>,
-    pub arg_marker_node: FxHashMap<Tok, NodeId>,
-    /// The function and parameter index of each parameter node: the
-    /// function's own and each summary instance's (a method run through an
-    /// instance holds its argument marker on the instance's node).
-    pub param_at: FxHashMap<NodeId, (FnIdx, u32)>,
-    pub marker_links: Vec<(Tok, Tok)>,
-    /// Published classes whose constructor is a contract (DECISIONS 57).
-    pub ctor_published: crate::pts::FxHashSet<TmplId>,
-    /// Foreign classes whose constructor chain may return an object other
-    /// than `this` (`ClassContract::ctor_returns`): their `new` is unknown.
-    pub foreign_ctor_returns: crate::pts::FxHashSet<TmplId>,
-    /// Another unit's templates this unit sees through a contract, with the
-    /// facts their defining unit published (design §11.2).
-    pub foreign: FxHashMap<TmplId, crate::TemplateFacts>,
-    /// Foreign templates this unit stored into (a census report).
-    pub foreign_written: crate::pts::FxHashSet<TmplId>,
-    /// Existing data fields of other units' literal layouts and class
-    /// instances this unit stored into: store effects, not census reports
-    /// (decision 17), with the node of each stored value (its kinds are
-    /// published, DECISIONS 73).
-    pub foreign_stores: crate::pts::FxHashSet<(TmplId, Atom, NodeId)>,
-    /// Published functions with a contract (design §11.2): their results
-    /// are checked after the solve instead of escaping.
-    pub contract_fns: crate::pts::FxHashSet<FnIdx>,
-    /// DECISIONS 224: contract functions of this unit published to a known
-    /// closed callee (DECISIONS 223, `Gen::closed_arg_functions`). Their
-    /// contract asks every unit that runs them to publish what it passes
-    /// (`FnContract::callable`), as a published method's does (DECISIONS
-    /// 148/165): their parameter markers stand beside that join.
-    pub callable_pub: crate::pts::FxHashSet<FnIdx>,
-    /// Closed functions (decision 13): per parameter the node holding what
-    /// the other units' calls pass (`Gen::closed_params`), instead of ⊤.
-    pub closed_params: FxHashMap<FnIdx, Vec<NodeId>>,
-    /// DECISIONS 194: the closed functions another unit's code calls (an
-    /// argument contract names them): only their parameters carry store
-    /// flows across the unit edge.
-    pub closed_called_out: crate::pts::FxHashSet<FnIdx>,
-    /// Per closed function: which parameters every caller passes a
-    /// described value (no unknown one) (decision 17).
-    pub closed_described: FxHashMap<FnIdx, Vec<bool>>,
-    /// Argument markers (and their reach markers) that stand only for
-    /// markers beside their values (`beside_values`, DECISIONS 74, 75).
-    /// A marker leaves it when a member that is not beside links in.
-    pub beside_markers: crate::pts::FxHashSet<Tok>,
-    /// Per beside argument marker: the argument markers it is a member of
-    /// that are beside too (they leave with it, DECISIONS 75).
-    pub beside_up: FxHashMap<Tok, Vec<Tok>>,
-    /// Per beside argument marker: the arithmetic results that took no
-    /// object kinds for it (DECISIONS 75); they take them if it leaves.
-    pub beside_arith: FxHashMap<Tok, Vec<(NodeId, u16)>>,
-    /// Per beside argument marker: the guards (`from`, `dst`) it did not
-    /// admit (a marker beside its values is no value, DECISIONS 74); their
-    /// edges follow if it leaves (75).
-    pub beside_guard: FxHashMap<Tok, Vec<GuardWake>>,
     /// `PERRY_WPF_FILTER_CHECK=1` (diagnostic only, off by default): per
     /// output of a `Cons::FieldTruthy`, its hosts; a token reaching the
     /// output that no host holds at that moment is printed
@@ -5194,192 +4040,9 @@ pub struct Model {
     /// Rule G2/G1 (`Cons::FieldTruthy`): per (token, key), the token's
     /// node and its read of `key`, shared by every test of that read.
     pub ft_reads: FxHashMap<(Tok, Key), (NodeId, NodeId)>,
-    /// Decision 19: the reason a closed function is published to the
-    /// module's other units (`Gen::unit_boundary`). Published that way its
-    /// token does not escape: its parameters hold the closed contract's
-    /// stand-ins (`escape_fn_params`). Any other escape is a real one
-    /// (unknown code may call it): ⊤ parameters.
-    pub closed_pub_reason: Option<u32>,
-    /// The reason of a publication to another unit (`unit_boundary`): a
-    /// published method's receiver is its contract's then (DECISIONS 85).
-    pub pub_reason: Option<u32>,
-    /// The reason thrown values reach interpreted code (`compute_in`), and
-    /// what the seed of cell `thrown` holds: the values the other units
-    /// threw (DECISIONS 174), as their contracts name them. Another unit's
-    /// value thrown there escaped in its thrower's solve (`escape`).
-    pub thrown_reason: Option<u32>,
-    pub thrown_in: crate::pts::FxHashSet<Tok>,
-    /// The function contracts the census broke (`fn:<name>`): published as
-    /// escapes, not contracts.
-    pub broken_fns: crate::pts::FxHashSet<String>,
-    /// The stand-in function of each `this_contracts` entry: a receiver
-    /// its contract does not admit is a use beyond it (DECISIONS 85).
-    pub this_contract_fns: Vec<Tok>,
-    /// DECISIONS 107: (`this_contracts` index, receiver) for every receiver
-    /// this unit runs another unit's method on.
-    pub this_admitted: Vec<(u32, Tok)>,
-    /// DECISIONS 107: a published method's receivers as the units running
-    /// it published them (`Gen::published_receivers`).
-    pub this_args: FxHashMap<FnIdx, NodeId>,
-    /// DECISIONS 165: the published methods no unit runs
-    /// (`Gen::published_args`): per parameter, its marker stands for no
-    /// value of another unit.
-    pub method_described: FxHashMap<FnIdx, Vec<bool>>,
-    /// DECISIONS 148: a published method some unit runs: per parameter the
-    /// node holding what the running units pass (`Gen::published_args`),
-    /// `NO_NODE` where some call passes an undescribed value.
-    pub method_params: FxHashMap<FnIdx, Vec<NodeId>>,
-    /// DECISIONS 165: the functions a call bound (`bind_args`), in any
-    /// context.
-    pub called: crate::pts::FxHashSet<FnIdx>,
-    /// DECISIONS 210: the stand-ins of other units' contract functions, each
-    /// with the node holding the stand-in instance of its owner's `new <f>`
-    /// layout and that layout's template, `None` until the owner publishes
-    /// it. A `new` of one constructs that layout (`construct`), never a
-    /// template of this unit; the construction is published (`constructed`,
-    /// `ProgramFacts::ctor_runs_out`).
-    pub foreign_ctor: FxHashMap<FnIdx, Option<(NodeId, TmplId)>>,
-    pub constructed: crate::pts::FxHashSet<FnIdx>,
-    /// DECISIONS 210: this unit's constructions of its own contract
-    /// functions for the units that construct them (`Gen::published_ctors`):
-    /// function and result node. The instance's layout is published to them
-    /// (`Gen::contract_check`, `fn_inst_published`).
-    pub own_ctor_runs: Vec<(FnIdx, NodeId)>,
-    pub fn_inst_published: crate::pts::FxHashSet<TmplId>,
-    /// DECISIONS 210: stand-ins of other units' functions this unit used as
-    /// objects beyond their contract (a store into one, its `prototype`
-    /// read while its owner published no layout): census reports.
-    pub fn_touched: crate::pts::FxHashSet<Tok>,
-    /// DECISIONS 210: this unit's contract functions published to other
-    /// units (`Model::escape_props`): every own property but `prototype`
-    /// left with the function (unknown code reads and writes them); the
-    /// reason it left.
-    pub props_escaped: FxHashMap<Tok, u32>,
-    /// DECISIONS 241: what this unit's code stored on a function token's
-    /// own property (`store_into`), apart from what its fields hold from
-    /// the join (`fn_joined`): the unit publishes these
-    /// (`ProgramFacts::fn_stores_out`). Not `prototype` (DECISIONS 210(1)).
-    pub fn_stored: FxHashMap<(Tok, Atom), NodeId>,
-    pub fn_stored_any: FxHashMap<Tok, NodeId>,
-    /// DECISIONS 241: per function (this unit's or a stand-in), the values
-    /// every unit stored on its own properties (`Published::fn_stores`),
-    /// each a node holding their stand-ins: each token of the function
-    /// reads them under its key (`field`), its computed key (`field_any`)
-    /// and every key (`all_fields`).
-    pub fn_joined: FxHashMap<FnIdx, FnJoined>,
-    /// DECISIONS 241: function tokens that reached unknown code (not a
-    /// publication to another unit, `UNDESCRIBED`): any key of theirs may
-    /// hold anything, published as an unknown computed-key store.
-    pub fn_props_top: crate::pts::FxHashSet<Tok>,
     /// DECISIONS 210/211: the functions unknown code constructs
     /// (`Model::construct_unknown`), once each.
     pub unknown_new: crate::pts::FxHashSet<FnIdx>,
-    /// DECISIONS 210: the `new` calls of other units' functions: no call
-    /// of the function (`called`; their arguments go by `ctor_runs_out`).
-    pub ctor_calls: crate::pts::FxHashSet<CallId>,
-    /// The reason a published literal's field function escapes
-    /// (`Gen::note_field_fns`): a contract publication, as `pub_reason`.
-    pub field_fn_reason: Option<u32>,
-    /// DECISIONS 165: the stand-in methods of other units' classes with no
-    /// function contract (`Gen::stub_fn`): named as the method.
-    pub stub_methods: crate::pts::FxHashSet<FnIdx>,
-    pub closed_pub: crate::pts::FxHashSet<Tok>,
-    pub contract_rets: Vec<(FnIdx, NodeId)>,
-    /// The calls through a contract function's parameter marker
-    /// (function, parameter, method key, call): `p(..)` (no key, DECISIONS
-    /// 140) or `p.k(..)` (DECISIONS 144). Their arguments go to the
-    /// caller's unit, described as the result is. DECISIONS 236: with a
-    /// path (parameter `u32::MAX`, path `Some(f)`), `this.f.k(..)` through
-    /// the receiver marker's keyed reach: each unit holding a receiver runs
-    /// it on what its object holds under `f`.
-    pub marker_calls: Vec<(FnIdx, u32, Option<Atom>, Option<Atom>, CallId)>,
-    /// A contract function's parameter markers: one object token per
-    /// parameter standing for everything the caller passes (anything read
-    /// from it is the marker again), and what the callee did with it
-    /// (`MARK_*`).
-    pub param_marker: FxHashMap<Tok, (FnIdx, u32)>,
-    pub marker_of: FxHashMap<(FnIdx, u32), Tok>,
-    pub marker_use: FxHashMap<Tok, u8>,
-    /// The markers of what a parameter or argument reaches (not the
-    /// argument itself).
-    pub reach_marker: crate::pts::FxHashSet<Tok>,
-    /// A parameter marker's reach marker.
-    pub marker_reach: FxHashMap<Tok, Tok>,
-    /// A parameter marker's reach markers by the named key it was read
-    /// under (`p.k`, design §18.4): what the argument reaches through `k`.
-    /// The reach marker above stands for what a computed key reaches.
-    pub keyed_reach: FxHashMap<Tok, Vec<(Atom, Tok)>>,
-    /// An argument marker's keyed reach marker -> (the argument marker, key).
-    pub keyed_parent: FxHashMap<Tok, (Tok, Atom)>,
-    /// DECISIONS 158: a parameter's keyed reach marker, and each step below
-    /// it -> (the marker it was read from, the key; `None`: a computed
-    /// key). A path marker stands for the values at its path in the
-    /// argument (the shape's path), not for everything read from them.
-    pub path_parent: FxHashMap<Tok, (Tok, Option<Atom>)>,
-    /// A path marker's step under a key: a marker of its own, or the
-    /// earlier marker on its path read under the same key (the fold).
-    pub path_step: FxHashMap<(Tok, Option<Atom>), Tok>,
-    /// The steps made below each path marker (not the folds).
-    pub path_steps: FxHashMap<Tok, Vec<Tok>>,
-    /// The keys a fold repeats at a path marker: the path goes on through
-    /// them any number of times there.
-    pub path_loops: FxHashMap<Tok, Vec<Option<Atom>>>,
-    /// A parameter marker's uses under a named key that reach it through
-    /// argument markers, settled after the solve (`settle_keyed_uses`):
-    /// the contract publishes them.
-    pub keyed_uses: FxHashMap<Tok, Vec<(Atom, u8)>>,
-    /// DECISIONS 242 (contract half): the miss sites (`note_chain_miss`)
-    /// met on a marker token during the solve, and, settled after it over
-    /// `marker_members` (`settle_marker_ops`), per parameter marker: the
-    /// contract publishes them (`reach_keys`), the caller runs them on its
-    /// argument (`Cons::Miss`).
-    pub marker_reads: FxHashMap<Tok, Vec<Key>>,
-    pub param_reads: FxHashMap<Tok, Vec<Key>>,
-    /// DECISIONS 242 (contract half): the defineProperty calls (key, `None`
-    /// computed; data) met on a marker token, and per parameter marker
-    /// after the solve (`settle_marker_ops`): `FnContract::param_defines`.
-    pub marker_defines: FxHashMap<Tok, Vec<(Option<Atom>, bool)>>,
-    pub param_defines: FxHashMap<Tok, Vec<(Option<Atom>, bool)>>,
-    /// An argument marker: the uses some named key of it had, its own
-    /// (its keyed reach markers') and its containers' (`keyed_use`). During
-    /// the solve a keyed use matters to the markers it stands for only as
-    /// these bits; the keys themselves are settled after it.
-    pub keyed_any: FxHashMap<Tok, u8>,
-    /// Markers that read as ⊤ (DECISIONS 42), a bit per token: the
-    /// contract records the escape, so the consumer sinks the argument and
-    /// reads nothing else of it; the marker says no more than the ⊤ beside
-    /// it.
-    pub marker_top: Vec<u64>,
-    /// DECISIONS 44: a parameter node's argument marker. The markers its
-    /// arguments carry arrive as this one token, which stands for each of
-    /// them: they take its uses, and the readers after the solve read it as
-    /// them (`marker_members`). One body shared by many callers then holds
-    /// one marker per parameter, not every caller's.
-    pub arg_marker_of: FxHashMap<NodeId, Tok>,
-    /// An argument marker -> the markers it stands for.
-    pub arg_members: FxHashMap<Tok, Vec<Tok>>,
-    /// The parameter markers each argument marker stands for, settled
-    /// over the member graph as the readers ask (`marker_members`); the
-    /// graph only grows while solving, so a solve starts it over.
-    pub members_settled: std::cell::RefCell<FxHashMap<Tok, std::rc::Rc<[Tok]>>>,
-    /// DECISIONS 193: per argument marker, the readers it stands for: each
-    /// non-argument marker below it (`None`), or what one reaches under a
-    /// key (an argument marker's keyed reach below it, DECISIONS 121); kept
-    /// once each (`arg_reader_seen`). The argument markers a marker is a
-    /// member of (`arg_parents`; a keyed reach's base by key:
-    /// `arg_keyed_parents`) take the readers it gains.
-    pub arg_readers: FxHashMap<Tok, Vec<(Tok, Option<Atom>)>>,
-    pub arg_reader_seen: crate::pts::FxHashSet<(Tok, Tok, Option<Atom>)>,
-    pub arg_parents: FxHashMap<Tok, Vec<Tok>>,
-    pub arg_keyed_parents: FxHashMap<Tok, Vec<(Atom, Tok)>>,
-    pub arg_linked: crate::pts::FxHashSet<(Tok, Tok)>,
-    /// Argument markers, a bit per token.
-    pub arg_bits: Vec<u64>,
-    /// DECISIONS 44 (b): per token of an argument marker's family (the
-    /// marker, its reach marker, its keyed reach markers) the marker and
-    /// its home, the instance whose relative parameter holds it (+ 1; 0:
-    /// none, the family is never substituted).
-    pub fam: Vec<(Tok, u32)>,
     /// The `this` node of each instance method / accessor of a class: the
     /// binding its entry guard tests (design §11.4).
     pub this_class: FxHashMap<NodeId, TmplId>,
@@ -5599,7 +4262,7 @@ mod key_shape;
 #[path = "model/operations.rs"]
 mod operations;
 pub use key_shape::KeyShape;
-pub(crate) use key_shape::{INSPECT_CUSTOM_SF, SF_PREFIX, SYM_ANY, SY_PREFIX};
+pub(crate) use key_shape::{INSPECT_CUSTOM_SF, SF_PREFIX, SY_PREFIX, SYM_ANY};
 pub(crate) use operations::why_act;
 
 /// A property key as one whitespace-free token for the dump and the
@@ -5630,34 +4293,11 @@ pub fn esc_key(s: &str) -> String {
     o
 }
 
-/// A contract parameter's marker was read through (the caller's getters
-/// may run), touched by a builtin protocol (ToPrimitive, iteration …: the
-/// caller's methods may run), or used beyond that (stored into, opened,
-/// called, a method called on it, escaped: the argument escapes).
-pub const MARK_READ: u8 = 1;
-
 #[inline]
-pub(crate) fn marker_top_bit(bits: &[u64], t: Tok) -> bool {
+pub(crate) fn token_bit(bits: &[u64], t: Tok) -> bool {
     bits.get((t >> 6) as usize)
         .is_some_and(|w| w >> (t & 63) & 1 != 0)
 }
-pub const MARK_TOUCH: u8 = 2;
-pub const MARK_ESCAPE: u8 = 4;
-/// A touch by a protocol whose keys ECMA-262 fixes (`Protocol::keys`):
-/// the reader runs that protocol on its value, not `Protocol::Any`
-/// (`MARK_TOUCH`: a touch whose keys are any, `Any` and JSON).
-pub const MARK_TOUCH_PRIMITIVE: u8 = 8;
-pub const MARK_TOUCH_ITERATE: u8 = 16;
-pub const MARK_TOUCH_ITER_NEXT: u8 = 32;
-pub const MARK_TOUCH_ITER_RESULT: u8 = 64;
-pub const MARK_TOUCH_HAS_INSTANCE: u8 = 128;
-/// Every touch bit.
-pub const MARK_TOUCHES: u8 = MARK_TOUCH
-    | MARK_TOUCH_PRIMITIVE
-    | MARK_TOUCH_ITERATE
-    | MARK_TOUCH_ITER_NEXT
-    | MARK_TOUCH_ITER_RESULT
-    | MARK_TOUCH_HAS_INSTANCE;
 
 mod token_values;
 
@@ -5761,6 +4401,9 @@ pub enum CopyEdgeSabotage {
     /// `submemo-dropped`: a target that left a member out earlier counts as
     /// holding what it was sent (rule SUBSET-EDGE, `Model::subset_learn`).
     Dropped,
+    /// `submemo-size`: a delivery with as many members as the source's set
+    /// counts as that set (rule SUBSET-EDGE).
+    Size,
 }
 
 /// The source of a gate copy (`Model::gate_src`).

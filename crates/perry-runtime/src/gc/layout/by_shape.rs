@@ -141,7 +141,7 @@ pub(super) unsafe fn debug_verify(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gc::{GcHeader, GC_HEADER_SIZE};
+    use crate::gc::{GC_HEADER_SIZE, GcHeader};
 
     #[test]
     fn f64_lanes_are_skipped_and_everything_else_is_traced() {

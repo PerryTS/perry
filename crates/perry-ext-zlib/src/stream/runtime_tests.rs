@@ -755,7 +755,10 @@ fn real_gunzip_bomb_parks_on_pause_and_keeps_the_input_traced() {
         perry_runtime::gc::copying_minor_cycles() > copies_before,
         "copying minors actually ran"
     );
-    eprintln!("Z2 bytes={count} baseline_rss={baseline} peak_rss={peak} rss_delta={} readable_peak={readable_peak} native_peak={native_peak}", peak.saturating_sub(baseline));
+    eprintln!(
+        "Z2 bytes={count} baseline_rss={baseline} peak_rss={peak} rss_delta={} readable_peak={readable_peak} native_peak={native_peak}",
+        peak.saturating_sub(baseline)
+    );
 }
 #[test]
 fn codec_handle_close_releases_payload_without_destroying_transform() {
@@ -998,6 +1001,8 @@ fn isolated_rss_guard(test: &str) -> Option<IsolatedRssDone> {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .env("__RUST_TEST_INVOKE", &name)
         .env(CHILD_ENV, &name)
+        // Sample released pages consistently across fast and slow runners.
+        .env("MIMALLOC_PURGE_DELAY", "0")
         .output()
         .expect("launch isolated zlib RSS witness");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1012,46 +1017,15 @@ fn isolated_rss_guard(test: &str) -> Option<IsolatedRssDone> {
     None
 }
 
-#[cfg(target_os = "macos")]
 fn rss() -> usize {
-    unsafe extern "C" {
-        fn mach_task_self() -> u32;
-        fn task_info(task: u32, flavor: u32, out: *mut u8, count: *mut u32) -> i32;
-    }
-    #[repr(C)]
-    struct MachTaskBasicInfo {
-        virtual_size: u64,
-        resident_size: u64,
-        resident_size_max: u64,
-        user_time: [u32; 2],
-        system_time: [u32; 2],
-        policy: i32,
-        suspend_count: i32,
-    }
-    const MACH_TASK_BASIC_INFO: u32 = 20;
-    let mut info = std::mem::MaybeUninit::<MachTaskBasicInfo>::zeroed();
-    let mut count = (std::mem::size_of::<MachTaskBasicInfo>() / 4) as u32;
-    let ret = unsafe {
-        task_info(
-            mach_task_self(),
-            MACH_TASK_BASIC_INFO,
-            info.as_mut_ptr().cast(),
-            &mut count,
-        )
-    };
-    assert_eq!(ret, 0, "task_info(MACH_TASK_BASIC_INFO)");
-    unsafe { info.assume_init() }.resident_size as usize
-}
-#[cfg(not(target_os = "macos"))]
-fn rss() -> usize {
-    std::fs::read_to_string("/proc/self/statm")
-        .unwrap()
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .parse::<usize>()
-        .unwrap()
-        * 4096
+    let usage = perry_runtime::process::js_process_memory_usage();
+    // SAFETY: usage is a live memoryUsage record from this agent.
+    let bytes = unsafe { perry_ffi::runtime_get(usage, b"rss") };
+    assert!(
+        bytes.is_finite() && bytes > 0.0,
+        "missing resident set size"
+    );
+    bytes as usize
 }
 #[test]
 #[ignore = "full Z8: 50,000 completions per codec plus 50,000 immediate destroys"]
@@ -1114,9 +1088,12 @@ fn fifty_thousand_churn_per_codec_releases_native_bytes_and_has_flat_rss() {
                 }
                 pump();
                 assert_eq!(native_bytes(owner.get()), 0, "completion released {name}");
-                assert!(!OUTPUT.with(|v| v.borrow().is_empty()),
+                assert!(
+                    !OUTPUT.with(|v| v.borrow().is_empty()),
                     "consumed {name}, batch={batch} iteration={iteration} bytesWritten={} events={:?}",
-                    field(owner.get(), "bytesWritten"), EVENTS.with(|v| v.borrow().clone()));
+                    field(owner.get(), "bytesWritten"),
+                    EVENTS.with(|v| v.borrow().clone())
+                );
                 OUTPUT.with(|v| v.borrow_mut().clear());
                 EVENTS.with(|v| v.borrow_mut().clear());
             }
@@ -1288,6 +1265,11 @@ fn mid_stream_destroy_churn_keeps_buffers_and_rss_flat() {
             }
         }
         perry_runtime::gc::js_gc_collect();
+        let (created, dropped) = driver::PAYLOAD_COUNTS.with(std::cell::Cell::get);
+        assert_eq!(
+            created, dropped,
+            "a destroyed payload survived batch {batch}"
+        );
         if batch >= 2 {
             samples.push(rss());
         }

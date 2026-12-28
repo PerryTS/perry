@@ -258,10 +258,15 @@ pub extern "C" fn js_array_splice(
             // GCCONC slice 3 (SATB): the deleted run leaves the object (the
             // tail move or the inserted items overwrite it, or the truncation
             // below vacates it). The removed-elements array is a birth, which
-            // the cycle does not scan: log the run first.
+            // the cycle does not scan: log the run first. When the tail moves,
+            // every slot from the splice point on changes: log them all.
             crate::gc::satb_log_range(
                 elements_ptr.add(start_idx as usize) as *const u64,
-                actual_delete as usize,
+                if items_count != actual_delete {
+                    (len as u32 - start_idx) as usize
+                } else {
+                    actual_delete as usize
+                },
             );
             if items_count != actual_delete && tail_len > 0 {
                 // Need to shift the tail
@@ -507,16 +512,6 @@ unsafe fn densify_sparse_receiver(
 /// every sibling operand uses; a plain double returns after one tag test.
 #[inline]
 pub(crate) fn index_operand_across(arr: *const ArrayHeader, v: f64) -> (f64, *const ArrayHeader) {
-    if (v.to_bits() & 0x7FFF_0000_0000_0000) < 0x7FF9_0000_0000_0000 {
-        return (v, arr);
-    }
-    operand_across_slow(arr, v, crate::builtins::js_number_coerce)
-}
-
-/// [`index_operand_across`] for a `length` operand, whose ToNumber throws
-/// for a BigInt or a Symbol.
-#[inline]
-pub(crate) fn length_operand_across(arr: *const ArrayHeader, v: f64) -> (f64, *const ArrayHeader) {
     if (v.to_bits() & 0x7FFF_0000_0000_0000) < 0x7FF9_0000_0000_0000 {
         return (v, arr);
     }

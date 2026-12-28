@@ -6,10 +6,10 @@
 
 use perry_hir::Expr;
 
-use super::byte_cell::{lane_load, lane_store, LaneMem, Owners};
 use super::FnCtx;
-use crate::nanbox::{double_literal, TAG_UNDEFINED};
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use super::byte_cell::{LaneMem, Owners, lane_load, lane_store};
+use crate::nanbox::{TAG_UNDEFINED, double_literal};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 /// `PERRY_U8_INLINE_READ=0` kill switch (default on).
 pub(crate) fn u8_inline_read_enabled() -> bool {

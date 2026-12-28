@@ -3,7 +3,7 @@ use anyhow::Result;
 use swc_ecma_ast as ast;
 
 use crate::ir::*;
-use crate::lower::{lower_expr, LoweringContext};
+use crate::lower::{LoweringContext, lower_expr};
 use crate::lower_patterns::*;
 use crate::lower_types::*;
 
@@ -384,6 +384,14 @@ fn statement_store_keys(
 }
 
 pub fn lower_class_decl(
+    ctx: &mut LoweringContext,
+    class_decl: &ast::ClassDecl,
+    is_exported: bool,
+) -> Result<Class> {
+    ctx.in_class_code(|ctx| lower_class_decl_strict(ctx, class_decl, is_exported))
+}
+
+fn lower_class_decl_strict(
     ctx: &mut LoweringContext,
     class_decl: &ast::ClassDecl,
     is_exported: bool,
@@ -922,6 +930,10 @@ pub fn lower_class_decl(
                 .map(|v| infer_type_from_expr(v, ctx))
                 .unwrap_or(Type::Any),
         };
+        if let Some(map) = initializer.and_then(|v| crate::lower::new_map_type(ctx, v)) {
+            ctx.new_map_fields
+                .insert((name.clone(), field_name.clone()), map);
+        }
         early_field_types.push((field_name, ty));
     }
     // TypeScript constructor parameter properties (`constructor(readonly

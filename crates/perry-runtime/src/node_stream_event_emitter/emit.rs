@@ -115,6 +115,15 @@ pub(crate) fn emit_stream_event_rooted(
                 events = events_of(stream_h.get_nanbox_f64());
             }
         }
+        // A native stream keeps its listeners behind its own `emit`.
+        None if !is_error && super::super::eos::is_handle(stream_h.get_nanbox_f64()) => {
+            let mut args = Vec::with_capacity(1);
+            args.push(event_h.get_nanbox_f64());
+            arg_handles.with_live(|live| args.extend_from_slice(live));
+            let emit = crate::runtime_state_key!(b"emit");
+            return call_method(stream_h.get_nanbox_f64(), emit, &args)
+                .unwrap_or(f64::from_bits(super::super::TAG_FALSE));
+        }
         None if !is_error => return f64::from_bits(super::super::TAG_FALSE),
         None => {}
     }
@@ -153,22 +162,18 @@ fn emit_to_list(
     is_error: bool,
 ) -> f64 {
     let list = scope.root_nanbox_f64(list);
-    listener_array::step_emitting(&list, true);
+    let count = listener_array::enter(&list);
     let outcome = crate::exception::catch_thrown(|| {
         let callback = scope.root_nanbox_f64(undefined_value());
-        let mut index = 0.0;
-        loop {
-            let length = listener_array::length(list.get_nanbox_f64());
-            if crate::builtins::js_rel_lt(index, length).to_bits() != crate::value::TAG_TRUE {
-                break;
-            }
-            callback.set_nanbox_f64(listener_array::item(list.get_nanbox_f64(), index));
+        let mut index = 0;
+        while let Some(listener) = listener_array::next(&list, index) {
+            callback.set_nanbox_f64(listener);
             dispatch_listener(stream_h, event_h, arg_handles, &callback, is_error);
-            index += 1.0;
+            index += 1;
         }
     })
     .map_err(|error| error.root(scope));
-    listener_array::step_emitting(&list, false);
+    listener_array::leave(&list, count);
     if let Err(error) = outcome {
         crate::exception::rethrow_caught(error.caught());
     }

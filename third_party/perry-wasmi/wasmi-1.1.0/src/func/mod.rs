@@ -16,10 +16,10 @@ pub use self::{
     typed_func::{TypedFunc, WasmParams, WasmResults},
 };
 use super::{
-    engine::{DedupFuncType, EngineFunc},
     AsContext, AsContextMut, Instance, StoreContext, Stored,
+    engine::{DedupFuncType, EngineFunc},
 };
-use crate::{collections::arena::ArenaIndex, engine::ResumableCall, Engine, Error, Val};
+use crate::{Engine, Error, Val, collections::arena::ArenaIndex, engine::ResumableCall};
 use alloc::{boxed::Box, sync::Arc};
 use core::{fmt, fmt::Debug, num::NonZeroU32};
 

@@ -1,0 +1,1 @@
+`s.sub()` and the other CreateHTML methods (ECMA-262 B.2.2.2.1), `s.normalize()` and `s.trim()` / `trimStart()` / `trimEnd()` keep what whole-program facts know of the text of `s`: a constant gives its one result, any other String the start that is certain. A dictionary read under such a key no longer counts the members of `Object.prototype` as possible values.

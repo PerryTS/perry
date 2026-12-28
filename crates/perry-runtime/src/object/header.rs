@@ -11,7 +11,7 @@
 #![allow(dead_code)]
 
 use super::{ObjectHeader, ObjectMeta};
-use crate::gc::{GcHeader, GC_HEADER_SIZE, GC_TYPE_OBJECT};
+use crate::gc::{GC_HEADER_SIZE, GC_TYPE_OBJECT, GcHeader};
 
 /// The `obj_type` byte of an ordinary object's `GcHeader` (the byte at `obj - 8`).
 ///
@@ -95,17 +95,6 @@ impl MetaObj {
     /// `word` is the layout word of `obj`, read in this scope.
     #[inline(always)]
     pub(crate) unsafe fn from_kind<W>(obj: *mut ObjectHeader, _word: W) -> Self {
-        debug_assert!(crate::object_has_meta_word!(object_type(obj)));
-        MetaObj(obj)
-    }
-
-    /// An object whose record is a runtime-minted shape (DESIGN §3.2): such
-    /// objects exist only in meta form.
-    ///
-    /// # Safety
-    /// `shape` is the runtime-minted shape record of `obj`.
-    #[inline(always)]
-    pub(crate) unsafe fn of_runtime_shape<S>(obj: *mut ObjectHeader, _shape: S) -> Self {
         debug_assert!(crate::object_has_meta_word!(object_type(obj)));
         MetaObj(obj)
     }

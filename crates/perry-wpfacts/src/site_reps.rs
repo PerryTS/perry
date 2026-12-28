@@ -26,18 +26,15 @@
 //! witness must catch it). The dump prints one `# site_arr_rep` line per
 //! site that gets the rep.
 
-use crate::bindings::{arr_rep_beside, ArrRep, ModuleBindings};
+use crate::bindings::{ArrRep, ModuleBindings, arr_rep_beside};
 use crate::derive::ElementOp;
-use crate::model::{prim, NodeId};
 use crate::r#gen::Gen;
+use crate::model::{NodeId, prim};
 use std::collections::BTreeMap;
 
 /// `PERRY_FACTS_SITE_ARR_REPS=0` turns the fact off.
 pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_SITE_ARR_REPS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_SITE_ARR_REPS")
 }
 
 /// Fill `ModuleBindings::site_arr_reps` (module docs).
@@ -48,7 +45,7 @@ pub(crate) fn collect(
     mut probe: Option<&mut Vec<String>>,
 ) {
     let m = &g.m;
-    if !enabled() || m.aborted || m.unit_mode {
+    if !enabled() || m.aborted {
         return;
     }
     // (module, offset) -> every receiver copy of the site; a site any copy

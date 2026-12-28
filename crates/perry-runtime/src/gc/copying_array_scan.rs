@@ -52,7 +52,7 @@ impl PlainArrayPlan {
 /// alone, before any side effect.
 #[inline(always)]
 unsafe fn plain_array_admissible(header: *mut GcHeader) -> bool {
-    (*header).obj_type == GC_TYPE_ARRAY
+    crate::gc_type_is_array!((*header).obj_type)
         && (*header).gc_flags & GC_FLAG_FORWARDED == 0
         // A layout-scan trace counts every slot read; not reproduced here.
         && !layout_scan_trace_active()

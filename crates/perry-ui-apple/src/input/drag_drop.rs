@@ -22,7 +22,7 @@
 use crate::callbacks::action::when_gone;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
-use objc2::{class, define_class, msg_send, AnyThread};
+use objc2::{AnyThread, class, define_class, msg_send};
 use objc2_foundation::{NSArray, NSString};
 use perry_ui::callback::Callback;
 use perry_ui::drag_drop::{self, Dropped, Offer};

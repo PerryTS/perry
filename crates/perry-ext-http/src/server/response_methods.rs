@@ -2,6 +2,7 @@
 //! The receiver word proves the response layout; the attached payload proves
 //! the native owner. Other receivers keep the ordinary method dispatch.
 use super::handle_dispatch::*;
+use super::http2_server::compat_response::closed_response;
 use super::response::checked_chunk;
 use super::types::TAG_UNDEFINED;
 use perry_ffi::TransientRootScope;
@@ -219,13 +220,19 @@ pub(super) unsafe fn set_headers(handle: i64, args: &[f64]) -> f64 {
     handle_to_pointer_f64(response_root.get())
 }
 
-pub(super) unsafe fn flush_headers(handle: i64, _args: &[f64]) -> f64 {
+pub(super) unsafe fn flush_headers(handle: i64, args: &[f64]) -> f64 {
+    if let Some(answer) = closed_response(handle, "flushHeaders", args) {
+        return answer;
+    }
     super::response::js_node_http_res_flush_headers(handle);
     f64::from_bits(TAG_UNDEFINED)
 }
 
 pub(super) unsafe fn write_head(handle: i64, args: &[f64]) -> f64 {
     unsafe {
+        if let Some(answer) = closed_response(handle, "writeHead", args) {
+            return answer;
+        }
         // Both paths return the live receiver after any allocating header work.
         let response = super::response::js_node_http_res_write_head(
             handle,
@@ -252,6 +259,9 @@ pub(super) unsafe fn write(handle: i64, args: &[f64]) -> f64 {
         .find(|c| *c != 0)
         .unwrap_or(0);
     let cb = response_scope.root_addr(cb);
+    if let Some(answer) = closed_response(handle, "write", args) {
+        return answer;
+    }
     let undef = f64::from_bits(TAG_UNDEFINED);
     let encoding = args.get(1).copied().unwrap_or(undef);
     let chunk = args.first().copied().unwrap_or(undef);
@@ -296,6 +306,9 @@ pub(super) unsafe fn end(handle: i64, args: &[f64]) -> f64 {
             (first, cb)
         };
         let cb = response_scope.root_addr(cb);
+        if let Some(answer) = closed_response(handle, "end", args) {
+            return answer;
+        }
         let encoding = args.get(1).copied().unwrap_or(undef);
         let chunk = checked_chunk(response_root.get(), chunk, encoding, true);
         crate::server::response_end::js_node_http_res_end_with_cb(

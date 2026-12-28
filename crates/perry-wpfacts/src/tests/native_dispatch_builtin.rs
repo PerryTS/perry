@@ -110,11 +110,25 @@ fn native_dispatch_namespace_mutation_and_coercion_remain_open() {
 #[test]
 fn native_dispatch_unextended_classes_keep_their_fallbacks() {
     for (src, key) in [
-        ("String.prototype.charAt = function(i) { return 'x'; }; const s = 'abc'; console.log(s.charAt(0));", "charAt"),
-        ("Array.prototype.fill = function(x) { return this; }; const a: any = [1, 2]; console.log(a.fill(3));", "fill"),
-        ("Map.prototype.clear = function() {}; const m: any = new Map(); m.clear();", "clear"),
-        ("const s: any = process.argv.length > 5 ? 'abc' : { charAt(i) { return 'x'; } }; console.log(s.charAt(0));", "charAt"),
-    ] { assert_named(src, key, true); }
+        (
+            "String.prototype.charAt = function(i) { return 'x'; }; const s = 'abc'; console.log(s.charAt(0));",
+            "charAt",
+        ),
+        (
+            "Array.prototype.fill = function(x) { return this; }; const a: any = [1, 2]; console.log(a.fill(3));",
+            "fill",
+        ),
+        (
+            "Map.prototype.clear = function() {}; const m: any = new Map(); m.clear();",
+            "clear",
+        ),
+        (
+            "const s: any = process.argv.length > 5 ? 'abc' : { charAt(i) { return 'x'; } }; console.log(s.charAt(0));",
+            "charAt",
+        ),
+    ] {
+        assert_named(src, key, true);
+    }
 }
 
 #[test]
@@ -183,10 +197,6 @@ fn native_dispatch_builtin_refuses_check_sabotage_and_incomplete_worlds() {
             ..Default::default()
         },
         FactsConfig {
-            unit: true,
-            ..Default::default()
-        },
-        FactsConfig {
             max_work: Some(1),
             ..Default::default()
         },
@@ -209,7 +219,11 @@ fn native_dispatch_map_needs_brand_and_exact_lookup() {
         "clear",
         true,
     );
-    assert_named("class H { table = new Map(); run() { this.table.clear = function() {}; this.table.clear(); } } new H().run();", "clear", true);
+    assert_named(
+        "class H { table = new Map(); run() { this.table.clear = function() {}; this.table.clear(); } } new H().run();",
+        "clear",
+        true,
+    );
 }
 
 #[test]
@@ -224,7 +238,11 @@ fn native_dispatch_fill_birth_requires_the_named_literal_allocation() {
         "fill",
         false,
     );
-    assert_named("class H { a = [1]; run() {Object.defineProperty(this.a,'0',{set(v){console.log(v);}}); this.a.fill(0);} } new H().run();", "fill", true);
+    assert_named(
+        "class H { a = [1]; run() {Object.defineProperty(this.a,'0',{set(v){console.log(v);}}); this.a.fill(0);} } new H().run();",
+        "fill",
+        true,
+    );
 }
 
 #[test]
@@ -234,7 +252,11 @@ fn native_dispatch_string_protocol_inputs() {
         "charAt",
         false,
     );
-    assert_named("function f(s:string) { return s.charAt({valueOf() {return 1;}} as any); } console.log(f('ab'));", "charAt", true);
+    assert_named(
+        "function f(s:string) { return s.charAt({valueOf() {return 1;}} as any); } console.log(f('ab'));",
+        "charAt",
+        true,
+    );
 }
 
 #[test]

@@ -60,10 +60,10 @@ use crate::object::js_object_get_field_by_name_f64;
 use sync_run::{CpRun, CpRunError, CpRunOptions};
 
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_ptr, js_closure_set_capture_ptr, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_ptr, js_closure_set_capture_ptr,
 };
-use crate::object::{js_object_set_field_by_name, ObjectHeader};
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::object::{ObjectHeader, js_object_set_field_by_name};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 
 // ----------------------------------------------------------------------------
@@ -102,8 +102,8 @@ pub(crate) use value_util::{
 
 // signals.rs — signal name/number mapping + kill/timeout reads.
 pub(crate) use signals::{
-    cp_read_kill_signal, cp_read_timeout, cp_signal_from_value, cp_signal_is_valid, cp_signal_name,
-    cp_validate_signal, CP_SIGTERM,
+    CP_SIGTERM, cp_read_kill_signal, cp_read_timeout, cp_signal_from_value, cp_signal_is_valid,
+    cp_signal_name, cp_validate_signal,
 };
 
 // emitter.rs — EventEmitter listener registry, method bodies, IPC send/disconnect.
@@ -122,7 +122,7 @@ pub(crate) use emitter::{
 // builder.rs — heap object construction + shape ids.
 pub use builder::set_net_provider_install;
 pub(crate) use builder::{
-    cp_build_object, cp_build_unstarted_child_process, cp_install_dispose, CpFn, CP_SHAPE_ID,
+    CP_SHAPE_ID, CpFn, cp_build_object, cp_build_unstarted_child_process, cp_install_dispose,
 };
 #[cfg(not(unix))]
 pub(crate) use builder::{cp_build_readable, cp_build_writable};
@@ -133,17 +133,17 @@ pub(crate) use options::cp_resolve_program_path;
 #[cfg(not(unix))]
 pub(crate) use options::cp_stdio_js_value;
 pub(crate) use options::{
-    cp_apply_argv0, cp_apply_detached, cp_apply_live_stdio, cp_apply_options, cp_build_command,
-    cp_command_for_program, cp_read_abort_signal, cp_read_stdio, cp_spawnargs_argv0,
-    cp_stdio_from_fd, cp_stdio_slots, cp_stdio_stream_fd, CpStdio,
+    CpStdio, cp_apply_argv0, cp_apply_detached, cp_apply_live_stdio, cp_apply_options,
+    cp_build_command, cp_command_for_program, cp_read_abort_signal, cp_read_stdio,
+    cp_spawnargs_argv0, cp_stdio_from_fd, cp_stdio_slots, cp_stdio_stream_fd,
 };
 
 // output.rs — output encoding, error shape, exit decoding.
 pub(crate) use output::{
-    cp_abort_error, cp_box_output, cp_box_run_output, cp_decode_status, cp_errno_number,
-    cp_exec_callback_error, cp_file_cmd_display, cp_io_error_code, cp_make_error,
-    cp_make_launch_error, cp_output_array, cp_read_output_mode, cp_sync_error, cp_sync_settle,
-    cp_try_box_output, CpErrField, CpExit, CpOutput, CpSyncThrow,
+    CpErrField, CpExit, CpOutput, CpSyncThrow, cp_abort_error, cp_box_output, cp_box_run_output,
+    cp_decode_status, cp_errno_number, cp_exec_callback_error, cp_file_cmd_display,
+    cp_io_error_code, cp_make_error, cp_make_launch_error, cp_output_array, cp_read_output_mode,
+    cp_sync_error, cp_sync_settle, cp_try_box_output,
 };
 
 // exec.rs — exec / execFile / spawnSync / execSync FFI + promisify wrappers.

@@ -11,6 +11,7 @@ fn params(mapped: bool) -> Vec<Param> {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let mut args = param(3, "arguments");

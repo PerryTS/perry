@@ -778,7 +778,7 @@ pub(crate) fn write(m: &Model, refused: &[Refused], totals: [[usize; 3]; 2]) {
         unattributed[2]
     ));
     let mut whys: Vec<(&str, ([usize; 3], usize))> = by_why.into_iter().collect();
-    whys.sort_by(|a, b| sum(&b.1 .0).cmp(&sum(&a.1 .0)).then(a.0.cmp(b.0)));
+    whys.sort_by(|a, b| sum(&b.1.0).cmp(&sum(&a.1.0)).then(a.0.cmp(b.0)));
     for (why, (f, st)) in &whys {
         tsv.push_str(&format!(
             "-\tunattributed\t{}\t-\t{}\t-\t{}\t{}\t{}\t{st}\t-\t-\n",
@@ -878,7 +878,7 @@ pub(crate) fn write(m: &Model, refused: &[Refused], totals: [[usize; 3]; 2]) {
         .take(30)
         .map(|x| (g.freed(refused, &base, &|r| r == x.0), x))
         .collect();
-    one.sort_by(|a, b| b.0.sites.cmp(&a.0.sites).then(a.1 .0.cmp(&b.1 .0)));
+    one.sort_by(|a, b| b.0.sites.cmp(&a.0.sites).then(a.1.0.cmp(&b.1.0)));
     for (i, (f, (r, x))) in one.iter().enumerate() {
         let (to, n) = reroot(f);
         let line = format!(
@@ -933,7 +933,7 @@ pub(crate) fn write(m: &Model, refused: &[Refused], totals: [[usize; 3]; 2]) {
         e.2 += 1;
     }
     let mut mechs: Vec<(u32, (usize, usize, usize))> = mech_mass.into_iter().collect();
-    mechs.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(&b.0)));
+    mechs.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(&b.0)));
     let mut mf: Vec<(Freed, u32, (usize, usize, usize))> = mechs
         .iter()
         .take(15)

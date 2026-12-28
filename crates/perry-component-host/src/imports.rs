@@ -1,14 +1,15 @@
 //! Synchronous WIT imports may suspend a Wasmtime fiber, but JS executes on
 //! the embedding stack through the scoped dispatcher.
 use crate::{
+    Import, StoreData,
     asynchronous::{dispatch::Dispatcher, origin},
-    host_resources, transport, Import, StoreData,
+    host_resources, transport,
 };
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use std::sync::Arc;
 use wasmtime::{
-    component::{types::ComponentFunc, LinkerInstance, Val},
     AsContextMut, StoreContextMut,
+    component::{LinkerInstance, Val, types::ComponentFunc},
 };
 
 fn invoke(

@@ -6,8 +6,10 @@
 //! built (`scripts/gc_call_effects/sidecars.sh`); perry only reads it. Its key
 //! is the size and digest of every archive of the link combination (all of it
 //! but the contents of debug sections, which no table row depends on), recomputed
-//! here on every compile: a stamp or an mtime would be a cache, and a cache can
-//! be stale. The table is the one of the archive that links, for its target
+//! here in every process: a stamp or an mtime on disk would be a cache, and a
+//! cache can be stale. The builds of one `perry dev` session read an archive
+//! once and again when its size or modification time changed
+//! (`PERRY_DEV_VERIFY` reads it every time). The table is the one of the archive that links, for its target
 //! and variant (default or instrumented): nothing else is consulted.
 //!
 //! A sidecar that is missing, unreadable or keyed to other bytes is a hard
@@ -22,13 +24,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_codegen::GcEffects;
 use perry_gc_effects::sidecar::{
-    archive_key, combination_name, sidecar_path, ArchiveKey, Mismatch, Sidecar,
+    ArchiveKey, Mismatch, Sidecar, archive_key, combination_name, sidecar_path,
 };
 
-use super::library_search::{locate_runtime_library, locate_stdlib_library, LocatedLibrary};
+use super::dev_session::verify_requested;
+use super::library_search::{LocatedLibrary, locate_runtime_library, locate_stdlib_library};
+use super::link::{ByStamp, file_stamp};
 
 /// What a compilation links, as far as the effects table is concerned.
 pub(super) enum EffectsLinkSet {
@@ -111,6 +115,28 @@ pub(super) fn compilation_gc_effects(
     }
 }
 
+/// [`archive_key`], from an earlier build of this process while the archive has
+/// the same size and modification time.
+fn known_archive_key(path: &Path) -> Result<ArchiveKey> {
+    static KNOWN: ByStamp<ArchiveKey> = ByStamp::new();
+    let stamp = file_stamp(path);
+    if let Some(key) = stamp.and_then(|stamp| KNOWN.get(path, stamp)) {
+        if verify_requested() {
+            anyhow::ensure!(
+                archive_key(path)? == key,
+                "dev session: the kept digest of {} is not that of its bytes",
+                path.display()
+            );
+        }
+        return Ok(key);
+    }
+    let key = archive_key(path)?;
+    if let Some(stamp) = stamp {
+        KNOWN.put(path, stamp, key.clone());
+    }
+    Ok(key)
+}
+
 /// The table of the sidecar beside `runtime` for the linked combination, once
 /// every archive's bytes match its key.
 fn read_verified(
@@ -130,7 +156,7 @@ fn read_verified(
     let keys: Vec<ArchiveKey> = std::thread::scope(|scope| {
         let handles: Vec<_> = links
             .iter()
-            .map(|p| scope.spawn(move || archive_key(p)))
+            .map(|p| scope.spawn(move || known_archive_key(p)))
             .collect();
         handles
             .into_iter()

@@ -34,6 +34,7 @@ pub(crate) mod sync_program;
 // `pub(crate)` so `commands::deps` can reuse `cjs_wrap::detect`'s
 // comment/string masker for its source scans (D005) instead of duplicating a
 // subtle scanner.
+mod c_arenas;
 mod cjs_link;
 pub(crate) mod cjs_wrap;
 mod class_imports;
@@ -52,6 +53,7 @@ mod embed;
 mod env_fold;
 mod export_analysis;
 mod export_demand;
+mod facts_memory;
 mod fallback_diag;
 mod fn_infer;
 mod foreign_native_census;
@@ -59,12 +61,15 @@ mod gc_effects_sidecar;
 mod geisterhand;
 mod harmonyos_shim;
 mod host_config;
+mod host_memory;
 mod huge_pages;
 mod i18n_emit;
 mod import_consts;
 mod import_cycles;
 mod incr_verify;
 mod init_order;
+mod kept_answers;
+mod kept_build;
 mod layout_bands;
 mod library_search;
 mod link;
@@ -83,6 +88,7 @@ mod optimized_libs;
 mod output_path;
 mod package_wildcard;
 mod parse_cache;
+mod pass_results;
 mod post_link;
 mod precompile_capture;
 mod program_facts;
@@ -161,9 +167,9 @@ pub use object_cache::ObjectCache;
 pub use object_cache::{cache_dir_override, resolve_cache_dir};
 use object_cache::{compute_object_cache_key, djb2_hash};
 pub(crate) use optimized_libs::gc_collector_diagnostics_requested;
-use optimized_libs::{build_optimized_libs, OptimizedLibs};
-use parse_cache::parse_cached;
+use optimized_libs::{OptimizedLibs, build_optimized_libs};
 pub use parse_cache::ParseCache;
+use parse_cache::parse_cached;
 use post_link::{
     cleanup_intermediates, emit_attestation_sidecar, print_binary_size, strip_final_binary,
     summarize_codegen_cache_stats,
@@ -178,23 +184,22 @@ use resolve::{
     parse_native_library_manifest, parse_package_specifier, resolve_import_with_context,
 };
 pub(crate) use runtime_compat::{
-    ensure_runtime_library_compatible, runtime_library_diagnostic, runtime_library_status,
-    RuntimeLibraryStatus,
+    RuntimeLibraryStatus, ensure_runtime_library_compatible, runtime_library_diagnostic,
+    runtime_library_status,
 };
 use size_report::emit_size_report;
 use strip_dedup::{
-    dedup_native_lib_for_tier3, dedup_runtime_for_tier3, dedup_stdlib_for_tier3,
+    StdlibEvidence, dedup_native_lib_for_tier3, dedup_runtime_for_tier3, dedup_stdlib_for_tier3,
     dedup_ui_lib_against_linked_libs, localize_bundled_jni_in_stdlib, localize_stdlib_stub_symbols,
     strip_bundled_runtime_from_well_known_lib, strip_bundled_shared_deps_from_well_known_lib,
     strip_duplicate_objects_from_lib_with_evidence, strip_duplicate_objects_from_well_known_lib,
-    StdlibEvidence,
 };
 use targets::{
     apple_sdk_version, find_visionos_swift_runtime, find_watchos_swift_runtime,
     generate_embedded_js_object, generate_js_bundle,
 };
 use windows_target::{
-    is_native_windows_target, is_windows_target, windows_target_arch, WindowsTargetArch,
+    WindowsTargetArch, is_native_windows_target, is_windows_target, windows_target_arch,
 };
 // Codegen-backend entrypoints (#5422) — only present when their backend feature
 // is compiled in. The matching `--target` routing below errors cleanly when a
@@ -220,12 +225,12 @@ pub use types::*;
 mod helpers;
 mod run_pipeline;
 
-pub use dev_session::{compare_units, verify_requested, DevSession};
+pub use dev_session::{DevSession, compare_units, verify_requested};
 #[cfg(windows)]
 pub(crate) use helpers::is_windows_reserved_file_stem;
 pub(crate) use helpers::{
-    apply_libc_to_target, canonical_class_source_prefix, native_object_file_stem,
-    object_cache_project_root, print_deferred_eval_notice, NativeObjectArtifact,
+    NativeObjectArtifact, apply_libc_to_target, canonical_class_source_prefix,
+    native_object_file_stem, object_cache_project_root, print_deferred_eval_notice,
 };
 pub use run_pipeline::{run_in_session, run_with_parse_cache};
 
@@ -263,6 +268,9 @@ pub fn run(
     }
     Ok(result)
 }
+
+#[cfg(test)]
+mod output_type_tests;
 
 #[cfg(test)]
 mod windows_link_tests;

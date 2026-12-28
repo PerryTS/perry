@@ -5,10 +5,10 @@
 //! store on the builtin does not reach the namespace before that call, as in
 //! Node.
 use super::*;
+use crate::StringHeader;
 use crate::closure::JsThis;
 use crate::gc::RuntimeHandleScope;
 use crate::object::BuiltinImport;
-use crate::StringHeader;
 
 /// The getter of one export: capture 0 is the table, capture 1 the name.
 extern "C" fn read_export(closure: *const ClosureHeader, _this: JsThis) -> f64 {

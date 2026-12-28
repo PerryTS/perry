@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::types::Type;
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_ecma_ast as ast;
 
 pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr) -> Result<Expr> {
@@ -163,6 +163,14 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
                                 | "write"
                                 | "getCursorPos"
                                 | "on"
+                                | "addListener"
+                                | "once"
+                                | "prependListener"
+                                | "prependOnceListener"
+                                | "off"
+                                | "removeListener"
+                                | "removeAllListeners"
+                                | "listenerCount"
                         ) {
                             return Ok(Expr::String("function".to_string()));
                         }
@@ -288,10 +296,8 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
         // `false` without removing anything (spec 13.5.1.2). The bare
         // globals `undefined` / `NaN` / `Infinity` are likewise
         // non-configurable global properties → `false`. Any other
-        // unresolvable bare identifier (an implicit global from
-        // `x = 1`, or a configurable global builtin) is `true` in
-        // sloppy mode — lowering it as a literal avoids the spurious
-        // ReferenceError the operand-evaluation path would throw.
+        // unresolvable bare identifier names a property of the global object
+        // (`x = 1` creates one), or nothing, which deletes to `true`.
         if let ast::Expr::Ident(id) = bare {
             let name = id.sym.as_ref();
             // Bare globals that are non-configurable → false.
@@ -324,11 +330,13 @@ pub(crate) fn lower_unary_expr(ctx: &mut LoweringContext, unary: &ast::UnaryExpr
             {
                 return Ok(Expr::Bool(false));
             } else {
-                // Truly unresolvable bare identifier (no binding, no
-                // known global) → `true` in sloppy mode; lowering it as
-                // a literal avoids a spurious ReferenceError from the
-                // operand-evaluation path.
-                return Ok(Expr::Bool(true));
+                // No binding: a property of the global object, if any.
+                return Ok(Expr::Delete(Box::new(Expr::PropertyGet {
+                    byte_end: 0,
+                    byte_offset: unary.span.lo.0,
+                    object: Box::new(Expr::GlobalThisExpr),
+                    property: name.to_string(),
+                })));
             }
         }
     }

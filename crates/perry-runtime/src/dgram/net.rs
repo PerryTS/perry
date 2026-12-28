@@ -560,7 +560,7 @@ pub(crate) fn real_send_bytes(
                     socket,
                     args,
                     Err(socket_error_value("send EBADF", "EBADF", "send")),
-                )
+                );
             }
         }
     }
@@ -799,8 +799,8 @@ mod errno_code_tests {
 mod rinfo_tests {
     use super::*;
     use crate::object::{
-        js_object_delete_field, js_object_get_field_by_name_f64, js_object_get_prototype_of,
-        js_object_keys, ObjectHeader,
+        ObjectHeader, js_object_delete_field, js_object_get_field_by_name_f64,
+        js_object_get_prototype_of, js_object_keys,
     };
 
     fn obj(v: f64) -> *mut ObjectHeader {

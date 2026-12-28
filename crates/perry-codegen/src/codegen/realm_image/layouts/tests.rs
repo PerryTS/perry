@@ -75,9 +75,11 @@ fn descriptor_values_and_direct_aliases_verify_on_each_target() {
             .unwrap()
             .verify()
             .unwrap();
-        assert!(emit_layouts(&mut module, 124, &layouts)
-            .unwrap_err()
-            .contains("assigned row"));
+        assert!(
+            emit_layouts(&mut module, 124, &layouts)
+                .unwrap_err()
+                .contains("assigned row")
+        );
     }
 }
 

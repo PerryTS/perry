@@ -9,7 +9,7 @@ use crate::expr::FnCtx;
 use crate::module::LlModule;
 use crate::stmt;
 use crate::strings::StringPool;
-use crate::types::{DOUBLE, I32, I64, I8, PTR, VOID};
+use crate::types::{DOUBLE, I8, I32, I64, PTR, VOID};
 
 use super::helpers::{
     emit_namespace_populator, enable_module_init_shadow_frame, init_static_fields_early,
@@ -125,7 +125,7 @@ pub(super) fn compile_module_entry(
     methods: &HashMap<(String, String), String>,
     module_globals: &HashMap<u32, String>,
     import_function_prefixes: &HashMap<String, String>,
-    enums: &HashMap<(String, String), perry_hir::EnumValue>,
+    enums: &crate::EnumTable,
     static_field_globals: &HashMap<(String, String), String>,
     class_ids: &HashMap<String, u32>,
     func_signatures: &HashMap<u32, (usize, bool, bool)>,
@@ -788,6 +788,9 @@ pub(super) fn compile_module_entry(
             if !crate::expr::proto_key_guard::allowed() {
                 blk.call_void("js_proto_key_guard_arm", &[]);
             }
+            if crate::function::program_growing_strings_off() {
+                blk.call_void("js_growing_strings_off", &[]);
+            }
             if direct_members_len > 0 {
                 blk.call_void(
                     "js_builtin_write_guard_arm",
@@ -1165,7 +1168,7 @@ pub(super) fn compile_module_entry(
             for_in: Default::default(),
             numeric_order_functions: cross_module.numeric_order_functions,
             numeric_order_closures: cross_module.numeric_order_closures,
-            numeric_order_ready: Default::default(),
+            initialized_lets: Default::default(),
             program_has_worker: cross_module.program_has_worker,
             program_has_tla: cross_module.program_has_tla,
             program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
@@ -1256,6 +1259,7 @@ pub(super) fn compile_module_entry(
             closure_captures: HashMap::new(),
             current_closure_ptr: None,
             current_closure_slot: None,
+            step_cells: None,
             enums,
             is_async_fn: false,
             // #9423: an ESM is strict code (ES2024 SS11.2.2) and so is a Script
@@ -1502,6 +1506,7 @@ pub(super) fn compile_module_entry(
             guarded_this_class: None,
             proven_shape_params: std::collections::HashMap::new(),
             typed_i32_methods: &cross_module.typed_i32_methods,
+            typed_f64_receiver_methods: &cross_module.typed_f64_receiver_methods,
             typed_i1_methods: &cross_module.typed_i1_methods,
             typed_string_methods: &cross_module.typed_string_methods,
             typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,

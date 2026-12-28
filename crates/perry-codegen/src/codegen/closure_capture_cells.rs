@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::expr::TrustedBoxCapturePtr;
 use crate::function::LlFunction;
 use crate::scope_env::ScopeMap;
-use crate::types::{DOUBLE, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I8, I32, I64, PTR};
 
 /// Cache `captures` (binding id, capture index) at entry. Each capture word is
 /// one load: the closure's layout is the proof that the slot holds a live cell

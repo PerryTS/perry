@@ -143,7 +143,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[cfg(test)]
 use crate::bigint::BIGINT_LIMBS;
-use crate::closure::{self, real_capture_count, ClosureHeader};
+use crate::closure::{self, ClosureHeader, real_capture_count};
 use crate::gc;
 #[cfg(test)]
 use crate::value::JSValue;
@@ -155,7 +155,7 @@ const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 const INTERNAL_WORD_TAG: u64 = 0x7FFE_0000_0000_0000;
-const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+use crate::value::STRING_TAG;
 const BIGINT_TAG: u64 = 0x7FFA_0000_0000_0000;
 const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
@@ -179,7 +179,7 @@ fn is_truthy_bits(bits: u64) -> bool {
         return true;
     }
     // String: empty string is falsy (check length == 0)
-    if (bits & TAG_MASK) == STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         let ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
         if ptr.is_null() || (ptr as usize) < 0x1000 {
             return false;
@@ -190,6 +190,9 @@ fn is_truthy_bits(bits: u64) -> bool {
     // pattern, so the f64 fallthrough below would call every one falsy.
     if crate::value::JSValue::from_bits(bits).is_short_string() {
         return crate::value::JSValue::from_bits(bits).short_string_len() > 0;
+    }
+    if crate::value::is_growing_string_bits(bits) {
+        return true;
     }
     // Pointer (object/array/closure): always truthy
     if (bits & TAG_MASK) == POINTER_TAG || (bits & TAG_MASK) == BIGINT_TAG {
@@ -376,8 +379,15 @@ pub enum SerializedValue {
     /// cycles (`a.self = a`) as they were.
     Ref(u32),
 
-    /// An untransferred `ArrayBuffer`: a copy of all its bytes.
+    /// An untransferred fixed-length `ArrayBuffer`.
     ArrayBuffer(Vec<u8>),
+
+    /// A view no longer fits the bytes sent. The packet still owns the
+    /// transferred ports and their queues until it is read or discarded.
+    UnreadableMessage(Vec<std::sync::Arc<crate::messaging::port_transport::Ticket>>),
+
+    /// Only the live bytes cross the queue, along with `maxByteLength`.
+    ResizableArrayBuffer(Vec<u8>, u32),
 
     /// Exclusive native backing, committed before the message is published.
     TransferredArrayBuffer(crate::buffer::TransferredBacking),
@@ -385,12 +395,12 @@ pub enum SerializedValue {
     /// A typed array or `DataView` over `buffer` (an `ArrayBuffer`, a
     /// `SharedArrayBuffer` or a `Ref` to one). `kind` is a typed array
     /// `KIND_*` or [`VIEW_KIND_DATA_VIEW`]; `length` counts elements (bytes
-    /// for a DataView). A Node `Buffer` crosses as a `Uint8Array`, as in Node.
+    /// for a DataView) or is `None` for a length-tracking view.
     View {
         kind: u8,
         buffer: Box<SerializedValue>,
         byte_offset: u32,
-        length: u32,
+        length: Option<u32>,
     },
 
     /// A `Map`'s entries in insertion order.
@@ -448,6 +458,17 @@ pub const VIEW_KIND_DATA_VIEW: u8 = 0xFF;
 unsafe impl Send for SerializedValue {}
 unsafe impl Sync for SerializedValue {}
 
+impl SerializedValue {
+    /// A failed read exposes no ports. Release them before throwing or
+    /// calling a listener: a JS throw can skip Rust destructors.
+    pub(crate) fn into_received(self) -> Self {
+        match self {
+            Self::UnreadableMessage(_) => Self::UnreadableMessage(Vec::new()),
+            value => value,
+        }
+    }
+}
+
 // ============================================================================
 // Serialization: JSValue (NaN-boxed, arena pointers) → SerializedValue
 // ============================================================================
@@ -459,7 +480,9 @@ mod clone_read;
 mod clone_timing;
 mod clone_write;
 mod transfer_list;
-pub use clone_read::{deserialize_message, deserialize_nanbox_on_current_thread};
+pub use clone_read::{
+    deserialize_message, deserialize_message_event, deserialize_nanbox_on_current_thread,
+};
 use clone_write::serialize_capture_for_thread;
 pub use clone_write::{
     serialize_message, serialize_message_with_ports, serialize_nanbox_for_thread,
@@ -1526,6 +1549,10 @@ mod constfn_transfer_tests;
 #[cfg(all(test, not(target_os = "wasi")))]
 #[path = "thread_literal_launch_tests.rs"]
 mod literal_launch_tests;
+
+#[cfg(test)]
+#[path = "thread/clone_identity_tests.rs"]
+mod clone_identity_tests;
 
 #[cfg(test)]
 #[path = "thread/shape_clone_tests.rs"]

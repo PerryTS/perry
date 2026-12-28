@@ -52,6 +52,9 @@ pub enum Scalar {
     Structs(u32),
     /// The address of an arena, or null.
     Arena,
+    /// A thread as the system names it, which is as wide as an address, or
+    /// null.
+    Thread,
 }
 
 impl Scalar {
@@ -69,6 +72,7 @@ impl Scalar {
             "f32" => Scalar::F32,
             "f64" => Scalar::F64,
             "Arena" => Scalar::Arena,
+            "Thread" => Scalar::Thread,
             _ => return None,
         })
     }
@@ -83,7 +87,7 @@ impl Scalar {
             Scalar::U64 | Scalar::I64 => Machine::I64,
             Scalar::F32 => Machine::F32,
             Scalar::F64 => Machine::F64,
-            Scalar::Pointer(_) | Scalar::Arena => Machine::Ptr,
+            Scalar::Pointer(_) | Scalar::Arena | Scalar::Thread => Machine::Ptr,
             Scalar::Numbers(_) | Scalar::Structs(_) => Machine::Array,
         }
     }
@@ -217,6 +221,22 @@ pub enum Intrinsic {
     Trunc,
 }
 
+/// What `Atomics` does to an element of an array of integers. Each is one
+/// instruction, in one order for all threads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Atomic {
+    Load,
+    Store,
+    Add,
+    Sub,
+    And,
+    Or,
+    Xor,
+    Exchange,
+    /// What is expected there, and what replaces it if it is.
+    CompareExchange,
+}
+
 /// A field of a struct, both by index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldId {
@@ -250,9 +270,30 @@ pub enum Callee {
     FreeArena,
     /// To, from and bytes, which may overlap.
     Move,
+    /// A new thread that calls this function of the program with the one
+    /// argument, an object. The only place where a function is an address.
+    StartThread(u32),
+    /// Waits until a thread has returned.
+    JoinThread,
+    /// The CRC-32C of bytes that goes on from another one: that one, the address
+    /// of the array, and the first and the end of the range as 64-bit integers.
+    Crc32c,
     /// An address and the bytes used from there: the address, once they are
     /// known to be in memory that was not freed. Only in a debug build.
     CheckMemory,
+    /// An index into the functions of C the program declares. An array goes as the
+    /// address of its first element, without its length.
+    External(u32),
+}
+
+/// A function of C that a native file declares: `declare function` with its
+/// name and types. The name is the symbol, and nothing checks the types
+/// against what the function really takes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct External {
+    pub name: String,
+    pub params: Vec<Scalar>,
+    pub result: Option<Scalar>,
 }
 
 /// What a debug build says before it stops the program.
@@ -314,6 +355,9 @@ pub enum Value {
     /// Both arms are evaluated; they have no effects.
     Select(Box<Value>, Box<Value>, Box<Value>),
     Call(Callee, Option<Machine>, Vec<Value>),
+    /// An operation on the integer of this type at an address, with its
+    /// operands in memory form. All but `Atomic::Store` give what was there.
+    Atomic(Atomic, Scalar, Box<Value>, Vec<Value>),
     After(Vec<Stmt>, Box<Value>),
 }
 
@@ -337,6 +381,7 @@ impl Value {
                 value.machine()
             }
             Value::Call(_, ty, _) => ty.unwrap_or(Machine::I1),
+            Value::Atomic(_, ty, _, _) => ty.machine(),
         }
     }
 }
@@ -407,4 +452,12 @@ pub struct NativeModule {
     /// the calls that allocate, free or check memory have such a number, from
     /// 1 on, as their last argument.
     pub sites: Option<Vec<String>>,
+    /// Some function starts a thread or waits for one.
+    pub has_threads: bool,
+    /// Some function takes a CRC-32C.
+    pub has_crc32c: bool,
+    /// The C header of a library, when the files are compiled to one.
+    pub header: Option<String>,
+    /// The functions of C the files declare.
+    pub externals: Vec<External>,
 }

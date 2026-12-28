@@ -68,22 +68,36 @@ fn a_non_literal_let_destructured_or_later_const_keeps_its_reader_in_the_factory
         "class S { m() { return K; } }\nconst K = 1;\nexports.S = S;\n",
         // declared after a helper that reads it, which the class calls
         "class S { m() { return h(); } }\nfunction h() { return K; }\nconst K = 1;\nexports.S = S;\n",
-        // string concatenation / template / regex / bigint / legacy octal
+        // string concatenation / template / regex / bigint / octal escape
         "const K = 'a' + 1;\nclass S { m() { return K; } }\nexports.S = S;\n",
         "const K = `a`;\nclass S { m() { return K; } }\nexports.S = S;\n",
         "const K = /a/;\nclass S { m() { return K; } }\nexports.S = S;\n",
         "const K = 10n;\nclass S { m() { return K; } }\nexports.S = S;\n",
-        "const K = 017;\nclass S { m() { return K; } }\nexports.S = S;\n",
-        // multi-declarator
-        "const K = 1, J = 2;\nclass S { m() { return K + J; } }\nexports.S = S;\n",
-        // a continuation on the next line (`1\n+ 2` is `3`)
-        "const K = 1\n+ 2;\nclass S { m() { return K; } }\nexports.S = S;\n",
+        "const K = '\\07';\nclass S { m() { return K; } }\nexports.S = S;\n",
+        // declared after a helper that reaches a reader through another one
+        "function g() { return h(); }\nconst K = 1;\nfunction h() { return K; }\nclass S { m() { return g(); } }\nexports.S = S;\n",
         // division by zero is not a finite number
         "const K = 1 / 0;\nclass S { m() { return K; } }\nexports.S = S;\n",
     ] {
         let (block, names, rest) = extract_top_level_class_decls(src);
         assert!(names.is_empty(), "{src}\n=> {block}");
         assert!(rest.contains("class S"), "{src}");
+    }
+}
+
+#[test]
+fn the_parsed_value_is_copied_whatever_way_the_declaration_is_written() {
+    for (declaration, copy) in [
+        ("const J = 2, K = J + 1;", "const K = 3;"),
+        ("const K = 1\n+ 2;", "const K = 3;"),
+        ("f(); const K = 1;", "const K = 1;"),
+        ("const\n  K = /* a */ 'b';", "const K = 'b';"),
+        ("const K = 017;", "const K = 15;"),
+    ] {
+        let src = format!("{declaration}\nclass S {{ m() {{ return K; }} }}\nexports.S = S;\n");
+        let (block, names, _) = extract_top_level_class_decls(&src);
+        assert_eq!(names, ["S"], "{src}");
+        assert!(block.starts_with(&format!("{copy}\nclass S")), "{block}");
     }
 }
 

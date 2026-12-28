@@ -8,12 +8,12 @@
 use anyhow::Result;
 use perry_diagnostics::{Diagnostic, DiagnosticCode, Diagnostics, FileId, SourceCache, Span};
 use std::path::Path;
-use swc_common::{input::StringInput, sync::Lrc, BytePos, FileName, SourceMap};
+use swc_common::{BytePos, FileName, SourceMap, input::StringInput, sync::Lrc};
 use swc_ecma_ast::{Module, ModuleItem, Program, Script};
 use swc_ecma_parser::{
+    EsSyntax, Parser, Syntax, TsSyntax,
     error::{Error, SyntaxError},
     lexer::Lexer,
-    EsSyntax, Parser, Syntax, TsSyntax,
 };
 use swc_ecma_visit::{VisitMut, VisitMutWith};
 
@@ -967,14 +967,6 @@ fn scan_swc_class_syntax(source: &str) -> NormalizedSource {
 #[cfg(test)]
 fn normalize_swc_class_syntax(source: &str) -> String {
     normalize_swc_class_syntax_with_metadata(source).source
-}
-
-/// Utility to convert SWC span to our span type.
-///
-/// This is useful when processing SWC AST nodes and need to create
-/// diagnostics with proper span information.
-pub fn swc_span_to_span(swc_span: swc_common::Span, file_id: FileId) -> Span {
-    Span::new(file_id, swc_span.lo.0, swc_span.hi.0)
 }
 
 #[cfg(test)]

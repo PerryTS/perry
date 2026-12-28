@@ -7,7 +7,7 @@
 //! sequence expression of individual assignments).
 
 use crate::types::{LocalId, Type};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 
@@ -15,8 +15,8 @@ use crate::ir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UnaryOp, WithSetFall
 use crate::lower_patterns::{expr_ident_name, lower_assign_target_to_expr};
 
 use super::{
-    lower_expr, lower_expr_assignment, strict_global_assign_existing_or_throw,
-    with_set_fallback_for_ident, LoweringContext,
+    LoweringContext, lower_expr, lower_expr_assignment, strict_global_assign_existing_or_throw,
+    with_set_fallback_for_ident,
 };
 
 fn assignment_target_inferred_name(target: &ast::AssignTarget) -> Option<String> {
@@ -610,11 +610,15 @@ pub(crate) fn lower_ident_assignment(
         // `LocalSet`: every pass that reasons about a variable from its writes
         // sees it.
         let (last, inner) = match with_set_fallback_for_ident(ctx, &name) {
-            WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) => {
+            None => (
+                sloppy_global_store(name.clone(), Box::new(value_again), byte_offset),
+                &with_envs[..],
+            ),
+            Some(WithSetFallback::Local(id)) => {
                 let stored = ctx.guard_store(id, &name, value_again, byte_offset);
                 (Expr::LocalSet(id, Box::new(stored)), &with_envs[..])
             }
-            fallback => {
+            Some(fallback) => {
                 let set = Expr::WithSet {
                     object: Box::new(Expr::LocalGet(*outermost)),
                     property: name.clone(),
@@ -756,34 +760,39 @@ pub(crate) fn lower_ident_assignment(
             "  Warning: Assignment to undeclared variable '{}', creating sloppy global",
             name
         );
-        // Sloppy implicit global: the binding IS a property of globalThis
-        // (spec CreateGlobalVarBinding on the global object), so `foo = 1`
-        // must be visible as `globalThis.foo`, write through to a
-        // pre-existing global property, and observe a later
-        // `delete globalThis.foo`. Reads of the name resolve through the
-        // `js_global_get_or_throw_unresolved` fallback, so no module-local
-        // shadow may be created here (a stale local would keep serving
-        // deleted/overwritten values).
-        // NOTE: `GlobalGet(0)` alone is a by-name routing SENTINEL in
-        // codegen (bare reads lower to 0.0) — the write must target
-        // the VALUE globalThis, which the `PropertyGet { GlobalGet(0),
-        // "globalThis" }` shape resolves to the real global object.
-        Ok(Expr::PropertySet {
-            object: Box::new(Expr::PropertyGet {
-                byte_end: 0,
-                byte_offset,
-                object: Box::new(Expr::GlobalGet(0)),
-                property: "globalThis".to_string(),
-            }),
-            property: name,
-            value,
-            byte_offset,
+        Ok(sloppy_global_store(name, value, byte_offset))
+    }
+}
+
+/// The write of a sloppy implicit global. The binding IS a property of
+/// globalThis (spec CreateGlobalVarBinding on the global object), so `foo = 1`
+/// must be visible as `globalThis.foo`, write through to a pre-existing global
+/// property, and observe a later `delete globalThis.foo`. Reads of the name
+/// resolve through the `js_global_get_or_throw_unresolved` fallback, so no
+/// module-local shadow may be created here (a stale local would keep serving
+/// deleted/overwritten values).
+///
+/// `GlobalGet(0)` alone is a by-name routing SENTINEL in codegen (bare reads
+/// lower to 0.0): the write must target the VALUE globalThis, which the
+/// `PropertyGet { GlobalGet(0), "globalThis" }` shape resolves to the real
+/// global object.
+fn sloppy_global_store(name: String, value: Box<Expr>, byte_offset: u32) -> Expr {
+    Expr::PropertySet {
+        object: Box::new(Expr::PropertyGet {
             byte_end: 0,
-        })
+            byte_offset,
+            object: Box::new(Expr::GlobalGet(0)),
+            property: "globalThis".to_string(),
+        }),
+        property: name,
+        value,
+        byte_offset,
+        byte_end: 0,
     }
 }
 
 fn assignment_is_certainly_non_array_object(value: &Expr) -> bool {
+    let value = crate::tdz_check::without_checks(value);
     matches!(
         value,
         Expr::This
@@ -1835,10 +1844,7 @@ pub(crate) fn hoist_compound_member_assign(
     // `PERRY_UNBOXED_CLASS_FIELDS=0` restores the spill.
     let this_in_place = matches!(base, Expr::This)
         && matches!(member.prop, ast::MemberProp::Ident(_))
-        && !matches!(
-            std::env::var("PERRY_UNBOXED_CLASS_FIELDS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        );
+        && crate::fact_flags::unboxed_class_fields();
     let base_ref: Expr = if this_in_place {
         Expr::This
     } else {

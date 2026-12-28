@@ -62,3 +62,26 @@ fn ordinary_read_and_compound_get_keep_their_verdicts() {
     }
     assert!(entry(update_at, AccessorKind::Get).is_none());
 }
+
+/// A getter with `super` in a class that a function evaluates has one home
+/// object per evaluation, which a direct call could not name.
+#[test]
+fn a_super_getter_of_an_evaluated_class_has_no_direct_symbol() {
+    let source = "const mix = (B: any) => class extends B { get s() { return super.s; } get p() { return 1; } }; \
+         class Once extends mix(Object) { get s() { return super.s; } } \
+         console.log(new (mix(Once))().s);";
+    let ast = perry_parser::parse_typescript(source, "main.ts").unwrap();
+    let hir = perry_hir::lower_module(&ast, "main", "main.ts").unwrap();
+    let symbol = |once: bool, key: &str| {
+        let class = hir
+            .classes
+            .iter()
+            .find(|c| (c.name == "Once") == once)
+            .unwrap();
+        let (_, f) = class.getters.iter().find(|(k, _)| k == key).unwrap();
+        accessor_symbol_in(&hir, "main", class.id, f.id, key, false)
+    };
+    assert!(symbol(false, "s").is_none());
+    assert!(symbol(false, "p").is_some());
+    assert!(symbol(true, "s").is_some());
+}

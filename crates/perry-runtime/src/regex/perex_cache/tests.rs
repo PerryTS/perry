@@ -121,9 +121,11 @@ fn invalid_pattern_never_enters_the_cache() {
     let scope = RuntimeHandleScope::new();
     let source = scope.root_string_ptr(crate::regex::js_string_from_str("("));
     let flags = scope.root_string_ptr(crate::regex::js_string_from_str("g"));
-    assert!(source
-        .with_const_ptr(|p| flags.with_const_ptr(|f| crate::regex::perex_construct::new(p, f)))
-        .is_err());
+    assert!(
+        source
+            .with_const_ptr(|p| flags.with_const_ptr(|f| crate::regex::perex_construct::new(p, f)))
+            .is_err()
+    );
     REGEX_CACHE.with(|cache| assert!(cache.borrow().entries.is_empty()));
 }
 

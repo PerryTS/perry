@@ -160,11 +160,7 @@ fn begin_read(wrapper: f64, capacity: f64) -> f64 {
         fail("Async value already has a pending read");
     }
     let capacity = if JSValue::from_bits(capacity.to_bits()).is_undefined() {
-        if stream {
-            4096.0
-        } else {
-            1.0
-        }
+        if stream { 4096.0 } else { 1.0 }
     } else {
         capacity
     };

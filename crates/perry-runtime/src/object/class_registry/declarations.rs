@@ -43,6 +43,8 @@ pub const CLASS_MEMBER_NAME_UTF8: u8 = perry_abi::layouts::CLASS_MEMBER_NAME_UTF
 /// [`ClassMemberDecl::flags`]: the member is keyed by the symbol the compiler
 /// knows; `name` holds that symbol's `Symbol.for` spelling, never a string key.
 pub const CLASS_MEMBER_NAME_SYMBOL: u8 = perry_abi::layouts::CLASS_MEMBER_NAME_SYMBOL;
+/// [`ClassMemberDecl::flags`]: see `perry_abi::layouts::CLASS_MEMBER_AT_HOME`.
+pub const CLASS_MEMBER_AT_HOME: u8 = perry_abi::layouts::CLASS_MEMBER_AT_HOME;
 
 /// One instance ClassBody member. Layout shared with codegen
 /// (`{ ptr, ptr, ptr, i32, i32, i32, i8, i8, i16 }`, 40 bytes).
@@ -94,6 +96,11 @@ pub const CLASS_DECL_NAMES_POOLED: u32 = 32;
 /// makes none of those registrations; the run-time tables hold only what the
 /// program changes later, and their entries win over the record.
 pub const CLASS_DECL_RECORD: u32 = 64;
+/// [`ClassMemberDecl::flags`]: see
+/// `perry_abi::layouts::CLASS_MEMBER_READS_CAPTURES`.
+pub const CLASS_MEMBER_READS_CAPTURES: u8 = perry_abi::layouts::CLASS_MEMBER_READS_CAPTURES;
+/// See `perry_abi::layouts::CLASS_DECL_INSTANCE_CAPTURES`.
+pub const CLASS_DECL_INSTANCE_CAPTURES: u32 = perry_abi::layouts::CLASS_DECL_INSTANCE_CAPTURES;
 const CLASS_DECL_ROLE_MASK: u32 = CLASS_DECL_ANONYMOUS | CLASS_DECL_DECLARED;
 
 /// A class's instance members, in definition order, the compiler's candidate
@@ -672,7 +679,11 @@ pub(crate) struct ClassRoleConflict {
 
 impl std::fmt::Display for ClassRoleConflict {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Perry class descriptor registration error: class id {} reused for anonymous and declared roles", self.class_id)
+        write!(
+            f,
+            "Perry class descriptor registration error: class id {} reused for anonymous and declared roles",
+            self.class_id
+        )
     }
 }
 

@@ -1,0 +1,1 @@
+`s.split( separator )` of constant texts gives its exact pieces to whole-program facts (ECMA-262 22.1.3.23): a dictionary read under a piece sees the keys the pieces name, not every key and every member of `Object.prototype`.

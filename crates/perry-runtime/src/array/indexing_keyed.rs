@@ -139,13 +139,13 @@ pub extern "C" fn js_array_get_index_or_string(arr: *const ArrayHeader, idx: f64
     if arr.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
-    let bits = idx.to_bits();
+    let bits = crate::value::flat_string_bits(idx.to_bits());
     let top16 = bits >> 48;
-    if top16 == 0x7FFF {
+    if crate::value::is_heap_string_bits(bits) {
         let key = (bits & 0x0000_FFFF_FFFF_FFFF) as *const crate::StringHeader;
         return array_get_property_by_key(arr, key);
     }
-    if top16 == 0x7FF9 {
+    if crate::value::is_short_string_bits(bits) {
         let key = crate::value::js_get_string_pointer_unified(idx) as *const crate::StringHeader;
         return array_get_property_by_key(arr, key);
     }
@@ -211,17 +211,17 @@ pub extern "C" fn js_array_set_index_or_string(
     if arr.is_null() {
         return arr;
     }
-    let bits = idx.to_bits();
+    let bits = crate::value::flat_string_bits(idx.to_bits());
     let top16 = bits >> 48;
     // STRING_TAG (0x7FFF) heap pointer — dispatch through the string-key
     // helper which parses the numeric value and routes appropriately.
     // SHORT_STRING_TAG (0x7FF9) is the SSO variant; same path via
     // `js_get_string_pointer_unified` — handled inside `js_string_*` helpers.
-    if top16 == 0x7FFF {
+    if crate::value::is_heap_string_bits(bits) {
         let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const crate::StringHeader;
         return js_array_set_string_key(arr, ptr, value);
     }
-    if top16 == 0x7FF9 {
+    if crate::value::is_short_string_bits(bits) {
         // SHORT_STRING_TAG (SSO). Materialize as a real StringHeader
         // via `js_get_string_pointer_unified` so `js_array_set_string_key`
         // can read the bytes through the standard layout.
@@ -272,10 +272,11 @@ pub extern "C" fn js_array_set_index_or_string(
         let scope = crate::gc::RuntimeHandleScope::new();
         let arr_handle = scope.root_raw_mut_ptr(arr);
         let ((), arr) = arr_handle.across_mut::<ArrayHeader, _>(|| unsafe {
-            crate::symbol::js_object_set_symbol_property(
+            crate::symbol::set_symbol_property_with_strictness(
                 crate::value::js_nanbox_pointer(arr as i64),
                 idx,
                 value,
+                0,
             );
         });
         return arr;
@@ -308,23 +309,7 @@ pub extern "C" fn js_array_set_index_or_string(
     arr
 }
 
-/// Strict-mode `arr[key] = v` (dynamic index-or-string key) — `Set` with
-/// `Throw = true`. For a canonical numeric index this enforces the frozen /
-/// non-extensible guard (throwing a TypeError) before delegating; non-index
-/// keys fall through to the ordinary path unchanged. This is the assignment
-/// entry point behind `js_typed_feedback_array_set_index_or_string`; the plain
-/// `js_array_set_index_or_string` keeps its silent contract for any internal
-/// caller. test262 built-ins/Array element-write-on-frozen (string/dynamic key).
-#[unsafe(no_mangle)]
-pub extern "C" fn js_array_set_index_or_string_strict(
-    arr: *mut ArrayHeader,
-    idx: f64,
-    value: f64,
-) -> *mut ArrayHeader {
-    js_array_set_index_or_string_with_strictness(arr, idx, value, true)
-}
-
-/// [`js_array_set_index_or_string_strict`] with the assignment's own `Throw`
+/// [`js_array_set_index_or_string`] with the assignment's own `Throw`
 /// flag (#9394). A sloppy `arr[k] = v` still takes the fused element path —
 /// same key canonicalization, same inherited-descriptor walk — but a rejected
 /// write is a silent no-op instead of a TypeError.
@@ -374,8 +359,9 @@ pub(crate) fn js_array_set_index_or_string_with_strictness(
             let scope = crate::gc::RuntimeHandleScope::new();
             let owner = scope.root_raw_mut_ptr(arr);
             let receiver = crate::value::js_nanbox_pointer(arr as i64);
-            crate::proxy::js_put_value_set(receiver, idx, value, receiver, 1);
-            return owner.get_raw_mut_ptr();
+            let (_, current) = owner
+                .across_mut(|| crate::proxy::js_put_value_set(receiver, idx, value, receiver, 1));
+            return current;
         }
     }
     js_array_set_index_or_string(arr, idx, value)
@@ -389,7 +375,7 @@ fn canonical_index_of_set_key(idx: f64) -> Option<u32> {
     let bits = idx.to_bits();
     let top16 = bits >> 48;
     // Heap string / SSO key: parse the string as a canonical index.
-    if top16 == 0x7FFF || top16 == 0x7FF9 {
+    if crate::value::is_string_bits(bits) {
         let s = crate::value::js_get_string_pointer_unified(idx) as *const crate::StringHeader;
         if s.is_null() {
             return None;

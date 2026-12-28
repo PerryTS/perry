@@ -17,7 +17,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::closure::ClosureHeader;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::{POINTER_MASK, POINTER_TAG};
 
 mod callbacks;
@@ -36,7 +36,9 @@ pub use dir_glob_watch::*;
 mod fd_entry;
 use fd_entry::FdEntry;
 mod fd_ops;
+pub(crate) mod io_args;
 pub use fd_ops::*;
+pub(crate) use io_args::*;
 mod cp;
 pub use cp::*;
 mod stats;
@@ -375,11 +377,9 @@ pub(crate) fn is_fs_stream_instance_value(value: f64, constructor_name: &str) ->
     match constructor_name {
         "ReadStream" | "FileReadStream" => {
             object_class_id(value) == Some(CLASS_ID_FS_READ_STREAM)
-                || stream::is_read_stream_instance(value)
+                || stream::is_stream_instance(value, "ReadStream")
         }
-        "WriteStream" | "FileWriteStream" => {
-            object_class_id(value) == Some(CLASS_ID_FS_WRITE_STREAM)
-        }
+        "WriteStream" | "FileWriteStream" => stream::is_stream_instance(value, "WriteStream"),
         "Utf8Stream" => object_class_id(value) == Some(CLASS_ID_FS_UTF8_STREAM),
         _ => false,
     }
@@ -2025,24 +2025,6 @@ pub extern "C" fn js_fs_symlink_sync(target_value: f64, path_value: f64) -> i32 
     }
 }
 
-/// `fs.readlinkSync(path)` — return the symlink target as a string.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_readlink_sync(path_value: f64) -> i64 {
-    js_fs_readlink_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_readlink_sync_options(path_value: f64, options_value: f64) -> i64 {
-    validate::validate_path("path", path_value);
-    match readlink_result(path_value) {
-        Ok(bytes) => {
-            let enc = fs_encoding_option(options_value).unwrap_or_else(|| "utf8".to_string());
-            encoded_string_ptr(&bytes, &enc) as i64
-        }
-        Err(err_val) => crate::exception::throw_core(err_val),
-    }
-}
-
 // The path; the options (a string is the encoding) [[Get]] `encoding`; the
 // result is a string, or a Buffer for `encoding: "buffer"`.
 crate::realm_decl! { "node:fs.readlinkSync", effects = { path(arg(0)); reads(field(arg(1), encoding)); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) } }
@@ -2079,11 +2061,6 @@ fn buffer_ptr_from_value(value: f64) -> *mut crate::buffer::BufferHeader {
     crate::value::JSValue::from_bits(value.to_bits())
         .as_pointer::<crate::buffer::BufferHeader>()
         .cast_mut()
-}
-
-/// Its length in bytes, 0 for a value of any other kind.
-fn buffer_len_from_value(value: f64) -> usize {
-    crate::buffer::bytes::span(value, false).map_or(0, |span| span.len)
 }
 
 /// Stats predicate shortcuts — not currently called from codegen, but

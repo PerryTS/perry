@@ -8,7 +8,7 @@ use super::request::IncomingMessage;
 pub(crate) use super::types::PTR_MASK;
 use super::types::TAG_UNDEFINED;
 use perry_ext_net::native_transport::RootedSocket;
-use perry_ffi::{native_payload as payload, native_stream, JsValue, TransientRootScope};
+use perry_ffi::{JsValue, TransientRootScope, native_payload as payload, native_stream};
 static VTABLE: native_stream::PayloadVTable =
     native_stream::payload_vtable::<IncomingMessage>(None);
 static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<IncomingMessage>(
@@ -157,11 +157,7 @@ fn native_message(parsed: ParsedRequest) -> IncomingMessage {
     im
 }
 fn version_text(version: u8) -> &'static str {
-    if version == 0 {
-        "1.0"
-    } else {
-        "1.1"
-    }
+    if version == 0 { "1.0" } else { "1.1" }
 }
 pub(crate) unsafe fn state(handle: i64) -> Option<&'static mut IncomingMessage> {
     unsafe {

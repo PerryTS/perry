@@ -4,7 +4,7 @@ mod tests;
 use super::*;
 use crate::{AsyncImport, Host};
 use futures_channel::oneshot;
-use perry_abi::component_host::{WakeCallback, ASYNC_PENDING};
+use perry_abi::component_host::{ASYNC_PENDING, WakeCallback};
 use std::{
     collections::BTreeMap,
     future::Future,

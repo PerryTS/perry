@@ -16,24 +16,16 @@ impl Model {
                 let mut s = 0u16;
                 let mut k = 0u16;
                 // Objects go through ToPrimitive (user valueOf/toString): a
-                // String or a numeric value. Markers as in `Arith`; a BigInt
+                // String or a numeric value. A BigInt
                 // sum needs both operands to be BigInts (as in `Arith`).
                 let big = if self.may_be_bigint(other) {
                     prim::BIGINT
                 } else {
                     0
                 };
-                if toks.iter().any(|&t| !self.beside_values(t)) {
+                if !toks.is_empty() {
                     s |= prim::STR;
                     k |= prim::NUM | big;
-                } else {
-                    for &t in toks {
-                        if self.beside_markers.contains(&t) {
-                            let later = self.beside_arith.entry(t).or_default();
-                            later.push((str, prim::STR));
-                            later.push((num, prim::NUM | prim::BIGINT));
-                        }
-                    }
                 }
                 if prim & prim::STR != 0 {
                     s |= prim::STR;
@@ -41,16 +33,10 @@ impl Model {
                 // The pair's strings are computed by whichever operand is
                 // reached last: a value arriving here after a String (or an
                 // object, ToPrimitive) on the other side makes the result a
-                // String too, whatever this side holds. A marker there is no
-                // value (as on this side, above).
+                // String too, whatever this side holds.
                 if other != NO_NODE && (prim != 0 || !toks.is_empty()) {
                     let o = &self.nodes[other as usize];
-                    if o.prim & prim::STR != 0
-                        || o.pts
-                            .to_sorted()
-                            .into_iter()
-                            .any(|t| !self.beside_values(t))
-                    {
+                    if o.prim & prim::STR != 0 || !o.pts.is_empty() {
                         s |= prim::STR;
                     }
                 }
@@ -138,6 +124,18 @@ impl Model {
                     self.add_s(dst, &[], prim::STR, s);
                 }
             }
+            // Rule R-HTML-WRAP: CreateHTML, normalize and trim of the String
+            // entries of the receiver.
+            Cons::TextOp { dst, recv, arg, op } => self.text_op(dst, recv, arg, op),
+            // Rule R-SPLIT-CONST: String.prototype.split of constants.
+            Cons::StrSplit { dst, recv, sep } => match self.split_strs(recv, sep) {
+                Some(Some(s)) => {
+                    let s = self.run_born(s);
+                    self.add_s(dst, &[], prim::STR, s);
+                }
+                Some(None) => self.add_prim(dst, prim::STR),
+                None => {}
+            },
             // Rules KEY2a / KEY2b: indexOf / lastIndexOf and substring of
             // constants.
             Cons::StrIndex {
@@ -191,10 +189,7 @@ impl Model {
             }
             Cons::ConvBufferWatch { ta, look } => {
                 for &b in toks {
-                    if b == TOP
-                        || self.is_marker(b)
-                        || matches!(self.toks[b as usize], TokKind::Proxy(_))
-                    {
+                    if b == TOP || matches!(self.toks[b as usize], TokKind::Proxy(_)) {
                         let r = self.reason("B1 ToPrimitive of a converted .buffer read");
                         self.mark_hard(ta, Hard::B1Exposed, r);
                         continue;

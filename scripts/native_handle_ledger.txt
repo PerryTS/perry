@@ -10,7 +10,6 @@
 1 1 crates/perry-ext-http/src/lib.rs
 1 1 crates/perry-ext-http/src/server/bun_server.rs
 0 2 crates/perry-ext-http/src/server/http2_server.rs
-0 1 crates/perry-ext-http/src/server/http2_server/dispatch.rs
 0 1 crates/perry-ext-http/src/server/http2_server/session.rs
 0 2 crates/perry-ext-http/src/server/http2_server/turnloop_glue.rs
 0 1 crates/perry-ext-http/src/server/request.rs
@@ -37,7 +36,7 @@
 1 0 crates/perry-runtime/src/dgram_reactor.rs
 1 0 crates/perry-runtime/src/frame.rs
 4 0 crates/perry-runtime/src/fs/dir_glob_watch/watch.rs
-3 0 crates/perry-runtime/src/fs/filehandle.rs
+2 0 crates/perry-runtime/src/fs/filehandle.rs
 4 0 crates/perry-runtime/src/fs/mod.rs
 2 0 crates/perry-runtime/src/fs/stream.rs
 1 0 crates/perry-runtime/src/geisterhand_registry.rs
@@ -72,7 +71,6 @@
 0 1 crates/perry-stdlib/src/fetch/request_ctor.rs
 0 2 crates/perry-stdlib/src/fetch/response_ctor.rs
 0 1 crates/perry-stdlib/src/fetch/turnloop_bridge.rs
-2 2 crates/perry-stdlib/src/framework/server.rs
 1 0 crates/perry-stdlib/src/readline/mod.rs
 0 2 crates/perry-stdlib/src/sqlite/better.rs
 0 2 crates/perry-stdlib/src/sqlite/node_db.rs
@@ -81,7 +79,5 @@
 0 1 crates/perry-stdlib/src/streams/writable.rs
 0 1 crates/perry-stdlib/src/string_decoder.rs
 4 3 crates/perry-stdlib/src/tls.rs
-1 0 crates/perry-stdlib/src/tls/socket_api.rs
 2 1 crates/perry-stdlib/src/tls/turnloop_server.rs
-1 0 crates/perry-stdlib/src/webcrypto/util.rs
 3 0 crates/perry-stdlib/src/worker_threads.rs

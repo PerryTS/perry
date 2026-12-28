@@ -683,9 +683,11 @@ fn test_promise_then_and_finally_handles_survive_setup_gc() {
         assert!(!(*promise).on_fulfilled.is_null());
         assert!(!(*promise).on_rejected.is_null());
         assert!((*promise).next.is_null());
-        assert!(!finally_next_handle
-            .get_raw_mut_ptr::<crate::promise::Promise>()
-            .is_null());
+        assert!(
+            !finally_next_handle
+                .get_raw_mut_ptr::<crate::promise::Promise>()
+                .is_null()
+        );
     }
 }
 

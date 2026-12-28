@@ -26,6 +26,8 @@ mod get;
 mod inherited_accessor_tests;
 mod iterator;
 mod properties;
+#[cfg(test)]
+mod refused_write_tests;
 mod space;
 #[cfg(test)]
 mod test_helpers;
@@ -39,7 +41,7 @@ pub use accessors::symbol_accessor_held_for_test;
 pub(crate) use constructors::declared_symbol;
 pub use constructors::{
     js_symbol_description, js_symbol_equals, js_symbol_for, js_symbol_key_for, js_symbol_new,
-    js_symbol_new_empty, js_symbol_to_string, js_symbol_typeof,
+    js_symbol_new_empty, js_symbol_to_string,
 };
 
 // Symbol-keyed own property operations.
@@ -63,9 +65,9 @@ pub use properties::{
 pub(crate) use get::has_declared_prototype_symbol_property;
 pub use get::js_object_get_symbol_property;
 pub(crate) use get::{
-    class_instance_generator_symbol_method, has_own_symbol_property, inherited_symbol_property,
-    js_object_get_symbol_property_with_receiver, own_symbol_property, own_symbol_slot,
-    OwnSymbolSlot,
+    OwnSymbolSlot, class_instance_generator_symbol_method, has_own_symbol_property,
+    inherited_symbol_property, js_object_get_symbol_property_with_receiver, own_symbol_property,
+    own_symbol_slot,
 };
 
 // Iterator protocol, getOwnPropertySymbols, ToPrimitive.
@@ -87,13 +89,13 @@ pub(crate) use test_helpers::{
 
 use crate::string::StringHeader;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 // NaN-boxing tags (must match value.rs)
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
-const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+use crate::value::STRING_TAG;
 const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 
 /// Magic number identifying a SymbolHeader payload.
@@ -840,7 +842,7 @@ pub(crate) fn symbol_registry_census() -> crate::gc::census::SideTableRow {
 #[cfg(test)]
 mod symbol_identity_is_header {
     use super::*;
-    use crate::gc::{GcHeader, GC_FLAG_MARKED, GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_SYMBOL};
+    use crate::gc::{GC_FLAG_MARKED, GC_FLAG_TENURED, GC_HEADER_SIZE, GC_TYPE_SYMBOL, GcHeader};
 
     fn header(obj_type: u8, gc_flags: u8) -> GcHeader {
         GcHeader {

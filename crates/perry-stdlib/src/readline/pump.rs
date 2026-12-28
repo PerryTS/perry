@@ -288,7 +288,7 @@ fn route_pending_stdin_input() -> bool {
                 let line = String::from_utf8_lossy(&line_buf).into_owned();
                 line_buf.clear();
                 if let Ok(mut queue) = PENDING_LINES.lock() {
-                    queue.push(line);
+                    queue.push((line, true));
                 }
             } else {
                 line_buf.push(byte);
@@ -334,7 +334,7 @@ fn route_pending_stdin_input() -> bool {
                 let line = String::from_utf8_lossy(&line_buf).into_owned();
                 line_buf.clear();
                 if let Ok(mut queue) = PENDING_LINES.lock() {
-                    queue.push(line);
+                    queue.push((line, false));
                 }
             }
         }
@@ -562,7 +562,7 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
     // Drain line-mode lines → question (one-shot) or 'line' callback.
     // A paused stdin holds queued lines back, mirroring Node where
     // `rl.pause()` stops 'line' delivery until resume.
-    let lines: Vec<String> = if STDIN_PAUSED.load(Ordering::Acquire) {
+    let lines: Vec<(String, bool)> = if STDIN_PAUSED.load(Ordering::Acquire) {
         Vec::new()
     } else {
         let mut q = match PENDING_LINES.lock() {
@@ -571,28 +571,12 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
         };
         std::mem::take(&mut *q)
     };
-    for line in lines {
-        let str_ptr = js_string_from_bytes(line.as_ptr(), line.len() as u32);
-        let arg = f64::from_bits(JSValue::string_ptr(str_ptr).bits());
-        let q_cb = QUESTION_CALLBACK.with(|cb| cb.borrow_mut().take());
-        if let Some(cb_i64) = q_cb {
-            let closure = cb_i64 as *const ClosureHeader;
-            js_closure_call1(closure, perry_runtime::closure::plain_call_receiver(), arg);
-            fired += 1;
-            continue;
+    for (line, whole) in lines {
+        if !whole && events::is_closed(STDIN_READLINE_HANDLE) {
+            break;
         }
-        let line_cb = LINE_CALLBACK.with(|cb| *cb.borrow());
-        if let Some(cb_i64) = line_cb {
-            let closure = cb_i64 as *const ClosureHeader;
-            js_closure_call1(closure, perry_runtime::closure::plain_call_receiver(), arg);
-            fired += 1;
-        }
-        // `for await (const line of rl)` is one more 'line' listener: it
-        // buffers lines that arrive before its next `next()`.
-        if stdin_async_iter_open() {
-            deliver_async_iter_line(STDIN_READLINE_HANDLE, line);
-            fired += 1;
-        }
+        let line = take_pending(STDIN_READLINE_HANDLE) + &line;
+        fired += deliver_line(STDIN_READLINE_HANDLE, line, true);
     }
 
     // Physical EOF closes an active readline interface and independently
@@ -600,11 +584,6 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
     // fired the first event without stdin actually ending, so the two
     // one-shot states must not be conflated.
     if eof_drained {
-        let readline_close_already = CLOSE_FIRED.with(|f| {
-            let was = *f.borrow();
-            *f.borrow_mut() = true;
-            was
-        });
         let stdin_end_already = STDIN_END_FIRED.swap(true, Ordering::AcqRel);
         if !stdin_end_already {
             // #9490: flush the stream decoder first — a sequence left
@@ -644,19 +623,11 @@ pub extern "C" fn js_readline_process_pending() -> i32 {
                 }
             }
         }
-        if !readline_close_already {
-            // A resolved `next()` is work for this tick: count it so the loop
-            // runs its reaction before deciding the program is idle.
-            if end_async_iter(STDIN_READLINE_HANDLE) {
-                fired += 1;
-            }
-            let cb = CLOSE_CALLBACK.with(|c| c.borrow_mut().take());
-            if let Some(cb_i64) = cb {
-                let closure = cb_i64 as *const ClosureHeader;
-                js_closure_call0(closure, perry_runtime::closure::plain_call_receiver());
-                fired += 1;
-            }
+        let written = take_pending(STDIN_READLINE_HANDLE);
+        if !written.is_empty() {
+            fired += deliver_line(STDIN_READLINE_HANDLE, written, false);
         }
+        fired += close_interface(STDIN_READLINE_HANDLE);
         if !stdin_end_already {
             // Every `process.stdin.on("end" | "close", …)` listener, in
             // registration order. Node fires all of them; the previous
@@ -715,14 +686,10 @@ pub extern "C" fn js_readline_has_active() -> i32 {
             .lock()
             .map(|v| !v.is_empty())
             .unwrap_or(false);
-    let has_line_callbacks = QUESTION_CALLBACK.with(|c| c.borrow().is_some())
-        || LINE_CALLBACK.with(|c| c.borrow().is_some())
-        || stdin_async_iter_open();
+    let has_line_callbacks = events::stdin_line_awaited() || stdin_async_iter_open();
     // An open `for await` over the stdin interface listens for close too:
     // it must see the EOF dispatch that ends it.
-    let has_readline_close_cb = (!CLOSE_FIRED.with(|f| *f.borrow())
-        && CLOSE_CALLBACK.with(|c| c.borrow().is_some()))
-        || stdin_async_iter_open();
+    let has_readline_close_cb = events::stdin_close_awaited() || stdin_async_iter_open();
     // `end`/`close` listeners alone do not start the reader, so they hold the
     // loop only while another consumer has it running.
     let has_stdin_end_cb = !STDIN_END_FIRED.load(Ordering::Acquire)

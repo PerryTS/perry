@@ -3,7 +3,7 @@
 //! values. A private pure Number body returns a Number for those inputs, so
 //! the loop's greatest fixed point can carry that contract across its phi.
 use crate::codegen::TypedParamRep;
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::types::{DOUBLE, I1, I64};
 use anyhow::Result;
 use perry_hir::Expr;
@@ -218,18 +218,15 @@ pub(super) fn scalar_loop(
                     && (n.contains(id)
                         || crate::type_analysis::is_numeric_expr(ctx, &Expr::LocalGet(*id)))
             }
-            Expr::Binary { left, right, .. }
-            | Expr::Compare { left, right, .. }
-            | Expr::Logical { left, right, .. } => expr(ctx, left, n) && expr(ctx, right, n),
-            Expr::Unary { operand, .. } | Expr::NumberCoerce(operand) | Expr::MathSqrt(operand) => {
-                expr(ctx, operand, n)
+            Expr::Binary { .. }
+            | Expr::Compare { .. }
+            | Expr::Logical { .. }
+            | Expr::Unary { .. }
+            | Expr::Conditional { .. }
+            | Expr::NumberCoerce(_)
+            | Expr::MathSqrt(_) => {
+                perry_hir::walker::all_expr_children(e, |child| expr(ctx, child, n))
             }
-            Expr::Conditional {
-                condition,
-                then_expr,
-                else_expr,
-                ..
-            } => expr(ctx, condition, n) && expr(ctx, then_expr, n) && expr(ctx, else_expr, n),
             Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
                 candidate(ctx, callee, args.len()).is_some() && args.iter().all(|a| expr(ctx, a, n))
             }

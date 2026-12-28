@@ -1,11 +1,6 @@
 use super::*;
 
-use crate::value::{js_nanbox_pointer, JSValue};
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_dns_noop(_args: i64) -> f64 {
-    undefined_value()
-}
+use crate::value::JSValue;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dns_lookup(args: i64) -> f64 {
@@ -151,12 +146,6 @@ pub extern "C" fn js_dns_resolve_txt(args: i64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dns_reverse(args: i64) -> f64 {
     dns_callback_reverse(args)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_dns_promises_noop(_args: i64) -> f64 {
-    let promise = crate::promise::js_promise_resolved(undefined_value());
-    js_nanbox_pointer(promise as i64)
 }
 
 #[unsafe(no_mangle)]
@@ -461,7 +450,7 @@ pub extern "C" fn js_dns_promises_lookup(args: i64) -> f64 {
     let hostname = match js_string_to_rust(hostname_value) {
         Some(hostname) if !hostname.is_empty() => hostname,
         Some(_) => {
-            return promise_rejected_value((invalid_hostname_value_error(hostname_value)).value())
+            return promise_rejected_value((invalid_hostname_value_error(hostname_value)).value());
         }
         None if hostname_js.is_undefined() || hostname_js.is_null() => {
             return promise_rejected_value((invalid_hostname_value_error(hostname_value)).value());

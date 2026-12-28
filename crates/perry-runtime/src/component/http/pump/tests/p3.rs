@@ -1,5 +1,5 @@
 use super::*;
-use perry_abi::component_host::{WakeCallback, ASYNC_PENDING};
+use perry_abi::component_host::{ASYNC_PENDING, WakeCallback};
 static PRESERVE: AtomicBool = AtomicBool::new(false);
 static COMPLETED: AtomicBool = AtomicBool::new(false);
 unsafe extern "C" fn start(

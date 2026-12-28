@@ -24,7 +24,7 @@ pub(super) struct OrdinaryMethodArtifactsCtx<'a> {
     pub module_globals: &'a HashMap<u32, String>,
     pub module_global_types: &'a HashMap<u32, perry_hir::types::Type>,
     pub import_function_prefixes: &'a HashMap<String, String>,
-    pub enums: &'a HashMap<(String, String), perry_hir::EnumValue>,
+    pub enums: &'a crate::EnumTable,
     pub static_field_globals: &'a HashMap<(String, String), String>,
     pub class_ids: &'a HashMap<String, u32>,
     pub func_signatures: &'a HashMap<u32, (usize, bool, bool)>,

@@ -1445,10 +1445,12 @@ mod refresh_tests {
             "a token leaked to the public registry: {:?}",
             request.headers
         );
-        assert!(request
-            .headers
-            .iter()
-            .any(|(n, v)| n == "Accept" && v.contains("install-v1")));
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(n, v)| n == "Accept" && v.contains("install-v1"))
+        );
     }
 
     /// GitHub Packages without a token would 404, and a 404 reads as "up to
@@ -1458,10 +1460,12 @@ mod refresh_tests {
         assert_eq!(check_request(&config_for("gh-registry"), None), None);
         assert_eq!(check_request(&config_for("gh-registry"), Some("")), None);
         let request = check_request(&config_for("gh-registry"), Some("t")).expect("built");
-        assert!(request
-            .headers
-            .iter()
-            .any(|(n, v)| n == "Authorization" && v == "Bearer t"));
+        assert!(
+            request
+                .headers
+                .iter()
+                .any(|(n, v)| n == "Authorization" && v == "Bearer t")
+        );
     }
 
     #[test]

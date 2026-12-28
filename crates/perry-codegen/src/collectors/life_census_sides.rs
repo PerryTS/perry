@@ -55,7 +55,7 @@ use perry_hir::types::FuncId;
 use perry_hir::{Expr, Stmt};
 use perry_transform::effects::Fate;
 
-use super::{fate_why, kind, ModuleCensus};
+use super::{ModuleCensus, fate_why, kind};
 use crate::codegen::ElisionFacts;
 use crate::expr::wpfacts_access::{facts_read, facts_static};
 use crate::lower_call::proven_call::{field_call_bodies, value_call_bodies};
@@ -98,7 +98,7 @@ pub(super) fn resolve(
                 Expr::LocalGet(id) => facts.locals.get(id),
                 Expr::This => this_fn.and_then(|f| facts.this_of.get(&f)),
                 Expr::ExternFuncRef { .. } | Expr::NativeModuleRef(_) => {
-                    return Err("other-module")
+                    return Err("other-module");
                 }
                 _ => return Err("receiver-expression"),
             }

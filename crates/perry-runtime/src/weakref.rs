@@ -21,21 +21,20 @@
 //! cancels it.
 
 use crate::array::{
-    js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64, ArrayHeader,
+    ArrayHeader, js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64,
 };
 use crate::object::{
-    js_object_alloc, js_object_alloc_with_shape, js_object_get_field, js_object_set_field,
-    shaped_symbols::define_internal_slot, ObjectHeader,
+    ObjectHeader, js_object_alloc, js_object_alloc_with_shape, js_object_get_field,
+    js_object_set_field, shaped_symbols::define_internal_slot,
 };
-use crate::value::{
-    js_nanbox_get_pointer, JSValue, BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK,
-};
+use crate::value::{JSValue, POINTER_MASK, POINTER_TAG, TAG_MASK, js_nanbox_get_pointer};
 use std::cell::RefCell;
 
 pub(crate) mod operations;
 /// #7900: weak-to-strong READ barrier. See the module for the full argument.
 pub(crate) mod read_barrier;
 pub(crate) mod storage;
+mod token_index;
 pub use operations::{js_weakmap_delete, js_weakmap_get, js_weakmap_has, js_weakmap_set};
 /// Weak holders (WeakRef, finalization record and registry) on a host heap.
 #[cfg(feature = "external-gc")]
@@ -58,7 +57,7 @@ const FINREG_RECORD_SHAPE_ID: u32 = 0x7FFF_FE14;
 /// so they must not equal another type's probe id (`Request` is 0xFFFF_0029, `Headers` 0xFFFF_002A).
 pub const CLASS_ID_WEAKREF: u32 = 0xFFFF_0064;
 pub const CLASS_ID_FINALIZATION_REGISTRY: u32 = 0xFFFF_0065;
-pub const CLASS_ID_FINALIZATION_RECORD: u32 = 0xFFFF_002B;
+pub const CLASS_ID_FINALIZATION_RECORD: u32 = 0xFFFF_0097;
 
 // Internal slots (ECMA-262 26.1.3 [[WeakRefTarget]], 26.2.3
 // [[CleanupCallback]] / [[Cells]]) are entries of the object's own layout
@@ -288,7 +287,7 @@ fn is_callable_value(value: f64) -> bool {
         return false;
     }
 
-    crate::closure::is_closure_ptr((jv.bits() & POINTER_MASK) as usize)
+    !crate::closure::extract_closure_ptr(value).is_null()
 }
 
 #[inline]
@@ -310,11 +309,10 @@ unsafe fn write_object_field_bits_raw(obj: *mut ObjectHeader, field_index: usize
 
 #[inline]
 fn heap_ptr_from_tagged_bits(bits: u64) -> Option<usize> {
-    let tag = bits & TAG_MASK;
-    if tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG {
+    if !crate::value::is_heap_ref_bits(bits) {
         return None;
     }
-    let ptr = (bits & POINTER_MASK) as usize;
+    let ptr = crate::value::heap_ref_addr(bits);
     (ptr >= 0x1000).then_some(ptr)
 }
 
@@ -459,7 +457,7 @@ pub(crate) fn weak_target_current(
     }
     match heap_ptr_from_tagged_bits(target_bits) {
         Some(ptr) if valid_ptrs.contains(&ptr) => {
-            (target_bits & !POINTER_MASK) | weak_target_array(ptr, valid_ptrs) as u64
+            crate::value::with_heap_ref_addr(target_bits, weak_target_array(ptr, valid_ptrs))
         }
         _ => target_bits,
     }
@@ -495,7 +493,7 @@ pub(crate) fn weak_target_current_copied(
     heap_ptr_from_tagged_bits(target_bits)
         .and_then(|ptr| weak_target_array_copied(ptr, ptrs, |current, _| current))
         .map_or(target_bits, |current| {
-            (target_bits & !POINTER_MASK) | current as u64
+            crate::value::with_heap_ref_addr(target_bits, current)
         })
 }
 
@@ -892,6 +890,10 @@ pub extern "C" fn js_finreg_register(registry: f64, target: f64, held: f64, toke
         FINREG_ENTRIES_FIELD as u32,
         JSValue::array_ptr(entries_ptr),
     );
+    let cells = js_array_length(entries_ptr) as usize;
+    if token_index::wanted(cells) && !is_undefined_value(token_handle.get_nanbox_f64()) {
+        token_index::note_registered(&registry_handle, &token_handle, &record_handle);
+    }
     f64::from_bits(TAG_UNDEFINED)
 }
 
@@ -900,7 +902,8 @@ pub extern "C" fn js_finreg_register(registry: f64, target: f64, held: f64, toke
 /// uses strict equality (raw NaN-box bit comparison) which is correct for
 /// object references — both sides are stored as POINTER_TAG-tagged f64 values.
 ///
-/// Finding the cells is one read-only pass over the registry's array; each
+/// A large registry finds the cells through its token index
+/// ([`token_index`]); a small one in one read-only pass over its array. Each
 /// match is removed by its state write, and the array is rebuilt only when
 /// removed cells make up half of it.
 #[unsafe(no_mangle)]
@@ -927,6 +930,10 @@ pub extern "C" fn js_finreg_unregister(registry: f64, token: f64) -> f64 {
         return f64::from_bits(TAG_FALSE);
     }
     let len = js_array_length(entries_ptr) as usize;
+    if token_index::wanted(len) {
+        let found = token_index::unregister(&registry_handle, &token_handle);
+        return f64::from_bits(if found { TAG_TRUE } else { TAG_FALSE });
+    }
     let mut found = false;
     let mut removed = 0usize;
     let token_bits = token_handle.get_nanbox_u64();
@@ -1018,7 +1025,7 @@ pub(crate) fn scan_pending_finalization_jobs_roots_mut(
 // The helpers are parameterized over `&dyn WeakLiveness` so neither pass's
 // liveness logic can drift from the other's tombstone/enqueue/token semantics.
 
-trait WeakLiveness {
+pub(crate) trait WeakLiveness {
     /// True when the weak target denoted by `target_bits` was collected and
     /// its slot must be tombstoned to `undefined`.
     fn target_should_clear(&self, target_bits: u64) -> bool;
@@ -1423,7 +1430,7 @@ unsafe fn process_finreg_after_mark(
 /// match means the indices held across a mutator window still denote the same
 /// records.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct FinregEntriesIdentity {
+pub(crate) struct FinregEntriesIdentity {
     bits: u64,
     len: usize,
 }
@@ -1431,6 +1438,24 @@ struct FinregEntriesIdentity {
 /// # Safety
 /// `registry` must be a live `CLASS_ID_FINALIZATION_REGISTRY` object.
 unsafe fn finreg_entries_identity(
+    registry: *mut ObjectHeader,
+    liveness: &dyn WeakLiveness,
+) -> Option<FinregEntriesIdentity> {
+    // No registry exists where the door is not filled.
+    crate::object_value_doors::object_door!(REGISTRY_IDENTITY, finreg_entries_identity_body)
+        .and_then(|identity| identity(registry, liveness))
+}
+
+pub(crate) type RegistryIdentity =
+    unsafe fn(*mut ObjectHeader, &dyn WeakLiveness) -> Option<FinregEntriesIdentity>;
+pub(crate) type RegistryScan =
+    unsafe fn(*mut ObjectHeader, &dyn WeakLiveness, bool, usize, usize) -> usize;
+
+/// The body of [`finreg_entries_identity`].
+///
+/// # Safety
+/// As [`finreg_entries_identity`].
+pub(crate) unsafe fn finreg_entries_identity_body(
     registry: *mut ObjectHeader,
     liveness: &dyn WeakLiveness,
 ) -> Option<FinregEntriesIdentity> {
@@ -1450,6 +1475,23 @@ unsafe fn finreg_entries_identity(
 /// # Safety
 /// `registry` must be a live `CLASS_ID_FINALIZATION_REGISTRY` object.
 unsafe fn process_finreg_record_range(
+    registry: *mut ObjectHeader,
+    liveness: &dyn WeakLiveness,
+    enqueue_callbacks: bool,
+    start: usize,
+    count: usize,
+) -> usize {
+    crate::object_value_doors::object_door!(REGISTRY_SCAN, process_finreg_record_range_body)
+        .map_or(0, |scan| {
+            scan(registry, liveness, enqueue_callbacks, start, count)
+        })
+}
+
+/// The body of [`process_finreg_record_range`].
+///
+/// # Safety
+/// As [`process_finreg_record_range`].
+pub(crate) unsafe fn process_finreg_record_range_body(
     registry: *mut ObjectHeader,
     liveness: &dyn WeakLiveness,
     enqueue_callbacks: bool,
@@ -1780,6 +1822,9 @@ fn compact_finreg_cells_if_sparse(registry: f64) {
                 && unsafe { finreg_cell_state(record_ptr) } == FinregCellState::Removed
         })
         .count();
+    // Even with none left to count: a callback's `unregister` can have rebuilt
+    // the array while the index still names the records the job delivered.
+    token_index::discard(reg_ptr);
     if finreg_cells_sparse(removed, len) {
         rebuild_finreg_cells(registry);
     }
@@ -1890,7 +1935,7 @@ include!("weakref/subclass.rs");
 /// Mirrors `js_map_from_iterable` (`map.rs`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_weakmap_init_iterable(map: f64, iterable: f64) -> f64 {
-    use crate::collection_iter::{constructor_iter, ConstructorIter};
+    use crate::collection_iter::{ConstructorIter, constructor_iter};
 
     if crate::collection_iter::is_null_or_undefined(iterable) {
         return map;
@@ -2001,7 +2046,7 @@ pub extern "C" fn js_weakset_new() -> *mut ObjectHeader {
 /// (`set.rs`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_weakset_init_iterable(set: f64, iterable: f64) -> f64 {
-    use crate::collection_iter::{constructor_iter, ConstructorIter};
+    use crate::collection_iter::{ConstructorIter, constructor_iter};
 
     if crate::collection_iter::is_null_or_undefined(iterable) {
         return set;

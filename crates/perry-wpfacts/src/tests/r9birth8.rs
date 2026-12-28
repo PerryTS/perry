@@ -13,10 +13,7 @@ fn hirs(src: &str) -> Vec<(String, Module)> {
 fn facts(src: &str) -> crate::ProgramFacts {
     let h = hirs(src);
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)
 }
 
@@ -71,9 +68,13 @@ fn r9birth8_t1_buffer_read_keeps_length() {
 // TK1: a `.buffer` read and an own `length` definition, in either order.
 #[test]
 fn r9birth8_tk1_buffer_and_define() {
-    let pf = ta("const b = ta.buffer; Object.defineProperty(ta, 'length', { value: 1 }); console.log(b.byteLength);");
+    let pf = ta(
+        "const b = ta.buffer; Object.defineProperty(ta, 'length', { value: 1 }); console.log(b.byteLength);",
+    );
     assert!(none(&pf, "length", "NativeMember"), "TK1 buffer first");
-    let pf = ta("Object.defineProperty(ta, 'length', { value: 1 }); const b = ta.buffer; console.log(b.byteLength);");
+    let pf = ta(
+        "Object.defineProperty(ta, 'length', { value: 1 }); const b = ta.buffer; console.log(b.byteLength);",
+    );
     assert!(none(&pf, "length", "NativeMember"), "TK1 define first");
 }
 
@@ -83,13 +84,17 @@ fn r9birth8_tk1_buffer_and_define() {
 // the builtin's.
 #[test]
 fn r9birth8_tk2_stores_keep_length() {
-    let pf = ta("const b = ta.buffer; try { (ta as any).length = 5; } catch (e) { console.log('TypeError', e instanceof TypeError); } console.log(b.byteLength);");
+    let pf = ta(
+        "const b = ta.buffer; try { (ta as any).length = 5; } catch (e) { console.log('TypeError', e instanceof TypeError); } console.log(b.byteLength);",
+    );
     assert!(all(&pf, "length", "NativeMember"), "TK2 named store");
 }
 
 // TK3: the view handed to unknown code may be redefined there.
 #[test]
 fn r9birth8_tk3_view_to_unknown() {
-    let pf = ta("const b = ta.buffer; const u: any = (globalThis as any)[String(process.argv[2])]; if (u) u(ta); console.log(b.byteLength);");
+    let pf = ta(
+        "const b = ta.buffer; const u: any = (globalThis as any)[String(process.argv[2])]; if (u) u(ta); console.log(b.byteLength);",
+    );
     assert!(none(&pf, "length", "NativeMember"), "TK3");
 }

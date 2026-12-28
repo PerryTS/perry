@@ -266,7 +266,9 @@ pub extern "C" fn js_string_compare_value(a: f64, b: f64) -> i32 {
 pub(crate) fn compare_primitive_strings(a: f64, b: f64) -> Option<i32> {
     let a_value = crate::JSValue::from_bits(a.to_bits());
     let b_value = crate::JSValue::from_bits(b.to_bits());
-    if a_value.is_string() && b_value.is_string() {
+    if crate::value::is_heap_string_bits(a.to_bits())
+        && crate::value::is_heap_string_bits(b.to_bits())
+    {
         if a.to_bits() == b.to_bits() {
             return Some(0);
         }
@@ -299,6 +301,16 @@ pub(crate) fn compare_primitive_strings(a: f64, b: f64) -> Option<i32> {
     Some(compare_inline_or_mixed_strings(a, b))
 }
 
+#[cold]
+#[inline(never)]
+fn compare_growing_strings(a: f64, b: f64) -> i32 {
+    super::with_string_value_bytes(a, |a| {
+        super::with_string_value_bytes(b, |b| utf16_cmp_bytes(a, b) as i32)
+    })
+    .flatten()
+    .expect("two strings")
+}
+
 #[inline(never)]
 fn compare_inline_or_mixed_strings(a: f64, b: f64) -> i32 {
     if a.to_bits() == b.to_bits() {
@@ -306,8 +318,12 @@ fn compare_inline_or_mixed_strings(a: f64, b: f64) -> i32 {
     }
     let mut a_scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
     let mut b_scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-    let (a_ptr, a_len) = crate::string::str_bytes_from_jsvalue(a, &mut a_scratch).unwrap();
-    let (b_ptr, b_len) = crate::string::str_bytes_from_jsvalue(b, &mut b_scratch).unwrap();
+    let Some((a_ptr, a_len)) = crate::value::flat_str_bytes(a, &mut a_scratch) else {
+        return compare_growing_strings(a, b);
+    };
+    let Some((b_ptr, b_len)) = crate::value::flat_str_bytes(b, &mut b_scratch) else {
+        return compare_growing_strings(a, b);
+    };
     // There is no allocation or user-code window while these views are live.
     // A null heap-string payload is the legacy empty view; from_raw_parts
     // itself still requires a non-null pointer even for an empty slice.
@@ -493,7 +509,7 @@ pub extern "C" fn js_string_starts_with_at(
         pos
     } else {
         let bytes = unsafe { std::slice::from_raw_parts(string_data(s), blen) };
-        utf16_offset_to_byte_offset(bytes, pos)
+        super::slice_range::boundary_at(s, bytes, pos).past_split(bytes)
     };
 
     if byte_start + prefix_blen > blen {
@@ -534,7 +550,7 @@ pub extern "C" fn js_string_ends_with_at(
     } else {
         let blen = unsafe { (*s).byte_len } as usize;
         let bytes = unsafe { std::slice::from_raw_parts(string_data(s), blen) };
-        utf16_offset_to_byte_offset(bytes, end_u16)
+        super::slice_range::boundary_at(s, bytes, end_u16).past_split(bytes)
     };
 
     let suffix_blen = unsafe { (*suffix).byte_len } as usize;

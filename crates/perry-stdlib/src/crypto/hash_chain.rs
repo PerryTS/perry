@@ -21,9 +21,9 @@
 //! registered handle.
 
 use super::hash_handles::{
-    hash_digest_value, hmac_digest_value, latin1_string, new_hash_state_or_throw,
-    new_hmac_state_or_throw, update_hash_state, update_hmac_state, validate_update_encoding,
-    with_hash_update_bytes, HashState, HmacState,
+    HashState, HmacState, hash_digest_value, hmac_digest_value, latin1_string,
+    new_hash_state_or_throw, new_hmac_state_or_throw, update_hash_state, update_hmac_state,
+    validate_update_encoding, with_hash_update_bytes,
 };
 use super::*;
 

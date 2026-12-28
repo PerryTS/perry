@@ -1,0 +1,1 @@
+fix(cli): `--output-type` with a value Perry does not know is an error that names the value and lists the known ones (`executable`, `dylib`, `staticlib`, `cdylib`, `cstaticlib`). Before, `perry compile app.ts --output-type nonsense` built an executable.

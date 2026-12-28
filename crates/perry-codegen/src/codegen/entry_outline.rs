@@ -1821,6 +1821,7 @@ mod tests {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             });
         }

@@ -22,7 +22,12 @@
 //! is an ordinary layout with every key a default data property (so the
 //! delete always succeeds), no holes, no integrity level, no brands, at most
 //! [`field_rep::REP_SLOTS`] keys, every key at its own inline slot, and no
-//! learned lane deprecation. Anything else takes the full path unchanged.
+//! learned lane deprecation. Slots past the keys are admitted while their
+//! lanes are `Any`. Anything else takes the full path unchanged.
+//!
+//! S' keeps the inline slots of S: the object still has them, and the next key
+//! goes into one of them. A layout with fewer slots belongs to narrower
+//! objects, and a key added to it is placed for the object that added it.
 
 use super::*;
 
@@ -49,7 +54,9 @@ fn step_key_count(r: &ShapeRecord) -> Option<u32> {
         ShapeObjectKind::Ordinary | ShapeObjectKind::OrdinaryUnmarked
     ) && n != 0
         && n <= field_rep::REP_SLOTS
-        && r.live_inline_slot_count == n
+        && r.live_inline_slot_count >= n
+        // A slot past the keys holds no value to move, so no lane either.
+        && (n == field_rep::REP_SLOTS || r.rep >> (2 * n) == 0)
         && r.position_bound_raw() == n
         && r.summary() == 0
         && r.hole_count == 0
@@ -144,13 +151,14 @@ unsafe fn step_to(obj: *mut crate::object::ObjectHeader, p: u32, n: u32, to: Lay
         (obj as *mut u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *mut u64;
     let moved = (n - 1 - p) as usize;
     // GCCONC slice 3 (SATB): the deleted property's value leaves the object
-    // (the run moves down over it); the moved values stay in this object.
-    crate::gc::satb_log_range(fields.add(p as usize), 1);
+    // (the run moves down over it); the moved values change slots: log the
+    // deleted slot and the whole moved run.
+    crate::gc::satb_log_range(fields.add(p as usize), (n - p) as usize);
     // GC_STORE_AUDIT(BARRIERED): the run moves values already held by this
     // object one slot down (no new referent); the remembered set and an
     // active mark are replayed for the moved run below.
     std::ptr::copy(fields.add(p as usize + 1), fields.add(p as usize), moved);
-    // GC_STORE_AUDIT(POINTER_FREE): the vacated slot (outside S' live slots)
+    // GC_STORE_AUDIT(POINTER_FREE): the vacated slot (past the keys of S')
     // takes the scalar `undefined`.
     *fields.add(n as usize - 1) = crate::value::TAG_UNDEFINED;
     stamp_object_shape_id_with_carrier_note(obj, to);
@@ -204,7 +212,7 @@ unsafe fn mint_delete_target(
         publish_shape_result(shape_descriptor_intern_with_special(
             keys.view(),
             d.logical_key_count - 1,
-            d.live_inline_slot_count - 1,
+            d.live_inline_slot_count,
             d.semantic_generation,
             d.object_kind,
             0,

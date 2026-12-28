@@ -170,17 +170,21 @@ pub extern "C" fn js_object_delete_field(
                     if !attrs.configurable() {
                         return 0;
                     }
+                } else if kind == ExoticKind::Error
+                    && crate::error::js_error_has_builtin_own_property(obj.cast(), name)
+                    && !crate::error::builtin_slot_attrs(obj.cast()).configurable()
+                {
+                    return 0;
                 }
-
                 super::exotic_expando::value_remove(kind, obj as usize, name);
+                super::clear_accessor_descriptor(obj as usize, name);
+                super::clear_property_attrs(obj as usize, name);
                 if kind == ExoticKind::Error {
                     crate::error::js_error_delete_builtin_own_property(
                         obj as *mut crate::error::ErrorHeader,
                         name,
                     );
                 }
-                super::clear_accessor_descriptor(obj as usize, name);
-                super::clear_property_attrs(obj as usize, name);
             }
             return 1;
         }
@@ -540,7 +544,7 @@ pub extern "C" fn js_object_delete_named_value(
 ) -> i32 {
     if !key.is_null() && crate::value::JSValue::from_bits(obj_value.to_bits()).is_pointer() {
         let obj = crate::value::js_nanbox_get_pointer(obj_value) as *mut ObjectHeader;
-        use super::shapes::shapes_last_key_rollback::{try_delete_named_step, NamedDelete};
+        use super::shapes::shapes_last_key_rollback::{NamedDelete, try_delete_named_step};
         match unsafe { try_delete_named_step(obj, key) } {
             NamedDelete::Done(result) => return result,
             NamedDelete::Declined => {}
@@ -972,16 +976,23 @@ unsafe fn rest_reads_slots(src: *const ObjectHeader) -> bool {
 /// properties from `src` except the explicitly destructured keys.
 /// `exclude_keys` contains NaN-boxed strings and may also contain Symbols.
 /// Returns a pointer to a new object with the remaining key-value pairs.
+/// `source` is any value: a string has its characters, any other primitive has
+/// no own property to copy.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_rest(
-    src: *const ObjectHeader,
+    source: f64,
     exclude_keys: *const ArrayHeader,
 ) -> *mut ObjectHeader {
-    if src.is_null() {
+    let value = crate::JSValue::from_bits(source.to_bits());
+    if value.is_any_string() {
+        return unsafe { super::assign::rest_of_string(source, exclude_keys) };
+    }
+    if !value.is_pointer() {
         return js_object_alloc(0, 0);
     }
+    let src = value.as_pointer::<ObjectHeader>();
     if unsafe { !rest_reads_slots(src) } {
-        return unsafe { super::assign::rest_by_key(src, exclude_keys) };
+        return unsafe { super::assign::rest_by_key(source, exclude_keys) };
     }
     unsafe {
         let scope = crate::gc::RuntimeHandleScope::new();
@@ -1091,8 +1102,9 @@ pub extern "C" fn js_object_rest(
             if entry & crate::object::key_attrs::ENTRY_ACCESSOR != 0
                 || super::canonical_array_index_bytes(&key_bytes).is_some()
             {
-                return src_handle.with_const_ptr(|src| {
-                    exclude_handle.with_const_ptr(|ex| super::assign::rest_by_key(src, ex))
+                return src_handle.with_const_ptr::<ObjectHeader, _>(|src| {
+                    let source = crate::value::js_nanbox_pointer(src as i64);
+                    exclude_handle.with_const_ptr(|ex| super::assign::rest_by_key(source, ex))
                 });
             }
             include_indices.push(i);

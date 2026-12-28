@@ -102,21 +102,21 @@
 
 use std::cell::RefCell;
 
-use crate::array::ArrayHeader;
 use crate::JSValue;
 use crate::StringHeader;
+use crate::array::ArrayHeader;
 
 /// R-STATIC-BAND S1: the node column and edge index adopted from the band.
 pub(crate) mod band;
 pub(crate) mod static_seed;
 pub(crate) use static_seed::from_static_layout;
 pub(crate) use static_seed::link_image_list;
+#[cfg(test)]
+pub(crate) use static_seed::{NodeRowSabotage, with_node_row_sabotage};
 pub(crate) use static_seed::{
     birth_seed_nodes, broken_seed_image, note_plain_list_verified, plain_lists_verified,
     seed_image_node_keys, seed_image_verifies, set_seed_image_verifies, trie_minted,
 };
-#[cfg(test)]
-pub(crate) use static_seed::{with_node_row_sabotage, NodeRowSabotage};
 
 /// Retain the image spelling of a confirmed equal key in its existing owner.
 /// This changes only a string's representation, never its value, position,

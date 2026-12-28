@@ -59,9 +59,13 @@ impl Model {
                 if conv {
                     self.conv_reads.insert(dst);
                 }
+                // Rule R-SHARED-RELAY: receivers of one set share the own
+                // fields of a key (`load_relay_edge`).
+                let relay = self.load_relay_begin(n, dst, toks);
                 for &t in toks {
                     self.idx_load_tok(idx, t, dst, shape, enumerable, kept);
                 }
+                self.load_relay_end(relay);
                 // A primitive receiver (7.3.2 GetV): ToObject, then the read
                 // under every key the key may be (the rule of `Cons::Load`):
                 // a String's index keys are its one-character Strings, its

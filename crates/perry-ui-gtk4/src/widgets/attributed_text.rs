@@ -2,9 +2,9 @@
 //! Pango AttrList. Each `append` extends the label's text and adds the
 //! per-run attributes spanning the appended substring.
 
+use gtk4::Label;
 use gtk4::pango;
 use gtk4::prelude::*;
-use gtk4::Label;
 use std::cell::RefCell;
 use std::collections::HashMap;
 

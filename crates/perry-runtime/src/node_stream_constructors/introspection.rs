@@ -77,7 +77,7 @@ pub extern "C" fn js_node_stream_is_writable(stream: f64) -> f64 {
     }
     let ended = writable_side_ended(stream);
     let errored = writable_errored_value(stream).is_some();
-    if ended || errored {
+    if ended || errored || writable_destroyed(stream) {
         f64::from_bits(TAG_FALSE)
     } else {
         f64::from_bits(TAG_TRUE)
@@ -108,11 +108,7 @@ fn stream_value_addr(value: f64) -> Option<usize> {
         return None;
     }
     let addr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
-    if addr < 0x10000 {
-        None
-    } else {
-        Some(addr)
-    }
+    if addr < 0x10000 { None } else { Some(addr) }
 }
 
 /// #2685: `stream._isArrayBufferView(value)` aliases Node's stream-local
@@ -208,7 +204,7 @@ pub(crate) fn attach_abort_signal(signal: f64, stream: f64) {
     let stream = scope.root_nanbox_f64(stream);
     if signal_is_aborted(signal.get_nanbox_f64()) {
         let error = abort_error_of(signal.get_nanbox_f64());
-        destroy_stream(stream.get_nanbox_f64(), error);
+        abort_stream(stream.get_nanbox_f64(), error);
         return;
     }
     let listener = rooted_closure(
@@ -232,10 +228,7 @@ pub(crate) fn attach_abort_signal(signal: f64, stream: f64) {
         crate::fn_info!(ns_stream_let_go_of_signal, 0; with_declared(0)),
         &[&signal, &listener],
     );
-    super::pipeline::add_finished_cleanup_completion_listener(
-        stream.get_nanbox_f64(),
-        let_go.get_nanbox_f64(),
-    );
+    eos::eos(&stream, &eos::EosOptions::ALL, None, &let_go);
 }
 
 extern "C" fn ns_stream_let_go_of_signal(

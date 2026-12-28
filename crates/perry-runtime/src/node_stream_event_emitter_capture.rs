@@ -15,11 +15,11 @@ pub(crate) fn emitter_capture_default() -> bool {
 #[cfg(test)]
 mod tests {
     use crate::closure::{
-        js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
-        JsThis,
+        ClosureHeader, JsThis, js_closure_alloc, js_closure_get_capture_f64,
+        js_closure_set_capture_f64,
     };
-    use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_K_CAPTURE};
-    use crate::value::{js_nanbox_pointer, TAG_FALSE, TAG_NULL, TAG_TRUE};
+    use crate::object::runtime_layouts::{NP_SYMBOL_K_CAPTURE, runtime_symbol_value};
+    use crate::value::{TAG_FALSE, TAG_NULL, TAG_TRUE, js_nanbox_pointer};
     use std::cell::Cell;
 
     thread_local! {

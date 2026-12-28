@@ -598,19 +598,12 @@ pub extern "C" fn js_string_index_of_from(
             return search_utf16(haystack, needle, start, false);
         };
         let ascii = (*haystack).utf16_len == (*haystack).byte_len;
-        let byte_start = if ascii {
-            start
+        // `base` is the UTF-16 index of `byte_start`.
+        let (byte_start, base) = if ascii {
+            (start, start)
         } else {
-            let boundary = super::slice_range::advance(
-                h.as_bytes(),
-                super::slice_range::Boundary::default(),
-                start,
-            );
-            if boundary.low {
-                boundary.byte + wtf8_step(h.as_bytes(), boundary.byte).0
-            } else {
-                boundary.byte
-            }
+            let at = super::slice_range::boundary_at(haystack, h.as_bytes(), start);
+            (at.past_split(h.as_bytes()), start + usize::from(at.low))
         };
         // A one-byte pattern uses the standard library's memchr searcher,
         // avoiding construction of a Two-Way substring searcher per call.
@@ -620,11 +613,11 @@ pub extern "C" fn js_string_index_of_from(
             h[byte_start..].find(n)
         };
         found.map_or(-1, |offset| {
-            let byte = byte_start + offset;
             if ascii {
-                byte as i32
+                (base + offset) as i32
             } else {
-                utf16_count::count(&h[..byte]) as i32
+                let skipped = &h[byte_start..byte_start + offset];
+                (base + super::slice_range::units_in(skipped)) as i32
             }
         })
     }
@@ -675,15 +668,13 @@ fn string_last_index_at(
         }
         if let (Some(h), Some(n)) = (header_str_checked(haystack), header_str_checked(needle)) {
             let ascii = (*haystack).utf16_len == (*haystack).byte_len;
-            let boundary = if ascii {
-                pos
+            // `base` is the UTF-16 index of byte `boundary`, the last
+            // permitted match start: one below `pos` when `pos` splits a pair.
+            let (boundary, base) = if ascii {
+                (pos, pos)
             } else {
-                super::slice_range::advance(
-                    h.as_bytes(),
-                    super::slice_range::Boundary::default(),
-                    pos,
-                )
-                .byte
+                let at = super::slice_range::boundary_at(haystack, h.as_bytes(), pos);
+                (at.byte, pos - usize::from(at.low))
             };
             // Include a complete needle beginning at the last permitted start.
             let mut end = (boundary + n.len()).min(h.len());
@@ -699,7 +690,7 @@ fn string_last_index_at(
                 if ascii {
                     byte as i32
                 } else {
-                    utf16_count::count(&h[..byte]) as i32
+                    (base - super::slice_range::units_in(&h[byte..boundary])) as i32
                 }
             });
         }

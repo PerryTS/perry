@@ -29,8 +29,8 @@
 //! Check mode (`PERRY_VERIFY_FACTS=1`) compares both with the live header at
 //! every access and aborts on a difference.
 
-use super::receiver_range::{emit_field_ptr, HANDLE_FLOOR};
 use super::FnCtx;
+use super::receiver_range::{HANDLE_FLOOR, emit_field_ptr};
 use crate::types::{DOUBLE, I1, I16, I32, I64};
 
 const _: () = assert!(!crate::runtime_abi::BYTE_CELLS_MOVE);
@@ -40,13 +40,6 @@ pub(crate) struct FixedOwner {
     pub(crate) len: u32,
     /// Whether the elements are in a native block, where the birth decides.
     pub(crate) native: Option<bool>,
-}
-
-fn on(name: &str) -> bool {
-    !matches!(
-        std::env::var(name).as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
 }
 
 /// Negative controls: `PERRY_FACTS_SABOTAGE=lenconst` (one element too many)
@@ -61,7 +54,7 @@ fn sabotaged(rule: &str) -> bool {
 pub(crate) fn of(ctx: &FnCtx<'_>, id: u32, kind: u8) -> Option<FixedOwner> {
     static LEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static PLACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*LEN.get_or_init(|| on("PERRY_TA_LEN_CONST")) {
+    if !*LEN.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_TA_LEN_CONST")) {
         return None;
     }
     let owner = ctx.wpfacts.indexed_owners.get(&id)?;
@@ -71,7 +64,7 @@ pub(crate) fn of(ctx: &FnCtx<'_>, id: u32, kind: u8) -> Option<FixedOwner> {
     }
     let len = len + u32::from(sabotaged("lenconst"));
     let place = *PLACE.get_or_init(|| {
-        on("PERRY_TA_PLACE_CONST")
+        perry_hir::fact_flags::switch_on("PERRY_TA_PLACE_CONST")
             && !cfg!(feature = "native-frontend-host")
             && std::env::var_os("PERRY_SNAP_IMAGE_RUN").is_none()
     });

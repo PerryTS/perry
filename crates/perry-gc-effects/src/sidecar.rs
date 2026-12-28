@@ -5,9 +5,9 @@
 //! [`archive_key`] of every archive in the combination. The archive file names
 //! in the directory are the only input: no variant list exists anywhere.
 #[cfg(feature = "analyzer")]
-use crate::{analyze, Classification, Rule};
-use crate::{archive_digest::archive_digest, parse_table, table::table_text, Table};
-use anyhow::{bail, Context, Result};
+use crate::{Classification, Rule, analyze};
+use crate::{Table, archive_digest::archive_digest, parse_table, table::table_text};
+use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 #[cfg(feature = "analyzer")]
 use std::time::Instant;
@@ -547,9 +547,10 @@ mod tests {
         ));
         let mut resized = k_rt.clone();
         resized.size += 1;
-        assert!(s
-            .verified_table("runtime", &[(rt.as_path(), &resized)])
-            .is_err());
+        assert!(
+            s.verified_table("runtime", &[(rt.as_path(), &resized)])
+                .is_err()
+        );
         assert!(matches!(
             s.verified_table("runtime+instr", &[(rt.as_path(), &k_rt)]),
             Err(Mismatch::NoCombination(_))
@@ -559,12 +560,13 @@ mod tests {
             Err(Mismatch::ArchiveCount { .. })
         ));
         // The order is the link order: runtime first.
-        assert!(s
-            .verified_table(
+        assert!(
+            s.verified_table(
                 "runtime+stdlib",
                 &[(st.as_path(), &k_st), (rt.as_path(), &k_rt)],
             )
-            .is_err());
+            .is_err()
+        );
         assert_eq!(combination_name(false), "runtime");
         assert_eq!(combination_name(true), "runtime+stdlib");
     }

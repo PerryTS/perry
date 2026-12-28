@@ -253,7 +253,9 @@ mod tests {
             "{out}"
         );
         assert!(
-            out.contains("@w(ptr %this_closure.ptr) optsize personality ptr @p {\n  %this_closure = ptrtoint"),
+            out.contains(
+                "@w(ptr %this_closure.ptr) optsize personality ptr @p {\n  %this_closure = ptrtoint"
+            ),
             "{out}"
         );
         assert!(

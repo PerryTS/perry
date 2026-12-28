@@ -10,7 +10,7 @@
 //! chooses this at compile time (`LoweringContext::assign_class_fields`);
 //! `#x` fields and computed keys keep [[Define]], as TypeScript emits them.
 
-use swc_common::{SyntaxContext, DUMMY_SP};
+use swc_common::{DUMMY_SP, SyntaxContext};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 

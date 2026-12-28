@@ -6,7 +6,7 @@
 //! Cold misses use the shared definition and teach only an exact append.
 
 use crate::codegen_abi::LayoutWord;
-use crate::object::{shapes, ObjectHeader};
+use crate::object::{ObjectHeader, shapes};
 
 unsafe fn receiver_record(receiver: f64) -> Option<(*mut ObjectHeader, shapes::ShapeRecordRef)> {
     let bits = receiver.to_bits();

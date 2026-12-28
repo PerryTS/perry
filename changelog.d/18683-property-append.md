@@ -1,0 +1,1 @@
+- Appending to a string in a property (`obj.s += piece`, `this.s`, private and static fields, `obj[key]`, array elements) no longer copies the whole text each time: 100,000 appends take 76 million instructions and 12.5 MB instead of 39 billion and 287 MB. Programs that link a third-party native package keep the old behaviour.

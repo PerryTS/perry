@@ -2,8 +2,8 @@
 //! `.init_array`. Kept out of `stubs.rs` so the tests survive reverting it.
 
 use crate::stubs::{
-    generate_feature_installer_object, generate_static_shape_seed_object,
-    FEATURE_INSTALLS_LINK_ANCHOR,
+    FEATURE_INSTALLS_LINK_ANCHOR, generate_feature_installer_object,
+    generate_static_shape_seed_object,
 };
 
 /// `(name, sh_type, sh_flags, sh_size)` of every section of a 64-bit

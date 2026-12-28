@@ -1,0 +1,3 @@
+`read()` on a `Readable` takes from the front of its buffer in place instead of copying what stays. 10,000 buffered chunks read 4 bytes at a time take 996 times fewer instructions, and 20,000 objects 338 times fewer.
+A `Writable` takes chunks from the front of its pending queue without moving the rest. 20,000 chunks queued on a slow destination take 454 times fewer instructions, and 100,000 finish where they did not in 60 s.
+`fs.createWriteStream` takes its pending writes from a queue that does not move the rest. 100,000 writes without waiting for `drain` take 3.7 times fewer instructions and 0.5 s instead of 3.2.

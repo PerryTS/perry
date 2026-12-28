@@ -10,18 +10,18 @@ use super::stream_state::{Life, StreamState, Transport, Writable};
 use super::*;
 
 use crate::server::types::PTR_MASK;
-use perry_ffi::{get_handle, get_handle_mut, throw_with_code, ErrorKind, JsValue};
+use perry_ffi::{ErrorKind, JsValue, get_handle, get_handle_mut, throw_with_code};
 
 use crate::server::handle_dispatch::{
     js_ext_http_incoming_message_dispatch_method as request_method,
     js_ext_http_server_response_dispatch_method as response_method,
 };
 use crate::server::request::{
-    create_im_once_wrapper, handle_to_pointer_f64, IncomingMessage, STREAM_TIMEOUT,
+    IncomingMessage, STREAM_TIMEOUT, create_im_once_wrapper, handle_to_pointer_f64,
 };
 use crate::server::response::{
-    js_node_http_res_flush_headers, js_node_http_res_write_with_cb, response_state,
-    response_state_mut, take_sent_callbacks, EndOf, ServerResponse,
+    EndOf, ServerResponse, js_node_http_res_flush_headers, js_node_http_res_write_with_cb,
+    response_state, response_state_mut, take_sent_callbacks,
 };
 use crate::server::response_end::js_node_http_res_end_with_cb;
 
@@ -41,6 +41,12 @@ pub(crate) fn attach_exchange(stream_handle: i64, request: i64, response: i64, s
         im.end_unseen = im.bodyless;
         im.feeds = if copy != 0 { request } else { 0 };
     }
+    // The pieces of an open body reach the compat request through its stream.
+    let compat = get_handle_mut::<IncomingMessage>(request).filter(|im| copy != 0 && im.body_open);
+    if let Some(im) = compat {
+        im.body_bytes = Vec::new();
+        im.arrived = true;
+    }
     if let Some(stream) = get_handle_mut::<Http2StreamHandle>(stream_handle) {
         stream.exchange = Some(StreamExchange {
             request: reads,
@@ -49,6 +55,7 @@ pub(crate) fn attach_exchange(stream_handle: i64, request: i64, response: i64, s
             shared,
             error: f64::from_bits(TAG_UNDEFINED),
             read_to_end: false,
+            end_emitted: false,
         });
     }
     let mut ended = None;
@@ -84,7 +91,11 @@ pub(crate) fn detach_exchange(response: i64) {
 /// Make the stream stop naming its pair. An answered stream whose body was not
 /// read still ends, as in node, which discards the body.
 pub(super) fn release_exchange(stream_handle: i64) {
-    let read_to_end = is_read_to_end(stream_handle);
+    // Node never took in the body that a server's program did not ask for, so
+    // its reader has nothing left.
+    let server = state_of(stream_handle).is_some_and(|state| !state.client);
+    let read_to_end = is_read_to_end(stream_handle) || (server && is_untouched(stream_handle));
+    let end_emitted = end_emitted(stream_handle);
     let exchange = get_handle_mut::<Http2StreamHandle>(stream_handle)
         .and_then(|stream| stream.exchange.as_mut())
         .map(|exchange| {
@@ -93,6 +104,7 @@ pub(super) fn release_exchange(stream_handle: i64) {
                 response: 0,
                 owns_request: false,
                 read_to_end,
+                end_emitted,
                 ..*exchange
             };
             std::mem::replace(exchange, gone)
@@ -104,6 +116,12 @@ pub(super) fn release_exchange(stream_handle: i64) {
         && !is_destroyed(stream_handle);
     if answered {
         crate::server::request::end_unread(exchange.request);
+        let ended =
+            get_handle::<IncomingMessage>(exchange.request).is_some_and(|im| im.end_emitted);
+        let stream = get_handle_mut::<Http2StreamHandle>(stream_handle);
+        if let Some(own) = stream.and_then(|stream| stream.exchange.as_mut()) {
+            own.end_emitted = ended;
+        }
     }
     // The program never sees the reader of a client.
     if state_of(stream_handle).is_some_and(|state| state.client) {
@@ -139,7 +157,7 @@ pub(super) fn reader(handle: i64) -> i64 {
 }
 
 /// `destroyed` of a stream or a request.
-pub(super) fn is_destroyed(handle: i64) -> bool {
+pub(crate) fn is_destroyed(handle: i64) -> bool {
     match get_handle::<Http2StreamHandle>(handle) {
         Some(stream) => stream.destroyed,
         None => get_handle::<IncomingMessage>(handle).is_none_or(|im| im.destroyed),
@@ -166,10 +184,18 @@ pub(crate) fn errored(handle: i64) -> f64 {
         .unwrap_or(f64::from_bits(TAG_UNDEFINED))
 }
 
-fn is_read_to_end(handle: i64) -> bool {
+pub(crate) fn is_read_to_end(handle: i64) -> bool {
     match exchange_of(handle) {
         Some(exchange) if exchange.request == 0 => exchange.read_to_end,
         _ => crate::server::request::read_to_end(reader(handle)),
+    }
+}
+
+/// `readableEnded`: `'end'` was emitted.
+pub(crate) fn end_emitted(handle: i64) -> bool {
+    match exchange_of(handle) {
+        Some(exchange) if exchange.request == 0 => exchange.end_emitted,
+        _ => get_handle::<IncomingMessage>(reader(handle)).is_some_and(|im| im.end_emitted),
     }
 }
 
@@ -215,7 +241,8 @@ pub(super) fn destroy_aborted(handle: i64, error: f64) {
     if exchange_of(handle).is_some() {
         destroy(handle, Some(error), Some(CANCEL));
     } else {
-        crate::server::request::destroy_compat(handle, Some(error));
+        let none = f64::from_bits(TAG_UNDEFINED);
+        crate::server::request::destroy_compat(handle, Some(error), none);
     }
 }
 
@@ -274,8 +301,14 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
         }
         "cork" | "uncork" => on_response(),
         "destroy" => {
-            let error = args.first().copied();
-            destroy(handle, error.filter(|error| truthy(*error)), None);
+            let error = args.first().copied().filter(|error| truthy(*error));
+            let callback = args.get(1).copied().unwrap_or(undefined);
+            let scope = perry_ffi::TransientRootScope::enter();
+            let [callback, given] =
+                [callback, error.unwrap_or(undefined)].map(|value| scope.root_nanbox(value));
+            let over = state_of(handle).is_some_and(|state| state.life() >= Life::Destroyed);
+            destroy(handle, error, None);
+            perry_ffi::call_destroy_callback(callback.get(), over, given.get());
             this
         }
         "close" => {
@@ -560,6 +593,17 @@ pub(crate) fn writable_ended(handle: i64) -> bool {
     state_of(handle).is_some_and(|state| state.writable() != Writable::Open)
 }
 
+/// `writableEnded`: a `destroy(error)` ends no side, a plain one does.
+pub(crate) fn writable_was_ended(handle: i64) -> bool {
+    writable_ended(handle)
+        && (state_of(handle).is_some_and(|state| state.ended) || is_undefined(errored(handle)))
+}
+
+/// `writableFinished`: `'finish'` was emitted.
+pub(crate) fn writable_finished(handle: i64) -> bool {
+    state_of(handle).is_some_and(|state| state.writable() == Writable::Finished)
+}
+
 /// The writable side ends: its tail runs on the next tick, or once the
 /// transport has the data. The response keeps the callbacks until then.
 pub(crate) fn end_writable(handle: i64, has_data: bool) {
@@ -603,9 +647,11 @@ enum Step {
     Destroy,
     /// Send the head that waited for what follows it.
     Flush,
+    /// Close the stream of an answered request that nobody read.
+    CloseUnread,
 }
 
-const STEPS: [Step; 10] = [
+const STEPS: [Step; 11] = [
     Step::Written,
     Step::Error,
     Step::Finish,
@@ -616,6 +662,7 @@ const STEPS: [Step; 10] = [
     Step::Timeout,
     Step::Destroy,
     Step::Flush,
+    Step::CloseUnread,
 ];
 
 fn tick(handle: i64, step: Step, error: Option<f64>) {
@@ -784,6 +831,9 @@ unsafe extern "C" fn stream_turn(
         // Of a response, which a server without streams has too.
         Step::Timeout => emit_timeout(handle),
         Step::Destroy => destroy(handle, error, None),
+        // The program can ask for the body in the ticks before this one.
+        Step::CloseUnread if !is_untouched(handle) => {}
+        Step::CloseUnread => close(handle, 0),
         Step::Flush => {
             if let Some((target, _)) = turnloop_target_of_stream(handle) {
                 crate::server::turnloop_h2::conn::flush_id(target);
@@ -858,6 +908,10 @@ fn is_pending(handle: i64) -> bool {
 /// A client stream that waited is open now.
 pub(super) fn ready(handle: i64) {
     emit_own(handle, "ready");
+    if state_of(handle).is_some_and(|state| state.reset_due) {
+        transition(handle, |state| state.report(Transport::Done));
+        tick(handle, Step::Later, None);
+    }
     match state_of(handle) {
         Some(state) if state.writable() == Writable::Ending => tick(handle, Step::Finish, None),
         Some(state) if state.writing => tick(handle, Step::Written, None),
@@ -878,7 +932,7 @@ pub(crate) fn drained(handle: i64) {
     written(handle, response);
 }
 
-/// The transport has all that a client's `end()` left to send.
+/// The transport has all that `end()` left to send, and the peer's side is open.
 pub(super) fn sent(handle: i64) {
     let response = exchange_of(handle).map_or(0, |exchange| exchange.response);
     if state_of(handle).is_some_and(|state| state.writable() == Writable::Flushing) {
@@ -915,6 +969,24 @@ fn finish(handle: i64, response: i64) {
         reset(handle, code as u32);
         tick(handle, Step::Later, None);
     }
+    // Node's `kMaybeDestroy`: an answered request that nobody reads is over.
+    if is_unread(handle) {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let close = scope.root_addr(step_closure(handle, Step::CloseUnread, None));
+        perry_ffi::native_stream::queue_immediate(handle_to_pointer_f64(close.get()));
+    }
+}
+
+/// Whether the peer still sends a body that the program never asked for.
+fn is_unread(handle: i64) -> bool {
+    let waits = |state: StreamState| {
+        !state.client && state.life() == Life::Open && state.transport() == Transport::Live
+    };
+    state_of(handle).is_some_and(waits) && is_untouched(handle)
+}
+
+fn is_untouched(handle: i64) -> bool {
+    get_handle::<IncomingMessage>(reader(handle)).is_some_and(|im| im.is_untouched())
 }
 
 /// Take the stream as far as its transport allows. Node does this from the
@@ -931,14 +1003,13 @@ pub(crate) fn settle(handle: i64) {
     }
     match state.transport() {
         Transport::Live => return,
-        Transport::Lost => {
-            let session = get_handle::<Http2StreamHandle>(handle).filter(|_| state.client);
-            let code = session.map(|stream| super::session::lost_code(stream.session_handle));
-            return destroy(handle, None, code);
-        }
+        Transport::Lost if !state.client => return lose(handle),
+        // GOAWAY(NO_ERROR) ends the session without completing this stream.
+        Transport::Lost => return destroy(handle, None, Some(CANCEL)),
         Transport::Reset(code) if state.life() == Life::Open => {
             close(handle, code);
-            if code != 0 {
+            // A write under way can no longer reach the peer.
+            if code != 0 || state.writing {
                 destroy(handle, None, None);
             }
             return;
@@ -977,6 +1048,18 @@ pub(crate) fn settle(handle: i64) {
         }
     }
     destroy(handle, None, None);
+}
+
+/// The connection of a server's stream is gone: Node closes the stream with
+/// CANCEL.
+pub(super) fn lose(handle: i64) {
+    close(handle, CANCEL);
+    destroy(handle, None, None);
+}
+
+/// Send what waits for the transport once the program's current code has run.
+pub(super) fn flush_later(handle: i64) {
+    tick(handle, Step::Flush, None);
 }
 
 /// `stream.headersSent`.
@@ -1066,7 +1149,9 @@ pub(crate) fn of_compat(handle: i64) -> Option<f64> {
     let stream = live.unwrap_or_else(make);
     attach_exchange(stream, request, response, true);
     if live.is_none() {
-        transition(stream, |state| state.report(Transport::Done));
+        let cut = get_handle::<IncomingMessage>(request).and_then(|im| im.cut);
+        let how = cut.unwrap_or(Transport::Done);
+        transition(stream, |state| state.report(how));
         tick(stream, Step::Later, None);
     }
     crate::server::request::catch_up(reader(stream), request);
@@ -1185,7 +1270,9 @@ pub(super) fn close(handle: i64, code: u32) {
             crate::server::turnloop_h2::h2_finish_body(conn, h2_id, &[]);
         }
     }
-    if close.resets {
+    if close.resets && is_pending(handle) {
+        transition(handle, |state| state.reset_due = true);
+    } else if close.resets {
         let target = turnloop_target_of_stream(handle).filter(|_| code != 0);
         let unsent = target
             .is_some_and(|(conn, id)| crate::server::turnloop_h2::stream::has_unsent(conn, id));
@@ -1203,7 +1290,13 @@ fn reset(handle: i64, code: u32) {
     if let Some((conn, h2_id)) = turnloop_target_of_stream(handle) {
         crate::server::turnloop_h2::destroy_stream(conn, h2_id, code);
     }
+    let pending = is_pending(handle);
     transition(handle, |state| state.report(Transport::Done));
+    // The tick that finishes a request that waits did nothing, and now the
+    // request never opens.
+    if pending && state_of(handle).is_some_and(|state| state.writable() == Writable::Ending) {
+        tick(handle, Step::Finish, None);
+    }
 }
 
 /// `stream.destroy([error])`, and the last step of every other end. `code` is
@@ -1212,6 +1305,11 @@ pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
     let scope = perry_ffi::TransientRootScope::enter();
     let error = error.filter(|error| !is_nullish(*error));
     let mut error = error.map(|error| scope.root_nanbox(error));
+    let of_error = match &error {
+        Some(error) if is_abort_error(error.get()) => CANCEL,
+        Some(_) => INTERNAL_ERROR,
+        None => 0,
+    };
     let Some(destroy) = transition(handle, StreamState::destroy).flatten() else {
         return;
     };
@@ -1219,7 +1317,6 @@ pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
         return;
     };
     if destroy.sets_code {
-        let of_error = error.as_ref().map_or(0, |_| INTERNAL_ERROR);
         stream.rst_code = code.filter(|code| *code != 0).unwrap_or(of_error) as i32;
     }
     stream.aborted |= destroy.aborts;
@@ -1252,6 +1349,17 @@ pub(super) fn destroy(handle: i64, error: Option<f64>, code: Option<u32>) {
     }
     reset(handle, code);
     tick(handle, Step::Close, error.map(|error| error.get()));
+}
+
+/// Whether `error` is what an `AbortSignal` destroys a stream with. Node knows
+/// its own class, which a program can only imitate by these two fields.
+fn is_abort_error(error: f64) -> bool {
+    let error = JsValue::from_bits(error.to_bits());
+    let is = |field: &str, text: &str| {
+        let value = perry_ffi::object_field_by_name(error, field);
+        value.to_owned_string().as_deref() == Some(text)
+    };
+    error.is_pointer() && is("code", "ABORT_ERR") && is("name", "AbortError")
 }
 
 /// `destroy([error])` of an HTTP/2 response is that of its stream. False for a

@@ -87,12 +87,7 @@ pub(super) fn normalize_unsigned(ctx: &mut FnCtx<'_>, key: &str, expr: Option<&E
 /// test in front of the bound (N10 off).
 pub(crate) fn unsigned_bound() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_UNSIGNED_BOUND").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_UNSIGNED_BOUND"))
 }
 
 /// What wpfacts proves of the key of an element site (`ElisionFacts::
@@ -129,12 +124,7 @@ pub(crate) struct KeyFact {
 /// key's interval; every site keeps its normalizer and its sign test.
 pub(crate) fn key_sign_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_KEY_SIGN").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(perry_hir::fact_flags::key_sign)
 }
 
 /// THE query for the key of the element site at `element_offset` (a read or
@@ -171,12 +161,7 @@ const MAX_INDEX: i64 = 4_294_967_294;
 /// wide key; each keeps its normalizer.
 pub(crate) fn wide_keys_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_WIDE_KEYS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(perry_hir::fact_flags::wide_keys)
 }
 
 /// [`key_fact`] for a site that keeps a property-key arm for a negative
@@ -480,7 +465,7 @@ mod sign_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{compile_module, CompileOptions};
+    use crate::{CompileOptions, compile_module};
     use perry_hir::types::Type;
     use perry_hir::{BinaryOp, Function, Module, Param, Stmt};
 
@@ -510,6 +495,7 @@ mod tests {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 },
                 Param {
@@ -520,6 +506,7 @@ mod tests {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 },
                 Param {
@@ -530,6 +517,7 @@ mod tests {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 },
             ],

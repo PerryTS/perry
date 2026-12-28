@@ -29,7 +29,7 @@ use anyhow::Result;
 use crate::OutputFormat;
 
 use super::audit_manifest::write_audit_manifest_logging_failures;
-use super::collect_modules::{collect_modules_with_sources, PreparedSources, WalkSources};
+use super::collect_modules::{PreparedSources, WalkSources, collect_modules_with_sources};
 use super::resolve::discover_extension_entries;
 use super::resources::find_project_root_for_resources;
 use crate::commands::progress::VerboseProgress;
@@ -91,7 +91,9 @@ pub(super) fn maybe_init_type_checker(
                         }
                         Err(e) => {
                             if matches!(format, OutputFormat::Text) {
-                                eprintln!("  Warning: TypeScript diagnostics failed: {e}. Continuing without type checking.");
+                                eprintln!(
+                                    "  Warning: TypeScript diagnostics failed: {e}. Continuing without type checking."
+                                );
                             }
                         }
                     }
@@ -319,10 +321,11 @@ pub(super) fn rerun_collect_with_class_field_types(
     let patched_builtins_rerun = ctx.patched_builtins_grew_after_lower;
     // Layer-1 DCE: the export demand of the first walk's graph; the second
     // walk lowers each module without what nothing demands.
-    let mut demand_roots = vec![args
-        .input
-        .canonicalize()
-        .unwrap_or_else(|_| args.input.clone())];
+    let mut demand_roots = vec![
+        args.input
+            .canonicalize()
+            .unwrap_or_else(|_| args.input.clone()),
+    ];
     if let Some(ext_dir) = &args.bundle_extensions {
         for (entry_path, _) in discover_extension_entries(ext_dir)? {
             demand_roots.push(entry_path.canonicalize().unwrap_or(entry_path));
@@ -639,7 +642,7 @@ pub(super) fn enforce_static_import_exports(ctx: &mut CompilationContext) -> Res
 mod js_runtime_gate_tests {
     use std::path::PathBuf;
 
-    use super::{enforce_js_runtime_gate, enforce_static_import_exports, CompilationContext};
+    use super::{CompilationContext, enforce_js_runtime_gate, enforce_static_import_exports};
 
     fn empty_module(name: &str) -> perry_hir::Module {
         perry_hir::Module::new(name)
@@ -1148,6 +1151,7 @@ pub(super) fn promote_debug_build_env(args: &CompileArgs) {
         unsafe { std::env::set_var("PERRY_LL_OPT_LEVEL", level) };
         DEBUG_KNOB_SET_LEVEL.store(true, Ordering::Relaxed);
     }
+    super::c_arenas::apply(is_debug_build());
     super::huge_pages::apply(is_debug_build());
 }
 
@@ -1691,4 +1695,5 @@ pub(super) fn dump_hir_for_debug(ctx: &CompilationContext, focus: Option<&str>) 
 #[cfg(test)]
 mod named_exports_tests;
 
+mod export_table;
 pub(super) mod named_exports;

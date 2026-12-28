@@ -2,7 +2,8 @@
 
 use super::array_fast::{self, ArraySource};
 use super::pattern_binding::{
-    close_on_generator_return, require_object_coercible, runtime_iterator_call,
+    close_on_generator_return, lower_default_named, require_object_coercible,
+    runtime_iterator_call, single_name_target,
 };
 use super::*;
 use crate::tdz_check::extern_call;
@@ -20,6 +21,13 @@ enum PreparedTarget {
     Property {
         object: Expr,
         property: String,
+    },
+    /// `this.#field`: its store is not a [[Set]], and a static private field
+    /// has no property under its key (`PropertySet` knows where it lives).
+    Private {
+        object: Expr,
+        property: String,
+        byte_offset: u32,
     },
     Index {
         object: Expr,
@@ -469,11 +477,7 @@ fn lower_object_assignment_from_local(
                             read.clone(),
                             assign.span.lo.0,
                         )),
-                        then_expr: Box::new(super::pattern_binding::lower_default_named(
-                            ctx,
-                            init,
-                            Some(name.as_str()),
-                        )?),
+                        then_expr: Box::new(lower_default_named(ctx, init, Some(name.as_str()))?),
                         else_expr: Box::new(read),
                     },
                     None => read,
@@ -598,7 +602,11 @@ fn prepare_target_with_default(
 ) -> Result<(Vec<Stmt>, PreparedTarget, Option<(Expr, u32)>)> {
     if let ast::Pat::Assign(assign_pat) = pat {
         let (prepare, target, _) = prepare_assignment_target(ctx, &assign_pat.left)?;
-        let default_value = lower_expr(ctx, &assign_pat.right)?;
+        let default_value = lower_default_named(
+            ctx,
+            &assign_pat.right,
+            single_name_target(&assign_pat.left).as_deref(),
+        )?;
         // The default stands at its `target = default` element.
         return Ok((prepare, target, Some((default_value, assign_pat.span.lo.0))));
     }
@@ -696,9 +704,10 @@ fn prepare_assignment_target(
                         let property = crate::lower::private_storage_property(ctx, &private_name);
                         Ok((
                             prepare,
-                            PreparedTarget::Property {
+                            PreparedTarget::Private {
                                 object: *guarded,
                                 property,
+                                byte_offset: private.span.lo.0,
                             },
                             None,
                         ))
@@ -757,6 +766,17 @@ fn assign_prepared_target(
             strict: ctx.current_strict,
             element_offset: 0,
             byte_offset: 0,
+            byte_end: 0,
+        })]),
+        PreparedTarget::Private {
+            object,
+            property,
+            byte_offset,
+        } => Ok(vec![Stmt::Expr(Expr::PropertySet {
+            object: Box::new(object),
+            property,
+            value: Box::new(value),
+            byte_offset,
             byte_end: 0,
         })]),
         PreparedTarget::Index { object, index } => Ok(vec![Stmt::Expr(Expr::PutValueSet {

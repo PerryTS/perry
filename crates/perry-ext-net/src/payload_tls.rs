@@ -7,6 +7,8 @@ use perry_ffi::turnloop_net as tl;
 use perry_ffi::{JsThis, JsValue, RawClosureHeader, TransientRootScope};
 use std::collections::VecDeque;
 
+use perry_tls_session::exporter::ExportError;
+
 unsafe extern "C" {
     fn js_is_truthy(value: f64) -> i32;
     fn js_queue_next_tick(callback: i64);
@@ -40,6 +42,14 @@ impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
     }
     fn failure(&self) -> Option<&str> {
         Self::failure(self)
+    }
+    fn export_keying_material(
+        &self,
+        length: usize,
+        label: &[u8],
+        context: Option<&[u8]>,
+    ) -> Result<Vec<u8>, ExportError> {
+        Self::export_keying_material(self, length, label, context)
     }
     fn other_host(&self) -> Option<crate::turnloop_tls::OtherHost> {
         Self::other_host(self)
@@ -82,11 +92,7 @@ fn check_peer_identity(owner: f64, resumed: bool) -> Result<f64, f64> {
     let result = unsafe {
         js_tls_client_check_identity_from_metadata(p::raw_owner(owner.get()), &mut threw)
     };
-    if threw != 0 {
-        Err(result)
-    } else {
-        Ok(result)
-    }
+    if threw != 0 { Err(result) } else { Ok(result) }
 }
 
 /// `socket.authorizationError` of a peer `checkServerIdentity` refused: Node's
@@ -162,6 +168,41 @@ fn layer_drive(link: OwnerLink) -> Option<fn(f64, bool)> {
         p::socket_ptr(link)
             .ok()
             .and_then(|payload| (*payload).ext.tls.as_ref().map(|layer| layer.drive))
+    }
+}
+
+/// The keying material of `owner`'s connection as a `Buffer`. Throws when it
+/// has none.
+///
+/// # Safety
+/// The pointers hold for their lengths; a null `context` is none.
+pub(crate) unsafe extern "C" fn export_keying_material(
+    owner: f64,
+    length: usize,
+    label: *const u8,
+    label_len: usize,
+    context: *const u8,
+    context_len: usize,
+) -> f64 {
+    // SAFETY: the caller's contract.
+    let (label, context) = unsafe {
+        (
+            std::slice::from_raw_parts(label, label_len),
+            (!context.is_null()).then(|| std::slice::from_raw_parts(context, context_len)),
+        )
+    };
+    let layer = p::socket_link(owner)
+        .and_then(|link| unsafe { p::socket_ptr(link) })
+        .ok()
+        .and_then(|payload| unsafe { (*payload).ext.tls.as_ref() });
+    let material = layer.map_or(Err(ExportError::NotSecure), |layer| {
+        layer.session.export_keying_material(length, label, context)
+    });
+    match material {
+        Ok(material) => p::boxed_addr(perry_ffi::alloc_buffer(&material) as i64),
+        Err(error) => {
+            perry_ffi::throw_with_code(error.message(), error.code(), perry_ffi::ErrorKind::Error)
+        }
     }
 }
 
@@ -366,6 +407,18 @@ pub(crate) fn queued(link: OwnerLink) -> usize {
     }
 }
 
+/// Whether the kernel took the records of every write.
+pub(crate) fn all_sent(link: OwnerLink) -> bool {
+    // SAFETY: the projection is live and ends without an allocation or JS.
+    unsafe {
+        p::socket_ptr(link).is_ok_and(|payload| {
+            let layer = (*payload).ext.tls.as_ref();
+            layer.is_some_and(|layer| layer.pending.iter().all(|write| write.mark.is_some()))
+                && tl::link_queued_bytes(&mut (*payload).core, link) == 0
+        })
+    }
+}
+
 pub(crate) fn write(owner: f64, bytes: &[u8], user: u64) -> Result<usize, tl::NetError> {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -392,6 +445,7 @@ pub(crate) unsafe fn write_proven(
             let fields = &mut payload.ext;
             if let Some(layer) = fields.tls.as_mut() {
                 layer.session.write(bytes);
+                fields.submitted = fields.submitted.saturating_add(bytes.len() as u64);
                 layer.pending.push_back(TlsWrite {
                     user,
                     plain_len: bytes.len(),
@@ -407,7 +461,9 @@ pub(crate) unsafe fn write_proven(
                     .map(|write| write.0.len())
                     .sum());
             } else {
-                return tl::link_write(&mut payload.core, link, bytes, user);
+                let queued = tl::link_write(&mut payload.core, link, bytes, user)?;
+                fields.submitted = fields.submitted.saturating_add(bytes.len() as u64);
+                return Ok(queued);
             }
         };
         let scope = TransientRootScope::enter();

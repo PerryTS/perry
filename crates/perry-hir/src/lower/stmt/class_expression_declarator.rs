@@ -29,9 +29,15 @@ pub(crate) fn lower_class_expression_declarator(
         return Ok(false);
     };
     let bind_name = ident.id.sym.to_string();
-    // A registry collision uses the general expression path, which assigns
-    // a distinct template key and preserves the evaluated binding value.
-    if ctx.lookup_class(&bind_name).is_some() {
+    // A registry collision and a binding that holds other values too use the
+    // general expression path, which assigns a distinct template key and
+    // preserves the evaluated binding value.
+    if ctx.lookup_class(&bind_name).is_some()
+        || ctx
+            .assigned_bindings
+            .rebound_class_exprs
+            .contains(&class_expr.class.span.lo.0)
+    {
         return Ok(false);
     }
     let own_name = class_expr.ident.as_ref().map(|i| i.sym.to_string());

@@ -68,9 +68,5 @@ pub(crate) fn bigint_cmp_f64(x: *const BigIntHeader, y: f64) -> i32 {
         Some(x) => ordering(x.cmp(&(floor as i64))),
         None => ordering(bigint_integer(x).cmp(&BigInt::from_f64(floor).expect("finite integer"))),
     };
-    if c == 0 && y > floor {
-        -1
-    } else {
-        c
-    }
+    if c == 0 && y > floor { -1 } else { c }
 }

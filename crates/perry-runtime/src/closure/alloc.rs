@@ -597,7 +597,7 @@ pub extern "C" fn js_closure_alloc_init(
                 captures_ptr,
                 false,
                 shape_id,
-            )
+            );
         }
     };
     let ptr = raw as *mut ClosureHeader;
@@ -1542,10 +1542,7 @@ pub fn closure_set_capture_ref(closure: *mut ClosureHeader, index: u32, addr: i6
 pub fn closure_capture_ref(closure: *const ClosureHeader, index: u32) -> i64 {
     let bits = js_closure_get_capture_bits(closure, index);
     let tag = bits & crate::value::TAG_MASK;
-    if tag == crate::value::POINTER_TAG
-        || tag == crate::value::STRING_TAG
-        || tag == crate::value::BIGINT_TAG
-    {
+    if crate::value::is_heap_ref_bits(bits) {
         (bits & crate::value::POINTER_MASK) as i64
     } else if tag == 0 {
         bits as i64

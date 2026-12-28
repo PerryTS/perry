@@ -17,12 +17,12 @@ use perry_ui::media::{Activity, Engine, MediaState, Players};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use windows::core::HSTRING;
 use windows::Foundation::{TimeSpan, Uri};
 use windows::Media::Core::MediaSource;
 use windows::Media::Playback::{MediaPlaybackState, MediaPlayer};
 use windows::Media::{MediaPlaybackStatus, MediaPlaybackType, SystemMediaTransportControlsButton};
 use windows::Storage::Streams::RandomAccessStreamReference;
+use windows::core::HSTRING;
 
 struct NativePlayer {
     player: MediaPlayer,

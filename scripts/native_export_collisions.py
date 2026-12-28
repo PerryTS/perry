@@ -346,6 +346,11 @@ FRAGMENTS = {
 }
 
 
+class Opaque(str):
+    """A one-token path, expression or type a macro captured: a later macro
+    sees a fragment there, not the keyword it spells (`builtin!(export, 1)`)."""
+
+
 def match_nodes(nodes, ts, close, i, end, binds):
     """Match `nodes` against ts[i:end]; the index after the match, or None.
 
@@ -356,14 +361,15 @@ def match_nodes(nodes, ts, close, i, end, binds):
     for node in nodes:
         kind = node[0]
         if kind == "lit":
-            if i >= end or ts[i] != node[1]:
+            if i >= end or ts[i] != node[1] or isinstance(ts[i], Opaque):
                 return None
             i += 1
         elif kind == "frag":
             j = FRAGMENTS[node[2]](ts, close, i, end)
             if j is None:
                 return None
-            binds[node[1]] = ts[i:j]
+            opaque = j - i == 1 and node[2] in ("path", "expr", "expr_2021", "ty")
+            binds[node[1]] = [Opaque(ts[i])] if opaque else ts[i:j]
             i = j
         elif kind == "group":
             if i >= end or ts[i] != node[1] or match_nodes(node[2], ts, close, i + 1, close[i], binds) != close[i]:
@@ -782,6 +788,9 @@ def self_test():
         "expr, path, vis, item, lifetime, stmt and pat fragments": (
             'macro_rules! all { ($e:expr, $x:expr_2021, $p:path; $v:vis $l:lifetime $s:stmt; $m:pat => $i:item) => { #[no_mangle] $i }; }'
             " all!(|a, b| a + b, f::<A, B>(1), a::B<C>; pub(crate) 'a let x = 1; Some(1) | None => pub static JS_A: u8 = { 1 };);", ["JS_A"]),
+        "a captured path that spells a keyword": (
+            'macro_rules! m { (export $n:ident) => {}; ($b:path) => { ' + export + ' js_a() {} }; }'
+            ' macro_rules! via { ($b:path) => { m!($b); }; } via!(export);', ["js_a"]),
         "macro name passed in a repetition": (
             macro + 'macro_rules! call { ($($c:ident)*) => { $($c)*!(js_a); }; } call!(entry);', ["js_a", "js_collision"]),
         "tt recursion": (

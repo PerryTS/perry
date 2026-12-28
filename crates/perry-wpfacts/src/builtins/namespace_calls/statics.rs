@@ -146,6 +146,21 @@ pub(crate) fn process_listener_registered(m: &mut Model, call: CallId) {
     collections::cb_run_in(m, call, cb, ThisArg::Undef, args, list, h);
 }
 
+/// `process.setUncaughtExceptionCaptureCallback(f)` and
+/// `addUncaughtExceptionCaptureCallback(f)`: the host calls `f` with what it
+/// reports as uncaught and nothing else, `this` undefined
+/// (os_process_emitter.rs `offer_uncaught_exception`); the throw of `f` is
+/// the host's to report.
+fn process_capture_registered(m: &mut Model, call: CallId) {
+    let Some(&cb) = m.calls[call as usize].arg(0) else {
+        return;
+    };
+    let mut args = process_host_args(m, call, Some("uncaughtException"));
+    args.truncate(1);
+    let h = m.host_report;
+    collections::cb_run_in(m, call, cb, ThisArg::Undef, args, ArgList::Complete, h);
+}
+
 /// The event names perry-runtime and perry-stdlib emit on the process
 /// object with arguments, each a case of `process_host_args`, beside the
 /// signals ([`is_signal_event`]). Every other name (`disconnect`, emitted with
@@ -277,7 +292,14 @@ fn process_host_args(m: &mut Model, call: CallId, event: Option<&str>) -> Vec<No
 /// `false`: a member the realm does not declare on `process`, or no method
 /// of the contract.
 pub(crate) fn process_emitter_call(m: &mut Model, name: &str, call: CallId) -> bool {
-    if m.unit_mode || members::realm_entry(&format!("process.{name}")).is_none() {
+    if matches!(
+        name,
+        "setUncaughtExceptionCaptureCallback" | "addUncaughtExceptionCaptureCallback"
+    ) {
+        process_capture_registered(m, call);
+        return false;
+    }
+    if members::realm_entry(&format!("process.{name}")).is_none() {
         return false;
     }
     process_emitter(m, name, call)
@@ -314,9 +336,6 @@ fn process_declared(
     m: &Model,
     name: &str,
 ) -> Option<&'static perry_hir::realm_manifest::RealmEntry> {
-    if m.unit_mode {
-        return None;
-    }
     let identity = m.namespace_property(BuiltinNs::Process, name)?.native?;
     effects::declared_member(identity)
 }
@@ -538,9 +557,7 @@ pub(in crate::builtins) fn ns_method_inner(
                 BuiltinNs::Stderr => "stderr",
                 _ => "stdin",
             };
-            let declared = (!m.unit_mode)
-                .then(|| effects::declared_static(&format!("process.{stream}.{n}")))
-                .flatten();
+            let declared = effects::declared_static(&format!("process.{stream}.{n}"));
             host_call(m, ns, n, n, call, |m| match declared {
                 Some(e) => effects::run_function(m, e, call),
                 None => unknown_ns_method(m, call, &format!("argument of host {ns:?}.{n}"), ns),
@@ -613,8 +630,7 @@ pub(in crate::builtins) fn ns_method_inner(
         // (ECMA-262 13.3.6.1 EvaluateCall, 9.1.1.4.6 GetBindingValue), as
         // the bare call of a module no Worker runs does (gen_call.rs S8).
         (BuiltinNs::Other, "postMessage")
-            if !m.unit_mode
-                && native_protocol::sentinel_user_global(m, "postMessage")
+            if native_protocol::sentinel_user_global(m, "postMessage")
                 && m.calls[call as usize].spread.is_empty() =>
         {
             let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
@@ -638,7 +654,7 @@ pub(in crate::builtins) fn ns_method_inner(
         // A global function the realm declares (`fetch`), while the global
         // holds it: what its declaration says. A write under the name (now,
         // or later in the solve: the replay) is the unknown call again.
-        (BuiltinNs::Other, n) if !m.unit_mode && effects::declared_function(n).is_some() => {
+        (BuiltinNs::Other, n) if effects::declared_function(n).is_some() => {
             let e = effects::declared_function(n).expect("the guard found it");
             let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
             let a = m.atom(n);
@@ -1142,7 +1158,7 @@ pub(in crate::builtins) fn ns_method_inner(
         // (`loads::tok_load`, REALMVAL: a key it lacks reads `undefined`, or
         // what a write stored). A call of the member's own value
         // (`identified`) is that value's call, not a lookup.
-        (_, n) if !identified && declaration_answers_keys(m, ns) => {
+        (_, n) if !identified && declaration_answers_keys(ns) => {
             let t = m.tok(TokKind::Builtin(ns));
             let a = m.atom(n);
             m.call_read_member(t, Key::Named(a), call)
@@ -1219,13 +1235,12 @@ fn stdio_layout_call(m: &mut Model, ns: BuiltinNs, n: &str, has: members::StdioH
             V::Undefined | V::Null | V::Boolean | V::Number | V::String | V::Symbol => {}
             // A method of the TTY chain (`node:stream.Readable.prototype.pause`)
             // runs its prototype declaration where the runtime makes one.
-            V::Reference(r) => match (!m.unit_mode)
-                .then(|| effects::declared_static(r).or_else(|| effects::declared_proto_method(r)))
-                .flatten()
-            {
-                Some(e) => effects::run_function(m, e, call),
-                None => unknown_ns_method(m, call, &why, ns),
-            },
+            V::Reference(r) => {
+                match effects::declared_static(r).or_else(|| effects::declared_proto_method(r)) {
+                    Some(e) => effects::run_function(m, e, call),
+                    None => unknown_ns_method(m, call, &why, ns),
+                }
+            }
             _ => unknown_ns_method(m, call, &why, ns),
         },
         _ => unknown_ns_method(m, call, &why, ns),

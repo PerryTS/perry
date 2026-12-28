@@ -335,7 +335,11 @@ mod tests {
                 "m" | "own" if complete_leaf && !own.contains(&property) => 2,
                 _ => 0,
             };
-            assert_eq!(words.len(), expected, "{property}: own/accessor shadows, incomplete holders and unrelated families must be excluded");
+            assert_eq!(
+                words.len(),
+                expected,
+                "{property}: own/accessor shadows, incomplete holders and unrelated families must be excluded"
+            );
             let mut spelled: Vec<String> = words.iter().map(|word| word.to_string()).collect();
             spelled.sort();
             if word_cells && expected != 0 {

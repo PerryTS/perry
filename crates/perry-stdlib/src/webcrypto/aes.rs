@@ -745,7 +745,7 @@ unsafe fn encrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
     let algo_name = match extract_algo_name(algo_bits.get_nanbox_u64()) {
         Some(s) => s,
         None => {
-            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name")
+            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name");
         }
     };
     if algo_name.eq_ignore_ascii_case("RSA-OAEP") {
@@ -756,7 +756,7 @@ unsafe fn encrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
                 return reject_with_dom_exception(
                     "InvalidAccessError",
                     "Key is not a valid CryptoKey",
-                )
+                );
             }
         };
         if mat.algo != KeyAlgo::RsaOaep || mat.kind != KeyKind::Public {
@@ -792,7 +792,7 @@ unsafe fn encrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
                 return reject_with_dom_exception(
                     "InvalidAccessError",
                     "Key is not a valid CryptoKey",
-                )
+                );
             }
         };
         if mat.algo != KeyAlgo::AesCbc {
@@ -830,7 +830,7 @@ unsafe fn encrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
                 return reject_with_dom_exception(
                     "InvalidAccessError",
                     "Key is not a valid CryptoKey",
-                )
+                );
             }
         };
         if mat.algo != KeyAlgo::AesCtr {
@@ -868,7 +868,7 @@ unsafe fn encrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
                 return reject_with_dom_exception(
                     "InvalidAccessError",
                     "Key is not a valid CryptoKey",
-                )
+                );
             }
         };
         if mat.algo != KeyAlgo::ChaCha20Poly1305 {
@@ -906,7 +906,7 @@ unsafe fn encrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
                 return reject_with_dom_exception(
                     "InvalidAccessError",
                     "Key is not a valid CryptoKey",
-                )
+                );
             }
         };
         if mat.algo != KeyAlgo::AesOcb {
@@ -943,7 +943,7 @@ unsafe fn encrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
     let mat = match lookup_crypto_key(key_addr) {
         Some(m) => m,
         None => {
-            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey")
+            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey");
         }
     };
     if mat.algo != KeyAlgo::AesGcm {
@@ -996,7 +996,7 @@ unsafe fn decrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
     let algo_name = match extract_algo_name(algo_bits.get_nanbox_u64()) {
         Some(s) => s,
         None => {
-            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name")
+            return reject_with_dom_exception("NotSupportedError", "Unrecognized algorithm name");
         }
     };
     if algo_name.eq_ignore_ascii_case("RSA-OAEP") {
@@ -1007,7 +1007,7 @@ unsafe fn decrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
                 return reject_with_dom_exception(
                     "InvalidAccessError",
                     "Key is not a valid CryptoKey",
-                )
+                );
             }
         };
         if mat.algo != KeyAlgo::RsaOaep || mat.kind != KeyKind::Private {
@@ -1043,7 +1043,7 @@ unsafe fn decrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
                 return reject_with_dom_exception(
                     "InvalidAccessError",
                     "Key is not a valid CryptoKey",
-                )
+                );
             }
         };
         if mat.algo != KeyAlgo::AesCbc {
@@ -1081,7 +1081,7 @@ unsafe fn decrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
                 return reject_with_dom_exception(
                     "InvalidAccessError",
                     "Key is not a valid CryptoKey",
-                )
+                );
             }
         };
         if mat.algo != KeyAlgo::AesCtr {
@@ -1119,7 +1119,7 @@ unsafe fn decrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
                 return reject_with_dom_exception(
                     "InvalidAccessError",
                     "Key is not a valid CryptoKey",
-                )
+                );
             }
         };
         if mat.algo != KeyAlgo::ChaCha20Poly1305 {
@@ -1157,7 +1157,7 @@ unsafe fn decrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
                 return reject_with_dom_exception(
                     "InvalidAccessError",
                     "Key is not a valid CryptoKey",
-                )
+                );
             }
         };
         if mat.algo != KeyAlgo::AesOcb {
@@ -1194,7 +1194,7 @@ unsafe fn decrypt(algo_bits: f64, key_bits: f64, data_bits: f64) -> *mut Promise
     let mat = match lookup_crypto_key(key_addr) {
         Some(m) => m,
         None => {
-            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey")
+            return reject_with_dom_exception("InvalidAccessError", "Key is not a valid CryptoKey");
         }
     };
     if mat.algo != KeyAlgo::AesGcm {

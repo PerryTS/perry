@@ -13,6 +13,7 @@ mod reports;
 mod runtime_installs;
 mod snap_image;
 mod static_seeds;
+pub(crate) use static_seeds::AtomCensuses;
 mod staticlib;
 mod symbol_stubs;
 #[cfg(feature = "target-wasi")]
@@ -197,6 +198,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         target.as_deref(),
         object_cache.is_enabled() && !wasi,
     );
+    let kept_passes = ctx.pass_results.clone();
     let mut atom_census = (!wasi).then(|| {
         static_seeds::CensusInputs::new(
             &args,
@@ -204,6 +206,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
             &obj_fingerprints,
             program_layout_ordinals.dynamic_layouts,
             &atom_archives,
+            kept_passes.as_ref().map(|kept| &kept.censuses),
         )
     });
 
@@ -855,15 +858,6 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     }
     let build_cache_object_fingerprints: Vec<String> =
         obj_fingerprints.iter().filter_map(Clone::clone).collect();
-    build_cache_probe.write_manifest_after_success(
-        &mut build_cache_stats,
-        &ctx,
-        &exe_path,
-        target.as_deref(),
-        &compiled_features,
-        &build_cache_object_fingerprints,
-        &build_cache_runtime_inputs,
-    );
 
     emit_attestation_sidecar(&ctx, &exe_path, format);
     if let Some(layout) = macos_bundle_layout.as_ref() {
@@ -887,6 +881,23 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // here for a covered site — it fails the build earlier. Text format only
     // (JSON consumers get a clean machine-readable result on stdout).
     print_deferred_eval_notice(format);
+
+    // Last: a session keeps the lines told above with the build.
+    let rest = build_cache_probe.write_manifest_after_success(
+        &mut build_cache_stats,
+        &ctx,
+        &exe_path,
+        target.as_deref(),
+        &compiled_features,
+        &build_cache_object_fingerprints,
+        &build_cache_runtime_inputs,
+        failed_modules.len(),
+    );
+    if let Some(kept) = &ctx.pass_results {
+        let inputs = link_cache_status.inputs();
+        kept.build
+            .finish(rest.and_then(|rest| rest.linked_with(inputs, &build_cache_probe)))?;
+    }
 
     let final_output_path = result_app_dir.unwrap_or(exe_path);
     let codegen_cache_stats = summarize_codegen_cache_stats(&object_cache);

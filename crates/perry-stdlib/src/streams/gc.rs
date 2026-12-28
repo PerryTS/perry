@@ -122,8 +122,7 @@ extern "C" fn scan_stream_roots_ffi(
 }
 
 pub(super) fn visit_stream_value_slot<V: StreamRootVisitor>(visitor: &mut V, slot: &mut u64) {
-    let top = *slot >> 48;
-    if matches!(top, 0x7FFA | 0x7FFD | 0x7FFF) {
+    if perry_runtime::value::is_heap_ref_bits(*slot) {
         visitor.visit_nanbox_u64_slot(slot);
     }
 }

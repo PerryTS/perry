@@ -23,7 +23,7 @@ pub extern "C" fn js_text_encoder_encode(value: f64) -> i64 {
 /// Takes a raw buffer/Uint8Array pointer (i64) and returns a StringHeader pointer.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_text_decoder_decode(buf_ptr: i64) -> i64 {
-    use crate::buffer::{js_buffer_to_string, BufferHeader};
+    use crate::buffer::{BufferHeader, js_buffer_to_string};
     if buf_ptr == 0 || (buf_ptr as usize) < 0x1000 {
         return js_string_from_bytes(std::ptr::null(), 0) as i64;
     }
@@ -403,7 +403,7 @@ pub extern "C" fn js_structured_clone_with_options(value: f64, options: f64) -> 
         crate::messaging::port_transfer::serialize(value.get_nanbox_f64(), list, None, |list| list)
             .map(|message| {
                 f64::from_bits(unsafe {
-                    crate::thread::deserialize_nanbox_on_current_thread(&message)
+                    crate::thread::deserialize_nanbox_on_current_thread(&message.into_received())
                 })
             })
     });

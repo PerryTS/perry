@@ -40,12 +40,7 @@ use super::read_before_write::reads_before_write;
 pub(crate) fn enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_TYPED_LOCALS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_TYPED_LOCALS"))
 }
 
 /// The result: body locals proven String or Number at every read.
@@ -280,9 +275,7 @@ fn collect_other_writes(
                 poisoned.insert(*id);
             }
             Expr::WithSet {
-                fallback:
-                    perry_hir::WithSetFallback::Local(id)
-                    | perry_hir::WithSetFallback::SloppyImplicit(id),
+                fallback: perry_hir::WithSetFallback::Local(id),
                 ..
             } => {
                 poisoned.insert(*id);

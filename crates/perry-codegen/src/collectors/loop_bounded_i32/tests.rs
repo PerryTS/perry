@@ -973,7 +973,7 @@ fn a_with_block_fallback_write_also_kills_a_constant_bound() {
             object: Box::new(Expr::LocalGet(9)),
             property: "LIMIT".into(),
             value: Box::new(Expr::Integer(4_000_000_000)),
-            fallback: perry_hir::WithSetFallback::SloppyImplicit(1),
+            fallback: perry_hir::WithSetFallback::Local(1),
             strict: false,
         }),
         counting_for(2, 0, Expr::LocalGet(1), vec![]),

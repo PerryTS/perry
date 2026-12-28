@@ -1,6 +1,6 @@
 //! Exercise the actual pending-upgrade drain and runtime closure boundary.
 use super::*;
-use perry_ffi::{alloc_closure, closure_capture_f64, set_closure_capture_f64, RawClosureHeader};
+use perry_ffi::{RawClosureHeader, alloc_closure, closure_capture_f64, set_closure_capture_f64};
 
 extern "C" fn observe(
     closure: *const RawClosureHeader,
@@ -101,10 +101,12 @@ fn delivery(https: bool) {
         );
     }
     assert!(perry_ffi::get_handle::<String>(request).is_some());
-    assert!(with_base_server(server(), |base| !base
-        .once_listeners
-        .contains_key("upgrade"))
-    .unwrap());
+    assert!(
+        with_base_server(server(), |base| !base
+            .once_listeners
+            .contains_key("upgrade"))
+        .unwrap()
+    );
     // A later upgrade has no remaining once listener and must be disposed.
     queue(server(), request, socket);
     assert_eq!(drain_upgrades(server()), 1);

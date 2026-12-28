@@ -3,11 +3,11 @@
 //! Wall-clock time with no date or timezone. No calendar, so the plainest of
 //! the plain types.
 
-use super::dispatch::{self, field_u16, field_u8, ok_or_throw, raw_arg, string};
-use super::{alloc_temporal_cell, temporal_value_ref_or_subclass, TemporalValue};
+use super::dispatch::{self, field_u8, field_u16, ok_or_throw, raw_arg, string};
+use super::{TemporalValue, alloc_temporal_cell, temporal_value_ref_or_subclass};
 use crate::value::JSValue;
-use temporal_rs::options::ToStringRoundingOptions;
 use temporal_rs::PlainTime;
+use temporal_rs::options::ToStringRoundingOptions;
 
 const TYPE_NAME: &str = "Temporal.PlainTime";
 

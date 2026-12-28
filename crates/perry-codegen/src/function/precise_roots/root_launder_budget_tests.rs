@@ -17,7 +17,7 @@ fn wide_roots(word_type: &str) -> String {
         ));
     }
     ir.push_str("  ret void\n}\n");
-    lower_precise_roots_to_native_stack(crate::gc_call_effects::test_effects(), &ir, "wide", 128)
+    lower_text(crate::gc_call_effects::test_effects(), &ir, "wide", 128)
 }
 
 #[test]
@@ -47,9 +47,9 @@ fn one_tied_register_crosses_the_root_representation_boundary() {
             )
         });
         assert!(
-        compiled.is_ok(),
-        "{word_type}: removing only redundant IR must make this function fit the enforced budget: {compiled:?}"
-    );
+            compiled.is_ok(),
+            "{word_type}: removing only redundant IR must make this function fit the enforced budget: {compiled:?}"
+        );
     }
 }
 

@@ -9,8 +9,8 @@ impl Model {
     pub(crate) fn rg(&self, n: NodeId) -> crate::model::Rg {
         let nd = &self.nodes[n as usize];
         crate::model::Rg {
-            num: nd.range,
-            chr: nd.crange,
+            num: nd.range(),
+            chr: nd.crange.iv(),
             frac: nd.frac(),
         }
     }
@@ -22,7 +22,7 @@ impl Model {
         if nd.pts.is_empty() && nd.prim == 0 {
             Iv::EMPTY
         } else if nd.pts.is_empty() && nd.prim == prim::STR {
-            nd.crange
+            nd.crange.iv()
         } else {
             Iv::TOP
         }
@@ -36,10 +36,10 @@ impl Model {
         }
         let mut out = Iv::EMPTY;
         if nd.prim & prim::NUM != 0 {
-            out = out.join(nd.range);
+            out = out.join(nd.range());
         }
         if nd.prim & prim::STR != 0 {
-            out = out.join(crate::model::range::chars_to_number(nd.crange));
+            out = out.join(crate::model::range::chars_to_number(nd.crange.iv()));
         }
         if nd.prim & prim::BOOL != 0 {
             out = out.join(Iv::int(0, 1));
@@ -59,7 +59,7 @@ impl Model {
         if nd.pts.is_empty() && nd.prim == 0 {
             Iv::EMPTY
         } else if nd.pts.is_empty() && nd.prim == prim::NUM {
-            nd.range
+            nd.range()
         } else {
             Iv::TOP
         }
@@ -71,36 +71,44 @@ impl Model {
 /// Join `iv` into the node's code interval; past `WIDEN_STEPS` growths it
 /// is every one-unit String (`CHAR_ANY`), unless ⊤.
 pub(crate) fn grow_crange(node: &mut Node, iv: Iv) -> bool {
-    let joined = node.crange.join(iv);
-    if joined == node.crange {
+    let held = node.crange.iv();
+    let joined = held.join(iv);
+    if joined == held {
         return false;
     }
     node.csteps = node.csteps.saturating_add(1);
-    node.crange = if joined.is_top() || node.csteps <= crate::model::range::WIDEN_STEPS {
-        joined
-    } else if joined.within(crate::model::range::CHAR_ANY) {
-        crate::model::range::CHAR_ANY
-    } else {
-        Iv::TOP
-    };
+    node.crange = crate::model::range::CodeIv::from(
+        if joined.is_top()
+            || node.csteps <= crate::model::range::WIDEN_STEPS
+            // A shared relay widens nothing of its own (`Node::relay`).
+            || node.shared_relay()
+        {
+            joined
+        } else if joined.within(crate::model::range::CHAR_ANY) {
+            crate::model::range::CHAR_ANY
+        } else {
+            Iv::TOP
+        },
+    );
     node.set_drange(true);
     true
 }
 
 pub(crate) fn grow_range(node: &mut Node, iv: Iv) -> bool {
-    let joined = node.range.join(iv);
-    if joined == node.range {
+    let held = node.range();
+    let joined = held.join(iv);
+    if joined == held {
         return false;
     }
-    use crate::model::range::{widen, WIDEN_LIMIT, WIDEN_STEPS};
+    use crate::model::range::{WIDEN_LIMIT, WIDEN_STEPS, widen};
     node.rsteps = node.rsteps.saturating_add(1);
-    node.range = if node.rsteps > WIDEN_LIMIT {
+    node.set_range(if node.rsteps > WIDEN_LIMIT {
         Iv::TOP
     } else if node.rsteps > WIDEN_STEPS {
-        widen(node.range, joined)
+        widen(held, joined)
     } else {
         joined
-    };
+    });
     node.set_drange(true);
     true
 }
@@ -124,17 +132,18 @@ pub(crate) fn grow_range(node: &mut Node, iv: Iv) -> bool {
 /// it still climbs the ladder (a backstop that bounds even a cycle the
 /// argument missed).
 pub(crate) fn grow_rule_range(node: &mut Node, iv: Iv) -> bool {
-    use crate::model::range::{widen, WIDEN_LIMIT};
-    let joined = node.range.join(iv);
-    if joined == node.range {
+    use crate::model::range::{WIDEN_LIMIT, widen};
+    let held = node.range();
+    let joined = held.join(iv);
+    if joined == held {
         return false;
     }
     node.rsteps = node.rsteps.saturating_add(1);
-    node.range = if node.rsteps > WIDEN_LIMIT {
-        widen(node.range, joined)
+    node.set_range(if node.rsteps > WIDEN_LIMIT {
+        widen(held, joined)
     } else {
         joined
-    };
+    });
     node.set_drange(true);
     true
 }

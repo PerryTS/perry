@@ -113,6 +113,14 @@ pub(in crate::node_stream) fn write_chunk_to_pipe_destinations(stream: f64, chun
                 )
             }
         } else {
+            // node's `ondata`: a chunk that the destination refuses destroys it.
+            // A source of bytes emits none.
+            let checked = readable_object_mode(stream.get_nanbox_f64())
+                && !has_truthy_hidden(dest.get_nanbox_f64(), hidden_writable_object_mode_key());
+            if checked && let Err(error) = byte_chunk(chunk.get_nanbox_f64()) {
+                destroy_stream(dest.get_nanbox_f64(), error);
+                continue;
+            }
             write_writable_chunk(
                 dest.get_nanbox_f64(),
                 chunk.get_nanbox_f64(),
@@ -145,28 +153,6 @@ pub(in crate::node_stream) fn end_pipe_destinations(stream: f64) {
         }
         let dest_scope = RuntimeHandleScope::new();
         let dest = dest_scope.root_nanbox_f64(dest);
-        if is_fs_write_stream(dest.get_nanbox_f64()) {
-            // An fs write stream ends through its own `end`; the classic
-            // finish state below does not exist on it.
-            if !pipe_no_end_destination_contains(stream.get_nanbox_f64(), dest.get_nanbox_f64()) {
-                let end = crate::object::js_object_get_own_field_or_undef(
-                    dest.get_nanbox_f64(),
-                    b"end".as_ptr(),
-                    3,
-                );
-                if is_callable_value(end) {
-                    unsafe {
-                        crate::closure::native_call_value_this(
-                            end,
-                            crate::closure::JsThis::from_f64(dest.get_nanbox_f64()),
-                            std::ptr::null(),
-                            0,
-                        );
-                    }
-                }
-            }
-            continue;
-        }
         if writable_destroyed(dest.get_nanbox_f64())
             || has_truthy_hidden(dest.get_nanbox_f64(), hidden_finish_emitted_key())
         {
@@ -175,12 +161,21 @@ pub(in crate::node_stream) fn end_pipe_destinations(stream: f64) {
         if pipe_no_end_destination_contains(stream.get_nanbox_f64(), dest.get_nanbox_f64()) {
             continue;
         }
-        if is_classic_stream_instance_value(dest.get_nanbox_f64()) {
+        // A getter of the program can answer each read differently.
+        let end = crate::runtime_state_key!(b"end").read_value(dest.get_nanbox_f64());
+        let end = dest_scope.root_nanbox_f64(end);
+        if is_classic_stream_instance_value(dest.get_nanbox_f64())
+            && tables::is_builtin_end(end.get_nanbox_f64())
+        {
             request_pipe_destination_finish(dest.get_nanbox_f64());
         } else {
+            // The end of the source is asked for more than once, and only a
+            // builtin `end()` can take that.
+            add_pipe_no_end_destination(stream.get_nanbox_f64(), dest.get_nanbox_f64());
             unsafe {
-                crate::runtime_state_key!(b"end").call_value(
-                    dest.get_nanbox_f64(),
+                crate::closure::native_call_value_this(
+                    end.get_nanbox_f64(),
+                    crate::closure::JsThis::from_f64(dest.get_nanbox_f64()),
                     std::ptr::null(),
                     0,
                 );

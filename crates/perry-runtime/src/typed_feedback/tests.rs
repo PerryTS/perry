@@ -98,7 +98,7 @@ fn class_instance(
 /// Restamp `obj` with its shape's sibling whose only non-`Any` lane is an
 /// `F64` lane at `slot` (the slot must hold a Number), and return that id.
 fn stamp_f64_lane(obj: *mut crate::object::ObjectHeader, slot: u32) -> u32 {
-    use crate::object::field_rep::{with_slot_rep, REP_ANY, REP_F64};
+    use crate::object::field_rep::{REP_ANY, REP_F64, with_slot_rep};
     use crate::object::shapes::{
         object_shape_stamp, publish_shape_result, shape_descriptor_ensure_with_rep,
         shape_descriptor_for_word, stamp_object_shape_id_with_carrier_note,
@@ -333,10 +333,12 @@ fn typed_feedback_property_and_method_keys_ignore_receiver_identity() {
 
     let snapshot = typed_feedback_snapshot();
     assert_eq!(snapshot.by_state["monomorphic"], 2);
-    assert!(snapshot
-        .sites
-        .iter()
-        .all(|site| site.observed_count == 2 && site.observation_count == 1));
+    assert!(
+        snapshot
+            .sites
+            .iter()
+            .all(|site| site.observed_count == 2 && site.observation_count == 1)
+    );
 }
 
 #[test]

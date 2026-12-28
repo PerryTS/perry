@@ -42,7 +42,7 @@ use std::cell::RefCell;
 use perry_hir::Expr;
 
 use super::FnCtx;
-use crate::nanbox::{i64_literal, SHORT_STRING_TAG};
+use crate::nanbox::{SHORT_STRING_TAG, i64_literal};
 use crate::types::{DOUBLE, I1, I32, I64};
 
 /// Bit offset of an inline string's length byte
@@ -58,12 +58,7 @@ const NOT_INLINE_ASCII: u64 = 0xFFFF_0080_8080_8080;
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_SMALL_STRINGS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_SMALL_STRINGS"))
 }
 
 thread_local! {

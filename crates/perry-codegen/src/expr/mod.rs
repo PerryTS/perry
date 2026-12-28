@@ -14,17 +14,6 @@ use perry_hir::{BinaryOp, CompareOp, Expr, UnaryOp};
 
 use crate::block::LlBlock;
 
-/// A class constructor as a VALUE (#11414): the class's per-agent function
-/// object. `js_class_value` never collects (`gc_call_effects`) and the object
-/// is pinned for the agent's life, so the result needs no root.
-pub(crate) fn emit_class_value(blk: &mut LlBlock, class_id: u32) -> String {
-    blk.call(
-        DOUBLE,
-        "js_class_value",
-        &[(I32, &(class_id as i32).to_string())],
-    )
-}
-
 /// A tagged-template call site's word: a zero-initialized pointer-sized global
 /// of the image's writable data (thread-local when the program starts
 /// workers, so each agent keeps its own template object). The runtime fills
@@ -89,7 +78,7 @@ use crate::native_value::{
 };
 use crate::strings::StringPool;
 use crate::type_analysis::{is_bigint_expr, is_bool_expr, is_numeric_expr};
-use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64, PTR};
 
 // Issue #1098: expr.rs split into expr/ submodules. These are pure
 // mechanical moves of self-contained helper clusters out of this file;
@@ -188,13 +177,14 @@ mod write_barrier;
 
 pub(crate) use crate::native_value::{materialize_js_value, materialize_js_value_without_record};
 pub(crate) use array_literal::{
-    emit_array_from_lowered_values, lower_array_literal, INLINE_ARRAY_MAX_ELEMENTS,
+    INLINE_ARRAY_MAX_ELEMENTS, emit_array_from_lowered_values, lower_array_literal,
 };
 pub(crate) use buffer_access::{
-    access_facts_for_spec, byte_store_tonumber_on, byte_store_value_needs_tonumber,
-    can_lower_buffer_access_without_calls, can_lower_integer_typed_array_store_value,
-    emit_buffer_access_pointer, lower_buffer_access_proof, lower_buffer_load, lower_buffer_store,
-    lower_typed_array_load, lower_typed_array_store, BufferAccessSpec, OutOfBoundsArm,
+    BufferAccessSpec, OutOfBoundsArm, access_facts_for_spec, byte_store_tonumber_on,
+    byte_store_value_needs_tonumber, can_lower_buffer_access_without_calls,
+    can_lower_integer_typed_array_store_value, emit_buffer_access_pointer,
+    lower_buffer_access_proof, lower_buffer_load, lower_buffer_store, lower_typed_array_load,
+    lower_typed_array_store,
 };
 pub(crate) use buffer_views::{
     alias_buffer_view_slot, attach_buffer_view_facts, attach_buffer_view_pointer_state_for_expr,
@@ -210,15 +200,12 @@ pub(crate) use channel::{
 pub(crate) use collection_receiver::{select_collection_receiver, unbox_collection_receiver};
 pub(crate) use helpers::{
     array_store_needs_layout_note, array_store_needs_write_barrier, buffer_alias_metadata_suffix,
-    emit_all_pointer_array_declaration, emit_string_addref_if_heap_string,
+    emit_all_pointer_array_declaration, emit_class_value, emit_string_addref_if_heap_string,
     expr_has_numeric_pointer_free_array_layout, expr_produces_fresh_heap_allocation,
-    expr_produces_non_pointer_bits_by_construction, is_global_this_builtin_name,
+    expr_produces_non_pointer_bits_by_construction, is_global_this_builtin_name, lend_str_handle,
     lower_expr_with_expected_type, lower_js_args_array, unbox_ffi_str_arg, unbox_pointer_or_null,
     unbox_str_handle, unbox_to_i64,
 };
-pub(crate) use i32_fast_path::clamp_calls;
-pub(crate) use i32_fast_path::exact as exact_sum;
-pub(crate) use i32_fast_path::temps as i32_temps;
 pub(crate) use i32_fast_path::{
     bind_flat_const_row, can_lower_expr_as_i32, can_lower_expr_as_i32_in_current_region,
     flat_const_index_get_target, imul_operand_i32_lowerable_in_current_region,
@@ -226,6 +213,7 @@ pub(crate) use i32_fast_path::{
     lower_imul_operand_i32, lower_packed_u32_loop_index_get, selection_lowers_as_i32,
     try_flat_const_2d_int, try_lower_flat_const_index_get,
 };
+pub(crate) use i32_fast_path::{clamp_calls, exact as exact_sum, temps as i32_temps};
 pub(crate) use index::lower_index_set_fast;
 pub(crate) use logical_collections::{
     emit_private_site_cache, emit_private_site_guard, emit_private_template_inert,
@@ -250,17 +238,18 @@ pub(crate) use proven_view_guarded::{
     try_lower_proven_view_guarded_load, try_lower_proven_view_guarded_store,
 };
 pub(crate) use range_facts::{
-    bounds_for_buffer_access_width, effective_alias_state_for_access, forget_var_proofs,
-    guarded_buffer_indices_for_condition, int_range_expr, invalidate_local_write_facts,
-    local_value_alias_root, record_int_facts_for_let, record_int_facts_for_local_set,
-    record_int_facts_for_update, record_local_value_alias_for_write, start_nonnegative,
-    starts_nonnegative, while_condition_range_fact, IntRange, IntRangeFact,
+    IntRange, IntRangeFact, bounds_for_buffer_access_width, effective_alias_state_for_access,
+    forget_var_proofs, guarded_buffer_indices_for_condition, int_range_expr,
+    invalidate_local_write_facts, local_value_alias_root, record_int_facts_for_let,
+    record_int_facts_for_local_set, record_int_facts_for_update,
+    record_local_value_alias_for_write, start_nonnegative, starts_nonnegative,
+    while_condition_range_fact,
 };
 pub(crate) use range_facts::{facts_local_range, facts_local_ranges};
 pub(crate) use strings::emit_string_literal_global;
 pub(crate) use typed_feedback::{
-    emit_typed_feedback_record_call, emit_typed_feedback_register_site, native_region_slug,
-    typed_feedback_emission_enabled, TypedFeedbackContract, TypedFeedbackKind,
+    TypedFeedbackContract, TypedFeedbackKind, emit_typed_feedback_record_call,
+    emit_typed_feedback_register_site, native_region_slug, typed_feedback_emission_enabled,
 };
 pub(crate) use url_helpers::lower_url_string_getter;
 pub(crate) use v8_interop::{
@@ -268,17 +257,16 @@ pub(crate) use v8_interop::{
     try_static_class_name,
 };
 pub(crate) use write_barrier::{
-    emit_array_numeric_write_note_on_block, emit_gated_root_nanbox_store,
-    emit_jsvalue_slot_store_on_block, emit_jsvalue_slot_store_pointer_tested,
-    emit_jsvalue_slot_store_pointer_tested_known, emit_jsvalue_slot_store_value_tested,
-    emit_layout_note_slot_on_block, emit_may_carry_heap_pointer_check,
-    emit_root_nanbox_store_for_expr, emit_root_nanbox_store_on_block,
-    emit_scalar_aware_store_gated_on_pointerness, emit_write_barrier_birth_slots_generation_tested,
-    emit_write_barrier_slot_generation_tested, emit_write_barrier_slot_on_block,
-    emit_write_barrier_slot_value_and_generation_tested, lower_array_super_init,
-    lower_event_emitter_async_resource_subclass_init, lower_event_emitter_subclass_init,
-    lower_node_stream_super_init, lower_stream_super_init, SlotStore, StoredValue,
-    EVENT_EMITTER_INIT_KEYS,
+    EVENT_EMITTER_INIT_KEYS, SlotStore, StoredValue, emit_array_numeric_write_note_on_block,
+    emit_gated_root_nanbox_store, emit_jsvalue_slot_store_on_block,
+    emit_jsvalue_slot_store_pointer_tested, emit_jsvalue_slot_store_pointer_tested_known,
+    emit_jsvalue_slot_store_value_tested, emit_layout_note_slot_on_block,
+    emit_may_carry_heap_pointer_check, emit_root_nanbox_store_for_expr,
+    emit_root_nanbox_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
+    emit_write_barrier_birth_slots_generation_tested, emit_write_barrier_slot_generation_tested,
+    emit_write_barrier_slot_on_block, emit_write_barrier_slot_value_and_generation_tested,
+    lower_array_super_init, lower_event_emitter_async_resource_subclass_init,
+    lower_event_emitter_subclass_init, lower_node_stream_super_init, lower_stream_super_init,
 };
 
 // Issue #1098 phase 3: the `FnCtx` definition stays in this trunk, but its
@@ -286,15 +274,21 @@ pub(crate) use write_barrier::{
 // and the `lower_expr` dispatch table moved into siblings to keep this file
 // under 2000 lines. Inherent methods (`record_value`) need no re-export.
 #[cfg(test)]
+mod absent_element_tests;
+#[cfg(test)]
 mod array_callback_shape_tests;
 #[cfg(test)]
 mod array_push_guard_tests;
+#[cfg(test)]
+mod array_push_home_tests;
 #[cfg(test)]
 mod array_push_own_tests;
 #[cfg(test)]
 mod array_push_receiver_tests;
 #[cfg(test)]
 mod array_unshift_receiver_tests;
+#[cfg(test)]
+mod async_result_tests;
 #[cfg(test)]
 mod barrier1_tests;
 #[cfg(test)]
@@ -327,11 +321,15 @@ mod index_set_barrier_tests;
 #[cfg(test)]
 mod index_set_boxed_tests;
 #[cfg(test)]
+mod index_set_head_tests;
+#[cfg(test)]
 mod instanceof_imported_rhs_tests;
 #[cfg(test)]
 mod method_value_shape_tests;
 #[cfg(test)]
 mod oob_nan_tests;
+#[cfg(test)]
+mod private_callee_order_tests;
 #[cfg(test)]
 mod private_field_site_tests;
 #[cfg(test)]
@@ -368,23 +366,25 @@ mod slice7_rooting_tests;
 #[cfg(test)]
 mod slice8_rooting_tests;
 mod slot_rep;
+pub(crate) mod step_cells;
 #[cfg(test)]
 mod tagged_template_site_tests;
 // #7128: the env-knob table and the pure `gates -> context flags` derivation.
 // Every `FnCtx` construction site goes through `RepselContextFlags` so that a
 // knob cannot silently acquire a second representation's sites again.
-pub(crate) use repsel_gates::{static_string_lowering_enabled, RepselContextFlags};
+pub(crate) use repsel_gates::{RepselContextFlags, static_string_lowering_enabled};
 // `body_context_denial` / `report_context_denial` / `MODULE_INIT_CONTEXT` are
 // deliberately NOT re-exported (#7128): the only legitimate consumer is
 // `repsel_gates::RepselContextFlags::derive`, and a `FnCtx` construction site
 // that reaches for the structural rule directly lets the two gates drift back into one bool.
 pub(crate) use slot_rep::{
-    canonical_i32_locals_enabled, canonical_local_i32_slot, canonical_str_locals_enabled,
-    collect_canonical_str_ineligible_locals, collect_closure_referenced_locals,
-    deny_canonical_context, deny_canonical_i32, load_canonical_local_boxed, local_is_canonical_str,
-    local_rep_is_canonical_i32, note_canonical_local, ptr_shape_context_rule_text, restore_locals,
-    store_canonical_local_from_double, CanonicalI32Denial, SlotRep, PTR_SHAPE_NO_ACCESS_SITE,
-    PTR_SHAPE_REGION_AUTHORITY, PTR_SHAPE_SCALAR_REPLACED,
+    CanonicalI32Denial, PTR_SHAPE_NO_ACCESS_SITE, PTR_SHAPE_REGION_AUTHORITY,
+    PTR_SHAPE_SCALAR_REPLACED, SlotRep, canonical_i32_locals_enabled, canonical_local_i32_slot,
+    canonical_str_locals_enabled, collect_canonical_str_ineligible_locals,
+    collect_closure_referenced_locals, deny_canonical_context, deny_canonical_i32,
+    load_canonical_local_boxed, local_is_canonical_str, local_rep_is_canonical_i32,
+    note_canonical_local, ptr_shape_context_rule_text, restore_locals,
+    store_canonical_local_from_double,
 };
 
 pub(crate) use dispatch::{
@@ -444,7 +444,7 @@ pub(crate) struct FnCtx<'a> {
     /// `Get` site, though both stand at the member's offset.
     pub compound_get: Option<*const Expr>,
     /// The for-in loops of this function: receiver local -> the entry slot
-    /// of the loop fact taken beside the snapshot (`js_for_in_loop_fact`).
+    /// of the loop fact taken beside the snapshot (`ordinary_keys::for_in_loop_fact`).
     /// Per-loop state: born zero per invocation, written at loop start.
     pub for_in_facts: std::collections::HashMap<u32, String>,
     /// The for-in snapshot locals whose deletion check this function lowered
@@ -461,8 +461,8 @@ pub(crate) struct FnCtx<'a> {
     pub for_in: crate::expr::logical_collections::for_in_live::ForInSlots,
     pub numeric_order_functions: &'a [perry_hir::Function],
     pub numeric_order_closures: &'a [(u32, Expr)],
-    /// Lexical initialization dominance for closed callee reads.
-    pub numeric_order_ready: crate::stmt::binding_cell::ReadyCellRoots,
+    /// Which declarations ran before the code being lowered.
+    pub initialized_lets: crate::stmt::binding_cell::InitializedLets,
     /// wpfacts slice 2: this module's elision facts (`expr/wpfacts_access.rs`).
     pub wpfacts: std::sync::Arc<crate::codegen::ElisionFacts>,
     /// Object model step 5 (case 2c): the program's key colouring
@@ -832,10 +832,12 @@ pub(crate) struct FnCtx<'a> {
     /// read/write into a no-op. Reload through this slot at every capture
     /// access instead.
     pub current_closure_slot: Option<String>,
+    /// The iter-result pair of a plain-async step (`step_cells`).
+    pub(crate) step_cells: Option<step_cells::StepCells>,
     /// Map from (enum_name, member_name) → enum value. Built once in
     /// `compile_module` from `hir.enums`. Used by `Expr::EnumMember`
     /// to lower enum references to constants.
-    pub enums: &'a std::collections::HashMap<(String, String), perry_hir::EnumValue>,
+    pub enums: &'a crate::EnumTable,
     /// Whether the enclosing function is `async`. When true, every
     /// `Stmt::Return(value)` wraps `value` in `js_promise_resolved`
     /// before returning, so callers can `await` the result.
@@ -1105,7 +1107,7 @@ pub(crate) struct FnCtx<'a> {
     pub funcs_counting_arguments: &'a std::collections::HashSet<u32>,
     /// Type alias map (name → Type) aggregated from all modules. Used
     /// to resolve `Named` types in function signatures and dispatch.
-    pub type_aliases: &'a std::collections::HashMap<String, perry_hir::types::Type>,
+    pub type_aliases: &'a crate::TypeAliases,
     /// Imported function parameter counts, keyed by function name.
     /// Used for rest-param bundling on cross-module calls.
     pub imported_func_param_counts: &'a std::collections::HashMap<String, usize>,
@@ -2027,6 +2029,8 @@ pub(crate) struct FnCtx<'a> {
         &'a std::collections::HashMap<u32, Vec<crate::codegen::TypedParamRep>>,
     pub typed_f64_methods: &'a std::collections::HashSet<(String, String)>,
     pub typed_i32_methods: &'a std::collections::HashSet<(String, String)>,
+    pub typed_f64_receiver_methods:
+        &'a std::collections::HashMap<(String, String), crate::codegen::TypedReceiverMethodInfo>,
     pub typed_i1_methods: &'a std::collections::HashSet<(String, String)>,
     pub typed_string_methods: &'a std::collections::HashSet<(String, String)>,
     pub typed_i1_method_param_reps:
@@ -3664,6 +3668,7 @@ pub(crate) mod builtin_write_guard;
 mod computed_store_rooting_tests;
 mod index_set;
 mod index_set_guarded;
+mod index_set_head;
 mod index_set_packed_loop;
 mod index_set_rep;
 mod index_set_typed_array;
@@ -3706,6 +3711,7 @@ pub(crate) mod property_set;
 pub(crate) mod short_string;
 pub(crate) use named_accessor::contained_number_get;
 pub(crate) mod checked_super;
+pub(crate) mod instance_capture;
 pub(crate) mod proxy_reflect;
 pub(crate) mod put_value_store_ic;
 pub(crate) mod receiver_range;
@@ -5447,6 +5453,7 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             operand,
         } => unary::lower_bitnot_value(ctx, operand),
         Expr::BooleanCoerce(operand) if matches!(operand.as_ref(), Expr::IterResultGetValue) => {
+            step_cells::publish(ctx);
             let value_i32 = ctx.block().call(I32, "js_iter_result_get_value_i1", &[]);
             let value = ctx.block().icmp_ne(I32, &value_i32, "0");
             let lowered = LoweredValue::i1(value);

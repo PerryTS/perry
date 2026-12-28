@@ -6,8 +6,8 @@
 //! `Symbol.unscopables`, property reads, and strict PutValue rechecks.
 
 use super::*;
-use crate::string::{js_string_from_bytes, StringHeader};
-use crate::value::{js_is_truthy, js_nanbox_pointer, js_nanbox_string, JSValue};
+use crate::string::{StringHeader, js_string_from_bytes};
+use crate::value::{JSValue, js_is_truthy, js_nanbox_pointer, js_nanbox_string};
 
 fn throw_type_error(message: &'static [u8]) -> ! {
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
@@ -142,66 +142,6 @@ pub extern "C" fn js_with_env_set(bindings: f64, name: f64, value: f64, strict: 
     f64::from_bits(JSValue::bool(holds).bits())
 }
 
-/// Sentinel for a sloppy implicit global created as a `with`-set FALLBACK
-/// (`with (o) { foo = 42; }` where `o` may or may not own `foo`). The local
-/// starts as this sentinel; the fallback store replaces it only when the
-/// with-env did NOT take the write. A later bare read of the name routes
-/// through `js_with_implicit_read`, which throws ReferenceError while the
-/// sentinel is still in place (test262 with/12.10-0-7 vs S13.2.2_A19).
-#[unsafe(no_mangle)]
-pub extern "C" fn js_with_implicit_unset() -> f64 {
-    f64::from_bits(crate::value::TAG_HOLE)
-}
-
-// #1561-style force-keep: only generated IR calls these.
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_JS_WITH_IMPLICIT_UNSET: extern "C" fn() -> f64 = js_with_implicit_unset;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_JS_WITH_ENV_SET: extern "C" fn(f64, f64, f64, f64) -> f64 = js_with_env_set;
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_JS_WITH_IMPLICIT_READ: extern "C" fn(f64, f64) -> f64 = js_with_implicit_read;
-
-/// `name` arrives as a NaN-boxed string (codegen lowers `Expr::String` args
-/// to boxed doubles).
-#[unsafe(no_mangle)]
-pub extern "C" fn js_with_implicit_read(value: f64, name: f64) -> f64 {
-    if value.to_bits() == crate::value::TAG_HOLE {
-        // The HOLE sentinel means this with-set FALLBACK never fired: the
-        // with-env object took the write, so no binding was created *here*.
-        // That does NOT make the name unresolvable — it resolves against the
-        // global object exactly like a bare unqualified read
-        // (`globalThis.p1 = 1; with (o) { p1 = 'x1'; } p1` reads the global
-        // `1`, since `o` owns `p1` and the assignment went to `o`, not the
-        // global — test262 with/S12.10_A1.*).
-        //
-        // Use an EXISTENCE check (GlobalEnvironmentRecord HasBinding), NOT a
-        // value check: a global property explicitly set to `undefined` is
-        // present and must read back `undefined` rather than mis-throw. Only a
-        // name that exists nowhere on the global is the spec ReferenceError
-        // (`var o = {foo:1}; with (o) { foo = 42; } foo` — with/12.10-0-7).
-        let g = crate::object::js_get_global_binding_object();
-        if js_is_truthy(crate::object::js_object_has_property(g, name)) != 0 {
-            // #6943: `js_string_coerce` allocates for every non-heap-string
-            // name, so it can trigger a GC that **evacuates**. `gptr` — the
-            // global object's header, extracted on the line above and
-            // dereferenced by `js_object_get_field_by_name` below — was a raw
-            // Rust local across the call.
-            let scope = crate::gc::RuntimeHandleScope::new();
-            let g_handle = scope.root_nanbox_u64(g.to_bits());
-            let key = crate::builtins::js_string_coerce(name);
-            let gj = JSValue::from_bits(g_handle.get_nanbox_u64());
-            let gptr = (gj.bits() & crate::value::POINTER_MASK) as *const ObjectHeader;
-            if !gptr.is_null() && !key.is_null() {
-                let v = crate::object::js_object_get_field_by_name(gptr, key);
-                return f64::from_bits(v.bits());
-            }
-        }
-        // Not present anywhere on the global → spec ReferenceError. Reuse the
-        // shared bare-global path so the thrown error's message/shape match.
-        return crate::error::js_global_get_or_throw_unresolved(name);
-    }
-    value
-}

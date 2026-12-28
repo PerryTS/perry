@@ -63,6 +63,8 @@ fn shape_with(headers: Vec<(String, String)>) -> ResponseShape {
         trailers: Vec::new(),
         body: Vec::new(),
         auto_content_length: false,
+        removed: RemovedHeaders::default(),
+        first: FirstChunk::Other,
     }
 }
 
@@ -138,7 +140,7 @@ fn http_2_carries_no_connection_header_at_all() {
 
 #[test]
 fn buffered_end_does_not_infer_a_length_after_write_head() {
-    use crate::server::turnloop_serve::wire::{framing_for, Framing};
+    use crate::server::turnloop_serve::wire::{Framing, framing_for};
     for body in [b"".as_slice(), b"hello".as_slice()] {
         let mut implicit = empty_response();
         implicit.buffered_body.extend_from_slice(body);
@@ -166,7 +168,7 @@ fn buffered_end_does_not_infer_a_length_after_write_head() {
 
 #[test]
 fn buffered_end_preserves_explicit_framing_after_write_head() {
-    use crate::server::turnloop_serve::wire::{framing_for, Framing};
+    use crate::server::turnloop_serve::wire::{Framing, framing_for};
     for (header, value, expected) in [
         ("content-length", "5", Framing::Sized(5)),
         ("transfer-encoding", "chunked", Framing::Chunked),
@@ -183,6 +185,15 @@ fn buffered_end_preserves_explicit_framing_after_write_head() {
             expected
         );
     }
+}
+
+#[test]
+fn a_removed_length_is_not_inferred_again() {
+    let mut response = empty_response();
+    response.buffered_body.extend_from_slice(b"hello");
+    response.removed.content_length = true;
+    assert!(!response.ensure_content_length());
+    assert!(!response.native_headers.contains_key("content-length"));
 }
 
 // node f9175a212c: `cork()`/`uncork()` count on the message (`kCorked`), and a

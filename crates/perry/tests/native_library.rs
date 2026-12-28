@@ -487,8 +487,8 @@ fn a_library_with_one_function_is_small() {
     let size = std::fs::metadata(&library).expect("the library").len();
     println!("a library with one function: {size} bytes");
     assert!(size < 100_000, "{size} bytes");
-    // Nothing is left beside the library.
-    let left: Vec<String> = std::fs::read_dir(dir.path())
+    // Only its header lies beside the library.
+    let mut left: Vec<String> = std::fs::read_dir(dir.path())
         .expect("the directory")
         .map(|entry| {
             entry
@@ -499,7 +499,8 @@ fn a_library_with_one_function_is_small() {
         })
         .filter(|name| !["calc.ts", "node_modules", library_name()].contains(&name.as_str()))
         .collect();
-    assert_eq!(left, Vec::<String>::new());
+    left.sort();
+    assert_eq!(left, ["calc.h"]);
 }
 
 #[test]
@@ -765,4 +766,36 @@ fn a_library_compiles_for_another_system() {
         let hidden = defined(object::SymbolScope::Linkage);
         assert_eq!(hidden, Vec::<&str>::new(), "{target}");
     }
+}
+
+const FILES: &str = include_str!("../../../packages/perry-native/test/programs/files.ts");
+const FILES_CALLER: &str = include_str!("fixtures/native_c/caller.c");
+const FILES_EXPECTED: &str = include_str!("fixtures/native_c/expected.txt");
+
+#[test]
+fn a_library_calls_c_functions() {
+    if !has_tool("cc") {
+        return;
+    }
+    let dir = tempfile::tempdir().expect("a directory");
+    let library = library(dir.path(), &[("calc.ts", FILES)], &[]);
+    // The functions of C it calls are no functions of the library.
+    assert_eq!(
+        exported(&library),
+        [
+            "failures",
+            "flagsAndNames",
+            "fullSync",
+            "readOver",
+            "reasons",
+            "resize",
+            "writeAndSum"
+        ]
+    );
+    let scratch = dir.path().join("scratch");
+    std::fs::create_dir_all(&scratch).expect("a folder for the file");
+    let ran = run_c(dir.path(), FILES_CALLER, &[&scratch.to_string_lossy()]);
+    assert!(ran.status.success(), "{ran:?}");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), FILES_EXPECTED);
+    assert_eq!(std::fs::read_dir(&scratch).expect("the folder").count(), 0);
 }

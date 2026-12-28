@@ -53,6 +53,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/wasm32/target_options.cpp");
     println!("cargo:rerun-if-changed=src/inprocess/unique_sections.cpp");
     println!("cargo:rerun-if-changed=src/inprocess/direct_gc_map.cpp");
+    println!("cargo:rerun-if-changed=src/inprocess/cpu_features.cpp");
     let llvm_config = linked_llvm();
     let prefix_var = "LLVM_SYS_231_PREFIX";
     let wasi = std::env::var_os("CARGO_FEATURE_TARGET_WASI").is_some();
@@ -93,6 +94,7 @@ fn main() {
             // LLVM's C++ API: a Windows host links LLVM-C.dll, which has none.
             if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
                 build.file("src/inprocess/direct_gc_map.cpp");
+                build.file("src/inprocess/cpu_features.cpp");
             }
         }
         build.compile("perry_llvm_target_options");

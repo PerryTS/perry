@@ -43,6 +43,22 @@ console.log(x.a);
 const FIXTURES: &[(&str, &str)] = &[
     ("f2", F2),
     (
+        // R-ANNEXB-ANY: a key of two constants and an unknown String, two
+        // functions, two receivers.
+        "annexb_unknown_key",
+        r#"const ks: any[] = ["a", "b", JSON.parse('"c"')];
+function def(o: any, k: any, f: any): void { o.__defineGetter__(k, f); }
+function g(this: any): any { return this.a; }
+const p: any = { a: 1 };
+const q: any = { b: { a: 2 } };
+function r(): any { return 3; }
+def(p, ks[0], g);
+def(r, ks[1], r);
+def(q, ks[2], r);
+console.log(p.a, q.b, (r as any).b);
+"#,
+    ),
+    (
         "c1",
         r#"function cloneU(src: any): any {
   const dst: any = {};

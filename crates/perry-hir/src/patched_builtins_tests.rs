@@ -78,6 +78,23 @@ fn scans_member_writes_on_namespaces() {
 }
 
 #[test]
+fn an_optional_chain_names_the_same_receiver() {
+    for (src, receiver, member) in [
+        ("delete globalThis?.JSON.parse;", "JSON", "parse"),
+        ("delete globalThis?.Math?.max;", "Math", "max"),
+        (
+            "Object.assign(globalThis?.JSON, { parse() {} });",
+            "JSON",
+            "parse",
+        ),
+        ("delete Array?.prototype.map;", "Array.prototype", "map"),
+    ] {
+        let set = scan(src);
+        assert!(set.contains(&pair(receiver, member)), "{src}: {set:?}");
+    }
+}
+
+#[test]
 fn dynamic_key_and_whole_namespace_writes_are_wildcards() {
     let s = scan(
         r#"
@@ -1375,7 +1392,10 @@ fn symbol_keyed_global_store_is_no_any_key_store() {
         "export function get() { return (globalThis as any)[k]; } const k = Symbol.for('hoisted'); (globalThis as any)[k] = 1;",
     ] {
         let s = scan(src);
-        assert!(!s.contains(&pair(GLOBAL_ANY_KEY, ANY_MEMBER)), "{src}: {s:?}");
+        assert!(
+            !s.contains(&pair(GLOBAL_ANY_KEY, ANY_MEMBER)),
+            "{src}: {s:?}"
+        );
         let (guarded, sym_for, timers) = with_installed(src, || {
             (
                 namespace_call_guarded_by_scan(),
@@ -1390,8 +1410,10 @@ fn symbol_keyed_global_store_is_no_any_key_store() {
         scan("const k = Symbol.for('a'); (globalThis as any)[k] = 1;")
             .contains(&pair(GLOBAL_SYMBOL_FOR_KEY, ANY_MEMBER))
     );
-    assert!(!scan("const k = Symbol('a'); (globalThis as any)[k] = 1;")
-        .contains(&pair(GLOBAL_SYMBOL_FOR_KEY, ANY_MEMBER)));
+    assert!(
+        !scan("const k = Symbol('a'); (globalThis as any)[k] = 1;")
+            .contains(&pair(GLOBAL_SYMBOL_FOR_KEY, ANY_MEMBER))
+    );
 }
 
 #[cfg(not(feature = "native-frontend-host"))]
@@ -1447,7 +1469,10 @@ fn symbol_keyed_global_store_counts_when_symbol_for_is_replaceable() {
         "function f(Symbol: any) { Object.defineProperty(globalThis, Symbol.iterator, { value: 1 }); }",
     ] {
         let s = scan(src);
-        assert!(s.contains(&pair(GLOBAL_ANY_KEY, ANY_MEMBER)), "{src}: {s:?}");
+        assert!(
+            s.contains(&pair(GLOBAL_ANY_KEY, ANY_MEMBER)),
+            "{src}: {s:?}"
+        );
     }
 }
 

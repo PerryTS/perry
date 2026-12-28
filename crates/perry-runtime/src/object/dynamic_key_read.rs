@@ -59,12 +59,10 @@ unsafe fn inline_slot(obj: *const ObjectHeader, slot: usize) -> f64 {
 /// `key_bits` is a string value.
 #[inline(always)]
 unsafe fn stub_key_bits(key_bits: u64) -> Option<u64> {
-    if key_bits >> 48 == 0x7FF9 {
+    if crate::value::is_short_string_bits(key_bits) {
         return Some(key_bits);
     }
-    super::read_stub::read_stub_key_bits(
-        (key_bits & crate::value::POINTER_MASK) as *const crate::StringHeader,
-    )
+    super::read_stub::read_stub_key_bits(crate::value::JSValue::from_bits(key_bits).as_string_ptr())
 }
 
 /// The shape answer (module docs, 1 and 2), or `None` for the generic Get.
@@ -85,8 +83,7 @@ pub(crate) unsafe fn shape_answer(obj_box: u64, key_bits: u64) -> Option<f64> {
     if addr < perry_abi::RECEIVER_HANDLE_FLOOR {
         return None;
     }
-    let tag = key_bits >> 48;
-    if tag != 0x7FFF && tag != 0x7FF9 {
+    if !crate::value::is_string_bits(key_bits) {
         return None;
     }
     let obj = addr as *const ObjectHeader;
@@ -156,8 +153,8 @@ enum Prepass {
 ///
 /// [`read_stub_token`]: super::read_stub::read_stub_token
 unsafe fn own_or_absent(obj_box: u64, key_bits: u64) -> Prepass {
-    use super::method_site::read_holder::{dynamic_own_or_absent, DynamicKeyVerdict};
-    if obj_box >> 48 != 0x7FFD || key_bits >> 48 != 0x7FFF && key_bits >> 48 != 0x7FF9 {
+    use super::method_site::read_holder::{DynamicKeyVerdict, dynamic_own_or_absent};
+    if obj_box >> 48 != 0x7FFD || !crate::value::is_string_bits(key_bits) {
         return Prepass::Unknown;
     }
     let Some(content) = stub_key_bits(key_bits) else {

@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::{parser::*, Flags};
+use crate::{Flags, parser::*};
 
 #[test]
 fn cases() {

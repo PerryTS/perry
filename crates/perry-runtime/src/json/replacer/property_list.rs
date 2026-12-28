@@ -146,9 +146,18 @@ pub(crate) unsafe fn stringify_value_with_array_replacer(
         ) {
             return;
         }
-        if !crate::buffer::is_registered_buffer(ptr as usize)
-            && crate::builtins::boxed_primitive_json_value(val).is_none()
-        {
+        if super::is_buffer_family(ptr) {
+            super::super::stringify_proxy::try_stringify_view(
+                ptr,
+                buf,
+                indent,
+                depth,
+                super::super::stringify_proxy::Replacer::Keys(allowed_keys),
+                false,
+            );
+            return;
+        }
+        if crate::builtins::boxed_primitive_json_value(val).is_none() {
             match gc_obj_type(ptr) {
                 crate::gc_array_type_pat!() => {
                     stringify_array_with_array_replacer(
@@ -307,6 +316,29 @@ pub(crate) unsafe fn extract_string_array(ptr: *const u8) -> Vec<Vec<u8>> {
     collect_property_list_keys(keys.into_iter())
 }
 
+/// The key list of a Proxy around an array, read through its traps; `None` for
+/// any other value. A revoked Proxy throws, as in `IsArray`.
+pub(super) unsafe fn proxied_property_list(replacer: f64) -> Option<Vec<Vec<u8>>> {
+    use crate::proxy_hooks as proxy;
+    if proxy::proxy_is_proxy(replacer) == 0 || !super::super::reviver::json_is_array(replacer) {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let list = scope.root_nanbox_f64(replacer);
+    let len = crate::array::array_like_length_f64(list.get_nanbox_f64());
+    let mut keys = Vec::new();
+    let mut index = 0.0;
+    while index < len {
+        let key = crate::string::js_number_to_string(index);
+        let key = crate::value::js_nanbox_string(key as i64);
+        if let Some(key) = json_property_list_key(proxy::proxy_get(list.get_nanbox_f64(), key)) {
+            keys.push(key);
+        }
+        index += 1.0;
+    }
+    Some(collect_property_list_keys(keys.into_iter()))
+}
+
 /// Keep the first occurrence of each coerced key without changing read order.
 /// Membership is indexed separately so distinct keys do not scan the prefix.
 fn collect_property_list_keys<K: Clone + Eq + std::hash::Hash>(
@@ -326,13 +358,12 @@ fn collect_property_list_keys<K: Clone + Eq + std::hash::Hash>(
 /// it). String/Number values and `Number`/`String` wrapper objects qualify; all
 /// other types (booleans, null, plain objects, symbols, …) are skipped.
 pub(super) unsafe fn json_property_list_key(elem: f64) -> Option<Vec<u8>> {
-    let bits = elem.to_bits();
-    let tag = bits & 0xFFFF_0000_0000_0000;
-    if tag == STRING_TAG {
+    let bits = crate::value::flat_string_bits(elem.to_bits());
+    if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
         return bytes_from_header(str_ptr).map(<[u8]>::to_vec);
     }
-    if tag == crate::value::SHORT_STRING_TAG {
+    if crate::value::is_short_string_bits(bits) {
         let jsval = JSValue::from_bits(bits);
         let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
         let n = jsval.short_string_to_buf(&mut scratch);

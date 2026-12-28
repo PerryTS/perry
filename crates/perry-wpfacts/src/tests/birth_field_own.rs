@@ -7,7 +7,7 @@
 //! the loop value never lands in the iterated object's elements.
 
 use super::*;
-use crate::model::{prim, Cons, Key, Model, Template, TmplKind, Tok, TokKind, NO_CTX};
+use crate::model::{Cons, Key, Model, NO_CTX, Template, TmplKind, Tok, TokKind, prim};
 
 fn arr(m: &mut Model) -> (u32, Tok) {
     let tm = m.tmpls.len() as u32;
@@ -155,9 +155,11 @@ fn proxy_at_a_top_sink_still_escapes() {
     let reason = m.reason("test sink");
     m.cons(n, Cons::TopSink { reason });
     m.solve();
-    assert!(m.proxies[p as usize]
-        .ops
-        .contains_key(&crate::solve::proxy::ProxyOp::Escape));
+    assert!(
+        m.proxies[p as usize]
+            .ops
+            .contains_key(&crate::solve::proxy::ProxyOp::Escape)
+    );
     assert!(m.is_escaped(tt), "the Proxy target escapes");
 }
 
@@ -209,7 +211,7 @@ fn proxy_symbol_descriptor_replays_when_target_becomes_callable() {
     let value = m.node_l("value");
     m.add_tok(set, px);
     let reason = m.reason("define property");
-    let c = Cons::DefineAnyKey {
+    let c = m.define_rule(crate::model::DefineAny {
         o,
         key,
         get,
@@ -218,8 +220,10 @@ fn proxy_symbol_descriptor_replays_when_target_becomes_callable() {
         reason,
         site: u32::MAX,
         accessor: true,
+        annexb: false,
         desc: NO_NODE,
-    };
+        en: crate::model::NO_NODE,
+    });
     for n in [o, key, get, set] {
         m.cons(n, c);
     }
@@ -439,7 +443,7 @@ fn prototype_descriptor_distinguishes_private_registered_and_string_keys() {
 
 #[test]
 fn own_prototype_descriptor_follows_only_writes_to_its_holder() {
-    use crate::builtins::{note_native_accessor, note_native_data_write, WriteValue};
+    use crate::builtins::{WriteValue, note_native_accessor, note_native_data_write};
     let mut m = copy_solver_model();
     let proto = crate::builtins::realm_proto_tok(&mut m, "%TypedArray%.prototype");
     let parent = m.tok(TokKind::ObjectProto);

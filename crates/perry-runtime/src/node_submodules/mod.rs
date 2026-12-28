@@ -24,13 +24,13 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use crate::closure::{
-    js_closure_alloc, js_closure_call0, js_closure_call1, js_closure_call2,
-    js_closure_get_capture_ptr, js_closure_set_capture_ptr, ClosureHeader, JsFunctionInfo,
+    ClosureHeader, JsFunctionInfo, js_closure_alloc, js_closure_call0, js_closure_call1,
+    js_closure_call2, js_closure_get_capture_ptr, js_closure_set_capture_ptr,
 };
 use crate::feature_hooks::Hook;
 use crate::object::{
-    js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name, ObjectHeader,
-    PropertyAttrs,
+    ObjectHeader, PropertyAttrs, js_object_alloc, js_object_get_field_by_name_f64,
+    js_object_set_field_by_name,
 };
 use crate::string::js_string_from_bytes;
 use crate::value::JSValue;
@@ -129,13 +129,34 @@ pub(crate) use trace_events::flush_trace_events_output;
 // checks like `sys.format === util.format` match Node; these thunks
 // remain as fallbacks for sys names Perry does not yet expose through
 // the util native module table.
-thunk!(thunk_sys_format, "node:sys.format is not yet implemented in Perry (use node:util.format; node:sys is deprecated).");
-thunk!(thunk_sys_inspect, "node:sys.inspect is not yet implemented in Perry (use node:util.inspect; node:sys is deprecated).");
-thunk!(thunk_sys_debuglog, "node:sys.debuglog is not yet implemented in Perry (use node:util.debuglog; node:sys is deprecated).");
-thunk!(thunk_sys_deprecate, "node:sys.deprecate is not yet implemented in Perry (use node:util.deprecate; node:sys is deprecated).");
-thunk!(thunk_sys_promisify, "node:sys.promisify is not yet implemented in Perry (use node:util.promisify; node:sys is deprecated).");
-thunk!(thunk_sys_callbackify, "node:sys.callbackify is not yet implemented in Perry (use node:util.callbackify; node:sys is deprecated).");
-thunk!(thunk_sys_isArray, "node:sys.isArray is not yet implemented in Perry (use node:util.isArray; node:sys is deprecated).");
+thunk!(
+    thunk_sys_format,
+    "node:sys.format is not yet implemented in Perry (use node:util.format; node:sys is deprecated)."
+);
+thunk!(
+    thunk_sys_inspect,
+    "node:sys.inspect is not yet implemented in Perry (use node:util.inspect; node:sys is deprecated)."
+);
+thunk!(
+    thunk_sys_debuglog,
+    "node:sys.debuglog is not yet implemented in Perry (use node:util.debuglog; node:sys is deprecated)."
+);
+thunk!(
+    thunk_sys_deprecate,
+    "node:sys.deprecate is not yet implemented in Perry (use node:util.deprecate; node:sys is deprecated)."
+);
+thunk!(
+    thunk_sys_promisify,
+    "node:sys.promisify is not yet implemented in Perry (use node:util.promisify; node:sys is deprecated)."
+);
+thunk!(
+    thunk_sys_callbackify,
+    "node:sys.callbackify is not yet implemented in Perry (use node:util.callbackify; node:sys is deprecated)."
+);
+thunk!(
+    thunk_sys_isArray,
+    "node:sys.isArray is not yet implemented in Perry (use node:util.isArray; node:sys is deprecated)."
+);
 
 // #1545: node:stream/web (WHATWG Web Streams). The named-export bindings
 // exist so `typeof ReadableStream === "function"` and `import * as web from

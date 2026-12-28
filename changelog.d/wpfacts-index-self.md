@@ -1,0 +1,1 @@
+A loop `a[ i ] = f( a[ i ] )` over a rest parameter keeps the positions of the array apart in whole-program facts (ECMA-262 13.15.2): each position gets what the call returns for its own value, not what it returns for every element.

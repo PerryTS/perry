@@ -6,10 +6,21 @@ use anyhow::Result;
 use perry_hir::types::Type as HirType;
 use perry_hir::{BinaryOp, Expr, UnaryOp};
 
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 use crate::block::LlBlock;
 use crate::nanbox::POINTER_MASK_I64;
-use crate::types::{DOUBLE, I64};
+use crate::types::{DOUBLE, I32, I64};
+
+/// A class constructor as a VALUE (#11414): the class's per-agent function
+/// object. `js_class_value` never collects (`gc_call_effects`) and the object
+/// is pinned for the agent's life, so the result needs no root.
+pub(crate) fn emit_class_value(blk: &mut LlBlock, class_id: u32) -> String {
+    blk.call(
+        DOUBLE,
+        "js_class_value",
+        &[(I32, &(class_id as i32).to_string())],
+    )
+}
 
 /// Static-type predicate: the type's runtime array layout has no pointer
 /// payloads, so a pointer-mask layout note isn't necessary for stores.
@@ -234,6 +245,7 @@ pub(crate) fn emit_string_addref_if_heap_string(ctx: &mut FnCtx<'_>, value: &str
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(value);
         let tag = blk.and(I64, &bits, TAG_MASK_I64);
+        // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
         let not_string = blk.icmp_ne(I64, &tag, STRING_TAG_I64);
         blk.cond_br(&not_string, &done_label, &call_label);
     }
@@ -622,6 +634,13 @@ pub(crate) fn is_global_this_builtin_name(name: &str) -> bool {
 /// while preserving the heap-string fast path internally.
 pub(crate) fn unbox_str_handle(blk: &mut LlBlock, boxed: &str) -> String {
     blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, boxed)])
+}
+
+/// [`unbox_str_handle`] for a call that only reads the text and neither keeps
+/// nor returns the handle: a string that still grows stays open. Take it after
+/// every other operand is evaluated, because an append changes that header.
+pub(crate) fn lend_str_handle(blk: &mut LlBlock, boxed: &str) -> String {
+    blk.call(I64, "js_string_lend_pointer", &[(DOUBLE, boxed)])
 }
 
 #[cfg(test)]

@@ -4,8 +4,8 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use perry_perex::tooling::Regex;
-use serde::de::{MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
+use serde::de::{MapAccess, SeqAccess, Visitor};
 
 use super::parse_package_specifier;
 use crate::commands::compile::cjs_wrap::detect::strip_comments_and_strings;

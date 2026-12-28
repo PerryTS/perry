@@ -523,9 +523,11 @@ mod tests {
             let data = map(Kind::LargeObject, len);
             assert!(!data.is_null());
             assert!(flags_for(data).split_whitespace().any(|v| v == "hg"));
-            assert!(flags_for(data.add(ALIGN))
-                .split_whitespace()
-                .any(|v| v == "nh"));
+            assert!(
+                flags_for(data.add(ALIGN))
+                    .split_whitespace()
+                    .any(|v| v == "nh")
+            );
             unmap(data, len);
         }
     }

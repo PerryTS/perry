@@ -900,8 +900,9 @@ mod path_module_registry_tests {
     use super::*;
     use crate::value::TAG_UNDEFINED;
     use std::sync::{
+        Arc, Barrier, Condvar, Mutex,
         atomic::{AtomicUsize, Ordering},
-        mpsc, Arc, Barrier, Condvar, Mutex,
+        mpsc,
     };
 
     struct InitGate {

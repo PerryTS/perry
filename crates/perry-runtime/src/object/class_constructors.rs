@@ -10,8 +10,8 @@ use crate::object::class_image::{ConstructorFlagTable, ConstructorTable, ImageTa
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-use super::class_registry::call_vtable_method;
 use super::ObjectHeader;
+use super::class_registry::call_vtable_method;
 
 mod entry;
 use entry::{call_class_object_captured_entry, call_class_object_constructor_entry};
@@ -113,8 +113,8 @@ pub extern "C" fn js_class_capture_value_for_receiver(
     // it, and when none is reachable use the declaration snapshot -- never
     // another class's array.
     let candidates = [
-        super::field_get_set::current_private_lexical_brand_value(class_id),
-        super::static_private_owner_current(),
+        super::field_get_set::running_evaluation_value(class_id, receiver),
+        super::static_private_owner_for(receiver, class_id),
         Some(receiver),
     ];
     for candidate in candidates.into_iter().flatten() {
@@ -187,6 +187,23 @@ fn class_object_capture_slot(class_value: f64, index: u32) -> Option<f64> {
         return None;
     }
     Some(crate::array::js_array_get_f64(array, index))
+}
+
+pub(crate) fn class_object_capture_count(class_value: f64) -> u32 {
+    capture_array(class_value).map_or(0, |array| crate::array::js_array_length(array))
+}
+
+pub(crate) fn class_capture_count(class_id: u32) -> u32 {
+    CLASS_CAPTURE_VALUES.with(|m| m.borrow().get(&class_id).map_or(0, |v| v.len() as u32))
+}
+
+/// Capture `index` of the evaluation of `class_id` that `evaluation` names: a
+/// class object, or the class's own value for the first one.
+pub(crate) fn evaluation_capture_value(evaluation: f64, class_id: u32, index: u32) -> f64 {
+    super::class_registry::is_class_object_value(evaluation)
+        .then(|| class_object_capture_slot(evaluation, index))
+        .flatten()
+        .unwrap_or_else(|| js_class_capture_value(class_id, index))
 }
 
 /// #1787: per-template constructor function pointers, keyed by the
@@ -1173,58 +1190,6 @@ pub(crate) unsafe fn run_class_constructor_on_this_flat(
     }
     undef
 }
-
-/// Append the spread of `value` to `target` (array handle), handling BOTH
-/// real arrays AND array-likes (Perry's `arguments` object is an
-/// ObjectHeader with "0".."n-1" + "length" props — `super(...arguments)`
-/// spreads it). Returns the (possibly reallocated) target handle.
-///
-/// # Safety
-/// `target` must be a valid ArrayHeader pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_array_push_spread_any(
-    target: *mut crate::array::ArrayHeader,
-    value: f64,
-) -> *mut crate::array::ArrayHeader {
-    let jv = crate::value::JSValue::from_bits(value.to_bits());
-    if !jv.is_pointer() && !jv.is_string() {
-        return target;
-    }
-    let raw = (value.to_bits() & crate::value::POINTER_MASK) as *const u8;
-    if raw.is_null() {
-        return target;
-    }
-    // Real array → bulk append.
-    let as_arr = crate::array::clean_arr_ptr(raw as *const crate::array::ArrayHeader);
-    if !as_arr.is_null() {
-        return crate::array::js_array_push_spread_f64(target, as_arr);
-    }
-    // Array-like object (arguments): read `length`, copy indexed props.
-    let obj = raw as *const ObjectHeader;
-    let len_key = crate::string::js_string_from_bytes(b"length".as_ptr(), 6);
-    let len_v = crate::object::js_object_get_field_by_name(obj, len_key);
-    let len_f = f64::from_bits(len_v.bits());
-    if !len_f.is_finite() || len_f < 0.0 {
-        return target;
-    }
-    let n = len_f as u32;
-    let mut cur = target;
-    for i in 0..n {
-        let idx = i.to_string();
-        let key = crate::string::js_string_from_bytes(idx.as_ptr(), idx.len() as u32);
-        let v = crate::object::js_object_get_field_by_name(obj, key);
-        cur = crate::array::js_array_push_f64(cur, f64::from_bits(v.bits()));
-    }
-    cur
-}
-
-/// Keepalive anchor (generated-code-only callee).
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_JS_ARRAY_PUSH_SPREAD_ANY: unsafe extern "C" fn(
-    *mut crate::array::ArrayHeader,
-    f64,
-) -> *mut crate::array::ArrayHeader = js_array_push_spread_any;
 
 /// #1787: replay a class expression's constructor on a freshly-allocated
 /// instance. `classobj_value` is the NaN-boxed heap class object the `new`

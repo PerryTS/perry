@@ -2,8 +2,8 @@
 
 use crate::jni_bridge;
 use crate::jni_bridge::GlobalRef;
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 use std::cell::RefCell;
 use std::collections::HashMap;
 

@@ -23,12 +23,14 @@
 //!    writes, silent IO-error degradation, lock-free shared `&self`
 //!    access (each cache key is per-module so writes never conflict).
 
-use super::compile_env::{compile_env_value as object_cache_env_value, COMPILE_ENV_VARS};
+use super::compile_env::{COMPILE_ENV_VARS, compile_env_value as object_cache_env_value};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use perry_parser::reads::AskPath;
 
 mod build_id;
 
@@ -86,6 +88,12 @@ pub(super) fn perry_build_id() -> u64 {
             .map(|bytes| djb2_hash(&bytes))
             .unwrap_or(0)
     })
+}
+
+/// The running compiler as its linker named it: read from the loaded image, so
+/// no file is opened. `None` when the image carries no such name.
+pub(super) fn linker_build_id() -> Option<String> {
+    build_id::linker_build_id().map(perry_hex::encode)
 }
 
 /// Directory holding Perry's on-disk caches for a project. Precedence:
@@ -152,8 +160,8 @@ fn perry_toml_cache_dir(project_root: &Path) -> Option<String> {
     let mut dir = project_root.to_path_buf();
     loop {
         let candidate = dir.join("perry.toml");
-        if candidate.exists() {
-            return fs::read_to_string(&candidate)
+        if candidate.ask_exists() {
+            return perry_parser::reads::read_to_string(&candidate)
                 .ok()
                 .and_then(|s| s.parse::<toml::Table>().ok())
                 .and_then(|table| {
@@ -178,8 +186,8 @@ fn package_json_cache_dir(project_root: &Path) -> Option<String> {
     let mut dir = project_root.to_path_buf();
     loop {
         let candidate = dir.join("package.json");
-        if candidate.exists() {
-            return fs::read_to_string(&candidate)
+        if candidate.ask_exists() {
+            return perry_parser::reads::read_to_string(&candidate)
                 .ok()
                 .and_then(|content| serde_json::from_str::<serde_json::Value>(&content).ok())
                 .and_then(|pkg| {
@@ -507,6 +515,14 @@ fn compute_object_cache_key_with_env(
     h.field(
         "ptc",
         if perry_codegen::program_proper_tail_calls() {
+            "1"
+        } else {
+            "0"
+        },
+    );
+    h.field(
+        "growing_strings_off",
+        if perry_codegen::program_growing_strings_off() {
             "1"
         } else {
             "0"
@@ -1153,23 +1169,6 @@ fn compute_object_cache_key_with_env(
         h.field("object_literal_method_candidates", &value);
     }
 
-    // Imported enums — sort by local name, serialize every member.
-    {
-        let mut v: Vec<&(String, Vec<(String, perry_hir::EnumValue)>)> =
-            opts.imported_enums.iter().collect();
-        v.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut buf = String::new();
-        for (name, members) in v {
-            buf.push_str(name);
-            buf.push(':');
-            for (mname, mval) in members {
-                buf.push_str(&format!("{}={:?};", mname, mval));
-            }
-            buf.push('|');
-        }
-        h.field("imported_enums", &buf);
-    }
-
     // Imported param counts (HashMap — MUST sort).
     {
         let mut v: Vec<(&String, &usize)> = opts.imported_func_param_counts.iter().collect();
@@ -1240,18 +1239,6 @@ fn compute_object_cache_key_with_env(
             "imported_vars",
             &v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","),
         );
-    }
-
-    // Type aliases (HashMap — MUST sort).
-    {
-        let mut v: Vec<(&String, &perry_hir::types::Type)> = opts.type_aliases.iter().collect();
-        v.sort_by(|a, b| a.0.cmp(b.0));
-        let s = v
-            .iter()
-            .map(|(k, vv)| format!("{}={}", k, stable_type_key(vv)))
-            .collect::<Vec<_>>()
-            .join(",");
-        h.field("type_aliases", &s);
     }
 
     // i18n snapshot — tuple of ordered Vecs + counts, no map involved.
@@ -1704,4 +1691,5 @@ impl ObjectCache {
 #[cfg(test)]
 mod object_cache_tests;
 mod reads;
-pub use reads::{check_key_slice, ToldEntry};
+pub(crate) use reads::KeptEntries;
+pub use reads::{ToldEntry, check_key_slice};

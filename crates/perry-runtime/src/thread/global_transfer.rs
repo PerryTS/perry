@@ -24,11 +24,11 @@
 
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
-use crate::bigint::{self, BigIntHeader, BIGINT_LIMBS};
+use crate::bigint::{self, BIGINT_LIMBS, BigIntHeader};
 use crate::string::StringHeader;
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+use crate::value::STRING_TAG;
 const BIGINT_TAG: u64 = 0x7FFA_0000_0000_0000;
 const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 
@@ -79,7 +79,7 @@ enum LeafRecord {
 unsafe fn leaf_record_from_owned(bits: u64) -> Option<LeafRecord> {
     let payload = bits & POINTER_MASK;
     match bits & !POINTER_MASK {
-        STRING_TAG => {
+        _ if crate::value::is_heap_string_bits(bits) => {
             let header = payload as *mut StringHeader;
             if !crate::string::is_valid_string_ptr(header) {
                 return Some(LeafRecord::String {
@@ -99,6 +99,17 @@ unsafe fn leaf_record_from_owned(bits: u64) -> Option<LeafRecord> {
                 bytes,
             })
         }
+        // The record is the bytes: another agent never sees the cell, and the
+        // owner's buffer stays open.
+        _ if crate::value::is_growing_string_bits(bits) => {
+            let (data, len, _) = crate::string::growing::view(bits)?;
+            let (utf16_len, flags) = crate::string::growing::facts(bits);
+            Some(LeafRecord::String {
+                utf16_len,
+                flags: flags & crate::string::STRING_FLAG_HAS_LONE_SURROGATES,
+                bytes: std::slice::from_raw_parts(data, len as usize).into(),
+            })
+        }
         BIGINT_TAG => {
             let ptr = bigint::clean_bigint_ptr(payload as *const BigIntHeader);
             let limbs = if ptr.is_null() {
@@ -108,10 +119,10 @@ unsafe fn leaf_record_from_owned(bits: u64) -> Option<LeafRecord> {
             };
             Some(LeafRecord::BigInt { limbs })
         }
-        // A short string (SHORT_STRING_TAG) is an immediate with no
-        // StringHeader. It publishes as NONLEAF, and every agent reads the
-        // canonical slot, which holds no heap pointer.
-        crate::value::SHORT_STRING_TAG => None,
+        // A short string is an immediate with no StringHeader. It publishes
+        // as NONLEAF, and every agent reads the canonical slot, which holds no
+        // heap pointer.
+        _ if crate::value::is_short_string_bits(bits) => None,
         _ => None,
     }
 }

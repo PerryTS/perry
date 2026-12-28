@@ -406,12 +406,12 @@ pub struct CompileOptions {
     /// reverse-flow metadata: the calling module need not import the producer.
     pub object_literal_method_candidates:
         std::sync::Arc<std::collections::HashMap<String, Vec<ObjectLiteralMethodCandidate>>>,
-    /// Imported enum member lists, keyed by the local name under which
+    /// The members of the imported enums, by the local name under which
     /// the enum is visible in this module.
-    pub imported_enums: Vec<(String, Vec<(String, perry_hir::EnumValue)>)>,
+    pub imported_enums: crate::ImportedEnums,
     /// Type alias map (name → Type) aggregated from all modules. Codegen
     /// uses this to resolve `Named` types in function signatures.
-    pub type_aliases: std::sync::Arc<std::collections::HashMap<String, perry_hir::types::Type>>,
+    pub type_aliases: std::sync::Arc<crate::TypeAliases>,
     /// Imported function parameter counts, keyed by function name.
     pub imported_func_param_counts: std::collections::HashMap<String, usize>,
     /// Issue #608 — imported function names whose source-side signature
@@ -901,6 +901,10 @@ pub struct ImportedClass {
     pub setter_names: Vec<String>,
     /// Parent class name, if any.
     pub parent_name: Option<String>,
+    /// The parent is the bare global of that name (`extends Map` with no
+    /// binding of `Map` in the defining module), never a class an importer
+    /// declares under the same name.
+    pub parent_is_global: bool,
     /// Field names in declaration order (for allocation sizing and field index mapping).
     pub field_names: Vec<String>,
     /// Field types in the same order as `field_names`. Required for
@@ -1215,7 +1219,7 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// class for `this` in that method body (see
     /// `collectors::literal_method_home_classes`), never a receiver proof.
     pub literal_method_home_classes: std::collections::HashMap<u32, String>,
-    pub type_aliases: std::sync::Arc<std::collections::HashMap<String, perry_hir::types::Type>>,
+    pub type_aliases: std::sync::Arc<crate::TypeAliases>,
     pub imported_func_param_counts: std::collections::HashMap<String, usize>,
     /// Issue #678: see `CompileOptions::import_function_origin_names`.
     /// Cloned from the same field so codegen helpers reachable via

@@ -10,7 +10,76 @@
 //! that exercise every shape either implementation distinguishes, rather
 //! than arguing it from the code.
 
-use super::{direct_callee_name, mentions_register, parse_shadow_bind, parse_shadow_set};
+use super::{Body, Name};
+
+/// The operands of the root directive `name(i32 slot, <ty> operand)`.
+fn directive<'a>(line: &'a str, name: &str, ty: &str) -> Option<(usize, &'a str)> {
+    let (slot, operand) = line
+        .trim()
+        .strip_prefix("call void @js_shadow_slot_")?
+        .strip_prefix(name)?
+        .strip_prefix("(i32 ")?
+        .strip_suffix(')')?
+        .split_once(ty)?;
+    Some((slot.parse().ok()?, operand))
+}
+
+fn parse_shadow_bind(line: &str) -> Option<(usize, &str)> {
+    directive(line, "bind", ", ptr ")
+}
+
+fn parse_shadow_set(line: &str) -> Option<(usize, &str)> {
+    directive(line, "set", ", i64 ")
+}
+
+fn direct_callee_name(line: &str) -> Option<&str> {
+    let call = line.trim().split_once("call ")?.1;
+    let target = call[..call.find('(')?].trim();
+    let name = target.split_ascii_whitespace().last()?.strip_prefix('@')?;
+    (!name.is_empty()
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '$')))
+    .then_some(name)
+}
+
+/// Whether `line` mentions SSA register `reg` as a whole token rather than as
+/// a prefix of a longer name (`%r2` must not match `%r21`).
+fn mentions_register(line: &str, reg: &str) -> bool {
+    let mut from = 0;
+    while let Some(idx) = line[from..].find(reg) {
+        let at = from + idx;
+        let after = line[at + reg.len()..].chars().next();
+        if !matches!(after, Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == '.') {
+            return true;
+        }
+        from = at + reg.len();
+    }
+    false
+}
+
+fn lower_roots_for_rs4gc(ir: &str, root_ptrs: &[String]) -> Option<String> {
+    let mut body = Body::parse(ir.to_string());
+    let roots: Vec<Name> = root_ptrs
+        .iter()
+        .map(|root| body.find(root).expect("every root is bound in the text"))
+        .collect();
+    super::lower_roots_for_rs4gc(crate::gc_call_effects::test_effects(), &mut body, &roots)
+        .then(|| body.into_text())
+}
+
+fn retype_landing_pads_for_statepoints(ir: &str) -> String {
+    let mut body = Body::parse(ir.to_string());
+    super::retype_landing_pads_for_statepoints(&mut body);
+    body.into_text()
+}
+
+#[test]
+fn register_match_is_whole_token() {
+    // `%r2` must not be considered used by a mention of `%r21`.
+    assert!(mentions_register("  br label %r2", "%r2"));
+    assert!(!mentions_register("  %x = add i64 %r21, 1", "%r2"));
+}
 
 /// Compute a conservative set of active logical shadow slots before each IR
 /// line. Joins use union ("active on any incoming path"), so a stale local can
@@ -352,11 +421,7 @@ fn linear_lowering_matches_the_per_root_reference_on_generated_functions() {
             &lines_vec,
             &g.root_ptrs,
         );
-        let linear = super::lower_roots_for_rs4gc(
-            crate::gc_call_effects::test_effects(),
-            &lines_vec,
-            &g.root_ptrs,
-        );
+        let linear = lower_roots_for_rs4gc(&g.ir, &g.root_ptrs);
         assert_eq!(
             linear, reference,
             "case {case} (seed {seed:#x}) diverged from the reference lowering:\n{}",
@@ -383,7 +448,7 @@ fn linear_landing_pad_retype_matches_the_rescan_reference() {
         let lines = 1 + rng.below(40);
         let g = generate(&mut rng, roots, lines, false);
         let reference = reference_retype_landing_pads_for_statepoints(&g.ir);
-        let linear = super::retype_landing_pads_for_statepoints(&g.ir);
+        let linear = retype_landing_pads_for_statepoints(&g.ir);
         assert_eq!(
             linear, reference,
             "case {case} (seed {seed:#x}) diverged from the reference retype:\n{}",
@@ -408,14 +473,9 @@ fn linear_landing_pad_retype_matches_the_rescan_reference() {
 fn linear_lowering_handles_a_wide_function_without_per_root_work() {
     let mut rng = Rng(0xABCD_EF01_2345_6789);
     let g = generate(&mut rng, 2_000, 40_000, true);
-    let lines_vec: Vec<&str> = g.ir.lines().collect();
     let started = std::time::Instant::now();
-    let linear = super::lower_roots_for_rs4gc(
-        crate::gc_call_effects::test_effects(),
-        &lines_vec,
-        &g.root_ptrs,
-    );
-    let retyped = super::retype_landing_pads_for_statepoints(&g.ir);
+    let linear = lower_roots_for_rs4gc(&g.ir, &g.root_ptrs);
+    let retyped = retype_landing_pads_for_statepoints(&g.ir);
     let elapsed = started.elapsed();
     assert!(
         linear.is_some(),

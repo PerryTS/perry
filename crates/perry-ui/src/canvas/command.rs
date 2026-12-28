@@ -1,7 +1,7 @@
 //! What a canvas can be told to draw.
 
-use super::font::CanvasFont;
 use super::Color;
+use super::font::CanvasFont;
 
 /// Coordinates grow right and down from the top left corner.
 #[derive(Clone, Debug, PartialEq)]

@@ -15,7 +15,7 @@ CATALOG = json.loads((ROOT / 'scripts/actions_catalog.json').read_text())
 EXPECTED = {
     'test.yml', 'gc.yml', 'compiler-runtime.yml',
     'release-packages.yml', 'release-hono-server.yml', 'release-native.yml',
-    'maintenance.yml',
+    'release-retry.yml', 'maintenance.yml',
 }
 
 

@@ -2,7 +2,7 @@
 //! Finish each [[Get]] and its validation before observing the next option.
 
 use super::{HttpServer, MAX_REQUEST_TIMEOUT_MS};
-use perry_ffi::{alloc_string, JsValue, TransientRootScope, TransientRootedNanbox};
+use perry_ffi::{JsValue, TransientRootScope, TransientRootedNanbox, alloc_string};
 
 unsafe extern "C" {
     pub(super) fn js_reflect_get(target: f64, key: f64, receiver: f64) -> f64;
@@ -264,11 +264,7 @@ pub(super) fn with_options<R>(
     let supplied_headers = options.integer("headersTimeout");
     let headers_timeout = supplied_headers.unwrap_or_else(|| {
         let n = unsafe { js_number_from_value(receiver.get(b"requestTimeout")) };
-        if n.is_nan() {
-            n
-        } else {
-            n.min(60_000.0)
-        }
+        if n.is_nan() { n } else { n.min(60_000.0) }
     });
     receiver.set("headersTimeout", headers_timeout);
     if truthy(unsafe { js_rel_gt(receiver.get(b"requestTimeout"), 0.0) })

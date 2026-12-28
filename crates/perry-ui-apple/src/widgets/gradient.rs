@@ -1,7 +1,7 @@
 //! The gradient behind the content of a widget: a `CAGradientLayer`.
 
 use super::graphics::{CgColor, Color};
-use super::{get_widget, NativeView};
+use super::{NativeView, get_widget};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
@@ -79,7 +79,7 @@ mod host {
     use super::*;
     use crate::widgets::size;
     use objc2::runtime::AnyClass;
-    use objc2::{define_class, ClassType};
+    use objc2::{ClassType, define_class};
 
     define_class!(
         #[unsafe(super(NativeView))]

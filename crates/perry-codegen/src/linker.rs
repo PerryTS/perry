@@ -11,10 +11,10 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 
 #[path = "linker_partial.rs"]
 mod linker_partial;
@@ -24,8 +24,8 @@ mod spooled_units;
 #[cfg(not(target_os = "windows"))]
 use linker_partial::unix_partial_linker;
 use linker_temp::{
-    reap_stale_llvm_scratch_once, FailedScratch, FailureRetention, TempPathGuard,
-    PROCESS_FAILURE_RETENTION,
+    FailedScratch, FailureRetention, PROCESS_FAILURE_RETENTION, TempPathGuard,
+    reap_stale_llvm_scratch_once,
 };
 pub(crate) use spooled_units::compile_spooled_units_to_object;
 
@@ -119,12 +119,15 @@ struct TempFilePolicy {
     debug_symbols: bool,
     /// `-O3` for this input, whatever the size-oriented default is.
     for_speed: bool,
+    /// `-fsanitize=` for this input.
+    sanitizer: Option<crate::native_mode::Sanitizer>,
 }
 
 impl TempFilePolicy {
     fn from_env() -> Self {
         Self {
             for_speed: false,
+            sanitizer: None,
             keep: env::var_os("PERRY_LLVM_KEEP_IR").is_some(),
             debug_symbols: env::var_os("PERRY_DEBUG_SYMBOLS").is_some(),
         }
@@ -390,6 +393,18 @@ fn application_opt_flag_from_env() -> &'static str {
     )
 }
 
+/// Whether this build makes code whose only purpose is run-time speed. A debug
+/// build (`-O0`) does not: a source function is lowered to one body, that body
+/// is called where it is called, and the text passes that only save
+/// instructions stay out. Asked where such code is decided, never where it is
+/// used, so every consumer sees a function without a specialization, which is
+/// what most functions are in every build. Code a call or the runtime needs is
+/// not decided here. The level keys the object and build caches
+/// (`PERRY_LL_OPT_LEVEL`).
+pub(crate) fn builds_for_speed() -> bool {
+    application_opt_flag_from_env() != "-O0"
+}
+
 fn size_function_attrs_for_opt_flag(flag: &str) -> &'static str {
     match flag {
         "-Os" => " optsize",
@@ -407,6 +422,14 @@ pub(crate) fn application_size_function_attrs() -> &'static str {
 }
 
 impl ClangCompilePlan {
+    /// Clang runs the passes of a sanitizer when it is told `-fsanitize=`, and
+    /// the backend inside the compiler when it reads the same argument.
+    fn watch_with(&mut self, sanitizer: crate::native_mode::Sanitizer) {
+        for args in [&mut self.clang_args, &mut self.analysis_clang_args] {
+            args.push(sanitizer.clang_flag());
+        }
+    }
+
     fn optimize_for_speed(&mut self) {
         for args in [&mut self.clang_args, &mut self.analysis_clang_args] {
             for arg in args.iter_mut().filter(|arg| arg.starts_with("-O")) {
@@ -851,8 +874,13 @@ pub fn host_triple() -> String {
 }
 
 /// The object of a native file: optimized for speed, with no garbage-collector
-/// step. `PERRY_LL_OPT_LEVEL` still wins.
-pub fn compile_native_mode_object(ll_text: String, target_triple: Option<&str>) -> Result<Vec<u8>> {
+/// step. `PERRY_LL_OPT_LEVEL` still wins. With a sanitizer, its passes run on
+/// the functions whose attribute asks for them.
+pub fn compile_native_mode_object(
+    ll_text: String,
+    target_triple: Option<&str>,
+    sanitizer: Option<crate::native_mode::Sanitizer>,
+) -> Result<Vec<u8>> {
     let tmp_dir = env::temp_dir();
     reap_stale_llvm_scratch_once(&tmp_dir);
     compile_input_to_object_in_with_retention(
@@ -861,11 +889,34 @@ pub fn compile_native_mode_object(ll_text: String, target_triple: Option<&str>) 
         target_triple,
         TempFilePolicy {
             for_speed: env::var_os("PERRY_LL_OPT_LEVEL").is_none(),
+            sanitizer,
             ..TempFilePolicy::from_env()
         },
         false,
         &PROCESS_FAILURE_RETENTION,
     )
+}
+
+/// Whether the processor that native files are compiled for has the CRC-32C
+/// instruction: the one `--march` names, else the baseline of the target.
+#[cfg(feature = "llvm-inprocess")]
+pub fn has_crc32c(target_triple: Option<&str>) -> Result<bool> {
+    let (effective_target, args) = native_plan_args(target_triple, false);
+    crate::inprocess::has_crc32c(&effective_target, &args)
+}
+
+#[cfg(not(feature = "llvm-inprocess"))]
+pub fn has_crc32c(_target_triple: Option<&str>) -> Result<bool> {
+    Ok(false)
+}
+
+#[cfg(all(test, feature = "llvm-inprocess"))]
+pub(crate) fn cpu_has_crc32c(triple: &str, cpu: &str) -> Result<bool> {
+    let args = match cpu {
+        "" => vec![],
+        cpu => vec![format!("-mcpu={cpu}")],
+    };
+    crate::inprocess::has_crc32c(triple, &args)
 }
 
 /// `compile_ll_to_object` with the temp root and the file-lifetime policy as
@@ -1056,6 +1107,9 @@ fn compile_ll_inprocess_in(
     );
     if policy.for_speed {
         plan.optimize_for_speed();
+    }
+    if let Some(sanitizer) = policy.sanitizer {
+        plan.watch_with(sanitizer);
     }
     // #7131 parity: the module identifier is the content-addressed basename,
     // the only name that can reach the object bytes.
@@ -1340,6 +1394,9 @@ fn compile_input_to_object_in_with_retention(
     );
     if policy.for_speed {
         plan.optimize_for_speed();
+    }
+    if let Some(sanitizer) = policy.sanitizer {
+        plan.watch_with(sanitizer);
     }
 
     // Pre-flight probe: capture clang's default Target: line once per process,

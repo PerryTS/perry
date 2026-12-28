@@ -27,7 +27,10 @@ fn live(c: &Census, name: &str) -> bool {
 
 #[test]
 fn dead_functions_and_unused_exports_are_not_roots() {
-    let m = lower("export function unusedExport() { dead(); } function dead() {} function alive() {} alive();", "entry.ts");
+    let m = lower(
+        "export function unusedExport() { dead(); } function dead() {} function alive() {} alive();",
+        "entry.ts",
+    );
     let c = run(&[("entry.ts", &m)]);
     assert!(live(&c, "alive"));
     assert!(!live(&c, "dead"));
@@ -47,7 +50,10 @@ fn dead_classes_do_not_seed_their_methods() {
 
 #[test]
 fn callback_array_and_transitive_object_field_values_activate_bodies() {
-    let m = lower("function callback() { leaf(); } function leaf() {} function dead() {} const a = [{ cb: callback }]; a[0].cb();", "entry.ts");
+    let m = lower(
+        "function callback() { leaf(); } function leaf() {} function dead() {} const a = [{ cb: callback }]; a[0].cb();",
+        "entry.ts",
+    );
     let c = run(&[("entry.ts", &m)]);
     assert!(live(&c, "callback"));
     assert!(live(&c, "leaf"));
@@ -106,7 +112,10 @@ fn worker_entry_and_its_callback_are_roots_only_when_launched() {
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn direct_eval_keeps_enclosing_bindings_without_acquiring_other_private_scopes() {
-    let m = lower("function viaEval() {} function hiddenOuter() { function hiddenInner() {} return 1; } eval(process.argv[2]);", "entry.ts");
+    let m = lower(
+        "function viaEval() {} function hiddenOuter() { function hiddenInner() {} return 1; } eval(process.argv[2]);",
+        "entry.ts",
+    );
     let c = run(&[("entry.ts", &m)]);
     assert!(live(&c, "viaEval"));
     // hiddenOuter is visible to module eval; its own scope is private until it
@@ -128,7 +137,10 @@ fn function_constructor_does_not_acquire_module_private_declarations() {
 
 #[test]
 fn class_effects_and_reflection_keep_observable_members() {
-    let m = lower("class Effect { static x = console.log('effect'); method() {} } class Observed { method() {} } console.log(new Observed().method.name);", "entry.ts");
+    let m = lower(
+        "class Effect { static x = console.log('effect'); method() {} } class Observed { method() {} } console.log(new Observed().method.name);",
+        "entry.ts",
+    );
     let c = run(&[("entry.ts", &m)]);
     let effect = c
         .nodes
@@ -136,11 +148,12 @@ fn class_effects_and_reflection_keep_observable_members() {
         .position(|n| n.label == "class:Effect")
         .unwrap();
     assert!(c.verdicts[effect].reachable);
-    assert!(c
-        .nodes
-        .iter()
-        .enumerate()
-        .any(|(n, node)| node.label == "method" && c.verdicts[n].reachable));
+    assert!(
+        c.nodes
+            .iter()
+            .enumerate()
+            .any(|(n, node)| node.label == "method" && c.verdicts[n].reachable)
+    );
 }
 
 #[test]
@@ -162,11 +175,12 @@ fn contract_rejects_a_generated_reference_to_a_dead_function() {
         references: vec![symbol],
         precise_references: vec![],
     });
-    assert!(c
-        .check()
-        .unwrap_err()
-        .to_string()
-        .contains("root contract violated"));
+    assert!(
+        c.check()
+            .unwrap_err()
+            .to_string()
+            .contains("root contract violated")
+    );
 }
 
 #[test]
@@ -213,7 +227,10 @@ fn named_import_retains_only_the_observed_export_and_static_evaluation() {
 
 #[test]
 fn interpreter_can_receive_a_late_store_without_a_private_scope_kill() {
-    let m = lower("function lateCallback() {} function unreachableOuter() { function hidden() {} } const o: any = {}; (globalThis as any).published = o; o.cb = lateCallback; Function(process.argv[2])();", "entry.ts");
+    let m = lower(
+        "function lateCallback() {} function unreachableOuter() { function hidden() {} } const o: any = {}; (globalThis as any).published = o; o.cb = lateCallback; Function(process.argv[2])();",
+        "entry.ts",
+    );
     let c = run(&[("entry.ts", &m)]);
     assert!(live(&c, "lateCallback"));
     assert!(!live(&c, "unreachableOuter"));
@@ -266,11 +283,12 @@ fn actual_generated_body_capture_rejects_missing_semantic_root() {
     b.call(crate::types::DOUBLE, &symbol, &[]);
     b.ret(crate::types::I32, "0");
     c.capture("entry.ts", &mut llmod).unwrap();
-    assert!(c
-        .check()
-        .unwrap_err()
-        .to_string()
-        .contains("root contract violated"));
+    assert!(
+        c.check()
+            .unwrap_err()
+            .to_string()
+            .contains("root contract violated")
+    );
 }
 
 #[test]
@@ -320,7 +338,10 @@ fn dynamic_namespace_includes_star_bindings_and_deferred_evaluation() {
 
 #[test]
 fn duplicate_source_ids_union_lowered_bodies_and_symbols() {
-    let mut m=lower("function one() { helperOne(); } function two() { helperTwo(); } function helperOne() {} function helperTwo() {} one();", "entry.ts");
+    let mut m = lower(
+        "function one() { helperOne(); } function two() { helperTwo(); } function helperOne() {} function helperTwo() {} one();",
+        "entry.ts",
+    );
     let id = m.functions.iter().find(|f| f.name == "one").unwrap().id;
     m.functions.iter_mut().find(|f| f.name == "two").unwrap().id = id;
     let c = run(&[("entry.ts", &m)]);
@@ -352,11 +373,12 @@ fn global_alias_reference_cannot_hide_a_missing_root() {
     b.call_void("consume_callback", &[(crate::types::PTR, "@alias")]);
     b.ret(crate::types::I32, "0");
     c.capture("entry.ts", &ll).unwrap();
-    assert!(c
-        .check()
-        .unwrap_err()
-        .to_string()
-        .contains("root contract violated"));
+    assert!(
+        c.check()
+            .unwrap_err()
+            .to_string()
+            .contains("root contract violated")
+    );
 }
 
 #[test]
@@ -427,9 +449,11 @@ fn namespace_address_registration_is_not_observation_but_load_is() {
         "store i64 0, ptr %p",
     ]
     .map(String::from);
-    assert!(!executable_references(&lines)
-        .iter()
-        .any(|s| s.starts_with("__perry_namespace_observed_")));
+    assert!(
+        !executable_references(&lines)
+            .iter()
+            .any(|s| s.starts_with("__perry_namespace_observed_"))
+    );
     let mut lines = lines.to_vec();
     lines.push("%v = load double, ptr %p".into());
     assert!(executable_references(&lines).contains(&"__perry_namespace_observed_lib_ts".into()));
@@ -450,11 +474,12 @@ fn independent_namespace_load_exposes_a_missing_namespace_root() {
     b.emit_raw("%observed = load double, ptr @__perry_ns_lib_ts");
     b.ret(crate::types::I32, "0");
     c.capture("entry.ts", &ll).unwrap();
-    assert!(c
-        .check()
-        .unwrap_err()
-        .to_string()
-        .contains("root contract violated"));
+    assert!(
+        c.check()
+            .unwrap_err()
+            .to_string()
+            .contains("root contract violated")
+    );
 }
 
 #[test]
@@ -509,11 +534,14 @@ fn actual_tiny_entry_image_preserves_the_generated_reference_contract() {
         .symbol
         .as_ref()
         .unwrap();
-    let ir=format!("declare double @{symbol}()\ndefine i32 @main() {{\n %r = call double @{symbol}()\n ret i32 0\n}}\n");
+    let ir = format!(
+        "declare double @{symbol}()\ndefine i32 @main() {{\n %r = call double @{symbol}()\n ret i32 0\n}}\n"
+    );
     c.capture_tiny_ir(&ir).unwrap();
-    assert!(c
-        .check()
-        .unwrap_err()
-        .to_string()
-        .contains("root contract violated"));
+    assert!(
+        c.check()
+            .unwrap_err()
+            .to_string()
+            .contains("root contract violated")
+    );
 }

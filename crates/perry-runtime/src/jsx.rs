@@ -23,7 +23,7 @@
 //! `lower_call.rs` passes both args as `double` (NaN-boxed), so both adapters
 //! are `(f64, f64) -> f64`.
 
-use crate::closure::{js_closure_call1, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_call1};
 use crate::object::ObjectHeader;
 use crate::value::{JSValue, TAG_UNDEFINED};
 

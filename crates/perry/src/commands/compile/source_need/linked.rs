@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use object::{Object, ObjectSection};
 use perry_codegen::codegen::source_need::StoredModule;
 
@@ -113,12 +113,14 @@ mod tests {
             )
             .unwrap();
             let obj = format!("{name}.o");
-            assert!(Command::new("cc")
-                .current_dir(tmp.path())
-                .args(["-O0", "-c", "input.c", "-o", &obj])
-                .status()
-                .unwrap()
-                .success());
+            assert!(
+                Command::new("cc")
+                    .current_dir(tmp.path())
+                    .args(["-O0", "-c", "input.c", "-o", &obj])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
             let bytes = section(&fs::read(tmp.path().join(obj)).unwrap()).unwrap();
             assert_eq!(bytes.len(), 5);
             stored.insert(
@@ -131,12 +133,14 @@ mod tests {
             );
             inputs.push((name.to_string(), bytes));
         }
-        assert!(Command::new("cc")
-            .current_dir(tmp.path())
-            .args(["dead.o", "live.o", "-Wl,--gc-sections", "-o", "out"])
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            Command::new("cc")
+                .current_dir(tmp.path())
+                .args(["dead.o", "live.o", "-Wl,--gc-sections", "-o", "out"])
+                .status()
+                .unwrap()
+                .success()
+        );
         let linked = section(&fs::read(tmp.path().join("out")).unwrap()).unwrap();
         assert_eq!(linked, b"kept\0");
         reconcile(&mut stored, &inputs, &linked).unwrap();

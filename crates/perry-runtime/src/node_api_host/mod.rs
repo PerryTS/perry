@@ -31,7 +31,7 @@ mod tsfn;
 mod values;
 
 use std::cell::RefCell;
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{CString, c_char, c_void};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use async_work::*;
@@ -644,11 +644,10 @@ pub fn scan_node_api_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) 
 
 /// The heap address a weak reference's target occupies, if it has one.
 fn weak_target_addr(bits: u64) -> Option<usize> {
-    use crate::value::{BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
-    if !matches!(bits & TAG_MASK, POINTER_TAG | STRING_TAG | BIGINT_TAG) {
+    if !crate::value::is_heap_ref_bits(bits) {
         return None;
     }
-    let addr = (bits & POINTER_MASK) as usize;
+    let addr = crate::value::heap_ref_addr(bits);
     (addr != 0 && !crate::value::addr_class::is_handle_band(addr)).then_some(addr)
 }
 

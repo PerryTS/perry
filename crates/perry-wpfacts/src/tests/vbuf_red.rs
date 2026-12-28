@@ -10,7 +10,7 @@
 //! `source`: Load/iterate, which have Proxy models). DataView(proxy) and %TypedArray%.prototype
 //! methods on a Proxy receiver throw TypeError (RequireInternalSlot / ValidateTypedArray): no
 //! buffer. Expected RED on base be688fccda: vbuf_proxy_*; GREEN: vbuf_plain_control.
-use crate::{compute, FactsConfig};
+use crate::{FactsConfig, compute};
 
 fn first_block(src: &str) -> String {
     let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
@@ -85,6 +85,8 @@ console.log(ta.length, ta.buffer.byteLength);\n",
 /// Control (green on base): no Proxy.
 #[test]
 fn vbuf_plain_control() {
-    let src = format!("{ALLOC}const vals: any[] = [[1, 2, 3], {{ length: 2 }}];\nconst v = vals[process.argv.length > 9 ? 1 : 0];\nconsole.log(setT1Array(v));\n");
+    let src = format!(
+        "{ALLOC}const vals: any[] = [[1, 2, 3], {{ length: 2 }}];\nconst v = vals[process.argv.length > 9 ? 1 : 0];\nconsole.log(setT1Array(v));\n"
+    );
     assert_no_stop(&src);
 }

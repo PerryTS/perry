@@ -84,6 +84,34 @@ pub fn copied_frames_named(target: Option<&str>) -> bool {
 
 /// Admit the closed targets whose lowered body fits the budget.
 pub(crate) fn apply(llmod: &mut LlModule) {
+    if crate::linker::builds_for_speed() {
+        admit(llmod);
+    } else {
+        keep_calls(llmod);
+    }
+}
+
+/// A build that is not for speed copies no body into its callers, so whether a
+/// body is frame-silent is not asked: each keeps its physical frame.
+fn keep_calls(llmod: &mut LlModule) {
+    for i in 0..llmod.function_count() {
+        let Some(f) = llmod.function_mut(i) else {
+            continue;
+        };
+        f.closed_callees = Vec::new();
+        if f.frame_gated_preinline || f.guarded_preinline {
+            f.pre_statepoint_inline = false;
+            f.guarded_preinline = false;
+        }
+        if f.frame_gated_inline {
+            f.force_inline = false;
+            f.inline_hint = false;
+            f.no_inline = true;
+        }
+    }
+}
+
+fn admit(llmod: &mut LlModule) {
     let mut closed: BTreeSet<String> = BTreeSet::new();
     for i in 0..llmod.function_count() {
         if let Some(f) = llmod.function_mut(i) {
@@ -217,6 +245,26 @@ mod tests {
         apply(&mut m);
         assert!(inlined(&m, "silent_clone"));
         assert!(!inlined(&m, "reentering_clone"), "its frame is observable");
+    }
+
+    #[test]
+    fn a_build_that_is_not_for_speed_keeps_every_body_a_call() {
+        let mut m = module_with(&[("fits", true)]);
+        note_closed_call(caller(&mut m), "fits", 1);
+        gated(&mut m, "silent_clone", None);
+        let f = m.define_function("counted", DOUBLE, vec![(DOUBLE, "%x".into())]);
+        f.frame_gated_inline = true;
+        f.inline_hint = true;
+        f.create_block("entry").ret(DOUBLE, "%x");
+        // An operation helper has no body of the program's to keep.
+        let f = m.define_function("operation", DOUBLE, vec![(DOUBLE, "%x".into())]);
+        f.pre_statepoint_inline = true;
+        f.create_block("entry").ret(DOUBLE, "%x");
+        keep_calls(&mut m);
+        assert!(!inlined(&m, "fits"));
+        assert!(!inlined(&m, "silent_clone"));
+        assert!(m.function_named("counted").unwrap().no_inline);
+        assert!(inlined(&m, "operation"));
     }
 
     #[test]

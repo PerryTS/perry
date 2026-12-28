@@ -229,104 +229,6 @@
         return Ok(result);
     }
 
-    if module == "array" && method == "push_spread" {
-        // Refs #488 drizzle-sqlite: `arr.push(...src)` shape. Pre-fix
-        // this had no codegen arm — the catch-all at the end of this
-        // function silently lowered receiver + args for side effects and
-        // returned `0.0`. drizzle's `mergeQueries` does
-        // `result.params.push(...query.params)` so SQL queries went out
-        // with empty params and INSERT silently inserted nothing.
-        //
-        // The HIR shape from `expr_call.rs:4810` packs the spread arg as
-        // `args[0]` (the inner spread expression), so we expect exactly
-        // one arg with the source array.
-        if args.len() != 1 {
-            bail!(
-                "array.push_spread expects exactly 1 arg, got {}",
-                args.len()
-            );
-        }
-        // #11789 sweep: the source is lowered first and held across the
-        // receiver's lowering (a property read, which can run an accessor).
-        let (src_box, recv_vals, push_group) =
-            super::lower_operands_rooted(ctx, &args[0], std::slice::from_ref(recv))?;
-        let arr_box = recv_vals[0].clone();
-        let blk = ctx.block();
-        let arr_handle = unbox_to_i64(blk, &arr_box);
-        let orig_handle = arr_handle.clone();
-        let src_handle = unbox_to_i64(blk, &src_box);
-        let blk = ctx.block();
-        let new_handle = blk.call(
-            I64,
-            "js_array_push_spread_f64",
-            &[(I64, &arr_handle), (I64, &src_handle)],
-        );
-        let blk = ctx.block();
-        let new_box = nanbox_pointer_inline(blk, &new_handle);
-        push_group.release(ctx);
-        // #11789 sweep: the length is read BEFORE the write-back, which can
-        // re-lower the receiver's object expression (a property read) with
-        // `new_handle` held in a register.
-        let len_i32 = crate::expr::array_length::emit_array_length_i32(ctx, &new_handle);
-        // Same write-back-only-if-realloc'd pattern as push_single.
-        let needs_writeback = matches!(recv, Expr::LocalGet(_) | Expr::PropertyGet { .. });
-        if needs_writeback {
-            let blk = ctx.block();
-            let changed = blk.icmp_ne(I64, &new_handle, &orig_handle);
-            let wb_idx = ctx.new_block("arr.push_spread.wb");
-            let merge_idx = ctx.new_block("arr.push_spread.merge");
-            let wb_label = ctx.block_label(wb_idx);
-            let merge_label = ctx.block_label(merge_idx);
-            ctx.block().cond_br(&changed, &wb_label, &merge_label);
-
-            ctx.current_block = wb_idx;
-            match recv {
-                Expr::LocalGet(id) => {
-                    if crate::scope_env::access::write_back_boxed_local(ctx, *id, &new_box)? {
-                    } else if let Some(slot) = ctx.locals.get(id).cloned() {
-                        ctx.block().store(DOUBLE, &new_box, &slot);
-                    } else if let Some(global_name) = ctx.module_globals.get(id).cloned() {
-                        let g_ref = format!("@{}", global_name);
-                        emit_root_nanbox_store_on_block(ctx.block(), &new_box, &g_ref);
-                    }
-                }
-                Expr::PropertyGet {
-                    object: obj_expr,
-                    property, .. } => {
-                    // The pushed array is held across the object expression.
-                    let mut wb_group = crate::rooting::open_rooted_group(1);
-                    let wb_root = wb_group.adopt_emitted(
-                        ctx,
-                        crate::rooting::Repr::Boxed,
-                        &new_box,
-                        crate::rooting::operand_may_collect(ctx, obj_expr),
-                    );
-                    let obj_box = lower_expr(ctx, obj_expr)?;
-                    let new_box = wb_group.reread_emitted(ctx, wb_root);
-                    let key_idx = ctx.strings.intern(property);
-                    let key_handle_global =
-                        format!("@{}", ctx.strings.entry(key_idx).handle_global);
-                    let blk = ctx.block();
-                    let obj_bits = blk.bitcast_double_to_i64(&obj_box);
-                    let obj_handle = blk.and(I64, &obj_bits, POINTER_MASK_I64);
-                    let key_box = blk.load(DOUBLE, &key_handle_global);
-                    let key_bits = blk.bitcast_double_to_i64(&key_box);
-                    let key_raw = blk.and(I64, &key_bits, POINTER_MASK_I64);
-                    blk.call_void(
-                        "js_object_set_field_by_name",
-                        &[(I64, &obj_handle), (I64, &key_raw), (DOUBLE, &new_box)],
-                    );
-                    wb_group.release(ctx);
-                }
-                _ => unreachable!(),
-            }
-            ctx.block().br(&merge_label);
-
-            ctx.current_block = merge_idx;
-        }
-        return Ok(ctx.block().uitofp(I32, &len_i32, DOUBLE));
-    }
-
     if module == "array" && (method == "push_single" || method == "push") {
         // Lower every argument first so closures and string literals get
         // collected, then lower the receiver once. js_array_push_f64 may
@@ -470,7 +372,9 @@
         // wb / merge basic blocks so the write-back path is cold.
         // Match arms decide the writeback shape:
         //   1. recv = LocalGet(id)  → store back to the local's slot
-        //   2. recv = PropertyGet { obj, prop } → set obj.prop = new_box
+        //   2. recv = PropertyGet { obj, prop } → `field_head`: an argument
+        //      may have assigned the field or its object, so the head goes
+        //      back only to a field that still holds this array
         //   3. anything else → no writeback (array may dangle on realloc,
         //      but we don't crash at codegen — same trade-off as before).
         let needs_writeback = matches!(recv, Expr::LocalGet(_) | Expr::PropertyGet { .. });
@@ -497,30 +401,7 @@
                 Expr::PropertyGet {
                     object: obj_expr,
                     property, .. } => {
-                    // The pushed array is held across the object expression.
-                    let mut wb_group = crate::rooting::open_rooted_group(1);
-                    let wb_root = wb_group.adopt_emitted(
-                        ctx,
-                        crate::rooting::Repr::Boxed,
-                        &new_box,
-                        crate::rooting::operand_may_collect(ctx, obj_expr),
-                    );
-                    let obj_box = lower_expr(ctx, obj_expr)?;
-                    let new_box = wb_group.reread_emitted(ctx, wb_root);
-                    let key_idx = ctx.strings.intern(property);
-                    let key_handle_global =
-                        format!("@{}", ctx.strings.entry(key_idx).handle_global);
-                    let blk = ctx.block();
-                    let obj_bits = blk.bitcast_double_to_i64(&obj_box);
-                    let obj_handle = blk.and(I64, &obj_bits, POINTER_MASK_I64);
-                    let key_box = blk.load(DOUBLE, &key_handle_global);
-                    let key_bits = blk.bitcast_double_to_i64(&key_box);
-                    let key_raw = blk.and(I64, &key_bits, POINTER_MASK_I64);
-                    blk.call_void(
-                        "js_object_set_field_by_name",
-                        &[(I64, &obj_handle), (I64, &key_raw), (DOUBLE, &new_box)],
-                    );
-                    wb_group.release(ctx);
+                    field_head::write_field_head(ctx, obj_expr, property, &new_box)?;
                 }
                 _ => unreachable!(),
             }
@@ -587,12 +468,14 @@
     let bytes_global = format!("@{}", entry.bytes_global);
     let name_len = entry.byte_len.to_string();
     // `undefined` and `null` threw before the arguments (`expr/member_base.rs`).
-    // The entry also answers a call without arguments as a member read, which
-    // an Agent's member never is (`is_native_dispatch_member`).
-    let entry_point = if class_name == Some("Agent") {
-        "js_native_call_method"
-    } else {
+    // The nullsafe entry answers a call without arguments as a member read, so
+    // only a member whose read the HIR lowers to this node takes it.
+    let may_be_read =
+        perry_hir::lower::is_native_dispatch_member(module, class_name.unwrap_or(""), method);
+    let entry_point = if may_be_read {
         "js_native_call_method_nullsafe"
+    } else {
+        "js_native_call_method"
     };
     let result = ctx.block().call(
         DOUBLE,

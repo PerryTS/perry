@@ -35,7 +35,7 @@ impl Callback {
     }
 
     fn value(&self) -> f64 {
-        HELD.with_borrow(|(_, held)| held.get(&self.0 .0).copied())
+        HELD.with_borrow(|(_, held)| held.get(&self.0.0).copied())
             .unwrap_or_default()
     }
 

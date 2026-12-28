@@ -2,9 +2,9 @@
 //! Public and private state uses the ordinary property shape and GC barriers.
 
 use crate::{
-    js_array_alloc, js_array_get, js_array_length, js_array_push_f64, js_nanbox_pointer,
-    js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name,
-    js_string_from_bytes, ArrayHeader, JSValue, ObjectHeader, StringHeader,
+    ArrayHeader, JSValue, ObjectHeader, StringHeader, js_array_alloc, js_array_get,
+    js_array_length, js_array_push_f64, js_nanbox_pointer, js_object_alloc, js_object_get_field,
+    js_object_get_field_by_name_f64, js_object_set_field_by_name, js_string_from_bytes,
 };
 #[cfg(test)]
 mod birth_tests;
@@ -12,6 +12,8 @@ mod birth_tests;
 mod broadcast_channel_tests;
 pub(crate) mod close_event;
 pub(crate) mod error_event;
+#[cfg(test)]
+mod listener_tests;
 pub(crate) mod message_event;
 #[cfg(test)]
 mod message_event_tests;
@@ -602,6 +604,17 @@ unsafe fn event_array(
     Some(arr)
 }
 
+#[cfg(test)]
+per_test_global! {
+    static RECORDS_EXAMINED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+}
+#[cfg(test)]
+per_test_global! {
+    static NAMED_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+}
+#[cfg(test)]
+use std::sync::atomic::Ordering::Relaxed;
+
 fn listener_record_object(record: f64) -> Option<*mut ObjectHeader> {
     let value = JSValue::from_bits(record.to_bits());
     if !value.is_pointer() {
@@ -615,6 +628,8 @@ fn listener_record_object(record: f64) -> Option<*mut ObjectHeader> {
 }
 
 fn listener_record_callback(record: f64) -> f64 {
+    #[cfg(test)]
+    NAMED_READS.fetch_add(1, Relaxed);
     let Some(record_ptr) = listener_record_object(record) else {
         return record;
     };
@@ -624,16 +639,6 @@ fn listener_record_callback(record: f64) -> f64 {
     } else {
         callback
     }
-}
-
-fn listener_record_capture(record: f64) -> bool {
-    let Some(record_ptr) = listener_record_object(record) else {
-        return false;
-    };
-    crate::value::js_is_truthy(js_object_get_field_by_name_f64(
-        record_ptr,
-        key(b"_capture"),
-    )) != 0
 }
 
 fn listener_record_once(record: f64) -> bool {
@@ -652,12 +657,20 @@ fn listener_record_node(record: f64) -> bool {
     crate::value::js_is_truthy(js_object_get_field_by_name_f64(record_ptr, key(b"_node"))) != 0
 }
 
+/// Read by slot: `make_listener_record` alone builds these private records,
+/// `_callback` then `_capture`. A removed record's callback is `undefined`.
 fn listener_record_matches(record: f64, listener: f64, capture: bool) -> bool {
-    listener_record_callback(record).to_bits() == listener.to_bits()
-        && listener_record_capture(record) == capture
+    #[cfg(test)]
+    RECORDS_EXAMINED.fetch_add(1, Relaxed);
+    value_as_ptr::<ObjectHeader>(record).is_some_and(|record| {
+        js_object_get_field(record, 0).bits() == listener.to_bits()
+            && js_object_get_field(record, 1).bits() == JSValue::bool(capture).bits()
+    })
 }
 
 fn listener_record_removed(record: f64) -> bool {
+    #[cfg(test)]
+    NAMED_READS.fetch_add(1, Relaxed);
     listener_record_object(record).is_some_and(|ptr| {
         crate::value::js_is_truthy(js_object_get_field_by_name_f64(ptr, key(b"_removed"))) != 0
     })
@@ -837,11 +850,7 @@ pub unsafe extern "C" fn js_event_target_add_event_listener_with_options(
                         bool_value(capture),
                     );
                     signal.with_mut_ptr(|signal| {
-                        crate::url::js_abort_signal_add_listener(
-                            signal,
-                            string_value(b"abort"),
-                            boxed_ptr(abort_listener),
-                        )
+                        add_fresh_abort_listener(signal, boxed_ptr(abort_listener))
                     });
                 }
             })
@@ -866,14 +875,50 @@ unsafe fn push_listener_record(
     let Some(arr) = event_array(bag, event_name_ptr, true) else {
         return false;
     };
-    let len = js_array_length(arr);
-    for i in 0..len {
+    for i in 0..js_array_length(arr) {
         let current = f64::from_bits(js_array_get(arr, i).bits());
-        if !listener_record_removed(current) && listener_record_matches(current, listener, capture)
-        {
+        if listener_record_matches(current, listener, capture) {
             return false;
         }
     }
+    append_listener_record(
+        target,
+        bag,
+        arr,
+        event_name_ptr,
+        listener,
+        capture,
+        once,
+        node,
+    );
+    true
+}
+
+/// [`push_listener_record`] for an `abort` listener the runtime has just
+/// allocated: it cannot duplicate a record, so the list is not scanned.
+unsafe fn add_fresh_abort_listener(signal: *mut ObjectHeader, listener: f64) {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let name = key(b"abort");
+    let Some(bag) = listeners_bag(signal) else {
+        return;
+    };
+    let Some(arr) = event_array(bag, name, true) else {
+        return;
+    };
+    append_listener_record(signal, bag, arr, name, listener, false, false, false);
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe fn append_listener_record(
+    target: *mut ObjectHeader,
+    bag: *mut ObjectHeader,
+    arr: *mut ArrayHeader,
+    event_name_ptr: *const StringHeader,
+    listener: f64,
+    capture: bool,
+    once: bool,
+    node: bool,
+) {
     let updated = js_array_push_f64(arr, make_listener_record(listener, capture, once, node));
     if updated != arr {
         crate::map::js_map_set(
@@ -883,7 +928,6 @@ unsafe fn push_listener_record(
         );
     }
     notify_message_listeners(target, event_name_ptr);
-    true
 }
 
 /// `NodeEventTarget.prototype.on/once(type, listener)`: a node-style record in
@@ -1318,11 +1362,7 @@ unsafe fn dispatch_records(
 /// Runtime predicate used by the Node `events` module helpers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_event_target_is_event_target(target: *const ObjectHeader) -> i32 {
-    if is_event_target(target) {
-        1
-    } else {
-        0
-    }
+    if is_event_target(target) { 1 } else { 0 }
 }
 
 /// `events.getEventListeners(target, type)` for EventTarget receivers.

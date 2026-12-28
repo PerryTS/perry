@@ -1,13 +1,19 @@
 //! LLVM IR for native files: machine types only, and no call of the runtime.
 
 use perry_hir::native_mode::ir::{
-    Access, BinaryOp, Callee, Cast, Compare, FieldId, Function, Global, Intrinsic, JumpId, Machine,
-    NativeModule, Scalar, Stmt, Value,
+    Access, Atomic, BinaryOp, Callee, Cast, Compare, FieldId, Function, Global, Intrinsic, JumpId,
+    Machine, NativeModule, Scalar, Stmt, Value,
 };
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
+#[path = "native_mode/checksum.rs"]
+mod checksum;
 #[path = "native_mode/debug.rs"]
 mod debug;
+#[path = "native_mode/external.rs"]
+mod external;
+mod join;
 
 fn ty(machine: Machine) -> &'static str {
     match machine {
@@ -103,8 +109,97 @@ pub fn symbol(prefix: &str, function: &str) -> String {
 /// Module metadata that tells the back end this is native code.
 pub(crate) const MARKER: &str = "perry.native_mode";
 
+/// What `--native-sanitize` has LLVM watch in native code while it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sanitizer {
+    /// ThreadSanitizer: two threads on the same memory with nothing that
+    /// orders them.
+    Thread,
+    /// AddressSanitizer: memory that was freed or never belonged to the
+    /// program.
+    Address,
+}
+
+impl Sanitizer {
+    pub const ALL: [Sanitizer; 2] = [Sanitizer::Thread, Sanitizer::Address];
+
+    /// The name on the command line, which is clang's name too.
+    pub fn name(self) -> &'static str {
+        match self {
+            Sanitizer::Thread => "thread",
+            Sanitizer::Address => "address",
+        }
+    }
+
+    /// What clang is told, to compile and to link.
+    pub fn clang_flag(self) -> String {
+        format!("-fsanitize={}", self.name())
+    }
+
+    pub(crate) fn of_clang_flag(flag: &str) -> Option<Sanitizer> {
+        Sanitizer::ALL
+            .into_iter()
+            .find(|sanitizer| sanitizer.clang_flag() == flag)
+    }
+
+    /// Whether watched code may need this name from outside: a function of
+    /// the library of the sanitizer, the bounds of the list of globals the
+    /// linker makes for AddressSanitizer in an ELF file, or what takes that
+    /// list away again at the end of a Mach-O program.
+    pub fn provides(self, name: &str) -> bool {
+        match self {
+            Sanitizer::Thread => name.starts_with("__tsan_"),
+            Sanitizer::Address => {
+                name.starts_with("__asan_")
+                    || [
+                        "__start_asan_globals",
+                        "__stop_asan_globals",
+                        "__cxa_atexit",
+                        "__dso_handle",
+                    ]
+                    .contains(&name)
+            }
+        }
+    }
+
+    /// The attribute of a function LLVM is to watch: the passes leave every
+    /// other function as it is.
+    fn attribute(self) -> &'static str {
+        match self {
+            Sanitizer::Thread => " sanitize_thread",
+            Sanitizer::Address => " sanitize_address",
+        }
+    }
+
+    /// The passes clang runs for it, after the optimizer as clang does.
+    pub(crate) fn passes(self) -> &'static str {
+        match self {
+            Sanitizer::Thread => "tsan-module,function(tsan)",
+            Sanitizer::Address => "asan",
+        }
+    }
+}
+
+/// Whether the lowest byte of a number comes first in memory. Perry has no
+/// target with the other order; one that is added is left alone.
+fn is_little_endian(triple: &str) -> bool {
+    let of = ["x86_64", "i686", "aarch64", "arm64", "armv7", "wasm32"];
+    of.iter().any(|name| triple.starts_with(name)) && !triple.starts_with("aarch64_be")
+}
+
 /// The IR of the native files of a program.
 pub fn emit(module: &NativeModule, triple: &str) -> String {
+    emit_for(module, triple, None, false)
+}
+
+/// [`emit`], with every function the IR defines watched by `sanitizer`, for a
+/// processor that has the CRC-32C instruction or has none.
+pub fn emit_for(
+    module: &NativeModule,
+    triple: &str,
+    sanitizer: Option<Sanitizer>,
+    has_crc32c: bool,
+) -> String {
     let mut out = format!("target triple = \"{triple}\"\n\n");
     for (index, global) in module.globals.iter().enumerate() {
         let _ = writeln!(
@@ -120,15 +215,18 @@ pub fn emit(module: &NativeModule, triple: &str) -> String {
     let mut to_int32 = false;
     let mut has_arenas = false;
     let mut hides_zero = false;
+    let mut threads = BTreeSet::new();
     for function in &module.functions {
         let mut emitter = Emitter {
             module,
             c_convention: Convention::of_c(triple),
             convention: Convention::Native,
             has_jsconv,
+            joins_bytes: sanitizer.is_none() && is_little_endian(triple),
             to_int32: false,
             hides_zero: false,
             has_arenas: false,
+            threads: BTreeSet::new(),
             out: String::new(),
             next: 0,
             block: "entry".to_string(),
@@ -138,7 +236,11 @@ pub fn emit(module: &NativeModule, triple: &str) -> String {
         to_int32 |= emitter.to_int32;
         hides_zero |= emitter.hides_zero;
         has_arenas |= emitter.has_arenas;
+        threads.append(&mut emitter.threads);
         out.push_str(&emitter.out);
+    }
+    for function in threads {
+        emit_thread(&module.functions[function as usize].symbol, &mut out);
     }
     if to_int32 {
         out.push_str(TO_INT32);
@@ -146,13 +248,56 @@ pub fn emit(module: &NativeModule, triple: &str) -> String {
     if hides_zero {
         out.push_str(MINUS_ZERO);
     }
+    if module.has_crc32c {
+        checksum::emit(triple, has_crc32c, &mut out);
+    }
     match &module.sites {
         Some(sites) => debug::emit(sites, &mut out),
         None if has_arenas => out.push_str(ARENAS),
         None => {}
     }
+    external::declare(module, Convention::of_c(triple), &mut out);
     out.push_str(DECLARATIONS);
+    let frame_pointer = match frame_pointer(triple) {
+        Some(kept) => format!(" \"frame-pointer\"=\"{kept}\""),
+        None => String::new(),
+    };
+    let watched = sanitizer.map_or("", Sanitizer::attribute);
+    let _ = writeln!(
+        out,
+        "attributes #0 = {{ nounwind null_pointer_is_valid \"no-builtin-calloc\"{frame_pointer}{watched} }}\n\
+         attributes #1 = {{ nounwind }}"
+    );
     out
+}
+
+/// What a new thread runs: the system calls a function that returns an
+/// address, and a function of the program returns nothing.
+fn emit_thread(symbol: &str, out: &mut String) {
+    let _ = write!(
+        out,
+        "\ndefine internal ptr @perry.thread.{symbol}(ptr %job) #0 {{\n  \
+         call void @{symbol}(ptr %job)\n  ret ptr null\n}}\n"
+    );
+}
+
+/// Where a function keeps the frame pointer: where clang keeps it at `-O2` for
+/// the same target, so a function has the instructions of the same function in
+/// C, and a profiler or a crash trace finds its frame where it finds one of C.
+/// `None` where clang keeps none.
+fn frame_pointer(triple: &str) -> Option<&'static str> {
+    let is_arm64 = triple.starts_with("aarch64") || triple.starts_with("arm64");
+    if is_arm64 && triple.contains("-windows") {
+        // No frame, but nothing else is kept in the register.
+        Some("reserved")
+    } else if is_arm64 || triple.contains("-android") {
+        // In a function that calls another one.
+        Some("non-leaf-no-reserve")
+    } else if triple.contains("-apple-") {
+        Some("all")
+    } else {
+        None
+    }
 }
 
 /// What an access to an array of numbers reads or writes. Two arrays can be
@@ -194,13 +339,18 @@ fn emit_fields(module: &NativeModule, out: &mut String) {
     }
 }
 
-/// LLVM drops the declarations nothing uses. `null_pointer_is_valid` keeps an
-/// access through `null` in the program, so it stops there as an access does;
-/// otherwise LLVM would assume that it never happens. Without `calloc` LLVM
-/// drops the zeros that the code after `new` overwrites, as it should.
+/// LLVM drops the declarations nothing uses. `emit` writes the two groups of
+/// attributes after them: `#0` for what the IR defines, `#1` for what it only
+/// declares. `null_pointer_is_valid` keeps an access through `null` in the
+/// program, so it stops there as an access does; otherwise LLVM would assume
+/// that it never happens. Without `calloc` LLVM drops the zeros that the code
+/// after `new` overwrites, as it should.
 const DECLARATIONS: &str = "
 declare i32 @llvm.aarch64.fjcvtzs(double)
 declare i32 @llvm.ctlz.i32(i32, i1)
+declare i16 @llvm.bswap.i16(i16)
+declare i32 @llvm.bswap.i32(i32)
+declare i64 @llvm.bswap.i64(i64)
 declare i64 @llvm.fptosi.sat.i64.f64(double)
 declare double @llvm.fabs.f64(double)
 declare double @llvm.minimum.f64(double, double)
@@ -214,8 +364,8 @@ declare noalias ptr @malloc(i64) #1
 declare noalias ptr @calloc(i64, i64) #1
 declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @free(ptr) #1
-attributes #0 = { nounwind null_pointer_is_valid \"no-builtin-calloc\" }
-attributes #1 = { nounwind }
+declare i32 @pthread_create(ptr, ptr, ptr, ptr) #1
+declare i32 @pthread_join(ptr, ptr) #1
 ";
 
 /// Up to LLVM 23.1.4, `0.0 / x * y` loses the NaN of `0 / 0` when `x` comes
@@ -371,9 +521,13 @@ struct Emitter<'a> {
     /// How the function being written does.
     convention: Convention,
     has_jsconv: bool,
+    /// Neighbouring bytes are read together. A sanitizer names each access.
+    joins_bytes: bool,
     to_int32: bool,
     hides_zero: bool,
     has_arenas: bool,
+    /// The functions of the program that threads start in.
+    threads: BTreeSet<u32>,
     out: String,
     next: u32,
     /// The label of the block being written.
@@ -416,6 +570,7 @@ impl Emitter<'_> {
         for (index, local) in function.locals.iter().enumerate() {
             self.line(&format!("%l{index} = alloca {}", ty(*local)));
         }
+        let after_locals = self.out.len();
         for (index, param) in function.params.iter().enumerate() {
             let value = self.param(index, *param, function.locals[index]);
             self.line(&format!(
@@ -423,7 +578,13 @@ impl Emitter<'_> {
                 ty(function.locals[index])
             ));
         }
+        let threads = self.threads.len();
         self.stmts(&function.body);
+        if self.threads.len() != threads {
+            // Where the system writes the name of a thread it started.
+            self.out
+                .insert_str(after_locals, "  %thread = alloca ptr\n");
+        }
         if !self.is_terminated {
             self.line(match function.result {
                 None => "ret void",
@@ -609,6 +770,9 @@ impl Emitter<'_> {
     }
 
     fn value(&mut self, value: &Value) -> String {
+        if let Some(joined) = join::joined(value).filter(|_| self.joins_bytes) {
+            return self.joined(joined, value.machine());
+        }
         match value {
             Value::Int(_, value) => value.to_string(),
             Value::Float(value) => double(*value),
@@ -717,10 +881,32 @@ impl Emitter<'_> {
                 ))
             }
             Value::Call(callee, _, args) => self.call(*callee, args),
+            Value::Atomic(op, scalar, address, operands) => {
+                let address = self.value(address);
+                let operands: Vec<String> = operands.iter().map(|x| self.value(x)).collect();
+                self.atomic(*op, *scalar, &address, &operands)
+            }
             Value::After(before, value) => {
                 self.stmts(before);
                 self.value(value)
             }
+        }
+    }
+
+    /// The bytes of a number in one load.
+    fn joined(&mut self, joined: join::Joined<'_>, to: Machine) -> String {
+        let address = self.value(joined.first);
+        let tag = self.tag(Access::Number(Scalar::U8));
+        let bits = joined.bits;
+        let mut value = self.set(&format!("load i{bits}, ptr {address}, align 1{tag}"));
+        if joined.is_swapped {
+            value = self.set(&format!(
+                "call i{bits} @llvm.bswap.i{bits}(i{bits} {value})"
+            ));
+        }
+        match to.bits() == bits {
+            true => value,
+            false => self.set(&format!("zext i{bits} {value} to {}", ty(to))),
         }
     }
 
@@ -794,12 +980,46 @@ impl Emitter<'_> {
         self.line(&format!("store i32 {length}, ptr {length_at}{tag}"));
     }
 
+    /// The instruction clang emits for the `atomic_*` function of C with the
+    /// same name, on an element of an array of numbers.
+    fn atomic(&mut self, op: Atomic, scalar: Scalar, address: &str, operands: &[String]) -> String {
+        let int = ty(scalar.machine());
+        let tag = self.tag(Access::Number(scalar));
+        let end = format!("seq_cst, align {}{tag}", scalar.align());
+        let name = match op {
+            Atomic::Load => return self.set(&format!("load atomic {int}, ptr {address} {end}")),
+            Atomic::Store => {
+                let value = &operands[0];
+                self.line(&format!("store atomic {int} {value}, ptr {address} {end}"));
+                return String::new();
+            }
+            Atomic::CompareExchange => {
+                let (expected, new) = (&operands[0], &operands[1]);
+                let both = self.set(&format!(
+                    "cmpxchg ptr {address}, {int} {expected}, {int} {new} seq_cst {end}"
+                ));
+                return self.set(&format!("extractvalue {{ {int}, i1 }} {both}, 0"));
+            }
+            Atomic::Add => "add",
+            Atomic::Sub => "sub",
+            Atomic::And => "and",
+            Atomic::Or => "or",
+            Atomic::Xor => "xor",
+            Atomic::Exchange => "xchg",
+        };
+        let value = &operands[0];
+        self.set(&format!(
+            "atomicrmw {name} ptr {address}, {int} {value} {end}"
+        ))
+    }
+
     fn call(&mut self, callee: Callee, args: &[Value]) -> String {
         let (convention, params) = match callee {
             Callee::Function(index) => {
                 let function = &self.module.functions[index as usize];
                 (self.convention_of(function), function.params.as_slice())
             }
+            Callee::External(index) => return self.call_external(index, args),
             _ => (Convention::Native, &[][..]),
         };
         let mut texts = Vec::new();
@@ -833,6 +1053,7 @@ impl Emitter<'_> {
         }
         let function = match callee {
             Callee::Function(index) => &self.module.functions[index as usize],
+            Callee::External(_) => unreachable!("a C function is called by `call_external`"),
             Callee::Allocate => {
                 let bytes = self.set(&format!("mul nuw i64 {}", texts.replace("i64 ", "")));
                 return self.set(&format!("call noalias nonnull ptr @malloc(i64 {bytes})"));
@@ -841,10 +1062,50 @@ impl Emitter<'_> {
                 return self.set(&format!("call noalias nonnull ptr @calloc({texts})"));
             }
             Callee::NewArena => return self.set(&format!("call ptr @perry.new_arena({texts})")),
+            Callee::Crc32c => return self.set(&format!("call i32 @perry.crc32c({texts})")),
             Callee::ArenaAllocate => {
                 return self.set(&format!("call nonnull ptr @perry.arena_allocate({texts})"));
             }
             Callee::CheckMemory => unreachable!("only a debug build checks memory"),
+            Callee::StartThread(index) => {
+                let symbol = &self.module.functions[index as usize].symbol;
+                // In a debug build the place of the call comes after the job.
+                let (job, site) = match texts.rsplit_once(", ") {
+                    Some((job, site)) if self.module.sites.is_some() => (job, Some(site)),
+                    _ => (texts.as_str(), None),
+                };
+                let call = format!(
+                    "call i32 @pthread_create(ptr %thread, ptr null, ptr @perry.thread.{symbol}, {job})"
+                );
+                self.threads.insert(index);
+                let error = self.set(&call);
+                let is_started = self.set(&format!("icmp eq i32 {error}, 0"));
+                let (yes, no) = (self.label("started"), self.label("stop"));
+                self.line(&format!("br i1 {is_started}, label %{yes}, label %{no}"));
+                self.start(&no);
+                self.line("call void @llvm.trap()");
+                self.line("unreachable");
+                self.start(&yes);
+                let thread = self.set("load ptr, ptr %thread");
+                let Some(site) = site else {
+                    return thread;
+                };
+                return self.set(&format!(
+                    "call ptr @perry.debug_thread(ptr {thread}, {site})"
+                ));
+            }
+            Callee::JoinThread => {
+                // The debug memory knows what the system calls the thread.
+                let thread = match self.module.sites {
+                    Some(_) => {
+                        let thread = self.set(&format!("call ptr @perry.debug_join({texts})"));
+                        format!("ptr {thread}")
+                    }
+                    None => texts,
+                };
+                self.set(&format!("call i32 @pthread_join({thread}, ptr null)"));
+                return String::new();
+            }
             Callee::Free | Callee::FreeArena | Callee::Move => {
                 self.line(&match callee {
                     Callee::Free => format!("call void @free({texts})"),
@@ -1137,5 +1398,399 @@ mod tests {
         };
         let ir = emit(&module, "x86_64-unknown-linux-gnu");
         assert_eq!(defined(&ir), ["perry.g0", "negate", "byte"]);
+    }
+
+    /// The attributes of the functions the IR defines, and of those it only
+    /// declares.
+    fn attributes(ir: &str) -> (&str, &str) {
+        let group = |name: &str| {
+            let line = ir.lines().find(|line| line.starts_with(name));
+            line.unwrap_or_else(|| panic!("{name} in:\n{ir}"))
+        };
+        (group("attributes #0 = "), group("attributes #1 = "))
+    }
+
+    #[test]
+    fn functions_keep_the_frame_pointer_where_clang_does() {
+        // What clang 23 says at `-O2` for each target Perry has a name for.
+        let cases = [
+            ("aarch64-unknown-linux-gnu", "non-leaf-no-reserve"),
+            ("aarch64-unknown-linux-musl", "non-leaf-no-reserve"),
+            ("aarch64-unknown-linux-ohos", "non-leaf-no-reserve"),
+            ("aarch64-unknown-linux-android29", "non-leaf-no-reserve"),
+            ("x86_64-unknown-linux-android29", "non-leaf-no-reserve"),
+            ("arm64-apple-macosx15.0.0", "non-leaf-no-reserve"),
+            ("arm64-apple-ios17.0", "non-leaf-no-reserve"),
+            ("arm64-apple-ios17.0-simulator", "non-leaf-no-reserve"),
+            ("arm64-apple-tvos17.0", "non-leaf-no-reserve"),
+            ("arm64-apple-watchos26.0", "non-leaf-no-reserve"),
+            ("arm64-apple-xros1.0", "non-leaf-no-reserve"),
+            ("x86_64-apple-macosx15.0.0", "all"),
+            ("aarch64-pc-windows-msvc", "reserved"),
+        ];
+        for (triple, kept) in cases {
+            for is_c_function in [true, false] {
+                let ir = emit(&module(is_c_function), triple);
+                let (defined, declared) = attributes(&ir);
+                let expected = format!(
+                    "attributes #0 = {{ nounwind null_pointer_is_valid \"no-builtin-calloc\" \"frame-pointer\"=\"{kept}\" }}"
+                );
+                assert_eq!(defined, expected, "{triple}");
+                assert_eq!(declared, "attributes #1 = { nounwind }", "{triple}");
+            }
+        }
+    }
+
+    #[test]
+    fn functions_keep_no_frame_pointer_where_clang_keeps_none() {
+        for triple in [
+            "x86_64-unknown-linux-gnu",
+            "x86_64-unknown-linux-musl",
+            "x86_64-unknown-linux-ohos",
+            "x86_64-pc-windows-msvc",
+        ] {
+            for is_c_function in [true, false] {
+                let ir = emit(&module(is_c_function), triple);
+                assert!(!ir.contains("frame-pointer"), "{triple}:\n{ir}");
+                let (defined, declared) = attributes(&ir);
+                let expected =
+                    "attributes #0 = { nounwind null_pointer_is_valid \"no-builtin-calloc\" }";
+                assert_eq!(defined, expected, "{triple}");
+                assert_eq!(declared, "attributes #1 = { nounwind }", "{triple}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_function_the_ir_defines_follows_the_rule_of_the_frame_pointer() {
+        // The rule is in the one group `#0`: a function of a program, one of a
+        // C library, and the helpers of a release and of a debug build are in
+        // it, and what is only declared is not.
+        let with_memory = |sites| NativeModule {
+            sites,
+            ..module(true)
+        };
+        let release = emit(&with_memory(None), "arm64-apple-macosx15.0.0");
+        let debug = emit(
+            &with_memory(Some(vec!["a.ts:1:1".to_string()])),
+            "arm64-apple-macosx15.0.0",
+        );
+        assert!(debug.contains("\ndefine internal ptr @perry.debug_allocate("));
+        for ir in [release.as_str(), debug.as_str(), TO_INT32, ARENAS] {
+            let mut count = 0;
+            for line in ir.lines().filter(|line| line.starts_with("define ")) {
+                assert!(line.contains(") #0 "), "{line}");
+                count += 1;
+            }
+            assert!(count > 0);
+            for line in ir.lines().filter(|line| line.starts_with("declare ")) {
+                assert!(!line.contains("#0"), "{line}");
+            }
+        }
+        for ir in [&release, &debug] {
+            assert_eq!(ir.matches("\nattributes #").count(), 2, "{ir}");
+            assert_eq!(ir.matches("\"frame-pointer\"=").count(), 1, "{ir}");
+        }
+    }
+
+    #[test]
+    fn a_sanitizer_watches_what_the_ir_defines_and_nothing_else() {
+        let triple = "x86_64-unknown-linux-gnu";
+        let plain = emit(&module(true), triple);
+        assert_eq!(emit_for(&module(true), triple, None, false), plain);
+        assert!(!plain.contains("sanitize"), "{plain}");
+        for (sanitizer, attribute) in [
+            (Sanitizer::Thread, "sanitize_thread"),
+            (Sanitizer::Address, "sanitize_address"),
+        ] {
+            let ir = emit_for(&module(true), triple, Some(sanitizer), false);
+            let (defined, declared) = attributes(&ir);
+            let expected = format!(
+                "attributes #0 = {{ nounwind null_pointer_is_valid \"no-builtin-calloc\" {attribute} }}"
+            );
+            assert_eq!(defined, expected);
+            assert_eq!(declared, "attributes #1 = { nounwind }");
+            // Nothing else differs from the build without it.
+            assert_eq!(ir.replace(&format!(" {attribute}"), ""), plain);
+            assert_eq!(
+                Sanitizer::of_clang_flag(&sanitizer.clang_flag()),
+                Some(sanitizer)
+            );
+        }
+        assert_eq!(Sanitizer::of_clang_flag("-fsanitize=memory"), None);
+    }
+
+    /// `work(job)`, and `f(job)` that starts two threads in it and waits for
+    /// the first.
+    fn with_threads() -> NativeModule {
+        threads_at(&[])
+    }
+
+    /// The same; in a debug build each call also has the number of its place.
+    fn threads_at(sites: &[i128]) -> NativeModule {
+        let site = |at: usize| sites.get(at).map(|site| Value::Int(Machine::I32, *site));
+        let at = |mut args: Vec<Value>, place| {
+            args.extend(site(place));
+            args
+        };
+        let job = || Value::Local(0, Machine::Ptr);
+        let start = |place| {
+            let args = at(vec![job()], place);
+            Value::Call(Callee::StartThread(0), Some(Machine::Ptr), args)
+        };
+        let work = Function {
+            symbol: "work".to_string(),
+            is_exported: false,
+            is_c_function: false,
+            params: vec![Scalar::Pointer(0)],
+            result: None,
+            locals: vec![Machine::Ptr],
+            body: vec![],
+        };
+        let join = Value::Call(
+            Callee::JoinThread,
+            None,
+            at(vec![Value::Local(1, Machine::Ptr)], 1),
+        );
+        let f = Function {
+            symbol: "f".to_string(),
+            is_c_function: true,
+            locals: vec![Machine::Ptr, Machine::Ptr],
+            body: vec![Stmt::Set(1, start(0)), Stmt::Do(join), Stmt::Do(start(2))],
+            ..work.clone()
+        };
+        let names = |site: &i128| format!("a.ts:{site}:1");
+        NativeModule {
+            functions: vec![work, f],
+            has_threads: true,
+            sites: (!sites.is_empty()).then(|| sites.iter().map(names).collect()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_debug_build_keeps_a_list_of_its_threads() {
+        let ir = emit(&threads_at(&[1, 2, 3]), "x86_64-unknown-linux-gnu");
+        let f = ir.split("\ndefine void @f(").nth(1).expect("the function");
+        let f = f.split("\n}\n").next().expect("its end");
+        let lines: Vec<&str> = f.lines().map(str::trim).collect();
+        let at = |text: &str| {
+            let found = lines.iter().position(|line| line.contains(text));
+            found.unwrap_or_else(|| panic!("{text} in:\n{f}"))
+        };
+        // The system gets the job alone. What it calls the thread goes to the
+        // debug memory, which hands out a name of its own.
+        let create = at("@pthread_create(");
+        assert!(
+            lines[create].ends_with(", ptr @perry.thread.work, ptr %v0)"),
+            "{f}"
+        );
+        let loaded = at("load ptr, ptr %thread");
+        let name = lines[loaded].split(' ').next().expect("a value");
+        let kept = format!(" = call ptr @perry.debug_thread(ptr {name}, i32 1)");
+        assert!(lines[loaded + 1].ends_with(&kept), "{f}");
+        assert_eq!(f.matches("@perry.debug_thread(").count(), 2, "{f}");
+        assert!(f.contains("@perry.debug_thread(ptr %v"), "{f}");
+        assert!(f.contains(", i32 3)"), "{f}");
+        // `join` asks the debug memory for the thread of the system.
+        let asked = at("@perry.debug_join(");
+        assert!(lines[asked].contains(" = call ptr @perry.debug_join(ptr %v"));
+        assert!(lines[asked].ends_with(", i32 2)"), "{f}");
+        let name = lines[asked].split(' ').next().expect("a value");
+        let joined = format!(" = call i32 @pthread_join(ptr {name}, ptr null)");
+        assert!(lines[asked + 1].ends_with(&joined), "{f}");
+        // One thread reports, from its first word on, and the list of what
+        // was never freed is read with the lock taken.
+        for stop in [
+            "stop_for",
+            "stop_for_index",
+            "stop_for_value",
+            "stop_for_thread",
+        ] {
+            let start = format!("\ndefine internal void @perry.{stop}(");
+            let body = ir.split(&start).nth(1).unwrap_or_else(|| panic!("{stop}"));
+            let first = body.lines().nth(1).expect("a line").trim();
+            assert_eq!(first, "call void @perry.begin_report()", "{stop}");
+        }
+        let leaks = ir
+            .split("@perry.report_leaks() #0 {")
+            .nth(1)
+            .expect("the report");
+        let leaks = leaks.split("\n}\n").next().expect("its end");
+        let lock = leaks
+            .find("call void @perry.take_lock()")
+            .expect("the lock");
+        assert!(
+            lock < leaks.find("@perry.block_at(").expect("a block"),
+            "{leaks}"
+        );
+        // A release build has none of this.
+        let release = emit(&with_threads(), "x86_64-unknown-linux-gnu");
+        assert!(!release.contains("perry.debug_"), "{release}");
+    }
+
+    #[test]
+    fn a_thread_starts_in_a_function_the_system_can_call() {
+        let ir = emit(&with_threads(), "x86_64-unknown-linux-gnu");
+        // One for each function that threads start in, however often.
+        let thunk = "\ndefine internal ptr @perry.thread.work(ptr %job) #0 {\n  \
+                     call void @work(ptr %job)\n  ret ptr null\n}\n";
+        assert_eq!(ir.matches(thunk).count(), 1, "{ir}");
+        assert_eq!(defined(&ir), ["work", "f", "perry.thread.work"]);
+        let f = ir.split("\ndefine ").nth(2).expect("the function");
+        let lines: Vec<&str> = f.lines().map(str::trim).collect();
+        // The place for the name of the thread is in the first block, where it
+        // costs nothing in a loop.
+        assert_eq!(
+            lines[..4],
+            [
+                "void @f(ptr %p0) #0 {",
+                "entry:",
+                "%l0 = alloca ptr",
+                "%l1 = alloca ptr"
+            ]
+        );
+        assert_eq!(lines[4], "%thread = alloca ptr");
+        assert_eq!(f.matches("alloca").count(), 3, "{f}");
+        let at = |text: &str| {
+            let found = lines.iter().position(|line| line.contains(text));
+            found.unwrap_or_else(|| panic!("{text} in:\n{f}"))
+        };
+        let create = at("@pthread_create(");
+        assert!(
+            lines[create].ends_with(
+                " = call i32 @pthread_create(ptr %thread, ptr null, ptr @perry.thread.work, ptr %v0)"
+            ),
+            "{f}"
+        );
+        // The program stops when the system starts no thread: one compare.
+        assert_eq!(lines[create + 1], "%v2 = icmp eq i32 %v1, 0");
+        assert!(
+            lines[create + 2].starts_with("br i1 %v2, label %started"),
+            "{f}"
+        );
+        assert_eq!(
+            lines[create + 4..create + 6],
+            ["call void @llvm.trap()", "unreachable"]
+        );
+        assert_eq!(lines[create + 7], "%v5 = load ptr, ptr %thread");
+        assert_eq!(f.matches("@pthread_create(").count(), 2, "{f}");
+        assert_eq!(f.matches("@llvm.trap()").count(), 2, "{f}");
+        // What the thread returned is not looked at, nor whether it was one.
+        let join = at("@pthread_join(");
+        assert!(
+            lines[join].ends_with(" = call i32 @pthread_join(ptr %v6, ptr null)"),
+            "{f}"
+        );
+        assert_eq!(f.matches("@pthread_join(").count(), 1, "{f}");
+        for declared in [
+            "\ndeclare i32 @pthread_create(ptr, ptr, ptr, ptr) #1\n",
+            "\ndeclare i32 @pthread_join(ptr, ptr) #1\n",
+        ] {
+            assert!(ir.contains(declared), "{ir}");
+        }
+        // Nothing else of the system's threads is named.
+        assert_eq!(ir.matches("pthread_").count(), 5, "{ir}");
+        let plain = emit(&module(true), "x86_64-unknown-linux-gnu");
+        assert!(
+            !plain.contains("%thread") && !plain.contains("perry.thread."),
+            "{plain}"
+        );
+        assert_eq!(plain.matches("pthread_").count(), 2, "{plain}");
+    }
+
+    /// The lines of `f(at, x, y)` that does one atomic operation on the
+    /// integer at an address, with the numbers of the values left out.
+    fn atomic_lines(op: Atomic, scalar: Scalar) -> Vec<String> {
+        let machine = scalar.machine();
+        let local = |index| Value::Local(index, machine);
+        let operands = match op {
+            Atomic::Load => vec![],
+            Atomic::CompareExchange => vec![local(1), local(2)],
+            _ => vec![local(1)],
+        };
+        let at = Box::new(Value::Local(0, Machine::Ptr));
+        let access = Value::Atomic(op, scalar, at, operands);
+        let function = Function {
+            symbol: "f".to_string(),
+            is_exported: false,
+            is_c_function: true,
+            params: vec![Scalar::Arena, scalar, scalar],
+            result: Some(scalar),
+            locals: vec![Machine::Ptr, machine, machine],
+            body: match op {
+                Atomic::Store => vec![Stmt::Do(access), Stmt::Return(Some(local(1)))],
+                _ => vec![Stmt::Return(Some(access))],
+            },
+        };
+        let module = NativeModule {
+            functions: vec![function],
+            ..Default::default()
+        };
+        let ir = emit(&module, "x86_64-unknown-linux-gnu");
+        let is_atomic = |line: &&str| line.contains("atomic") || line.contains("cmpxchg");
+        let mut lines = ir.lines().skip_while(|line| !is_atomic(line));
+        let mut shapes = Vec::new();
+        for line in lines.by_ref().take(2) {
+            let mut shape = String::new();
+            for (index, part) in line.trim().split("%v").enumerate() {
+                shape.push_str(if index == 0 { "" } else { "%v" });
+                shape.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
+            }
+            shapes.push(shape);
+        }
+        assert!(!lines.any(|line| is_atomic(&line)), "{ir}");
+        shapes
+    }
+
+    #[test]
+    fn an_atomic_operation_is_one_instruction() {
+        let integers = [
+            Scalar::U8,
+            Scalar::U16,
+            Scalar::U32,
+            Scalar::U64,
+            Scalar::I8,
+            Scalar::I16,
+            Scalar::I32,
+            Scalar::I64,
+        ];
+        for scalar in integers {
+            let int = ty(scalar.machine());
+            // The type of the plain accesses to an array of numbers.
+            let end = format!("seq_cst, align {}, !tbaa !{NUMBERS}", scalar.size());
+            let first = |op| atomic_lines(op, scalar).swap_remove(0);
+            assert_eq!(
+                first(Atomic::Load),
+                format!("%v = load atomic {int}, ptr %v {end}")
+            );
+            assert_eq!(
+                first(Atomic::Store),
+                format!("store atomic {int} %v, ptr %v {end}")
+            );
+            for (op, name) in [
+                (Atomic::Add, "add"),
+                (Atomic::Sub, "sub"),
+                (Atomic::And, "and"),
+                (Atomic::Or, "or"),
+                (Atomic::Xor, "xor"),
+                (Atomic::Exchange, "xchg"),
+            ] {
+                assert_eq!(
+                    atomic_lines(op, scalar),
+                    [
+                        format!("%v = atomicrmw {name} ptr %v, {int} %v {end}"),
+                        format!("ret {int} %v"),
+                    ]
+                );
+            }
+            assert_eq!(
+                atomic_lines(Atomic::CompareExchange, scalar),
+                [
+                    format!("%v = cmpxchg ptr %v, {int} %v, {int} %v seq_cst {end}"),
+                    format!("%v = extractvalue {{ {int}, i1 }} %v, 0"),
+                ]
+            );
+        }
     }
 }

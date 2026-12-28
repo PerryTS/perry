@@ -7,9 +7,6 @@ impl Model {
         self.pending.remap(&node.delta, keep);
         let mut it = keep.iter();
         node.succ.retain(|_| *it.next().unwrap());
-        if node.succ_set.is_some() {
-            node.succ_set = Some(std::rc::Rc::new(node.succ.iter().copied().collect()));
-        }
     }
 
     /// Copy edge a → b (pts(a) ⊆ pts(b)).
@@ -111,35 +108,13 @@ impl Model {
             if node.succ.len() > 16 {
                 self.pending.split_tail(&node.delta);
             }
-            match &mut node.succ_set {
-                Some(set) => {
-                    if !std::rc::Rc::make_mut(set).insert(b) {
-                        return false;
-                    }
-                }
-                None => {
-                    if node.succ.contains(&b) {
-                        return false;
-                    }
-                    if node.succ.len() >= 16 {
-                        let mut set: crate::pts::FxHashSet<NodeId> =
-                            node.succ.iter().copied().collect();
-                        set.insert(b);
-                        node.succ_set = Some(std::rc::Rc::new(set));
-                    }
-                }
-            }
-            node.succ.push(b);
+            node.succ.insert(b)
         }
-        true
     }
 
     /// Removes `b` from `a`'s successors (D2: a foreign edge set aside).
     pub(crate) fn succ_remove(&mut self, a: NodeId, b: NodeId) {
         let node = &mut self.nodes[a as usize];
-        if let Some(set) = node.succ_set.as_mut() {
-            std::rc::Rc::make_mut(set).remove(&b);
-        }
         node.succ.retain(|&x| x != b);
     }
 
@@ -151,10 +126,15 @@ impl Model {
             if p == crate::topstop::NOPOS {
                 self.note_nopos(std::panic::Location::caller(), "edge");
                 let s = self.stop_top.as_mut().unwrap();
-                let at = (std::panic::Location::caller(), s.rule, s.phase);
-                s.edge_at.insert((a, b), at);
+                let e = crate::topstop::NoposEdge {
+                    line: std::panic::Location::caller(),
+                    rule: s.rule.map(|(n, _)| (n, s.rule_ci)),
+                    phase: s.phase,
+                };
+                s.origins.nopos_edge(a, b, e);
             } else {
-                self.stop_top.as_mut().unwrap().edge_pos.insert((a, b), p);
+                let s = self.stop_top.as_mut().unwrap();
+                s.origins.edge(a, b, p);
             }
         }
         if let Some(tp) = self.term_preds.as_mut() {
@@ -169,9 +149,6 @@ impl Model {
         }
         if self.prov.is_some() {
             self.prov_edge(a, b, std::panic::Location::caller());
-        }
-        if !self.cell_watch.is_empty() && self.cell_watch.remove(&a) {
-            self.cell_woken.push(a);
         }
         if log {
             self.rel(|| format!("copy {a} {b}"));
@@ -192,21 +169,8 @@ impl Model {
         let prim = self.nodes[a as usize].prim;
         let strs = self.nodes[a as usize].strs;
         let syms = self.nodes[a as usize].syms;
-        // `copy_coverage` reads the members only when both hold the same
-        // storage, and then only asks whether any would cross into `b`
-        // (order-free): storage order, no sort.
-        let mut toks = self.bufs.pop().unwrap_or_default();
-        toks.clear();
-        if self.nodes[a as usize]
-            .pts
-            .same_storage(&self.nodes[b as usize].pts)
-            && !self.param_marker.is_empty()
-        {
-            self.nodes[a as usize].pts.members_into(&mut toks);
-        }
-        let covered = self.copy_coverage(a, b, Tokens::Slice(&toks)).0;
-        self.bufs.push(toks);
-        let covered = covered || self.subset_known(a, b);
+        let covered = self.copy_coverage(a, b);
+        let covered = covered || self.subset_known(a, b) || self.offered_known(a, b);
         // Registration is a value-copy delivery: `a`'s Numbers arrive with
         // `a`'s interval.
         let saved_range = self.cur_range.replace(self.rg(a));
@@ -236,6 +200,7 @@ impl Model {
         self.copy_to(a, b, Tokens::Slice(&toks), prim, strs, None, syms);
         if let Some(id) = whole {
             self.subset_learn(id, a, b, true);
+            self.offered_learn(id, a, b);
         }
         self.prov_mode = pm;
         (self.cur_src, self.cur_why) = saved;
@@ -276,35 +241,17 @@ impl Model {
         }
         (logical, stored, distinct)
     }
-    /// `dst` holds every member of `src` (a singleton it holds, or the same
-    /// interned set), so delivering `toks` (members of `src`) changes
-    /// nothing there: skipped. Equal storage also needs that no token
-    /// would cross into `dst` as its marker (`add_tokens`), the one effect a
-    /// held token can still have.
-    pub(super) fn copy_coverage(&self, src: NodeId, dst: NodeId, toks: Tokens<'_>) -> (bool, u64) {
+    /// A singleton already held or an identical interned set needs no delivery.
+    pub(super) fn copy_coverage(&self, src: NodeId, dst: NodeId) -> bool {
         let (a, b) = (&self.nodes[src as usize].pts, &self.nodes[dst as usize].pts);
-        let covered = a.covered_by(b)
-            && (!a.same_storage(b)
-                || self.param_marker.is_empty()
-                || !toks.iter().any(|&t| self.crosses(dst, t)));
-        (covered, 1)
+        a.covered_by(b)
     }
-    /// Rule SUBSET-MEMO (cost only; the solver's own identity: a union with
-    /// a subset changes nothing). `dst`'s set is known to hold every member
-    /// of `src`'s: the two interned sets are a learnt pair
-    /// (`SetTable::subset_learn`; an id names one content, so the pair holds
-    /// for every two nodes with these sets). Delivering members of `src`
-    /// then adds no token to `dst`: the caller skips them as it does for
-    /// equal storage, for one probe of work. Not while a parameter marker is
-    /// live (a held token may still cross into `dst` as its marker, MRK),
-    /// and not into a set with ⊤ while a member can read as that ⊤
-    /// (`add_tokens` then marks the node as having left a value out).
+    /// An interned set names one content, so a known subset pair applies to any
+    /// nodes holding those sets. A destination with TOP can still drop an escaped
+    /// writer and set its dropped flag.
     pub(super) fn subset_known(&mut self, src: NodeId, dst: NodeId) -> bool {
-        if !self.param_marker.is_empty() && !self.submemo_marker_sabotage {
-            return false;
-        }
         let (a, b) = (&self.nodes[src as usize].pts, &self.nodes[dst as usize].pts);
-        if !(self.marker_top.is_empty() && self.escaped.is_empty()) && b.contains_tok(TOP) {
+        if !self.escaped.is_empty() && b.contains_tok(TOP) {
             return false;
         }
         let Some(hit) = self.sets.subset_known(a, b) else {
@@ -312,6 +259,133 @@ impl Model {
         };
         self.charge_step(1);
         hit
+    }
+
+    /// Rule OFFERED (cost only; the solver's own identity: an arrival that
+    /// was made before changes nothing). Every member of `src`'s interned
+    /// set was offered to the NODE `dst` before, by a registration or a
+    /// whole pop delivery (`offered_learn`), so offering them again adds no
+    /// token: the caller skips them as it does for equal storage, for one
+    /// probe of work. Unlike SUBSET-MEMO the record is about the node, not
+    /// about its content, so it also answers when `dst` grew since and when
+    /// the target holds TOP. Only escaped writers can be dropped, and the set of writers can
+    /// only grow. A new escape can still affect the dropped flag, so the record
+    /// tracks the epoch of the last offer.
+    pub(super) fn offered_known(&mut self, src: NodeId, dst: NodeId) -> bool {
+        if self.sets.offered_off || self.offer_observed() {
+            return false;
+        }
+        let Some(a) = self.nodes[src as usize].pts.set_id() else {
+            return false;
+        };
+        self.charge_step(1);
+        let Some(at) = self.sets.offered_at(a, self.offered_key(dst)) else {
+            return false;
+        };
+        let d = &self.nodes[dst as usize];
+        let hit = !d.pts.contains_tok(TOP)
+            || d.dropped()
+            || at == self.later_epoch as u32
+            || self.offered_epoch_sabotage;
+        self.sets.offered_stats[1] += hit as u64;
+        hit
+    }
+
+    /// Rule OFFERED at a pop of `src`: `toks`, what the pop delivers to
+    /// `dst`, is a part of the set with id `held` (`None`: of no known set).
+    /// While `src` still is that set, a record of it answers for the part as
+    /// for the whole: every member was offered to `dst` before. One member
+    /// is delivered unasked: the probe costs as much.
+    pub(super) fn offered_known_pop(
+        &mut self,
+        held: Option<u64>,
+        src: NodeId,
+        dst: NodeId,
+        toks: Tokens<'_>,
+    ) -> bool {
+        let changed = self.nodes[src as usize].pts.set_id() != held;
+        if toks.len() < 2 || changed && !self.offered_pop_sabotage {
+            return false;
+        }
+        let hit = self.offered_known(src, dst);
+        self.sets.offered_stats[4] += hit as u64;
+        #[cfg(any(test, debug_assertions))]
+        if hit && !self.offered_sabotaged() {
+            let d = &self.nodes[dst as usize];
+            assert!(
+                d.dropped() || toks.iter().all(|&t| d.pts.contains_tok(t)),
+                "OFFERED: node {dst} ({}) lacks a member of node {src} ({}) and has no mark",
+                self.labels[dst as usize],
+                self.labels[src as usize]
+            );
+        }
+        hit
+    }
+
+    #[cfg(any(test, debug_assertions))]
+    fn offered_sabotaged(&self) -> bool {
+        self.sets.stale_id_sabotage
+            || self.offered_node_sabotage
+            || self.offered_epoch_sabotage
+            || self.offered_pop_sabotage
+    }
+
+    /// Rule OFFERED: every member of `src`'s set (id `id` before the offer)
+    /// was just offered to `dst` (`offered_known`). Left-out members count:
+    /// the record says what was offered, not what is held.
+    pub(super) fn offered_learn(&mut self, id: u64, src: NodeId, dst: NodeId) {
+        if self.sets.offered_off
+            || self.offer_observed()
+            || src == dst
+            || self.nodes[src as usize].pts.set_id() != Some(id)
+        {
+            return;
+        }
+        // A record names a set some node holds and a node: bounded by what
+        // exists (16 bytes a record).
+        let bound = self.nodes.len().max(1 << 20);
+        let (key, epoch) = (self.offered_key(dst), self.later_epoch as u32);
+        self.sets.offered_learn(id, key, epoch, bound);
+    }
+
+    fn offered_key(&self, dst: NodeId) -> u32 {
+        match self.nodes[dst as usize].pts.set_id() {
+            Some(b) if self.offered_node_sabotage => b as u32 | 1 << 31,
+            _ => dst,
+        }
+    }
+
+    /// A mode that records something at every arrival, also one that adds
+    /// no token (the census of ⊤ edges by source, the relations lines, the
+    /// filter check, the hold ledger and the k3 census, which read the
+    /// node's sinks of that moment): rule OFFERED skips no arrival then.
+    fn offer_observed(&self) -> bool {
+        self.ledger.is_some()
+            || self.k3_held.is_some()
+            || self.relations.is_some()
+            || self.ft_check.is_some()
+            || self.diagnostic.as_ref().is_some_and(|d| d.census.is_some())
+    }
+
+    /// An escaped writer or a new TOP holder can change whether a repeated offer
+    /// sets the dropped flag.
+    pub(crate) fn later_changed(&mut self) {
+        self.later_epoch += 1;
+        if self.later_epoch as u32 == 0 {
+            self.sets.offered_clear();
+        }
+    }
+
+    /// The epoch counted every bit of the three sets (debug and test
+    /// solves, at each late-escape prune and at the end of the solve).
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn later_epoch_check(&self) {
+        let ones = |v: &[u64]| v.iter().map(|w| w.count_ones() as u64).sum::<u64>();
+        let bits = ones(&self.esc_writer_bits) + ones(&self.top_holders);
+        assert_eq!(
+            self.later_epoch, bits,
+            "OFFERED: an escaped-writer or ⊤-holder bit was set past `later_changed`"
+        );
     }
 
     /// Rule SUBSET-EDGE (cost only): after a delivery along `src` -> `dst`
@@ -364,7 +438,7 @@ impl Model {
             sabotage == crate::model::CopyEdgeSabotage::Woken || !self.awaits_wake(src),
             "a pop of node {src}, whose body's edges are not registered yet"
         );
-        let late = !self.nodes[src as usize].delta.is_empty();
+        let late = self.pending.len(&self.nodes[src as usize].delta) != 0;
         let foreign = self
             .act
             .as_ref()
@@ -398,19 +472,10 @@ impl Model {
         {
             return false;
         }
-        // A marker that reads as ⊤ is delivered by `add_tokens` (DECISIONS 42),
-        // a marker crossing into the node too (MRK, `Model::crosses`).
-        if !self.param_marker.is_empty()
+        if !self.escaped.is_empty()
             && Tokens::Delivery(delta, successor)
                 .iter()
-                .any(|&t| self.crosses(dst, t))
-        {
-            return false;
-        }
-        if (!self.marker_top.is_empty() || !self.escaped.is_empty())
-            && Tokens::Delivery(delta, successor)
-                .iter()
-                .any(|&t| self.marker_is_top(t) || self.top_beside(t))
+                .any(|&t| self.top_beside(t))
         {
             return false;
         }

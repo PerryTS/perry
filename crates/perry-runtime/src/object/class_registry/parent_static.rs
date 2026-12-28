@@ -1,5 +1,5 @@
 use super::*;
-use crate::{object::object_ops::throw_object_type_error, JSValue};
+use crate::{JSValue, object::object_ops::throw_object_type_error};
 use std::collections::HashMap;
 
 /// Register a class with its parent class ID in the global registry
@@ -310,9 +310,8 @@ pub(crate) fn register_class_parent_dynamic(
             // EventEmitter parent edge (`new X() instanceof EventEmitter`).
             //
             // #10798: `Stream` gets its OWN hop in the chain — the reserved id
-            // `instanceof/static_dispatch.rs` already uses to NAME 0xFFFF0070
-            // as "Stream" — rather than collapsing straight onto EventEmitter's
-            // id. `js_instanceof` walks the full class-id chain
+            // `instanceof/static_dispatch.rs` names "Stream" — rather than
+            // collapsing straight onto EventEmitter's id. `js_instanceof` walks the full class-id chain
             // (`subclass_of_builtin_reaches` / `class_chain_reaches`), so
             // registering `class_id -> CLASS_ID_STREAM -> CLASS_ID_EVENT_EMITTER`
             // keeps `instanceof EventEmitter` true transitively while making
@@ -326,7 +325,7 @@ pub(crate) fn register_class_parent_dynamic(
             match method.as_str() {
                 "EventEmitter" => edge(0xFFFF0076),
                 "Stream" => {
-                    const CLASS_ID_STREAM: u32 = 0xFFFF0070;
+                    const CLASS_ID_STREAM: u32 = crate::native_class_ids::STREAM_CLASS_ID;
                     const CLASS_ID_EVENT_EMITTER: u32 = 0xFFFF0076;
                     register_class(CLASS_ID_STREAM, CLASS_ID_EVENT_EMITTER);
                     edge(CLASS_ID_STREAM);
@@ -711,8 +710,8 @@ pub(crate) unsafe fn is_class_object_with_header(
 /// `ptr` is a live `GC_TYPE_OBJECT` cell that has not been forwarded.
 #[inline(always)]
 unsafe fn object_shape_kind_is_class(ptr: *const u8) -> bool {
-    crate::object::shapes::object_shape_descriptor(ptr.cast())
-        .is_some_and(|shape| shape.object_kind == crate::object::shapes::ShapeObjectKind::Class)
+    crate::object::shapes::object_shape_record(ptr.cast())
+        .is_some_and(|shape| shape.kind_is(crate::object::shapes::ShapeObjectKind::Class))
 }
 
 /// #1789: f64-value form of [`is_class_object_ptr`] — true only for a
@@ -1072,6 +1071,16 @@ pub unsafe extern "C" fn js_register_class_computed_accessor(
                 definition_order,
                 super::declarations::MemberName::Str(name),
                 property_key.get_nanbox_f64(),
+            );
+        } else if is_class_object_value(owner.get_nanbox_f64()) {
+            // As for a computed method: an own property of this evaluation,
+            // under the name that it computed.
+            let class = crate::value::js_nanbox_get_pointer(owner.get_nanbox_f64());
+            super::install_evaluation_static_accessor(
+                class as *mut ObjectHeader,
+                &name,
+                (getter_ptr as usize, setter_ptr as usize),
+                None,
             );
         } else {
             {
@@ -1691,9 +1700,7 @@ pub unsafe extern "C" fn js_class_static_method_call(
     // `X.resolve(...)`, …). Dispatch the spec static with `this` = the subclass
     // receiver so `NewPromiseCapability(X)` constructs the subclass. Resolves the
     // reified static value and calls it with `receiver` as its `this`.
-    if super::promise_parent_in_chain(class_id)
-        && crate::object::promise_static_function_spec(name).is_some()
-    {
+    if super::promise_parent_in_chain(class_id) && crate::object::is_promise_static_function(name) {
         let static_val = crate::object::js_promise_static_function_value(name.as_ptr(), name.len());
         if static_val.to_bits() != crate::value::TAG_UNDEFINED {
             // The reified static thunk reads its `this` constructor from its

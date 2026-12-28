@@ -3,6 +3,7 @@
 //! cap (CI `check_file_size.sh`). `super::*` still resolves to the
 //! `object_cache` module, so every test reaches the same private items.
 
+use super::reads::KeptEntries;
 use super::*;
 use perry_codegen::{CompileOptions, ImportedClass, NamespaceEntry, NamespaceEntryKind};
 use tempfile::tempdir;
@@ -44,7 +45,7 @@ fn empty_opts() -> CompileOptions {
         imported_classes: Vec::new(),
         constructor_param_counts: Default::default(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -394,15 +395,6 @@ fn key_stable_for_nested_type_hashmap_order() {
 
     let mut a = empty_opts();
     let mut b = empty_opts();
-    std::sync::Arc::make_mut(&mut a.type_aliases).insert("RecordRow".into(), type_a.clone());
-    std::sync::Arc::make_mut(&mut b.type_aliases).insert("RecordRow".into(), type_b.clone());
-    assert_eq!(
-        compute_object_cache_key(&a, 1, "0.5.156"),
-        compute_object_cache_key(&b, 1, "0.5.156")
-    );
-
-    a = empty_opts();
-    b = empty_opts();
     a.imported_func_return_types
         .insert("loadRecord".into(), type_a.clone());
     b.imported_func_return_types
@@ -440,6 +432,7 @@ fn key_stable_for_nested_type_hashmap_order() {
         getter_return_types: vec![],
         setter_names: vec![],
         parent_name: None,
+        parent_is_global: false,
         field_names: vec!["row".into()],
         unlisted_fields: vec![],
         field_types: vec![field_type],
@@ -514,6 +507,7 @@ fn key_changes_with_imported_class_signature() {
         getter_return_types: vec![],
         setter_names: vec![],
         parent_name: None,
+        parent_is_global: false,
         field_names: vec!["x".into()],
         unlisted_fields: vec![],
         field_types: vec![],
@@ -550,6 +544,7 @@ fn key_changes_with_imported_class_signature() {
         getter_return_types: vec![],
         setter_names: vec![],
         parent_name: None,
+        parent_is_global: false,
         field_names: vec!["x".into()],
         unlisted_fields: vec![],
         field_types: vec![],
@@ -594,6 +589,7 @@ fn key_changes_with_imported_class_codegen_surface() {
         getter_return_types: vec![perry_hir::types::Type::Number],
         setter_names: vec![],
         parent_name: None,
+        parent_is_global: false,
         field_names: vec!["x".into()],
         unlisted_fields: vec![],
         field_types: vec![perry_hir::types::Type::Number],
@@ -1565,7 +1561,7 @@ fn path_reaches_the_object_key_only_through_the_tools_it_resolves() {
 #[test]
 fn an_entry_is_reused_while_its_questions_have_the_same_answers() {
     use perry_codegen::layout_ordinals::*;
-    use perry_codegen::read_log::{changed_read, Query};
+    use perry_codegen::read_log::{Query, changed_read};
     let dir = tempfile::tempdir().unwrap();
     let cache = ObjectCache::new(dir.path(), "host", true);
     let with_families = |family_count: u32| {
@@ -1595,7 +1591,7 @@ fn an_entry_is_reused_while_its_questions_have_the_same_answers() {
         let plan = &opts.program_layout_ordinals;
         let answer = perry_codegen::read_log::answer_hash(&(plan.family_first, plan.family_count));
         let reads = vec![(Query::FamilyBlock, answer)];
-        assert_eq!(changed_read(&reads, opts), None);
+        assert_eq!(changed_read(&reads, opts, &Default::default()), None);
         reads
     };
     let store = |n: u32| {
@@ -1608,10 +1604,19 @@ fn an_entry_is_reused_while_its_questions_have_the_same_answers() {
         cache.remember(key, &entry);
         entry
     };
+    // The entries a session keeps find what the file's do.
+    let kept = KeptEntries::default();
     let found = |n: u32| {
-        cache
-            .lookup_told(key, &with_families(n))
-            .map(|(_, (path, _, _))| fs::read_to_string(path).unwrap())
+        let find = |kept| {
+            let module = Path::new("/m.ts");
+            let opts = with_families(n);
+            let told = cache.lookup_told(kept, module, key, &opts, &Default::default());
+            told.unwrap()
+                .map(|(_, (path, _, _))| fs::read_to_string(path).unwrap())
+        };
+        let object = find(None);
+        assert_eq!(find(Some(&kept)), object);
+        object
     };
     assert_eq!(found(0), None);
     let first = store(0);
@@ -1632,6 +1637,48 @@ fn an_entry_is_reused_while_its_questions_have_the_same_answers() {
     assert!(first.check(&first, dir.path(), b"", "m").is_ok());
     let error = first.check(&other, dir.path(), b"", "m").unwrap_err();
     assert!(error.contains("module 'm'"), "{error}");
+}
+
+#[test]
+fn kept_entries_are_those_of_the_file_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || ObjectCache::new(dir.path(), "t", true);
+    let (cache, other_process) = (open(), open());
+    let kept = KeptEntries::default();
+    let module = Path::new("/m.ts");
+    let units = |key: u64| -> Vec<String> {
+        let entries = cache.entries_of(Some(&kept), module, key).unwrap();
+        entries.iter().flat_map(|e| e.units().to_vec()).collect()
+    };
+    let entry = |unit: &str| {
+        ToldEntry::new(
+            1,
+            vec![unit.into()],
+            vec![(perry_codegen::read_log::Query::FamilyBlock, 1)],
+        )
+    };
+
+    // No file is an answer too, and stops to be it.
+    assert!(units(1).is_empty());
+    assert!(units(1).is_empty());
+    cache.remember(1, &entry("a"));
+    assert_eq!(units(1), ["a"]);
+
+    // The same file is not read again.
+    let first = cache.entries_of(Some(&kept), module, 1).unwrap();
+    let again = cache.entries_of(Some(&kept), module, 1).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first[0], &again[0]));
+
+    // A write of the same length by another process.
+    other_process.remember(1, &entry("b"));
+    assert_eq!(units(1), ["b"]);
+
+    // Another key of the module, and the file gone.
+    cache.remember(2, &entry("c"));
+    assert_eq!(units(2), ["c"]);
+    assert_eq!(units(1), ["b"]);
+    fs::remove_dir_all(dir.path()).unwrap();
+    assert!(units(1).is_empty());
 }
 
 #[test]

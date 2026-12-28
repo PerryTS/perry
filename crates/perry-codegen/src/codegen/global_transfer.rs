@@ -110,8 +110,8 @@ pub(crate) fn may_hold_leaf(
     init: &perry_hir::Expr,
     proven: Option<&perry_hir::types::Type>,
 ) -> bool {
-    use perry_hir::types::Type;
     use perry_hir::Expr;
+    use perry_hir::types::Type;
     match proven {
         Some(Type::String) | Some(Type::BigInt) => return true,
         Some(_) => return false,
@@ -137,10 +137,12 @@ pub(crate) fn emit_storage(llmod: &mut LlModule, transfers: &[GlobalTransfer]) {
     let Some(first) = transfers.first() else {
         return;
     };
-    debug_assert!(transfers
-        .iter()
-        .enumerate()
-        .all(|(i, t)| t.slot as usize == i && t.agent_block == first.agent_block));
+    debug_assert!(
+        transfers
+            .iter()
+            .enumerate()
+            .all(|(i, t)| t.slot as usize == i && t.agent_block == first.agent_block)
+    );
     llmod.declare_function(crate::function::TLS_ADDRESS_INTRINSIC, PTR, &[PTR]);
     // Per agent: one entry per binding.
     let entries = vec![format!("{CACHE_TY} {CACHE_INIT}"); transfers.len()].join(", ");

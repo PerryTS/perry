@@ -6,7 +6,7 @@
 //! publication must follow that optimization. Volatile accesses preserve
 //! collector writes and entry initialization in the intervening pipeline.
 use super::*;
-use llvm_sys::{core::*, prelude::*, LLVMOpcode, LLVMTypeKind};
+use llvm_sys::{LLVMOpcode, LLVMTypeKind, core::*, prelude::*};
 
 /// Client-owned statepoint ID: upper word identifies a native root range;
 /// lower word is its length in eight-byte GC words, derived from the LLVM
@@ -384,7 +384,9 @@ fn merge_before_optimization(
                 }
             }
         }
-        if slots.len() < 2 {
+        // A single home needs the opaque use as well: SROA would retype it and
+        // drop the metadata that makes it a root.
+        if slots.is_empty() {
             return;
         }
         let builder = LLVMCreateBuilderInContext(context);

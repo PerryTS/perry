@@ -1,10 +1,10 @@
 //! One-shot WASI P2/P3 commands, separate from reusable library worlds.
-use crate::{limits::Limits, wasi, Options, WasiOptions};
-use anyhow::{bail, ensure, Context, Result};
+use crate::{Options, WasiOptions, limits::Limits, wasi};
+use anyhow::{Context, Result, bail, ensure};
 use perry_wasi::p2::bindings::sync::CommandPre;
 use perry_wasi::{I32Exit, WasiCtxView, WasiView};
 use wasmtime::component::{
-    types::ComponentItem, Component, ComponentExportIndex, InstancePre, Linker, Type, Val,
+    Component, ComponentExportIndex, InstancePre, Linker, Type, Val, types::ComponentItem,
 };
 use wasmtime::{Config, Engine, Store};
 

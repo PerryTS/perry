@@ -9,7 +9,9 @@
 use super::*;
 
 mod deferred;
-pub(crate) use deferred::{close_after_writes, try_start_deferred_write_file};
+pub(crate) use deferred::{
+    close_after_writes, hold_for_writer, is_closing, release_writer, try_start_deferred_write_file,
+};
 
 fn write_file_data_type_error(value: f64) -> f64 {
     let message = format!(
@@ -27,7 +29,9 @@ fn write_file_signal_type_error(value: f64) -> f64 {
     crate::fs::validate::build_type_error_with_code_value(&message, "ERR_INVALID_ARG_TYPE")
 }
 
-fn write_file_signal_from_options(options_value: f64) -> Result<Option<*mut ObjectHeader>, f64> {
+pub(crate) fn write_file_signal_from_options(
+    options_value: f64,
+) -> Result<Option<*mut ObjectHeader>, f64> {
     let value = JSValue::from_bits(options_value.to_bits());
     if value.is_undefined() || value.is_null() || value.is_any_string() {
         return Ok(None);
@@ -99,7 +103,7 @@ fn write_file_chunk_bytes(value: f64, encoding_tag: i32) -> Result<ReadLease, f6
 }
 
 fn write_file_raw_ptr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
+    let bits = crate::value::flat_string_bits(value.to_bits());
     let js = JSValue::from_bits(bits);
     if js.is_pointer() || js.is_string() || js.is_bigint() {
         return (bits & crate::value::POINTER_MASK) as usize;
@@ -263,22 +267,7 @@ pub(crate) fn validate_write_file_options(options: f64) -> bool {
         unsafe { options_field_value(options.get_nanbox_f64(), name) }
             .map(|value| f64::from_bits(value.bits()))
     };
-    let encoding = if JSValue::from_bits(options.get_nanbox_f64().to_bits()).is_any_string() {
-        Some(options.get_nanbox_f64())
-    } else {
-        field(b"encoding")
-    };
-    if let Some(encoding) = encoding.filter(|value| crate::value::js_is_truthy(*value) != 0) {
-        if crate::buffer::js_buffer_is_encoding(encoding) == 0
-            && js_string_value(encoding).as_deref() != Some("buffer")
-        {
-            crate::validators::throw_invalid_arg_value_inspected(
-                "encoding",
-                "is invalid encoding",
-                encoding,
-            );
-        }
-    }
+    checked_encoding_option(options.get_nanbox_f64());
     let flush = field(b"flush").map(|value| (value, JSValue::from_bits(value.to_bits())));
     match flush {
         Some((value, js)) if !js.is_undefined() && !js.is_null() => {

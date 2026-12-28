@@ -363,29 +363,12 @@ pub(crate) unsafe fn nm_dispatch_fs(ctx: &NmCtx, module_name: &str, method_name:
             crate::fs::js_fs_write_sync_options_dispatch(arg(0), arg(1), arg(2))
         }
         ("fs", "writeSync") => crate::fs::js_fs_write_sync(arg(0), arg(1)),
-        ("fs", "read") if args_len == 4 => {
-            crate::fs::js_fs_read_callback_options(arg(0), arg(1), arg(2), arg(3))
-        }
-        ("fs", "read") if args_len == 3 => {
-            crate::fs::js_fs_read_callback_short(arg(0), arg(1), arg(2))
-        }
-        ("fs", "read") if args_len == 2 => crate::fs::js_fs_read_callback_short(
-            arg(0),
-            f64::from_bits(JSValue::undefined().bits()),
-            arg(1),
-        ),
         ("fs", "read") => {
-            crate::fs::js_fs_read_callback(arg(0), arg(1), arg(2), arg(3), arg(4), arg(5))
+            crate::fs::fs_read([arg(0), arg(1), arg(2), arg(3), arg(4), arg(5)], args_len)
         }
-        ("fs", "write") if args_len >= 6 => {
-            crate::fs::js_fs_write_buffer_callback(arg(0), arg(1), arg(2), arg(3), arg(4), arg(5))
-        }
-        ("fs", "write") if args_len == 4 => {
-            crate::fs::js_fs_write_buffer_callback_options(arg(0), arg(1), arg(2), arg(3))
-        }
-        ("fs", "write") => crate::fs::js_fs_write_callback(arg(0), arg(1), arg(2)),
-        ("fs", "readv") => crate::fs::js_fs_readv_callback(arg(0), arg(1), arg(2), arg(3)),
-        ("fs", "writev") => crate::fs::js_fs_writev_callback(arg(0), arg(1), arg(2), arg(3)),
+        ("fs", "write") => crate::fs::fs_write([arg(0), arg(1), arg(2), arg(3), arg(4), arg(5)]),
+        ("fs", "readv") => crate::fs::fs_readv([arg(0), arg(1), arg(2), arg(3)]),
+        ("fs", "writev") => crate::fs::fs_writev([arg(0), arg(1), arg(2), arg(3)]),
         ("fs", "createWriteStream") => crate::fs::js_fs_create_write_stream(arg(0), arg(1)),
         ("fs", "createReadStream") => crate::fs::js_fs_create_read_stream(arg(0), arg(1)),
         ("fs", "WriteStream") | ("fs", "FileWriteStream") => {

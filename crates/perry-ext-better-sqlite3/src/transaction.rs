@@ -1,14 +1,14 @@
 //! `db.transaction(fn)`: a port of better-sqlite3's `lib/methods/transaction.js`.
 
 use perry_ffi::{
-    call_value, js_array_get, js_array_length, js_function_info, ArrayHeader, Handle, JsThis,
-    JsValue, RawClosureHeader, TransientRootScope, TransientRootedNanbox,
+    ArrayHeader, Handle, JsThis, JsValue, RawClosureHeader, TransientRootScope,
+    TransientRootedNanbox, call_value, js_array_get, js_array_length, js_function_info,
 };
 
 use crate::error::Failure;
 use crate::statement::check_database;
-use crate::{bits, database, define, handle_id, js, js_value_typeof_tag, method, with_connection};
 use crate::{Property, SqliteDbHandle, TYPEOF_FUNCTION};
+use crate::{bits, database, define, handle_id, js, js_value_typeof_tag, method, with_connection};
 
 const KINDS: [(&str, &str); 4] = [
     ("default", "BEGIN"),

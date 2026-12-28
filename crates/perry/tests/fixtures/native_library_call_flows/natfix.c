@@ -18,6 +18,8 @@ double js_natfix_echo(double v) { return v; }
 double js_natfix_second(double a, double b) { (void)a; return b; }
 /* calls f(v) now, returns what f returns */
 double js_natfix_call(double f, double v) { return js_closure_call1(unbox(f), UNDEF, v); }
+/* the top 17 bits of what f returns, the word as a foreign decoder sees it */
+double js_natfix_word(double f) { double d = js_closure_call1(unbox(f), UNDEF, 0); uint64_t b; memcpy(&b, &d, 8); return (double)(b >> 47); }
 /* keeps f; js_natfix_fire (all-primitive) calls it later */
 void js_natfix_later(double f) { later_fn = f; }
 double js_natfix_fire(double v) { return js_closure_call1(unbox(later_fn), UNDEF, v); }

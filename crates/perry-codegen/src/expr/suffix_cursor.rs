@@ -1,7 +1,7 @@
 //! Virtual suffix lowering. Only offsets are stored outside ordinary locals;
 //! the existing source-local root remains responsible for GC relocation.
 
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::types::{DOUBLE, I1, I32, I64};
 use anyhow::Result;
 use perry_hir::Expr;
@@ -23,11 +23,10 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
             (*id, "length", 0)
         }
         Expr::LocalSet(id, value) => {
-            let Some((receiver, count)) = crate::collectors::suffix_strings::method(value, "slice")
-            else {
+            let Some((receiver, count)) = crate::collectors::suffix_strings::suffix(value) else {
                 return Ok(None);
             };
-            if *id != receiver || count < 0 {
+            if *id != receiver {
                 return Ok(None);
             }
             (*id, "advance", count)
@@ -46,6 +45,7 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
     let source = lower_expr(ctx, &Expr::LocalGet(id))?;
     let bits = ctx.block().bitcast_double_to_i64(&source);
     let tag = ctx.block().lshr(I64, &bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let heap = ctx
         .block()
         .icmp_eq(I64, &tag, crate::nanbox::STRING_TAG_TOP16_I64);

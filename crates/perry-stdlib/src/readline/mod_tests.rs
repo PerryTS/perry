@@ -86,15 +86,15 @@ fn repeated_custom_close_does_not_mutate_stdin_state() {
         false,
         true,
     ));
-    QUESTION_CALLBACK.with(|cb| *cb.borrow_mut() = Some(123));
+    let stdin = js_readline_create_interface(0.0);
 
     js_readline_close(handle);
     assert!(!EOF_REACHED.load(Ordering::Acquire));
-    QUESTION_CALLBACK.with(|cb| assert_eq!(*cb.borrow(), Some(123)));
+    assert_eq!(with_interface(stdin, |state| state.closed), Some(false));
 
     js_readline_close(handle);
     assert!(!EOF_REACHED.load(Ordering::Acquire));
-    QUESTION_CALLBACK.with(|cb| assert_eq!(*cb.borrow(), Some(123)));
+    assert_eq!(with_interface(stdin, |state| state.closed), Some(false));
 }
 
 #[test]
@@ -242,7 +242,6 @@ fn readable_listener_enables_pull_mode() {
 fn has_active_reflects_state() {
     let _g = reset();
     EOF_REACHED.store(true, Ordering::Release);
-    CLOSE_FIRED.with(|f| *f.borrow_mut() = true);
     assert_eq!(js_readline_has_active(), 0);
     test_inject_line("x");
     assert_eq!(js_readline_has_active(), 1);
@@ -535,4 +534,134 @@ fn stdin_close_ends_async_iteration() {
     js_readline_close(h);
     assert!(with_interface(h, |s| s.ended).unwrap());
     assert_eq!(js_readline_has_active(), 0);
+}
+
+#[test]
+fn take_lines_keeps_the_partial_line_across_chunks() {
+    let mut pending = String::new();
+    assert!(take_lines(&mut pending, "").is_empty());
+    assert!(take_lines(&mut pending, "ab").is_empty());
+    assert!(take_lines(&mut pending, "c\u{e9}").is_empty());
+    assert_eq!(take_lines(&mut pending, "\n\n\u{65e5}"), ["abc\u{e9}", ""]);
+    assert_eq!(take_lines(&mut pending, "\u{672c}\r"), Vec::<String>::new());
+    assert_eq!(take_lines(&mut pending, "\nx"), ["\u{65e5}\u{672c}"]);
+    assert_eq!(take_lines(&mut pending, "\n\r\r\n"), ["x", "\r"]);
+    assert_eq!(
+        take_lines(&mut pending, "a\rb\u{2028}c"),
+        Vec::<String>::new()
+    );
+    assert_eq!(pending, "a\rb\u{2028}c");
+}
+
+/// A chunk of many lines, and a long line in many chunks, each cost time
+/// proportional to their bytes.
+#[test]
+fn take_lines_is_linear_in_the_input() {
+    let cost = |chunks: &[&str]| {
+        LINE_BUFFER_BYTES.set(0);
+        let mut pending = String::new();
+        for chunk in chunks {
+            take_lines(&mut pending, chunk);
+        }
+        LINE_BUFFER_BYTES.get() as usize
+    };
+    let many_lines = "line\n".repeat(1000);
+    let spent = cost(&[&many_lines]);
+    assert!(spent <= 2 * many_lines.len(), "many lines: {spent}");
+    let piece = "x".repeat(64);
+    let mut long_line = vec![piece.as_str(); 1000];
+    long_line.push("\n");
+    let spent = cost(&long_line);
+    assert!(spent <= 2 * (64 * 1000 + 1), "long line: {spent}");
+}
+
+#[test]
+fn a_character_cut_between_chunks_is_decoded_whole() {
+    let text = "a\u{f1}\u{20ac}\u{1f600}z".as_bytes();
+    for size in 1..=text.len() {
+        let mut partial = Vec::new();
+        let decoded: String = text
+            .chunks(size)
+            .map(|chunk| decode_chunk(&mut partial, chunk))
+            .collect();
+        assert_eq!(decoded.as_bytes(), text, "chunks of {size}");
+        assert!(partial.is_empty());
+    }
+    // Bytes that no later one can complete are not kept.
+    let mut partial = Vec::new();
+    assert_eq!(
+        decode_chunk(&mut partial, b"\xe2(\xff"),
+        "\u{fffd}(\u{fffd}"
+    );
+    assert!(partial.is_empty());
+}
+
+#[test]
+fn a_once_listener_hears_one_line_and_an_added_one_the_rest() {
+    let _g = reset();
+    let h = js_readline_create_interface(0.0);
+    let (always, once) = (line_recorder_callback(), line_recorder_callback());
+    js_readline_on(h, event_name("line"), always);
+    js_readline_once(h, event_name("line"), once);
+    assert_eq!(js_readline_listener_count(h, event_name("line")), 2.0);
+    test_inject_line("a");
+    js_readline_process_pending();
+    assert_eq!(js_readline_listener_count(h, event_name("line")), 1.0);
+    test_inject_line("b");
+    js_readline_process_pending();
+    KEYPRESS_NAMES.with(|lines| assert_eq!(*lines.borrow(), ["a", "a", "b"]));
+}
+
+#[test]
+fn pause_and_resume_are_emitted_once_per_change() {
+    let _g = reset();
+    let h = js_readline_create_interface(0.0);
+    js_readline_on(h, event_name("pause"), readable_counter_callback());
+    js_readline_on(h, event_name("resume"), readable_counter_callback());
+    js_readline_pause(h);
+    js_readline_pause(h);
+    js_readline_resume(h);
+    js_readline_resume(h);
+    DATA_COUNT.with(|count| assert_eq!(*count.borrow(), 2));
+}
+
+#[test]
+fn a_second_question_leaves_the_first_one_waiting() {
+    let _g = reset();
+    let h = js_readline_create_interface(0.0);
+    let ask = || {
+        let answer = perry_runtime::value::js_nanbox_pointer(line_recorder_callback());
+        js_readline_question(h, event_name("?"), answer, undefined())
+    };
+    ask();
+    ask();
+    test_inject_line("one");
+    test_inject_line("two");
+    js_readline_process_pending();
+    KEYPRESS_NAMES.with(|lines| assert_eq!(*lines.borrow(), ["one"]));
+}
+
+extern "C" fn close_on_line(
+    closure: *const ClosureHeader,
+    _this: perry_runtime::closure::JsThis,
+    _line: f64,
+) -> f64 {
+    js_readline_close(js_closure_get_capture_f64(closure, 0) as i64)
+}
+
+#[test]
+fn a_close_inside_a_chunk_frees_the_interface_after_its_lines() {
+    let _g = reset();
+    let none = undefined();
+    let state = ReadlineInterfaceState::new(none, none, String::new(), false, true);
+    let h = allocate_interface(state);
+    let close = js_closure_alloc(perry_runtime::fn_info!(close_on_line, 1), 1);
+    js_closure_set_capture_f64(close, 0, h as f64);
+    js_readline_on(h, event_name("line"), close as i64);
+    js_readline_on(h, event_name("line"), line_recorder_callback());
+    js_readline_once(h, event_name("close"), readable_counter_callback());
+    append_custom_input(h, boxed_str(b"a\nb\nc\n"));
+    KEYPRESS_NAMES.with(|lines| assert_eq!(*lines.borrow(), ["a", "b", "c"]));
+    DATA_COUNT.with(|count| assert_eq!(*count.borrow(), 1));
+    assert!(with_interface(h, |_| ()).is_none());
 }

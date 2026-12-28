@@ -376,7 +376,7 @@ impl Walk<'_> {
                 self.expr(body, Use::Other);
             }
             Expr::WithSet { fallback, .. } => {
-                if let WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) = fallback {
+                if let WithSetFallback::Local(id) = fallback {
                     self.kill(*id);
                 }
                 perry_hir::walker::walk_expr_children(e, &mut |c| self.expr(c, Use::Other));

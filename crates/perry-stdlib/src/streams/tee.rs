@@ -7,10 +7,10 @@
 //! fans out to BOTH branches (see the hooks in `controller_enqueue` /
 //! `controller_close` / `controller_error`).
 
-use super::state::{alloc_rs, rs_rec, with_rs, RsRef};
+use super::state::{RsRef, alloc_rs, rs_rec, with_rs};
 use super::{
-    build_iter_result, byob, close_pending, js_promise_resolve, readable_clear_algorithms,
-    stream_id, stream_value, throw_type_error, ReadableState, ReadableStreamData,
+    ReadableState, ReadableStreamData, build_iter_result, byob, close_pending, js_promise_resolve,
+    readable_clear_algorithms, stream_id, stream_value, throw_type_error,
 };
 use perry_runtime::array::{js_array_alloc, js_array_push};
 use perry_runtime::closure::ClosureHeader;

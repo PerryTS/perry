@@ -1,37 +1,20 @@
 //! Response serialization: the framing decision, the status line and the head.
 //!
-//! The head and its framing come from `turnloop_http::http1::Encoder` — the
-//! same codec [`crate::conn`] parses requests with — so chunk encoding and
-//! trailers are the protocol crate's, not ours.
+//! The head is written here and only a chunked body goes through
+//! `turnloop_http::http1::Encoder`, the codec [`crate::conn`] parses requests
+//! with. The encoder cannot write the heads Node writes:
 //!
-//! Three Node behaviours the encoder cannot express on its own, all handled
-//! here. They were found by P5 against Node 26.5.1 and are reported upstream;
-//! this module is that
-//! work, lifted out of `perry-ext-http` so a second binding does not have to
-//! rediscover any of them:
-//!
-//! 1. **A custom reason phrase.** `reply.code(404)` with a message is
-//!    observable on the wire. `Encoder::start` always writes the IANA
-//!    canonical reason, so the status line is patched afterwards.
+//! 1. **A custom reason phrase.** `Encoder::start` always writes the IANA
+//!    canonical reason.
 //! 2. **A close-delimited body.** An HTTP/1.0 response with neither
 //!    `Content-Length` nor chunked framing ends at EOF, and `BodyLength` has
-//!    no variant for it, so that head is written directly.
+//!    no variant for it.
 //! 3. **A body-forbidden response.** A HEAD response advertises the
-//!    `Content-Length` it *would* have sent and emits no body, which
-//!    `Encoder::start(…, Known(0))` rejects as a conflict.
+//!    `Content-Length` it *would* have sent and emits no body.
+//! 4. **A length beside a coding.** Node sends both as the handler set them;
+//!    the encoder refuses the head.
 
 use turnloop_http::http1::{BodyLength, Encoder, Head, Header};
-
-/// Node's `Date` response header value, in RFC 7231 IMF-fixdate form.
-///
-/// Node's HTTP server sends `Date` on every response unless `sendDate` is
-/// false, and spells the name capitalised. It is not synthesized by the core —
-/// a caller pushes it where it wants it in the header order, because the order
-/// is observable and Node's is `…, Content-Length, Date, Connection,
-/// Keep-Alive`.
-pub fn http_date_now() -> String {
-    httpdate::fmt_http_date(std::time::SystemTime::now())
-}
 
 /// How the body of one response is framed on the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,8 +34,8 @@ pub enum Framing {
 /// A serialized head plus the encoder that frames the body that follows.
 pub struct EncodedHead {
     pub bytes: Vec<u8>,
-    /// `None` for [`Framing::UntilClose`] and [`Framing::NoBody`], whose bodies
-    /// are written raw or not at all.
+    /// `None` unless the body is chunked: any other is written raw or not at
+    /// all. A length the handler declared does not limit the body (Node).
     pub encoder: Option<Encoder>,
 }
 
@@ -70,6 +53,13 @@ pub fn body_forbidden(status: u16, request_method: &str) -> bool {
         || status == 204
         || status == 304
         || (100..200).contains(&status)
+}
+
+/// Node's `chunkExpression`: the word `chunked` anywhere in the value.
+pub fn names_chunked(value: &str) -> bool {
+    value
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|word| word.eq_ignore_ascii_case("chunked"))
 }
 
 /// Decide the framing for a response, from the headers the handler committed.
@@ -92,18 +82,20 @@ pub fn framing_for(
     if eof_framed {
         return Framing::UntilClose;
     }
-    if header_value(headers, "transfer-encoding")
-        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"))
-    {
+    let coding = header_value(headers, "transfer-encoding");
+    if coding.is_some_and(names_chunked) {
         return Framing::Chunked;
     }
-    if let Some(cl) =
-        header_value(headers, "content-length").and_then(|v| v.trim().parse::<u64>().ok())
-    {
-        return Framing::Sized(cl);
+    if let Some(cl) = header_value(headers, "content-length") {
+        // Node frames nothing itself once the header is there, whatever it says.
+        return Framing::Sized(cl.trim().parse().unwrap_or(0));
     }
     if let Some(len) = known_len {
         return Framing::Sized(len);
+    }
+    if coding.is_some() {
+        // Another coding frames nothing: the body follows as it is.
+        return Framing::Sized(0);
     }
     // Streaming with no declared length. HTTP/1.1 chunks; HTTP/1.0 has no
     // chunked encoding, so the body is close-delimited exactly as Node does.
@@ -144,6 +136,13 @@ pub fn align_headers(
     }
 }
 
+fn is_field(name: &str, value: &str) -> bool {
+    let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
+    !name.is_empty()
+        && name.bytes().all(token)
+        && !value.bytes().any(|b| (b < 32 && b != b'\t') || b == 127)
+}
+
 /// The head [`encode_head`] serializes, written straight from `headers`:
 /// `None` when the encoder has something to refuse or to add (an invalid
 /// field, a length that is missing, repeated or not the framing's own).
@@ -155,11 +154,7 @@ pub fn plain_head(
 ) -> Option<Vec<u8>> {
     let (mut lengths, mut codings) = (0, 0);
     for (name, value) in headers {
-        let token = |b: u8| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b);
-        if name.is_empty()
-            || !name.bytes().all(token)
-            || value.bytes().any(|b| (b < 32 && b != b'\t') || b == 127)
-        {
+        if !is_field(name, value) {
             return None;
         }
         if name.eq_ignore_ascii_case("content-length") {
@@ -210,48 +205,42 @@ pub fn encode_head(
     headers: &[(String, String)],
     framing: Framing,
 ) -> Result<EncodedHead, String> {
-    let head = Head {
-        method: String::new(),
-        target: String::new(),
-        status,
-        version: 1,
-        headers: headers
-            .iter()
-            .map(|(name, value)| Header {
-                name: name.clone(),
-                value: value.as_bytes().to_vec(),
-            })
-            .collect(),
-        // Every caller commits an explicit `Connection` header before it gets
-        // here (see [`crate::connection_headers`]), so the encoder never has to
-        // synthesize one; this field only gates that synthesis.
-        keep_alive: true,
-    };
-
-    if matches!(framing, Framing::UntilClose | Framing::NoBody) {
-        let mut bytes = Vec::with_capacity(256);
-        write_status_line(&mut bytes, status, status_message);
-        write_fields(&mut bytes, headers);
-        return Ok(EncodedHead {
-            bytes,
-            encoder: None,
-        });
+    if !headers.iter().all(|(name, value)| is_field(name, value)) || !(100..1000).contains(&status)
+    {
+        return Err("invalid status or header field".to_string());
     }
-
-    let length = match framing {
-        Framing::Sized(n) => BodyLength::Known(n),
-        Framing::Chunked => BodyLength::Chunked,
-        Framing::UntilClose | Framing::NoBody => unreachable!("handled above"),
-    };
     let mut bytes = Vec::with_capacity(256);
-    let encoder = Encoder::start(&head, length, &mut bytes).map_err(|e| e.to_string())?;
-    if let Some(message) = status_message {
-        patch_status_line(&mut bytes, status, message);
+    write_status_line(&mut bytes, status, status_message);
+    // Node sends the length and the coding the handler set side by side, which
+    // `Encoder::start` refuses, so it only opens the chunked body here.
+    let encoder = match framing {
+        Framing::Chunked => {
+            let mut head = Head {
+                method: String::new(),
+                target: String::new(),
+                status: 200,
+                version: 1,
+                headers: Vec::new(),
+                keep_alive: true,
+            };
+            head.headers.push(Header {
+                name: "transfer-encoding".to_string(),
+                value: b"chunked".to_vec(),
+            });
+            let started = Encoder::start(&head, BodyLength::Chunked, &mut Vec::new());
+            Some(started.map_err(|e| e.to_string())?)
+        }
+        Framing::Sized(_) | Framing::UntilClose | Framing::NoBody => None,
+    };
+    let declares = |name| header_value(headers, name).is_some();
+    if let Framing::Sized(n) = framing
+        && !declares("content-length")
+        && !declares("transfer-encoding")
+    {
+        bytes.extend_from_slice(format!("Content-Length: {n}\r\n").as_bytes());
     }
-    Ok(EncodedHead {
-        bytes,
-        encoder: Some(encoder),
-    })
+    write_fields(&mut bytes, headers);
+    Ok(EncodedHead { bytes, encoder })
 }
 
 /// Precomputed `HTTP/1.1 <code> <reason>\r\n` status line for the common
@@ -307,16 +296,6 @@ fn write_status_line(out: &mut Vec<u8>, status: u16, message: Option<&str>) {
     out.push(b' ');
     out.extend_from_slice(reason.as_bytes());
     out.extend_from_slice(b"\r\n");
-}
-
-/// Replace the encoder's canonical reason phrase with the handler's.
-fn patch_status_line(bytes: &mut Vec<u8>, status: u16, message: &str) {
-    let Some(eol) = bytes.windows(2).position(|w| w == b"\r\n") else {
-        return;
-    };
-    let mut line = Vec::with_capacity(16 + message.len());
-    write_status_line(&mut line, status, Some(message));
-    bytes.splice(..eol + 2, line);
 }
 
 #[cfg(test)]
@@ -394,7 +373,47 @@ mod tests {
         assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text:?}");
         assert!(text.contains("Content-Type: text/plain\r\n"), "{text:?}");
         assert!(text.ends_with("\r\n\r\n"), "{text:?}");
-        assert!(encoded.encoder.is_some());
+        assert!(encoded.encoder.is_none(), "the body follows as it is");
+    }
+
+    #[test]
+    fn a_length_that_is_no_number_is_sent_as_it_is() {
+        let headers = vec![("content-length".to_string(), "abc".to_string())];
+        let framing = framing_for(&headers, 200, "GET", 1, None, false);
+        let encoded = encode_head(200, None, &headers, framing).expect("head");
+        assert_eq!(
+            encoded.bytes,
+            b"HTTP/1.1 200 OK\r\ncontent-length: abc\r\n\r\n"
+        );
+        let split = vec![("content-length".to_string(), "1\r\nX: y".to_string())];
+        assert!(encode_head(200, None, &split, framing).is_err());
+    }
+
+    #[test]
+    fn a_length_beside_a_coding_is_sent_and_the_coding_frames() {
+        for (coding, framing, chunked) in [
+            ("chunked", Framing::Chunked, true),
+            ("gzip, Chunked", Framing::Chunked, true),
+            ("identity", Framing::Sized(5), false),
+            ("xchunked", Framing::Sized(5), false),
+        ] {
+            let headers = vec![
+                ("content-length".to_string(), "5".to_string()),
+                ("transfer-encoding".to_string(), coding.to_string()),
+            ];
+            assert_eq!(framing_for(&headers, 200, "GET", 1, None, false), framing);
+            let head = encode_head(200, None, &headers, framing).expect("head");
+            let text = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: 5\r\ntransfer-encoding: {coding}\r\n\r\n"
+            );
+            assert_eq!(head.bytes, text.as_bytes());
+            assert_eq!(head.encoder.is_some(), chunked);
+        }
+        let split = vec![(
+            "transfer-encoding".to_string(),
+            "chunked\r\nX: y".to_string(),
+        )];
+        assert!(encode_head(200, None, &split, Framing::Chunked).is_err());
     }
 
     #[test]
@@ -448,10 +467,12 @@ mod tests {
             assert!(text.starts_with("HTTP/1.1 200 OK\r\n"), "{text:?}");
         }
         // ...and a framing that DOES frame its own body keeps one.
-        assert!(encode_head(200, None, &[], Framing::Chunked)
-            .expect("head")
-            .encoder
-            .is_some());
+        assert!(
+            encode_head(200, None, &[], Framing::Chunked)
+                .expect("head")
+                .encoder
+                .is_some()
+        );
     }
 
     #[test]

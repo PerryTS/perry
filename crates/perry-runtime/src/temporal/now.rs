@@ -7,7 +7,7 @@
 //! `sys-local` feature, which would pull `iana_time_zone` (CoreFoundation).
 
 use super::dispatch::{self, ok_or_throw, raw_arg, string};
-use super::{alloc_temporal_cell, TemporalValue};
+use super::{TemporalValue, alloc_temporal_cell};
 use temporal_rs::host::{HostClock, HostHooks, HostTimeZone};
 use temporal_rs::now::Now;
 use temporal_rs::provider::TimeZoneProvider;

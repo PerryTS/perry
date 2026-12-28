@@ -6,11 +6,11 @@ mod p3;
 pub(crate) mod tests;
 
 use crate::Host;
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use futures_channel::oneshot;
 use perry_wasi::http::{
-    p2::{HostIncomingRequest, HostOutgoingResponse, HostResponseOutparam, WasiHttpCtxView},
     Error,
+    p2::{HostIncomingRequest, HostOutgoingResponse, HostResponseOutparam, WasiHttpCtxView},
 };
 use wasmtime::component::Resource;
 

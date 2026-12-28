@@ -1,0 +1,1 @@
+`f(...x, i++)` and `o.m(...x, i++)` iterate `x` before they evaluate the arguments after it. The later argument was evaluated first, so its effect stayed when `x` was not iterable or its iterator threw.

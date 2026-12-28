@@ -9,15 +9,15 @@
 //! serialized), and none of them is ⊤. The control is the same solve
 //! without the rule (`noreachjsonreplacer`): the replacer is escaped.
 
-use crate::model::{Model, TmplKind, TokKind, TOP};
 use crate::r#gen::Gen;
+use crate::model::{Model, TOP, TmplKind, TokKind};
 
 fn solve(src: &str, rule: bool) -> Model {
     let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let hir = perry_hir::lower_module(&ast, "t", "t.ts").expect("lowers");
     let mut g = Gen::new(vec![("t.ts", &hir)], false, false);
     g.m.max_work = 50_000_000;
-    crate::reach::configure(&mut g.m, (!rule).then_some("noreachjsonreplacer"));
+    crate::reach::configure(&mut g, (!rule).then_some("noreachjsonreplacer"));
     g.register_all();
     g.link_exports();
     g.walk_all();

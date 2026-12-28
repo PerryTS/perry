@@ -1,15 +1,14 @@
 //! Link-time static shape ids (DESIGN 7.2): the births pre-pass over every
 //! module and each module's slice of the program's ids.
 
+use super::super::pass_results::{PassResult, PassResults};
 use super::*;
 
 /// Each module's static shape ids and the class ids its births name,
 /// completed with the object-literal shapes it imports.
 #[allow(clippy::type_complexity)]
 pub(super) fn by_module(
-    ctx: &CompilationContext,
-    prepare_module: &(impl Fn(&PathBuf, &perry_hir::Module, bool) -> Result<perry_codegen::CompileOptions, String>
-          + Sync),
+    options: &module_options::PreparedOptions,
     module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)>,
     static_shape_ids: &HashMap<perry_codegen::BirthShape, u32>,
     static_shape_started: Instant,
@@ -35,10 +34,9 @@ pub(super) fn by_module(
         let mut module_seeds = static_shape_ids_by_module;
         // Complete seed inputs before options are frozen and import inputs released.
         for (path, (ids, _)) in &mut module_seeds {
-            let module = ctx.native_modules.get(path).expect("birth module");
-            let imports = prepare_module(path, module, true).map_err(|error| anyhow!(error))?;
-            for object in imports
-                .imported_classes
+            let imported = options.imported_classes(path);
+            let imported = imported.map_err(|error| anyhow!(error))?;
+            for object in imported
                 .iter()
                 .filter_map(|class| class.object_literal.as_ref())
             {
@@ -87,23 +85,95 @@ pub(super) struct StaticShapes<'a> {
     pub(super) desc_rows: Vec<perry_codegen::layout_ordinals::DescBandRow>,
 }
 
+/// What the births pre-pass learns of one module.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ModuleBirths {
+    births: Vec<perry_codegen::ModuleBirth>,
+    descriptor_inputs: Vec<perry_codegen::layout_ordinals::OrdinalInput>,
+    desc_rows: Vec<perry_codegen::layout_ordinals::DescBandRow>,
+}
+
+/// The births of each module with what they rest on: the module's object key,
+/// and what its lowering asked the whole-program stores, each site named by its
+/// place in the module, as the key names it. The same code lowers a module here
+/// and in its job, so what identifies the object (`object_cache`) identifies
+/// the births.
+pub(crate) type BirthsPass =
+    PassResults<u64, Vec<(perry_codegen::read_log::Query, u64)>, ModuleBirths>;
+
+/// The births of `hir`, for the module options `opts`.
+fn births_of(
+    hir: &perry_hir::Module,
+    opts: &perry_codegen::CompileOptions,
+) -> Result<ModuleBirths> {
+    let births = perry_codegen::module_birth_shapes(hir, opts.clone())?;
+    Ok(ModuleBirths {
+        births,
+        descriptor_inputs: perry_codegen::layout_ordinals::take_module_layout_inputs(),
+        desc_rows: perry_codegen::layout_ordinals::take_module_desc_rows(),
+    })
+}
+
+/// [`births_of`] the module at `path`, or those `kept` of the build before.
+fn births_again(
+    ctx: &CompilationContext,
+    kept: &BirthsPass,
+    path: &Path,
+    hir: &perry_hir::Module,
+    opts: &perry_codegen::CompileOptions,
+) -> Result<ModuleBirths> {
+    let identity = module_job::ModuleIdentity::of(ctx, path, hir, opts);
+    let key = compute_object_cache_key(opts, identity.object_hash, env!("CARGO_PKG_VERSION"));
+    let places = identity.places;
+    let told_the_same =
+        |reads: &Vec<_>| perry_codegen::read_log::changed_read(reads, opts, &places).is_none();
+    kept.result(path, key, told_the_same, || {
+        let log = perry_codegen::read_log::ReadLog::new(places.clone());
+        let _logged = perry_codegen::read_log::enter(Some(log.clone()));
+        Ok(PassResult {
+            result: births_of(hir, opts)?,
+            questions: log.reads(),
+        })
+    })
+}
+
+/// Give the prepared options of `hir` the constructor contracts and the
+/// program's layouts.
+pub(super) fn complete(
+    ctx: &CompilationContext,
+    path: &Path,
+    hir: &perry_hir::Module,
+    opts: &mut perry_codegen::CompileOptions,
+    constructor_contracts: &perry_codegen::ResolvedConstructorContracts,
+    program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
+) {
+    let prefix = compute_module_prefix(
+        &path.to_string_lossy(),
+        &ctx.project_root,
+        &ctx.module_prefix_overrides,
+    );
+    constructor_contracts.apply(&prefix, hir, opts);
+    opts.program_layouts = std::sync::Arc::clone(program_layouts);
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn assign<'a>(
     ctx: &'a CompilationContext,
     module_pool: &rayon::ThreadPool,
-    prepare_module: &(impl Fn(&PathBuf, &perry_hir::Module, bool) -> Result<perry_codegen::CompileOptions, String>
-          + Sync),
+    options: &mut module_options::PreparedOptions,
     constructor_contracts: &perry_codegen::ResolvedConstructorContracts,
     program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
     program_facts: &Option<std::sync::Arc<perry_wpfacts::ProgramFacts>>,
-    accessor_symbol: &(impl Fn(
+    accessor_symbol: &(
+         impl Fn(
         &str,
         u32,
         u32,
         &str,
         super::super::program_facts::Member,
     ) -> Option<(String, perry_codegen::DirectAbi)>
-          + Sync),
+         + Sync
+     ),
     exported_object_literals: &BTreeMap<
         (String, String),
         perry_codegen::ExportedObjectLiteralCapability,
@@ -114,26 +184,26 @@ pub(super) fn assign<'a>(
     layout_bands: &super::super::layout_bands::Mode,
     executable: bool,
     target: Option<&str>,
+    kept: Option<&BirthsPass>,
 ) -> Result<StaticShapes<'a>> {
     let descriptor_inputs = std::sync::Mutex::new(Vec::new());
     let desc_rows = std::sync::Mutex::new(Vec::new());
     let module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)> = module_pool
         .install(|| {
-            ctx.native_modules
-                .shared()
-                .par_iter()
-                .map(|(path, hir_module)| -> Result<_, String> {
-                    let mut opts = prepare_module(path, hir_module, false)?;
-                    constructor_contracts.apply(
-                        &compute_module_prefix(
-                            &path.to_string_lossy(),
-                            &ctx.project_root,
-                            &ctx.module_prefix_overrides,
-                        ),
+            options
+                .par_iter_mut()
+                .map(|(path, opts)| -> Result<_, String> {
+                    let opts = opts.as_mut().map_err(|error| error.clone())?;
+                    let modules = &ctx.native_modules;
+                    let (path, hir_module) = modules.get_key_value(path).expect("prepared module");
+                    complete(
+                        ctx,
+                        path,
                         hir_module,
-                        &mut opts,
+                        opts,
+                        constructor_contracts,
+                        program_layouts,
                     );
-                    opts.program_layouts = std::sync::Arc::clone(&program_layouts);
                     opts.program_facts = super::super::program_facts::view_for(
                         &program_facts,
                         path,
@@ -141,21 +211,26 @@ pub(super) fn assign<'a>(
                     );
                     std::sync::Arc::make_mut(&mut opts.program_facts.elision).namespace_pair_arms =
                         ctx.patched_builtins.namespace_pairs_by_verdict().into();
-                    let births = perry_codegen::module_birth_shapes(hir_module, opts)
-                        .map_err(|e| format!("{}: {e:#}", path.display()))?;
+                    let found = match kept {
+                        Some(kept) => births_again(ctx, kept, path, hir_module, opts),
+                        None => births_of(hir_module, opts),
+                    }
+                    .map_err(|e| format!("{}: {e:#}", path.display()))?;
+                    // Module codegen gets a view of its own.
+                    opts.program_facts = Default::default();
                     descriptor_inputs
                         .lock()
                         .unwrap()
-                        .extend(perry_codegen::layout_ordinals::take_module_layout_inputs());
-                    desc_rows
-                        .lock()
-                        .unwrap()
-                        .extend(perry_codegen::layout_ordinals::take_module_desc_rows());
-                    Ok((path, births))
+                        .extend(found.descriptor_inputs);
+                    desc_rows.lock().unwrap().extend(found.desc_rows);
+                    Ok((path, found.births))
                 })
                 .collect::<Result<Vec<_>, String>>()
         })
         .map_err(|error| anyhow!(error))?;
+    if let Some(kept) = kept {
+        kept.finish("births", |path| ctx.native_modules.contains_key(path));
+    }
     program_step("births pre-pass", Some(static_shape_started));
     // A dynamic-layout native image owns no static identities or rows: its
     // births take the runtime's dynamic publication, and its layout image is

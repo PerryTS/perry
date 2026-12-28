@@ -1660,7 +1660,7 @@ crate::perry_thread_local! {
 }
 
 #[cfg(test)]
-std::thread_local! {
+thread_local! {
     /// Tests: the identity (non-zero) whose next birth unwinds out of
     /// `birth_family` before anything is published.
     pub(super) static UNWIND_IN_BIRTH_FOR_TEST: std::cell::Cell<u8> =
@@ -2141,21 +2141,22 @@ pub(super) fn alias_typed_array_proto_to_string() {
     let arr_proto_handle = scope.root_raw_mut_ptr(arr_proto_ptr);
 
     let ts_key = crate::string::js_string_from_bytes(b"toString".as_ptr(), 8);
-    let to_string_fn =
-        js_object_get_field_by_name(arr_proto_handle.get_raw_mut_ptr::<ObjectHeader>(), ts_key);
+    let to_string_fn = arr_proto_handle.with_mut_ptr(|p| js_object_get_field_by_name(p, ts_key));
     if to_string_fn.bits() == crate::value::TAG_UNDEFINED {
         return;
     }
     let to_string_handle = scope.root_nanbox_u64(to_string_fn.bits());
 
     let ts_key2 = crate::string::js_string_from_bytes(b"toString".as_ptr(), 8);
-    super::super::define_builtin_data_property(
-        ta_proto_handle.get_raw_mut_ptr::<ObjectHeader>(),
-        ts_key2,
-        f64::from_bits(to_string_handle.get_nanbox_u64()),
-        "toString".to_string(),
-        super::super::PropertyAttrs::new(true, false, true),
-    );
+    ta_proto_handle.with_mut_ptr(|p| {
+        super::super::define_builtin_data_property(
+            p,
+            ts_key2,
+            f64::from_bits(to_string_handle.get_nanbox_u64()),
+            "toString".to_string(),
+            super::super::PropertyAttrs::new(true, false, true),
+        )
+    });
 }
 
 /// A just-born `Number` of this thread's realm: its `parseFloat` and

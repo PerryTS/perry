@@ -358,9 +358,12 @@ pub(crate) fn program_module_set(ctx: &CompilationContext) -> BTreeSet<String> {
 pub(crate) fn well_known_iteration_set(ctx: &CompilationContext) -> BTreeSet<String> {
     let mut iteration_set = program_module_set(ctx);
     if ctx.uses_child_process
-        || iteration_set
-            .iter()
-            .any(|m| m.strip_prefix("node:").unwrap_or(m) == "child_process")
+        || iteration_set.iter().any(|m| {
+            matches!(
+                m.strip_prefix("node:").unwrap_or(m),
+                "child_process" | "cluster"
+            )
+        })
     {
         iteration_set.insert("net".to_string());
     }

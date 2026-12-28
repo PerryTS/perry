@@ -74,7 +74,7 @@ use anyhow::Result;
 use perry_hir::{BinaryOp, Expr, Stmt, UnaryOp};
 
 use super::loops::{emit_js_value_is_number, lower_for_after_init};
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::types::I1;
 
 /// Expression nodes beyond which the clone's code size is not worth it.
@@ -82,10 +82,7 @@ const MAX_LOOP_NODES: usize = 4000;
 
 /// `PERRY_NUMBER_LOCAL_LOOP=0` keeps every loop on the ordinary lowering.
 fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_NUMBER_LOCAL_LOOP").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_NUMBER_LOCAL_LOOP")
 }
 
 fn trace(what: &str) {

@@ -18,7 +18,7 @@
 //! body to read.
 
 use crate::block::LlBlock;
-use crate::types::{LlvmType, DOUBLE, I32, I64};
+use crate::types::{DOUBLE, I32, I64, LlvmType};
 
 /// The callee parameter of every JS body definition (`perry_abi::JS_BODY_CALLEE_PARAM`).
 pub(crate) const JS_BODY_CALLEE: &str = "%this_closure";

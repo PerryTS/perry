@@ -38,8 +38,8 @@
 //!
 //! Built once, on the first rendered stack, from immutable inputs.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 type Resolver = fn(&[usize]) -> Option<String>;
 

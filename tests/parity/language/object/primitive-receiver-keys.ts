@@ -1,0 +1,9 @@
+// Boolean, BigInt and Number take a key through ToPropertyKey once and read it from their prototype.
+const out=(...a:any[])=>console.log(...a); let n=0; const S=Symbol('s');
+for(const P of [Boolean.prototype,BigInt.prototype,Number.prototype] as any[]){ P[3]='three'; P['x']='ex'; P[S]=function(this:any){'use strict';return typeof this}; Object.defineProperty(P,'g',{configurable:true,get(){'use strict';return typeof this}}); Object.defineProperty(P,Symbol.for('g'),{configurable:true,get(){'use strict';return 'sym '+typeof this}}) }
+const keys:any[]=[3,'x','x'+'',{toString(){n++;return 'x'}},{[Symbol.toPrimitive](h:any){n++;return 'x'+(h==='string'?'':'?')}},{toString(){return {} as any},valueOf(){n++;return 'x'}},S,{[Symbol.toPrimitive](){return S}},'g',Symbol.for('g'),['x'],null,3n,Symbol.toStringTag];
+for(const v of [true,false,5n,7,'str'] as any[]) for(const k of keys){ n=0; let r:any; try{r=v[k]}catch(e:any){r=e.message} out(typeof v,typeof k,typeof r==='function'?'fn '+v[k]():String(r),n) }
+out((true as any)[3],(5n as any)[3],(true as any)[{toString(){return 'x'}} as any],(5n as any)[Symbol.toStringTag],(5n as any)[S](),(true as any)[S]()); const bo:boolean=true,bi:bigint=5n; out((bo as any)[3],(bi as any)[3],(bi as any)[Symbol.toStringTag],(bi as any)[{toString(){return 'x'}} as any]);
+try{ (true as any)[{toString(){throw new Error('k')}} as any] }catch(e:any){out(e.message)} try{ (null as any)[{toString(){out('never')}} as any] }catch(e:any){out(e.name)}
+Object.defineProperty(BigInt.prototype,'big',{get(){'use strict';return String(this)}});
+let hits=0; for(let i=0;i<300;i++){ const big:any=BigInt('1'+'0'.repeat(60))+BigInt(i); const s=big[{toString(){let z='';for(let j=0;j<200;j++)z+=String.fromCharCode(65+j%26)+i;return z.length?'big':''}} as any]; if(s===String(big))hits++ } console.log(hits);

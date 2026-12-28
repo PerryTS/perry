@@ -77,7 +77,7 @@ def check_reviews(inventory, expect):
         _, errors, reviewed = run(stale)
         expect(bool(errors) and reviewed == 0, "unmatched source bindings must fail")
         remaining, errors, reviewed = run(text=SOURCE + inventory.PLANTED_RUNTIME)
-        expect(not errors and reviewed == 2 and len(remaining) == 4,
+        expect(not errors and reviewed == 2 and len(remaining) == 5,
                "unreviewed new findings must remain gated alongside valid reviews")
         path.unlink()
         _, errors, reviewed = inventory.apply_reviews(root, [], path)

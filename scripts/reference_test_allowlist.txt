@@ -14,7 +14,6 @@ crates/perry-runtime/src/value/jsvalue.rs | fmt | 1 | Debug formatting of a heap
 crates/perry-runtime/src/value/nanbox.rs | js_nanbox_is_pointer | 1 | FFI representation test (POINTER_TAG only) for callers that read a header.
 crates/perry-runtime/src/value/nanbox.rs | js_get_string_pointer_unified | 1 | Legacy cross-module string pointer extraction.
 crates/perry-runtime/src/value/tags.rs | is_reference_bits | 1 | The definition of the canonical reference test.
-crates/perry-runtime/src/value/to_string_array.rs | array_prototype_to_string_override | 2 | Proves a heap prototype object / closure method before a header read or call.
 crates/perry-runtime/src/value/to_string_array.rs | call_array_prototype_to_string_method | 1 | Proves a heap prototype object before a header read.
 crates/perry-runtime/src/value/to_string_primitive.rs | value_is_null_proto_object | 1 | Reads the heap object prototype; a handle is never null-prototype.
 crates/perry-runtime/src/value/to_string_primitive.rs | function_to_string_method_result | 1 | Proves a heap closure.
@@ -50,11 +49,11 @@ crates/perry-runtime/src/object/instanceof/static_dispatch.rs | native_instanceo
 crates/perry-runtime/src/symbol/iterator.rs | get_own_symbols_ordinary | 1 | Reads the tracked GC header of a heap object to prove symbol absence from its shape; a handle reaches the generic path.
 crates/perry-runtime/src/symbol/iterator.rs | get_iterator_or_throw | 3 | Heap-only iterator fast paths (arguments object, builtin iterator, URLSearchParams); handles reach the generic Symbol.iterator path.
 crates/perry-runtime/src/symbol/iterator.rs | js_to_primitive | 1 | Looks up [Symbol.toPrimitive] on a heap object; a handle returns unchanged to OrdinaryToPrimitive, which routes it to its native toString.
-crates/perry-runtime/src/thread/clone_write.rs | slot | 1 | structuredClone: heap values serialize by header; a HANDLE_TAG value is rejected as an unsupported native handle.
 crates/perry-runtime/src/thread/clone_write.rs | value | 1 | structuredClone: heap values serialize by header; a HANDLE_TAG value is rejected as an unsupported native handle.
-crates/perry-runtime/src/builtins/arithmetic.rs | object_to_primitive_is_default_string | 1 | Shape-read fast path over the heap object's class chain; a native handle answers false and takes the complete ToPrimitive.
+crates/perry-runtime/src/builtins/arithmetic.rs | instance_is_default_string | 1 | Shape-read fast path over the heap object's class chain; a native handle answers false and takes the complete ToPrimitive.
 crates/perry-runtime/src/object/instanceof/dynamic_dispatch.rs | typed_array_instanceof_front | 2 | Both operands' GC headers are read next; a handle on either side answers None and takes the complete instanceof.
 crates/perry-runtime/src/builtins/formatting.rs | generator_prototype_object | 1 | Reads the own fields of a generator function's prototype through its ObjectHeader; any other value, a handle included, answers None and takes the general formatter.
 crates/perry-runtime/src/builtins/formatting.rs | class_prototype_accessor_parts | 2 | Both words are runtime-built, never a JS value: a declared class prototype (heap object or undefined) and the array js_object_get_own_property_names returns; each is read by header next.
 crates/perry-runtime/src/builtins/globals.rs | throw_if_symbol | 1 | Symbol-cell probe: a symbol is a heap cell, and every other value goes on to ToString.
 crates/perry-runtime/src/builtins/table.rs | get_gc_type | 1 | Reads the GC header type byte.
+crates/perry-runtime/src/value/string_word.rs | is_heap_ref_bits | 1 | Asks whether the payload is the address of a collected cell (object, string or BigInt), for the collector, the write barriers and the clone writer; a native handle has no cell and answers false.

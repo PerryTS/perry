@@ -1,6 +1,6 @@
 //! Constructor-site replay of an ordinary transition chain. ShapeIds own every
 //! key and descriptor; the memo holds only input ShapeIds and hook presence.
-use super::birth::{walk_shapes, Kind};
+use super::birth::{Kind, walk_shapes};
 use super::*;
 use crate::codegen_abi::LayoutWord;
 use crate::object::ObjectHeader;
@@ -61,7 +61,7 @@ pub(crate) fn note_birth_carriers() {
         }
     }
 }
-fn existing(kind: Kind) -> &'static std::thread::LocalKey<Cell<Option<Birth>>> {
+fn existing(kind: Kind) -> &'static crate::tls_hot::LocalKey<Cell<Option<Birth>>> {
     match kind {
         Kind::Readable => &R_EXISTING,
         Kind::Writable => &W_EXISTING,
@@ -273,7 +273,11 @@ fn proven_data_value(
     }
     f64::from_bits(TAG_UNDEFINED)
 }
-fn remember(site: &'static std::thread::LocalKey<Cell<Option<Birth>>>, input: Input, stream: f64) {
+fn remember(
+    site: &'static crate::tls_hot::LocalKey<Cell<Option<Birth>>>,
+    input: Input,
+    stream: f64,
+) {
     let obj = object_ptr_from_value(stream).unwrap();
     let shape = unsafe { crate::object::shapes::object_shape_stamp(obj) };
     let Some(record) = crate::object::shapes::shape_descriptor_for_word(shape) else {
@@ -324,7 +328,7 @@ fn seed_new_count(stream: f64, proto: f64, source_shape: Option<LayoutWord>) {
 }
 #[inline(never)]
 fn begin(
-    site: &'static std::thread::LocalKey<Cell<Option<Birth>>>,
+    site: &'static crate::tls_hot::LocalKey<Cell<Option<Birth>>>,
     stream: f64,
     opts: f64,
 ) -> Option<Input> {

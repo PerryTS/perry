@@ -12,7 +12,7 @@
 //! debug-location context (`--debug-symbols`), and emits NONE without it (the
 //! default build stays overhead-free / byte-identical).
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
 
 #[path = "front_contract_tests.rs"]
@@ -56,7 +56,7 @@ fn ir_opts(debug_locations: bool, module_source: Option<&str>) -> CompileOptions
         constructor_param_counts: Default::default(),
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),

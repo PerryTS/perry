@@ -1,8 +1,8 @@
 use super::*;
 use serde_json::json;
 use std::sync::{
-    atomic::{AtomicU32, Ordering},
     Mutex,
+    atomic::{AtomicU32, Ordering},
 };
 
 pub(crate) const WORLD: &str = r#"
@@ -295,25 +295,29 @@ fn failed_lowering_rolls_back_new_handles_and_preserves_owners() {
     let events: Arc<Mutex<Vec<ResourceEvent>>> = Arc::default();
     let mut host = host(COMPONENT, events.clone(), false).unwrap();
     let value = fresh("rollback");
-    assert!(host
-        .call("", "consume-two", &[value.clone(), value.clone()])
-        .is_err());
-    assert!(host
-        .call("", "mixed", &[value.clone(), value.clone()])
-        .is_err());
-    assert!(host
-        .call("", "checked", &[value.clone(), json!(999)])
-        .is_err());
+    assert!(
+        host.call("", "consume-two", &[value.clone(), value.clone()])
+            .is_err()
+    );
+    assert!(
+        host.call("", "mixed", &[value.clone(), value.clone()])
+            .is_err()
+    );
+    assert!(
+        host.call("", "checked", &[value.clone(), json!(999)])
+            .is_err()
+    );
     assert!(events.lock().unwrap().is_empty());
-    assert!(host
-        .live
-        .as_ref()
-        .unwrap()
-        .store
-        .data()
-        .host_resources
-        .entries
-        .is_empty());
+    assert!(
+        host.live
+            .as_ref()
+            .unwrap()
+            .store
+            .data()
+            .host_resources
+            .entries
+            .is_empty()
+    );
     let value = host.call("", "echo", &[value]).unwrap().unwrap();
     host.call("", "consume", &[value]).unwrap();
     assert_eq!(drops(&events), ["rollback"]);

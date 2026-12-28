@@ -3,7 +3,7 @@
 //! The font setters also take a button, whose label has the font.
 
 use super::font::font_class;
-use super::{get_widget, NativeView};
+use super::{NativeView, get_widget};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send, sel};
@@ -148,11 +148,7 @@ unsafe fn set_line_break(label: &NativeLabel, mode: LineBreakMode) {
         if let Some(cell) = cell {
             let _: () = msg_send![&*cell, setTruncatesLastVisibleLine: cuts_last];
         }
-        if cuts_last {
-            WORD_WRAP
-        } else {
-            mode
-        }
+        if cuts_last { WORD_WRAP } else { mode }
     };
     let _: () = msg_send![label, setLineBreakMode: mode];
 }

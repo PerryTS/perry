@@ -86,11 +86,7 @@ fn clear_os_errno() {
 fn current_os_errno() -> i32 {
     unsafe {
         let errno = os_errno_location();
-        if errno.is_null() {
-            0
-        } else {
-            *errno
-        }
+        if errno.is_null() { 0 } else { *errno }
     }
 }
 
@@ -124,20 +120,12 @@ fn os_set_priority(pid: i32, priority: i32) -> Result<(), i32> {
 
 #[cfg(not(unix))]
 fn os_get_priority(pid: i32) -> Result<i32, i32> {
-    if pid == 0 {
-        Ok(0)
-    } else {
-        Err(0)
-    }
+    if pid == 0 { Ok(0) } else { Err(0) }
 }
 
 #[cfg(not(unix))]
 fn os_set_priority(pid: i32, _priority: i32) -> Result<(), i32> {
-    if pid == 0 {
-        Ok(())
-    } else {
-        Err(0)
-    }
+    if pid == 0 { Ok(()) } else { Err(0) }
 }
 
 /// Get the scheduling priority for a process. `undefined` defaults to the

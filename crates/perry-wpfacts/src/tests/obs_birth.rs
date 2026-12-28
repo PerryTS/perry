@@ -13,8 +13,8 @@
 //! output for the program.
 
 use super::*;
-use crate::bindings::{BindingFacts, Rep};
 use crate::FactsConfig;
+use crate::bindings::{BindingFacts, Rep};
 
 /// The facts of the one `let`/`const` named `name` anywhere in the program.
 fn local_in(pf: &ProgramFacts, src: &str, name: &str) -> BindingFacts {

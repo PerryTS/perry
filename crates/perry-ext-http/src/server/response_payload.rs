@@ -2,7 +2,7 @@
 //! in their payload. The hidden JS state owns sockets and callback arrays.
 use super::response::ResponseState;
 use super::types::{PTR_MASK, TAG_TRUE, TAG_UNDEFINED};
-use perry_ffi::{native_payload as payload, native_stream, JsValue, TransientRootScope};
+use perry_ffi::{JsValue, TransientRootScope, native_payload as payload, native_stream};
 static VTABLE: native_stream::PayloadVTable = native_stream::payload_vtable::<ResponseState>(None);
 static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<ResponseState>(
     perry_ffi::native_class_ids::HTTP_SERVER_RESPONSE,
@@ -145,10 +145,6 @@ fn retained_bytes(s: &ResponseState) -> usize {
         + s.header_order.capacity() * std::mem::size_of::<String>()
         + s.header_order.iter().map(String::capacity).sum::<usize>()
         + s.trailers
-            .iter()
-            .map(|(k, v)| k.capacity() + v.capacity())
-            .sum::<usize>()
-        + s.raw_trailer_names
             .iter()
             .map(|(k, v)| k.capacity() + v.capacity())
             .sum::<usize>()

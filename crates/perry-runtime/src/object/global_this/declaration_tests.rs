@@ -96,12 +96,14 @@ fn objops_instance_identity_is_declared_and_body_checked() {
             ),
         );
         let ordinary_info = crate::closure::closure_info(ordinary).unwrap();
-        assert!(unsafe {
-            super::super::super::global_this_tables::declaration_of_constructor(
-                ordinary,
-                ordinary_info,
-            )
-        }
-        .is_none());
+        assert!(
+            unsafe {
+                super::super::super::global_this_tables::declaration_of_constructor(
+                    ordinary,
+                    ordinary_info,
+                )
+            }
+            .is_none()
+        );
     }
 }

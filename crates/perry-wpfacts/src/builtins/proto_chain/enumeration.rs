@@ -115,7 +115,6 @@ pub(crate) fn given_chain(m: &Model, from: Tok) -> bool {
         return false;
     }
     match &m.toks[from as usize] {
-        TokKind::Obj(_, _) if m.virt_protos.contains_key(&from) => true,
         TokKind::Obj(tm, _) => matches!(
             m.tmpls[*tm as usize].kind,
             TmplKind::Class { .. } | TmplKind::FnInst { .. } | TmplKind::ObjCreate { .. }
@@ -264,17 +263,16 @@ pub(crate) fn enum_error() -> bool {
 /// - the `enum_free_instance` kinds (Map, Set, WeakMap, WeakSet, Promise,
 ///   Date, RegExp, an Error under ENUM-ERROR).
 /// Not a host `Buffer` (Node's `Buffer.prototype` members are enumerable),
-/// not a marker (it stands for a caller's value). A prototype
+/// A prototype
 /// the program gave the instance is the next link (`proto_node`); a
 /// program-made member of the built-in prototype is `enum_top_written`.
 pub(crate) fn enum_free_link_obj(m: &Model, t: Tok) -> bool {
-    !m.is_marker(t)
-        && (enum_free_instance(m, t)
-            || matches!(m.toks[t as usize], TokKind::Obj(tm, _)
-            if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj {
-                what: "ArrayBuffer" | "SharedArrayBuffer" | "DataView" | "TypedArray",
-                ..
-            })))
+    enum_free_instance(m, t)
+        || matches!(m.toks[t as usize], TokKind::Obj(tm, _)
+                    if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj {
+                        what: "ArrayBuffer" | "SharedArrayBuffer" | "DataView" | "TypedArray",
+                        ..
+        }))
 }
 
 /// SKINROOT14: a for-in subject (`for (k in b) b[k]`) that is an
@@ -283,14 +281,13 @@ pub(crate) fn enum_free_link_obj(m: &Model, t: Tok) -> bool {
 /// OrdinaryCreateFromConstructor with internal slots only) and the members
 /// of its prototype are non-enumerable (clause 18): `k` is a key the
 /// program wrote on `b` or its chain (14.7.5.9). A typed array is not one
-/// (its indices are enumerable own properties); not a marker.
+/// (its indices are enumerable own properties).
 pub(crate) fn enum_free_buffer(m: &Model, t: Tok) -> bool {
-    !m.is_marker(t)
-        && matches!(m.toks[t as usize], TokKind::Obj(tm, _)
-        if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj {
-            what: "ArrayBuffer" | "SharedArrayBuffer" | "DataView",
-            ..
-        }))
+    matches!(m.toks[t as usize], TokKind::Obj(tm, _)
+    if matches!(m.tmpls[tm as usize].kind, TmplKind::BObj {
+        what: "ArrayBuffer" | "SharedArrayBuffer" | "DataView",
+        ..
+    }))
 }
 
 pub(in crate::builtins) fn is_site_builtin(m: &Model, t: Tok) -> bool {

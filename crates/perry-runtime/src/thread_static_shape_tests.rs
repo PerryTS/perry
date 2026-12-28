@@ -134,7 +134,7 @@ extern "C" fn worker_constfn_body(
 }
 
 fn seed_constfn_here() -> (u32, u64) {
-    use crate::object::field_rep::{with_slot_rep, REP_SPECIAL};
+    use crate::object::field_rep::{REP_SPECIAL, with_slot_rep};
     let info =
         crate::fn_info!(worker_constfn_body, 0; with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE));
     let entries = [crate::object::static_shapes::ConstFnStaticEntry { slot: 0, info }];

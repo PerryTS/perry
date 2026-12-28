@@ -45,14 +45,14 @@
 //! so `arr.slice(1, 2)`, `arr.includes(x)`, `arr.join(",")` and every no-arg
 //! method emit byte-identical IR.
 //!
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::Expr;
 
 use crate::expr::{
-    emit_root_nanbox_store_on_block, lower_js_args_array, nanbox_pointer_inline,
-    nanbox_string_result, unbox_to_i64, FnCtx,
+    FnCtx, emit_root_nanbox_store_on_block, lower_js_args_array, nanbox_pointer_inline,
+    nanbox_string_result, unbox_to_i64,
 };
-use crate::nanbox::{double_literal, TAG_UNDEFINED};
+use crate::nanbox::{TAG_UNDEFINED, double_literal};
 use crate::rooting;
 use crate::types::{DOUBLE, I32, I64, PTR};
 
@@ -175,13 +175,14 @@ pub(crate) fn emit_new_length(ctx: &mut FnCtx<'_>, array_box: &str) -> String {
 
 /// `recv.push(..args)` with a spread, where the facts prove the member the
 /// realm's `Array.prototype.push` (R3): the arguments become one list
-/// (13.3.8.1), then one call pushes it. `None`: any other call.
+/// (13.3.8.1), then one call pushes it. A lone spread needs no list: the call
+/// iterates the operand itself. `None`: any other call.
 pub(crate) fn try_lower_proven_spread_push(
     ctx: &mut FnCtx<'_>,
     callee: &Expr,
     args: &[perry_hir::CallArg],
 ) -> Result<Option<String>> {
-    use perry_hir::folded_call::{named_callee, Site, SITE_ARRAY_MEMBER};
+    use perry_hir::folded_call::{SITE_ARRAY_MEMBER, Site, named_callee};
     let Expr::PropertyGet {
         object,
         property,
@@ -202,8 +203,23 @@ pub(crate) fn try_lower_proven_spread_push(
     {
         return Ok(None);
     }
-    rooting::with_rooted_group(ctx, 1, |ctx, group| {
+    rooting::with_rooted_group(ctx, 2, |ctx, group| {
         let recv = group.lower(ctx, object, true)?;
+        if let [perry_hir::CallArg::Spread(source)] = args {
+            if crate::expr::call_spread::spread_takes_the_drain(ctx, source) {
+                let source = group.lower(ctx, source, false)?;
+                let source_box = group.reread(ctx, source)?;
+                let recv_box = group.reread(ctx, recv)?;
+                let new_box = emit_fill_with_writeback(
+                    ctx,
+                    object,
+                    &recv_box,
+                    "js_array_push_spread",
+                    &[(DOUBLE, &source_box)],
+                )?;
+                return Ok(Some(emit_new_length(ctx, &new_box)));
+            }
+        }
         crate::expr::call_spread::bundle_args_rooted(ctx, args, false, |ctx, list| {
             let recv_box = group.reread(ctx, recv)?;
             let new_box = emit_fill_with_writeback(

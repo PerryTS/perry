@@ -1,6 +1,6 @@
 use super::{
-    closure_from, entry, handler_trap, is_callable_function, lookup, reflect_value_is_object,
-    revoked_return, throw_type_error, TAG_NULL, TAG_UNDEFINED,
+    TAG_NULL, TAG_UNDEFINED, closure_from, entry, handler_trap, is_callable_function, lookup,
+    reflect_value_is_object, revoked_return, throw_type_error,
 };
 
 fn proxy_entry(proxy_boxed: f64) -> Option<(f64, f64, bool)> {

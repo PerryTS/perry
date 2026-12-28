@@ -263,11 +263,15 @@ pub(super) fn installed_export_value(module_name: &str, property_name: &str) -> 
         property_name,
         value.get_nanbox_f64(),
     );
-    crate::closure::native_constructor::seal(
-        export_module_name,
-        property_name,
-        value.get_nanbox_f64(),
-    );
+    // The sealed layout is the decorated constructor's. Reached by a run-time
+    // key, the module can come without its handler: the bag stays ordinary.
+    if super::super::native_module_registry::nm_attach_lookup(export_module_name).is_some() {
+        crate::closure::native_constructor::seal(
+            export_module_name,
+            property_name,
+            value.get_nanbox_f64(),
+        );
+    }
     value.get_nanbox_f64()
 }
 
@@ -455,32 +459,14 @@ extern "C" fn buffer_constructor_thunk(
     encoding_or_offset: f64,
     length: f64,
 ) -> f64 {
-    let value_js = crate::value::JSValue::from_bits(value.to_bits());
-    let buf = if value_js.is_undefined() || value_js.is_null() {
-        crate::buffer::js_buffer_alloc(0, 0)
-    } else if value_js.is_number() {
+    // Node's deprecated `Buffer(value, ..)`: a size, or `Buffer.from`.
+    let buf = if crate::value::JSValue::from_bits(value.to_bits()).is_number() {
+        if crate::value::JSValue::from_bits(encoding_or_offset.to_bits()).is_any_string() {
+            crate::validators::throw_invalid_arg_type("string", "of type string", value);
+        }
         crate::buffer::js_buffer_alloc(crate::buffer::js_buffer_validate_size(value), 0)
     } else {
-        let second = crate::value::JSValue::from_bits(encoding_or_offset.to_bits());
-        let third = crate::value::JSValue::from_bits(length.to_bits());
-        let second_is_offset =
-            !second.is_undefined() && !second.is_null() && !second.is_any_string();
-        if !third.is_undefined() || second_is_offset {
-            let len = if third.is_undefined() {
-                -1
-            } else {
-                length as i32
-            };
-            let offset = encoding_or_offset as i32;
-            crate::buffer::js_buffer_from_arraybuffer_slice(value.to_bits() as i64, offset, len)
-        } else {
-            let enc = if second.is_undefined() {
-                0
-            } else {
-                crate::buffer::js_encoding_tag_from_value(encoding_or_offset)
-            };
-            crate::buffer::js_buffer_from_value(value.to_bits() as i64, enc)
-        }
+        crate::buffer::js_buffer_from_args(value, encoding_or_offset, length)
     };
     crate::value::js_nanbox_pointer(buf as i64)
 }
@@ -556,6 +542,7 @@ extern "C" fn buffer_prototype_method_thunk(
     // own members, so the body runs without consulting them again.
     unsafe {
         crate::object::buffer_dispatch::dispatch_builtin_buffer_body(addr, method, args, false)
+            .unwrap_or_else(|| crate::object::buffer_dispatch::throw_missing(method))
     }
 }
 

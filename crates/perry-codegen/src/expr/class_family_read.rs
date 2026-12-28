@@ -4,7 +4,7 @@
 
 use super::FnCtx;
 use crate::layout_families::ProgramLayouts;
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 use perry_hir::Expr;
 
 const MAX_ARMS: usize = 8;
@@ -91,6 +91,7 @@ pub(crate) fn begin(
         && !crate::target_layout::wasm32_lowering(ctx.target_triple))
         || !crate::layout_desc::layouts_enabled(true, ctx.target_triple)
         || crate::expr::typed_feedback_emission_enabled()
+        || crate::verify_facts::in_cold_body()
         || ctx.is_static_class_this(object)
     {
         return None;

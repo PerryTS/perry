@@ -7,7 +7,7 @@ use perry_wasi::p2::bindings::sockets::{
 use perry_wasi::sockets::WasiSocketsCtxView;
 use perry_wasi::{
     io::poll::Pollable,
-    p2::{udp::UdpSocket, SocketResult},
+    p2::{SocketResult, udp::UdpSocket},
 };
 use std::net::UdpSocket as NativeUdpSocket;
 use std::time::Duration;

@@ -123,8 +123,8 @@ fn char_code_at_does_not_read_past_payload() {
     let s = g.ptr();
     assert_eq!(js_string_char_code_at(s, 0), 233.0); // é
     assert_eq!(js_string_char_code_at(s, 1), 65.0); // A
-                                                    // Truncated lead: decoded from the bytes that EXIST (missing continuation
-                                                    // bytes read as 0) — the point is that it does not touch the guard page.
+    // Truncated lead: decoded from the bytes that EXIST (missing continuation
+    // bytes read as 0) — the point is that it does not touch the guard page.
     assert_eq!(js_string_char_code_at(s, 2), 192.0);
     assert!(js_string_char_code_at(s, 3).is_nan());
 }
@@ -140,9 +140,11 @@ fn cached_char_code_at_does_not_read_past_payload() {
     for (i, unit) in [(130, 192), (128, 233), (129, 65), (0, 97), (130, 192)] {
         assert_eq!(js_string_char_code_at(s, i), unit as f64);
     }
-    assert!(super::test_utf16_index_entries()
-        .iter()
-        .any(|&(owner, count)| owner == s as usize && count > 0));
+    assert!(
+        super::test_utf16_index_entries()
+            .iter()
+            .any(|&(owner, count)| owner == s as usize && count > 0)
+    );
     assert!(js_string_char_code_at(s, 131).is_nan());
     // This fixture owns an mmap outside the GC; mirror death pruning before
     // its Drop unmaps the header and makes the address reusable.

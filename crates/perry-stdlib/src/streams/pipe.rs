@@ -1,17 +1,18 @@
 //! `ReadableStream.pipeTo` implementation details.
 
 use super::state::{
-    remove_writer, rs_rec, with_reader, with_writer, ws_rec, ReaderRef, RsRef, WriterRef, WsRef,
+    ReaderRef, RsRef, WriterRef, WsRef, remove_writer, rs_rec, with_reader, with_writer, ws_rec,
 };
 use super::writable::acquire_writer;
 use super::{
-    acquire_reader, box_promise, idalloc, maybe_pull, rejected_type_error, stream_id, stream_value,
-    writable_close_propagating, writable_has_backpressure, writable_stream_write, AcquireError,
-    ReadableState, WritableState, TAG_UNDEFINED,
+    AcquireError, ReadableState, TAG_UNDEFINED, WritableState, acquire_reader, box_promise,
+    idalloc, maybe_pull, rejected_type_error, stream_id, stream_value, writable_close_propagating,
+    writable_has_backpressure, writable_stream_write,
 };
 use perry_runtime::{
-    js_nanbox_get_pointer, js_object_get_field_by_name, js_promise_new, js_promise_reject,
-    js_promise_resolve, js_string_from_bytes, ClosureHeader, JSValue, ObjectHeader, Promise,
+    ClosureHeader, JSValue, ObjectHeader, Promise, js_nanbox_get_pointer,
+    js_object_get_field_by_name, js_promise_new, js_promise_reject, js_promise_resolve,
+    js_string_from_bytes,
 };
 
 #[derive(Clone, Copy)]
@@ -1262,16 +1263,20 @@ mod tests {
                 );
                 perry_runtime::promise::js_promise_run_microtasks();
                 assert_eq!(perry_runtime::promise::js_promise_state(promise), 2);
-                assert!(rs_rec(RsRef(readable))
-                    .as_deref()
-                    .unwrap()
-                    .reader_handle()
-                    .is_none());
-                assert!(ws_rec(WsRef(writable))
-                    .as_deref()
-                    .unwrap()
-                    .writer_handle
-                    .is_none());
+                assert!(
+                    rs_rec(RsRef(readable))
+                        .as_deref()
+                        .unwrap()
+                        .reader_handle()
+                        .is_none()
+                );
+                assert!(
+                    ws_rec(WsRef(writable))
+                        .as_deref()
+                        .unwrap()
+                        .writer_handle
+                        .is_none()
+                );
             }
             let writable_state = ws_rec(WsRef(writable)).as_deref().unwrap().state;
             assert!(if prevent_abort {
@@ -1319,15 +1324,19 @@ mod tests {
         js_promise_resolve(action, f64::from_bits(TAG_UNDEFINED));
         perry_runtime::promise::js_promise_run_microtasks();
         assert_eq!(perry_runtime::promise::js_promise_state(promise), 2);
-        assert!(rs_rec(RsRef(readable))
-            .as_deref()
-            .unwrap()
-            .reader_handle()
-            .is_none());
-        assert!(ws_rec(WsRef(writable))
-            .as_deref()
-            .unwrap()
-            .writer_handle
-            .is_none());
+        assert!(
+            rs_rec(RsRef(readable))
+                .as_deref()
+                .unwrap()
+                .reader_handle()
+                .is_none()
+        );
+        assert!(
+            ws_rec(WsRef(writable))
+                .as_deref()
+                .unwrap()
+                .writer_handle
+                .is_none()
+        );
     }
 }

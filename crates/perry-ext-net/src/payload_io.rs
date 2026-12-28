@@ -960,6 +960,33 @@ fn emit_socket_closed(owner: f64, record: f64) {
     let owner = scope.root_nanbox(owner);
     let record = scope.root_nanbox(record);
     let record_exists = JsValue::from_bits(record.get().to_bits()).is_pointer();
+    if let Some((job, after)) = record_exists
+        .then(|| closed::take_callbacks(record.get()))
+        .flatten()
+    {
+        let job = scope.root_nanbox(job);
+        let tick = || JsValue::from_bits(job.get().to_bits()).as_pointer::<u8>() as i64;
+        // Each in a tick of its own, so that one that throws holds up no other.
+        // SAFETY: the closure is rooted and its address is read at the call.
+        unsafe {
+            if after {
+                // They run in the context of resources that 'close' would retire.
+                let keep = f64::from_bits(JsValue::TRUE.bits());
+                p::own_set(record.get(), KEEP_RESOURCES, keep);
+                queue_socket_closed(owner.get(), record.get());
+                js_queue_next_tick(tick());
+                queue_close_job(
+                    owner.get(),
+                    record.get(),
+                    perry_ffi::js_function_info!(retire_tick, 0; with_flags(perry_ffi::FN_BUILTIN)),
+                );
+            } else {
+                js_queue_next_tick(tick());
+                queue_socket_closed(owner.get(), record.get());
+            }
+        }
+        return;
+    }
     let error = scope.root_nanbox(if record_exists {
         p::record_get(record.get(), "error")
     } else {
@@ -980,9 +1007,20 @@ fn emit_socket_closed(owner: f64, record: f64) {
         Vec::new()
     };
     events::emit_in(resource.get(), owner.get(), "close", &args);
-    if record_exists {
+    if record_exists
+        && p::record_get(record.get(), KEEP_RESOURCES).to_bits() != JsValue::TRUE.bits()
+    {
         provider::retire_socket(record.get());
     }
+}
+
+/// On a close record whose resources a later [`retire_tick`] retires.
+const KEEP_RESOURCES: &str = "keepResources";
+
+unsafe extern "C" fn retire_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {
+    // SAFETY: `queue_close_job` filled both slots.
+    provider::retire_socket(unsafe { perry_ffi::closure_capture_f64(closure, 1) });
+    p::undefined()
 }
 
 unsafe extern "C" fn close_tick(closure: *const RawClosureHeader, _: JsThis) -> f64 {

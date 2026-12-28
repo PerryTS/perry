@@ -3,7 +3,13 @@
 use super::*;
 
 impl Model {
-    pub(super) fn apply_define(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
+    pub(in crate::solve) fn apply_define(
+        &mut self,
+        n: NodeId,
+        c: &Cons,
+        toks: Tokens<'_>,
+        prim: u16,
+    ) {
         match *c {
             Cons::DeleteKey { key, reason } => {
                 for &t in toks {
@@ -22,9 +28,7 @@ impl Model {
                         );
                         self.top_reshape(Some(key));
                         self.enum_top_lose();
-                        let k = self.atoms[key as usize].clone();
-                        self.note_shared(SharedWrite::Removed(Some(k)));
-                    } else if builtins::global_object(self, t) && !self.unit_mode {
+                    } else if builtins::global_object(self, t) {
                         self.delete_global_key(t, key);
                     } else if self.laid_out_delete(t, key, reason) {
                         // R-DEL-HOLE: one key of a laid-out literal.
@@ -45,13 +49,6 @@ impl Model {
                             self.top_origin(n)
                         );
                     }
-                    // DECISIONS 242 (contract half): a defineProperty under
-                    // a computed key on another unit's argument: the caller
-                    // runs it there (`FnContract::param_defines`).
-                    if kind == Hard::E5DefineProperty && self.is_marker(t) {
-                        self.note_marker_define(t, None, false);
-                    }
-                    // HOSTINDEX: a computed delete may name a supported name.
                     if kind == Hard::E7Delete && t != TOP {
                         crate::host::legacy::delete(self, t, None);
                     }
@@ -69,13 +66,6 @@ impl Model {
                     self.mark_hard_as(t, kind, reason, seed);
                 }
             }
-            Cons::Miss { key } => {
-                for &t in toks {
-                    if t != TOP {
-                        self.note_chain_miss(t, key);
-                    }
-                }
-            }
             // Rule R-MAP-KEYS: a definition under the numeric class
             // (`NUM_KEY`: a numeric name of unknown value) on a program
             // object or prototype (`num_class_holder`) defines numeric names
@@ -84,7 +74,9 @@ impl Model {
             // the unknown write of every field (rules D1 / D3). On any other
             // holder it is a definition under a computed key (E5), as
             // before the rule.
-            Cons::DefineKey { key, reason, .. } if self.atoms[key as usize] == NUM_KEY => {
+            Cons::DefineKey {
+                key, reason, en, ..
+            } if self.atoms[key as usize] == NUM_KEY => {
                 for &t in toks {
                     if !self.num_class_holder(t) {
                         let hard = Cons::Hard {
@@ -94,12 +86,12 @@ impl Model {
                         self.apply_define(n, &hard, Tokens::Slice(&[t]), prim);
                         continue;
                     }
+                    self.define_enum_key(t, key, en);
                     self.mark_hole(t);
                     self.len_event_through(t, u32::MAX, false, NO_NODE);
                     self.arr_len_top(t);
                     match self.toks[t as usize] {
                         TokKind::Proto(_) => {
-                            self.virt_revoke(t, None);
                             let ks = self.accessor_keys.entry(t).or_default();
                             if !ks.contains(&key) {
                                 ks.push(key);
@@ -110,8 +102,22 @@ impl Model {
                     }
                 }
             }
-            Cons::DefineKey { key, data, reason } => {
+            Cons::DefineKey {
+                key,
+                data,
+                reason,
+                en,
+            } => {
                 for &t in toks {
+                    self.define_enum_key(t, key, en);
+                    // Whether the property is enumerable from now on is the
+                    // descriptor's [[Enumerable]] (`member_enumerable`).
+                    if matches!(self.toks[t as usize], TokKind::Proto(_)) {
+                        let v = self.member_defs.entry((t, key)).or_default();
+                        if !v.contains(&en) {
+                            v.push(en);
+                        }
+                    }
                     // Defining an index or `length` may leave a hole (`hole`).
                     let k = &self.atoms[key as usize];
                     if crate::solve::numeric_key(k) || k == "length" {
@@ -119,15 +125,9 @@ impl Model {
                         self.len_event_through(t, u32::MAX, false, NO_NODE);
                         self.arr_len_top(t);
                     }
-                    if self.is_marker(t) {
-                        self.note_inst(t, true);
-                        self.note_marker_define(t, Some(key), data);
-                    }
                     // A key the layout already holds as data may move into an
                     // accessor pair in its slot, and a class instance's layout
-                    // is the class's: E5 HARD, as any defineProperty was. (On
-                    // another unit's layout the accessor is beyond its contract
-                    // in any case: the census breaks it.)
+                    // is the class layout, so the definition is E5 HARD.
                     //
                     // Rule D3: an ACCESSOR descriptor under a named key
                     // (`data` false: its keys are get / set / enumerable /
@@ -196,7 +196,6 @@ impl Model {
                                 }
                                 // An own key shadows the member an ancestor
                                 // class may give the instance.
-                                self.virt_revoke(t, Some(key));
                                 if data {
                                     let ks = self.defined_keys.entry(tm).or_default();
                                     if !ks.contains(&key) {
@@ -218,7 +217,6 @@ impl Model {
                         TokKind::Proto(tm)
                             if !self.tmpls[tm as usize].proto_members.contains(&key) =>
                         {
-                            self.virt_revoke(t, Some(key));
                             let ks = self.accessor_keys.entry(t).or_default();
                             if !ks.contains(&key) {
                                 ks.push(key);
@@ -245,7 +243,6 @@ impl Model {
                                     builtins::WriteValue::Opaque,
                                 );
                             }
-                            self.virt_revoke(t, Some(key));
                             self.reshape(Some(key));
                         }
                         // PROCON7: a DATA descriptor under a NAMED key of a
@@ -268,7 +265,6 @@ impl Model {
                             if data && !crate::solve::numeric_key(&self.atoms[key as usize]) =>
                         {
                             self.enum_lost_widen(t);
-                            self.virt_revoke(t, Some(key));
                             self.reshape(Some(key));
                         }
                         // Defining `key` on an unknown object writes that key
@@ -290,13 +286,8 @@ impl Model {
                                 builtins::WriteValue::Opaque,
                             );
                             self.reshape(Some(key));
-                            // DECISIONS 234: in every unit, as an accessor
-                            // through ⊤ under the key (a superset: what a
-                            // descriptor installs, a getter included).
                             self.top_reshape(Some(key));
-                            let k = self.atoms[key as usize].clone();
-                            self.note_shared(SharedWrite::Accessor(Shared::Top, k.clone()));
-                            self.note_shared(SharedWrite::Removed(Some(k)));
+                            self.top_accessor(key);
                         }
                         // A NAMED key on `Object.prototype` defines that key
                         // there and no other (node: `Object.defineProperty(
@@ -312,12 +303,7 @@ impl Model {
                                 let k = Some(Key::Named(key));
                                 builtins::note_native_write(self, t, k, "E5 Object.defineProperty");
                             }
-                            self.virt_revoke(t, Some(key));
                             self.reshape(Some(key));
-                            if let Some(s) = self.shared_of(t) {
-                                let name = self.atoms[key as usize].clone();
-                                self.note_shared(SharedWrite::Accessor(s, name));
-                            }
                             let ks = self.accessor_keys.entry(t).or_default();
                             if !ks.contains(&key) {
                                 ks.push(key);
@@ -332,9 +318,7 @@ impl Model {
                         // `global_field`), an accessor's get / set are
                         // installed under that key by `Cons::Accessor`. No
                         // any-key write of the global object.
-                        _ if builtins::global_object(self, t) && !self.unit_mode => {
-                            self.virt_revoke(t, Some(key));
-                        }
+                        _ if builtins::global_object(self, t) => {}
                         // A NAMED key on a builtin namespace object
                         // (`console`, `Math`: an ordinary object of the
                         // realm) creates or replaces that one own property
@@ -356,8 +340,7 @@ impl Model {
                         // key, as on a namespace (`Error.captureStackTrace(
                         // Array.prototype)` installs its `stack` getter).
                         TokKind::Builtin(_) | TokKind::NativeProto(..)
-                            if !self.unit_mode
-                                && !crate::solve::numeric_key(&self.atoms[key as usize]) =>
+                            if !crate::solve::numeric_key(&self.atoms[key as usize]) =>
                         {
                             if !data {
                                 builtins::note_native_write(
@@ -368,7 +351,6 @@ impl Model {
                                 );
                             }
                             self.enum_lost_widen(t);
-                            self.virt_revoke(t, Some(key));
                             self.reshape(Some(key));
                         }
                         // A descriptor under this NAMED key writes that key
@@ -408,12 +390,6 @@ impl Model {
             }
             Cons::AddsKeys => {
                 for &t in toks {
-                    let t = self
-                        .contract_recv
-                        .get(&t)
-                        .and_then(|v| v.first())
-                        .copied()
-                        .unwrap_or(t);
                     if let Some(tm) = self.tmpl_of(t) {
                         *self.adds_keys.entry(tm).or_default() += 1;
                     }
@@ -584,7 +560,7 @@ impl Model {
     /// template's keys unsure for the solve's own presence reads
     /// (`keys_unsure`), gives the key's field `undefined`, makes the object's
     /// enumerable reads ordinary reads (B-del) and its instances' keys
-    /// losable (`note_inst`). Anything else (a receiver marker, a shared or
+    /// losable (`note_inst`). Anything else (a shared or
     /// contract receiver, a unit-mode run, an index key, a non-literal) is
     /// the HARD mark as before.
     pub(super) fn laid_out_delete(&mut self, t: Tok, key: Atom, reason: u32) -> bool {
@@ -592,9 +568,6 @@ impl Model {
             return false;
         };
         if !matches!(self.toks[t as usize], TokKind::Obj(..))
-            || self.unit_mode
-            || self.is_marker(t)
-            || self.contract_recv.contains_key(&t)
             || self.shared_of(t).is_some()
             || self.is_internal_atom(key)
             || crate::solve::numeric_key(&self.atoms[key as usize])
@@ -626,7 +599,6 @@ impl Model {
                 "E7 delete",
                 crate::builtins::WriteValue::Absent,
             );
-            self.virt_revoke(s, Some(key));
             self.enum_lose(s);
             self.note_inst(s, true);
             let f = self.field(s, key);
@@ -681,5 +653,55 @@ impl Model {
             self.mark_named_delete(t, key, reason);
         }
         !outside.is_empty()
+    }
+
+    /// ENUM3: `key` of `t` is defined by a descriptor whose `enumerable` is
+    /// what `en` holds (`NO_NODE`: not known). ECMA-262 10.1.6.3
+    /// ValidateAndApplyPropertyDescriptor gives the property that
+    /// [[Enumerable]], whatever it was before and whatever `value`, `get` and
+    /// `set` hold: an own key of `t` a for-in over `t`, or over an object
+    /// whose chain passes `t`, yields from then on (14.7.5.9). The one rule
+    /// for every holder and descriptor; the order in which its accessors are
+    /// installed (`Cons::AccessorInstall`) decides nothing here.
+    fn define_enum_key(&mut self, t: Tok, key: Atom, en: NodeId) {
+        let sabotage = self.enumdefine_sabotage || self.forininst_sabotage;
+        if t == TOP || sabotage {
+            return;
+        }
+        match self.may_be_enumerable(en) {
+            true => self.mark_enum_defined(t, key),
+            false => {
+                self.enum_defs.insert((t, key, en));
+            }
+        }
+    }
+
+    /// `t` has an enumerable own property `key`. The numeric class
+    /// (`NUM_KEY`) is a key no name lists: `enum_key_watch` holds a value.
+    fn mark_enum_defined(&mut self, t: Tok, key: Atom) {
+        if self.atoms[key as usize] == NUM_KEY {
+            let w = self.enum_key_watch(t);
+            return self.add_prim(w, prim::UNDEF);
+        }
+        let n = self.field_r(t, key);
+        self.enum_key_mark(n, t, key);
+    }
+
+    /// Once the worklist is empty: a definition whose `enumerable` may be
+    /// true by now makes its key enumerable (`define_enum_key`). True when
+    /// one did.
+    pub(crate) fn settle_enum_defs(&mut self) -> bool {
+        let mut now: Vec<_> = self
+            .enum_defs
+            .iter()
+            .copied()
+            .filter(|&(_, _, en)| self.may_be_enumerable(en))
+            .collect();
+        now.sort_unstable();
+        for &(t, key, en) in &now {
+            self.enum_defs.remove(&(t, key, en));
+            self.mark_enum_defined(t, key);
+        }
+        !now.is_empty()
     }
 }

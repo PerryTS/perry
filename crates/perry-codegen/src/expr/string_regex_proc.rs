@@ -11,8 +11,8 @@ use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I32, I64};
 
 use super::{
-    lower_array_literal, lower_expr, lower_math_operand, nanbox_pointer_inline,
-    nanbox_string_inline, unbox_to_i64, FnCtx,
+    FnCtx, lower_array_literal, lower_expr, lower_math_operand, nanbox_pointer_inline,
+    nanbox_string_inline, unbox_to_i64,
 };
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {

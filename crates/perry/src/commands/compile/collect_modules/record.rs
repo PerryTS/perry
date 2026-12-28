@@ -21,16 +21,20 @@ use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{Debug, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use perry_hir::{ClassIds, Module, TakenClassIds};
 use perry_parser::reads::{
-    self, digest_of, digest_of_text, each, Answer, Answers, Ask, Digest, Entry, Question,
+    self, Answer, Answers, Ask, Digest, Entry, Question, digest_of, digest_of_text, each,
 };
+use rayon::prelude::*;
 
 use super::super::dev_memory;
 use super::super::foreign_native_census;
 use super::super::types::CompilationContext;
+use super::inline_pool::Offer;
+use super::reexport_prune::scan::KeptTexts;
 use super::walk_config::WalkConfig;
 use super::walk_io::Contribution;
 use super::{ModuleDiscovery, PreparedModule};
@@ -61,11 +65,38 @@ pub(crate) struct ModuleRecord {
     module: Option<Arc<Module>>,
     /// [`module_digest`] of `module`, once it was asked for.
     digest: OnceLock<Digest>,
+    /// What `module` offers the inliner of its importers, once it was asked
+    /// for ([`super::inline_pool`]).
+    offer: OnceLock<Arc<Offer>>,
     /// The lines this build printed at its turn.
     told: Vec<String>,
     /// `None` for work that failed or that has to be done again every time.
     outcome: Option<Outcome>,
     repeatable: bool,
+    /// Names what the stage came to: the same number, the same result
+    /// ([`Self::came_to_the_same`]). No two results of a process share one.
+    result: u64,
+}
+
+/// Which program the walks of a build came to: the results of all stages, in
+/// their order, and what the driver added between them. Two builds of a
+/// process with the same one have the same program, module by module, and the
+/// same state around it.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Walked {
+    results: Vec<u64>,
+    between: Arc<Vec<(usize, Contribution)>>,
+}
+
+impl Debug for Walked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:?} and {}", self.results, self.between.len())
+    }
+}
+
+fn new_result() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed)
 }
 
 /// What a stage hands on beside its contribution.
@@ -87,6 +118,12 @@ enum Outcome {
 pub(crate) type StageKey = (usize, Stage, PathBuf);
 
 impl ModuleRecord {
+    /// Whether the stage can be taken over in a walk with `settings` at all;
+    /// its questions are not asked.
+    fn may_repeat(&self, settings: Option<&Digest>) -> bool {
+        self.outcome.is_some() && self.repeatable && settings == Some(&self.settings)
+    }
+
     /// The first thing that is not as it was when this stage was recorded.
     fn moved(
         &self,
@@ -126,6 +163,40 @@ impl ModuleRecord {
             });
         }
         moved
+    }
+
+    /// Did this stage, done again, leave what `earlier` left? The questions
+    /// may have other answers: a comment changes the bytes and nothing else.
+    fn came_to_the_same(&self, earlier: &Self) -> bool {
+        let same_outcome = match (&self.outcome, &earlier.outcome) {
+            (
+                Some(Outcome::Entered {
+                    asked_as,
+                    children,
+                    module_name,
+                }),
+                Some(Outcome::Entered {
+                    asked_as: then_asked_as,
+                    children: then_children,
+                    module_name: then_name,
+                }),
+            ) => (asked_as, children, module_name) == (then_asked_as, then_children, then_name),
+            (
+                Some(Outcome::Finished { lowered }),
+                Some(Outcome::Finished {
+                    lowered: then_lowered,
+                }),
+            ) => Arc::ptr_eq(lowered, then_lowered),
+            _ => false,
+        };
+        // The digests last: a module of another input has another one.
+        same_outcome
+            && self.repeatable
+            && earlier.repeatable
+            && self.settings == earlier.settings
+            && self.class_ids == earlier.class_ids
+            && self.contribution == earlier.contribution
+            && self.module_digest() == earlier.module_digest()
     }
 
     /// Fold what the stage left into the program, as [`absorb`] did.
@@ -186,33 +257,139 @@ impl ModuleRecord {
 /// The digest of all a module holds, source positions included, which
 /// `perry_hir::stable_hash` leaves out.
 fn module_digest(module: &Module) -> Digest {
-    fn map<K: Ord, V>(map: &mut HashMap<K, V>) -> BTreeMap<K, V> {
-        std::mem::take(map).into_iter().collect()
+    of_whole(module, |whole| digest_of_text(whole))
+}
+
+/// Do two modules hold the same, source positions included? Reads both, and
+/// no digest.
+fn same_by_value(one: &Module, two: &Module) -> bool {
+    let text = |module| of_whole(module, |whole| format!("{whole:?}"));
+    text(one) == text(two)
+}
+
+/// `read` all a module holds, in an order equal modules share.
+fn of_whole<R>(module: &Module, read: impl FnOnce(&dyn Debug) -> R) -> R {
+    fn map<K: Ord, V>(map: &HashMap<K, V>) -> BTreeMap<&K, &V> {
+        map.iter().collect()
     }
-    fn set<K: Ord>(set: &mut HashSet<K>) -> BTreeSet<K> {
-        std::mem::take(set).into_iter().collect()
+    fn set<K: Ord>(set: &HashSet<K>) -> BTreeSet<&K> {
+        set.iter().collect()
     }
-    // The text of a hash map has the map's order: these go in sorted. One
-    // that is missing here makes equal modules differ, never the reverse.
-    let mut module = module.clone();
+    // The pattern names every field, so a new one cannot be left out.
+    let Module {
+        native_mode,
+        native_class_image,
+        native_module_facts,
+        browser_code_type,
+        native_script_completion_local,
+        native_function_sources,
+        native_function_kinds,
+        name,
+        class_family_syntax,
+        imports,
+        exports,
+        classes,
+        interfaces,
+        type_aliases,
+        enums,
+        globals,
+        functions,
+        script_global_functions,
+        references_global_this,
+        annexb_global_undefined_names,
+        init_is_strict,
+        init,
+        classic_for_lexical_bindings,
+        module_lexical_ids,
+        exported_native_instances,
+        exported_func_return_native_instances,
+        exported_objects,
+        exported_functions,
+        widgets,
+        tools,
+        uses_fetch,
+        uses_webassembly,
+        extern_funcs,
+        init_was_unrolled,
+        has_top_level_await,
+        byte_offset,
+        async_init_function,
+        init_kind,
+        async_step_closures,
+        closure_display_names,
+        class_display_names,
+        non_constructor_funcs,
+        closure_source_text,
+        class_source_text,
+        async_generator_funcs,
+        local_source_spans,
+        gen_param_prologue_len,
+        requested_modules,
+        locally_redeclared_imports,
+        type_exports,
+        type_augmentations,
+        imported_globals,
+    } = module;
+    // The text of a hash map has the map's order: these go in sorted.
     let maps: [&dyn Debug; 8] = [
-        &map(&mut module.native_function_sources),
-        &map(&mut module.native_function_kinds),
-        &map(&mut module.closure_display_names),
-        &map(&mut module.class_display_names),
-        &map(&mut module.closure_source_text),
-        &map(&mut module.class_source_text),
-        &map(&mut module.local_source_spans),
-        &map(&mut module.gen_param_prologue_len),
+        &map(native_function_sources),
+        &map(native_function_kinds),
+        &map(closure_display_names),
+        &map(class_display_names),
+        &map(closure_source_text),
+        &map(class_source_text),
+        &map(local_source_spans),
+        &map(gen_param_prologue_len),
     ];
     let sets: [&dyn Debug; 5] = [
-        &set(&mut module.classic_for_lexical_bindings),
-        &set(&mut module.module_lexical_ids),
-        &set(&mut module.async_step_closures),
-        &set(&mut module.non_constructor_funcs),
-        &set(&mut module.async_generator_funcs),
+        &set(classic_for_lexical_bindings),
+        &set(module_lexical_ids),
+        &set(async_step_closures),
+        &set(non_constructor_funcs),
+        &set(async_generator_funcs),
     ];
-    digest_of_text(&(maps, sets, &module))
+    let ordered: [&dyn Debug; 39] = [
+        native_mode,
+        native_class_image,
+        native_module_facts,
+        browser_code_type,
+        native_script_completion_local,
+        name,
+        class_family_syntax,
+        imports,
+        exports,
+        classes,
+        interfaces,
+        type_aliases,
+        enums,
+        globals,
+        functions,
+        script_global_functions,
+        references_global_this,
+        annexb_global_undefined_names,
+        init_is_strict,
+        init,
+        exported_native_instances,
+        exported_func_return_native_instances,
+        exported_objects,
+        exported_functions,
+        widgets,
+        tools,
+        uses_fetch,
+        uses_webassembly,
+        extern_funcs,
+        init_was_unrolled,
+        has_top_level_await,
+        byte_offset,
+        async_init_function,
+        init_kind,
+        requested_modules,
+        locally_redeclared_imports,
+        type_exports,
+        type_augmentations,
+        imported_globals,
+    ];
+    read(&(maps, sets, ordered))
 }
 
 /// The records of a program's walks.
@@ -223,21 +400,56 @@ pub(crate) struct WalkRecords {
     modules: Vec<ModuleRecord>,
     /// What the driver asked between the modules.
     session: Vec<Entry>,
+    /// What the driver itself added to the program, after so many stages: it
+    /// follows the re-exports the demand reaches.
+    between: Arc<Vec<(usize, Contribution)>>,
     /// The stages earlier builds recorded and this one did not reach yet.
     earlier: HashMap<StageKey, ModuleRecord>,
-    /// What the file system answers in this build.
-    files: Answers,
+    /// What the re-export scan read of files, and what the file system
+    /// answers in this build.
+    pub(crate) texts: KeptTexts,
     taken_over: usize,
+    /// No module uses what another one found ([`Self::reference`]).
+    apart: bool,
     /// Per question whose answer moved: the stages done again for it.
     redone: BTreeMap<String, usize>,
 }
 
 impl WalkRecords {
+    /// For the collection others are compared with. Each module makes the
+    /// findings it uses itself, so its record has every question it rests on,
+    /// whatever a shared finding would leave out.
+    pub(crate) fn reference() -> Self {
+        Self {
+            apart: true,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn is_apart(&self) -> bool {
+        self.apart
+    }
+
     /// The records of a build that may take over what `earlier` ones did.
     pub(crate) fn after(earlier: HashMap<StageKey, ModuleRecord>) -> Self {
         Self {
             earlier,
             ..Self::default()
+        }
+    }
+
+    /// What `module` offers: kept with the record of the stage
+    /// that finished it, and computed when that has none yet.
+    pub(super) fn offer_of(&self, module: &Module, compute: impl FnOnce() -> Offer) -> Arc<Offer> {
+        // Asked for soon after the module was finished: the last ones first.
+        let mut records = self.modules.iter().rev();
+        let record = records.find(|record| {
+            let finished = record.module.as_deref();
+            finished.is_some_and(|finished| std::ptr::eq(finished, module))
+        });
+        match record {
+            Some(record) => Arc::clone(record.offer.get_or_init(|| Arc::new(compute()))),
+            None => Arc::new(compute()),
         }
     }
 
@@ -249,6 +461,29 @@ impl WalkRecords {
             next.insert((record.walk, record.stage, record.path.clone()), record);
         }
         next
+    }
+
+    /// The program these walks came to; `None` when the stages do not tell.
+    pub(crate) fn walked(&self) -> Option<Walked> {
+        let mut stages = self.modules.iter();
+        let known = stages.all(|record| record.outcome.is_some() && record.repeatable);
+        known.then(|| Walked {
+            results: self.modules.iter().map(|record| record.result).collect(),
+            between: Arc::clone(&self.between),
+        })
+    }
+
+    /// The stage recorded last is complete: where the same stage of an earlier
+    /// build came to the same, it has that one's result.
+    fn name_result(&mut self) {
+        if let Some(record) = self.modules.last_mut() {
+            let key = (record.walk, record.stage, record.path.clone());
+            if let Some(earlier) = self.earlier.get(&key) {
+                if record.came_to_the_same(earlier) {
+                    record.result = earlier.result;
+                }
+            }
+        }
     }
 
     /// One line on what this build took over.
@@ -275,7 +510,7 @@ impl WalkRecords {
             None => Some("no record".to_owned()),
             Some(record) => record.moved(
                 ctx,
-                &mut self.files,
+                &mut self.texts.files,
                 self.walks.last(),
                 class_ids,
                 same_input,
@@ -287,6 +522,85 @@ impl WalkRecords {
         }
         self.taken_over += 1;
         self.earlier.remove(&key)
+    }
+
+    /// Where a walk lowered or finished a module equal to the one the walk
+    /// before did, both records go on with that one.
+    ///
+    /// The program keeps its own copy of a finished module: that copy is the
+    /// program's alone then, and the passes over the program write to it
+    /// without another one. With `by_value` the modules are compared as well,
+    /// and the paths of those that differ are the error.
+    fn share_between_walks(&mut self, by_value: bool) -> Result<(), Vec<PathBuf>> {
+        let mut stages = HashMap::new();
+        for (index, record) in self.modules.iter().enumerate() {
+            if record.module.is_some() {
+                stages.insert((record.walk, record.stage, record.path.as_path()), index);
+            }
+        }
+        let mut pairs = Vec::new();
+        for (second, record) in self.modules.iter().enumerate() {
+            let before = (
+                record.walk.wrapping_sub(1),
+                record.stage,
+                record.path.as_path(),
+            );
+            let Some((first, module)) = stages.get(&before).zip(record.module.as_ref()) else {
+                continue;
+            };
+            let other = self.modules[*first].module.as_ref();
+            if other.is_some_and(|other| !Arc::ptr_eq(other, module)) {
+                pairs.push((*first, second));
+            }
+        }
+        drop(stages);
+        let new: Vec<(&Module, &OnceLock<Digest>)> = pairs
+            .iter()
+            .flat_map(|(first, second)| [*first, *second])
+            .map(|index| &self.modules[index])
+            .filter(|record| record.digest.get().is_none())
+            .filter_map(|record| Some((record.module.as_deref()?, &record.digest)))
+            .collect();
+        new.par_iter().for_each(|(module, digest)| {
+            digest.get_or_init(|| module_digest(module));
+        });
+        drop(new);
+        let mut differ = Vec::new();
+        // The lowered modules of a walk that gave way, by walk and path.
+        let mut lowered = HashMap::new();
+        for (first, second) in pairs {
+            let (one, two) = (&self.modules[first], &self.modules[second]);
+            if one.module_digest() != two.module_digest() {
+                continue;
+            }
+            let Some((shared, own)) = one.module.clone().zip(two.module.clone()) else {
+                continue;
+            };
+            if by_value && !same_by_value(&shared, &own) {
+                differ.push(two.path.clone());
+            }
+            let record = &mut self.modules[second];
+            record.module = Some(Arc::clone(&shared));
+            if record.stage == Stage::Enter {
+                lowered.insert((record.walk, record.path.clone()), (own, shared));
+            }
+        }
+        // A Finish stage is taken over when its input is the very module of
+        // the Enter stage: it goes along.
+        for record in &mut self.modules {
+            let Some(Outcome::Finished { lowered: input }) = &mut record.outcome else {
+                continue;
+            };
+            if let Some((own, shared)) = lowered.get(&(record.walk, record.path.clone())) {
+                if Arc::ptr_eq(input, own) {
+                    *input = Arc::clone(shared);
+                }
+            }
+        }
+        match differ.is_empty() {
+            true => Ok(()),
+            false => Err(differ),
+        }
     }
 
     /// A stage is recorded anew.
@@ -330,7 +644,34 @@ pub(super) fn begin_walk(ctx: &mut CompilationContext) {
     let settings = settings(config);
     if let Some(records) = &mut ctx.walk_records {
         records.walks.push(settings);
+        records.texts.begin_walk(&ctx.parsed_defines);
     }
+}
+
+/// The program's walks are over: let the records share the modules the walks
+/// made alike ([`WalkRecords::share_between_walks`]), before a pass writes to
+/// the program. With `PERRY_DEV_VERIFY` a module shared with one that differs
+/// is an error.
+pub(crate) fn walks_ended(ctx: &mut CompilationContext) -> anyhow::Result<()> {
+    let Some(records) = ctx.walk_records.as_deref_mut() else {
+        return Ok(());
+    };
+    // What others are compared with keeps each walk's own.
+    if records.apart {
+        return Ok(());
+    }
+    let shared = records.share_between_walks(super::super::dev_session::verify_requested());
+    shared.map_err(|differ| {
+        let paths: Vec<String> = differ
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        anyhow::anyhow!(
+            "dev session: {} modules are shared by two walks that made them differently:\n  {}",
+            paths.len(),
+            paths.join("\n  ")
+        )
+    })
 }
 
 /// Fold `out` into the program and record the work that wrote it.
@@ -343,15 +684,19 @@ pub(super) fn absorb(
     repeatable: bool,
 ) {
     let Some((stage, path)) = of else {
+        let added = (out != Contribution::default()).then(|| out.clone());
         out.absorb(ctx);
         if let Some(records) = &mut ctx.walk_records {
+            if let Some(added) = added {
+                Arc::make_mut(&mut records.between).push((records.modules.len(), added));
+            }
             records.session.extend(log);
         }
         return;
     };
     let finished = out.finished.take();
     let contribution = out.clone();
-    let key = finished.as_ref().map(|(path, _)| path.clone());
+    let key = finished.as_ref().map(|finished| finished.0.clone());
     out.finished = finished;
     out.absorb(ctx);
     let module = key.and_then(|key| ctx.native_modules.shared().get(&key).cloned());
@@ -367,8 +712,10 @@ pub(super) fn absorb(
             contribution,
             module,
             digest: OnceLock::new(),
+            offer: OnceLock::new(),
             told: reads::take_told(),
             outcome: None,
+            result: new_result(),
         });
         if let Some(large) = dev_memory::too_large() {
             // The walk goes on as that of a program that is not recorded.
@@ -446,6 +793,7 @@ pub(super) fn entered(
             children: discovery.children.clone(),
             module_name: finish.map(|prepared| prepared.module_name.clone()),
         });
+        records.name_result();
     }
 }
 
@@ -473,9 +821,12 @@ pub(super) fn finish_again(
 
 /// The Finish stage just recorded transformed `lowered`.
 pub(super) fn finished(ctx: &mut CompilationContext, lowered: Option<Arc<Module>>) {
-    let records = ctx.walk_records.as_mut();
-    if let Some(record) = records.and_then(|records| records.modules.last_mut()) {
+    let Some(records) = ctx.walk_records.as_deref_mut() else {
+        return;
+    };
+    if let Some(record) = records.modules.last_mut() {
         record.outcome = lowered.map(|lowered| Outcome::Finished { lowered });
+        records.name_result();
     }
 }
 
@@ -489,15 +840,29 @@ pub(super) fn same_files(ctx: &mut CompilationContext, path: &Path) -> bool {
     let Some(record) = records.earlier.get(&key) else {
         return false;
     };
-    let files = &mut records.files;
-    record.outcome.is_some()
-        && record.repeatable
-        && records.walks.last() == Some(&record.settings)
+    let files = &mut records.texts.files;
+    record.may_repeat(records.walks.last())
         && !first_of(
             &record.log,
             &mut HashSet::new(),
             &mut |entry| matches!(entry, Entry::File(read) if !files.agrees(read)),
         )
+}
+
+/// The modules this walk will not prepare unless a file they read changed: an
+/// earlier build recorded their Enter stage in the same walk, under the same
+/// settings. Asks no file: the walk does ([`same_files`]).
+pub(super) fn entered_before(ctx: &CompilationContext) -> HashSet<PathBuf> {
+    let Some(records) = ctx.walk_records.as_deref() else {
+        return HashSet::new();
+    };
+    let walk = records.walks.len();
+    let usable = records.earlier.values().filter(|record| {
+        record.walk == walk
+            && record.stage == Stage::Enter
+            && record.may_repeat(records.walks.last())
+    });
+    usable.map(|record| record.path.clone()).collect()
 }
 
 /// Note the create-add answers installed for lowering: a change of them sends
@@ -702,7 +1067,11 @@ impl Check {
     }
 }
 
-/// The stages of `first` a rebuild that is `again` could not take over.
+/// The stages whose records differ between `first`, a build that may have taken
+/// some over, and `again`, the same program collected from nothing (for all
+/// that is missing: as [`WalkRecords::reference`]). The
+/// questions of a stage are compared as a set, in both directions. One `first`
+/// lacks is the worse: no rebuild notices when its answer changes.
 pub(crate) fn differences(first: &WalkRecords, again: &WalkRecords) -> Vec<String> {
     /// The answers of a log by question; two of one question are both kept.
     fn answers(record: &ModuleRecord) -> BTreeMap<String, HashSet<Vec<u8>>> {
@@ -748,10 +1117,12 @@ pub(crate) fn differences(first: &WalkRecords, again: &WalkRecords) -> Vec<Strin
         if one.class_ids != two.class_ids {
             reasons.push("class ids".to_owned());
         }
-        let then = answers(two);
-        for (question, answer) in answers(one) {
-            match then.get(&question) {
-                Some(other) if *other == answer => {}
+        let (now, then) = (answers(one), answers(two));
+        let missing = then.keys().filter(|question| !now.contains_key(*question));
+        reasons.extend(missing.map(|question| format!("missing question: {question}")));
+        for (question, answer) in &now {
+            match then.get(question) {
+                Some(other) if other == answer => {}
                 Some(_) => reasons.push(format!("other answer: {question}")),
                 None => reasons.push(format!("not asked again: {question}")),
             }
@@ -806,8 +1177,8 @@ pub(crate) fn take(ctx: &mut CompilationContext, session: Vec<Entry>) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::progress::VerboseProgress;
     use crate::OutputFormat;
+    use crate::commands::progress::VerboseProgress;
 
     fn recorded(dir: &Path) -> (CompilationContext, WalkRecords) {
         rebuilt(dir, HashMap::new())
@@ -817,12 +1188,26 @@ mod tests {
         dir: &Path,
         earlier: HashMap<StageKey, ModuleRecord>,
     ) -> (CompilationContext, WalkRecords) {
+        collected(dir, WalkRecords::after(earlier))
+    }
+
+    fn reference(dir: &Path) -> (CompilationContext, WalkRecords) {
+        collected(dir, WalkRecords::reference())
+    }
+
+    fn collected(dir: &Path, records: WalkRecords) -> (CompilationContext, WalkRecords) {
         reads::begin_build();
         let mut ctx = CompilationContext::new(dir.to_owned());
-        ctx.walk_records = Some(Box::new(WalkRecords::after(earlier)));
+        ctx.walk_records = Some(Box::new(records));
+        walk(dir, &mut ctx);
+        let records = take(&mut ctx, Vec::new()).unwrap();
+        (ctx, *records)
+    }
+
+    fn walk(dir: &Path, ctx: &mut CompilationContext) {
         super::super::collect_modules(
             &dir.join("main.ts"),
-            &mut ctx,
+            ctx,
             &mut HashSet::new(),
             OutputFormat::Text,
             None,
@@ -832,8 +1217,238 @@ mod tests {
             None,
         )
         .unwrap();
-        let records = take(&mut ctx, Vec::new()).unwrap();
-        (ctx, *records)
+    }
+
+    /// Three modules; the second walk finds `b.ts` as another one.
+    fn two_walks(dir: &Path, earlier: HashMap<StageKey, ModuleRecord>) -> CompilationContext {
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        write("a.ts", "export function one() { return 1; }\n");
+        write("b.ts", "export let two = 2;\n");
+        write(
+            "main.ts",
+            "import { one } from './a';\nimport { two } from './b';\nconsole.log(one() + two);\n",
+        );
+        reads::begin_build();
+        let mut ctx = CompilationContext::new(dir.to_owned());
+        ctx.walk_records = Some(Box::new(WalkRecords::after(earlier)));
+        walk(dir, &mut ctx);
+        write("b.ts", "export let two = 3;\n");
+        reads::begin_build();
+        ctx.native_modules = Default::default();
+        walk(dir, &mut ctx);
+        ctx
+    }
+
+    #[test]
+    fn the_walks_of_a_build_share_the_modules_they_make_alike() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let mut ctx = two_walks(&dir, HashMap::new());
+        walks_ended(&mut ctx).unwrap();
+        let records = *take(&mut ctx, Vec::new()).unwrap();
+        assert_eq!(records.modules.len(), 12, "two walks, three modules");
+        let made = |walk: usize, stage: Stage, name: &str| {
+            let mut made = records.modules.iter().filter(|record| {
+                record.walk == walk && record.stage == stage && record.path.ends_with(name)
+            });
+            Arc::clone(made.next().unwrap().module.as_ref().unwrap())
+        };
+        for (name, shared) in [("a.ts", true), ("main.ts", true), ("b.ts", false)] {
+            for stage in [Stage::Enter, Stage::Finish] {
+                let (first, second) = (made(1, stage, name), made(2, stage, name));
+                assert_eq!(Arc::ptr_eq(&first, &second), shared, "{stage:?} {name}");
+            }
+            // The program's copy is nobody else's where the records share one.
+            let program = &ctx.native_modules.shared()[&dir.join(name)];
+            assert_eq!(Arc::strong_count(program) == 1, shared, "{name}");
+            assert!(same_by_value(program, &made(2, Stage::Finish, name)));
+        }
+        // The Finish stages have the input the shared Enter stages hand on:
+        // every one is repeated. A file has one answer in a build, so the walk
+        // that finds `b` changed enters it anew, and gets the module it had.
+        let again = two_walks(&dir, records.for_next(true));
+        let again = again.walk_records.unwrap();
+        assert_eq!(
+            again.summary(),
+            "11 of 12 module stages taken over; 1 redone: Bytes"
+        );
+    }
+
+    #[test]
+    fn a_module_shared_with_another_one_is_reported_by_value() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let mut ctx = two_walks(&dir, HashMap::new());
+        let records = ctx.walk_records.as_deref_mut().unwrap();
+        // The digests say that both walks finished `b` alike.
+        for record in &mut records.modules {
+            if record.stage == Stage::Finish && record.path.ends_with("b.ts") {
+                record.digest = Digest::default().into();
+            }
+        }
+        let differ = records.share_between_walks(true);
+        assert_eq!(differ, Err(vec![dir.join("b.ts")]));
+    }
+
+    #[test]
+    fn workers_prepare_only_what_the_walk_enters_anew() {
+        use super::super::source_prep::{
+            PrepSettings, PreparedSources, WalkSources, prepared_from,
+        };
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        write("d.ts", "export const d = 4;\n");
+        write("c.ts", "import { d } from './d';\nexport const c = d;\n");
+        write("b.ts", "import { c } from './c';\nexport const b = c;\n");
+        write("main.ts", "import { b } from './b';\nconsole.log(b);\n");
+        // The files workers prepare when the walk submits `submitted`.
+        let prepared = |earlier: HashMap<StageKey, ModuleRecord>, submitted: &[&str]| {
+            let mut ctx = CompilationContext::new(dir.clone());
+            ctx.walk_records = Some(Box::new(WalkRecords::after(earlier)));
+            begin_walk(&mut ctx);
+            let mut none = PreparedSources::default();
+            let settings = PrepSettings::of(&ctx, None, &WalkSources::Keep(&mut none)).unwrap();
+            let submitted: Vec<PathBuf> = submitted.iter().map(|name| dir.join(name)).collect();
+            let files = prepared_from(&settings, &submitted);
+            let names = files
+                .iter()
+                .map(|path| path.strip_prefix(&dir).unwrap().display().to_string());
+            names
+                .collect::<BTreeSet<String>>()
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        let all = ["b.ts", "c.ts", "d.ts", "main.ts"];
+        assert_eq!(prepared(HashMap::new(), &["main.ts"]), all);
+        let kept = |without: &str| {
+            let mut records = recorded(&dir).1.for_next(true);
+            records.retain(|(_, _, path), _| !path.ends_with(without));
+            records
+        };
+        assert_eq!(prepared(kept("none"), &["main.ts"]), ["main.ts"]);
+        // A changed file the walk submits is prepared though it has a record.
+        assert_eq!(
+            prepared(kept("none"), &["main.ts", "c.ts"]),
+            ["c.ts", "main.ts"]
+        );
+        // A guess without a record is still prepared.
+        assert_eq!(prepared(kept("b.ts"), &["main.ts"]), ["b.ts", "main.ts"]);
+    }
+
+    #[test]
+    fn a_module_taken_over_keeps_its_offer_and_an_edited_one_has_a_new_one() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        write("a.ts", "export function one() { return 1; }\n");
+        write("b.ts", "export function two() { return 2; }\n");
+        write(
+            "main.ts",
+            "import { one } from './a';\nimport { two } from './b';\nconsole.log(one() + two());\n",
+        );
+        let offer = |records: &WalkRecords, name: &str| {
+            let mut finished = records
+                .modules
+                .iter()
+                .filter(|record| record.stage == Stage::Finish && record.path.ends_with(name));
+            finished.next().unwrap().offer.get().cloned()
+        };
+        let (_, first) = recorded(&dir);
+        let (a, b) = (offer(&first, "a.ts"), offer(&first, "b.ts"));
+        assert!(a.is_some() && b.is_some() && a != b);
+        let kept = first.for_next(true);
+        let held = kept.iter().filter(|(key, _)| key.1 == Stage::Finish);
+        assert!(
+            held.filter(|(_, record)| record.offer.get().is_some())
+                .count()
+                >= 2
+        );
+        write("b.ts", "export function two() { return 3; }\n");
+        let (_, second) = rebuilt(&dir, kept);
+        assert_eq!(offer(&second, "a.ts"), a);
+        assert_ne!(offer(&second, "b.ts"), b);
+        assert_eq!(offer(&second, "b.ts"), offer(&recorded(&dir).1, "b.ts"));
+    }
+
+    /// Which modules' Finish stages a rebuild does again after `edit`.
+    #[test]
+    fn an_importer_is_done_again_only_for_what_it_looked_up() {
+        const LIB: &str = "export function taken(x: number) { return x + 1; }\n\
+                           export function shape(x: number) { return { x, y: 1 }; }\n\
+                           export function big(x: number) { console.log(x); return x; }\n\
+                           export class Box { one() { return 1; } }\n";
+        let files = [
+            ("lib.ts", LIB),
+            ("barrel.ts", "export * from './lib';\n"),
+            (
+                "direct.ts",
+                "import { taken } from './lib';\nconsole.log(taken(1));\n",
+            ),
+            (
+                "through.ts",
+                "import { taken } from './barrel';\nconsole.log(taken(2));\n",
+            ),
+            (
+                "missing.ts",
+                "import * as all from './barrel';\nimport { later } from './barrel';\nconsole.log(typeof later, typeof all);\n",
+            ),
+            (
+                "boxed.ts",
+                "import { Box } from './lib';\nconst box = new Box();\nconsole.log(box.one());\n",
+            ),
+            ("apart.ts", "console.log('apart');\n"),
+            (
+                "main.ts",
+                "import './direct';\nimport './through';\nimport './missing';\nimport './boxed';\nimport './apart';\n",
+            ),
+        ];
+        let later = "export function later() { return 2; }\n";
+        let lib = format!("{LIB}export const pad = 1;\n{later}");
+        let redone = |before: &str, after: &str| {
+            let scratch = tempfile::tempdir().unwrap();
+            let dir = scratch.path().canonicalize().unwrap();
+            for (name, text) in files {
+                std::fs::write(dir.join(name), text).unwrap();
+            }
+            std::fs::write(dir.join("lib.ts"), before).unwrap();
+            let kept = recorded(&dir).1.for_next(true);
+            let finished = |records: &HashMap<StageKey, ModuleRecord>| {
+                let of = records.iter().filter(|(key, _)| key.1 == Stage::Finish);
+                of.map(|(key, record)| (key.clone(), Arc::as_ptr(record.module.as_ref().unwrap())))
+                    .collect::<HashMap<_, _>>()
+            };
+            let earlier = finished(&kept);
+            std::fs::write(dir.join("lib.ts"), after).unwrap();
+            let next = finished(&rebuilt(&dir, kept).1.for_next(true));
+            let mut redone: Vec<String> = next
+                .into_iter()
+                .filter(|(key, module)| earlier.get(key) != Some(module))
+                .map(|((_, _, path), _)| path.file_stem().unwrap().to_string_lossy().into_owned())
+                .collect();
+            redone.sort();
+            redone.dedup();
+            redone
+        };
+        // What none of them takes changes behind the taken functions.
+        let edited = lib.replace("pad = 1", "pad = 2");
+        assert_eq!(redone(&lib, &edited), ["lib"]);
+        // The taken function changes: directly and through the barrel.
+        let edited = lib.replace("x + 1", "x + 2");
+        assert_eq!(redone(&lib, &edited), ["direct", "lib", "through"]);
+        // A name that was looked up in vain is there now, and the reverse.
+        let without = lib.replace("return 2;", "console.log(2); return 2;");
+        assert_eq!(redone(&without, &lib), ["lib", "missing"]);
+        assert_eq!(redone(&lib, &without), ["lib", "missing"]);
+        // A class nobody constructs, with a method that could be copied.
+        let added = format!("{lib}class Extra {{ two() {{ return 2; }} }}\n");
+        assert_eq!(redone(&lib, &added), ["lib"]);
+        // The methods of a class count where it is constructed.
+        let edited = lib.replace("return 1; } }", "return 3; } }");
+        assert_eq!(redone(&lib, &edited), ["boxed", "lib"]);
+        // One more function renumbers those behind it, so none is taken there.
+        let edited = without.replace("return 1; } }", "return 1; } two() { return 2; } }");
+        assert_eq!(redone(&without, &edited), ["boxed", "lib"]);
     }
 
     #[test]
@@ -905,7 +1520,7 @@ mod tests {
         assert_eq!(edited.taken_over, 2, "{:?}", edited.redone);
         assert_eq!(warnings(&edited), expected);
         assert_eq!(
-            differences(&edited, &recorded(&dir).1),
+            differences(&edited, &reference(&dir).1),
             Vec::<String>::new()
         );
     }
@@ -929,7 +1544,7 @@ mod tests {
 
         let (_ctx, same) = rebuilt(&dir, first.for_next(true));
         assert_eq!(same.taken_over, 6, "{:?}", same.redone);
-        assert_eq!(differences(&same, &recorded(&dir).1), Vec::<String>::new());
+        assert_eq!(differences(&same, &reference(&dir).1), Vec::<String>::new());
 
         write(
             "b.ts",
@@ -937,7 +1552,7 @@ mod tests {
         );
         let (_ctx, edited) = rebuilt(&dir, same.for_next(true));
         assert_eq!(
-            differences(&edited, &recorded(&dir).1),
+            differences(&edited, &reference(&dir).1),
             Vec::<String>::new()
         );
         // Both stages of `b`, and `main`, which takes its candidate.
@@ -946,6 +1561,236 @@ mod tests {
         // A new class moves the ids of the classes after it.
         write("a.ts", "export class First { one() { return 1; } }\n");
         let (_ctx, class) = rebuilt(&dir, edited.for_next(true));
-        assert_eq!(differences(&class, &recorded(&dir).1), Vec::<String>::new());
+        assert_eq!(
+            differences(&class, &reference(&dir).1),
+            Vec::<String>::new()
+        );
+    }
+
+    /// A program is the one before when all its stages came to the same, not
+    /// when nothing was done again.
+    #[test]
+    fn a_comment_at_the_end_leaves_the_program_and_code_does_not() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        let twice = "export function twice(n: number) { return n * 2; }\n";
+        write("b.ts", twice);
+        write(
+            "main.ts",
+            "import { twice } from './b';\nconsole.log(twice(2));\n",
+        );
+        let (_ctx, first) = recorded(&dir);
+        let one = first.walked().expect("every stage succeeded");
+
+        let (_ctx, same) = rebuilt(&dir, first.for_next(true));
+        assert_eq!(same.walked().as_ref(), Some(&one));
+
+        write("b.ts", &format!("{twice}// a comment\n"));
+        let (_ctx, comment) = rebuilt(&dir, same.for_next(true));
+        assert!(comment.taken_over < 4, "the edited module is done again");
+        assert_eq!(comment.walked().as_ref(), Some(&one));
+
+        // The comment moves the code.
+        write("b.ts", &format!("// a comment\n{twice}"));
+        let (_ctx, moved) = rebuilt(&dir, comment.for_next(true));
+        assert!(moved.walked().is_some_and(|walked| walked != one));
+
+        write("b.ts", &twice.replace('2', "3"));
+        let (_ctx, edited) = rebuilt(&dir, moved.for_next(true));
+        assert!(edited.walked().is_some_and(|walked| walked != one));
+    }
+
+    #[test]
+    fn a_comment_behind_a_re_export_leaves_the_program() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        let twice = "export function twice(n: number) { return n * 2; }\n";
+        write("b.ts", twice);
+        write("barrel.ts", "export * from './b';\n");
+        write(
+            "main.ts",
+            "import { twice } from './barrel';\nconsole.log(twice(2));\n",
+        );
+        let (_ctx, first) = recorded(&dir);
+        let one = first.walked().expect("every stage succeeded");
+        assert!(!one.between.is_empty(), "the driver followed the re-export");
+
+        write("b.ts", &format!("{twice}// a comment\n"));
+        let (_ctx, comment) = rebuilt(&dir, first.for_next(true));
+        assert_eq!(comment.walked().as_ref(), Some(&one));
+
+        write("b.ts", &twice.replace('2', "3"));
+        let (_ctx, edited) = rebuilt(&dir, comment.for_next(true));
+        assert!(edited.walked().is_some_and(|walked| walked != one));
+    }
+
+    /// `barrel` and `inner` re-export each other. `inner` rests on the summary
+    /// of `barrel`, which the scan makes while `barrel` is entered and knows
+    /// already where its own imports lead.
+    #[test]
+    fn a_finding_rests_on_what_its_maker_knew() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        let manifest = |file: &str| {
+            let text =
+                format!(r#"{{"name":"dep","version":"1.0.0","type":"module","main":"{file}"}}"#);
+            write("node_modules/dep/package.json", &text);
+        };
+        std::fs::create_dir_all(dir.join("node_modules/dep")).unwrap();
+        write("package.json", r#"{"name":"app","type":"module"}"#);
+        write("node_modules/dep/x.js", "export const f = 1;\n");
+        write("node_modules/dep/y.js", "export const f = 2;\n");
+        manifest("x.js");
+        write(
+            "barrel.ts",
+            "export * from 'dep';\nexport * from './b';\nexport * from './inner';\n",
+        );
+        write("b.ts", "export const k = 1;\n");
+        write("c.ts", "export const g = 1;\n");
+        write(
+            "inner.ts",
+            "export * from './c';\nexport * from './barrel';\n",
+        );
+        write("user.ts", "import { f } from 'dep';\nconsole.log(f);\n");
+        write(
+            "main.ts",
+            "import { k, g } from './barrel';\nimport './user';\nconsole.log(k, g);\n",
+        );
+        let same_as_anew = |earlier: WalkRecords| {
+            let (ctx, records) = rebuilt(&dir, earlier.for_next(true));
+            let (anew, full) = reference(&dir);
+            assert_eq!(differences(&records, &full), Vec::<String>::new());
+            assert_eq!(ctx.resolve_cache, anew.resolve_cache);
+            records
+        };
+        let (_ctx, first) = recorded(&dir);
+        assert_eq!(
+            differences(&first, &reference(&dir).1),
+            Vec::<String>::new()
+        );
+        let same = same_as_anew(first);
+        assert_eq!(same.taken_over, same.modules.len(), "{:?}", same.redone);
+
+        // Only `inner` and what comes after it is entered anew.
+        write("c.ts", "export const g = 2;\n");
+        let edited = same_as_anew(same);
+
+        // `dep` leads to another file: also for `user`, which comes last.
+        manifest("y.js");
+        let moved = same_as_anew(edited);
+        manifest("x.js");
+        same_as_anew(moved);
+    }
+
+    /// `log` without the questions `dropped` names, shared parts included.
+    fn without(log: &[Entry], dropped: &impl Fn(&str) -> bool) -> Vec<Entry> {
+        let kept = log.iter().filter_map(|entry| match entry {
+            Entry::File(read) if dropped(&format!("{:?}", read.ask)) => None,
+            Entry::State(question, _) if dropped(&question.name()) => None,
+            Entry::Shared(part) => Some(Entry::Shared(without(part, dropped).into())),
+            entry => Some(entry.clone()),
+        });
+        kept.collect()
+    }
+
+    #[test]
+    fn a_question_a_kept_record_lacks_is_reported_though_nothing_else_differs() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        write("b.ts", "export function one() { return 1; }\n");
+        write(
+            "main.ts",
+            "import { one } from './b';\nconsole.log(one());\n",
+        );
+        let question = |record: &ModuleRecord, name: &str| {
+            let mut found = false;
+            each(&record.log, &mut HashSet::new(), &mut |entry| {
+                found |= match entry {
+                    Entry::File(read) => format!("{:?}", read.ask) == name,
+                    Entry::State(question, _) => question.name().contains(name),
+                    Entry::Shared(_) | Entry::Told(_) => false,
+                }
+            });
+            found
+        };
+        for (stage, name) in [(Stage::Enter, "Bytes"), (Stage::Finish, "walk_view.rs")] {
+            let mut kept = recorded(&dir).1.for_next(true);
+            let key = (1, stage, dir.join("b.ts"));
+            let record = kept.get_mut(&key).unwrap();
+            assert!(question(record, name));
+            record.log = without(&record.log, &|asked| asked.contains(name));
+            let (_ctx, records) = rebuilt(&dir, kept);
+            assert_eq!(records.taken_over, records.modules.len());
+            let found = differences(&records, &reference(&dir).1);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(found[0].contains("b.ts"), "{found:?}");
+            assert!(found[0].contains("missing question: "), "{found:?}");
+            assert!(found[0].contains(name), "{found:?}");
+        }
+    }
+
+    /// What a module asks does not depend on which module came first: neither
+    /// to a package, nor to an edge of their folder, nor to a tree of
+    /// re-exports, one with a cycle included.
+    #[test]
+    fn the_questions_of_a_module_do_not_depend_on_who_came_first() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().canonicalize().unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        std::fs::create_dir_all(dir.join("node_modules/dep")).unwrap();
+        write("package.json", r#"{"name":"app","type":"module"}"#);
+        write(
+            "node_modules/dep/package.json",
+            r#"{"name":"dep","version":"1.0.0","type":"module","main":"x.js"}"#,
+        );
+        write("node_modules/dep/x.js", "export const f = 1;\n");
+        write("base.ts", "export const base = 1;\n");
+        write("left.ts", "export * from './base';\nexport * from 'dep';\n");
+        write(
+            "right.ts",
+            "export * from './base';\nexport * from './left';\n",
+        );
+        write("ring.ts", "export * from './back';\nexport const r = 1;\n");
+        write(
+            "back.ts",
+            "export * from './ring';\nexport * from './base';\n",
+        );
+        write(
+            "one.ts",
+            "export * from './left';\nexport * from './back';\nexport const o = 1;\n",
+        );
+        write(
+            "two.ts",
+            "export * from './right';\nexport * from './ring';\nexport const t = 1;\n",
+        );
+        let main = |order: [&str; 4]| {
+            let imports = order.map(|name| match name {
+                "one" => "import { o, r } from './one';\n",
+                "two" => "import { t, base } from './two';\n",
+                "dep" => "import { f } from 'dep';\n",
+                _ => "import { r as back } from './back';\n",
+            });
+            let used = "console.log(o, r, t, base, f, back);\n";
+            write("main.ts", &(imports.concat() + used));
+        };
+        let orders = [
+            ["one", "two", "dep", "back"],
+            ["two", "one", "dep", "back"],
+            ["dep", "back", "two", "one"],
+            ["back", "one", "dep", "two"],
+            ["one", "two", "dep", "back"],
+        ];
+        let mut kept = HashMap::new();
+        for order in orders {
+            main(order);
+            let (_ctx, records) = rebuilt(&dir, kept);
+            let (_ctx, full) = reference(&dir);
+            assert_eq!(differences(&records, &full), Vec::<String>::new());
+            kept = records.for_next(true);
+        }
     }
 }

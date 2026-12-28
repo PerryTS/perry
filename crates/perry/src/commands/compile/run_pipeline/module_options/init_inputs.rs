@@ -23,6 +23,7 @@ pub(super) fn collect(
     let ModuleOptionsEnv {
         ctx,
         entry_path,
+        modules_reaching_tla,
         non_entry_module_names,
         program_deferred_module_prefixes,
         program_has_worker,
@@ -145,8 +146,8 @@ pub(super) fn collect(
     // module's re-export chain. For Eager modules the calls
     // short-circuit on the idempotent guard's first-write
     // check (one load + cmp + cond_br each).
-    let program_has_tla = ctx.native_modules.values().any(|m| m.has_top_level_await);
-    let module_graph_has_tla = super::super::super::init_order::graph_has_tla(&ctx, path);
+    let program_has_tla = !modules_reaching_tla.is_empty();
+    let module_graph_has_tla = modules_reaching_tla.contains(path);
     let module_init_deps: Vec<String> = if is_entry && !program_has_worker && !program_has_tla {
         Vec::new()
     } else {

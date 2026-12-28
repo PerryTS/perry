@@ -41,8 +41,8 @@ pub mod wheel_picker;
 pub mod zstack;
 
 use crate::jni_bridge::GlobalRef;
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 use perry_ui::ControlSize;
 use std::sync::Mutex;
 
@@ -59,33 +59,6 @@ unsafe extern "C" {
 static WIDGETS: Mutex<perry_ui::slots::Slots<(u64, GlobalRef)>> =
     Mutex::new(perry_ui::slots::Slots::new());
 static NEXT_REGISTRATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-/// Perry JS ABI is NaN-boxed doubles. Widget handles from register_widget
-/// are returned to TS as POINTER-tagged NaNs (0x7FFD_…_payload) with the
-/// plain 1-based id in the lower 48 bits — same encoding as heap pointers,
-/// but the payload is a small integer index, not a heap address.
-///
-/// `declare function` style FFIs must take `handle: f64` (System V float
-/// regs) and decode here. An `i64` parameter leaves the real handle in an
-/// xmm register while C reads garbage from rdi.
-pub fn decode_js_handle_f64(v: f64) -> i64 {
-    let bits = v.to_bits();
-    const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
-    const INT32_TAG: u64 = 0x7FFE_0000_0000_0000;
-    const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
-    const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
-    let tag = bits & TAG_MASK;
-    if tag == POINTER_TAG {
-        return (bits & POINTER_MASK) as i64;
-    }
-    if tag == INT32_TAG {
-        return (bits as u32) as i32 as i64;
-    }
-    if v.is_finite() && v >= 1.0 && v < 1_000_000.0 && (v - v.trunc()).abs() < 1e-9 {
-        return v as i64;
-    }
-    0
-}
 
 fn coerce_handle_i64(handle: i64) -> i64 {
     if handle > 0 && handle < 1_000_000 {

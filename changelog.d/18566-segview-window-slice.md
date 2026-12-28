@@ -1,0 +1,1 @@
+- Compiling is cheaper: the pass that finds segment views looks at each pair of statements in place instead of copying them at every nesting level.

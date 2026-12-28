@@ -1,8 +1,8 @@
 //! `crypto.DiffieHellman` and `crypto.DiffieHellmanGroup`.
 use super::dh_groups::Group;
 use super::dh_math::{is_prime, mod_exp};
-use super::dh_params::{dh_parameters, MODULUS_BITS};
-use super::ecdh::{ecdh_arg, ecdh_key_arg, EcdhError as DhError, EcdhResult as DhResult};
+use super::dh_params::{MODULUS_BITS, dh_parameters};
+use super::ecdh::{EcdhError as DhError, EcdhResult as DhResult, ecdh_arg, ecdh_key_arg};
 use super::*;
 use perry_runtime::fs::validate::{throw_error_with_code, throw_type_error_with_code};
 
@@ -92,15 +92,13 @@ fn is_usable(prime: &[u8]) -> bool {
 }
 
 unsafe fn register(prime: Vec<u8>, generator: Vec<u8>, is_group: bool) -> f64 {
-    crate::crypto::install_at_birth();
-    let handle: Handle = crate::common::register_reclaimable_handle(DiffieHellmanHandle {
+    super::ecdh::register_key_agreement(DiffieHellmanHandle {
         prime,
         generator,
         is_group,
         verify_error: Default::default(),
         keys: Default::default(),
-    });
-    perry_runtime::value::js_nanbox_pointer(handle as i64)
+    })
 }
 
 /// `crypto.createDiffieHellman(sizeOrKey[, keyEncoding][, generator][,

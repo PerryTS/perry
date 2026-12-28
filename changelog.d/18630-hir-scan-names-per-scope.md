@@ -1,0 +1,2 @@
+- Fixed: a write to a built-in could be missed when a declaration of the same name was in the file, when the store went through a wrapped target, an alias of an alias or an exported alias, or when it was inside a namespace. The scans for such writes now resolve names through the scopes around the reference.
+- Fixed: a `for..of` / `for..in` head that is a target under a TypeScript assertion did not compile.

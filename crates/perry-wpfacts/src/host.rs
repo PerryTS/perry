@@ -18,7 +18,7 @@ pub(crate) mod member_store;
 pub mod table;
 pub(crate) mod verdict;
 
-pub use table::{load, HostTable};
+pub use table::{HostTable, load};
 
 /// The compile's host table while a solve runs on this thread
 /// (`FactsConfig::host`; one solve per thread, the solve is single-threaded).

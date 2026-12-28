@@ -538,11 +538,7 @@ pub(super) fn da_switch(cases: &[perry_hir::SwitchCase], x: u32) -> Da {
             _ => return Da::Through,
         }
     }
-    if all_exit {
-        Da::Exits
-    } else {
-        Da::Assigns
-    }
+    if all_exit { Da::Exits } else { Da::Assigns }
 }
 
 /// Rule DA-G: an `if` one arm of which writes `x` on every normal

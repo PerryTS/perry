@@ -11,7 +11,7 @@ unsafe fn own_http_record<K: crate::object::slot_value::LayoutKey>(
     value: f64,
     atom: &'static crate::object::layout_desc::StaticAtom,
 ) -> Option<f64> {
-    use crate::object::{layout_desc::layout_id_of_word, runtime_layouts, ObjectHeader};
+    use crate::object::{ObjectHeader, layout_desc::layout_id_of_word, runtime_layouts};
     let owner = np::any_object(value)?;
     if layout_id_of_word((*owner).parent_class_id) == runtime_layouts::HTTP_SERVER::WORD {
         let fields = (owner as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
@@ -29,7 +29,7 @@ unsafe fn install_http_record(
     record: &crate::gc::RuntimeHandle<'_>,
     atom: &'static crate::object::layout_desc::StaticAtom,
 ) -> bool {
-    use crate::object::{runtime_layouts, shaped_symbols, ObjectHeader};
+    use crate::object::{ObjectHeader, runtime_layouts, shaped_symbols};
     let symbol = runtime_layouts::runtime_symbol_of_atom(atom)
         .expect("HTTP record key is a runtime symbol") as usize;
     owner.with_mut_ptr::<ObjectHeader, _>(|obj| {
@@ -59,7 +59,7 @@ pub(super) unsafe fn http_transport_record(value: f64, family: &PerryPayloadFami
 /// before allocating again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_state_create(value: f64) -> f64 {
-    use crate::object::{runtime_layouts::NP_SYMBOL_HTTP_SERVER_STATE, ObjectHeader};
+    use crate::object::{ObjectHeader, runtime_layouts::NP_SYMBOL_HTTP_SERVER_STATE};
     let existing = js_node_http_server_state_get(value);
     if existing.to_bits() != crate::value::TAG_UNDEFINED {
         return existing;
@@ -925,14 +925,16 @@ mod tests {
             assert_eq!(projected_link, link);
             assert_eq!(projected_state.to_bits(), state.get_nanbox_f64().to_bits());
             assert_eq!(js_perry_payload_close(owner.get_nanbox_f64(), &family), 0);
-            assert!(js_perry_payload_project(
-                owner.get_nanbox_f64(),
-                &family,
-                &mut projected_link,
-                &mut projected_state,
-                &mut miss
-            )
-            .is_null());
+            assert!(
+                js_perry_payload_project(
+                    owner.get_nanbox_f64(),
+                    &family,
+                    &mut projected_link,
+                    &mut projected_state,
+                    &mut miss
+                )
+                .is_null()
+            );
             assert_eq!(miss, -2);
             assert_eq!(
                 js_perry_payload_lifecycle(owner.get_nanbox_f64(), &family),

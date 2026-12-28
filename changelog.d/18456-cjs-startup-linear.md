@@ -1,0 +1,1 @@
+A program with hundreds of CommonJS modules starts in time linear in their number: `require.cache` declares its keys in load order, so publishing a module no longer rebuilds the list of the keys after it. A generated program of 1,000 modules starts with 36 times fewer instructions and 12 MB instead of 247 MB.

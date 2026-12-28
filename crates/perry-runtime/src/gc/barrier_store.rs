@@ -38,8 +38,7 @@ pub(crate) fn replay_old_parent_slot_range_barriers(
 /// (the pointer-store count the counters exist to expose) is unchanged.
 #[inline(always)]
 pub(crate) fn barrier_scalar_child_skips(bits: u64) -> bool {
-    let tag = bits & TAG_MASK;
-    (bits >> 48) != 0 && tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG
+    (bits >> 48) != 0 && !crate::value::is_heap_ref_bits(bits)
 }
 
 pub(crate) fn runtime_write_barrier_slot(parent_addr: usize, slot_addr: usize, child_bits: u64) {
@@ -264,7 +263,7 @@ macro_rules! validated_parent_hit_test {
         // itself is out of line (`satb::satb_log_slot`).
         unsafe { super::barrier::satb_pre_store(slot_addr as *const u64) };
         let tag = child & TAG_MASK;
-        if tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG {
+        if !crate::value::is_heap_ref_bits(child) {
             // `decode_heap_addr`'s non-heap arms: a double that cannot be an
             // address and the inline tags (short string, internal word,
             // primitive) owe nothing; a handle, an address-shaped word or a
@@ -289,7 +288,7 @@ macro_rules! validated_parent_hit_test {
             }
             return;
         }
-        let child_addr = (child & POINTER_MASK) as usize;
+        let child_addr = crate::value::heap_ref_addr(child);
         if child_addr == 0
             || parent_user == 0
             || !super::barrier::incremental_mark_barrier_globally_idle()

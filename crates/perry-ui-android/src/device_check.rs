@@ -17,7 +17,7 @@
 //! The symbol is looked up in this library's own image (`dladdr`, then `dlopen` with
 //! `RTLD_NOLOAD`), not in the global scope, because `System.loadLibrary` loads it local.
 
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{CStr, CString, c_char, c_void};
 
 type Reason = unsafe extern "C" fn(*const c_char, *const c_char) -> *const c_char;
 

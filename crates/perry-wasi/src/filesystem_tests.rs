@@ -1,7 +1,7 @@
 use crate::filesystem::{FsPerms, WasiFilesystemCtxView};
 use crate::p2::bindings::filesystem::types::{HostDescriptor, HostDirectoryEntryStream};
 use crate::p2::bindings::filesystem::{preopens, types};
-use crate::{p2::FsError, WasiCtx};
+use crate::{WasiCtx, p2::FsError};
 use futures_lite::future::block_on;
 use wasmtime::component::{Resource, ResourceTable};
 use wasmtime_wasi_io::streams::{InputStream, OutputStream, StreamError};
@@ -73,11 +73,12 @@ fn filesystem_host_roundtrip_offsets_metadata_and_directory_entries() {
             .unwrap();
         assert_eq!(entry.name, "payload");
         assert_eq!(entry.type_, types::DescriptorType::RegularFile);
-        assert!(view
-            .read_directory_entry(borrow(&entries))
-            .await
-            .unwrap()
-            .is_none());
+        assert!(
+            view.read_directory_entry(borrow(&entries))
+                .await
+                .unwrap()
+                .is_none()
+        );
         HostDirectoryEntryStream::drop(&mut view, entries).unwrap();
         view.set_size(borrow(&file), 8).await.unwrap();
         view.sync(borrow(&file)).await.unwrap();
@@ -327,11 +328,12 @@ fn driver_failure_is_a_trap_for_descriptors_and_streams() {
             table: &mut table,
         };
         let err = view.stat(borrow(&f)).await.unwrap_err();
-        assert!(err
-            .downcast()
-            .unwrap_err()
-            .downcast_ref::<perry_component_io::Error>()
-            .is_some());
+        assert!(
+            err.downcast()
+                .unwrap_err()
+                .downcast_ref::<perry_component_io::Error>()
+                .is_some()
+        );
         wasmtime_wasi_io::poll::Pollable::ready(&mut input).await;
         assert!(matches!(input.read(1), Err(StreamError::Trap(_))));
         assert!(matches!(input.read(1), Err(StreamError::Trap(_))));

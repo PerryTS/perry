@@ -21,6 +21,7 @@ mod fn_decl;
 mod helpers;
 mod interface_decl;
 mod lexical_block;
+pub(crate) mod outer_private_names;
 mod private_members;
 mod static_init;
 mod super_arrow_this;
@@ -34,22 +35,22 @@ pub(crate) mod unobservable_private_statics;
 // (the consumer at `crate::lower::*` would otherwise see nothing). Keep
 // this list in sync with each sibling's `pub fn` declarations.
 pub(crate) use block::{
-    cic_function, collect_annexb_block_fn_decl_names, collect_lexical_decl_names,
-    collect_pat_forward_idents, collect_var_binding_names_from_pat,
+    cic_function, cic_pat, cic_stmt, collect_annexb_block_fn_decl_names,
+    collect_lexical_decl_names, collect_pat_forward_idents, collect_var_binding_names_from_pat,
     collect_var_binding_names_from_stmt, compute_prealloc_for_hoisted_closures,
     direct_lexical_idents, early_reached_decls, enter_class_rename_scope,
     enter_forward_class_scope, exit_class_rename_scope, exit_forward_class_scope, hidden_name,
     is_hidden_pending_binding, lower_block_stmt_scoped, lower_fn_body_block_stmt,
-    lower_stmts_using_aware, pre_register_forward_captured_lets, rebind_nested_forward_scope_lets,
-    register_switch_case_tdz_lets, take_forward_class_binding,
-    with_pending_forward_class_bindings_hidden,
+    lower_stmts_using_aware, pre_register_forward_captured_lets, pre_register_forward_params,
+    rebind_nested_forward_scope_lets, register_switch_case_tdz_lets, separate_vars_from_parameters,
+    take_forward_class_binding, with_pending_forward_class_bindings_hidden,
 };
 pub(crate) use body_stmt::gen_capture_scan::forward_referenced_nested_generators;
 pub(crate) use body_stmt::{
     find_native_return_in_stmts, finish_for_with_property_array_hoist, lower_body_stmt,
 };
 pub(crate) use class_captures::{
-    append_new_args_in_declaring_body, synthesize_class_captures, CaptureDefinition,
+    CaptureDefinition, append_new_args_in_declaring_body, synthesize_class_captures,
 };
 pub(crate) use class_computed::fresh_class_static_init_order;
 pub(crate) use class_computed::prepare_ordered_class_computed_names;
@@ -71,12 +72,12 @@ pub(crate) use enum_decl::{
 };
 pub(crate) use fn_decl::lower_fn_decl;
 pub(crate) use helpers::{
-    append_synthetic_arguments_param, body_has_use_strict, body_uses_arguments,
-    build_default_param_stmts, collect_let_decls_in_stmt, for_head_first_decl_keeps_init_slot,
-    is_inspect_custom_key, is_symbol_iterator_key, literal_computed_key,
-    lower_well_known_computed_method, mapped_argument_parameter_ids,
-    params_are_simple_arguments_list, params_use_arguments, symbol_well_known_key,
-    with_static_member_context, WellKnownComputedMethod,
+    WellKnownComputedMethod, append_synthetic_arguments_param, body_has_use_strict,
+    body_uses_arguments, collect_let_decls_in_stmt, expr_uses_arguments,
+    for_head_first_decl_keeps_init_slot, is_inspect_custom_key, is_symbol_iterator_key,
+    literal_computed_key, lower_well_known_computed_method, mapped_argument_parameter_ids,
+    param_pat_uses_arguments, params_are_simple_arguments_list, params_use_arguments,
+    prepend_param_prologue, symbol_well_known_key, with_static_member_context,
 };
 pub(crate) use interface_decl::{
     enter_interface_scope, exit_interface_scope, lower_interface_decl,

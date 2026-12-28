@@ -126,8 +126,8 @@ fn link_name(path: &std::path::Path) -> Option<&str> {
 /// binds to `name@VER`, only to `name@@VER`).
 fn defined_functions(data: &[u8]) -> anyhow::Result<HashSet<String>> {
     use object::elf;
-    use object::read::elf::{FileHeader, Sym};
     use object::read::SymbolIndex;
+    use object::read::elf::{FileHeader, Sym};
     let header = elf::FileHeader64::<object::Endianness>::parse(data)?;
     let endian = header.endian()?;
     let sections = header.sections(endian, data)?;

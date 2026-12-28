@@ -11,6 +11,7 @@ pub(crate) fn lower_class_expr(
 ) -> Result<Expr> {
     // NamedEvaluation names this class only, nothing inside it.
     let assignment_name = ctx.assignment_inferred_name.take();
+    let is_default = std::mem::take(&mut ctx.class_is_default);
     let source_inner_name = class_expr.ident.as_ref().map(|i| i.sym.to_string());
     let at_module_top = ctx.scope_depth == 0 && ctx.inside_block_scope == 0;
     let ident_name = class_expr.ident.as_ref().map(|i| i.sym.to_string());
@@ -71,6 +72,19 @@ pub(crate) fn lower_class_expr(
                 None
             };
             match inferred {
+                // The name only: its binding does not prove which class it holds.
+                Some(name)
+                    if is_default
+                        || ctx
+                            .assigned_bindings
+                            .rebound_class_exprs
+                            .contains(&class_expr.class.span.lo.0) =>
+                {
+                    ctx.inferred_class_bindings.mark_contested(&name);
+                    let key = format!("{}__default_{}", name, ctx.fresh_class(&name));
+                    display_override = Some(name);
+                    key
+                }
                 // First class expression to claim this inferred binding name —
                 // reuse it directly as the registration key (and thus `.name`).
                 // An imported name stays the import's outside this binding's scope.
@@ -100,9 +114,11 @@ pub(crate) fn lower_class_expr(
                     format!("{}__anon_dup_{}", name, ctx.fresh_class(&name))
                 }
                 None => {
-                    // The registry key must be unique, but an uninferred
-                    // anonymous class expression has the observable name "".
-                    display_override = Some(String::new());
+                    // The registry key must be unique. The observable name is
+                    // that of the declarator or assignment, else "".
+                    let names = &ctx.assigned_bindings.class_expr_names;
+                    let name = names.get(&class_expr.class.span.lo.0).cloned();
+                    display_override = Some(name.unwrap_or_default());
                     format!("__anon_class_{}", ctx.fresh_class("__anon_class_"))
                 }
             }

@@ -46,6 +46,14 @@ fn fresh_destruct_local(ctx: &mut LoweringContext, ty: Type) -> (LocalId, String
     (id, name)
 }
 
+fn is_class_expr(expr: &ast::Expr) -> bool {
+    match expr {
+        ast::Expr::Class(_) => true,
+        ast::Expr::Paren(paren) => is_class_expr(&paren.expr),
+        _ => false,
+    }
+}
+
 /// Lower a destructuring-default initializer, applying NamedEvaluation when the
 /// binding target is a single name and the initializer is an anonymous function
 /// / arrow / class. Per spec (SingleNameBinding / KeyedBindingInitialization),
@@ -61,6 +69,7 @@ pub(super) fn lower_default_named(
     if let Some(name) = binding_name {
         if crate::lower::expr_assign::rhs_accepts_assignment_name(default_expr) {
             let old = ctx.assignment_inferred_name.replace(name.to_string());
+            ctx.class_is_default = is_class_expr(default_expr);
             let result = lower_expr(ctx, default_expr);
             ctx.assignment_inferred_name = old;
             return result;
@@ -69,9 +78,9 @@ pub(super) fn lower_default_named(
     lower_expr(ctx, default_expr)
 }
 
-/// The binding name to use for NamedEvaluation of a `Pat::Assign` target — only
-/// a single `BindingIdentifier` qualifies (nested array/object patterns don't).
-fn single_name_target(pat: &ast::Pat) -> Option<String> {
+/// The name to use for NamedEvaluation of a `Pat::Assign` target. Only a bare
+/// identifier gives one: a nested pattern, a member and `(a)` do not.
+pub(super) fn single_name_target(pat: &ast::Pat) -> Option<String> {
     match pat {
         ast::Pat::Ident(ident) => Some(ident.id.sym.to_string()),
         _ => None,

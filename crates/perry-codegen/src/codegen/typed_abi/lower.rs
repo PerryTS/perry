@@ -9,9 +9,9 @@ use perry_hir::types::Type;
 use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UnaryOp};
 
 use super::{
-    expr_is_typed_f64_safe, expr_is_typed_i1_safe, expr_is_typed_i32_safe,
-    integer_literal_fits_i32, is_f64_type, is_string_type, typed_param_rep_for_type, TypedParamRep,
-    TypedReceiverMethodInfo,
+    TypedParamRep, TypedReceiverMethodInfo, expr_is_typed_f64_safe, expr_is_typed_i1_safe,
+    expr_is_typed_i32_safe, integer_literal_fits_i32, is_f64_type, is_string_type,
+    typed_param_rep_for_type,
 };
 
 fn lower_typed_f64_expr_with_env(

@@ -430,7 +430,7 @@ impl<'a> Gen<'a> {
                         written.insert(*x);
                     }
                     Expr::WithSet {
-                        fallback: WithSetFallback::Local(x) | WithSetFallback::SloppyImplicit(x),
+                        fallback: WithSetFallback::Local(x),
                         ..
                     } => {
                         written.insert(*x);

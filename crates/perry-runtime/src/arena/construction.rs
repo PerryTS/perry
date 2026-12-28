@@ -41,9 +41,8 @@ impl ConstructionBatch {
             let mut barriered = false;
             while index < end {
                 let bits = *slots.add(index);
-                let tag = bits & crate::value::TAG_MASK;
-                let child = (bits & crate::value::POINTER_MASK) as usize;
-                if tag == crate::value::POINTER_TAG || tag == crate::value::STRING_TAG {
+                let child = crate::value::heap_ref_addr(bits);
+                if crate::value::is_heap_ref_bits(bits) {
                     // One page-granular remembering covers the page, but the
                     // escape of a young leaf is per value.
                     if !barriered && crate::gc::remembered_child_needs_tracking(child) {
@@ -93,7 +92,7 @@ impl ConstructionBatch {
     /// Only JSON cell types are admitted: Map needs an exact-start bitmap.
     #[inline]
     pub(crate) unsafe fn try_alloc(&mut self, size: usize, obj_type: u8) -> *mut u8 {
-        use crate::gc::{GcHeader, GC_FLAG_ARENA, GC_HEADER_SIZE};
+        use crate::gc::{GC_FLAG_ARENA, GC_HEADER_SIZE, GcHeader};
         debug_assert!(matches!(
             obj_type,
             crate::gc_object_type_pat!() | crate::gc_array_type_pat!() | crate::gc::GC_TYPE_STRING

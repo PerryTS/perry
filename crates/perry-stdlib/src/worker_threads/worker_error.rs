@@ -34,6 +34,7 @@ fn cloned_diagnostic(value: f64) -> Option<SerializedValue> {
     })
     .ok()
     .and_then(Result::ok)
+    .filter(|message| !matches!(message, SerializedValue::UnreadableMessage(_)))
 }
 
 fn cloned_error(thrown: f64) -> SerializedValue {
@@ -73,7 +74,12 @@ fn cloned_error(thrown: f64) -> SerializedValue {
     }
 }
 
+/// The bytes of a string value; `None` for a value of any other type, which
+/// the caller reports as what it is.
 fn diagnostic_string(value: f64) -> Option<Vec<u8>> {
+    if !JSValue::from_bits(value.to_bits()).is_any_string() {
+        return None;
+    }
     let ptr = perry_runtime::value::js_get_string_pointer_unified(value) as *const StringHeader;
     if ptr.is_null() {
         return None;

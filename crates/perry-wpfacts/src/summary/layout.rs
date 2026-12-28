@@ -22,7 +22,7 @@ impl Model {
     pub(super) fn lay_birth_site(&self, lay: u32) -> Option<CallId> {
         let (mut x, _) = self.lay_object(lay)?;
         while let TokKind::Obj(_, c) = self.toks[x as usize] {
-            match self.made_entry(c)?.1 {
+            match self.made_entry(self.run_ctx(c))?.1 {
                 Maker::Obj(m, _) => x = m,
                 Maker::Site(s) => return Some(s),
                 Maker::Val | Maker::Run(_) => return None,
@@ -60,6 +60,7 @@ impl Model {
             // The walk is solve work: the bound covers a chain that grows.
             self.charge_work(1);
             let c = self.proxy_nt_born(x, c);
+            let c = self.run_ctx(c);
             match self.made_entry(c) {
                 Some((s, _)) if s == site => return c,
                 Some((_, Maker::Obj(m, _))) => x = m,
@@ -81,15 +82,6 @@ impl Model {
         if let Some(&c) = self.sum.made_of.get(&key) {
             return c;
         }
-        // WIDEN10: past the work bound (widened) no new maker context: the
-        // birth is the site's own context, the allocation-site token
-        // `Obj(tm, site)` every context-free birth at `site` already is.
-        // It stands for every object a new context would have named (a
-        // join: a token is a summary object, never strongly updated), so
-        // the births past the switch are at most templates x sites.
-        if self.widened {
-            return site;
-        }
         let c = BORN - 1 - self.sum.made.len() as CallId;
         self.sum.made.push((site, maker));
         self.sum.made_of.insert(key, c);
@@ -103,7 +95,7 @@ impl Model {
     fn maker_key(&self, mut o: Tok, by_method: bool) -> Tok {
         if by_method {
             while let TokKind::Obj(_, c) = self.toks[o as usize] {
-                match self.made_entry(c) {
+                match self.made_entry(self.run_ctx(c)) {
                     Some((_, Maker::Obj(m, true))) => o = m,
                     _ => break,
                 }
@@ -124,7 +116,7 @@ impl Model {
             return o;
         };
         let mut whole = o;
-        while let Some((_, maker)) = self.made_entry(c) {
+        while let Some((_, maker)) = self.made_entry(self.run_ctx(c)) {
             let up = match maker {
                 Maker::Obj(m, _) => Some(m),
                 Maker::Site(s) => self.site_object(s),
@@ -156,6 +148,19 @@ impl Model {
         }
     }
 
+    /// Rule R-ARGS-FN: the context a run's rest array or `arguments` object
+    /// is born in is (the run's birth context, its function value)
+    /// (`Maker::Run`, `fill_instance`). As a maker (the receiver of a
+    /// method, the object on a maker chain) it stands where every other
+    /// birth of that run stands: in the run's birth context, which this
+    /// gives. The no-context run's (`BORN`) is its own, as before.
+    pub(super) fn run_ctx(&self, c: CallId) -> CallId {
+        match self.made_entry(c) {
+            Some((s, Maker::Run(_))) if s != BORN => s,
+            _ => c,
+        }
+    }
+
     /// The (birth site, maker) of maker context `c`, if it is one.
     pub(super) fn made_entry(&self, c: CallId) -> Option<(CallId, Maker)> {
         if c >= BORN {
@@ -171,16 +176,8 @@ impl Model {
     /// from, as it births as that object's (`maker_key`): every object of
     /// a persistent structure births the same (site, origin) objects, so
     /// one instance per origin holds them all. What a method reads from
-    /// its receiver stays per receiver (argument markers, DECISIONS 44).
-    /// An argument marker is no object of this unit and births nothing
-    /// here: its runs share the context of a call with no receiver
-    /// (DECISIONS 201). There is one per node, and a run's closure context
-    /// is storage that takes its own marker, so a context per marker made
-    /// a new run per run.
+    /// its receiver stays per receiver.
     pub(crate) fn recv_lay(&self, t: Tok) -> u32 {
-        if marker_top_bit(&self.arg_bits, t) {
-            return LAY_NONE;
-        }
         match self.toks[t as usize] {
             TokKind::Obj(..) if t <= LAY_MASK => LAY_TOK | self.maker_key(t, true),
             _ => self.layout_of(t),

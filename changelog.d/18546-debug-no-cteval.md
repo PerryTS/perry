@@ -1,0 +1,1 @@
+- `--debug` builds and `perry dev` no longer run compile-time evaluation of module inits (Linux x86_64 packages) unless `PERRY_CTEVAL=1` asks for it: it turned the object cache off, so every rebuild lowered every module again, and it linked twice. The program computes the same values at start instead. Normal builds are unchanged.

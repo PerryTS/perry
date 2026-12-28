@@ -13,9 +13,9 @@ use perry_runtime::closure::{
     js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use perry_runtime::{
-    js_array_alloc, js_array_push_f64, js_nanbox_get_pointer, js_nanbox_pointer, js_promise_new,
-    js_promise_reject, js_promise_resolve, ClosureHeader, JSValue, ObjectHeader, Promise,
-    StringHeader,
+    ClosureHeader, JSValue, ObjectHeader, Promise, StringHeader, js_array_alloc, js_array_push_f64,
+    js_nanbox_get_pointer, js_nanbox_pointer, js_promise_new, js_promise_reject,
+    js_promise_resolve,
 };
 
 // Capture slots shared by the three emitter-side closures.

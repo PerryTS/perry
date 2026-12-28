@@ -1,7 +1,7 @@
 use super::*;
 
 use crate::closure::{js_closure_alloc, js_closure_set_capture_ptr};
-use crate::object::{js_object_alloc_with_shape, js_object_set_field, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc_with_shape, js_object_set_field};
 use crate::value::JSValue;
 
 // Shape-id band kept clear of node_stream (0x7FFF_FE60+), fs streams
@@ -37,13 +37,15 @@ pub(crate) fn cp_build_object(methods: &[(&str, CpFn)], shape_id: u32) -> *mut O
     // read back after every allocation.
     let scope = crate::gc::RuntimeHandleScope::new();
     let object = scope.root_raw_mut_ptr(obj);
-    for (i, (_name, func)) in methods.iter().enumerate() {
-        let closure = js_closure_alloc(*func, 1);
-        let obj = object.get_raw_mut_ptr::<ObjectHeader>();
-        js_closure_set_capture_ptr(closure, 0, JSValue::pointer(obj as *const u8).bits() as i64);
-        js_object_set_field(obj, i as u32, JSValue::pointer(closure as *const u8));
-    }
-    object.get_raw_mut_ptr::<ObjectHeader>()
+    let (_, current) = object.across_mut(|| {
+        for (i, (_name, func)) in methods.iter().enumerate() {
+            let (closure, obj) =
+                object.across_mut::<ObjectHeader, _>(|| js_closure_alloc(*func, 1));
+            js_closure_set_capture_ptr(closure, 0, JSValue::pointer(obj.cast()).bits() as i64);
+            js_object_set_field(obj, i as u32, JSValue::pointer(closure.cast()));
+        }
+    });
+    current
 }
 
 pub(crate) fn cp_install_dispose(cp: f64) {
@@ -64,15 +66,15 @@ pub(crate) fn cp_install_dispose(cp: f64) {
     }
     js_closure_set_capture_ptr(closure, 0, cp.get_nanbox_f64().to_bits() as i64);
     let dispose = scope.root_raw_mut_ptr(closure);
-    crate::object::set_bound_native_closure_name(dispose.get_raw_mut_ptr(), "");
-    crate::object::set_builtin_closure_length(dispose.get_raw_mut_ptr::<u8>() as usize, 0);
+    dispose.with_mut_ptr(|p| crate::object::set_bound_native_closure_name(p, ""));
+    dispose.with_const_ptr(|p: *const u8| crate::object::set_builtin_closure_length(p as usize, 0));
 
     let hidden_attrs = crate::object::PropertyAttrs::new(true, false, true);
     for key in ["__perry_dispose__", "@@__perry_wk_dispose"] {
         cp_set_field(
             cp.get_nanbox_f64(),
             key.as_bytes(),
-            cp_box_ptr(dispose.get_raw_mut_ptr::<u8>()),
+            dispose.with_const_ptr(cp_box_ptr),
         );
         let Some(obj) = cp_object_ptr(cp.get_nanbox_f64()) else {
             return;
@@ -87,7 +89,7 @@ pub(crate) fn cp_install_dispose(cp: f64) {
             crate::symbol::js_object_set_symbol_property(
                 cp.get_nanbox_f64(),
                 dispose_sym_value,
-                cp_box_ptr(dispose.get_raw_mut_ptr::<u8>()),
+                dispose.with_const_ptr(cp_box_ptr),
             );
         }
     }

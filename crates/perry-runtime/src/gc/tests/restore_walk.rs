@@ -1,7 +1,7 @@
 //! The coverage restore walks an old parent's in-body slots only on the
 //! pre-clear dirty pages (`gc::restore_walk`).
 use super::super::restore_walk::{
-    parse_restore_walk, visit_old_parent_owed_slots, RestoreWalk, RestoreWalkTestGuard,
+    RestoreWalk, RestoreWalkTestGuard, parse_restore_walk, visit_old_parent_owed_slots,
 };
 use super::super::*;
 use super::support::*;

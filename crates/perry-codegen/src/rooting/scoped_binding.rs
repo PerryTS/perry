@@ -2,10 +2,10 @@
 //! their push/read/release protocol inside the rooting module.
 
 use anyhow::Result;
-use perry_hir::{types::LocalId, Expr};
+use perry_hir::{Expr, types::LocalId};
 
 use super::temp_root;
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 
 /// Evaluate the initializer once, protect it for the whole continuation, and
 /// release its slot on both successful and failed lowering paths.

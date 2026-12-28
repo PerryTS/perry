@@ -98,7 +98,7 @@ fn math_matches_node_bit_for_bit() {
 /// these pin the special cases.
 #[test]
 fn hypot_special_cases() {
-    use perry_math::{hypot2, hypot3, hypot_n};
+    use perry_math::{hypot_n, hypot2, hypot3};
     assert_eq!(hypot_n(&[]).to_bits(), 0f64.to_bits());
     assert_eq!(hypot_n(&[-0.0]).to_bits(), 0f64.to_bits());
     assert!(hypot_n(&[f64::NAN]).is_nan());

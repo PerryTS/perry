@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::codegen_abi::LayoutWord;
-use crate::object::field_rep::{slot_rep, REP_ANY, REP_F64};
+use crate::object::field_rep::{REP_ANY, REP_F64, slot_rep};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 fn key(name: &str) -> *mut crate::StringHeader {

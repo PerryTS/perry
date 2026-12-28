@@ -198,7 +198,9 @@ fn run_watch_window(label: &str, force_poll: bool) -> Outcome {
     assert!(status.success(), "{label}: fixture exited with {status}");
     let _ = std::fs::remove_dir_all(&dir);
 
-    eprintln!("{label}: cpu {cpu_ms:.1} ms over {WINDOW_MS} ms window, change seen after {detect_latency:?}");
+    eprintln!(
+        "{label}: cpu {cpu_ms:.1} ms over {WINDOW_MS} ms window, change seen after {detect_latency:?}"
+    );
     Outcome {
         cpu_ms,
         detect_latency,

@@ -126,15 +126,7 @@ fn validate_listener(listener_bits: i64) -> *const crate::closure::ClosureHeader
 /// Node simply finds no match for a non-callable rather than raising. A
 /// non-closure value yields a null pointer that matches no stored listener.
 pub(crate) fn listener_lookup_ptr(listener_bits: i64) -> *const crate::closure::ClosureHeader {
-    let value = f64::from_bits(listener_bits as u64);
-    let jv = crate::value::JSValue::from_bits(value.to_bits());
-    if jv.is_pointer() {
-        let ptr = jv.as_pointer::<u8>() as usize;
-        if crate::closure::is_closure_ptr(ptr) {
-            return ptr as *const crate::closure::ClosureHeader;
-        }
-    }
-    std::ptr::null()
+    crate::closure::extract_closure_ptr(f64::from_bits(listener_bits as u64))
 }
 
 extern "C" fn process_once_raw_wrapper(

@@ -19,8 +19,8 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, FnCtx};
-use crate::rooting::{with_rooted_group, Repr};
+use crate::expr::{FnCtx, lower_expr};
+use crate::rooting::{Repr, with_rooted_group};
 use crate::types::{DOUBLE, I64};
 
 mod fetch;
@@ -56,7 +56,7 @@ pub(in crate::lower_call) fn build_headers_from_object(
         let h = ctx.block().call(DOUBLE, "js_headers_new", &[]);
         let h_root = group.adopt_emitted(ctx, Repr::Boxed, &h, !props.is_empty());
         for (k, vexpr) in props {
-            // Both operands reach `js_headers_set` boxed: the value's
+            // Both operands reach `js_headers_append` boxed: the value's
             // coercion (a `toString()` is user code) runs there, with the
             // Headers object rooted, never across a raw address (#11789).
             let pair = [Expr::String(k.clone()), vexpr.clone()];
@@ -64,7 +64,7 @@ pub(in crate::lower_call) fn build_headers_from_object(
             let h = group.reread_emitted(ctx, h_root);
             ctx.block().call(
                 DOUBLE,
-                "js_headers_set",
+                "js_headers_append",
                 &[(DOUBLE, &h), (DOUBLE, &kv[0]), (DOUBLE, &kv[1])],
             );
             pair_group.release(ctx);
@@ -110,23 +110,20 @@ fn option_value_at(ctx: &FnCtx<'_>, value: &Expr, at: Expr) -> Expr {
                 })
                 .collect(),
         ),
-        Expr::Array(elems, layout) => Expr::Array(
-            elems
-                .iter()
-                .enumerate()
-                .map(|(i, v)| {
-                    let at = Expr::IndexGet {
-                        object: Box::new(at.clone()),
-                        index: Box::new(Expr::Integer(i as i64)),
-                        byte_offset: 0,
-                        byte_end: 0,
-                        element_offset: 0,
-                    };
-                    option_value_at(ctx, v, at)
-                })
-                .collect(),
-            layout.clone(),
-        ),
+        Expr::Array(elems, layout) => {
+            let mut out = Vec::with_capacity(elems.len());
+            perry_hir::walker::walk_expr_children(value, &mut |child| {
+                let read = Expr::IndexGet {
+                    object: Box::new(at.clone()),
+                    index: Box::new(Expr::Integer(out.len() as i64)),
+                    byte_offset: 0,
+                    byte_end: 0,
+                    element_offset: 0,
+                };
+                out.push(option_value_at(ctx, child, read));
+            });
+            Expr::Array(out, layout.clone())
+        }
         Expr::New {
             class_name, args, ..
         } if class_name.starts_with("__AnonShape_") => {
@@ -340,7 +337,8 @@ pub(crate) fn extract_options_fields(ctx: &FnCtx<'_>, e: &Expr) -> Option<Vec<(S
         // a key is read from it when the call reads it. Re-lowering the
         // literal's value expressions here would run them a second time. A
         // bound literal code may write is no literal here.
-        Expr::LocalGet(id) => {
+        // Nor is one whose read can throw: its constant values name no read.
+        Expr::LocalGet(id) if !crate::expr::tdz_module_check::read_can_throw(ctx, *id) => {
             let props = ctx.option_object_locals.get(id)?.as_ref()?;
             Some(
                 props

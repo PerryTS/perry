@@ -1,5 +1,5 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
-use crate::{p2::bindings::sockets::network::ErrorCode, TrappableError};
+use crate::{TrappableError, p2::bindings::sockets::network::ErrorCode};
 
 pub type SocketError = TrappableError<ErrorCode>;
 pub type SocketResult<T> = Result<T, SocketError>;

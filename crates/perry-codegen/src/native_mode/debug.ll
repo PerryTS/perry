@@ -3,9 +3,15 @@
 ; always leads to what it once was. Blocks lie in chunks, in the order they were
 ; made and with a gap after each; both lists are sorted, which finds the block
 ; of an address. Site 0 is "nowhere".
+;
+; Any number of threads use this memory at once: `perry.lock` is taken around
+; every look at the lists and every change of them, and only the thread that
+; set `perry.is_stopped` says anything.
 
 ; Start and bytes; the sites that made and freed it; for an arena the last block
-; made in it; for such a block the one made before it, and the arena.
+; made in it; for such a block the one made before it, and the arena; 1 for a
+; thread. A thread is a block that holds what the system calls it: its sites
+; are where it started and where it was joined.
 %block = type { i64, i64, i32, i32, i32, i32, i32, i32 }
 ; Start, end and first block.
 %chunk = type { i64, i64, i32, i32 }
@@ -23,13 +29,19 @@ declare ptr @realloc(ptr, i64) #1
 declare i32 @atexit(ptr) #1
 declare void @exit(i32) #1
 declare i32 @dprintf(i32, ptr, ...) #1
+declare i32 @sched_yield() #1
 
+; A thread that finds the lock taken lets another thread run, so the one that
+; has it goes on even where there are more threads than processors.
 define internal void @perry.take_lock() #0 {
   br label %try
 try:
   %old = cmpxchg ptr @perry.lock, i32 0, i32 1 acquire monotonic
   %is_taken = extractvalue { i32, i1 } %old, 1
-  br i1 %is_taken, label %done, label %try
+  br i1 %is_taken, label %done, label %wait
+wait:
+  %yielded = call i32 @sched_yield()
+  br label %try
 done:
   ret void
 }
@@ -64,28 +76,56 @@ done:
   ret void
 }
 
+; Returns in one thread only, the first that asks: what a thread says is one
+; text, and the program ends once. Every other thread waits here until then.
+define internal void @perry.begin_report() #0 {
+  br label %try
+try:
+  %old = cmpxchg ptr @perry.is_stopped, i32 0, i32 1 seq_cst seq_cst
+  %is_first = extractvalue { i32, i1 } %old, 1
+  br i1 %is_first, label %done, label %wait
+wait:
+  %yielded = call i32 @sched_yield()
+  br label %try
+done:
+  ret void
+}
+
 define internal void @perry.stop(i32 %site, i32 %made, i32 %freed) #0 noinline cold noreturn {
   call void @perry.say_site(ptr @perry.says_at, i32 %site)
   call void @perry.say_site(ptr @perry.says_made, i32 %made)
   call void @perry.say_site(ptr @perry.says_freed_at, i32 %freed)
-  store i32 1, ptr @perry.is_stopped
   call void @exit(i32 1)
   unreachable
 }
 
 define internal void @perry.stop_for(ptr %text, i32 %site, i32 %made, i32 %freed) #0 noinline cold noreturn {
+  call void @perry.begin_report()
   %said = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %text)
   call void @perry.stop(i32 %site, i32 %made, i32 %freed)
   unreachable
 }
 
+; The same for a thread: where it started and where it was joined.
+define internal void @perry.stop_for_thread(ptr %text, i32 %site, i32 %started, i32 %joined) #0 noinline cold noreturn {
+  call void @perry.begin_report()
+  %said = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr %text)
+  call void @perry.say_site(ptr @perry.says_at, i32 %site)
+  call void @perry.say_site(ptr @perry.says_started, i32 %started)
+  call void @perry.say_site(ptr @perry.says_joined_at, i32 %joined)
+  call void @exit(i32 1)
+  unreachable
+}
+
 define internal void @perry.stop_for_index(double %index, double %length, i32 %site) #0 noinline cold noreturn {
+  call void @perry.begin_report()
   %said = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @perry.says_index, double %index, double %length)
   call void @perry.stop(i32 %site, i32 0, i32 0)
   unreachable
 }
 
 define internal void @perry.stop_for_value(double %value, ptr %type, i32 %site) #0 noinline cold noreturn {
+  call void @perry.begin_report()
   %said = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @perry.says_fits, double %value, ptr %type)
   call void @perry.stop(i32 %site, i32 0, i32 0)
   unreachable
@@ -148,8 +188,9 @@ none:
   ret i32 0
 }
 
-; A new block; `arena` is the block of its arena, or 0.
-define internal ptr @perry.make_block(i64 %bytes, i32 %arena, i32 %site) #0 {
+; A new block; `arena` is the block of its arena, or 0, and `kind` is 1 for a
+; thread.
+define internal ptr @perry.make_block(i64 %bytes, i32 %arena, i32 %kind, i32 %site) #0 {
   call void @perry.take_lock()
   %index = load i32, ptr @perry.count
   %is_first = icmp eq i32 %index, 1
@@ -219,7 +260,8 @@ write:
   %b1 = insertvalue %block %b0, i64 %bytes, 1
   %b2 = insertvalue %block %b1, i32 %site, 2
   %b3 = insertvalue %block %b2, i32 %arena, 6
-  store %block %b3, ptr %block
+  %b4 = insertvalue %block %b3, i32 %kind, 7
+  store %block %b4, ptr %block
   %new_count = add i32 %index, 1
   store i32 %new_count, ptr @perry.count
   %is_inside = icmp ne i32 %arena, 0
@@ -240,12 +282,12 @@ done:
 
 define internal ptr @perry.debug_allocate(i64 %count, i64 %size, i32 %site) #0 {
   %bytes = mul i64 %count, %size
-  %memory = call ptr @perry.make_block(i64 %bytes, i32 0, i32 %site)
+  %memory = call ptr @perry.make_block(i64 %bytes, i32 0, i32 0, i32 %site)
   ret ptr %memory
 }
 
 define internal ptr @perry.debug_arena(i64 %size, i32 %site) #0 {
-  %arena = call ptr @perry.make_block(i64 32, i32 0, i32 %site)
+  %arena = call ptr @perry.make_block(i64 32, i32 0, i32 0, i32 %site)
   %size_at = getelementptr inbounds i8, ptr %arena, i64 24
   %low = trunc i64 %size to i32
   store i32 %low, ptr %size_at
@@ -258,7 +300,7 @@ define internal ptr @perry.debug_arena_allocate(ptr %arena, i64 %bytes, i64 %ali
   call void @perry.take_lock()
   %index = call i32 @perry.find_block(i64 %address)
   call void @perry.drop_lock()
-  %memory = call ptr @perry.make_block(i64 %bytes, i32 %index, i32 %site)
+  %memory = call ptr @perry.make_block(i64 %bytes, i32 %index, i32 0, i32 %site)
   ret ptr %memory
 }
 
@@ -370,21 +412,77 @@ done:
   ret void
 }
 
-; Says for each site how much of what it made was never freed.
+; A thread that starts: what the system calls it is kept in a block, and the
+; program gets the address of the block. A block is never used again, so a
+; thread that was joined is known for as long as the program runs.
+define internal ptr @perry.debug_thread(ptr %handle, i32 %site) #0 {
+  %thread = call ptr @perry.make_block(i64 8, i32 0, i32 1, i32 %site)
+  store ptr %handle, ptr %thread
+  ret ptr %thread
+}
+
+; What the system calls a thread that is joined now, for the first time.
+define internal ptr @perry.debug_join(ptr %thread, i32 %site) #0 {
+  %is_null = icmp eq ptr %thread, null
+  br i1 %is_null, label %null, label %look
+null:
+  call void @perry.stop_for_thread(ptr @perry.says_join_null, i32 %site, i32 0, i32 0)
+  unreachable
+look:
+  %address = ptrtoint ptr %thread to i64
+  call void @perry.take_lock()
+  %index = call i32 @perry.find_block(i64 %address)
+  %is_ours = icmp ne i32 %index, 0
+  br i1 %is_ours, label %read, label %unknown
+read:
+  %at = call ptr @perry.block_at(i32 %index)
+  %block = load %block, ptr %at
+  %start = extractvalue %block %block, 0
+  %started = extractvalue %block %block, 2
+  %joined = extractvalue %block %block, 3
+  %kind = extractvalue %block %block, 7
+  %is_start = icmp eq i64 %start, %address
+  %is_thread = icmp eq i32 %kind, 1
+  %is_known = and i1 %is_start, %is_thread
+  br i1 %is_known, label %known, label %unknown
+unknown:
+  call void @perry.drop_lock()
+  call void @perry.stop_for_thread(ptr @perry.says_no_thread, i32 %site, i32 0, i32 0)
+  unreachable
+known:
+  %is_running = icmp eq i32 %joined, 0
+  br i1 %is_running, label %first, label %twice
+twice:
+  call void @perry.drop_lock()
+  call void @perry.stop_for_thread(ptr @perry.says_joined, i32 %site, i32 %started, i32 %joined)
+  unreachable
+first:
+  ; Before the system is asked: of two threads that join it, one comes here.
+  %joined_at = getelementptr inbounds %block, ptr %at, i32 0, i32 3
+  store i32 %site, ptr %joined_at
+  call void @perry.drop_lock()
+  %handle = load ptr, ptr %thread
+  ret ptr %handle
+}
+
+; Says for each site how much of what it made was never freed, and how many
+; threads it started that were never joined.
 define internal void @perry.report_leaks() #0 {
-  %stopped = load i32, ptr @perry.is_stopped
-  %is_stopped = icmp ne i32 %stopped, 0
-  br i1 %is_stopped, label %done, label %start
+  %old = cmpxchg ptr @perry.is_stopped, i32 0, i32 1 seq_cst seq_cst
+  %is_first = extractvalue { i32, i1 } %old, 1
+  br i1 %is_first, label %start, label %done
 start:
   %site_count = load i32, ptr @perry.site_count
   %wide_count = zext i32 %site_count to i64
-  %sums = call ptr @calloc(i64 %wide_count, i64 16)
+  %sums = call ptr @calloc(i64 %wide_count, i64 24)
+  ; Threads that were never joined may still run.
+  call void @perry.take_lock()
   %all = load i32, ptr @perry.count
   br label %test
 test:
   %index = phi i32 [ 1, %start ], [ %index_next, %step ]
   %has_block = icmp ult i32 %index, %all
-  br i1 %has_block, label %body, label %say_test
+  br i1 %has_block, label %body, label %counted
 body:
   %at = call ptr @perry.block_at(i32 %index)
   %block = load %block, ptr %at
@@ -392,16 +490,26 @@ body:
   %made = extractvalue %block %block, 2
   %freed = extractvalue %block %block, 3
   %arena = extractvalue %block %block, 6
+  %kind = extractvalue %block %block, 7
   %freed_or_member = or i32 %freed, %arena
   %is_leak = icmp eq i32 %freed_or_member, 0
   br i1 %is_leak, label %add, label %step
 add:
   %wide_made = zext i32 %made to i64
-  %sum_at = getelementptr inbounds { i64, i64 }, ptr %sums, i64 %wide_made
+  %sum_at = getelementptr inbounds { i64, i64, i64 }, ptr %sums, i64 %wide_made
+  %is_thread = icmp eq i32 %kind, 1
+  br i1 %is_thread, label %add_thread, label %add_memory
+add_thread:
+  %threads_at = getelementptr inbounds { i64, i64, i64 }, ptr %sum_at, i32 0, i32 2
+  %threads = load i64, ptr %threads_at
+  %more_threads = add i64 %threads, 1
+  store i64 %more_threads, ptr %threads_at
+  br label %step
+add_memory:
   %sum = load i64, ptr %sum_at
   %more = add i64 %sum, 1
   store i64 %more, ptr %sum_at
-  %bytes_at = getelementptr inbounds { i64, i64 }, ptr %sum_at, i32 0, i32 1
+  %bytes_at = getelementptr inbounds { i64, i64, i64 }, ptr %sum_at, i32 0, i32 1
   %bytes = load i64, ptr %bytes_at
   %more_bytes = add i64 %bytes, %size
   store i64 %more_bytes, ptr %bytes_at
@@ -409,21 +517,31 @@ add:
 step:
   %index_next = add i32 %index, 1
   br label %test
+counted:
+  call void @perry.drop_lock()
+  br label %say_test
 say_test:
-  %site = phi i32 [ 0, %test ], [ %site_next, %say_step ]
+  %site = phi i32 [ 0, %counted ], [ %site_next, %say_step ]
   %has_site = icmp ult i32 %site, %site_count
   br i1 %has_site, label %say_body, label %done
 say_body:
   %wide_site = zext i32 %site to i64
-  %total_at = getelementptr inbounds { i64, i64 }, ptr %sums, i64 %wide_site
-  %total = load { i64, i64 }, ptr %total_at
-  %blocks = extractvalue { i64, i64 } %total, 0
-  %total_bytes = extractvalue { i64, i64 } %total, 1
-  %is_any = icmp ne i64 %blocks, 0
-  br i1 %is_any, label %say, label %say_step
-say:
+  %total_at = getelementptr inbounds { i64, i64, i64 }, ptr %sums, i64 %wide_site
+  %total = load { i64, i64, i64 }, ptr %total_at
+  %blocks = extractvalue { i64, i64, i64 } %total, 0
+  %total_bytes = extractvalue { i64, i64, i64 } %total, 1
+  %total_threads = extractvalue { i64, i64, i64 } %total, 2
   %name = call ptr @perry.site_name(i32 %site)
+  %is_any = icmp ne i64 %blocks, 0
+  br i1 %is_any, label %say, label %say_threads
+say:
   %said = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @perry.says_leak, i64 %total_bytes, i64 %blocks, ptr %name)
+  br label %say_threads
+say_threads:
+  %is_any_thread = icmp ne i64 %total_threads, 0
+  br i1 %is_any_thread, label %say_thread, label %say_step
+say_thread:
+  %said_thread = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr @perry.says_threads, i64 %total_threads, ptr %name)
   br label %say_step
 say_step:
   %site_next = add i32 %site, 1

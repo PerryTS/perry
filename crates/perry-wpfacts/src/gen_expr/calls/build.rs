@@ -1,7 +1,7 @@
 //! A call site and its argument lists (spread lists included).
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::{CallArg, Expr};
 
 /// One item of an argument list: a plain argument, a spread, or a hole of
@@ -86,6 +86,7 @@ impl<'a> Gen<'a> {
     ) -> NodeId {
         let (call, ret) = self.new_call(this, args, spread);
         self.m.cons(callee, Cons::Call { call });
+        self.m.idx_self.last_call = Some(call);
         ret
     }
 

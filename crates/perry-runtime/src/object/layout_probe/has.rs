@@ -51,7 +51,7 @@ unsafe fn probe_has_impl<const OWN_ONLY: bool>(obj_bits: u64, key_bits: u64) -> 
     // since a miss cannot prove absence for an uninterned key.
     let (key, hash, exact) = match computed_key(key_bits) {
         Some((k, h)) => (k, h, true),
-        None if key_bits & TAG_MASK == STRING_TAG => {
+        None if crate::value::is_heap_string_bits(key_bits) => {
             let s = (key_bits & POINTER_MASK) as *const crate::StringHeader;
             let text =
                 std::slice::from_raw_parts(crate::string::string_data(s), (*s).byte_len as usize);
@@ -325,7 +325,7 @@ unsafe fn walk_past_function(
     exact: bool,
 ) -> i32 {
     let absent = if exact { 0 } else { -1 };
-    if exact && key & TAG_MASK == STRING_TAG {
+    if exact && crate::value::is_heap_string_bits(key) {
         let desc = super::chain_glue::desc_of(proto);
         if !desc.is_null() {
             return super::chain_glue::has(dir, proto, desc, key, hash, absent);
@@ -448,7 +448,7 @@ unsafe fn probe_has_walk_in<const OWN_ONLY: bool>(
         };
         // ChainDesc: an exact string key's presence at and above a marked
         // prototype is one lookup in its descriptor. A symbol keeps the walk.
-        if exact && key & TAG_MASK == STRING_TAG {
+        if exact && crate::value::is_heap_string_bits(key) {
             let desc = super::chain_glue::desc_of(cur);
             if !desc.is_null() {
                 return super::chain_glue::has(dir, cur, desc, key, hash, absent);

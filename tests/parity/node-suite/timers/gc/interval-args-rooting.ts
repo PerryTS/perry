@@ -1,3 +1,4 @@
+// parity-env: PERRY_GC_SCHEDULE_SEED=41 PERRY_GC_SCHEDULE_ALLOC_KB=0
 // #7210, runtime half: `setInterval(fn, delay, ...args)` stores its trailing
 // arguments in `IntervalTimer.args`, and `scan_timer_roots_mut` was the only
 // one of its four blocks that never walked them — `CALLBACK_TIMERS` and both

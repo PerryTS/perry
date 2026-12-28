@@ -938,7 +938,13 @@ mod tests {
             "const out = {}; Object.defineProperty(out, 'read', Object.getOwnPropertyDescriptor(require('fs'), 'readFileSync')); console.log(Object.getOwnPropertyDescriptor(out, 'read').value);",
             "function outer(input) { const inner = function(value) { return Object.getOwnPropertyDescriptor(value, 'sep'); }; return inner(input); } console.log(outer(require('path')).value);",
         ] {
-            assert!(lowered(source).class_family_syntax.unwrap().module_capability_uses > 0);
+            assert!(
+                lowered(source)
+                    .class_family_syntax
+                    .unwrap()
+                    .module_capability_uses
+                    > 0
+            );
             assert_eq!(uses(source), 0, "{source}");
         }
     }
@@ -958,12 +964,16 @@ mod tests {
             "Object.prototype.f = Object; const holder = {f: require('fs')}; delete holder.f; Object.getOwnPropertyDescriptor(holder.f, 'getPrototypeOf');",
             "function f(o) { return Object.getOwnPropertyDescriptor(o, 'constructor'); } f(require('fs')); f.call(null, Object);",
             "function f(o) { return Object.getOwnPropertyDescriptor(o, 'constructor'); } f(require('fs')); const x = {}; Object.defineProperty(x, 'p', {set: f}); x.p = Object;",
-        ] { assert!(uses(source) > 0, "{source}"); }
+        ] {
+            assert!(uses(source) > 0, "{source}");
+        }
     }
     #[test]
     fn object_coercion_keeps_namespace_identity_and_refuses_wrappers() {
         assert_eq!(
-            uses("const fs = require('fs'); Object.getOwnPropertyDescriptor(Object(fs), 'readFileSync');"),
+            uses(
+                "const fs = require('fs'); Object.getOwnPropertyDescriptor(Object(fs), 'readFileSync');"
+            ),
             0
         );
         for source in [
@@ -985,7 +995,10 @@ mod tests {
             let mut module = perry_hir::lower_module(&ast, "main", "/p/main.mjs").unwrap();
             module.class_family_syntax = Some(super::super::family_syntax::analyze(source));
             refine(&mut module);
-            assert!(module.class_family_syntax.unwrap().module_capability_uses > 0, "{source}");
+            assert!(
+                module.class_family_syntax.unwrap().module_capability_uses > 0,
+                "{source}"
+            );
         }
     }
     #[test]
@@ -1032,11 +1045,12 @@ mod tests {
         let mut module = lowered("module.exports = require('fs');");
         super::super::super::cjs_link::resolve_open_sites(&mut module, true).unwrap();
         assert!(module.is_commonjs_wrap());
-        assert!(!module.imports.iter().any(|i| i
-            .source
-            .strip_prefix("node:")
-            .unwrap_or(&i.source)
-            == "module"));
+        assert!(
+            !module
+                .imports
+                .iter()
+                .any(|i| i.source.strip_prefix("node:").unwrap_or(&i.source) == "module")
+        );
     }
     fn selected_streams(source: &str) -> bool {
         let mut module = lowered(source);
@@ -1050,7 +1064,7 @@ mod tests {
         super::super::super::cjs_link::resolve_open_sites(&mut module, closed).unwrap();
         let mut ctx = crate::commands::compile::CompilationContext::new("/p".into());
         ctx.native_modules.insert("/p/main.cjs".into(), module);
-        crate::commands::compile::collect_modules::feature_detect::detect_program_optional_feature_usage(&mut ctx);
+        crate::commands::compile::collect_modules::feature_detect::detect_program_optional_feature_usage(&mut ctx).unwrap();
         ctx.native_module_imports.contains("stream/web")
     }
     #[test]

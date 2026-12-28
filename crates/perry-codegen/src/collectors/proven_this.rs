@@ -116,23 +116,22 @@ use std::collections::{HashMap, HashSet};
 use perry_hir::types::Type;
 use perry_hir::{Class, Expr, Function, Stmt};
 
-use super::ptr_shape::{
-    chain_admissible, chain_classes, chain_field_names, chain_method_map, ptr_shape_locals_enabled,
-    PtrShapeLocal, ThisFlowAnalysis,
-};
 use super::ModuleDispatchFacts;
+use super::ptr_shape::{
+    PtrShapeLocal, ThisFlowAnalysis, chain_admissible, chain_classes, chain_field_names,
+    chain_method_map, ptr_shape_locals_enabled,
+};
 
 /// `PERRY_PTR_SHAPE_THIS` gate. Enabled by default; `=0`/`off`/`false`
 /// disables proven-`this` method clones (every `this.field` keeps today's
-/// guarded lowering). Keyed into the object cache (`object_cache.rs`).
+/// guarded lowering). Keyed into the object cache (`object_cache.rs`). A build
+/// that is not for speed has none.
 pub fn ptr_shape_this_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
     *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_PTR_SHAPE_THIS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
+        crate::linker::builds_for_speed()
+            && perry_hir::fact_flags::switch_on("PERRY_PTR_SHAPE_THIS")
     })
 }
 

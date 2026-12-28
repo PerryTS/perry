@@ -4,7 +4,7 @@ use sync_run::{CpRun, CpRunError};
 
 use crate::buffer::StringTooLong;
 use crate::object::js_object_set_field_by_name;
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 
 pub(crate) const CP_ABORT_ERROR_CLASS_ID: u32 = 0x7FFF_FDC0;
@@ -202,7 +202,7 @@ fn cp_make_error_with_class(
     let set = |key: &str, value: f64| {
         let value = scope.root_nanbox_f64(value);
         let kp = js_string_from_bytes(key.as_ptr(), key.len() as u32);
-        js_object_set_field_by_name(obj.get_raw_mut_ptr(), kp, value.get_nanbox_f64());
+        obj.with_mut_ptr(|p| js_object_set_field_by_name(p, kp, value.get_nanbox_f64()));
     };
     set("name", cp_box_string(name));
     set("message", cp_box_string(message));
@@ -213,8 +213,9 @@ fn cp_make_error_with_class(
     // props are enumerable), so keep them out of `Object.keys(err)`.
     let attrs = crate::object::PropertyAttrs::new(true, false, true);
     for key in ["name", "message", "constructor"] {
-        let addr = obj.get_raw_mut_ptr::<u8>() as usize;
-        crate::object::set_property_attrs(addr, key.to_string(), attrs);
+        obj.with_const_ptr(|p: *const u8| {
+            crate::object::set_property_attrs(p as usize, key.to_string(), attrs)
+        });
     }
     for ((k, field), value) in extra.iter().zip(&extra_values) {
         let value = match (field, value) {
@@ -224,7 +225,7 @@ fn cp_make_error_with_class(
         };
         set(k, value);
     }
-    cp_box_ptr(obj.get_raw_mut_ptr::<u8>())
+    obj.with_const_ptr(cp_box_ptr)
 }
 
 pub(crate) fn cp_make_error(message: &str, extra: &[(&str, CpErrField)]) -> f64 {
@@ -278,7 +279,7 @@ pub(crate) fn cp_abort_error(cmd: Option<&str>) -> f64 {
     let set = |key: &str, value: f64| {
         let value = scope.root_nanbox_f64(value);
         let kp = js_string_from_bytes(key.as_ptr(), key.len() as u32);
-        js_object_set_field_by_name(obj.get_raw_mut_ptr(), kp, value.get_nanbox_f64());
+        obj.with_mut_ptr(|p| js_object_set_field_by_name(p, kp, value.get_nanbox_f64()));
     };
     set("code", cp_box_string("ABORT_ERR"));
     set("name", cp_box_string("AbortError"));
@@ -287,9 +288,10 @@ pub(crate) fn cp_abort_error(cmd: Option<&str>) -> f64 {
         set("cmd", cp_box_string(cmd));
     }
     let hidden = crate::object::PropertyAttrs::new(true, false, true);
-    let addr = obj.get_raw_mut_ptr::<u8>() as usize;
-    crate::object::set_property_attrs(addr, "message".to_string(), hidden);
-    cp_box_ptr(obj.get_raw_mut_ptr::<u8>())
+    obj.with_const_ptr(|p: *const u8| {
+        crate::object::set_property_attrs(p as usize, "message".to_string(), hidden)
+    });
+    obj.with_const_ptr(cp_box_ptr)
 }
 
 /// `[null, stdout, stderr]` — the Node `output` array shared by spawnSync and

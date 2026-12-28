@@ -102,10 +102,12 @@ mod tests {
             object.get_nanbox_f64(),
             handler.get_nanbox_f64(),
         ));
-        assert!(crate::exception::catch_thrown(|| {
-            js_instanceof_dynamic(object.get_nanbox_f64(), noncallable.get_nanbox_f64())
-        })
-        .is_err());
+        assert!(
+            crate::exception::catch_thrown(|| {
+                js_instanceof_dynamic(object.get_nanbox_f64(), noncallable.get_nanbox_f64())
+            })
+            .is_err()
+        );
         assert!(!ordinary_has_instance(
             noncallable.get_nanbox_f64(),
             object.get_nanbox_f64()
@@ -133,10 +135,12 @@ mod tests {
             crate::value::TAG_FALSE
         );
         crate::proxy_hooks::proxy_revoke(callable.get_nanbox_f64());
-        assert!(crate::exception::catch_thrown(|| {
-            js_instanceof_dynamic(instance.get_nanbox_f64(), callable.get_nanbox_f64())
-        })
-        .is_err());
+        assert!(
+            crate::exception::catch_thrown(|| {
+                js_instanceof_dynamic(instance.get_nanbox_f64(), callable.get_nanbox_f64())
+            })
+            .is_err()
+        );
         assert!(!ordinary_has_instance(callable.get_nanbox_f64(), 1.0));
 
         let bound = scope.root_nanbox_f64(unsafe {
@@ -153,9 +157,11 @@ mod tests {
             bound.get_nanbox_f64(),
             handler.get_nanbox_f64(),
         ));
-        assert!(crate::exception::catch_thrown(|| {
-            js_instanceof_dynamic(instance.get_nanbox_f64(), wrapped_bound.get_nanbox_f64())
-        })
-        .is_err());
+        assert!(
+            crate::exception::catch_thrown(|| {
+                js_instanceof_dynamic(instance.get_nanbox_f64(), wrapped_bound.get_nanbox_f64())
+            })
+            .is_err()
+        );
     }
 }

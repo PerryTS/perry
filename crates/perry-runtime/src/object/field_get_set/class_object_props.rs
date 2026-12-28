@@ -65,14 +65,65 @@ pub(crate) fn class_evaluation_prototype_class_id(ptr: usize) -> Option<u32> {
     }
 }
 
+const EVALUATION_PROTOTYPE_SHAPES: usize = 32;
+
+crate::perry_thread_local! {
+    /// The slot of [`CLASS_EVALUATION_PROTOTYPE_KEY`] in the class
+    /// objects of a ShapeId. A key's slot is a fact of the ShapeId, so an
+    /// entry never goes stale, and the slot itself is read on every use.
+    static EVALUATION_PROTOTYPE_SLOT: [std::cell::Cell<(LayoutWord, u32)>; EVALUATION_PROTOTYPE_SHAPES] =
+        const { [const { std::cell::Cell::new((LayoutWord(0), 0)) }; EVALUATION_PROTOTYPE_SHAPES] };
+}
+
+/// The evaluation prototype of class object `obj` when an earlier read left
+/// its slot in [`EVALUATION_PROTOTYPE_SLOT`].
+#[inline]
+unsafe fn known_evaluation_prototype(obj: *const ObjectHeader) -> Option<f64> {
+    let shape = crate::object::shapes::object_shape_stamp(obj);
+    let (known, slot) = EVALUATION_PROTOTYPE_SLOT
+        .with(|memos| memos[shape.0 as usize % EVALUATION_PROTOTYPE_SHAPES].get());
+    if known != shape || shape == LayoutWord(0) {
+        return None;
+    }
+    let value = class_object_slot(obj, slot);
+    value.is_pointer().then(|| f64::from_bits(value.bits()))
+}
+
+unsafe fn class_object_slot(obj: *const ObjectHeader, slot: u32) -> JSValue {
+    object_field_at_with_live(obj, slot, crate::object::object_live_slot_count(obj))
+}
+
+/// Remember where class object `obj` keeps `proto`, its evaluation prototype.
+unsafe fn note_evaluation_prototype_slot(obj: *const ObjectHeader, proto: f64) {
+    let shape = crate::object::shapes::object_shape_stamp(obj);
+    let keys = crate::object::object_keys(obj);
+    if shape == LayoutWord(0) || keys.is_null() || crate::object::overflow::has_overflow(obj) {
+        return;
+    }
+    let Some(index) =
+        crate::object::keys_find_slot_by_bytes(keys, keys.count(), CLASS_EVALUATION_PROTOTYPE_KEY)
+    else {
+        return;
+    };
+    let slot = keys.storage_slot(index);
+    if class_object_slot(obj, slot).bits() == proto.to_bits() {
+        EVALUATION_PROTOTYPE_SLOT
+            .with(|memos| memos[shape.0 as usize % EVALUATION_PROTOTYPE_SHAPES].set((shape, slot)));
+    }
+}
+
 /// Materialize the distinct prototype object created by one evaluation of a
 /// heap class expression/declaration. Template class ids still own dispatch,
 /// but observable method identity and private-name closures belong to the
 /// evaluation, not to that shared template.
 unsafe fn class_evaluation_prototype_value(obj: *const ObjectHeader) -> f64 {
+    if let Some(known) = known_evaluation_prototype(obj) {
+        return known;
+    }
     // The slot the template's recorded `EvaluationPrototype` transition put
     // it in, while the object still carries that transition's target shape.
     if let Some(existing) = super::class_object_template::recorded_evaluation_prototype(obj) {
+        note_evaluation_prototype_slot(obj, existing);
         return existing;
     }
     if let Some(existing) = super::super::class_registry::class_object_own_field_bytes(
@@ -81,6 +132,7 @@ unsafe fn class_evaluation_prototype_value(obj: *const ObjectHeader) -> f64 {
     )
     .filter(|value| value.to_bits() != crate::value::TAG_UNDEFINED)
     {
+        note_evaluation_prototype_slot(obj, existing);
         return existing;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -318,7 +370,8 @@ pub(crate) unsafe fn finish_class_evaluation_prototype(
 /// class's function object owns them (`class_value_mint`): `length` and `name`
 /// (ClassDefinitionEvaluation's SetFunctionLength / SetFunctionName, `{ !w, !e,
 /// c }`), then every ClassBody static method as a data property `{ w, !e, c }`
-/// whose value is that declaration bound to this object. They are real
+/// whose value is that declaration bound to this object, and every static
+/// accessor as an accessor property `{ !e, c }` of the same kind. They are real
 /// properties of THIS object, so `getOwnPropertyNames` lists them, `delete`
 /// removes them, and a deleted one stays gone: the object's own keys are the
 /// authority, not the template's registry (which every evaluation of the class
@@ -337,7 +390,7 @@ pub(crate) unsafe fn define_class_object_own_properties(
     static_field_mask: u32,
 ) {
     use super::super::class_value::{
-        intrinsic_own_data_value, static_member_owns, INTRINSIC_ATTRS,
+        INTRINSIC_ATTRS, intrinsic_own_data_value, static_member_owns,
     };
     let class_id = (*obj).class_id;
     if class_id == 0 {
@@ -390,12 +443,28 @@ pub(crate) unsafe fn define_class_object_own_properties(
         // One per evaluation, so evaluations never share a method value; its
         // home is this class object, the evaluation its body runs in however
         // it is called (`js_static_method_entry_enter_home`). An accessor has
-        // no entry.
+        // no entry: its two halves are at home here in the same way.
         let Some(code) =
             super::super::class_registry::parent_static::class_own_static_method_code_bytes(
                 class_id, &name,
             )
         else {
+            if let Some(raw) =
+                super::super::class_registry::class_registered_static_accessor_ptrs_bytes(
+                    class_id, &name,
+                )
+            {
+                class.with_mut_ptr::<ObjectHeader, _>(|class| {
+                    super::super::class_registry::install_evaluation_static_accessor(
+                        class,
+                        &name,
+                        raw,
+                        super::super::class_registry::class_own_setter_length_bytes(
+                            class_id, &name, true,
+                        ),
+                    )
+                });
+            }
             continue;
         };
         let f = super::class_object_template::static_method_value(code);
@@ -473,7 +542,8 @@ pub(crate) unsafe fn class_object_registry_serves_static(
     else {
         return false;
     };
-    if !super::super::class_registry::template_has_class_objects(owner) {
+    let evaluated = super::super::class_registry::template_has_class_objects(owner);
+    if !evaluated && (*object).class_id == owner {
         return true;
     }
     let mut holder = object;
@@ -488,13 +558,15 @@ pub(crate) unsafe fn class_object_registry_serves_static(
         let Some(parent) = super::super::class_registry::class_object_pinned_parent(holder) else {
             break;
         };
-        let parent = JSValue::from_bits(parent.to_bits());
-        if !parent.is_pointer()
-            || !super::super::class_registry::is_class_object_ptr(parent.as_pointer::<u8>())
-        {
-            break;
+        if !super::super::class_registry::is_class_object_value(parent) {
+            // The ids of a template name the parent of one evaluation; this
+            // one's own parent may be another class.
+            return crate::object::class_value::class_value_id(parent).is_none_or(|class_id| {
+                super::super::class_registry::lookup_static_method_owner(class_id, name)
+                    .is_some_and(|(found, _)| found == owner)
+            });
         }
-        holder = parent.as_pointer::<ObjectHeader>();
+        holder = JSValue::from_bits(parent.to_bits()).as_pointer::<ObjectHeader>();
     }
     // No evaluation of the declaring template is in this object's chain.
     true

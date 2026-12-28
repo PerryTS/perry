@@ -70,9 +70,11 @@ fn record_array_head_exposes_exactly_its_buffer_edge() {
             test_gc_rewrite_slot_addresses(header as usize).unwrap(),
             vec![std::ptr::addr_of!((*header).elems) as usize]
         );
-        assert!(test_gc_rewrite_slot_addresses(buffer as usize)
-            .unwrap()
-            .is_empty());
+        assert!(
+            test_gc_rewrite_slot_addresses(buffer as usize)
+                .unwrap()
+                .is_empty()
+        );
     }
 }
 

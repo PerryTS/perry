@@ -168,7 +168,7 @@ extern "C" fn constructor_getter(
 /// On a fresh thread: the realm and its prototypes are per thread.
 #[test]
 fn a_constructor_accessor_on_array_prototype_takes_the_full_resolution() {
-    use crate::object::builtin_proto::{pristine, BuiltinProto};
+    use crate::object::builtin_proto::{BuiltinProto, pristine};
     let _global = crate::gc::global_side_table_test_lock();
     let body = |written_before: bool| unsafe {
         crate::gc::initialize_runtime_fixture();

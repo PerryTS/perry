@@ -38,7 +38,7 @@
 //!   (correct for the common case where deps live under
 //!   `node_modules/<pkg>/`).
 
-use crate::ir::{package_name_for_source_path, Expr, Module};
+use crate::ir::{Expr, Module, package_name_for_source_path};
 use crate::walker::module_for_each_expr;
 use std::collections::BTreeMap;
 

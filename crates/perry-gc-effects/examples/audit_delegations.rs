@@ -1,9 +1,9 @@
 //! Audit even inactive delegated seeds against a release archive's real symbols.
 //! cargo run --release -p perry-gc-effects --example audit_delegations -- ARCHIVE...
 //! Use --rules FILE for a before/after comparison; stdout is a JSON audit table.
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use clap::Parser;
-use perry_gc_effects::{build_graph, classify, load_rules, workspace_root, Rule, SEEDS};
+use perry_gc_effects::{Rule, SEEDS, build_graph, classify, load_rules, workspace_root};
 use std::{collections::BTreeSet, path::PathBuf};
 
 #[derive(Parser)]

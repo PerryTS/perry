@@ -42,9 +42,9 @@
 
 use super::store::{self, Class, Entry};
 use super::{
+    PROFILE_CALLBACK_TIMERS_FIRED, PROFILE_INTERVAL_TIMERS_FIRED, PROFILE_PROMISE_TIMERS_FIRED,
     call_timer_callback_entry, enter_timer_callback_dispatch, in_timer_callback_dispatch,
-    leave_timer_callback_dispatch, PROFILE_CALLBACK_TIMERS_FIRED, PROFILE_INTERVAL_TIMERS_FIRED,
-    PROFILE_PROMISE_TIMERS_FIRED,
+    leave_timer_callback_dispatch,
 };
 
 crate::perry_thread_local! {
@@ -177,7 +177,7 @@ pub(crate) fn run_check_phase() -> i32 {
     }
     // An EOF read behind data waits for the end of the next check phase to
     // begin, after the immediates its data handler queued (`defer_eof`).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(not(target_arch = "wasm32"), target_os = "wasi"))]
     crate::turnloop_net::check_phase_begin();
     let horizon = store::with_current(|timers| timers.seq_horizon());
     let mut fired = 0;

@@ -5,9 +5,9 @@
 //! bailout. Calls retain their order, physical nonleaf frames and stack checks.
 //! A proven effect-free, frameless base entry can be substituted at a call;
 //! the original caller-side stack check still precedes that call decision.
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR, VOID};
+use crate::types::{DOUBLE, I1, I8, I32, I64, PTR, VOID};
 use crate::{
-    expr::{lower_expr, FnCtx},
+    expr::{FnCtx, lower_expr},
     function::LlFunction,
     module::LlModule,
 };

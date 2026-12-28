@@ -58,12 +58,16 @@ fn owner_only_dispatch_resolves_bytes_in_another_unit() {
                 ));
             }
         } else {
-            assert!(parts[0]
-                .pre
-                .contains("@m_.str.67.bytes = external hidden constant [8 x i8]"));
-            assert!(parts[1]
-                .pre
-                .contains("@m_.str.67.bytes = hidden unnamed_addr constant [8 x i8]"));
+            assert!(
+                parts[0]
+                    .pre
+                    .contains("@m_.str.67.bytes = external hidden constant [8 x i8]")
+            );
+            assert!(
+                parts[1]
+                    .pre
+                    .contains("@m_.str.67.bytes = hidden unnamed_addr constant [8 x i8]")
+            );
         }
     }
 }
@@ -177,26 +181,38 @@ fn executable_definitions_are_hidden_but_imports_and_library_exports_stay_visibl
             .ret(PTR, "@module_public");
     }
     let library = module.render_codegen_units(2);
-    assert!(library
-        .iter()
-        .any(|unit| unit.contains("@module_public = global i64 7")));
-    assert!(library
-        .iter()
-        .any(|unit| unit.contains("@module_public = external global i64")));
+    assert!(
+        library
+            .iter()
+            .any(|unit| unit.contains("@module_public = global i64 7"))
+    );
+    assert!(
+        library
+            .iter()
+            .any(|unit| unit.contains("@module_public = external global i64"))
+    );
     module.bind_generated_globals_to_image();
     let executable = module.render_codegen_units(2);
-    assert!(executable
-        .iter()
-        .any(|unit| unit.contains("@module_public = hidden global i64 7")));
-    assert!(executable
-        .iter()
-        .any(|unit| unit.contains("@module_public = external hidden global i64")));
-    assert!(executable
-        .iter()
-        .any(|unit| unit.contains("@embedder_data = external global i64")));
-    assert!(!executable
-        .iter()
-        .any(|unit| unit.contains("@embedder_data = external hidden")));
+    assert!(
+        executable
+            .iter()
+            .any(|unit| unit.contains("@module_public = hidden global i64 7"))
+    );
+    assert!(
+        executable
+            .iter()
+            .any(|unit| unit.contains("@module_public = external hidden global i64"))
+    );
+    assert!(
+        executable
+            .iter()
+            .any(|unit| unit.contains("@embedder_data = external global i64"))
+    );
+    assert!(
+        !executable
+            .iter()
+            .any(|unit| unit.contains("@embedder_data = external hidden"))
+    );
 }
 
 #[cfg(all(
@@ -309,9 +325,11 @@ fn mach_o_offset_alias_has_one_hidden_owner() {
             .count(),
         1
     );
-    assert!(units
-        .iter()
-        .all(|unit| !unit.contains("@fnname = linkonce_odr")));
+    assert!(
+        units
+            .iter()
+            .all(|unit| !unit.contains("@fnname = linkonce_odr"))
+    );
     #[cfg(all(feature = "llvm-inprocess", target_os = "macos"))]
     {
         let _native = crate::codegen::helpers::NativeRootsPin::native();
@@ -412,13 +430,16 @@ fn split_shared_helpers_keep_their_owner_without_local_users() {
             .find(|line| line.starts_with("define "))
             .unwrap();
         assert!(header.starts_with("define weak_odr "), "{header}");
-        assert!(!owner
-            .lines()
-            .any(|line| line.trim_start().starts_with("call ")
-                && line.contains(&format!("@{helper}("))));
-        assert!(units.iter().any(|unit| unit
-            .lines()
-            .any(|line| line.starts_with("declare ") && line.contains(&format!("@{helper}(")))));
+        assert!(
+            !owner
+                .lines()
+                .any(|line| line.trim_start().starts_with("call ")
+                    && line.contains(&format!("@{helper}(")))
+        );
+        assert!(units.iter().any(|unit| {
+            unit.lines()
+                .any(|line| line.starts_with("declare ") && line.contains(&format!("@{helper}(")))
+        }));
 
         let mut objects = Vec::new();
         for (i, unit) in units.iter().enumerate() {

@@ -195,12 +195,6 @@ pub extern "C" fn js_string_from_wtf8_bytes(data: *const u8, len: u32) -> *mut S
     ptr
 }
 
-/// Create an empty string with initial capacity (for building strings)
-#[unsafe(no_mangle)]
-pub extern "C" fn js_string_builder_new(initial_capacity: u32) -> *mut StringHeader {
-    js_string_from_bytes_with_capacity(ptr::null(), 0, initial_capacity.max(16))
-}
-
 /// Mark a string as shared (refcount=0) so `js_string_append` won't mutate it in-place.
 /// Runtime-internal: the runtime's own stores and [`js_string_addref_if_heap_string`]
 /// (the one entry compiled code calls) demote through it.
@@ -219,7 +213,7 @@ pub(crate) fn js_string_addref(s: *mut StringHeader) {
 /// (the common case) pays no call.
 #[inline(always)]
 pub(crate) fn addref_heap_string_bits(bits: u64) {
-    if bits & crate::value::TAG_MASK == crate::value::STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         js_string_addref((bits & crate::value::POINTER_MASK) as *mut StringHeader);
     }
 }
@@ -235,7 +229,7 @@ pub(crate) fn addref_heap_string_bits(bits: u64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_addref_if_heap_string(value: f64) {
     let bits = value.to_bits();
-    if bits & crate::value::TAG_MASK == crate::value::STRING_TAG {
+    if crate::value::is_heap_string_bits(bits) {
         js_string_addref((bits & crate::value::POINTER_MASK) as *mut StringHeader);
     }
 }

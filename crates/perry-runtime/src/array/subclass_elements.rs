@@ -13,7 +13,7 @@
 use crate::array::ArrayHeader;
 use crate::object::ObjectHeader;
 
-use super::subclass::{mutation_receiver_allows_plain_tail, ValidatedObjectReceiver};
+use super::subclass::{ValidatedObjectReceiver, mutation_receiver_allows_plain_tail};
 
 /// The elements store is the DEFAULT representation for `class X extends
 /// Array` instances; `PERRY_ARRAY_SUBCLASS_ELEMENTS=0` restores the
@@ -579,6 +579,8 @@ pub(crate) unsafe fn delete_key(view: ElementsView, key: ElementsKey) -> i32 {
             {
                 return 0;
             }
+            // SATB: the deleted element leaves the view; log it first.
+            crate::gc::satb_pre_store(view.ptr.add(index as usize));
             // GC_STORE_AUDIT(POINTER_FREE): TAG_HOLE is a non-pointer sentinel; a
             // mapped box word is dropped with it (delete unmaps).
             *view.ptr.add(index as usize) = crate::value::TAG_HOLE;

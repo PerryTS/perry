@@ -208,9 +208,7 @@ fn as_real_array_with_kind(recv: f64) -> (*mut ArrayHeader, Option<u8>) {
 
 #[inline]
 pub(super) fn is_string_value(bits: u64) -> bool {
-    let t = top16(bits);
-    // Heap string (0x7FFF) or small-string-optimised inline string (0x7FF9).
-    t == 0x7FFF || t == 0x7FF9
+    crate::value::is_string_bits(bits)
 }
 
 /// `LengthOfArrayLike(ToObject(recv))`.
@@ -1835,7 +1833,7 @@ pub fn run_object_mutator(
                 return Some(result);
             }
         }
-        Some(PtrKind::Object) => {}
+        Some(PtrKind::Object | PtrKind::ExpandoExotic(_)) => {}
         _ => return None,
     }
     let result = match method {

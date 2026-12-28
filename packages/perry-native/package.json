@@ -1,6 +1,6 @@
 {
   "name": "@perryts/native",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Structs, contiguous arrays, arenas and explicit free for TypeScript. Runs in Node.js, Bun and Perry.",
   "type": "module",
   "exports": {
@@ -8,6 +8,19 @@
       "perry": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./c": {
+      "bun": {
+        "perry": "./src/c.node.ts",
+        "default": "./dist/c.node.js"
+      },
+      "node": {
+        "perry": "./src/c.node.ts",
+        "default": "./dist/c.node.js"
+      },
+      "perry": "./src/c.ts",
+      "types": "./dist/c.d.ts",
+      "default": "./dist/c.node.js"
     },
     "./package.json": "./package.json"
   },

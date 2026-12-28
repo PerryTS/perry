@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::expr::{
-    array_kind_fact, emit_typed_feedback_register_site, raw_f64_layout_fact, PackedF64LoopFact,
-    PackedNumericLoopKind, TypedFeedbackContract, TypedFeedbackKind,
+    PackedF64LoopFact, PackedNumericLoopKind, TypedFeedbackContract, TypedFeedbackKind,
+    array_kind_fact, emit_typed_feedback_register_site, raw_f64_layout_fact,
 };
 use crate::native_value::{BoundsState, BufferAccessMode, LoweredValue, MaterializationReason};
 use crate::types::{DOUBLE, I1, I32, I64};

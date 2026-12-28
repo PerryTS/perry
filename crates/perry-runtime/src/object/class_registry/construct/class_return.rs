@@ -74,6 +74,7 @@ fn constructor_return_overrides_this(value: f64) -> bool {
 pub extern "C" fn js_ctor_return_override(this_val: f64, return_val: f64, is_derived: i32) -> f64 {
     use crate::value::JSValue;
     if constructor_return_overrides_this(return_val) {
+        crate::object::field_get_set::private_lexical_brand_rebind(this_val, return_val);
         return return_val;
     }
     let jv = JSValue::from_bits(return_val.to_bits());

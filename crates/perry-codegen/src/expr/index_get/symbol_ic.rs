@@ -29,6 +29,7 @@ pub(super) fn lower_unknown_key_get(ctx: &mut FnCtx<'_>, obj: &str, key: &str) -
     let bits = ctx.block().bitcast_double_to_i64(key);
     let tag = ctx.block().lshr(I64, &bits, "48");
     let ptr = ctx.block().icmp_eq(I64, &tag, "32765");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let heap_string = ctx.block().icmp_eq(I64, &tag, "32767");
     let short_string = ctx.block().icmp_eq(I64, &tag, "32761");
     let property = ctx.block().or(I1, &ptr, &heap_string);

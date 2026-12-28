@@ -1,7 +1,7 @@
 use crate::block::LlBlock;
 use crate::module::LlModule;
 use crate::strings::StringEntry;
-use crate::types::{DOUBLE, I64, I8, VOID};
+use crate::types::{DOUBLE, I8, I64, VOID};
 
 pub(super) fn target_uses_runtime_boxed_images(triple: &str) -> bool {
     // wasm32 cannot encode a tagged i64 pointer relocation in static data.

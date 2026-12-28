@@ -2,14 +2,14 @@
 //! delivery from an interned set into an interned set known to hold all of
 //! it is skipped for one probe of work. Cost only: every node's set is the
 //! same with and without the memo. Each fixture names what it pins; the
-//! negative controls are `submemo-stale` and `submemo-marker`. Rule
+//! negative control is submemo-stale. Rule
 //! SUBSET-EDGE (`Model::subset_learn`): every clean delivery makes a pair,
 //! whatever it carries; its negative controls are `submemo-dropped`,
-//! `copyedge-foreign` and `copyedge-late`.
+//! `submemo-size`, `copyedge-foreign` and `copyedge-late`.
 
 use super::copy_edge::{foreign_edge, late_member, set, sorted};
 use super::*;
-use crate::model::{Act, CopyEdgeSabotage, Model, NodeId, Tok, TokKind, TOP};
+use crate::model::{Act, CopyEdgeSabotage, Model, NodeId, TOP, Tok, TokKind};
 use crate::model::{FN_ACTIVE, FN_INERT, FN_LIVE};
 
 fn toks(m: &mut Model, from: u32, n: u32) -> Vec<Tok> {
@@ -117,55 +117,15 @@ fn a_set_grown_in_place_is_a_new_set() {
     assert!(has(&m, a, t) && !has(&m, b, t), "submemo-stale loses it");
 }
 
-/// `d2` after an edge s2 -> d2 whose sets are a learnt pair, registered
-/// while a member of both is a live parameter marker.
-fn marker_edge(sabotage: bool) -> (Model, NodeId) {
-    let mut m = copy_solver_model();
-    m.submemo_marker_sabotage = sabotage;
-    let t = toks(&mut m, 900, 3);
-    let (mk, a, b) = (t[0], t[1], t[2]);
-    let (s1, d1, s2, d2) = (
-        m.node_l("s1"),
-        m.node_l("d1"),
-        m.node_l("s2"),
-        m.node_l("d2"),
-    );
-    for s in [s1, s2] {
-        m.add(s, &[mk, a], 0);
-    }
-    for d in [d1, d2] {
-        m.add(d, &[mk, a, b], 0);
-    }
-    m.edge(s1, d1);
-    assert_eq!(known(&mut m, s2, d2), Some(true), "one pair for equal sets");
-    m.param_marker.insert(mk, (0, 0));
-    assert!(m.crosses(d2, mk), "the marker crosses into storage (MRK)");
-    m.edge(s2, d2);
-    (m, d2)
-}
-
-/// (3) While a parameter marker is live no delivery is skipped: a token
-/// the target holds can still cross into it as the target's own marker
-/// (MRK), which marks the target as holding less than its sources. The
-/// negative control skips the delivery: the target is not marked.
-#[test]
-fn a_live_marker_still_crosses_between_known_sets() {
-    let (m, d2) = marker_edge(false);
-    assert!(m.nodes[d2 as usize].dropped(), "the marker crossed");
-    let (m, d2) = marker_edge(true);
-    assert!(!m.nodes[d2 as usize].dropped(), "submemo-marker skips it");
-}
-
-/// (4) A target that leaves a token out is no superset: the pair is not
-/// learnt. `d` holds ⊤, so the marker that reads as ⊤ stays out of it
-/// (DECISIONS 42); `e` has no ⊤ and takes every token.
+/// A target that drops an escaped writer beside TOP is no superset.
 #[test]
 fn a_target_that_leaves_a_token_out_is_not_learnt() {
     let mut m = copy_solver_model();
     let t = toks(&mut m, 900, 3);
     let (mk, a, c) = (t[0], t[1], t[2]);
     let (s, d, e) = (m.node_l("s"), m.node_l("d"), m.node_l("e"));
-    m.set_marker_top(mk, "test");
+    let reason = m.reason("escape");
+    m.escape(mk, reason);
     m.add(s, &[mk, a], 0);
     m.add(d, &[a, c], 0);
     m.add_tok(d, TOP);
@@ -311,9 +271,6 @@ fn lost_between(m: &mut Model, a: NodeId, b: NodeId) -> Vec<Tok> {
     x.into_iter().filter(|t| !holds.contains(t)).collect()
 }
 
-/// (7) A target that left a token out EARLIER takes a clean delta: it still
-/// lacks that token, so there is no pair. (The marker is live no more when
-/// the later edge comes: while it is, no pair is used at all.)
 #[test]
 fn a_target_that_left_a_token_out_earlier_is_not_learnt() {
     for (sabotage, pair) in [
@@ -325,17 +282,16 @@ fn a_target_that_left_a_token_out_earlier_is_not_learnt() {
         let t = toks(&mut m, 900, 4);
         let (s, d) = (m.node_l("s"), m.node_l("d"));
         m.add(s, &t[..2], 0);
-        m.add_tok(d, t[2]);
-        m.param_marker.insert(t[0], (0, 0));
+        m.add(d, &[t[2], TOP], 0);
+        let reason = m.reason("escape before the first delivery");
+        m.escape(t[0], reason);
         m.edge(s, d);
+        m.solve_fixpoint();
         assert!(m.nodes[d as usize].dropped() && !has(&m, d, t[0]));
-        m.param_marker.clear();
         m.add_tok(s, t[3]);
         m.solve_fixpoint();
         assert!(has(&m, d, t[3]) && !has(&m, d, t[0]));
         assert_eq!(known(&mut m, s, d), Some(pair), "{sabotage:?}");
-        let lost = lost_between(&mut m, s, d);
-        assert_eq!(!lost.is_empty(), pair, "{sabotage:?}: lost {lost:?}");
     }
 }
 
@@ -419,4 +375,40 @@ fn an_inert_bodys_edge_is_not_learnt_before_it_activates() {
     m.solve_fixpoint();
     assert_eq!(set(&m, b), sorted(t.clone()));
     assert_eq!(known(&mut m, a, b), Some(true));
+}
+
+/// `d` after: `f` is popped with an escaped value, a plain one and a rest
+/// array whose elements hold ⊤. ⊤ arrives at `f` after the pop took its
+/// delta and the escaped value leaves the set: the delivery has as many
+/// members as the set, and ⊤ is not among them.
+fn exchanged_member(sabotage: CopyEdgeSabotage, off: bool) -> (Vec<Tok>, Vec<Tok>) {
+    let mut m = copy_solver_model();
+    m.sets.subset_off = off;
+    m.copy_edge_sabotage = sabotage;
+    let t = toks(&mut m, 900, 3);
+    let r = m.reason("exchanged member test");
+    m.escape(t[0], r);
+    let (f, d) = (m.node_l("f"), m.node_l("d"));
+    m.edge(f, d);
+    m.add_tok(d, t[2]);
+    m.solve_fixpoint();
+    let rest = late_member(&mut m, f, TOP);
+    m.add(f, &[t[0], t[1], rest], 0);
+    m.solve();
+    assert_eq!(set(&m, f), sorted(vec![t[1], rest, TOP]));
+    (set(&m, d), sorted(vec![t[1], t[2], rest, TOP]))
+}
+
+/// (11) A delivery of the set's size is not the set when a member was
+/// exchanged after the pop took its delta: it makes no pair, and the next
+/// pop delivers the member that came in. The negative control goes by the
+/// size: the target loses ⊤.
+#[test]
+fn a_member_exchanged_during_the_pop_makes_no_pair() {
+    for off in [true, false] {
+        let (got, want) = exchanged_member(CopyEdgeSabotage::None, off);
+        assert_eq!(got, want, "memo off: {off}");
+    }
+    let (got, _) = exchanged_member(CopyEdgeSabotage::Size, false);
+    assert!(!got.contains(&TOP), "submemo-size loses ⊤");
 }

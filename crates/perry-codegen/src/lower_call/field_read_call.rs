@@ -76,6 +76,9 @@ pub(crate) fn field_read_call_at(ctx: &FnCtx<'_>, callee: &Expr, args: &[Expr]) 
     } else {
         index
     };
+    // The read stands at the body's positions, and is asked about by them.
+    crate::read_log::note_position(fact.element_offset);
+    crate::read_log::note_position(fact.field_offset);
     let read = Expr::IndexGet {
         element_offset: fact.element_offset,
         byte_offset: fact.element_offset,

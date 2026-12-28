@@ -1,12 +1,12 @@
-//! What the memory package gives native code: arrays, arenas, addresses and
-//! checked conversions.
+//! What the memory package gives native code: arrays, arenas, addresses,
+//! checked conversions, threads and checksums.
 
 use anyhow::Result;
 
 use super::body::Body;
 use super::class::Member;
-use super::expr::Use;
-use super::ir::{self, Access, BinaryOp as Op, Callee, Cast, Compare, Intrinsic, Machine};
+use super::expr::{Use, sum};
+use super::ir::{self, Access, Atomic, BinaryOp as Op, Callee, Cast, Compare, Intrinsic, Machine};
 use super::ir::{Problem, Scalar, Value};
 use super::layout::array_of;
 use super::number::{self, Kind, Order, Range, Typed};
@@ -26,6 +26,25 @@ fn call(callee: Callee, ty: Option<Machine>, args: Vec<Value>) -> Value {
 
 fn element(first: Value, index: Value, size: u32) -> Value {
     Value::Element(Box::new(first), Box::new(index), size)
+}
+
+/// The largest constant that [`beside`] keeps apart.
+const MAX_STEP: i64 = 1 << 20;
+
+/// `from + by` or `from - by` as an index, exact in 64 bits. The constant is
+/// the last step, after `from` got its 64 bits: this is how LLVM sees that
+/// `a[i]` and `a[i + 1]` are neighbours and can load them together. In 32 bits
+/// the sum could wrap for all it knows.
+fn beside(op: Op, from: Typed, by: Typed) -> Value {
+    let is_natural = from.range().is_some_and(|range| range.lo >= 0);
+    Value::Binary {
+        op,
+        ty: Machine::I64,
+        nuw: op == Op::Add && is_natural,
+        nsw: true,
+        left: Box::new(from.to(Machine::I64)),
+        right: Box::new(by.to(Machine::I64)),
+    }
 }
 
 fn data(array: Value) -> Value {
@@ -92,6 +111,35 @@ fn write_parts(expr: &Expr) -> Option<(&Expr, &Expr, &Expr)> {
     }
 }
 
+/// The name and the arguments of `Atomics.name(...)`.
+pub(super) fn atomic_parts(expr: &Expr) -> Option<(&str, &[Expr])> {
+    let Expr::Call { callee, args, .. } = expr else {
+        return None;
+    };
+    let Expr::PropertyGet {
+        object, property, ..
+    } = &**callee
+    else {
+        return None;
+    };
+    match &**object {
+        Expr::PropertyGet {
+            object,
+            property: of,
+            ..
+        } if of == "Atomics" && matches!(**object, Expr::GlobalGet(_)) => Some((property, args)),
+        _ => None,
+    }
+}
+
+/// `ToIntegerOrInfinity`: without a fraction, `0` for NaN and never `-0`.
+fn integer_or_infinity(value: Value) -> Value {
+    let cut = Value::Intrinsic(Intrinsic::Trunc, Machine::F64, vec![value.clone()]);
+    let cut = number::binary(Op::FAdd, cut, Value::Float(0.0));
+    let is_nan = number::compare(Compare::FNe, value.clone(), value);
+    select(is_nan, Value::Float(0.0), cut)
+}
+
 /// A number as an element of an array holds it: a typed array keeps the low
 /// bits of an integer.
 fn stored(value: Typed, ty: Scalar) -> Value {
@@ -140,7 +188,9 @@ impl Body<'_> {
         match self.file.memory_functions.get(name).map(String::as_str) {
             Some("alloc") => self.allocated_type(args),
             Some("arena") => Some(Scalar::Arena),
+            Some("thread") => Some(Scalar::Thread),
             Some("addressOf") => Some(Scalar::U64),
+            Some("crc32c") => Some(Scalar::U32),
             Some("fromAddress") => match self.type_argument(args.first()?)? {
                 class @ Scalar::Pointer(_) => Some(class),
                 number => array_of(number),
@@ -151,9 +201,17 @@ impl Body<'_> {
 
     /// The type of `array[index]`, read or written.
     pub(super) fn element_type(&self, expr: &Expr) -> Option<Scalar> {
-        let array = match (read_parts(expr), write_parts(expr)) {
-            (Some((array, _)), _) => array,
-            (_, Some((array, _, _))) => array,
+        let array = match (read_parts(expr), write_parts(expr), atomic_parts(expr)) {
+            (Some((array, _)), _, _) => array,
+            (_, Some((array, _, _)), _) => array,
+            // `Atomics.store` gives its argument: any number, or a bigint.
+            (_, _, Some((name, [array, ..]))) => {
+                return match self.type_of(array)? {
+                    Scalar::Numbers(ty @ (Scalar::U64 | Scalar::I64)) => Some(*ty),
+                    Scalar::Numbers(ty) if name != "store" => Some(*ty),
+                    _ => None,
+                };
+            }
             _ => return None,
         };
         match self.type_of(array)? {
@@ -183,7 +241,9 @@ impl Body<'_> {
                     kind: Kind::Memory(Scalar::Arena),
                 }
             }
+            (Some("thread"), [run, job]) => self.start_thread(run, job)?,
             (Some("addressOf"), [memory]) => self.address_of(memory)?,
+            (Some("crc32c"), [crc, bytes, from, to]) => self.crc32c(crc, bytes, from, to)?,
             (Some("fromAddress"), [ty, rest @ ..]) => self.from_address(ty, rest)?,
             (None, [value]) => match self.type_argument(callee) {
                 // Only numbers can be the elements of an array of numbers.
@@ -192,9 +252,104 @@ impl Body<'_> {
                 }
                 _ => return Ok(None),
             },
-            (Some("free") | None, _) => return Ok(None),
+            (Some("free" | "join") | None, _) => return Ok(None),
             _ => lower_bail!(self.span(), "`{name}` does not take these arguments"),
         }))
+    }
+
+    /// `crc32c(crc, bytes, from, to)`. A debug build checks that the range is
+    /// one of the array, once and not byte by byte.
+    fn crc32c(&mut self, crc: &Expr, bytes: &Expr, from: &Expr, to: &Expr) -> Result<Typed> {
+        self.program.has_crc32c.set(true);
+        let crc = self.typed(crc, Scalar::U32)?;
+        let array = self.expr(bytes, Use::Exact)?;
+        if array.kind != Kind::Memory(Scalar::Numbers(&Scalar::U8)) {
+            lower_bail!(
+                self.span(),
+                "`crc32c` takes a `Uint8Array`, not {}",
+                self.name(array.kind)
+            );
+        }
+        let long = |value: Value| number::resize(value, Machine::I64, false);
+        let from = self.typed(from, Scalar::U32)?;
+        let to = self.typed(to, Scalar::U32)?;
+        let result = Range::new(0, u32::MAX as i128);
+        if !self.is_debug() {
+            let args = vec![crc, data(array.value), long(from), long(to)];
+            let crc = call(Callee::Crc32c, Some(Machine::I32), args);
+            return Ok(Typed::int(crc, result));
+        }
+        let mut out = Vec::new();
+        let u32 = |value: Value| Typed::int(value, result);
+        let crc = self.keep(u32(crc), &mut out).value;
+        let array = self.keep(array, &mut out).value;
+        let from = long(self.keep(u32(from), &mut out).value);
+        let to = long(self.keep(u32(to), &mut out).value);
+        let count = long(length(array.clone()));
+        let double = |value: Value| Typed::int(value, Range::EXACT).to_double();
+        let is_inside = number::compare(Compare::SLe, to.clone(), count.clone());
+        let problem = Problem::Index(double(to.clone()), double(count));
+        self.require(is_inside, problem, &mut out);
+        let bytes = number::binary(Op::Sub, to.clone(), from.clone());
+        let is_forward = number::compare(Compare::SLe, from.clone(), to.clone());
+        let problem = Problem::Fits(double(bytes.clone()), Scalar::U32);
+        self.require(is_forward, problem, &mut out);
+        // Checked as the bytes of the range, which then starts at 0.
+        let first = self.memory(element(data(array), from, 1), bytes.clone());
+        let args = vec![crc, first, wide(0), bytes];
+        let crc = call(Callee::Crc32c, Some(Machine::I32), args);
+        Ok(Self::after(out, u32(crc)))
+    }
+
+    /// `thread(run, job)`: a new thread that calls `run(job)`. The program
+    /// stops if the system starts no thread.
+    fn start_thread(&mut self, run: &Expr, job: &Expr) -> Result<Typed> {
+        let target = match (self.callee(run), run) {
+            (Some(target), _) => target,
+            (None, Expr::ExternFuncRef { name, .. }) => lower_bail!(
+                self.span(),
+                "`{name}` is not a function of a native file, so no thread can start in it"
+            ),
+            (None, _) => lower_bail!(
+                self.span(),
+                "`thread` takes the name of a function that a native file declares at its \
+                 top level"
+            ),
+        };
+        let (Callee::Function(function), [Scalar::Pointer(class)], None) =
+            (target.0, target.1.params.as_slice(), target.1.result)
+        else {
+            lower_bail!(
+                self.span(),
+                "a thread starts in a function that takes one object of a native class and \
+                 returns nothing, such as `function run(job: Job): void`"
+            );
+        };
+        let job = self.typed(job, Scalar::Pointer(*class))?;
+        self.program.has_threads.set(true);
+        let args = self.with_site(vec![job]);
+        Ok(Typed {
+            value: call(Callee::StartThread(function), Some(Machine::Ptr), args),
+            kind: Kind::Memory(Scalar::Thread),
+        })
+    }
+
+    /// `join(thread)`: waits until the thread has returned.
+    pub(super) fn join(&mut self, args: &[Expr]) -> Result<(Value, Option<Scalar>)> {
+        let [thread] = args else {
+            lower_bail!(self.span(), "`join` takes one thread");
+        };
+        let thread = self.expr(thread, Use::Exact)?;
+        if thread.kind != Kind::Memory(Scalar::Thread) {
+            lower_bail!(
+                self.span(),
+                "`join` takes a thread, not a {}",
+                self.name(thread.kind)
+            );
+        }
+        self.program.has_threads.set(true);
+        let args = self.with_site(vec![thread.value]);
+        Ok((call(Callee::JoinThread, None, args), None))
     }
 
     /// `alloc(type, length)`, or `arena.alloc(type, length)`.
@@ -410,7 +565,27 @@ impl Body<'_> {
 
     /// An index as a 64-bit integer, trusted to be inside the array.
     fn index(&mut self, index: &Expr) -> Result<Value> {
-        let index = self.expr(index, Use::Trusted(Range::U32))?;
+        let usage = Use::Trusted(Range::U32);
+        let index = match index {
+            Expr::Binary {
+                op: op @ (BinaryOp::Add | BinaryOp::Sub),
+                left,
+                right,
+                byte_offset,
+            } if matches!(**right, Expr::Integer(0..=MAX_STEP)) && !self.is_big(left) => {
+                self.at = *byte_offset;
+                let op = match op {
+                    BinaryOp::Add => Op::Add,
+                    _ => Op::Sub,
+                };
+                let (from, by) = self.parts_of_a_sum(op, left, right, usage)?;
+                match from.kind {
+                    Kind::Int(range) if range.is_in(SAFE) => return Ok(beside(op, from, by)),
+                    _ => sum(op, from, by, usage),
+                }
+            }
+            _ => self.expr(index, usage)?,
+        };
         match index.kind {
             Kind::Int(_) | Kind::Big(_) => Ok(index.to(Machine::I64)),
             Kind::Float => Ok(index.as_kind(Kind::Int(Range::new(-1, number::EXACT)))),
@@ -519,6 +694,71 @@ impl Body<'_> {
             _ => Use::Int32,
         };
         Ok(stored(self.element_operand(value, ty, usage)?, ty))
+    }
+
+    /// `Atomics.add(array, index, value)` and the like; `None` when `expr` is
+    /// something else. The index and the values are those of a plain access.
+    pub(super) fn atomic(
+        &mut self,
+        expr: &Expr,
+        needs_value: bool,
+        out: &mut Vec<ir::Stmt>,
+    ) -> Result<Option<Typed>> {
+        let Some((name, args)) = atomic_parts(expr) else {
+            return Ok(None);
+        };
+        if let Expr::Call { byte_offset, .. } = expr {
+            self.at = *byte_offset;
+        }
+        let (op, count) = match name {
+            "load" => (Atomic::Load, 2),
+            "store" => (Atomic::Store, 3),
+            "add" => (Atomic::Add, 3),
+            "sub" => (Atomic::Sub, 3),
+            "and" => (Atomic::And, 3),
+            "or" => (Atomic::Or, 3),
+            "xor" => (Atomic::Xor, 3),
+            "exchange" => (Atomic::Exchange, 3),
+            "compareExchange" => (Atomic::CompareExchange, 4),
+            _ => lower_bail!(self.span(), "`Atomics.{name}` is not yet in native files"),
+        };
+        let ([array, index, values @ ..], true) = (args, args.len() == count) else {
+            lower_bail!(
+                self.span(),
+                "`Atomics.{name}` takes {count} arguments, not {}",
+                args.len()
+            );
+        };
+        let (ty, address) = match self.element(array, index)? {
+            (Scalar::Numbers(ty), address) if ty.range().is_some() => (*ty, address),
+            (ty, _) => lower_bail!(
+                self.span(),
+                "`Atomics.{name}` works on an array of integers such as `Uint32Array`, not on {}",
+                self.name(Kind::Memory(ty))
+            ),
+        };
+        let access = |address: Value, operands| Value::Atomic(op, ty, Box::new(address), operands);
+        if op == Atomic::Store && needs_value {
+            let address = self.keep_address(address, out);
+            let value = self.element_operand(&values[0], ty, Use::Exact)?;
+            let value = self.keep(value, out);
+            let element = stored(value.clone(), ty);
+            out.push(ir::Stmt::Do(access(address, vec![element])));
+            return Ok(Some(match value.kind {
+                Kind::Float => Typed::float(integer_or_infinity(value.value)),
+                _ => value,
+            }));
+        }
+        let mut operands = Vec::new();
+        for value in values {
+            operands.push(self.element_value(value, ty)?);
+        }
+        let value = access(address, operands);
+        if needs_value {
+            return Ok(Some(Self::from_memory(value, ty)));
+        }
+        out.push(ir::Stmt::Do(value));
+        Ok(Some(Typed::whole(0)))
     }
 
     /// `array[index]++` and the like.
@@ -696,6 +936,59 @@ impl Body<'_> {
         Ok((Value::After(out, Box::new(result)), Some(ty)))
     }
 
+    /// A call of a C function. C gets the address of the first element of an
+    /// array and the address of an object. A debug build first checks the
+    /// memory of each one whose type has no `null`: it is there and was not
+    /// freed. What C does with it is not checked.
+    pub(super) fn call_external(
+        &mut self,
+        index: u32,
+        signature: &super::body::Signature,
+        args: &[Expr],
+    ) -> Result<(Value, Option<Scalar>)> {
+        let program = self.program;
+        let nullable = &program.externals[index as usize].1;
+        let mut out = Vec::new();
+        let mut values = Vec::new();
+        for ((arg, ty), nullable) in args.iter().zip(&signature.params).zip(nullable) {
+            let value = self.typed(arg, *ty)?;
+            if !self.is_debug() {
+                values.push(match ty.machine() {
+                    Machine::Array => data(value),
+                    _ => value,
+                });
+                continue;
+            }
+            // The arguments keep their order, whichever of them are checked.
+            let kind = Kind::of(*ty);
+            let value = self.keep(Typed { value, kind }, &mut out).value;
+            values.push(match *ty {
+                Scalar::Numbers(element) if !nullable => {
+                    let count = number::resize(length(value.clone()), Machine::I64, false);
+                    self.all(data(value), &count, element.size())
+                }
+                Scalar::Numbers(_) => data(value),
+                Scalar::Pointer(class) if !nullable => self.live(value, class),
+                _ => value,
+            });
+        }
+        let result = signature.result;
+        let call = call(Callee::External(index), result.map(Scalar::machine), values);
+        if out.is_empty() {
+            return Ok((call, result));
+        }
+        Ok(match result {
+            Some(_) => (Value::After(out, Box::new(call)), result),
+            None => {
+                out.push(ir::Stmt::Do(call));
+                (
+                    Value::After(out, Box::new(Value::Int(Machine::I1, 0))),
+                    None,
+                )
+            }
+        })
+    }
+
     /// The first of `count` elements, all of which can be used now.
     fn all(&self, first: Value, count: &Value, size: u32) -> Value {
         match self.is_debug() {
@@ -736,6 +1029,10 @@ impl Body<'_> {
             );
         };
         if range == Range::new(0, 0) {
+            // The start of the array, after what the position does.
+            if position.constant().is_none() {
+                out.push(ir::Stmt::Do(position.value));
+            }
             return Ok(wide(0));
         }
         let position = self.keep_wide(position.to(Machine::I64), out);

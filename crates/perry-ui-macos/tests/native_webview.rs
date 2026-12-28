@@ -11,9 +11,9 @@ fn main() {
     use objc2::runtime::AnyObject;
     use objc2_app_kit::NSApplication;
     use objc2_foundation::{MainThreadMarker, NSDate, NSRunLoop, NSString};
-    use perry_runtime::array::{js_array_alloc, js_array_push_f64};
-    use perry_runtime::closure::{js_closure_alloc, ClosureHeader};
     use perry_runtime::JSValue;
+    use perry_runtime::array::{js_array_alloc, js_array_push_f64};
+    use perry_runtime::closure::{ClosureHeader, js_closure_alloc};
     use perry_ui_apple::widgets::{
         perry_ui_webview_create, perry_ui_webview_load_url, perry_ui_webview_set_allowed_domains,
         perry_ui_webview_set_on_error, perry_ui_webview_set_on_loaded,

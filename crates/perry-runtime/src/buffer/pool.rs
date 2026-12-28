@@ -20,11 +20,7 @@ const POOL_ALIGNMENT: u32 = 64;
 /// buffer at the aligned offset, so the bytes after it stay a whole number of
 /// 8-byte elements.
 const fn alignment_padding(alignment: u32) -> u32 {
-    if alignment > 8 {
-        alignment
-    } else {
-        8
-    }
+    if alignment > 8 { alignment } else { 8 }
 }
 
 pub(crate) use super::store::Init;

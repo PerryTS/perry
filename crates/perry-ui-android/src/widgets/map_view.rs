@@ -7,10 +7,10 @@
 
 use crate::app::str_from_header;
 use crate::jni_bridge;
+use jni::JValue;
 use jni::objects::JObject;
 use jni::signature::RuntimeMethodSignature;
 use jni::strings::JNIString;
-use jni::JValue;
 
 unsafe extern "C" {
     fn __android_log_print(prio: i32, tag: *const u8, fmt: *const u8, ...) -> i32;

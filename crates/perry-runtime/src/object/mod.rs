@@ -5,13 +5,13 @@
 //! - Parent/shape ID (for inheritance and descriptor lookup)
 //! - Metadata pointer (for overflow storage and descriptor overrides)
 //! - Fields array (inline)
-use crate::arena::arena_alloc_gc;
 use crate::ArrayHeader;
 use crate::JSValue;
+use crate::arena::arena_alloc_gc;
 use std::cell::{Cell, RefCell};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 /// Minimum number of inline field slots an ordinary allocation (`js_object_alloc`
 /// and the inline `new`) reserves, even when it has fewer fields. A birth on a
 /// compiler-fixed layout (`object/layout_desc.rs`) has exactly its declared
@@ -98,6 +98,9 @@ mod arguments_bundle_tests;
 mod arguments_forward_tests;
 #[cfg(test)]
 mod arguments_latch_tests;
+pub(crate) mod array_field_head;
+#[cfg(test)]
+mod array_field_head_tests;
 mod array_object_ops;
 pub(crate) mod assert;
 mod bigint_dispatch;
@@ -127,7 +130,7 @@ pub(crate) use class_registry::class_registry_census;
 #[cfg(feature = "regex-engine")]
 pub(crate) use class_registry::construct_two_rooted;
 pub(crate) use class_registry::{
-    construct_rooted_arguments, scan_current_new_target_root_mut, ClassDeclarationValueKind,
+    ClassDeclarationValueKind, construct_rooted_arguments, scan_current_new_target_root_mut,
 };
 pub(crate) mod accessor_pair;
 #[cfg(feature = "attr-census")]
@@ -193,7 +196,7 @@ pub(crate) mod builtin_chain_image;
 mod builtin_method;
 pub(crate) mod builtin_namespace;
 pub mod builtin_proto;
-mod builtin_proto_entries;
+pub(crate) mod builtin_proto_entries;
 #[cfg(feature = "native-host-objects")]
 pub mod builtin_proto_host;
 pub(crate) mod chain_desc;
@@ -205,8 +208,8 @@ pub(crate) mod proto_validity;
 pub(crate) mod shape_store;
 pub(crate) mod ui_state_handle;
 pub(crate) use global_this::{
-    default_prepare_stack_trace_func_ptr, is_array_prototype_method_value,
-    scan_error_constructor_root_mut, ERROR_CONSTRUCTOR_PTR,
+    ERROR_CONSTRUCTOR_PTR, default_prepare_stack_trace_func_ptr, is_array_prototype_method_value,
+    scan_error_constructor_root_mut,
 };
 mod global_this_tables;
 mod groupby;
@@ -217,7 +220,7 @@ mod keys_walk_accessor_tests;
 mod live_slots;
 mod null_stub;
 mod side_table_roots;
-mod string_wrapper;
+pub(crate) mod string_wrapper;
 pub use live_slots::{
     js_object_live_slot_count, object_live_slot_count, perry_object_header_abi_revision,
 };
@@ -268,10 +271,10 @@ pub use native_module::host_method::{
     runtime_function_body_code_v1,
 };
 pub(crate) use native_module::install_native_module_vtable;
-pub(crate) use native_module::{class_instance_has_method, class_method_value_target};
 pub(crate) use native_module::{
-    class_method_entry_source_func_ptr, class_method_home_id, SYMBOL_BOUND_METHOD_NAME,
+    SYMBOL_BOUND_METHOD_NAME, class_method_entry_source_func_ptr, class_method_home_id,
 };
+pub(crate) use native_module::{class_instance_has_method, class_method_value_target};
 mod native_module_crypto_key_object;
 pub mod native_module_crypto_random;
 mod native_module_dispatch;
@@ -355,13 +358,13 @@ pub(crate) mod regex_read_sites;
 // names they use (the rest stay internal to `spill`).
 mod spill;
 pub(crate) use spill::{
-    learned_inline_field_count, learned_inline_fields_hot_addr, overflow_get, overflow_set,
-    reserve_object_spill, spill_reserve_claimed, spill_store_would_be_in_capacity,
-    SPILL_MAX_FIELD_INDEX,
+    SPILL_MAX_FIELD_INDEX, learned_inline_field_count, learned_inline_fields_hot_addr,
+    overflow_get, overflow_set, reserve_object_spill, spill_reserve_claimed,
+    spill_store_would_be_in_capacity,
 };
 #[cfg(test)]
 pub(crate) use spill::{
-    test_set_spill_safepoint_hook, SpillSafepointHook, TEST_LAYOUT_NOTE_SLOT_CALLS,
+    SpillSafepointHook, TEST_LAYOUT_NOTE_SLOT_CALLS, test_set_spill_safepoint_hook,
 };
 mod string_proto_thunks;
 #[cfg(feature = "temporal")]
@@ -425,8 +428,8 @@ pub use native_module::*;
 pub(crate) use native_module_dispatch::*;
 pub(crate) use native_module_stream::*;
 pub(crate) use nm_namespace_hooks::{
-    arm_nm_ee_ops, arm_nm_namespace_ops, nm_delete_member, nm_ee_ops, nm_namespace_ops, NmEeOps,
-    NmMember, NmNamespaceOps,
+    NmEeOps, NmMember, NmNamespaceOps, arm_nm_ee_ops, arm_nm_namespace_ops, nm_delete_member,
+    nm_ee_ops, nm_namespace_ops,
 };
 pub use object_literal_ops::*;
 pub use object_ops::*;
@@ -437,12 +440,13 @@ pub use property_key::*;
 pub(crate) use prototype_helpers::*;
 pub(crate) use reflect_support::*;
 pub(crate) use typed_array_define::{
-    typed_array_define_own_property, typed_array_own_index, TypedArrayDefineOutcome,
-    TypedArrayOwnIndex,
+    TypedArrayDefineOutcome, TypedArrayOwnIndex, typed_array_define_own_property,
+    typed_array_own_index,
 };
 pub use util_types::*;
 // #7947: weak-wrapper method dispatch (moved out of `weakref.rs`, which is at
 // the 2000-line gate) plus the WeakRef/FinalizationRegistry arms and thunks.
+pub(crate) use weakref_proto_thunks::install_weakref_proto_methods;
 pub use weakref_proto_thunks::{
     delegate_if_not_weak_collection, dispatch_foreign_weak_receiver, is_weak_wrapper,
     try_weak_method_dispatch, weak_class_id_from_receiver, weak_wrapper_class_id,
@@ -459,35 +463,38 @@ pub use class_meta_registry::{
     js_register_class_extends_error, js_register_class_generic_origin,
     js_register_class_has_instance, js_register_class_to_string_tag,
 };
+pub(crate) use class_registry::borrowed_method::enter_borrowed_method;
 pub(crate) use class_registry::evaluation_heritage::{
     active_class_evaluations_check_marks, active_class_evaluations_unwind_to,
 };
 #[cfg(test)]
 pub(crate) use descriptor_state::test_may_have_descriptor_entry;
 pub(crate) use descriptor_state::{
-    accessor_descriptor_keys_for_obj, class_instance_set_may_intercept, clear_accessor_descriptor,
-    clear_accessor_descriptor_bytes, clear_property_attrs, clear_property_attrs_bytes,
-    define_builtin_data_property, get_accessor_descriptor, get_accessor_descriptor_bytes,
-    get_property_attrs, get_property_attrs_bytes, install_fresh_accessor_property,
-    json_object_getter_value, mark_all_keys, object_has_descriptors,
-    object_proto_may_intercept_key, own_descriptors_skip_key, owner_has_property_descriptors,
-    owner_may_have_descriptor_entries, plain_custom_prototype_may_intercept,
-    plain_data_write_may_intercept, reflect_getter_closure_bits, set_accessor_descriptor,
-    set_accessor_descriptor_bytes, set_builtin_accessor_descriptor, set_builtin_property_attrs,
-    set_property_attrs, set_property_attrs_bytes, AccessorDescriptor, PropertyAttrs,
+    AccessorDescriptor, PropertyAttrs, accessor_descriptor_keys_for_obj,
+    class_instance_set_may_intercept, clear_accessor_descriptor, clear_accessor_descriptor_bytes,
+    clear_property_attrs, clear_property_attrs_bytes, define_builtin_data_property,
+    get_accessor_descriptor, get_accessor_descriptor_bytes, get_property_attrs,
+    get_property_attrs_bytes, install_fresh_accessor_property, json_object_getter_value,
+    mark_all_keys, object_has_descriptors, object_proto_may_intercept_key,
+    own_descriptors_skip_key, owner_has_property_descriptors, owner_may_have_descriptor_entries,
+    plain_custom_prototype_may_intercept, plain_data_write_may_intercept, reflect_getter,
+    set_accessor_descriptor, set_accessor_descriptor_bytes, set_builtin_accessor_descriptor,
+    set_builtin_property_attrs, set_property_attrs, set_property_attrs_bytes,
 };
 pub use fetch_prototypes::register_fetch_prototypes;
+pub(crate) use field_get_set::FieldLookupCaches;
 #[cfg(test)]
 pub(crate) use field_get_set::private_lexical_brand_depth;
 #[cfg(test)]
+pub(crate) use field_get_set::private_lexical_brand_push;
+#[cfg(test)]
 pub(crate) use field_get_set::private_member_access_hints_depth;
-pub(crate) use field_get_set::FieldLookupCaches;
 pub(crate) use field_get_set::{
     class_object_default_to_string, class_object_registry_serves_static,
     private_evaluation_brand_value, private_lexical_brand_check_marks, private_lexical_brand_pop,
-    private_lexical_brand_push, private_lexical_brand_push_at, private_lexical_brand_unwind_to,
+    private_lexical_brand_push_at, private_lexical_brand_push_for, private_lexical_brand_unwind_to,
     private_member_access_hints_check_marks, private_member_access_hints_unwind_to,
-    scan_private_lexical_brand_roots_mut,
+    scan_private_lexical_brand_roots_mut, static_lexical_brand_push,
 };
 pub use global_fetch::register_blob_prototype;
 #[cfg(test)]
@@ -497,12 +504,13 @@ pub(crate) use this_binding::static_private_owner_depth;
 #[cfg(test)]
 pub(crate) use this_binding::static_private_owner_push_at;
 pub(crate) use this_binding::{
-    derived_super_binding_check_marks, derived_super_binding_len, derived_super_binding_truncate,
-    derived_super_binding_unwind_to, new_target_restore_after_throw, own_new_target,
-    scan_dispatch_binding_roots_mut, set_construct_callee, static_private_owner_check_marks,
-    static_private_owner_current, static_private_owner_pop, static_private_owner_push,
+    SuperNewTargetScope, derived_super_binding_check_marks, derived_super_binding_len,
+    derived_super_binding_truncate, derived_super_binding_unwind_to,
+    new_target_restore_after_throw, own_new_target, scan_dispatch_binding_roots_mut,
+    set_construct_callee, static_private_owner_check_marks, static_private_owner_current,
+    static_private_owner_for, static_private_owner_pop, static_private_owner_push,
     static_private_owner_unwind_to, static_this_arm, static_this_arm_if_unarmed,
-    static_this_disarm, take_construct_callee, SuperNewTargetScope,
+    static_this_disarm, take_construct_callee,
 };
 pub use this_binding::{
     js_new_target_enter, js_new_target_get, js_new_target_leave, js_new_target_own,
@@ -1137,10 +1145,7 @@ pub const TRANSITION_HASH_MUL_SHAPE: u64 = 0x9E3779B97F4A7C15;
 pub const TRANSITION_HASH_MUL_KEY: u64 = 0xC6BC279692B5C323;
 pub const TRANSITION_ENTRY_SIZE: usize = 32;
 
-/// #9287 probe plumbing: the emitted hit path bumps this when compiled with
-/// `PERRY_TRANSITION_IC_PROBE=1`. A broken inline hit falls through to the
-/// miss handler and is CORRECT, only slow -- invisible to any output diff --
-/// so the fails-on-baseline proof asserts this COUNT, not program output.
+/// Exported for native callers that report transition hits via `js_transition_ic_probe_report`.
 #[unsafe(no_mangle)]
 pub static PERRY_TRANSITION_IC_HITS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);

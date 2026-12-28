@@ -9,6 +9,20 @@ export type f64 = number
 export type u64 = bigint
 export type i64 = bigint
 
+// For the types only: `u8` and `u32` are functions with the same parameters and
+// result, and without a difference `alloc(u32, n)` would be typed as the first
+// overload, a `Uint8Array`. Nothing of this exists when the program runs.
+export declare namespace u8 { const array: Uint8Array | undefined }
+export declare namespace u16 { const array: Uint16Array | undefined }
+export declare namespace u32 { const array: Uint32Array | undefined }
+export declare namespace u64 { const array: BigUint64Array | undefined }
+export declare namespace i8 { const array: Int8Array | undefined }
+export declare namespace i16 { const array: Int16Array | undefined }
+export declare namespace i32 { const array: Int32Array | undefined }
+export declare namespace i64 { const array: BigInt64Array | undefined }
+export declare namespace f32 { const array: Float32Array | undefined }
+export declare namespace f64 { const array: Float64Array | undefined }
+
 function small(name: string, value: number | bigint, min: number, max: number): number {
   if (typeof value !== "number" && typeof value !== "bigint") {
     throw new TypeError(`${name} needs a number or a bigint`)

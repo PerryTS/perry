@@ -510,6 +510,7 @@ fn lift_sequence_with_yield(expr: &mut Expr, next_id: &mut LocalId, hoisted: &mu
         *expr = Expr::Undefined;
         return;
     };
+    items.retain(|item| !crate::suspension_order::is_check_of_object(item));
     let mut stmts: Vec<Stmt> = Vec::with_capacity(items.len() + 1);
     for item in items {
         stmts.push(Stmt::Expr(item));

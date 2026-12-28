@@ -13,6 +13,8 @@ mod accessors;
 mod copy;
 mod define;
 mod forin_copy;
+pub(crate) mod idx_self;
+mod index_copy;
 mod lookup;
 pub(crate) mod map_vals;
 mod native_born;
@@ -23,6 +25,7 @@ mod proto_setter;
 mod range_inputs;
 mod record_entry;
 mod rest_spread;
+pub(crate) use index_copy::{ConcatItem, IndexCopySrc, sabotage as index_copy_sabotage};
 pub(crate) use rest_spread::RestSpreadSrc;
 /// Negative control `restspread-any` (`Model::rest_spread_sabotage`).
 pub(crate) fn rest_spread_any_off(m: &Model) -> bool {
@@ -48,6 +51,7 @@ mod builtin_fields;
 mod chain;
 pub(crate) mod proxy;
 
+mod load_relay;
 #[path = "solve/store.rs"]
 mod store;
 mod store_relay;
@@ -62,26 +66,12 @@ pub(crate) mod json_rt;
 mod shaped_keys;
 pub(crate) mod strs;
 pub(crate) mod strs_span;
-mod virt;
+mod strs_text;
 
-// Property-key ranges come from value deltas, not source annotations. Keep
-// computed reads and calls on the same partition of ToPropertyKey's inputs.
-/// An escaped value that code no contract describes holds (it may write
-/// any key of it, `Model::is_escaped_writer`) and that is no parameter or
-/// argument marker: beside ⊤ it is that ⊤, since every rule does to ⊤ at
-/// least what it does to the value. A value handed only by contract is not:
-/// a program store through ⊤ beside it must still write it. The one predicate of the arrival rule
-/// (`add_tokens_s`, with the markers that read as ⊤, DECISIONS 42), of ⊤'s
-/// arrival at a node that lists the value, and of a ⊤ node's pop.
-pub(crate) fn escaped_beside_top<V>(
-    esc_bits: &[u64],
-    param_marker: &crate::pts::FxHashMap<Tok, V>,
-    arg_bits: &[u64],
-    t: Tok,
-) -> bool {
-    t != TOP
-        && marker_top_bit(esc_bits, t)
-        && !(param_marker.contains_key(&t) || marker_top_bit(arg_bits, t))
+// Beside TOP a writable escaped value adds nothing. A value held only by contract
+// still needs to receive stores through TOP.
+pub(crate) fn escaped_beside_top(esc_bits: &[u64], t: Tok) -> bool {
+    t != TOP && token_bit(esc_bits, t)
 }
 
 fn index_needs_general_key(toks: Tokens<'_>, prim: u16) -> bool {
@@ -115,7 +105,6 @@ mod guard_once;
 mod implicit;
 pub(crate) use implicit::implsrc_on;
 mod lines;
-mod markers;
 mod profile;
 
 impl Model {
@@ -214,15 +203,23 @@ impl Model {
             })
     }
 
+    /// The caller asked the analysis to stop (`FactsConfig::stop`). The flag
+    /// stays set, so a loop may leave early on it: what it left undone is
+    /// never read (`compute_act`, `activation_pass` claim nothing then).
+    #[inline]
+    pub(crate) fn stopped(&self) -> bool {
+        self.stop
+            .is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
     pub(crate) fn work_exceeded(&self) -> bool {
-        (self.max_work != 0 && self.phase_work() > self.max_work)
+        self.stopped()
+            || (self.max_work != 0 && self.phase_work() > self.max_work)
             || (self.max_nodes != 0 && self.nodes.len() > self.max_nodes)
             || (self.max_pts != 0 && self.pts_entries > self.max_pts)
     }
 
-    /// Which of the precise solve's bounds `work_exceeded` found passed,
-    /// with each count against its bound, for the line the driver prints
-    /// when it switches to the finite fallback.
+    /// Limits reached and their counts for the compiler diagnostic.
     pub(crate) fn bound_reason(&self) -> String {
         let mut r = Vec::new();
         if self.max_work != 0 && self.phase_work() > self.max_work {
@@ -262,6 +259,15 @@ impl Model {
         } else {
             "PERRY_FACTS_MAX_WORK"
         };
+        if self.stopped() {
+            return format!(
+                "wpfacts {pass} stopped by its caller: work {} nodes {} pts {} ({:.0} ms)",
+                self.work_total(),
+                self.nodes.len(),
+                self.pts_entries,
+                t0.elapsed().as_secs_f64() * 1000.0
+            );
+        }
         let mut knobs = Vec::new();
         if self.max_work != 0 && self.phase_work() > self.max_work {
             knobs.push(work_knob);
@@ -279,8 +285,7 @@ impl Model {
         )
     }
 
-    /// Stop the graph at an explicit limit; the compile fails
-    /// (`Model::bound_error`).
+    /// Stop the graph at an explicit limit so no partial facts escape.
     pub(crate) fn past_work_bound(&mut self) -> bool {
         let over = self.work_exceeded();
         if over {
@@ -350,32 +355,9 @@ impl Model {
         }
         let mut later: Vec<Tok> = Vec::new();
         let mut ledger_gone: Vec<Tok> = Vec::new();
-        // A marker crossing into the node arrives as a member of the node's
-        // own marker (MRK, `Model::crosses`; DECISIONS 44 for parameters):
-        // the node no longer holds every value of its sources.
-        let crossed: Option<Vec<Tok>> =
-            match !self.param_marker.is_empty() && toks.iter().any(|&t| self.crosses(n, t)) {
-                true => {
-                    let r = self.arg_marker(n);
-                    let mut v = Vec::with_capacity(toks.len());
-                    for &t in toks {
-                        if self.crosses(n, t) {
-                            self.link_marker(t, r);
-                            v.push(r);
-                        } else {
-                            v.push(t);
-                        }
-                    }
-                    self.nodes[n as usize].set_dropped(true);
-                    self.left_out = true;
-                    Some(v)
-                }
-                false => None,
-            };
         let boundary = self.nodes[n as usize].succ.len() as u32;
         // Delta tokens are distinct; a slice may repeat one.
-        let distinct =
-            crossed.is_none() && matches!(toks, Tokens::Pending(_) | Tokens::Delivery(..));
+        let distinct = matches!(toks, Tokens::Pending(_) | Tokens::Delivery(..));
         let mut fresh = std::mem::take(&mut self.fresh);
         let mut seen = std::mem::take(&mut self.fresh_seen);
         fresh.clear();
@@ -396,18 +378,9 @@ impl Model {
         let node = &mut self.nodes[n as usize];
         let mut changed = false;
         let mut top_new = false;
-        let toks = match &crossed {
-            Some(v) => Tokens::Slice(v),
-            None => toks,
-        };
         for &t in toks {
-            // A marker that reads as ⊤ (DECISIONS 42) is decided after the
-            // other tokens, once it is known whether ⊤ arrived with them. So
-            // is an escaped value (`Model::top_beside`): unknown code holds
-            // it, so beside ⊤ it is that ⊤.
-            if marker_top_bit(&self.marker_top, t)
-                || escaped_beside_top(&self.esc_writer_bits, &self.param_marker, &self.arg_bits, t)
-            {
+            // Defer escaped writers until we know whether TOP arrived with them.
+            if escaped_beside_top(&self.esc_writer_bits, t) {
                 later.push(t);
                 continue;
             }
@@ -419,9 +392,6 @@ impl Model {
                 top_new |= t == TOP;
             }
         }
-        // Beside ⊤ it is that ⊤: every rule does to ⊤ at least what it does
-        // to the marker, and the readers after the solve read it as ⊤. Left
-        // out, it never floods the unit. Without ⊤ it is delivered as before.
         if !later.is_empty() {
             if top_new || node.pts.contains_tok(TOP) {
                 node.set_dropped(true);
@@ -458,26 +428,17 @@ impl Model {
                     .pts
                     .to_sorted()
                     .into_iter()
-                    .filter(|&t| {
-                        escaped_beside_top(
-                            &self.esc_writer_bits,
-                            &self.param_marker,
-                            &self.arg_bits,
-                            t,
-                        )
-                    })
+                    .filter(|&t| escaped_beside_top(&self.esc_writer_bits, t))
                     .collect();
                 self.ledger_again_beside_top(n, &gone);
             }
             let node = &mut self.nodes[n as usize];
-            let (esc, pm, ab) = (&self.esc_writer_bits, &self.param_marker, &self.arg_bits);
+            let esc = &self.esc_writer_bits;
             let old = std::mem::take(&mut node.pts);
             let before = old.len();
-            node.pts = self
-                .sets
-                .retain(old, |t| !escaped_beside_top(esc, pm, ab, t));
+            node.pts = self.sets.retain(old, |t| !escaped_beside_top(esc, t));
             self.pending
-                .retain(&mut node.delta, |t| !escaped_beside_top(esc, pm, ab, t));
+                .retain(&mut node.delta, |t| !escaped_beside_top(esc, t));
             if node.pts.len() != before {
                 node.set_dropped(true);
                 self.charge_work(before as u64);
@@ -613,8 +574,6 @@ impl Model {
                 | Cons::BirthField { .. }
                 | Cons::ThisTo { .. }
                 | Cons::CallArgs { .. }
-                | Cons::RetInto { .. }
-                | Cons::ArgInto { .. }
                 | Cons::ThisInst { .. }
                 | Cons::NativeThis { .. }
                 | Cons::HolderStep { .. }
@@ -623,10 +582,7 @@ impl Model {
         )
     }
 
-    /// The throw region of function `f`'s body (DESIGN SEEDE section 8),
-    /// made on first use. Per unit any function may be called by another
-    /// unit's code, whose `catch` reads the shared cell: its region feeds
-    /// `thrown` (the cell the unit boundary publishes).
+    /// A function gets its own throw region on first use.
     pub fn raise_of(&mut self, f: FnIdx) -> NodeId {
         let r = self.funcs[f as usize].raise;
         if r != u32::MAX {
@@ -634,10 +590,6 @@ impl Model {
         }
         let r = self.node_l("RAISE");
         self.funcs[f as usize].raise = r;
-        if self.unit_mode {
-            let t = self.thrown;
-            self.edge(r, t);
-        }
         r
     }
 
@@ -761,14 +713,7 @@ impl Model {
         for (reason, retained) in sinks {
             let root = l.enter_sink(n);
             for &t in toks {
-                if retained != Some(t)
-                    && escaped_beside_top(
-                        &self.esc_writer_bits,
-                        &self.param_marker,
-                        &self.arg_bits,
-                        t,
-                    )
-                {
+                if retained != Some(t) && escaped_beside_top(&self.esc_writer_bits, t) {
                     l.again(t, reason, std::panic::Location::caller());
                 }
             }
@@ -1187,9 +1132,6 @@ impl Model {
                 if let Some(region) = self.gen_region.filter(|_| Self::may_run_code(&c)) {
                     self.cons(n, Cons::Raise { region });
                 }
-                if !self.cell_watch.is_empty() && self.cell_watch.remove(&n) {
-                    self.cell_woken.push(n);
-                }
                 return;
             }
         }
@@ -1233,8 +1175,6 @@ impl Model {
                     | Cons::Meta { .. }
                     | Cons::ThisTo { .. }
                     | Cons::CallArgs { .. }
-                    | Cons::RetInto { .. }
-                    | Cons::ArgInto { .. }
                     | Cons::ThisInst { .. }
                     | Cons::NativeThis { .. }
                     | Cons::BuiltinCallee
@@ -1255,12 +1195,12 @@ impl Model {
             if matches!(op, RangeOp::SClip(_)) {
                 if !d.cruled() {
                     d.set_cruled(true);
-                    d.crange = Iv::EMPTY;
+                    d.crange = Iv::EMPTY.into();
                     d.csteps = 0;
                 }
             } else if !d.ruled() {
                 d.set_ruled(true);
-                d.range = Iv::EMPTY;
+                d.set_range(Iv::EMPTY);
                 d.rsteps = 0;
             }
         }
@@ -1276,7 +1216,7 @@ impl Model {
         let ci = self.nodes[n as usize].cons.len() as u32 - 1;
         if let Some(s) = self.stop_top.as_mut() {
             let p = s.cur_pos();
-            s.cons_pos.insert((n, ci), p);
+            s.origins.set_rule_pos(n, ci, p);
             if p == crate::topstop::NOPOS {
                 let at = std::panic::Location::caller();
                 s.cons_at.insert((n, ci), at);
@@ -1293,9 +1233,6 @@ impl Model {
             if !seen {
                 self.cons(n, Cons::Raise { region });
             }
-        }
-        if !self.cell_watch.is_empty() && self.cell_watch.remove(&n) {
-            self.cell_woken.push(n);
         }
         if self.aborted {
             return;
@@ -1353,7 +1290,13 @@ impl Model {
         let mut toks = self.bufs.pop().unwrap_or_default();
         toks.clear();
         match seen {
-            None => self.nodes[n as usize].pts.sorted_into(&mut toks),
+            // Rule KEY-REPLAY: a computed read's key rule on a key node
+            // whose whole set was looked at takes the kept answer.
+            None => {
+                if !self.key_replay_memo(n, &c, &mut toks) {
+                    self.nodes[n as usize].pts.sorted_into(&mut toks);
+                }
+            }
             Some(Some(guard::Admit::Tok(t))) => toks.push(t),
             Some(Some(guard::Admit::Prim) | None) => {}
         }
@@ -1446,6 +1389,29 @@ impl Model {
                 && self.birth_protos.get(&t).is_some_and(|v| v.contains(&p)))
     }
 
+    /// Is the [[Prototype]] of builtin object `t` the one it was born with?
+    /// Every value of its prototype node is a [`Model::collapsed_end`] of
+    /// `t`. A builtin constructor gives its object the `prototype` of the
+    /// new target (OrdinaryCreateFromConstructor, ECMA-262 10.1.13), so an
+    /// object no operation relinks (`super_relink`) may still inherit from
+    /// another object. A prototype node nothing asked for has no value but
+    /// the birth one; `%Object.prototype%` given as a prototype adds ⊤
+    /// (`Cons::ProtoGiven`), which is no birth prototype. The answer goes
+    /// from true to false only, as the node grows.
+    pub(crate) fn birth_proto_kept(&self, t: Tok) -> bool {
+        self.birth_proto_sabotage
+            || self.proto_node.get(&t).is_none_or(|&n| {
+                let nd = &self.nodes[n as usize];
+                !nd.dropped()
+                    && nd.prim == 0
+                    && nd
+                        .pts
+                        .to_sorted()
+                        .into_iter()
+                        .all(|p| self.collapsed_end(t, p))
+            })
+    }
+
     pub fn proto_node(&mut self, t: Tok) -> NodeId {
         #[cfg(test)]
         if self.packet_scope.is_some() && self.packet_protocol_depth == 0 {
@@ -1500,19 +1466,9 @@ impl Model {
                 // ends the chain), never an `Object.prototype` seed.
                 // `PERRY_FACTS_CREATE_EXACT=0`: off (seeded as below).
                 TmplKind::ObjCreate { .. }
-                    if !self.virt_protos.contains_key(&t)
-                        && crate::builtins::object_statics::create_exact_rule() => {}
-                // Object.create / literal prototypes are added by gen. A
-                // receiver token or marker has its classes' (DECISIONS 59).
-                _ => match self.virt_protos.get(&t).cloned() {
-                    Some(ps) => {
-                        for p in ps {
-                            let pt = self.tok(TokKind::Proto(self.constructor_origin(p)));
-                            self.add_tok(n, pt);
-                        }
-                    }
-                    None => self.seed_chain(n, t, objproto),
-                },
+                    if crate::builtins::object_statics::create_exact_rule() => {}
+                // Generation attaches Object.create and literal prototypes.
+                _ => self.seed_chain(n, t, objproto),
             },
             TokKind::Proto(tm) => match (
                 self.tmpls[tm as usize].parent,
@@ -1621,7 +1577,7 @@ impl Model {
                         // binding, which holds what key `EventEmitter` of the
                         // module object reads (the named ESM export value,
                         // `js_native_module_named_esm_export_value`).
-                        Some((module, name)) if !self.unit_mode => {
+                        Some((module, name)) => {
                             let holder = perry_hir::native_parent_holder(&module);
                             match crate::builtins::node_module_ns(holder) {
                                 Some(ns) => {
@@ -1648,10 +1604,6 @@ impl Model {
             _ => {}
         }
         n
-    }
-
-    fn fns_of(&self, n: NodeId) -> Vec<Tok> {
-        self.nodes[n as usize].pts.to_sorted()
     }
 
     // ---------------------------------------------------------------- rules
@@ -1901,8 +1853,7 @@ impl Model {
             }
             if let Some(identity) = realm {
                 self.parent_unsettled.insert(tm);
-                if self.unit_mode || crate::builtins::declared_super_construct(&identity).is_none()
-                {
+                if crate::builtins::declared_super_construct(&identity).is_none() {
                     let inst = self.tok(TokKind::Obj(tm, NO_CTX));
                     let r = self.reason(&format!(
                         "E21 realm parent constructor {identity} declares no construct effects"

@@ -17,7 +17,7 @@
 //! separate "cast" test here for that reason; the two forms are provably one
 //! code path once the AST reaches `Expr::New`.
 
-use crate::{compile_module, CompileOptions, ImportedClass};
+use crate::{CompileOptions, ImportedClass, compile_module};
 use perry_hir::{Expr, Module, Stmt};
 
 fn new_headers_call() -> Module {
@@ -144,6 +144,7 @@ fn imported_class_of_the_same_name_already_shadowed_the_builtin() {
         getter_return_types: Vec::new(),
         setter_names: Vec::new(),
         parent_name: None,
+        parent_is_global: false,
         field_names: Vec::new(),
         unlisted_fields: Vec::new(),
         field_types: Vec::new(),

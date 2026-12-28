@@ -1,9 +1,9 @@
-use super::{typeid, CallHooks, FuncInOut, HostFuncEntity, StoreInner};
+use super::{CallHooks, FuncInOut, HostFuncEntity, StoreInner, typeid};
 use crate::{
-    core::{hint, UntypedVal},
+    CallHook, Error, Instance, Memory, Store, Table,
+    core::{UntypedVal, hint},
     errors::{MemoryError, TableError},
     store::error::{InternalStoreError, StoreError},
-    CallHook, Error, Instance, Memory, Store, Table,
 };
 use core::{
     fmt::{self, Debug},

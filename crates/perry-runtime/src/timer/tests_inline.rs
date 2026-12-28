@@ -132,7 +132,7 @@ pub(crate) fn test_clear_timer_scanner_roots(promise_before: usize, promise_afte
 
 #[test]
 fn nested_turn_dispatches_a_due_sibling_once_and_restores_the_guard() {
-    use crate::closure::{js_closure_alloc, ClosureHeader, JsThis};
+    use crate::closure::{ClosureHeader, JsThis, js_closure_alloc};
 
     extern "C" fn sibling(_closure: *const ClosureHeader, _this: JsThis) -> f64 {
         assert!(in_timer_callback_dispatch());

@@ -1,18 +1,18 @@
 use anyhow::Result;
 
-use perry_hir::{types::Type, Expr};
+use perry_hir::{Expr, types::Type};
 
-use crate::nanbox::{double_literal, POINTER_MASK_I64, TAG_UNDEFINED_I64};
+use crate::nanbox::{POINTER_MASK_I64, TAG_UNDEFINED_I64, double_literal};
 use crate::native_value::{
-    field_expected_rep, llvm_type_for_native_rep, materialize_js_value, BufferAccessMode,
-    LoweredValue, MaterializationReason, NativeRep, NativeValueState, PodLayoutField,
-    PodLayoutManifest, PodLocal, SemanticKind,
+    BufferAccessMode, LoweredValue, MaterializationReason, NativeRep, NativeValueState,
+    PodLayoutField, PodLayoutManifest, PodLocal, SemanticKind, field_expected_rep,
+    llvm_type_for_native_rep, materialize_js_value,
 };
 use crate::type_analysis::expr_may_return_boxed_value_from_raw_f64_fallback;
-use crate::types::{DOUBLE, F32, I16, I32, I64, I8};
+use crate::types::{DOUBLE, F32, I8, I16, I32, I64};
 
 use super::{
-    emit_root_nanbox_store_on_block, lower_expr, lower_expr_native, nanbox_pointer_inline, FnCtx,
+    FnCtx, emit_root_nanbox_store_on_block, lower_expr, lower_expr_native, nanbox_pointer_inline,
 };
 
 pub(crate) fn copy_pod_local(

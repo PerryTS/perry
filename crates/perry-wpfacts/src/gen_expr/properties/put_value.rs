@@ -1,7 +1,7 @@
 //! PutValue of a computed reference (`o[k] = v` with a receiver).
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen, ReadSite};
+use crate::model::*;
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {
@@ -70,6 +70,8 @@ impl<'a> Gen<'a> {
                     }
                 }
                 let owner = self.phase_owner(fx, e, target);
+                // Rule R-IDX-SELF: `a[i] = f(a[i])`.
+                let idx_self = self.idx_self_form(fx, target, receiver, key, value, v);
                 if let Some(kp) = self.for_in_key_of(fx.module, key) {
                     // A for-in run's key decides the stored key (FVA 4.3b).
                     let mut subj = self.enum_key_subject(fx, key);
@@ -119,7 +121,7 @@ impl<'a> Gen<'a> {
                                 site,
                                 subj,
                                 region: self.region(),
-                                copy,
+                                copy: copy.into(),
                             },
                         );
                     }
@@ -155,8 +157,10 @@ impl<'a> Gen<'a> {
                     for (o, what) in [(t, "putvalue"), (rv, "putvalue-receiver")] {
                         let site = self.store_site(fx.module, fx.f, what.into(), owner, false);
                         self.mark_fn_phase(fx, e, target, site);
-                        self.mark_rooted(e, site);
                         self.m.stores[site as usize].key_value = Some(k);
+                        if idx_self {
+                            self.m.idx_self.sites.insert(site);
+                        }
                         self.in_bounds_site(fx, e, o, key, site);
                         match key {
                             Key::Named(_) => self.m.cons(

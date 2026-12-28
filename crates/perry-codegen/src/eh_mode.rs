@@ -6,7 +6,7 @@
 //! windows-msvc) — see `stmt/try_stmt.rs` for the lowering and
 //! `perry-runtime/src/eh.rs` for the throw side.
 
-use std::collections::HashMap;
+use crate::function::ir_line::{Body, Name, Op};
 
 /// Rewrite `phi` predecessor labels after inline invoke splits (#7302).
 ///
@@ -21,53 +21,52 @@ use std::collections::HashMap;
 /// always lives in its last segment (inline labels are emitted only directly
 /// after an invoke, never after a terminator), so the tail segment is the
 /// one true CFG predecessor for every edge the original block owned.
-pub(crate) fn rewrite_phi_predecessors(ir: &str) -> String {
-    let mut tail: HashMap<&str, &str> = HashMap::new();
-    let mut cur: Option<&str> = None;
-    for line in ir.lines() {
-        if let Some(lbl) = flush_left_label(line) {
-            if lbl.starts_with("eh.cont") {
-                if let Some(c) = cur {
-                    tail.insert(c, lbl);
-                }
-            } else {
-                cur = Some(lbl);
-            }
+pub(crate) fn rewrite_phi_predecessors(body: &mut Body) {
+    let mut tail: Vec<Option<Name>> = vec![None; body.name_count()];
+    let mut cur: Option<Name> = None;
+    let mut split = false;
+    for line in body.lines() {
+        let Op::Label { name, bare: true } = line.op else {
+            continue;
+        };
+        if !body.name(name).starts_with("eh.cont") {
+            cur = Some(name);
+        } else if let Some(cur) = cur {
+            tail[cur.index()] = Some(name);
+            split = true;
         }
     }
-    tail.retain(|k, v| k != v);
-    if tail.is_empty() {
-        return ir.to_string();
+    if !split {
+        return;
     }
-    let mut out = String::with_capacity(ir.len() + 64);
-    for line in ir.lines() {
-        if line.contains(" = phi ") {
-            let mut s = line.to_string();
-            for (orig, t) in &tail {
-                let from = format!(", %{} ]", orig);
-                if s.contains(&from) {
-                    s = s.replace(&from, &format!(", %{} ]", t));
-                }
-            }
-            out.push_str(&s);
-        } else {
-            out.push_str(line);
+    body.rewrite(|out, _, line| {
+        if line.op != Op::Phi {
+            return out.keep(line);
         }
-        out.push('\n');
-    }
-    out
-}
-
-/// `name:` at column 0 with nothing after the colon — the shape of both
-/// block headers and inline continuation labels in Perry's writer.
-fn flush_left_label(line: &str) -> Option<&str> {
-    let rest = line.strip_suffix(':')?;
-    if rest.is_empty() {
-        return None;
-    }
-    rest.chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '$' | '-'))
-        .then_some(rest)
+        let body = out.body();
+        let text = body.text(&line);
+        let mut moved = String::new();
+        let mut copied = 0usize;
+        for mention in body.mentions(&line) {
+            let Some(to) = tail[mention.name.index()] else {
+                continue;
+            };
+            // The label of an incoming edge: `[ value, %label ]`.
+            let at = mention.at as usize;
+            let end = at + 1 + body.name(mention.name).len();
+            if text[..at].ends_with(", ") && text[end..].starts_with(" ]") {
+                moved.push_str(&text[copied..=at]);
+                moved.push_str(body.name(to));
+                copied = end;
+            }
+        }
+        if copied == 0 {
+            return out.keep(line);
+        }
+        moved.push_str(&text[copied..]);
+        moved.push('\n');
+        out.push(&moved);
+    });
 }
 
 /// May a call to `name` be emitted as a plain `call` inside a protected
@@ -98,6 +97,12 @@ pub(crate) fn nothrow_callee(effects: &crate::gc_call_effects::GcEffects, name: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rewrite_phi_predecessors(ir: &str) -> String {
+        let mut body = Body::parse(ir.to_string());
+        super::rewrite_phi_predecessors(&mut body);
+        body.into_text()
+    }
 
     #[test]
     fn cold_property_miss_is_still_throwing() {

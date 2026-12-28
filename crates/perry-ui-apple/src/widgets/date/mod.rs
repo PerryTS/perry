@@ -10,7 +10,7 @@ use objc2::{class, msg_send};
 use objc2_foundation::NSString;
 use perry_ui::js;
 
-use super::{get_widget, register_widget, NativeView};
+use super::{NativeView, get_widget, register_widget};
 use crate::callbacks::action;
 use perry_ui::callback::Callback;
 

@@ -94,7 +94,7 @@ pub unsafe extern "C-unwind" fn js_method_call_slow_text(
         // Diagnostics: explain a probe decline (not a value the site chose
         // not to call itself).
         if super::layout_probe::diag_enabled()
-            && key_bits & crate::value::TAG_MASK == crate::value::STRING_TAG
+            && crate::value::is_heap_string_bits(key_bits)
             && super::layout_probe::perry_probe_get_value(
                 super::shapes::ordinary_dir_addr(),
                 recv.to_bits(),
@@ -202,7 +202,22 @@ pub unsafe extern "C-unwind" fn js_method_lookup(
 /// `id` is a dispatch id or a NaN-boxed key.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_method_prepare(recv: f64, id: i64) -> f64 {
-    prepare(recv, id)
+    builtin_before_arguments(prepare(recv, id), recv, id)
+}
+
+/// A lookup's answer for a site whose by-name call half looks the method up
+/// again after the arguments: the builtin of a typed array on its declared
+/// chain is handed over as the function it is, so that an argument that
+/// replaces the method does not change which function runs.
+///
+/// # Safety
+/// `answer` is what [`prepare`] just answered for `recv` and `method_id`.
+#[inline]
+pub(super) unsafe fn builtin_before_arguments(answer: f64, recv: f64, method_id: i64) -> f64 {
+    if answer.to_bits() != METHOD_SITE_BY_NAME_DIRECT {
+        return answer;
+    }
+    super::typed_array_chain::written::declared_builtin_value(recv, method_id).unwrap_or(answer)
 }
 
 /// [`js_method_lookup`] past the probe: the method value to call after the
@@ -216,7 +231,10 @@ pub unsafe extern "C-unwind" fn js_method_prepare(recv: f64, id: i64) -> f64 {
 ///   the value itself is returned;
 /// * a native cell (a collection, an array, a buffer) has its methods
 ///   answered by name; the one read the dispatcher performs that can run
-///   code is the receiver's OWN accessor, which is answered here;
+///   code is the receiver's OWN accessor, which is answered here. A typed
+///   array or Buffer whose prototype chain is written, or which holds the name
+///   itself, has its one [[Get]] here
+///   (`typed_array_chain::written::lookup_before_arguments`);
 /// * a primitive's chain is its wrapper prototype and `Object.prototype`:
 ///   their shapes say whether either holds the key as an accessor.
 #[inline(never)]
@@ -288,8 +306,13 @@ unsafe fn prepare(recv: f64, method_id: i64) -> f64 {
             } else {
                 own_getter_value(addr, recv, name)
             };
+            use super::typed_array_chain::written::{Lookup, lookup_before_arguments};
             match own {
                 Some(value) => value,
+                None if let Some(lookup) = lookup_before_arguments(recv, name) => match lookup {
+                    Lookup::Method(method) => method,
+                    Lookup::Declared => direct,
+                },
                 None if cell_chain_has_accessor(recv, kind, name) => spec_get(recv, name),
                 None => direct,
             }
@@ -367,7 +390,7 @@ unsafe fn prepare_value_key(recv: f64, key: f64) -> f64 {
     let object = proxy
         || bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
         || bits & crate::value::TAG_MASK == crate::value::HANDLE_TAG;
-    if !object {
+    if !object || crate::symbol::js_is_symbol(recv) != 0 {
         return direct;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -534,7 +557,15 @@ pub(crate) unsafe fn member_value_is_callable(value: f64) -> bool {
     }
     bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG
         || super::value_is_callable(value)
-        || crate::proxy_hooks::proxy_wraps_callable(value)
+        || callable_without_function_header(value)
+}
+
+unsafe fn callable_without_function_header(value: f64) -> bool {
+    #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+    if crate::web_ffi::members::is_function(value) {
+        return true;
+    }
+    crate::proxy_hooks::proxy_wraps_callable(value)
         || super::is_function_prototype_object_value(value)
         || super::is_class_object_value(value)
 }
@@ -593,7 +624,14 @@ pub unsafe extern "C-unwind" fn js_method_call_split_text(
     callee_text: *const std::ffi::c_char,
 ) -> f64 {
     match value.to_bits() {
-        METHOD_SITE_BY_NAME | METHOD_SITE_BY_NAME_DIRECT => {
+        by_name @ (METHOD_SITE_BY_NAME | METHOD_SITE_BY_NAME_DIRECT) => {
+            if by_name == METHOD_SITE_BY_NAME_DIRECT {
+                if let Some(result) = super::typed_array_chain::written::looked_up_builtin_call(
+                    recv, method_id, args_ptr, argc,
+                ) {
+                    return result;
+                }
+            }
             crate::typed_feedback::guards::native_call_method_at_site_by_id(
                 site_id,
                 recv,
@@ -652,17 +690,14 @@ pub(crate) unsafe fn throw_unless_object_callable(
     if value.to_bits() & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
         && !super::value_is_callable(value)
     {
-        throw_unless_proxy_or_class_callable(value, callee_text);
+        throw_unless_other_callable(value, callee_text);
     }
 }
 
 #[cold]
 #[inline(never)]
-unsafe fn throw_unless_proxy_or_class_callable(value: f64, callee_text: *const std::ffi::c_char) {
-    if !crate::proxy_hooks::proxy_wraps_callable(value)
-        && !super::is_function_prototype_object_value(value)
-        && !super::is_class_object_value(value)
-    {
+unsafe fn throw_unless_other_callable(value: f64, callee_text: *const std::ffi::c_char) {
+    if !callable_without_function_header(value) {
         crate::closure::throw_not_callable_named(callee_text);
     }
 }
@@ -953,7 +988,7 @@ pub unsafe extern "C-unwind" fn js_method_call_value(
     }
     let fptr = (fb & crate::value::POINTER_MASK) as usize;
     let rebinds = fb & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
-        && crate::closure::is_closure_ptr(fptr)
+        && crate::closure::is_closure_bits(fb)
         && crate::closure::closure_reads_this_from_capture(
             fptr as *const crate::closure::ClosureHeader,
         );
@@ -1192,8 +1227,7 @@ unsafe fn spec_get(recv: f64, name: &[u8]) -> f64 {
 /// ECMA-262 10.1.8.1 step 2), and when a getter or a trap on the chain
 /// produced it: the inherited reads below would run that code a second time.
 /// `false` for any other receiver: the generic get reads the whole chain of a
-/// Number, String, Boolean or BigInt, which those reads decline, and nothing of
-/// a Symbol's, which only they walk. Either way the chain is read once.
+/// primitive, which those reads decline, so the chain is read once.
 unsafe fn undefined_was_read(recv: f64, name: &[u8], key: f64) -> bool {
     if recv.to_bits() & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
         return false;
@@ -1232,8 +1266,8 @@ unsafe fn weak_receiver_inherited_get(
     prototype_get(recv, key)
 }
 
-/// The generic field get answers a Symbol, a Promise and a native handle (a
-/// `Response`, a `FormData`) with their family's own members only: what
+/// The generic field get answers a Promise and a native handle (a `Response`, a
+/// `FormData`) with their family's own members only: what
 /// `%Object.prototype%` gives them (`toLocaleString`, `hasOwnProperty`) reads
 /// as absent. `None` for any other receiver.
 unsafe fn native_receiver_inherited_get(
@@ -1241,10 +1275,7 @@ unsafe fn native_receiver_inherited_get(
     key: *const crate::string::StringHeader,
 ) -> Option<f64> {
     let value = crate::value::JSValue::from_bits(recv.to_bits());
-    if !value.is_handle()
-        && crate::symbol::js_is_symbol(recv) == 0
-        && crate::promise::js_value_is_promise(recv) == 0
-    {
+    if !value.is_handle() && crate::promise::js_value_is_promise(recv) == 0 {
         return None;
     }
     prototype_get(recv, key)

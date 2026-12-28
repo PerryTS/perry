@@ -61,17 +61,11 @@ console.log(s);
 }
 
 #[test]
-fn a_numeric_sum_with_a_described_parameter_keeps_its_number_rep() {
-    use crate::model::{prim, Cons};
-    // The other operand holds only a marker beside its values (an argument
-    // marker with no members yet): it is no value, so a Number on this side
-    // adds no String to the sum.
+fn a_numeric_sum_with_an_empty_operand_keeps_its_number_rep() {
+    use crate::model::{Cons, prim};
     let mut m = copy_solver_model();
     let (a, b) = (m.node_l("a"), m.node_l("b"));
     let (str_n, num_n) = (m.node_l("str"), m.node_l("num"));
-    let p = m.node_l("p");
-    let mk = m.arg_marker(p);
-    assert!(m.beside_values(mk));
     m.cons(
         a,
         Cons::Plus {
@@ -83,7 +77,6 @@ fn a_numeric_sum_with_a_described_parameter_keeps_its_number_rep() {
             right: false,
         },
     );
-    m.add_tok(b, mk);
     m.solve();
     m.add_prim(a, prim::NUM);
     m.solve();

@@ -220,7 +220,7 @@ fn detaching_materialized_arraybuffer_invalidates_all_shared_views() {
     let source = js_uint8array_alloc(16);
     let view = js_buffer_slice(source, 4, 12);
     let backing = buffer_backing_array_buffer(source as usize);
-    let copy = buffer_slice_copy(backing as *const BufferHeader, 0, 16);
+    let copy = slice_copy_after_conversions(backing as *const BufferHeader, 16, 0, 16);
     detach_array_buffer(backing);
     assert_eq!(unsafe { super::store::length(source as usize) as u32 }, 0);
     assert_eq!(js_buffer_length(view), 0);

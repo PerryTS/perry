@@ -4,13 +4,13 @@ use futures_lite::future::{block_on, poll_once};
 use std::{
     collections::BTreeMap,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
 };
 use wasmtime::{
-    component::{Component, FutureAny, FutureReader, Linker, Val},
     Config, Engine, Store,
+    component::{Component, FutureAny, FutureReader, Linker, Val},
 };
 
 struct Probe(Arc<AtomicUsize>);

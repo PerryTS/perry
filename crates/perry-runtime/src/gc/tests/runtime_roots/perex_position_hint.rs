@@ -3,10 +3,10 @@
 //! search stopped, and never from a position that belonged to another string.
 use super::perex_reuse::{global_loop_collecting, regex, text};
 use super::*;
+use crate::regex::RegExpHeader;
 use crate::regex::perex_api as api;
 use crate::regex::perex_memory::MemoryBudget;
 use crate::regex::perex_position_hint::{self as hints, DisableHintsForTest};
-use crate::regex::RegExpHeader;
 use crate::string::StringHeader;
 use perex::Budget;
 

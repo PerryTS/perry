@@ -14,7 +14,7 @@
 //!   only an IR census catches the regression: the class fast path would just
 //!   get slower.
 
-use crate::{compile_module, CompileOptions, ImportedClass};
+use crate::{CompileOptions, ImportedClass, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Module, Stmt};
 
@@ -71,6 +71,7 @@ fn imported_class(name: &str, class_id: u32) -> ImportedClass {
         getter_return_types: Vec::new(),
         setter_names: Vec::new(),
         parent_name: None,
+        parent_is_global: false,
         field_names: Vec::new(),
         unlisted_fields: Vec::new(),
         field_types: Vec::new(),

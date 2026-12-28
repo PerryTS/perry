@@ -1,8 +1,8 @@
 //! KEYSNAP (`PERRY_WPF_KEYREAD=1`): the track-name chain's nodes snapshotted during the solve.
-use super::keyread::{key_dec, keyread_fn, KEYREAD_NAMES};
+use super::keyread::{KEYREAD_NAMES, key_dec, keyread_fn};
+use crate::r#gen::Gen;
 use crate::model::*;
 use crate::pts::FxHashMap;
-use crate::r#gen::Gen;
 use std::collections::BTreeMap;
 
 /// KEYSNAP plan (`PERRY_WPF_KEYREAD=1`): the track-name chain's nodes,
@@ -202,7 +202,10 @@ impl Model {
             let file = ks.fn_file.get(&f).map_or("", |s| s.as_str());
             eprintln!(
                 "KS {n} f{f} {file} {l} prim={:#x} top={} ntok={} kinds={hist:?} strs={strs} toks=[{}]",
-                nd.prim, nd.pts.contains_tok(TOP), toks.len(), first.join(", ")
+                nd.prim,
+                nd.pts.contains_tok(TOP),
+                toks.len(),
+                first.join(", ")
             );
         }
         self.keysnap2(&ks);
@@ -287,11 +290,7 @@ impl Model {
                         !t.chars().any(|c| matches!(c, '.' | '[' | ']' | ':' | '/'))
                     }
                 });
-                if ok {
-                    "EXCL-OK"
-                } else {
-                    "OPEN"
-                }
+                if ok { "EXCL-OK" } else { "OPEN" }
             }
         }
     }
@@ -433,8 +432,17 @@ impl Model {
                 };
                 eprintln!(
                     "KS2 call c{c} this={:?} nargs={} nspread={} ret=n{} at {} site={} region=n{} fn={}",
-                    cs.this, cs.args.len(), cs.spread.len(), cs.ret, pos(cs.ret), cs.site, cs.region,
-                    self.ks2_fn(ks, self.node_fn.get(cs.ret as usize).copied().unwrap_or(NO_FN))
+                    cs.this,
+                    cs.args.len(),
+                    cs.spread.len(),
+                    cs.ret,
+                    pos(cs.ret),
+                    cs.site,
+                    cs.region,
+                    self.ks2_fn(
+                        ks,
+                        self.node_fn.get(cs.ret as usize).copied().unwrap_or(NO_FN)
+                    )
                 );
                 let site_ret = self.calls.get(cs.site as usize).map(|s| s.ret);
                 if let Some(sr) = site_ret {
@@ -446,10 +454,16 @@ impl Model {
                     );
                 }
                 eprintln!(
-                    "KS2   made_root={:?} keyed={:?} bound_synth={} protocol={} contract_new={} ctor={}",
+                    "KS2   made_root={:?} keyed={:?} bound_synth={} protocol={} contract_new=false ctor=false",
                     self.made_root.get(&c),
-                    self.solver_keyed.iter().filter(|(_, v)| v.0 == c).map(|(k, _)| *k).take(3).collect::<Vec<_>>(),
-                    self.bound_synth.contains(&c), self.protocol_calls.contains(&c), self.contract_new.contains(&c), self.ctor_calls.contains(&c)
+                    self.solver_keyed
+                        .iter()
+                        .filter(|(_, v)| v.0 == c)
+                        .map(|(k, _)| *k)
+                        .take(3)
+                        .collect::<Vec<_>>(),
+                    self.bound_synth.contains(&c),
+                    self.protocol_calls.contains(&c)
                 );
                 if let ThisArg::Node(tn) = cs.this {
                     eprintln!("KS2   this {}", self.ks2_node(ks, tn));

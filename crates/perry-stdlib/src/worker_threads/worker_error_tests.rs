@@ -484,3 +484,40 @@ fn worker_diagnostic_throwing_tag_getter_uses_ordinary_clone_fallback() {
         "code"
     )));
 }
+
+#[test]
+fn worker_error_keeps_the_values_of_its_properties() {
+    unsafe {
+        js_shape_run_static_seed();
+    }
+    for key in ["message", "stack", "extra"] {
+        for (kind, make) in [
+            (
+                "object",
+                (|| object_value(perry_runtime::object::js_object_alloc(0, 0))) as fn() -> f64,
+            ),
+            ("number", || 42.0),
+            ("boolean", || f64::from_bits(JSValue::bool(true).bits())),
+            ("string", || string_value("text")),
+        ] {
+            let scope = RuntimeHandleScope::new();
+            let error = perry_runtime::error::js_error_new_from_value(string_value("details"));
+            let error =
+                scope.root_nanbox_f64(perry_runtime::value::js_nanbox_pointer(error as i64));
+            let value = scope.root_nanbox_f64(make());
+            set_object_field_from_value_for_test(
+                error.get_nanbox_f64(),
+                key,
+                value.get_nanbox_f64(),
+            );
+            let message = worker_error_message(error.get_nanbox_f64());
+            perry_runtime::gc::js_gc_collect();
+            let restored = scope.root_nanbox_f64(message.deserialize());
+            let read = get_object_field_from_value(restored.get_nanbox_f64(), key);
+            let read = string_header_to_string(perry_runtime::builtins::js_value_typeof(read));
+            assert_eq!(read.as_deref(), Some(kind), "{key}");
+            // The ordinary clone of the same error works too.
+            assert!(clone::try_clone_message(error.get_nanbox_f64(), js_undefined()).is_ok());
+        }
+    }
+}

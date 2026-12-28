@@ -2,17 +2,18 @@
 
 use crate::array::{js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64};
 use crate::object::{
-    js_object_alloc, js_object_get_field_by_name_f64, js_object_get_field_f64, js_object_keys,
+    ClassDeclaration, ClassMemberDecl, ObjectHeader, js_object_alloc,
+    js_object_get_field_by_name_f64, js_object_get_field_f64, js_object_keys,
     js_object_set_field_by_name, js_object_set_field_f64, js_register_class_declaration,
-    js_register_class_id, js_register_class_name, ClassDeclaration, ClassMemberDecl, ObjectHeader,
+    js_register_class_id, js_register_class_name,
 };
 use crate::string::js_string_from_bytes;
-use crate::value::{bool_value, js_jsvalue_to_string, js_nanbox_pointer, JSValue};
+use crate::value::{JSValue, bool_value, js_jsvalue_to_string, js_nanbox_pointer};
 use crate::{ArrayHeader, StringHeader};
 use std::sync::Once;
 
-pub const CLASS_ID_MIME_TYPE: u32 = 0xFFFF_00C0;
-pub const CLASS_ID_MIME_PARAMS: u32 = 0xFFFF_00C1;
+pub const CLASS_ID_MIME_TYPE: u32 = 0xFFFF_0095;
+pub const CLASS_ID_MIME_PARAMS: u32 = 0xFFFF_0096;
 
 const MIME_TYPE_TYPE: u32 = 0;
 const MIME_TYPE_SUBTYPE: u32 = 1;

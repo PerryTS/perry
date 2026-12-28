@@ -249,7 +249,7 @@ fn store_header(handle: Handle, name: &str, value: f64, append: bool) {
     let scope = perry_ffi::TransientRootScope::enter();
     let value = scope.root_nanbox(value);
     client_stream::check_open_head(handle, if append { "append" } else { "set" });
-    header_values::validate(name, value.get());
+    header_values::validate(0, name, value.get());
     let old = get_handle::<ClientRequestHandle>(handle)
         .filter(|_| append)
         .and_then(|req| req.headers.get(name));
@@ -380,6 +380,7 @@ fn state_bool(handle: Handle, property: &str) -> f64 {
     bool_value(match property {
         "aborted" => with_state_mut(handle, |state| state.aborted),
         "destroyed" => with_state_mut(handle, |state| state.destroyed),
+        "closed" => get_handle::<ClientRequestHandle>(handle).is_none_or(|req| req.close_emitted),
         "finished" | "writableEnded" => ended,
         "writableFinished" => client_stream::finished(handle),
         "headersSent" => {
@@ -766,6 +767,9 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "constructor" => constructor_object("ClientRequest"),
         "aborted" => js_http_client_request_aborted(handle),
         "destroyed" => js_http_client_request_destroyed(handle),
+        "closed" => state_bool(handle, "closed"),
+        // As in node, it does not change.
+        "writable" => bool_value(true),
         "finished" => js_http_client_request_finished(handle),
         "reusedSocket" => js_http_client_request_reused_socket(handle),
         "maxHeadersCount" => js_http_client_request_max_headers_count(handle),
@@ -773,6 +777,9 @@ fn dispatch_property(handle: Handle, property: &str) -> Option<f64> {
         "writableFinished" => js_http_client_request_writable_finished(handle),
         "writableHighWaterMark" => client_stream::HIGH_WATER_MARK as f64,
         "writableNeedDrain" => state_bool(handle, "writableNeedDrain"),
+        "writableObjectMode" => bool_value(false),
+        // As in node, whose `destroy(error)` does not set it for a client.
+        "errored" => null_value(),
         "headersSent" => state_bool(handle, "headersSent"),
         "_header" => client_stream::head_text(handle)
             .map_or(f64::from_bits(JsValue::NULL.bits()), |text| {

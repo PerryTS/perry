@@ -28,7 +28,7 @@ use perry_container_compose::backend::{
     AppleContainerProtocol, CliProtocol, DockerProtocol, LimaProtocol,
 };
 use perry_container_compose::capabilities::{
-    normalise_spec_for, BackendCapabilities, FeatureSupport,
+    BackendCapabilities, FeatureSupport, normalise_spec_for,
 };
 use perry_container_compose::types::ContainerSpec;
 

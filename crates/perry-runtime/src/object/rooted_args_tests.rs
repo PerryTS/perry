@@ -793,8 +793,9 @@ fn an_array_argument_is_read_from_its_root_after_a_conversion() {
         assert_eq!(join(pointer(bytes as usize)), "7,6,5,3");
         let bytes = crate::buffer::js_buffer_from_array(addr(empties) as *const _);
         assert_eq!(join(pointer(bytes as usize)), in_turn);
-        assert_eq!(crate::math::js_math_min_array(addr(empties)), 3.0);
-        assert_eq!(crate::math::js_math_max_array(addr(empties)), 7.0);
+        let list = |empties| pointer(addr(empties) as usize);
+        assert_eq!(crate::math::js_math_minmax_spread(list(empties), 1), 3.0);
+        assert_eq!(crate::math::js_math_minmax_spread(list(empties), 0), 7.0);
     }
 }
 

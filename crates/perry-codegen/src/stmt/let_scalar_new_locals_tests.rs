@@ -1,6 +1,6 @@
 //! Two scalar-replaced constructions of one class in one body: each copy of the
 //! constructor stores its own locals.
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 fn make_ir(source: &str) -> String {
     let ast = perry_parser::parse_typescript(source, "sl.ts").unwrap();

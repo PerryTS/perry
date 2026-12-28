@@ -86,7 +86,10 @@ function shadowed() {
 shadowed();
 "#,
     );
-    assert_eq!(stdout, "receiver x\nconfig bun\nsync 1 0 true\nclear type function function\nexport true true true\nclear true true true true\ncount 4 detect undefined\nshadow local\n");
+    assert_eq!(
+        stdout,
+        "receiver x\nconfig bun\nsync 1 0 true\nclear type function function\nexport true true true\nclear true true true true\ncount 4 detect undefined\nshadow local\n"
+    );
 }
 
 #[test]
@@ -113,7 +116,10 @@ catch (e) { console.log("invalid", e.name); }
 plugin(() => console.log("recovered"));
 "#,
     );
-    assert_eq!(stdout, "before 1 true\nawait 42 2\nthrow setup failed\nreject async failed\ninvalid TypeError\nrecovered\n");
+    assert_eq!(
+        stdout,
+        "before 1 true\nawait 42 2\nthrow setup failed\nreject async failed\ninvalid TypeError\nrecovered\n"
+    );
 }
 
 #[test]
@@ -206,5 +212,8 @@ await load("file:///plugins/user.jsx?version=1#entry");
 await load("./ordinary.js");
 "#,
     );
-    assert_eq!(stdout, "ERR_MODULE_NOT_FOUND true true true\nERR_MODULE_NOT_FOUND true true true\nERR_MODULE_NOT_FOUND false false true\n");
+    assert_eq!(
+        stdout,
+        "ERR_MODULE_NOT_FOUND true true true\nERR_MODULE_NOT_FOUND true true true\nERR_MODULE_NOT_FOUND false false true\n"
+    );
 }

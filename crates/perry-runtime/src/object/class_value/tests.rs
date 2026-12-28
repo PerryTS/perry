@@ -55,7 +55,7 @@ fn class_value_is_one_pinned_function_object_per_class() {
 
 /// The class-value table is sized by how many ids of a band exist, never
 /// by an id's magnitude: one class object for the highest id of every
-/// band (fs.Stats' reserved `0xFFFF_0070` among them, which once grew the
+/// band (fs.Stats' reserved id among them, which once grew the
 /// directory to 16M pages — 128 MiB zero-filled — on a single
 /// `stats.mtime` read) leaves every directory at most 256 pages.
 #[test]
@@ -64,8 +64,8 @@ fn class_value_directories_are_sized_by_band_offset_not_by_id() {
         0x7FFF_FF00,
         0x7FFF_FFFF,
         SYNTHETIC_CLASS_ID_BASE,
-        0xFFFF_0070, // fs.Stats (`fs::stats::STATS_REGULAR_CLASS_ID`)
-        0xFFFF_0071, // bigint fs.Stats
+        0xFFFF_0090, // fs.Stats (`fs::stats::STATS_REGULAR_CLASS_ID`)
+        0xFFFF_0091, // bigint fs.Stats
         crate::native_class_ids::CRYPTO_HASH,
         u32::MAX,
     ];

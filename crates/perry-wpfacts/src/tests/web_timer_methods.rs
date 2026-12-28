@@ -37,7 +37,10 @@ fn url_parse_only_stringifies() {
 }
 #[test]
 fn url_search_params_only_stringify() {
-    check("const p = new URLSearchParams(); p.append(o, o); p.set(o, o); p.get(o); p.getAll(o); p.has(o); p.delete(o); p.toString(); p.sort();", true);
+    check(
+        "const p = new URLSearchParams(); p.append(o, o); p.set(o, o); p.get(o); p.getAll(o); p.has(o); p.delete(o); p.toString(); p.sort();",
+        true,
+    );
 }
 #[test]
 fn url_search_params_callback_result_ignored() {
@@ -48,7 +51,10 @@ fn url_search_params_callback_result_ignored() {
 }
 #[test]
 fn encoder_only_stringifies_source() {
-    check("const e = new TextEncoder(); e.encode(o); try { e.encodeInto(o, new Uint8Array(40)); } catch (_err) {}", true);
+    check(
+        "const e = new TextEncoder(); e.encode(o); try { e.encodeInto(o, new Uint8Array(40)); } catch (_err) {}",
+        true,
+    );
 }
 #[test]
 fn decoder_only_reads_buffer_slots() {
@@ -59,7 +65,10 @@ fn decoder_only_reads_buffer_slots() {
 }
 #[test]
 fn timer_methods_ignore_arguments() {
-    check("const t: any = setTimeout(() => {}, 0); t.unref(o); t.ref(o); t.refresh(o); t.hasRef(o); clearTimeout(t);", true);
+    check(
+        "const t: any = setTimeout(() => {}, 0); t.unref(o); t.ref(o); t.refresh(o); t.hasRef(o); clearTimeout(t);",
+        true,
+    );
 }
 #[test]
 fn clear_timer_only_coerces_id() {
@@ -67,7 +76,10 @@ fn clear_timer_only_coerces_id() {
 }
 #[test]
 fn timer_delay_runs_coercion() {
-    check("o.valueOf = function() { this.leak(); return 0; }; const t = setTimeout(() => {}, o); clearTimeout(t);", false);
+    check(
+        "o.valueOf = function() { this.leak(); return 0; }; const t = setTimeout(() => {}, o); clearTimeout(t);",
+        false,
+    );
 }
 #[test]
 fn timer_extra_arguments_reach_callback() {
@@ -79,7 +91,10 @@ fn timer_immediate_arguments_reach_callback() {
 }
 #[test]
 fn url_replaced_method_stays_conservative() {
-    check("const u: any = new URL('https://example.org/'); u.toString = (x: any) => x.leak(); u.toString(o);", false);
+    check(
+        "const u: any = new URL('https://example.org/'); u.toString = (x: any) => x.leak(); u.toString(o);",
+        false,
+    );
 }
 #[test]
 fn encoder_runs_source_to_string() {
@@ -97,7 +112,10 @@ fn decoder_constructor_reads_label() {
 }
 #[test]
 fn decoder_options_getter_runs() {
-    check("const d: any = new TextDecoder(); Object.defineProperty(o, 'stream', {get() { o.leak(); return false; }}); d.decode(new Uint8Array(), o);", false);
+    check(
+        "const d: any = new TextDecoder(); Object.defineProperty(o, 'stream', {get() { o.leak(); return false; }}); d.decode(new Uint8Array(), o);",
+        false,
+    );
 }
 #[test]
 fn params_callback_this_arg_is_passed() {
@@ -116,11 +134,17 @@ fn web_unknown_receiver_stays_conservative() {
 
 #[test]
 fn timer_registration_ignores_callback_result() {
-    check("const t = setTimeout(() => o, 0); const i = setInterval(() => o, 0); clearTimeout(t); clearInterval(i);", true);
+    check(
+        "const t = setTimeout(() => o, 0); const i = setInterval(() => o, 0); clearTimeout(t); clearInterval(i);",
+        true,
+    );
 }
 #[test]
 fn timer_replaced_handle_method_stays_conservative() {
-    check("const t: any = setTimeout(() => {}, 0); t.unref = (x: any) => x.leak(); t.unref(o); clearTimeout(t);", false);
+    check(
+        "const t: any = setTimeout(() => {}, 0); t.unref = (x: any) => x.leak(); t.unref(o); clearTimeout(t);",
+        false,
+    );
 }
 #[test]
 fn codec_replaced_method_stays_conservative() {

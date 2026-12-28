@@ -128,11 +128,12 @@ fn records_strings_bytes_imports_and_automatic_post_return() {
     assert_eq!(logs.lock().unwrap().len(), 20);
     host.dispose().unwrap();
     host.dispose().unwrap();
-    assert!(host
-        .call("perry:test/transform@1.0.0", "returned", &[])
-        .unwrap_err()
-        .to_string()
-        .contains("disposed"));
+    assert!(
+        host.call("perry:test/transform@1.0.0", "returned", &[])
+            .unwrap_err()
+            .to_string()
+            .contains("disposed")
+    );
 }
 
 #[test]
@@ -142,38 +143,43 @@ fn interface_version_signature_and_missing_import_fail_before_calls() {
     let logs = Arc::new(Mutex::new(Vec::new()));
     assert!(Host::new(&bytes, &world, &Imports::new(), &Options::default()).is_err());
     let wrong_version = perry_wit::parse(&WORLD.replace("@1.0.0", "@2.0.0"), None).unwrap();
-    assert!(Host::new(
-        &bytes,
-        &wrong_version,
-        &imports(logs.clone()),
-        &Options::default()
-    )
-    .is_err());
+    assert!(
+        Host::new(
+            &bytes,
+            &wrong_version,
+            &imports(logs.clone()),
+            &Options::default()
+        )
+        .is_err()
+    );
     let wrong_type = perry_wit::parse(
         &WORLD.replace("returned: func() -> u32", "returned: func() -> u64"),
         None,
     )
     .unwrap();
-    assert!(Host::new(
-        &bytes,
-        &wrong_type,
-        &imports(logs.clone()),
-        &Options::default()
-    )
-    .is_err());
+    assert!(
+        Host::new(
+            &bytes,
+            &wrong_type,
+            &imports(logs.clone()),
+            &Options::default()
+        )
+        .is_err()
+    );
     assert!(logs.lock().unwrap().is_empty());
 }
 
 #[test]
 fn invalid_values_do_not_enter_guest_and_next_call_works() {
     let mut host = host(Options::default());
-    assert!(host
-        .call(
+    assert!(
+        host.call(
             "perry:test/transform@1.0.0",
             "echo",
             &[json!({"text":"bad","bytes":[256]})]
         )
-        .is_err());
+        .is_err()
+    );
     assert_eq!(
         host.call("perry:test/transform@1.0.0", "returned", &[])
             .unwrap(),
@@ -220,9 +226,10 @@ fn memory_and_fuel_limits_stop_guest_execution() {
         fuel: 1000,
         ..Options::default()
     });
-    assert!(host
-        .call("perry:test/transform@1.0.0", "grow", &[])
-        .is_err());
+    assert!(
+        host.call("perry:test/transform@1.0.0", "grow", &[])
+            .is_err()
+    );
     let mut host = self::host(Options {
         fuel: 1000,
         ..Options::default()
@@ -271,12 +278,14 @@ fn exact_bigints_unicode_and_special_floats_round_trip() {
         let decoded = wire::lower(&encoded, &ty, &resources, &mut BTreeSet::new()).unwrap();
         assert_eq!(format!("{value:?}"), format!("{decoded:?}"));
     }
-    assert!(wire::lower(
-        &json!(9_007_199_254_740_991u64),
-        &Type::U64,
-        &resources,
-        &mut BTreeSet::new()
-    )
-    .is_err());
+    assert!(
+        wire::lower(
+            &json!(9_007_199_254_740_991u64),
+            &Type::U64,
+            &resources,
+            &mut BTreeSet::new()
+        )
+        .is_err()
+    );
     assert!(wire::lower(&json!("ab"), &Type::Char, &resources, &mut BTreeSet::new()).is_err());
 }

@@ -338,7 +338,7 @@ fn effects_at_body(
                 return Err(format!(
                     "{}: effects-only realm_decl! must sit directly above the fn it declares",
                     human.name
-                ))
+                ));
             }
             _ => at += 1,
         }
@@ -435,7 +435,7 @@ fn dispatch_at_body(
             ";" | "{" | "}" | "=" | "realm_decl" | "fn_info" => {
                 return Err(format!(
                     "{at}: dispatch realm_decl! must sit directly above the fn that dispatches"
-                ))
+                ));
             }
             _ => item += 1,
         }
@@ -1553,10 +1553,10 @@ mod tests {
             inline("fn_info!(#[realm(Example,kind=constructor,members={length=1;})] body,1);")
                 .is_err()
         );
-        assert!(inline(
-            "fn_info!(#[realm(Example,kind=constructor,members={prototype;})] body,1);"
-        )
-        .is_err());
+        assert!(
+            inline("fn_info!(#[realm(Example,kind=constructor,members={prototype;})] body,1);")
+                .is_err()
+        );
     }
 
     #[test]
@@ -1724,12 +1724,13 @@ mod tests {
                 .and_then(Value::string),
             Some("node:example.Thing.prototype")
         );
-        assert!(d
-            .get("births")
-            .unwrap()
-            .array()
-            .unwrap()
-            .contains(&Value::String("node:example.Thing.prototype".into())));
+        assert!(
+            d.get("births")
+                .unwrap()
+                .array()
+                .unwrap()
+                .contains(&Value::String("node:example.Thing.prototype".into()))
+        );
     }
 
     #[test]
@@ -1742,11 +1743,13 @@ mod tests {
         );
         assert_eq!(d.get("own_key_order").unwrap().array().unwrap().len(), 3);
         assert_eq!(d.get("properties").unwrap().array().unwrap().len(), 2);
-        assert!(inline(&source.replace(
-            "with_declared(0)",
-            "with_flags(crate::closure::FN_NON_CONSTRUCTOR)"
-        ))
-        .is_err());
+        assert!(
+            inline(&source.replace(
+                "with_declared(0)",
+                "with_flags(crate::closure::FN_NON_CONSTRUCTOR)"
+            ))
+            .is_err()
+        );
         assert!(inline(&source.replace("constructible=true", "constructible=false")).is_err());
     }
 
@@ -1775,10 +1778,12 @@ mod tests {
             ),
             *identity
         );
-        assert!(inline(
-            "fn_info!(#[realm(Unknown,kind=constructor,provider=builtin_constructor)] body,0);"
-        )
-        .is_err());
+        assert!(
+            inline(
+                "fn_info!(#[realm(Unknown,kind=constructor,provider=builtin_constructor)] body,0);"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1801,7 +1806,7 @@ mod tests {
 
     #[test]
     fn owned_info_block_preserves_body_abi_and_reports_the_block_line() {
-        let source="realm_decl! { info static EMIT:JsFunctionInfo=JsFunctionInfo::of_native_args(emit,1); realm { Stream.emit,provider=closure,receiver=undefined; Events.emit,provider=closure,receiver=undefined; } }";
+        let source = "realm_decl! { info static EMIT:JsFunctionInfo=JsFunctionInfo::of_native_args(emit,1); realm { Stream.emit,provider=closure,receiver=undefined; Events.emit,provider=closure,receiver=undefined; } }";
         let ds = inline(source).unwrap();
         assert_eq!(ds.len(), 2);
         assert_eq!(ds[0].get("line"), Some(&Value::Number("1".into())));
@@ -1923,11 +1928,13 @@ mod tests {
             ds[1].get("value").unwrap().get("value").unwrap().string(),
             Some("Example.a")
         );
-        assert!(inline(&source.replace(
-            "elements = string; Example.b",
-            "elements = number; Example.b"
-        ))
-        .is_err());
+        assert!(
+            inline(&source.replace(
+                "elements = string; Example.b",
+                "elements = number; Example.b"
+            ))
+            .is_err()
+        );
         let empty = r#"fn f() { crate::realm_decl! { birth crate::array::realm_array_alloc(0, crate::array::ArrayElements::Scalars, false); realm { Example.empty } } }"#;
         assert_eq!(header_word(&inline(empty).unwrap()[0]), "16384");
     }
@@ -1968,13 +1975,14 @@ mod tests {
             | perry_abi::OBJ_FLAG_HAS_DESCRIPTORS;
         assert_eq!(header_word(d), frozen.to_string());
         assert!(d.get("prototype").is_none());
-        assert!(d
-            .get("properties")
-            .unwrap()
-            .array()
-            .unwrap()
-            .iter()
-            .all(|p| p.get("attributes") == Some(&Value::Number("2".into()))));
+        assert!(
+            d.get("properties")
+                .unwrap()
+                .array()
+                .unwrap()
+                .iter()
+                .all(|p| p.get("attributes") == Some(&Value::Number("2".into())))
+        );
         assert!(
             inline(&source.replace("members_source = ROWS", "members_source = MISSING")).is_err()
         );
@@ -2002,5 +2010,17 @@ mod tests {
             r#"{source} fn g() {{ crate::realm_decl! {{ birth js_object_alloc(0, 0); realm {{ Child, extends = Example.prototype, members = {{}}; }} }} }}"#
         );
         assert_eq!(header_word(&inline(&linked).unwrap()[0]), "2688");
+    }
+
+    /// The build scripts run the generator over these sources, and it reads
+    /// the constants they name as literals: an alias stops every build.
+    #[test]
+    fn the_generator_accepts_the_runtime_sources() {
+        let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../perry-runtime/src");
+        let out = std::env::temp_dir().join(format!("perry-realm-source-{}", std::process::id()));
+        std::fs::create_dir_all(&out).expect("temporary folder");
+        let error = super::generate(&runtime, &out).err();
+        let _ = std::fs::remove_dir_all(&out);
+        assert_eq!(error, None);
     }
 }

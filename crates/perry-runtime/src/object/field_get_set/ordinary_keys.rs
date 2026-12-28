@@ -513,8 +513,7 @@ impl PositionalKeep {
     #[inline(always)]
     unsafe fn keeps(&self, key: u64, p: u32) -> bool {
         use crate::object::key_attrs as ka;
-        let tag = key >> 48;
-        if tag != crate::value::STRING_TAG >> 48 && tag != crate::value::SHORT_STRING_TAG >> 48 {
+        if !crate::value::is_string_bits(key) {
             return false;
         }
         let entry = if (p as usize) < self.word_count {
@@ -1078,7 +1077,7 @@ unsafe fn copy_positional_keys(
 /// shares them with no per-key addref.
 #[inline(always)]
 unsafe fn copy_key_is_shared(key: u64) -> bool {
-    key & crate::value::TAG_MASK != crate::value::STRING_TAG
+    !crate::value::is_heap_string_bits(key)
         || (*((key & crate::value::POINTER_MASK) as *const crate::StringHeader)).refcount != 1
 }
 
@@ -1193,14 +1192,11 @@ unsafe fn copy_own_keys(
             // Symbols and tombstoned table entries are not string keys. The
             // tag (`TAG_MASK` is the top 16 bits) is compared as a 16-bit
             // value, so no 64-bit mask or tag constant is live in this loop.
-            let tag = key >> 48;
             debug_assert_eq!(
-                tag == crate::value::STRING_TAG >> 48
-                    || tag == crate::value::SHORT_STRING_TAG >> 48,
+                crate::value::is_string_bits(key),
                 JSValue::from_bits(key).is_any_string()
             );
-            if tag != crate::value::STRING_TAG >> 48 && tag != crate::value::SHORT_STRING_TAG >> 48
-            {
+            if !crate::value::is_string_bits(key) {
                 if prefix_end.is_none() {
                     if table && written == 0 {
                         base += 1;

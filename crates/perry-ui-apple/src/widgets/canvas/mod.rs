@@ -7,9 +7,9 @@ mod text;
 
 pub use image::load as load_image;
 
-use super::{graphics, size, NativeView};
+use super::{NativeView, graphics, size};
 use objc2::rc::Retained;
-use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
+use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_core_foundation::CGRect;
 use objc2_foundation::MainThreadMarker;
 use perry_ui::canvas::Recording;

@@ -17,7 +17,7 @@ use super::*;
 
 /// Exclusive floor of the NaN-tag space. Every bit pattern at or above this
 /// is a NaN-boxed immediate (number, boolean, `undefined`/`null`, SSO
-/// string, INT32, handle) or one of the three heap tags — never a bare
+/// string, INT32, handle) or a heap reference — never a bare
 /// address.
 const NAN_TAG_FLOOR: u64 = 0x7FF8_0000_0000_0000;
 
@@ -28,9 +28,9 @@ const BARE_ADDR_MIN: u64 = 0x1000;
 /// A word that decoded to a heap reference, in the form it was stored in.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RootWord {
-    /// NaN-boxed reference. `tag` is `POINTER_TAG`, `STRING_TAG` or
-    /// `BIGINT_TAG` and must be re-applied when the address is rewritten.
-    Nanboxed { addr: usize, tag: u64 },
+    /// Tagged reference. `bits` is the word it came from: a rewrite keeps
+    /// its form (`with_heap_ref_addr`).
+    Nanboxed { addr: usize, bits: u64 },
     /// Bare (untagged) user address stored directly in the word.
     Bare { addr: usize },
 }
@@ -49,7 +49,7 @@ impl RootWord {
     #[inline]
     pub(super) fn encode(self, new_addr: usize) -> u64 {
         match self {
-            Self::Nanboxed { tag, .. } => tag | (new_addr as u64 & POINTER_MASK),
+            Self::Nanboxed { bits, .. } => crate::value::with_heap_ref_addr(bits, new_addr),
             Self::Bare { .. } => new_addr as u64,
         }
     }
@@ -62,23 +62,21 @@ impl RootWord {
 /// for why they must not diverge.
 #[inline]
 pub(super) fn decode_root_word(bits: u64) -> Option<RootWord> {
-    let tag = bits & TAG_MASK;
-    if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
-        let payload = bits & POINTER_MASK;
+    if crate::value::is_heap_ref_bits(bits) {
         // arm64_32 (ILP32 — watchOS): a real heap pointer fits in 32 bits, so
         // `payload as usize` is lossless only when the high 16 payload bits
         // are zero. A mistagged / immediate value with a >32-bit payload
         // would otherwise truncate to a garbage 32-bit address that the GC
         // marks, derefs, or rewrites — corrupting unrelated heap memory.
         #[cfg(not(target_pointer_width = "64"))]
-        if payload > 0xFFFF_FFFF {
+        if !crate::value::is_growing_string_bits(bits) && bits & POINTER_MASK > 0xFFFF_FFFF {
             return None;
         }
-        let addr = payload as usize;
-        return (addr != 0).then_some(RootWord::Nanboxed { addr, tag });
+        let addr = crate::value::heap_ref_addr(bits);
+        return (addr != 0).then_some(RootWord::Nanboxed { addr, bits });
     }
     // Not a heap tag. Everything else in the NaN-tag space is an immediate.
-    if tag >= NAN_TAG_FLOOR {
+    if bits >= NAN_TAG_FLOOR {
         return None;
     }
     // Bare address: must fit the 48-bit user-address range. Plain `f64`
@@ -412,17 +410,13 @@ pub(super) fn decode_nanboxed_root_word(bits: u64) -> Option<RootWord> {
 #[inline]
 fn decode_tagged_root_word(bits: u64) -> Option<RootWord> {
     match bits & TAG_MASK {
-        POINTER_TAG | STRING_TAG | BIGINT_TAG => {
-            let payload = bits & POINTER_MASK;
+        _ if crate::value::is_heap_ref_bits(bits) => {
             #[cfg(not(target_pointer_width = "64"))]
-            if payload > usize::MAX as u64 {
+            if !crate::value::is_growing_string_bits(bits) && bits & POINTER_MASK > 0xFFFF_FFFF {
                 return None;
             }
-            let addr = payload as usize;
-            (addr != 0).then_some(RootWord::Nanboxed {
-                addr,
-                tag: bits & TAG_MASK,
-            })
+            let addr = crate::value::heap_ref_addr(bits);
+            (addr != 0).then_some(RootWord::Nanboxed { addr, bits })
         }
         _ => None,
     }

@@ -1007,6 +1007,7 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("http", "abort", true, Some("ClientRequest")),
     method("http", "destroy", true, Some("ClientRequest")),
     method("http", "flushHeaders", true, Some("ClientRequest")),
+    method("http", "clearTimeout", true, Some("ClientRequest")),
     method("http", "cork", true, Some("ClientRequest")),
     method("http", "uncork", true, Some("ClientRequest")),
     method("http", "setNoDelay", true, Some("ClientRequest")),

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::realm_json::Value;
-use crate::realm_source::{image_info_symbol, rust_tokens as tokens, Token};
+use crate::realm_source::{Token, image_info_symbol, rust_tokens as tokens};
 use perry_abi::JsFunctionInfo;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -224,7 +224,7 @@ impl InfoExports {
                         _ => {
                             return Err(format!(
                                 "{path}: unsupported exported info builder {method}"
-                            ))
+                            ));
                         }
                     };
                     pos += 1;
@@ -253,7 +253,9 @@ impl InfoExports {
                 .map_err(|e| format!("{path}: {body}: {e}"))?;
             if let Some((previous, owner)) = self.0.insert(key, (symbol.clone(), path.into())) {
                 if previous != symbol || owner != path {
-                    return Err(format!("{path}: duplicate owning info export {symbol}, previously {previous} at {owner}"));
+                    return Err(format!(
+                        "{path}: duplicate owning info export {symbol}, previously {previous} at {owner}"
+                    ));
                 }
             }
         }
@@ -483,26 +485,43 @@ mod tests {
             declarations[1].get("info_symbol")
         );
         assert!(declarations[0].get("info_symbol").is_some());
-        assert!(exports
-            .read(
-                source,
-                "second-owner.rs",
-                env!("CARGO_PKG_NAME"),
-                &InfoExports::needed(&declarations)
-            )
-            .unwrap_err()
-            .contains("duplicate owning"));
+        assert!(
+            exports
+                .read(
+                    source,
+                    "second-owner.rs",
+                    env!("CARGO_PKG_NAME"),
+                    &InfoExports::needed(&declarations)
+                )
+                .unwrap_err()
+                .contains("duplicate owning")
+        );
     }
 
     #[test]
     fn native_arguments_and_sentinel_records_keep_their_physical_abi() {
         for (source, info) in [
-            ("fn_info!(export native_args crate::bodies::member, 3; with_flags(perry_abi::FN_BUILTIN));", base(0).with_rest_kind(3, perry_abi::FN_REST_NATIVE_ARGS).with_flags(perry_abi::FN_BUILTIN)),
-            ("fn_info!(export static pub INFO = sentinel crate::bodies::member, 3);", base(3)),
+            (
+                "fn_info!(export native_args crate::bodies::member, 3; with_flags(perry_abi::FN_BUILTIN));",
+                base(0)
+                    .with_rest_kind(3, perry_abi::FN_REST_NATIVE_ARGS)
+                    .with_flags(perry_abi::FN_BUILTIN),
+            ),
+            (
+                "fn_info!(export static pub INFO = sentinel crate::bodies::member, 3);",
+                base(3),
+            ),
         ] {
             let mut declarations = vec![declaration("crate::bodies::member", info)];
             let mut exports = InfoExports::default();
-            exports.read(source, "owner.rs", env!("CARGO_PKG_NAME"), &InfoExports::needed(&declarations)).unwrap();
+            exports
+                .read(
+                    source,
+                    "owner.rs",
+                    env!("CARGO_PKG_NAME"),
+                    &InfoExports::needed(&declarations),
+                )
+                .unwrap();
             exports.link(&mut declarations).unwrap();
             assert!(declarations[0].get("info_symbol").is_some());
         }

@@ -8,12 +8,13 @@ mod resources;
 mod tests;
 mod writers;
 use crate::{
-    asynchronous::{dispatch, origin, Invocation},
-    transport, Host,
+    Host,
+    asynchronous::{Invocation, dispatch, origin},
+    transport,
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use futures_channel::mpsc;
-use futures_util::{stream::FuturesUnordered, StreamExt};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 pub use http::DriverHttpCall;
 use requests::{Command, State};
 pub use requests::{DriverCall, DriverClient};
@@ -25,8 +26,8 @@ use std::{
     task::{Context as TaskContext, Poll},
 };
 use wasmtime::{
-    component::{Accessor, Func, Val},
     AsContextMut,
+    component::{Accessor, Func, Val},
 };
 
 type Run = Pin<Box<dyn Future<Output = Result<Host>>>>;

@@ -602,7 +602,7 @@ pub(super) fn locked_read(fam: Family, what: Option<&str>, name: &str) -> bool {
             (LockHolder::Iterator, false),
         ],
         Family::Function | Family::Iterator | Family::Error | Family::Wrapper | Family::Opaque => {
-            return false
+            return false;
         }
     };
     // The lock's one decision on each prototype the lookup passes: a read
@@ -636,7 +636,7 @@ pub(super) fn locked_read(fam: Family, what: Option<&str>, name: &str) -> bool {
 /// may be the holder) writes nothing there. Where the runtime admits the
 /// store the caller keeps the write.
 pub(crate) fn store_admitted(holder: LockHolder, name: &str, image: bool) -> bool {
-    use perry_abi::lock::{read_by_close, refuses, LockKey, LockMutation};
+    use perry_abi::lock::{LockKey, LockMutation, read_by_close, refuses};
     let (key, mutation) = if name == "constructor" {
         (LockKey::Constructor, LockMutation::Replace)
     } else if image {
@@ -1172,12 +1172,18 @@ pub(super) fn replaceable(holder: &str, name: &str) -> bool {
 
 /// Perry's own realm declaration `name` (perry_realm_table::REALM).
 pub(crate) fn static_realm_entry(name: &str) -> Option<&'static RealmEntry> {
-    let realm = crate::native_effects::realm();
-    // The runtime's realm source sorts its declarations by name.
-    realm
-        .binary_search_by_key(&name, |e| e.name)
-        .ok()
-        .map(|i| &realm[i])
+    // One declaration per name (the realm source sorts them strictly).
+    static BY_NAME: std::sync::OnceLock<crate::pts::FxHashMap<&'static str, &'static RealmEntry>> =
+        std::sync::OnceLock::new();
+    BY_NAME
+        .get_or_init(|| {
+            crate::native_effects::realm()
+                .iter()
+                .map(|e| (e.name, e))
+                .collect()
+        })
+        .get(name)
+        .copied()
 }
 
 /// What the realm's own property `p` of a constructor reads as a member:
@@ -1493,7 +1499,7 @@ pub(super) fn ns_statics(ns: BuiltinNs) -> NsStatics {
         // ECMA-262 23.2.6: a concrete typed-array constructor's
         // [[Prototype]] is `%TypedArray%`.
         BuiltinNs::TypedArrayKind(_) => {
-            return realm_statics(ns, NsProto::Constructor(BuiltinNs::TypedArray))
+            return realm_statics(ns, NsProto::Constructor(BuiltinNs::TypedArray));
         }
         BuiltinNs::Symbol => (
             NsProto::Function,

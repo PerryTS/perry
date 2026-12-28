@@ -106,6 +106,12 @@ pub(super) fn throw_buffer_out_of_bounds() -> ! {
     )
 }
 
+/// A Buffer over an ArrayBuffer whose `name` does not fit in it.
+pub(super) fn throw_buffer_argument_out_of_bounds(name: &str) -> ! {
+    let message = format!("\"{name}\" is outside of buffer bounds");
+    throw_range_error_code(b"ERR_BUFFER_OUT_OF_BOUNDS", message.as_bytes())
+}
+
 #[inline]
 fn normalize_integer_write_value(value: f64, min: f64, max: f64) -> f64 {
     if value.is_nan() {
@@ -125,13 +131,6 @@ fn checked_uint_write_value(value: f64, bits: u32) -> u64 {
         ((1u64 << bits) - 1) as f64
     };
     normalize_integer_write_value(value, 0.0, max) as u64
-}
-
-#[inline]
-fn checked_int_write_value(value: f64, bits: u32) -> i64 {
-    let min = -(1i64 << (bits - 1)) as f64;
-    let max = ((1i64 << (bits - 1)) - 1) as f64;
-    normalize_integer_write_value(value, min, max) as i64
 }
 
 #[unsafe(no_mangle)]
@@ -238,35 +237,6 @@ pub extern "C" fn js_buffer_read_double_le(buf_ptr: f64, offset: i32) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_uint8(buf_ptr: f64, value: f64, offset: i32) {
-    let value = checked_uint_write_value(value, 8);
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    buffer_write_at(buf, offset, 1, false, |s| {
-        s[0] = value as u8;
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_int8(buf_ptr: f64, value: f64, offset: i32) {
-    let value = checked_int_write_value(value, 8);
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    buffer_write_at(buf, offset, 1, false, |s| {
-        s[0] = value as i8 as u8;
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_uint16_be(buf_ptr: f64, value: f64, offset: i32) {
-    let value = checked_uint_write_value(value, 16);
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    buffer_write_at(buf, offset, 2, false, |s| {
-        let bytes = (value as u16).to_be_bytes();
-        s[0] = bytes[0];
-        s[1] = bytes[1];
-    });
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn js_buffer_write_uint16_le(buf_ptr: f64, value: f64, offset: i32) {
     let value = checked_uint_write_value(value, 16);
     let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
@@ -274,96 +244,6 @@ pub extern "C" fn js_buffer_write_uint16_le(buf_ptr: f64, value: f64, offset: i3
         let bytes = (value as u16).to_le_bytes();
         s[0] = bytes[0];
         s[1] = bytes[1];
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_int16_be(buf_ptr: f64, value: f64, offset: i32) {
-    let value = checked_int_write_value(value, 16);
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    buffer_write_at(buf, offset, 2, false, |s| {
-        s.copy_from_slice(&(value as i16).to_be_bytes());
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_int16_le(buf_ptr: f64, value: f64, offset: i32) {
-    let value = checked_int_write_value(value, 16);
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    buffer_write_at(buf, offset, 2, false, |s| {
-        s.copy_from_slice(&(value as i16).to_le_bytes());
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_uint32_be(buf_ptr: f64, value: f64, offset: i32) {
-    let value = checked_uint_write_value(value, 32);
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    buffer_write_at(buf, offset, 4, false, |s| {
-        let bytes = (value as u32).to_be_bytes();
-        s[..4].copy_from_slice(&bytes);
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_uint32_le(buf_ptr: f64, value: f64, offset: i32) {
-    let value = checked_uint_write_value(value, 32);
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    buffer_write_at(buf, offset, 4, false, |s| {
-        let bytes = (value as u32).to_le_bytes();
-        s[..4].copy_from_slice(&bytes);
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_int32_be(buf_ptr: f64, value: f64, offset: i32) {
-    let value = checked_int_write_value(value, 32);
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    buffer_write_at(buf, offset, 4, false, |s| {
-        s[..4].copy_from_slice(&(value as i32).to_be_bytes());
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_int32_le(buf_ptr: f64, value: f64, offset: i32) {
-    let value = checked_int_write_value(value, 32);
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    buffer_write_at(buf, offset, 4, false, |s| {
-        s[..4].copy_from_slice(&(value as i32).to_le_bytes());
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_float_be(buf_ptr: f64, value: f64, offset: i32) {
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    buffer_write_at(buf, offset, 4, false, |s| {
-        let bytes = (value as f32).to_be_bytes();
-        s[..4].copy_from_slice(&bytes);
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_float_le(buf_ptr: f64, value: f64, offset: i32) {
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    buffer_write_at(buf, offset, 4, false, |s| {
-        let bytes = (value as f32).to_le_bytes();
-        s[..4].copy_from_slice(&bytes);
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_double_be(buf_ptr: f64, value: f64, offset: i32) {
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    buffer_write_at(buf, offset, 8, true, |s| {
-        s[..8].copy_from_slice(&value.to_be_bytes());
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_double_le(buf_ptr: f64, value: f64, offset: i32) {
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    buffer_write_at(buf, offset, 8, true, |s| {
-        s[..8].copy_from_slice(&value.to_le_bytes());
     });
 }
 
@@ -451,66 +331,6 @@ pub extern "C" fn js_buffer_read_int_le(buf_ptr: f64, offset: i32, byte_length: 
     sign_extend(v, (n * 8) as u32) as f64
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_uint_be(buf_ptr: f64, value: f64, offset: i32, byte_length: i32) {
-    if !(1..=6).contains(&byte_length) {
-        throw_out_of_range();
-    }
-    let v = checked_uint_write_value(value, (byte_length as u32) * 8);
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    let n = byte_length as usize;
-    buffer_write_at(buf, offset, n, false, |s| {
-        for i in 0..n {
-            s[n - 1 - i] = ((v >> (i * 8)) & 0xFF) as u8;
-        }
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_uint_le(buf_ptr: f64, value: f64, offset: i32, byte_length: i32) {
-    if !(1..=6).contains(&byte_length) {
-        throw_out_of_range();
-    }
-    let v = checked_uint_write_value(value, (byte_length as u32) * 8);
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    let n = byte_length as usize;
-    buffer_write_at(buf, offset, n, false, |s| {
-        for i in 0..n {
-            s[i] = ((v >> (i * 8)) & 0xFF) as u8;
-        }
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_int_be(buf_ptr: f64, value: f64, offset: i32, byte_length: i32) {
-    if !(1..=6).contains(&byte_length) {
-        throw_out_of_range();
-    }
-    let v = checked_int_write_value(value, (byte_length as u32) * 8) as u64;
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    let n = byte_length as usize;
-    buffer_write_at(buf, offset, n, false, |s| {
-        for i in 0..n {
-            s[n - 1 - i] = ((v >> (i * 8)) & 0xFF) as u8;
-        }
-    });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_int_le(buf_ptr: f64, value: f64, offset: i32, byte_length: i32) {
-    if !(1..=6).contains(&byte_length) {
-        throw_out_of_range();
-    }
-    let v = checked_int_write_value(value, (byte_length as u32) * 8) as u64;
-    let buf = unbox_buffer_ptr(buf_ptr.to_bits()) as *mut BufferHeader;
-    let n = byte_length as usize;
-    buffer_write_at(buf, offset, n, false, |s| {
-        for i in 0..n {
-            s[i] = ((v >> (i * 8)) & 0xFF) as u8;
-        }
-    });
-}
-
 // ---- BigInt 64-bit read/write ----
 
 #[unsafe(no_mangle)]
@@ -565,16 +385,6 @@ pub extern "C" fn js_buffer_write_bigint64_le(buf_ptr: f64, value: f64, offset: 
     buffer_write_at(buf, offset, 8, true, |s| {
         s[..8].copy_from_slice(&val.to_le_bytes());
     });
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_biguint64_be(buf_ptr: f64, value: f64, offset: i32) {
-    js_buffer_write_bigint64_be(buf_ptr, value, offset);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_write_biguint64_le(buf_ptr: f64, value: f64, offset: i32) {
-    js_buffer_write_bigint64_le(buf_ptr, value, offset);
 }
 
 pub(super) fn bigint_value_to_i64(value: f64) -> i64 {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::closure::{js_closure_alloc, ClosureHeader, JsFunctionInfo, JsThis};
+use crate::closure::{ClosureHeader, JsFunctionInfo, JsThis, js_closure_alloc};
 use crate::codegen_abi::{JsBody0, JsBody2};
 use crate::value;
 

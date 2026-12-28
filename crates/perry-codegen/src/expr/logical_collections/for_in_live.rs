@@ -6,7 +6,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::types::{DOUBLE, I64};
 
 /// The for-in loops' scratch slots (I64 allocas), keyed by receiver local.

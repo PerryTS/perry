@@ -1,5 +1,5 @@
 //! Repair a compiled local after array forwarding.
-use super::{clean_arr_ptr, ArrayHeader};
+use super::{ArrayHeader, clean_arr_ptr};
 
 /// Repsel 4a.2 (#6904): follow the growth/GC forwarding chain of a
 /// POINTER-tagged array head and return the re-boxed LIVE head; every other

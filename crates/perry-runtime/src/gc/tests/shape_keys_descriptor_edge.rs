@@ -25,8 +25,8 @@
 
 use super::super::*;
 use super::support::{
-    collect_minor_trace, complete_budgeted_gc_cycle, init_test_closure, ptr_bits,
-    CopyingNurseryTestGuard, GcTriggerThresholdTestGuard,
+    CopyingNurseryTestGuard, GcTriggerThresholdTestGuard, collect_minor_trace,
+    complete_budgeted_gc_cycle, init_test_closure, ptr_bits,
 };
 use crate::codegen_abi::LayoutWord;
 use crate::object::shapes;
@@ -714,7 +714,7 @@ fn transition_cache_target_survives_and_can_restamp_after_full_trace() {
 /// Check reclaimed STORAGE, not merely a weak table entry disappearing.
 #[test]
 fn dead_canonical_cache_list_storage_is_reused() {
-    use crate::object::canonical_keys::{canonicalize, CanonicalKeys, SharedLayout};
+    use crate::object::canonical_keys::{CanonicalKeys, SharedLayout, canonicalize};
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     crate::object::canonical_keys::reset_for_test();
@@ -743,7 +743,7 @@ fn dead_canonical_cache_list_storage_is_reused() {
 /// prefix and its full list have separate headers/storage even after moving.
 #[test]
 fn canonical_prefix_and_full_list_survive_element_rewrites() {
-    use crate::object::canonical_keys::{canonicalize, extend_key, SharedLayout};
+    use crate::object::canonical_keys::{SharedLayout, canonicalize, extend_key};
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     super::support::register_runtime_handle_root_scanner_for_tests();

@@ -14,14 +14,14 @@ use std::sync::{Arc, Mutex, Once, OnceLock};
 
 use crate::common::string_from_header;
 use perry_ext_net::{
-    listen_args, throw_option_error, Choice, PeerIssuers, ServerOptions, ServerTls,
+    Choice, PeerIssuers, ServerOptions, ServerTls, listen_args, throw_option_error,
 };
-use perry_runtime::agent::{current_agent, AgentId, PRIMARY_AGENT};
+use perry_runtime::agent::{AgentId, PRIMARY_AGENT, current_agent};
 use perry_runtime::{
-    js_array_alloc, js_array_is_array, js_array_push, js_closure_call2,
-    js_get_string_pointer_unified, js_nanbox_pointer, js_object_alloc, js_object_get_field_by_name,
-    js_object_set_field_by_name, js_string_from_bytes, ClosureHeader, JSValue, ObjectHeader,
-    StringHeader,
+    ClosureHeader, JSValue, ObjectHeader, StringHeader, js_array_alloc, js_array_is_array,
+    js_array_push, js_closure_call2, js_get_string_pointer_unified, js_nanbox_pointer,
+    js_object_alloc, js_object_get_field_by_name, js_object_set_field_by_name,
+    js_string_from_bytes,
 };
 
 const TAG_UNDEFINED_BITS: u64 = 0x7FFC_0000_0000_0001;
@@ -38,6 +38,7 @@ mod liveness;
 #[cfg(all(test, feature = "turnloop-http-client"))]
 mod liveness_tests;
 mod module_api;
+mod pipe;
 mod socket_api;
 pub(crate) use dispatch::install_client_socket_arm;
 pub(crate) use module_api::install_ext_net_connect;
@@ -74,6 +75,17 @@ pub use socket_api::{
 /// closed server keeps its properties for as long as JavaScript names it.
 struct TlsHandle {
     owner: AgentId,
+    /// The stream state that a closed socket still tells.
+    last: OnceLock<flow::Flow>,
+}
+
+impl TlsHandle {
+    fn new(owner: AgentId) -> Self {
+        Self {
+            owner,
+            last: OnceLock::new(),
+        }
+    }
 }
 
 static TLS_SERVERS: OnceLock<Mutex<HashMap<i64, TlsServerState>>> = OnceLock::new();
@@ -169,7 +181,15 @@ enum PendingTlsEvent {
     SocketClose(i64),
     /// The socket was closed before a listener could hear it.
     SocketGone(i64),
-    SocketError(i64, String),
+    SocketError(i64, SocketFailure),
+}
+
+/// Why a secure connection failed.
+enum SocketFailure {
+    /// The call and the error code of the transport.
+    Net(&'static str, &'static str),
+    /// The message and the code of the TLS session.
+    Tls(String, Option<&'static str>),
 }
 
 fn undefined() -> f64 {
@@ -236,10 +256,6 @@ unsafe fn set_field(obj: *mut ObjectHeader, key: &str, value: f64) {
     js_object_set_field_by_name(obj, key_ptr, value);
 }
 
-unsafe fn set_str_field(obj: *mut ObjectHeader, key: &str, value: &str) {
-    set_field(obj, key, nanbox_str(value));
-}
-
 fn type_name(value: f64) -> &'static str {
     let jsv = JSValue::from_bits(value.to_bits());
     if jsv.is_undefined() {
@@ -269,8 +285,7 @@ fn throw_plain_type_error(message: &str) -> ! {
 }
 
 fn is_closure_value(value: f64) -> bool {
-    let js = JSValue::from_bits(value.to_bits());
-    js.is_pointer() && perry_runtime::closure::is_closure_ptr(js.as_pointer::<u8>() as usize)
+    !perry_runtime::closure::extract_closure_ptr(value).is_null()
 }
 
 fn throw_error(message: &str, code: &'static str) -> ! {
@@ -306,13 +321,15 @@ fn pending_events() -> &'static Mutex<Vec<(AgentId, PendingTlsEvent)>> {
 
 fn new_tls_handle() -> i64 {
     let owner = current_agent();
-    first_use(crate::common::handle::register_handle(TlsHandle { owner }))
+    first_use(crate::common::handle::register_handle(TlsHandle::new(
+        owner,
+    )))
 }
 
 /// [`new_tls_handle`] outside JavaScript: `None` when no id is left.
 fn try_new_tls_handle() -> Option<i64> {
     let owner = current_agent();
-    crate::common::handle::try_register_handle(TlsHandle { owner }).map(first_use)
+    crate::common::handle::try_register_handle(TlsHandle::new(owner)).map(first_use)
 }
 
 /// A program can add listeners to a closed server or socket. The next one with
@@ -972,18 +989,22 @@ pub unsafe extern "C" fn js_tls_client_preflight(
 }
 
 unsafe fn build_error_object(message: &str) -> f64 {
-    let obj = js_object_alloc(perry_runtime::error::CLASS_ID_ERROR, 0);
-    set_str_field(obj, "name", "Error");
-    set_str_field(obj, "message", message);
-    js_nanbox_pointer(obj as i64)
+    build_error_object_with_code(message, None)
 }
 
 unsafe fn build_error_object_with_code(message: &str, code: Option<&str>) -> f64 {
-    let error = build_error_object(message);
-    if let (Some(code), Some(address)) = (code, pointer_addr(error)) {
-        set_str_field(address as *mut ObjectHeader, "code", code);
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let error = js_object_alloc(perry_runtime::error::CLASS_ID_ERROR, 0);
+    let error = scope.root_nanbox_f64(js_nanbox_pointer(error as i64));
+    let fields = [("name", "Error"), ("message", message)];
+    for (key, text) in fields.into_iter().chain(code.map(|code| ("code", code))) {
+        // Both texts are allocated before the address of the object is read.
+        let text = scope.root_nanbox_f64(nanbox_str(text));
+        let key = js_string_from_bytes(key.as_ptr(), key.len() as u32);
+        let error = perry_runtime::value::js_nanbox_get_pointer(error.get_nanbox_f64());
+        js_object_set_field_by_name(error as *mut ObjectHeader, key, text.get_nanbox_f64());
     }
-    error
+    error.get_nanbox_f64()
 }
 
 #[unsafe(no_mangle)]

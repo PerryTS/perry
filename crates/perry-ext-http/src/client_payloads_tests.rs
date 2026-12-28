@@ -63,7 +63,7 @@ fn response(request: Handle) -> Handle {
         status_code: 200,
         status_message: "OK".to_string(),
         headers: vec![("x-kept".to_string(), "yes".to_string())],
-        trailers: HashMap::new(),
+        trailers: Vec::new(),
         body: b"body".to_vec(),
         listeners: HashMap::new(),
         encoding: None,

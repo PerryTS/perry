@@ -10,11 +10,7 @@ pub fn unbox_buffer_ptr(bits: u64) -> usize {
     } else {
         bits
     };
-    if raw < 0x1000 {
-        0
-    } else {
-        raw as usize
-    }
+    if raw < 0x1000 { 0 } else { raw as usize }
 }
 
 /// Compare two buffers for equality
@@ -296,21 +292,6 @@ fn buffer_search(
     }
 }
 
-/// The needle bytes of an SSO (inline short string) needle under `encoding`,
-/// or `None` when `needle` is not an SSO string.
-fn sso_needle_bytes(needle: f64, encoding: i32) -> Option<Vec<u8>> {
-    if !crate::value::JSValue::from_bits(needle.to_bits()).is_short_string() {
-        return None;
-    }
-    let str_ptr =
-        crate::value::js_get_string_pointer_unified(needle) as usize as *const StringHeader;
-    if str_ptr.is_null() {
-        return None;
-    }
-    let owned = unsafe { crate::string::OwnedStringBytes::copy_from_header(str_ptr) };
-    Some(super::from::string_bytes_in_encoding(owned.as_bytes(), encoding).into_owned())
-}
-
 fn buffer_search_needle_with_encoding(
     buf: *const BufferHeader,
     needle: f64,
@@ -319,12 +300,12 @@ fn buffer_search_needle_with_encoding(
     if buf.is_null() {
         return None;
     }
-    let needle_bits = needle.to_bits();
+    let needle_bits = crate::value::flat_string_bits(needle.to_bits());
     let top16 = needle_bits >> 48;
     let is_number = crate::value::JSValue::from_bits(needle_bits).is_number();
-    // #11430: an SSO short string carries its bytes inline (no heap header),
-    // so it must be materialized before the heap-string branch can read it.
-    if let Some(bytes) = sso_needle_bytes(needle, encoding) {
+    if let Some(bytes) = crate::string::with_string_bytes(needle, |bytes| {
+        super::from::string_bytes_in_encoding(bytes, encoding).into_owned()
+    }) {
         return Some(bytes);
     }
 
@@ -342,18 +323,6 @@ fn buffer_search_needle_with_encoding(
                 .ok()
                 .map(<[u8]>::to_vec)
         });
-    }
-    if top16 == 0x7FFF {
-        let str_ptr = (needle_bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
-        if !str_ptr.is_null() {
-            return unsafe {
-                let len = (*str_ptr).byte_len as usize;
-                let data_ptr = (str_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-                let bytes = std::slice::from_raw_parts(data_ptr, len);
-                let decoded = super::from::string_bytes_in_encoding(bytes, encoding);
-                Some(decoded.into_owned())
-            };
-        }
     }
     number_needle_byte(needle).map(|byte| vec![byte])
 }
@@ -387,11 +356,14 @@ pub(crate) fn buffer_index_of_in(
     if buf.is_null() {
         return -1;
     }
-    let needle_bits = needle.to_bits();
+    let needle_bits = crate::value::flat_string_bits(needle.to_bits());
     let top16 = needle_bits >> 48;
     let is_number = crate::value::JSValue::from_bits(needle_bits).is_number();
-    if let Some(bytes) = sso_needle_bytes(needle, encoding) {
-        return buffer_search(buf, &bytes, start, end, encoding, true, true);
+    if let Some(index) = crate::string::with_string_bytes(needle, |bytes| {
+        let decoded = super::from::string_bytes_in_encoding(bytes, encoding);
+        buffer_search(buf, &decoded, start, end, encoding, true, true)
+    }) {
+        return index;
     }
 
     // Buffer needle (POINTER_TAG-boxed or raw)
@@ -410,19 +382,6 @@ pub(crate) fn buffer_index_of_in(
                     .unwrap_or(&[]);
             buffer_search(buf, needle, start, end, encoding, true, false)
         });
-    }
-    // String needle (STRING_TAG-boxed)
-    if top16 == 0x7FFF {
-        let str_ptr = (needle_bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
-        if !str_ptr.is_null() {
-            unsafe {
-                let len = (*str_ptr).byte_len as usize;
-                let data_ptr = (str_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-                let bytes = std::slice::from_raw_parts(data_ptr, len);
-                let decoded = super::from::string_bytes_in_encoding(bytes, encoding);
-                return buffer_search(buf, &decoded, start, end, encoding, true, true);
-            }
-        }
     }
     match number_needle_byte(needle) {
         Some(byte) => buffer_index_of_bytes(buf, &[byte], start, end),
@@ -470,30 +429,6 @@ pub(crate) fn buffer_last_index_of_in(
         false,
         value.is_any_string(),
     )
-}
-
-/// `buf.includes(needle, start?)` — boolean i32.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_includes(buf_ptr: f64, needle: f64, start: i64) -> i32 {
-    if js_buffer_index_of(buf_ptr, needle, start) >= 0 {
-        1
-    } else {
-        0
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_buffer_includes_enc(
-    buf_ptr: f64,
-    needle: f64,
-    start: i64,
-    encoding: i32,
-) -> i32 {
-    if js_buffer_index_of_enc(buf_ptr, needle, start, encoding) >= 0 {
-        1
-    } else {
-        0
-    }
 }
 
 #[unsafe(no_mangle)]

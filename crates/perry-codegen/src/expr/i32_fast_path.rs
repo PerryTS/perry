@@ -1,22 +1,22 @@
 //! i32-native expression fast path (flat-const 2D tables: `flat_const`)
 //! (extracted from `expr.rs`, issue #1098). Pure move — no logic changes.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::{BinaryOp, Expr, UnaryOp};
 
 use super::{
-    array_kind_fact, lower_expr, raw_f64_layout_fact, unbox_str_handle, unbox_to_i64,
-    FlatConstInfo, FnCtx, PackedNumericLoopKind,
+    FlatConstInfo, FnCtx, PackedNumericLoopKind, array_kind_fact, lower_expr, raw_f64_layout_fact,
+    unbox_str_handle, unbox_to_i64,
 };
 use crate::native_value::{
-    materialize_js_value, materialize_js_value_bits, BoundsState, BufferAccessMode,
-    ExpectedNativeRep, LoweredValue, MaterializationReason, NativeRep,
+    BoundsState, BufferAccessMode, ExpectedNativeRep, LoweredValue, MaterializationReason,
+    NativeRep, materialize_js_value, materialize_js_value_bits,
 };
 use crate::type_analysis::{
     expr_may_return_boxed_value_from_raw_f64_fallback, is_numeric_expr,
     string_value_is_runtime_guaranteed,
 };
-use crate::types::{DOUBLE, F32, I16, I32, I64, I8};
+use crate::types::{DOUBLE, F32, I8, I16, I32, I64};
 
 #[cfg(test)]
 mod bits_tests;
@@ -37,8 +37,8 @@ use int_slot::int_slot_operand_bits;
 pub(crate) use int_slot::lower_ushr_u32;
 
 use native_narrow::{
-    lower_expr_native_i16, lower_expr_native_i8, lower_expr_native_isize, lower_expr_native_u16,
-    lower_expr_native_u8,
+    lower_expr_native_i8, lower_expr_native_i16, lower_expr_native_isize, lower_expr_native_u8,
+    lower_expr_native_u16,
 };
 
 /// Returns true if `e` is proven to fit a signed i32 at this program point.
@@ -1726,6 +1726,7 @@ pub(crate) fn lower_packed_u32_loop_index_get(
 
 fn lower_expr_native_i1(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> {
     if matches!(e, Expr::IterResultGetValue) {
+        super::step_cells::publish(ctx);
         let value_i32 = ctx.block().call(I32, "js_iter_result_get_value_i1", &[]);
         let value = ctx.block().icmp_ne(I32, &value_i32, "0");
         let lowered = i1_lowered(value);
@@ -1783,6 +1784,7 @@ fn lower_expr_native_i1(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> {
 
 fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> {
     if matches!(e, Expr::IterResultGetValue) {
+        super::step_cells::publish(ctx);
         let value = ctx.block().call(I32, "js_iter_result_get_value_i32", &[]);
         let lowered = i32_lowered(value);
         ctx.record_lowered_value(
@@ -2315,6 +2317,7 @@ fn lower_expr_native_usize(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue
 
 fn lower_expr_native_f64(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> {
     if matches!(e, Expr::IterResultGetValue) {
+        super::step_cells::publish(ctx);
         let value = ctx
             .block()
             .call(DOUBLE, "js_iter_result_get_value_f64", &[]);

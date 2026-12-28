@@ -8,7 +8,7 @@
 //! the per-site births: the fold tests go red.
 
 use crate::model::prim;
-use crate::model::{Model, TokKind, NO_CTX};
+use crate::model::{Model, NO_CTX, TokKind};
 
 fn solved(src: &str, sabotage: bool) -> Model {
     let ast = Box::leak(Box::new(

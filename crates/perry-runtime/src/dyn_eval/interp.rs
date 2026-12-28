@@ -15,8 +15,8 @@ use swc_ecma_visit::{Visit, VisitWith};
 use super::bridge::{self, throw_unsupported};
 use super::expr::eval_expr;
 use super::{
-    call_depth_enter, call_depth_leave, env, root_get, root_push, root_set, roots_len,
-    roots_truncate, InterpBody, InterpFn,
+    InterpBody, InterpFn, call_depth_enter, call_depth_leave, env, root_get, root_push, root_set,
+    roots_len, roots_truncate,
 };
 
 /// Per-invocation context threaded through the walkers. Values live in the
@@ -1424,6 +1424,7 @@ fn eval_class_heritage(ctx: &Ctx, heritage: &ast::Expr, env_idx: usize) -> usize
 /// The default derived constructor, `constructor(...args) { super(...args); }`.
 /// It captures nothing: the parent is its own `[[Prototype]]` when it runs.
 fn alloc_derived_default_ctor() -> f64 {
+    crate::dyn_eval_hooks::install_derived_default();
     let closure = crate::closure::js_closure_alloc(
         crate::fn_info!(unwind_in_tests derived_default_ctor_thunk, 1; with_rest(0)),
         0,

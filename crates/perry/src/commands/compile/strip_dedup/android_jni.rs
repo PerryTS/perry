@@ -147,7 +147,7 @@ mod tests {
     fn ignores_other_crates() {
         assert!(!is_jni_crate_symbol("js_string_from_bytes"));
         assert!(!is_jni_crate_symbol("_ZN3jni3foo17h0123456789abcdefE")); // legacy mangling
-                                                                          // perry_ui_android's own items are not jni-crate items
+        // perry_ui_android's own items are not jni-crate items
         assert!(!is_jni_crate_symbol(
             "_RNvNtCs1AbCdEfGhIj_16perry_ui_android10jni_bridge10find_class"
         ));

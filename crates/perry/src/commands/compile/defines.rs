@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
+use perry_parser::reads::{self, AskPath};
 
 /// Existing package.json literals < perry.json JS expressions < repeated CLI flags.
 /// Read before the build-cache probe so creating a config also invalidates it.
@@ -11,9 +12,9 @@ pub(super) fn load(root: &Path, cli: &[String]) -> Result<BTreeMap<String, Strin
     if let Some(path) = root
         .ancestors()
         .map(|dir| dir.join("package.json"))
-        .find(|p| p.is_file())
+        .find(|p| p.ask_is_file())
     {
-        let package: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)?;
+        let package: serde_json::Value = serde_json::from_slice(&reads::read(&path)?)?;
         if let Some(defines) = package
             .get("perry")
             .and_then(|p| p.get("define"))
@@ -27,9 +28,9 @@ pub(super) fn load(root: &Path, cli: &[String]) -> Result<BTreeMap<String, Strin
     if let Some(path) = root
         .ancestors()
         .map(|dir| dir.join("perry.json"))
-        .find(|p| p.is_file())
+        .find(|p| p.ask_is_file())
     {
-        let config: serde_json::Value = serde_json::from_slice(&std::fs::read(&path)?)
+        let config: serde_json::Value = serde_json::from_slice(&reads::read(&path)?)
             .with_context(|| format!("invalid {}", path.display()))?;
         if let Some(defines) = config.get("define") {
             let Some(defines) = defines.as_object() else {

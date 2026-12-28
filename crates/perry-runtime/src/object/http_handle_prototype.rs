@@ -4,7 +4,7 @@
 //! properties follow the effective prototype, including explicit null links.
 use crate::value::JSValue;
 
-use super::class_registry::{http_server_handle_kind_probe, HttpServerHandleKind};
+use super::class_registry::{HttpServerHandleKind, http_server_handle_kind_probe};
 use crate::feature_hooks::Hook;
 
 /// `node_stream::is_builtin_stream_method`. Filled where perry-ext-http
@@ -149,8 +149,16 @@ pub(crate) fn field(handle_id: usize, key: *const crate::StringHeader) -> Option
         ),
         HttpServerHandleKind::Http2ServerRequest => matches!(
             name,
-            // `destroyed` is a Readable accessor whose state the request has.
-            "_events" | "_readableState" | "_maxListeners" | "_eventsCount" | "destroyed"
+            "_events"
+                | "_readableState"
+                | "_maxListeners"
+                | "_eventsCount"
+                // Readable accessors whose state lives in the native request.
+                | "readable"
+                | "readableEnded"
+                | "destroyed"
+                | "closed"
+                | "errored"
         ),
         HttpServerHandleKind::Http2ServerResponse => matches!(
             name,

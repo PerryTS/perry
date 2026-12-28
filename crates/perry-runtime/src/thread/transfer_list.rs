@@ -253,10 +253,12 @@ mod tests {
 
     #[test]
     fn worker_transfer_sequence_rejects_primitives_and_nested_noniterables() {
-        assert!(JSValue::from_bits(
-            js_worker_transfer_sequence(f64::from_bits(JSValue::undefined().bits())).to_bits()
-        )
-        .is_undefined());
+        assert!(
+            JSValue::from_bits(
+                js_worker_transfer_sequence(f64::from_bits(JSValue::undefined().bits())).to_bits()
+            )
+            .is_undefined()
+        );
         assert!(crate::exception::catch_js_throw(|| js_worker_transfer_sequence(1.0)).is_err());
         let scope = RuntimeHandleScope::new();
         let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));

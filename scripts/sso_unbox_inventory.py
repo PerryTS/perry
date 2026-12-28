@@ -24,7 +24,7 @@ Three source shapes are counted per crate:
   ``js_get_string_pointer_unified`` (a heap copy).
 * ``heap-tag-only``: a function in a runtime-side crate that reads a
   ``StringHeader`` behind a heap-only string test -- ``== STRING_TAG``,
-  ``== 0x7FFF``, ``.is_string()``, ``.as_string_ptr()``,
+  ``== 0x7FFF``, ``is_heap_string_bits``, ``.is_string()``, ``.as_string_ptr()``,
   ``js_nanbox_get_string_pointer`` -- with no SSO marker anywhere in its body.
   Such a function does not crash on a short string; it silently treats it as
   "not a string" (``new Date("20" + "20")`` was an Invalid Date). One finding
@@ -90,7 +90,7 @@ MASK_CAST_RE = re.compile(
     MASK + r"[^;{}]*?\bas\s+\*\s*(?:const|mut)\s+(?:[A-Za-z_][A-Za-z0-9_]*::)*StringHeader\b"
 )
 SSO_MARKER_RE = re.compile(
-    r"is_short_string|is_any_string|SHORT_STRING|0x7FF9|0x7ff9|short_string_to_buf|"
+    r"is_short_string|is_any_string|\bis_string_bits|short_string_parts|SHORT_STRING|0x7FF9|0x7ff9|short_string_to_buf|"
     r"str_bytes_from_jsvalue|str_bytes_ascii_from_jsvalue|with_string_value_bytes|"
     r"js_get_string_pointer_unified|js_ffi_arg_ptr|string_arg_ptr|to_owned_string|"
     r"js_string_materialize_to_heap|js_value_to_str_ptr_for_ffi"
@@ -99,7 +99,7 @@ FUNCTION_RE = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^{;]*?>)?\s*\(
 HEAP_TAG_RE = re.compile(
     r"[=!]=\s*(?:crate::value::|perry_runtime::value::)?(?:STRING_TAG|0x7FFF|0x7fff)\b|"
     r"(?:STRING_TAG|0x7FFF)\s*=>|\.is_string\s*\(\s*\)|\.as_string_ptr\s*\(\s*\)|"
-    r"js_nanbox_get_string_pointer\s*\("
+    r"js_nanbox_get_string_pointer\s*\(|\bis_heap_(?:string|ref)_bits\s*\("
 )
 TEST_MOD_RE = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{")
 TEST_FN_RE = re.compile(r"#\s*\[\s*test\s*\]")
@@ -448,6 +448,13 @@ fn planted_value_reader(v: JSValue) -> usize {
     0
 }
 
+fn planted_named_test(bits: u64) -> u32 {
+    if crate::value::is_heap_string_bits(bits) {
+        return unsafe { (*(payload(bits) as *const StringHeader)).byte_len };
+    }
+    0
+}
+
 fn planted_unguarded(bits: u64) -> usize {
     let p = (bits & POINTER_MASK) as usize as *mut StringHeader;
     p as usize
@@ -526,8 +533,8 @@ def run_self_tests() -> int:
         f"planted heap-only and unguarded mask casts: expected 2 mask-cast findings, got {planted}",
     )
     expect(
-        sum(f.rule == "heap-tag-only" for f in planted) == 2,
-        f"planted `== 0x7FFF` and `.is_string()` readers: expected 2 heap-tag-only findings, got {planted}",
+        sum(f.rule == "heap-tag-only" for f in planted) == 3,
+        f"planted `== 0x7FFF`, `.is_string()` and `is_heap_string_bits` readers: expected 3 heap-tag-only findings, got {planted}",
     )
     clean = scan_mask_casts("synthetic", "crates/synthetic/src/lib.rs", CLEAN_RUNTIME)
     expect(not clean, f"SSO-aware code, comments, strings or cfg(test) produced findings: {clean}")
@@ -551,7 +558,7 @@ def run_self_tests() -> int:
         counts = counts_for(findings)
         expect(
             counts[("mask-cast", "perry-runtime")] == 2
-            and counts[("heap-tag-only", "perry-runtime")] == 2,
+            and counts[("heap-tag-only", "perry-runtime")] == 3,
             f"end-to-end runtime counts wrong: {dict(counts)}",
         )
         # Exactly the user-value operand: not the literal key, not the object

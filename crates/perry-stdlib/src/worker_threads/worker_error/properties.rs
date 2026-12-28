@@ -1,23 +1,24 @@
 use super::*;
 use perry_runtime::gc::RuntimeHandle;
 
+/// The `[enumerable, configurable, writable]` of a property.
+type Flags = [bool; 3];
+
 #[derive(Default)]
 pub(super) struct Properties {
-    attrs: Vec<(&'static str, [bool; 3])>,
+    /// The properties of the error, inherited ones too, each with its index
+    /// in `values`. `cause` has none: it travels as an error of its own.
+    attrs: Vec<(String, Flags, Option<u32>)>,
+    /// One array of all values, cloned at once: an object two properties
+    /// share arrives as one object.
+    values: Option<SerializedValue>,
+    /// A `code` the native error answers without a property for it.
     code: Option<SerializedValue>,
     cause: Option<Box<Properties>>,
     circular: bool,
 }
 
 impl Properties {
-    fn record(&mut self, key: &'static str, flags: [bool; 3]) {
-        if let Some((_, saved)) = self.attrs.iter_mut().find(|(name, _)| *name == key) {
-            *saved = flags;
-        } else {
-            self.attrs.push((key, flags));
-        }
-    }
-
     pub(super) fn restore(&self, value: f64) {
         let scope = RuntimeHandleScope::new();
         let value = scope.root_nanbox_f64(value);
@@ -42,9 +43,19 @@ impl Properties {
         if let Some(cause) = &self.cause {
             cause.restore(get_object_field_from_value(value.get_nanbox_f64(), "cause"));
         }
-        for (key, [enumerable, configurable, writable]) in &self.attrs {
-            let property =
-                scope.root_nanbox_f64(get_object_field_from_value(value.get_nanbox_f64(), key));
+        let values = scope.root_nanbox_f64(match &self.values {
+            Some(values) => f64::from_bits(unsafe { deserialize_nanbox_on_current_thread(values) }),
+            None => js_undefined(),
+        });
+        for (key, [enumerable, configurable, writable], index) in &self.attrs {
+            let property = scope.root_nanbox_f64(match index {
+                Some(index) => perry_runtime::array::js_array_get_f64(
+                    perry_runtime::value::js_nanbox_get_pointer(values.get_nanbox_f64())
+                        as *const _,
+                    *index,
+                ),
+                None => get_object_field_from_value(value.get_nanbox_f64(), key),
+            });
             let descriptor = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0));
             set_object_field(
                 descriptor.get_raw_mut_ptr(),
@@ -84,29 +95,68 @@ fn has(value: f64, key: &str) -> bool {
         == JSValue::bool(true).bits()
 }
 
+fn type_of(value: f64) -> Option<String> {
+    string_header_to_string(perry_runtime::builtins::js_value_typeof(value))
+}
+
+/// The built-in family of a value `Object.prototype.toString` calls an Error.
+/// Both questions can run program code; what it throws answers no.
+fn admitted_family(thrown: &RuntimeHandle<'_>) -> Option<&'static [u8]> {
+    if type_of(thrown.get_nanbox_f64()).as_deref() != Some("object") {
+        return None;
+    }
+    let tag = perry_runtime::exception::catch_js_throw(|| unsafe {
+        perry_runtime::object::object_prototype_to_string(thrown.get_nanbox_f64())
+    })
+    .ok()?;
+    if diagnostic_string(tag).as_deref() != Some(b"[object Error]") {
+        return None;
+    }
+    perry_runtime::exception::catch_js_throw(|| error_family(thrown.get_nanbox_f64()))
+        .ok()
+        .flatten()
+}
+
+/// The clone of `values` as one array.
+fn cloned_values(values: &[&RuntimeHandle<'_>]) -> Option<SerializedValue> {
+    let scope = RuntimeHandleScope::new();
+    let list = scope.root_raw_mut_ptr(perry_runtime::array::js_array_alloc(values.len() as u32));
+    for value in values {
+        list.set_raw_mut_ptr(perry_runtime::array::js_array_push_f64(
+            list.get_raw_mut_ptr(),
+            value.get_nanbox_f64(),
+        ));
+    }
+    cloned_diagnostic(perry_runtime::value::js_nanbox_pointer(
+        list.get_raw_mut_ptr::<perry_runtime::array::ArrayHeader>() as i64,
+    ))
+}
+
+/// What the parent gets for `thrown`.
 pub(super) fn project<'s>(
     thrown: &RuntimeHandle<'s>,
     scope: &'s RuntimeHandleScope,
     seen: &mut Vec<RuntimeHandle<'s>>,
 ) -> Result<WorkerErrorMessage, ()> {
-    let kind = string_header_to_string(perry_runtime::builtins::js_value_typeof(
-        thrown.get_nanbox_f64(),
-    ));
-    let admitted = kind.as_deref() == Some("object")
-        && diagnostic_string(unsafe {
-            perry_runtime::object::object_prototype_to_string(thrown.get_nanbox_f64())
-        })
-        .as_deref()
-            == Some(b"[object Error]");
-    let Some(family) = admitted
-        .then(|| error_family(thrown.get_nanbox_f64()))
-        .flatten()
-    else {
-        return Ok(WorkerErrorMessage {
+    match admitted_family(thrown) {
+        Some(family) => project_error(thrown, family, scope, seen),
+        None => Ok(WorkerErrorMessage {
             value: cloned_error(thrown.get_nanbox_f64()),
             properties: Properties::default(),
-        });
-    };
+        }),
+    }
+}
+
+/// An error of the built-in family of `thrown` with every String-keyed
+/// property a clone can carry, whatever the type of its value. A function or
+/// a Symbol is left out. `Err`: a value cannot be cloned, so the error cannot
+/// be sent this way.
+fn project_error<'s>(
+    thrown: &RuntimeHandle<'s>,
+    family: &'static [u8],
+    scope: &'s RuntimeHandleScope,
+    seen: &mut Vec<RuntimeHandle<'s>>,
+) -> Result<WorkerErrorMessage, ()> {
     if seen
         .iter()
         .any(|value| value.get_nanbox_u64() == thrown.get_nanbox_u64())
@@ -144,12 +194,12 @@ pub(super) fn project<'s>(
             .map_err(|_| ())?,
         );
     }
-    let mut message = None;
-    let mut stack = None;
+    // A later owner's property replaces the one it shadows; `None` marks the
+    // cause.
+    let mut found: Vec<(String, Flags, Option<RuntimeHandle<'s>>)> = Vec::new();
     let mut cause = None;
     let mut properties = Properties::default();
     let mut code_seen = false;
-    let mut code_value = None;
     // Enumerate each owner only after its ancestors: a getter may change
     // the descendant's keys, descriptors, or diagnostic values.
     for owner in owners.iter().rev() {
@@ -168,15 +218,16 @@ pub(super) fn project<'s>(
                 index,
             ));
             let name = string_value_to_string(key.get_nanbox_f64()).unwrap_or_default();
-            let descriptor = scope.root_nanbox_f64(
-                perry_runtime::exception::catch_js_throw(|| {
-                    perry_runtime::object::js_object_get_own_property_descriptor(
-                        owner.get_nanbox_f64(),
-                        key.get_nanbox_f64(),
-                    )
-                })
-                .map_err(|_| ())?,
-            );
+            // A descriptor that cannot be read is a property left out.
+            let Ok(descriptor) = perry_runtime::exception::catch_js_throw(|| {
+                perry_runtime::object::js_object_get_own_property_descriptor(
+                    owner.get_nanbox_f64(),
+                    key.get_nanbox_f64(),
+                )
+            }) else {
+                continue;
+            };
+            let descriptor = scope.root_nanbox_f64(descriptor);
             if is_undefined(descriptor.get_nanbox_f64()) {
                 continue;
             }
@@ -207,49 +258,60 @@ pub(super) fn project<'s>(
             } else {
                 scope.root_nanbox_f64(field(descriptor.get_nanbox_f64(), "value"))
             };
-            match name.as_str() {
-                "message" => {
-                    if let Some(text) = diagnostic_string(value.get_nanbox_f64()) {
-                        message = Some(text);
-                        properties.record("message", flags);
-                    }
-                }
-                "stack" => {
-                    if let Some(text) = diagnostic_string(value.get_nanbox_f64()) {
-                        stack = Some(text);
-                        properties.record("stack", flags);
-                    }
-                }
-                "code" => {
-                    code_value = Some(value);
-                    properties.record("code", flags);
-                }
-                "cause" => {
-                    let child = if error_family(value.get_nanbox_f64()).is_some() {
-                        Some(project(&value, scope, seen)?)
-                    } else {
-                        cloned_diagnostic(value.get_nanbox_f64()).map(|value| WorkerErrorMessage {
-                            value,
-                            properties: Properties::default(),
-                        })
-                    };
-                    if let Some(child) = child {
-                        cause = Some(Box::new(child.value));
-                        properties.cause = Some(Box::new(child.properties));
-                        properties.record("cause", flags);
-                    }
-                }
-                _ => {}
+            let value = if name == "cause" {
+                let child = if let Some(family) = admitted_family(&value) {
+                    Some(
+                        project_error(&value, family, scope, seen).unwrap_or_else(|()| {
+                            WorkerErrorMessage {
+                                value: cloned_error(value.get_nanbox_f64()),
+                                properties: Properties::default(),
+                            }
+                        }),
+                    )
+                } else {
+                    cloned_diagnostic(value.get_nanbox_f64()).map(|value| WorkerErrorMessage {
+                        value,
+                        properties: Properties::default(),
+                    })
+                };
+                let Some(child) = child else { continue };
+                cause = Some(Box::new(child.value));
+                properties.cause = Some(Box::new(child.properties));
+                None
+            } else if matches!(
+                type_of(value.get_nanbox_f64()).as_deref(),
+                Some("function" | "symbol")
+            ) {
+                continue;
+            } else {
+                Some(value)
+            };
+            match found.iter_mut().find(|(key, ..)| *key == name) {
+                Some(entry) => *entry = (name, flags, value),
+                None => found.push((name, flags, value)),
             }
         }
     }
-    if let Some(value) = code_value {
-        // Keep the selected reference alive until later diagnostic getters
-        // finish; those getters can still mutate the referenced object.
-        properties.code = cloned_diagnostic(value.get_nanbox_f64());
-        if properties.code.is_none() {
-            properties.attrs.retain(|(key, _)| *key != "code");
-        }
+    // The values are cloned when every getter has run: a later one can still
+    // change an object an earlier property holds.
+    let sent: Vec<_> = found
+        .iter()
+        .filter_map(|(_, _, value)| value.as_ref())
+        .collect();
+    properties.values = Some(cloned_values(&sent).ok_or(())?);
+    let text = |key: &str| {
+        let (_, _, value) = found.iter().find(|(name, ..)| name == key)?;
+        diagnostic_string(value.as_ref()?.get_nanbox_f64())
+    };
+    let message = text("message");
+    let stack = text("stack");
+    let mut index = 0;
+    for (name, flags, value) in found {
+        let position = value.map(|_| {
+            index += 1;
+            index - 1
+        });
+        properties.attrs.push((name, flags, position));
     }
     if !code_seen {
         // Native diagnostics can expose code through named access without a

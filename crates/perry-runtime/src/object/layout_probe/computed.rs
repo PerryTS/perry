@@ -339,8 +339,8 @@ pub unsafe extern "C" fn perry_probe_get_value(
             d: &crate::object::layout_desc::PerryLayoutDesc,
         ) -> bool {
             use crate::object::key_attrs::{
-                keys_entry, ENTRY_ACCESSOR_MASK, ENTRY_NON_WRITABLE, ENTRY_PRIVATE,
-                SUMMARY_BLOCKS_STORE, SUMMARY_PRIVATE,
+                ENTRY_ACCESSOR_MASK, ENTRY_NON_WRITABLE, ENTRY_PRIVATE, SUMMARY_BLOCKS_STORE,
+                SUMMARY_PRIVATE, keys_entry,
             };
             if (*rn).summary() & (SUMMARY_BLOCKS_STORE | SUMMARY_PRIVATE) == 0 {
                 return true;
@@ -497,8 +497,7 @@ pub(super) unsafe fn computed_key_in(dir: *const u8, key_bits: u64) -> Option<(u
 /// outcomes are tail calls saves no register for it.
 #[inline(always)]
 pub(super) unsafe fn key_leaf(dir: *const u8, key_bits: u64) -> Option<(u64, u64)> {
-    let tag = key_bits & TAG_MASK;
-    if tag == STRING_TAG {
+    if crate::value::is_heap_string_bits(key_bits) {
         let s = (key_bits & POINTER_MASK) as *const crate::StringHeader;
         if s.is_null() {
             return None;
@@ -523,13 +522,11 @@ pub(super) unsafe fn key_leaf(dir: *const u8, key_bits: u64) -> Option<(u64, u64
         }
         return Some((STRING_TAG | a as u64, h));
     }
-    if tag == crate::value::SHORT_STRING_TAG {
-        let len = ((key_bits & crate::value::SHORT_STRING_LEN_MASK)
-            >> crate::value::SHORT_STRING_LEN_SHIFT) as u32;
+    if crate::value::is_short_string_bits(key_bits) {
+        let (len, data) = crate::value::short_string_parts(key_bits);
         if len == 0 || len as usize > crate::value::SHORT_STRING_MAX_LEN {
             return None;
         }
-        let data = key_bits & crate::value::SHORT_STRING_DATA_MASK & ((1u64 << (8 * len)) - 1);
         if (data & 0xFF).wrapping_sub(b'0' as u64) < 10 {
             return None;
         }
@@ -626,7 +623,7 @@ unsafe fn table_add_admitted_meta(
     meta: *const crate::object::ObjectMeta,
 ) -> bool {
     if !names_no_key(r)
-        || key & TAG_MASK != STRING_TAG
+        || !crate::value::is_heap_string_bits(key)
         || hash == super::write::PROTO_KEY_HASH
         || (*obj).class_id == crate::object::NATIVE_MODULE_CLASS_ID
         || (*r).family_desc_index_plus_one() != 0
@@ -741,8 +738,7 @@ pub(crate) unsafe fn keyed_add_admitted(
 /// [`computed_key`] in full, for every key [`key_leaf`] does not answer.
 #[inline(never)]
 pub(super) unsafe fn computed_key_complete(dir: *const u8, key_bits: u64) -> Option<(u64, u64)> {
-    let tag = key_bits & TAG_MASK;
-    if tag == STRING_TAG {
+    if crate::value::is_heap_string_bits(key_bits) {
         let s = (key_bits & POINTER_MASK) as *const crate::StringHeader;
         if s.is_null() {
             return None;
@@ -769,15 +765,13 @@ pub(super) unsafe fn computed_key_complete(dir: *const u8, key_bits: u64) -> Opt
         }
         return Some((STRING_TAG | a as u64, h));
     }
-    if tag == crate::value::SHORT_STRING_TAG {
+    if crate::value::is_short_string_bits(key_bits) {
         // A short string's word is its text: hash it from the word (the
         // FNV-1a of `key_bytes_hash`) and find its atom by a word compare.
-        let len = ((key_bits & crate::value::SHORT_STRING_LEN_MASK)
-            >> crate::value::SHORT_STRING_LEN_SHIFT) as u32;
+        let (len, data) = crate::value::short_string_parts(key_bits);
         if len == 0 || len as usize > crate::value::SHORT_STRING_MAX_LEN {
             return computed_key_by_bytes(key_bits);
         }
-        let data = key_bits & crate::value::SHORT_STRING_DATA_MASK & ((1u64 << (8 * len)) - 1);
         let mut h: u64 = 0xcbf29ce484222325;
         let mut rest = data;
         let mut digits = true;
@@ -839,8 +833,7 @@ unsafe fn computed_key_by_bytes(key_bits: u64) -> Option<(u64, u64)> {
 #[cold]
 #[inline(never)]
 pub(crate) unsafe fn store_key_mintable(key_bits: u64) -> bool {
-    let tag = key_bits & TAG_MASK;
-    if tag != STRING_TAG && tag != crate::value::SHORT_STRING_TAG {
+    if !crate::value::is_string_bits(key_bits) {
         return false;
     }
     let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
@@ -1305,7 +1298,7 @@ unsafe fn append_admitted(
     key: u64,
     hash: u64,
 ) -> bool {
-    if key & TAG_MASK != STRING_TAG || hash == super::write::PROTO_KEY_HASH {
+    if !crate::value::is_heap_string_bits(key) || hash == super::write::PROTO_KEY_HASH {
         return false;
     }
     let first = *crate::string::string_data((key & POINTER_MASK) as *const crate::StringHeader);

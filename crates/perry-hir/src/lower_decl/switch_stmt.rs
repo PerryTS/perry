@@ -10,7 +10,7 @@ use super::{
     rebind_nested_forward_scope_lets, register_switch_case_tdz_lets,
 };
 use crate::ir::*;
-use crate::lower::{dead_zone, lower_expr, LoweringContext};
+use crate::lower::{LoweringContext, dead_zone, lower_expr};
 use crate::types::Type;
 
 pub(crate) fn lower_switch_stmt(

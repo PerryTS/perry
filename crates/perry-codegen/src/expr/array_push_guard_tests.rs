@@ -21,7 +21,7 @@
 //! are tested separately below and stay on the runtime number guard. A test
 //! that asserted the bookkeeping calls ABSENT would pin silent heap corruption.
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
     BinaryOp, Class, ClassField, CompareOp, Expr, Function, Module, ModuleInitKind, Param, Stmt,
@@ -74,7 +74,7 @@ fn ir_opts() -> CompileOptions {
         constructor_param_counts: Default::default(),
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -185,6 +185,7 @@ fn push_module(elem: Type, value: Expr, classes: Vec<Class>) -> Module {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Void,
@@ -499,7 +500,7 @@ fn the_guard_branches_on_the_live_bits_not_on_a_constant() {
     );
     // ...and the live-bits tests themselves: POINTER_TAG / STRING_TAG /
     // BIGINT_TAG top-16 comparands, plus the bare-heap-address floor.
-    for needle in ["lshr i64", "32765", "32767", "32762", "4096"] {
+    for needle in ["lshr i64", "32765", "32767", "65523", "4096"] {
         assert!(
             inbounds.contains(needle),
             "the live-bits predicate lost `{needle}`, so it no longer covers \
@@ -925,6 +926,11 @@ fn the_elements_probe_loads_only_behind_the_branch_that_proves_the_address() {
     assert!(
         elements.contains("getelementptr i64, ptr %") && elements.contains(", i64 12"),
         "word 12 is read in its own block, through the proven meta pointer:\n{elements}"
+    );
+    let plain_flag = perry_abi::object_meta_flags::OBJECT_META_FLAG_PLAIN_ELEMENTS;
+    assert!(
+        elements.contains("and i64 %") && elements.contains(&format!(", {plain_flag}\n")),
+        "a plain object's index store is no Array to push onto:\n{elements}"
     );
     for body in [&gate, &object_gate, &meta, &elements] {
         assert!(

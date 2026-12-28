@@ -82,7 +82,7 @@ unsafe extern "C-unwind" fn function_member_decline(
 ) -> f64 {
     let key_bits = *key;
     let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    let name: &[u8] = if key_bits & !POINTER_MASK == crate::value::STRING_TAG {
+    let name: &[u8] = if crate::value::is_heap_string_bits(key_bits) {
         let s = (key_bits & POINTER_MASK) as *const crate::StringHeader;
         std::slice::from_raw_parts(crate::string::string_data(s), (*s).byte_len as usize)
     } else {
@@ -94,7 +94,7 @@ unsafe extern "C-unwind" fn function_member_decline(
     if let Some(value) = function_member_slot(recv, name) {
         return value;
     }
-    let hash = if key_bits & !POINTER_MASK == crate::value::STRING_TAG
+    let hash = if crate::value::is_heap_string_bits(key_bits)
         && crate::string::is_property_atom((key_bits & POINTER_MASK) as *const crate::StringHeader)
     {
         crate::string::property_atom_hash((key_bits & POINTER_MASK) as *const crate::StringHeader)

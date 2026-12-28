@@ -18,7 +18,7 @@ mod init_inputs;
 pub(super) struct ModuleOptionsEnv<'a> {
     pub(super) all_module_export_origin_names: &'a BTreeMap<String, BTreeMap<String, String>>,
     pub(super) all_module_exports: &'a BTreeMap<String, BTreeMap<String, String>>,
-    pub(super) all_type_aliases: &'a std::sync::Arc<HashMap<String, perry_hir::types::Type>>,
+    pub(super) all_type_aliases: &'a std::sync::Arc<perry_codegen::TypeAliases>,
     pub(super) args: &'a CompileArgs,
     pub(super) bundled_extensions: &'a Vec<(PathBuf, String)>,
     pub(super) cjs_namespace_paths: &'a HashSet<PathBuf>,
@@ -28,6 +28,7 @@ pub(super) struct ModuleOptionsEnv<'a> {
     pub(super) compiled_features: &'a Vec<String>,
     pub(super) ctx: &'a CompilationContext,
     pub(super) edges: super::super::resolve::edges::Edges<'a>,
+    pub(super) namespace_starts: super::super::resolve::edges::ReexportEnds,
     pub(super) deferred_namespace_export_targets: &'a HashMap<(String, String), PathBuf>,
     pub(super) deferred_readiness: &'a HashMap<PathBuf, Vec<String>>,
     pub(super) disable_buffer_fast_path: bool,
@@ -64,6 +65,8 @@ pub(super) struct ModuleOptionsEnv<'a> {
         )>,
     >,
     pub(super) js_module_specifiers: &'a Vec<String>,
+    /// Empty when no module of the program has top-level await.
+    pub(super) modules_reaching_tla: &'a HashSet<PathBuf>,
     pub(super) namespace_reexport_targets: &'a HashMap<String, BTreeMap<String, PathBuf>>,
     pub(super) native_module_paths_by_prefix: &'a HashMap<String, PathBuf>,
     pub(super) native_provider_installs: &'a Vec<String>,
@@ -84,11 +87,10 @@ pub(super) struct ModuleOptionsEnv<'a> {
     pub(super) verify_native_regions: bool,
 }
 
-pub(super) fn prepare_module(
+fn prepare_module(
     env: &ModuleOptionsEnv<'_>,
     path: &PathBuf,
     hir_module: &perry_hir::Module,
-    contracts_only: bool,
 ) -> Result<perry_codegen::CompileOptions, String> {
     let ModuleOptionsEnv { entry_path, .. } = *env;
     let is_entry = path == entry_path;
@@ -106,14 +108,76 @@ pub(super) fn prepare_module(
     {
         return Err("Native class image import is missing source class identity".to_string());
     }
-    if contracts_only {
-        return Ok(perry_codegen::CompileOptions {
-            imported_classes: routes.imported_classes,
-            ..Default::default()
-        });
-    }
 
     compile_options::build(env, path, is_entry, init, routes)
+}
+
+/// The options of each module, prepared once from the finished program. The
+/// passes up to module codegen read them here, and [`prepare_all`] completes
+/// them. A module whose options cannot be prepared fails the first pass that
+/// asks for them.
+pub(super) struct PreparedOptions(BTreeMap<PathBuf, Result<perry_codegen::CompileOptions, String>>);
+
+impl PreparedOptions {
+    pub(super) fn of(env: &ModuleOptionsEnv<'_>, module_pool: &rayon::ThreadPool) -> Self {
+        let modules = env.ctx.native_modules.shared();
+        let prepare = |(path, module): (&PathBuf, &std::sync::Arc<perry_hir::Module>)| {
+            (path.clone(), prepare_module(env, path, module))
+        };
+        Self(module_pool.install(|| modules.par_iter().map(prepare).collect()))
+    }
+
+    /// The classes the module at `path` imports.
+    pub(super) fn imported_classes(
+        &self,
+        path: &Path,
+    ) -> Result<&[perry_codegen::ImportedClass], String> {
+        match &self.0[path] {
+            Ok(opts) => Ok(&opts.imported_classes),
+            Err(error) => Err(error.clone()),
+        }
+    }
+
+    /// Every module's own options, in the order of the program.
+    pub(super) fn par_iter_mut(
+        &mut self,
+    ) -> impl ParallelIterator<Item = (&PathBuf, &mut Result<perry_codegen::CompileOptions, String>)>
+    {
+        self.0.par_iter_mut()
+    }
+}
+
+/// Fail when `opts`, completed by the births pre-pass, are not what preparing
+/// the module at `path` anew gives.
+fn check_prepared(
+    env: &ModuleOptionsEnv<'_>,
+    path: &PathBuf,
+    opts: &perry_codegen::CompileOptions,
+    constructor_contracts: &perry_codegen::ResolvedConstructorContracts,
+    program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
+) -> Result<(), String> {
+    let module = env.ctx.native_modules.get(path).expect("prepared module");
+    let mut anew = prepare_module(env, path, module)?;
+    static_shapes::complete(
+        env.ctx,
+        path,
+        module,
+        &mut anew,
+        constructor_contracts,
+        program_layouts,
+    );
+    let key = |opts| compute_object_cache_key(opts, 0, env!("CARGO_PKG_VERSION"));
+    // The key leaves out what the module asks for by name.
+    if key(opts) == key(&anew)
+        && opts.type_aliases == anew.type_aliases
+        && opts.imported_enums == anew.imported_enums
+    {
+        return Ok(());
+    }
+    let path = path.display();
+    Err(format!(
+        "dev session: the shared options of {path} are not what preparing them anew gives"
+    ))
 }
 
 /// Whether another module of the program refers to `entry`: an import cycle.
@@ -143,51 +207,57 @@ fn imports(ctx: &CompilationContext, entry: &PathBuf) -> bool {
     })
 }
 
-/// Every module's final `CompileOptions`, prepared in parallel while the
-/// complete HIR graph is still available.
+/// Every module's final `CompileOptions`, completed in parallel while the
+/// complete HIR graph is still available. The births pre-pass left them with
+/// the constructor contracts and the program's layouts. `PERRY_DEV_VERIFY`
+/// prepares each once more and compares.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_all(
-    ctx: &CompilationContext,
+    env: &ModuleOptionsEnv<'_>,
+    constructor_contracts: &perry_codegen::ResolvedConstructorContracts,
+    program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
     module_pool: &rayon::ThreadPool,
     codegen_modules: &[PathBuf],
-    prepare_module: &(impl Fn(&PathBuf, &perry_hir::Module, bool) -> Result<perry_codegen::CompileOptions, String>
-          + Sync),
-    constructor_contracts: &perry_codegen::ResolvedConstructorContracts,
+    mut options: PreparedOptions,
     program_facts: &Option<std::sync::Arc<perry_wpfacts::ProgramFacts>>,
-    accessor_symbol: &(impl Fn(
+    accessor_symbol: &(
+         impl Fn(
         &str,
         u32,
         u32,
         &str,
         super::super::program_facts::Member,
     ) -> Option<(String, perry_codegen::DirectAbi)>
-          + Sync),
-    program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
+         + Sync
+     ),
     realm_reach: &std::sync::Arc<perry_hir::realm_reach::RealmReach>,
 ) -> Vec<Result<perry_codegen::CompileOptions, String>> {
+    let ctx = env.ctx;
+    let verify = super::super::dev_session::verify_requested();
     let entry_is_imported = std::sync::OnceLock::new();
+    let scheduled: Vec<_> = codegen_modules
+        .iter()
+        .map(|path| {
+            (
+                path,
+                options.0.remove(path).expect("a module is scheduled once"),
+            )
+        })
+        .collect();
     let prepared_options: Vec<_> = module_pool.install(|| {
-        codegen_modules
-            .par_iter()
-            .map(|path| {
-                let hir_module = &ctx.native_modules[path];
-                let mut opts = prepare_module(path, hir_module, false)?;
-                constructor_contracts.apply(
-                    &compute_module_prefix(
-                        &path.to_string_lossy(),
-                        &ctx.project_root,
-                        &ctx.module_prefix_overrides,
-                    ),
-                    hir_module,
-                    &mut opts,
-                );
+        scheduled
+            .into_par_iter()
+            .map(|(path, opts)| {
+                let mut opts = opts?;
+                if verify {
+                    check_prepared(env, path, &opts, constructor_contracts, program_layouts)?;
+                }
                 opts.program_facts =
                     super::super::program_facts::view_for(&program_facts, path, &accessor_symbol);
                 opts.program_facts.dynamic_code_reach =
                     ctx.patched_builtins.dynamic_code_reach.clone();
                 std::sync::Arc::make_mut(&mut opts.program_facts.elision).namespace_pair_arms =
                     ctx.patched_builtins.namespace_pairs_by_verdict().into();
-                opts.program_layouts = std::sync::Arc::clone(&program_layouts);
                 if opts.is_entry_module {
                     opts.program_facts.realm_reach = Some(std::sync::Arc::clone(&realm_reach));
                 }

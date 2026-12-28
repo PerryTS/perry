@@ -240,6 +240,42 @@ enum PositionalPlan {
     Keys(*mut crate::array::ArrayHeader, usize, bool),
 }
 
+/// The ordinary object that a copy can read in place of `source`, a Date, an
+/// Error, a Map, a Set, a Promise or a Temporal value: the bag of the
+/// properties a program added, when each is enumerable data. `None` for a bag
+/// with a getter or a hidden key, for no bag, and for every other source.
+///
+/// # Safety
+/// `source` is any live value. Allocates nothing.
+unsafe fn plain_property_bag(source: f64) -> Option<f64> {
+    let (addr, kind) = super::exotic_expando::exotic_expando_kind_of_value(source)?;
+    let bag = super::exotic_expando::property_bag(addr);
+    (!bag.is_null()
+        && !matches!(positional_source_plan(bag), PositionalPlan::Refused)
+        && super::exotic_expando::bag_lists_own_enumerable_keys(kind, addr, bag))
+    .then(|| crate::value::js_nanbox_pointer(bag as i64))
+}
+
+/// The key list of the bag of `source` and its length, when that list is what
+/// [[OwnPropertyKeys]] answers for `source`: a [`plain_property_bag`] without an
+/// array index, which goes first, and without a symbol, which goes last. A
+/// later store gives the bag another list, and does not edit this one.
+///
+/// # Safety
+/// `source` is any live value. Allocates nothing.
+unsafe fn plain_bag_keys(source: f64) -> Option<(*mut crate::array::ArrayHeader, u32)> {
+    let bag = JSValue::from_bits(plain_property_bag(source)?.to_bits());
+    let bag = bag.as_pointer::<ObjectHeader>();
+    let PositionalPlan::Keys(keys, count, _) = positional_source_plan(bag) else {
+        return None;
+    };
+    let view = super::ObjectKeys::new(keys, count as u32);
+    let ordered = super::shapes::object_shape_record(bag)
+        .is_some_and(|record| record.enum_bits() & super::key_attrs::ENUM_INDEX_KEY == 0)
+        && (0..count as u32).all(|i| view.get(i).is_any_string());
+    ordered.then_some((keys, count as u32))
+}
+
 /// Can `Object.assign` use the positional source copy without changing the
 /// result of strict `Set(target, key, value, true)` for any string key in the
 /// plan?
@@ -517,67 +553,30 @@ unsafe fn positional_entry(
     Some((key_val, value))
 }
 
+/// Copy a primitive string source: its own enumerable properties are its
+/// UTF-16 code units, data properties `0` and up (ECMA-262 10.4.3).
 unsafe fn object_assign_string_source(
     define: bool,
     target: *mut ObjectHeader,
     target_is_array: bool,
     source_f64: f64,
 ) {
-    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    let Some((ptr, blen)) = crate::string::str_bytes_from_jsvalue(source_f64, &mut scratch) else {
-        return;
-    };
-    if ptr.is_null() {
-        return;
-    }
-    let bytes = std::slice::from_raw_parts(ptr, blen as usize);
-    let Ok(s) = std::str::from_utf8(bytes) else {
-        return;
-    };
-    // #7214: SNAPSHOT the source before allocating anything.
-    //
-    // `str_bytes_from_jsvalue` returns a pointer INTO the source
-    // `StringHeader`'s data region for any string past the SSO limit (header
-    // and payload are one contiguous `arena_alloc_gc` block), and its own
-    // safety note says so: "Callers must not hold this pointer past a
-    // subsequent `scratch` modification or a GC cycle that could sweep the
-    // heap-backed `StringHeader`." The loop below holds it across three
-    // allocation points per character.
-    //
-    // MEASURED, because the size argument that makes this survivable is not one
-    // to rely on. An instrumented build rooted both the source and the target
-    // and counted relocations across the loop: on a 26 001-character source,
-    // `src_moves=0 tgt_moves=1` — collections DO happen inside this function
-    // (which is what makes the #7200 target rooting above load-bearing), but
-    // that source could not move because at 26 KB it is over
-    // `LARGE_OBJECT_THRESHOLD_BYTES` and `arena_alloc_gc` births it TENURED in
-    // the non-moving old generation. Shrink it under the threshold and it
-    // becomes a movable nursery string — but then one call allocates too little
-    // to reliably span a collection, and none was observed.
-    //
-    // So the exposure is real and narrow: a source in the band just under
-    // 16 KiB is both movable and long enough to allocate ~32 000 times. There
-    // is NO runtime witness for it and I am not implying otherwise; what there
-    // is, is a documented callee contract this violated and a safety margin
-    // that rests entirely on a tunable constant. One owned copy on a path that
-    // is already O(n) removes the dependence.
-    let owned: String = s.to_string();
-
-    // #7200: three allocations per iteration (`key_ptr`, `value_ptr`, and the
-    // write funnel's interning / keys-array growth) with `target` and `key_ptr`
-    // live across them. The probe above measured `tgt_moves=1`, so the target
-    // half of this is not hypothetical.
+    // A copy: every step below can collect, and a store can run user code.
+    let units = crate::string::code_units(source_f64);
     let scope = crate::gc::RuntimeHandleScope::new();
     let tgt_h = scope.root_raw_mut_ptr(target);
-    for (idx, ch) in owned.chars().enumerate() {
+    if !target_is_array && takes_index_keys(target, units.len(), define) {
+        fill_elements_with_units(&tgt_h, &units, |_| true);
+        return;
+    }
+    for (index, &unit) in units.iter().enumerate() {
         let iter_scope = crate::gc::RuntimeHandleScope::new();
-        let key = idx.to_string();
-        let key_ptr = crate::string::js_string_from_bytes(key.as_ptr(), key.len() as u32);
-        let key_h = iter_scope.root_string_ptr(key_ptr);
-        let mut buf = [0u8; 4];
-        let ch_str = ch.encode_utf8(&mut buf);
-        let value_ptr = crate::string::js_string_from_bytes(ch_str.as_ptr(), ch_str.len() as u32);
-        let value_h = iter_scope.root_string_ptr(value_ptr);
+        let value_h = iter_scope.root_nanbox_f64(crate::string::code_unit_value(unit));
+        let key = index.to_string();
+        let key_h = iter_scope.root_string_ptr(crate::string::js_string_from_bytes(
+            key.as_ptr(),
+            key.len() as u32,
+        ));
         tgt_h.with_mut_ptr::<ObjectHeader, _>(|t| {
             key_h.with_const_ptr::<crate::StringHeader, _>(|k| {
                 object_assign_set_string_key(
@@ -585,21 +584,70 @@ unsafe fn object_assign_string_source(
                     t,
                     target_is_array,
                     k,
-                    f64::from_bits(
-                        value_h.with_mut_ptr::<crate::StringHeader, _>(|v| {
-                            JSValue::string_ptr(v).bits()
-                        }),
-                    ),
+                    value_h.get_nanbox_f64(),
                 )
             })
         });
     }
 }
 
+/// Can `target` take `count` new index keys, `0` and up, straight as elements?
+/// It holds no index key, and nothing sees the stores: a definition
+/// (`define`) never asks the prototype, and a [[Set]] finds only a pristine
+/// `Object.prototype` or none.
+unsafe fn takes_index_keys(target: *mut ObjectHeader, count: usize, define: bool) -> bool {
+    use crate::array::plain_elements;
+    if count == 0
+        || count > plain_elements::PLAIN_ELEMENTS_MAX_INDEX as usize
+        || !crate::value::addr_class::try_read_gc_header(target as usize).is_some_and(|header| {
+            crate::gc_type_is_object!(header.obj_type)
+                && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
+        })
+        || !plain_elements::admits_store(target, 0)
+        || crate::process::is_process_env_ptr(target as usize)
+    {
+        return false;
+    }
+    define
+        || super::shapes::object_shape_record(target).is_some_and(|record| {
+            match record.proto_id() {
+                super::shapes::PROTO_ID_NULL => true,
+                super::shapes::PROTO_ID_DEFAULT => {
+                    !super::descriptor_state::object_proto_may_intercept_any()
+                }
+                _ => false,
+            }
+        })
+}
+
+/// Give `object`, which can take them ([`takes_index_keys`]), the code units
+/// for whose index `kept` holds as elements.
+unsafe fn fill_elements_with_units(
+    object: &crate::gc::RuntimeHandle<'_>,
+    units: &[u16],
+    kept: impl Fn(usize) -> bool,
+) {
+    use crate::array::plain_elements;
+    object.with_mut_ptr::<ObjectHeader, _>(|o| plain_elements::reserve(o, units.len() as u32));
+    for (index, &unit) in units.iter().enumerate() {
+        if kept(index) {
+            // The string of a unit can collect: take the object after it.
+            let (value, o) =
+                object.across_mut::<ObjectHeader, _>(|| crate::string::code_unit_value(unit));
+            plain_elements::fill(o, index as u32, value);
+        }
+    }
+    let dense = (0..units.len()).take_while(|&index| kept(index)).count();
+    object.with_mut_ptr::<ObjectHeader, _>(|o| plain_elements::filled(o, dense as u32));
+}
+
 /// Whether `[[GetOwnProperty]](key)` of `source` is an enumerable property. A
 /// Proxy's trap is user code, so the caller roots both across the call.
 pub(crate) unsafe fn own_property_is_enumerable(source: f64, key: f64) -> bool {
     use super::descriptors::OwnProperty;
+    if is_builtin_error_stack(source, key) {
+        return false;
+    }
     match super::descriptors::own_property(source, key) {
         Some(OwnProperty::Data(_, attrs) | OwnProperty::Accessor(_, _, attrs)) => {
             attrs.enumerable()
@@ -619,6 +667,21 @@ pub(crate) unsafe fn own_property_is_enumerable(source: f64, key: f64) -> bool {
     }
 }
 
+/// Is `key` the `stack` of an Error that the program neither stored nor
+/// redefined? It is not enumerable, and its descriptor would format the trace.
+unsafe fn is_builtin_error_stack(source: f64, key: f64) -> bool {
+    use super::exotic_expando::{ExoticKind, exotic_expando_kind_of_value, value_lookup};
+    let Some((addr, kind @ ExoticKind::Error)) = exotic_expando_kind_of_value(source) else {
+        return false;
+    };
+    let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    crate::string::js_string_key_bytes(JSValue::from_bits(key.to_bits()), &mut short)
+        == Some(b"stack".as_slice())
+        && super::get_property_attrs(addr, "stack").is_none()
+        && super::get_accessor_descriptor(addr, "stack").is_none()
+        && value_lookup(kind, addr, "stack").is_none()
+}
+
 /// Copy own enumerable properties via [[OwnPropertyKeys]], [[GetOwnProperty]]
 /// and [[Get]], in spec order. This handles ordinary and Proxy sources alike;
 /// getters, target setters and traps can change the source between keys.
@@ -631,23 +694,53 @@ unsafe fn object_assign_enumerated_source(
     copy_enumerated_source(define, target, target_is_array, source_f64, None);
 }
 
+/// The object an object-rest pattern binds for a primitive string. A string's
+/// own properties are its code units, enumerable data properties `0` and up,
+/// and `length`, which is not enumerable. No code of the program can run, so
+/// the units go straight into the elements of the new object. A string longer
+/// than an elements store takes [`rest_by_key`].
+pub(super) unsafe fn rest_of_string(
+    source: f64,
+    excluded: *const crate::array::ArrayHeader,
+) -> *mut ObjectHeader {
+    use crate::array::plain_elements;
+    // Nothing collects before the allocation of the new object, and neither
+    // the string nor the list is read after it.
+    let units = crate::string::code_units(source);
+    if units.len() > plain_elements::PLAIN_ELEMENTS_MAX_INDEX as usize {
+        return rest_by_key(source, excluded);
+    }
+    let mut left_out = Vec::new();
+    if !excluded.is_null() {
+        let mut short = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        for i in 0..crate::array::js_array_length(excluded) {
+            let entry = crate::array::js_array_get(excluded, i);
+            let name = crate::string::js_string_key_bytes(entry, &mut short);
+            left_out.extend(name.and_then(super::canonical_array_index_bytes));
+        }
+    }
+    let kept = |index: usize| !left_out.contains(&(index as u32));
+    let rest = super::js_object_alloc_plain(0);
+    if !(0..units.len()).any(kept) {
+        return rest;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let rest_h = scope.root_raw_mut_ptr(rest);
+    let (_, rest) =
+        rest_h.across_mut::<ObjectHeader, _>(|| fill_elements_with_units(&rest_h, &units, kept));
+    rest
+}
+
 /// The object an object-rest pattern binds for a source whose properties are
 /// not all slots of its key list: CopyDataProperties without the names and
 /// symbols in `excluded` (an array, or null).
 pub(super) unsafe fn rest_by_key(
-    source: *const ObjectHeader,
+    source: f64,
     excluded: *const crate::array::ArrayHeader,
 ) -> *mut ObjectHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let excluded_h = scope.root_raw_const_ptr(excluded);
-    // A primitive string arrives as its bare address.
-    let is_string = crate::value::addr_class::try_read_gc_header(source as usize)
-        .is_some_and(|header| header.obj_type == crate::gc::GC_TYPE_STRING);
-    let source_h = scope.root_nanbox_f64(js_object_coerce(if is_string {
-        crate::value::js_nanbox_string(source as i64)
-    } else {
-        crate::value::js_nanbox_pointer(source as i64)
-    }));
+    let source_h = scope.root_nanbox_f64(js_object_coerce(source));
     let rest_h = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
     let (_, rest) = rest_h.across_mut::<ObjectHeader, _>(|| {
         rest_h.with_mut_ptr::<ObjectHeader, _>(|rest| {
@@ -691,16 +784,22 @@ unsafe fn copy_enumerated_source(
     // address, and its tag is what keeps the collector off it.
     let tgt_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(target as i64));
     let source_h = scope.root_nanbox_f64(source_f64);
-    let keys_arr = crate::proxy::js_reflect_own_keys(source_h.get_nanbox_f64());
-    let keys_val = JSValue::from_bits(keys_arr.to_bits());
-    if !keys_val.is_pointer() {
-        return;
-    }
-    let arr = keys_val.as_pointer::<crate::array::ArrayHeader>();
-    if arr.is_null() {
-        return;
-    }
-    let n = crate::array::js_array_length(arr);
+    let bag_keys = plain_bag_keys(source_f64);
+    let from_bag = bag_keys.is_some();
+    let (arr, n) = if let Some((keys, n)) = bag_keys {
+        (keys.cast_const(), n)
+    } else {
+        let keys_arr = crate::proxy::js_reflect_own_keys(source_h.get_nanbox_f64());
+        let keys_val = JSValue::from_bits(keys_arr.to_bits());
+        if !keys_val.is_pointer() {
+            return;
+        }
+        let arr = keys_val.as_pointer::<crate::array::ArrayHeader>();
+        if arr.is_null() {
+            return;
+        }
+        (arr, crate::array::js_array_length(arr))
+    };
     // #7200: the widest window in the file. TWO trap invocations per key —
     // `getOwnPropertyDescriptor` and `get` — each arbitrary user code, with the
     // `ownKeys` result array and the target held across both and used after.
@@ -708,7 +807,11 @@ unsafe fn copy_enumerated_source(
     for i in 0..n {
         let arr = keys_h.get_raw_const_ptr::<crate::array::ArrayHeader>();
         let source_f64 = source_h.get_nanbox_f64();
-        let key = crate::array::js_array_get(arr, i);
+        let key = if from_bag {
+            super::ObjectKeys::new(arr.cast_mut(), n).get(i)
+        } else {
+            crate::array::js_array_get(arr, i)
+        };
         if excluded.is_some_and(|excluded| rest_excludes(excluded, key)) {
             continue;
         }
@@ -718,14 +821,32 @@ unsafe fn copy_enumerated_source(
         // Resolve the live descriptor without materializing ordinary property
         // facts. Proxy/exotic descriptors keep their public representation and
         // traps; the subsequent Get must still observe any intervening changes.
-        let enumerable = own_property_is_enumerable(source_f64, key_f64);
-        if !enumerable {
-            continue;
-        }
-        // `[[Get]]` — fires the get trap.
-        let key_f64 = f64::from_bits(key_h.get_nanbox_u64());
-        let source_value = source_h.get_nanbox_f64();
-        let value_f64 = crate::proxy::js_reflect_get(source_value, key_f64, source_value);
+        // A bag that still holds plain data, with this key at its position,
+        // answers both at once.
+        let entry = from_bag
+            .then(|| super::exotic_expando::exotic_expando_kind_of_value(source_f64))
+            .flatten()
+            .and_then(|(addr, _)| {
+                let bag = super::exotic_expando::property_bag(addr);
+                match positional_source_plan(bag) {
+                    PositionalPlan::Keys(keys, count, hide) if (i as usize) < count => {
+                        positional_entry(bag, keys, count, i as usize, hide)
+                    }
+                    _ => None,
+                }
+            })
+            .filter(|(listed, _)| listed.bits() == key.bits());
+        let value_f64 = if let Some((_, value)) = entry {
+            value
+        } else {
+            if !own_property_is_enumerable(source_f64, key_f64) {
+                continue;
+            }
+            // `[[Get]]` — fires the get trap.
+            let key_f64 = f64::from_bits(key_h.get_nanbox_u64());
+            let source_value = source_h.get_nanbox_f64();
+            crate::proxy::js_reflect_get(source_value, key_f64, source_value)
+        };
         let value_h = iter_scope.root_nanbox_f64(value_f64);
         let key_f64 = f64::from_bits(key_h.get_nanbox_u64());
         if key.is_any_string() {
@@ -989,10 +1110,11 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     // The source is already a readable receiver at this boundary (the paths
     // below inspect its header and payload). Its own Symbol magic word rules
     // out ordinary objects before the allocator admission needed by Symbols.
-    // Byte views have their own property surface. Use the existing
+    // A typed array of any kind, a Buffer, an ArrayBuffer and a DataView keep
+    // their elements and named properties outside an ObjectHeader. Use the
     // descriptor-driven copy, including symbols and accessors, instead of
     // a second string-only loop with a raw source address across stores.
-    if crate::buffer::is_registered_buffer(src_raw) {
+    if crate::buffer::header::is_owned_byte_cell(src_raw) {
         let scope = crate::gc::RuntimeHandleScope::new();
         let target = scope.root_nanbox_f64(target_f64);
         object_assign_enumerated_source(
@@ -1004,63 +1126,23 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
         return target.get_nanbox_f64();
     }
 
-    // An `Error` source. Like the buffer and closure arms around it, an
-    // `ErrorHeader` is not the JSObject keys/values layout, so it has no
-    // `keys_array` for the generic path below to walk — `{...err}` and
-    // `Object.assign({}, err)` therefore copied NOTHING and produced `{}`.
-    //
-    // Node treats an error as an ordinary property bearer here: its own
-    // ENUMERABLE properties are copied, which for a caught fs error means
-    // `code`/`errno`/`syscall`/`path`, and for any error means whatever the
-    // program assigned. `message`/`name`/`stack` stay behind because they are
-    // non-enumerable — `exotic_own_keys(.., enumerable_only = true)` encodes
-    // exactly that rule, and is the same enumeration `Object.keys` and
-    // `JSON.stringify` use, so the three cannot disagree.
-    //
-    // Every exotic-expando kind (Date, Error, Map, Set, Promise, Temporal)
-    // keeps its own properties in that one store, so one arm copies them all.
-    let exotic_kind = if src_raw >= 0x10000 && src_raw.is_multiple_of(8) {
-        let src_gc =
-            (src_raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-        let obj_type = (*src_gc).obj_type;
-        if crate::gc_type_is_object!(obj_type) || crate::gc_type_is_array!(obj_type) {
-            None
-        } else {
-            crate::object::exotic_expando::exotic_kind_of_gc_type(obj_type)
+    // A function, a Date, an Error, a Map, a Set, a Promise or a Temporal value
+    // keeps its properties in a bag, not in an `ObjectHeader`. The
+    // descriptor-driven copy lists them all in [[OwnPropertyKeys]] order,
+    // symbols included, and skips a non-enumerable one, such as the `stack` of
+    // an Error. Callable CommonJS exports (such as EventEmitter) can carry lazy
+    // accessors: a raw data snapshot omits those exports and cannot observe a
+    // getter deleting or redefining a later key.
+    let exotic = super::exotic_expando::exotic_expando_kind(src_raw).is_some();
+    if exotic || crate::closure::is_closure_ptr(src_raw) {
+        if exotic && super::exotic_expando::property_bag(src_raw).is_null() {
+            return target_f64;
         }
-    } else {
-        None
-    };
-    if let Some(exotic_kind) = exotic_kind {
-        use crate::object::exotic_expando::{exotic_get_own_property, exotic_own_keys};
-        let scope = crate::gc::RuntimeHandleScope::new();
-        let tgt_h = scope.root_raw_mut_ptr(target);
-        let receiver = crate::value::js_nanbox_pointer(src_raw as i64);
-        for name in exotic_own_keys(exotic_kind, src_raw, true) {
-            let Some(value) = exotic_get_own_property(src_raw, exotic_kind, &name, receiver) else {
-                continue;
-            };
-            let value_h = scope.root_nanbox_f64(value);
-            let key_ptr = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-            tgt_h.with_mut_ptr::<ObjectHeader, _>(|tgt| {
-                object_assign_set_string_key(
-                    define,
-                    tgt,
-                    target_is_array,
-                    key_ptr,
-                    value_h.get_nanbox_f64(),
-                )
-            });
+        // A definition runs no code of the program, so plain data is copied as
+        // from an ordinary object.
+        if define && let Some(bag) = plain_property_bag(source_f64) {
+            return object_assign_one(target_f64, bag, define);
         }
-        return tgt_h
-            .with_mut_ptr::<ObjectHeader, _>(|tgt| crate::value::js_nanbox_pointer(tgt as i64));
-    }
-
-    if crate::closure::is_closure_ptr(src_raw) {
-        // Callable CommonJS exports (such as EventEmitter) can carry lazy
-        // accessors. Copy through the same descriptor/[[Get]] path as other
-        // property bearers: a raw data snapshot omits those exports and cannot
-        // observe a getter deleting or redefining a later key.
         let scope = crate::gc::RuntimeHandleScope::new();
         let tgt_h = scope.root_raw_mut_ptr(target);
         object_assign_enumerated_source(define, target, target_is_array, source_f64);
@@ -1133,12 +1215,6 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     // Repro: `Object.assign({}, /x/g)` under
     // PERRY_GC_PROTECT_FROMSPACE=1 PERRY_GC_HEAP_LIMIT=8.
 
-    // Set once an own accessor's getter ran (string or symbol key): from then
-    // on each later key is checked for own presence first, since the getter
-    // may have deleted it (CopyDataProperties, ECMA-262 7.3.25 step 4.c: the
-    // key's [[GetOwnProperty]] is read before its value). Until a getter runs
-    // nothing can delete a key, and nothing extra runs.
-    let mut getter_ran = false;
     let positional_plan = if crate::gc_type_is_object!(source_obj_type) {
         positional_source_plan(src)
     } else {
@@ -1150,10 +1226,15 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
     let elements_backed = crate::gc_type_is_object!(source_obj_type)
         && crate::array::subclass_elements::own_elements(src as usize).is_some();
     // The array copy below reads the slots, and a slot does not say whether its
-    // element is enumerable.
+    // element is enumerable. It also reads the named properties first, which a
+    // getter among them would show.
+    // A sparse array lists its keys instead of being walked up to its length.
     let array_with_attributes = source_is_array
-        && (super::owner_has_property_descriptors(src as usize)
-            || crate::array::array_has_element_descriptors(src.cast()));
+        && (crate::array::array_is_sparse(src.cast())
+            || super::owner_has_property_descriptors(src as usize)
+            || crate::array::array_has_element_descriptors(src.cast())
+            || (crate::array::array_has_named_layout(src.cast())
+                && !super::accessor_descriptor_keys_for_obj(src as usize).is_empty()));
     let strict_set_is_shape_equivalent = !define
         && !elements_backed
         && positional_assign_target_is_safe(target, target_is_array, positional_plan);
@@ -1233,8 +1314,9 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
             let arr = arr_h.get_raw_const_ptr::<crate::array::ArrayHeader>();
             // Holes (absent indices) in a sparse array are NOT own enumerable
             // properties and must be skipped — Object.assign only copies own
-            // enumerable properties (test262 assign/target-Array.js).
-            if !crate::array::array_spec_has_index(arr, i) {
+            // enumerable properties (test262 assign/target-Array.js). An
+            // index a prototype holds is not own either.
+            if !crate::array::array_own_index_present(arr, i) {
                 continue;
             }
             let value = crate::array::js_array_get(arr, i);
@@ -1312,50 +1394,26 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
             let key_count = (src_keys.count() as usize).min(
                 crate::array::keys_array_len_capped_to_capacity(src_keys.arr()),
             );
-            // Use the public [[Get]] path, not raw field slots, so accessors run
-            // and abrupt completions propagate the way Object.assign requires.
-            // A class instance's runtime-internal keys are hidden by name. A
-            // private entry (a class's `#x` field #11791, or a runtime
-            // layout's internal slot) is never a property, so a lookup by
-            // name cannot answer for it: the entry at the key's position in
-            // the shape's own list does.
-            let hide_internal = (*src).class_id != 0;
-            let holey = crate::object::key_view::object_may_have_holes(src);
-            // Until an own accessor is read no user code runs, so no key can
-            // be deleted: this is the plain loop. It stops at the first
-            // accessor key, before reading it, and the rest are copied with
-            // the re-check.
-            for i in 0..key_count {
-                if copy_string_key::<false>(
-                    define,
-                    target_is_array,
-                    &tgt_h,
-                    &src_h,
-                    &keys_h,
-                    hide_internal,
-                    holey,
-                    i,
-                ) {
-                    copy_string_keys_rechecking(
-                        define,
-                        target_is_array,
-                        &tgt_h,
-                        &src_h,
-                        &keys_h,
-                        hide_internal,
-                        holey,
-                        i,
-                        key_count,
-                    );
-                    getter_ran = true;
-                    break;
-                }
-            }
+            // The symbol keys belong to the same snapshot: a getter of the
+            // string part may add one, which is not copied.
+            let symbols = symbol_key_snapshot(&scope, &source_h, source_has_no_symbols);
+            // Set once an own accessor's getter ran (string or symbol key):
+            // from then on each later key is checked for own presence first,
+            // since the getter may have deleted it (CopyDataProperties,
+            // ECMA-262 7.3.25 step 4.c: the key's [[GetOwnProperty]] is read
+            // before its value). Until a getter runs nothing can delete a key,
+            // and nothing extra runs.
+            let getter_ran =
+                copy_string_keys(define, target_is_array, &tgt_h, &src_h, &keys_h, key_count);
+            copy_symbol_keys(define, &tgt_h, &src_h, &source_h, symbols, getter_ran);
+            return tgt_h
+                .with_mut_ptr::<ObjectHeader, _>(|t| crate::value::js_nanbox_pointer(t as i64));
         }
     }
 
-    let symbols = symbol_key_snapshot(&source_h, source_has_no_symbols);
-    copy_symbol_keys(define, &tgt_h, &src_h, &source_h, symbols, getter_ran);
+    // The string parts that reach here run no user code.
+    let symbols = symbol_key_snapshot(&scope, &source_h, source_has_no_symbols);
+    copy_symbol_keys(define, &tgt_h, &src_h, &source_h, symbols, false);
 
     // The target may have moved under any of the getters above; hand the caller
     // the post-collection address, not the `target_f64` captured on entry. The
@@ -1371,40 +1429,29 @@ unsafe fn object_assign_one(target_f64: f64, source_f64: f64, define: bool) -> f
 /// surfaces symbols with a stored *value*, missing accessor-only symbols
 /// (`Object.defineProperty(o, sym, { get })`), so a symbol getter never
 /// ran during assign (test262 assign/strings-and-symbol-order). The snapshot
-/// holds the symbol pointers: the inner `[[Get]]` / set re-acquire
-/// SYMBOL_PROPERTIES, so iterating a held snapshot avoids re-entrancy.
+/// is the fresh array of the symbols, rooted in `scope`: a getter can delete a
+/// listed symbol and collect, and a symbol moves like any object. `None` when
+/// the source has no symbol key.
 ///
 /// # Safety
 /// `source_h` roots a live source object.
-pub(super) unsafe fn symbol_key_snapshot(
+pub(super) unsafe fn symbol_key_snapshot<'scope>(
+    scope: &'scope crate::gc::RuntimeHandleScope,
     source_h: &crate::gc::RuntimeHandle<'_>,
     source_has_no_symbols: bool,
-) -> Vec<usize> {
+) -> Option<crate::gc::RuntimeHandle<'scope>> {
     if source_has_no_symbols {
-        Vec::new()
-    } else {
-        let arr_raw = crate::symbol::js_object_get_own_property_symbols(source_h.get_nanbox_f64());
-        let mut v = Vec::new();
-        if arr_raw != 0 {
-            let arr = arr_raw as *const crate::array::ArrayHeader;
-            if !arr.is_null() {
-                let n = crate::array::js_array_length(arr);
-                for i in 0..n {
-                    let sv = crate::array::js_array_get(arr, i);
-                    let p = (sv.bits() & crate::value::POINTER_MASK) as usize;
-                    if p != 0 {
-                        v.push(p);
-                    }
-                }
-            }
-        }
-        v
+        return None;
     }
+    let symbols = crate::symbol::js_object_get_own_property_symbols(source_h.get_nanbox_f64())
+        as *const crate::array::ArrayHeader;
+    (!symbols.is_null() && crate::array::js_array_length(symbols) != 0)
+        .then(|| scope.root_raw_const_ptr(symbols))
 }
 
 /// CopyDataProperties' symbol part (ECMA-262 7.3.25, `[[OwnPropertyKeys]]`
 /// symbol order, after the string keys) from the source `source_h` (its raw
-/// object `src_h`) onto the target `tgt_h`, over `sym_keys`, the source's
+/// object `src_h`) onto the target `tgt_h`, over `symbols`, the source's
 /// symbol keys as [`symbol_key_snapshot`] took them. `getter_ran`: a getter
 /// already ran during the string part, so each symbol is re-checked for own
 /// presence.
@@ -1416,34 +1463,46 @@ pub(super) unsafe fn copy_symbol_keys(
     tgt_h: &crate::gc::RuntimeHandle<'_>,
     src_h: &crate::gc::RuntimeHandle<'_>,
     source_h: &crate::gc::RuntimeHandle<'_>,
-    sym_keys: Vec<usize>,
+    symbols: Option<crate::gc::RuntimeHandle<'_>>,
     mut getter_ran: bool,
 ) {
-    for sym_ptr in sym_keys {
+    let Some(symbols_h) = symbols else {
+        return;
+    };
+    let count = symbols_h
+        .with_const_ptr::<crate::array::ArrayHeader, _>(|a| crate::array::js_array_length(a));
+    for i in 0..count {
+        let sym = symbols_h
+            .with_const_ptr::<crate::array::ArrayHeader, _>(|a| crate::array::js_array_get(a, i));
+        let iter_scope = crate::gc::RuntimeHandleScope::new();
+        let sym_h = iter_scope.root_nanbox_u64(sym.bits());
+        if getter_ran
+            && !crate::symbol::js_object_has_own_symbol(
+                source_h.get_nanbox_f64(),
+                sym_h.get_nanbox_f64(),
+            )
+        {
+            continue;
+        }
         // #7200: `js_object_get_symbol_property` below is a symbol-keyed
         // `[[Get]]` — an accessor there runs user code with the same reach as
         // the string-key loop's. `src_raw` keys the attribute side tables and
         // `target`/`target_f64` are the write destination, so all three are
         // re-derived from their handles each time round.
         let src_raw = src_h.get_raw_const_ptr::<ObjectHeader>() as usize;
+        let sym_ptr = (sym_h.get_nanbox_u64() & crate::value::POINTER_MASK) as usize;
         if !crate::symbol::symbol_property_is_enumerable(src_raw, sym_ptr) {
             continue;
         }
-        let sym_f64 = f64::from_bits(JSValue::pointer(sym_ptr as *const u8).bits());
-        if getter_ran
-            && !crate::symbol::js_object_has_own_symbol(source_h.get_nanbox_f64(), sym_f64)
-        {
-            continue;
-        }
         getter_ran |= crate::object::shaped_symbols::accessor(src_raw, sym_ptr).is_some();
-        let iter_scope = crate::gc::RuntimeHandleScope::new();
-        let sym_h = iter_scope.root_nanbox_f64(sym_f64);
         // Read the source value through `[[Get]]`, not the raw side-table bits,
         // so a symbol-keyed accessor's getter runs during `Object.assign`
         // (test262 assign/strings-and-symbol-order). The earlier string-key
         // copy already uses `[[Get]]` via `js_object_get_field_by_name`.
-        let value_f64 =
-            crate::symbol::js_object_get_symbol_property(source_h.get_nanbox_f64(), sym_f64);
+        let value_f64 = crate::symbol::js_object_get_symbol_property(
+            source_h.get_nanbox_f64(),
+            sym_h.get_nanbox_f64(),
+        );
         let value_h = iter_scope.root_nanbox_f64(value_f64);
         let target_value =
             tgt_h.with_mut_ptr::<ObjectHeader, _>(|t| crate::value::js_nanbox_pointer(t as i64));
@@ -1599,38 +1658,76 @@ unsafe fn copy_string_key<const RECHECK: bool>(
     false
 }
 
-/// Keys `from..key_count` of a spread/assign source, from its first own
-/// accessor key on: each key is re-checked for own presence first, since a
-/// getter may have deleted it. Out of line so the plain loop stays main's.
+/// The own string keys of an ordinary-object spread/assign source, in
+/// [[OwnPropertyKeys]] order. Returns whether a getter ran. Out of line, since
+/// `object_assign_one` copies most sources by position instead.
 ///
 /// # Safety
-/// As [`copy_string_key`].
-#[cold]
+/// As [`copy_string_key`]; the source keys array holds `key_count` keys.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
-unsafe fn copy_string_keys_rechecking(
+unsafe fn copy_string_keys(
     define: bool,
     target_is_array: bool,
     tgt_h: &crate::gc::RuntimeHandle<'_>,
     src_h: &crate::gc::RuntimeHandle<'_>,
     keys_h: &crate::gc::RuntimeHandle<'_>,
-    hide_internal: bool,
-    holey: bool,
-    from: usize,
     key_count: usize,
-) {
-    for i in from..key_count {
-        copy_string_key::<true>(
-            define,
-            target_is_array,
-            tgt_h,
-            src_h,
-            keys_h,
-            hide_internal,
-            holey,
-            i,
-        );
+) -> bool {
+    // Use the public [[Get]] path, not raw field slots, so accessors run
+    // and abrupt completions propagate the way Object.assign requires.
+    // A class instance's runtime-internal keys are hidden by name. A
+    // private entry (a class's `#x` field #11791, or a runtime
+    // layout's internal slot) is never a property, so a lookup by
+    // name cannot answer for it: the entry at the key's position in
+    // the shape's own list does.
+    let (hide_internal, holey, may_have_index) = src_h.with_const_ptr::<ObjectHeader, _>(|src| {
+        (
+            (*src).class_id != 0,
+            crate::object::key_view::object_may_have_holes(src),
+            super::shapes::object_shape_record(src)
+                .is_none_or(|record| record.enum_bits() & super::key_attrs::ENUM_INDEX_KEY != 0),
+        )
+    });
+    // The array indices come first, in ascending order: a getter, or a throw,
+    // makes the order visible. The names of a boxed String are listed in that
+    // order already.
+    let order = if may_have_index {
+        keys_h.with_mut_ptr::<crate::array::ArrayHeader, _>(|keys| {
+            ecma_own_key_order(crate::object::ObjectKeys::new(keys, key_count as u32))
+        })
+    } else {
+        None
+    };
+    let mut getter_ran = false;
+    for at in 0..key_count {
+        let i = order.as_ref().map_or(at, |order| order[at] as usize);
+        // Until an own accessor is read no user code runs, so no key can be
+        // deleted. From the first accessor key on, each is re-checked.
+        getter_ran = getter_ran
+            || copy_string_key::<false>(
+                define,
+                target_is_array,
+                tgt_h,
+                src_h,
+                keys_h,
+                hide_internal,
+                holey,
+                i,
+            );
+        if getter_ran {
+            copy_string_key::<true>(
+                define,
+                target_is_array,
+                tgt_h,
+                src_h,
+                keys_h,
+                hide_internal,
+                holey,
+                i,
+            );
+        }
     }
+    getter_ran
 }
 
 #[cfg(test)]
@@ -1689,5 +1786,60 @@ mod handle_tests {
         }
         crate::object::class_handles::swap_handle_property_dispatch_for_test(previous_read);
         crate::object::class_handles::swap_handle_property_set_dispatch_for_test(previous);
+    }
+}
+
+#[cfg(test)]
+mod plain_bag_tests {
+    use super::plain_bag_keys;
+    use crate::object::exotic_expando::test_define_exotic_property;
+
+    /// The bag of a Map, a Date or an Error with two added properties is copied
+    /// from its key list. One with a symbol, an array index or a getter, and a
+    /// value without a bag, takes [[OwnPropertyKeys]].
+    #[test]
+    fn a_bag_of_plain_data_is_its_own_key_list() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_gc = crate::gc::GcSuppressScope::new();
+        let pointer = |addr: usize| crate::value::js_nanbox_pointer(addr as i64);
+        let makes: [fn() -> f64; 3] = [
+            || crate::value::js_nanbox_pointer(crate::map::js_map_alloc(0) as i64),
+            || crate::date::js_date_new_from_timestamp(0.0),
+            || crate::value::js_nanbox_pointer(crate::error::js_error_new() as i64),
+        ];
+        let count = |value: f64| unsafe { plain_bag_keys(value) }.map(|(_, count)| count);
+        for make in makes {
+            assert_eq!(count(make()), None);
+            let with = |names: &[&str]| {
+                let addr = crate::value::js_nanbox_get_pointer(make()) as usize;
+                for name in names {
+                    test_define_exotic_property(addr, name, 1.0f64.to_bits());
+                }
+                addr
+            };
+            assert_eq!(count(pointer(with(&["a", "b"]))), Some(2));
+            assert_eq!(count(pointer(with(&["a", "1"]))), None);
+
+            let symbol = pointer(with(&["a"]));
+            unsafe {
+                crate::symbol::js_object_set_symbol_property(
+                    symbol,
+                    pointer(crate::symbol::well_known_symbol("iterator") as usize),
+                    1.0,
+                );
+            }
+            assert_eq!(count(symbol), None);
+
+            let getter = with(&["a"]);
+            crate::object::descriptor_state::set_accessor_descriptor(
+                getter,
+                "g".to_string(),
+                crate::object::descriptor_state::AccessorDescriptor {
+                    get: crate::JSValue::pointer(0x1000 as *const u8).bits(),
+                    set: 0,
+                },
+            );
+            assert_eq!(count(pointer(getter)), None);
+        }
     }
 }

@@ -1,6 +1,6 @@
 //! One reservation; descriptors remain readable after payload retirement.
 //! Classification copies facts, never pins payload or remote bitmap storage.
-use super::{Kind, ALIGN, META};
+use super::{ALIGN, Kind, META};
 use crate::arena::{HeapGeneration, HeapSpace, RegionOwnership};
 use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Mutex, OnceLock};

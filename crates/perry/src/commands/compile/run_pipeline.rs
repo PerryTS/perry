@@ -16,7 +16,7 @@ use super::*;
 use super::helpers::backend_disabled_msg;
 
 use super::dev_session::{self, KeptWalks};
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use perry_parser::reads;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -27,6 +27,7 @@ use std::time::Instant;
 
 use crate::OutputFormat;
 
+mod c_archive;
 mod c_library;
 mod codegen_helpers;
 mod cross_module_types;
@@ -68,9 +69,12 @@ mod realm_reach;
 mod session_knobs;
 mod static_shapes;
 use explicit_target::{
-    validate_explicit_target, ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES,
-    WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES,
+    ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES, WATCHOS_WIDGET_TARGET_NAMES,
+    WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES, validate_explicit_target,
 };
+pub(crate) use export_tables::KeptTables;
+pub(crate) use link_stage::AtomCensuses;
+pub(crate) use static_shapes::BirthsPass;
 
 /// What a perry built without `target-wasi` says for `--target web`; it never falls back to the previous backend.
 #[cfg_attr(feature = "target-wasi", allow(dead_code))]
@@ -110,9 +114,15 @@ pub fn run_in_session(
     use_color: bool,
     verbose: u8,
 ) -> Result<CompileResult> {
-    let DevSession { parse_cache, walks } = session;
-    let walks = (!args.type_check && dev_session::is_on()).then_some(walks);
-    run(args, Some(parse_cache), walks, format, use_color, verbose)
+    let recorded = !args.type_check && dev_session::is_on();
+    let walks = recorded.then_some(&mut session.walks);
+    let parse_cache = &mut session.parse_cache;
+    let built = run(args, Some(parse_cache), walks, format, use_color, verbose);
+    // A collection that failed did not get to drop them.
+    if recorded && session.walks.has_records() {
+        session.parse_cache.finish_lowering(true);
+    }
+    built
 }
 
 fn run(
@@ -137,6 +147,7 @@ fn run(
     // The flag is folded into `target`; the build-cache key hashes the whole args.
     args.wasi_preview = None;
     c_library::check_target(&args.output_type, args.target.as_deref())?;
+    super::native_files::check_sanitizer(&args)?;
     super::wasi_flavour::require_support(args.target.as_deref())?;
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
@@ -158,11 +169,13 @@ fn compile_target(
     format: OutputFormat,
     use_color: bool,
     verbose: u8,
-    web_ui: Option<&mut bool>,
+    web_host: Option<&mut explicit_target::WebHost>,
 ) -> Result<CompileResult> {
+    let started = std::time::SystemTime::now();
     if let Some(walks) = walks.as_deref_mut() {
         walks.begin_build();
     }
+    let asked = reads::BuildLog::open();
     #[cfg(feature = "target-wasi")]
     let web_runtime = args.target.as_deref() == Some(explicit_target::WEB_PAGE_TARGET);
     #[cfg(feature = "target-wasi")]
@@ -186,8 +199,14 @@ fn compile_target(
         bunfs_text_modules,
         explain_lowering,
     } = context::create(&args, opt_report_format)?;
-    let build_cache_probe =
-        BuildCacheProbe::new(&args, &project_root, &ctx.cache_root, &ctx.cache_dir);
+    let build_cache_probe = BuildCacheProbe::new(
+        &args,
+        &project_root,
+        &ctx.cache_root,
+        &ctx.cache_dir,
+        started,
+        asked,
+    );
     let build_cache_stats = build_cache_probe.probe();
     if build_cache_stats.hit {
         if let OutputFormat::Json = format {
@@ -243,10 +262,25 @@ fn compile_target(
         });
     }
 
+    // A session whose program is the one it built last has its executable.
+    if let Some(kept) = &ctx.pass_results {
+        let target = args.target.as_deref();
+        if kept
+            .build
+            .ends_here(ctx.walked.as_ref(), &build_cache_probe, target)
+        {
+            let built = build_cache_probe.compile_result_for_hit();
+            if let OutputFormat::Text = format {
+                println!("Program unchanged: {}", built.output_path.display());
+            }
+            return Ok(built);
+        }
+    }
+
     // A C library is its native files alone: nothing of the regular pipeline
     // below has a part in it.
-    if args.output_type == c_library::OUTPUT_TYPE {
-        return c_library::build(&args, &ctx, format, verbose);
+    if let Some(kind) = c_library::Kind::of(&args.output_type) {
+        return c_library::build(kind, &args, &ctx, format, verbose);
     }
 
     // #15750: needs the whole static import graph, and runs before every
@@ -256,7 +290,12 @@ fn compile_target(
     module_tdz::apply(&mut ctx);
     class_tdz::apply(&mut ctx);
 
-    if let Some(result) = tiny_program::try_compile(&args, &ctx, format, verbose)? {
+    if let Some(result) =
+        tiny_program::try_compile(&args, &ctx, web_host.is_some(), format, verbose)?
+    {
+        if let Some(host) = web_host {
+            *host = explicit_target::WebHost::Tiny;
+        }
         return Ok(result);
     }
 
@@ -387,21 +426,26 @@ fn compile_target(
         class_canonical_path,
         exported_var_names,
         exported_append_names,
+        exported_return_shapes,
+        tables: export_tables,
+    } = export_tables::build(
+        &ctx,
+        &ctx.native_modules,
+        &mut exported_object_literals,
+        object_literal_writes,
+    )?;
+
+    let export_tables::Tables {
+        classes: _,
         exported_func_param_counts,
         exported_func_has_rest,
         exported_func_synthetic_arguments,
         exported_func_rest_and_arguments,
         exported_func_receivers,
         exported_func_return_types,
-        exported_return_shapes,
         all_module_exports,
         all_module_export_origin_names,
-    } = export_tables::build(
-        &ctx,
-        &ctx.native_modules,
-        &mut exported_object_literals,
-        object_literal_writes,
-    );
+    } = &*export_tables;
 
     let target = args.target.clone();
 
@@ -530,7 +574,7 @@ fn compile_target(
         &ctx,
         &args,
         &entry_path,
-        &all_module_exports,
+        all_module_exports,
         program_has_worker,
     );
     // A program that can register a loader hook, or resolve a builtin by a
@@ -719,12 +763,13 @@ fn compile_target(
                 .map(|(_, m)| sanitize_name(&m.name))
                 .collect(),
         );
+    let modules_reaching_tla = super::init_order::modules_reaching_tla(&ctx);
     // Reuse the exact import-route preparation in both passes. The contract
     // pass releases each module's metadata before visiting the next module;
     // the second pass prepares owned options before releasing the HIR graph.
     let module_options_env = module_options::ModuleOptionsEnv {
-        all_module_export_origin_names: &all_module_export_origin_names,
-        all_module_exports: &all_module_exports,
+        all_module_export_origin_names,
+        all_module_exports,
         all_type_aliases: &all_type_aliases,
         args: &args,
         bundled_extensions: &bundled_extensions,
@@ -735,6 +780,7 @@ fn compile_target(
         compiled_features: &compiled_features,
         ctx: &ctx,
         edges: super::resolve::edges::Edges::new(&ctx),
+        namespace_starts: Default::default(),
         deferred_namespace_export_targets: &deferred_namespace_export_targets,
         deferred_readiness: &deferred_readiness,
         disable_buffer_fast_path,
@@ -742,12 +788,12 @@ fn compile_target(
         entry_path: &entry_path,
         exported_classes: &exported_classes,
         exported_enums: &exported_enums,
-        exported_func_has_rest: &exported_func_has_rest,
-        exported_func_param_counts: &exported_func_param_counts,
-        exported_func_return_types: &exported_func_return_types,
-        exported_func_synthetic_arguments: &exported_func_synthetic_arguments,
-        exported_func_rest_and_arguments: &exported_func_rest_and_arguments,
-        exported_func_receivers: &exported_func_receivers,
+        exported_func_has_rest,
+        exported_func_param_counts,
+        exported_func_return_types,
+        exported_func_synthetic_arguments,
+        exported_func_rest_and_arguments,
+        exported_func_receivers,
         exported_object_literals: &exported_object_literals,
         exported_return_shapes: &exported_return_shapes,
         exported_var_names: &exported_var_names,
@@ -756,6 +802,7 @@ fn compile_target(
         gc_effects: &gc_effects,
         i18n_snapshot: &i18n_snapshot,
         js_module_specifiers: &js_module_specifiers,
+        modules_reaching_tla: &modules_reaching_tla,
         namespace_reexport_targets: &namespace_reexport_targets,
         native_module_paths_by_prefix: &native_module_paths_by_prefix,
         native_provider_installs: &native_provider_installs,
@@ -773,16 +820,11 @@ fn compile_target(
         thread_literal_module_prefixes: &thread_literal_module_prefixes,
         verify_native_regions,
     };
-    let prepare_module = |path: &PathBuf,
-                          hir_module: &perry_hir::Module,
-                          contracts_only: bool|
-     -> Result<perry_codegen::CompileOptions, String> {
-        module_options::prepare_module(&module_options_env, path, hir_module, contracts_only)
-    };
+    let mut module_options = module_options::PreparedOptions::of(&module_options_env, &module_pool);
     let program_layouts::Layouts {
         constructor_contracts,
         program_layouts,
-    } = program_layouts::compute(&args, &ctx, &prepare_module, program_facts.as_deref())?;
+    } = program_layouts::compute(&args, &ctx, &module_options, program_facts.as_deref())?;
     // Design step 4 (DESIGN 7.2): link-time ShapeIds. Collect the content of
     // every class birth each module's string pool will mint — from codegen's
     // own derivation, run on the options the module's codegen gets — and
@@ -856,7 +898,7 @@ fn compile_target(
     } = static_shapes::assign(
         &ctx,
         &module_pool,
-        &prepare_module,
+        &mut module_options,
         &constructor_contracts,
         &program_layouts,
         &program_facts,
@@ -868,6 +910,11 @@ fn compile_target(
         &layout_bands,
         args.output_type == "executable",
         target.as_deref(),
+        // A build that must lower every module takes no births over either.
+        ctx.pass_results
+            .as_deref()
+            .filter(|_| cache_enabled)
+            .map(|kept| &kept.births),
     )?;
     let realm_reach = realm_reach::close(&ctx)?;
     let reach_report = super::reach_report::start(&ctx, args.output_type != "executable")?;
@@ -908,8 +955,7 @@ fn compile_target(
     // final HIR. Measurement dump only (`PERRY_FNINFER_DUMP=<path>`).
     super::fn_infer::dump(&ctx.native_modules);
     let static_shape_ids_by_module = static_shapes::by_module(
-        &ctx,
-        &prepare_module,
+        &module_options,
         module_births,
         &static_shape_ids,
         static_shape_started,
@@ -945,14 +991,14 @@ fn compile_target(
     };
     #[cfg_attr(not(feature = "target-wasi"), allow(unused_mut))]
     let mut prepared_options = module_options::prepare_all(
-        &ctx,
+        &module_options_env,
+        &constructor_contracts,
+        &program_layouts,
         &module_pool,
         &codegen_modules,
-        &prepare_module,
-        &constructor_contracts,
+        module_options,
         &program_facts,
         &accessor_symbol,
-        &program_layouts,
         &realm_reach,
     );
     program_step("module options", Some(options_started));
@@ -1047,6 +1093,12 @@ fn compile_target(
         &slice_shape_ids,
         &compile_module_job,
     );
+    if let Some(kept) = &ctx.pass_results {
+        let entries = &kept.cache_entries;
+        entries.finish("cache entries", |path| {
+            ctx.native_modules.contains_key(path)
+        });
+    }
     if let Some(report) = &mut source_need {
         report.capture(&ctx, &codegen_modules, &compile_results);
     }
@@ -1084,8 +1136,8 @@ fn compile_target(
         obj_paths.push(path);
     }
 
-    if let Some(ui) = web_ui {
-        *ui = ctx.needs_ui;
+    if let Some(host) = web_host.filter(|_| ctx.needs_ui) {
+        *host = explicit_target::WebHost::Dom;
     }
     link_stage::finish(link_stage::LinkInputs {
         args,

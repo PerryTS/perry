@@ -1,0 +1,1 @@
+- `perry dev`: `PERRY_DEV_VERIFY=1` reports a kept module whose record lacks something its work depends on in the build where it is lacking, not only once the output differs. What a module's record holds no longer depends on which module came first to a package, an import or a tree of re-exports, which could collect modules anew without need.

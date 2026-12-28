@@ -3,7 +3,7 @@
 #[cfg(target_os = "macos")]
 fn main() {
     use perry_ffi::JsThis;
-    use perry_runtime::closure::{js_closure_alloc, ClosureHeader};
+    use perry_runtime::closure::{ClosureHeader, js_closure_alloc};
     use std::cell::RefCell;
 
     thread_local! {

@@ -233,10 +233,12 @@ fn triple_revision_and_schema_mismatches_are_rejected() {
         ME.version,
         ME.revision.unwrap(),
     );
-    assert!(check_root(&other_triple, TRIPLE, ME)
-        .unwrap_err()
-        .reason
-        .contains("holds x86_64-linux-android"));
+    assert!(
+        check_root(&other_triple, TRIPLE, ME)
+            .unwrap_err()
+            .reason
+            .contains("holds x86_64-linux-android")
+    );
 
     let other_rev = package(&root.join("b"), TRIPLE, ME.version, &"2".repeat(40));
     let reason = check_root(&other_rev, TRIPLE, ME).unwrap_err().reason;

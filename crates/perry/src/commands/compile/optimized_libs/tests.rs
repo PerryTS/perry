@@ -1,11 +1,11 @@
 use super::wrapper_libs::resolve_prebuilt_ext_libs;
 use super::*;
 
-use crate::commands::stdlib_features::compute_required_features;
 use crate::OutputFormat;
+use crate::commands::stdlib_features::compute_required_features;
 
 use super::super::dynamic_code::DynamicGroup;
-use super::super::{find_perry_workspace_root, rust_target_triple, CompilationContext};
+use super::super::{CompilationContext, find_perry_workspace_root, rust_target_triple};
 
 // The env guard now lives at crate root so tests OUTSIDE this module — which
 // read `PATH` while these tests swap it — can take the same lock.
@@ -486,6 +486,8 @@ fn a_prebuilt_link_keeps_the_value_groups() {
         "iterator-helpers",
         "string-dispatch",
         "collection-dispatch",
+        "object-statics",
+        "object-values",
         "native-globals",
     ] {
         assert!(installs.contains(group), "{group}: {installs:?}");
@@ -726,9 +728,11 @@ fn dynamic_import_options_install_bun_cli_utils() {
     let mut with = CompilationContext::new(dir.path().to_path_buf());
     with.uses_dynamic_import_options = true;
     let cross = auto_optimized_cross_features(&with, &std::collections::BTreeSet::new(), &[]);
-    assert!(cross
-        .iter()
-        .any(|feature| feature == "perry-runtime/bun-cli-utils"));
+    assert!(
+        cross
+            .iter()
+            .any(|feature| feature == "perry-runtime/bun-cli-utils")
+    );
 }
 
 #[test]
@@ -950,11 +954,13 @@ fn addon_context(
 /// its whole inventory for an open addon (which can look any export up).
 #[test]
 fn node_api_host_exports_what_its_addons_import() {
-    use perry_runtime_manifest::{node_api_host_symbols, NodeApiReach};
+    use perry_runtime_manifest::{NodeApiReach, node_api_host_symbols};
     let dir = tempfile::tempdir().unwrap();
-    assert!(CompilationContext::new(dir.path().to_path_buf())
-        .node_api_host_exports()
-        .is_empty());
+    assert!(
+        CompilationContext::new(dir.path().to_path_buf())
+            .node_api_host_exports()
+            .is_empty()
+    );
     let closed = addon_context(
         dir.path(),
         &[],
@@ -1053,21 +1059,27 @@ fn deserializers_install_regex_without_a_regex_literal() {
     let dir = tempfile::tempdir().unwrap();
     let features = BTreeSet::new();
     let plain = CompilationContext::new(dir.path().to_path_buf());
-    assert!(!auto_optimized_cross_features(&plain, &features, &[])
-        .iter()
-        .any(|f| f == "perry-runtime/regex-engine"));
+    assert!(
+        !auto_optimized_cross_features(&plain, &features, &[])
+            .iter()
+            .any(|f| f == "perry-runtime/regex-engine")
+    );
     for module in ["v8", "worker_threads"] {
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
         ctx.native_module_imports.insert(module.to_string());
-        assert!(auto_optimized_cross_features(&ctx, &features, &[])
-            .iter()
-            .any(|f| f == "perry-runtime/regex-engine"));
+        assert!(
+            auto_optimized_cross_features(&ctx, &features, &[])
+                .iter()
+                .any(|f| f == "perry-runtime/regex-engine")
+        );
     }
     let mut ipc = CompilationContext::new(dir.path().to_path_buf());
     ipc.uses_proc_ipc = true;
-    assert!(auto_optimized_cross_features(&ipc, &features, &[])
-        .iter()
-        .any(|f| f == "perry-runtime/regex-engine"));
+    assert!(
+        auto_optimized_cross_features(&ipc, &features, &[])
+            .iter()
+            .any(|f| f == "perry-runtime/regex-engine")
+    );
 }
 
 /// The GC diagnostics (`PERRY_GC_LOG`'s per-collection line, `PERRY_GC_DIAG`,
@@ -1215,7 +1227,9 @@ stateOnChange(count, () => {});
 
 #[cfg(feature = "target-wasi")]
 fn web_dom_fixture(statement: &str) -> String {
-    format!("{WEB_DOM_PRELUDE}{statement}\nApp({{ title: \"T\", width: 400, height: 300, body: VStack(8, [title]) }});\n")
+    format!(
+        "{WEB_DOM_PRELUDE}{statement}\nApp({{ title: \"T\", width: 400, height: 300, body: VStack(8, [title]) }});\n"
+    )
 }
 
 #[cfg(feature = "target-wasi")]
@@ -1669,6 +1683,7 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
         "perry-runtime/iterator-helpers",
         "perry-runtime/string-dispatch",
         "perry-runtime/collection-dispatch",
+        "perry-runtime/object-statics",
     ] {
         assert!(!selects(feature, |_| {}), "{feature}");
         assert!(selects(feature, |ctx| ctx.has_opaque_imports = true));
@@ -1711,6 +1726,13 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
     }));
     // `globalThis[k]` can name `Map`.
     assert!(selects("perry-runtime/collection-dispatch", |ctx| {
+        ctx.uses_computed_member_keys = true
+    }));
+    assert!(selects("perry-runtime/object-statics", |ctx| {
+        ctx.uses_object_statics = true
+    }));
+    // `x[k]` can name `constructor`.
+    assert!(selects("perry-runtime/object-statics", |ctx| {
         ctx.uses_computed_member_keys = true
     }));
 }

@@ -22,7 +22,7 @@ use perry_hir::{BinaryOp, Expr, Module, ObjectPart, Stmt};
 
 use crate::expr::FnCtx;
 use crate::rooting::{self, Repr};
-use crate::types::{DOUBLE, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I8, I32, I64, PTR};
 
 mod emission;
 mod models;
@@ -37,9 +37,9 @@ use site::literal_add_site;
 pub(crate) use site::{add_site, create_site, holder_read, site};
 
 use models::plain_data;
+use models::{ACCESSOR, HAS_GET, HAS_SET, NON_ENUMERABLE};
 pub(crate) use models::{Add, Create, CreateState, HolderRead, Site};
 pub use models::{ExportFact, ImageEntry, ImageKey, ProtoExports};
-use models::{ACCESSOR, HAS_GET, HAS_SET, NON_ENUMERABLE};
 
 mod proto_exports;
 use proto_exports::program_exports;
@@ -166,10 +166,12 @@ fn proto_binding(proto: &Expr) -> Option<u32> {
     match proto {
         Expr::LocalGet(p) => Some(*p),
         Expr::Sequence(parts) => match parts.as_slice() {
-            [Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }, Expr::LocalGet(p)]
-                if matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
+            [
+                Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. },
+                Expr::LocalGet(p),
+            ] if matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
                     if name == "js_tdz_check_binding")
-                    && matches!(args.first(), Some(Expr::LocalGet(x)) if x == p) =>
+                && matches!(args.first(), Some(Expr::LocalGet(x)) if x == p) =>
             {
                 Some(*p)
             }
@@ -496,9 +498,11 @@ fn candidate_sites(hir: &Module, m: &ModuleCreateFamilies) -> BTreeMap<String, S
         };
         let (
             Some(p),
-            [Expr::New {
-                class_name, args, ..
-            }],
+            [
+                Expr::New {
+                    class_name, args, ..
+                },
+            ],
         ) = (proto_binding(proto), sources.as_slice())
         else {
             return;

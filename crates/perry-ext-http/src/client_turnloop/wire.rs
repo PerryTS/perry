@@ -147,7 +147,7 @@ pub(super) fn reason_phrase(head: &[u8]) -> String {
         .windows(2)
         .position(|w| w == b"\r\n")
         .unwrap_or(head.len());
-    let line = String::from_utf8_lossy(&head[..line_end]);
+    let line = crate::latin1::decode(head[..line_end].to_vec());
     let mut parts = line.splitn(3, ' ');
     let _version = parts.next();
     let _status = parts.next();
@@ -241,9 +241,11 @@ mod tests {
             format!("{start}Content-Length: 5\r\n\r\n")
         );
         let streamed = head("POST", &field, None);
-        assert!(streamed
-            .as_ref()
-            .is_some_and(|head| head.chunked && !head.closes));
+        assert!(
+            streamed
+                .as_ref()
+                .is_some_and(|head| head.chunked && !head.closes)
+        );
         assert_eq!(
             text(streamed),
             format!("{start}Transfer-Encoding: chunked\r\n\r\n")

@@ -61,6 +61,7 @@ pub(super) unsafe fn response_init(
     };
     let status_text = match string_from_header(status_text_ptr) {
         Some(s) => {
+            let s = headers::byte_string(s);
             if !is_valid_status_text(&s) {
                 throw_fetch_type_error("Invalid statusText");
             }

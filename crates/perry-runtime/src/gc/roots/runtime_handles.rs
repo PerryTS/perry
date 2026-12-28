@@ -8,9 +8,9 @@ mod stack;
 mod stack;
 #[cfg(test)]
 mod tests;
+pub(crate) use rooted_args::RootedArgs;
 #[cfg(test)]
 pub(crate) use rooted_args::sabotage::RawArgsSabotage;
-pub(crate) use rooted_args::RootedArgs;
 use stack::{RuntimeHandleStack, StackRef};
 
 struct RuntimeHandleStackHotGuard;

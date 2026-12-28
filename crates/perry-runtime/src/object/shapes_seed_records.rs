@@ -446,7 +446,9 @@ pub(crate) unsafe fn birth_seed_records(
         if let Some(what) =
             adopted_band_index_differs(seeds, entries, &expected_facts, &expected_families)
         {
-            eprintln!("Perry internal error: the adopted static band differs from the computed records: {what}");
+            eprintln!(
+                "Perry internal error: the adopted static band differs from the computed records: {what}"
+            );
             ck::broken_seed_image("the adopted band's facts or families differ");
         }
     }
@@ -895,7 +897,7 @@ unsafe fn adopted_band_index_differs(
 /// `list` is the seed's image list cell of `count` keys.
 #[cfg(debug_assertions)]
 unsafe fn debug_assert_row_keys_are_image_strings(list: *const u8, count: u32) {
-    use crate::value::{POINTER_MASK, STRING_TAG, TAG_MASK};
+    use crate::value::POINTER_MASK;
     assert!(
         crate::value::addr_class::realm::is_image_object(list as usize),
         "a born seed row's keys are not an image cell"
@@ -904,7 +906,7 @@ unsafe fn debug_assert_row_keys_are_image_strings(list: *const u8, count: u32) {
     for i in 0..count as usize {
         let bits = *words.add(i);
         assert!(
-            bits & TAG_MASK == STRING_TAG
+            crate::value::is_heap_string_bits(bits)
                 && crate::value::addr_class::is_static_string_address(
                     (bits & POINTER_MASK) as usize
                 ),

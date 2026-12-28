@@ -5,6 +5,7 @@
 //! Split out of `to_string.rs`, which sits at the 2000-line cap (#8480 series).
 
 use super::*;
+use crate::object_value_doors::object_door;
 
 /// ECMAScript `ToNumber` for a radix argument value (NaN-boxed f64). Numbers
 /// pass through; strings are parsed with `Number()` semantics (trim + full
@@ -23,11 +24,7 @@ unsafe fn radix_arg_to_number(radix_value: f64) -> f64 {
         crate::collection_iter::throw_type_error("Cannot convert a Symbol value to a number");
     }
     if jsval.is_bool() {
-        if jsval.as_bool() {
-            1.0
-        } else {
-            0.0
-        }
+        if jsval.as_bool() { 1.0 } else { 0.0 }
     } else if jsval.is_null() {
         0.0
     } else if jsval.is_undefined() {
@@ -244,38 +241,43 @@ pub extern "C" fn js_jsvalue_to_string_radix(
     let jsval = JSValue::from_bits(value.to_bits());
     reject_nullish_receiver(value, "toString");
 
-    // Only a numeric receiver coerces and validates the radix.
-    macro_rules! radix {
-        () => {
-            match unsafe { coerce_validate_radix(radix_value) } {
-                Some(r) => r,
-                None => 10,
-            }
-        };
-    }
-
     if jsval.is_bigint() {
         let ptr = jsval.as_bigint_ptr();
-        crate::bigint_hooks::js_bigint_to_string_radix(ptr, radix!())
+        crate::bigint_hooks::js_bigint_to_string_radix(ptr, checked_radix(radix_value))
     } else if jsval.is_string() {
         jsval.as_string_ptr() as *mut crate::string::StringHeader
     } else if jsval.is_number() {
-        number_to_radix_string(value, radix!())
+        number_to_radix_string(value, checked_radix(radix_value))
     } else {
-        // `Number.prototype.toString` brand semantics (ECMA-262 21.1.3): a
-        // boxed `Number` exposes its [[NumberData]], and `Number.prototype`
-        // itself has [[NumberData]] +0.
-        const CLASS_ID_BOXED_NUMBER: u32 = 0xFFFF_00D0;
-        if let Some((cid, payload)) = crate::builtins::boxed_primitive_payload(value) {
-            if cid == CLASS_ID_BOXED_NUMBER {
-                return number_to_radix_string(payload, radix!());
-            }
+        match object_door!(NUMBER_OBJECT_RADIX, number_object_to_radix) {
+            Some(convert) => convert(value, radix_value),
+            None => js_jsvalue_to_string(value),
         }
-        if value.to_bits() == crate::object::builtin_prototype_value("Number").to_bits() {
-            return number_to_radix_string(0.0, radix!());
-        }
-        js_jsvalue_to_string(value)
     }
+}
+
+/// The radix argument of a numeric receiver: only that coerces and validates it.
+fn checked_radix(radix_value: f64) -> i32 {
+    unsafe { coerce_validate_radix(radix_value) }.unwrap_or(10)
+}
+
+/// `Number.prototype.toString` brand semantics (ECMA-262 21.1.3): a boxed
+/// `Number` exposes its [[NumberData]], and `Number.prototype` itself has
+/// [[NumberData]] +0.
+pub(crate) fn number_object_to_radix(
+    value: f64,
+    radix_value: f64,
+) -> *mut crate::string::StringHeader {
+    const CLASS_ID_BOXED_NUMBER: u32 = 0xFFFF_00D0;
+    if let Some((cid, payload)) = crate::builtins::boxed_primitive_payload(value) {
+        if cid == CLASS_ID_BOXED_NUMBER {
+            return number_to_radix_string(payload, checked_radix(radix_value));
+        }
+    }
+    if value.to_bits() == crate::object::builtin_prototype_value("Number").to_bits() {
+        return number_to_radix_string(0.0, checked_radix(radix_value));
+    }
+    js_jsvalue_to_string(value)
 }
 
 /// `receiver.toString(arg)` for a receiver codegen has no proof about. A
@@ -291,6 +293,14 @@ pub extern "C" fn js_value_to_string_method_arg(value: f64, arg: f64) -> f64 {
         return f64::from_bits(JSValue::string_ptr(text).bits());
     }
     reject_nullish_receiver(value, "toString");
+    match object_door!(TO_STRING_CALL, call_to_string) {
+        Some(call) => call(value, arg),
+        // The `toString` of a String or a Boolean takes no argument.
+        None => f64::from_bits(JSValue::string_ptr(js_jsvalue_to_string(value)).bits()),
+    }
+}
+
+pub(crate) fn call_to_string(value: f64, arg: f64) -> f64 {
     let args = [arg];
     // SAFETY: the name and the argument buffer outlive the call.
     unsafe {

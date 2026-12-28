@@ -5,7 +5,7 @@
 //! program (no own store, no any-key store, no accessor, relink, escape or
 //! hard operation on it) and nothing stored into ⊤.
 use crate::derive::Verdict;
-use crate::model::{prim, Atom, BuiltinNs, Key, Model, NodeId, TmplKind, Tok, TokKind};
+use crate::model::{Atom, BuiltinNs, Key, Model, NodeId, TmplKind, Tok, TokKind, prim};
 use perry_hir::realm_manifest::{RealmEntry, RealmKind, RealmOwnValue};
 
 /// What a host site does with the member it resolves.
@@ -26,7 +26,7 @@ fn start(
     name: &str,
 ) -> Option<&'static RealmEntry> {
     match &m.toks[t as usize] {
-        TokKind::Obj(tm, _) if !m.is_marker(t) => match m.tmpls[*tm as usize].kind {
+        TokKind::Obj(tm, _) => match m.tmpls[*tm as usize].kind {
             TmplKind::BObj { what, .. } => h.entry(what),
             _ => None,
         },
@@ -99,10 +99,11 @@ pub(crate) fn site(
         // The chain from the receiver to the holder: each node unwritten.
         // A host instance (a birth's object) is no declaration of its own:
         // its own fields are `t`'s and its declaration `s` is its
-        // prototype's, whose node is that prototype's token. A singleton,
+        // prototype's, whose node is that prototype's token, while it keeps
+        // the prototype it was born with. A singleton,
         // a host prototype and the global object are their declaration.
         let instance = instance(m, t);
-        if instance && !own_free(m, t, a) {
+        if instance && !(own_free(m, t, a) && m.birth_proto_kept(t)) {
             return None;
         }
         // HOSTINDEX: an indexed or named property may answer instead.
@@ -151,7 +152,7 @@ pub(crate) fn site(
             nullable: nullable != 0,
         },
         (Op::Read, RealmOwnValue::Accessor { get: None, .. }) | (Op::Store, _) | (Op::Call, _) => {
-            return None
+            return None;
         }
         (Op::Read, _) => Verdict::HostMember {
             nullable: nullable != 0,

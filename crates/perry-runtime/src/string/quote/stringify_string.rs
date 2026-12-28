@@ -3,18 +3,18 @@
 //! no intermediate JSON buffer and no second UTF-16 length scan.
 
 use crate::string::{
-    init_string_header, string_data, string_storage_alloc, StringHeader,
-    STRING_FLAG_JSON_ESCAPE_FREE,
+    STRING_FLAG_JSON_ESCAPE_FREE, StringHeader, init_string_header, string_data,
+    string_storage_alloc,
 };
-use crate::value::{POINTER_MASK, STRING_TAG, TAG_MASK};
 
 /// Only call when replacer/spacer processing cannot run user code.
 #[inline]
 pub(crate) unsafe fn try_heap_string(bits: u64) -> Option<*mut StringHeader> {
-    if bits & TAG_MASK != STRING_TAG {
+    let value = crate::value::JSValue::from_bits(bits);
+    if !value.is_string() {
         return None;
     }
-    let source = (bits & POINTER_MASK) as *const StringHeader;
+    let source = value.as_string_ptr();
     if !crate::value::addr_class::is_plausible_heap_addr(source as usize) {
         return None;
     }

@@ -389,6 +389,6 @@ pub(super) fn register(
 
     // Imported enums
     if let Some(members) = exported_enums.get(&key) {
-        imported_enums.push((local_name.clone(), members.clone()));
+        imported_enums.add(&local_name, members);
     }
 }

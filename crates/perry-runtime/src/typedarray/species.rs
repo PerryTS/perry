@@ -13,9 +13,7 @@
 //! intrinsic constructor — observationally identical, since the intrinsic
 //! `@@species` returns the intrinsic constructor itself.
 
-use super::{
-    bigint, jsvalue_to_f64, load_at, name_for_kind, store_at, typed_array_alloc, TypedArrayHeader,
-};
+use super::{TypedArrayHeader, jsvalue_to_f64, load_at, name_for_kind, typed_array_alloc};
 use crate::array::species::{get_species, is_constructor};
 use crate::value::{JSValue, TAG_UNDEFINED};
 
@@ -74,15 +72,17 @@ pub(crate) unsafe fn realm_default(kind: u8) -> bool {
         return false;
     };
     let (ctor, proto) = crate::array::intrinsic_pair_addr_if_bound(identity);
-    if ctor == 0 && proto == 0 {
-        // The family is unborn: no program code has reached any of its
-        // objects, so none can have been written. Answering from here also
-        // keeps the first call from building the realm (a startup and
-        // `OWN_NAMED_PROP_EVER` cost the typed-array paths never paid).
-        return true;
-    }
     let typed_array = crate::object::TYPED_ARRAY_INTRINSIC_PTR
         .load(std::sync::atomic::Ordering::Acquire) as usize;
+    if ctor == 0 && proto == 0 {
+        // The family is unborn, so no program code has written its objects.
+        // `%TypedArray%`, which holds `@@species`, is reachable through any
+        // other kind and answers for itself. Answering here also keeps the
+        // first call from building the realm (a startup and
+        // `OWN_NAMED_PROP_EVER` cost the typed-array paths never paid).
+        return typed_array == 0
+            || runtime_object_unwritten(crate::closure::props::bag_of(typed_array));
+    }
     ctor != 0
         && typed_array != 0
         && runtime_object_unwritten(proto as *const _)
@@ -94,8 +94,8 @@ pub(crate) unsafe fn realm_default(kind: u8) -> bool {
 #[inline]
 fn kind_identity(kind: u8) -> Option<crate::object::BuiltinConstructorIdentity> {
     use super::{
-        KIND_BIGINT64, KIND_BIGUINT64, KIND_FLOAT16, KIND_FLOAT32, KIND_FLOAT64, KIND_INT16,
-        KIND_INT32, KIND_INT8, KIND_UINT16, KIND_UINT32, KIND_UINT8, KIND_UINT8_CLAMPED,
+        KIND_BIGINT64, KIND_BIGUINT64, KIND_FLOAT16, KIND_FLOAT32, KIND_FLOAT64, KIND_INT8,
+        KIND_INT16, KIND_INT32, KIND_UINT8, KIND_UINT8_CLAMPED, KIND_UINT16, KIND_UINT32,
     };
     use crate::object::BuiltinConstructorIdentity as I;
     Some(match kind {
@@ -273,12 +273,6 @@ pub(crate) unsafe fn species_create_length(choice: &SpeciesChoice, kind: u8, len
 /// case via `Construct`.
 pub(crate) unsafe fn species_create_args(ctor: f64, args: &[f64]) -> f64 {
     typed_array_create(ctor, args, None)
-}
-
-/// Element store used to fill a species result of `kind` — `coerce_for_kind`
-/// performs `ToNumber`/`ToBigInt` (the latter can throw), then `store_at`.
-pub(crate) unsafe fn store_coerced(ta: *mut TypedArrayHeader, index: usize, kind: u8, raw: f64) {
-    store_at(ta, index, bigint::coerce_for_kind(kind, raw));
 }
 
 /// `ToNumber` for the Uint8Array-buffer element path.

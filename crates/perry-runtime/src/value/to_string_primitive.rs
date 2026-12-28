@@ -658,6 +658,9 @@ pub(crate) unsafe fn ordinary_to_primitive_number_for_add(
     // answers first. `Symbol.toPrimitive` was already consulted by the caller
     // (`js_to_primitive`).
     if (value.to_bits() & 0xFFFF_0000_0000_0000) == POINTER_TAG {
+        if let Some(primitive) = super::to_string_array::array_to_primitive(value, 0, true) {
+            return OrdinaryToPrimitiveOutcome::Primitive(primitive);
+        }
         let addr = (value.to_bits() & POINTER_MASK) as usize;
         if crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some() {
             // `valueOf` then `toString`, each through [[Get]]: an own or a

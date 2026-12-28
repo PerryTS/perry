@@ -14,8 +14,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{
-    atomic::{AtomicI32, AtomicU64, Ordering},
     Arc,
+    atomic::{AtomicI32, AtomicU64, Ordering},
 };
 
 use wasmi::{
@@ -774,7 +774,7 @@ pub fn call_export(
 // `perry_wasm_host_string_free`).
 // ────────────────────────────────────────────────────────────────────────
 
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{CString, c_char, c_void};
 use std::slice;
 
 fn capture_err(out_err: *mut *mut c_char, e: WasmHostError) {
@@ -839,11 +839,7 @@ pub extern "C" fn perry_wasm_host_validate(bytes: *const u8, len: usize) -> i32 
         return 0;
     }
     let slice = unsafe { slice::from_raw_parts(bytes, len) };
-    if validate(slice) {
-        1
-    } else {
-        0
-    }
+    if validate(slice) { 1 } else { 0 }
 }
 
 /// Compile bytes to an opaque module handle. Returns NULL on error and writes

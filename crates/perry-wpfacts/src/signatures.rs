@@ -28,8 +28,8 @@
 
 use crate::bindings::{Enc, ModuleBindings, Rep};
 use crate::derive::{SiteFacts, Verdict};
-use crate::model::{NodeId, TokKind, TOP};
 use crate::r#gen::Gen;
+use crate::model::{NodeId, TOP, TokKind};
 
 /// One call site as gen walks it (`Gen::call_sites_at`).
 #[derive(Clone, Debug)]
@@ -87,10 +87,7 @@ impl Signature {
 
 /// `PERRY_FACTS_TYPED_SIGNATURES=0` exports no signature and no typed call.
 pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_TYPED_SIGNATURES").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_TYPED_SIGNATURES")
 }
 
 fn is_literal(e: &perry_hir::Expr) -> bool {

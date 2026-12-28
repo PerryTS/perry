@@ -86,7 +86,7 @@ pub(crate) fn duplicate_socket(
     socket: std::os::windows::io::BorrowedSocket<'_>,
 ) -> std::io::Result<Transport> {
     use std::os::windows::io::{AsRawSocket, FromRawSocket, OwnedSocket};
-    use windows_sys::Win32::Foundation::{DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE};
+    use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE};
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
     let mut duplicate: HANDLE = std::ptr::null_mut();

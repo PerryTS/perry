@@ -58,7 +58,7 @@
 //! exists precisely because #7038 fixed one such loop and left its neighbour —
 //! so they are sorted, and labelled untested rather than left implied.
 
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Class, Expr, Function, Module, ModuleInitKind, Param, Stmt};
 
@@ -101,7 +101,7 @@ fn ir_opts() -> CompileOptions {
         constructor_param_counts: Default::default(),
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -428,6 +428,7 @@ fn dispatch_tower_module() -> Module {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Void,
@@ -898,6 +899,7 @@ fn header_mode_replaces_bodies_with_a_di_header() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         },
         Param {
@@ -908,6 +910,7 @@ fn header_mode_replaces_bodies_with_a_di_header() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         },
     ];

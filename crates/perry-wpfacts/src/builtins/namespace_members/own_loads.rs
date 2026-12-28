@@ -33,7 +33,7 @@ pub(in crate::builtins) fn namespace_getter_load(
     a: Atom,
     dst: NodeId,
 ) -> bool {
-    if m.unit_mode || !namespace_receiver_getter(m, holder, &m.atoms[a as usize]) {
+    if !namespace_receiver_getter(m, holder, &m.atoms[a as usize]) {
         return false;
     }
     if opaque_written(m, holder, a, NativeMiss::Load(dst)) {
@@ -42,6 +42,97 @@ pub(in crate::builtins) fn namespace_getter_load(
         m.add_tok(dst, origin);
     }
     true
+}
+
+/// The `prototype` of host function `holder`: `object`, the object
+/// MakeConstructor (ECMA-262 10.2.5) gave it, and, `absent`, no property.
+pub(in crate::builtins) fn host_prototype(
+    m: &mut Model,
+    holder: Tok,
+    a: Atom,
+    dst: NodeId,
+    (object, absent): (bool, bool),
+) {
+    if opaque_written(m, holder, a, NativeMiss::Load(dst)) {
+        opaque_member(m, dst);
+        return;
+    }
+    if absent {
+        m.add_prim(dst, prim::UNDEF);
+    }
+    if object {
+        host_prototype_value(m, holder, dst);
+    }
+}
+
+/// `dst` holds the object MakeConstructor gave `holder`: its `constructor`
+/// is `holder`.
+fn host_prototype_value(m: &mut Model, holder: Tok, dst: NodeId) {
+    let object = host_prototype_object(m);
+    let key = m.atom("constructor");
+    let constructor = m.field(object, key);
+    m.add_tok(constructor, holder);
+    m.add_tok(dst, object);
+}
+
+/// The object MakeConstructor (ECMA-262 10.2.5) gives a host function, one
+/// for them all: OrdinaryObjectCreate(%Object.prototype%) (10.1.12), what
+/// `Object.create(Object.prototype)` makes, with the own property
+/// `constructor` alone. Every other key, a Symbol too, is what the program
+/// stores on it or on `%Object.prototype%`, or absent. `constructor` is no
+/// definite key: it is not enumerable, so no copy of the object holds it.
+fn host_prototype_object(m: &mut Model) -> Tok {
+    if let Some(object) = m.host_prototype {
+        return object;
+    }
+    let object = native_protocol::anon_ordinary_tmpl(m, "host function prototype");
+    m.host_prototype = Some(object);
+    let key = m.atom("constructor");
+    let tm = m.tmpl_of(object).expect("a template's object");
+    m.tmpls[tm as usize].birth_keys.push(key);
+    let chain = m.proto_node(object);
+    let parent = m.tok(TokKind::ObjectProto);
+    m.add_tok(chain, parent);
+    object
+}
+
+/// Unknown code holds built-in function `t`, handed to it or as part of the
+/// realm: it reaches the object of its `prototype`, if it may have one, and
+/// may write any key of it, as of any ordinary object it holds.
+pub(crate) fn host_prototype_escapes(m: &mut Model, t: Tok, reason: u32) {
+    if !may_have_host_prototype(m, t) {
+        return;
+    }
+    let object = host_prototype_object(m);
+    m.escape(object, reason);
+}
+
+/// What `t` under a key that may name `prototype` gives beside `t`'s other
+/// members: the object MakeConstructor made, if `t` may have one. (A read of
+/// `Native::Any` joins the reads of the functions it may be.)
+pub(crate) fn host_prototype_any(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
+    if matches!(m.toks[t as usize], TokKind::BuiltinFn(Native::Any))
+        || !may_have_host_prototype(m, t)
+        || !m.key_may_name_str(key, "prototype")
+    {
+        return;
+    }
+    let a = m.atom("prototype");
+    host_prototype(m, t, a, dst, (true, true));
+}
+
+/// May the `prototype` of `t` be the object MakeConstructor made? A realm
+/// constructor's is the realm prototype it declares.
+pub(in crate::builtins) fn may_have_host_prototype(m: &Model, t: Tok) -> bool {
+    match &m.toks[t as usize] {
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => {
+            realm_ctor_prototype(identity).is_none()
+        }
+        TokKind::BuiltinFn(_) => true,
+        // Declared as a namespace, `assert.strict` is a host function.
+        TokKind::Builtin(BuiltinNs::Module(module)) => *module == "node:assert.strict",
+        _ => false,
+    }
 }
 
 /// A declared own field of any identified function, observed with the
@@ -54,9 +145,6 @@ pub(crate) fn native_own_load(
     key: Key,
     dst: NodeId,
 ) -> bool {
-    if m.unit_mode {
-        return false;
-    }
     let Key::Named(a) = key else {
         return false;
     };
@@ -87,6 +175,21 @@ pub(crate) fn native_own_load(
                 let p = realm_proto_value(m, born);
                 m.add_tok(dst, p);
             }
+            return true;
+        }
+        // A host function may be an ordinary function with a `prototype` object
+        // of its own (`setTimeout`); its key list does not prove the key
+        // absent.
+        TokKind::BuiltinFn(native) if name == "prototype" => {
+            if matches!(native, Native::Any) {
+                // A function no read identifies: its value is unknown, beside
+                // what the realm's functions declare. A read of it joins the
+                // read of every function the model has, so a host function's
+                // object is in the answer (`Model::native_field_at`).
+                m.add_prim(dst, prim::ALL);
+                return false;
+            }
+            host_prototype(m, holder, a, dst, (true, true));
             return true;
         }
         TokKind::BuiltinFn(Native::Member { identity, .. })

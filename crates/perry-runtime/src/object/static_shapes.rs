@@ -67,125 +67,6 @@ pub extern "C" fn js_object_shape_id_for_class_keys_static(
 pub use crate::codegen_abi::ConstFnStaticEntry;
 use crate::codegen_abi::{LayoutWord, ShapeId};
 
-/// Seed the FINAL shape of a class with private elements (#11791) under the
-/// static id `requested`: the class's birth keys (`keys`, `key_count`, the
-/// keys global's canonical list) followed by the private fields' storage keys
-/// (`private_packed`, NUL-terminated names in the order construction claims
-/// them) as `ENTRY_PRIVATE` entries, the birth live bound `live`, the rep
-/// (`F64` lanes of numeric fields, private ones included) and the sorted
-/// brand list `brands`. Construction reaches these facts by its ordinary
-/// transitions (each claim is a canonical keys edge, each brand a brand
-/// transition, each lane the key-add rule), so a completed instance carries
-/// this id. Only facts are minted here; no object is stamped.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub extern "C" fn js_object_final_shape_id_for_class_keys_static_private(
-    keys: u64,
-    key_count: u32,
-    live: u32,
-    class_id: u32,
-    requested: u32,
-    rep: u64,
-    private_packed: *const u8,
-    private_len: u32,
-    brands: *const u64,
-    brand_count: u32,
-) -> u32 {
-    if private_packed.is_null() && private_len != 0 || brands.is_null() && brand_count != 0 {
-        return 0;
-    }
-    let names: Vec<Vec<u8>> = if private_len == 0 {
-        Vec::new()
-    } else {
-        // SAFETY: compiler-owned rodata of `private_len` bytes.
-        let bytes = unsafe { std::slice::from_raw_parts(private_packed, private_len as usize) };
-        crate::object::packed_key_names(bytes)
-            .into_iter()
-            .map(|name| name.to_vec())
-            .collect()
-    };
-    let mut brand_list: Vec<u64> = if brand_count == 0 {
-        Vec::new()
-    } else {
-        // SAFETY: compiler-owned rodata of `brand_count` words.
-        unsafe { std::slice::from_raw_parts(brands, brand_count as usize) }.to_vec()
-    };
-    crate::cold_sort::sort_by(&mut brand_list, |a, b| a.cmp(b));
-    brand_list.dedup();
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let proof = super::canonical_keys::SharedLayout::shape_cache_entry();
-    // The receiver's first claim extends the canonical form of its birth list
-    // (`ensure_key_in_keys_array_inner`); so does this.
-    // `list` is the canonical handle once this agent's trie answered for
-    // the list (its node travels to the minted record); `None` keeps the
-    // caller's keys word unchanged.
-    let (mut list_root, mut count, mut list) = if names.is_empty() {
-        (
-            scope.root_raw_mut_ptr(keys as usize as *mut ArrayHeader),
-            key_count,
-            None,
-        )
-    } else {
-        let base = unsafe {
-            super::canonical_keys::canonicalize(
-                &proof,
-                keys as usize as *mut ArrayHeader,
-                key_count,
-            )
-        };
-        (
-            scope.root_raw_mut_ptr(base.as_ptr()),
-            base.len(),
-            Some(base),
-        )
-    };
-    for name in &names {
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        let key = scope.root_string_ptr(key);
-        let parent = list.expect("a nonempty name list canonicalized its base");
-        let next = list_root.with_mut_ptr::<ArrayHeader, _>(|arr| {
-            key.with_const_ptr::<crate::StringHeader, _>(|key| unsafe {
-                super::canonical_keys::extend_key_with_entry(
-                    &proof,
-                    parent.rooted_at(arr),
-                    key,
-                    super::key_attrs::PRIVATE_FIELD_ENTRY,
-                )
-            })
-        });
-        count = next.len();
-        list = Some(next);
-        list_root = scope.root_raw_mut_ptr(next.as_ptr());
-    }
-    let id = list_root.with_const_ptr::<ArrayHeader, _>(|arr| {
-        let summary = unsafe { super::key_attrs::keys_summary_checked(arr, count) };
-        let shape_keys: shapes::ShapeKeys = match list {
-            Some(list) => list.rooted_at(arr.cast_mut()).into(),
-            None => arr.into(),
-        };
-        shapes::publish_shape_result(shapes::shape_descriptor_intern_with_special(
-            shape_keys,
-            count,
-            live.max(count),
-            0,
-            shapes::ShapeObjectKind::Ordinary,
-            0,
-            shapes::class_proto_id(class_id),
-            summary,
-            rep,
-            &[],
-            &brand_list,
-            Some(ShapeId(requested)).filter(|id| id.0 != 0),
-            0,
-        ))
-    });
-    // SAFETY: `id` was resolved from this agent's live slab record above.
-    unsafe { shapes::note_external_carrier_of_word((id).0) };
-    let id = shapes::shape_record_for_word(id).map_or(0, |r| r.identity().0);
-    note_static_request("class-private", requested, id);
-    id
-}
-
 /// Mint final class/literal facts without stamping an object. Class
 /// registration seeds these facts separately from its Any/F64 allocation
 /// shape, after all prototype registrations; `requested == 0` requests a dynamic id.
@@ -640,6 +521,14 @@ fn print_static_request(path: &str, requested: u32, got: u32) {
 ///   per link, the same for every image linked into the binary.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_shape_run_static_seed() {
+    if let Some(seed) = crate::object_value_doors::object_door!(SHAPE_SEED, run_static_seed) {
+        seed();
+    }
+}
+
+/// The body of [`js_shape_run_static_seed`]: a program without objects reads
+/// no shape record.
+pub(crate) fn run_static_seed() {
     if !crate::state::state().shapes.claim_static_seed() {
         return;
     }
@@ -740,7 +629,7 @@ crate::perry_thread_local! {
 /// worker's realm copy reads a cell's word.
 #[cfg(debug_assertions)]
 pub(crate) fn debug_assert_static_row_born(word: u32) {
-    use crate::codegen_abi::{LayoutWord, LAYOUT_TAG, NATIVE_LAYOUT_ROWS};
+    use crate::codegen_abi::{LAYOUT_TAG, LayoutWord, NATIVE_LAYOUT_ROWS};
     let word = LayoutWord(word);
     if word.0 & LAYOUT_TAG == 0 || word.band() != 0 {
         return;
@@ -1344,7 +1233,7 @@ pub(crate) unsafe fn canonical_keys_for_names(names: &[&[u8]]) -> super::ObjectK
 /// The agent's shape table exists; collection is suppressed.
 pub(crate) unsafe fn function_family_keys(constructing: bool) -> Option<super::ObjectKeys> {
     use super::key_attrs::{ENTRY_NON_CONFIGURABLE, ENTRY_NON_ENUMERABLE, ENTRY_NON_WRITABLE};
-    use super::layout_desc::{layout_key_off, PerryLayoutKey, StaticAtom};
+    use super::layout_desc::{PerryLayoutKey, StaticAtom, layout_key_off};
     use perry_abi::FUNCTION_FAMILY_KEYS as KEYS;
     // `length` and `name`: non-writable, non-enumerable; a constructing
     // family's `prototype`: writable, non-enumerable, non-configurable

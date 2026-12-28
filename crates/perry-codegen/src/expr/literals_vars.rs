@@ -16,10 +16,10 @@ use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I32, I64};
 
 use super::{
-    can_lower_expr_as_i32_in_current_region, emit_gated_root_nanbox_store,
-    emit_root_nanbox_store_for_expr, emit_root_nanbox_store_on_block, emit_shadow_slot_clear,
-    emit_shadow_slot_update_for_expr, lower_expr, lower_expr_as_i32, lower_pod_local_reassignment,
-    materialize_pod_value_copy, nanbox_string_inline, FnCtx, TrustedBoxCapturePtr,
+    FnCtx, TrustedBoxCapturePtr, can_lower_expr_as_i32_in_current_region,
+    emit_gated_root_nanbox_store, emit_root_nanbox_store_for_expr, emit_root_nanbox_store_on_block,
+    emit_shadow_slot_clear, emit_shadow_slot_update_for_expr, lower_expr, lower_expr_as_i32,
+    lower_pod_local_reassignment, materialize_pod_value_copy, nanbox_string_inline,
 };
 
 pub(super) mod facts_const_number;
@@ -63,7 +63,7 @@ fn emit_box_read(ctx: &mut FnCtx<'_>, id: u32, ptr: &str, trusted: bool) -> Stri
 /// parameter that a closure captures and the body reassigns) no longer pays
 /// the call and its allocator range probe.
 fn emit_local_box_read(ctx: &mut FnCtx<'_>, id: u32, box_ptr: &str) -> String {
-    use crate::expr::receiver_range::{emit_field_ptr, HANDLE_FLOOR};
+    use crate::expr::receiver_range::{HANDLE_FLOOR, emit_field_ptr};
     use crate::runtime_abi::{GC_FLAG_FORWARDED, GC_HEADER_SIZE, GC_TYPE_BOX};
     // GcHeader word: obj_type (byte 0), gc_flags (byte 1), _reserved (2..4),
     // size (4..8). Compare kind, the forwarded bit and the size; ignore the

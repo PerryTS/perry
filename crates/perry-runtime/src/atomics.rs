@@ -4,8 +4,8 @@
 use crate::atomics_cell::{self, Fail, Op};
 use crate::closure::ClosureHeader;
 use crate::typedarray_hook_slots::{
-    clean_ta_ptr, elem_size_for_kind, lookup_typed_array_kind, TypedArrayHeader, KIND_BIGINT64,
-    KIND_BIGUINT64, KIND_INT16, KIND_INT32, KIND_INT8, KIND_UINT16, KIND_UINT32, KIND_UINT8,
+    KIND_BIGINT64, KIND_BIGUINT64, KIND_INT8, KIND_INT16, KIND_INT32, KIND_UINT8, KIND_UINT16,
+    KIND_UINT32, TypedArrayHeader, clean_ta_ptr, elem_size_for_kind, lookup_typed_array_kind,
 };
 use crate::value::JSValue;
 
@@ -297,11 +297,7 @@ fn wait_async_result(async_value: bool, value: f64) -> f64 {
 /// infinities are kept (`Atomics.store` returns the integer it was given).
 fn integer_operand(value: f64) -> f64 {
     let n = number_arg(value);
-    if n.is_nan() {
-        0.0
-    } else {
-        n.trunc() + 0.0
-    }
+    if n.is_nan() { 0.0 } else { n.trunc() + 0.0 }
 }
 
 /// The low 32 bits of an integer operand's two's-complement value; the atomic

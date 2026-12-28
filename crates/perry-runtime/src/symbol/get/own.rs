@@ -44,7 +44,7 @@ pub(crate) unsafe fn own_symbol_slot(obj_f64: f64, sym_f64: f64) -> Option<OwnSy
     let holder = match crate::object::shaped_symbols::owner(obj_key)? {
         crate::object::descriptor_state::KeyTarget::Object(o) => o,
         crate::object::descriptor_state::KeyTarget::Function(p) => {
-            return crate::closure::props::fn_sym_slot(p, sym_f64)
+            return crate::closure::props::fn_sym_slot(p, sym_f64);
         }
     };
     let (keys, live) = crate::object::object_keys_and_live_slot_count(holder);

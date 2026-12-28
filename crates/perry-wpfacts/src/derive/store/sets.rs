@@ -7,8 +7,7 @@ use super::*;
 /// beside an unseen module (`Model::unseen_builtin_writer`); not `__proto__` (the
 /// `Object.prototype` accessor, B.2.2.1) and not a private name.
 pub(in crate::derive) fn builtin_chain_plain(m: &Model, key: &str, a: Atom) -> bool {
-    !m.unit_mode
-        && !m.unseen_builtin_writer()
+    !m.unseen_builtin_writer()
         && !m.is_private_atom(a)
         && key != "__proto__"
         && builtin_protos_unwritten(m, None, a).is_ok()
@@ -21,8 +20,9 @@ pub(in crate::derive) fn builtin_chain_plain(m: &Model, key: &str, a: Atom) -> b
 /// that is no array index and not `length`: an Array's [[Set]] is
 /// OrdinarySet and its [[DefineOwnProperty]] is OrdinaryDefineOwnProperty
 /// for such a key (10.4.2.1 step 3; the chain `Array.prototype` /
-/// `Object.prototype` has no setter for it, `builtin_chain_plain`), on an
-/// array never HARD, escaped or relinked and with no own accessor.
+/// `Object.prototype` has no setter for it, `builtin_chain_plain`; the
+/// array still has that chain, `birth_proto_kept`), on an array never HARD,
+/// escaped or relinked and with no own accessor.
 pub(in crate::derive) fn builtin_store_sets(m: &Model, t: Tok, key: &str, a: Atom) -> bool {
     let array = || {
         exact_array(m, t)
@@ -31,6 +31,7 @@ pub(in crate::derive) fn builtin_store_sets(m: &Model, t: Tok, key: &str, a: Ato
             && !m.is_escaped(t)
             && !m.hard.contains_key(&t)
             && !m.super_relink.contains(&t)
+            && m.birth_proto_kept(t)
             && !m.accessors.contains_key(&(t, a))
             && m.accessor_keys.get(&t).is_none_or(|k| !k.contains(&a))
     };
@@ -60,7 +61,6 @@ pub(in crate::derive) fn builtin_store_sets(m: &Model, t: Tok, key: &str, a: Ato
 pub(in crate::derive) fn global_user_sets(m: &Model, t: Tok, key: &str, a: Atom) -> bool {
     let star = m.atom_index.get(crate::STAR_KEY).copied();
     crate::builtins::global_object(m, t)
-        && !m.unit_mode
         && !m.interp_runs
         && !m.is_private_atom(a)
         && key != "__proto__"
@@ -126,7 +126,6 @@ pub(in crate::derive) fn array_length_sets(m: &Model, t: Tok, a: Atom) -> bool {
 /// verdict keeps throws the TypeError of 6.2.5.6 step 3.a.
 pub(in crate::derive) fn instance_sets(m: &Model, t: Tok, key: &str, a: Atom) -> bool {
     matches!(m.toks[t as usize], TokKind::Obj(..))
-        && !m.is_marker(t)
         && !m.is_private_atom(a)
         && !m.is_escaped(t)
         && !m.hard.contains_key(&t)
@@ -172,7 +171,6 @@ pub(in crate::derive) fn value_free_sets(
     a: Atom,
 ) -> bool {
     matches!(m.toks[t as usize], TokKind::Obj(..))
-        && !m.is_marker(t)
         && !m.is_private_atom(a)
         && !m.is_escaped(t)
         && m.writer_escape_why(t).is_none()
@@ -203,7 +201,6 @@ pub(in crate::derive) fn value_free_sets(
 /// reaches under it (as `chain_absent`).
 pub(in crate::derive) fn proto_data_sets(m: &Model, t: Tok, key: &str, a: Atom) -> bool {
     let own = matches!(m.toks[t as usize], TokKind::Obj(..))
-        && !m.is_marker(t)
         && !m.is_private_atom(a)
         && !m.is_escaped(t)
         && !m.hard.contains_key(&t)

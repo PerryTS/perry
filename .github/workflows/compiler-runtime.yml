@@ -104,6 +104,12 @@ jobs:
   # Compiler and Runtime suites
   route:
     name: compiler and runtime / suite routing
+    if: >-
+      (github.event_name != 'pull_request' ||
+      github.event.label.name == 'run-cc-parity' ||
+      contains(github.event.pull_request.labels.*.name, 'run-cc-parity') ||
+      github.event.label.name == 'run-extended-tests' ||
+      contains(github.event.pull_request.labels.*.name, 'run-extended-tests'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -971,6 +977,16 @@ jobs:
   # Compatibility suites
   route-compatibility:
     name: compatibility / suite routing
+    if: >-
+      (github.event_name != 'pull_request' ||
+      github.event.label.name == 'run-extended-tests' ||
+      contains(github.event.pull_request.labels.*.name, 'run-extended-tests')) &&
+      (github.event_name != 'schedule' ||
+      github.event.schedule == '17 3 * * *' ||
+      github.event.schedule == '25 5 * * *' ||
+      github.event.schedule == '41 2 * * *' ||
+      github.event.schedule == '43 4 * * *' ||
+      github.event.schedule == '57 4 * * *')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1767,6 +1783,11 @@ jobs:
   # Integration suites
   route-integration:
     name: integration / suite routing
+    if: >-
+      (github.event_name != 'schedule' ||
+      github.event.schedule == '17 3 * * *' ||
+      github.event.schedule == '22 */6 * * *' ||
+      github.event.schedule == '30 3 * * *')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -2504,11 +2525,8 @@ jobs:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C linker-features=-lld"
         run: |
           set -euo pipefail
-          # The auto-optimize path builds its OWN archives, but the driver still
-          # needs the prebuilt ones on disk for its fallback probe — and they are
-          # what the failure mode under test silently substitutes, so a run
-          # without them could not distinguish the two. perry-runtime and
-          # perry-stdlib are rlib-only; the `.a`s come from the -static wrappers.
+          # The kernel gate checks that the linker takes this build's runtime
+          # together with the generated feature installer.
           cargo build-perry --release
           scripts/gc_call_effects/sidecars.sh target/release
           for artifact in perry libperry_runtime.a libperry_stdlib.a libperry_runtime.a.gc-effects; do
@@ -2560,6 +2578,11 @@ jobs:
   # Performance suites
   route-performance:
     name: performance / suite routing
+    if: >-
+      (github.event_name != 'schedule' ||
+      github.event.schedule == '0 3 * * *' ||
+      github.event.schedule == '27 */6 * * *' ||
+      github.event.schedule == '30 4 * * *')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

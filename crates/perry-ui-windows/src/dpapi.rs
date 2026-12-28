@@ -1,7 +1,7 @@
 //! DPAPI: only this Windows user on this machine can read what it protects.
 
-use windows::core::{s, w};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::core::{s, w};
 
 #[repr(C)]
 struct Blob {

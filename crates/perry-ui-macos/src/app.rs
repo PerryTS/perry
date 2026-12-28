@@ -4,7 +4,7 @@ pub use main_window::*;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, MainThreadOnly};
+use objc2::{AnyThread, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSWindow,
     NSWindowStyleMask,
@@ -638,11 +638,6 @@ fn install_keyboard_shortcut(
 
 /// Flush any keyboard shortcuts that were registered before the menu bar existed.
 fn flush_pending_shortcuts(mtm: MainThreadMarker) {
-    flush_pending_shortcuts_inner(mtm);
-}
-
-/// Public entry point for flushing pending shortcuts (called from menu::menubar_attach).
-pub fn flush_pending_shortcuts_pub(mtm: MainThreadMarker) {
     flush_pending_shortcuts_inner(mtm);
 }
 

@@ -1,0 +1,1 @@
+- Fixed: a write to a built-in could be missed when it went through an `import B = X` alias.

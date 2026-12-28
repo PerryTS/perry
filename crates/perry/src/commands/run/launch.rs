@@ -220,8 +220,10 @@ mod macos_bundle_tests {
             .unwrap();
         let output = child.wait_with_output().unwrap();
         assert_eq!(output.status.code(), Some(7));
-        assert!(String::from_utf8_lossy(&output.stdout)
-            .contains("argv=argument with spaces input=input witness\n"));
+        assert!(
+            String::from_utf8_lossy(&output.stdout)
+                .contains("argv=argument with spaces input=input witness\n")
+        );
         assert!(String::from_utf8_lossy(&output.stderr).contains("stderr witness\n"));
     }
 }

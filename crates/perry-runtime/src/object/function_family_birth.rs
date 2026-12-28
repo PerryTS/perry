@@ -1,8 +1,8 @@
 //! Constructor layouts are immutable tails of the invoked body's info.
 //! Binding operands name existing rooted globals/captures; no JS runs at admission.
 use super::{
-    layout_desc::{self, PerryLayoutDesc},
     ObjectHeader,
+    layout_desc::{self, PerryLayoutDesc},
 };
 use crate::codegen_abi::LayoutWord;
 use crate::{closure::ClosureHeader, gc::RuntimeHandle};

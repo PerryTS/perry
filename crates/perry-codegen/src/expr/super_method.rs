@@ -4,12 +4,12 @@
 //! Pure mechanical move — match arm bodies are verbatim copies, called from
 //! `lower_expr`'s outer dispatch.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_hir::Expr;
 
 use crate::types::{DOUBLE, I32, I64, PTR};
 
-use super::{lower_expr, nanbox_pointer_inline, FnCtx};
+use super::{FnCtx, lower_expr, nanbox_pointer_inline};
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     super::proto_key_guard::guarded(ctx, expr, |ctx| lower_unguarded(ctx, expr))
@@ -124,12 +124,19 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             key,
             receiver,
         } => {
-            let rooted_operands: [&perry_hir::Expr; 3] = [home, key, receiver];
+            let name = constant_key(ctx, key);
+            let rooted_operands: &[&perry_hir::Expr] = match &name {
+                Some(_) => &[home, receiver],
+                None => &[home, key, receiver],
+            };
             let (rooted_values, rooted_group) =
-                crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;
+                crate::lower_call::lower_operand_list_rooted(ctx, rooted_operands)?;
             let home_v = rooted_values[0].clone();
-            let key_v = rooted_values[1].clone();
-            let recv_v = rooted_values[2].clone();
+            let recv_v = rooted_values[rooted_values.len() - 1].clone();
+            let key_v = match name {
+                Some(global) => ctx.block().load(DOUBLE, &global),
+                None => rooted_values[1].clone(),
+            };
             let rooted_result = ctx.block().call(
                 DOUBLE,
                 "js_object_super_get",
@@ -200,12 +207,20 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     }
                 }
             }
+            let name = constant_key(ctx, key);
             crate::rooting::with_rooted_group(ctx, args.len() + 4, |ctx, group| {
                 let h = group.lower(ctx, home, true)?;
-                let k = group.lower(ctx, key, true)?;
+                let k = match name {
+                    Some(_) => None,
+                    None => Some(group.lower(ctx, key, true)?),
+                };
                 let r = group.lower(ctx, receiver, true)?;
                 let home_value = group.reread(ctx, h)?;
-                let key_value = group.reread(ctx, k)?;
+                let key_value = match (&name, k) {
+                    (Some(global), _) => ctx.block().load(DOUBLE, global),
+                    (None, Some(k)) => group.reread(ctx, k)?,
+                    (None, None) => unreachable!("a computed key is lowered above"),
+                };
                 let recv = group.reread(ctx, r)?;
                 // Get the callable before argument expressions can observe it.
                 let callable = ctx.block().call(
@@ -259,6 +274,17 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // conversion needed.
         _ => unreachable!("expr/mod.rs dispatched a variant not handled by this submodule"),
     }
+}
+
+/// The global holding the immortal atom of a constant `super` key, which the
+/// runtime looks up by identity (`js_object_super_get`); `None` for a
+/// computed key.
+fn constant_key(ctx: &mut FnCtx<'_>, key: &Expr) -> Option<String> {
+    let Expr::String(name) = key else {
+        return None;
+    };
+    let idx = ctx.strings.intern(name);
+    Some(format!("@{}", ctx.strings.entry(idx).handle_global))
 }
 
 /// A method body (instance or static) whose home binding (the first `let` that

@@ -21,7 +21,7 @@ use swc_ecma_ast as ast;
 use crate::ir::*;
 use crate::patched_builtins::{prototype_method_patched, static_member_name};
 
-use super::super::{lower_expr, LoweringContext};
+use super::super::{LoweringContext, lower_expr};
 use super::patched_builtin_call::dynamic_member_call;
 use super::unwrap_call_callee_ts_wrappers;
 

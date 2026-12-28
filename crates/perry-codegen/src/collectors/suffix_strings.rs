@@ -47,6 +47,15 @@ pub(crate) fn method(expr: &Expr, name: &str) -> Option<(u32, i32)> {
     Some((*id, index))
 }
 
+/// `receiver.slice(n)`, `.substring(n)` or `.substr(n)` with a literal `n` that
+/// is not negative: for such an `n` all three are the suffix from `n`.
+pub(crate) fn suffix(expr: &Expr) -> Option<(u32, i32)> {
+    ["slice", "substring", "substr"]
+        .iter()
+        .find_map(|name| method(expr, name))
+        .filter(|&(_, count)| count >= 0)
+}
+
 pub(crate) fn collect(
     stmts: &[Stmt],
     boxed: &HashSet<u32>,
@@ -89,9 +98,7 @@ pub(crate) fn collect(
 fn has_update(stmt: &Stmt, candidates: &HashSet<u32>) -> bool {
     let update = |expr: &Expr| match expr {
         Expr::LocalSet(id, value) => {
-            candidates.contains(id)
-                && method(value, "slice")
-                    .is_some_and(|(receiver, count)| receiver == *id && count >= 0)
+            candidates.contains(id) && suffix(value).is_some_and(|(receiver, _)| receiver == *id)
         }
         _ => false,
     };
@@ -127,8 +134,8 @@ fn has_update(stmt: &Stmt, candidates: &HashSet<u32>) -> bool {
 fn mask_expr(expr: &mut Expr, allowed: &HashSet<u32>, updates: &mut HashSet<u32>, discarded: bool) {
     if discarded {
         if let Expr::LocalSet(id, value) = expr {
-            if let Some((receiver, count)) = method(value, "slice") {
-                if receiver == *id && count >= 0 && allowed.contains(id) {
+            if let Some((receiver, _)) = suffix(value) {
+                if receiver == *id && allowed.contains(id) {
                     updates.insert(*id);
                     *expr = Expr::Undefined;
                     return;

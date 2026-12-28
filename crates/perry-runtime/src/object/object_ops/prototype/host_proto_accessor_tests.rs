@@ -324,7 +324,9 @@ mod host {
     /// before and after the realm is published.
     #[test]
     fn host_realm_object_prototype_proto_is_a_hidden_accessor() {
-        if run_child("object::object_ops::prototype::host_proto_accessor_tests::host::host_realm_object_prototype_proto_is_a_hidden_accessor") {
+        if run_child(
+            "object::object_ops::prototype::host_proto_accessor_tests::host::host_realm_object_prototype_proto_is_a_hidden_accessor",
+        ) {
             return;
         }
         std::thread::Builder::new()

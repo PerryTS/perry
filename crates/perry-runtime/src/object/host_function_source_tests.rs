@@ -1,7 +1,7 @@
-use super::{host_object, on_big_stack, OWNED};
+use super::{OWNED, host_object, on_big_stack};
 use crate::closure::JsFunctionInfo;
 use crate::closure::{ClosureHeader, JsThis};
-use crate::codegen_abi::{JsBody0, FN_HAS_SOURCE};
+use crate::codegen_abi::{FN_HAS_SOURCE, JsBody0};
 use crate::gc::RuntimeHandleScope;
 use crate::object::{
     global_this::host_core_intrinsics, perry_host_function_is_native_intrinsic_v1,

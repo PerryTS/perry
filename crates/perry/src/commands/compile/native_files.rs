@@ -2,11 +2,12 @@
 //! the modules regular files import only call into that object.
 
 use super::collect_modules::ModuleWalk;
-use super::types::CompilationContext;
-use anyhow::{anyhow, bail, Context, Result};
+use super::types::{CompilationContext, CompileArgs};
+use anyhow::{Context, Result, anyhow, bail};
 use object::{Object, ObjectSymbol};
 use perry_api_manifest::{NativeAbiType, NativeHandleAbi, NativeHandleThreadAffinity};
-use perry_hir::native_mode::{self, ir::Scalar, EntryType, Library, SourceFile};
+use perry_codegen::native_mode::Sanitizer;
+use perry_hir::native_mode::{self, EntryType, Library, SourceFile, ir::Scalar};
 use perry_parser::reads;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,14 @@ pub(crate) struct NativeFile {
     /// The file as lowered, before the transforms for regular code.
     module: perry_hir::Module,
     prefix: String,
+}
+
+/// Its module has no comparison that covers source positions, so no two are
+/// known to be equal.
+impl PartialEq for NativeFile {
+    fn eq(&self, _: &Self) -> bool {
+        false
+    }
 }
 
 /// The digest of the files as lowered.
@@ -209,26 +218,92 @@ pub(crate) fn signatures(
         .collect())
 }
 
-/// The object of the native files, and the names of the functions it has for
-/// C code if it is a `library`.
+/// Why `--native-sanitize` cannot build this, if it cannot. A library has no
+/// program of its own to put the sanitizer into, and the libraries of a
+/// sanitizer are those of the clang of this system.
+fn sanitizer_refusal(
+    is_debug: bool,
+    output_type: &str,
+    target: Option<&str>,
+    is_windows: bool,
+) -> Option<String> {
+    if is_debug {
+        let advice = "build the program once with each";
+        Some(format!("cannot be combined with --native-debug: {advice}"))
+    } else if is_windows || target.is_some_and(|target| target.contains("windows")) {
+        Some("is not available for Windows yet".to_string())
+    } else if output_type != "executable" {
+        Some(format!(
+            "is for programs: `--output-type {output_type}` is not built with a sanitizer"
+        ))
+    } else if target.is_some() {
+        Some("builds a program for this system only: leave out --target".to_string())
+    } else {
+        None
+    }
+}
+
+/// Refuses what `--native-sanitize` cannot build, before anything is compiled.
+pub(crate) fn check_sanitizer(args: &CompileArgs) -> Result<()> {
+    let Some(sanitizer) = &args.native_sanitize else {
+        return Ok(());
+    };
+    let (output_type, target) = (args.output_type.as_str(), args.target.as_deref());
+    match sanitizer_refusal(args.native_debug, output_type, target, cfg!(windows)) {
+        Some(reason) => bail!("--native-sanitize {sanitizer} {reason}"),
+        None => Ok(()),
+    }
+}
+
+/// The sanitizer that watches the native files of this program, if it has
+/// native files and one was asked for.
+pub(crate) fn sanitizer(ctx: &CompilationContext) -> Option<Sanitizer> {
+    ctx.native_sanitize.filter(|_| !ctx.native_files.is_empty())
+}
+
+/// What the native files of a program are compiled to.
+pub(crate) struct Compiled {
+    pub object: Vec<u8>,
+    /// The functions a C library exports.
+    pub functions: Vec<String>,
+    /// The C header of a library.
+    pub header: Option<String>,
+    /// The code starts a thread or waits for one.
+    pub has_threads: bool,
+}
+
+/// Compiles the native files, to a C library if `library` says which.
 fn compile(
     ctx: &CompilationContext,
     target: Option<&str>,
     library: Option<&Library<'_>>,
-) -> Result<(Vec<u8>, Vec<String>)> {
+) -> Result<Compiled> {
     let triple = native_triple(target).context("native files for a system without native mode")?;
     if ctx.native_debug && triple.contains("windows") {
         bail!("--native-debug is not available for Windows yet");
     }
-    let module = native_mode::lower_program(&sources(ctx), library)
+    let platform = perry_codegen::platform_number(&triple) as u32;
+    let module = native_mode::lower_program(&sources(ctx), library, platform)
         .map_err(|error| located_in(ctx, error))?;
-    let ir = perry_codegen::native_mode::emit(&module, &triple);
-    let object =
-        perry_codegen::linker::compile_native_mode_object(ir, target.and(Some(triple.as_str())))
-            .context("compiling the native files")?;
-    check_symbols(&object, ctx.native_debug)?;
+    if module.has_threads && triple.contains("windows") {
+        bail!("`thread` and `join` of native files are not available for Windows yet");
+    }
+    let sanitizer = sanitizer(ctx);
+    let target = target.and(Some(triple.as_str()));
+    let has_crc32c = module.has_crc32c && perry_codegen::linker::has_crc32c(target)?;
+    let ir = perry_codegen::native_mode::emit_for(&module, &triple, sanitizer, has_crc32c);
+    let object = perry_codegen::linker::compile_native_mode_object(ir, target, sanitizer)
+        .context("compiling the native files")?;
+    let declared: Vec<&str> = module.externals.iter().map(|c| c.name.as_str()).collect();
+    let has_threads = module.has_threads;
+    check_symbols(&object, ctx.native_debug, has_threads, sanitizer, &declared)?;
     let c_functions = module.functions.into_iter().filter(|f| f.is_c_function);
-    Ok((object, c_functions.map(|f| f.symbol).collect()))
+    Ok(Compiled {
+        object,
+        functions: c_functions.map(|f| f.symbol).collect(),
+        header: module.header,
+        has_threads: module.has_threads,
+    })
 }
 
 /// Compiles the native files and returns their object file, if there are any.
@@ -240,7 +315,7 @@ pub(crate) fn write_object(
     if ctx.native_files.is_empty() {
         return Ok(None);
     }
-    let (object, _) = compile(ctx, target, None)?;
+    let object = compile(ctx, target, None)?.object;
     let path = directory.join("perry_native_files.o");
     std::fs::write(&path, object).with_context(|| format!("writing {}", path.display()))?;
     reads::note_written(&path);
@@ -248,15 +323,15 @@ pub(crate) fn write_object(
 }
 
 /// The LLVM triple a C library is compiled for.
-pub(crate) fn library_triple(target: Option<&str>) -> Result<String> {
+pub(crate) fn library_triple(output_type: &str, target: Option<&str>) -> Result<String> {
     let Some(triple) = native_triple(target) else {
         bail!(
-            "--output-type cdylib needs native mode, and there is none for {} yet",
+            "--output-type {output_type} needs native mode, and there is none for {} yet",
             target.unwrap_or("this system")
         );
     };
     if triple.contains("windows") {
-        bail!("--output-type cdylib is not available for Windows yet");
+        bail!("--output-type {output_type} is not available for Windows yet");
     }
     Ok(triple)
 }
@@ -310,7 +385,10 @@ fn only_native_files(ctx: &CompilationContext, entry: &Path) -> Result<()> {
 
 /// Why no function of a C library can have this name, if something else has it.
 fn taken(name: &str) -> Option<&'static str> {
-    if C_FUNCTIONS.contains(&name) || DEBUG_FUNCTIONS.contains(&name) {
+    let is_c_function = C_FUNCTIONS.contains(&name)
+        || DEBUG_FUNCTIONS.contains(&name)
+        || THREAD_FUNCTIONS.contains(&name);
+    if is_c_function {
         Some("a function of the C library")
     } else if name == "main" {
         Some("the function a program starts with")
@@ -321,13 +399,12 @@ fn taken(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The object file of the C library with this entry file, and the functions
-/// it exports.
+/// The C library with this entry file.
 pub(crate) fn library_object(
     ctx: &CompilationContext,
     target: Option<&str>,
     entry: &Path,
-) -> Result<(Vec<u8>, Vec<String>)> {
+) -> Result<Compiled> {
     only_native_files(ctx, entry)?;
     let entry = ctx.native_files.keys().position(|path| path == entry);
     let library = Library {
@@ -337,10 +414,62 @@ pub(crate) fn library_object(
     compile(ctx, target, Some(&library))
 }
 
+/// Whether the output of a linker says that nothing defines `name`: GNU ld,
+/// lld and mold, and Apple's linker, which puts `_` before a C name.
+fn is_reported_missing(linker_errors: &str, name: &str) -> bool {
+    let ends = |rest: &str| !rest.starts_with(|next: char| next.is_alphanumeric() || next == '_');
+    let after = |start: &str| {
+        let mut places = linker_errors.match_indices(start);
+        places.any(|(at, _)| ends(&linker_errors[at + start.len()..]))
+    };
+    after(&format!("undefined reference to `{name}"))
+        || after(&format!("undefined symbol: {name}"))
+        || after(&format!("\"_{name}\", referenced from"))
+}
+
+/// Where the text of a native file has `declare function name`, counted in
+/// bytes from 1 as the parser does.
+fn declaration_of(text: &str, name: &str) -> Option<u32> {
+    let start = "declare function ";
+    let mut places = text.match_indices(start);
+    let ends = |rest: &str| !rest.starts_with(|next: char| next.is_alphanumeric() || next == '_');
+    places.find_map(|(at, _)| {
+        let rest = text[at + start.len()..].trim_start();
+        let is_it = rest.starts_with(name) && ends(&rest[name.len()..]);
+        is_it.then_some(at as u32 + 1)
+    })
+}
+
+/// The C functions that native files declare and that a failed link could not
+/// find, each with the place of its declaration; `None` if the linker names
+/// none of them.
+pub(crate) fn missing_c_functions(ctx: &CompilationContext, linker_errors: &str) -> Option<String> {
+    let mut missing = Vec::new();
+    for (path, file) in &ctx.native_files {
+        for (name, ..) in &file.module.extern_funcs {
+            if !is_reported_missing(linker_errors, name) {
+                continue;
+            }
+            let text = reads::read_to_string(path).unwrap_or_default();
+            let place = match declaration_of(&text, name) {
+                Some(at) => place_in(path)(at),
+                None => path.display().to_string(),
+            };
+            missing.push(format!(
+                "`{name}` is declared as a C function at {place}, and no library the \
+                 program links has a function of that name"
+            ));
+        }
+    }
+    (!missing.is_empty()).then(|| missing.join("\n"))
+}
+
 /// What the C library or the compiler's own library may provide. LLVM makes
 /// calls of `bzero` and `memset_pattern16` out of loops on Apple systems, and
-/// Windows objects name `_fltused` when they use floating point.
-const C_FUNCTIONS: [&str; 19] = [
+/// Windows objects name `_fltused` when they use floating point. A loop that
+/// looks for the first 0 becomes `strlen` in an array of bytes and `wcslen` in
+/// one of numbers as wide as `wchar_t`: 32 bits, on Windows 16.
+const C_FUNCTIONS: [&str; 21] = [
     "malloc",
     "calloc",
     "free",
@@ -349,6 +478,8 @@ const C_FUNCTIONS: [&str; 19] = [
     "memmove",
     "bzero",
     "memset_pattern16",
+    "strlen",
+    "wcslen",
     "fmod",
     "floor",
     "ceil",
@@ -363,11 +494,34 @@ const C_FUNCTIONS: [&str; 19] = [
 ];
 
 /// What the memory of a debug build needs as well.
-const DEBUG_FUNCTIONS: [&str; 4] = ["realloc", "atexit", "exit", "dprintf"];
+const DEBUG_FUNCTIONS: [&str; 5] = ["realloc", "atexit", "exit", "dprintf", "sched_yield"];
+
+/// What `thread` and `join` need.
+const THREAD_FUNCTIONS: [&str; 2] = ["pthread_create", "pthread_join"];
+
+/// Whether an object of native files may need this name from outside.
+fn is_known_symbol(name: &str, is_debug: bool, has_threads: bool) -> bool {
+    name.is_empty()
+        || C_FUNCTIONS.contains(&name)
+        || (is_debug && DEBUG_FUNCTIONS.contains(&name))
+        || (has_threads && THREAD_FUNCTIONS.contains(&name))
+}
+
+/// Whether the library of this sanitizer has the name: the code it watches
+/// calls that library, and no other code does.
+fn is_of_sanitizer(name: &str, sanitizer: Option<Sanitizer>) -> bool {
+    sanitizer.is_some_and(|sanitizer| sanitizer.provides(name))
+}
 
 /// Native code calls only native code: anything else an object needs would
 /// bring in the runtime.
-fn check_symbols(object: &[u8], is_debug: bool) -> Result<()> {
+fn check_symbols(
+    object: &[u8],
+    is_debug: bool,
+    has_threads: bool,
+    sanitizer: Option<Sanitizer>,
+    declared: &[&str],
+) -> Result<()> {
     let object = object::File::parse(object)?;
     let is_macho = object.format() == object::BinaryFormat::MachO;
     for symbol in object.symbols().filter(|symbol| symbol.is_undefined()) {
@@ -376,10 +530,11 @@ fn check_symbols(object: &[u8], is_debug: bool) -> Result<()> {
             true => name.strip_prefix('_').unwrap_or(name),
             false => name,
         };
-        let is_known = name.is_empty()
-            || C_FUNCTIONS.contains(&name)
-            || (is_debug && DEBUG_FUNCTIONS.contains(&name));
-        if !is_known {
+        // A C function is what a file declares it to be, and nothing else is.
+        if !is_known_symbol(name, is_debug, has_threads)
+            && !is_of_sanitizer(name, sanitizer)
+            && !declared.contains(&name)
+        {
             bail!("native code must not need `{name}`; this is an error in Perry");
         }
     }
@@ -388,7 +543,134 @@ fn check_symbols(object: &[u8], is_debug: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::native_triple;
+    use super::{
+        declaration_of, is_known_symbol, is_of_sanitizer, is_reported_missing, native_triple,
+        sanitizer_refusal, taken,
+    };
+    use perry_codegen::native_mode::Sanitizer;
+
+    #[test]
+    fn a_linker_names_the_c_function_nothing_defines() {
+        let gnu = "/usr/bin/ld: perry_native_files.o: in function `f':\n\
+                   (.text+0x1c): undefined reference to `pwritee'\ncollect2: error";
+        let lld = "ld.lld: error: undefined symbol: pwritee\n>>> referenced by x.o";
+        let apple = "Undefined symbols for architecture arm64:\n  \"_pwritee\", referenced from:\n";
+        for errors in [gnu, lld, apple] {
+            assert!(is_reported_missing(errors, "pwritee"), "{errors}");
+            // Not a name that only starts or ends like the missing one.
+            assert!(!is_reported_missing(errors, "pwrite"), "{errors}");
+            assert!(!is_reported_missing(errors, "writee"), "{errors}");
+        }
+        assert!(!is_reported_missing(
+            "ld: library not found for -lfoo",
+            "foo"
+        ));
+    }
+
+    #[test]
+    fn a_declaration_is_found_by_its_name() {
+        let text = "\"use native\"\ndeclare function pwrite(fd: i32): i64\n\
+                    export declare function  pwritee(fd: i32): i64\n";
+        assert_eq!(declaration_of(text, "pwrite"), Some(14));
+        assert_eq!(declaration_of(text, "pwritee"), Some(59));
+        assert_eq!(declaration_of(text, "pwrit"), None);
+    }
+
+    #[test]
+    fn only_a_program_with_threads_may_need_the_functions_for_them() {
+        for name in ["pthread_create", "pthread_join"] {
+            assert!(is_known_symbol(name, false, true), "{name}");
+            assert!(!is_known_symbol(name, false, false), "{name}");
+            assert!(!is_known_symbol(name, true, false), "{name}");
+            // No function of a C library can have such a name.
+            assert_eq!(taken(name), Some("a function of the C library"));
+        }
+        for name in ["pthread_detach", "pthread_mutex_lock", "pthread_self"] {
+            assert!(!is_known_symbol(name, true, true), "{name}");
+        }
+        assert!(is_known_symbol("malloc", false, false));
+        assert!(!is_known_symbol("realloc", false, true));
+    }
+
+    #[test]
+    fn a_loop_may_become_strlen_or_wcslen() {
+        for name in ["strlen", "wcslen"] {
+            assert!(is_known_symbol(name, false, false), "{name}");
+            // Such a loop would call a function of the library instead.
+            assert_eq!(taken(name), Some("a function of the C library"));
+        }
+    }
+
+    #[test]
+    fn only_a_debug_build_may_wait_for_its_lock() {
+        // The lock of the debug memory gives the processor away while it waits.
+        assert!(is_known_symbol("sched_yield", true, false));
+        assert!(is_known_symbol("sched_yield", true, true));
+        assert!(!is_known_symbol("sched_yield", false, true));
+        assert_eq!(taken("sched_yield"), Some("a function of the C library"));
+    }
+
+    #[test]
+    fn only_watched_code_may_call_the_library_of_its_sanitizer() {
+        let (thread, address) = (Some(Sanitizer::Thread), Some(Sanitizer::Address));
+        for name in ["__tsan_read4", "__tsan_func_entry", "__tsan_init"] {
+            assert!(is_of_sanitizer(name, thread), "{name}");
+            assert!(!is_of_sanitizer(name, address), "{name}");
+            assert!(!is_of_sanitizer(name, None), "{name}");
+            assert!(!is_known_symbol(name, true, true), "{name}");
+        }
+        for name in [
+            "__asan_init",
+            "__asan_report_load4",
+            "__asan_memset",
+            "__start_asan_globals",
+            "__stop_asan_globals",
+            "__cxa_atexit",
+            "__dso_handle",
+        ] {
+            assert!(is_of_sanitizer(name, address), "{name}");
+            assert!(!is_of_sanitizer(name, thread), "{name}");
+            assert!(!is_of_sanitizer(name, None), "{name}");
+            assert!(!is_known_symbol(name, true, true), "{name}");
+        }
+        // Nothing else comes with a sanitizer.
+        for name in [
+            "realloc",
+            "pthread_mutex_lock",
+            "__msan_init",
+            "js_array_push",
+        ] {
+            assert!(!is_of_sanitizer(name, thread), "{name}");
+            assert!(!is_of_sanitizer(name, address), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_sanitizer_builds_a_program_for_this_system_and_nothing_else() {
+        let refusal = |is_debug, output_type, target, is_windows| {
+            sanitizer_refusal(is_debug, output_type, target, is_windows).unwrap_or_default()
+        };
+        assert_eq!(sanitizer_refusal(false, "executable", None, false), None);
+        let debug = refusal(true, "executable", None, false);
+        assert!(
+            debug.starts_with("cannot be combined with --native-debug"),
+            "{debug}"
+        );
+        for target in [None, Some("windows")] {
+            let windows = refusal(false, "executable", target, target.is_none());
+            assert_eq!(windows, "is not available for Windows yet");
+        }
+        for output_type in ["cdylib", "cstaticlib", "dylib", "staticlib"] {
+            let library = refusal(false, output_type, None, false);
+            assert!(library.starts_with("is for programs: "), "{library}");
+            assert!(library.contains(output_type), "{library}");
+        }
+        let other = refusal(false, "executable", Some("linux-aarch64"), false);
+        assert!(
+            other.starts_with("builds a program for this system only"),
+            "{other}"
+        );
+    }
 
     #[test]
     fn names_of_64_bit_targets_have_native_mode() {

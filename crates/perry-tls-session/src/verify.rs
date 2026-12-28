@@ -6,7 +6,7 @@ pub mod openssl_chain;
 pub mod permissive;
 
 use node_verifier::node_cause;
-pub use node_verifier::{certificate_common_name, name_mismatch, NodeVerifier};
+pub use node_verifier::{NodeVerifier, certificate_common_name, name_mismatch};
 use turnloop_tls::rustls::{self, crypto::WebPkiSupportedAlgorithms};
 
 fn signature_algorithms() -> WebPkiSupportedAlgorithms {

@@ -6,12 +6,13 @@
 //! ([`Rejection`]).
 
 use crate::turnloop_client::Declined;
+use std::borrow::Cow;
 
 pub(crate) struct FetchFailure {
     cause_message: String,
-    code: Option<&'static str>,
+    code: Option<Cow<'static, str>>,
     errno: Option<i32>,
-    syscall: Option<&'static str>,
+    syscall: Option<Cow<'static, str>>,
     hostname: Option<String>,
     /// `cause.name`. Transport failures are plain `Error`s, which is what Node
     /// reports for them; a request undici refuses to build carries a DOM
@@ -25,9 +26,9 @@ impl FetchFailure {
     /// `getaddrinfo ENOTFOUND` keeps the `errno` and `hostname` Node reports,
     /// because that is the one shape callers match on.
     pub(crate) fn from_client(
-        code: &'static str,
+        code: Cow<'static, str>,
         message: String,
-        syscall: Option<&'static str>,
+        syscall: Option<Cow<'static, str>>,
     ) -> Self {
         let hostname = (code == "ENOTFOUND").then(|| {
             message
@@ -37,13 +38,16 @@ impl FetchFailure {
                 .unwrap_or_default()
                 .to_string()
         });
+        if code.starts_with("HPE_") {
+            return Self::refused_response(&code, &message);
+        }
         Self {
             cause_message: message,
-            code: Some(code),
             errno: (code == "ENOTFOUND").then_some(-3008),
             syscall,
             hostname,
-            cause_name: None,
+            cause_name: (code == "UND_ERR_SOCKET").then_some(b"SocketError"),
+            code: Some(code),
         }
     }
 
@@ -59,11 +63,57 @@ impl FetchFailure {
     pub(crate) fn forbidden_header(name: &str) -> Self {
         Self {
             cause_message: format!("{name} header not supported"),
-            code: Some("UND_ERR_NOT_SUPPORTED"),
+            code: Some("UND_ERR_NOT_SUPPORTED".into()),
             errno: None,
             syscall: None,
             hostname: None,
             cause_name: Some(b"NotSupportedError"),
+        }
+    }
+
+    /// undici's error for a response its parser refused with `code`.
+    fn refused_response(code: &str, reason: &str) -> Self {
+        let (name, code, message): (&'static [u8], _, _) = match code {
+            "HPE_HEADER_OVERFLOW" => (
+                b"HeadersOverflowError",
+                Some("UND_ERR_HEADERS_OVERFLOW"),
+                "Headers Overflow Error".to_string(),
+            ),
+            "HPE_UNEXPECTED_CONTENT_LENGTH" | "HPE_INVALID_TRANSFER_ENCODING" => (
+                b"ResponseContentLengthMismatchError",
+                Some("UND_ERR_RES_CONTENT_LENGTH_MISMATCH"),
+                "Response body length does not match content-length header".to_string(),
+            ),
+            _ => (
+                b"HTTPParserError",
+                None,
+                format!("Response does not match the HTTP/1.1 protocol ({reason})"),
+            ),
+        };
+        Self {
+            cause_name: Some(name),
+            ..Self::refused(&message, code)
+        }
+    }
+
+    /// `InvalidArgumentError: invalid <name> header`.
+    pub(crate) fn invalid_header(name: &str) -> Self {
+        Self {
+            cause_name: Some(b"InvalidArgumentError"),
+            ..Self::refused(
+                &format!("invalid {name} header"),
+                Some("UND_ERR_INVALID_ARG"),
+            )
+        }
+    }
+
+    pub(crate) fn body_length_mismatch() -> Self {
+        Self {
+            cause_name: Some(b"RequestContentLengthMismatchError"),
+            ..Self::refused(
+                "Request body length does not match content-length header",
+                Some("UND_ERR_REQ_CONTENT_LENGTH_MISMATCH"),
+            )
         }
     }
 
@@ -73,7 +123,7 @@ impl FetchFailure {
     pub(crate) fn refused(message: &str, code: Option<&'static str>) -> Self {
         Self {
             cause_message: message.to_string(),
-            code,
+            code: code.map(Cow::Borrowed),
             errno: None,
             syscall: None,
             hostname: None,
@@ -327,7 +377,7 @@ mod tests {
         match rejection {
             Rejection::Failure(failure) => {
                 assert_eq!(failure.cause_message, "only HTTP proxies are supported");
-                assert_eq!(failure.code, Some("UND_ERR_NOT_SUPPORTED"));
+                assert_eq!(failure.code.as_deref(), Some("UND_ERR_NOT_SUPPORTED"));
             }
             _ => panic!("an unsupported proxy is a transport failure, not a TypeError"),
         }

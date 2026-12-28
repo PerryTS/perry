@@ -535,3 +535,28 @@ fn an_export_added_in_a_loop_keeps_no_order() {
         );
     }
 }
+
+/// A `require` of a module that is no CommonJS module goes through the
+/// loader, with a path the solve knows only the start of. That path names no
+/// builtin module, so the result does not hold all of them: with every module
+/// object in the program, these solves took over 500 million units (#17772).
+#[test]
+fn a_require_of_a_path_the_loader_resolves_solves_in_few_steps() {
+    let copy_loop = "const m = require('./e2.mjs');\n\
+        for (const k in m) Object.defineProperty(exports, k, { enumerable: true, get: function () { return m[k]; } });\n\
+        console.log(typeof require.cache);\n";
+    let late_reads = "const late = () => require('./e2.mjs');\n\
+        const other = () => require('./e3.mjs');\n\
+        Object.keys(late()).forEach(function (k) { Object.defineProperty(exports, k, { enumerable: true, get: function () { return late()[k]; } }); });\n\
+        Object.keys(other()).forEach(function (k) { Object.defineProperty(exports, k, { enumerable: true, get: function () { return other()[k]; } }); });\n\
+        console.log(typeof require.cache);\n";
+    for src in [copy_loop, late_reads] {
+        let (_dir, _names, pf) = solve(&[("z.cjs", src)]);
+        assert!(!pf.stats.aborted, "{src}");
+        assert!(
+            pf.stats.phase_work < 1_000_000,
+            "{} {src}",
+            pf.stats.phase_work
+        );
+    }
+}

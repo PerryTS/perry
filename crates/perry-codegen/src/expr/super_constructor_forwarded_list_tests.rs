@@ -1,6 +1,6 @@
 //! A default constructor passes a packed argument list on spread, and any
 //! other parameter as it is.
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 fn child_constructor(parent: &str) -> String {
     let source = format!(

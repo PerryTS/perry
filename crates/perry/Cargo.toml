@@ -37,7 +37,6 @@ perry-update-manifest.workspace = true
 # Codegen backends for non-native targets — optional so a slim dev CLI
 # (--no-default-features --features dev-cli) drops them. full-cli (default)
 # re-enables all via all-codegen-backends, keeping the shipped CLI unchanged.
-perry-codegen-js = { workspace = true, optional = true }
 perry-codegen-swiftui = { workspace = true, optional = true }
 perry-codegen-arkts = { workspace = true, optional = true }
 perry-codegen-glance = { workspace = true, optional = true }
@@ -105,7 +104,7 @@ rand = { version = "0.10", optional = true }
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 # The compiler itself allocates heavily (glibc malloc/free was ~35% of a Storage
 # compile's CPU self time). perry-runtime sets mimalloc for compiled programs;
@@ -138,16 +137,14 @@ full-cli = [
 # Slim compiler-development CLI: compile / run / check / types / cache + the
 # `perry dev` watch loop. Build with:
 #   cargo build -p perry --no-default-features --features dev-cli
-dev-cli = ["compile-cli", "check-cli", "types-cli", "cache-cli", "watch-cli"]
+dev-cli = ["watch-cli"]
+watch-cli = ["dep:notify"]
 
-# Command groups. compile/check/types/cache pull no optional deps — their code
-# is always compiled — but exist so a build can name exactly the surface it
-# wants and so disabled commands drop out of `--help`.
+# Existing build commands can request these names. The commands are unconditional.
 compile-cli = []
 check-cli = []
 types-cli = []
 cache-cli = []
-watch-cli = ["dep:notify"]
 
 # `perry publish` / `setup` / `audit` keep their modules compiled even when these
 # features are off (their config/audit helpers are used by core code paths); the
@@ -172,16 +169,14 @@ target-wasi = ["perry-codegen/target-wasi", "dep:wasi-preview1-component-adapter
 # Codegen backends for non-native targets. Each enables one backend crate;
 # `all-codegen-backends` (in full-cli) turns them all on so the default build is
 # unchanged. A slim CLI without a backend rejects its `--target` with a clear
-# "built without the <feature> feature" error. `backend-js`/`backend-wasm` gate
-# the shared web/wasm path together.
-backend-js = ["dep:perry-codegen-js"]
+# "built without the <feature> feature" error. `backend-wasm` gates
+# the shared web/wasm path.
 backend-swiftui = ["dep:perry-codegen-swiftui"]
 backend-arkts = ["dep:perry-codegen-arkts"]
 backend-glance = ["dep:perry-codegen-glance"]
 backend-wear-tiles = ["dep:perry-codegen-wear-tiles"]
 backend-wasm = ["dep:perry-codegen-wasm"]
 all-codegen-backends = [
-    "backend-js",
     "backend-swiftui",
     "backend-arkts",
     "backend-glance",

@@ -146,7 +146,7 @@ fn a_run_once_class_records_its_captures_where_it_is_evaluated() {
     assert!(a < class && class < b, "{init}");
 }
 
-/// `new (class { … })()` lowers to a construction without a class value.
+/// `new (class { … })()` constructs the class value it has just evaluated.
 #[test]
 fn a_class_expression_constructed_at_once_holds_the_cell() {
     let late =
@@ -154,7 +154,7 @@ fn a_class_expression_constructed_at_once_holds_the_cell() {
     let cell = late
         .find("init:Some(Array([],None))")
         .expect("an empty cell");
-    let class = late.find("New{").expect("the construction");
+    let class = late.find("NewDynamic{").expect("the construction");
     let store = late.find("IndexSet").expect("the declaration's store");
     assert!(cell < class && class < store, "{late}");
 

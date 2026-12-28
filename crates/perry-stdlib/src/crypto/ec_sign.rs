@@ -44,7 +44,7 @@ pub(crate) enum EcPublicKey {
 /// Whether `pem` is a SEC1 key that names no curve: every curve of its width
 /// would accept the scalar.
 fn is_sec1_without_curve(pem: &str) -> bool {
-    use p256::pkcs8::der::{asn1::OctetStringRef, pem::decode_vec, Decode, Reader, SliceReader};
+    use p256::pkcs8::der::{Decode, Reader, SliceReader, asn1::OctetStringRef, pem::decode_vec};
     let Ok(("EC PRIVATE KEY", der)) = decode_vec(pem.as_bytes()) else {
         return false;
     };
@@ -228,11 +228,7 @@ fn ecdsa_prehash(alg: RsaDigestKind, data: &[u8], field_len: usize) -> Vec<u8> {
 }
 
 fn encode_signature(raw: &[u8], der: &[u8], p1363: bool) -> Vec<u8> {
-    if p1363 {
-        raw.to_vec()
-    } else {
-        der.to_vec()
-    }
+    if p1363 { raw.to_vec() } else { der.to_vec() }
 }
 
 impl EcPublicKey {

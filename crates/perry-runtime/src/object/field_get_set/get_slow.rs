@@ -192,7 +192,7 @@ pub extern "C-unwind" fn js_object_get_field_nonptr(
         let masked = (bits & crate::value::POINTER_MASK) as usize as *const ObjectHeader;
         return super::ic_miss::get_field_miss(masked, key);
     }
-    if tag == 0x7FF9 {
+    if crate::value::is_short_string_bits(bits) {
         return super::js_object_get_field_by_name_f64(obj_unmasked, key);
     }
     if tag == 0x7FFE {

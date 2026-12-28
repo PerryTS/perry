@@ -2,8 +2,8 @@
 //! globals; dependency visitors name records directly, without a registry.
 use crate::closure::body_call::js_bare_body_fn;
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_get_capture_ptr,
-    js_closure_set_capture_f64, js_closure_set_capture_ptr, ClosureHeader, JsFunctionInfo, JsThis,
+    ClosureHeader, JsFunctionInfo, JsThis, js_closure_alloc, js_closure_get_capture_f64,
+    js_closure_get_capture_ptr, js_closure_set_capture_f64, js_closure_set_capture_ptr,
 };
 use crate::promise::{self, Promise};
 use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer};

@@ -17,10 +17,7 @@ fn hirs(src: &str) -> Vec<(String, Module)> {
 fn verdicts(src: &str, key: &str, call: bool) -> Vec<crate::Verdict> {
     let h = hirs(src);
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     let pf = crate::compute(&list, &cfg);
     let mi = pf
         .module_paths
@@ -54,10 +51,7 @@ fn all_proven(src: &str, key: &str, call: bool) {
 fn keeps_null(src: &str, key: &str) {
     let h = hirs(src);
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     let pf = crate::compute(&list, &cfg);
     let mi = pf
         .module_paths
@@ -220,9 +214,11 @@ console.log(1);";
 #[test]
 fn r6next_t5_typeof_guarded_global_is_dead() {
     all_proven(T5, "ping", true);
-    assert!(verdicts(T5, "ping", true)
-        .iter()
-        .all(|v| matches!(v, crate::Verdict::Dead)));
+    assert!(
+        verdicts(T5, "ping", true)
+            .iter()
+            .all(|v| matches!(v, crate::Verdict::Dead))
+    );
 }
 // The three.js form: the guard in a constructor, `this` passed.
 const T5C: &str = "class A { constructor() { this.k = 1;
@@ -256,10 +252,7 @@ fn r6next_t5_other_module_var_is_not_a_global() {
         perry_hir::lower_module(&bm, "b", &bp).expect("lowers"),
     ));
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     let pf = crate::compute(&list, &cfg);
     let mi = pf
         .module_paths
@@ -286,28 +279,53 @@ const T5G: &str = "if (typeof __DEVT__ !== \"undefined\") { __DEVT__.ping(1); }"
 // keep: `globalThis.NAME = v` elsewhere.
 #[test]
 fn r6next_t5_keep_global_this_store() {
-    live(&format!("function inst() {{ globalThis.__DEVT__ = {{ ping(x) {{ return x; }} }}; }}\n{T5G}\ninst();"), "ping");
+    live(
+        &format!(
+            "function inst() {{ globalThis.__DEVT__ = {{ ping(x) {{ return x; }} }}; }}\n{T5G}\ninst();"
+        ),
+        "ping",
+    );
 }
 // keep: `globalThis[k] = v`, k unknown.
 #[test]
 fn r6next_t5_keep_global_this_computed_store() {
-    live(&format!("const k = String(process.argv[2]); globalThis[k] = {{ ping(x) {{ return x; }} }};\n{T5G}"), "ping");
+    live(
+        &format!(
+            "const k = String(process.argv[2]); globalThis[k] = {{ ping(x) {{ return x; }} }};\n{T5G}"
+        ),
+        "ping",
+    );
 }
 // keep: `Object.prototype[k] = v`, k unknown (the global object inherits it).
 #[test]
 fn r6next_t5_keep_object_prototype_computed_store() {
-    live(&format!("const k = String(process.argv[2]); Object.prototype[k] = {{ ping(x) {{ return x; }} }};\n{T5G}"), "ping");
+    live(
+        &format!(
+            "const k = String(process.argv[2]); Object.prototype[k] = {{ ping(x) {{ return x; }} }};\n{T5G}"
+        ),
+        "ping",
+    );
 }
 // keep: `Object.defineProperty(globalThis, "NAME", ..)`.
 #[test]
 fn r6next_t5_keep_define_property_global() {
-    live(&format!("Object.defineProperty(globalThis, \"__DEVT__\", {{ value: {{ ping(x) {{ return x; }} }} }});\n{T5G}"), "ping");
+    live(
+        &format!(
+            "Object.defineProperty(globalThis, \"__DEVT__\", {{ value: {{ ping(x) {{ return x; }} }} }});\n{T5G}"
+        ),
+        "ping",
+    );
 }
 // keep: an assignment to the undeclared NAME (strict: writes an existing
 // global, else throws; it is a store into the global object under NAME).
 #[test]
 fn r6next_t5_keep_undeclared_assignment() {
-    live(&format!("function inst() {{ __DEVT__ = {{ ping(x) {{ return x; }} }}; }}\n{T5G}\ntry {{ inst(); }} catch (e) {{}}"), "ping");
+    live(
+        &format!(
+            "function inst() {{ __DEVT__ = {{ ping(x) {{ return x; }} }}; }}\n{T5G}\ntry {{ inst(); }} catch (e) {{}}"
+        ),
+        "ping",
+    );
 }
 // keep: a host global (`typeof console`, `typeof process`) stays live.
 #[test]
@@ -327,7 +345,10 @@ fn r6next_t5_keep_host_global() {
 // resolvable reference: GetValue throws ReferenceError), not this rule.
 #[test]
 fn r6next_t5_keep_tdz_let() {
-    live("function f() { if (typeof dv !== \"undefined\") { dv.ping(1); } }\nlet dv = { ping(x) { return x; } }; f();", "ping");
+    live(
+        "function f() { if (typeof dv !== \"undefined\") { dv.ping(1); } }\nlet dv = { ping(x) { return x; } }; f();",
+        "ping",
+    );
 }
 
 // ---- group B: key not a definite birth field ----

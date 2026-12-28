@@ -6,7 +6,7 @@ use crate::regex::perex_runtime::EngineError;
 use crate::regex::perex_strings::copy_span;
 use perex::binding::BoundSubject;
 use perex::executor::ExecError;
-use perex::{span::Span, Budget};
+use perex::{Budget, span::Span};
 
 fn subject<'s>(scope: &'s RuntimeHandleScope, bytes: &[u8]) -> BoundSubject<HeapSubject<'s>> {
     let ptr = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);

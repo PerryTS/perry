@@ -1053,9 +1053,11 @@ pub(crate) fn collect_type_facts(
         },
         materialization_hazards,
     };
-    debug_assert!(graph
-        .range_seed_locals()
-        .is_superset(graph.integer_locals()));
+    debug_assert!(
+        graph
+            .range_seed_locals()
+            .is_superset(graph.integer_locals())
+    );
     debug_assert!(graph.arrays.length_stable_locals.iter().all(|id| {
         !graph.has_materialization_hazard(*id) && !graph.array_length_mutation_locals().contains(id)
     }));
@@ -2138,8 +2140,22 @@ impl ArrayFactCollector<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_hir::types::Type;
     use perry_hir::BinaryOp;
+    use perry_hir::types::Type;
+
+    fn parameter(id: u32, name: String, ty: Type) -> perry_hir::Param {
+        perry_hir::Param {
+            byte_offset: 0,
+            id,
+            name,
+            ty,
+            default: None,
+            decorators: Vec::new(),
+            is_rest: false,
+            optional: false,
+            arguments_object: None,
+        }
+    }
 
     fn const_let(id: u32, init: Expr) -> Stmt {
         Stmt::Let {
@@ -2398,16 +2414,7 @@ mod tests {
     }
 
     fn facts_with_spec_numeric_param(stmts: &[Stmt]) -> TypeFacts {
-        let params = vec![perry_hir::Param {
-            byte_offset: 0,
-            id: 1,
-            name: "n".into(),
-            ty: Type::Number,
-            default: None,
-            decorators: Vec::new(),
-            is_rest: false,
-            arguments_object: None,
-        }];
+        let params = vec![parameter(1, "n".into(), Type::Number)];
         collect_type_facts(
             stmts,
             &params,
@@ -2709,10 +2716,12 @@ mod tests {
         assert!(graph.proves_bounds_range_seed(1));
         assert!(graph.index_used_locals().contains(&1));
         assert!(graph.non_escaping_object_literals().contains_key(&3));
-        assert!(graph
-            .shape_stability
-            .scalar_replaceable_object_locals
-            .contains(&3));
+        assert!(
+            graph
+                .shape_stability
+                .scalar_replaceable_object_locals
+                .contains(&3)
+        );
         assert!(graph.scalar_replaceable_object_locals().contains(&3));
         assert!(graph.proves_scalar_replacement(3));
         assert!(!graph.has_materialization_hazard(3));
@@ -3173,16 +3182,7 @@ mod tests {
     /// parameter) still proves the Number result.
     #[test]
     fn bigint_capable_bitwise_init_is_not_an_integer_local() {
-        let any_param = |id: u32| perry_hir::Param {
-            byte_offset: 0,
-            id,
-            name: format!("p{id}"),
-            ty: Type::Any,
-            default: None,
-            decorators: vec![],
-            is_rest: false,
-            arguments_object: None,
-        };
+        let any_param = |id: u32| parameter(id, format!("p{id}"), Type::Any);
         let any_const = |id: u32, init: Expr| Stmt::Let {
             lexical: false,
             byte_offset: 0,

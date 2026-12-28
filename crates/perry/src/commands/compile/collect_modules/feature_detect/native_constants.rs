@@ -7,10 +7,10 @@ fn module_loader(expr: &Expr) -> bool {
         Expr::NativeModuleRef(name) | Expr::NativeMethodCall { module: name, .. }
             if matches!(name.as_str(), "module" | "module.default") =>
         {
-            return true
+            return true;
         }
         Expr::Closure { body, .. } if super::stmts_any_expr(body, &mut module_loader) => {
-            return true
+            return true;
         }
         _ => {}
     }

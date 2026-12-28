@@ -4,8 +4,8 @@
 //! because an `OnPreparedListener` would need a Java helper class.
 
 use crate::jni_bridge::GlobalRef;
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 use perry_ui::media::{Activity, Engine, MediaState, Players};
 use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -583,11 +583,7 @@ fn decode_artwork<'a>(env: &mut jni::Env<'a>, url: &str) -> Option<JObject<'a>> 
         };
         let _ = env.call_method(&stream, jni::jni_str!("close"), jni::jni_sig!("()V"), &[]);
         let _ = env.exception_clear();
-        if bitmap.is_null() {
-            None
-        } else {
-            Some(bitmap)
-        }
+        if bitmap.is_null() { None } else { Some(bitmap) }
     } else {
         let path = url.strip_prefix("file://").unwrap_or(url);
         let path_jstr = env.new_string(path).ok()?;
@@ -603,11 +599,7 @@ fn decode_artwork<'a>(env: &mut jni::Env<'a>, url: &str) -> Option<JObject<'a>> 
                 return None;
             }
         };
-        if bitmap.is_null() {
-            None
-        } else {
-            Some(bitmap)
-        }
+        if bitmap.is_null() { None } else { Some(bitmap) }
     }
 }
 

@@ -6,21 +6,23 @@
 //! the most recently used entries of a key, newest first; the entry whose questions
 //! all get the same answers in this build names the object to reuse.
 
+use super::super::pass_results::{PassResult, PassResults};
 use super::*;
-use perry_codegen::read_log::{changed_read, Query};
+use perry_codegen::read_log::{Query, changed_read};
+use std::sync::Arc;
 
 /// Entries kept per key: going back to an earlier state of another module
 /// finds this module's earlier object.
 const KEPT: usize = 4;
 
 /// `PERRY_CHECK_KEY_SLICE=1`: lower every module whose cached object could be
-/// reused and fail when its LLVM units differ from the entry's.
+/// reused and fail when its LLVM units or its questions differ from the entry's.
 pub fn check_key_slice() -> bool {
     static CHECK: OnceLock<bool> = OnceLock::new();
     *CHECK.get_or_init(|| std::env::var("PERRY_CHECK_KEY_SLICE").as_deref() == Ok("1"))
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ToldEntry {
     /// The key of the entry's object and sidecars.
     pub key: u64,
@@ -59,8 +61,19 @@ impl ToldEntry {
         } else {
             self.units == fresh.units
         };
-        if same {
+        if same && self.reads == fresh.reads {
             return Ok(());
+        }
+        if same {
+            let differs = |of: &Self, other: &Self| {
+                let read = of.reads.iter().find(|read| !other.reads.contains(read));
+                read.map(|(query, _)| format!("{query:?}"))
+            };
+            return Err(format!(
+                "PERRY_CHECK_KEY_SLICE: module '{module}' asks other questions than its entry holds, although every answer it noted is unchanged (only the entry: {:?}; only this build: {:?})",
+                differs(self, fresh),
+                differs(fresh, self)
+            ));
         }
         let unnoted = fresh
             .reads
@@ -76,6 +89,42 @@ impl ToldEntry {
     }
 }
 
+/// The entries each module had in the build before, as their file held them.
+/// Whether an entry's questions still have their answers, and whether its
+/// object is there, is asked in every build.
+pub(crate) type KeptEntries = PassResults<(u64, Option<FileState>), (), Vec<Arc<ToldEntry>>>;
+
+/// What tells a file of entries apart from an earlier one of its name. Every
+/// writer renames a new file into place, so none changes under its state.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FileState {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    /// Device, inode and the time of the last change to it.
+    #[cfg(unix)]
+    node: (u64, u64, i64, i64),
+}
+
+impl FileState {
+    /// `None` for a file that is not there.
+    fn of(path: &Path) -> Option<Self> {
+        let metadata = fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Some(Self {
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            node: (
+                metadata.dev(),
+                metadata.ino(),
+                metadata.ctime(),
+                metadata.ctime_nsec(),
+            ),
+        })
+    }
+}
+
 type CachedObject = (PathBuf, Vec<String>, Vec<(u32, perry_codegen::BirthShape)>);
 
 impl ObjectCache {
@@ -86,30 +135,64 @@ impl ObjectCache {
     }
 
     /// An unreadable file holds no entry: the module is a miss.
-    fn told_entries(&self, key: u64) -> Vec<ToldEntry> {
+    fn told_entries(&self, key: u64) -> Vec<Arc<ToldEntry>> {
         self.told_path_for(key)
             .and_then(|path| fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|bytes| serde_json::from_slice::<Vec<ToldEntry>>(&bytes).ok())
+            .map(|entries| entries.into_iter().map(Arc::new).collect())
             .unwrap_or_default()
     }
 
-    /// The object of the entry of `key` whose questions `opts` and the
-    /// installed stores answer as they did when it was compiled.
+    /// [`Self::told_entries`], from `kept` where the file of `key` is the one
+    /// the build before read for the module at `path`.
+    pub(super) fn entries_of(
+        &self,
+        kept: Option<&KeptEntries>,
+        path: &Path,
+        key: u64,
+    ) -> anyhow::Result<Vec<Arc<ToldEntry>>> {
+        let Some((kept, file)) = kept.zip(self.told_path_for(key)) else {
+            return Ok(self.told_entries(key));
+        };
+        // Before the read: a file renamed into place in between is another one
+        // for the next build.
+        let state = FileState::of(&file);
+        kept.result(
+            path,
+            (key, state),
+            |()| true,
+            || {
+                Ok(PassResult {
+                    questions: (),
+                    result: self.told_entries(key),
+                })
+            },
+        )
+    }
+
+    /// The object of the entry of `key`, the key of the module at `path`,
+    /// whose questions `opts` and the installed stores answer as they did when
+    /// it was compiled.
     pub fn lookup_told(
         &self,
+        kept: Option<&KeptEntries>,
+        path: &Path,
         key: u64,
         opts: &perry_codegen::CompileOptions,
-    ) -> Option<(ToldEntry, CachedObject)> {
+        places: &perry_hir::stable_hash::Places,
+    ) -> anyhow::Result<Option<(Arc<ToldEntry>, CachedObject)>> {
         let mut changed = None;
-        for (at, entry) in self.told_entries(key).into_iter().enumerate() {
-            match changed_read(&entry.reads, opts) {
+        for (at, entry) in self.entries_of(kept, path, key)?.into_iter().enumerate() {
+            match changed_read(&entry.reads, opts, places) {
                 None => {
-                    let object = self.lookup_path_with_ffi(entry.key)?;
+                    let Some(object) = self.lookup_path_with_ffi(entry.key) else {
+                        return Ok(None);
+                    };
                     // The state in use is not the one to drop next.
                     if at > 0 {
                         self.remember(key, &entry);
                     }
-                    return Some((entry, object));
+                    return Ok(Some((entry, object)));
                 }
                 Some(query) => {
                     changed.get_or_insert_with(|| format!("{query:?}"));
@@ -122,7 +205,7 @@ impl ObjectCache {
             }
         }
         self.misses.fetch_add(1, Ordering::Relaxed);
-        None
+        Ok(None)
     }
 
     /// Put `entry` first in the entries of `key`.
@@ -132,8 +215,9 @@ impl ObjectCache {
         };
         let mut entries = self.told_entries(key);
         entries.retain(|old| old.key != entry.key);
-        entries.insert(0, entry.clone());
+        entries.insert(0, Arc::new(entry.clone()));
         entries.truncate(KEPT);
+        let entries: Vec<&ToldEntry> = entries.iter().map(|entry| &**entry).collect();
         if let Ok(text) = serde_json::to_string(&entries) {
             Self::store_sidecar(&path, &[&text]);
         }

@@ -27,9 +27,9 @@ const STRING_HEADER_SIZE: &str = "20";
 /// Bit offset of an SSO string's length byte; must match
 /// `perry-runtime::value::tags::SHORT_STRING_LEN_SHIFT`.
 const SHORT_STRING_LEN_SHIFT: &str = "40";
-/// The high bit of each of an SSO string's five payload bytes. Clear in all
-/// five means the payload is ASCII.
-const SHORT_STRING_HIGH_BITS: &str = "551911719040"; // 0x80_8080_8080
+/// The high bit of each of the five payload bytes, and bit 47, which only a
+/// growing string has. All clear: an inline string whose text is ASCII.
+const SHORT_STRING_HIGH_BITS: &str = "141289400074368"; // 0x8080_8080_8080
 
 /// Inline `s.charCodeAt(i)` for a heap-tagged, all-ASCII receiver.
 ///
@@ -117,6 +117,7 @@ pub(super) fn emit_string_receiver_entry_test(
     use crate::nanbox::POINTER_MASK_I64;
     let bits = ctx.block().bitcast_double_to_i64(recv_box);
     let tag = ctx.block().lshr(I64, &bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_heap = ctx
         .block()
         .icmp_eq(I64, &tag, crate::nanbox::STRING_TAG_TOP16_I64);
@@ -192,13 +193,14 @@ pub(super) fn lower_char_at_inline_entry(
 
 /// `s[i] === "c"` as an `i1`, for a one-byte `c` ([`Op::IndexIs`]): the guards
 /// of [`lower_char_code_at_inline`], an integral index, and one byte compare.
-/// Everything else reads the property through `js_string_index_get_boxed` and
-/// compares its value.
+/// Everything else reads the property through `entry`
+/// (`index_get::string_index_entry`) and compares its value.
 pub(crate) fn lower_index_is_inline(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     recv_box: &str,
     idx_d: &str,
+    entry: &str,
     unit: u8,
 ) -> Option<String> {
     debug_assert!(unit.is_ascii());
@@ -207,7 +209,7 @@ pub(crate) fn lower_index_is_inline(
         object,
         recv_box,
         idx_d,
-        Some(("js_string_index_get_boxed", &[idx_d.to_string()], false)),
+        Some((entry, &[idx_d.to_string()], false)),
         Op::IndexIs(unit),
         false,
     )

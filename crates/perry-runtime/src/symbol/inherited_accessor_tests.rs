@@ -2,7 +2,7 @@
 //! receiver as `this`, for `[[Get]]` and `[[Set]]` alike.
 
 use super::*;
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use std::cell::Cell;
 
 thread_local! {

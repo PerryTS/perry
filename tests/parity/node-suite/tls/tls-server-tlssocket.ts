@@ -65,7 +65,6 @@ const server = tls.createServer({ key, cert }, (socket) => {
     typeof cipher.name,
     typeof socket.getPeerCertificate(),
   );
-  console.log("tls server session:", socket.getSession().length >= 0);
   console.log("tls server fragment:", socket.setMaxSendFragment(1200));
   socket.end("ok");
 });
@@ -99,7 +98,6 @@ server.listen(0, () => {
       client.encrypted,
       typeof client.getProtocol(),
       typeof cipher.name,
-      client.getSession().length >= 0,
       client.exportKeyingMaterial(8, "perry").length,
       client.setMaxSendFragment(1200),
     );

@@ -1,5 +1,5 @@
 //! #11725: namespace constructor calls must keep their explicit receiver.
-use crate::{lower_module, Module};
+use crate::{Module, lower_module};
 use perry_diagnostics::SourceCache;
 
 fn lower(source: String) -> Module {
@@ -26,7 +26,9 @@ fn server_response_namespace_call_and_apply_keep_this() {
         "const http = require('node:http');",
     ] {
         for invocation in ["call(this, req)", "apply(this, [req])", "apply(this, args)"] {
-            let module = lower(format!("{import} function Response(this: any, req: any, args: any) {{ http.ServerResponse.{invocation}; }}"));
+            let module = lower(format!(
+                "{import} function Response(this: any, req: any, args: any) {{ http.ServerResponse.{invocation}; }}"
+            ));
             let body = format!(
                 "{:?}",
                 module

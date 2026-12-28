@@ -75,7 +75,7 @@ pub(crate) fn derive_range(
 mod tests {
     use super::*;
     use perry_hir::{
-        types::Type, Expr, Function, FunctionSourceLocation, NativeFunctionSource, Stmt,
+        Expr, Function, FunctionSourceLocation, NativeFunctionSource, Stmt, types::Type,
     };
     fn source(line: u32) -> NativeFunctionSource {
         NativeFunctionSource {
@@ -216,14 +216,16 @@ mod tests {
             m.native_function_sources.insert(2, source(20));
             crate::transform_async_to_generator(&mut m);
             crate::transform_generators(&mut m);
-            assert!(m
-                .native_function_sources
-                .iter()
-                .any(|(&id, s)| id > 2 && s.location == source(10).location));
-            assert!(m
-                .native_function_sources
-                .iter()
-                .any(|(&id, s)| id > 2 && s.location == source(20).location));
+            assert!(
+                m.native_function_sources
+                    .iter()
+                    .any(|(&id, s)| id > 2 && s.location == source(10).location)
+            );
+            assert!(
+                m.native_function_sources
+                    .iter()
+                    .any(|(&id, s)| id > 2 && s.location == source(20).location)
+            );
             assert_eq!(m.native_function_sources[&2].location, source(20).location);
         }
     }

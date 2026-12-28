@@ -176,26 +176,10 @@ export function widthLike(q: any): number {
 }
 "#;
 
-    // The rename is 3 characters longer, so every `byte_offset` in the file
-    // shifts. Those are source positions, not lowering decisions — normalise
-    // them, and nothing else, so the comparison is about the shape of the
-    // lowered code. (Before the fix this comparison failed on the node itself:
-    // `NativeMethodCall{module:"child_process", ...}` vs `Call{PropertyGet}`.)
-    let normalise = |body: String| {
-        body.split("byte_offset: ")
-            .enumerate()
-            .map(|(i, part)| {
-                if i == 0 {
-                    return part.to_string();
-                }
-                let rest = part.trim_start_matches(|c: char| c.is_ascii_digit());
-                format!("byte_offset: N{rest}")
-            })
-            .collect::<String>()
-    };
-
-    let arm_a = normalise(body_of(&lower(&ARM.replace("NAME", "notO")), "widthLike"));
-    let arm_b = normalise(body_of(&lower(&ARM.replace("NAME", "O")), "widthLike"));
+    // The short name is padded, so that every source position the lowered code
+    // carries is the same in both arms.
+    let arm_a = body_of(&lower(&ARM.replace("NAME", "notO")), "widthLike");
+    let arm_b = body_of(&lower(&ARM.replace("NAME", "O   ")), "widthLike");
 
     assert_eq!(
         arm_a, arm_b,

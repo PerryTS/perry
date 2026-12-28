@@ -1,5 +1,5 @@
-use perry_ui::styling_matrix::{drift, Platform};
-use perry_ui_test::{Support, FEATURES};
+use perry_ui::styling_matrix::{Platform, drift};
+use perry_ui_test::{FEATURES, Support};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -270,24 +270,6 @@ fn codegen_signature(row: &perry_dispatch::MethodRow, has_receiver: bool) -> Abi
     AbiSignature { args, ret }
 }
 
-/// Extract `perry_ui_*` / `perry_system_*` symbols from web runtime JS.
-/// Matches: `function perry_...(` or `function perry_...(`
-fn extract_web_symbols(source: &str) -> HashSet<String> {
-    let mut symbols = HashSet::new();
-    for line in source.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("function ") {
-            if let Some(paren) = rest.find('(') {
-                let name = &rest[..paren];
-                if name.starts_with("perry_ui_") || name.starts_with("perry_system_") {
-                    symbols.insert(name.to_string());
-                }
-            }
-        }
-    }
-    symbols
-}
-
 /// Verify that all features marked Supported/Stub in the matrix exist in source.
 /// Also warn about untracked symbols found in source but not in the matrix.
 fn check_platform(
@@ -462,11 +444,4 @@ fn native_exports_have_the_types_codegen_calls_them_with() {
         mismatches.len(),
         mismatches.join("\n")
     );
-}
-
-#[test]
-fn test_web() {
-    let source = include_str!("../../perry-codegen-js/src/web_runtime.js");
-    let symbols = extract_web_symbols(source);
-    check_platform("Web", &symbols, |f| f.web, |f| f.web_name.unwrap_or(f.name));
 }

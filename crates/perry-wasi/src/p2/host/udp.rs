@@ -1,15 +1,15 @@
 // Sync forwarding adapted from Wasmtime 48.0.5; see PROVENANCE.md.
 use crate::{
-    io::poll::{subscribe, DynPollable},
+    io::poll::{DynPollable, subscribe},
     p2::{
+        SocketError, SocketResult,
         bindings::sockets::{
             network::{ErrorCode, IpAddressFamily, IpSocketAddress, Network},
             udp, udp_create_socket,
         },
-        udp::{cleanup, IncomingDatagramStream, OutgoingDatagramStream, UdpSocket},
-        SocketError, SocketResult,
+        udp::{IncomingDatagramStream, OutgoingDatagramStream, UdpSocket, cleanup},
     },
-    sockets::{udp::UdpSocket as NativeSocket, WasiSocketsCtxView},
+    sockets::{WasiSocketsCtxView, udp::UdpSocket as NativeSocket},
 };
 use std::sync::Arc;
 use wasmtime::component::Resource;
@@ -174,6 +174,7 @@ pub mod sync {
     use wasmtime::component::Resource;
 
     use crate::p2::{
+        SocketError,
         bindings::{
             sockets::{
                 network::Network,
@@ -191,7 +192,6 @@ pub mod sync {
             },
         },
         udp::UdpSocket,
-        SocketError,
     };
     use crate::sockets::WasiSocketsCtxView;
     use futures_lite::future::block_on;

@@ -39,15 +39,17 @@ use colors::{special, styled, uncoloured};
 mod collections;
 mod frame_stack;
 mod native_object;
-pub use native_object::{NativeInspect, INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM};
+pub use native_object::{INSPECT_FETCH_OBJECT, INSPECT_WEB_STREAM, NativeInspect};
 mod hook_arguments;
 mod key_object;
 pub(crate) use hook_arguments::primitive_options;
 pub use key_object::install_key_printer;
 pub(crate) use key_object::{is_key, key_as_text};
+mod primitive_format;
+pub(crate) use primitive_format::format as format_primitives;
 mod settings;
 pub(crate) use settings::{
-    inspect_settings, retire_inspect_settings, Getters, InspectSettings, InspectSettingsGuard,
+    Getters, InspectSettings, InspectSettingsGuard, inspect_settings, retire_inspect_settings,
 };
 mod strip_vt;
 mod url_search_params;
@@ -146,11 +148,7 @@ pub(crate) fn jsvalue_string_content(value: f64) -> Option<String> {
     }
     unsafe {
         let bytes = std::slice::from_raw_parts(ptr, len as usize);
-        Some(
-            std::str::from_utf8(bytes)
-                .unwrap_or("[invalid utf8]")
-                .to_string(),
-        )
+        Some(crate::util_usv::printable_text(bytes).into_owned())
     }
 }
 /// Format a BigInt JSValue as its Node literal form (digits + `n`),
@@ -1038,11 +1036,7 @@ unsafe fn inspect_custom_hook(
         let ptr = crate::value::js_nanbox_get_pointer(closure.get_nanbox_f64());
         hook = Some(InspectCustomHook::Own(ptr as *const _));
     }
-    if is_prototype {
-        None
-    } else {
-        hook
-    }
+    if is_prototype { None } else { hook }
 }
 
 /// `obj[Symbol.for("nodejs.util.inspect.custom")]`, own or inherited, as Node

@@ -2,7 +2,7 @@
 //! the key (`native_payload.rs`), and the values of their getters. perry-stdlib
 //! makes and reads them.
 use crate::native_payload::{self, NativePayloadFamily};
-use crate::object::{js_object_alloc, js_object_set_field_by_name, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc, js_object_set_field_by_name};
 use crate::value::JSValue;
 use zeroize::Zeroizing;
 

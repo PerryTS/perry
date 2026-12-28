@@ -17,7 +17,11 @@ fn node_output(root: &Path) -> String {
 #[test]
 fn inferred_pure_siblings_are_not_compiled_without_package_metadata() {
     let dir = fixture(None);
-    write(dir.path(), "node_modules/fixture/unused.js", "export function unused() { console.log('only when called'); } export const data = [1, { value: 2 }];");
+    write(
+        dir.path(),
+        "node_modules/fixture/unused.js",
+        "export function unused() { console.log('only when called'); } export const data = [1, { value: 2 }];",
+    );
     let (on, output) = compile(dir.path(), false, false);
     let (off, baseline) = compile(dir.path(), true, false);
     assert_eq!(output, node_output(dir.path()));
@@ -35,7 +39,11 @@ fn inferred_purity_applies_to_first_party_forwarding_barrels() {
         "main.ts",
         "import { used } from './barrel.js'; console.log(used);",
     );
-    write(dir.path(), "barrel.js", "import { used } from './used.js'; import { unused } from './unused.js'; export { used, unused };");
+    write(
+        dir.path(),
+        "barrel.js",
+        "import { used } from './used.js'; import { unused } from './unused.js'; export { used, unused };",
+    );
     write(dir.path(), "used.js", "export const used = 42;");
     write(dir.path(), "unused.js", "export const unused = 99;");
     let (on, output) = compile(dir.path(), false, false);
@@ -114,7 +122,11 @@ fn inferred_purity_resolves_dependencies_from_the_source_visible_path() {
 fn mixed_forwarding_barrels_prune_unused_siblings_and_keep_bare_dependencies() {
     for contract in [None, Some(false.into())] {
         let dir = fixture(contract);
-        write(dir.path(), "node_modules/fixture/index.js", "import { used } from './used.js'; import { unused } from './unused.js'; import './shared.js'; export { used, unused }; export * from './extra.js';");
+        write(
+            dir.path(),
+            "node_modules/fixture/index.js",
+            "import { used } from './used.js'; import { unused } from './unused.js'; import './shared.js'; export { used, unused }; export * from './extra.js';",
+        );
         write(
             dir.path(),
             "node_modules/fixture/shared.js",
@@ -217,7 +229,11 @@ fn inferred_purity_retains_effectful_sibling_in_esm_order() {
         "node_modules/fixture/unused.js",
         "console.log('unused'); export const unused = 99;",
     );
-    write(dir.path(), "node_modules/fixture/index.js", "export { used } from './used.js'; export { unused } from './unused.js'; export * from './inert.js';");
+    write(
+        dir.path(),
+        "node_modules/fixture/index.js",
+        "export { used } from './used.js'; export { unused } from './unused.js'; export * from './inert.js';",
+    );
     write(
         dir.path(),
         "node_modules/fixture/inert.js",
@@ -271,7 +287,11 @@ fn inferred_pure_dynamic_target_is_available_but_not_eagerly_initialized() {
         "node_modules/fixture/lazy.js",
         "console.log('lazy init'); export const lazy = 7;",
     );
-    write(dir.path(), "main.ts", "import { used } from 'fixture'; export async function load() { return import('fixture/lazy.js'); } console.log(used);");
+    write(
+        dir.path(),
+        "main.ts",
+        "import { used } from 'fixture'; export async function load() { return import('fixture/lazy.js'); } console.log(used);",
+    );
     let (on, output) = compile(dir.path(), false, false);
     assert!(!contains(&on, "/fixture/unused.js"));
     assert!(contains(&on, "/fixture/lazy.js"));

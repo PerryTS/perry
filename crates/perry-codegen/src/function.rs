@@ -16,15 +16,18 @@ use crate::types::LlvmType;
 /// #7173 / #7174). A sibling file only because of the 2,000-line cap.
 mod precise_roots;
 
+/// The parsed form of a function's text the passes of [`TextFinish`] share.
+pub(crate) mod ir_line;
+
 /// #10463: the entry-block `alloca` invariant, enforced on the final stream.
 mod entry_allocas;
 
 mod proof_dominance;
 
-#[cfg(any(test, feature = "testing"))]
-pub(crate) use precise_roots::root_box_operand;
 #[cfg(test)]
 pub(crate) use precise_roots::ROOT_BOX;
+#[cfg(any(test, feature = "testing"))]
+pub(crate) use precise_roots::root_box_operand;
 pub(crate) use precise_roots::{
     check_root_boxes_left, lower_root_boxes_text, root_box, root_boxes_left_text,
 };
@@ -79,6 +82,22 @@ pub fn set_program_proper_tail_calls(on: bool) {
 /// See [`set_program_proper_tail_calls`].
 pub fn program_proper_tail_calls() -> bool {
     PROPER_TAIL_CALLS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static GROWING_STRINGS_OFF: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The program may hand values to code Perry did not compile, which can hold a
+/// `perry-ffi` that does not know a growing string: its entry turns that form
+/// off for the whole process. Set by the driver before module codegen; part of
+/// the object-cache key.
+pub fn set_program_growing_strings_off(off: bool) {
+    GROWING_STRINGS_OFF.store(off, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// See [`set_program_growing_strings_off`].
+pub fn program_growing_strings_off() -> bool {
+    GROWING_STRINGS_OFF.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub struct LlFunction {
@@ -935,25 +954,6 @@ impl LlFunction {
         slot
     }
 
-    pub fn entry_init_call_ptr(&mut self, func_name: &str) -> String {
-        let slot = self.alloca_entry(crate::types::PTR);
-        let result_reg = format!("%r{}", self.reg_counter.next());
-        let call_line = format!("  {} = call ptr @{}()", result_reg, func_name);
-        let store_line = format!("  store ptr {}, ptr {}", result_reg, slot);
-        // Mirror `entry_init_load_global`: in a function with an init prelude
-        // (main), the callee touches runtime state, so the call must run
-        // AFTER `js_gc_init` — placing it with the allocas SIGSEGVs at
-        // startup the moment a caller's site gets inlined into main.
-        if self.entry_init_boundary.is_some() {
-            self.entry_post_init_setup.push(call_line);
-            self.entry_post_init_setup.push(store_line);
-        } else {
-            self.entry_allocas.push(call_line);
-            self.entry_allocas.push(store_line);
-        }
-        slot
-    }
-
     /// Compose the 16-byte object-header prefix the inline `new` path stores
     /// per allocation — `[GcHeader packed word | class_id | ShapeId << 32]` —
     /// ONCE per function, as a `<2 x i64>` SSA value, and return its register.
@@ -1213,13 +1213,6 @@ impl LlFunction {
     /// claiming `gc "statepoint-example"`, and the collector gets no roots.
     pub(crate) fn stack_map_requested(&self) -> bool {
         self.stack_map_requested
-    }
-
-    /// Label of the last-created block — convenience for expression codegen
-    /// that needs to feed a phi node the predecessor label after compiling a
-    /// sub-expression whose control flow may have split.
-    pub fn last_block_label(&self) -> Option<&str> {
-        self.blocks.last().map(|b| b.label.as_str())
     }
 
     /// Cheap estimate of this function's rendered IR size in bytes, used to
@@ -1973,14 +1966,18 @@ mod define_header_tests {
         let mut function = probe();
         function.force_inline = true;
         function.no_inline = true;
-        assert!(function
-            .define_header_with_size_attrs(false, " optsize minsize")
-            .contains(" noinline"));
+        assert!(
+            function
+                .define_header_with_size_attrs(false, " optsize minsize")
+                .contains(" noinline")
+        );
         function.no_inline = false;
         function.inline_hint = true;
-        assert!(function
-            .define_header_with_size_attrs(false, " optsize minsize")
-            .contains(" inlinehint"));
+        assert!(
+            function
+                .define_header_with_size_attrs(false, " optsize minsize")
+                .contains(" inlinehint")
+        );
     }
 
     /// The property that was actually lost, asserted directly (#7982) — in
@@ -2152,15 +2149,27 @@ pub(crate) struct TextFinish {
 
 impl TextFinish {
     pub(crate) fn apply(&self, ir: String, gc_leaf_callees: &HashSet<String>) -> String {
+        // A body without precise roots has no pass to run but the phi one, and
+        // that one only when an invoke split a block.
+        let splits = self.rewrite_eh_phis && ir.contains("eh.cont");
+        if self.precise_roots.is_none() && !splits {
+            return ir;
+        }
+        // Every pass below decides on the parsed form of a line; the text is
+        // split and parsed here, once.
+        let mut body = ir_line::Body::parse(ir);
+
         // Research backend: turn the existing shadow-slot binding IR into
         // native-frame stack maps only after lowering is complete, when every
         // lazily-reserved scalar root and every call site is visible.
-        let ir = match self.precise_roots {
-            Some(slot_count) => {
-                lower_precise_roots_to_native_stack(&self.gc_effects, &ir, &self.name, slot_count)
-            }
-            None => ir,
-        };
+        if let Some(slot_count) = self.precise_roots {
+            lower_precise_roots_to_native_stack(
+                &self.gc_effects,
+                &mut body,
+                &self.name,
+                slot_count,
+            );
+        }
 
         // #8596: LLVM needs a statepoint at a caller edge exactly when the
         // transitive callee can reach collection. The whole-module analysis
@@ -2168,20 +2177,17 @@ impl TextFinish {
         // root lowering (which separately handles audited runtime helpers).
         // Unknown, indirect, cross-module and collecting callees remain
         // unmarked and therefore remain statepoints.
-        let ir = if self.annotate_leaf_calls {
-            crate::gc_call_effects::annotate_transitive_leaf_calls(&ir, gc_leaf_callees)
-        } else {
-            ir
-        };
+        if self.annotate_leaf_calls {
+            crate::gc_call_effects::annotate_transitive_leaf_calls(&mut body, gc_leaf_callees);
+        }
         // A root re-read with no safepoint since the previous one reuses its
         // launder output (`precise_roots/reload_reuse.rs`). After the leaf
         // stamping above, so a direct call the whole-module analysis proved
-        // cannot collect does not end the stretch.
-        let ir = if self.precise_roots.is_some() {
-            precise_roots::reload_reuse::reuse_root_reloads(&ir)
-        } else {
-            ir
-        };
+        // cannot collect does not end the stretch. Reading the root again is
+        // always right, so only a build for speed looks for the reuse.
+        if self.precise_roots.is_some() && crate::linker::builds_for_speed() {
+            precise_roots::reload_reuse::reuse_root_reloads(&mut body);
+        }
 
         // RS4GC uses the unwind destination's landing pad **as the token** for
         // the relocates it inserts on the exceptional edge, so
@@ -2199,20 +2205,18 @@ impl TextFinish {
         // strategy (#7982 moved that rendering into one place) — a function that
         // does not carry the strategy must keep the Itanium form, or its pad
         // becomes untypeable for ordinary EH lowering.
-        let ir = if self.retype_landing_pads {
-            retype_landing_pads_for_statepoints(&ir)
-        } else {
-            ir
-        };
+        if self.retype_landing_pads {
+            retype_landing_pads_for_statepoints(&mut body);
+        }
 
         // Invoke-EH (#7302): inline invoke splits move a block's true CFG
         // tail behind `eh.contN:` labels; phi incoming-edge labels captured
         // at emit time must follow. Runs last so it sees the streamed text.
-        if self.rewrite_eh_phis && ir.contains("eh.cont") {
-            return crate::eh_mode::rewrite_phi_predecessors(&ir);
+        if splits {
+            crate::eh_mode::rewrite_phi_predecessors(&mut body);
         }
 
-        ir
+        body.into_text()
     }
 }
 

@@ -1,0 +1,1 @@
+A replaced `%TypedArray%[Symbol.species]` now also counts for a kind of typed array whose constructor the program has not read before. `subarray`, `slice`, `map` and `filter` of such a kind returned an array of the same kind.

@@ -10,8 +10,8 @@ use crate::builtins::*;
 /// answers [[Get]] of every key on it, a well-known symbol key included
 /// (`loads::tok_load`, REALMVAL: a key it lacks reads `undefined`, or what
 /// a write stored).
-pub(crate) fn declaration_answers_keys(m: &Model, ns: BuiltinNs) -> bool {
-    !m.unit_mode && ns != BuiltinNs::Other && members::ns_statics(ns).members.is_none()
+pub(crate) fn declaration_answers_keys(ns: BuiltinNs) -> bool {
+    ns != BuiltinNs::Other && members::ns_statics(ns).members.is_none()
 }
 
 /// A call of the Worker global's own native `n` (`%WorkerGlobal%.<n>`,
@@ -70,10 +70,15 @@ pub(crate) fn solved_namespace_call(module: &str, method: &str) -> Option<&'stat
 /// What `require(spec)` returns for one value of its specifier (R-SPEC):
 /// `spec` a string constant, resolved as the loader resolves it (Node
 /// resolves builtins first, then paths), or `None`, a value no constant
-/// spells (any string, a token, ⊤), which may name anything. A literal call
+/// spells (any string, a token, ⊤), which may name anything. An entry with a
+/// known part (`dir + '/' + x`) is such a value too, but it names only the
+/// builtin modules it can spell: an absolute path names none, so it does not
+/// put every module object into the program (#17772). A literal call
 /// is the one-value case; `Cons::RequireSpec` runs it per value that reaches
 /// a computed specifier.
 pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
+    let part = spec.filter(|&a| m.atom_is_mark(a)).map(|a| m.str_set(&[a]));
+    let spec = spec.filter(|_| part.is_none());
     let name = spec.map(|a| m.atoms[a as usize].clone());
     // require_thunk resolves a supported builtin before consulting the path
     // registry. The resolver returns its original callable even after the
@@ -131,7 +136,7 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     // literal (`createRequire(import.meta.url)("./l.cjs")`) names no
     // registered path either. Per unit the registry is another unit's
     // value, ⊤, as in `requirePathModule`.
-    if !m.unit_mode {
+    {
         let reg = m.cjs_union;
         m.cons(reg, Cons::CjsPublish { dst: ret });
     }
@@ -141,7 +146,13 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     // resolves per key.
     let names: Vec<&'static str> = match name.as_deref() {
         Some(s) => builtin_module_names_of(s),
-        None => builtin_module_names().collect(),
+        None => builtin_module_names()
+            .filter(|n| {
+                part.is_none_or(|p| {
+                    m.strs_can_spell(p, n) || m.strs_can_spell(p, &format!("node:{n}"))
+                })
+            })
+            .collect(),
     };
     // A constant that names a builtin resolves to it before any path
     // (`supported_require_builtin`).

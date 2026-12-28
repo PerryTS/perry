@@ -1,17 +1,16 @@
 use super::{ControlFrame, ControlFrameKind, FuncTranslator, LocalIdx};
 use crate::{
-    core::{wasm, FuelCostsProvider, IndexType, TypedVal},
+    Error, ExternRef, F32, F64, Func, FuncType, Mutability, Ref, TrapCode, ValType,
+    core::{FuelCostsProvider, IndexType, TypedVal, wasm},
     engine::{
-        translator::func::{
-            op,
-            stack::{AcquiredTarget, IfReachability},
-            ControlFrameBase, Input, Operand,
-        },
         BlockType,
+        translator::func::{
+            ControlFrameBase, Input, Operand, op,
+            stack::{AcquiredTarget, IfReachability},
+        },
     },
     ir::{self, Const16, Op},
     module::{self, FuncIdx, MemoryIdx, TableIdx, WasmiValueType},
-    Error, ExternRef, Func, FuncType, Mutability, Ref, TrapCode, ValType, F32, F64,
 };
 use alloc::vec::Vec;
 use wasmparser::VisitOperator;

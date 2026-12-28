@@ -5,7 +5,7 @@
 //! ABI compatibility: always let Cargo refresh the full set, then use only the
 //! artifacts it reports (including on a fresh/cache-hit build).
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

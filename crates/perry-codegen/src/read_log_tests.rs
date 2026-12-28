@@ -15,6 +15,11 @@ fn told(f: impl FnOnce()) -> Vec<(Query, u64)> {
     log.reads()
 }
 
+/// The entry of a module without sites.
+fn changed_read<'a>(reads: &'a [(Query, u64)], opts: &crate::CompileOptions) -> Option<&'a Query> {
+    super::changed_read(reads, opts, &Places::default())
+}
+
 fn plan_with(rows: &[u32]) -> Arc<crate::ProgramLayoutOrdinals> {
     let shape = |live| crate::BirthShape {
         keys: b"k".to_vec(),
@@ -99,7 +104,7 @@ fn the_prototype_census_is_read_by_answer() {
 #[test]
 fn the_shadow_writes_are_read_by_answer() {
     use crate::proto_constants::{
-        chain_blocker, set_program_shadow_writes, ClassShadowWrites, ProgramShadowWrites,
+        ClassShadowWrites, ProgramShadowWrites, chain_blocker, set_program_shadow_writes,
     };
     // Class ids no other test uses: the store is one per process.
     let facts = |named: &[&str], other: &[&str]| {
@@ -509,6 +514,147 @@ fn a_bodys_classification_is_read_by_answer() {
     }
 }
 
+fn alias_of(name: &str) -> perry_hir::types::Type {
+    perry_hir::types::Type::Named(name.to_string())
+}
+
+fn with_aliases(aliases: &[(&str, perry_hir::types::Type)]) -> crate::CompileOptions {
+    let aliases = aliases.iter().map(|(n, t)| (n.to_string(), t.clone()));
+    crate::CompileOptions {
+        type_aliases: Arc::new(aliases.collect()),
+        ..opts()
+    }
+}
+
+#[test]
+fn a_type_alias_is_read_by_name() {
+    use perry_hir::types::Type;
+    let row = |name: &str| Query::Row(9, RowKey::Name(name.to_string()));
+    let base = [
+        ("A", alias_of("B")),
+        ("B", alias_of("C")),
+        ("C", Type::Number),
+    ];
+    let o = with_aliases(&base);
+    let reads = told(|| {
+        // The chain step by step, and a name that is no alias.
+        let mut name = "A".to_string();
+        while let Some(Type::Named(next)) = o.type_aliases.get(&name) {
+            name = next.clone();
+        }
+        assert_eq!(o.type_aliases.get("Node"), None);
+    });
+    assert_eq!(
+        reads.iter().map(|(q, _)| q.clone()).collect::<Vec<_>>(),
+        ["A", "B", "C", "Node"].map(row)
+    );
+    assert_eq!(changed_read(&reads, &o), None);
+
+    let changed = |edit: &dyn Fn(&mut Vec<(&'static str, Type)>)| {
+        let mut aliases = base.to_vec();
+        edit(&mut aliases);
+        changed_read(&reads, &with_aliases(&aliases)).cloned()
+    };
+    // An alias nobody asked for.
+    assert_eq!(changed(&|a| a.push(("Other", Type::String))), None);
+    // Each step of the chain.
+    assert_eq!(changed(&|a| a[0].1 = alias_of("C")), Some(row("A")));
+    assert_eq!(changed(&|a| a[1].1 = Type::String), Some(row("B")));
+    assert_eq!(changed(&|a| a[2].1 = Type::String), Some(row("C")));
+    // One that is gone, and one that was not there.
+    assert_eq!(changed(&|a| drop(a.remove(2))), Some(row("C")));
+    assert_eq!(
+        changed(&|a| a.push(("Node", Type::Number))),
+        Some(row("Node"))
+    );
+}
+
+#[test]
+fn an_imported_enum_member_is_read_by_name() {
+    use perry_hir::EnumValue::{self, Computed, Number};
+    let text = |s: &str| EnumValue::String(s.to_string());
+    let name = |e: &str, m: &str| (e.to_string(), m.to_string());
+    let row = |e: &str, m: &str| Query::Row(10, RowKey::Names(name(e, m)));
+    let with = |members: &[(&str, EnumValue)]| {
+        let mut o = opts();
+        let members: Vec<_> = members
+            .iter()
+            .map(|(m, v)| (m.to_string(), v.clone()))
+            .collect();
+        o.imported_enums.add("Kind", &members);
+        o
+    };
+    let own = perry_hir::Enum {
+        id: 1,
+        name: "Own".to_string(),
+        members: vec![perry_hir::EnumMember {
+            name: "A".to_string(),
+            value: Number(7.0),
+        }],
+        is_exported: false,
+    };
+    let base = with(&[("A", Number(0.0)), ("B", text("b"))]);
+    let reads = told(|| {
+        let table = crate::EnumTable::new(&[own], base.imported_enums.clone());
+        assert!(matches!(table.get(&name("Own", "A")), Some(Number(n)) if *n == 7.0));
+        assert!(table.get(&name("Kind", "A")).is_some());
+        assert!(table.get(&name("Kind", "C")).is_none());
+    });
+    // The module's own enum is no question.
+    assert_eq!(
+        reads.iter().map(|(q, _)| q.clone()).collect::<Vec<_>>(),
+        [row("Kind", "A"), row("Kind", "C")]
+    );
+    assert_eq!(changed_read(&reads, &base), None);
+    let changed = |members: &[(&str, EnumValue)]| changed_read(&reads, &with(members)).cloned();
+    // Another member is added, moved, changed or gone.
+    assert_eq!(changed(&[("D", Number(9.0)), ("A", Number(0.0))]), None);
+    for other in [Number(1.0), Number(-0.0), text(""), Computed] {
+        assert_eq!(changed(&[("A", other)]), Some(row("Kind", "A")));
+    }
+    assert_eq!(changed(&[]), Some(row("Kind", "A")));
+    assert_eq!(
+        changed(&[("A", Number(0.0)), ("C", Number(2.0))]),
+        Some(row("Kind", "C"))
+    );
+    // The first enum of a name keeps its members.
+    let mut twice = base.clone();
+    let again = [("A".to_string(), Number(5.0))];
+    twice.imported_enums.add("Kind", &again);
+    assert_eq!(changed_read(&reads, &twice), None);
+}
+
+/// The hash of an alias covers the types in it, in any order of its map.
+#[test]
+fn a_type_alias_is_hashed_by_content() {
+    use perry_hir::types::{ObjectType, PropertyInfo, Type};
+    let object = |fields: &[(&str, Type)]| {
+        let info = |ty: &Type| PropertyInfo {
+            ty: ty.clone(),
+            optional: false,
+            readonly: false,
+        };
+        Type::Object(ObjectType {
+            name: None,
+            properties: fields
+                .iter()
+                .map(|(n, t)| (n.to_string(), info(t)))
+                .collect(),
+            property_order: None,
+            index_signature: None,
+        })
+    };
+    let ask = |ty: Type| {
+        let o = with_aliases(&[("T", ty)]);
+        told(|| assert!(o.type_aliases.get("T").is_some()))
+    };
+    let (a, b) = (("a", Type::Number), ("b", alias_of("PerryI32")));
+    let both = ask(object(&[a.clone(), b.clone()]));
+    assert_eq!(both, ask(object(&[b.clone(), a.clone()])));
+    assert_ne!(both, ask(object(&[a.clone()])));
+    assert_ne!(both, ask(object(&[a, ("b", alias_of("PerryI16"))])));
+}
+
 #[test]
 fn the_log_is_the_jobs_and_survives_serialization() {
     let reads = told(|| {
@@ -530,4 +676,124 @@ fn the_log_is_the_jobs_and_survives_serialization() {
     let row = (Query::Row(4, RowKey::Name("a\n\"b".into())), u64::MAX);
     let text = serde_json::to_string(&row).unwrap();
     assert_eq!(serde_json::from_str::<(Query, u64)>(&text).unwrap(), row);
+}
+
+/// The places of a module that reads an element at each of these positions.
+fn reads_at(positions: &[u32]) -> (u64, Places) {
+    let mut module = perry_hir::Module::new("m.ts");
+    module.init.extend(positions.iter().map(|&at| {
+        perry_hir::Stmt::Expr(perry_hir::Expr::IndexGet {
+            object: Box::new(perry_hir::Expr::LocalGet(0)),
+            index: Box::new(perry_hir::Expr::Integer(0)),
+            byte_offset: at,
+            byte_end: at + 4,
+            element_offset: at,
+        })
+    }));
+    perry_hir::stable_hash::identify_module(&module)
+}
+
+fn told_at(places: &Places, f: impl FnOnce()) -> Vec<(Query, u64)> {
+    let log = ReadLog::new(Arc::new(places.clone()));
+    let scope = enter(Some(log.clone()));
+    f();
+    drop(scope);
+    log.reads()
+}
+
+/// Every kind of question about a site names it by its place: moved code with
+/// equal answers has equal questions, and another answer is another entry.
+#[test]
+fn a_question_about_a_site_follows_the_site() {
+    type Fill = fn(&mut crate::ElisionFacts, u32, u8);
+    type Ask = fn(&crate::ElisionFacts, u32);
+    let kinds: &[(Fill, Ask)] = &[
+        (
+            |f, at, v| {
+                f.ta_elements.insert(at, v);
+            },
+            |f, at| {
+                f.ta_elements.get(&at);
+            },
+        ),
+        (
+            |f, at, v| {
+                if v == 1 {
+                    f.quiet_ta_store_keys.insert(at);
+                }
+            },
+            |f, at| {
+                f.quiet_ta_store_keys.contains(&at);
+            },
+        ),
+        (
+            |f, at, v| {
+                f.call_kinds.insert((at, at + 4), v.into());
+            },
+            |f, at| {
+                f.call_kinds.get(&(at, at + 4));
+            },
+        ),
+        (
+            |f, at, v| {
+                let site = Site::Recv(at);
+                f.method_sites.insert((site, "m".into()), v.into());
+            },
+            |f, at| {
+                f.method_sites.get(&(Site::Recv(at), "m".to_string()));
+            },
+        ),
+        (
+            |f, at, v| {
+                f.ta_elements.insert(at, v);
+            },
+            |f, _| {
+                f.ta_elements.iter().count();
+            },
+        ),
+    ];
+    let (key, then) = reads_at(&[200, 300, 400]);
+    let (moved_key, now) = reads_at(&[100, 200, 300]);
+    assert_eq!(key, moved_key);
+    for (at, (fill, ask)) in kinds.iter().enumerate() {
+        let with =
+            |rows: &[(u32, u8)]| with_facts(|f| rows.iter().for_each(|&(at, v)| fill(f, at, v)));
+        let base = with(&[(200, 1), (300, 2)]);
+        let facts = &base.program_facts.elision;
+        let reads = told_at(&then, || {
+            [200, 300, 400].iter().for_each(|&at| ask(facts, at))
+        });
+        assert_eq!(super::changed_read(&reads, &base, &then), None, "case {at}");
+        // The code moved and the facts with it.
+        let moved = with(&[(100, 1), (200, 2)]);
+        assert_eq!(super::changed_read(&reads, &moved, &now), None, "case {at}");
+        let facts = &moved.program_facts.elision;
+        let again = told_at(&now, || {
+            [100, 200, 300].iter().for_each(|&at| ask(facts, at))
+        });
+        assert_eq!(again, reads, "case {at}");
+        // The same nodes, with other answers for them.
+        assert!(
+            super::changed_read(&reads, &base, &now).is_some(),
+            "case {at}"
+        );
+    }
+}
+
+/// A position at which the module has no node has no place to follow: the
+/// question holds only while no node of the module moved.
+#[test]
+fn a_question_about_no_site_holds_while_no_code_moved() {
+    let base = with_facts(|f| {
+        f.ta_elements.insert(700, 1);
+    });
+    let facts = &base.program_facts.elision;
+    let reads = told_at(&reads_at(&[200]).1, || {
+        assert!(facts.ta_elements.get(&700).is_some());
+        note_position(700);
+    });
+    let changed = |at| super::changed_read(&reads, &base, &reads_at(&[at]).1);
+    assert_eq!(changed(200), None);
+    assert!(changed(300).is_some());
+    assert!(changed(700).is_some());
 }

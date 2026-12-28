@@ -1,6 +1,6 @@
 //! Higher-order array methods.
-use super::rooted_iter::{array_receiver_value, RootedIterArray};
-use super::search::{array_element_get_value, present_array_element};
+use super::rooted_iter::{RootedIterArray, array_receiver_value};
+use super::search::present_array_element;
 use super::*;
 use crate::closure::ClosureHeader;
 
@@ -39,11 +39,19 @@ fn collection_foreach_reroute(arr: *const ArrayHeader, callback: *const ClosureH
     let cb_value = f64::from_bits(crate::value::JSValue::pointer(callback as *const u8).bits());
     let undef = undefined_value();
     if tag == crate::gc::GC_TYPE_SET && crate::set::is_registered_set(addr) {
-        crate::set::js_set_foreach(addr as *mut crate::set::SetHeader, cb_value, undef);
+        crate::collection_hook_slots::js_set_foreach(
+            addr as *mut crate::set::SetHeader,
+            cb_value,
+            undef,
+        );
         return true;
     }
     if tag == crate::gc::GC_TYPE_MAP && crate::map::is_registered_map(addr) {
-        crate::map::js_map_foreach(addr as *mut crate::map::MapHeader, cb_value, undef);
+        crate::collection_hook_slots::js_map_foreach(
+            addr as *mut crate::map::MapHeader,
+            cb_value,
+            undef,
+        );
         return true;
     }
     false
@@ -714,13 +722,19 @@ pub extern "C" fn js_array_at(arr: *const ArrayHeader, index: f64) -> f64 {
         if idx < 0 || idx >= length {
             return f64::from_bits(crate::value::TAG_UNDEFINED);
         }
-        // A sparse Array keeps a short store under its length: an index past
-        // the store is read by the complete accessor, never as a raw slot.
-        if idx >= i64::from((*arr).capacity.min((*arr).length)) {
-            return crate::array::js_array_get_f64(arr, idx as u32);
+        let idx = idx as u32;
+        // The conversion of a plain number ran nothing: `idx` is below the
+        // length still, and a slot without attributes is the element.
+        if before.is_none() && idx < (*arr).capacity && !array_has_element_descriptors_resolved(arr)
+        {
+            let value = *(array_elements_ptr(arr) as *const f64).add(idx as usize);
+            if value.to_bits() != crate::value::TAG_HOLE {
+                return value;
+            }
         }
-        let elements_ptr = array_elements_ptr(arr);
-        array_element_get_value(elements_ptr, idx as usize)
+        // `Get`: a getter on the index, a sparse index past the store and an
+        // inherited index under a hole.
+        super::indexing::array_get_resolved(arr, idx)
     }
 }
 
@@ -1325,7 +1339,7 @@ fn render_callback_typeof(cb_boxed: f64) -> String {
 /// Render a non-callable value for `%TypedArray%.prototype.map`, which uses a
 /// distinct rendering with no `typeof` prefix (e.g. `5`, `x`, `null`, `true`,
 /// `undefined`). Object receivers fall back to V8's `#<Object>`.
-fn render_callback_plain(cb_boxed: f64) -> String {
+pub(crate) fn render_callback_plain(cb_boxed: f64) -> String {
     use crate::value::JSValue;
     let jv = JSValue::from_bits(cb_boxed.to_bits());
     if jv.is_undefined()

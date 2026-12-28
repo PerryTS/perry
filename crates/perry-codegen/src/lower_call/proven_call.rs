@@ -38,8 +38,8 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::codegen::FactsBody;
-use crate::expr::body_call::{emit_js_body_call, JsBody, JS_THIS_UNDEFINED};
-use crate::expr::{lower_expr, unbox_to_i64, FnCtx};
+use crate::expr::body_call::{JS_THIS_UNDEFINED, JsBody, emit_js_body_call};
+use crate::expr::{FnCtx, lower_expr, unbox_to_i64};
 use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I1, I64, PTR};
 
@@ -164,6 +164,71 @@ pub(crate) fn try_lower_proven_value_call(
     );
     group.release(ctx);
     Ok(Some(v))
+}
+
+/// The one plain body (no rest parameter, no `arguments`) that a call through
+/// a local enters.
+pub(crate) struct SoleBody {
+    pub symbol: String,
+    pub params: usize,
+    /// The body the facts name, when they are the proof.
+    fact: Option<FactsBody>,
+}
+
+impl SoleBody {
+    /// The only body the facts name for the local `id`, or the closure a
+    /// guard-free binding is bound to.
+    pub(crate) fn of_local(ctx: &FnCtx<'_>, id: u32) -> Option<Self> {
+        if ctx.guard_free_closure_bindings.contains(&id) {
+            let params = ctx.local_closure_param_counts.get(&id).copied()?;
+            let func_id = super::early_branches::direct_closure_body(ctx, id, params)?;
+            let prefix = ctx.strings.module_prefix();
+            return Some(Self {
+                symbol: crate::fn_info::closure_body_symbol(&prefix, func_id),
+                params,
+                fact: None,
+            });
+        }
+        if ctx.wpfacts_off {
+            return None;
+        }
+        let [body] = value_call_bodies(&ctx.wpfacts, id)? else {
+            return None;
+        };
+        crate::facts_consumed::used();
+        Some(Self {
+            symbol: body_symbol(ctx, body)?,
+            params: body.params as usize,
+            fact: Some(body.clone()),
+        })
+    }
+
+    /// The plain call of the body through the function object `callee_box`
+    /// with exactly its parameters. It enters the body's public symbol, which
+    /// tests its own parameters: a spread has no operand per parameter to
+    /// choose a typed entry from.
+    pub(crate) fn emit_call(
+        &self,
+        ctx: &mut FnCtx<'_>,
+        callee_box: &str,
+        values: &[String],
+    ) -> String {
+        if let Some(fact) = &self.fact {
+            if crate::verify_facts::witnesses() {
+                crate::verify_facts::bodies_checked(std::slice::from_ref(fact), self.params);
+                let symbols = std::slice::from_ref(&self.symbol);
+                emit_call_witness(ctx, symbols, callee_box, self.params);
+            }
+        }
+        let handle = unbox_to_i64(ctx.block(), callee_box);
+        emit_js_body_call(
+            ctx.block(),
+            JsBody::Symbol(&self.symbol),
+            &handle,
+            JS_THIS_UNDEFINED,
+            values,
+        )
+    }
 }
 
 /// `o.k(args)` where `o`'s proven classes hold `k` in a definite data field

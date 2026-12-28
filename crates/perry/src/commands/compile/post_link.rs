@@ -10,7 +10,7 @@ use perry_codegen::target_os_of;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{is_android_target, CompilationContext, ObjectCache};
+use super::{CompilationContext, ObjectCache, is_android_target};
 
 /// Strip debug symbols from the final binary (reduces size
 /// significantly). Skipped for: dylib output, every cross-
@@ -70,6 +70,8 @@ pub(super) fn strip_final_binary(
         // build that reproduces, which is what makes the backtrace it yields
         // evidence about the same program.
         || std::env::var("PERRY_KEEP_SYMBOLS").is_ok()
+        // A sanitizer names the functions of its report by their symbols.
+        || super::native_files::sanitizer(ctx).is_some()
     {
         return Ok(());
     }

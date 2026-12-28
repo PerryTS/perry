@@ -1,4 +1,4 @@
-use super::input::{quietly, OnChange};
+use super::input::{OnChange, quietly};
 use gtk4::prelude::*;
 use gtk4::{Editable, Entry, EventControllerFocus};
 use perry_ui::callback::Callback;

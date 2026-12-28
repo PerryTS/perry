@@ -12,7 +12,7 @@ use std::sync::RwLock;
 
 use perry_hir::ModuleKind;
 
-use super::{resolve_import_with_context, CompilationContext};
+use super::{CompilationContext, resolve_import_with_context};
 
 type Resolved = Option<(PathBuf, ModuleKind)>;
 
@@ -60,6 +60,59 @@ impl<'a> Edges<'a> {
     }
 }
 
+/// Where the re-exports of a module's name lead: the module there, `None` for
+/// the module asked about, and the name there.
+pub(in crate::commands::compile) type ReexportEnd = (Option<PathBuf>, String);
+
+/// [`ReexportEnd`] by module path, as an import spells it, and exported name.
+/// A property of the finished module graph, so it holds as long as the
+/// [`Edges`] it was found with.
+pub(in crate::commands::compile) struct ReexportEnds {
+    known: RwLock<HashMap<String, HashMap<String, ReexportEnd>>>,
+    verify: bool,
+}
+
+impl Default for ReexportEnds {
+    fn default() -> Self {
+        Self {
+            known: RwLock::default(),
+            verify: super::super::incr_verify::enabled(),
+        }
+    }
+}
+
+impl ReexportEnds {
+    /// The end known for `name` of the module at `path`, else what `find` says.
+    pub(in crate::commands::compile) fn get_or_find(
+        &self,
+        path: &str,
+        name: &str,
+        find: impl FnOnce() -> ReexportEnd,
+    ) -> ReexportEnd {
+        let known = {
+            let known = self.known.read().unwrap_or_else(|e| e.into_inner());
+            known.get(path).and_then(|names| names.get(name)).cloned()
+        };
+        if let Some(known) = known {
+            if self.verify {
+                let now = find();
+                assert!(
+                    now == known,
+                    "internal error: the re-export {name:?} of {path} led to {known:?} before and to {now:?} now"
+                );
+            }
+            return known;
+        }
+        let end = find();
+        let mut known = self.known.write().unwrap_or_else(|e| e.into_inner());
+        known
+            .entry(path.to_owned())
+            .or_default()
+            .insert(name.to_owned(), end.clone());
+        end
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,6 +140,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_reexport_chain_is_followed_once() {
+        let ends = ReexportEnds::default();
+        let end = |module: &Path| (Some(module.to_path_buf()), "there".to_string());
+        #[cfg(unix)]
+        let module = {
+            use std::os::unix::ffi::OsStrExt;
+            Path::new(std::ffi::OsStr::from_bytes(b"/not-utf8-\xff.ts"))
+        };
+        #[cfg(not(unix))]
+        let module = Path::new("/end.ts");
+        for _ in 0..2 {
+            assert_eq!(ends.get_or_find("/a.ts", "x", || end(module)), end(module));
+        }
+        let other = || (None, "y".to_string());
+        assert_eq!(ends.get_or_find("/a.ts", "y", other), other());
+        assert_eq!(ends.get_or_find("/b.ts", "x", other), other());
+        assert_eq!(ends.get_or_find("/a.ts", "x", other), end(module));
+    }
+
+    #[test]
+    #[should_panic(expected = "led to")]
+    fn the_check_finds_an_end_that_moved() {
+        let ends = ReexportEnds {
+            verify: true,
+            ..Default::default()
+        };
+        ends.get_or_find("/a.ts", "x", || (None, "x".to_string()));
+        ends.get_or_find("/a.ts", "x", || (None, "y".to_string()));
     }
 
     #[test]

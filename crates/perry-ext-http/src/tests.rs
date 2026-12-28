@@ -98,7 +98,7 @@ fn gc_mutable_scanner_rewrites_request_response_listener_roots() {
         status_code: 200,
         status_message: "OK".to_string(),
         headers: Vec::new(),
-        trailers: HashMap::new(),
+        trailers: Vec::new(),
         body: Vec::new(),
         listeners: incoming_listeners,
         encoding: None,
@@ -285,13 +285,10 @@ fn streamed_text_decoder_preserves_base64_and_utf16_boundaries() {
     );
 
     let mut pending = Vec::new();
-    assert!(client_surface::streaming_body_chunk_value(
-        &[b'a'],
-        Some("utf16le"),
-        &mut pending,
-        false,
-    )
-    .is_none());
+    assert!(
+        client_surface::streaming_body_chunk_value(&[b'a'], Some("utf16le"), &mut pending, false,)
+            .is_none()
+    );
     let chunk =
         client_surface::streaming_body_chunk_value(&[0], Some("utf16le"), &mut pending, false)
             .expect("split UTF-16 code unit must decode when completed");

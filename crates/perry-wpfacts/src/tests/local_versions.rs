@@ -57,7 +57,9 @@ fn red_skinroot1_argument_after_the_last_assignment_is_its_value() {
 /// Straight line: the second assignment is what the read sees.
 #[test]
 fn red_skinroot1_straight_line_reassignment() {
-    let v = go_calls(&format!("{CLASSES}function h() {{ let b: any = new N(); if (json.z) b.go(); b = new M(); b.go(); }}\nh();\n"));
+    let v = go_calls(&format!(
+        "{CLASSES}function h() {{ let b: any = new N(); if (json.z) b.go(); b = new M(); b.go(); }}\nh();\n"
+    ));
     assert!(mono(&v[1]), "after b = new M(): {v:?}");
 }
 
@@ -65,14 +67,18 @@ fn red_skinroot1_straight_line_reassignment() {
 /// assignment and the read: every assignment reaches it.
 #[test]
 fn skinroot1_control_captured_local_keeps_all_assignments() {
-    let v = go_calls(&format!("{CLASSES}function h() {{ let b: any = new M(); const f = () => {{ b = new N(); }}; f(); b = new M(); f(); b.go(); }}\nh();\n"));
+    let v = go_calls(&format!(
+        "{CLASSES}function h() {{ let b: any = new M(); const f = () => {{ b = new N(); }}; f(); b = new M(); f(); b.go(); }}\nh();\n"
+    ));
     assert!(!mono(&v[0]), "f may assign N after b = new M(): {v:?}");
 }
 
 /// Control: after an `if` with an assignment in each branch, both reach.
 #[test]
 fn skinroot1_control_join_after_if_keeps_both() {
-    let v = go_calls(&format!("{CLASSES}function h() {{ let b: any; if (json.c) {{ b = new M(); }} else {{ b = new N(); }} b.go(); }}\nh();\n"));
+    let v = go_calls(&format!(
+        "{CLASSES}function h() {{ let b: any; if (json.c) {{ b = new M(); }} else {{ b = new N(); }} b.go(); }}\nh();\n"
+    ));
     assert!(!mono(&v[0]), "both branches reach the read: {v:?}");
 }
 
@@ -80,7 +86,9 @@ fn skinroot1_control_join_after_if_keeps_both() {
 /// edge's value too.
 #[test]
 fn skinroot1_control_loop_back_edge_reaches_the_read() {
-    let v = go_calls(&format!("{CLASSES}function h() {{ let b: any = new M(); for (let i = 0; i < json.n; i++) {{ b.go(); b = new N(); }} }}\nh();\n"));
+    let v = go_calls(&format!(
+        "{CLASSES}function h() {{ let b: any = new M(); for (let i = 0; i < json.n; i++) {{ b.go(); b = new N(); }} }}\nh();\n"
+    ));
     assert!(!mono(&v[0]), "the second iteration reads N: {v:?}");
 }
 
@@ -184,7 +192,9 @@ fn skinroot3_versions_are_per_run_nodes() {
 /// declaration's.
 #[test]
 fn red_skinroot4_nested_var_redeclaration_reaches_the_read() {
-    let v = go_calls(&format!("{CLASSES}function h() {{ var b: any = new N(); if (json.z) {{ var b: any = new M(); }} b.go(); }}\nh();\n"));
+    let v = go_calls(&format!(
+        "{CLASSES}function h() {{ var b: any = new N(); if (json.z) {{ var b: any = new M(); }} b.go(); }}\nh();\n"
+    ));
     assert!(
         !mono(&v[0]),
         "the nested `var b = new M()` reaches b.go(): {v:?}"
@@ -331,8 +341,14 @@ fn param_assigned_by_a_later_default_has_no_entry_version() {
         "function h(b: any, d: any = [0, (b = new N())]) {{ b.go(); b = new M(); return d; }}",
         "function h(b: any, d: any = (() => (b = new N()))()) {{ b.go(); b = new M(); return d; }}",
     ] {
-        let v = go_calls(&format!("{CLASSES}{}\nh(new M());\n", f.replace("{{", "{").replace("}}", "}")));
-        assert!(!mono(&v[0]), "the default's write reaches the read: {f}: {v:?}");
+        let v = go_calls(&format!(
+            "{CLASSES}{}\nh(new M());\n",
+            f.replace("{{", "{").replace("}}", "}")
+        ));
+        assert!(
+            !mono(&v[0]),
+            "the default's write reaches the read: {f}: {v:?}"
+        );
     }
 }
 

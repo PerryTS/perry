@@ -1,9 +1,9 @@
+use crate::Module;
 use crate::ir::{Expr, Stmt};
 use crate::lower::expr_function::closure_type_params_tests::{
     closure_with_param, function_body, let_closure, lower_src, type_param_names,
 };
 use crate::types::{LocalId, Type};
-use crate::Module;
 
 fn param_local(module: &Module, func: &str, param: &str) -> LocalId {
     module

@@ -1,5 +1,5 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
-use crate::filesystem::primitives::{errors, read_link_unchecked, MAX_SYMLINK_EXPANSIONS};
+use crate::filesystem::primitives::{MAX_SYMLINK_EXPANSIONS, errors, read_link_unchecked};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::{fs, io};

@@ -228,11 +228,18 @@ impl Where {
         all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
     ))]
     fn val(&self, bits: u64) -> Result<Val, u64> {
-        use crate::value::{BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
-        let tag = bits & TAG_MASK;
+        // The image keeps the top 16 bits and the address of a word; a growing
+        // string has another form, so no image holds one.
+        if crate::value::is_growing_string_bits(bits) {
+            return Err(bits);
+        }
         // Strip the NaN-box tag: the payload is what could be an address.
-        let (hi, bare, a) = if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
-            ((bits >> 48) as u16, false, (bits & POINTER_MASK) as usize)
+        let (hi, bare, a) = if crate::value::is_heap_ref_bits(bits) {
+            (
+                (bits >> 48) as u16,
+                false,
+                crate::value::heap_ref_addr(bits),
+            )
         } else {
             (0, true, bits as usize)
         };
@@ -356,7 +363,7 @@ pub(crate) fn build_from(
     live: bool,
     roots: Option<&[u64]>,
 ) -> (Image, Vec<Val>) {
-    use crate::gc::{GcHeader, GC_HEADER_SIZE};
+    use crate::gc::{GC_HEADER_SIZE, GcHeader};
     let mut headers = cell_headers();
     // The shape records minted since the baseline name their key lists and prototypes, and
     // the trie names the backings of its new and changed nodes: the state at the cut holds
@@ -422,6 +429,14 @@ pub(crate) fn build_from(
         };
         let mut bytes =
             unsafe { std::slice::from_raw_parts(h as *const u8, size as usize) }.to_vec();
+        if t == crate::gc::GC_TYPE_STRING {
+            // The append that takes this mark away writes the header.
+            let at = GC_HEADER_SIZE + std::mem::offset_of!(crate::StringHeader, flags);
+            let mark = crate::string::growing::STRING_APPENDS.to_ne_bytes();
+            for (byte, mark) in bytes[at..].iter_mut().zip(mark) {
+                *byte &= !mark;
+            }
+        }
         if no_form(t) {
             img.stops.push(Stop {
                 cell: i as u32,
@@ -706,12 +721,10 @@ pub(crate) fn mark_live(
     headers: Vec<usize>,
     roots: impl FnOnce(&mut dyn FnMut(u64)),
 ) -> Vec<usize> {
-    use crate::gc::{GcHeader, GC_HEADER_SIZE};
-    use crate::value::{BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
+    use crate::gc::{GC_HEADER_SIZE, GcHeader};
     let cell_of = |hs: &[usize], bits: u64| -> Option<usize> {
-        let tag = bits & TAG_MASK;
-        let a = if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
-            (bits & POINTER_MASK) as usize
+        let a = if crate::value::is_heap_ref_bits(bits) {
+            crate::value::heap_ref_addr(bits)
         } else {
             bits as usize
         };
@@ -1327,14 +1340,7 @@ pub(crate) unsafe fn ext_slot_traced(h: usize, slots: &[(u32, Val)]) -> Option<u
     let mut visited: Vec<usize> = Vec::new();
     // SAFETY: the caller passes a live cell; the slots are only read.
     unsafe {
-        crate::gc::image_cells::visit_cell_slots_raw(
-            h as *mut crate::gc::GcHeader,
-            &mut |slot, _, own| {
-                if own {
-                    visited.push(slot.wrapping_sub(h));
-                }
-            },
-        );
+        crate::gc::image_cells::visit_own_slots(h, |off, _| visited.push(off));
     }
     slots
         .iter()

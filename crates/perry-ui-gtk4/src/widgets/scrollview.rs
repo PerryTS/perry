@@ -1,5 +1,5 @@
-use gtk4::prelude::*;
 use gtk4::ScrolledWindow;
+use gtk4::prelude::*;
 use perry_ui::scroll_view;
 
 /// Create a GtkScrolledWindow with vertical scrollbar. Returns widget handle.

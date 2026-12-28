@@ -8,9 +8,9 @@
 //! it together.
 
 use perry_ffi::{
-    js_array_alloc, js_array_get, js_array_push, js_array_set, js_function_info,
-    js_object_alloc_with_shape, js_object_set_field, JsThis, JsValue, Promise, RawClosureHeader,
-    TransientRootScope, TransientRootedAddr, TransientRootedNanbox,
+    JsThis, JsValue, Promise, RawClosureHeader, TransientRootScope, TransientRootedAddr,
+    TransientRootedNanbox, js_array_alloc, js_array_get, js_array_push, js_array_set,
+    js_function_info, js_object_alloc_with_shape, js_object_set_field,
 };
 
 use super::controls::is_nullish;

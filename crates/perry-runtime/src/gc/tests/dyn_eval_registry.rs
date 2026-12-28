@@ -2,7 +2,7 @@
 use super::super::*;
 use super::support::*;
 use crate::codegen_abi::LayoutWord;
-use crate::dyn_eval::{lookup_fn, register_fn, InterpBody, InterpFn};
+use crate::dyn_eval::{InterpBody, InterpFn, lookup_fn, register_fn};
 extern "C" fn body(_: *const crate::closure::ClosureHeader, _: crate::closure::JsThis) -> f64 {
     0.0
 }

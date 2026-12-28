@@ -46,7 +46,9 @@ fn messaging_imports_select_the_export_not_the_local_constructor_name() {
         ("BroadcastChannel", "broadcast"),
         ("BroadcastChannel", "MessageChannel"),
     ] {
-        let hir = lower(&format!("import {{ {export} as {local} }} from 'node:worker_threads'; const result = new {local}('name');"));
+        let hir = lower(&format!(
+            "import {{ {export} as {local} }} from 'node:worker_threads'; const result = new {local}('name');"
+        ));
         assert!(
             is_messaging_constructor(result(&hir), export),
             "{export} as {local}: {:?}",
@@ -60,7 +62,9 @@ fn messaging_imports_select_the_export_not_the_local_constructor_name() {
 fn renamed_workers_keep_entry_discovery_and_eval_mode() {
     for local in ["Thread", "thread", "MessageChannel"] {
         for is_eval in [false, true] {
-            let hir = lower(&format!("import {{ Worker as {local} }} from 'node:worker_threads'; const result = new {local}('entry.cjs', {{ eval: {is_eval} }});"));
+            let hir = lower(&format!(
+                "import {{ Worker as {local} }} from 'node:worker_threads'; const result = new {local}('entry.cjs', {{ eval: {is_eval} }});"
+            ));
             assert!(
                 matches!(result(&hir), Expr::WorkerNew { filename, options: Some(_), is_eval: actual, .. }
                 if matches!(filename.as_ref(), Expr::String(name) if name == "entry.cjs") && *actual == is_eval),
@@ -113,7 +117,9 @@ fn lexical_and_type_only_bindings_do_not_become_worker_constructors() {
 #[test]
 fn explicit_globals_ignore_colliding_import_bindings() {
     for global in ["MessageChannel", "BroadcastChannel"] {
-        let hir = lower(&format!("import {{ MessageChannel as BroadcastChannel, BroadcastChannel as MessageChannel }} from 'node:worker_threads'; const result = new globalThis.{global}('name');"));
+        let hir = lower(&format!(
+            "import {{ MessageChannel as BroadcastChannel, BroadcastChannel as MessageChannel }} from 'node:worker_threads'; const result = new globalThis.{global}('name');"
+        ));
         assert!(
             !matches!(result(&hir), Expr::NativeMethodCall { method, .. } if method != global),
             "explicit global {global}: {:?}",
@@ -125,14 +131,18 @@ fn explicit_globals_ignore_colliding_import_bindings() {
 #[test]
 fn broadcast_construction_preserves_missing_and_explicit_undefined_arguments() {
     for (arguments, expected) in [("", 0), ("undefined", 1), ("undefined, 42", 2)] {
-        let hir = lower(&format!("import {{ BroadcastChannel as Channel }} from 'node:worker_threads'; const result = new Channel({arguments});"));
+        let hir = lower(&format!(
+            "import {{ BroadcastChannel as Channel }} from 'node:worker_threads'; const result = new Channel({arguments});"
+        ));
         assert!(matches!(result(&hir), Expr::NewDynamic { args, .. } if args.len() == expected));
     }
 }
 
 #[test]
 fn imported_broadcast_construction_preserves_spread_positions() {
-    let hir = lower("import { BroadcastChannel as Channel } from 'node:worker_threads'; const args = []; const result = new Channel(...args);");
+    let hir = lower(
+        "import { BroadcastChannel as Channel } from 'node:worker_threads'; const args = []; const result = new Channel(...args);",
+    );
     assert!(matches!(result(&hir), Expr::NewDynamicSpread { args, .. }
         if matches!(args.as_slice(), [crate::ir::CallArg::Spread(_)])));
 }

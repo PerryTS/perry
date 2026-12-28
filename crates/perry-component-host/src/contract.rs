@@ -1,8 +1,8 @@
-use anyhow::{bail, ensure, Context, Result};
-use perry_wit::{Function, Interface, Type as Wit, World, SCHEMA_VERSION};
+use anyhow::{Context, Result, bail, ensure};
+use perry_wit::{Function, Interface, SCHEMA_VERSION, Type as Wit, World};
 use std::collections::BTreeMap;
-use wasmtime::component::{types::ComponentItem, Component, ResourceType, Type};
 use wasmtime::Engine;
+use wasmtime::component::{Component, ResourceType, Type, types::ComponentItem};
 
 /// Validate the selected world before instantiation can execute component code.
 /// Names are looked up exactly, so loading a different interface version cannot

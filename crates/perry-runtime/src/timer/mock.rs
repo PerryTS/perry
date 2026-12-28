@@ -4,9 +4,9 @@
 //! replaces the real queues wholesale while enabled, so it keeps its own
 //! `Vec`-backed state and never touches the agent timer store.
 
-use super::gc_scan::{consume_timer_root_work, TimerRootScanState};
+use super::gc_scan::{TimerRootScanState, consume_timer_root_work};
 use super::ref_states::ScheduledTimerId;
-use super::{call_timer_callback, next_timer_id, record_timer_ref_state, CallbackTimerKind};
+use super::{CallbackTimerKind, call_timer_callback, next_timer_id, record_timer_ref_state};
 use std::cell::RefCell;
 use std::time::{SystemTime, UNIX_EPOCH};
 

@@ -7,7 +7,7 @@ use super::*;
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{nanbox_pointer_inline, unbox_to_i64, FnCtx};
+use crate::expr::{FnCtx, nanbox_pointer_inline, unbox_to_i64};
 use crate::nanbox::double_literal;
 use crate::type_analysis::receiver_class_name;
 use crate::types::{DOUBLE, I32, I64};
@@ -22,7 +22,9 @@ mod dispatch_receiver_class;
 mod select;
 #[path = "dynamic_dispatch_spread.rs"]
 mod spread;
-pub(crate) use spread::emit_function as lower_function_spread_call;
+pub(crate) use spread::{
+    emit_function as lower_function_spread_call, emit_value as lower_value_spread_call,
+};
 #[path = "dynamic_dispatch_tower.rs"]
 mod tower;
 use collapse::method_dispatch_collapse_enabled;
@@ -32,7 +34,7 @@ use tower::{emit_tower_pshape_call, tower_layout_proven, tower_pshape_route};
 // Reach the override-emit helpers (`pub(super)` of `lower_call`) by their
 // canonical crate-relative path.
 use crate::lower_call::method_override::{
-    emit_guarded_direct_method_call, emit_pshape_argument_dispatch, SubclassDispatchArm,
+    SubclassDispatchArm, emit_guarded_direct_method_call, emit_pshape_argument_dispatch,
 };
 
 /// Cap on the number of extra `(class id, keys token)` arms a shape-guarded
@@ -298,6 +300,22 @@ pub(crate) fn method_target_is_cased(
     function: &str,
 ) -> bool {
     select::cased(ctx, class, property, function)
+}
+
+/// The typed receiver body emitted for the method `target` that `class_name`
+/// itself declares. The registry the emission reads is the only answer: a call
+/// that asks the admission rule again can name a body nobody made.
+fn emitted_typed_receiver_body<'c>(
+    ctx: &FnCtx<'c>,
+    class_name: &str,
+    property: &str,
+    target: &str,
+) -> Option<&'c crate::codegen::TypedReceiverMethodInfo> {
+    // Under an alias `class_name` is not the declared name, which is the key.
+    let declared = ctx.classes.get(class_name)?.name.clone();
+    let key = (declared, property.to_string());
+    let body = ctx.typed_f64_receiver_methods.get(&key)?;
+    (ctx.methods.get(&key).map(String::as_str) == Some(target)).then_some(body)
 }
 
 /// Every class whose `extends` chain resolves `property`: each class the
@@ -824,7 +842,12 @@ fn lower_instance_method_call(
                 let claimed = ctx.block().icmp_ne(I32, &selected, "0");
                 crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
                 let lookup = crate::expr::method_site::emit_method_site_lookup_unless(
-                    ctx, property, &recv, &method_id, &claimed,
+                    ctx,
+                    property,
+                    &recv,
+                    &method_id,
+                    &[],
+                    &claimed,
                 );
                 let value = lookup.value.clone();
                 let any_arg_collects = crate::rooting::any_operand_may_collect(ctx, args.iter());
@@ -1283,24 +1306,7 @@ fn lower_instance_method_call(
                 || ctx.typed_i32_methods.contains(&typed_method_key)
                 || ctx.typed_i1_methods.contains(&typed_method_key)
                 || ctx.typed_string_methods.contains(&typed_method_key)
-                || ctx
-                    .classes
-                    .get(&class_name)
-                    .and_then(|class| {
-                        let class = *class;
-                        class
-                            .methods
-                            .iter()
-                            .find(|method| method.name == property)
-                            .and_then(|method| {
-                                crate::codegen::typed_f64_receiver_method_info(
-                                    class,
-                                    method,
-                                    ctx.classes,
-                                )
-                            })
-                    })
-                    .is_some();
+                || emitted_typed_receiver_body(ctx, &class_name, property, &fallback_fn).is_some();
             let post_args_may_collect = any_bundle_may_collect
                 || has_specialized_guard
                 || (can_collapse_virtual
@@ -1438,16 +1444,8 @@ fn lower_instance_method_call(
                 .get(&typed_method_key)
                 .copied()
                 .unwrap_or(max_explicit_arity);
-            let typed_receiver_info = ctx.classes.get(&class_name).and_then(|class| {
-                let class = *class;
-                class
-                    .methods
-                    .iter()
-                    .find(|method| method.name.as_str() == property)
-                    .and_then(|method| {
-                        crate::codegen::typed_f64_receiver_method_info(class, method, ctx.classes)
-                    })
-            });
+            let typed_receiver_info =
+                emitted_typed_receiver_body(ctx, &class_name, property, &fallback_fn).cloned();
             // Charter step 5, P4: the clone reads its receiver fields as
             // bare doubles behind the exact (class id, ShapeId) compare,
             // which pins lanes, not values. So every field it reads must
@@ -1624,7 +1622,12 @@ fn lower_instance_method_call(
                     let claimed = ctx.block().icmp_ne(I32, &selected, "0");
                     crate::expr::calls::emit_call_location_at(ctx, call_byte_offset);
                     let lookup = crate::expr::method_site::emit_method_site_lookup_unless(
-                        ctx, property, &recv, &method_id, &claimed,
+                        ctx,
+                        property,
+                        &recv,
+                        &method_id,
+                        &[],
+                        &claimed,
                     );
                     let value = lookup.value.clone();
                     let value_root = roots.adopt_emitted(

@@ -1,0 +1,54 @@
+# Repeats the jobs of a nightly release that GitHub gave no runner to, when
+# nothing else failed. The decision is scripts/release_retry.py.
+# Switch it off with `gh workflow disable release-retry.yml`.
+name: Repeat release jobs without a runner
+run-name: Repeat check for release run ${{ github.event.workflow_run.id }} attempt ${{ github.event.workflow_run.run_attempt }}
+on:
+  workflow_run:
+    workflows:
+      - Publish to npm / GitHub Release
+    types:
+      - completed
+permissions: {}
+concurrency:
+  group: release-retry-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+jobs:
+  repeat:
+    name: repeat jobs without a runner
+    # A re-run made with GITHUB_TOKEN completes with a workflow_run event too, so
+    # the attempt limit is what ends the chain.
+    if: >-
+      github.event.workflow_run.event == 'schedule' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 3 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    # The wait timer of this environment is the pause: GitHub holds the job
+    # without a runner. With no timer configured the job starts at once.
+    environment:
+      name: release-retry
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write # request the repeat
+      checks: read # the annotation that says a job got no runner
+      contents: read
+    steps:
+      - name: Checkout the default branch
+        shell: bash
+        env:
+          CHECKOUT_REF: ${{ github.sha }}
+          CHECKOUT_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git init
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth 1 origin "$CHECKOUT_REF"
+          git checkout --force --detach FETCH_HEAD
+      - name: Decide and request the repeat
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/release_retry.py --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --apply

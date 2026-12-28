@@ -333,9 +333,8 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
         &mut self,
         bits: u64,
     ) -> Option<(usize, Option<u64>, bool)> {
-        let tag = bits & TAG_MASK;
-        if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
-            let addr = (bits & POINTER_MASK) as usize;
+        if crate::value::is_heap_ref_bits(bits) {
+            let addr = crate::value::heap_ref_addr(bits);
             if addr == 0 {
                 return None;
             }
@@ -355,13 +354,13 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
             };
             return Some(match marked {
                 Some(new_addr) if new_addr != addr => {
-                    let new_bits = tag | (new_addr as u64 & POINTER_MASK);
-                    ((new_bits & POINTER_MASK) as usize, Some(new_bits), false)
+                    let new_bits = crate::value::with_heap_ref_addr(bits, new_addr);
+                    (new_addr, Some(new_bits), false)
                 }
                 _ => (addr, None, false),
             });
         }
-        if tag >= 0x7FF8_0000_0000_0000 || !CopyingPointerSet::raw_pointer_candidate(bits) {
+        if bits >= 0x7FF8_0000_0000_0000 || !CopyingPointerSet::raw_pointer_candidate(bits) {
             return None;
         }
         let addr = bits as usize;
@@ -421,7 +420,7 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     /// Out of line so the rare case does not grow the slot visit it sits in.
     #[inline(never)]
     fn revalidate_moved_raw(&self, bits: u64) -> Option<usize> {
-        self.heap.ptrs.decode_bits(bits).map(|(addr, _, _)| addr)
+        self.heap.ptrs.decode_bits(bits).map(|(addr, _)| addr)
     }
 
     /// The dirty scan has already admitted an old or malloc parent and

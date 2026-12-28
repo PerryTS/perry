@@ -18,7 +18,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use super::{frame_walk, unwind, ResolvedRoot, StackMapIndex};
+use super::{ResolvedRoot, StackMapIndex, frame_walk, unwind};
 
 const SENTINEL_SP: u64 = 0xCAFE_F00D;
 const SENTINEL_FP: u64 = 0xCAFE_FEED;
@@ -449,10 +449,12 @@ fn an_unreadable_row_fails_closed_and_the_unwinder_answers() {
     let mut expected = state.outer.roots().to_vec();
     expected.sort_unstable();
     assert_eq!(slow, expected);
-    assert!(state
-        .slow
-        .iter()
-        .all(|s| s.word == SENTINEL_SP || s.word == SENTINEL_FP));
+    assert!(
+        state
+            .slow
+            .iter()
+            .all(|s| s.word == SENTINEL_SP || s.word == SENTINEL_FP)
+    );
 }
 
 /// A record based on a register other than rbp/rsp fails the walk closed

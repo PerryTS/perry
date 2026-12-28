@@ -17,7 +17,6 @@ pub(in crate::builtins) fn seed_family(m: &Model, t: Tok) -> Option<Family> {
         TokKind::Bound(b) => seed_family(m, m.bound_root[*b as usize]),
         TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
             TmplKind::Class { .. } | TmplKind::FnInst { .. } | TmplKind::ObjCreate { .. } => None,
-            _ if m.virt_protos.contains_key(&t) => None,
             TmplKind::Arr { .. } => Some(Family::Array),
             TmplKind::BObj { what, .. } => Some(members::bobj_family(what)),
             TmplKind::Lit { .. } | TmplKind::Args { .. } => Some(Family::Object),
@@ -123,7 +122,6 @@ pub(crate) fn stand_in_proto_value(m: &mut Model, t: Tok, dst: NodeId) {
 fn born_realm_proto(m: &Model, t: Tok) -> Option<&'static str> {
     use perry_hir::fn_proto::FnProtoKind as K;
     match &m.toks[t as usize] {
-        TokKind::Obj(_, _) if m.virt_protos.contains_key(&t) => None,
         TokKind::Obj(tm, _) => match &m.tmpls[*tm as usize].kind {
             TmplKind::BObj { what, .. } if *what == members::ARRAY_ITERATOR => {
                 Some("%ArrayIteratorPrototype%")
@@ -216,7 +214,6 @@ pub(crate) fn intrinsic_proto_seeds(m: &mut Model, t: Tok) -> Vec<Tok> {
 /// (`members::ANY_ITERATOR`)?
 fn any_iterator(m: &Model, t: Tok) -> bool {
     match &m.toks[t as usize] {
-        TokKind::Obj(_, _) if m.virt_protos.contains_key(&t) => false,
         TokKind::Obj(tm, _) => matches!(
             &m.tmpls[*tm as usize].kind,
             TmplKind::BObj { what, .. } if *what == members::ANY_ITERATOR
@@ -235,13 +232,14 @@ pub(crate) fn declared_proto(m: &mut Model, p: Tok) -> Result<Option<Tok>, ()> {
     let is_proto = |e: &&perry_hir::realm_manifest::RealmEntry| {
         e.kind == perry_hir::realm_manifest::RealmKind::Prototype
     };
-    // An exact prototype name (`node:tty.WriteStream.prototype`,
-    // `process.stdio.<prototype>`) first, then a constructor's `.prototype`.
+    // A constructor's `.prototype` first, then an exact prototype name
+    // (`node:tty.WriteStream.prototype`, `process.stdio.<prototype>`): a host
+    // surface declares its constructors with the same kind as its prototypes.
     let e = match n.starts_with('%') {
         true => members::realm_entry(n),
-        false => members::realm_entry(n)
+        false => members::realm_entry(&format!("{n}.prototype"))
             .filter(is_proto)
-            .or_else(|| members::realm_entry(&format!("{n}.prototype"))),
+            .or_else(|| members::realm_entry(n)),
     };
     match e.filter(is_proto) {
         Some(e) => Ok(e.proto.map(|q| loads::realm_proto_tok(m, q))),

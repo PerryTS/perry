@@ -82,7 +82,7 @@ mod method_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codegen_abi::{FunctionDefinitionRecord, JsFunctionInfo, FN_COMPILED_BODY};
+    use crate::codegen_abi::{FN_COMPILED_BODY, FunctionDefinitionRecord, JsFunctionInfo};
 
     #[repr(C)]
     struct Image {

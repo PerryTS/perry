@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    WasiCtx, WasiCtxView, WasiView,
     io::sync::wasi::io::poll::HostPollable,
     p2::bindings::{
         sockets::{instance_network, network, udp_create_socket},
@@ -8,7 +9,6 @@ use crate::{
         },
     },
     sockets::WasiSocketsCtxView,
-    WasiCtx, WasiCtxView, WasiView,
 };
 use std::{net::SocketAddr, sync::mpsc, time::Duration};
 use wasmtime::component::{Resource, ResourceTable};
@@ -127,11 +127,12 @@ fn udp_wit_network_capabilities_bind_states_and_options() {
             code(v.stream(borrow(&socket), None)),
             network::ErrorCode::InvalidState
         );
-        assert!(v
-            .start_bind(borrow(&socket), Resource::new_borrow(u32::MAX), address)
-            .unwrap_err()
-            .downcast()
-            .is_err());
+        assert!(
+            v.start_bind(borrow(&socket), Resource::new_borrow(u32::MAX), address)
+                .unwrap_err()
+                .downcast()
+                .is_err()
+        );
         assert_eq!(
             code(v.start_bind(borrow(&socket), borrow(&foreign), address)),
             network::ErrorCode::InvalidArgument
@@ -199,26 +200,32 @@ fn udp_wit_packets_permits_and_child_resources() {
             let (input, output) = view(&mut ctx, &mut table)
                 .stream(borrow(&socket), Some(remote.into()))
                 .unwrap();
-            assert!(HostUdpSocket::drop(
-                &mut view(&mut ctx, &mut table),
-                Resource::new_own(socket.rep())
-            )
-            .is_err());
-            assert!(HostIncomingDatagramStream::receive(
-                &mut view(&mut ctx, &mut table),
-                borrow(&input),
-                0
-            )
-            .unwrap()
-            .is_empty());
-            assert!(HostOutgoingDatagramStream::send(
-                &mut view(&mut ctx, &mut table),
-                borrow(&output),
-                vec![]
-            )
-            .unwrap_err()
-            .downcast()
-            .is_err());
+            assert!(
+                HostUdpSocket::drop(
+                    &mut view(&mut ctx, &mut table),
+                    Resource::new_own(socket.rep())
+                )
+                .is_err()
+            );
+            assert!(
+                HostIncomingDatagramStream::receive(
+                    &mut view(&mut ctx, &mut table),
+                    borrow(&input),
+                    0
+                )
+                .unwrap()
+                .is_empty()
+            );
+            assert!(
+                HostOutgoingDatagramStream::send(
+                    &mut view(&mut ctx, &mut table),
+                    borrow(&output),
+                    vec![]
+                )
+                .unwrap_err()
+                .downcast()
+                .is_err()
+            );
             for bytes in [Vec::new(), vec![61; 65_507]] {
                 let poll = HostOutgoingDatagramStream::subscribe(
                     &mut view(&mut ctx, &mut table),
@@ -234,23 +241,25 @@ fn udp_wit_packets_permits_and_child_resources() {
                     .unwrap(),
                     1
                 );
-                assert!(HostOutgoingDatagramStream::send(
-                    &mut view(&mut ctx, &mut table),
-                    borrow(&output),
-                    vec![
-                        OutgoingDatagram {
-                            data: vec![],
-                            remote_address: None
-                        },
-                        OutgoingDatagram {
-                            data: vec![],
-                            remote_address: None
-                        }
-                    ]
-                )
-                .unwrap_err()
-                .downcast()
-                .is_err());
+                assert!(
+                    HostOutgoingDatagramStream::send(
+                        &mut view(&mut ctx, &mut table),
+                        borrow(&output),
+                        vec![
+                            OutgoingDatagram {
+                                data: vec![],
+                                remote_address: None
+                            },
+                            OutgoingDatagram {
+                                data: vec![],
+                                remote_address: None
+                            }
+                        ]
+                    )
+                    .unwrap_err()
+                    .downcast()
+                    .is_err()
+                );
                 assert_eq!(
                     HostOutgoingDatagramStream::send(
                         &mut view(&mut ctx, &mut table),
@@ -297,11 +306,13 @@ fn udp_wit_reassociation_filters_peers_and_cancels_old_receive() {
             let (input, output) = view(&mut ctx, &mut table)
                 .stream(borrow(&socket), Some(remote.into()))
                 .unwrap();
-            assert!(view(&mut ctx, &mut table)
-                .stream(borrow(&socket), None)
-                .unwrap_err()
-                .downcast()
-                .is_err());
+            assert!(
+                view(&mut ctx, &mut table)
+                    .stream(borrow(&socket), None)
+                    .unwrap_err()
+                    .downcast()
+                    .is_err()
+            );
             HostOutgoingDatagramStream::check_send(
                 &mut view(&mut ctx, &mut table),
                 borrow(&output),
@@ -327,11 +338,13 @@ fn udp_wit_reassociation_filters_peers_and_cancels_old_receive() {
             )
             .unwrap();
             assert!(!HostPollable::ready(&mut table, borrow(&poll)).unwrap());
-            assert!(HostIncomingDatagramStream::drop(
-                &mut view(&mut ctx, &mut table),
-                Resource::new_own(input.rep())
-            )
-            .is_err());
+            assert!(
+                HostIncomingDatagramStream::drop(
+                    &mut view(&mut ctx, &mut table),
+                    Resource::new_own(input.rep())
+                )
+                .is_err()
+            );
             HostPollable::drop(&mut table, poll).unwrap();
             drop_streams(&mut ctx, &mut table, input, output);
         }
@@ -414,28 +427,36 @@ fn udp_wit_driver_loss_stays_a_poll_and_receive_trap() {
                 .is_err()
         );
         for _ in 0..2 {
-            assert!(HostPollable::block(&mut table, borrow(&output_poll))
-                .unwrap_err()
-                .to_string()
-                .contains("Stopped"));
-            assert!(table
-                .get_mut(&output)
-                .unwrap()
-                .check_send()
-                .unwrap_err()
-                .downcast()
-                .is_err());
-            assert!(HostPollable::block(&mut table, borrow(&poll))
-                .unwrap_err()
-                .to_string()
-                .contains("Stopped"));
-            assert!(table
-                .get_mut(&input)
-                .unwrap()
-                .receive(1)
-                .unwrap_err()
-                .downcast()
-                .is_err());
+            assert!(
+                HostPollable::block(&mut table, borrow(&output_poll))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("Stopped")
+            );
+            assert!(
+                table
+                    .get_mut(&output)
+                    .unwrap()
+                    .check_send()
+                    .unwrap_err()
+                    .downcast()
+                    .is_err()
+            );
+            assert!(
+                HostPollable::block(&mut table, borrow(&poll))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("Stopped")
+            );
+            assert!(
+                table
+                    .get_mut(&input)
+                    .unwrap()
+                    .receive(1)
+                    .unwrap_err()
+                    .downcast()
+                    .is_err()
+            );
         }
     });
 }
@@ -535,14 +556,16 @@ fn udp_wit_unconnected_destinations_empty_batch_and_error_recovery() {
             .unwrap(),
             0
         );
-        assert!(HostOutgoingDatagramStream::send(
-            &mut view(&mut ctx, &mut table),
-            borrow(&output),
-            vec![]
-        )
-        .unwrap_err()
-        .downcast()
-        .is_err());
+        assert!(
+            HostOutgoingDatagramStream::send(
+                &mut view(&mut ctx, &mut table),
+                borrow(&output),
+                vec![]
+            )
+            .unwrap_err()
+            .downcast()
+            .is_err()
+        );
         for (peer, bytes) in [(&a, b"one".as_slice()), (&b, b"two".as_slice())] {
             let remote = peer.local_addr().unwrap().into();
             for packet in [

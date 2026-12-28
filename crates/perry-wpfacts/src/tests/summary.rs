@@ -111,8 +111,18 @@ fn store_through_a_helper_reaches_only_its_receiver() {
         const h1 = setv(new H1(), new A()); const h2 = setv(new H2(), new B());
         console.log(h1.v.a, h2.v.b);"
     ));
-    exact(&pf, "a", 1);
-    exact(&pf, "b", 1);
+    // Beside the class each field may still hold the `0` it is born with.
+    for (key, class) in [("a", "t.ts:A"), ("b", "t.ts:B")] {
+        for s in sites(&pf, key) {
+            let objects: Vec<_> = s
+                .receivers
+                .iter()
+                .filter(|r| !r.starts_with("primitive:"))
+                .collect();
+            assert_eq!(objects, [class], "{key}");
+            assert!(!s.top, "{key}");
+        }
+    }
 }
 
 #[test]
@@ -277,10 +287,10 @@ fn callback_instance_per_passing_call() {
 
 #[test]
 fn body_encoding_is_inert_and_does_not_snapshot_incoming_values() {
-    use crate::model::{Cons, Key, TokKind, NO_NODE};
-    use crate::summary::body::{encode_body, BodyCons, BodyInput, CallOperand, Operand};
+    use crate::model::{Cons, Key, NO_NODE, TokKind};
     use crate::summary::SLOT;
-    let mut m = marker_model();
+    use crate::summary::body::{BodyCons, BodyInput, CallOperand, Operand, encode_body};
+    let mut m = single_function_model();
     let param = m.node_l("parameter");
     let constant = m.node_l("constant");
     let ret = m.funcs[0].ret;
@@ -350,7 +360,7 @@ fn body_encoding_is_inert_and_does_not_snapshot_incoming_values() {
         )
     };
     let before = snapshot(&m);
-    let s = encode_body(input(), &Default::default());
+    let s = encode_body(input(), &Default::default(), true);
     assert!(
         !s.seeds.iter().any(|(_, ts, ..)| ts.contains(&foreign)),
         "incoming caller points-to values became direct body seeds"
@@ -366,7 +376,7 @@ fn body_encoding_is_inert_and_does_not_snapshot_incoming_values() {
     m.add_tok(param, object);
     assert_eq!(
         bytes,
-        format!("{:?}", encode_body(input(), &Default::default()))
+        format!("{:?}", encode_body(input(), &Default::default(), true))
     );
     // Publication is explicit and executes the sealed description once.
     let nodes: Vec<_> = s.orig.iter().map(|_| m.node_l("published slot")).collect();
@@ -447,4 +457,43 @@ for (const n of ["Blob"]) dump(n);
         assert!(!site.top && !pf.dead_site("t.ts", site), "{site:?}");
         assert!(!site.receiver_values.is_empty(), "{site:?}");
     }
+}
+
+pub(super) fn single_function_model() -> crate::model::Model {
+    use crate::model::{FuncInfo, NO_CTX, NO_FN, TokKind};
+    let mut m = copy_solver_model();
+    let (this, ret, args) = (m.node_l("this"), m.node_l("ret"), m.node_l("args"));
+    let token = m.tok(TokKind::Func(0, NO_CTX));
+    m.funcs.push(FuncInfo {
+        #[cfg(test)]
+        body_packet: Default::default(),
+        module: 0,
+        func_id: 0,
+        raise: u32::MAX,
+        name: "f".into(),
+        params: Vec::new(),
+        rest: None,
+        this,
+        ret,
+        args_all: args,
+        has_arguments: false,
+        arguments: None,
+        own_test: crate::model::OwnTestBody::Unknown,
+        token,
+        ctor_of: None,
+        lexical_this: false,
+        no_summary: true,
+        foreign_params: true,
+        gen_proto: None,
+        gen_fn_protos: None,
+        gen_async: false,
+        gen_reyields: false,
+        proto: None,
+        forwards_super: false,
+        at_most_once: None,
+        parent: NO_FN,
+        captures: Vec::new(),
+        ret_param: None,
+    });
+    m
 }

@@ -1,15 +1,15 @@
 use super::Executor;
 use crate::{
+    Error, TrapCode, V128,
     core::{
-        simd::{
-            self, ImmLaneIdx16, ImmLaneIdx2, ImmLaneIdx32, ImmLaneIdx4, ImmLaneIdx8, IntoLaneIdx,
-        },
         UntypedVal, WriteAs,
+        simd::{
+            self, ImmLaneIdx2, ImmLaneIdx4, ImmLaneIdx8, ImmLaneIdx16, ImmLaneIdx32, IntoLaneIdx,
+        },
     },
     engine::{executor::InstructionPtr, utils::unreachable_unchecked},
-    ir::{index, Address32, AnyConst32, Offset64, Offset64Lo, Offset8, Op, ShiftAmount, Slot},
+    ir::{Address32, AnyConst32, Offset8, Offset64, Offset64Lo, Op, ShiftAmount, Slot, index},
     store::StoreInner,
-    Error, TrapCode, V128,
 };
 
 #[cfg(doc)]

@@ -1,7 +1,7 @@
 //! `for...of` over a value typed `Set` or `Map` on the web target (the slot-cursor
 //! fast path and its host cursors, `collection_cursor_next`).
 
-use super::{run_web_source, run_web_source_then, run_web_source_with_dom, STUB_DOM};
+use super::{STUB_DOM, run_web_source, run_web_source_then, run_web_source_with_dom};
 
 // A `for...of` over a value typed `Set` or `Map` takes the slot-cursor fast path. It visits
 // each entry once, sees entries deleted or added during the loop as Node does, and works

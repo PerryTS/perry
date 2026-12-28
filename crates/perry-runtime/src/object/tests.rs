@@ -1191,10 +1191,12 @@ fn wide_object_index_reads_and_descriptor_writes() {
         }
         // Missing key stays undefined (index miss → scan → not found).
         let missing = crate::string::js_string_from_bytes(b"nope".as_ptr(), 4);
-        assert!(crate::value::JSValue::from_bits(
-            js_object_get_field_by_name(obj as *const ObjectHeader, missing).bits()
-        )
-        .is_undefined());
+        assert!(
+            crate::value::JSValue::from_bits(
+                js_object_get_field_by_name(obj as *const ObjectHeader, missing).bits()
+            )
+            .is_undefined()
+        );
 
         // Install a non-writable descriptor on one key; the put_value_set
         // fast path must bail to the descriptor-aware walk and reject the

@@ -38,13 +38,19 @@ fn a_sequential_numbering_counts_up() {
 }
 
 #[test]
-fn the_band_is_a_power_of_two_the_runtime_tables_cover() {
-    assert_eq!(band_for(0), 256);
-    assert_eq!(band_for(16), 256);
-    assert_eq!(band_for(17), 512);
-    assert_eq!(band_for(165), 4096);
-    assert_eq!(band_for(4096), 1 << 16);
-    assert_eq!(band_for(1 << 20), 1 << 16);
+fn both_walks_give_a_class_one_id() {
+    let classes = program(300);
+    let classes = refs(&classes);
+    let first = ClassIds::first_walk("entry");
+    let ids: Vec<ClassId> = classes
+        .iter()
+        .map(|(module, name)| first.in_module(module).fresh(name))
+        .collect();
+    let second = named(&classes, &classes, None);
+    // Only classes that meet in one slot may change places.
+    let moved = ids.iter().zip(&second).filter(|(one, two)| one != two);
+    assert!(moved.count() < 10);
+    assert!(second.iter().all(|id| (1..BAND_LIMIT).contains(id)));
 }
 
 #[test]

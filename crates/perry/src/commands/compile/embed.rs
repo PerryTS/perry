@@ -25,7 +25,8 @@
 //! constructor; Windows uses Perry's discovered LLVM clang to emit native COFF
 //! and registers through MSVC's `.CRT$XCU` initializer section.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
+use perry_parser::reads;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -185,7 +186,7 @@ pub(super) fn resolve_embedded_assets(
 /// `perry.embed` from `<project_root>/package.json` (array of strings).
 fn read_package_json_embed(project_root: &Path) -> Vec<String> {
     let path = project_root.join("package.json");
-    let Ok(text) = fs::read_to_string(&path) else {
+    let Ok(text) = reads::read_to_string(&path) else {
         return Vec::new();
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -205,7 +206,7 @@ fn read_package_json_embed(project_root: &Path) -> Vec<String> {
 /// `[compile] embed` from `<project_root>/perry.toml` (array of strings).
 fn read_perry_toml_embed(project_root: &Path) -> Vec<String> {
     let path = project_root.join("perry.toml");
-    let Ok(text) = fs::read_to_string(&path) else {
+    let Ok(text) = reads::read_to_string(&path) else {
         return Vec::new();
     };
     let Ok(toml) = text.parse::<toml::Value>() else {
@@ -352,11 +353,7 @@ fn relative_name(path: &Path, project_root: &Path) -> Option<String> {
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
         .join("/");
-    if name.is_empty() {
-        None
-    } else {
-        Some(name)
-    }
+    if name.is_empty() { None } else { Some(name) }
 }
 
 /// Emit and compile the embedded-asset registration object. The `.o` calls
@@ -728,9 +725,11 @@ const escape = "/$bunfs/root/../outside.bin";
             names,
             vec!["/$bunfs/root/assets/a.bin", "/$bunfs/root/assets/b.bin"]
         );
-        assert!(assets
-            .iter()
-            .all(|(_, path)| path.starts_with(root.canonicalize().unwrap())));
+        assert!(
+            assets
+                .iter()
+                .all(|(_, path)| path.starts_with(root.canonicalize().unwrap()))
+        );
     }
 
     #[test]

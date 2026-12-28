@@ -1,8 +1,8 @@
 //! Exercise canonical imports and exports of the same interface with a Rust oracle.
 use super::State;
-use anyhow::{ensure, Context, Result};
-use wasmtime::component::{Instance, Linker, Val};
+use anyhow::{Context, Result, ensure};
 use wasmtime::Store;
+use wasmtime::component::{Instance, Linker, Val};
 
 const INTERFACE: &str = "perry:all-values/values@1.0.0";
 const CALLS: usize = 12;
@@ -176,6 +176,8 @@ pub(super) fn run(store: &mut Store<State>, instance: &Instance) -> Result<()> {
         store.data().logs.len() == CALLS + 2,
         "imports did not execute exactly once"
     );
-    println!("PASS canonical values: 14 import/export calls, integer limits, BigInt, Unicode, flags32, nested options, variants, tuples, typed errors, guest GC");
+    println!(
+        "PASS canonical values: 14 import/export calls, integer limits, BigInt, Unicode, flags32, nested options, variants, tuples, typed errors, guest GC"
+    );
     Ok(())
 }

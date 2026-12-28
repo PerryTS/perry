@@ -92,8 +92,15 @@ js_querystring_unescape_buffer	NR_GCPTR	crates/perry-stdlib/src/querystring.rs	*
 js_readline_create_interface	NR_HANDLE_ID	crates/perry-stdlib/src/readline/mod.rs	i64
 js_readline_get_cursor_pos	NR_GCPTR	crates/perry-stdlib/src/readline/mod.rs	i64
 js_readline_iterator	NR_GCPTR	crates/perry-stdlib/src/readline/mod.rs	i64
-js_readline_pause	NR_HANDLE_ID	crates/perry-stdlib/src/readline/mod.rs	i64
-js_readline_resume	NR_HANDLE_ID	crates/perry-stdlib/src/readline/mod.rs	i64
+js_readline_off	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
+js_readline_on	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
+js_readline_once	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
+js_readline_pause	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
+js_readline_prepend	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
+js_readline_prepend_once	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
+js_readline_remove_all_listeners	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
+js_readline_resume	NR_HANDLE_ID	crates/perry-stdlib/src/readline/events.rs	i64
+js_readline_set_max_listeners	NR_HANDLE_ID	crates/perry-stdlib/src/readline/emitter.rs	i64
 js_sharp_auto_orient	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
 js_sharp_avif	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle
 js_sharp_blur	NR_HANDLE_ID	crates/perry-ext-sharp/src/lib.rs	Handle

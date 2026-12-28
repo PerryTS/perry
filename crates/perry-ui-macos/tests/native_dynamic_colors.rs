@@ -3,7 +3,7 @@
 fn main() {
     use block2::RcBlock;
     use objc2::rc::Retained;
-    use objc2::{msg_send, ClassType};
+    use objc2::{ClassType, msg_send};
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSApplication, NSButton, NSColor, NSColorSpace,
         NSTextField, NSView,

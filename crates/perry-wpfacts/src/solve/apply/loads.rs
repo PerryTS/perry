@@ -94,18 +94,23 @@ impl Model {
                 // The token loop (⊤ first) runs before the primitive load, so a ⊤
                 // receiver's read keeps the receiver's own root cause instead of being
                 // booked to the String/Number/Boolean.prototype chain it also reads.
+                // Rule R-SHARED-RELAY: receivers of one set share the own
+                // fields of a key (`load_relay_edge`).
+                let relay = self.load_relay_begin(n, dst, toks);
                 for &t in toks {
                     // BOUND1 R-WORK: one receiver's load charges its own
                     // steps (field and chain nodes, edges, visits) past the
                     // replay's one per token, so the bound is checked per
                     // receiver (WBOUND).
                     if self.past_work_bound() {
+                        self.load_relay_end(relay);
                         self.exports_load = saved;
                         return;
                     }
                     self.prov_tok(pv, t);
                     self.load_from(t, t, key, dst);
                 }
+                self.load_relay_end(relay);
                 self.exports_load = saved;
                 if prim != 0 {
                     self.with_b(|m| builtins::prim_load(m, prim, key, dst));
@@ -150,6 +155,11 @@ impl Model {
                         self.len_event_through(t, at, false, n);
                     }
                     self.arr_len_index(t, Iv { lo, hi, nz: false });
+                }
+            }
+            Cons::RestLen { lo, hi } => {
+                for &t in toks {
+                    self.rest_len_join(t, Iv::int(lo, hi));
                 }
             }
             Cons::LenPermuted { t } => self.arr_len_permuted_check(n, t),
@@ -239,7 +249,7 @@ impl Model {
             } => {
                 self.store_at = Some(n);
                 self.store_region = Some(region);
-                // Rule R-SHARED-RELAY: one application per (set, key, site,
+                // Rule R-SHARED-RELAY: one application per (object, key, site,
                 // region), each further one an edge (`store_relayed`).
                 if !self.store_relayed(n, key, src, site, region, toks, pv) {
                     for &t in toks {

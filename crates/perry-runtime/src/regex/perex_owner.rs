@@ -949,11 +949,11 @@ mod program_cell_tests {
     #[test]
     fn a_recorded_witness_does_not_carry_its_source_padding() {
         use perex::{
-            binding::BoundProgram,
-            compiler::{compile, Node, Range},
-            executor::{find, Frame, Scratch, Undo},
-            input::Input,
             Budget,
+            binding::BoundProgram,
+            compiler::{Node, Range, compile},
+            executor::{Frame, Scratch, Undo, find},
+            input::Input,
         };
         perex::install_unicode_properties();
         let mut words = [0; 256];
@@ -997,19 +997,21 @@ mod program_cell_tests {
             rebound
                 .with_view(|p| {
                     let mut captures = [None];
-                    assert!(find(
-                        p,
-                        Input::utf8("αβ"),
-                        0,
-                        Scratch {
-                            registers: &mut [0; 16],
-                            frames: &mut [Frame::default(); 32],
-                            undo: &mut [Undo::default(); 128],
-                        },
-                        &mut captures,
-                        &mut Budget::new(100_000)
-                    )
-                    .unwrap());
+                    assert!(
+                        find(
+                            p,
+                            Input::utf8("αβ"),
+                            0,
+                            Scratch {
+                                registers: &mut [0; 16],
+                                frames: &mut [Frame::default(); 32],
+                                undo: &mut [Undo::default(); 128],
+                            },
+                            &mut captures,
+                            &mut Budget::new(100_000)
+                        )
+                        .unwrap()
+                    );
                     assert_eq!(captures[0], perex::span::Span::new(0, 2));
                 })
                 .unwrap();

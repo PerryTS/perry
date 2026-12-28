@@ -59,7 +59,7 @@ fn a_static_edge_takes_its_target_record() {
         ("right", &target("Right", "\"right\"")),
         ("main", REQUIRER),
     ]);
-    let pf = run(&h, false);
+    let pf = run(&h);
     let sites = x_sites(&pf, "main.ts");
     assert_eq!(sites.len(), 1, "{}", pf.dump_text());
     assert_eq!(sites[0].verdict, Verdict::T0Mono, "{}", pf.dump_text());
@@ -69,17 +69,6 @@ fn a_static_edge_takes_its_target_record() {
         sites[0].receivers,
         pf.dump_text()
     );
-    // Per unit is never stronger than whole program.
-    let pu = run(&h, true);
-    for s in x_sites(&pu, "main.ts") {
-        if s.verdict == Verdict::T0Mono {
-            assert!(
-                s.receivers.iter().all(|r| r.ends_with(":Left")),
-                "{}",
-                pu.dump_text()
-            );
-        }
-    }
 }
 
 #[test]
@@ -99,7 +88,7 @@ fn a_computed_require_keeps_the_registry() {
         console.log(any.x);
     "#;
     let h = hirs(&[("left", &left), ("right", &right), ("main", main)]);
-    let pf = run(&h, false);
+    let pf = run(&h);
     let sites = x_sites(&pf, "main.ts");
     assert_eq!(sites.len(), 1, "{}", pf.dump_text());
     assert_ne!(sites[0].verdict, Verdict::T0Mono, "{}", pf.dump_text());
@@ -121,7 +110,7 @@ fn a_required_module_body_throw_reaches_the_catch() {
         try { load(); } catch (e) { console.log((e as any).z); }
     "#;
     let h = hirs(&[("boom", boom), ("main", requirer)]);
-    let pf = run(&h, false);
+    let pf = run(&h);
     let s = pf.sites.iter().find(|s| s.key == "z").expect("the z site");
     assert!(
         s.top || s.receivers.iter().any(|r| r.ends_with(":Boom")),
@@ -140,7 +129,7 @@ fn a_required_module_body_throw_reaches_the_catch() {
     for imp in &mut h[1].1.imports {
         imp.is_deferred_require = true;
     }
-    let pf = run(&h, false);
+    let pf = run(&h);
     let s = pf.sites.iter().find(|s| s.key == "z").expect("the z site");
     assert!(
         s.top || s.receivers.iter().any(|r| r.ends_with(":Boom")),
@@ -179,6 +168,33 @@ fn a_computed_require_is_any_builtin_module() {
     );
 }
 
+/// A specifier the solve knows the start of names only the builtin modules
+/// it may spell, by either accepted spelling: `"async_" + x` and
+/// `"node:async" + x` may be `async_hooks`, a path is none.
+#[test]
+fn a_require_of_a_known_start_is_the_builtin_modules_it_may_spell() {
+    for spec in [
+        "\"async_\" + process.argv[2]",
+        "\"node:async\" + process.argv[2]",
+    ] {
+        let hook = create_require_member(spec, "createHook");
+        assert!(
+            hook.iter().any(|t| t.contains("createHook")),
+            "{spec}: {hook:?}"
+        );
+    }
+    for spec in [
+        "\"/app/\" + process.argv[2]",
+        "\"node:f\" + process.argv[2]",
+    ] {
+        let hook = create_require_member(spec, "createHook");
+        assert!(
+            !hook.iter().any(|t| t.contains("createHook")),
+            "{spec}: {hook:?}"
+        );
+    }
+}
+
 /// A literal builtin specifier names its own module object only.
 #[test]
 fn a_literal_builtin_require_is_its_module() {
@@ -188,10 +204,7 @@ fn a_literal_builtin_require_is_its_module() {
     assert!(!fs.iter().any(|t| t.contains("createHook")), "{fs:?}");
 }
 
-fn run(h: &[(String, Module)], unit: bool) -> ProgramFacts {
+fn run(h: &[(String, Module)]) -> ProgramFacts {
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    match unit {
-        true => crate::compute(&list, &FactsConfig::default()),
-        false => crate::compute(&list, &FactsConfig::default()),
-    }
+    crate::compute(&list, &FactsConfig::default())
 }

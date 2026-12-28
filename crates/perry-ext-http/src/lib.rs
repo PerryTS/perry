@@ -106,10 +106,10 @@ use root_scanner::scan_http_roots;
 
 use bytes::Bytes;
 use perry_ffi::{
-    alloc_string, gc_register_mutable_root_scanner_named, get_handle, get_handle_mut,
+    ArrayHeader, Handle, JsClosure, JsString, JsValue, ObjectHeader, RawClosureHeader,
+    StringHeader, alloc_string, gc_register_mutable_root_scanner_named, get_handle, get_handle_mut,
     iter_handles_of_mut, json_stringify, notify_main_thread, register_agent_event_pump,
-    register_handle, with_handle_mut, ArrayHeader, Handle, JsClosure, JsString, JsValue,
-    ObjectHeader, RawClosureHeader, StringHeader,
+    register_handle, with_handle_mut,
 };
 use std::collections::HashMap;
 use std::sync::{Mutex, Once};
@@ -359,30 +359,6 @@ pub(crate) fn push_event(ev: PendingHttpEvent) {
     notify_main_thread();
 }
 
-fn map_to_js_object(map: &HashMap<String, String>) -> f64 {
-    let mut out = f64::from_bits(TAG_UNDEFINED);
-    let keys: Vec<&str> = map.keys().map(|s| s.as_str()).collect();
-    let (packed, shape_id) = perry_ffi::build_object_shape(&keys);
-    let count = keys.len() as u32;
-    let obj: *mut ObjectHeader = unsafe {
-        perry_ffi::js_object_alloc_with_shape(shape_id, count, packed.as_ptr(), packed.len() as u32)
-    };
-    if !obj.is_null() {
-        for (i, key) in keys.iter().enumerate() {
-            if let Some(val) = map.get(*key) {
-                let s = alloc_string(val);
-                let v = JsValue::from_string_ptr(s.as_raw());
-                unsafe {
-                    perry_ffi::js_object_set_field(obj, i as u32, v);
-                }
-            }
-        }
-        let v = JsValue::from_object_ptr(obj as *mut u8);
-        out = f64::from_bits(v.bits());
-    }
-    out
-}
-
 // ------------------------------------------------------------------
 // Handle types
 // ------------------------------------------------------------------
@@ -505,7 +481,8 @@ pub struct IncomingMessageHandle {
     /// fields keep-first, everything else joined with `, `) is built
     /// lazily in [`build_response_headers_object`] (#5079).
     pub headers: Vec<(String, String)>,
-    pub trailers: HashMap<String, String>,
+    /// With the names as they came.
+    pub trailers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub listeners: HashMap<String, Vec<i64>>,
     pub encoding: Option<String>,
@@ -551,11 +528,13 @@ unsafe fn extract_string_value(val_f64: f64) -> Option<String> {
     unsafe {
         let bits = val_f64.to_bits();
         let upper = bits >> 48;
-        if upper == 0x7FF9 {
+        if JsValue::from_bits(bits).is_short_string() {
             // Inline SSO string (#11519).
             return JsValue::from_bits(bits).to_owned_string();
         }
-        let ptr: *const StringHeader = if upper == 0x7FFF || upper == 0x7FFD {
+        let ptr: *const StringHeader = if JsValue::from_bits(bits).is_string() {
+            JsValue::from_bits(bits).as_string_ptr()
+        } else if upper == 0x7FFD {
             (bits & PTR_MASK) as *const StringHeader
         } else if upper == 0 && bits >= 0x10000 {
             bits as *const StringHeader
@@ -634,8 +613,7 @@ unsafe fn options_of(arg: f64) -> serde_json::Value {
 }
 
 fn is_string_value(val: f64) -> bool {
-    let upper = val.to_bits() >> 48;
-    upper == 0x7FFF || upper == 0x7FF9 // STRING_TAG or SHORT_STRING_TAG
+    JsValue::from_bits(val.to_bits()).is_any_string()
 }
 
 /// Parse a NaN-boxed JS object via `json_stringify` → `serde_json::Value`.
@@ -891,8 +869,7 @@ pub(crate) fn note_tls_metadata(request: Handle, socket: &perry_ffi::TransientRo
             .as_ref()
             .and_then(url::Url::port_or_known_default)
             .unwrap_or(443);
-        let (session_id, reused) =
-            agent::tls_session_for_request(agent_handle, &agent_key, server_port);
+        let reused = agent::tls_session_for_request(agent_handle, &agent_key, server_port);
         let servername = tls.servername.as_ref().or(fallback_servername.as_ref());
         let (servername_ptr, servername_len) = servername
             .map(|value| (value.as_ptr(), value.len()))
@@ -908,7 +885,6 @@ pub(crate) fn note_tls_metadata(request: Handle, socket: &perry_ffi::TransientRo
             servername_len,
             peer_certificate_cn_ptr,
             peer_certificate_cn_len,
-            session_id,
         );
         if !reused {
             agent::emit_client_keylog(request, socket);
@@ -1067,16 +1043,6 @@ unsafe fn request_common(arg: f64, callback: i64, module: &'static str, get: boo
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_request(opts_f64: f64, callback_i64: i64) -> Handle {
     unsafe { request_common(opts_f64, callback_i64, "http", false) }
-}
-
-/// `new http.ClientRequest(options)` (#4904): exactly `http.request` without a
-/// response callback. Node coerces a falsy `options.method` /
-/// `options.path` to the `GET` / `/` defaults — `method_from_options`
-/// handles the method side (#4970) and the empty path already reads back
-/// as `/` through the surface.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_http_client_request_standalone_new(opts_f64: f64) -> Handle {
-    unsafe { request_common(opts_f64, 0, "http", false) }
 }
 
 #[unsafe(no_mangle)]

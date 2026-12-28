@@ -6,7 +6,7 @@
 //! object under every name that reaches it.
 
 use super::*;
-use crate::object::{owned_state_bag, ObjectHeader};
+use crate::object::{ObjectHeader, owned_state_bag};
 
 /// The current bytes of a host memory, or `None` when the host cannot report
 /// them.

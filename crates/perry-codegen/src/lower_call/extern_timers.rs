@@ -48,7 +48,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, nanbox_pointer_inline, FnCtx};
+use crate::expr::{FnCtx, lower_expr, nanbox_pointer_inline};
 use crate::nanbox::double_literal;
 use crate::rooting::with_operands_rooted;
 use crate::types::{DOUBLE, I32, I64, PTR};

@@ -8,10 +8,18 @@ use std::fmt::Write;
 const MEMORY: &str = include_str!("debug.ll");
 
 /// The texts `MEMORY` names; `%s` and the like as in C.
-const TEXTS: [(&str, &str); 13] = [
+const TEXTS: [(&str, &str); 18] = [
     ("says_at", "    at %s\n"),
     ("says_made", "    allocated at %s\n"),
     ("says_freed_at", "    freed at %s\n"),
+    ("says_started", "    started at %s\n"),
+    ("says_joined_at", "    joined at %s\n"),
+    ("says_join_null", "Error: `null` is joined as a thread\n"),
+    ("says_joined", "Error: this thread is joined twice\n"),
+    (
+        "says_no_thread",
+        "Error: only what `thread` returned can be joined\n",
+    ),
     ("says_null", "Error: `null` is used as an object\n"),
     (
         "says_freed",
@@ -42,6 +50,10 @@ const TEXTS: [(&str, &str); 13] = [
 /// Bytes, how many times and where.
 const LEAK: &str = "Leak: %llu bytes were never freed (allocations: %llu)\n    allocated at %s\n";
 
+/// How many threads and where.
+const THREADS: &str =
+    "Leak: threads were started and never joined (threads: %llu)\n    started at %s\n";
+
 fn text(out: &mut String, name: &str, text: &str) {
     let mut bytes = String::new();
     for byte in text.bytes() {
@@ -63,6 +75,7 @@ pub(super) fn emit(sites: &[String], out: &mut String) {
         text(out, name, words);
     }
     text(out, "says_leak", LEAK);
+    text(out, "says_threads", THREADS);
     for (index, name) in type_names().iter().enumerate() {
         text(out, &format!("type_{index}"), name);
     }
@@ -73,7 +86,10 @@ pub(super) fn emit(sites: &[String], out: &mut String) {
         let _ = write!(names, ", ptr @perry.site_{}", index + 1);
     }
     let count = sites.len() + 1;
-    let _ = writeln!(out, "@perry.sites = internal constant [{count} x ptr] [{names}]");
+    let _ = writeln!(
+        out,
+        "@perry.sites = internal constant [{count} x ptr] [{names}]"
+    );
     let _ = writeln!(out, "@perry.site_count = internal constant i32 {count}");
     out.push_str(MEMORY);
 }
@@ -105,7 +121,12 @@ pub(super) fn function(callee: Callee) -> Option<&'static str> {
         Callee::ArenaAllocate => "call ptr @perry.debug_arena_allocate",
         Callee::CheckMemory => "call ptr @perry.debug_check",
         Callee::Free | Callee::FreeArena => "call void @perry.debug_free",
-        Callee::Function(_) | Callee::Move => return None,
+        Callee::Function(_)
+        | Callee::External(_)
+        | Callee::Move
+        | Callee::Crc32c
+        | Callee::StartThread(_)
+        | Callee::JoinThread => return None,
     })
 }
 
@@ -116,13 +137,17 @@ impl Emitter<'_> {
         let line = match &report.problem {
             Problem::Index(index, length) => {
                 let (index, length) = (self.value(index), self.value(length));
-                format!("call void @perry.stop_for_index(double {index}, double {length}, i32 {site})")
+                format!(
+                    "call void @perry.stop_for_index(double {index}, double {length}, i32 {site})"
+                )
             }
             Problem::Fits(value, ty) => {
                 let value = self.value(value);
                 let name = TYPES.iter().position(|other| other == ty);
                 let name = name.expect("a number type");
-                format!("call void @perry.stop_for_value(double {value}, ptr @perry.type_{name}, i32 {site})")
+                format!(
+                    "call void @perry.stop_for_value(double {value}, ptr @perry.type_{name}, i32 {site})"
+                )
             }
             Problem::DivisionByZero => {
                 format!("call void @perry.stop_for(ptr @perry.says_zero, i32 {site}, i32 0, i32 0)")

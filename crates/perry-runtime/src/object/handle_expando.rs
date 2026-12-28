@@ -4,8 +4,12 @@
 //! owner scanner traces that bag edge, and releasing its record drops it.
 
 use super::descriptor_state::{
-    get_handle_accessor_descriptor, get_handle_property_attrs, PropertyAttrs,
+    PropertyAttrs, get_handle_accessor_descriptor, get_handle_property_attrs,
 };
+/// The error of a closed socket in the bag of its handle, which no reflection
+/// names. The bag traces it, so it goes with the socket, cycles included.
+pub const CLOSE_ERROR_KEY: &str = "#<perry:close-error>";
+
 /// Store an arbitrary own property `name = value` on the handle `handle`.
 /// Mirrors `closure_set_dynamic_prop`. The native owner traces its bag; a write barrier publishes it for
 /// incremental and young marking.
@@ -152,9 +156,11 @@ pub(crate) fn handle_expando_has(handle: i64, name: &str) -> bool {
 /// filtered out — that is the `Object.keys` / `for-in` / spread surface;
 /// `Object.getOwnPropertyNames` passes `false`.
 pub(crate) fn handle_expando_own_keys(handle: i64, enumerable_only: bool) -> Vec<String> {
-    unsafe {
+    let mut names = unsafe {
         super::descriptor_state::holder_key_names(handle_property_bag(handle), enumerable_only)
-    }
+    };
+    names.retain(|name| name != CLOSE_ERROR_KEY);
+    names
 }
 
 /// Remove the own expando `(handle, name)` and its descriptor state. Returns
@@ -241,6 +247,18 @@ mod tests {
     }
 
     #[test]
+    fn the_error_of_a_closed_socket_is_no_property_of_it() {
+        let native = TestNativeOwner::new();
+        let h = native.handle();
+        handle_expando_set(h, CLOSE_ERROR_KEY, 1.0);
+        handle_expando_set(h, "a", 2.0);
+        assert_eq!(handle_expando_get(h, CLOSE_ERROR_KEY), Some(1.0));
+        assert_eq!(handle_expando_own_keys(h, false), vec!["a"]);
+        assert_eq!(handle_expando_own_keys(h, true), vec!["a"]);
+        handle_expando_clear(h);
+    }
+
+    #[test]
     fn clear_drops_all_props() {
         // #6710: a recycled handle id must not carry the prior owner's props.
         let native = TestNativeOwner::new();
@@ -266,7 +284,7 @@ mod tests {
         // have it cleared on recycle — exercises the HANDLE_HAS_DESCRIPTORS-gated
         // path in `clear_object_descriptors`.
         use super::super::descriptor_state::{
-            get_property_attrs, set_property_attrs, PropertyAttrs,
+            PropertyAttrs, get_property_attrs, set_property_attrs,
         };
         let native = TestNativeOwner::new();
         let h = native.handle();
@@ -358,11 +376,13 @@ mod tests {
         assert!(handle_expando_attrs(h, "eventEmitter").enumerable());
         assert!(handle_expando_own_keys(h, true).is_empty());
         let original = *words;
-        assert!(crate::exception::js_call_catching(|| {
-            handle_expando_set(h, "eventEmitter", 42.0);
-            0.0
-        })
-        .is_err());
+        assert!(
+            crate::exception::js_call_catching(|| {
+                handle_expando_set(h, "eventEmitter", 42.0);
+                0.0
+            })
+            .is_err()
+        );
         assert_eq!(handle_expando_get(h, "eventEmitter"), None);
         handle_expando_clear(h);
         assert!(

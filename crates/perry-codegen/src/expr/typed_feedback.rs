@@ -1,4 +1,4 @@
-use crate::types::{DOUBLE, I32, I64, PTR};
+use crate::types::{I32, I64, PTR};
 
 use super::FnCtx;
 
@@ -66,12 +66,6 @@ impl TypedFeedbackContract {
         Self::new("method_direct_call_guard", "js_native_call_method")
     }
 
-    // #854: near-future typed-feedback contract seam, not yet emitted.
-    #[allow(dead_code)]
-    pub(crate) const fn method_apply_call() -> Self {
-        Self::new("method_call_guard", "js_native_call_method_apply")
-    }
-
     pub(crate) const fn closure_direct_call() -> Self {
         Self::new("closure_direct_call_guard", "js_closure_callN")
     }
@@ -124,15 +118,6 @@ impl TypedFeedbackContract {
         )
     }
 
-    // #854: near-future typed-feedback contract seam, not yet emitted.
-    #[allow(dead_code)]
-    pub(crate) const fn bounded_array_set_index() -> Self {
-        Self::new(
-            "plain_array_index_set_guard",
-            "js_typed_feedback_array_index_set_fallback_boxed",
-        )
-    }
-
     pub(crate) const fn numeric_array_set_index() -> Self {
         Self::new("numeric_array_index_set_guard", "js_array_set_f64_extend")
     }
@@ -158,15 +143,6 @@ impl TypedFeedbackContract {
         Self::new(
             "polymorphic_index_set_guard",
             "js_object_set_index_polymorphic",
-        )
-    }
-
-    // #854: near-future typed-feedback contract seam, not yet emitted.
-    #[allow(dead_code)]
-    pub(crate) const fn unboxed_numeric_field_write() -> Self {
-        Self::new(
-            "unboxed_numeric_field_write_guard",
-            "js_object_set_field_by_name",
         )
     }
 
@@ -374,27 +350,6 @@ pub(crate) fn emit_typed_feedback_register_site(
         ],
     );
     ctx.strings.callable_site_operand(local_site_id, site_id)
-}
-
-// #854: near-future typed-feedback helper-return observation emitter; the call
-// sites that invoke it are not wired into the codegen hot path yet.
-#[allow(dead_code)]
-pub(crate) fn emit_typed_feedback_observe_helper_return(
-    ctx: &mut FnCtx<'_>,
-    operation: &str,
-    value: &str,
-) -> String {
-    let site_id = emit_typed_feedback_register_site(
-        ctx,
-        TypedFeedbackKind::HelperReturn,
-        operation,
-        TypedFeedbackContract::helper_return(),
-    );
-    ctx.block().call(
-        DOUBLE,
-        "js_typed_feedback_observe_helper_return",
-        &[(I64, &site_id), (DOUBLE, value)],
-    )
 }
 
 pub(crate) fn native_region_slug(raw: &str) -> String {

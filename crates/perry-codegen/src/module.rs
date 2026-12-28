@@ -2226,18 +2226,20 @@ fn finish_texts(
             std::thread::Builder::new()
                 .name(format!("perry-text-finish-{worker}"))
                 .stack_size(64 * 1024 * 1024)
-                .spawn_scoped(scope, move || loop {
-                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    if i >= total {
-                        break;
+                .spawn_scoped(scope, move || {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if i >= total {
+                            break;
+                        }
+                        let (text, finish) = queue[i]
+                            .lock()
+                            .expect("text finish queue poisoned")
+                            .take()
+                            .expect("each text is finished once");
+                        let finished = finish.apply(text, gc_leaf_callees);
+                        *done[i].lock().expect("text finish results poisoned") = Some(finished);
                     }
-                    let (text, finish) = queue[i]
-                        .lock()
-                        .expect("text finish queue poisoned")
-                        .take()
-                        .expect("each text is finished once");
-                    let finished = finish.apply(text, gc_leaf_callees);
-                    *done[i].lock().expect("text finish results poisoned") = Some(finished);
                 })
                 .expect("spawn text finish worker");
         }
@@ -2362,3 +2364,4 @@ fn llvm_metadata_string(text: &str) -> String {
 }
 
 mod callable;
+pub(crate) use callable::{CallableModuleInput, CallableModuleOutput};

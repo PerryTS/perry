@@ -2,8 +2,8 @@
 //! any later event names it: creation (0) precedes rejection (1), handler
 //! added (2) and internally handled (4) for the same promise, whichever
 //! allocation arm made it.
-use super::host_rejections::{perry_install_promise_tracker_v1, HostPromiseTrackerV1};
 use super::Promise;
+use super::host_rejections::{HostPromiseTrackerV1, perry_install_promise_tracker_v1};
 use std::cell::RefCell;
 
 crate::perry_thread_local! {

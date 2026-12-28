@@ -19,15 +19,12 @@
 //! the consuming test must catch. The dump (`PERRY_FACTS_DUMP`) prints one
 //! `# booleans` line per local and per field the fact holds for.
 
-use crate::model::{prim, Model, NodeId};
 use crate::r#gen::Gen;
+use crate::model::{Model, NodeId, prim};
 
 /// `PERRY_FACTS_BOOLEANS=0` turns the fact off.
 pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_BOOLEANS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_BOOLEANS")
 }
 
 /// The switch and the negative control (module docs).

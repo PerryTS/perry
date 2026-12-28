@@ -66,11 +66,7 @@ type RawLibHandle = windows_sys::Win32::Foundation::HMODULE;
 unsafe fn open_library(path: &str) -> Option<RawLibHandle> {
     let c_path = CString::new(path).ok()?;
     let h = libc::dlopen(c_path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
-    if h.is_null() {
-        None
-    } else {
-        Some(h)
-    }
+    if h.is_null() { None } else { Some(h) }
 }
 
 #[cfg(windows)]
@@ -79,22 +75,14 @@ unsafe fn open_library(path: &str) -> Option<RawLibHandle> {
     // LoadLibraryW takes a NUL-terminated UTF-16 path. Encode once, free on return.
     let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
     let h = LoadLibraryW(wide.as_ptr());
-    if h.is_null() {
-        None
-    } else {
-        Some(h)
-    }
+    if h.is_null() { None } else { Some(h) }
 }
 
 #[cfg(unix)]
 unsafe fn lookup_symbol(handle: RawLibHandle, name: &str) -> Option<*mut libc::c_void> {
     let c_name = CString::new(name).ok()?;
     let p = libc::dlsym(handle, c_name.as_ptr());
-    if p.is_null() {
-        None
-    } else {
-        Some(p)
-    }
+    if p.is_null() { None } else { Some(p) }
 }
 
 #[cfg(windows)]

@@ -33,8 +33,8 @@ use masked_window::{body_this_reads_are_raw_f64, masked_window_expression_proof}
 use masked_window_tier::{emit_masked_window_ta_probes, lower_masked_window_ta_tier};
 pub(in crate::stmt) use matcher::PackedF64RangeArrayAccess;
 use matcher::{
-    match_packed_f64_range_loop, range_loop_reject, PackedF64RangeLoop, PackedF64RangeLoopBound,
-    PACKED_F64_RANGE_LOOP_MAX_OFFSET,
+    PACKED_F64_RANGE_LOOP_MAX_OFFSET, PackedF64RangeLoop, PackedF64RangeLoopBound,
+    match_packed_f64_range_loop, range_loop_reject,
 };
 pub(in crate::stmt) use pure_expr::packed_f64_range_loop_pure_expr_collect;
 

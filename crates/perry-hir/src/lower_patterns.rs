@@ -5,11 +5,11 @@
 
 use crate::ir::*;
 use crate::lower::{
-    lower_expr, private_storage_property, wrap_private_guard, LoweringContext, PRIV_OP_READ,
+    LoweringContext, PRIV_OP_READ, lower_expr, private_storage_property, wrap_private_guard,
 };
 use crate::lower_types::*;
 use crate::types::{LocalId, Type};
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_common::Spanned;
 use swc_ecma_ast as ast;
 
@@ -418,7 +418,7 @@ pub(crate) fn get_pat_type(pat: &ast::Pat, ctx: &LoweringContext) -> Type {
 ///   let b = param.b;
 /// Delegates to the recursive `lower_pattern_binding` helper so that nested
 /// patterns, defaults, rest, and computed keys all work consistently.
-pub(crate) fn generate_param_destructuring_stmts(
+fn generate_param_destructuring_stmts(
     ctx: &mut LoweringContext,
     pat: &ast::Pat,
     param_id: LocalId,
@@ -459,6 +459,69 @@ pub(crate) fn generate_param_destructuring_stmts(
         }
         _ => Ok(Vec::new()),
     }
+}
+
+pub(crate) struct DestructuredParams {
+    /// The names an earlier default reads: boxes to allocate first.
+    pub(crate) forward: Vec<LocalId>,
+    /// The bindings a parameter makes, by the parameter's id: those of its
+    /// pattern, or the plain parameter itself when it is in `forward`.
+    pub(crate) bindings: Vec<(LocalId, Vec<Stmt>)>,
+}
+
+/// Lower the default and the pattern of each parameter, in parameter order: a
+/// default reads the names of the patterns before it (10.2.11, one
+/// IteratorBindingInitialization over all parameters). `pats` are the patterns
+/// of `params`, which may end in a synthesized parameter without one. Call it
+/// with every parameter in scope and before the body is lowered, and put the
+/// result in front of the body with `prepend_param_prologue`.
+pub(crate) fn lower_param_bindings<'a>(
+    ctx: &mut LoweringContext,
+    params: &mut [Param],
+    pats: impl IntoIterator<Item = &'a ast::Pat>,
+) -> Result<DestructuredParams> {
+    let pats: Vec<&ast::Pat> = pats.into_iter().collect();
+    let forward = crate::lower_decl::pre_register_forward_params(ctx, &pats);
+    // A store by a default can run before the name is bound.
+    ctx.switch_case_tdz_ids.extend(&forward);
+    let mut bindings = Vec::new();
+    let mut closure_reads = std::collections::HashSet::new();
+    for pat in &pats {
+        crate::lower_decl::cic_pat(pat, &mut closure_reads);
+    }
+    for (param, pat) in params.iter_mut().zip(pats) {
+        param.optional = matches!(pat, ast::Pat::Ident(ident) if ident.optional);
+        param.default = get_param_default(ctx, pat)?;
+        if forward.contains(&param.id) {
+            // The argument arrives in a local of its own, and the binding
+            // leaves its dead zone when it receives the value.
+            let argument = ctx.fresh_local();
+            let binding = Stmt::Let {
+                lexical: true,
+                byte_offset: param.byte_offset,
+                id: std::mem::replace(&mut param.id, argument),
+                name: param.name.clone(),
+                ty: param.ty.clone(),
+                mutable: true,
+                init: Some(Expr::LocalGet(argument)),
+            };
+            bindings.push((argument, vec![binding]));
+            continue;
+        }
+        let stmts = generate_param_destructuring_stmts(ctx, pat, param.id)?;
+        if !stmts.is_empty() {
+            bindings.push((param.id, stmts));
+        }
+    }
+    for id in &forward {
+        ctx.switch_case_tdz_ids.remove(id);
+    }
+    let read = closure_reads
+        .iter()
+        .filter_map(|name| ctx.lookup_local(name));
+    let read: Vec<LocalId> = read.collect();
+    ctx.closure_read_params.extend(read);
+    Ok(DestructuredParams { forward, bindings })
 }
 
 /// Check if a pattern is a destructuring pattern (array or object)
@@ -1443,7 +1506,7 @@ pub(crate) fn is_rest_param(pat: &ast::Pat) -> bool {
 
 /// Extract default value from a parameter pattern (if any)
 /// For optional parameters (x?: Type), we provide Expr::Undefined as the default
-pub(crate) fn get_param_default(ctx: &mut LoweringContext, pat: &ast::Pat) -> Result<Option<Expr>> {
+fn get_param_default(ctx: &mut LoweringContext, pat: &ast::Pat) -> Result<Option<Expr>> {
     match pat {
         ast::Pat::Ident(ident) => {
             // Check if this is an optional parameter (x?: Type)

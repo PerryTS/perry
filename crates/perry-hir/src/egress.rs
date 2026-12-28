@@ -390,11 +390,7 @@ fn host_of_url(url: &str) -> Option<&str> {
         .map(|(_, h)| h)
         .unwrap_or(host_with_port);
     let host = host.split(':').next().unwrap_or(host);
-    if host.is_empty() {
-        None
-    } else {
-        Some(host)
-    }
+    if host.is_empty() { None } else { Some(host) }
 }
 
 #[cfg(test)]

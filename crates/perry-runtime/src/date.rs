@@ -128,8 +128,7 @@ pub extern "C" fn js_date_new_from_timestamp(timestamp: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_date_new_from_value(value: f64) -> f64 {
     let bits = value.to_bits();
-    let tag = (bits >> 48) & 0xFFFF;
-    let result = if tag == 0x7FFF || tag == 0x7FF9 {
+    let result = if crate::value::is_string_bits(bits) {
         // NaN-boxed string, heap or inline SSO (#11519) — parse its bytes.
         crate::string::with_string_value_bytes(value, |bytes| match std::str::from_utf8(bytes) {
             Ok(s) => parse_date_string(s),
@@ -140,6 +139,12 @@ pub extern "C" fn js_date_new_from_value(value: f64) -> f64 {
         // `new Date(anotherDate)` copies the source's time value (and would
         // otherwise read the pointer bits as a bogus timestamp).
         date_cell_timestamp(value)
+    } else if let Some(primitive) =
+        unsafe { crate::value::to_string_array::array_to_primitive(value, 0, false) }
+    {
+        // ToPrimitive comes first (21.4.2.1 step 4.b): an array whose text
+        // is a date is parsed, as its string is.
+        return js_date_new_from_value(primitive);
     } else {
         // Any other value → ToNumber timestamp. Booleans/null coerce
         // numerically, objects run a single valueOf, and Symbol/BigInt throw
@@ -197,11 +202,7 @@ pub(crate) fn time_clip(t: f64) -> f64 {
     }
     let i = t.trunc();
     // Normalize -0 to +0 (TimeClip step 3: `ToInteger(time) + (+0)`).
-    if i == 0.0 {
-        0.0
-    } else {
-        i
-    }
+    if i == 0.0 { 0.0 } else { i }
 }
 
 /// Apply the ECMA-262 `0..=99 => 1900 + y` rebasing for an integral year
@@ -522,7 +523,7 @@ fn jsvalue_to_number(v: f64) -> f64 {
     let bits = v.to_bits();
     let tag = (bits >> 48) & 0xFFFF;
     match tag {
-        0x7FFF | 0x7FF9 => {
+        _ if crate::value::is_string_bits(bits) => {
             // NaN-boxed string, heap or inline SSO (#11519).
             crate::string::with_string_value_bytes(v, |bytes| match std::str::from_utf8(bytes) {
                 Ok(s) => {
@@ -560,6 +561,11 @@ fn jsvalue_to_number(v: f64) -> f64 {
             }
             if is_date_value(v) {
                 return date_cell_timestamp(v);
+            }
+            if let Some(primitive) =
+                unsafe { crate::value::to_string_array::array_to_primitive(v, 1, false) }
+            {
+                return jsvalue_to_number(primitive);
             }
             match unsafe { crate::value::ordinary_to_primitive_number_for_add(v) } {
                 crate::value::OrdinaryToPrimitiveOutcome::Primitive(p) => jsvalue_to_number(p),
@@ -1308,7 +1314,7 @@ pub extern "C" fn js_date_to_json(timestamp: f64) -> *mut crate::StringHeader {
 mod tests;
 
 pub use crate::date_layout::{
-    date_cell_timestamp, is_date_cell_addr, is_date_value, is_registered_date_bits, DateCell,
+    DateCell, date_cell_timestamp, is_date_cell_addr, is_date_value, is_registered_date_bits,
 };
 
 #[cfg(feature = "intl-datetime")]

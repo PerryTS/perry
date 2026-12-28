@@ -32,7 +32,7 @@ default = ["full"]
 # (perry-ext-net / -http / -ws / -zlib). Each is installed only for a program
 # that links its wrapper (`common::feature_hooks`), so the one prebuilt archive
 # serves routed and unrouted programs alike.
-full = ["http-server", "http-client", "database", "crypto", "compression", "email", "websocket", "scheduler", "ids", "html-parser", "net", "tls", "bundled-events", "bundled-streams", "streams-brotli", "external-ws-pump", "external-net-pump", "external-zlib-pump", "external-http-server-pump", "external-http-client-pump", "external-net-tls", "external-tls-server"]
+full = ["http-client", "database", "crypto", "compression", "websocket", "net", "tls", "bundled-events", "bundled-streams", "streams-brotli", "external-ws-pump", "external-net-pump", "external-zlib-pump", "external-http-server-pump", "external-http-client-pump", "external-net-tls", "external-tls-server"]
 
 # Minimal core - just what's needed for basic programs
 core = []
@@ -40,19 +40,6 @@ core = []
 # EventEmitter — pure Rust, no extra deps. Default-on through `full`.
 bundled-events = []
 
-
-# HTTP server (the native framework's own server)
-# Note: dashmap is now always-on (used by core handle registry), no longer listed here.
-# Gates the `framework` module only. The npm `fastify` binding was removed
-# (#466); `import 'fastify'` now compiles the real npm package from source.
-#
-# turnloop: this used to be `dep:hyper` + `dep:hyper-util` + an `async-runtime`
-# (tokio) requirement, for a hyper service in `framework/server.rs`. It is
-# `perry-http-server` now — the shared HTTP/1.1 core on turnloop — and the
-# module needs no async runtime at all, so `async-runtime` is gone from this
-# gate too. The framework module is in `full`, so those were edges every
-# default build of perry-stdlib carried.
-http-server = ["dep:perry-http-server", "dep:bytes"]
 
 # Web Fetch compatibility surface. The well-known flip can strip this
 # when the external binding owns the imported surface.
@@ -195,15 +182,13 @@ sqlite-owner-bench = ["database-sqlite"]
 # Implies `async-bridge` (the tokio-free promise pump) because bcrypt/argon2
 # settle through it from turnloop's blocking pool, and the Hash/Hmac stream
 # events drain through it. UUID generation pulls its entropy dependency
-# (`getrandom`) directly; `ids` remains an empty compatibility umbrella. It used
-# to imply `async-runtime` for a
-# `tokio::task::spawn_blocking` that turnloop P4 already replaced.
+# (`getrandom`) directly.
 # `crypto` stays as the umbrella for backwards-compat; `bundled-bcrypt`
 # and `bundled-argon2` (v0.5.537) split out the two password-hashing
 # bindings so the well-known flip (#466 Phase 4 step 2) can route them
 # to perry-ext-bcrypt / perry-ext-argon2 without taking the rest of
 # the crypto surface offline.
-crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:md-5", "dep:ripemd", "dep:perry-hex", "dep:hmac", "dep:aes", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:chacha20", "dep:poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:k256", "dep:rsa", "dep:pkcs1", "dep:pkcs8", "dep:num-bigint", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "dep:zeroize", "async-bridge", "ids", "bundled-bcrypt", "bundled-argon2"]
+crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:md-5", "dep:ripemd", "dep:perry-hex", "dep:hmac", "dep:aes", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:chacha20", "dep:poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:k256", "dep:rsa", "dep:pkcs1", "dep:pkcs8", "dep:num-bigint", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "dep:zeroize", "async-bridge", "bundled-bcrypt", "bundled-argon2"]
 bundled-bcrypt = ["dep:perry-ext-bcrypt", "async-bridge"]
 bundled-argon2 = ["dep:argon2", "async-bridge"]
 
@@ -215,29 +200,11 @@ compression-brotli = ["compression-gzip", "dep:brotli"]
 compression-zstd = ["compression-gzip", "dep:zstd"]
 compression = ["compression-gzip", "compression-brotli", "compression-zstd"]
 
-# Email — the `nodemailer` native binding was removed (bundled copy,
-# `perry-ext-nodemailer` and the turnloop SMTP engine behind both): npm
-# `nodemailer` compiles from source over `net` / `tls`. `email` stays as an
-# empty umbrella, same as `ids`, for backwards compat only.
+# Compatibility names for downstream Cargo builds. The corresponding npm
+# packages compile from source without optional native bindings.
 email = []
-
-# HTML parsing — the `cheerio` native binding was removed (bundled copy and
-# `perry-ext-cheerio`, both over `scraper`): npm `cheerio` compiles from
-# source. `html-parser` stays as an empty umbrella, same as `ids`, for
-# backwards compat only.
 html-parser = []
-
-# Scheduler (cron) — the `cron` native binding was removed (real npm
-# `cron` source now compiles via `perry.compilePackages`). `scheduler`
-# stays as an empty umbrella, same as `ids`, for backwards compat only.
 scheduler = []
-
-
-# `ids` is now an empty umbrella kept only for backwards compat:
-# both members are gone — `bundled-uuid` with the uuid binding
-# (#10701) and `bundled-nanoid` with the nanoid binding (#10693).
-# Real `uuid` / `nanoid` now compile from npm source, so nothing
-# needs to be toggled here; enabling `ids` is a harmless no-op.
 ids = []
 
 # The promise bridge — `common::async_bridge`'s main-thread settle queue and
@@ -302,9 +269,6 @@ rand = "0.10"  # crypto.randomBytes / randomInt
 
 # === OPTIONAL DEPENDENCIES ===
 
-# HTTP Server
-perry-http-server = { workspace = true, optional = true }
-bytes = { workspace = true, optional = true }
 # DashMap is used by the always-on handle registry (`common/handle.rs`),
 # so it must NOT be optional — every minimal-stdlib build needs it.
 dashmap.workspace = true

@@ -1,8 +1,8 @@
 //! When the error of a job reaches the `uncaughtException` listeners, relative
 //! to the jobs queued beside it.
 use super::*;
-use crate::closure::{js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64};
 use crate::closure::{ClosureHeader, JsThis};
+use crate::closure::{js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64};
 
 std::thread_local! {
     static LOG: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };

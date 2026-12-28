@@ -1,9 +1,9 @@
 //! node:http.Server's ordinary receiver. Its transport belongs to net.Server.
 //! HTTP's native state belongs to a private child of the same receiver.
-use super::{constructor, object_handle, HttpServer};
+use super::{HttpServer, constructor, object_handle};
 use perry_ext_net::native_transport as net;
 use perry_ffi::{
-    native_payload as payload, native_stream, JsThis, JsValue, RawClosureHeader, TransientRootScope,
+    JsThis, JsValue, RawClosureHeader, TransientRootScope, native_payload as payload, native_stream,
 };
 
 static VTABLE: native_stream::PayloadVTable = native_stream::payload_vtable::<HttpServer>(None);

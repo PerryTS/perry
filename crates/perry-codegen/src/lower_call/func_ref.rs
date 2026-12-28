@@ -5,7 +5,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{i32_bool_to_nanbox, i32_to_nanbox, lower_expr, FnCtx};
+use crate::expr::{FnCtx, i32_bool_to_nanbox, i32_to_nanbox, lower_expr};
 use crate::nanbox::double_literal;
 use crate::native_value::LoweredValue;
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
@@ -663,6 +663,41 @@ pub(crate) fn guarded_discriminant_branch_proofs(
     (then_proof.is_some() || else_proof.is_some()).then_some((id, then_proof, else_proof))
 }
 
+/// The type of the array element `object[index]`, when there is one and
+/// nothing has stored another value into the array.
+fn guarded_element_type(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+) -> Option<perry_hir::types::Type> {
+    use perry_hir::types::Type;
+    match normalize_guard_type(ctx, &guarded_owner_type(ctx, object)?) {
+        Type::Array(element) => Some(*element),
+        Type::Tuple(elements) if !elements.is_empty() => match index {
+            Expr::Integer(index) => elements.get(usize::try_from(*index).ok()?).cloned(),
+            _ if elements.windows(2).all(|pair| pair[0] == pair[1]) => elements.first().cloned(),
+            _ => None,
+        },
+        Type::Generic { base, type_args } if base == "Array" && type_args.len() == 1 => {
+            type_args.into_iter().next()
+        }
+        _ => None,
+    }
+}
+
+/// The proven type of `expr` where a property or an element of it is read.
+/// An absent element throws there, and a store into a nested object ends the
+/// proof of the whole (`FnCtx::admits_contents_proof`).
+fn guarded_owner_type(ctx: &FnCtx<'_>, expr: &Expr) -> Option<perry_hir::types::Type> {
+    match expr {
+        Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
+            guarded_element_type(ctx, object, index)
+        }
+        _ => guarded_path_type(ctx, expr),
+    }
+}
+
+/// The type every value of `expr` has, proven by its construction.
 pub(crate) fn guarded_path_type(ctx: &FnCtx<'_>, expr: &Expr) -> Option<perry_hir::types::Type> {
     use perry_hir::types::{ObjectType, PropertyInfo, Type};
     match expr {
@@ -670,26 +705,12 @@ pub(crate) fn guarded_path_type(ctx: &FnCtx<'_>, expr: &Expr) -> Option<perry_hi
         Expr::PropertyGet {
             object, property, ..
         } => {
-            let owner = guarded_path_type(ctx, object)?;
+            let owner = guarded_owner_type(ctx, object)?;
             guarded_property_type(ctx, &owner, property, 0)
         }
-        Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
-            let owner = normalize_guard_type(ctx, &guarded_path_type(ctx, object)?);
-            match owner {
-                Type::Array(element) => Some(*element),
-                Type::Tuple(elements) if !elements.is_empty() => match index.as_ref() {
-                    Expr::Integer(index) => elements.get(usize::try_from(*index).ok()?).cloned(),
-                    _ if elements.windows(2).all(|pair| pair[0] == pair[1]) => {
-                        elements.first().cloned()
-                    }
-                    _ => None,
-                },
-                Type::Generic { base, type_args } if base == "Array" && type_args.len() == 1 => {
-                    type_args.into_iter().next()
-                }
-                _ => None,
-            }
-        }
+        // Nothing checks a store into an array, and a read past the end is
+        // `undefined`: the element type of the array proves neither.
+        Expr::IndexGet { .. } | Expr::RegionOut { .. } => None,
         Expr::Array(elements, _) => {
             if elements.is_empty() {
                 return Some(Type::Array(Box::new(Type::Never)));

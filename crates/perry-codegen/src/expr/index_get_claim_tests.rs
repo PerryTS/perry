@@ -5,7 +5,7 @@
 //! must keep the guarded array tier whose receiver checks make that claim safe.
 
 use crate::temp_root_coverage::main_ir_for as ir_for;
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, Param, Stmt};
 
@@ -744,8 +744,10 @@ fn unknown_numeric_read_routes_typed_arrays_through_the_single_exit() {
     );
     let ta_kind_guard = super::class_field_barrier_tests::block_body(&ir, "tav.kind_guard.")
         .expect("the typed-array kind/bounds guard exists");
-    assert!(ta_kind_guard.contains("bytes.header") && ta_kind_guard.contains("arrlike.ic.miss"),
-        "canonical header resolution must stay behind the type proof and retain the single miss exit: {ta_kind_guard}");
+    assert!(
+        ta_kind_guard.contains("bytes.header") && ta_kind_guard.contains("arrlike.ic.miss"),
+        "canonical header resolution must stay behind the type proof and retain the single miss exit: {ta_kind_guard}"
+    );
     assert!(
         !ta_kind_guard.contains("load i8"),
         "no separate storage/kind payload loads: {ta_kind_guard}"
@@ -969,6 +971,7 @@ fn dynamic_key_read_ir(name: &str, key_type: Type) -> String {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let mut module = Module::new(name);

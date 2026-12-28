@@ -138,10 +138,10 @@ use std::collections::{HashMap, HashSet};
 
 use perry_hir::{Class, Expr, Stmt};
 
+use super::ModuleDispatchFacts;
 use super::ptr_shape_elements::ElementShapeFacts;
 use super::ptr_shape_report as report;
 use super::ptr_shape_report::ShapeDenial;
-use super::ModuleDispatchFacts;
 use crate::opt_report;
 
 /// `PERRY_PTR_SHAPE_LOCALS` gate. Enabled by default; `=0`/`off`/`false`
@@ -150,12 +150,7 @@ use crate::opt_report;
 pub fn ptr_shape_locals_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_PTR_SHAPE_LOCALS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_PTR_SHAPE_LOCALS"))
 }
 
 fn repsel_debug_enabled() -> bool {
@@ -1766,8 +1761,7 @@ impl<'a> UseWalk<'a> {
             }
             Expr::WithSet { fallback, .. } => {
                 match fallback {
-                    perry_hir::WithSetFallback::Local(id)
-                    | perry_hir::WithSetFallback::SloppyImplicit(id) => {
+                    perry_hir::WithSetFallback::Local(id) => {
                         self.disq(*id, report::ESC_BARE_REFERENCE);
                     }
                     _ => {}
@@ -1803,9 +1797,9 @@ impl<'a> UseWalk<'a> {
 
 #[path = "ptr_shape_this_flow.rs"]
 mod this_flow;
-use this_flow::chain_this_flow_verdict;
 pub(super) use this_flow::ThisFlowAnalysis;
 use this_flow::ThisStoreRecord;
+use this_flow::chain_this_flow_verdict;
 
 /// Pass 4 — the numeric-field machinery: the number-by-construction expression
 /// proof, the per-candidate and per-element-group (#7770) reachable-store
@@ -1815,12 +1809,12 @@ use this_flow::ThisStoreRecord;
 #[path = "ptr_shape_numeric.rs"]
 mod numeric;
 use numeric::{
-    collect_numeric_by_construction_locals, expr_numeric_by_construction,
-    prove_group_numeric_fields, prove_numeric_fields, ParamEnv,
+    ParamEnv, collect_numeric_by_construction_locals, expr_numeric_by_construction,
+    prove_group_numeric_fields, prove_numeric_fields,
 };
 pub(crate) use numeric::{
-    collect_numeric_by_construction_locals_in_region, region_number_flow_reads,
-    region_store_value_is_number, RegionNumberAssumptions,
+    RegionNumberAssumptions, collect_numeric_by_construction_locals_in_region,
+    region_number_flow_reads, region_store_value_is_number,
 };
 // #8105: the same locals fixpoint, consumed outside the `Ptr<Shape>` pass by
 // `collectors/number_by_construction.rs`.

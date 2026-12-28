@@ -1,10 +1,10 @@
 //! `AbortController` / `AbortSignal` runtime implementation.
 
 use crate::event_target::state::{
-    get_slot as get_abort_slot, set_slot as set_abort_slot, SIGNAL_ABORTED, SIGNAL_REASON,
+    SIGNAL_ABORTED, SIGNAL_REASON, get_slot as get_abort_slot, set_slot as set_abort_slot,
 };
 use crate::value::boxed_text::*;
-use crate::{js_string_from_bytes, ObjectHeader};
+use crate::{ObjectHeader, js_string_from_bytes};
 
 // =========================================================================
 // AbortController implementation
@@ -498,12 +498,11 @@ pub extern "C" fn js_abort_signal_any(signals: f64) -> *mut ObjectHeader {
                     elem.get_nanbox_f64().to_bits() as i64,
                 );
             });
-            let abort_evt = create_string_f64("abort");
             let listener = closure.with_mut_ptr::<crate::closure::ClosureHeader, _>(|ptr| {
                 crate::value::js_nanbox_pointer(ptr as i64)
             });
             let source = abort_signal_ptr_from_value(elem.get_nanbox_f64()).unwrap();
-            js_abort_signal_add_listener(source, abort_evt, listener);
+            unsafe { crate::event_target::add_fresh_abort_listener(source, listener) };
         }
     });
     result

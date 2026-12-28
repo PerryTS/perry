@@ -2,8 +2,8 @@
 //! touch outside dismisses it.
 
 use crate::jni_bridge;
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 
 pub fn watch(widget: i64, _first: bool) {
     let content = perry_ui::tooltip::get(widget).and_then(|tip| super::get_widget(tip.content));

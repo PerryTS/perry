@@ -42,7 +42,7 @@ const FETCH_REASON: &str =
     feature = "external-ws-symbols"
 )))]
 mod ws_stubs {
-    use super::{perry_stub_warn, WS_REASON};
+    use super::{WS_REASON, perry_stub_warn};
     use crate::promise::Promise;
     use crate::string::StringHeader;
     use std::ptr;

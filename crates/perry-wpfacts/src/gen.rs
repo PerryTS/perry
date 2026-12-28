@@ -11,11 +11,10 @@ mod bool_value;
 mod compare;
 mod define_keys;
 mod export;
-mod heritage;
-pub(crate) use export::UNDESCRIBED;
 mod exports_key;
 mod for_in;
 mod glue;
+mod heritage;
 pub(crate) mod in_bounds;
 pub(crate) mod narrow;
 mod native_result;
@@ -81,38 +80,6 @@ pub(crate) struct ElementSite {
     pub recv: NodeId,
     pub idx: NodeId,
     pub key: Key,
-}
-
-/// Another unit's module namespace object as this unit holds it (§18.2,
-/// DECISIONS 115-CWL3). A key holds what a named import of it binds, and
-/// that value exists in this unit once the unit names the key: `ns.k` read
-/// or called (`Gen::ns_member`) makes key `k`; any other use of the
-/// namespace value (passed, stored, a computed key, a receiver its callee
-/// uses) lets it reach code that may read every key, so it makes all of
-/// them (`Gen::ns_whole`). The unit's code is all there is: a key it never
-/// names under a namespace that never leaves those reads is no value of
-/// this unit.
-pub struct NsStandIn<'a> {
-    pub node: NodeId,
-    tok: Tok,
-    mi: u32,
-    /// The module's path, and the source text its reasons name.
-    path: &'a str,
-    src: &'a str,
-    local: String,
-    /// The keys made, each with the value node it holds.
-    made: FxHashMap<String, NodeId>,
-    whole: bool,
-    /// Its keys that hold another unit's value are made (`Gen::ns_escape`).
-    escaped: bool,
-}
-
-/// Whether unknown code holding another unit's function `c` reaches
-/// anything its defining unit does not grant it already: a closed function
-/// or one using its receiver is reported (`Gen::reports`), a result with
-/// layouts is (`Gen::ns_escape`).
-fn escape_carries(c: &crate::units::FnContract) -> bool {
-    c.closed.is_some() || !c.lexical_this || c.ret.as_ref().is_some_and(|r| !r.is_empty())
 }
 
 /// The candidates a parameter's TS type picks for its entry guard: one
@@ -234,113 +201,13 @@ pub struct Gen<'a> {
     /// VR-4b: the holder of the array literal about to be walked
     /// (`Model::arr_birth_holder`); the literal's arm takes it.
     pub(crate) direct_arr: Option<crate::records::ArrBirth>,
-    /// Exports whose value is a class declaration (design §11.2).
-    pub export_class: FxHashMap<(u32, Atom), TmplId>,
-    /// Exports whose value is a function declaration, and the published
-    /// ones with a contract.
-    pub export_fn: FxHashMap<(u32, Atom), FnIdx>,
-    pub fn_contracts: Vec<((u32, Atom), FnIdx)>,
-    /// Contract results accepted so far (their fields were sunk once).
-    pub ret_ok: crate::pts::FxHashSet<Tok>,
-    /// Published literals of this unit whose fields leave key by key
-    /// (design §18.7): a field holding only literal layouts of this unit is
-    /// described by them (`field_layouts`, per template and key; whether it
-    /// may hold primitives too: `field_prims`); any other field is sunk
-    /// (`sunk_fields`, its nodes `sunk_field_toks`). `all_sunk`: the
-    /// published objects whose fields all leave.
-    pub leaving: Vec<Tok>,
-    /// This unit's literals handed to another unit's closed function
-    /// (decision 13) and the literals of this unit their described fields
-    /// hold: the argument contract describes their fields as a published
-    /// literal's (`nested_fields`), but nothing of them leaves: the closed
-    /// callee's uses come back through its contract.
-    pub handed: Vec<Tok>,
-    pub field_layouts: FxHashMap<(TmplId, Atom), Vec<TmplId>>,
-    pub field_prims: crate::pts::FxHashSet<(TmplId, Atom)>,
-    /// A field holding other units' stand-ins (builtins, unknown values)
-    /// and nothing of this unit (DECISIONS 88): its nodes over the
-    /// instances that left, published as one value contract.
-    pub field_values: FxHashMap<(TmplId, Atom), Vec<NodeId>>,
-    /// DECISIONS 126: a field holding only this unit's typed arrays, none
-    /// escaped or hard: published as the owner's typed arrays (their one
-    /// element kind, the primitives beside them). `ta_reported`: the fields
-    /// a reader's census reported (`ta <key> of <display>`): sunk.
-    pub field_tas: FxHashMap<(TmplId, Atom), (Option<u8>, u16)>,
-    pub ta_reported: crate::pts::FxHashSet<(String, String)>,
-    /// DECISIONS 126: the stand-ins of other units' typed-array fields
-    /// (report, token), one per class and key.
-    pub stand_in_tas: Vec<(String, Tok)>,
     /// Stable source-allocation ordinals, independent of imported stand-ins.
     pub indexed_allocation_sites: FxHashMap<(u32, usize), u32>,
-    /// Design §17.16 (b): the cells this unit names (key, node), the cells
-    /// whose values no contract describes (sunk, published unknown), and
-    /// the cells it reads.
-    pub cells: Vec<(String, NodeId)>,
-    pub cell_bad: crate::pts::FxHashSet<NodeId>,
-    /// DECISIONS 162: (function, parameter, array cell key) the function
-    /// stores its argument into, and the markers in those cells that stand
-    /// for such arguments (published by the flow, not in the cell).
-    pub cell_flows: std::collections::BTreeSet<(FnIdx, u32, String)>,
-    pub cell_flow_toks: crate::pts::FxHashSet<Tok>,
-    pub cells_read: Vec<String>,
-    /// The node each read cell's other-unit writes are seeded into, by the
-    /// cell's node (`seed_cell_now`): what the unit read there, which its
-    /// own write leaves to their writers.
-    pub cell_seeds: FxHashMap<NodeId, NodeId>,
-    /// DECISIONS 171: the cells seeded once their node is consumed.
-    pub cells_deferred: Vec<(String, NodeId)>,
-    /// The other units' layouts it looked up by display (DECISIONS 103).
-    pub layouts_read: Vec<(String, u64)>,
-    /// The other units' functions it took by contract name (DECISIONS 106).
-    pub fns_read: Vec<(String, u64)>,
-    /// DECISIONS 94: the arrays whose elements are a cell (key, token),
-    /// and the stand-ins of other units' arrays by display.
-    pub arr_cells: Vec<(String, Tok)>,
-    pub stand_in_arrs: FxHashMap<String, Tok>,
-    pub sunk_fields: crate::pts::FxHashSet<(TmplId, Atom)>,
-    pub sunk_field_toks: crate::pts::FxHashSet<(Tok, Atom)>,
-    pub all_sunk: crate::pts::FxHashSet<Tok>,
-    pub ret_top: crate::pts::FxHashSet<FnIdx>,
-    /// The arguments of calls through a parameter marker the contract
-    /// cannot describe (DECISIONS 140): sunk, ⊤ to the reader.
-    pub call_arg_top: crate::pts::FxHashSet<NodeId>,
-    /// Stand-ins of other units' functions (by name): value node, token.
-    /// By (name, the stand-in template it is a field of, if any).
-    pub stand_in_fns: FxHashMap<(String, Option<(TmplId, bool)>), (NodeId, Tok)>,
-    /// Stand-in namespaces of other units' modules (§18.2), by module path.
-    pub stand_in_nss: FxHashMap<String, NsStandIn<'a>>,
     /// An import of another unit's export or module namespace not yet
     /// named by this unit's code, by (module, local): the import and the
     /// export name, `None` for the namespace (DECISIONS 115-CWL3,
     /// `Gen::bind_import`).
-    pub(crate) unnamed_imports: FxHashMap<(u32, String), (&'a Import, Option<String>)>,
-    /// DECISIONS 45: what other units' functions let escape, or touch, of
-    /// what their arguments reach: one node each for the unit.
-    pub reach_escape: Option<NodeId>,
-    /// Per set of protocols (`MARK_TOUCH*` bits) the touch runs.
-    pub reach_touch: Vec<(u8, NodeId)>,
-    /// The contracts behind the stand-ins: a stand-in template's class or
-    /// layout contract, a stand-in function token's function contract.
-    pub(crate) stand_in_cc: FxHashMap<TmplId, crate::units::ClassContract>,
-    /// This unit's classes (not literal shapes) by display, the first
-    /// declared of a display (`own_class`).
-    own_classes: FxHashMap<String, TmplId>,
-    /// The stand-ins of closed classes (design §18.13): their key
-    /// (`ClassContract::closed`), template and constructor token.
-    pub(crate) closed_ctors: Vec<((String, String), TmplId, Tok)>,
-    /// Store effects of other units performed here (decision 17): the
-    /// (instance, key) pairs done, the unknown value and the writer site.
-    effects_done: crate::pts::FxHashSet<(Tok, Atom)>,
-    effect_site: Option<SiteId>,
-    effect_srcs: FxHashMap<(TmplId, Atom), NodeId>,
-    /// Stored values of this unit's store effects that no contract
-    /// describes: they escaped, the effect publishes an unknown value.
-    pub(crate) effect_bad: crate::pts::FxHashSet<NodeId>,
-    /// This unit's writes of other units' module-scope bindings
-    /// (`local_write`): per binding (HIR id) the node of what it stores,
-    /// and the bindings whose stored values no contract describes
-    /// (`Gen::contract_check`: they escaped).
-    pub(crate) binding_writes: FxHashMap<u32, NodeId>,
+    pub(crate) unnamed_imports: FxHashMap<(u32, String), (&'a Import, String)>,
     /// While a for-of binding is walked (`Gen::stmts`): its value local
     /// reads the value the loop's `arrayRecordForValue` just wrote.
     pub(crate) for_binding: Option<(u32, u32, NodeId)>,
@@ -472,40 +339,14 @@ pub struct Gen<'a> {
     pub(crate) for_of_walks: crate::pts::FxHashSet<(u32, u32, u32)>,
     /// The `const` bindings walked with an initializer (module, HIR id).
     pub(crate) initialized_consts: crate::pts::FxHashSet<(u32, u32)>,
-    pub(crate) write_top: crate::pts::FxHashSet<u32>,
-    pub(crate) stand_in_fc: FxHashMap<Tok, &'a crate::units::FnContract>,
-    /// DECISIONS 241: stores on a published function no contract describes
-    /// (`contract_check`): sunk, published unknown.
-    pub(crate) fn_store_top: crate::pts::FxHashSet<NodeId>,
     /// Classes with a parent value (§17.2), fed after the bodies.
     pub(crate) parent_values: Vec<(u32, TmplId, Option<String>)>,
     /// Classes whose evaluated parent fed the parent value.
     pub(crate) parent_fed: std::collections::BTreeSet<TmplId>,
-    /// Published module-scope value bindings (export, export node), checked
-    /// after the solve (`Gen::contract_check`, design §12 value contracts).
-    pub value_contracts: Vec<((u32, Atom), NodeId)>,
-    /// A published class's named static members (class, key, field node),
-    /// checked after the solve as value bindings are (DECISIONS 173).
-    pub static_values: Vec<(TmplId, Atom, NodeId)>,
-    /// Fields of published literals that hold only functions of this unit
-    /// not escaped before: those functions are contracts (`contract_check`).
-    pub field_fns: FxHashMap<(Tok, Atom), Vec<FnIdx>>,
     /// Parameters with a TS type that picks entry-guard candidates
     /// (design §11.4), by parameter node.
     pub(crate) param_guard: FxHashMap<NodeId, ParamGuard>,
     param_ty: Vec<(NodeId, u32, perry_hir::types::Type)>,
-    /// Published class exports: (export, export node, class), checked after
-    /// the solve (`Gen::contract_check`). No export: a class whose instance
-    /// a contract result or value gives out (DECISIONS 116), no binding.
-    pub class_contracts: Vec<(Option<(u32, Atom)>, NodeId, TmplId)>,
-    /// Per-unit run: what the unit publishes and the contracts it imports.
-    pub(crate) unit_in: Option<&'a crate::units::Published>,
-    /// A declaration unit's view of its module (design §12.6): the other
-    /// units' declarations it names, bound to their imports.
-    pub(crate) view: Option<&'a crate::decl_units::UnitView<'a>>,
-    /// Stand-ins of other units' classes (by template display), with the
-    /// tokens whose use beyond the contract is a census report.
-    pub stand_ins: FxHashMap<String, (NodeId, TmplId, Vec<Tok>)>,
     pub ctor_phase: FxHashMap<TmplId, CtorPhase>,
     /// R9BIRTH3 rule M: classes whose instances run another method at an
     /// ancestor constructor's followed `this.m()` call (a class from them up
@@ -764,9 +605,6 @@ pub struct Gen<'a> {
     pub iife_birth: FxHashMap<(u32, u32), TmplId>,
     /// Construction-phase analysis of plain functions used as constructors.
     pub fn_phase: FxHashMap<FnIdx, CtorPhase>,
-    /// DECISIONS 149b: the receiver-rooted stores (`rooted.rs`), by
-    /// expression address.
-    pub rooted_stores: std::collections::BTreeMap<usize, bool>,
     /// Locals (module, local) bound to the home object of a class element:
     /// `ClassMethodHome`, or the class of a static element. `super` through
     /// such a home starts at the home's prototypes, exactly like
@@ -929,8 +767,6 @@ pub(crate) struct Fx {
 #[path = "gen/import_values.rs"]
 mod import_values;
 
-#[path = "gen/class_values.rs"]
-mod class_values;
 mod indexed_owner;
 
 impl<'a> Gen<'a> {
@@ -972,7 +808,7 @@ impl<'a> Gen<'a> {
 
     #[cfg(test)]
     pub fn new(modules: Vec<(&'a str, &'a Module)>, relations: bool, explain: bool) -> Self {
-        Self::new_observed(modules, relations, explain, false, false)
+        Self::new_observed(modules, relations, explain, false)
     }
 
     pub(crate) fn new_observed(
@@ -980,19 +816,8 @@ impl<'a> Gen<'a> {
         relations: bool,
         explain: bool,
         birth_census: bool,
-        finite_fallback: bool,
     ) -> Self {
         let mut m = Model::default();
-        m.finite_fallback = finite_fallback;
-        m.widened = finite_fallback;
-        m.fb_recv =
-            finite_fallback && std::env::var("PERRY_FACTS_FBRECV").ok().as_deref() != Some("0");
-        m.fb_bind =
-            finite_fallback && std::env::var("PERRY_FACTS_FBBIND").ok().as_deref() != Some("0");
-        m.fb_one_run =
-            finite_fallback && std::env::var("PERRY_FACTS_FBONERUN").ok().as_deref() != Some("0");
-        m.fb_walk =
-            finite_fallback && std::env::var("PERRY_FACTS_FBWALK").ok().as_deref() != Some("0");
         m.cur_fn = NO_FN;
         m.explain = explain;
         if crate::hold_ledger::on() {
@@ -1024,7 +849,8 @@ impl<'a> Gen<'a> {
         });
         let top = m.tok(TokKind::Top);
         debug_assert_eq!(top, TOP);
-        m.top_node = m.node_l("TOPNODE");
+        // Keep node zero reserved so diagnostic IDs and work budgets stay stable.
+        m.node_l("TOPNODE");
         let top_tok_node = m.node_l("TOPVAL");
         m.add_tok(top_tok_node, TOP);
         m.add_prim(top_tok_node, prim::ALL);
@@ -1126,48 +952,8 @@ impl<'a> Gen<'a> {
             verify_values: false,
             load_sites: Vec::new(),
             direct_arr: None,
-            export_class: FxHashMap::default(),
-            export_fn: FxHashMap::default(),
-            fn_contracts: Vec::new(),
-            ret_ok: Default::default(),
-            leaving: Vec::new(),
-            handed: Vec::new(),
-            field_layouts: FxHashMap::default(),
-            field_prims: Default::default(),
-            field_values: FxHashMap::default(),
-            field_tas: FxHashMap::default(),
-            ta_reported: Default::default(),
-            stand_in_tas: Vec::new(),
             indexed_allocation_sites: FxHashMap::default(),
-            cells: Vec::new(),
-            cell_bad: Default::default(),
-            cell_flows: Default::default(),
-            cell_flow_toks: Default::default(),
-            cells_read: Vec::new(),
-            cell_seeds: FxHashMap::default(),
-            cells_deferred: Vec::new(),
-            layouts_read: Vec::new(),
-            fns_read: Vec::new(),
-            arr_cells: Vec::new(),
-            stand_in_arrs: FxHashMap::default(),
-            sunk_fields: Default::default(),
-            sunk_field_toks: Default::default(),
-            all_sunk: Default::default(),
-            ret_top: Default::default(),
-            call_arg_top: Default::default(),
-            stand_in_fns: FxHashMap::default(),
-            stand_in_nss: FxHashMap::default(),
             unnamed_imports: FxHashMap::default(),
-            reach_escape: None,
-            reach_touch: Vec::new(),
-            stand_in_cc: FxHashMap::default(),
-            own_classes: FxHashMap::default(),
-            closed_ctors: Vec::new(),
-            effects_done: Default::default(),
-            effect_site: None,
-            effect_srcs: Default::default(),
-            effect_bad: Default::default(),
-            binding_writes: FxHashMap::default(),
             for_binding: None,
             record_locals: Default::default(),
             needs_iter_locals: Default::default(),
@@ -1213,22 +999,12 @@ impl<'a> Gen<'a> {
             str_lits: Default::default(),
             for_of_walks: Default::default(),
             initialized_consts: Default::default(),
-            write_top: Default::default(),
-            stand_in_fc: FxHashMap::default(),
             parent_values: Vec::new(),
             parent_fed: Default::default(),
-            value_contracts: Vec::new(),
-            static_values: Vec::new(),
-            field_fns: FxHashMap::default(),
             param_guard: FxHashMap::default(),
             param_ty: Vec::new(),
-            class_contracts: Vec::new(),
-            fn_store_top: Default::default(),
-            unit_in: None,
             import_parent_written_sabotage: false,
             import_parent_star_sabotage: false,
-            view: None,
-            stand_ins: FxHashMap::default(),
             ctor_phase: FxHashMap::default(),
             m_override_leaks: crate::pts::FxHashSet::default(),
             field_init_fn: FxHashMap::default(),
@@ -1310,7 +1086,6 @@ impl<'a> Gen<'a> {
             at_most_once_pos: false,
             iife_birth: FxHashMap::default(),
             fn_phase: FxHashMap::default(),
-            rooted_stores: Default::default(),
             class_homes: crate::pts::FxHashSet::default(),
             chunk_objects: Vec::new(),
             cell_locals: Default::default(),
@@ -1469,7 +1244,6 @@ impl<'a> Gen<'a> {
                 // script. Calling it can hand values to foreign code. A
                 // compiled sibling unit publishes its own writes.
                 if target.is_none()
-                    && !self.m.unit_mode
                     && !imp.runtime_erased
                     && !imp.is_native
                     && imp.module_kind != perry_hir::ModuleKind::NativeRust
@@ -1492,7 +1266,7 @@ impl<'a> Gen<'a> {
                                 // A direct call needs only the ABI. Materialize
                                 // the foreign function on a value use.
                                 self.unnamed_imports
-                                    .insert((mi, local.clone()), (imp, Some(imported.clone())));
+                                    .insert((mi, local.clone()), (imp, imported.clone()));
                                 continue;
                             }
                             let a = self.m.atom(imported);
@@ -1527,35 +1301,18 @@ impl<'a> Gen<'a> {
                         // when the unit's code names it (115-CWL3).
                         (ImportSpecifier::Named { imported, local }, None) => {
                             let k = (mi, local.clone());
-                            self.unnamed_imports
-                                .insert(k, (imp, Some(imported.clone())));
+                            self.unnamed_imports.insert(k, (imp, imported.clone()));
                             continue;
                         }
                         (ImportSpecifier::Default { local }, None) => {
                             let k = (mi, local.clone());
-                            self.unnamed_imports
-                                .insert(k, (imp, Some("default".into())));
-                            continue;
-                        }
-                        (ImportSpecifier::Namespace { local }, None)
-                            if imp
-                                .resolved_path
-                                .as_deref()
-                                .and_then(|p| self.ns_keys_for(p))
-                                .is_some() =>
-                        {
-                            self.unnamed_imports
-                                .insert((mi, local.clone()), (imp, None));
+                            self.unnamed_imports.insert(k, (imp, "default".into()));
                             continue;
                         }
                         // A builtin module: the namespace object the realm
                         // declares for it (the value of `require(m)`).
                         (ImportSpecifier::Namespace { local }, None)
-                            if !self.m.unit_mode
-                                && crate::builtins::builtin_module_tok(
-                                    &mut self.m,
-                                    &imp.source,
-                                )
+                            if crate::builtins::builtin_module_tok(&mut self.m, &imp.source)
                                 .is_some() =>
                         {
                             let v = self
@@ -1583,22 +1340,6 @@ impl<'a> Gen<'a> {
                 }
             }
         }
-    }
-
-    /// A stand-in of another unit's function that unknown code may hold
-    /// (design §18.9, DECISIONS 67): an open contract function (no
-    /// argument contract, decision 19) whose receiver is unused. Its
-    /// defining unit already runs it for any caller with ⊤ arguments and
-    /// checks its result; an escape here sinks the result (its layouts
-    /// still get their census reports), so it is no report of its own.
-    /// DECISIONS 224: a function published to a known closed callee is not
-    /// open: its owner runs it with what its runners pass beside the
-    /// markers (`FnContract::callable`), so unknown code holding it is this
-    /// unit's report, which breaks it (its parameters are then ⊤).
-    pub(crate) fn open_fn(&self, t: Tok) -> bool {
-        self.stand_in_fc
-            .get(&t)
-            .is_some_and(|c| c.closed.is_none() && !c.callable && c.lexical_this)
     }
 
     /// Resolve the typed parameters' entry-guard candidates (every class and
@@ -1900,12 +1641,18 @@ impl<'a> Gen<'a> {
             forwards_super: false,
             at_most_once,
             parent: if is_closure { outer_fn } else { NO_FN },
-            forwarded: false,
             ret_param: None,
         });
         #[cfg(test)]
         self.m.packet_end(packet_prior, false);
         self.mods[mi as usize].funcs.insert(id, fx);
+        if self.modules[mi as usize]
+            .1
+            .non_constructor_funcs
+            .contains(&id)
+        {
+            self.m.method_fns.insert(fx);
+        }
         fx
     }
 
@@ -1984,9 +1731,6 @@ impl<'a> Gen<'a> {
         }) {
             let star = self.m.atom(crate::STAR_KEY);
             push_unique(&mut accessor_keys, star);
-        }
-        if !c.is_literal_shape() {
-            self.own_classes.entry(display.clone()).or_insert(tm);
         }
         // An object literal's shape: every birth evaluates all its values
         // first and defines every key before the object can be seen, so its
@@ -2091,6 +1835,7 @@ impl<'a> Gen<'a> {
             let cf = self.m.field_r(proto, ca);
             self.m.add_tok(cf, cobj);
         }
+        let members = self.m.funcs.len() as FnIdx;
         // DECISIONS 108: a function's name is its identity: contracts are
         // published and read under it (`units::run`). A class member is
         // named by its class, as the constructor is (`R::constructor`):
@@ -2256,6 +2001,8 @@ impl<'a> Gen<'a> {
             let any = self.m.field_any(holder);
             self.m.add_tok(any, t);
         }
+        let end = self.m.funcs.len() as FnIdx;
+        self.m.method_fns.extend(members..end);
         // Synthetic field-initializer and static-initializer contexts.
         let fi = self.synthetic_fn(mi, &format!("{}::<fields>", c.name));
         self.field_init_fn.insert(tm, fi);
@@ -2314,449 +2061,21 @@ impl<'a> Gen<'a> {
             forwards_super: false,
             at_most_once: None,
             parent: NO_FN,
-            forwarded: false,
             ret_param: None,
         });
         #[cfg(test)]
         self.m.packet_end(packet_prior, false);
         fx
     }
+}
 
-    fn link_class(&mut self, mi: u32, c: &Class) {
-        let tm = self.mods[mi as usize].classes[&c.name];
-        if let Some(origin) = c
-            .specialized_from
-            .as_deref()
-            .and_then(|name| self.resolve_class_name(mi, name))
-        {
-            self.m.constructor_origins.insert(tm, origin);
-            self.m.rel(|| format!("ctororigin {tm} {origin}"));
-        }
-        // The name a member heritage carries (`extends O.Base`, `O["Base"]`)
-        // is its property key, which names no binding: the parent is the
-        // value the heritage evaluated to, whatever class elsewhere carries
-        // that name (§17.2). A global name (`extends Error`) is a read of
-        // the global object (`GlobalGet(0)`), a binding.
-        let member = match c.extends_expr.as_deref() {
-            Some(perry_hir::Expr::PropertyGet { object, .. }) => {
-                !matches!(object.as_ref(), perry_hir::Expr::GlobalGet(0))
-            }
-            Some(
-                perry_hir::Expr::IndexGet { .. }
-                | perry_hir::Expr::RegionOut { .. }
-                | perry_hir::Expr::StaticFieldGet { .. },
-            ) => true,
-            _ => false,
-        };
-        let binding = c.extends_name.as_deref().filter(|_| !member);
-        let parent = binding.and_then(|n| self.resolve_class_name(mi, n));
-        let builtin_parent =
-            binding.filter(|n| parent.is_none() && crate::builtins::native_parent_summarized(n));
-        if let Some(p) = parent {
-            self.m.tmpls[tm as usize].parent = Some(p);
-        } else if let Some(n) = builtin_parent {
-            // The binding's module when HIR resolved it to an import of a
-            // node module (`import { EventEmitter } from "events"`), else
-            // the global object's built-in.
-            let module = c
-                .native_extends
-                .as_ref()
-                .filter(|(_, name)| name == n)
-                .map_or("builtin", |(m, _)| m.as_str());
-            self.m.tmpls[tm as usize].native_parent = Some((module.into(), n.to_string()));
-        } else if c.extends_name.as_deref() == Some("Object") && c.extends_expr.is_none() {
-            // `extends Object`: the ordinary chain.
-        } else if c.extends_expr.is_some()
-            || (c.extends_name.is_some() && c.native_extends.is_none())
-        {
-            // The parent is the value of the `extends` expression (§17.2,
-            // DECISIONS 46): the evaluated parent of the class expression
-            // or the binding `extends_name` names feeds it
-            // (`feed_parent_values`); the proto nodes read it.
-            let pv = self
-                .m
-                .node_named("parentval", || format!("parentval({})", c.name));
-            let pa = self.m.atom("prototype");
-            let pp = self.load(pv, Key::Named(pa));
-            self.m.tmpls[tm as usize].parent_value = Some((pv, pp));
-            if let Some(identity) = binding.and_then(|n| self.realm_parent_named(mi, c, n)) {
-                self.m.realm_parent.insert(tm, identity);
-            }
-            self.parent_values
-                .push((mi, tm, binding.map(str::to_string)));
-        }
-    }
+#[path = "gen_link_class.rs"]
+mod link_class;
 
-    /// The realm constructor heritage binding `n` statically names: the node
-    /// module export HIR resolved it to (`import { Readable } from
-    /// "stream"`), else the global object's (`extends EventTarget`), when
-    /// the realm declares what `super(...)` into it does and its
-    /// `prototype`. The name is resolved by static scope (ECMA-262 9.1.2.1
-    /// GetIdentifierReference): only a name no module-level binding or
-    /// import of module `mi` holds reaches the global binding (a lexical
-    /// local takes HIR's `extends_expr` and names no binding here). Linked
-    /// like a program parent named in `extends`: the evaluated value is
-    /// checked after the solve (`settle_parent_values`).
-    fn realm_parent_named(&mut self, mi: u32, c: &Class, n: &str) -> Option<&'static str> {
-        if self.m.unit_mode {
-            return None;
-        }
-        let ns = match c.native_extends.as_ref().filter(|(_, name)| name == n) {
-            Some((module, _)) => crate::builtins::node_module_ns(module)?,
-            None if self.module_binds(mi as usize, n) => return None,
-            None => crate::model::BuiltinNs::GlobalThis,
-        };
-        let identity = self.m.namespace_property(ns, n)?.native?;
-        (crate::builtins::declared_super_construct(identity).is_some()
-            && crate::builtins::realm_ctor_prototype(identity).is_some())
-        .then_some(identity)
-    }
-
-    /// Does a binding of module `mi` (a top-level declaration, function,
-    /// class, global or a value import) hold name `n`, so that `n` does not
-    /// reach the global object there?
-    fn module_binds(&self, mi: usize, n: &str) -> bool {
-        use perry_hir::ImportSpecifier as S;
-        self.init_of(mi)
-            .iter()
-            .any(|s| matches!(s, Stmt::Let { name, .. } if name == n))
-            || self.functions_of(mi).iter().any(|f| f.name == n)
-            || self
-                .classes_of(mi)
-                .iter()
-                .any(|c| c.name == n || c.aliases.iter().any(|a| a == n))
-            || self.globals_of(mi).iter().any(|g| g.name == n)
-            || self.imports_of(mi).iter().any(|imp| {
-                !imp.type_only
-                    && imp.specifiers.iter().any(|sp| match sp {
-                        S::Named { local, .. } | S::Default { local } | S::Namespace { local } => {
-                            local == n
-                        }
-                    })
-            })
-    }
-
-    /// DECISIONS 95/96: per unit, a class and the evaluation of its parent
-    /// may be cut apart (`RegisterClassParentDynamic` in a CommonJS factory,
-    /// or a class expression whose template another unit holds). The
-    /// evaluated parent `v` is then cell `parent:<module>:<class>`, which the
-    /// class's unit reads (`feed_parent_values`). False: this unit holds the
-    /// class and `feed_parent` takes `v`.
-    pub(crate) fn parent_to_cell(
-        &mut self,
-        mi: u32,
-        class_name: &str,
-        tm: Option<TmplId>,
-        v: NodeId,
-    ) -> bool {
-        if self.unit_in.is_none() || tm.is_some_and(|tm| !self.stand_in_cc.contains_key(&tm)) {
-            return false;
-        }
-        let key = format!(
-            "parent:{}:{class_name}",
-            self.mods[mi as usize].path_short()
-        );
-        let n = self.m.node_named("cell", || format!("cell({key})"));
-        self.m.edge(v, n);
-        self.cells.push((key, n));
-        true
-    }
-
-    /// Class `tm`'s parent is the evaluated value `v` (§17.2). A class with
-    /// no parent value (its `extends` resolved statically, or none) cannot
-    /// take one: its instances escape and `v` is sunk, as before.
-    pub(crate) fn feed_parent(&mut self, v: NodeId, tm: Option<TmplId>, why: &str) {
-        let native = tm.and_then(|tm| crate::builtins::native_parent_value(&mut self.m, tm));
-        match tm.and_then(|tm| Some((tm, self.m.tmpls[tm as usize].parent_value?))) {
-            Some((tm, (pv, _))) => {
-                self.m.edge(v, pv);
-                self.parent_fed.insert(tm);
-            }
-            // The class is linked to its parent by name; the evaluated
-            // `extends` value is that parent unless the binding changed.
-            // The value is checked after the solve (`settle_parent_values`),
-            // not given to unknown code (§17.4, DECISIONS 48).
-            //
-            // Rule REBOUND: until the check, the solve still runs what
-            // ClassDefinitionEvaluation does with `v` (ECMA-262 15.7.14
-            // steps 5-8): the class object's [[Prototype]] is `v` and its
-            // `prototype` object's is `v.prototype`. A heritage binding the
-            // program rebound (`P = class extends P0 {}; class K extends P
-            // {}`) then reaches `super()` and the inherited members through
-            // every class the binding holds, not only the linked one. With
-            // the binding unchanged `v` is the linked class, which the
-            // static link already put there: nothing new.
-            None if tm.is_some_and(|tm| self.m.tmpls[tm as usize].parent.is_some()) => {
-                let tm = tm.unwrap();
-                let chk = self.m.node_l("parent-check");
-                self.m.edge(v, chk);
-                self.m.parent_checks.push((tm, chk));
-                let c = self.m.tok(TokKind::ClassObj(tm));
-                let cp = self.m.proto_node(c);
-                self.m.edge(v, cp);
-                let pa = self.m.atom("prototype");
-                let vp = self.load(v, Key::Named(pa));
-                let p = self.m.tok(TokKind::Proto(tm));
-                let pp = self.m.proto_node(p);
-                self.m.edge(vp, pp);
-            }
-            // A class linked by name to a built-in parent (`extends Error`):
-            // `super()` runs the evaluated `extends` value with `this` = the
-            // instance. The native summary (`native_parent_ctor`) is that run
-            // only when the value is the constructor the global object
-            // declares under the name; whether it is depends on what the
-            // solve finds (a program or an unseen module may write the
-            // global, rule G), and anything else runs before the solve ends,
-            // so the value is checked during the solve (`Cons::NativeParent`).
-            None if native.is_some() => {
-                let tm = tm.unwrap();
-                // The evaluated value is a built-in constructor, no class:
-                // no static construction through a parent is published
-                // (`super_unrelinked`); `super()` follows the live edge,
-                // which is where the native run happens.
-                self.m.parent_unsettled.insert(tm);
-                let chk = self.m.node_l("native-parent-check");
-                self.m.edge(v, chk);
-                // The class object's [[Prototype]] is the evaluated `extends`
-                // value (ClassDefinitionEvaluation), as for any parent value:
-                // a static read or call on the class (`X.g()`) reaches what
-                // the program stored on that constructor.
-                let c = self.m.tok(TokKind::ClassObj(tm));
-                let cp = self.m.proto_node(c);
-                self.m.edge(v, cp);
-                let reason = self.m.reason(why);
-                self.m.cons(
-                    chk,
-                    Cons::NativeParent {
-                        tm,
-                        expected: native.unwrap(),
-                        reason,
-                    },
-                );
-            }
-            None => {
-                self.to_sink(v, why);
-                if let Some(tm) = tm {
-                    let inst = self.m.tok(TokKind::Obj(tm, NO_CTX));
-                    let r = self.m.reason(why);
-                    self.m.escape(inst, r);
-                    self.m.mark_hard(inst, Hard::E11ReflectConstruct, r);
-                }
-            }
-        }
-    }
-
-    /// After the bodies: a parent value no evaluated parent fed takes the
-    /// binding `extends_name` names; with none, the parent is unknown code
-    /// (⊤ runs the unknown constructor: E11 as before).
-    pub(crate) fn feed_parent_values(&mut self) {
-        for (mi, tm, name) in std::mem::take(&mut self.parent_values) {
-            if self.parent_fed.contains(&tm) {
-                continue;
-            }
-            let (pv, _) = self.m.tmpls[tm as usize].parent_value.unwrap();
-            let bound = name.as_deref().and_then(|n| {
-                self.import_value(mi, n)
-                    .or_else(|| self.mods[mi as usize].scope.get(n).copied())
-            });
-            let cname = match &self.m.tmpls[tm as usize].kind {
-                TmplKind::Class { name, .. } => Some(name.clone()),
-                _ => None,
-            };
-            match bound {
-                Some(b) => self.m.edge(b, pv),
-                // DECISIONS 95: per unit, another unit may evaluate the
-                // parent (`RegisterClassParentDynamic` in the CommonJS
-                // factory): what it evaluates is cell `parent:<module>:<class>`.
-                None if self.unit_in.is_some() && cname.is_some() => {
-                    let key = format!(
-                        "parent:{}:{}",
-                        self.mods[mi as usize].path_short(),
-                        cname.unwrap()
-                    );
-                    self.seed_cell(&key, pv);
-                }
-                // The class is defined only where its definition runs, and
-                // that definition evaluates the heritage there
-                // (`RegisterClassParentDynamic`, a class expression's
-                // evaluated parent): a definition in a body not walked yet
-                // (an inactive CommonJS factory, DECISIONS 225) feeds the
-                // parent value when its body activates, and one that never
-                // runs defines no class. Nothing is unknown here.
-                None if self.parent_evaluated_in_body(mi, tm) => {}
-                None => {
-                    let r = self
-                        .m
-                        .reason("E11 class with a dynamic/unresolved `extends`");
-                    let what = format!(
-                        "{}:{}",
-                        self.mods[mi as usize].path_short(),
-                        cname.as_deref().unwrap_or("<anonymous class>")
-                    );
-                    self.m.add_top(pv, move |_| {
-                        format!("unresolved `extends` of {what} (heritage {name:?})")
-                    });
-                    let inst = self.m.tok(TokKind::Obj(tm, NO_CTX));
-                    self.m.escape(inst, r);
-                    self.m.mark_hard(inst, Hard::E11ReflectConstruct, r);
-                }
-            }
-        }
-    }
-
-    /// Does module `mi` evaluate the heritage of class `tm` at its
-    /// definition (`RegisterClassParentDynamic`, or a class expression with
-    /// an evaluated parent) in some body, so that the walk of that body
-    /// feeds the parent value (`feed_parent`)?
-    fn parent_evaluated_in_body(&mut self, mi: u32, tm: TmplId) -> bool {
-        let mut names: Vec<String> = Vec::new();
-        let module = self.modules[mi as usize].1;
-        perry_hir::tdz_check::for_each_module_expr(module, &mut |e| match e {
-            perry_hir::Expr::RegisterClassParentDynamic { class_name, .. } => {
-                names.push(class_name.clone())
-            }
-            perry_hir::Expr::ClassExprFresh {
-                template,
-                evaluated_parent: Some(_),
-                ..
-            } => names.push(template.clone()),
-            _ => {}
-        });
-        names.sort_unstable();
-        names.dedup();
-        names
-            .into_iter()
-            .any(|n| self.resolve_class_name(mi, &n) == Some(tm))
-    }
-
-    /// The key accessor `name` of class `c` is held under: a private one
-    /// (`get #x()`) under the dispatch key its guarded access reads
-    /// (`Expr::PrivateGuard` keeps the `perry_hir::private_names` key), named
-    /// by the class it was specialized from, as its fields are.
-    fn accessor_atom(&mut self, mi: u32, c: &Class, name: &str) -> Atom {
-        if !name.starts_with('#') {
-            return self.m.atom(name);
-        }
-        let k = perry_hir::private_names::private_member_key(self.private_class_id(mi, c), name);
-        self.m.atom(&k)
-    }
-
-    /// The class whose private elements class `c` of module `mi` carries:
-    /// the one it was specialized from (codegen `element_class_id_in`).
-    fn private_class_id(&self, mi: u32, c: &Class) -> u32 {
-        let module = self.modules[mi as usize].1;
-        let mut cur = c;
-        for _ in 0..module.classes.len() {
-            match cur
-                .specialized_from
-                .as_deref()
-                .and_then(|o| module.classes.iter().find(|k| k.name == o))
-            {
-                Some(o) => cur = o,
-                None => break,
-            }
-        }
-        cur.id
-    }
-
-    /// The storage key of private field `name` (`#x`) declared by class `c`
-    /// of module `mi`: the class its private elements belong to, the one it
-    /// was specialized from (codegen `element_class_id_in`), names it.
-    pub(crate) fn private_field_key(&self, mi: u32, c: &Class, name: &str) -> String {
-        perry_hir::private_names::private_value_key(self.private_class_id(mi, c), name)
-    }
-
-    /// The key of static field `field_name` of class `class_name`: a `#x`
-    /// is the class's private static (codegen `static_field_meta`).
-    pub(crate) fn static_field_atom(
-        &mut self,
-        mi: u32,
-        class_name: &str,
-        field_name: &str,
-    ) -> Atom {
-        if field_name.starts_with('#') {
-            let module = self.modules[mi as usize].1;
-            if let Some(c) = module.classes.iter().find(|c| c.name == class_name) {
-                let key = self.private_field_key(mi, c, field_name);
-                return self.m.private_atom(&key);
-            }
-        }
-        self.m.atom(field_name)
-    }
-
-    /// A class name visible in module `mi`: its own classes, then an import
-    /// binding that resolves to one class declaration nothing assigns (rule
-    /// R-IMPORT-PARENT, `gen/heritage.rs`).
-    pub(crate) fn resolve_class_name(&mut self, mi: u32, name: &str) -> Option<TmplId> {
-        if let Some(&tm) = self.mods[mi as usize].classes.get(name) {
-            return Some(tm);
-        }
-        if self.m.unit_mode || self.unit_in.is_some() {
-            // A unit sees another unit's export as its contract stand-in:
-            // the class is the one token that binding holds.
-            let imp = self.import_value(mi, name)?;
-            return self.static_class_of_node(imp);
-        }
-        self.binding_class(mi, name)
-    }
-
-    fn static_class_of_node(&self, n: NodeId) -> Option<TmplId> {
-        let toks = self.m.nodes[n as usize].pts.to_sorted();
-        let mut found = None;
-        for t in toks {
-            if let TokKind::ClassObj(tm) = self.m.toks[t as usize] {
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(tm);
-            }
-        }
-        found
-    }
-
-    /// What a local's cell holds before its declaration runs: the TDZ seed
-    /// (`Stmt::PreallocateTdzBoxes`) writes `undefined` here, not into the
-    /// local. The seed is not a value of the binding: a program read that
-    /// finds it throws a ReferenceError (`js_box_get_bits`), so only
-    /// initialized values flow out of a read. Only the compiler's own
-    /// capture snapshots read a cell in its dead zone without throwing
-    /// (`js_tdz_suppress_begin`): they take `undefined` (`snapshot_read`).
-    pub(crate) fn dead_zone(&mut self, mi: u32, id: u32) -> NodeId {
-        if let Some(&n) = self.mods[mi as usize].dead_zones.get(&id) {
-            return n;
-        }
-        let n = self
-            .m
-            .node_named("dead zone", || format!("dead_zone({mi},{id})"));
-        self.mods[mi as usize].dead_zones.insert(id, n);
-        n
-    }
-
-    /// A class capture snapshot's read of `e` (codegen brackets it in a
-    /// TDZ-suppression window): what the read sees, and when `e` reads a
-    /// local, the `undefined` its cell holds in the dead zone.
-    pub(crate) fn snapshot_read(&mut self, fx: &Fx, e: &perry_hir::Expr) -> NodeId {
-        // Rule R-OWNER-CV: an owner read after its store is initialized.
-        if let Some(n) = self.owner_post_store_read(fx, e) {
-            return n;
-        }
-        let v = self.expr(fx, e);
-        let perry_hir::Expr::LocalGet(id) = e else {
-            return v;
-        };
-        let z = self.dead_zone(fx.module, *id);
-        let out = self.tmp("capture snapshot");
-        self.m.edge(v, out);
-        self.m.edge(z, out);
-        out
-    }
-
+impl<'a> Gen<'a> {
     pub(crate) fn local(&mut self, mi: u32, id: u32) -> NodeId {
         if let Some(n) = self.for_in_key_param(mi, id) {
             return n;
-        }
-        if let Some(name) = self.view.and_then(|v| v.foreign_locals.get(&id)) {
-            return self.extern_value(mi, name);
         }
         if let Some(&n) = self.mods[mi as usize].locals.get(&id) {
             #[cfg(test)]
@@ -2775,7 +2094,8 @@ impl<'a> Gen<'a> {
         // A declared local (a parameter too) stands at its declaration.
         if self.m.stop_top.is_some() {
             if let Some(sp) = self.modules[mi as usize].1.local_source_spans.get(&id) {
-                self.m.stop_top.as_mut().unwrap().node_pos[n as usize] = (mi, sp.start);
+                let s = self.m.stop_top.as_mut().unwrap();
+                s.origins.set_node_pos(n, (mi, sp.start));
             }
         }
         self.m.own(n);
@@ -2785,69 +2105,7 @@ impl<'a> Gen<'a> {
         n
     }
 
-    /// The node a write of local `id` stores into. Another unit's
-    /// module-scope binding (`UnitView::written`) is written through its
-    /// write effect: what this unit stores goes into one node, which this
-    /// unit's reads of the binding see and which is published as a value
-    /// contract, checked as a published binding's is (`contract_check`); the
-    /// binding's unit holds what every unit's contract describes
-    /// (`hold_binding_writes`), and publishes the binding with it.
-    pub(crate) fn local_write(&mut self, mi: u32, id: u32) -> NodeId {
-        let written = self
-            .view
-            .is_some_and(|v| v.written.iter().any(|(i, _)| *i == id));
-        if !written {
-            return self.local(mi, id);
-        }
-        if let Some(&w) = self.binding_writes.get(&id) {
-            return w;
-        }
-        let l = self.local(mi, id);
-        let w = self.at_module_scope(|g| {
-            let w = g.m.node_named("written", || format!("written({id})"));
-            g.m.edge(w, l);
-            w
-        });
-        self.binding_writes.insert(id, w);
-        w
-    }
-
-    /// Other units' writes of this unit's module-scope bindings: each
-    /// binding holds what their contracts describe (stand-ins of the layouts,
-    /// classes and functions, ⊤, the kinds), as an import of that value
-    /// would. After the walk, as the closed functions' parameters
-    /// (`closed_params`), before the boundary publishes the bindings.
-    pub(crate) fn hold_binding_writes(&mut self) {
-        let (Some(v), Some(u)) = (self.view, self.unit_in) else {
-            return;
-        };
-        let path = crate::decl_units::unit_path(self.modules[0].0, v.unit);
-        let mut seen: crate::pts::FxHashSet<u32> = Default::default();
-        let lets: Vec<(u32, &'a str)> = self
-            .init_of(0)
-            .iter()
-            .filter_map(|s| match s {
-                Stmt::Let { id, name, .. } => Some((*id, name.as_str())),
-                _ => None,
-            })
-            .collect();
-        for (id, name) in lets {
-            if !seen.insert(id) {
-                continue;
-            }
-            let Some(c) = u.binding_write(&path, name) else {
-                continue;
-            };
-            let n = self.local(0, id);
-            let w = self.at_module_scope(|g| g.stand_in_value(0, name, c));
-            self.m.edge(w, n);
-        }
-    }
-
     pub(crate) fn global(&mut self, mi: u32, id: u32) -> NodeId {
-        if let Some(name) = self.view.and_then(|v| v.foreign_globals.get(&id)) {
-            return self.extern_value(mi, name);
-        }
         if let Some(&n) = self.mods[mi as usize].globals.get(&id) {
             return n;
         }
@@ -2976,15 +2234,6 @@ impl<'a> Gen<'a> {
             static_methods: Vec::new(),
         });
         tm
-    }
-
-    /// `#u<k>` of this unit's key in unit mode (a generation-local site
-    /// ordinal is unique within its unit only), else empty.
-    pub(crate) fn unit_suffix(&self) -> &'a str {
-        match self.view {
-            Some(v) if self.unit_in.is_some() => v.key.rfind('#').map_or("", |i| &v.key[i..]),
-            _ => "",
-        }
     }
 
     pub(crate) fn next_site(&mut self, mi: u32) -> SiteId {

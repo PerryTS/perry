@@ -47,9 +47,9 @@ mod windows;
 pub use location_and_photos::{no_images, refuse};
 pub use network::assume_connected;
 
-use std::ffi::{c_char, CStr};
+use std::ffi::{CStr, c_char};
 
-use perry_ffi::{call_value, JsThis, JsValue, TransientRootScope};
+use perry_ffi::{JsThis, JsValue, TransientRootScope, call_value};
 
 /// Say once per program that `function` does nothing here.
 pub fn warn(function: &'static CStr, reason: &'static CStr) {
@@ -79,7 +79,7 @@ fn string(text: &str) -> JsValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use perry_ffi::{alloc_closure, js_array_length, ArrayHeader, ClosureHeader};
+    use perry_ffi::{ArrayHeader, ClosureHeader, alloc_closure, js_array_length};
     use std::cell::RefCell;
 
     thread_local! {

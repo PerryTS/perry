@@ -144,6 +144,7 @@ fn test_monomorphize_substitutes_native_pod_view_type_vars() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: generic_view_ty.clone(),
@@ -214,6 +215,7 @@ fn test_monomorphize_generic_function() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::TypeVar("T".to_string()),
@@ -297,6 +299,7 @@ fn test_monomorphize_updates_call_sites() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::TypeVar("T".to_string()),
@@ -373,6 +376,7 @@ fn test_monomorphize_instantiates_generic_calls_inside_native_method_calls() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::TypeVar("T".to_string()),
@@ -530,10 +534,12 @@ fn test_monomorphize_updates_native_arena_alloc_size_generic_call() {
 
     monomorphize_module(&mut module);
 
-    assert!(module
-        .functions
-        .iter()
-        .any(|f| f.name == "byteLength$Packet"));
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|f| f.name == "byteLength$Packet")
+    );
 
     let Stmt::Expr(Expr::NativeArenaAlloc(size)) = &module.init[0] else {
         panic!("Expected NativeArena.alloc expression");
@@ -560,10 +566,12 @@ fn test_monomorphize_updates_native_arena_view_operand_generic_calls() {
 
     monomorphize_module(&mut module);
 
-    assert!(module
-        .functions
-        .iter()
-        .any(|f| f.name == "makeArena$Packet"));
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|f| f.name == "makeArena$Packet")
+    );
     assert!(module.functions.iter().any(|f| f.name == "offset$Packet"));
     assert!(module.functions.iter().any(|f| f.name == "length$Packet"));
 
@@ -604,10 +612,12 @@ fn test_monomorphize_updates_native_pod_view_operand_generic_calls() {
 
     monomorphize_module(&mut module);
 
-    assert!(module
-        .functions
-        .iter()
-        .any(|f| f.name == "makeArena$Packet"));
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|f| f.name == "makeArena$Packet")
+    );
     assert!(module.functions.iter().any(|f| f.name == "offset$Packet"));
     assert!(module.functions.iter().any(|f| f.name == "count$Packet"));
 
@@ -642,10 +652,12 @@ fn test_monomorphize_updates_native_arena_dispose_owner_generic_call() {
 
     monomorphize_module(&mut module);
 
-    assert!(module
-        .functions
-        .iter()
-        .any(|f| f.name == "makeArena$Packet"));
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|f| f.name == "makeArena$Packet")
+    );
 
     let Stmt::Expr(Expr::NativeArenaDispose(owner)) = &module.init[0] else {
         panic!("Expected NativeArena.dispose expression");
@@ -673,6 +685,7 @@ fn test_type_inference_from_arguments() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::TypeVar("T".to_string()),
@@ -776,6 +789,7 @@ fn test_type_inference_string() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::TypeVar("T".to_string()),
@@ -849,6 +863,7 @@ fn test_type_inference_rest_type_var_binds_tuple() {
             default: None,
             decorators: Vec::new(),
             is_rest: true,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::TypeVar("Params".to_string()),
@@ -913,6 +928,7 @@ fn test_type_inference_rest_array_binds_element_type() {
             default: None,
             decorators: Vec::new(),
             is_rest: true,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Array(Box::new(Type::TypeVar("T".to_string()))),
@@ -1153,6 +1169,7 @@ fn fill_defaults_skips_constructors_that_read_arguments() {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
             Param {
@@ -1163,6 +1180,7 @@ fn fill_defaults_skips_constructors_that_read_arguments() {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
         ];
@@ -1175,6 +1193,7 @@ fn fill_defaults_skips_constructors_that_read_arguments() {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: true,
+                optional: false,
                 arguments_object: Some(crate::ArgumentsObjectMeta {
                     strict: true,
                     simple_parameters: false,
@@ -1463,6 +1482,7 @@ fn a_specialized_body_keeps_its_property_read_offsets() {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let generic = Function {

@@ -1,6 +1,6 @@
 //! Cached deferred namespace identity and its existing-module-init evaluator.
 use crate::module::LlModule;
-use crate::types::{DOUBLE, I32, I64, I8, VOID};
+use crate::types::{DOUBLE, I8, I32, I64, VOID};
 
 pub(super) fn emit(llmod: &mut LlModule, prefix: &str, _is_entry: bool, async_deps: &[String]) {
     let ns = format!("@__perry_ns_{prefix}");

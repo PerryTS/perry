@@ -40,9 +40,19 @@ pub(crate) fn set_prototype_of(m: &mut Model, on: NodeId, pn: NodeId, reason: u3
 pub(crate) fn descriptor_reads(
     m: &mut Model,
     desc: NodeId,
-    mut node: impl FnMut(&mut Model) -> NodeId,
+    node: impl FnMut(&mut Model) -> NodeId,
 ) -> [NodeId; 3] {
-    let mut used = [desc; 3];
+    let [value, get, set, _] = descriptor_fields(m, desc, node);
+    [value, get, set]
+}
+
+/// `descriptor_reads`, and the node of `enumerable`.
+pub(crate) fn descriptor_fields(
+    m: &mut Model,
+    desc: NodeId,
+    mut node: impl FnMut(&mut Model) -> NodeId,
+) -> [NodeId; 4] {
+    let mut used = [desc; 4];
     for name in DESCRIPTOR_KEYS {
         let a = m.atom(name);
         let v = node(m);
@@ -66,6 +76,7 @@ pub(crate) fn descriptor_reads(
             "value" => used[0] = v,
             "get" => used[1] = v,
             "set" => used[2] = v,
+            "enumerable" => used[3] = v,
             _ => {}
         }
     }
@@ -346,7 +357,7 @@ fn define_computed(m: &mut Model, call: CallId, o: NodeId, desc: NodeId, r: u32)
 fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: NodeId, r: u32) {
     let [value, get, set] = descriptor_reads(m, desc, |m| node(m, call, "b-desc"));
     let site = m.anon_post_site("defineProperty (value call)");
-    let c = Cons::DefineAnyKey {
+    let c = m.define_rule(crate::model::DefineAny {
         o,
         key: k,
         value,
@@ -355,8 +366,10 @@ fn define_value_call(m: &mut Model, call: CallId, o: NodeId, k: NodeId, desc: No
         site,
         reason: r,
         accessor: false,
+        annexb: false,
         desc,
-    };
+        en: NO_NODE,
+    });
     for n in [o, k, get, set] {
         m.cons(n, c);
     }

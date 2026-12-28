@@ -41,6 +41,8 @@ use turnloop_tls::rustls::{
     unbuffered::{ConnectionState, EncodeError, UnbufferedStatus},
 };
 
+use crate::exporter::{ExportError, Exporter};
+
 /// Retained ciphertext scratch. One TLS record is at most ~16 KiB plus
 /// overhead; 64 KiB covers a handshake flight without reallocating.
 const SCRATCH_CAPACITY: usize = 64 * 1024;
@@ -134,6 +136,7 @@ pub struct TlsSession {
     /// server_name` has no unbuffered counterpart), so it is read from the
     /// ClientHello as it arrives; see [`sni`].
     sni: sni::Capture,
+    exporter: Exporter,
     buffers: Buffers,
     handshaking: bool,
     handshake_reported: bool,
@@ -142,29 +145,34 @@ pub struct TlsSession {
 impl TlsSession {
     /// A client session over a caller-built rustls config.
     pub fn client(
-        config: Arc<rustls::ClientConfig>,
+        mut config: Arc<rustls::ClientConfig>,
         server_name: rustls::pki_types::ServerName<'static>,
     ) -> Result<Self, rustls::Error> {
+        let exporter = Exporter::client(&mut config);
         let conn = rustls::client::UnbufferedClientConnection::new(config, server_name)?;
         Ok(Self::with(
             Side::Client(Box::new(conn)),
             sni::Capture::Done(None),
+            exporter,
         ))
     }
 
     /// A server session for one accepted connection.
-    pub fn server(config: Arc<rustls::ServerConfig>) -> Result<Self, rustls::Error> {
+    pub fn server(mut config: Arc<rustls::ServerConfig>) -> Result<Self, rustls::Error> {
+        let exporter = Exporter::server(&mut config);
         let conn = rustls::server::UnbufferedServerConnection::new(config)?;
         Ok(Self::with(
             Side::Server(Box::new(conn)),
             sni::Capture::default(),
+            exporter,
         ))
     }
 
-    fn with(side: Side, sni: sni::Capture) -> Self {
+    fn with(side: Side, sni: sni::Capture, exporter: Exporter) -> Self {
         Self {
             side,
             sni,
+            exporter,
             buffers: Buffers {
                 input: Vec::with_capacity(16 * 1024),
                 scratch: vec![0; SCRATCH_CAPACITY],
@@ -213,11 +221,25 @@ impl TlsSession {
 
     /// OpenSSL's name of the negotiated cipher and the standard one.
     pub fn cipher(&self) -> Option<(String, String)> {
-        let suite = match &self.side {
+        Some(crate::cipher_names(self.suite()?.suite()))
+    }
+
+    fn suite(&self) -> Option<rustls::SupportedCipherSuite> {
+        match &self.side {
             Side::Client(c) => c.negotiated_cipher_suite(),
             Side::Server(s) => s.negotiated_cipher_suite(),
-        }?;
-        Some(crate::cipher_names(suite.suite()))
+        }
+    }
+
+    /// `socket.exportKeyingMaterial()`.
+    pub fn export_keying_material(
+        &self,
+        length: usize,
+        label: &[u8],
+        context: Option<&[u8]>,
+    ) -> Result<Vec<u8>, ExportError> {
+        let suite = self.suite().filter(|_| !self.handshaking);
+        self.exporter.export(suite, length, label, context)
     }
 
     /// The SNI host name the client sent, normalised as rustls normalises it
@@ -269,6 +291,9 @@ impl TlsSession {
         }
         b.input.extend_from_slice(ciphertext);
         self.sni.feed(ciphertext);
+        if matches!(self.side, Side::Client(_)) {
+            self.exporter.server_sent(ciphertext);
+        }
     }
 
     /// Queue application data; it is encrypted as soon as the handshake allows.
@@ -294,7 +319,11 @@ impl TlsSession {
 
     /// Take the ciphertext that must be written to the transport.
     pub fn take_output(&mut self) -> Vec<u8> {
-        std::mem::take(&mut self.buffers.out)
+        let out = std::mem::take(&mut self.buffers.out);
+        if matches!(self.side, Side::Server(_)) {
+            self.exporter.server_sent(&out);
+        }
+        out
     }
 
     /// Whether any ciphertext is waiting to be written.
@@ -571,4 +600,4 @@ fn flush_scratch(b: &mut Buffers) {
 mod sni;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -47,11 +47,11 @@
 //! numeric one does not — is covered by
 //! `perry_codegen::native_root_coverage::mechanics` (#7653).
 
+use perry_codegen::testing::NativeRootsPin;
 use perry_codegen::testing::root_slots::{
     frame_slot_count, temp_root_slot_binds, value_slot_barriers, value_slot_binds,
 };
-use perry_codegen::testing::NativeRootsPin;
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
 
@@ -89,7 +89,7 @@ fn entry_opts() -> CompileOptions {
         constructor_param_counts: Default::default(),
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),

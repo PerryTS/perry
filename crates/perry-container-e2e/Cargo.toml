@@ -14,4 +14,3 @@ workspace = true
 path = "src/lib.rs"
 
 [dev-dependencies]
-anyhow = { workspace = true }

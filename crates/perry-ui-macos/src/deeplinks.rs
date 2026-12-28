@@ -11,7 +11,7 @@ use std::cell::Cell;
 use objc2::msg_send;
 use objc2::runtime::AnyObject;
 use objc2_foundation::NSString;
-use perry_ui_apple::system::deep_links::{dispatch, dispatch_nsurl, Source};
+use perry_ui_apple::system::deep_links::{Source, dispatch, dispatch_nsurl};
 
 thread_local! {
     /// AppKit delivers the launch URL before `applicationDidFinishLaunching:`,

@@ -4,7 +4,7 @@
 //! through `js_throw` and is covered end to end by the equals fixtures.
 use super::is_buffer_target;
 use crate::typedarray::{
-    js_typed_array_new, KIND_FLOAT64, KIND_INT8, KIND_UINT16, KIND_UINT8, KIND_UINT8_CLAMPED,
+    KIND_FLOAT64, KIND_INT8, KIND_UINT8, KIND_UINT8_CLAMPED, KIND_UINT16, js_typed_array_new,
 };
 use crate::value::JSValue;
 

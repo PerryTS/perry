@@ -2,13 +2,13 @@
 //! reads them: positional values, arrays of values, and one plain object with
 //! the named parameters.
 
-use perry_ffi::{alloc_string, js_array_length, JsValue, TransientRootScope};
 use perry_ffi::{ArrayHeader, TransientRootedNanbox};
+use perry_ffi::{JsValue, TransientRootScope, alloc_string, js_array_length};
 use rusqlite::types::Value as SqliteValue;
 
 use crate::error::Failure;
-use crate::{bits, js, js_util_types_is_array_buffer_view, js_value_typeof_tag, truthy};
 use crate::{POINTER_MASK, TYPEOF_FUNCTION, TYPEOF_OBJECT};
+use crate::{bits, js, js_util_types_is_array_buffer_view, js_value_typeof_tag, truthy};
 
 unsafe extern "C" {
     fn js_array_is_array(value: f64) -> f64;

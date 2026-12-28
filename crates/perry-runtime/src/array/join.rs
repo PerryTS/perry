@@ -3,9 +3,9 @@
 use super::join_receivers::{self, Joining};
 use super::*;
 use crate::gc::RuntimeHandle;
-use crate::string::{StringHeader, STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED};
+use crate::string::{STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED, StringHeader};
 use crate::value::{
-    JSValue, POINTER_MASK, SHORT_STRING_DATA_MASK, STRING_TAG, TAG_HOLE, TAG_UNDEFINED,
+    JSValue, POINTER_MASK, STRING_TAG, TAG_HOLE, TAG_UNDEFINED, short_string_parts,
 };
 use std::ptr;
 
@@ -60,11 +60,11 @@ unsafe fn pointer_tagged_string(element_bits: u64) -> Option<*const StringHeader
         .then_some(address as *const StringHeader)
 }
 
+/// `None` for a growing string too: `element_to_string` gives its header.
 #[inline]
 unsafe fn direct_string(element_bits: u64) -> Option<*const StringHeader> {
-    let value = JSValue::from_bits(element_bits);
-    if value.is_string() {
-        Some(value.as_string_ptr())
+    if crate::value::is_heap_string_bits(element_bits) {
+        Some(JSValue::from_bits(element_bits).as_string_ptr())
     } else {
         unsafe { pointer_tagged_string(element_bits) }
     }
@@ -113,7 +113,7 @@ unsafe fn well_formed_join_size(
     for index in 0..length as usize {
         let bits = unsafe { (*elements.add(index)).to_bits() };
         // A heap string is the common element: one tag test, one header read.
-        if bits >> 48 == STRING_TAG >> 48 {
+        if crate::value::is_heap_string_bits(bits) {
             let string = (bits & POINTER_MASK) as *const StringHeader;
             let (flags, blen, ulen) =
                 unsafe { ((*string).flags, (*string).byte_len, (*string).utf16_len) };
@@ -137,8 +137,8 @@ unsafe fn well_formed_join_size(
             // where the UTF-16 length is shorter than the byte length, so
             // the exact-size proof below would record a wrong utf16_len.
             // Send those to the canonicalizing builder path instead.
-            let len = value.short_string_len();
-            let payload = (bits & SHORT_STRING_DATA_MASK).to_le_bytes();
+            let (len, payload) = short_string_parts(bits);
+            let (len, payload) = (len as usize, payload.to_le_bytes());
             if payload[..len].iter().any(|&byte| byte >= 0x80) {
                 return None;
             }
@@ -169,6 +169,9 @@ unsafe fn well_formed_join_size(
 /// Exact-size direct writer for the hot well-formed path. After the sole
 /// destination allocation, both receiver and separator are re-read from their
 /// roots before any payload pointer is used.
+/// One copy for its callers: a copy in each is over what LLVM inlines, and it
+/// then makes the loop that writes the result a call.
+#[inline(never)]
 fn try_join_well_formed(
     arr: *const ArrayHeader,
     separator: *const StringHeader,
@@ -183,7 +186,8 @@ fn try_join_well_formed(
     }
 
     let (result, mut cursor) = crate::string::string_storage_alloc(size.byte_len as u32);
-    let mut write_result = |arr: *const ArrayHeader, separator: *const StringHeader| unsafe {
+    let mut write_result = #[inline(always)]
+    |arr: *const ArrayHeader, separator: *const StringHeader| unsafe {
         let elements = array_elements_ptr(arr);
         let (separator_data, separator_len) = if separator.is_null() {
             (b",".as_ptr(), 1usize)
@@ -214,7 +218,7 @@ fn try_join_well_formed(
             }
 
             let bits = (*elements.add(index)).to_bits();
-            if bits >> 48 == STRING_TAG >> 48 {
+            if crate::value::is_heap_string_bits(bits) {
                 let string = (bits & POINTER_MASK) as *const StringHeader;
                 let len = (*string).byte_len as usize;
                 // A piece is usually a handful of bytes: keep it out of libc.
@@ -230,9 +234,10 @@ fn try_join_well_formed(
                 continue;
             }
             let value = JSValue::from_bits(bits);
-            if value.is_short_string() {
-                let len = value.short_string_len();
-                let bytes = (bits & SHORT_STRING_DATA_MASK).to_le_bytes();
+            // The size pass admitted no growing string.
+            if crate::value::is_string_bits(bits) {
+                let (len, bytes) = short_string_parts(bits);
+                let (len, bytes) = (len as usize, bytes.to_le_bytes());
                 ptr::copy_nonoverlapping(bytes.as_ptr(), cursor, len);
                 cursor = cursor.add(len);
             } else if let Some(string) = direct_string(bits) {
@@ -496,9 +501,8 @@ impl<'scope> DirectJoinBuilder<'scope> {
     }
 
     fn append_sso(&mut self, bits: u64) {
-        let value = JSValue::from_bits(bits);
-        let len = value.short_string_len() as u32;
-        let bytes = (bits & SHORT_STRING_DATA_MASK).to_le_bytes();
+        let (len, bytes) = short_string_parts(bits);
+        let bytes = bytes.to_le_bytes();
         let payload = &bytes[..len as usize];
         // SSO length counts BYTES; JSON.parse emits non-ASCII (and WTF-8
         // lone-surrogate) SSO payloads. Derive the true UTF-16 unit count,
@@ -631,11 +635,7 @@ unsafe fn estimated_element_bytes(bits: u64) -> u32 {
     } else if value.is_short_string() {
         value.short_string_len() as u32
     } else if value.is_bool() {
-        if value.as_bool() {
-            4
-        } else {
-            5
-        }
+        if value.as_bool() { 4 } else { 5 }
     } else if value.is_null() || value.is_undefined() {
         0
     } else {

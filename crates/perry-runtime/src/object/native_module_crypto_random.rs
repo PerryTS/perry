@@ -182,24 +182,32 @@ pub fn random_bytes_buffer(size: f64) -> *mut crate::buffer::BufferHeader {
 /// handle band and any non-heap address, primitives included.
 pub unsafe fn random_bytes_async(size: f64, callback_bits: f64) -> f64 {
     crate::effect!(host_read, random);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(callback_bits);
+    let size = random_bytes_size(size) as f64;
+    let is_sync = JSValue::from_bits(callback_bits.to_bits()).is_undefined();
+    if !is_sync {
+        crate::fs::validate::validate_required_callback("callback", callback_bits);
+    }
     let buf = random_bytes_buffer(size);
+    if is_sync {
+        return f64::from_bits(JSValue::pointer(buf as *const u8).bits());
+    }
     let value = if buf.is_null() {
         f64::from_bits(JSValue::undefined().bits())
     } else {
         f64::from_bits(JSValue::pointer(buf as *const u8).bits())
     };
-    let cb_ptr = crate::value::js_nanbox_get_pointer(callback_bits);
-    if crate::closure::is_closure_ptr(cb_ptr as usize) {
-        let err = f64::from_bits(JSValue::null().bits());
-        let args = [err, value];
-        // Node makes no request for zero bytes.
-        let schedule = if size == 0.0 {
-            crate::timer::schedule_native_callback
-        } else {
-            crate::timer::schedule_native_job_callback
-        };
-        schedule(cb_ptr, &args, "RANDOMBYTESREQUEST");
-    }
+    let err = f64::from_bits(JSValue::null().bits());
+    let args = [err, value];
+    // Node makes no request for zero bytes.
+    let schedule = if size == 0.0 {
+        crate::timer::schedule_native_callback
+    } else {
+        crate::timer::schedule_native_job_callback
+    };
+    let callback = crate::closure::extract_closure_ptr(callback.get_nanbox_f64());
+    schedule(callback as i64, &args, "RANDOMBYTESREQUEST");
     f64::from_bits(JSValue::undefined().bits())
 }
 
@@ -267,7 +275,7 @@ mod tests {
     fn random_bytes_go_into_buffers_only() {
         let _guard = crate::gc::global_side_table_test_lock();
         let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
-        use crate::buffer::bytes::{new_bytes, Brand, Init};
+        use crate::buffer::bytes::{Brand, Init, new_bytes};
         let (buffer, _pin) = new_bytes(Brand::Buffer, 8, Init::Zero);
         let number = f64::from_bits(0x4010 << 48 | buffer.to_bits() & crate::value::POINTER_MASK);
         let short = f64::from_bits(JSValue::try_short_string(b"x").unwrap().bits());
@@ -276,10 +284,12 @@ mod tests {
                 catch_js_throw(|| unsafe { random_fill_sync(value, undefined, undefined) })
                     .is_err()
             );
-            assert!(catch_js_throw(|| unsafe {
-                super::super::native_module_crypto_key_object::key_object_from(value)
-            })
-            .is_err());
+            assert!(
+                catch_js_throw(|| unsafe {
+                    super::super::native_module_crypto_key_object::key_object_from(value)
+                })
+                .is_err()
+            );
         }
         let bytes = crate::buffer::bytes::no_gc(|scope| {
             crate::buffer::bytes::bytes(buffer, scope).map(<[u8]>::to_vec)

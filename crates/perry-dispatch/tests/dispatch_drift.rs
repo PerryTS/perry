@@ -13,8 +13,8 @@
 //! row in the centralised tables resolves via the public lookup helper.
 
 use perry_dispatch::{
-    perry_ui_instance_lookup, ui_method_to_runtime, PERRY_I18N_TABLE, PERRY_SYSTEM_TABLE,
-    PERRY_UI_INSTANCE_TABLE, PERRY_UI_TABLE,
+    PERRY_I18N_TABLE, PERRY_SYSTEM_TABLE, PERRY_UI_INSTANCE_TABLE, PERRY_UI_TABLE,
+    perry_ui_instance_lookup, ui_method_to_runtime,
 };
 
 #[test]
@@ -126,15 +126,14 @@ fn no_table_has_duplicate_methods() {
 /// the test ensures backends haven't been hand-coded to a *different*
 /// runtime symbol than the canonical one.
 #[test]
-fn runtime_symbols_appear_in_js_and_wasm_emit() {
+fn runtime_symbols_appear_in_wasm_emit() {
     // CARGO_MANIFEST_DIR is .../crates/perry-dispatch — go one level
     // up to the crates/ directory.
     let crates_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("perry-dispatch lives under crates/");
 
-    // v0.5.1020 file-size split: `emit.rs` became a directory module
-    // in both perry-codegen-js and perry-codegen-wasm. Concatenate every
+    // `emit` is a directory module of perry-codegen-wasm. Concatenate every
     // sibling under `emit/` so the dispatch-wiring lookups below still
     // find the runtime-symbol mentions regardless of which sibling
     // emits which method-call branch.
@@ -157,18 +156,12 @@ fn runtime_symbols_appear_in_js_and_wasm_emit() {
         combined
     }
 
-    let js_emit_dir = crates_root.join("perry-codegen-js/src/emit");
     let wasm_emit_dir = crates_root.join("perry-codegen-wasm/src/emit");
 
-    let js_src = read_emit_dir(&js_emit_dir);
     let wasm_src = read_emit_dir(&wasm_emit_dir);
 
-    // Both backends route unknown methods through this lookup. A smoke check:
-    // it does not compare their hand-coded arms with the tables.
-    assert!(
-        js_src.contains("perry_dispatch::ui_method_to_runtime"),
-        "JS emit doesn't call perry_dispatch::ui_method_to_runtime — Tier 1.3 wiring lost?"
-    );
+    // The backend routes unknown methods through this lookup. A smoke check:
+    // it does not compare its hand-coded arms with the tables.
     assert!(
         wasm_src.contains("perry_dispatch::ui_method_to_runtime"),
         "WASM emit doesn't call perry_dispatch::ui_method_to_runtime — Tier 1.3 wiring lost?"

@@ -88,6 +88,7 @@ pub(super) fn try_lower(
             let hole = blk.icmp_eq(I64, &bits, TAG_HOLE_I64);
             not_number = blk.or(I1, &not_number, &hole);
             if kinds & K_STR != 0 {
+                // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
                 let long = blk.icmp_eq(I64, &top, STRING_TAG_TOP16_I64);
                 let short = blk.icmp_eq(I64, &top, SHORT_STRING_TAG_TOP16_I64);
                 not_number = blk.or(I1, &not_number, &long);

@@ -1,7 +1,7 @@
 //! `pts::sort_u32` (the radix sort of a hashed set's members) gives exactly
 //! the comparison sort's order, and `Pts::sorted_into` of a hashed set is
 //! its members ascending.
-use crate::pts::{sort_u32, Pts};
+use crate::pts::{Pts, sort_u32};
 
 fn lcg(seed: &mut u64) -> u32 {
     *seed = seed

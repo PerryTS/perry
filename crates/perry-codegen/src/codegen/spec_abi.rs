@@ -40,22 +40,21 @@
 
 pub(crate) use super::param_guard::SpecParamGuard;
 pub(crate) use crate::collectors::SpecParamRep;
-use crate::types::{LlvmType, DOUBLE, I32, I64};
+use crate::types::{DOUBLE, I32, I64, LlvmType};
 
 // A `TaPtr` parameter and what its entry reads through it.
 const _: () = assert!(!crate::runtime_abi::BYTE_CELLS_MOVE);
 
 /// `PERRY_SPECIALIZED_ABI` gate. Default on; `0`/`off`/`false` disables the
 /// whole phase (no specialized entries, no static dispatch). Keyed into the
-/// object cache (`object_cache.rs`) so A/B arms never share objects.
+/// object cache (`object_cache.rs`) so A/B arms never share objects. A build
+/// that is not for speed has no such entries.
 pub(crate) fn spec_abi_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
     *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_SPECIALIZED_ABI").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
+        crate::linker::builds_for_speed()
+            && perry_hir::fact_flags::switch_on("PERRY_SPECIALIZED_ABI")
     })
 }
 

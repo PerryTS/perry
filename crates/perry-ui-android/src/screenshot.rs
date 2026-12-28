@@ -4,8 +4,8 @@
 //! Draws the root view onto a Canvas-backed Bitmap, compresses to PNG,
 //! and returns the raw bytes via a malloc'd buffer.
 
-use jni::objects::JObject;
 use jni::JValue;
+use jni::objects::JObject;
 
 use crate::jni_bridge;
 use crate::widgets;
@@ -212,11 +212,7 @@ pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
                 let _ = env.exception_clear();
             }
 
-            if data.is_empty() {
-                None
-            } else {
-                Some(data)
-            }
+            if data.is_empty() { None } else { Some(data) }
         })();
 
         unsafe {

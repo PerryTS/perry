@@ -109,7 +109,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_started_program_does_not_inherit_the_setting() {
-        use super::{os, restore_for_program, Ordering, TURNED_OFF};
+        use super::{Ordering, TURNED_OFF, os, restore_for_program};
         // `THP_enabled` of a child as the kernel reports it (Linux 5.0+).
         let child = || {
             let out = std::process::Command::new("cat")

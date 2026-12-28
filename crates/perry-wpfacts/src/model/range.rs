@@ -46,12 +46,7 @@ pub const BIG: i64 = 1 << 60;
 /// product was assigned to kept the interval of its other values.
 fn sound_bounds() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_INT_BOUNDS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_INT_BOUNDS"))
 }
 
 /// Growths of one node's interval before its bounds widen to the next
@@ -89,12 +84,7 @@ const WIDE_LADDER: [i64; 6] = [
 /// bound past u32::MAX jumps to 2^53 as before the rule.
 fn wide_rungs() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_WIDE_RUNGS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_WIDE_RUNGS"))
 }
 
 /// The next threshold at or above an upper bound: a [`LADDER`] rung, then a
@@ -211,8 +201,8 @@ pub fn chars_to_number(c: Iv) -> Iv {
     Iv::TOP
 }
 
-/// Packed to 4-byte alignment: 20 bytes in place of 24 (a node holds two).
-/// Read and written by value only.
+/// Intervals travel by value. Nodes store the bounds and keep the negative
+/// zero bit with their flags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(packed(4))]
 pub struct Iv {
@@ -224,6 +214,85 @@ pub struct Iv {
     /// zero-sign solve no exported interval carries it (`zero_sign`): a node
     /// whose `-0` some use can observe is ⊤, any other drops the bit.
     pub nz: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Bounds {
+    lo: i64,
+    hi: i64,
+}
+
+impl Default for Bounds {
+    fn default() -> Self {
+        Self {
+            lo: Iv::EMPTY.lo,
+            hi: Iv::EMPTY.hi,
+        }
+    }
+}
+
+impl super::Node {
+    #[inline]
+    pub fn range(&self) -> Iv {
+        Iv {
+            lo: self.bounds.lo,
+            hi: self.bounds.hi,
+            nz: self.range_nz(),
+        }
+    }
+
+    #[inline]
+    pub fn set_range(&mut self, iv: Iv) {
+        self.bounds = Bounds {
+            lo: iv.lo,
+            hi: iv.hi,
+        };
+        self.set_range_nz(iv.nz);
+    }
+}
+
+/// A code interval (`Node::crange`) in eight bytes: its bounds are codes
+/// (-1 for `""`, or a code unit), or it is empty or ⊤, and no `-0` is one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodeIv {
+    lo: i32,
+    hi: i32,
+}
+
+impl CodeIv {
+    const TOP: CodeIv = CodeIv {
+        lo: i32::MIN,
+        hi: i32::MAX,
+    };
+
+    pub fn iv(self) -> Iv {
+        match self {
+            CodeIv::TOP => Iv::TOP,
+            CodeIv { lo, hi } => Iv {
+                lo: lo.into(),
+                hi: hi.into(),
+                nz: false,
+            },
+        }
+    }
+}
+
+impl From<Iv> for CodeIv {
+    fn from(iv: Iv) -> Self {
+        match (i32::try_from(iv.lo), i32::try_from(iv.hi)) {
+            (Ok(lo), Ok(hi)) if !iv.nz => CodeIv { lo, hi },
+            _ => {
+                debug_assert!(iv.is_top(), "no code interval: {iv:?}");
+                CodeIv::TOP
+            }
+        }
+    }
+}
+
+impl Default for CodeIv {
+    fn default() -> Self {
+        Iv::EMPTY.into()
+    }
 }
 
 impl Default for Iv {
@@ -1329,6 +1398,33 @@ mod tests {
         assert!(eval(RangeOp::Integral, Iv::TOP, Iv::EMPTY).is_top());
         assert!(eval(RangeOp::Min, Iv::TOP, Iv::int(1, 1)).is_top());
         assert_eq!(eval(RangeOp::Clz32, Iv::TOP, Iv::EMPTY), Iv::int(0, 32));
+    }
+
+    #[test]
+    fn node_ranges_keep_negative_zero_separate_from_other_flags() {
+        let mut node = crate::model::Node::default();
+        assert_eq!(node.range(), Iv::EMPTY);
+        node.set_in_wl(true);
+        node.set_const_src(true);
+        for iv in [
+            Iv::TOP,
+            Iv {
+                lo: -BIG,
+                hi: BIG,
+                nz: true,
+            },
+            Iv::int(0, 0),
+            Iv {
+                lo: 0,
+                hi: 0,
+                nz: true,
+            },
+            Iv::EMPTY,
+        ] {
+            node.set_range(iv);
+            assert_eq!(node.clone().range(), iv);
+            assert!(node.in_wl() && node.const_src());
+        }
     }
 
     #[test]

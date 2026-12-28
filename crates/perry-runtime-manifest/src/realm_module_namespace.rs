@@ -1,6 +1,6 @@
 //! ESM namespace cells inherit export descriptors, key order and integrity from
 //! the runtime's namespace-layout birth. Source contains export bindings only.
-use super::{birth, facts, info, Token};
+use super::{Token, birth, facts, info};
 use crate::realm_json::Value;
 use perry_abi::realm_header::{Integrity, ObjectBirth, ObjectExotic, ObjectLayout, PrototypeMark};
 use std::collections::BTreeSet;
@@ -43,7 +43,7 @@ pub(super) fn birth(entry: &[Token<'_>]) -> Result<Value, String> {
             _ => {
                 return Err(
                     "module kind, prototype, tag and default descriptors are derived".into(),
-                )
+                );
             }
         }
     }
@@ -155,15 +155,23 @@ mod tests {
         );
         assert_eq!(d.get("module").unwrap().string(), Some("sample"));
         assert!(d.get("prototype").is_none());
-        assert!(birth(
-            &super::super::tokens(r#""node:sample", members={ x, attrs=writable|enumerable; }"#)
+        assert!(
+            birth(
+                &super::super::tokens(
+                    r#""node:sample", members={ x, attrs=writable|enumerable; }"#
+                )
                 .unwrap()
-        )
-        .is_err());
-        assert!(birth(
-            &super::super::tokens(r#""node:sample", members={ [Symbol.toStringTag]="Module"; }"#)
+            )
+            .is_err()
+        );
+        assert!(
+            birth(
+                &super::super::tokens(
+                    r#""node:sample", members={ [Symbol.toStringTag]="Module"; }"#
+                )
                 .unwrap()
-        )
-        .is_err());
+            )
+            .is_err()
+        );
     }
 }

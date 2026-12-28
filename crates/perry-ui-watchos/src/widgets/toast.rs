@@ -4,8 +4,8 @@
 use perry_ui::toast;
 use std::collections::VecDeque;
 use std::ffi::CString;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 struct ToastEntry {
     text: CString,

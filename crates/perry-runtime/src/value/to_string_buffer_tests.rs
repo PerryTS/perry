@@ -168,3 +168,55 @@ fn buffer_dispatch_to_string_uses_object_tags_for_non_indexed_views() {
         "6869"
     );
 }
+
+/// `buf.toString(encoding)` decodes only while `toString` is the builtin of
+/// `Buffer.prototype`: a buffer that holds its own `toString` or
+/// `[[Prototype]]`, and a written `Buffer.prototype`, take the method call
+/// (sabotage: `encoding_receiver` without `to_string_is_builtin`).
+#[test]
+fn a_buffer_with_to_string_replaced_makes_the_method_call() {
+    use crate::object::builtin_prototype_value;
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            crate::object::js_get_global_this();
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let make = || {
+                scope.root_nanbox_f64(with_printable_bytes(crate::buffer::js_buffer_alloc(2, 0)))
+            };
+            let key = || crate::string::js_string_from_bytes(b"toString".as_ptr(), 8) as *const _;
+            let object = |v: f64| {
+                (v.to_bits() & crate::value::POINTER_MASK) as *mut crate::object::ObjectHeader
+            };
+            let hex = f64::from_bits(JSValue::short_string_unchecked(b"hex").bits());
+            // `Some(text)` when the bytes were decoded, `None` when the call threw
+            // because the member found is no function.
+            let decoded = |buffer: f64| {
+                crate::exception::catch_js_throw(|| {
+                    let r =
+                        crate::buffer::js_value_to_string_with_encoding_or_radix(buffer, 1, hex);
+                    text(crate::value::js_get_string_pointer_unified(r) as *const _)
+                })
+                .ok()
+            };
+            let (plain, own, bagged) = (make(), make(), make());
+            let write = |target: f64| {
+                crate::object::js_object_set_field_by_name(object(target), key(), 1.0)
+            };
+            write(own.get_nanbox_f64());
+            crate::object::js_object_set_field_by_name(
+                object(bagged.get_nanbox_f64()),
+                crate::string::js_string_from_bytes(b"extra".as_ptr(), 5),
+                1.0,
+            );
+            assert_eq!(decoded(plain.get_nanbox_f64()).as_deref(), Some("6869"));
+            assert_eq!(decoded(bagged.get_nanbox_f64()).as_deref(), Some("6869"));
+            assert_eq!(decoded(own.get_nanbox_f64()), None, "own toString");
+            write(builtin_prototype_value("Buffer"));
+            assert_eq!(decoded(plain.get_nanbox_f64()), None, "Buffer.prototype");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

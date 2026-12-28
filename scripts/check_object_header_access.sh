@@ -38,18 +38,19 @@ dir=${1:?usage: check_object_header_access.sh <dir> [--lines]}; lines=$2
 cd "$dir" || exit 2
 SRC=$(ls -d crates/perry-runtime/src crates/perry-stdlib/src crates/perry-codegen/src crates/perry/src crates/perry-abi/src crates/perry-runtime-static crates/perry-stdlib-static crates/perry-ext-zlib crates/perry-perex 2>/dev/null)
 P='(crate::gc::|gc::|crate::|perry_runtime::gc::|perry_abi::|crate::codegen_abi::|crate::runtime_abi::)?'
-find_rs() { grep -rnP "$1" --include=*.rs $SRC 2>/dev/null | grep -vE "/tests?/|_tests?\.rs:|/tests?\.rs:|/test_[a-z_]*\.rs:"; }
+# Perl, not `grep -P`: BSD grep has no PCRE.
+find_rs() { find $SRC -name '*.rs' -print0 | RE="$1" xargs -0 perl -ne 'print "$ARGV:$.:$_" if /$ENV{RE}/; close ARGV if eof' | grep -vE "/tests?/|_tests?\.rs:|/tests?\.rs:|/test_[a-z_]*\.rs:"; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 find_rs "(==|!=)\s*${P}GC_TYPE_OBJECT\b(?!_)|\bGC_TYPE_OBJECT\b(?!_)\s*(=>|\||==|!=)|\|\s*${P}GC_TYPE_OBJECT\b(?!_)|matches!\([^)]*\bGC_TYPE_OBJECT\b(?!_)|_of_type\([^)]*\bGC_TYPE_OBJECT\b(?!_)" \
-  | grep -vE "^crates/perry-runtime/src/(gc/types|object/header)\.rs:|^crates/perry-abi/src/object_type\.rs:" | grep -vP "^\S+:\d+:\s*//" > "$tmp/a"
+  | grep -vE "^crates/perry-runtime/src/(gc/types|object/header)\.rs:|^crates/perry-abi/src/object_type\.rs:" | grep -vE "^[^ ]+:[0-9]+:[[:space:]]*//" > "$tmp/a"
 find_rs "size_of::<(crate::object::|super::|crate::|perry_runtime::)?ObjectHeader>\(\)|ObjectHeader>\(\)\.add|as \*(mut|const) ObjectHeader\)\.add\(1\)|ObjectHeader\)\.add\(1\)" \
-  | grep -vE "^crates/perry-runtime/src/object/header\.rs:" | grep -vP "^\S+:\d+:\s*//" > "$tmp/b"
+  | grep -vE "^crates/perry-runtime/src/object/header\.rs:" | grep -vE "^[^ ]+:[0-9]+:[[:space:]]*//" > "$tmp/b"
 find_rs "\.meta\b(?!\()" | grep -E "^crates/(perry-runtime|perry-stdlib|perry-codegen|perry-ext-zlib|perry-perex)/" | grep -vE "import\.meta|shadow_stack|\(\*entry\)\.meta|module\.meta|\.meta\.(span|kind)" \
-  | grep -vE "^crates/perry-runtime/src/object/(header|meta_accessors|cell_meta)\.rs:" | grep -vP "^\S+:\d+:\s*//" > "$tmp/c"
+  | grep -vE "^crates/perry-runtime/src/object/(header|meta_accessors|cell_meta)\.rs:" | grep -vE "^[^ ]+:[0-9]+:[[:space:]]*//" > "$tmp/c"
 find_rs "A1_UNPROVEN" > "$tmp/d"
 Q='(\w+::)*GC_TYPE_ARRAY\b(?!_)'
 find_rs "(==|!=)\s*$Q|\bGC_TYPE_ARRAY\b(?!_)\s*(=>|\||==|!=)|\|\s*$Q|matches!\([^)]*\bGC_TYPE_ARRAY\b(?!_)|Some\(\s*$Q|assert(_eq|_ne)?!\([^;]*\bGC_TYPE_ARRAY\b(?!_)|(_of_type|_gc_type|gc_type_child|icmp_eq|icmp_ne)\([^)]*\bGC_TYPE_ARRAY\b(?!_)" \
-  | grep -vE "^crates/perry-abi/src/array_type\.rs:|^crates/perry-codegen/src/target_layout\.rs:" | grep -vP "^\S+:\d+:\s*//|^\S+:\d+:const _: \(\) = assert!\(GC_TYPE_ARRAY == perry_abi::GC_TYPE_ARRAY\);" > "$tmp/e"
+  | grep -vE "^crates/perry-abi/src/array_type\.rs:|^crates/perry-codegen/src/target_layout\.rs:" | grep -vE "^[^ ]+:[0-9]+:[[:space:]]*//|^[^ ]+:[0-9]+:const _: \(\) = assert!\(GC_TYPE_ARRAY == perry_abi::GC_TYPE_ARRAY\);" > "$tmp/e"
 key() { awk -F: '{n=split($1,p,"/"); if (p[1]=="crates" && p[3]=="src" && n>4) print p[1]"/"p[2]"/src/"p[4]; else if (p[1]=="crates" && n>=3) print p[1]"/"p[2]"/src (top)"; else print $1}'; }
 for k in a b c d e; do key < "$tmp/$k" | sort | uniq -c | awk -v k=$k '{c=$1; $1=""; sub(/^ /,""); print $0"\t"k"\t"c}'; done > "$tmp/counts"
 printf "%-52s %8s %8s %8s %8s %8s %8s\n" directory "(a)type" "(b)base" "(c)meta" "(d)unprv" "(e)array" total

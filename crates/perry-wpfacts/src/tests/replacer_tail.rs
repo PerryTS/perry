@@ -57,8 +57,10 @@ fn return_of_an_iterator_helper_gives_an_iterator_result() {
 #[test]
 fn an_array_iterator_has_no_return() {
     let pf = boxed("const h: any = [1, 2].values(); try { seen = new Box(h.return()); } catch {}");
-    assert!(!pf.templates.iter().any(|t| t.display.ends_with(":Box")
-        && t.fields
-            .iter()
-            .any(|f| f.key == "v" && f.kind.builtin_objs > 0)));
+    assert!(!pf.templates.iter().any(|t| {
+        t.display.ends_with(":Box")
+            && t.fields
+                .iter()
+                .any(|f| f.key == "v" && f.kind.builtin_objs > 0)
+    }));
 }

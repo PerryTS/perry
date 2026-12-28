@@ -183,6 +183,7 @@ pub(in crate::builtins) fn iterate_async(
 /// `@@__perry_wk_iterator`), see `Gen::key_of`.
 pub(crate) const WK_PREFIX: &str = "@@__perry_wk_";
 pub(crate) const WK_ITERATOR: &str = "@@__perry_wk_iterator";
+pub(crate) const WK_CONCAT_SPREADABLE: &str = "@@__perry_wk_isConcatSpreadable";
 pub(crate) const WK_ASYNC_ITERATOR: &str = "@@__perry_wk_asyncIterator";
 
 /// The values a builtin iterator yields, held in its `#elems` field: an

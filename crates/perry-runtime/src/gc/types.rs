@@ -141,6 +141,9 @@ const _: () = assert!(GC_TYPE_RECORD_ARRAY == perry_abi::GC_TYPE_RECORD_ARRAY);
 /// all immediates (canonical doubles, undefined, null, booleans). A leaf.
 pub const GC_TYPE_RECORD_ELEMS: u8 = 43;
 const _: () = assert!(GC_TYPE_RECORD_ELEMS == perry_abi::GC_TYPE_RECORD_ELEMS);
+/// A growing string's cell (`string::growing::GrowingString`): lengths and one
+/// traced raw edge, its buffer.
+pub const GC_TYPE_GROWING_STRING: u8 = 44;
 
 // Buffer-family flavors (#10694). Every one of these is a `BufferHeader` cell
 // with exactly `GC_TYPE_BUFFER`'s layout, tracing, size and lifetime; the type
@@ -492,6 +495,9 @@ pub(crate) enum GcRewriteDescriptorKind {
     /// A value-record array head: its one traced edge is the raw pointer to
     /// its element buffer (`record_array::RecordArrayHeader::elems`).
     RecordArray,
+    /// A growing string's cell: its one traced edge is the raw pointer to its
+    /// buffer.
+    GrowingString,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1049,6 +1055,21 @@ const CORE_TYPE_INFOS: &[Option<GcTypeInfo>] = &[
         GcRewriteHookKind::None,
         GcFinalizeHookKind::None,
     )),
+    Some(gc_type_info_entry(
+        GC_TYPE_GROWING_STRING,
+        "growing_string",
+        GcAllocationPolicy::Arena,
+        true,
+        GcRewriteDescriptorKind::GrowingString,
+        GcLayoutSlotKind::None,
+        true,
+        GcExternalBytePolicy::None,
+        GcLargeObjectPolicy::NotApplicable,
+        false,
+        GcMoveHookKind::None,
+        GcRewriteHookKind::None,
+        GcFinalizeHookKind::None,
+    )),
     // Indexed by type id: the buffer-family flavors, GC_TYPE_BUFFER_UINT8ARRAY
     // through GC_TYPE_BUFFER_CRYPTO_KEY, in order.
     Some(buffer_family_type_info(
@@ -1491,7 +1512,17 @@ pub(crate) fn gc_type_rewrite_hook_kind(obj_type: u8) -> GcRewriteHookKind {
 /// more of the object's reference slots. Shared by every rewrite call site
 /// (remembered-set dirty-slot scan, copying field scan, verify/force-evacuate
 /// rewrites) so a new hook kind only needs wiring here.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use self::rewrite_hook_body as run_gc_rewrite_hook;
+
+#[cfg(target_family = "wasm")]
 pub(crate) fn run_gc_rewrite_hook(obj_type: u8, user_ptr: usize) {
+    if gc_type_rewrite_hook_kind(obj_type) != GcRewriteHookKind::None {
+        super::object_support::run_rewrite_hook(obj_type, user_ptr);
+    }
+}
+
+pub(crate) fn rewrite_hook_body(obj_type: u8, user_ptr: usize) {
     match gc_type_rewrite_hook_kind(obj_type) {
         GcRewriteHookKind::None => {}
         GcRewriteHookKind::WeakStorageIndex => unsafe {
@@ -1509,7 +1540,17 @@ pub(crate) fn run_gc_rewrite_hook(obj_type: u8, user_ptr: usize) {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use self::move_hook_body as gc_type_after_payload_move;
+
+#[cfg(target_family = "wasm")]
 pub(crate) fn gc_type_after_payload_move(obj_type: u8, old_user: usize, new_user: usize) {
+    if gc_type_has_move_hook(obj_type) {
+        super::object_support::run_move_hook(obj_type, old_user, new_user);
+    }
+}
+
+pub(crate) fn move_hook_body(obj_type: u8, old_user: usize, new_user: usize) {
     match gc_type_info(obj_type).map_or(GcMoveHookKind::None, |info| info.move_hook_kind) {
         GcMoveHookKind::None => {}
         GcMoveHookKind::MapForeachStack => {
@@ -1552,7 +1593,18 @@ pub(crate) fn gc_type_clear_dead_payload_side_tables(obj_type: u8, _user_ptr: us
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use self::finalize_hook_body as gc_type_finalize_unmarked_payload;
+
+#[cfg(target_family = "wasm")]
 pub(crate) unsafe fn gc_type_finalize_unmarked_payload(obj_type: u8, user_ptr: *mut u8) {
+    let kind = gc_type_info(obj_type).map_or(GcFinalizeHookKind::None, |i| i.finalize_hook_kind);
+    if !matches!(kind, GcFinalizeHookKind::None) {
+        super::object_support::run_finalize_hook(obj_type, user_ptr);
+    }
+}
+
+pub(crate) unsafe fn finalize_hook_body(obj_type: u8, user_ptr: *mut u8) {
     match gc_type_info(obj_type).map_or(GcFinalizeHookKind::None, |info| info.finalize_hook_kind) {
         GcFinalizeHookKind::None => {}
         GcFinalizeHookKind::InterpFunction => {
@@ -1720,6 +1772,16 @@ pub unsafe fn forwarding_address(header: *const GcHeader) -> *mut u8 {
     *user_ptr
 }
 
+crate::perry_thread_local! {
+    static FORWARDING_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Changes with every forwarding installed on this thread, by a collection or
+/// by array growth. While it holds still, no live object changed address.
+pub(crate) fn forwarding_epoch() -> u64 {
+    FORWARDING_EPOCH.with(std::cell::Cell::get)
+}
+
 /// Install a forwarding address in an object's user payload and set
 /// `GC_FLAG_FORWARDED` on its header. The first 8 bytes of the user
 /// payload become the forwarding pointer (the new user address).
@@ -1737,6 +1799,7 @@ pub unsafe fn forwarding_address(header: *const GcHeader) -> *mut u8 {
 pub unsafe fn set_forwarding_address(header: *mut GcHeader, new_user_addr: *mut u8) {
     let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE) as *mut *mut u8;
     *user_ptr = new_user_addr;
+    FORWARDING_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
     let flags = (*header).gc_flags;
     (*header).gc_flags = flags | GC_FLAG_FORWARDED;
     // A dead stub owes the sweep its layout-record removal.
@@ -1971,7 +2034,7 @@ pub(crate) const GC_ARRAY_RAW_F64_HOLES: u16 = 0x1000;
 pub(crate) const GC_ARRAY_ELEMENT_SHAPE: u16 = 0x800;
 
 pub(super) const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
-pub(super) const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
+pub(super) use crate::value::STRING_TAG;
 pub(super) const BIGINT_TAG: u64 = 0x7FFA_0000_0000_0000;
 pub(super) const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 pub(super) const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
@@ -1983,7 +2046,7 @@ mod buffer_family_type_tests;
 mod header_admission_tests {
     // Only the independent descriptor witness selects this test fault. Do
     // not query the environment in each runtime lookup during GC sweeping.
-    std::thread_local! {
+    thread_local! {
         pub(super) static DENSE_DESCRIPTOR_FAULT: std::cell::Cell<bool> = const {
             std::cell::Cell::new(false)
         };

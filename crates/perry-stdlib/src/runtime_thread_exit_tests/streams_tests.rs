@@ -160,8 +160,8 @@ mod zlib_payloads {
     use super::*;
     use std::ffi::c_void;
     use std::sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     };
     struct Watched {
         resource: *mut c_void,

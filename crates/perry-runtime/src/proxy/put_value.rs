@@ -7,9 +7,7 @@ use super::*;
 /// forward to the target directly.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_set(proxy_boxed: f64, key: f64, value: f64) -> f64 {
-    let tag = key.to_bits() & crate::value::TAG_MASK;
-    if tag == crate::value::STRING_TAG
-        || tag == crate::value::SHORT_STRING_TAG
+    if crate::value::is_string_bits(key.to_bits())
         || unsafe { crate::symbol::js_is_symbol(key) } != 0
     {
         return proxy_set_with_receiver(proxy_boxed, key, value, proxy_boxed);
@@ -113,7 +111,7 @@ pub(crate) fn proxy_set_with_receiver(
         receiver_handle.get_nanbox_f64(),
     )
 }
+pub(crate) use crate::object::property_ops::put_value::IC_SLOT_OVERFLOW_BIT;
 #[cfg(test)]
 pub(crate) use crate::object::property_ops::put_value::record_fixture;
-pub(crate) use crate::object::property_ops::put_value::IC_SLOT_OVERFLOW_BIT;
 pub use crate::object::property_ops::put_value::*;

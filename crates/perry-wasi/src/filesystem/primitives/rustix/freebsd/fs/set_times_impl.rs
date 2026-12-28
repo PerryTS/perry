@@ -1,6 +1,6 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
 use crate::filesystem::primitives::{to_timespec, via_parent};
-use rustix::fs::{utimensat, AtFlags, Timestamps};
+use rustix::fs::{AtFlags, Timestamps, utimensat};
 use std::path::Path;
 use std::time::SystemTime;
 use std::{fs, io};

@@ -109,3 +109,21 @@ pub fn ensure_mimalloc_os_tag_applied() {
     ))]
     apply_mimalloc_os_tag();
 }
+
+/// Leave the allocator working while the process ends.
+///
+/// The end of `main` runs mimalloc's destructor, after which a thread that has
+/// not allocated yet cannot: the reader of stdin that starts as the program ends
+/// then aborts with "memory allocation failed". Above 1, the option skips the
+/// destructor. Only the end of the program sets it, so a library that is
+/// unloaded still cleans up.
+#[cfg(all(target_pointer_width = "64", feature = "alloc-mimalloc"))]
+pub(crate) fn keep_allocator_through_exit() {
+    /// `mi_option_destroy_on_exit`, which `libmimalloc_sys` does not name.
+    const DESTROY_ON_EXIT: libmimalloc_sys::mi_option_t = 22;
+    // SAFETY: it only stores into mimalloc's static option table.
+    unsafe { libmimalloc_sys::mi_option_set(DESTROY_ON_EXIT, 2) };
+}
+
+#[cfg(not(all(target_pointer_width = "64", feature = "alloc-mimalloc")))]
+pub(crate) fn keep_allocator_through_exit() {}

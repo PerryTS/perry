@@ -2,7 +2,7 @@
 use super::helpers as h;
 use super::sys_common::io::tmpdir;
 use super::sys_common::symlink_supported;
-use crate::filesystem::primitives::{set_times, set_times_nofollow, Metadata};
+use crate::filesystem::primitives::{Metadata, set_times, set_times_nofollow};
 use std::path::Path;
 use std::time::SystemTime;
 

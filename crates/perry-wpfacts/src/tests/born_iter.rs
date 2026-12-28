@@ -80,7 +80,12 @@ fn it_yields_strings() {
             "it.forEach((x: any) => { const y: any = typeof x === 'string' ? a : new B(); console.log(y.p); });",
         ] {
             let pf = facts(&program(iter, body));
-            assert_eq!(reads(&pf), (false, true, false), "{iter} {body}\n{}", pf.dump_text());
+            assert_eq!(
+                reads(&pf),
+                (false, true, false),
+                "{iter} {body}\n{}",
+                pf.dump_text()
+            );
         }
     }
 }

@@ -6,18 +6,18 @@
 //! names that pair. What the transport says comes through the event queue, in
 //! order, so data that came before a reset is delivered before it.
 
-use perry_ffi::{get_handle, get_handle_mut, register_handle, TransientRootScope};
+use perry_ffi::{ErrorKind, TransientRootScope, get_handle, get_handle_mut, throw_with_code};
 
 use super::server_stream::{self, stream_error};
-use super::stream_state::{StreamState, Transport};
+use super::stream_state::Transport;
 use super::*;
 use crate::server::request::{self, IncomingMessage};
 use crate::server::response::ServerResponse;
 use crate::server::turnloop_h2::stream as wire;
-use crate::server::turnloop_route::ResponseConnection;
 
-/// The peer may send more while its reader has less than this to read.
-const READ_AHEAD: usize = 64 * 1024;
+/// The peer may send more while its reader has less than this to read. Node's
+/// high-water mark of a stream.
+pub(crate) const READ_AHEAD: usize = 64 * 1024;
 
 /// `session.request([headers[, options]])`. A session that takes no request
 /// answers with a stream that fails.
@@ -48,6 +48,20 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
         server_stream::throw_invalid_type("options", "of type object", options.get());
     }
     let ends = headers::ends_stream(&head.method, options.get());
+    let signal = JsValue::from_bits(options.get().to_bits());
+    let signal = perry_ffi::object_field_by_name(signal, "signal");
+    let signal = scope.root_nanbox(f64::from_bits(signal.bits()));
+    let has_signal = server_stream::truthy(signal.get());
+    if has_signal && unsafe { js_abort_signal_resolve_ptr(signal.get()) }.is_null() {
+        let received = crate::client_incoming_emitter::describe_received(signal.get());
+        throw_with_code(
+            &format!(
+                "The \"options.signal\" property must be an instance of AbortSignal. Received {received}"
+            ),
+            "ERR_INVALID_ARG_TYPE",
+            ErrorKind::TypeError,
+        );
+    }
     let stream = create(session_handle, head.method);
     server_stream::set_sent_headers(stream, head.sent);
     if ends {
@@ -60,6 +74,9 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
             if get_handle::<Http2StreamHandle>(stream).is_some_and(|stream| stream.pending) {
                 set_id(stream, id);
             }
+            if !ends {
+                server_stream::flush_later(stream);
+            }
         }
         None => {
             let (message, code) = refusal.unwrap_or((
@@ -69,28 +86,21 @@ pub(super) fn open(session_handle: i64, args: &[f64]) -> f64 {
             server_stream::destroy_later(stream, stream_error(message, code));
         }
     }
-    handle_to_pointer_f64(stream)
+    let stream = scope.root_nanbox(handle_to_pointer_f64(stream));
+    if has_signal {
+        // An aborted signal destroys the stream here.
+        unsafe { js_node_stream_add_abort_signal(signal.get(), stream.get()) };
+    }
+    stream.get()
+}
+
+unsafe extern "C" {
+    fn js_abort_signal_resolve_ptr(value: f64) -> *mut perry_ffi::ObjectHeader;
+    fn js_node_stream_add_abort_signal(signal: f64, stream: f64) -> f64;
 }
 
 fn create(session_handle: i64, method: String) -> i64 {
-    let stream = register_handle(Http2StreamHandle {
-        owner_agent: perry_ffi::agent_post::current_agent(),
-        session_handle,
-        id: 0,
-        pending: true,
-        closed: false,
-        destroyed: false,
-        aborted: false,
-        rst_code: 0,
-        headers_sent: true,
-        sent_headers: f64::from_bits(TAG_UNDEFINED),
-        sent_entries: None,
-        listeners: HashMap::new(),
-        exchange: None,
-        state: Some(StreamState::client()),
-        turnloop_conn: 0,
-        close_queued: false,
-    });
+    let stream = super::turnloop_glue::register_stream(session_handle, None);
     // The id may be a recycled one.
     unsafe { crate::server::types::js_handle_clear_side_tables(stream) };
     let mut reader = IncomingMessage::new(
@@ -105,12 +115,8 @@ fn create(session_handle: i64, method: String) -> i64 {
     reader.ended = false;
     reader.h2_stream = stream;
     let request = request::alloc_incoming_message(reader);
-    let mut writer = ServerResponse::new().with_request_handle(request);
-    writer.headers_sent = true;
-    writer.turnloop_streaming = true;
-    writer.h2_stream = stream;
-    writer.turnloop = Some((ResponseConnection::H2Session(session_handle), 0));
-    let response = register_handle(writer);
+    let response =
+        crate::server::response::alloc_h2_writer(session_handle, 0, request, Some(stream));
     if let Some(stream) = get_handle_mut::<Http2StreamHandle>(stream) {
         stream.exchange = Some(StreamExchange {
             request,
@@ -119,6 +125,7 @@ fn create(session_handle: i64, method: String) -> i64 {
             shared: false,
             error: f64::from_bits(TAG_UNDEFINED),
             read_to_end: false,
+            end_emitted: false,
         });
     }
     stream
@@ -139,10 +146,11 @@ fn set_id(stream: i64, id: u32) {
 }
 
 /// The transport opened the stream. One that had to wait tells the program.
-pub(crate) fn bind_turnloop_stream_id(handle: i64, conn_id: i64, h2_id: u32) {
-    let Some(stream) = get_handle_mut::<Http2StreamHandle>(handle) else {
-        return;
-    };
+/// The code to reset it with at once, when it was closed meanwhile.
+pub(crate) fn bind_turnloop_stream_id(handle: i64, conn_id: i64, h2_id: u32) -> Option<u32> {
+    let stream = get_handle_mut::<Http2StreamHandle>(handle)?;
+    let closed = stream.state.is_some_and(|state| state.reset_due);
+    let code = stream.rst_code as u32;
     let waited = stream.id != 0;
     stream.pending = false;
     stream.turnloop_conn = conn_id;
@@ -152,19 +160,22 @@ pub(crate) fn bind_turnloop_stream_id(handle: i64, conn_id: i64, h2_id: u32) {
             stream_handle: handle,
         });
     }
+    closed.then_some(code)
 }
 
-/// The reader took some of the body. Its window follows the reader, so an
-/// unread body stops at about [`READ_AHEAD`] and one window.
+/// The reader took some of the body. The window follows it, so an unread body
+/// stops at about [`READ_AHEAD`] and one window, and that of a request which
+/// nobody started to read at one window.
 pub(crate) fn grant(handle: i64) {
-    let is_client = |stream: &&Http2StreamHandle| stream.state.is_some_and(|state| state.client);
-    let Some(exchange) = get_handle::<Http2StreamHandle>(handle)
-        .filter(is_client)
-        .and_then(|stream| stream.exchange)
+    let Some((state, exchange)) = get_handle::<Http2StreamHandle>(handle)
+        .and_then(|stream| stream.state.zip(stream.exchange))
     else {
         return;
     };
-    if request::message(exchange.request).is_none_or(|reader| reader.wants_more(READ_AHEAD)) {
+    let wants = |reader: &request::IncomingMessage| {
+        (state.client || reader.pulled) && reader.wants_more(READ_AHEAD)
+    };
+    if request::message(exchange.request).is_none_or(wants) {
         if let Some((target, id)) = turnloop_target_of_stream(handle) {
             wire::grant_stream(target, id);
         }
@@ -244,8 +255,8 @@ fn cancel_error(cause: Option<&str>) -> f64 {
 
 /// Destroy the stream of a session that ended, with the error and the code of
 /// that. When the program did not destroy the session, one that the transport
-/// completed is still read to its end, and a server's stream has no error: a
-/// client that goes away must not end the program.
+/// completed is still read to its end, and a server's stream has the error only
+/// if somebody listens: a client that goes away must not end the program.
 pub(super) fn destroy_with_session(handle: i64, error: Option<f64>, code: Option<u32>, over: bool) {
     let Some(stream) = get_handle::<Http2StreamHandle>(handle) else {
         return;
@@ -256,7 +267,16 @@ pub(super) fn destroy_with_session(handle: i64, error: Option<f64>, code: Option
     if over && state.client && state.transport() == Transport::Done {
         return;
     }
-    let error = error.filter(|_| state.client || !over);
+    let heard = || {
+        stream
+            .listeners
+            .get("error")
+            .is_some_and(|list| !list.is_empty())
+    };
+    let error = error.filter(|_| state.client || !over || heard());
+    if over && !state.client && error.is_none() {
+        return server_stream::lose(handle);
+    }
     if !over {
         // The GOAWAY of the session ends the stream for the peer.
         let stream = get_handle_mut::<Http2StreamHandle>(handle);
@@ -265,8 +285,7 @@ pub(super) fn destroy_with_session(handle: i64, error: Option<f64>, code: Option
         }
     }
     if !stream.pending {
-        let lost = (over && state.client && error.is_none())
-            .then(|| super::session::lost_code(stream.session_handle));
+        let lost = (over && state.client && error.is_none()).then_some(server_stream::CANCEL);
         return server_stream::destroy(handle, error, code.or(lost));
     }
     let cause = error.map(|error| {

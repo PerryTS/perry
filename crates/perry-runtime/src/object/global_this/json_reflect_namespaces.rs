@@ -56,7 +56,7 @@ const REFLECT_MEMBERS: &[Member] = &[
     ),
     Member::method(
         "get",
-        crate::fn_info!(#[realm(Reflect.get)] export crate::object::global_this::bigint_promise::reflect_get_thunk, 3; with_name("get"), with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm(Reflect.get)] export crate::object::global_this::bigint_promise::reflect_get_thunk, 3; with_name("get"), with_rest(2), with_flags(crate::closure::FN_BUILTIN)),
         2,
     ),
     Member::method(
@@ -91,7 +91,7 @@ const REFLECT_MEMBERS: &[Member] = &[
     ),
     Member::method(
         "set",
-        crate::fn_info!(#[realm(Reflect.set)] export crate::object::global_this::bigint_promise::reflect_set_thunk, 4; with_name("set"), with_declared(3), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm(Reflect.set)] export crate::object::global_this::bigint_promise::reflect_set_thunk, 4; with_name("set"), with_rest(3), with_flags(crate::closure::FN_BUILTIN)),
         3,
     ),
     Member::method(

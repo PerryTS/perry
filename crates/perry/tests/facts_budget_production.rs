@@ -315,3 +315,104 @@ fn a_debug_build_past_the_budget_is_the_facts_off_build() {
     }
     assert!(cut_err.contains("work budget of 1 units"), "{cut_err}");
 }
+
+/// The memory limit: half of the memory by default, so an ordinary program
+/// never meets it. Past it the program is built as with the analysis off,
+/// told once, and the next build of the same source does not try again.
+#[test]
+fn past_the_memory_limit_the_build_finishes_without_facts() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.ts"), MAIN_TS).unwrap();
+    let build = |exe: &str, env: &[(&str, &str)], args: &[&str]| {
+        let out = compile(dir.path(), exe, env, args);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{exe}: {err}");
+        assert_eq!(run(dir.path(), exe), "333300\n");
+        let bytes = std::fs::read(dir.path().join(exe)).unwrap();
+        (bytes, err)
+    };
+    let (full, err) = build("full", &[], &[]);
+    assert!(!err.contains("whole-program analysis"), "{err}");
+    let (off, _) = build("off", &[], &["--facts", "off"]);
+
+    // Less than the compiler holds before the analysis starts.
+    let variable = [("PERRY_FACTS_MAX_MEMORY", "0.001")];
+    let option = ["--facts-memory", "0.001"];
+    for (exe, env, args) in [
+        ("cut_env", &variable[..], &[][..]),
+        ("cut_opt", &[], &option),
+        // The work budget is another limit.
+        (
+            "cut_both",
+            &[],
+            &["--facts-memory", "0.001", "--facts-budget", "unlimited"],
+        ),
+    ] {
+        let (cut, err) = build(exe, env, args);
+        let told = err.matches("stopped the whole-program analysis").count();
+        assert_eq!(told, 1, "{exe}: {err}");
+        assert!(err.contains("--facts-memory <GB>"), "{err}");
+        assert!(cut == off, "{exe} must be the binary of --facts off");
+    }
+    let (unlimited, err) = build("unl", &variable, &["--facts-memory", "unlimited"]);
+    assert!(!err.contains("whole-program analysis"), "{err}");
+    assert!(unlimited == full, "the option wins over the variable");
+
+    // With the cache: the second build knows. Another output name, so the
+    // build itself is not the kept one.
+    let cached = |exe: &str, args: &[&str]| build(exe, &[("PERRY_NO_CACHE", "0")], args).1;
+    assert!(cached("first", &option).contains("stopped the whole-program analysis"));
+    let err = cached("second", &option);
+    let told = err.matches("skipped the whole-program analysis").count();
+    assert_eq!(told, 1, "{err}");
+    assert!(err.contains("in an earlier build of this program"), "{err}");
+    // No build without the analysis is served as it is: the next one may get
+    // more memory, which nothing in its key says.
+    for _ in 0..2 {
+        assert!(cached("first", &option).contains("skipped the whole-program analysis"));
+    }
+    // More memory or an edit: it tries again.
+    let err = cached("more", &["--facts-memory", "unlimited"]);
+    assert!(!err.contains("whole-program analysis"), "{err}");
+    let edited = MAIN_TS.replace("p.x * p.y", "p.y * p.x");
+    std::fs::write(dir.path().join("main.ts"), edited).unwrap();
+    assert!(cached("edited", &option).contains("stopped the whole-program analysis"));
+
+    let bad = compile(dir.path(), "bad", &[], &["--facts-memory", "lots"]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("--facts-memory lots"));
+}
+
+/// Both passes of the analysis run for a program with a module that only a
+/// dynamic import reaches. Whichever of them is stopped, one warning says so.
+#[test]
+fn a_program_with_a_dynamic_import_and_a_worker_is_told_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = r#"import { Worker } from "node:worker_threads";
+const w = new Worker(new URL("./w.ts", import.meta.url));
+w.on("message", async (n: number) => {
+  const late = await import("./late");
+  console.log(late.twice(n));
+  await w.terminate();
+});
+"#;
+    let worker = r#"import { parentPort } from "node:worker_threads";
+parentPort!.postMessage(21);
+"#;
+    for (name, text) in [
+        ("main.ts", main),
+        ("w.ts", worker),
+        ("late.ts", "export const twice = (n: number) => n * 2;\n"),
+    ] {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    for said in ["perry stopped the", "perry skipped the"] {
+        let env = [("PERRY_NO_CACHE", "0")];
+        let out = compile(dir.path(), "app", &env, &["--facts-memory", "0.001"]);
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{err}");
+        assert_eq!(err.matches("whole-program analysis: ").count(), 1, "{err}");
+        assert!(err.contains(said), "{said}: {err}");
+        assert_eq!(run(dir.path(), "app"), "42\n");
+    }
+}

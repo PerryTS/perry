@@ -3,10 +3,10 @@ mod consts;
 use self::consts::{ConstRegistry, ConstRegistryIter};
 use super::{LocalIdx, Operand, OperandIdx, Reset};
 use crate::{
-    core::UntypedVal,
-    engine::{translator::comparator::AllocConst, TranslationError},
-    ir::Slot,
     Error,
+    core::UntypedVal,
+    engine::{TranslationError, translator::comparator::AllocConst},
+    ir::Slot,
 };
 
 #[cfg(doc)]

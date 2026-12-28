@@ -121,7 +121,7 @@ pub(super) fn search_tailoring_defaults(base: &str) -> (&'static str, bool) {
 
 #[cfg(feature = "intl-collation")]
 mod icu {
-    use super::super::search_collation::{SearchCollationProvider, SEARCH};
+    use super::super::search_collation::{SEARCH, SearchCollationProvider};
     use super::CollatorCompareOptions;
     use icu_collator::options::{AlternateHandling, CaseLevel, CollatorOptions, Strength};
     use icu_collator::{Collator, CollatorBorrowed, CollatorPreferences};

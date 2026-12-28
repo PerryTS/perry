@@ -50,7 +50,7 @@
 
 use std::sync::Once;
 
-use perry_ffi::{gc_register_mutable_root_scanner_named, iter_handles_of_mut, GcRootVisitor};
+use perry_ffi::{GcRootVisitor, gc_register_mutable_root_scanner_named, iter_handles_of_mut};
 
 mod bun_server;
 pub(crate) use bun_server::call_catching;
@@ -555,7 +555,7 @@ mod tests {
 
     #[test]
     fn https_callbacks_survive_collection_on_the_receiver() {
-        use perry_ffi::{closure_capture_f64, set_closure_capture_f64, JsThis, RawClosureHeader};
+        use perry_ffi::{JsThis, RawClosureHeader, closure_capture_f64, set_closure_capture_f64};
         use perry_runtime::node_stream::{
             js_node_stream_method_listener_count, js_node_stream_method_listeners,
             js_node_stream_method_on,
@@ -657,6 +657,7 @@ mod tests {
             base: http_server(h2_base_handler, listener_map("close", h2_listener)),
             settings: crate::server::http2_session_settings::Http2SettingsState::default(),
             allow_http1: false,
+            resets: Default::default(),
         });
 
         let incoming_listener = young_gc_root();
@@ -878,6 +879,7 @@ mod tests {
                 base,
                 settings: http2_session_settings::Http2SettingsState::default(),
                 allow_http1: false,
+                resets: Default::default(),
             };
             let mut incoming = IncomingMessage::new(
                 "GET".to_string(),

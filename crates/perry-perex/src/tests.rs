@@ -17,8 +17,8 @@ fn captures_preserve_original_bytes_utf16_offsets_and_unset_groups() {
     let original = subject.as_ptr();
     let mut captures = vec![None; re.capture_count()];
     let mut stats = SearchStats::default();
-    assert!(re
-        .find(
+    assert!(
+        re.find(
             subject,
             0,
             Some(&mut captures),
@@ -26,7 +26,8 @@ fn captures_preserve_original_bytes_utf16_offsets_and_unset_groups() {
             &mut Budget::new(100_000),
             &mut stats
         )
-        .unwrap());
+        .unwrap()
+    );
     let spans: Vec<_> = captures
         .iter()
         .map(|s| s.map(|s| (s.start(), s.end())))
@@ -40,8 +41,8 @@ fn captures_preserve_original_bytes_utf16_offsets_and_unset_groups() {
     // Capture one surrogate half directly from the original four-byte scalar.
     let re = compile(b"(.)", "");
     let mut captures = [None; 2];
-    assert!(re
-        .find(
+    assert!(
+        re.find(
             "😀".as_bytes(),
             1,
             Some(&mut captures),
@@ -49,16 +50,18 @@ fn captures_preserve_original_bytes_utf16_offsets_and_unset_groups() {
             &mut Budget::new(100_000),
             &mut stats
         )
-        .unwrap());
+        .unwrap()
+    );
     assert_eq!(captures[0].map(|s| (s.start(), s.end())), Some((1, 2)));
     // Original lone-surrogate WTF-8 is accepted, with no UTF-8 repair step.
-    assert!(re
-        .is_match(
+    assert!(
+        re.is_match(
             b"\xed\xa0\x80",
             Limits::default(),
             &mut Budget::new(100_000)
         )
-        .unwrap());
+        .unwrap()
+    );
 }
 
 #[test]
@@ -114,9 +117,10 @@ fn work_memory_encoding_and_capacity_errors_are_distinct_from_no_match() {
         Err(Error::Execution(ExecError::Captures))
     ));
     assert_eq!(stats.scratch_final_bytes, 0);
-    assert!(!re
-        .is_match(b"bbb", Limits::default(), &mut Budget::new(100_000))
-        .unwrap());
+    assert!(
+        !re.is_match(b"bbb", Limits::default(), &mut Budget::new(100_000))
+            .unwrap()
+    );
 }
 
 #[test]
@@ -137,9 +141,10 @@ fn scratch_growth_failure_releases_old_and_partial_new_owners() {
     assert!(stats.scratch_peak_bytes <= limits.scratch_bytes);
     assert_eq!(stats.scratch_final_bytes, 0);
     assert!(budget.remaining() < 100_000);
-    assert!(re
-        .is_match(b"ab", Limits::default(), &mut Budget::new(100_000))
-        .unwrap());
+    assert!(
+        re.is_match(b"ab", Limits::default(), &mut Budget::new(100_000))
+            .unwrap()
+    );
 }
 
 #[test]
@@ -155,12 +160,14 @@ fn prepared_program_outlives_pattern_and_supports_concurrent_borrowed_searches()
             .map(|_| {
                 scope.spawn(|| {
                     for _ in 0..20 {
-                        assert!(re
-                            .is_match(b"aaaa", Limits::default(), &mut Budget::new(100_000))
-                            .unwrap());
-                        assert!(!re
-                            .is_match(b"aaa", Limits::default(), &mut Budget::new(100_000))
-                            .unwrap());
+                        assert!(
+                            re.is_match(b"aaaa", Limits::default(), &mut Budget::new(100_000))
+                                .unwrap()
+                        );
+                        assert!(
+                            !re.is_match(b"aaa", Limits::default(), &mut Budget::new(100_000))
+                                .unwrap()
+                        );
                     }
                 })
             })
@@ -286,8 +293,8 @@ fn compilation_retries_both_arenas_with_one_budget_and_exact_final_storage() {
     let text = format!("{}þ", "a".repeat(160));
     let mut captures = [None; 2];
     let mut stats = SearchStats::default();
-    assert!(re
-        .find(
+    assert!(
+        re.find(
             text.as_bytes(),
             0,
             Some(&mut captures),
@@ -295,7 +302,8 @@ fn compilation_retries_both_arenas_with_one_budget_and_exact_final_storage() {
             &mut budget,
             &mut stats
         )
-        .unwrap());
+        .unwrap()
+    );
     assert_eq!(
         captures.map(|s| s.map(|s| (s.start(), s.end()))),
         [Some((0, 161)), Some((0, 160))]

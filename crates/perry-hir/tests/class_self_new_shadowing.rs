@@ -1,5 +1,5 @@
 use perry_diagnostics::SourceCache;
-use perry_hir::{lower_module, Expr, Stmt};
+use perry_hir::{Expr, Stmt, lower_module};
 use perry_parser::parse_typescript_with_cache;
 
 fn lower_src(src: &str) -> perry_hir::Module {
@@ -64,7 +64,8 @@ fn class_self_new_wins_over_same_named_outer_local() {
     let class = module
         .classes
         .iter()
-        .find(|class| class.name == "h")
+        // The outer `h` keeps the name, so the class carries a unique one.
+        .find(|class| class.name.split('$').next() == Some("h"))
         .expect("factory-local class h should be lowered");
     let instance = class
         .static_methods
@@ -75,7 +76,7 @@ fn class_self_new_wins_over_same_named_outer_local() {
     assert!(
         instance.body.iter().any(|stmt| matches!(
             stmt,
-            Stmt::Return(Some(ret), _) if constructs_own_class(&module, ret, "h")
+            Stmt::Return(Some(ret), _) if constructs_own_class(&module, ret, &class.name)
         )),
         "class self-construction must bind to the class, not the outer local: {:#?}",
         instance.body

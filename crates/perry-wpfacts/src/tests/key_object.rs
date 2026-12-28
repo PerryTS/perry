@@ -5,7 +5,7 @@
 //! `@@toStringTag` on its chain, is the one name "[object Object]". Each
 //! `never` has a twin that runs: the sabotage (the rule off), a member that
 //! changes the conversion, or the name itself being present.
-use super::prim_eq::{hit_of, never, runs, src};
+use super::prim_eq::{hit_of, never, objs, runs, src};
 use super::*;
 
 /// `cache[k]` of an empty literal: a function only when the key may name a
@@ -248,4 +248,73 @@ fn an_object_that_changes_later_reads_the_general_key_too() {
 const s: any = new S(); look(s); s.toString = () => "constructor"; look(s);"#,
         read(PLAIN, "new S()")
     ));
+}
+
+/// `k` computed stores, each with a key that is one of `m` instances of a class `depth`
+/// prototypes deep; the solve's work.
+fn routed_work(k: usize, m: usize, depth: usize) -> u64 {
+    let mut s = String::from("class C0 { x = 1; }\n");
+    for i in 1..depth {
+        s += &format!("class C{i} extends C{} {{}}\n", i - 1);
+    }
+    let c = format!("new C{}()", depth - 1);
+    s += &format!("let v: any = {c}; let w: any = {c}; const o: any = {{}};\n");
+    for i in 0..m {
+        s += &format!("if (process.argv.length < {i}) v = {c}; else w = {c};\n");
+    }
+    for i in 0..k {
+        s += &format!("o[process.argv.length > {i} ? v : w] = {i};\n");
+    }
+    s += "console.log(Object.keys(o).length);\n";
+    facts(&s).stats.work
+}
+
+/// Every registration of a (computed key, key object) pair on a link of the object's chain is
+/// solver work, so the work limit sees the rule: what a longer chain adds grows with the pairs.
+#[test]
+fn registrations_are_work() {
+    let (k, m, deep) = (30, 20, 10);
+    let per_key = |d| routed_work(k, m, d) - routed_work(1, m, d);
+    let (long, short) = (per_key(deep), per_key(1));
+    let pairs = ((k - 1) * m) as u64;
+    assert!(
+        long >= short + pairs * (deep as u64 - 1),
+        "{pairs} pairs: {long} vs {short}"
+    );
+}
+
+/// ECMA-262 20.1.2.4 step 2 and B.2.2.2 step 3 convert the key of a define alone: the receiver
+/// (and here the holder of the accessor) is used as it is, so its `toString` never runs.
+fn define(member: &str, call: &str) -> String {
+    format!(
+        r#"
+class Key {{ n = 1; {member} }}
+class Holder {{ n = 1; get toString() {{ holder.a = {{ h: 1 }}; return () => "h"; }} }}
+const o: any = new Holder();
+{call};
+"#
+    )
+}
+
+#[test]
+fn a_define_converts_its_key_alone() {
+    for call in [
+        // No function: with one, a key that may be any name gives `o` an
+        // accessor of unknown code (R-ANNEXB-ANY), which may read
+        // `o.toString`.
+        "try { o.__defineGetter__(new Key() as any, 1 as any); } catch (e) {}",
+        "try { o.__defineSetter__(new Key() as any, 1 as any); } catch (e) {}",
+        "Object.defineProperty(o, new Key() as any, { value: 1 })",
+        "Object.defineProperty(o, new Key() as any, { get: () => 1 })",
+    ] {
+        for member in [
+            r#"get toString() { holder.hit = { h: 1 }; return () => "k"; }"#,
+            r#"get [Symbol.toStringTag]() { holder.hit = { h: 1 }; return "k"; }"#,
+        ] {
+            let head = define(member, call);
+            runs(&head);
+            let (top, n) = objs(&facts(&src(&head)), "a");
+            assert!(!top && n == 0, "the holder's toString ran: {call}");
+        }
+    }
 }

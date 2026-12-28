@@ -65,10 +65,10 @@ fn a_reader_returns_the_bytes_or_throws() {
         if name == "undefined" {
             assert_eq!(read(value).unwrap(), None);
             let algorithm = algorithm(value);
-            assert!(catch_js_throw(|| unsafe {
-                required_field_bytes(algorithm, b"iv", "AeadParams")
-            })
-            .is_err());
+            assert!(
+                catch_js_throw(|| unsafe { required_field_bytes(algorithm, b"iv", "AeadParams") })
+                    .is_err()
+            );
         } else {
             assert!(read(value).is_err(), "object_field_bytes, {name}");
         }

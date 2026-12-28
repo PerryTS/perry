@@ -203,7 +203,7 @@ pub(crate) fn send_goaway(
 }
 
 /// Zero as `last_stream_id` names the last stream the peer opened.
-fn write_goaway(c: &mut H2Conn, code: u32, last_stream_id: u32, opaque: &[u8]) -> bool {
+pub(super) fn write_goaway(c: &mut H2Conn, code: u32, last_stream_id: u32, opaque: &[u8]) -> bool {
     let last_stream_id = match last_stream_id {
         0 => c.last_peer,
         id => id,

@@ -1,10 +1,10 @@
 //! The options of the main window.
 
-use super::{app_window, AppEntry, APPS};
+use super::{APPS, AppEntry, app_window};
 use crate::widgets;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{class, define_class, msg_send, MainThreadMarker, MainThreadOnly};
+use objc2::{MainThreadMarker, MainThreadOnly, class, define_class, msg_send};
 use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSWindow, NSWindowStyleMask};
 use objc2_core_foundation::CGSize;
 use perry_ui::frame::WindowState;

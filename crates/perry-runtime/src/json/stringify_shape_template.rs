@@ -13,8 +13,8 @@
 //! `js_object_get_field`, never off the inline `fields_ptr` (#7264).
 
 use super::stringify::{
-    arm_to_json_result_guard, is_closure_value, is_symbol_value, object_get_to_json,
-    stringify_value_depth, ToJson,
+    ToJson, arm_to_json_result_guard, is_closure_value, is_symbol_value, object_get_to_json,
+    stringify_value_depth,
 };
 use super::*;
 use crate::{JSValue, StringHeader};
@@ -517,12 +517,16 @@ pub(crate) unsafe fn try_emit_shape_element(
                 buf.push_str("true");
             } else if fb == TAG_FALSE {
                 buf.push_str("false");
-            } else if vtag == STRING_TAG {
+            } else if crate::value::is_heap_string_bits(fb) {
                 let str_ptr = (fb & POINTER_MASK) as *const StringHeader;
                 if !write_heap_string(buf, str_ptr) {
                     buf.push_str("null");
                 }
-            } else if vtag == crate::value::SHORT_STRING_TAG {
+            } else if crate::value::is_short_tag_bits(fb) {
+                if crate::value::is_growing_string_bits(fb) {
+                    write_growing_string(buf, fb);
+                    continue;
+                }
                 let jsval = JSValue::from_bits(fb);
                 let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
                 let n = jsval.short_string_to_buf(&mut scratch);
@@ -612,12 +616,16 @@ pub(crate) unsafe fn try_emit_shape_element(
             buf.push_str("true");
         } else if fb == TAG_FALSE {
             buf.push_str("false");
-        } else if vtag == STRING_TAG {
+        } else if crate::value::is_heap_string_bits(fb) {
             let str_ptr = (fb & POINTER_MASK) as *const StringHeader;
             if !write_heap_string(buf, str_ptr) {
                 buf.push_str("null");
             }
-        } else if vtag == crate::value::SHORT_STRING_TAG {
+        } else if crate::value::is_short_tag_bits(fb) {
+            if crate::value::is_growing_string_bits(fb) {
+                write_growing_string(buf, fb);
+                continue;
+            }
             let jsval = JSValue::from_bits(fb);
             let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
             let n = jsval.short_string_to_buf(&mut scratch);

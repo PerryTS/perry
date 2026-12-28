@@ -92,7 +92,7 @@ pub(crate) unsafe fn array_truncate_length(arr: *mut ArrayHeader, new_length: u3
 
 /// Remove one ordinary dense slot without relocating any surviving element.
 /// Receiver/property checks happen before entry and nothing here can collect.
-pub(super) unsafe fn shift_dense(arr: *mut ArrayHeader) -> f64 {
+pub(crate) unsafe fn shift_dense(arr: *mut ArrayHeader) -> f64 {
     let front = array_front_offset(arr);
     let first = array_elements_ptr(arr);
     let bits = *first;

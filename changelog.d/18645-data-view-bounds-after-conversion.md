@@ -1,0 +1,1 @@
+- `new DataView(buffer, byteOffset, byteLength)` throws a RangeError when the conversion of `byteLength` shrinks the buffer below the view.

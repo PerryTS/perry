@@ -2,7 +2,7 @@
 //!
 //! Split out of the original monolithic `builtins.rs` (#topic: split-large-files).
 //! Covers the FFI helpers the codegen lowers binary operators to (`js_add`,
-//! `js_sub`, `js_mul`, `js_div`, `js_mod`, `js_eq`/`loose_eq`, `js_lt`/`le`/
+//! `js_div`, `js_mod`, `js_eq`/`loose_eq`, `js_lt`/`le`/
 //! `gt`/`ge`) plus `js_value_typeof` (cached typeof-string returns).
 
 use super::*;
@@ -13,16 +13,6 @@ use super::*;
 pub extern "C" fn js_add(a: JSValue, b: JSValue) -> JSValue {
     // For MVP, just handle number + number
     JSValue::number(a.to_number() + b.to_number())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_sub(a: JSValue, b: JSValue) -> JSValue {
-    JSValue::number(a.to_number() - b.to_number())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_mul(a: JSValue, b: JSValue) -> JSValue {
-    JSValue::number(a.to_number() * b.to_number())
 }
 
 #[unsafe(no_mangle)]
@@ -236,6 +226,13 @@ fn rel_bool_f64(b: bool) -> f64 {
 /// (`"[object Object]"`, a function's source, …). Propagates any user
 /// exception or `TypeError` by unwinding.
 unsafe fn rel_to_primitive(value: f64) -> f64 {
+    match crate::object_value_doors::object_door!(REL_PRIMITIVE, object_rel_to_primitive) {
+        Some(convert) => convert(value),
+        None => value,
+    }
+}
+
+pub(crate) unsafe fn object_rel_to_primitive(value: f64) -> f64 {
     if crate::date::is_date_value(value) {
         // ToPrimitive(date, number) → Date.prototype.valueOf → the ms timestamp,
         // which is itself a Number (a plain `f64` is its own NaN-box).
@@ -396,11 +393,7 @@ unsafe fn abstract_relational(x: f64, y: f64, x_first: bool) -> i32 {
     if xn.is_nan() || yn.is_nan() {
         return REL_UNDEFINED;
     }
-    if xn < yn {
-        REL_TRUE
-    } else {
-        REL_FALSE
-    }
+    if xn < yn { REL_TRUE } else { REL_FALSE }
 }
 
 /// Materialize a string primitive's bytes into an owned `String` for
@@ -453,6 +446,13 @@ fn rel_numeric_operand(v: f64) -> Option<f64> {
 /// `valueOf`, which returns the object, and `toString`, which returns
 /// `"[object " + builtinTag + "]"`. Read from shapes; allocates nothing.
 fn object_to_primitive_is_default_string(value: f64) -> bool {
+    match crate::object_value_doors::object_door!(DEFAULT_STRING, instance_is_default_string) {
+        Some(test) => test(value),
+        None => false,
+    }
+}
+
+pub(crate) fn instance_is_default_string(value: f64) -> bool {
     let v = JSValue::from_bits(value.to_bits());
     v.is_pointer()
         && crate::object::builtin_proto::pristine(
@@ -1096,7 +1096,7 @@ mod rel_numeric_fastpath_tests {
 
 #[cfg(test)]
 mod qstypeof_tests {
-    use super::{classify_value_typeof, ValueTypeofTag};
+    use super::{ValueTypeofTag, classify_value_typeof};
 
     #[test]
     fn qstypeof3_pointer_free_plain_object_is_not_callable() {

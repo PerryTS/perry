@@ -20,8 +20,9 @@
 //! - **a quiet element site** (`quiet_elements`, an `IndexGet`, `IndexSet`,
 //!   `IndexUpdate` or `PutValueSet` by its element offset): at every copy,
 //!   and every summary instance's copy of it, the receiver holds only plain
-//!   program Arrays (no ⊤, no marker, no escaped or foreign Array, none
-//!   with an accessor or a named key defined on it) or only Strings, and the
+//!   program Arrays (no ⊤, no escaped or foreign Array, none
+//!   with an accessor or a named key defined on it, none with another
+//!   prototype than the one it was born with) or only Strings, and the
 //!   key holds only Numbers (ToPropertyKey runs nothing); no unit solved a
 //!   native-prototype write and no accessor sits on `Object.prototype`, so
 //!   no index accessor is on the Arrays' chain. These are the conditions
@@ -46,7 +47,7 @@
 //!
 //! No fact for a site means the site may run code: an unknown receiver, a
 //! computed key that may be an object, a value that may be anything. There
-//! is no fact at all in an aborted or per-unit solve. Interpreted code is
+//! is no fact at all in an aborted solve. Interpreted code is
 //! no gate (owner rule 2026-11-29).
 //!
 //! `PERRY_FACTS_QUIET_SITES=0` exports nothing, and codegen asks nothing;
@@ -68,26 +69,18 @@
 //!   and runs no code. Dump line `kind=ta-key-miss`; negative control `takeymiss`
 //!   (the key's kinds alone).
 
-use crate::bindings::{owner_metadata_written, ModuleBindings};
+use crate::bindings::{ModuleBindings, owner_metadata_written};
 use crate::derive::{SiteFacts, Verdict};
-use crate::model::{prim, Model, NodeId, TokKind, TOP};
 use crate::r#gen::Gen;
+use crate::model::{Model, NodeId, TOP, TokKind, prim};
 use std::collections::BTreeMap;
 
 /// `PERRY_FACTS_QUIET_SITES=0` turns the fact off.
-pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_QUIET_SITES").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+pub use perry_hir::fact_flags::quiet_sites as enabled;
 
 /// `PERRY_FACTS_QUIET_STRINGS=0` turns the String rule off (module docs).
 pub fn strings_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_QUIET_STRINGS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_QUIET_STRINGS")
 }
 
 /// Node `n` holds Strings and nothing else.
@@ -121,14 +114,15 @@ pub(crate) fn not_plain_arrays(m: &Model, n: NodeId) -> Option<&'static str> {
         if !m.is_arr(t) {
             return Some("receiver:not-array");
         }
-        if m.is_marker(t) {
-            return Some("receiver:marker");
-        }
-        if m.is_escaped(t) || m.foreign.contains_key(&tm) {
+        if m.is_escaped(t) {
             return Some("receiver:escaped");
         }
         if owner_metadata_written(m, tm) || m.accessor_keys.get(&t).is_some_and(|k| !k.is_empty()) {
             return Some("receiver:defined-key");
+        }
+        // Another prototype may hold an index accessor.
+        if !m.birth_proto_kept(t) {
+            return Some("receiver:other-prototype");
         }
     }
     None
@@ -159,7 +153,7 @@ pub(crate) fn collect(
     let sabotage = sabotage == Some("quiet");
     let strings = strings_enabled() || string_sabotage;
     let m = &g.m;
-    if !enabled() || m.aborted || m.unit_mode {
+    if !enabled() || m.aborted {
         return;
     }
     let with_copies = |n: NodeId| std::iter::once(n).chain(g.copies.of(n).iter().copied());

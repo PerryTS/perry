@@ -182,10 +182,17 @@ pub(crate) fn emit_keyed_method_site(
 /// operators over order-free parts that run no user code (`!`, `typeof`, `void`,
 /// `===`, `&&`, `?:`, and arithmetic the type analysis proved primitive).
 pub(crate) fn args_may_observe_lookup(ctx: &FnCtx<'_>, args: &[perry_hir::Expr]) -> bool {
-    args.iter().any(|a| !arg_is_order_free(ctx, a))
+    args.iter().any(|a| !arg_is_order_free(ctx, a, false))
 }
 
-fn arg_is_order_free(ctx: &FnCtx<'_>, e: &perry_hir::Expr) -> bool {
+/// Can evaluating `e` run code of the program: a call, a getter, a conversion,
+/// or anything not known to run none? Reading a variable runs none.
+pub(crate) fn may_run_user_code(ctx: &FnCtx<'_>, e: &perry_hir::Expr) -> bool {
+    !arg_is_order_free(ctx, e, true)
+}
+
+/// `any_read`: a variable another function can write may be read too.
+fn arg_is_order_free(ctx: &FnCtx<'_>, e: &perry_hir::Expr, any_read: bool) -> bool {
     use perry_hir::{CompareOp, Expr, UnaryOp};
     let private = |id: &perry_hir::types::LocalId| {
         !ctx.boxed_vars.contains(id) && !ctx.module_globals.contains_key(id)
@@ -200,19 +207,21 @@ fn arg_is_order_free(ctx: &FnCtx<'_>, e: &perry_hir::Expr) -> bool {
         | Expr::This
         | Expr::FuncRef(_)
         | Expr::Closure { .. } => true,
-        Expr::LocalGet(id) => private(id),
+        Expr::LocalGet(id) => any_read || private(id),
         // `i++` on a number local nothing else can see: a numeric add and a
         // store no getter can observe.
         Expr::Update { id, .. } => private(id) && crate::rooting::expr_is_inert_primitive(ctx, e),
-        Expr::Array(items, _) => items.iter().all(|i| arg_is_order_free(ctx, i)),
-        Expr::Object(props) => props.iter().all(|(_, v)| arg_is_order_free(ctx, v)),
+        Expr::Array(items, _) => items.iter().all(|i| arg_is_order_free(ctx, i, any_read)),
+        Expr::Object(props) => props
+            .iter()
+            .all(|(_, v)| arg_is_order_free(ctx, v, any_read)),
         // ToBoolean, `typeof` and strict equality never run user code.
         Expr::TypeOf(operand)
         | Expr::Void(operand)
         | Expr::Unary {
             op: UnaryOp::Not,
             operand,
-        } => arg_is_order_free(ctx, operand),
+        } => arg_is_order_free(ctx, operand, any_read),
         Expr::Compare {
             op: CompareOp::Eq | CompareOp::Ne,
             left,
@@ -220,7 +229,7 @@ fn arg_is_order_free(ctx: &FnCtx<'_>, e: &perry_hir::Expr) -> bool {
             ..
         }
         | Expr::Logical { left, right, .. } => {
-            arg_is_order_free(ctx, left) && arg_is_order_free(ctx, right)
+            arg_is_order_free(ctx, left, any_read) && arg_is_order_free(ctx, right, any_read)
         }
         Expr::Conditional {
             condition,
@@ -228,23 +237,35 @@ fn arg_is_order_free(ctx: &FnCtx<'_>, e: &perry_hir::Expr) -> bool {
             else_expr,
             ..
         } => {
-            arg_is_order_free(ctx, condition)
-                && arg_is_order_free(ctx, then_expr)
-                && arg_is_order_free(ctx, else_expr)
+            arg_is_order_free(ctx, condition, any_read)
+                && arg_is_order_free(ctx, then_expr, any_read)
+                && arg_is_order_free(ctx, else_expr, any_read)
         }
         // Every other operator converts its operands (ToPrimitive /
         // ToNumeric), which runs user code unless the type analysis proved
         // them primitives.
         Expr::Unary { operand, .. } => {
-            crate::rooting::expr_is_inert_primitive(ctx, e) && arg_is_order_free(ctx, operand)
+            crate::rooting::expr_is_inert_primitive(ctx, e)
+                && arg_is_order_free(ctx, operand, any_read)
         }
         Expr::Binary { left, right, .. } | Expr::Compare { left, right, .. } => {
             crate::rooting::expr_is_inert_primitive(ctx, e)
-                && arg_is_order_free(ctx, left)
-                && arg_is_order_free(ctx, right)
+                && arg_is_order_free(ctx, left, any_read)
+                && arg_is_order_free(ctx, right, any_read)
         }
         _ => false,
     }
+}
+
+/// Of the order-free operands, those with an effect of their own: an update
+/// (`i++`), and `this`, which throws before a derived constructor's `super()`.
+pub(crate) fn writes_or_throws(e: &perry_hir::Expr) -> bool {
+    use perry_hir::Expr;
+    let mut found = matches!(e, Expr::Update { .. } | Expr::This);
+    if !matches!(e, Expr::Closure { .. }) {
+        perry_hir::walker::walk_expr_children(e, &mut |child| found |= writes_or_throws(child));
+    }
+    found
 }
 
 /// `GC_TYPE_OBJECT` as the `i8` an `obj_type` header byte holds.
@@ -286,7 +307,7 @@ pub(crate) fn emit_function_value_call(
     merge_l: &str,
     results: &mut Vec<(String, String)>,
 ) {
-    use crate::expr::receiver_range::{emit_field_ptr, emit_handle, RECEIVER_BIAS, RECEIVER_SPAN};
+    use crate::expr::receiver_range::{RECEIVER_BIAS, RECEIVER_SPAN, emit_field_ptr, emit_handle};
     let kind_offset = -(crate::runtime_abi::GC_HEADER_SIZE as i64);
     let kind_mask = (0xFFu16 | (u16::from(crate::runtime_abi::GC_FLAG_FORWARDED) << 8)).to_string();
     let closure_kind = crate::runtime_abi::GC_TYPE_CLOSURE.to_string();
@@ -631,7 +652,7 @@ pub(crate) fn emit_method_site(
     lanes: &[crate::codegen::static_constfn::StaticMethodLane],
 ) -> String {
     use crate::expr::receiver_range::{
-        emit_field_ptr, emit_fused_receiver_test, emit_handle, RECEIVER_BIAS,
+        RECEIVER_BIAS, emit_field_ptr, emit_fused_receiver_test, emit_handle,
     };
     let probe_idx = ctx.new_block("msite.probe");
     let slow_idx = ctx.new_cold_block("msite.slow");
@@ -1203,6 +1224,7 @@ pub(crate) fn emit_method_site_lookup_unless(
     property: &str,
     recv_box: &str,
     method_id: &str,
+    lanes: &[crate::codegen::static_constfn::StaticMethodLane],
     skip: &str,
 ) -> SiteLookup {
     let lookup_idx = ctx.new_block("msite.lookup");
@@ -1212,7 +1234,7 @@ pub(crate) fn emit_method_site_lookup_unless(
     let skip_end = ctx.block().label.clone();
     ctx.block().cond_br(skip, &join_l, &lookup_l);
     ctx.current_block = lookup_idx;
-    let looked = emit_method_site_lookup(ctx, property, recv_box, method_id, &[]);
+    let looked = emit_method_site_lookup(ctx, property, recv_box, method_id, lanes);
     debug_assert!(looked.on_map.is_none(), "a guarded lookup has no Map arm");
     let looked_end = ctx.block().label.clone();
     ctx.block().br(&join_l);

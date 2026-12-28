@@ -7,9 +7,8 @@ use super::*;
 /// - uses `receiver` as the `this` binding for accessor getters,
 /// - dispatches proxy `get` traps with `(target, key, receiver)`.
 ///
-/// `receiver` is the optional third argument; codegen passes `target` when the
-/// call site omits it (matching the spec default), and `undefined` is treated
-/// as "use target".
+/// `receiver` is the optional third argument: codegen passes `target` when the
+/// call site omits it, and an explicit `undefined` is the receiver.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_get(target: f64, key: f64, receiver: f64) -> f64 {
     #[cfg(feature = "native-host-objects")]
@@ -17,7 +16,7 @@ pub extern "C" fn js_reflect_get(target: f64, key: f64, receiver: f64) -> f64 {
         return value;
     }
 
-    js_reflect_get_impl(target, key, receiver, true)
+    js_reflect_get_impl(target, key, receiver)
 }
 
 /// Reflect-style lookup for runtime and embedder bindings where `receiver` is
@@ -29,29 +28,19 @@ pub fn js_reflect_get_with_explicit_receiver(target: f64, key: f64, receiver: f6
         return value;
     }
 
-    js_reflect_get_impl(target, key, receiver, false)
+    js_reflect_get_impl(target, key, receiver)
 }
 
-pub(crate) fn js_reflect_get_impl(
-    target: f64,
-    key: f64,
-    receiver: f64,
-    default_undefined: bool,
-) -> f64 {
-    reflect_get_key::<false>(target, key, receiver, default_undefined)
+pub(crate) fn js_reflect_get_impl(target: f64, key: f64, receiver: f64) -> f64 {
+    reflect_get_key::<false>(target, key, receiver)
 }
 
 /// Internal Get with an already-computed key and explicit receiver.
 pub(crate) fn canonical_get(target: f64, key: f64, receiver: f64) -> f64 {
-    reflect_get_key::<true>(target, key, receiver, false)
+    reflect_get_key::<true>(target, key, receiver)
 }
 
-fn reflect_get_key<const CANONICAL: bool>(
-    target: f64,
-    key: f64,
-    receiver: f64,
-    default_undefined: bool,
-) -> f64 {
+fn reflect_get_key<const CANONICAL: bool>(target: f64, key: f64, receiver: f64) -> f64 {
     // A data read has no observable receiver binding or key conversion. The
     // classifier accepts only already-string keys and proves every traversed
     // object ordinary before returning, so no handles are needed on a hit.
@@ -82,13 +71,7 @@ fn reflect_get_key<const CANONICAL: bool>(
     let property_key_handle = scope.root_nanbox_f64(property_key);
     let target = target_handle.get_nanbox_f64();
     let property_key = property_key_handle.get_nanbox_f64();
-    // Default receiver to target when undefined.
-    let receiver = receiver_handle.get_nanbox_f64();
-    let recv = if default_undefined && receiver.to_bits() == TAG_UNDEFINED {
-        target
-    } else {
-        receiver
-    };
+    let recv = receiver_handle.get_nanbox_f64();
     #[cfg(feature = "native-host-objects")]
     if crate::gc::host_active() {
         if let Some(value) = crate::object::global_this::host_binary_intrinsics::get_property(
@@ -149,11 +132,7 @@ fn reflect_get_key<const CANONICAL: bool>(
             return value;
         }
     }
-    let recv = if default_undefined && receiver_handle.get_nanbox_f64().to_bits() == TAG_UNDEFINED {
-        target_handle.get_nanbox_f64()
-    } else {
-        receiver_handle.get_nanbox_f64()
-    };
+    let recv = receiver_handle.get_nanbox_f64();
     // #10481: the Symbol resolver invokes every accessor it finds with an
     // explicit receiver, so hand it the one this call was given; an inherited
     // getter must not see the target the lookup started from.
@@ -189,7 +168,7 @@ pub(crate) fn call_getter_with_receiver(
     let getter_bits = if unsafe { crate::symbol::js_is_symbol(property_key) } != 0 {
         unsafe { crate::symbol::reflect_symbol_getter_closure_bits(target, property_key) }
     } else {
-        crate::object::reflect_getter_closure_bits(target, property_key)
+        crate::object::reflect_getter(target, property_key)
     }?;
     if getter_bits == 0 {
         // Accessor with no getter -> undefined.
@@ -234,16 +213,11 @@ pub(crate) fn call_getter_with_receiver(
 /// `Reflect.set(target, key, value, receiver?)` - returns the boolean result
 /// of the `[[Set]]` operation (#2756): `false` for a non-writable property or
 /// a new key on a non-extensible object, and the coerced trap result for a
-/// proxy. An absent/`undefined` `receiver` defaults to `target`; a distinct
+/// proxy. Codegen passes `target` for an absent `receiver`; a distinct
 /// receiver redirects the eventual data write per OrdinarySet (observable for
 /// Integer-Indexed exotic targets — test262 internals/Set/*-reflect-set).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_reflect_set(target: f64, key: f64, value: f64, receiver: f64) -> f64 {
-    let receiver = if receiver.to_bits() == crate::value::TAG_UNDEFINED {
-        target
-    } else {
-        receiver
-    };
     js_reflect_set_with_explicit_receiver(target, key, value, receiver)
 }
 
@@ -257,11 +231,6 @@ pub extern "C" fn js_reflect_set_literal_key(
     value: f64,
     receiver: f64,
 ) -> f64 {
-    let receiver = if receiver.to_bits() == crate::value::TAG_UNDEFINED {
-        target
-    } else {
-        receiver
-    };
     reflect_set(target, key, value, receiver, false)
 }
 

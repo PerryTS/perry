@@ -10,7 +10,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::generic::{al_get, al_length, nanbox_arr};
-use crate::array::{js_array_alloc_with_length, note_array_slot, ArrayHeader};
+use crate::array::{ArrayHeader, js_array_alloc_with_length, note_array_slot};
 use crate::object::ObjectHeader;
 use crate::value::JSValue;
 
@@ -747,9 +747,7 @@ unsafe fn store_dense_slot(
         return false;
     }
     note_packed_subclass_spill_store(obj, meta);
-    let elements = crate::array::array_elements_ptr(spill as *const ArrayHeader).cast::<u64>();
-    // GC_STORE_AUDIT(BARRIERED): the `note_array_slot` below records layout and emits the spill slot barrier.
-    ptr::write(elements.add(slot as usize), value_bits);
+    // `note_array_slot` logs the old word, then stores.
     note_array_slot(spill, slot as usize, value_bits);
     true
 }
@@ -809,6 +807,8 @@ unsafe fn clear_retired_dense_slot(
         // The predecessor ShapeId is already installed, so this physical tail
         // is outside the object's traced slot range. Clearing it is storage
         // hygiene, not publication of a new edge.
+        // SATB: the retired element leaves the object; log it first.
+        crate::gc::satb_pre_store(fields.add(slot as usize));
         // GC_STORE_AUDIT(POINTER_FREE): retiring a physical tail slot to `undefined` publishes no edge.
         ptr::write(fields.add(slot as usize), crate::value::TAG_UNDEFINED);
         return;
@@ -821,9 +821,7 @@ unsafe fn clear_retired_dense_slot(
     if spill.is_null() || slot >= (*spill).length {
         return;
     }
-    let elements = crate::array::array_elements_ptr(spill as *const ArrayHeader).cast::<u64>();
-    // GC_STORE_AUDIT(POINTER_FREE): retiring a spill tail slot to `undefined` publishes no edge.
-    ptr::write(elements.add(slot as usize), crate::value::TAG_UNDEFINED);
+    // `note_array_slot` logs the old word, then stores.
     note_array_slot(spill, slot as usize, crate::value::TAG_UNDEFINED);
 }
 

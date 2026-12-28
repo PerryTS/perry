@@ -1,10 +1,10 @@
 //! The `KeyObject`s of `node:crypto`: ordinary objects whose native payload
 //! holds the key (`native_payload.rs`). perry-stdlib makes and reads them; the
 //! key never becomes a JavaScript value here, except where a program exports it.
-use crate::closure::{ClosureHeader, JsThis, FN_BUILTIN};
+use crate::closure::{ClosureHeader, FN_BUILTIN, JsThis};
 use crate::native_payload::{self, NativePayloadFamily, PayloadPrototype};
 use crate::object::ObjectHeader;
-use crate::value::{js_nanbox_pointer, JSValue};
+use crate::value::{JSValue, js_nanbox_pointer};
 use zeroize::Zeroizing;
 
 /// What an asymmetric `KeyObject` holds.
@@ -485,11 +485,11 @@ fn install_secret_prototype(proto: &mut PayloadPrototype) {
 mod tests {
     use super::*;
     use crate::crypto_key::{
-        crypto_key, new_crypto_key, same_crypto_key, CryptoKey, CryptoKeyMeta,
+        CryptoKey, CryptoKeyMeta, crypto_key, new_crypto_key, same_crypto_key,
     };
     use std::cell::Cell;
 
-    std::thread_local! {
+    thread_local! {
         static DROPPED: Cell<u32> = const { Cell::new(0) };
     }
 

@@ -153,8 +153,14 @@ mod tests {
             "binding",
             "[package]\nname = \"binding\"\n[target.'cfg(unix)'.dependencies]\nshim = { workspace = true, features = [\n  \"leaf/x\",\n] }\n[dependencies]\nhelper = \"1\"\n",
         );
-        write("shim", "[package]\nname = \"shim\"\n[dependencies]\nperry-runtime = { path = \"../perry-runtime\" }\n");
-        write("tool", "[package]\nname = \"tool\"\n[dev-dependencies]\nperry-runtime.workspace = true\n[build-dependencies]\nshim.workspace = true\n");
+        write(
+            "shim",
+            "[package]\nname = \"shim\"\n[dependencies]\nperry-runtime = { path = \"../perry-runtime\" }\n",
+        );
+        write(
+            "tool",
+            "[package]\nname = \"tool\"\n[dev-dependencies]\nperry-runtime.workspace = true\n[build-dependencies]\nshim.workspace = true\n",
+        );
         let linked = names(&root);
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(
@@ -175,13 +181,22 @@ mod tests {
             std::fs::write(root.join(dir).join("Cargo.toml"), toml).unwrap();
         };
         write("perry-runtime", "[package]\nname = \"perry-runtime\"\n");
-        write("spaced", "[package]\nname = \"spaced\"\n[ dependencies ] # runtime\nperry-runtime.workspace = true\n");
+        write(
+            "spaced",
+            "[package]\nname = \"spaced\"\n[ dependencies ] # runtime\nperry-runtime.workspace = true\n",
+        );
         write(
             "dotted",
             "[package]\nname = \"dotted\"\n[dependencies.perry-runtime]\nworkspace = true\n",
         );
-        write("cfg-dotted", "[package]\nname = \"cfg-dotted\"\n[target.'cfg(unix)'.dependencies.perry-runtime]\nworkspace = true\n");
-        write("dev-dotted", "[package]\nname = \"dev-dotted\"\n[dev-dependencies.perry-runtime]\nworkspace = true\n");
+        write(
+            "cfg-dotted",
+            "[package]\nname = \"cfg-dotted\"\n[target.'cfg(unix)'.dependencies.perry-runtime]\nworkspace = true\n",
+        );
+        write(
+            "dev-dotted",
+            "[package]\nname = \"dev-dotted\"\n[dev-dependencies.perry-runtime]\nworkspace = true\n",
+        );
         let linked = names(&root);
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(

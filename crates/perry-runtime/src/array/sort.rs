@@ -332,6 +332,8 @@ unsafe fn apply_sorted_indices(data: &RootedArrayElems<'_>, order: &mut [u32]) {
     let arr = data.arr();
     let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
     mark_array_layout_unknown(arr);
+    // SATB: the permutation moves elements inside the cell; log the old words first.
+    crate::gc::satb_log_range(elements as *const u64, order.len());
     for start in 0..order.len() {
         if order[start] as usize == start {
             continue;
@@ -533,7 +535,7 @@ unsafe fn sort_spec_set(
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
     if objproto_keys.contains(&index)
-        && !crate::array::array_has_own_index(arr_handle.get_raw_mut_ptr::<ArrayHeader>(), index)
+        && !arr_handle.with_const_ptr(|arr| crate::array::array_has_own_index(arr, index))
     {
         if let Some(proto) = object_prototype_value() {
             let addr = (proto.to_bits() & crate::value::POINTER_MASK) as usize;
@@ -601,6 +603,8 @@ unsafe fn publish_sorted_values(
             crate::array::array_elements_ptr(values.arr() as *const ArrayHeader) as *const f64;
         let dest = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
         mark_array_layout_unknown(arr);
+        // SATB: the sorted copy overwrites the receiver's elements; log the old words first.
+        crate::gc::satb_log_range(dest as *const u64, original_length);
         if let Some(order) = order {
             debug_assert_eq!(order.len(), count);
             for (i, &index) in order.iter().enumerate() {

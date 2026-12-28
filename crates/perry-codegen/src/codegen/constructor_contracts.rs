@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::ctor_arity::{context_free_ctor_abi, CtorAbi, UNRESOLVED_PARENT_FWD_ARITY};
+use super::ctor_arity::{CtorAbi, UNRESOLVED_PARENT_FWD_ARITY, context_free_ctor_abi};
 use super::opts::{CompileOptions, ImportedClass};
 
 type Symbol = (String, String);

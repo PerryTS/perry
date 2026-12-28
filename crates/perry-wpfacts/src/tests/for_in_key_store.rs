@@ -117,11 +117,15 @@ fn for_in_key_store_skips_class_methods_and_accessors() {
     let e = |pre: &str| tmpl(&mat(KEY_LOOP, "s", pre), "Mat").escape.clone();
     let base = e("class Src { color = 1; } const s: any = new Src();");
     assert_eq!(
-        e("class Src { color = 1; valueOf() { return 1; } } const s: any = new Src(); console.log(s.valueOf());"),
+        e(
+            "class Src { color = 1; valueOf() { return 1; } } const s: any = new Src(); console.log(s.valueOf());"
+        ),
         base
     );
     assert_eq!(
-        e("class Src { color = 1; get toString() { return () => \"s\"; } } const s: any = new Src(); console.log(s.toString());"),
+        e(
+            "class Src { color = 1; get toString() { return () => \"s\"; } } const s: any = new Src(); console.log(s.toString());"
+        ),
         base
     );
     // Control: valueOf/toString written as fields of a literal are keys.

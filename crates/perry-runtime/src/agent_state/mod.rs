@@ -47,7 +47,7 @@ mod tests;
 pub(crate) use cwd::current_cwd_string;
 pub use cwd::{cwd, cwd_string, os_path, os_path_str, process_dir_changed, set_cwd};
 
-use std::ffi::{c_char, c_void, CStr};
+use std::ffi::{CStr, c_char, c_void};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -382,7 +382,7 @@ pub(crate) fn end_agent_here(code: i32) {
     }
     // The agent's status is its `process.exitCode`, as after
     // `process.exit` on a Worker; the handoff is the same controlled stop.
-    crate::process::js_process_exit_code_set(code as f64);
+    crate::process::store_exit_code(code);
     crate::loop_interrupt::exit_current_worker();
 }
 
@@ -407,8 +407,7 @@ crate::perry_thread_local! {
 /// The run that entered this image's program first.
 static PROGRAM_RUN: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
 
-pub(crate) const PROGRAM_IMAGE_RERUN_MESSAGE: &str =
-    "perry: this program image already ran in this process (an earlier perry_embedded_agent_run_v2 \
+pub(crate) const PROGRAM_IMAGE_RERUN_MESSAGE: &str = "perry: this program image already ran in this process (an earlier perry_embedded_agent_run_v2 \
      entered its program). Its static program state (RegExp literal sites, realm image cells, \
      runtime registries) belongs to that run, so the image cannot run its program again: load a \
      fresh copy of the image for each run, as a new process would.";

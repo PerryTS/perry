@@ -6,7 +6,7 @@
 
 use super::super::*;
 use super::support::*;
-use crate::gc::copying_parent_facts::copy_decode_sabotage::{Guard, CHILD, RAW_MARK};
+use crate::gc::copying_parent_facts::copy_decode_sabotage::{CHILD, Guard, RAW_MARK};
 
 fn string_bytes(addr: usize) -> Vec<u8> {
     unsafe {

@@ -149,7 +149,7 @@ use super::loops::{
     loop_counter_bounds_are_safe, loop_counter_entry_i32_range_is_safe, lower_for_after_init,
     lower_for_after_init_with_i32_bound,
 };
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::types::{DOUBLE, I1, I32, I64};
 
 /// Element-shape field access restrictions: property names with dedicated branches in the property-get/set

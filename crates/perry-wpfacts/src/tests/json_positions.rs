@@ -143,7 +143,8 @@ fn control_switch_off_merges_the_children() {
         .filter(|s| s.key == "go" && s.is_call)
         .collect();
     assert!(!v.is_empty());
-    assert!(v
-        .iter()
-        .any(|s| s.top || s.receivers.iter().any(|r| r.ends_with(":M"))));
+    assert!(
+        v.iter()
+            .any(|s| s.top || s.receivers.iter().any(|r| r.ends_with(":M")))
+    );
 }

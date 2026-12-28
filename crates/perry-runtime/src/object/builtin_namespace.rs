@@ -145,7 +145,7 @@ unsafe fn layout_keys(obj: *const ObjectHeader) -> (super::ObjectKeys, u32) {
 
 /// `obj[name]` as an own data value, without running user code: `None` when
 /// `obj` holds no such key or holds an accessor.
-unsafe fn own_data(obj: *const ObjectHeader, name: &[u8]) -> Option<u64> {
+pub(super) unsafe fn own_data(obj: *const ObjectHeader, name: &[u8]) -> Option<u64> {
     let (keys, live) = layout_keys(obj);
     if keys.is_null() {
         return None;
@@ -157,6 +157,18 @@ unsafe fn own_data(obj: *const ObjectHeader, name: &[u8]) -> Option<u64> {
     let bits =
         super::field_get_set::object_key_field_at_with_keys(obj, keys.arr(), pos, live).bits();
     (bits != crate::value::TAG_HOLE).then_some(bits)
+}
+
+/// Is `bits` the value of an own data property of `obj`?
+pub(super) unsafe fn holds_value(obj: *const ObjectHeader, bits: u64) -> bool {
+    let (keys, live) = layout_keys(obj);
+    !keys.is_null()
+        && (0..keys.count()).any(|pos| {
+            !super::key_attrs::key_is_accessor_at(keys.arr(), pos)
+                && super::field_get_set::object_key_field_at_with_keys(obj, keys.arr(), pos, live)
+                    .bits()
+                    == bits
+        })
 }
 
 /// `globalThis[name]` as a data value (see [`own_data`]).

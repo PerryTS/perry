@@ -1,0 +1,166 @@
+{
+  "crates/perry-codegen/src/codegen/typed_abi.rs": {
+    "count": 2,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/array_append.rs": {
+    "count": 1,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/array_push.rs": {
+    "count": 1,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/compare.rs": {
+    "count": 11,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/compare_typeof_set.rs": {
+    "count": 2,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/element_shape_reads.rs": {
+    "count": 1,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/facts_string.rs": {
+    "count": 2,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/helpers.rs": {
+    "count": 1,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/ic_fast_split.rs": {
+    "count": 2,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/index_get.rs": {
+    "count": 2,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/index_get/symbol_ic.rs": {
+    "count": 2,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/index_set.rs": {
+    "count": 2,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/inline_birth/fixed_alloc.rs": {
+    "count": 1,
+    "reason": "checks a constant word while compiling; emits nothing"
+  },
+  "crates/perry-codegen/src/expr/property_get/generic_dispatch.rs": {
+    "count": 3,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/proto_key_guard.rs": {
+    "count": 1,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/string_length.rs": {
+    "count": 2,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/suffix_cursor.rs": {
+    "count": 2,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/expr/write_barrier.rs": {
+    "count": 2,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/lower_call/property_get.rs": {
+    "count": 2,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/lower_conditional.rs": {
+    "count": 1,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/lower_string_concat.rs": {
+    "count": 4,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/lower_string_method/char_code_at.rs": {
+    "count": 3,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/stmt/indexed_owner_sarray.rs": {
+    "count": 3,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/stmt/indexed_owner_string.rs": {
+    "count": 2,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-codegen/src/verify_facts/native.rs": {
+    "count": 1,
+    "reason": "emits the inline test of a hot path"
+  },
+  "crates/perry-runtime/src/closure/dispatch/value_call.rs": {
+    "count": 1,
+    "reason": "rejects words that are no raw closure address; a string is only one of them"
+  },
+  "crates/perry-runtime/src/contracts.rs": {
+    "count": 1,
+    "reason": "the contract checker decodes tags on its own, so that it does not share a fault with the code it checks"
+  },
+  "crates/perry-runtime/src/gc/census.rs": {
+    "count": 2,
+    "reason": "diagnostic: counts words by exact tag"
+  },
+  "crates/perry-runtime/src/gc/census_field_repr.rs": {
+    "count": 1,
+    "reason": "diagnostic: counts words by exact tag"
+  },
+  "crates/perry-runtime/src/gc/fromspace_scan.rs": {
+    "count": 1,
+    "reason": "diagnostic: names the exact tag in a report"
+  },
+  "crates/perry-runtime/src/object/dynamic_key_read/census.rs": {
+    "count": 2,
+    "reason": "diagnostic: counts keys by exact tag"
+  },
+  "crates/perry-runtime/src/object/polymorphic_index.rs": {
+    "count": 2,
+    "reason": "one match over every tag of an unknown receiver"
+  },
+  "crates/perry-runtime/src/snap_census/inventory.rs": {
+    "count": 1,
+    "reason": "diagnostic: walks words by exact tag"
+  },
+  "crates/perry-runtime/src/snap_census/runner.rs": {
+    "count": 1,
+    "reason": "diagnostic: names the exact tag in a report"
+  },
+  "crates/perry-runtime/src/thread/clone_read.rs": {
+    "count": 1,
+    "reason": "reads a CloneSlot, whose string tag holds an index into the message and not a value"
+  },
+  "crates/perry-runtime/src/typed_feedback.rs": {
+    "count": 2,
+    "reason": "the recorded kind is the exact tag"
+  },
+  "crates/perry-runtime/src/typed_feedback/trace.rs": {
+    "count": 2,
+    "reason": "names the recorded kind, not a value"
+  },
+  "crates/perry-runtime/src/wpfacts_check.rs": {
+    "count": 5,
+    "reason": "the fact checker decodes tags on its own, so that it does not share a fault with the code it checks"
+  },
+  "crates/perry-runtime/src/wpfacts_check/method.rs": {
+    "count": 2,
+    "reason": "the fact checker decodes tags on its own, so that it does not share a fault with the code it checks"
+  },
+  "crates/perry-runtime/src/wpfacts_check/native_promise.rs": {
+    "count": 2,
+    "reason": "the fact checker decodes tags on its own, so that it does not share a fault with the code it checks"
+  },
+  "crates/perry-ui-windows/src/widgets/table.rs": {
+    "count": 1,
+    "reason": "a table cell draws a heap string only and loses an inline one; to be fixed on Windows"
+  }
+}

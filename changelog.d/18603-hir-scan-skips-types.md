@@ -1,0 +1,1 @@
+- `perry dev` rebuilds after a type-only edit are cheaper: the scans for writes to built-ins leave types out, so a changed type no longer changes the scan result of the program. Calls of a built-in named only in a type (`interface A extends Array<T>`) are bound to the built-in directly.

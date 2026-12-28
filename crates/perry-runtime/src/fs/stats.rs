@@ -52,20 +52,16 @@ pub(crate) fn bigint_i64_value(value: i64) -> f64 {
 // `js_object_alloc_class_with_keys` expects; the shape cache builds the
 // JS keys array once and reuses it across every `statSync` invocation.
 //
-// Class IDs are reserved for Perry's runtime-internal Stats shapes:
-//   - 0xFE5C: regular Stats (numeric fields)
-//   - 0xFE5D: bigint Stats (adds *Ns fields)
-//
 // Field order MUST match the order writes are emitted below. The Date aliases
 // live in hidden slots after the enumerable fields and are exposed through
 // class-level getters/setters below.
 pub(crate) const STATS_KEYS_REGULAR: &[u8] = b"isFile\0isDirectory\0isSymbolicLink\0isBlockDevice\0isCharacterDevice\0isFIFO\0isSocket\0size\0atimeMs\0mtimeMs\0ctimeMs\0birthtimeMs\0mode\0uid\0gid\0nlink\0dev\0rdev\0blksize\0ino\0blocks\0";
 pub(crate) const STATS_REGULAR_COUNT: u32 = 25;
-pub(crate) const STATS_REGULAR_CLASS_ID: u32 = 0xFFFF_0070;
+pub(crate) const STATS_REGULAR_CLASS_ID: u32 = 0xFFFF_0090;
 
 pub(crate) const STATS_KEYS_BIGINT: &[u8] = b"isFile\0isDirectory\0isSymbolicLink\0isBlockDevice\0isCharacterDevice\0isFIFO\0isSocket\0size\0atimeMs\0mtimeMs\0ctimeMs\0birthtimeMs\0atimeNs\0mtimeNs\0ctimeNs\0birthtimeNs\0mode\0uid\0gid\0nlink\0dev\0rdev\0blksize\0ino\0blocks\0";
 pub(crate) const STATS_BIGINT_COUNT: u32 = 29;
-pub(crate) const STATS_BIGINT_CLASS_ID: u32 = 0xFFFF_0071;
+pub(crate) const STATS_BIGINT_CLASS_ID: u32 = 0xFFFF_0091;
 
 const REGULAR_DATE_SLOT_BASE: u32 = 21;
 const BIGINT_DATE_SLOT_BASE: u32 = 25;
@@ -532,7 +528,7 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
             None => {
                 return build_stats_object(
                     false, false, false, 0, 0, -1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, bigint, None,
-                )
+                );
             }
         };
         if let Some(stats) = embedded_stats(&path_str, bigint) {
@@ -583,13 +579,6 @@ pub extern "C" fn js_fs_stat_sync_options(path_value: f64, options_value: f64) -
     }
 }
 
-/// `fs.lstatSync(path)` — same Stats shape as `statSync`, but uses
-/// symlink metadata so `isSymbolicLink()` works for links.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_fs_lstat_sync(path_value: f64) -> f64 {
-    js_fs_lstat_sync_options(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
-}
-
 // The Stats object build_stats_object makes: own predicate closures, own
 // numbers, the four Date accessors of its class (data-like: get/set the slot).
 // node reads `bigint` and `throwIfNoEntry` of the options and returns
@@ -605,7 +594,7 @@ pub extern "C" fn js_fs_lstat_sync_options(path_value: f64, options_value: f64) 
             None => {
                 return build_stats_object(
                     false, false, false, 0, 0, -1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, bigint, None,
-                )
+                );
             }
         };
         if let Some(stats) = embedded_stats(&path_str, bigint) {

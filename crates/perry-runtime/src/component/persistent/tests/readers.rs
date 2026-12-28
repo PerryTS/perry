@@ -324,10 +324,12 @@ fn read_completion_after_observer_collection_retires_owned_output_without_decodi
             .insert(1, json!({"$resource":"unobserved:owned","owned":true}));
     }
     poll::poll_components();
-    assert!(unsafe { &(*engine(component.get_nanbox_f64())).requests }
-        .values()
-        .any(|request| request["op"] == "resource-collect"
-            && request["request"]["token"] == "unobserved:owned"));
+    assert!(
+        unsafe { &(*engine(component.get_nanbox_f64())).requests }
+            .values()
+            .any(|request| request["op"] == "resource-collect"
+                && request["request"]["token"] == "unobserved:owned")
+    );
     finish_component(component.get_nanbox_f64());
 }
 

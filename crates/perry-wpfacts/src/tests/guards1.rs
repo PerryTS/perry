@@ -11,10 +11,7 @@ fn facts(src: &str) -> crate::ProgramFacts {
     let hir = perry_hir::lower_module(&module, "a", &path).expect("lowers");
     let h: Vec<(String, Module)> = vec![(path, hir)];
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)
 }
 
@@ -29,7 +26,9 @@ fn guards1_plain_program_writes_neither() {
 
 #[test]
 fn guards1_typed_proto_length_getter() {
-    let pf = facts(&format!("{PLAIN} Object.defineProperty(Object.getPrototypeOf(Float32Array.prototype), \"length\", {{ get() {{ return 1; }} }});"));
+    let pf = facts(&format!(
+        "{PLAIN} Object.defineProperty(Object.getPrototypeOf(Float32Array.prototype), \"length\", {{ get() {{ return 1; }} }});"
+    ));
     assert!(pf.typed_metadata_written.is_some());
 }
 
@@ -81,7 +80,9 @@ fn guards1_other_builtin_write_keeps_both_facts() {
 
 #[test]
 fn guards1_other_builtin_define_keeps_both_facts() {
-    let pf = facts(&format!("{PLAIN} Object.defineProperty(Map.prototype, \"extra\", {{ value: 1 }}); delete (Set.prototype as any).add;"));
+    let pf = facts(&format!(
+        "{PLAIN} Object.defineProperty(Map.prototype, \"extra\", {{ value: 1 }}); delete (Set.prototype as any).add;"
+    ));
     assert_eq!(pf.typed_metadata_written, None);
     assert_eq!(pf.array_methods_written, None);
 }
@@ -98,7 +99,9 @@ fn guards1_store_reaching_object_proto_by_chain_withdraws() {
 
 #[test]
 fn guards1_store_on_maybe_object_proto_withdraws() {
-    let pf = facts(&format!("{PLAIN} const r: any = process.argv.length > 5 ? Map.prototype : Object.prototype; r.length = 1;"));
+    let pf = facts(&format!(
+        "{PLAIN} const r: any = process.argv.length > 5 ? Map.prototype : Object.prototype; r.length = 1;"
+    ));
     assert!(pf.typed_metadata_written.is_some());
     assert!(pf.array_methods_written.is_some());
 }
@@ -123,10 +126,7 @@ fn interp_facts(src: &str) -> crate::ProgramFacts {
     let path = fixture_source_path("a.ts");
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = foreign_code(perry_hir::lower_module(&module, "a", &path).expect("lowers"));
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..interp_cfg()
-    };
+    let cfg = FactsConfig { ..interp_cfg() };
     crate::compute(&[(path.clone(), &hir)], &cfg)
 }
 
@@ -199,12 +199,14 @@ fn typed_store_noncanonical_digit_name_prevents_an_indexed_owner_proof() {
         r#"const a = new Uint16Array(8);
         (a as any)["1"] = 1; console.log(a[0]);"#,
     );
-    assert!(clean
-        .bindings_for("a.ts")
-        .unwrap()
-        .locals
-        .iter()
-        .any(|(_, b)| b.indexed_owner.is_some()));
+    assert!(
+        clean
+            .bindings_for("a.ts")
+            .unwrap()
+            .locals
+            .iter()
+            .any(|(_, b)| b.indexed_owner.is_some())
+    );
 }
 
 #[test]

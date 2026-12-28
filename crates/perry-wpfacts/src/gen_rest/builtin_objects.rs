@@ -963,7 +963,9 @@ impl<'a> Gen<'a> {
             }
             Expr::CurrentStepClosure => {
                 let t = self.m.funcs[fx.f as usize].token;
-                self.tok_node(t)
+                let n = self.tok_node(t);
+                self.m.active_fn.entry(fx.f).or_default().push(n);
+                n
             }
             Expr::AsyncFirstCall { step_closure } => {
                 let s = self.expr(fx, step_closure);
@@ -1042,8 +1044,14 @@ impl<'a> Gen<'a> {
             | Expr::ReflectHasOwnMetadata { .. }
             | Expr::ReflectGetMetadataKeys { .. }
             | Expr::ReflectGetOwnMetadataKeys { .. }
-            | Expr::ReflectDeleteMetadata { .. }
-            | Expr::WorkerNew { is_eval: true, .. } => {
+            | Expr::ReflectDeleteMetadata { .. } => {
+                let name = variant_name(e);
+                self.fail_closed(fx, e, &name)
+            }
+            // The construct itself has no model; what its Worker reports is
+            // read as any other's.
+            Expr::WorkerNew { is_eval: true, .. } => {
+                crate::builtins::worker_reports(&mut GenWorker(self));
                 let name = variant_name(e);
                 self.fail_closed(fx, e, &name)
             }
@@ -1415,7 +1423,7 @@ impl<'a> Gen<'a> {
     /// a program that stores no handler births none of their families.
     pub(crate) fn runtime_global_handlers(&mut self) {
         let names = perry_realm_table::RUNTIME_GLOBAL_READS;
-        if self.m.unit_mode || self.modules.is_empty() || names.is_empty() {
+        if self.modules.is_empty() || names.is_empty() {
             return;
         }
         let ev = self.m.node_l("runtime-message-event");

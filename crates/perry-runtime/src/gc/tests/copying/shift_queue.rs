@@ -16,12 +16,16 @@ fn shift_queue_mixed_survivors_move_and_removed_slots_are_not_roots() {
     unsafe {
         assert_eq!(*original_slots, crate::value::TAG_HOLE);
         let slots = test_heap_child_slots_for_user(arr.cast());
-        assert!(slots
-            .iter()
-            .any(|s| matches!(s, HeapChildSlot::Child(slot, _) if *slot == original_slots.add(2))));
-        assert!(slots
-            .iter()
-            .all(|s| !matches!(s, HeapChildSlot::Child(slot, _) if *slot == original_slots)));
+        assert!(
+            slots.iter().any(
+                |s| matches!(s, HeapChildSlot::Child(slot, _) if *slot == original_slots.add(2))
+            )
+        );
+        assert!(
+            slots
+                .iter()
+                .all(|s| !matches!(s, HeapChildSlot::Child(slot, _) if *slot == original_slots))
+        );
     }
     js_shadow_slot_set(0, ptr_bits(arr as usize));
     let trace = collect_minor_trace(GcTriggerKind::Direct);

@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex};
 
 use perry_ext_net::listen_args;
 use perry_ffi::{
-    alloc_buffer, alloc_string, get_handle_mut, register_handle, JsClosure, JsValue, ObjectHeader,
-    RawClosureHeader, StringHeader,
+    JsClosure, JsValue, ObjectHeader, RawClosureHeader, StringHeader, alloc_buffer, alloc_string,
+    get_handle_mut, register_handle,
 };
 
 use crate::server::ensure_gc_scanner_registered;
@@ -29,7 +29,7 @@ use crate::server::http2_session_settings::Http2SettingsState;
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::server::HttpServer;
 use crate::server::types::{
-    js_value_is_closure, jsvalue_to_owned_string, PTR_MASK, STRING_TAG, TAG_NULL, TAG_UNDEFINED,
+    PTR_MASK, STRING_TAG, TAG_NULL, TAG_UNDEFINED, js_value_is_closure, jsvalue_to_owned_string,
 };
 
 unsafe extern "C" {
@@ -45,6 +45,7 @@ unsafe extern "C" {
 mod agent_tests;
 pub(crate) mod async_iterator;
 pub(crate) mod client_stream;
+pub(crate) mod compat_response;
 mod controls;
 pub(crate) mod dispatch;
 pub(crate) mod emitter;
@@ -166,6 +167,8 @@ pub struct Http2SecureServer {
     pub settings: Http2SettingsState,
     /// Node's `allowHTTP1`: what an ALPN negotiation of `http/1.1` means.
     pub allow_http1: bool,
+    /// `streamResetBurst` and `streamResetRate`.
+    pub(crate) resets: crate::server::turnloop_h2::conn::ResetBudget,
 }
 
 pub struct Http2SessionHandle {
@@ -230,6 +233,8 @@ pub(crate) struct StreamExchange {
     pub(crate) error: f64,
     /// Whether all of `request` was read, once the stream let go of it.
     pub(crate) read_to_end: bool,
+    /// Whether it emitted `'end'` by then.
+    pub(crate) end_emitted: bool,
 }
 
 pub struct Http2StreamHandle {
@@ -266,17 +271,17 @@ pub(crate) enum Http2PendingEvent {
         session_handle: i64,
     },
     /// A header block, by the name of its event.
-    ClientHeaders {
+    StreamHeaders {
         stream_handle: i64,
         event: &'static str,
         headers: Vec<(String, String)>,
         flags: u32,
     },
-    ClientData {
+    StreamData {
         stream_handle: i64,
         body: Vec<u8>,
     },
-    ClientEnd {
+    StreamEnd {
         stream_handle: i64,
         /// It ended with a header block.
         bodyless: bool,
@@ -293,8 +298,8 @@ pub(crate) enum Http2PendingEvent {
     StreamWritten {
         stream_handle: i64,
     },
-    /// The transport took the whole request.
-    ClientSent {
+    /// The transport took all that `end()` left, before the peer's side ended.
+    StreamSent {
         stream_handle: i64,
     },
     /// The peer reset the stream, or its session ended.
@@ -376,8 +381,44 @@ pub(crate) fn push_h2_event(event: Http2PendingEvent) {
     perry_ffi::notify_main_thread();
 }
 
+/// A piece of the body of `stream_handle`. One that `joins` goes with the piece
+/// before it when nothing came in between.
+pub(crate) fn push_stream_data(stream_handle: i64, body: Vec<u8>, joins: bool) {
+    let agent = perry_ffi::agent_post::current_agent();
+    if let Some((
+        owner,
+        Http2PendingEvent::StreamData {
+            stream_handle: last,
+            body: held,
+        },
+    )) = H2_PENDING_EVENTS
+        .lock()
+        .ok()
+        .filter(|_| joins)
+        .as_mut()
+        .and_then(|q| q.last_mut())
+        && *owner == agent
+        && *last == stream_handle
+    {
+        held.extend_from_slice(&body);
+        return;
+    }
+    push_h2_event(Http2PendingEvent::StreamData {
+        stream_handle,
+        body,
+    });
+}
+
 pub(crate) fn empty_object_value() -> f64 {
-    let text = alloc_string("{}");
+    json_value(&serde_json::json!({}))
+}
+
+pub(crate) fn json_value(value: &serde_json::Value) -> f64 {
+    json_text(&value.to_string())
+}
+
+pub(crate) fn json_text(text: &str) -> f64 {
+    let text = alloc_string(text);
     unsafe { f64::from_bits(js_json_parse(text.as_raw())) }
 }
 
@@ -526,7 +567,7 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
         .unwrap_or_else(|error| perry_ext_net::throw_option_error(error));
         let opts_f64 = opts.get();
 
-        let (settings, allow_http1) = turnloop_listen::server_options(opts_f64);
+        let (settings, allow_http1, resets) = turnloop_listen::server_options(opts_f64);
         let handler = handler.get();
         register_handle(Http2SecureServer {
             handler,
@@ -535,6 +576,7 @@ pub unsafe extern "C" fn js_node_http2_create_secure_server(opts_f64: f64, handl
             base: HttpServer::with_handler(handler),
             settings,
             allow_http1,
+            resets,
         })
     }
 }
@@ -561,7 +603,7 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
         };
         let scope = perry_ffi::TransientRootScope::enter();
         let handler = scope.root_addr(handler);
-        let (settings, allow_http1) = turnloop_listen::server_options(options);
+        let (settings, allow_http1, resets) = turnloop_listen::server_options(options);
         let handler = handler.get();
         register_handle(Http2SecureServer {
             handler,
@@ -570,6 +612,7 @@ pub unsafe extern "C" fn js_node_http2_create_server(first_arg: f64, second_arg:
             base: HttpServer::with_handler(handler),
             settings,
             allow_http1,
+            resets,
         })
     }
 }

@@ -1,4 +1,4 @@
-use crate::types::{LocalId, Type};
+use crate::types::Type;
 use anyhow::Result;
 use swc_ecma_ast as ast;
 
@@ -96,6 +96,7 @@ fn lower_private_method_in_scope(
     ctx.enter_type_param_scope(&type_params);
 
     let scope_mark = ctx.enter_scope();
+    let outer_brand = super::outer_private_names::begin(ctx, &method.function);
     let class_expr_capture_mark = ctx.body_class_expr_captures.len();
     let saved_in_nonarrow_fn = ctx.in_nonarrow_fn;
     ctx.in_nonarrow_fn = true;
@@ -108,10 +109,7 @@ fn lower_private_method_in_scope(
 
     // Lower parameters with type extraction
     let mut params = Vec::new();
-    // Issue #572 — private methods follow the same destructure-extraction shape
-    // as public methods.
-    let mut destructuring_params: Vec<(LocalId, ast::Pat)> = Vec::new();
-    let mut default_param_pats: Vec<ast::Pat> = Vec::new();
+    let mut param_pats = Vec::new();
     for param in &method.function.params {
         let param_name = get_pat_name(&param.pat)?;
         let param_type = extract_param_type_with_ctx(&param.pat, Some(ctx));
@@ -127,20 +125,10 @@ fn lower_private_method_in_scope(
             default: None,
             decorators: Vec::new(),
             is_rest,
+            optional: false,
             arguments_object: None,
         });
-        default_param_pats.push(param.pat.clone());
-        let inner_pat = if let ast::Pat::Assign(assign) = &param.pat {
-            assign.left.as_ref()
-        } else {
-            &param.pat
-        };
-        if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, param.pat.clone()));
-        }
-    }
-    for (param, pat) in params.iter_mut().zip(default_param_pats.iter()) {
-        param.default = get_param_default(ctx, pat)?;
+        param_pats.push(&param.pat);
     }
 
     // #677: synthesize `arguments` if the private method body references it.
@@ -150,12 +138,12 @@ fn lower_private_method_in_scope(
         .iter()
         .any(|p| get_pat_name(&p.pat).ok().as_deref() == Some("arguments"));
     let needs_arguments_synth = !user_has_arguments_param
-        && method
+        && (method
             .function
             .body
             .as_ref()
-            .map(|b| body_uses_arguments(&b.stmts))
-            .unwrap_or(false);
+            .is_some_and(|b| body_uses_arguments(&b.stmts))
+            || params_use_arguments(&method.function.params));
     if needs_arguments_synth {
         append_synthetic_arguments_param(
             ctx,
@@ -178,13 +166,7 @@ fn lower_private_method_in_scope(
 
     // Issue #572: generate destructuring stmts BEFORE body lowering so the
     // destructured names land in `ctx.locals` for identifier resolution.
-    let mut destructuring_stmts: Vec<Stmt> = Vec::new();
-    if !destructuring_params.is_empty() {
-        for (param_id, pat) in &destructuring_params {
-            let stmts = generate_param_destructuring_stmts(ctx, pat, *param_id)?;
-            destructuring_stmts.extend(stmts);
-        }
-    }
+    let destructured = lower_param_bindings(ctx, &mut params, param_pats)?;
 
     // Lower body — see issue #569.
     let mut body = if let Some(ref block) = method.function.body {
@@ -193,34 +175,18 @@ fn lower_private_method_in_scope(
         Vec::new()
     };
 
-    // Capture the destructuring-prologue length before it is drained into the
-    // body so generator methods can replay param binding synchronously at call
-    // time (see the `gen_param_prologue_len` recording below).
-    let destructuring_prologue_len = destructuring_stmts.len();
-    if !destructuring_stmts.is_empty() {
-        destructuring_stmts.append(&mut body);
-        body = destructuring_stmts;
-    }
-
     // Default-parameter prologue (`if (p === undefined) p = <default>`) — this
     // was missing for private methods, so `#m(a = 1)` silently dropped the
     // default and `#m([x] = [])` left the destructuring source `undefined`
-    // (→ a thrown TypeError under the iterator protocol). Prepend BEFORE the
-    // destructuring prologue, matching the public-method ordering in
-    // `lower_method`.
-    let default_stmts = build_default_param_stmts(&params, &mut body);
-    let default_prologue_len = default_stmts.len();
-    if !default_stmts.is_empty() {
-        let mut new_body = default_stmts;
-        new_body.extend(body);
-        body = new_body;
-    }
+    // (→ a thrown TypeError under the iterator protocol).
+    let prologue_len = prepend_param_prologue(&params, destructured, &mut body);
     let class_expr_entries = ctx
         .body_class_expr_captures
         .split_off(class_expr_capture_mark);
     crate::lower::expr_function::apply_class_expr_capture_refreshes(&mut body, class_expr_entries);
 
     ctx.exit_strict_mode();
+    super::outer_private_names::finish(ctx, &mut body, outer_brand, &method.function);
     ctx.exit_scope(scope_mark);
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
     ctx.exit_type_param_scope();
@@ -231,7 +197,6 @@ fn lower_private_method_in_scope(
     // (spec FunctionDeclarationInstantiation order). See the matching comment
     // in `lower_class_method_with_name` (test262 class/dstr private-gen-meth-*).
     if method.function.is_generator {
-        let prologue_len = default_prologue_len + destructuring_prologue_len;
         if prologue_len > 0 {
             ctx.gen_param_prologue_len.insert(func_id, prologue_len);
         }
@@ -276,6 +241,7 @@ fn lower_private_getter_in_scope(
 ) -> Result<Function> {
     let name = format!("get_#{}", method.key.name);
     let scope_mark = ctx.enter_scope();
+    let outer_brand = super::outer_private_names::begin(ctx, &method.function);
     let saved_in_nonarrow_fn = ctx.in_nonarrow_fn;
     ctx.in_nonarrow_fn = true;
     ctx.enter_strict_mode(true);
@@ -288,13 +254,14 @@ fn lower_private_getter_in_scope(
         .map(|rt| extract_ts_type_with_ctx(&rt.type_ann, Some(ctx)))
         .unwrap_or(Type::Any);
 
-    let body = if let Some(ref block) = method.function.body {
+    let mut body = if let Some(ref block) = method.function.body {
         lower_fn_body_block_stmt(ctx, block.span, &block.stmts)?
     } else {
         Vec::new()
     };
 
     ctx.exit_strict_mode();
+    super::outer_private_names::finish(ctx, &mut body, outer_brand, &method.function);
     ctx.exit_scope(scope_mark);
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
 
@@ -334,13 +301,13 @@ fn lower_private_setter_in_scope(
 ) -> Result<Function> {
     let name = format!("set_#{}", method.key.name);
     let scope_mark = ctx.enter_scope();
+    let outer_brand = super::outer_private_names::begin(ctx, &method.function);
     let saved_in_nonarrow_fn = ctx.in_nonarrow_fn;
     ctx.in_nonarrow_fn = true;
     ctx.enter_strict_mode(true);
     ctx.define_local("this".to_string(), Type::Any);
 
     let mut params = Vec::new();
-    let mut destructuring_params: Vec<(LocalId, ast::Pat)> = Vec::new();
     for param in &method.function.params {
         let param_name = get_pat_name(&param.pat)?;
         let param_type = extract_param_type_with_ctx(&param.pat, Some(ctx));
@@ -355,24 +322,14 @@ fn lower_private_setter_in_scope(
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         });
-        let inner_pat = if let ast::Pat::Assign(assign) = &param.pat {
-            assign.left.as_ref()
-        } else {
-            &param.pat
-        };
-        if is_destructuring_pattern(inner_pat) {
-            destructuring_params.push((param_id, param.pat.clone()));
-        }
     }
 
     // Issue #572 — generate destructuring stmts before body lowering.
-    let mut destructuring_stmts: Vec<Stmt> = Vec::new();
-    for (param_id, pat) in &destructuring_params {
-        let stmts = generate_param_destructuring_stmts(ctx, pat, *param_id)?;
-        destructuring_stmts.extend(stmts);
-    }
+    let pats = method.function.params.iter().map(|p| &p.pat);
+    let destructured = lower_param_bindings(ctx, &mut params, pats)?;
 
     let mut body = if let Some(ref block) = method.function.body {
         lower_fn_body_block_stmt(ctx, block.span, &block.stmts)?
@@ -380,12 +337,9 @@ fn lower_private_setter_in_scope(
         Vec::new()
     };
 
-    if !destructuring_stmts.is_empty() {
-        destructuring_stmts.append(&mut body);
-        body = destructuring_stmts;
-    }
-
+    prepend_param_prologue(&params, destructured, &mut body);
     ctx.exit_strict_mode();
+    super::outer_private_names::finish(ctx, &mut body, outer_brand, &method.function);
     ctx.exit_scope(scope_mark);
     ctx.in_nonarrow_fn = saved_in_nonarrow_fn;
 

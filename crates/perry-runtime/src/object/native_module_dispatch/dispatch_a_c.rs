@@ -382,28 +382,7 @@ pub(crate) unsafe fn nm_dispatch_buffer(ctx: &NmCtx, module_name: &str, method_n
     );
     match (module_name, method_name) {
         ("buffer.Buffer", "from") => {
-            let data = arg(0);
-            let second = JSValue::from_bits(arg(1).to_bits());
-            let second_is_offset = args_len >= 2
-                && !second.is_undefined()
-                && !second.is_null()
-                && !second.is_string()
-                && !second.is_short_string();
-            let buf = if args_len >= 3 || second_is_offset {
-                let len = if args_len >= 3 { i32_arg(2) } else { -1 };
-                crate::buffer::js_buffer_from_arraybuffer_slice(
-                    data.to_bits() as i64,
-                    i32_arg(1),
-                    len,
-                )
-            } else {
-                let enc = if args_len >= 2 {
-                    crate::buffer::js_encoding_tag_from_value(arg(1))
-                } else {
-                    0
-                };
-                crate::buffer::js_buffer_from_value(data.to_bits() as i64, enc)
-            };
+            let buf = crate::buffer::js_buffer_from_args(arg(0), arg(1), arg(2));
             ptr_to_f64(buf as *const u8)
         }
         ("buffer.Buffer", "alloc") => {

@@ -133,10 +133,12 @@ fn renamed_and_star_reexports_resolve_before_validation() {
         .unwrap()
         .exports
         .clear();
-    assert!(enforce_static_import_exports(&mut ctx)
-        .unwrap_err()
-        .to_string()
-        .contains("alias"));
+    assert!(
+        enforce_static_import_exports(&mut ctx)
+            .unwrap_err()
+            .to_string()
+            .contains("alias")
+    );
 }
 
 #[test]
@@ -229,10 +231,12 @@ fn typescript_importer_is_held_only_to_names_used_as_values() {
             byte_offset: 0,
             cap_args_appended: 0,
         }));
-    assert!(enforce_static_import_exports(&mut ctx)
-        .unwrap_err()
-        .to_string()
-        .contains("DeserializeOptions"));
+    assert!(
+        enforce_static_import_exports(&mut ctx)
+            .unwrap_err()
+            .to_string()
+            .contains("DeserializeOptions")
+    );
 }
 
 /// A JavaScript importer has no type-only elision: Node rejects every named
@@ -247,10 +251,12 @@ fn javascript_importer_is_held_to_every_named_specifier() {
     importer.init.clear();
     ctx.native_modules
         .insert(PathBuf::from("/repo/main.js"), importer);
-    assert!(enforce_static_import_exports(&mut ctx)
-        .unwrap_err()
-        .to_string()
-        .contains("main.js"));
+    assert!(
+        enforce_static_import_exports(&mut ctx)
+            .unwrap_err()
+            .to_string()
+            .contains("main.js")
+    );
 }
 
 #[test]
@@ -560,4 +566,73 @@ fn agreeing_or_shadowed_star_exports_are_not_ambiguous() {
             exported: "amb".into(),
         });
     link(&mut ctx).unwrap();
+}
+
+/// `export *` never supplies `default`.
+#[test]
+fn a_star_does_not_export_default() {
+    let mut ctx = star_fixture("default", true);
+    ctx.native_modules
+        .get_mut(Path::new("/repo/s1.ts"))
+        .unwrap()
+        .exports
+        .push(Export::Named {
+            local: "own".into(),
+            exported: "default".into(),
+        });
+    let error = link(&mut ctx).unwrap_err().to_string();
+    assert!(error.contains("named 'default'"), "{error}");
+}
+
+/// Modules on a cycle of `export *` export the same names, whichever of them
+/// is asked first: an answer the cycle cut short is not taken for another.
+#[test]
+fn modules_on_a_star_cycle_export_the_same_names() {
+    let star = |name: &str| Export::ExportAll {
+        source: format!("./{name}.ts"),
+    };
+    let import = |ctx: &mut CompilationContext, name: &str, targets: &[&str]| {
+        let mut importer = Module::new("main");
+        for target in targets {
+            let mut import = ctx.native_modules[Path::new("/repo/main.ts")].imports[0].clone();
+            import.source = format!("./{target}.ts");
+            import.resolved_path = Some(format!("/repo/{target}.ts"));
+            import.specifiers = vec![ImportSpecifier::Named {
+                imported: name.into(),
+                local: format!("{name}_{target}"),
+            }];
+            importer.imports.push(import);
+        }
+        ctx.native_modules
+            .insert(PathBuf::from("/repo/main.ts"), importer);
+    };
+    let mut ctx = unused_fixture("x");
+    for (module, next) in [("a", "b"), ("b", "c"), ("c", "a")] {
+        let own = Export::Named {
+            local: module.into(),
+            exported: format!("from_{module}"),
+        };
+        let same = Export::Named {
+            local: module.into(),
+            exported: "conflict".into(),
+        };
+        let exports = match module {
+            "a" => vec![star(next), own],
+            _ => vec![star(next), star(&format!("leaf_{module}")), own],
+        };
+        add_module(&mut ctx, module, exports);
+        add_module(&mut ctx, &format!("leaf_{module}"), vec![same]);
+    }
+    for name in ["from_a", "from_b", "from_c"] {
+        import(&mut ctx, name, &["a", "b", "c"]);
+        link(&mut ctx).unwrap();
+    }
+    for target in ["a", "b", "c"] {
+        import(&mut ctx, "conflict", &[target]);
+        let error = link(&mut ctx).unwrap_err().to_string();
+        assert!(error.contains("conflicting star exports"), "{error}");
+        import(&mut ctx, "nosuch", &[target]);
+        let error = link(&mut ctx).unwrap_err().to_string();
+        assert!(error.contains("does not provide an export"), "{error}");
+    }
 }

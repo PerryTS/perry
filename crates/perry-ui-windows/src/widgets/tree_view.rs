@@ -6,7 +6,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{action, alloc_control_id, register_widget, WidgetKind};
+use super::{WidgetKind, action, alloc_control_id, register_widget};
 
 // CommCtrl.h
 const TV_FIRST: u32 = 0x1100;

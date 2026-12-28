@@ -172,7 +172,14 @@ pub unsafe fn dispatch_bound_method(
                         // method body runs against — for `f.call(o)` it is
                         // `o`, for a bare `f()` it is undefined.
                         let call_this = this.as_f64();
+                        crate::object::enter_borrowed_method(
+                            owner_id,
+                            func_ptr,
+                            private_brand,
+                            call_this,
+                        );
                         return if let Some(brand) = private_brand {
+                            crate::object::note_borrowed_receiver(call_this, brand);
                             crate::object::call_vtable_method_with_private_brand(
                                 func_ptr,
                                 call_this.to_bits() as i64,
@@ -254,6 +261,12 @@ pub unsafe fn dispatch_bound_method(
                 if let Some((func_ptr, param_count, has_synth_args, has_rest)) =
                     crate::object::class_method_slot_target(owner_id, name)
                 {
+                    crate::object::enter_borrowed_method(
+                        owner_id,
+                        func_ptr,
+                        private_brand,
+                        call_receiver,
+                    );
                     return crate::object::call_vtable_method_value(
                         func_ptr,
                         call_receiver,
@@ -426,11 +439,17 @@ unsafe fn call_bound_target(target: f64, receiver: f64, args: &[f64]) -> f64 {
     let value = crate::value::JSValue::from_bits(target.to_bits());
     if value.is_pointer() {
         let closure = value.as_pointer::<ClosureHeader>();
-        // Pointer bind targets are admitted closure cells at birth (native
-        // handles/proxies keep the observable helper's pass-through). This
+        // Pointer bind targets are admitted closure or Proxy cells at birth
+        // (native handles keep the observable helper's pass-through), told
+        // apart by the shape word, which is zero in a Proxy cell. This
         // internal edge is traced and rewritten by GC, so it needs neither
         // another address-band check nor a second live-header validation.
-        if let Some(info) = (*closure).info.as_ref() {
+        let info = if (*closure).shape_id.0 == 0 {
+            None
+        } else {
+            (*closure).info.as_ref()
+        };
+        if let Some(info) = info {
             let captures = (*closure).capture_count;
             if captures & CAPTURES_THIS_FLAG == 0 || captures & NO_THIS_REBIND_FLAG != 0 {
                 // Class constructors and no-op builtin adapters need their
@@ -868,6 +887,76 @@ pub unsafe extern "C" fn js_function_bind(
     function_bind_observable(target_value, args_ptr, args_len)
 }
 
+/// BoundFunctionCreate (10.4.1.3) of a callable Proxy, then `length` and `name`
+/// (20.2.3.2 steps 4-10): every read of the target runs its traps. The bound
+/// `this` stays as given: the target's own [[Call]] boxes it.
+#[inline(never)]
+unsafe fn bind_proxy(target: f64, args_ptr: *const f64, args_len: usize) -> f64 {
+    use crate::value::JSValue;
+    let args = if args_len == 0 || args_ptr.is_null() {
+        &[][..]
+    } else {
+        std::slice::from_raw_parts(args_ptr, args_len)
+    };
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target = scope.root_nanbox_f64(target);
+    let args = scope.root_nanbox_f64_slice(args);
+    let partial = args.get(1..).unwrap_or_default();
+    let prototype = crate::object::js_object_get_prototype_of(target.get_nanbox_f64());
+    let prototype = scope.root_nanbox_f64(prototype);
+    let read = |name: &str| {
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        let key = f64::from_bits(JSValue::string_ptr(key).bits());
+        let target = target.get_nanbox_f64();
+        crate::proxy::js_reflect_get(target, key, target)
+    };
+    let length_key = crate::string::js_string_from_bytes(b"length".as_ptr(), 6);
+    let length_key = f64::from_bits(JSValue::string_ptr(length_key).bits());
+    let has_length = crate::object::js_object_has_own(target.get_nanbox_f64(), length_key);
+    let length = if crate::value::js_is_truthy(has_length) != 0 {
+        let length = JSValue::from_bits(read("length").to_bits());
+        if length.is_number() && !length.as_number().is_nan() {
+            (length.as_number().trunc() - partial.len() as f64).max(0.0)
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    let mut name = read("name");
+    if !JSValue::from_bits(name.to_bits()).is_any_string() {
+        let empty = crate::string::js_string_from_bytes(b"".as_ptr(), 0);
+        name = f64::from_bits(JSValue::string_ptr(empty).bits());
+    }
+    let mut captures = Vec::with_capacity(5 + partial.len());
+    captures.extend_from_slice(&[
+        target.get_nanbox_f64().to_bits(),
+        args.first().map_or(crate::value::TAG_UNDEFINED, |this| {
+            this.get_nanbox_f64().to_bits()
+        }),
+        inline_args_marker(partial.len(), false),
+        name.to_bits(),
+        JSValue::number(length).bits(),
+    ]);
+    captures.extend(partial.iter().map(|arg| arg.get_nanbox_f64().to_bits()));
+    let bound = crate::closure::js_closure_alloc_init_boxed(
+        &crate::closure::BOUND_FUNCTION_INFO,
+        crate::codegen_abi::checked_closure_capture_count(captures.len()),
+        captures.as_ptr(),
+    );
+    let bound = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(bound as i64));
+    let cell = || crate::value::js_nanbox_get_pointer(bound.get_nanbox_f64()) as usize;
+    if length > u32::MAX as f64 {
+        crate::closure::closure_define_dynamic_prop(cell(), "length", length);
+    }
+    let own = crate::object::class_value::base_function_prototype(Some(cell()));
+    let prototype = prototype.get_nanbox_f64().to_bits();
+    if prototype != own.to_bits() {
+        crate::closure::closure_set_static_prototype(cell(), prototype);
+    }
+    bound.get_nanbox_f64()
+}
+
 /// Observable metadata, partial arguments, built-ins and sloppy receiver
 /// boxing retain the spec-ordered rooted birth. Kept out of the common frame.
 #[inline(never)]
@@ -884,23 +973,24 @@ unsafe fn function_bind_observable(
     let closure_target =
         target_jv.is_pointer() && is_closure_ptr(target_jv.as_pointer::<ClosureHeader>() as usize);
     // Spec brand check: `Function.prototype.bind` on a non-callable receiver
-    // throws a TypeError. Callable non-closures (small native function
-    // handles, proxies wrapping callables) keep the prior conservative
-    // pass-through — they can't be wrapped in a BOUND_FUNCTION closure yet.
-    if !closure_target
-        && !crate::object::value_is_callable(target_value)
-        && crate::proxy_hooks::proxy_is_proxy(target_value) != 1
-    {
+    // throws a TypeError. A callable Proxy is bound like a function; other
+    // callable non-closures (small native function handles) keep the prior
+    // conservative pass-through — they can't be wrapped in a BOUND_FUNCTION
+    // closure yet.
+    if !closure_target && !crate::object::value_is_callable(target_value) {
         let message = b"Bind must be called on a function";
         let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
         crate::exception::throw_core(crate::error::CoreError::type_error(msg));
     }
-    // A target that is not a closure (a class function object is one) is a
-    // callable native handle or a proxy: they retain the existing
-    // conservative pass-through until they use the bound-closure
+    // A target that is neither a closure (a class function object is one) nor
+    // a Proxy is a callable native handle, which retains the existing
+    // conservative pass-through until it uses the bound-closure
     // representation. A class is always its function object (P3 B4a: no
     // 0x7FFE class word reaches `bind`).
     if !closure_target {
+        if crate::proxy_hooks::proxy_is_proxy(target_value) == 1 {
+            return bind_proxy(target_value, args_ptr, args_len);
+        }
         return target_value;
     }
 

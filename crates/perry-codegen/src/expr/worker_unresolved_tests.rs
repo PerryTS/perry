@@ -2,7 +2,7 @@
 //! keeps lowering. Every consumer shape must yield valid IR. The site asks the
 //! runtime worker entry table for the file, which throws only if no entry
 //! matches.
-use perry_hir::{types::Type, Expr, Stmt};
+use perry_hir::{Expr, Stmt, types::Type};
 
 fn unresolved_worker() -> Expr {
     Expr::WorkerNew {

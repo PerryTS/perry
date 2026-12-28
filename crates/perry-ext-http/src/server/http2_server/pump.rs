@@ -7,8 +7,8 @@ use std::collections::VecDeque;
 
 use perry_ffi::{get_handle, get_handle_mut};
 
-use crate::server::request::{handle_to_pointer_f64, IncomingMessage};
-use crate::server::server::{finalize_or_park_request, HttpPendingRequest};
+use crate::server::request::{IncomingMessage, handle_to_pointer_f64};
+use crate::server::server::{HttpPendingRequest, finalize_or_park_request};
 use crate::server::turnloop_serve as serve;
 use crate::server::types::{js_promise_run_microtasks, js_promise_run_microtasks_await_loop};
 
@@ -86,6 +86,20 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     let attached = |response: i64| {
         crate::server::response::response_state(response).map_or(0, |state| state.h2_stream)
     };
+    let announces = pending.h2_stream_handle != 0;
+    // The rest of the body comes as events of the stream, which then exists
+    // before the program can ask for it.
+    let body_open = get_handle::<IncomingMessage>(pending.request_handle())
+        .is_some_and(|im| is_h2 && im.body_open);
+    if body_open {
+        if pending.h2_stream_handle == 0 || !request_listeners.is_empty() {
+            super::server_stream::of_compat(pending.response_handle());
+            pending.h2_stream_handle = attached(pending.response_handle());
+        }
+        if let Some((target, id)) = turnloop_target_of_stream(pending.h2_stream_handle) {
+            crate::server::turnloop_h2::stream::hand_out(target, id);
+        }
+    }
     // Node emits `'request'` from the compat layer's own `'stream'` listener,
     // so a throw out of it also skips the server's other `'stream'` listeners.
     let mut thrown = emit_catching(server_this, &request_listeners, || {
@@ -116,11 +130,18 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
         // An HTTP/1.1 request's body reaches its stream after the `'request'`
         // callbacks run, as on the HTTP path (`server::process_pending`).
         crate::server::server::deliver_heap_body(req_root.get(), connection.as_ref());
-        if pending.h2_stream_handle != 0 {
+        let of_session = own_stream_listeners(pending.response_handle());
+        if !of_session.is_empty() && pending.h2_stream_handle == 0 {
+            super::server_stream::of_compat(pending.response_handle());
+            pending.h2_stream_handle = attached(pending.response_handle());
+        }
+        if announces || !of_session.is_empty() {
+            let of_session = exchange_roots.root_addrs(&of_session);
             let block = &pending.h2_stream_headers;
             let headers = exchange_roots.root_nanbox(headers::headers_object(block));
             let raw = exchange_roots.root_nanbox(headers::raw_headers(block));
             let stream_listeners = get_handle_mut::<Http2SecureServer>(pending.server_handle)
+                .filter(|_| announces)
                 .map(|server| {
                     crate::server::server::take_server_event_listeners(&mut server.base, "stream")
                 })
@@ -142,6 +163,12 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
             emit(server_this, &stream_listeners, || {
                 [stream, headers.get(), flags, raw.get()]
             });
+            let of_session: Vec<i64> = of_session.iter().map(|it| it.get()).collect();
+            let session = get_handle::<Http2StreamHandle>(pending.h2_stream_handle)
+                .map_or(0, |stream| stream.session_handle);
+            emit(handle_to_pointer_f64(session), &of_session, || {
+                [stream, headers.get(), flags, raw.get()]
+            });
         }
     }
     if is_h2 {
@@ -157,7 +184,20 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
             deliver(own.unwrap_or(pending.request_handle()));
         };
         next_event(crate::server::request::arrive_body);
-        next_event(crate::server::request::arrive_end);
+        if !body_open {
+            let request = get_handle_mut::<IncomingMessage>(pending.request_handle());
+            let trailers = request.map(|im| std::mem::take(&mut im.raw_trailers));
+            if let Some(trailers) = trailers.filter(|trailers| !trailers.is_empty()) {
+                let own = super::server_stream::own_request(pending.h2_stream_handle);
+                crate::server::request::set_trailers(
+                    own.unwrap_or(pending.request_handle()),
+                    &trailers,
+                );
+                let flags = crate::server::turnloop_h2::stream::TRAILER_FLAGS;
+                client_stream::on_headers(pending.h2_stream_handle, "trailers", &trailers, flags);
+            }
+            next_event(crate::server::request::arrive_end);
+        }
         unsafe { js_promise_run_microtasks_await_loop() };
         crate::server::response_end::run_held_tail(pending.response_handle());
         super::server_stream::settle(pending.h2_stream_handle);
@@ -168,6 +208,22 @@ pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     pending.response = res_root.get();
     pending.request = req_root.get();
     finalize_or_park_request(&pending);
+}
+
+/// The `'stream'` listeners of the session that `response` answers on, which
+/// hear of a request after those of its server.
+fn own_stream_listeners(response: i64) -> Vec<i64> {
+    use crate::server::turnloop_route::ResponseConnection::H2Session;
+    let route = crate::server::response::response_state(response).and_then(|it| it.turnloop);
+    let Some((H2Session(session), _)) = route else {
+        return Vec::new();
+    };
+    let listens = get_handle::<Http2SessionHandle>(session)
+        .is_some_and(|session| session.listeners.contains_key("stream"));
+    if !listens {
+        return Vec::new();
+    }
+    super::emitter::take(session, "stream")
 }
 
 /// A session's `'close'`, from its transport's close: a server session's
@@ -193,11 +249,7 @@ pub(super) fn emit_close_listeners(session_handle: i64) {
             session.mark_destroyed();
             let said_goodbye = session.goaway_code() == Some(0.0);
             let error = std::mem::replace(&mut session.destroy_error, undefined);
-            if said_goodbye {
-                undefined
-            } else {
-                error
-            }
+            if said_goodbye { undefined } else { error }
         }
         _ => return,
     };
@@ -347,13 +399,13 @@ pub(super) fn event_handles(event: &Http2PendingEvent) -> (Option<i64>, Option<i
         | Http2PendingEvent::SessionSocketError { session_handle, .. } => {
             (Some(*session_handle), None)
         }
-        Http2PendingEvent::ClientHeaders { stream_handle, .. }
-        | Http2PendingEvent::ClientData { stream_handle, .. }
-        | Http2PendingEvent::ClientEnd { stream_handle, .. }
+        Http2PendingEvent::StreamHeaders { stream_handle, .. }
+        | Http2PendingEvent::StreamData { stream_handle, .. }
+        | Http2PendingEvent::StreamEnd { stream_handle, .. }
         | Http2PendingEvent::ClientReady { stream_handle }
         | Http2PendingEvent::ClientDrain { stream_handle }
         | Http2PendingEvent::StreamWritten { stream_handle }
-        | Http2PendingEvent::ClientSent { stream_handle }
+        | Http2PendingEvent::StreamSent { stream_handle }
         | Http2PendingEvent::ClientStreamOver { stream_handle, .. }
         | Http2PendingEvent::ClientStreamCancel { stream_handle, .. }
         | Http2PendingEvent::ClientStreamClose { stream_handle } => (None, Some(*stream_handle)),
@@ -366,6 +418,10 @@ fn fail_session(session_handle: i64, error: impl FnOnce() -> f64) {
     let error = scope.root_nanbox(error());
     super::session::destroy_streams(session_handle, Some(error.get()), None, true);
     unsafe { js_promise_run_microtasks_await_loop() };
+    if get_handle::<Http2SessionHandle>(session_handle).is_some_and(|it| it.session_type == 0) {
+        emit_destroy_error(session_handle, error.get());
+        return;
+    }
     let listeners = get_handle::<Http2SessionHandle>(session_handle)
         .and_then(|session| session.listeners.get("error").cloned())
         .unwrap_or_default();
@@ -465,23 +521,34 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
                 push_h2_event(Http2PendingEvent::ClientConnect { session_handle });
                 return;
             }
-            let listeners = session_listeners(session_handle, "connect");
-            emit(handle_to_pointer_f64(session_handle), &listeners, || []);
+            let listeners = super::emitter::take(session_handle, "connect");
+            let session = handle_to_pointer_f64(session_handle);
+            emit(session, &listeners, || {
+                [session, dispatch::session_socket(session_handle)]
+            });
             if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
                 session.connect_event_emitted = true;
             }
         }
-        Http2PendingEvent::ClientHeaders {
+        Http2PendingEvent::StreamHeaders {
             stream_handle,
             event,
             headers,
             flags,
-        } => client_stream::on_headers(stream_handle, event, &headers, flags),
-        Http2PendingEvent::ClientData {
+        } => {
+            if event == "trailers" {
+                crate::server::request::set_trailers(
+                    server_stream::reader(stream_handle),
+                    &headers,
+                );
+            }
+            client_stream::on_headers(stream_handle, event, &headers, flags)
+        }
+        Http2PendingEvent::StreamData {
             stream_handle,
             body,
         } => client_stream::on_data(stream_handle, &body),
-        Http2PendingEvent::ClientEnd {
+        Http2PendingEvent::StreamEnd {
             stream_handle,
             bodyless,
         } => client_stream::on_end(stream_handle, bodyless),
@@ -490,7 +557,7 @@ fn dispatch_h2_event(event: Http2PendingEvent) {
         Http2PendingEvent::StreamWritten { stream_handle } => {
             server_stream::all_written(stream_handle)
         }
-        Http2PendingEvent::ClientSent { stream_handle } => server_stream::sent(stream_handle),
+        Http2PendingEvent::StreamSent { stream_handle } => server_stream::sent(stream_handle),
         Http2PendingEvent::ClientStreamOver { stream_handle, how } => {
             client_stream::on_over(stream_handle, how)
         }

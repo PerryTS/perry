@@ -270,12 +270,7 @@ fn named_set(object: f64, key: f64, value: f64) -> f64 {
 /// primitive receiver stores nothing.
 fn node_api_set(object: f64, key: f64, value: f64) -> f64 {
     if crate::object::property_ops::reflect_value_is_object(object) {
-        crate::object::property_ops::reflect::js_reflect_set(
-            object,
-            key,
-            value,
-            f64::from_bits(crate::value::TAG_UNDEFINED),
-        );
+        crate::object::property_ops::reflect::js_reflect_set(object, key, value, object);
     }
     value
 }

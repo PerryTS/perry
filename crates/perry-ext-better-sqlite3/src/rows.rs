@@ -1,12 +1,12 @@
 //! Result rows as JS values, in the four forms of better-sqlite3.
 
 use perry_ffi::{
+    ArrayHeader, JsValue, ObjectHeader, TransientRootScope, TransientRootedNanbox,
     alloc_bigint_from_str, alloc_string, bigint_value, build_object_shape, js_array_alloc,
-    js_array_push, js_object_alloc_with_shape, js_object_set_field, ArrayHeader, JsValue,
-    ObjectHeader, TransientRootScope, TransientRootedNanbox,
+    js_array_push, js_object_alloc_with_shape, js_object_set_field,
 };
-use rusqlite::types::{Value as SqliteValue, ValueRef};
 use rusqlite::Statement;
+use rusqlite::types::{Value as SqliteValue, ValueRef};
 
 use crate::bits;
 use crate::error::Failure;
@@ -140,10 +140,15 @@ impl RowShape {
     }
 }
 
-/// The columns of one row, owned.
-pub(crate) fn owned_row(row: &rusqlite::Row<'_>) -> Result<Vec<SqliteValue>, Failure> {
-    let columns = 0..row.as_ref().column_count();
-    Ok(columns
+/// Own only the columns the row shape consumes.
+pub(crate) fn owned_row(row: &rusqlite::Row<'_>, mode: Mode) -> Result<Vec<SqliteValue>, Failure> {
+    let count = row.as_ref().column_count();
+    let count = if mode == Mode::Pluck {
+        count.min(1)
+    } else {
+        count
+    };
+    Ok((0..count)
         .map(|idx| column_value(row, idx))
         .collect::<rusqlite::Result<_>>()?)
 }

@@ -416,7 +416,7 @@ DISPATCH_CHECKS = (
      r"put_value::js_put_value_set\(\s*obj,\s*f64::from_bits\(key_bits\),\s*value,\s*obj,\s*strict,?\s*\)",
      "declined stores enter complete Set semantics"),
     ("crates/perry-codegen/src/expr/proxy_reflect.rs", "lower_put_value_dyn_ic_inline",
-     r'"js_put_value_set_dynamic",\s*&\[\s*\(crate::types::PTR,\s*&dir\),\s*\(DOUBLE,\s*t\),\s*\(DOUBLE,\s*k\),\s*\(DOUBLE,\s*v\),\s*\(I32,\s*strict_i32\),?\s*\]',
+     r'"js_put_value_set_dynamic"\s*\},\s*&\[\s*\(crate::types::PTR,\s*&dir\),\s*\(DOUBLE,\s*t\),\s*\(DOUBLE,\s*k\),\s*\(DOUBLE,\s*v\),\s*\(I32,\s*strict_i32\),?\s*\]',
      "dynamic store forwards receiver/key/value/strictness"),
 )
 

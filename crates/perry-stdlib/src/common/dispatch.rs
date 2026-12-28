@@ -45,6 +45,14 @@ pub(crate) use sqlite::{dispatch_sqlite_db, dispatch_sqlite_stmt};
 ))]
 pub(crate) use fastify_net::dispatch_external_net_socket;
 
+pub(crate) fn install_readline(
+    method: super::feature_hooks::MethodArm,
+    property: super::feature_hooks::PropertyArm,
+) {
+    method_dispatch::install_readline(method);
+    property_dispatch::install_readline(property);
+}
+
 // ---- per-feature installs (see `super::feature_hooks`) ----
 //
 // Each fills its feature's slots in every hub of this module and performs the

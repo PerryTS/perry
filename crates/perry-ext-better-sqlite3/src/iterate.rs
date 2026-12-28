@@ -7,17 +7,17 @@
 use std::rc::Rc;
 
 use perry_ffi::{
-    build_object_shape, js_function_info, Handle, JsThis, JsValue, RawClosureHeader,
-    TransientRootScope, TransientRootedNanbox,
+    Handle, JsThis, JsValue, RawClosureHeader, TransientRootScope, TransientRootedNanbox,
+    build_object_shape, js_function_info,
 };
 use rusqlite::types::Value as SqliteValue;
 use rusqlite::{Connection, Statement};
 
 use crate::error::Failure;
-use crate::rows::{owned_row, record_from_rooted, Mode, RowShape};
-use crate::statement::{call, check_not_busy, SqliteStmtHandle};
-use crate::{bits, database, js_symbol_well_known_iterator, method, Property};
-use crate::{define, with_connection, SqliteDbHandle};
+use crate::rows::{Mode, RowShape, owned_row, record_from_rooted};
+use crate::statement::{SqliteStmtHandle, call, check_not_busy};
+use crate::{Property, bits, database, js_symbol_well_known_iterator, method};
+use crate::{SqliteDbHandle, define, with_connection};
 
 /// A statement of its own, half way through its rows.
 pub(crate) struct Cursor {
@@ -28,7 +28,7 @@ pub(crate) struct Cursor {
     shape: Option<Rc<RowShape>>,
     mode: Mode,
     safe_integers: bool,
-    logged: bool,
+    log_pending: bool,
 }
 
 // SAFETY: a cursor is used and dropped only by calls on its statement, which
@@ -44,6 +44,7 @@ impl Cursor {
         values: &[SqliteValue],
         mode: Mode,
         safe_integers: bool,
+        log_pending: bool,
     ) -> Result<Self, Failure> {
         // SAFETY: the database refuses to close while it has a cursor, so the
         // connection outlives this view of it.
@@ -60,13 +61,13 @@ impl Cursor {
             shape: None,
             mode,
             safe_integers,
-            logged: false,
+            log_pending,
         })
     }
 
     /// The text to log before the first step.
     fn unlogged(&mut self) -> Option<String> {
-        if std::mem::replace(&mut self.logged, true) {
+        if !std::mem::take(&mut self.log_pending) {
             return None;
         }
         self.statement.expanded_sql()
@@ -76,7 +77,7 @@ impl Cursor {
     fn step(&mut self) -> Result<Option<Row>, Failure> {
         let mut rows = self.statement.raw_query();
         let row = match rows.next()? {
-            Some(row) => owned_row(row)?,
+            Some(row) => owned_row(row, self.mode)?,
             None => return Ok(None),
         };
         // Dropping `Rows` resets the statement to its first row.
@@ -93,9 +94,17 @@ impl Cursor {
 pub(crate) fn iterate(stmt_handle: Handle, args: &[TransientRootedNanbox]) -> Result<f64, Failure> {
     let call = call(stmt_handle)?;
     let values = call.start_reading(args)?;
+    let log_pending = database::has_logger(call.db_handle);
     let cursor = with_connection(call.db_handle, |conn| {
         let sql = &call.source.sql;
-        Cursor::open(conn, sql, &values, call.mode, call.safe_integers)
+        Cursor::open(
+            conn,
+            sql,
+            &values,
+            call.mode,
+            call.safe_integers,
+            log_pending,
+        )
     })?;
     let iteration =
         perry_ffi::with_handle::<SqliteStmtHandle, _, _>(stmt_handle, |stmt| stmt.lock(cursor))
@@ -205,4 +214,31 @@ pub(crate) fn end(stmt_handle: Handle, iteration: u32) -> Result<(), Failure> {
         perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, SqliteDbHandle::remove_iterator);
     }
     Ok(())
+}
+
+#[test]
+fn an_iterator_expands_parameters_only_once_and_only_for_verbose() {
+    use perry_ffi::bytes::{Brand, from_slice};
+
+    perry_ffi::initialize_runtime_fixture();
+    for verbose in [true, false] {
+        let scope = TransientRootScope::enter();
+        let options = scope.root_nanbox(bits(perry_ffi::alloc_object()));
+        if verbose {
+            let logger = method(&scope, "verbose", js_function_info!(itself, 0), &[]);
+            define(&options, Property::Name("verbose"), &logger, true);
+        }
+        let db = crate::tests::open(":memory:", options.get());
+        let stmt = crate::prepare_handle(db, Some("SELECT ?".into())).unwrap();
+        let blob = vec![0x42; 1024 * 1024];
+        let value = scope.root_nanbox(bits(from_slice(Brand::Buffer, &blob)));
+        iterate(stmt, &[value]).unwrap();
+        let pending = || with_cursor(stmt, 1, Cursor::unlogged).unwrap();
+        let len = pending().map(|sql| sql.len());
+        assert_eq!(len, verbose.then_some("SELECT x''".len() + blob.len() * 2));
+        assert_eq!(pending(), None);
+        end(stmt, 1).unwrap();
+        assert_eq!(crate::js_sqlite_close(db), 1);
+        perry_ffi::drop_handle(stmt);
+    }
 }

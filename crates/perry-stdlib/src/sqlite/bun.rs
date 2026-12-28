@@ -1,12 +1,13 @@
 use super::*;
-use crate::common::{get_handle, Handle};
+use crate::common::{Handle, get_handle};
 use perry_runtime::{
+    ArrayHeader, JSValue, ObjectHeader, StringHeader,
     closure::{
-        js_closure_alloc, js_closure_call_array, js_closure_get_capture_f64,
-        js_closure_set_capture_f64, ClosureHeader,
+        ClosureHeader, js_closure_alloc, js_closure_call_array, js_closure_get_capture_f64,
+        js_closure_set_capture_f64,
     },
     js_array_alloc, js_array_get, js_array_length, js_array_push, js_nanbox_get_pointer,
-    js_string_from_bytes, ArrayHeader, JSValue, ObjectHeader, StringHeader,
+    js_string_from_bytes,
 };
 use rusqlite::ffi;
 use std::sync::atomic::Ordering;
@@ -134,16 +135,29 @@ pub unsafe extern "C" fn js_bun_sqlite_database_query(db_handle: Handle, sql_val
     bun_sqlite_database_prepare(db_handle, sql_value)
 }
 
+pub(crate) unsafe fn with_temporary_bun_statement<R>(
+    db_handle: Handle,
+    sql_value: f64,
+    run: impl FnOnce(Handle) -> R,
+) -> R {
+    let statement = js_bun_sqlite_database_query(db_handle, sql_value);
+    let result = perry_runtime::exception::catch_thrown(|| run(statement));
+    // Unlike a public statement, this handle never escapes to JS. Finalizing
+    // alone removes it from the database but keeps its SQL in the registry.
+    finalize_bun_sqlite_statement_handle(statement);
+    crate::common::drop_handle(statement);
+    result.unwrap_or_else(|error| perry_runtime::exception::rethrow_caught(error))
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_bun_sqlite_database_run(
     db_handle: Handle,
     sql_value: f64,
     params: *const ArrayHeader,
 ) -> *mut ObjectHeader {
-    let statement = js_bun_sqlite_database_query(db_handle, sql_value);
-    let result = js_bun_sqlite_statement_run(statement, params);
-    finalize_bun_sqlite_statement_handle(statement);
-    result
+    with_temporary_bun_statement(db_handle, sql_value, |statement| {
+        js_bun_sqlite_statement_run(statement, params)
+    })
 }
 
 #[unsafe(no_mangle)]

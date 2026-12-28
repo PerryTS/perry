@@ -5,13 +5,13 @@
 //! string/buffer helpers) live in `super::tests` and are re-imported here.
 
 use super::tests::{
+    PENDING_WRITE_CALLBACK, READABLE_DATA_CAPTURED, READABLE_END_COUNT, READABLE_READ_CAPTURED,
+    READABLE_THIS_MATCHES, STREAM_EVENT_ARG_MATCHES, STREAM_EVENT_ORDER, WRITABLE_CLOSE_COUNT,
+    WRITABLE_DRAIN_COUNT, WRITABLE_END_CALLBACK_SNAPSHOT, WRITABLE_FINISH_COUNT, WRITE_CAPTURED,
     capture_close_listener, capture_data_listener, capture_drain_listener,
     capture_end_callback_state, capture_end_listener, capture_expected_arg_listener,
     capture_finish_listener, capture_pause_listener, capture_readable_listener,
     capture_resume_listener, noop_listener, string_value, write_capture, write_capture_pending,
-    PENDING_WRITE_CALLBACK, READABLE_DATA_CAPTURED, READABLE_END_COUNT, READABLE_READ_CAPTURED,
-    READABLE_THIS_MATCHES, STREAM_EVENT_ARG_MATCHES, STREAM_EVENT_ORDER, WRITABLE_CLOSE_COUNT,
-    WRITABLE_DRAIN_COUNT, WRITABLE_END_CALLBACK_SNAPSHOT, WRITABLE_FINISH_COUNT, WRITE_CAPTURED,
 };
 use super::*;
 
@@ -25,7 +25,13 @@ fn pipeline_sink_that_ends_before_its_source_is_no_success() {
     let source = scope.root_nanbox_f64(js_node_stream_readable_new(undef));
     let middle = scope.root_nanbox_f64(js_node_stream_passthrough_new(undef));
     let sink = scope.root_nanbox_f64(js_node_stream_writable_new(undef));
-    let list = |stages: &[f64]| scope.root_nanbox_f64(pipeline_stage_array(stages));
+    let list = |stages: &[f64]| {
+        let list = rooted_empty_array(&scope);
+        stages
+            .iter()
+            .for_each(|stage| rooted_array_push(&list, *stage));
+        list
+    };
     let direct = list(&[source.get_nanbox_f64(), sink.get_nanbox_f64()]);
     let through = list(&[
         source.get_nanbox_f64(),
@@ -697,7 +703,12 @@ fn readable_unshift_prepends_chunk_and_returns_hwm_signal() {
 
     let _ = js_node_stream_method_push(handle, string_value("world"));
     assert_eq!(
-        js_node_stream_method_unshift(handle, string_value("hello ")).to_bits(),
+        js_node_stream_method_unshift_encoded(
+            handle,
+            string_value("hello "),
+            f64::from_bits(TAG_UNDEFINED)
+        )
+        .to_bits(),
         TAG_TRUE
     );
     assert_eq!(js_node_stream_method_readable_length(handle), 11.0);
@@ -718,7 +729,12 @@ fn readable_unshift_prepends_chunk_and_returns_hwm_signal() {
     let low_hwm = js_node_stream_readable_new(box_pointer(opts as *const u8));
     let low_handle = raw_ptr_from_value(low_hwm) as i64;
     assert_eq!(
-        js_node_stream_method_unshift(low_handle, string_value("abc")).to_bits(),
+        js_node_stream_method_unshift_encoded(
+            low_handle,
+            string_value("abc"),
+            f64::from_bits(TAG_UNDEFINED)
+        )
+        .to_bits(),
         TAG_FALSE
     );
 }
@@ -731,7 +747,12 @@ fn readable_unshift_after_eof_before_end_prepends_chunk() {
     let _ = js_node_stream_method_push(handle, string_value("world"));
     let _ = js_node_stream_method_push(handle, f64::from_bits(TAG_NULL));
     assert_eq!(
-        js_node_stream_method_unshift(handle, string_value("hello ")).to_bits(),
+        js_node_stream_method_unshift_encoded(
+            handle,
+            string_value("hello "),
+            f64::from_bits(TAG_UNDEFINED)
+        )
+        .to_bits(),
         TAG_TRUE
     );
 
@@ -796,7 +817,11 @@ fn destroyed_readable_drops_late_push_data() {
     let data_listener = box_pointer(data_closure as *const u8);
 
     let _ = js_node_stream_method_on(handle, string_value("data"), data_listener);
-    let _ = js_node_stream_method_destroy(handle, f64::from_bits(TAG_UNDEFINED));
+    let _ = js_node_stream_method_destroy(
+        handle,
+        f64::from_bits(TAG_UNDEFINED),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     assert_eq!(
         js_node_stream_method_push(handle, string_value("late")).to_bits(),
         TAG_FALSE
@@ -1080,6 +1105,61 @@ fn writable_backpressure_tracks_length_need_drain_and_drain_event() {
     WRITABLE_DRAIN_COUNT.with(|count| assert_eq!(*count.borrow(), 1));
 }
 
+fn writable_with_held_writes(high_water_mark: f64) -> f64 {
+    PENDING_WRITE_CALLBACK.with(|pending| *pending.borrow_mut() = None);
+    let opts = crate::object::js_object_alloc(0, 2);
+    let closure = js_closure_alloc(
+        crate::fn_info!(write_capture_pending, 3; with_declared(3)),
+        0,
+    );
+    let write = f64::from_bits(JSValue::pointer(closure as *const u8).bits());
+    js_object_set_field_by_name(opts, hidden_key(b"write"), write);
+    js_object_set_field_by_name(opts, hidden_key(b"highWaterMark"), high_water_mark);
+    js_node_stream_writable_new(box_pointer(opts as *const u8))
+}
+
+fn complete_held_write(error: f64) {
+    let cb = PENDING_WRITE_CALLBACK.with(|pending| pending.borrow_mut().take().unwrap());
+    let this = crate::closure::plain_call_receiver();
+    unsafe { crate::closure::js_native_call_value(cb, this, [error].as_ptr(), 1) };
+}
+
+/// A write that fits does not cancel the 'drain' owed to one that did not.
+#[test]
+fn an_accepted_write_keeps_the_drain_owed() {
+    WRITE_CAPTURED.with(|captured| captured.borrow_mut().clear());
+    WRITABLE_DRAIN_COUNT.with(|count| *count.borrow_mut() = 0);
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let handle = raw_ptr_from_value(writable_with_held_writes(3.0)) as i64;
+    let drain =
+        box_pointer(js_closure_alloc(crate::fn_info!(capture_drain_listener, 0), 0) as *const u8);
+    let _ = js_node_stream_method_on(handle, string_value("drain"), drain);
+    let write = |text: &str| {
+        js_node_stream_method_write(handle, string_value(text), undefined, undefined).to_bits()
+    };
+    assert_eq!(write("aaa"), TAG_FALSE);
+    assert_eq!(write("b"), TAG_FALSE);
+    complete_held_write(undefined);
+    assert_eq!(write("c"), TAG_TRUE);
+    complete_held_write(undefined);
+    complete_held_write(undefined);
+    crate::promise::js_promise_run_microtasks();
+    WRITABLE_DRAIN_COUNT.with(|count| assert_eq!(*count.borrow(), 1));
+}
+
+/// What a failed write left in the buffer never reaches `_write`.
+#[test]
+fn end_after_a_failed_write_starts_no_buffered_write() {
+    WRITE_CAPTURED.with(|captured| captured.borrow_mut().clear());
+    let undefined = f64::from_bits(TAG_UNDEFINED);
+    let stream = writable_with_held_writes(8.0);
+    let handle = raw_ptr_from_value(stream) as i64;
+    set_hidden_value(stream, Slot::DestroyError, string_value("failed"));
+    let _ = js_node_stream_method_write(handle, string_value("b"), undefined, undefined);
+    let _ = js_node_stream_method_end(handle, undefined);
+    PENDING_WRITE_CALLBACK.with(|pending| assert!(pending.borrow().is_none()));
+}
+
 #[test]
 fn writable_write_returns_true_once_a_sync_callback_cleared_its_length() {
     WRITE_CAPTURED.with(|captured| captured.borrow_mut().clear());
@@ -1317,7 +1397,11 @@ fn readable_emit_close_false_suppresses_destroy_close_event() {
         box_pointer(js_closure_alloc(crate::fn_info!(capture_close_listener, 0), 0) as *const u8);
     let _ = js_node_stream_method_on(handle, string_value("close"), close);
 
-    let _ = js_node_stream_method_destroy(handle, f64::from_bits(TAG_UNDEFINED));
+    let _ = js_node_stream_method_destroy(
+        handle,
+        f64::from_bits(TAG_UNDEFINED),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     let _ = crate::promise::js_promise_run_microtasks();
 
     assert_eq!(js_node_stream_method_destroyed(handle).to_bits(), TAG_TRUE);
@@ -1483,7 +1567,11 @@ fn readable_aborted_reflects_destroy_before_end() {
         TAG_FALSE
     );
 
-    let _ = js_node_stream_method_destroy(handle(), err.get_nanbox_f64());
+    let _ = js_node_stream_method_destroy(
+        handle(),
+        err.get_nanbox_f64(),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     assert_eq!(
         js_node_stream_method_readable_aborted(handle()).to_bits(),
         TAG_TRUE
@@ -1514,7 +1602,11 @@ fn readable_aborted_reflects_destroy_before_end() {
         box_pointer(ended_error_listener.get_raw_const_ptr()),
     );
     let _ = js_node_stream_method_push(ended_handle(), f64::from_bits(TAG_NULL));
-    let _ = js_node_stream_method_destroy(ended_handle(), err.get_nanbox_f64());
+    let _ = js_node_stream_method_destroy(
+        ended_handle(),
+        err.get_nanbox_f64(),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     assert_eq!(
         js_node_stream_method_readable_aborted(ended_handle()).to_bits(),
         TAG_FALSE
@@ -1573,7 +1665,11 @@ fn stream_native_receiver_methods_update_hidden_state() {
         error_event.get_nanbox_f64(),
         box_pointer(destroy_listener.get_raw_const_ptr()),
     );
-    let _ = js_node_stream_method_destroy(destroyed_handle(), err.get_nanbox_f64());
+    let _ = js_node_stream_method_destroy(
+        destroyed_handle(),
+        err.get_nanbox_f64(),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
     assert!(errored_value(destroyed.get_nanbox_f64()).is_some());
     assert!(readable_hidden_error(destroyed.get_nanbox_f64()).is_none());
     let _ = crate::promise::js_promise_run_microtasks();

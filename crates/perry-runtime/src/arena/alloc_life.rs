@@ -505,8 +505,8 @@ fn walk_pending_inline(at_birth: bool) {
 /// A census birth claimed `bits` (`perry_life_birth`).
 pub(crate) fn birth(bits: u64) {
     let _ = with(flush);
-    let tag = bits & 0xFFFF_0000_0000_0000;
-    if tag != 0x7FFD_0000_0000_0000 && tag != 0x7FFF_0000_0000_0000 {
+    let value = crate::JSValue::from_bits(bits);
+    if !value.is_pointer() && !value.is_string() {
         let _ = with(|s| s.births_other += 1);
         return;
     }
@@ -587,9 +587,21 @@ pub(crate) fn write() {
         }
         let mut out = format!(
             "#meta\timage_base={base:#x}\tinterval={}\tarena_bytes={arena}\tlarge_bytes={large}\tbirths_seen={}\tbirths_other={}\twalk_breaks={}\twalk_bytes_lost={}\tbirth_walks={}\tclaims_outside={}\tclaims_outside_bytes={}\tclaims_repeat={}\tclaims_repeat_bytes={}\tunplaced={}\tunplaced_bytes={}\tcollections={}\tinline_slow_objects={}\tinline_slow_bad={}\n",
-            s.interval, s.births_seen, s.births_other, s.walk_breaks, s.walk_bytes_lost, s.birth_walks,
-            s.claims_outside[0], s.claims_outside[1], s.claims_repeat[0], s.claims_repeat[1], s.unplaced[0], s.unplaced[1],
-            crate::gc::diagnostic_hooks::life_collection_count(), s.slow_objects, s.slow_bad
+            s.interval,
+            s.births_seen,
+            s.births_other,
+            s.walk_breaks,
+            s.walk_bytes_lost,
+            s.birth_walks,
+            s.claims_outside[0],
+            s.claims_outside[1],
+            s.claims_repeat[0],
+            s.claims_repeat[1],
+            s.unplaced[0],
+            s.unplaced[1],
+            crate::gc::diagnostic_hooks::life_collection_count(),
+            s.slow_objects,
+            s.slow_bad
         );
         out.push_str(&arena_lines(s));
         let by = super::allocation_totals_by_arena();

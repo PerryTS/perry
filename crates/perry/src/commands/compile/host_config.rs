@@ -13,11 +13,11 @@
 //! per-locale translation tables.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::Result;
 use perry_codegen::FpContractMode;
+use perry_parser::reads::{self, AskPath};
 
 use crate::OutputFormat;
 
@@ -175,7 +175,7 @@ pub(super) fn apply_pkg_and_toml_config(
         let mut found = None;
         loop {
             let candidate = dir.join("package.json");
-            if candidate.exists() {
+            if candidate.ask_exists() {
                 found = Some(candidate);
                 break;
             }
@@ -186,7 +186,7 @@ pub(super) fn apply_pkg_and_toml_config(
         found
     };
     if let Some(pkg_json_path) = pkg_json_path.clone() {
-        if let Ok(content) = fs::read_to_string(&pkg_json_path) {
+        if let Ok(content) = reads::read_to_string(&pkg_json_path) {
             if let Ok(pkg) = serde_json::from_str::<serde_json::Value>(&content) {
                 if let Some(mode) = pkg.get("perry").and_then(|perry| perry.get("jsx")) {
                     ctx.solid_jsx = super::solid_config::JsxMode::parse(mode)?;
@@ -863,7 +863,7 @@ pub(super) fn apply_pkg_and_toml_config(
         let mut d = Some(project_root.to_path_buf());
         let mut found = None;
         while let Some(dir) = d {
-            if dir.join("perry.toml").exists() {
+            if dir.join("perry.toml").ask_exists() {
                 found = Some(dir);
                 break;
             }
@@ -871,7 +871,7 @@ pub(super) fn apply_pkg_and_toml_config(
         }
         found
     } {
-        if let Some(table) = fs::read_to_string(dir.join("perry.toml"))
+        if let Some(table) = reads::read_to_string(dir.join("perry.toml"))
             .ok()
             .and_then(|s| s.parse::<toml::Table>().ok())
         {
@@ -1124,7 +1124,7 @@ pub(super) fn apply_pkg_and_toml_config(
     let toml_root = {
         let mut dir = project_root.to_path_buf();
         loop {
-            if dir.join("perry.toml").exists() {
+            if dir.join("perry.toml").ask_exists() {
                 break Some(dir);
             }
             if !dir.pop() {
@@ -1136,7 +1136,7 @@ pub(super) fn apply_pkg_and_toml_config(
     // both consume it, and a single source-of-truth avoids drift between them.
     let perry_toml: Option<toml::Table> = toml_root.as_deref().and_then(|dir| {
         let path = dir.join("perry.toml");
-        fs::read_to_string(&path)
+        reads::read_to_string(&path)
             .ok()
             .and_then(|s| s.parse::<toml::Table>().ok())
     });
@@ -1156,7 +1156,7 @@ pub(super) fn apply_pkg_and_toml_config(
     // production, as silence.
     let pkg_for_update: Option<serde_json::Value> = pkg_json_path
         .as_ref()
-        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|path| reads::read_to_string(path).ok())
         .and_then(|text| serde_json::from_str(&text).ok());
     let default_bin_name = args
         .output
@@ -1238,8 +1238,8 @@ pub(super) fn apply_pkg_and_toml_config(
                     let locales_dir = toml_dir.join("locales");
                     for locale in &locales {
                         let locale_file = locales_dir.join(format!("{}.json", locale));
-                        if locale_file.exists() {
-                            if let Ok(json_content) = fs::read_to_string(&locale_file) {
+                        if locale_file.ask_exists() {
+                            if let Ok(json_content) = reads::read_to_string(&locale_file) {
                                 match serde_json::from_str::<BTreeMap<String, String>>(
                                     &json_content,
                                 ) {

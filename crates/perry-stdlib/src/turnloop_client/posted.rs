@@ -35,7 +35,7 @@
 
 use perry_ffi::agent_post::{self, AgentJob};
 
-use super::{exchange::ClientError, Declined, Outcome, RequestSpec, Sink};
+use super::{Declined, Outcome, RequestSpec, Sink, exchange::ClientError};
 
 /// One submission handed to the thread that owns this agent's loop.
 ///
@@ -60,7 +60,7 @@ impl AgentJob for PostedRequest {
             (sink.on_done)(
                 sink.ctx,
                 Outcome::Err(ClientError {
-                    code: "ECONNRESET",
+                    code: "ECONNRESET".into(),
                     message: "the agent's event loop went away before the request started"
                         .to_string(),
                     syscall: None,

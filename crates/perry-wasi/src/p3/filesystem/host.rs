@@ -1,5 +1,5 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
-use super::{preopens, time::systemtimespec_from, types, FilesystemError, FilesystemResult};
+use super::{FilesystemError, FilesystemResult, preopens, time::systemtimespec_from, types};
 use crate::filesystem::{Descriptor, Dir, File, WasiFilesystem, WasiFilesystemCtxView};
 use crate::p2::filesystem::{FileInputStream, FileOutputStream};
 use crate::p3::streams;

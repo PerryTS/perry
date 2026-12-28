@@ -2,8 +2,8 @@
 use super::*;
 use crate::closure::{self, ClosureHeader, JsFunctionInfo};
 use crate::object::native_call_method::class_holder::{
-    chain_method, class_instance_prototype_built, name_is_not_a_prototype_method, ChainMethod,
-    MethodKey,
+    ChainMethod, MethodKey, chain_method, class_instance_prototype_built,
+    name_is_not_a_prototype_method,
 };
 
 /// The captured target at slot 3 is the callable both dispatch and source inspection use.

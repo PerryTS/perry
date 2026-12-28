@@ -7,11 +7,11 @@
 mod data_import;
 
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use crate::object::{js_object_alloc, js_object_get_field_by_name, js_object_set_field_by_name};
 use crate::string::js_string_from_bytes;
-use crate::value::{js_nanbox_pointer, JSValue, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
+use crate::value::{JSValue, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED, js_nanbox_pointer};
 
 mod import_meta_resolve;
 mod import_namespace;
@@ -1075,10 +1075,10 @@ mod package_exports;
 mod path_registry;
 pub(crate) use path_registry::path_registry_census;
 pub use path_registry::{
-    adopt_path_init_image, current_path_init_image, PathInitImage, PathModuleRow,
+    PathInitImage, PathModuleRow, adopt_path_init_image, current_path_init_image,
 };
 
-use path_registry::{ModuleRef, PathModuleRequireError, MODULE_PATH_REGISTRY};
+use path_registry::{MODULE_PATH_REGISTRY, ModuleRef, PathModuleRequireError};
 
 crate::perry_thread_local! {
     static PENDING_REQUIRE_PARENT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
@@ -1583,30 +1583,6 @@ pub extern "C" fn js_require_json_disk(specifier: f64) -> f64 {
     let parsed = unsafe { crate::json::js_json_parse(text_ptr) };
     f64::from_bits(parsed.bits())
 }
-/// Ambient `require` for compiled external / `compilePackages` modules (Tier 1 of
-/// #5389, fixes #5373). These modules carry no CJS ambient `require` binding, so a
-/// bare or computed `require(expr)` would otherwise lower to
-/// `js_global_get_or_throw_unresolved` and throw `ReferenceError: require is not
-/// defined`. This returns the same `createRequire`-backed closure as
-/// `js_module_create_require`, but takes no base argument (it is produced where a
-/// bare `require` identifier appears, not from an explicit `createRequire(base)`).
-/// Builtins resolve by string; unresolved package/file specifiers throw Node's
-/// `MODULE_NOT_FOUND` error code.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_module_ambient_require() -> f64 {
-    let base = crate::agent_state::cwd()
-        .unwrap_or_else(|_| std::path::PathBuf::from("."))
-        .join("__perry_ambient.cjs")
-        .to_string_lossy()
-        .into_owned();
-    make_require(string_value(&base), undefined())
-}
-
-/// Keepalive anchor for the auto-optimize whole-program build (generated-code-only
-/// callee; see project_auto_optimize_keepalive_3320).
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_JS_MODULE_AMBIENT_REQUIRE: extern "C" fn() -> f64 = js_module_ambient_require;
 
 /// Synchronous ambient `require(spec)` resolution for the #5389 Tier 2 codegen
 /// fallthrough. When a computed `require(expr)` in a compiled external module did

@@ -48,13 +48,13 @@
 //! **Threads.** Parking is per mutator: each thread's trace decides only the
 //! ids that thread parked. A thread that exits hands its parked ids to the
 //! next mutator to begin a trace, which decides them against its own heap.
-use crate::handle::{Handle, HandleIdBuildHasher, REGISTRATIONS};
 use crate::NativeRegistrationIdentity;
+use crate::handle::{Handle, HandleIdBuildHasher, REGISTRATIONS};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 type Mark = extern "C" fn(u64, *mut c_void);
@@ -149,7 +149,7 @@ struct Parked {
     /// Epoch of the last trace during which native code borrowed the payload
     /// mutably (a possible edge store after `observe` took its edges).
     written: u64,
-    /// A retirement with a grace deadline (`drop_handle_until`) is not
+    /// A retirement with a grace deadline (`free_handle_id_until`) is not
     /// released by a trace that began before it.
     not_before: Option<Instant>,
 }
@@ -323,7 +323,9 @@ static OFF_MUTATOR_RETIREMENTS: AtomicUsize = AtomicUsize::new(0);
 fn note_off_mutator_retirement(id: Handle) {
     // Tests make the case fatal; the knob is read only on this path.
     if std::env::var_os("PERRY_HANDLE_OFF_MUTATOR_FATAL").is_some() {
-        eprintln!("perry-ffi: handle id {id} retired off a mutator thread (PERRY_HANDLE_OFF_MUTATOR_FATAL)");
+        eprintln!(
+            "perry-ffi: handle id {id} retired off a mutator thread (PERRY_HANDLE_OFF_MUTATOR_FATAL)"
+        );
         std::process::abort();
     }
     let first = OFF_MUTATOR_RETIREMENTS.fetch_add(1, Ordering::Relaxed) == 0;

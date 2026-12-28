@@ -1,5 +1,5 @@
 //! Argument formatting shared by Perry's console and host-surface members.
-use crate::model::{CallId, CallSite, Cons, Model, NodeId, INSPECT_DEFAULT_LIMIT};
+use crate::model::{CallId, CallSite, Cons, INSPECT_DEFAULT_LIMIT, Model, NodeId};
 
 pub(crate) fn spread_elems(m: &mut Model, c: &CallSite) -> Vec<NodeId> {
     let ek = m.elem_key();
@@ -51,7 +51,9 @@ pub(crate) fn util_format(m: &mut Model, call: CallId, name: &str, rest: u8) {
             c.site,
             c.args.len(),
             c.spread.len(),
-            m.calls.get(c.site as usize).map_or(false, |s| s.first_arg_fixed),
+            m.calls
+                .get(c.site as usize)
+                .map_or(false, |s| s.first_arg_fixed),
             m.calls.get(c.site as usize).map_or(0, |s| s.args.len()),
             m.calls.get(c.site as usize).map_or(0, |s| s.spread.len()),
             m.calls.get(c.site as usize).map_or(0, |s| s.ret),

@@ -5,7 +5,7 @@
 
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, FnCtx};
+use crate::expr::{FnCtx, lower_expr};
 use crate::nanbox::double_literal;
 use crate::types::{DOUBLE, I64};
 

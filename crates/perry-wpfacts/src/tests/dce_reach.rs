@@ -28,15 +28,15 @@ fn inactive_is_the_complement_of_reach_for_classified_bodies() {
     assert!(!pf.body_reach.inactive(&ident(live)), "live runs");
     // A new or unknown identity is active, never inactive.
     assert!(!pf.body_reach.inactive(&ident(9_999)));
-    assert!(!pf
-        .body_reach
-        .inactive(&("other.ts".to_string(), dead, String::new())));
+    assert!(
+        !pf.body_reach
+            .inactive(&("other.ts".to_string(), dead, String::new()))
+    );
 }
 
 #[test]
 fn an_incomplete_reach_marks_nothing_inactive() {
     // A zero wall-clock budget interrupts this graph before it can classify bodies.
-    // (The points-to bound switches to the finite fallback instead.)
     let big = format!(
         "{SRC}function f(x: any) {{ return x.k; }} {}",
         "console.log(f({k: 1}));".repeat(256)

@@ -106,7 +106,7 @@ fn flat_scalar_array_hint_preserves_depth_even_for_malformed_input() {
 
 #[test]
 fn wide_object_duplicates_keep_first_position_and_last_value() {
-    use crate::json::{js_json_parse, js_json_stringify, str_from_header, TYPE_UNKNOWN};
+    use crate::json::{TYPE_UNKNOWN, js_json_parse, js_json_stringify, str_from_header};
     for count in [7, 8, 9, 31, 32, 33, 127, 128, 129, 130, 1024] {
         let fields: Vec<String> = (0..count).map(|i| format!("\"k{i}\":{i}")).collect();
         let input = format!(
@@ -239,7 +239,7 @@ fn repeated_small_object_template_rebuilds_nested_arrays() {
 
 #[test]
 fn nested_wide_object_does_not_break_outer_duplicate_identity() {
-    use crate::json::{js_json_parse, js_json_stringify, str_from_header, TYPE_UNKNOWN};
+    use crate::json::{TYPE_UNKNOWN, js_json_parse, js_json_stringify, str_from_header};
 
     let nested_fields: Vec<String> = (0..129).map(|i| format!("\"k{i}\":{i}")).collect();
     let input = format!(
@@ -283,7 +283,7 @@ fn wide_object_index_resolves_exact_bytes_inside_a_hash_collision() {
 
 #[test]
 fn parse_shape_cache_bounds_retained_keys_and_keeps_small_shape_hits() {
-    use crate::json::{parse_shape_keys_array, PARSE_SHAPE_CACHE, PARSE_SHAPE_CACHE_KEY_BUDGET};
+    use crate::json::{PARSE_SHAPE_CACHE, PARSE_SHAPE_CACHE_KEY_BUDGET, parse_shape_keys_array};
     unsafe {
         crate::gc::gc_suppress();
         PARSE_SHAPE_CACHE.with(|cache| cache.borrow_mut().clear());
@@ -325,7 +325,7 @@ fn parse_shape_cache_bounds_retained_keys_and_keeps_small_shape_hits() {
 
 #[test]
 fn bounded_root_record_reuses_the_warm_shape_during_one_pass_parse() {
-    use crate::json::{cached_parse_key_ptr, parse_shape_keys_array, PARSE_SHAPE_CACHE};
+    use crate::json::{PARSE_SHAPE_CACHE, cached_parse_key_ptr, parse_shape_keys_array};
 
     let input = br#"{"id":42,"name":"user_42","email":"user_42@example.com","active":false,"score":63.0,"tags":["tag_2","tag_0"]}"#;
     unsafe {
@@ -375,9 +375,11 @@ fn warm_key_scan_only_claims_an_exact_unescaped_spelling() {
 
         let escaped_backslash = cached_parse_key_ptr(b"\\q");
         let mut invalid_escape = super::DirectParser::new(br#""\q":"#);
-        assert!(invalid_escape
-            .parse_string_bytes_expected(escaped_backslash)
-            .is_none());
+        assert!(
+            invalid_escape
+                .parse_string_bytes_expected(escaped_backslash)
+                .is_none()
+        );
         assert!(!invalid_escape.valid);
 
         let control = cached_parse_key_ptr(b"\n");
@@ -391,8 +393,8 @@ fn warm_key_scan_only_claims_an_exact_unescaped_spelling() {
 #[test]
 fn warm_shape_fallback_keeps_duplicate_semantics_after_key_cache_eviction() {
     use crate::json::{
-        cached_parse_key_ptr, clear_parse_key_ring, parse_shape_keys_array, PARSE_KEY_CACHE,
-        PARSE_SHAPE_CACHE,
+        PARSE_KEY_CACHE, PARSE_SHAPE_CACHE, cached_parse_key_ptr, clear_parse_key_ring,
+        parse_shape_keys_array,
     };
 
     let input = br#"{"id":1,"other":"padding keeps this record above sixty-four bytes","id":2,"name":"n","email":"e"}"#;
@@ -440,7 +442,7 @@ fn depth_preflight_byte_bound_keeps_the_first_excess_opening() {
 
 #[test]
 fn matched_shape_prefix_stops_proving_uniqueness_on_first_mismatch() {
-    use crate::json::{js_json_parse, js_json_stringify, str_from_header, TYPE_UNKNOWN};
+    use crate::json::{TYPE_UNKNOWN, js_json_parse, js_json_stringify, str_from_header};
     let cases = [
         (
             r#"[{"a":1,"b":2},{"a":3,"b":4},{"a":5,"a":6,"b":7}]"#,

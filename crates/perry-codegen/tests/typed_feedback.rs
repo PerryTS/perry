@@ -1,4 +1,4 @@
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 
 use perry_hir::types::{FunctionType, Type};
 use perry_hir::{
@@ -134,7 +134,7 @@ fn empty_opts() -> CompileOptions {
         constructor_param_counts: Default::default(),
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -191,6 +191,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -1188,6 +1189,7 @@ fn synthetic_arguments_only_method_uses_shape_guarded_direct_call() {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: true,
+                optional: false,
                 arguments_object: Some(ArgumentsObjectMeta {
                     strict: false,
                     simple_parameters: true,
@@ -1229,6 +1231,7 @@ fn synthetic_arguments_only_method_uses_shape_guarded_direct_call() {
             default: None,
             decorators: Vec::new(),
             is_rest: true,
+            optional: false,
             arguments_object: Some(ArgumentsObjectMeta {
                 strict: false,
                 simple_parameters: true,
@@ -1449,6 +1452,30 @@ fn typed_feedback_guards_numeric_array_push_specialization() {
     assert!(ir.contains("apush.inbounds"));
     assert!(ir.contains("store double 7.0"));
     assert!(ir.contains("call i64 @js_array_push_f64_spec_or_method("));
+}
+
+/// A `number` annotation is no proof that the value is a plain double. The
+/// guard answers that in a feedback build and records it; a default build asks
+/// inline, before the store.
+#[test]
+fn a_module_array_push_calls_the_number_guard_only_with_typed_feedback() {
+    let source = "const a: number[] = []; export function add(v: number): void { a.push(v); }";
+    let mut cache = perry_diagnostics::SourceCache::new();
+    let parsed = perry_parser::parse_typescript_with_cache(source, "push.ts", &mut cache).unwrap();
+    let module = perry_hir::lower_module(&parsed.module, "push", "push.ts").unwrap();
+    let ir_with = |feedback| {
+        let _env = EnvVarGuard::set("PERRY_TYPED_FEEDBACK", feedback);
+        String::from_utf8(compile_module(&module, empty_opts()).unwrap()).unwrap()
+    };
+    let guard = "call i32 @js_typed_feedback_numeric_array_push_guard(";
+
+    let _lock = env_lock();
+    let _trace = EnvVarGuard::set("PERRY_TYPED_FEEDBACK_TRACE", None);
+    let recorded = ir_with(Some("1"));
+    assert!(recorded.contains(guard), "{recorded}");
+    let default = ir_with(None);
+    assert!(!default.contains(guard), "{default}");
+    assert!(default.contains("\napush.inbounds"), "{default}");
 }
 
 #[test]
@@ -1724,16 +1751,18 @@ fn profile_replay_selects_numeric_read_with_guard_fallback_and_deterministic_ir(
                 .then(|| serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap())
         })
         .collect();
-    assert!(artifacts
-        .iter()
-        .any(|a| a["records"]
-            .as_array()
-            .unwrap()
+    assert!(
+        artifacts
             .iter()
-            .any(|r| r["consumed_facts"]
+            .any(|a| a["records"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|f| f["kind"] == "typed_feedback_replay"))));
+                .any(|r| r["consumed_facts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|f| f["kind"] == "typed_feedback_replay")))
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }

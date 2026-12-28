@@ -97,6 +97,12 @@ impl Model {
             self.calls.push(map_call(cs, tr));
             self.sum.tmpl_of.insert(id, *t);
             self.sum.call_inst.insert(id, inst);
+            // Rule R-IDX-SELF: the copy of the right side's call, by its
+            // result node.
+            if self.idx_self.calls.contains_key(t) {
+                let r = self.calls[id as usize].ret;
+                self.idx_self.ret.insert(r, id);
+            }
             // The copy is the template's operation in this context: a
             // runtime protocol's call (`Model::protocol_calls`: the step of
             // an iterated value, ToPrimitive ...) stays one, so every rule
@@ -193,6 +199,16 @@ impl Model {
             }
         }
         for (slot, g, terms, cap) in &s.closures {
+            if *cap == CAP_ACTIVE {
+                // A body composed into this one has no outer terms: every
+                // one of its function objects runs it alike.
+                let t = match self.sum.insts[inst as usize].tok {
+                    t if *g == f => t,
+                    _ => self.funcs[*g as usize].token,
+                };
+                self.add_tok(base[*slot as usize], t);
+                continue;
+            }
             let nodes: Vec<NodeId> = terms.iter().map(|&x| tr(x)).collect();
             let (key, clay) = match *cap {
                 CAP_OWN => (lay, lay),
@@ -207,10 +223,18 @@ impl Model {
         // A run's rest array or arguments object is its own birth too (8.6.3,
         // 10.4.4.6/10.4.4.7: each call makes a fresh one, `call_filled`).
         // Rule R-ARGS-RUN: in the run no site, object or value keys (the
-        // escaped, widened or unknown callers' run) it is born per
+        // escaped or unknown callers' run) it is born per
         // (template, the run's function value) (`Maker::Run`): a real token
         // the run reads and whose escape sinks what it holds. Calls of
         // different function values never share it (10.2.11 steps 22/26).
+        // Rule R-ARGS-FN: the same holds in every other run. A run a
+        // receiver layout, a call site or a value keys is one run per
+        // function value (`bind_layout_run`), and its rest array or
+        // `arguments` object is born per (template, the run's birth
+        // context, the run's function value): the closures of one function
+        // literal, called on one receiver, each hold their own call's
+        // arguments. As a maker the token stands in the run's birth context
+        // (`run_ctx`), where the run's other births are.
         // It is never the template token `Obj(tm, NO_CTX)`: that one is the
         // body's observation of every call's arguments (build.rs
         // `obs_toks`), which no run escapes through and no effect moves.
@@ -232,9 +256,15 @@ impl Model {
             let ctx = self.made_ctx(BORN, if image { LAY_NONE } else { lay }, vc);
             let tt = self.tok_index.get(&TokKind::Obj(tm, NO_CTX)).copied();
             let t = match tt {
-                Some(_) if ctx == BORN && self.born_per_run(tm) && !self.argsrun_off => {
+                Some(_)
+                    if self.born_per_run(tm)
+                        && !match ctx == BORN {
+                            true => self.argsrun_off,
+                            false => self.argsfn_off,
+                        } =>
+                {
                     let ft = self.sum.insts[inst as usize].tok;
-                    let c = self.made_at(BORN, Maker::Run(ft), vc);
+                    let c = self.made_at(ctx, Maker::Run(ft), vc);
                     self.site_tok(tm, c)
                 }
                 // Negative control (`argsrun_off`): the template again.
@@ -364,19 +394,6 @@ impl Model {
         vc: u32,
         nodes: &[NodeId],
     ) -> Tok {
-        // A lexical maker named by a program call has finitely many
-        // environments: one per (closure definition, maker site). An
-        // outer-only capture inherits the maker's lexical layout. Keep
-        // synthetic layouts and value chains out of the finite key.
-        let (key, lay, vc) = if self.finite_fallback {
-            if lay & !LAY_MASK == LAY_SITE && self.call_place.contains_key(&(lay & LAY_MASK)) {
-                (lay, lay, NO_VC)
-            } else {
-                (0, LAY_NONE, NO_VC)
-            }
-        } else {
-            (key, lay, vc)
-        };
         let ctx = match self.sum.ctx_of.get(&(g, key, vc)) {
             Some(&c) => c,
             None => {
@@ -427,10 +444,21 @@ impl Model {
     /// The rest template token of `f` (`rest_template_any`).
     pub(super) fn rest_template_tok(&mut self, f: FnIdx) -> Option<Tok> {
         let r = self.funcs[f as usize].rest?;
-        let mut ts = Vec::new();
-        self.nodes[r as usize].pts.sorted_into(&mut ts);
-        ts.into_iter().find(
-            |&t| matches!(self.toks[t as usize], TokKind::Obj(tm, NO_CTX) if self.call_filled(tm)),
-        )
+        // An interned set's id names one content for ever, and whether a
+        // token is a template's is fixed at generation: the answer for an
+        // id stands.
+        let id = self.nodes[r as usize].pts.set_id();
+        if let (Some(id), Some(&(at, found))) = (id, self.rest_template_memo.get(&f)) {
+            if at == id {
+                return found;
+            }
+        }
+        let found = self.nodes[r as usize].pts.min_where(
+            |t| matches!(self.toks[t as usize], TokKind::Obj(tm, NO_CTX) if self.call_filled(tm)),
+        );
+        if let Some(id) = id {
+            self.rest_template_memo.insert(f, (id, found));
+        }
+        found
     }
 }

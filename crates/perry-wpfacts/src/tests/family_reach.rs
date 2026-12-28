@@ -410,21 +410,27 @@ fn r_top_holds_a_date_handed_to_an_unknown_callee_keeps_temporal_live() {
 #[test]
 fn r_top_holds_a_computed_key_on_a_date_keeps_temporal_live() {
     // (c)
-    let r = reach("const k = process.argv[2] ?? 'getTime';\nconst d: any = new Date(0);\nconsole.log(typeof d[k]);\n");
+    let r = reach(
+        "const k = process.argv[2] ?? 'getTime';\nconst d: any = new Date(0);\nconsole.log(typeof d[k]);\n",
+    );
     assert!(r.live("temporal"), "{:?}", r.dump_lines());
 }
 
 #[test]
 fn r_top_holds_the_member_name_built_from_constants_keeps_temporal_live() {
     // (d)
-    let r = reach("const n = 'toTemporal' + 'Instant';\nconst d: any = new Date(0);\nconsole.log(typeof d[n]);\n");
+    let r = reach(
+        "const n = 'toTemporal' + 'Instant';\nconst d: any = new Date(0);\nconsole.log(typeof d[n]);\n",
+    );
     assert!(r.live("temporal"), "{:?}", r.dump_lines());
 }
 
 #[test]
 fn r_top_holds_the_global_object_under_an_unknown_key_keeps_temporal_live() {
     // (e)
-    let r = reach("const k = process.argv[2] ?? 'Math';\nconst g: any = (globalThis as any)[k];\nconsole.log(typeof g);\n");
+    let r = reach(
+        "const k = process.argv[2] ?? 'Math';\nconst g: any = (globalThis as any)[k];\nconsole.log(typeof g);\n",
+    );
     assert!(r.live("temporal"), "{:?}", r.dump_lines());
 }
 
@@ -511,6 +517,8 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
     const READERS: &[&str] = &[
         "deserialize_nanbox_on_current_thread",
         "deserialize_message",
+        "deserialize_message_event",
+        "dispatch_port_message",
         "clone_with_transfers",
         "v8_deserialize",
         "v8_class_deserializer_read_value",

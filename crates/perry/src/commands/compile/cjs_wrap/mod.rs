@@ -53,6 +53,7 @@ pub(super) mod required_esm;
 pub(super) mod run_once_syntax;
 mod strictness;
 pub(super) mod support;
+mod top_level;
 mod wrap;
 
 #[cfg(test)]
@@ -96,8 +97,8 @@ use extract_requires::{
 };
 use hoist_classes::{
     extract_top_level_class_decls_with_exports, rewrite_module_exports_class_expression,
-    top_level_class_names,
 };
+use top_level::TopLevel;
 
 // Public API consumed by `compile.rs` / `collect_modules.rs`.
 pub(super) use detect::{declared_module_format_is_esm, is_commonjs_file, module_syntax_is_esm};

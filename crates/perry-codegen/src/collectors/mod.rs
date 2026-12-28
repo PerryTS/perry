@@ -92,10 +92,10 @@ use perry_hir::Stmt;
 
 // Public re-exports for the visible API.
 pub use cjs_scaffolding::{
-    census as cjs_preamble_census, is_cjs_wrapped_module, CjsPreambleCensus,
-    CJS_WRAP_CREATE_REQUIRE_LOCAL,
+    CJS_WRAP_CREATE_REQUIRE_LOCAL, CjsPreambleCensus, census as cjs_preamble_census,
+    is_cjs_wrapped_module,
 };
-pub use clamp_detect::{detect_clamp3, detect_clamp_u8, returns_i32_identity_arg, returns_integer};
+pub use clamp_detect::{detect_clamp_u8, detect_clamp3, returns_i32_identity_arg, returns_integer};
 
 // Internal-to-crate re-exports — explicit names because globs don't
 // transitively expose through `pub(crate) use crate::collectors::*`.
@@ -104,13 +104,13 @@ pub(crate) use class_accessors::{is_class_getter, is_class_setter};
 pub(crate) use closures::{collect_closures_in_expr, collect_closures_in_stmts};
 pub(crate) use contents_stable::{contents_stable_bindings, option_stable_bindings};
 pub(crate) use definite_init::DefiniteInit;
-pub(crate) use escape_arrays::{const_index, MAX_SCALAR_OBJECT_FIELDS};
+pub(crate) use escape_arrays::{MAX_SCALAR_OBJECT_FIELDS, const_index};
 pub(crate) use escape_check::{check_escapes_in_stmts, find_new_candidates};
 pub(crate) use escape_news::MAX_SCALAR_ARRAY_LEN;
 pub(crate) use flat_const_tables::flat_const_tables;
 pub(crate) use hir_facts::{
-    collect_native_region_fact_graph, collect_native_region_fact_graph_with_spec_params,
-    directly_accesses_byte_local, NativeRegionFactGraph,
+    NativeRegionFactGraph, collect_native_region_fact_graph,
+    collect_native_region_fact_graph_with_spec_params, directly_accesses_byte_local,
 };
 pub(crate) use hoisted_callback_calls::{
     collect_hoisted_callback_calls, collect_loop_called_callee_bindings,
@@ -130,17 +130,15 @@ pub(crate) use integer_locals::{
 };
 pub(crate) use literal_method_home::literal_method_home_classes;
 pub(crate) use local_refs::{expr_contains_local_get, mark_all_candidate_refs_in_expr};
-pub(crate) use loop_pushed_arrays::{loop_pushed_arrays, PushedArrays};
+pub(crate) use loop_pushed_arrays::{PushedArrays, loop_pushed_arrays};
 pub(crate) use mutation::{body_contains_closure, declares_local, has_any_mutation};
 pub(crate) use number_by_construction::collect_number_by_construction_locals;
-pub(crate) use object_create_proto::{object_create_protos, ObjectCreateProtos};
-pub(crate) use object_literal_exports::{
-    exported_object_literal_capabilities, object_literal_facts,
-};
-pub(crate) use param_ranges::{collect_param_int_ranges, ParamIntRanges};
-pub(crate) use pointer_locals::{collect_pointer_typed_locals, ClosureWrites};
+pub(crate) use object_create_proto::{ObjectCreateProtos, object_create_protos};
+pub(crate) use object_literal_exports::object_literal_facts;
+pub(crate) use param_ranges::{ParamIntRanges, collect_param_int_ranges};
+pub(crate) use pointer_locals::{ClosureWrites, collect_pointer_typed_locals};
 pub(crate) use proven_args::{
-    method_proven_shape_args, pshape_args_method_name, ProvenShapeArgPlan,
+    ProvenShapeArgPlan, method_proven_shape_args, pshape_args_method_name,
 };
 pub(crate) use proven_this::{
     accessor_proven_this,
@@ -150,26 +148,26 @@ pub(crate) use proven_this::{
     ptr_array_cached_method, tower_route_profitable as pshape_tower_route_profitable,
 };
 pub(crate) use ptr_numarray::{NumArrayDensity, NumArrayLocal};
+pub(crate) use ptr_shape::{FamilyProof, PtrShapeLocal, ptr_shape_locals_enabled};
 pub(crate) use ptr_shape::{
-    collect_numeric_by_construction_locals_in_region, region_number_flow_reads,
-    region_store_value_is_number, RegionNumberAssumptions,
+    RegionNumberAssumptions, collect_numeric_by_construction_locals_in_region,
+    region_number_flow_reads, region_store_value_is_number,
 };
-pub(crate) use ptr_shape::{ptr_shape_locals_enabled, FamilyProof, PtrShapeLocal};
 pub(crate) use ptr_shape_callbacks::collect_array_callback_shapes;
 pub(crate) use ptr_shape_returns::collect_exported_return_shapes;
-pub(crate) use receiver_regions::{region_enders_in_expr, region_enders_in_stmts_classified};
 pub(crate) use receiver_regions::{
-    region_enders_in_stmts_with_trusted_operations, ByteViewParamAccess, FieldBase,
-    ReceiverArrayValidationKind, ReceiverDescriptorTable, RegionEnder,
+    ByteViewParamAccess, FieldBase, ReceiverArrayValidationKind, ReceiverDescriptorTable,
+    RegionEnder, region_enders_in_stmts_with_trusted_operations,
 };
+pub(crate) use receiver_regions::{region_enders_in_expr, region_enders_in_stmts_classified};
 pub(crate) use refs::{
     collect_free_ref_ids_in_stmts, collect_let_ids, collect_own_binding_ids,
     collect_ref_ids_in_expr, collect_ref_ids_in_stmts, is_clamp_call,
 };
 pub(crate) use safepoint_sites::{count_body_nodes, count_safepoint_sites};
 pub(crate) use scalar_method_dispatch::{
-    collect_module_dispatch_facts, collect_module_dispatch_facts_with, for_each_expr_in_stmts,
-    mark_unstable_scalar_method_receivers, ModuleDispatchFacts,
+    ModuleDispatchFacts, collect_module_dispatch_facts, collect_module_dispatch_facts_with,
+    for_each_expr_in_stmts, mark_unstable_scalar_method_receivers,
 };
 pub(crate) use scalar_methods::simple_scalar_method_summary;
 pub(crate) use shadow_slots::{
@@ -177,10 +175,10 @@ pub(crate) use shadow_slots::{
 };
 pub use spec_abi_sites::exported_append_targets;
 pub(crate) use spec_abi_sites::{
-    callee_demoted_params, collect_spec_abi_facts_with, guarded_number_array_param_eligible,
-    reassigned_locals, reassigned_locals_and_globals, reassigned_locals_in_module, rebound_locals,
-    string_accumulator_locals, utf16_cursor_bindings, SpecParamRep, SpecTaBinding,
-    StringAppendLocals,
+    SpecParamRep, SpecTaBinding, StringAppendLocals, callee_demoted_params,
+    collect_spec_abi_facts_with, guarded_number_array_param_eligible, reassigned_locals,
+    reassigned_locals_and_globals, reassigned_locals_in_module, rebound_locals,
+    string_accumulator_locals, utf16_cursor_bindings,
 };
 pub(crate) use straight_line_stores::count_straight_line_store_sites;
 pub(crate) use this_as_value::{

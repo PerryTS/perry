@@ -1,6 +1,6 @@
 //! Compile-time coverage records. These bytes never enter the executable.
 use super::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug)]

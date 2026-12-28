@@ -81,7 +81,7 @@ extern "C" fn expects_messages() -> i32 {
         worker
             && ((!parent_port::is_closed()
                 && (message_port::port_is_refed(parent_port::id())
-                    || worker_surface::web_worker_global_handler("onmessage").is_some()))
+                    || worker_surface::has_global_message_handler()))
                 || HELD.with(|held| !held.borrow().is_empty())),
     )
 }

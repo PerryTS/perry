@@ -20,8 +20,8 @@
 //! whose paint cost is dominated by the cell-grid diff anyway.
 
 use std::any::Any;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // #7680: `STATE_DIRTY` and `SLOTS` are per-thread, so tests need no lock to isolate them. A
 // concurrent `SLOTS.clear()` or `alloc()` on another test thread would break

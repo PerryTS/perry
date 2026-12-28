@@ -733,13 +733,16 @@
                 ctx.block().call_void("js_fs_close_sync", &[(DOUBLE, &fd)]);
                 return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
             }
-            "readSync" if args.len() >= 5 => {
+            "readSync" if args.len() >= 4 => {
                 let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(5)])?;
                 let fd = arg_values[0].clone();
                 let buf = arg_values[1].clone();
                 let off = arg_values[2].clone();
                 let len = arg_values[3].clone();
-                let pos = arg_values[4].clone();
+                let pos = match arg_values.get(4) {
+                    Some(pos) => pos.clone(),
+                    None => double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
+                };
                 let result = ctx.block().call(
                     DOUBLE,
                     "js_fs_read_sync",

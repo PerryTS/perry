@@ -22,7 +22,7 @@ use crate::lower_types::extract_ts_type_with_ctx;
 use crate::types::Type;
 
 use super::lower_expr::{lower_chain_reference_call, parenthesized_chain_member};
-use super::{lower_expr, LoweringContext};
+use super::{LoweringContext, lower_expr};
 
 /// A remaining qualified name does not establish an Array receiver.
 fn is_qualified_type_name(name: &str) -> bool {
@@ -184,6 +184,7 @@ mod server_response_call_tests;
 mod static_and_instance;
 mod static_receiver;
 mod stream;
+mod suspended_receiver;
 mod textencoder;
 mod url_date_instance;
 mod url_search_params;
@@ -299,13 +300,13 @@ pub(crate) fn lower_super_member_call(
     };
     let home = match home {
         SuperCallHome::Class(method) if spread => {
-            return Ok(Expr::SuperMethodCallSpread { method, args })
+            return Ok(Expr::SuperMethodCallSpread { method, args });
         }
         SuperCallHome::Class(method) => {
             return Ok(Expr::SuperMethodCall {
                 method,
                 args: positional(args),
-            })
+            });
         }
         SuperCallHome::Object(home) => Box::new(home),
     };
@@ -400,6 +401,8 @@ pub(super) fn lower_call(ctx: &mut LoweringContext, call: &ast::CallExpr) -> Res
         Some(guard) => guard.wrap(fast),
         None => fast,
     });
+    let result =
+        result.and_then(|lowered| suspended_receiver::read_before_arguments(ctx, call, lowered));
     if let (Some(mut named), Ok(lowered)) = (named, &result) {
         // A namespace pair is noted as one: which of its arms the call takes
         // is not decided yet (`namespace_pairs`).

@@ -12,7 +12,7 @@ use perry_hir::Module as HirModule;
 
 use crate::module::LlModule;
 use crate::strings::StringPool;
-use crate::types::{LlvmType, DOUBLE, I64};
+use crate::types::{DOUBLE, I64, LlvmType};
 
 use super::helpers::{function_body_returns_generator_object, scoped_fn_name};
 

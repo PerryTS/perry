@@ -79,6 +79,7 @@ pub(super) fn installed_is_constructor_export(module: &str, property: &str) -> b
             "getCiphers"
                 | "getCurves"
                 | "getHashes"
+                | "getMacs"
                 | "privateDecrypt"
                 | "privateEncrypt"
                 | "publicDecrypt"
@@ -162,7 +163,7 @@ pub(super) fn installed_is_constructor_export(module: &str, property: &str) -> b
         "punycode.ucs2" => ["encode"],
         "stream" => ["_isArrayBufferView"],
         "timers/promises" => ["setInterval"],
-        "tls" => ["getCiphers"],
+        "tls" => [ "getCertificateCompressionAlgorithms" | "getCiphers"],
         "util" => [
 
             "aborted" | "isDeepStrictEqual" | "parseArgs" | "toUSVString"
@@ -177,12 +178,10 @@ pub(super) fn installed_is_constructor_export(module: &str, property: &str) -> b
                 | "isBigIntObject"
                 | "isBooleanObject"
                 | "isBoxedPrimitive"
-                | "isCryptoKey"
                 | "isDate"
                 | "isExternal"
                 | "isGeneratorFunction"
                 | "isGeneratorObject"
-                | "isKeyObject"
                 | "isMap"
                 | "isMapIterator"
                 | "isModuleNamespaceObject"

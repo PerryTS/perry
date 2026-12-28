@@ -27,7 +27,7 @@ use crate::block::LlBlock;
 use crate::fn_record::RecordFormat;
 use crate::inst::LlInst;
 use crate::module::LlModule;
-use crate::types::{I32, I64, I8, PTR, VOID};
+use crate::types::{I8, I32, I64, PTR, VOID};
 use std::collections::{BTreeSet, HashSet};
 
 const CELL_PREFIX: &str = "perry_layout_word_";
@@ -157,11 +157,7 @@ impl StaticWord {
     /// The linkage kind of a global with a [`Self::field`]: a constant unless
     /// the fix-up writes it.
     pub(crate) fn data_kind(self) -> &'static str {
-        if self.in_cell() {
-            "global"
-        } else {
-            "constant"
-        }
+        if self.in_cell() { "global" } else { "constant" }
     }
 
     /// `phi i32` of `words`: over the cells' addresses when they are cells,

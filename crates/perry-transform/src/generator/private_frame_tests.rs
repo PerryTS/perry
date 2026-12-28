@@ -309,6 +309,7 @@ fn nested_argument_fixture(escapes: bool) -> Module {
         name: "input".into(),
         ty: Type::Any,
         is_rest: false,
+        optional: false,
         default: None,
         decorators: vec![],
         arguments_object: None,

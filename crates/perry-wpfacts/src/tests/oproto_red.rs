@@ -4,7 +4,7 @@
 //! ones fail on base because a read on the collapsed token gives the opaque
 //! builtin function (`intrinsic_proto_own` -> `undescribed_member`) or a
 //! spurious `ObjectProto` value (`proto_value_at`, `family_proto_value`).
-use crate::{compute, FactsConfig};
+use crate::{FactsConfig, compute};
 
 fn first_block(src: &str) -> String {
     let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
@@ -84,8 +84,11 @@ if (q !== null) { sink.push(q.foo(o)); }\n",
 /// O4: a named member read on the chain end of a class (by value).
 #[test]
 fn oproto_o4_named_read_on_chain_end_value() {
-    check("O4", "const P = Object.getPrototypeOf(Object.getPrototypeOf(Object.getPrototypeOf(o))) as any;\n\
-sink.push(P.toString.call(o));\n");
+    check(
+        "O4",
+        "const P = Object.getPrototypeOf(Object.getPrototypeOf(Object.getPrototypeOf(o))) as any;\n\
+sink.push(P.toString.call(o));\n",
+    );
 }
 
 /// O5: `Function.prototype` reached by value (getPrototypeOf of a function).
@@ -129,7 +132,9 @@ for (const k of Object.getOwnPropertyNames(OP)) {\n\
 /// C1 (control, HRAISE probe A): the same walk with the T7 stop.
 #[test]
 fn oproto_c1_walk_with_t7_stop() {
-    check("C1", "for (let p = Object.getPrototypeOf(o); p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {\n\
+    check(
+        "C1",
+        "for (let p = Object.getPrototypeOf(o); p !== null && p !== Object.prototype; p = Object.getPrototypeOf(p)) {\n\
   for (const k of Object.getOwnPropertyNames(p)) {\n\
     if (k === \"constructor\") continue;\n\
     const d = Object.getOwnPropertyDescriptor(p, k);\n\
@@ -137,7 +142,8 @@ fn oproto_c1_walk_with_t7_stop() {
     const f = d.value as (...a: unknown[]) => unknown;\n\
     try { sink.push(f.apply(o, [1])); } catch (e) { sink.push(e); }\n\
   }\n\
-}\n");
+}\n",
+    );
 }
 
 /// C2 (control): named reads on the global `Object.prototype`.
@@ -305,8 +311,11 @@ Object.getPrototypeOf(b).hook = u;\nconst a: any = [];\na.hook(payload);\n",
 /// S4: a builtin receiver whose prototype the program replaced.
 #[test]
 fn oproto_s4_replaced_builtin_receiver_proto() {
-    escapes("S4", "(D.prototype as any).hook = u;\nconst m = new Map();\nObject.setPrototypeOf(m, D.prototype);\n\
-const P: any = Object.getPrototypeOf(m);\nP.hook(payload);\n");
+    escapes(
+        "S4",
+        "(D.prototype as any).hook = u;\nconst m = new Map();\nObject.setPrototypeOf(m, D.prototype);\n\
+const P: any = Object.getPrototypeOf(m);\nP.hook(payload);\n",
+    );
     escapes(
         "S4b",
         "function g() {}\nObject.setPrototypeOf(g, { hook: u });\n\

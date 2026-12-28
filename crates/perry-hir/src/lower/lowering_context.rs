@@ -9,8 +9,8 @@
 use crate::types::{FuncId, GlobalId, LocalId, Type, TypeParam};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::ir::*;
 use crate::ClassAccessorNames;
+use crate::ir::*;
 
 /// Binding names whose class registration was created by the binding's own
 /// class-expression initializer (see `LoweringContext::inferred_class_bindings`).
@@ -463,6 +463,10 @@ pub struct LoweringContext {
     /// Home-object local for object-literal methods while their bodies are
     /// lowered. Used to preserve `super` in object methods.
     pub(crate) object_super_home_stack: Vec<LocalId>,
+    /// The bindings of enclosing methods that hold the evaluation of their
+    /// class, for the private names a nested class reads, each with the length
+    /// of `private_scopes` in that method.
+    pub(crate) private_brand_stack: Vec<(LocalId, usize)>,
     /// Extern function types: name -> (param_types, return_type)
     /// Stores type information for declare function statements (FFI)
     pub(crate) extern_func_types: Vec<(String, Vec<Type>, Type)>,
@@ -502,6 +506,10 @@ pub struct LoweringContext {
     /// function/class rhs. This slot is set only while lowering that rhs.
     /// The function or class it names takes it, so nothing inside is named.
     pub(crate) assignment_inferred_name: Option<String>,
+    /// The class about to be lowered is a destructuring or parameter default.
+    /// It takes the target's name, but the target may hold another value, so
+    /// the name must not resolve to this class. The class takes the flag.
+    pub(crate) class_is_default: bool,
     /// The NamedEvaluation name of the value an expression-bodied arrow
     /// returns: set by a lowering that wraps a named position in an arrow.
     pub(crate) arrow_result_name: Option<String>,
@@ -581,15 +589,6 @@ pub struct LoweringContext {
     /// lowering, so closures and later top-level reads share storage.
     pub(crate) sloppy_implicit_globals: Vec<(String, LocalId)>,
     pub(crate) sloppy_implicit_global_ids: HashSet<LocalId>,
-    /// Sloppy implicit globals minted as `with`-set FALLBACKS. Whether the
-    /// binding ever materialises is a runtime question (the with-env may own
-    /// the property and take the write), so these locals start as a HOLE
-    /// sentinel and bare reads route through `js_with_implicit_read` which
-    /// throws ReferenceError while unset. id → identifier name.
-    pub(crate) with_sloppy_implicit_ids: std::collections::HashMap<LocalId, String>,
-    /// (id, name) pairs whose sentinel-init `Stmt::Let` still needs to be
-    /// emitted ahead of the with statement currently being lowered.
-    pub(crate) pending_with_implicit_inits: Vec<(LocalId, String)>,
     /// Current function/closure nesting depth (`enter_scope` bumps this,
     /// `exit_scope` decrements). 0 == still at module top level.
     pub(crate) scope_depth: usize,
@@ -702,6 +701,9 @@ pub struct LoweringContext {
     /// enclosing function's variable scope.
     pub(crate) lowering_arrow_body: bool,
     pub(crate) var_hoisted_ids: HashSet<LocalId>,
+    /// Bindings that a closure in a parameter list reads: a `var` of the body
+    /// with the same name does not share them.
+    pub(crate) closure_read_params: HashSet<LocalId>,
     /// LocalIds of lexical let/const bindings that are forward-referenced
     /// (read before their declaration, directly or via a closure) in the
     /// current function/module body. These get a TDZ-seeded box via
@@ -895,6 +897,11 @@ pub struct LoweringContext {
     /// `lookup_imported_func` does not answer for them; code that asks what a
     /// receiver's annotation names must consult this set too.
     pub(crate) type_only_import_names: HashSet<String>,
+    /// Names whose `export default` exports a type (`type_only_names::find`).
+    pub(crate) type_only_names: HashSet<String>,
+    /// Names of the module that are only namespaces of types
+    /// (`type_only_names::find`): an export of one exports nothing.
+    pub(crate) type_only_namespaces: HashSet<String>,
     /// Local names the module's `import` declarations bind to a value, native
     /// modules included; see `LoweringContext::import_is_shadowed`.
     pub(crate) import_declaration_names: HashSet<String>,
@@ -927,9 +934,10 @@ pub struct LoweringContext {
     /// The `function*` declarations, `true` for an `async` one. A call of such
     /// a `FuncRef` does return a generator.
     pub(crate) generator_func_ids: HashMap<FuncId, bool>,
-    /// Names of nested `function*` declarations that are referenced by an
-    /// EARLIER sibling statement in the same enclosing function/IIFE body
-    /// (forward reference). Such a generator cannot use the top-level-Function
+    /// Names of nested `function*` declarations that can be read before their
+    /// own position: by an EARLIER sibling statement in the same enclosing
+    /// function/IIFE body, or by another (hoisted) function declaration of it
+    /// wherever that one stands. Such a generator cannot use the top-level-Function
     /// hoist path — its `FuncRef` name binding is only registered while lowering
     /// its own declaration, too late for the earlier reference, which would fall
     /// through to a `globalThis` read (`ReferenceError: <name> is not defined`).
@@ -958,6 +966,12 @@ pub struct LoweringContext {
     /// was silent — a plain `const a = { v: 42 }; a.v` read `undefined` merely
     /// because some never-called function elsewhere also named a proxy `a`.
     pub(crate) proxy_local_ids: HashSet<LocalId>,
+    /// Locals whose initializer is `new Map(..)`, with the `Map` type it
+    /// names. No type of the local (see `for_head::new_map_type`): only a
+    /// loop, which asks the value itself, reads it.
+    pub(crate) new_map_locals: HashMap<LocalId, Type>,
+    /// The same for instance fields, by class and field name.
+    pub(crate) new_map_fields: HashMap<(String, String), Type>,
     /// #809: locals whose initializer is an object literal or
     /// `Object.create(...)` — i.e. provably a plain object, never a Date.
     /// Consulted by `static_receiver_class` so `obj.toJSON()` /

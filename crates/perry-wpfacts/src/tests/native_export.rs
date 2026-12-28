@@ -8,8 +8,8 @@
 //! whose result is the descriptor's kind. Before, the import bound an export
 //! node nothing fed: the call had no callee, returned nothing and ran no
 //! callback (a number read through it folded to the loop's start value).
-use crate::model::{prim, TokKind};
 use crate::NativeResult;
+use crate::model::{TokKind, prim};
 
 struct Param {
     toks: Vec<String>,

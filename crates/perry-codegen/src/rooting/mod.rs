@@ -313,7 +313,7 @@ mod tests {
 /// poll shares (`crate::loop_purity`).
 mod temp_root;
 
-pub(crate) use temp_root::{expr_is_inert_primitive, TempRootPool};
+pub(crate) use temp_root::{TempRootPool, expr_is_inert_primitive};
 
 mod scoped_binding;
 pub(crate) use scoped_binding::{
@@ -325,7 +325,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::FnCtx;
-use crate::types::{LlvmType, DOUBLE, I64};
+use crate::types::{DOUBLE, I64, LlvmType};
 
 /// How a rooted slot's contents are read back out.
 ///
@@ -718,8 +718,8 @@ mod ledger;
 // `new_target_restore` pair — so re-exporting it would be an unused import. It
 // stays `pub(crate)` in `group.rs`, where the functions that produce it live.
 pub(crate) use group::{
-    new_target_restore, new_target_save, new_target_save_for_super, open_rooted_group,
-    with_rooted_accumulator, with_rooted_group, AccArray, EmittedValue, RootedAcc, RootedGroup,
+    AccArray, EmittedValue, RootedAcc, RootedGroup, new_target_restore, new_target_save,
+    new_target_save_for_super, open_rooted_group, with_rooted_accumulator, with_rooted_group,
 };
 
 // ---------------------------------------------------------------------------
@@ -769,6 +769,12 @@ pub(crate) fn with_materialized_receiver<R>(
     });
     slot.release(ctx);
     out
+}
+
+/// Is `key` a receiver held by [`with_materialized_receiver`] here? Emits
+/// nothing.
+pub(crate) fn receiver_is_materialized(key: usize) -> bool {
+    MATERIALIZED_RECEIVER.with(|cell| cell.borrow().iter().any(|(installed, _)| *installed == key))
 }
 
 /// Re-read the materialised receiver for `key` HERE, or `None` when this node

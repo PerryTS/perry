@@ -38,9 +38,9 @@ pub use layouts::*;
 pub mod realm_header;
 pub mod realm_phase;
 pub use realm_phase::{
-    realm_accessor_global, realm_core_global, realm_data_global, realm_global_position,
-    realm_rest_global, realm_value_global, REALM_CORE_GLOBALS, REALM_GLOBAL_KEYS,
-    REALM_REST_GLOBALS, REALM_REST_NAMES, REALM_UNBOUND_POISON, REALM_VALUE_GLOBALS,
+    REALM_CORE_GLOBALS, REALM_GLOBAL_KEYS, REALM_REST_GLOBALS, REALM_REST_NAMES,
+    REALM_UNBOUND_POISON, REALM_VALUE_GLOBALS, realm_accessor_global, realm_core_global,
+    realm_data_global, realm_global_position, realm_rest_global, realm_value_global,
 };
 
 /// `object::shapes::SHAPE_ID_BASE`: the first ShapeId.
@@ -404,11 +404,7 @@ pub const fn fill_birth_capacity(length: u32, reserve: u32) -> u32 {
     } else {
         MIN_ARRAY_CAPACITY
     };
-    if reserve > floor {
-        reserve
-    } else {
-        floor
-    }
+    if reserve > floor { reserve } else { floor }
 }
 
 /// The `GcHeader::_reserved` layout bits a non-empty fill birth is born with:
@@ -1350,6 +1346,24 @@ pub const BYTES_RESIZABLE: u16 = 1 << 8;
 pub const BYTES_DETACHED: u16 = 1 << 14;
 pub const BYTES_ELEMENT_SHIFT: [u8; 19] = [0, 0, 0, 1, 1, 2, 2, 1, 2, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0];
 
+/// The accessor code of the `js_buffer_*_direct` entries: the byte width, the
+/// byte order, how the bytes become a Number, and the direction.
+pub const BUFFER_NUMERIC_WIDTH: i32 = 0xf;
+pub const BUFFER_NUMERIC_BIG_ENDIAN: i32 = 1 << 4;
+pub const BUFFER_NUMERIC_SIGNED: i32 = 1 << 5;
+pub const BUFFER_NUMERIC_FLOAT: i32 = 1 << 6;
+pub const BUFFER_NUMERIC_WRITE: i32 = 1 << 7;
+
+/// What a `for-of` over a collection iterates, the `view` operand of
+/// `collectionWalkIterator`: the collection itself, the result of its
+/// `entries()` / `keys()` / `values()`, or that of an array's `entries()`.
+/// `wasm_runtime.js` (perry-codegen-wasm) repeats these.
+pub const WALK_VIEW_DEFAULT: i32 = 0;
+pub const WALK_VIEW_ENTRIES: i32 = 1;
+pub const WALK_VIEW_KEYS: i32 = 2;
+pub const WALK_VIEW_VALUES: i32 = 3;
+pub const WALK_VIEW_ARRAY_ENTRIES: i32 = 4;
+
 /// Whether `new TA(len)` of a byte-cell type gets a native block
 /// ([`BYTES_OUT_OF_LINE`]). Compiled code relies on it (codegen
 /// `expr::fixed_owner`), so the allocator may not decide otherwise; a small
@@ -1373,6 +1387,11 @@ pub const AGENT_PTR_CLASS_VALUES: usize = 3;
 pub const CLASS_PROTOTYPE_LINK_CAPTURE: usize = 2;
 /// A class function object's actual mutable [[Prototype]], a traced own edge.
 pub const CLASS_CONSTRUCTOR_PARENT_CAPTURE: usize = 3;
+
+/// The shortest text a compiled program may put in a growing string
+/// (`perry-runtime/src/string/growing.rs`). Emitted code compares a shorter
+/// literal, and a computed `"__proto__"`, without asking for that form.
+pub const GROWING_STRING_MIN_BYTES: usize = 256;
 
 /// `PERRY_NANBOX_OPERANDS` (`perry-runtime/src/value/tags.rs`): the read-only
 /// table x86-64 generated code reads its most frequent 64-bit operands from

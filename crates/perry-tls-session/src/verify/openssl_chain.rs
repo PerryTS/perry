@@ -7,17 +7,17 @@
 //! keep OpenSSL's order for that reason.
 
 use perry_x509::{
-    compare_to_validity, context_tag, encoded, extension, find_issuer, first, is_ca, may_sign,
-    names_as_issuer, names_match, BasicConstraints, KeyUsage,
+    BasicConstraints, KeyUsage, compare_to_validity, context_tag, encoded, extension, find_issuer,
+    first, is_ca, may_sign, names_as_issuer, names_match,
 };
 pub(super) use perry_x509::{Certificate, RawCertificate};
 use rustls::pki_types::{TrustAnchor, UnixTime};
 use std::cmp::Ordering;
 use turnloop_tls::rustls;
 use x509_cert::der::{
+    Decode, Encode, Reader, SliceReader, Tag,
     asn1::{AnyRef, ObjectIdentifier},
     oid::AssociatedOid,
-    Decode, Encode, Reader, SliceReader, Tag,
 };
 use x509_cert::ext::pkix::{ExtendedKeyUsage, NameConstraints, SubjectAltName};
 use x509_cert::name::Name;

@@ -197,11 +197,7 @@ pub(super) fn eval_logical(
         LogicalOp::Or => left.truthy(),
         LogicalOp::Coalesce => !matches!(left, Const::Null | Const::Undef),
     };
-    if decided {
-        Some(left)
-    } else {
-        right()
-    }
+    if decided { Some(left) } else { right() }
 }
 
 /// Evaluate a comparison of two constants. Strict eq/ne are total (cross-type

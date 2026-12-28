@@ -13,10 +13,7 @@ fn facts(src: &str) -> crate::ProgramFacts {
     let hir = perry_hir::lower_module(&module, "a", &path).expect("lowers");
     let h = vec![(path, hir)];
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)
 }
 
@@ -88,6 +85,29 @@ g(a, v); g(b, v); return [r(a), r(b), a.v, b.v]; }}\n{TAIL}"
         none_is(&pf, "k", true, "AccessorSet"),
         "R2 store claimed the setter"
     );
+}
+
+/// A `Reflect.set` with another target defines the key on its receiver
+/// (10.1.9.2 step 2.e); with the object itself it runs the inherited setter.
+#[test]
+fn a_reflect_set_receiver_may_own_the_key() {
+    let with = |set: &str| {
+        facts(&format!(
+            "{MAT}class MS extends Mat {{ w = 2; }}\nfunction f(v: string) {{ const a = new MS(); {set}; \
+g(a, v); return [r(a), a.v]; }}\n{TAIL}"
+        ))
+    };
+    for set in [
+        "Reflect.set({ k: 0 }, \"k\", v, a)",
+        "Reflect.set({ k: 0 }, v, v, a)",
+        "Reflect.set({ k: 0 }, \"k\", v, new Proxy(a, {}))",
+    ] {
+        let pf = with(set);
+        assert!(none_is(&pf, "k", false, "AccessorGet"), "{set}");
+        assert!(none_is(&pf, "k", true, "AccessorSet"), "{set}");
+    }
+    let pf = with("Reflect.set(a, \"k\", v)");
+    assert!(all_are(&pf, "k", false, "AccessorGet"));
 }
 
 // R3 (RED): the field is declared in a sub-subclass; the middle class's

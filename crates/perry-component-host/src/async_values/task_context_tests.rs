@@ -6,8 +6,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 use wasmtime::{
-    component::{Component, GuestTaskId, Linker, Val},
     AsContextMut, Config, Engine, Store,
+    component::{Component, GuestTaskId, Linker, Val},
 };
 
 #[derive(Default)]

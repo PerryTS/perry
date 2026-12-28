@@ -163,10 +163,9 @@ pub(super) unsafe fn for_each_mark_slot(scan: &StaticScan, mut visit: impl FnMut
         let index = word.trailing_zeros() as usize;
         word &= word - 1;
         let bits = *scan.payload.add(index);
-        let tag = bits & TAG_MASK;
-        if tag == POINTER_TAG || tag == STRING_TAG {
+        if crate::value::is_heap_ref_bits(bits) {
             super::prefetch::prefetch_read(
-                ((bits & POINTER_MASK) as usize).wrapping_sub(GC_HEADER_SIZE),
+                (crate::value::heap_ref_addr(bits)).wrapping_sub(GC_HEADER_SIZE),
             );
         }
     }

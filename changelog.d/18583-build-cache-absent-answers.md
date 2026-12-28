@@ -1,0 +1,1 @@
+- Fixed: when a new file took the place of an imported one, the build cache could answer with the executable built before it. The cache now records every question a build asks of the file system, including paths that did not exist, and builds again when an answer changes.

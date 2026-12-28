@@ -22,15 +22,12 @@
 //! `PERRY_FACTS_CALL_KINDS=0` (also `off`, `false`) exports nothing.
 
 use crate::bindings::ModuleBindings;
-use crate::model::prim;
 use crate::r#gen::Gen;
+use crate::model::prim;
 
 /// `PERRY_FACTS_CALL_KINDS=0` exports no call kinds.
 pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_CALL_KINDS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_CALL_KINDS")
 }
 
 /// Fill `ModuleBindings::call_kinds` (module docs). `probe`: one

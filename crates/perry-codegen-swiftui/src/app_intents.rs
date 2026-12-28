@@ -3,8 +3,8 @@
 //! program's `perry_intent_dispatch`; tools with `phrases` also get an
 //! `AppShortcutsProvider`.
 
-use anyhow::{anyhow, bail, Result};
-use perry_hir::ir::{ToolDecl, APPLE_SEARCH_SCHEMA};
+use anyhow::{Result, anyhow, bail};
+use perry_hir::ir::{APPLE_SEARCH_SCHEMA, ToolDecl};
 use std::collections::HashSet;
 use std::fmt::Write;
 

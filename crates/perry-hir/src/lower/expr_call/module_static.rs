@@ -10,7 +10,7 @@ use super::static_receiver::static_receiver_class;
 use crate::ir::*;
 use crate::lower_types::extract_ts_type_with_ctx;
 
-use super::super::{extract_typed_parse_source_order, resolve_typed_parse_ty, LoweringContext};
+use super::super::{LoweringContext, extract_typed_parse_source_order, resolve_typed_parse_ty};
 use super::os::user_info_expr_for_call;
 
 fn peel_webassembly_receiver_expr(mut expr: &ast::Expr) -> &ast::Expr {
@@ -461,7 +461,10 @@ pub(super) fn try_module_static_methods(
                                 let arg_is_url = original_arg
                                     .map(|e| static_receiver_class(ctx, e) == Some("URL"))
                                     .unwrap_or(false)
-                                    || matches!(args.first(), Some(Expr::UrlNew { .. }));
+                                    || matches!(
+                                        args.first().map(crate::tdz_check::without_checks),
+                                        Some(Expr::UrlNew { .. })
+                                    );
                                 let mut it = args.into_iter();
                                 let mut value = it.next().unwrap();
                                 let replacer = it.next().unwrap_or(Expr::Null);

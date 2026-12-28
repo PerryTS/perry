@@ -3,7 +3,7 @@ use super::*;
 use anyhow::Result;
 use swc_ecma_ast as ast;
 
-use super::super::super::{lower_expr, LoweringContext};
+use super::super::super::{LoweringContext, lower_expr};
 
 /// #1681 (Phase 3 of #1677) — `precompile(EXPR)` build-time intrinsic.
 ///

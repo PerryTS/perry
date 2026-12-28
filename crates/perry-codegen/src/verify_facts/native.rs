@@ -1,5 +1,5 @@
 //! Verify the resolved ABI against the call that actually ran.
-use super::{raw_site, FnCtx, MODULE, SITE};
+use super::{FnCtx, MODULE, SITE, raw_site};
 use crate::nanbox::*;
 use crate::types::{DOUBLE, I1, I32, I64};
 use perry_api_manifest::{
@@ -68,6 +68,7 @@ pub(crate) fn native_return(ctx: &mut FnCtx<'_>, callee: &Expr, value: &str) {
             }
             R::String => {
                 let tag = blk.lshr(I64, &bits, "48");
+                // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
                 blk.icmp_eq(I64, &tag, STRING_TAG_TOP16_I64)
             }
             R::Undefined => blk.icmp_eq(I64, &bits, TAG_UNDEFINED_I64),

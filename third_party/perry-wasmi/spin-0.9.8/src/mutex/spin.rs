@@ -4,8 +4,8 @@
 //! latency is theoretically infinite.
 
 use crate::{
-    atomic::{AtomicBool, Ordering},
     RelaxStrategy, Spin,
+    atomic::{AtomicBool, Ordering},
 };
 use core::{
     cell::UnsafeCell,
@@ -380,9 +380,9 @@ unsafe impl<R: RelaxStrategy> lock_api_crate::RawMutex for SpinMutex<(), R> {
 mod tests {
     use std::prelude::v1::*;
 
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::channel;
-    use std::sync::Arc;
     use std::thread;
 
     type SpinMutex<T> = super::SpinMutex<T>;

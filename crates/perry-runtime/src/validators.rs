@@ -14,7 +14,11 @@
 //! built on top of it. New stdlib validation should call these helpers
 //! rather than hand-formatting messages so the wording stays centralized.
 
+mod encoding;
 pub mod received;
+
+pub use crate::node_stream::validate_max_listeners;
+pub(crate) use encoding::{default_encoding, validate_encoding, validate_write_encoding};
 
 use crate::value::JSValue;
 use received::{
@@ -31,21 +35,8 @@ fn jv(value: f64) -> JSValue {
     JSValue::from_bits(value.to_bits())
 }
 
-/// True when `value` NaN-boxes a callable closure. Mirrors
-/// `fs::stream::extract_closure_ptr`'s probe but uses only the public
-/// `crate::closure` surface (the `fs::stream` module is private).
 fn is_closure_value(value: f64) -> bool {
-    let bits = value.to_bits();
-    let top16 = bits >> 48;
-    // 0x7FF9 is an inline SSO string: characters, not an address (#11519).
-    let raw = if (0x7FF8..=0x7FFF).contains(&top16) && top16 != 0x7FF9 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else if top16 == 0 {
-        bits as usize
-    } else {
-        return false;
-    };
-    raw >= 0x1000 && crate::closure::is_closure_ptr(raw)
+    !crate::closure::extract_closure_ptr(value).is_null()
 }
 
 /// Numeric payload of a JS number value (plain double or INT32-tagged).

@@ -65,10 +65,7 @@ use perry_hir::{Expr, Param, Stmt};
 /// build-level probe and the object cache key it, so a warm cache cannot serve
 /// an object built under the other setting.
 pub(crate) fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_NUMBER_BY_CONSTRUCTION").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_NUMBER_BY_CONSTRUCTION")
 }
 
 /// Typed-array/`Uint8Array` class names whose elements are Numbers.
@@ -812,6 +809,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }];
         collect_number_at_read_after_undefined(

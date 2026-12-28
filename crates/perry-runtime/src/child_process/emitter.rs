@@ -1,8 +1,8 @@
 use super::*;
 
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_ptr, js_closure_set_capture_ptr, js_native_call_value,
-    native_call_value_this, ClosureHeader, JsThis,
+    ClosureHeader, JsThis, js_closure_alloc, js_closure_get_capture_ptr,
+    js_closure_set_capture_ptr, js_native_call_value, native_call_value_this,
 };
 use crate::string::js_string_from_bytes;
 use crate::value::JSValue;
@@ -542,11 +542,7 @@ pub(crate) extern "C" fn cp_method_send(
         cp_defer_send_callback(cb, ok);
     }
 
-    if ok {
-        TAG_TRUE_F64
-    } else {
-        TAG_FALSE_F64
-    }
+    if ok { TAG_TRUE_F64 } else { TAG_FALSE_F64 }
 }
 
 /// Schedule the `send` callback to fire on the next tick (Node delivers it

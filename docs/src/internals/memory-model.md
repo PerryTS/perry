@@ -59,8 +59,48 @@ internally; they are not user-observable values.
 Three consequences worth noting:
 
 1. **Numbers are free.** A plain `f64` value is its own representation — no boxing, no header, no allocation. Numeric hot loops cost nothing in memory traffic.
-2. **The GC can identify pointer values from the tag alone.** When tracing a value, the collector masks the high bits, checks for `0x7FFA`/`0x7FFD`/`0x7FFF`, and either follows the low-48-bit pointer or skips. There is no per-value runtime type lookup.
+2. **The GC can identify pointer values from the tag alone.** When tracing a value, the collector masks the high bits, checks for `0x7FFA`/`0x7FFD`/`0x7FFF`, and either follows the low-48-bit pointer or skips. One form needs one more bit, the growing string below. There is no per-value runtime type lookup.
 3. **Type checks are bitwise.** `typeof` and many fast paths in the runtime are register-level mask-and-compare operations.
+
+## Growing strings
+
+A string value has three forms: inline (`0x7FF9`, up to 5 bytes in the word),
+heap (`0x7FFF`, a pointer to a header with its bytes behind it) and growing
+(`0x7FF9` with bit 47 set). The payload of a growing string is the address of a
+32-byte cell divided by 8, because a heap address may itself use bit 47. The
+cell holds two lengths, a start and a pointer to a buffer, which is an ordinary
+heap string. `value/string_word.rs` answers which form a word has, and
+`string/growing.rs` owns the cell.
+
+- A cell never changes the text it shows. An append writes behind the last byte
+  that any cell shows and returns a new cell, so a second append to the same
+  value copies.
+- A reader can borrow a header until the next append. A caller that needs
+  a stable header closes the buffer or copies the visible range. The copy
+  uses the non-collecting arena path, falling back to a tracked allocation
+  when the arena declines. This keeps earlier native arguments valid while
+  the runtime prepares the rest of the call. The original append has already
+  checked the string length.
+- Object keys, `Map` and `Set` keys, and strings that leave the thread or
+  enter native code are flat.
+- Emitted code never reads a cell. It sends the word to the runtime call it
+  already has for the other string forms.
+
+`+` makes this form when the left side has at least 256 bytes and is itself the
+result of three such appends, so a text built in a few steps stays flat. The
+buffer has room for an eighth more than the text (up to a quarter below 1 KiB).
+That room goes back to the heap with the buffer, when the last value that shows
+it is dropped. A reader that keeps no header (`js_string_lend_pointer`) leaves
+the buffer open; one that closes it before the next append makes the string
+wait for thirty appends.
+
+A program that links a native library, or can load a Perry plugin, never makes
+the form (`js_growing_strings_off`): such code may decode a value with a
+`perry-ffi` that does not know it.
+
+`PERRY_GROWING_STRINGS=1`, set while compiling and while running, makes `+` and
+slices use the form wherever it can express the result, so a whole test suite
+can run over it.
 
 ## Property atoms during realm bootstrap
 
@@ -331,6 +371,7 @@ row of this table once pointed into a `gc.rs` that no longer exists.
 | Topic | File | Symbol to look for |
 |---|---|---|
 | NaN-boxing tags | `crates/perry-runtime/src/value/tags.rs`, `crates/perry-abi/src/lib.rs` | `POINTER_TAG`, `STRING_TAG`, `HANDLE_TAG` |
+| Is it a string, its form, its bytes, its length | `crates/perry-runtime/src/value/string_word.rs` | `is_string_bits`, `str_bytes_from_jsvalue` |
 | `GcHeader`, type/flag constants | `crates/perry-runtime/src/gc/types.rs` | `GcHeader` |
 | `gc_malloc` | `crates/perry-runtime/src/gc/malloc.rs` | `gc_malloc` |
 | Shadow frames (fallback root lowering) | `crates/perry-runtime/src/gc/roots/shadow_stack.rs` | `js_shadow_frame_push` |

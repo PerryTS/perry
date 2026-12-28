@@ -56,7 +56,7 @@ use perry_hir::{BinaryOp, Expr, Function, Module, Stmt, UnaryOp, WithSetFallback
 
 use crate::bindings::{BindingFacts, ModuleBindings, Rep};
 use crate::model::range::eval;
-use crate::model::{prim, Iv, RangeOp};
+use crate::model::{Iv, RangeOp, prim};
 
 /// Bounds strictly inside which a double holds every integer exactly.
 const SAFE: i64 = 1 << 53;
@@ -438,7 +438,7 @@ impl Walk<'_> {
                 self.expr(body, Use::Other);
             }
             Expr::WithSet { fallback, .. } => {
-                if let WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id) = fallback {
+                if let WithSetFallback::Local(id) = fallback {
                     self.kill(*id);
                 }
                 perry_hir::walker::walk_expr_children(e, &mut |c| self.expr(c, Use::Other));
@@ -519,11 +519,11 @@ impl Walk<'_> {
                     BinaryOp::Sub => RangeOp::Sub,
                     BinaryOp::Mul => RangeOp::Mul,
                     BinaryOp::BitAnd => {
-                        return Some(self.int32_result(RangeOp::BitAnd, left, right))
+                        return Some(self.int32_result(RangeOp::BitAnd, left, right));
                     }
                     BinaryOp::BitOr => return Some(self.int32_result(RangeOp::BitOr, left, right)),
                     BinaryOp::BitXor => {
-                        return Some(self.int32_result(RangeOp::BitXor, left, right))
+                        return Some(self.int32_result(RangeOp::BitXor, left, right));
                     }
                     BinaryOp::Shl => return Some(self.int32_result(RangeOp::Shl, left, right)),
                     BinaryOp::Shr => return Some(self.int32_result(RangeOp::Shr, left, right)),
@@ -558,10 +558,6 @@ impl Walk<'_> {
             self.range(l).unwrap_or(Iv::TOP),
             self.range(r).unwrap_or(Iv::TOP),
         );
-        if iv.within(Iv::I32) {
-            iv
-        } else {
-            Iv::I32
-        }
+        if iv.within(Iv::I32) { iv } else { Iv::I32 }
     }
 }

@@ -636,7 +636,8 @@ mod loader_hook_fact_tests {
         ctx.native_modules.insert(path.clone(), module);
         crate::commands::compile::collect_modules::feature_detect::detect_program_optional_feature_usage(
             &mut ctx,
-        );
+        )
+        .unwrap();
         let mut per_module: HashMap<PathBuf, HashMap<String, String>> = HashMap::new();
         per_module.insert(
             path,

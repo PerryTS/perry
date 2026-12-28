@@ -4,7 +4,7 @@
 //! decide is tested in `crates/perry/tests/page_functions.rs`. Each off
 //! switch is checked by rerunning the test it guards in a child process, where
 //! it must fail.
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 pub(super) fn ir(source: &str) -> String {
     let ast = perry_parser::parse_typescript(source, "column.ts").unwrap();

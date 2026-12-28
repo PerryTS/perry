@@ -250,24 +250,6 @@ impl Model {
                 }
                 (None, ThisArg::Undef) => return self.native_no_object_this(call, t, identity),
             };
-            // Rule FB-ONE-RUN (`Model::fb_one_run`): no step branches on
-            // the receiver, so the receivers of (call, accessor) are one
-            // class: one run, its `this` node fed by each.
-            if self.fb_one_run {
-                let n = match self.fb_class_recv.get(&(call, t, 0)) {
-                    Some(&n) => n,
-                    None => {
-                        self.diagnostic_callee(call, t);
-                        let n = self
-                            .with_b(|m| builtins::realm_accessor_run(m, call, true, None))
-                            .expect("a run with a receiver has a this node");
-                        self.fb_class_recv.insert((call, t, 0), n);
-                        n
-                    }
-                };
-                self.with_b(|m| builtins::realm_accessor_recv(m, n, r, call));
-                return true;
-            }
             if self.bind_done.insert((call, t, r)) {
                 self.diagnostic_callee(call, t);
                 self.with_b(|m| builtins::realm_accessor_call(m, Some(r), call));
@@ -330,7 +312,7 @@ impl Model {
                 if self.bind_done.insert((call, t, r)) {
                     self.diagnostic_callee(call, t);
                     self.with_native(call, |m, call| {
-                        builtins::prim_method(m, p, Key::Named(key), call)
+                        builtins::converted_method(m, p, Key::Named(key), call)
                     });
                 }
                 return true;
@@ -524,8 +506,6 @@ impl Model {
     /// called with a receiver that has no slot of its kind (rule COLLTHIS,
     /// RequireInternalSlot: `builtins::no_this_value`).
     fn this_value_throws(&mut self, call: CallId, t: Tok, r: Tok) -> bool {
-        // FB-RECV: nothing here depends on the receiver.
-        let r = if self.fb_recv { FB_RECV } else { r };
         if self.bind_done.insert((call, t, r)) {
             self.diagnostic_callee(call, t);
         }
@@ -542,10 +522,7 @@ impl Model {
     /// non-callable `this` (20.2.3.6, 7.3.21 step 1): the member's model.
     /// Nothing reaches unknown code.
     fn function_this_not_callable(&mut self, call: CallId, t: Tok, r: Tok, key: Atom) -> bool {
-        // FB-RECV: only `@@hasInstance` reads the receiver.
-        let wk = self.atoms[key as usize].starts_with(builtins::WK_PREFIX);
-        let k = if self.fb_recv && !wk { FB_RECV } else { r };
-        if self.bind_done.insert((call, t, k)) {
+        if self.bind_done.insert((call, t, r)) {
             self.diagnostic_callee(call, t);
             if self.atoms[key as usize].starts_with(builtins::WK_PREFIX) {
                 self.with_b(|m| builtins::native_prototype_call(m, Family::Function, r, key, call));
@@ -584,23 +561,6 @@ impl Model {
     /// on ⊤); the arguments still go only where the method sends them, and
     /// the result is the string method's.
     fn string_this(&mut self, call: CallId, t: Tok, r: Tok, key: Atom) -> bool {
-        // FB-RECV: ToString(this) is the same for every String method: it
-        // runs once per (call, receiver); the method's body once per
-        // (call, method), as F3 has it. Each receiver that reaches the call
-        // is still converted; no fact of the precise solve changes.
-        if self.fb_recv && r != TOP {
-            if self.bind_done.insert((call, FB_RECV, r)) {
-                let why = self.reason("ToString(this) of a String.prototype method");
-                self.implicit(r, why, Protocol::ToPrimitive, self.thrown);
-            }
-            if self.bind_done.insert((call, t, u32::MAX - 9)) {
-                self.diagnostic_callee(call, t);
-                self.with_native(call, |m, call| {
-                    builtins::prim_method(m, prim::STR, Key::Named(key), call)
-                });
-            }
-            return true;
-        }
         if self.bind_done.insert((call, t, r)) {
             self.diagnostic_callee(call, t);
             if r == TOP {
@@ -620,7 +580,7 @@ impl Model {
             // (call, function), not once per receiver token.
             if self.bind_done.insert((call, t, u32::MAX - 9)) {
                 self.with_native(call, |m, call| {
-                    builtins::prim_method(m, prim::STR, Key::Named(key), call)
+                    builtins::converted_method(m, prim::STR, Key::Named(key), call)
                 });
             }
         }
@@ -868,17 +828,11 @@ impl Model {
         {
             self.diagnostic_callee(call, f);
             self.with_native(call, |m, call| {
-                builtins::prim_method(m, prim::STR, Key::Named(key), call)
+                builtins::converted_method(m, prim::STR, Key::Named(key), call)
             });
         }
     }
 }
-
-/// FB-RECV's `bind_done` key: in the token position, a binding of the call
-/// that is the same for every receiver (`this_value_throws`); in the
-/// callee position, what the call does with one receiver whatever String
-/// method runs (`string_this`). No token has this index.
-pub(crate) const FB_RECV: Tok = u32::MAX - 100;
 
 /// A method of an ECMAScript prototype whose every method first checks its
 /// receiver's internal slot: `%TypedArray%.prototype` (ValidateTypedArray,

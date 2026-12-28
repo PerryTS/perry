@@ -4,8 +4,9 @@
 //! relocated root, so a lowering that rematerialized nothing — or everything —
 //! fails in one direction or the other.
 
-use super::{apply, plan, REMAT_MARK};
-use crate::function::precise_roots::lower_precise_roots_to_native_stack;
+use super::{Body, REMAT_MARK};
+use crate::function::precise_roots::lower_text as lower_precise_roots_to_native_stack;
+use std::collections::HashMap;
 
 const HANDLE: &str = "@m_.str.0.handle";
 const KEYS: &str = "@perry_class_keys_m__C";
@@ -54,12 +55,39 @@ entry:
     )
 }
 
-fn lines(ir: &str) -> Vec<&str> {
-    ir.lines().collect()
+/// The planned slots of the fixture's three roots, spelled out.
+#[derive(Debug)]
+struct Planned {
+    global: String,
+    global_ty: Option<&'static str>,
 }
 
-fn roots() -> Vec<String> {
-    vec!["%s".into(), "%k".into(), "%ctl".into()]
+fn planned(body: &Body) -> super::Plans {
+    let roots = ["%s", "%k", "%ctl"].map(|root| body.find(root).expect("the fixture names it"));
+    super::plan(body, &roots)
+}
+
+fn plan(ir: &str) -> HashMap<String, Planned> {
+    let body = Body::parse(ir.to_string());
+    let plans = planned(&body);
+    ["%s", "%k", "%ctl"]
+        .into_iter()
+        .filter_map(|root| {
+            let plan = plans.get(body.find(root)?)?;
+            let plan = Planned {
+                global: body.name(plan.global).to_string(),
+                global_ty: plan.global_ty.word(),
+            };
+            Some((root.to_string(), plan))
+        })
+        .collect()
+}
+
+fn apply(ir: &str) -> String {
+    let mut body = Body::parse(ir.to_string());
+    let plans = planned(&body);
+    super::apply(&mut body, &plans);
+    body.into_text()
 }
 
 fn rewrite(ir: &str) -> String {
@@ -80,11 +108,11 @@ fn relocate_count(rewritten: &str) -> usize {
 #[test]
 fn string_handle_and_class_keys_slots_are_planned_and_the_control_is_not() {
     let ir = fixture(HANDLE, "");
-    let plans = plan(&lines(&ir), &roots());
+    let plans = plan(&ir);
     assert_eq!(plans.get("%s").map(|p| p.global.as_str()), Some(HANDLE));
-    assert_eq!(plans.get("%s").map(|p| p.global_ty), Some("double"));
+    assert_eq!(plans.get("%s").and_then(|p| p.global_ty), Some("double"));
     assert_eq!(plans.get("%k").map(|p| p.global.as_str()), Some(KEYS));
-    assert_eq!(plans.get("%k").map(|p| p.global_ty), Some("i64"));
+    assert_eq!(plans.get("%k").and_then(|p| p.global_ty), Some("i64"));
     assert!(
         !plans.contains_key("%ctl"),
         "a slot holding a call result must stay a root"
@@ -96,7 +124,7 @@ fn a_mutable_module_global_is_not_rematerialized() {
     // `@perry_global_*` is a registered root too, but the PROGRAM assigns it,
     // so a re-read could observe a later assignment.
     let ir = fixture("@perry_global_m__x", "");
-    let plans = plan(&lines(&ir), &roots());
+    let plans = plan(&ir);
     assert!(!plans.contains_key("%s"), "{plans:?}");
     assert!(
         plans.contains_key("%k"),
@@ -107,7 +135,7 @@ fn a_mutable_module_global_is_not_rematerialized() {
 #[test]
 fn a_function_that_stores_to_the_global_disqualifies_it() {
     let ir = fixture(HANDLE, "  store double 0.0, ptr @m_.str.0.handle\n");
-    let plans = plan(&lines(&ir), &roots());
+    let plans = plan(&ir);
     assert!(!plans.contains_key("%s"), "{plans:?}");
 }
 
@@ -115,29 +143,28 @@ fn a_function_that_stores_to_the_global_disqualifies_it() {
 fn a_second_value_or_an_escaping_address_disqualifies_the_slot() {
     // A call result stored into the literal's slot: no longer global-backed.
     let mixed = fixture(HANDLE, "  store i64 %c0, ptr %s\n");
-    assert!(!plan(&lines(&mixed), &roots()).contains_key("%s"));
+    assert!(!plan(&mixed).contains_key("%s"));
     // The slot's address escaping: anything may write through it.
     let escape = fixture(HANDLE, "  call void @use_ptr(ptr %s)\n");
-    assert!(!plan(&lines(&escape), &roots()).contains_key("%s"));
+    assert!(!plan(&escape).contains_key("%s"));
     // A different string literal stored into the same slot.
     let two = fixture(
         HANDLE,
         "  %h2 = load double, ptr @m_.str.1.handle\n  store double %h2, ptr %s\n",
     );
-    assert!(!plan(&lines(&two), &roots()).contains_key("%s"));
+    assert!(!plan(&two).contains_key("%s"));
     // A constant equal to the marker would make the marker ambiguous.
     let marker = fixture(
         HANDLE,
         &format!("  store double 0x{REMAT_MARK:016X}, ptr %s\n"),
     );
-    assert!(!plan(&lines(&marker), &roots()).contains_key("%s"));
+    assert!(!plan(&marker).contains_key("%s"));
 }
 
 #[test]
 fn constants_are_kept_and_global_stores_become_the_marker() {
     let ir = fixture(HANDLE, "");
-    let plans = plan(&lines(&ir), &roots());
-    let out = apply(&lines(&ir), &plans);
+    let out = apply(&ir);
     assert!(out.contains("store double 0x7FFC000000000001, ptr %s"));
     assert!(out.contains(&format!("store double 0x{REMAT_MARK:016X}, ptr %s")));
     assert!(out.contains(&format!("store i64 {}, ptr %k", REMAT_MARK as i64)));

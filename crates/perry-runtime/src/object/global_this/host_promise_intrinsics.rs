@@ -1,6 +1,6 @@
 //! Realm-owned publication of the current Promise algorithms and birth facts.
 use super::super::global_this_tables::{
-    alloc_builtin_constructor, constructor_identity, BuiltinConstructorIdentity,
+    BuiltinConstructorIdentity, alloc_builtin_constructor, constructor_identity,
 };
 use super::super::host_objects::HostObjectResult;
 use super::host_core_intrinsics::{
@@ -100,10 +100,6 @@ pub(crate) fn inherited_property(target: f64, key: f64, receiver: f64) -> f64 {
         key.get_nanbox_f64(),
         receiver.get_nanbox_f64(),
     )
-}
-
-pub(crate) fn symbol_property(target: f64, key: f64) -> f64 {
-    symbol_property_with_receiver(target, key, target)
 }
 
 pub(crate) fn symbol_property_with_receiver(target: f64, key: f64, receiver: f64) -> f64 {

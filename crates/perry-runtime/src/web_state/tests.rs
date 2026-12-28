@@ -43,7 +43,7 @@ fn state_tracks_moved_strings_and_drops_replaced_and_released_values() {
     assert_eq!(perry_web_state_release(other), 1);
 }
 
-use crate::closure::{js_closure_alloc, ClosureHeader, JsFunctionInfo, JsThis};
+use crate::closure::{ClosureHeader, JsFunctionInfo, JsThis, js_closure_alloc};
 use crate::codegen_abi::{JsBody0, JsBody1};
 use std::cell::{Cell, RefCell};
 

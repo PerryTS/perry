@@ -95,6 +95,7 @@ impl SymbolKeys {
 struct Collect<'a>(&'a mut SymbolKeys);
 
 impl Visit for Collect<'_> {
+    only_code!();
     fn visit_var_decl(&mut self, v: &ast::VarDecl) {
         if v.kind == ast::VarDeclKind::Const {
             for d in &v.decls {
@@ -121,6 +122,7 @@ fn named_symbol(e: &ast::Expr) -> bool {
 }
 
 impl Visit for Hint {
+    only_code!();
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
         if let Some(ast::Expr::Call(call)) = d.init.as_deref().map(peel) {
             if let ast::Callee::Expr(c) = &call.callee {

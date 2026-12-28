@@ -75,11 +75,7 @@ fn same(a: f32, b: f32) -> bool {
 fn ulps(a: f32, b: f32) -> u32 {
     let key = |v: f32| {
         let i = v.to_bits() as i32;
-        if i < 0 {
-            i32::MIN.wrapping_sub(i)
-        } else {
-            i
-        }
+        if i < 0 { i32::MIN.wrapping_sub(i) } else { i }
     };
     (key(a) as i64 - key(b) as i64).unsigned_abs() as u32
 }

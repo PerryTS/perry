@@ -5,8 +5,8 @@ use anyhow::Result;
 use perry_hir::{BinaryOp, Expr};
 
 use super::{
-    can_lower_expr_as_i32_in_current_region, f64_exact_bits, integer_magnitude_bits,
-    lower_expr_as_i32, FnCtx,
+    FnCtx, can_lower_expr_as_i32_in_current_region, f64_exact_bits, integer_magnitude_bits,
+    lower_expr_as_i32,
 };
 
 /// R-U32-LANE: a local in an integer slot (`int64_local`: an i64, or a

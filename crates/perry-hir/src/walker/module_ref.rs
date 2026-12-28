@@ -23,6 +23,11 @@ pub fn module_for_each_expr<'a>(module: &'a Module, f: &mut impl FnMut(&'a Expr)
     }
 }
 
+/// The same for one function: decorators, parameters and body.
+pub fn function_for_each_expr<'a>(func: &'a Function, f: &mut impl FnMut(&'a Expr)) {
+    function(func, f);
+}
+
 fn class_exprs<'a>(class: &'a Class, f: &mut dyn FnMut(&'a Expr)) {
     opt(class.extends_expr.as_deref(), f);
     decorators(&class.decorators, f);

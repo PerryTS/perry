@@ -1,0 +1,1 @@
+Program facts: `__defineGetter__` / `__defineSetter__` under a key the compiler does not know give the object one accessor of unknown code, instead of every function of the call as the accessor of every key: programs that copy members under unknown names no longer grow without end.

@@ -31,7 +31,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use perry_ui_apple::queue::{later_on_main, Carried};
+use perry_ui_apple::queue::{Carried, later_on_main};
 use perry_ui_apple::system::background_tasks;
 
 const NSBG_RESULT_FINISHED: i64 = 1;

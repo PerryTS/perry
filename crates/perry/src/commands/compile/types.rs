@@ -238,11 +238,12 @@ pub struct CompileArgs {
 
     /// Output type: executable (default), dylib (shared library plugin),
     /// staticlib (`.a` / `.lib` archive for embedding into a Rust/C/C++ host
-    /// — see #1088), or cdylib (a shared C library made of `"use native"`
+    /// — see #1088), cdylib (a shared C library made of `"use native"`
     /// files only, without the runtime; it exports the functions of the
-    /// entry file). dylib and staticlib both skip embedded-`main` emission
-    /// and expose `perry_module_init`.
-    #[arg(long, default_value = "executable")]
+    /// entry file), or cstaticlib (the same C library as a static archive,
+    /// `lib<name>.a`). dylib and staticlib both skip embedded-`main` emission
+    /// and expose `perry_module_init`. Any other value is an error.
+    #[arg(long, default_value = "executable", value_parser = ["executable", "dylib", "staticlib", "cdylib", "cstaticlib"])]
     pub output_type: String,
 
     /// A staticlib that its host may unload while the process runs (for
@@ -434,6 +435,17 @@ pub struct CompileArgs {
     #[arg(long)]
     pub native_debug: bool,
 
+    /// Build the code of files that start with `"use native"` with a
+    /// sanitizer of LLVM, which reports while the program runs: `thread`
+    /// (ThreadSanitizer) reports two threads that use the same memory with
+    /// nothing that orders them, `address` (AddressSanitizer) memory that is
+    /// used after `free`, freed twice or outside of what was allocated. Only
+    /// native code is watched. For programs on macOS and Linux; clang and its
+    /// sanitizer libraries link the program. Not together with
+    /// `--native-debug`.
+    #[arg(long, value_name = "thread|address", value_parser = ["thread", "address"])]
+    pub native_sanitize: Option<String>,
+
     /// Debug build: compile as fast as possible, at the cost of a slower
     /// program. Generated code is not optimized (LLVM `-O0`); the program
     /// behaves as in a normal build. `perry dev` builds this way. This is not
@@ -541,6 +553,14 @@ pub struct CompileArgs {
     /// binary on every machine. Also `PERRY_FACTS_MAX_WORK` (0 = unlimited).
     #[arg(long, value_name = "UNITS|unlimited")]
     pub facts_budget: Option<String>,
+
+    /// The memory the compiler may hold during the whole-program analysis, in
+    /// gigabytes, or `unlimited`. Unset: half of the computer's memory, or of
+    /// the container's. Past it the program is compiled without whole-program
+    /// optimization (correct, slower). `--facts-budget unlimited` does not lift
+    /// this limit. Also `PERRY_FACTS_MAX_MEMORY` (0 = unlimited).
+    #[arg(long, value_name = "GB|unlimited")]
+    pub facts_memory: Option<String>,
 
     /// With `--facts dev`: stop at the n-th value the analysis cannot know
     /// (default 1). Also `PERRY_FACTS_STOP_AT_UNKNOWN`.
@@ -853,7 +873,7 @@ pub enum StatepointReportFormat {
 }
 
 /// Information about a JavaScript module that will be interpreted at runtime
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct JsModule {
     /// Absolute path to the JS file
     pub path: PathBuf,
@@ -892,6 +912,9 @@ pub struct GeneratedAssetModule {
 pub struct CompilationContext {
     /// This compilation executed build-time code with external inputs.
     pub(crate) has_build_time_execution: bool,
+    /// The whole-program analysis was left out at its memory limit
+    /// (`facts_memory`): with more memory the same build is another one.
+    pub(crate) analysis_out_of_memory: bool,
     /// Active importing modules, forwarded to native macro compiler children.
     pub(crate) macro_import_stack: Vec<PathBuf>,
     /// Native TypeScript modules to compile
@@ -940,6 +963,8 @@ pub struct CompilationContext {
     pub(crate) uses_string_methods: bool,
     /// The source names a `Map`, `Set` or weak collection.
     pub(crate) uses_collections: bool,
+    /// `Object` can be reached as a value, so its statics can be read from it.
+    pub(crate) uses_object_statics: bool,
     /// `new URL("<script>", import.meta.url)` targets not yet accepted.
     pub(crate) worker_url_candidates: Vec<super::collect_modules::worker_url::WorkerUrlCandidate>,
     /// Accepted URL-literal targets, linked once collection ends.
@@ -1320,7 +1345,7 @@ pub struct CompilationContext {
     /// none of it. NB: not via `native_module_imports`, which only tracks
     /// `requires_stdlib` modules — dgram is runtime-only.
     pub uses_dgram: bool,
-    /// Whether any TS module reaches `node:child_process` (detected like
+    /// Whether any TS module reaches `node:child_process` or `node:cluster` (detected like
     /// `uses_dgram`: child_process is runtime-only too). A child's stdio pipes
     /// are `net.Socket`s, so such a program links perry-ext-net
     /// (`optimized_libs::well_known_iteration_set`).
@@ -1646,6 +1671,14 @@ pub struct CompilationContext {
     /// Where the build notes the LLVM units of each module, when they are
     /// compared with another build's.
     pub(crate) unit_names: Option<super::dev_session::UnitNames>,
+    /// What the passes over the finished program found in the session's last
+    /// build, module by module.
+    pub(crate) pass_results: Option<std::sync::Arc<super::pass_results::KeptPasses>>,
+    /// Which program the walks of a session came to.
+    pub(crate) walked: Option<super::collect_modules::record::Walked>,
+    /// The identities of the final modules, once the HIR is final and where
+    /// this build keeps results.
+    pub(crate) final_identities: super::pass_results::Identities,
     /// #5247 (CJS-wrap coordinate skew): for each CommonJS module rewritten by
     /// `cjs_wrap::wrap_commonjs_for_target`, the final wrapped source
     /// text plus the number of newline characters the injected wrapper prefix
@@ -1665,6 +1698,8 @@ pub struct CompilationContext {
     pub debug_symbols: bool,
     /// `--native-debug`.
     pub native_debug: bool,
+    /// `--native-sanitize`.
+    pub native_sanitize: Option<perry_codegen::native_mode::Sanitizer>,
     /// Off under `--emit-types`: an inlined call no longer reaches its
     /// callee, so the facts the annotations come from would miss its
     /// arguments. The inliner's other passes still run.
@@ -1684,7 +1719,7 @@ pub struct CompilationContext {
 
 /// #5247 / #7036: source mapping for a CJS-wrapped module, used by debug
 /// locations and text opt reports. See `cjs_wrap_debug_sources`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CjsWrapDebugSource {
     /// The WRAPPED module source text (the injected-IIFE text perry parsed).
     /// Byte offsets on the HIR are in these coordinates, so codegen counts
@@ -1807,6 +1842,7 @@ impl CompilationContext {
             native_modules: Default::default(),
             native_files: Default::default(),
             has_build_time_execution: false,
+            analysis_out_of_memory: false,
             macro_import_stack: Vec::new(),
             reexport_pruner: Default::default(),
             inline_pool: Default::default(),
@@ -1828,6 +1864,7 @@ impl CompilationContext {
             uses_iterators: false,
             uses_string_methods: false,
             uses_collections: false,
+            uses_object_statics: false,
             worker_url_candidates: Vec::new(),
             worker_url_accepted: Vec::new(),
             worker_url_entries: Vec::new(),
@@ -1997,10 +2034,14 @@ impl CompilationContext {
             class_ids: perry_hir::ClassIds::sequential(1),
             walk_records: None,
             unit_names: None,
+            pass_results: None,
+            walked: None,
+            final_identities: Default::default(),
             cjs_wrap_debug_sources: HashMap::new(),
             cjs_require_diagnostics: true,
             debug_symbols: false,
             native_debug: false,
+            native_sanitize: None,
             inline_functions: true,
             copied_frames_named: true,
             loop_copy_growth: Default::default(),
@@ -2014,7 +2055,7 @@ impl CompilationContext {
 /// `source_path` and `package_dir` are compile-time inputs only; generated
 /// code and sidecar manifests use `logical_id` and `entry_relative` so build
 /// machine paths never enter an artifact or cache key.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NativeAddonModule {
     pub logical_id: String,
     pub package: String,
@@ -2039,7 +2080,7 @@ pub struct NativeAddonModule {
 }
 
 /// External native library manifest parsed from package.json `perry.nativeLibrary` field
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NativeLibraryManifest {
     /// Package module name (e.g., "@honeide/editor")
     pub module: String,
@@ -2061,7 +2102,7 @@ pub struct NativeLibraryManifest {
 }
 
 /// An FFI function declaration from a native library manifest
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NativeFunctionDecl {
     pub name: String,
     pub params: Vec<perry_api_manifest::NativeAbiType>,
@@ -2089,7 +2130,7 @@ impl NativeBackend {
 /// Optional package metadata for backend-owned artifacts. This is
 /// intentionally descriptive: Perry packages and copies artifacts but
 /// does not create an app-level graphics API surface from this block.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct NativeBackendPackageMetadata {
     pub name: Option<String>,
     pub version: Option<String>,
@@ -2098,7 +2139,7 @@ pub struct NativeBackendPackageMetadata {
 
 /// Backend-specific packaging metadata nested under
 /// `perry.nativeLibrary.targets.<target>.backends.<backend>`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NativeBackendConfig {
     pub backend: NativeBackend,
     /// False means the backend is intentionally unavailable for this
@@ -2125,7 +2166,7 @@ pub struct NativeBackendConfig {
 }
 
 /// Target-specific native library build configuration
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TargetNativeConfig {
     /// False means the package explicitly does not ship this target.
     /// Compile/link should skip it without treating missing crate/lib

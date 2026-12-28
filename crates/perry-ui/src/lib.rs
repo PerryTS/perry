@@ -50,10 +50,10 @@ pub mod window;
 use std::sync::Once;
 
 use perry_ffi::{
-    gc_register_standalone_mutable_root_scanner, GcRootVisitor, StandaloneRootScanner,
+    GcRootVisitor, StandaloneRootScanner, gc_register_standalone_mutable_root_scanner,
 };
 
-pub use keys::{KeyCode, KEY_TABLE};
+pub use keys::{KEY_TABLE, KeyCode};
 pub use perry_ui_model::{control_size::ControlSize, scroll_end};
 pub use state::StateId;
 pub use widget::{WidgetHandle, WidgetKind};

@@ -2,13 +2,6 @@
 
 use super::*;
 
-/// Allocate a string containing a single space character " "
-/// Used as default pad string for padStart/padEnd
-#[unsafe(no_mangle)]
-pub extern "C" fn js_string_alloc_space() -> *mut StringHeader {
-    js_string_from_bytes(" ".as_ptr(), 1)
-}
-
 /// Coerce a `padStart`/`padEnd` `fillString` argument (ECMA-262 §22.1.3.16
 /// `StringPad`): `undefined` keeps the default — returned as a null pointer so
 /// `js_string_pad_*` substitutes `" "` — while any other value is
@@ -501,7 +494,7 @@ fn throw_repeat_range_error(count: f64) -> ! {
 
 #[cfg(test)]
 mod pad_length_tests {
-    use super::{to_length, MAX_STRING_LENGTH};
+    use super::{MAX_STRING_LENGTH, to_length};
 
     /// #2786/#2880: ToLength for pad targets — NaN/negative → 0, fractional
     /// truncates, +Infinity maps to the spec maximum (2^53 - 1) which the

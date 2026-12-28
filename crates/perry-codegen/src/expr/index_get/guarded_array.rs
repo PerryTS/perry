@@ -23,12 +23,11 @@ use crate::native_value::{
     BoundsProof, BoundsState, BufferAccessMode, LoweredValue, MaterializationReason, NativeRep,
     SemanticKind,
 };
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 use super::{
-    array_kind_fact, emit_typed_feedback_register_site, raw_f64_layout_fact,
-    typed_feedback_emission_enabled, FnCtx, PackedF64LoopFact, TypedFeedbackContract,
-    TypedFeedbackKind,
+    FnCtx, PackedF64LoopFact, TypedFeedbackContract, TypedFeedbackKind, array_kind_fact,
+    emit_typed_feedback_register_site, raw_f64_layout_fact, typed_feedback_emission_enabled,
 };
 
 /// Load one generic JavaScript array element through a handle admitted by a
@@ -209,11 +208,13 @@ const ARRAY_READ_GUARD_EXPECT_I32: &str = "1";
 /// The array STORE's guard mask: the read's, plus the integrity bits a
 /// write must respect, `FROZEN | SEALED | NO_EXTEND` (0x1..0x4 in `_reserved`).
 pub(in crate::expr) const ARRAY_STORE_GUARD_MASK_I32: &str = "491775"; // 0x0007_80FF
-/// The STORE's band: `is_valid_obj_ptr`'s 2^47 ceiling, less the 1 MiB the
-/// band is measured from. A store keeps the ceiling the runtime guard applies
-/// before it dereferences anything (#7396), at no extra instruction.
-pub(in crate::expr) const HEAP_POINTER_STORE_BAND_SPAN_I64: &str =
-    crate::expr::receiver_range::STORE_SPAN_LITERAL;
+/// The STORE's band: `is_valid_obj_ptr`'s ceiling for the target, less the
+/// floor the band is measured from. A store keeps the ceiling the runtime
+/// guard applies before it dereferences anything (#7396), at no extra
+/// instruction.
+pub(in crate::expr) fn heap_pointer_store_band_span_i64(target_triple: &str) -> String {
+    crate::expr::receiver_range::store_span(target_triple).to_string()
+}
 /// The masked word of a writable array (the read's expectation).
 pub(in crate::expr) const ARRAY_STORE_GUARD_EXPECT_I32: &str = ARRAY_READ_GUARD_EXPECT_I32;
 
@@ -895,14 +896,20 @@ fn emit_dense_prefix_guard(
     idx_i32: &str,
     miss: &str,
 ) -> String {
+    let handle = emit_live_array_guard(ctx, arr_bits, miss);
+    let hit_idx = ctx.new_block("aprefix.hit");
+    let hit_l = ctx.block_label(hit_idx);
+    emit_in_prefix_test(ctx.block(), &handle, idx_i32, &hit_l, miss);
+    ctx.current_block = hit_idx;
+    handle
+}
+
+/// An ordinary, unforwarded Array, or a branch to `miss`. Returns its handle
+/// in the (new) current block.
+fn emit_live_array_guard(ctx: &mut FnCtx<'_>, arr_bits: &str, miss: &str) -> String {
     let deref_idx = ctx.new_block("aprefix.deref");
     let prefix_idx = ctx.new_block("aprefix.prefix");
-    let hit_idx = ctx.new_block("aprefix.hit");
-    let (deref_l, prefix_l, hit_l) = (
-        ctx.block_label(deref_idx),
-        ctx.block_label(prefix_idx),
-        ctx.block_label(hit_idx),
-    );
+    let (deref_l, prefix_l) = (ctx.block_label(deref_idx), ctx.block_label(prefix_idx));
     let blk = ctx.block();
     let offset = blk.sub(I64, arr_bits, HEAP_POINTER_BAND_BASE_I64);
     let heap = blk.icmp_ult(I64, &offset, HEAP_POINTER_BAND_SPAN_I64);
@@ -913,15 +920,15 @@ fn emit_dense_prefix_guard(
     let typed = emit_array_guard_word_typed(ctx.block(), &word);
     ctx.block().cond_br(&typed, &prefix_l, miss);
     ctx.current_block = prefix_idx;
-    emit_in_prefix_test(ctx.block(), &handle, idx_i32, &hit_l, miss);
-    ctx.current_block = hit_idx;
     handle
 }
 
-/// The elements at `positions`, each below `count`, of an ordinary,
-/// unforwarded Array whose first `count` slots lie in its dense prefix. Every
-/// other receiver branches to `miss`. One test covers them all, because
-/// nothing between it and the loads runs code or allocates.
+/// What an array iterator gives at `positions`, each below `count`, for an
+/// ordinary, unforwarded Array whose first `count` slots lie in its dense
+/// prefix, or whose slots all do: the iterator is done at its length, and a
+/// pull after that gives `undefined`. Every other receiver branches to
+/// `miss`. One test covers all pulls, because nothing between it and the
+/// loads runs code or allocates.
 pub(crate) fn emit_dense_prefix_elements(
     ctx: &mut FnCtx<'_>,
     arr_box: &str,
@@ -930,12 +937,69 @@ pub(crate) fn emit_dense_prefix_elements(
     miss: &str,
 ) -> Vec<String> {
     let bits = ctx.block().bitcast_double_to_i64(arr_box);
-    let handle = emit_dense_prefix_guard(ctx, &bits, &(count - 1).to_string(), miss);
-    positions
-        .iter()
-        .map(|at| {
-            let element = emit_prefix_element_bits(ctx.block(), &handle, &at.to_string());
-            ctx.block().bitcast_i64_to_double(&element)
+    let handle = emit_live_array_guard(ctx, &bits, miss);
+    let [hit_idx, short_idx, whole_idx, done_idx] = [
+        ctx.new_block("aprefix.hit"),
+        ctx.new_block("aprefix.short"),
+        ctx.new_block("aprefix.whole"),
+        ctx.new_block("aprefix.done"),
+    ];
+    let [hit_l, short_l, whole_l, done_l] =
+        [hit_idx, short_idx, whole_idx, done_idx].map(|idx| ctx.block_label(idx));
+    let last = (count - 1).to_string();
+    emit_in_prefix_test(ctx.block(), &handle, &last, &hit_l, &short_l);
+    let element = |blk: &mut crate::block::LlBlock, at: &str| {
+        let element = emit_prefix_element_bits(blk, &handle, at);
+        blk.bitcast_i64_to_double(&element)
+    };
+
+    ctx.current_block = hit_idx;
+    let mut hits = Vec::with_capacity(positions.len());
+    for at in positions {
+        hits.push(element(ctx.block(), &at.to_string()));
+    }
+    ctx.block().br(&done_l);
+
+    ctx.current_block = short_idx;
+    let blk = ctx.block();
+    let prefix = blk.array_ek_prefix(&handle);
+    let length_ptr = blk.inttoptr(I64, &handle);
+    let length = blk.load(I32, &length_ptr);
+    let whole = blk.icmp_eq(I32, &prefix, &length);
+    blk.cond_br(&whole, &whole_l, miss);
+    ctx.current_block = whole_idx;
+    let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    let mut shorts = Vec::with_capacity(positions.len());
+    for at in positions {
+        let at = at.to_string();
+        let own_idx = ctx.new_block("aprefix.own");
+        let next_idx = ctx.new_block("aprefix.next");
+        let (own_l, next_l) = (ctx.block_label(own_idx), ctx.block_label(next_idx));
+        let from = ctx.block().label.clone();
+        let own = ctx.block().icmp_ult(I32, &at, &length);
+        ctx.block().cond_br(&own, &own_l, &next_l);
+        ctx.current_block = own_idx;
+        let value = element(ctx.block(), &at);
+        ctx.block().br(&next_l);
+        ctx.current_block = next_idx;
+        let incoming = [
+            (value.as_str(), own_l.as_str()),
+            (undefined.as_str(), from.as_str()),
+        ];
+        shorts.push(ctx.block().phi(DOUBLE, &incoming));
+    }
+    let short_end = ctx.block().label.clone();
+    ctx.block().br(&done_l);
+
+    ctx.current_block = done_idx;
+    hits.iter()
+        .zip(&shorts)
+        .map(|(hit, short)| {
+            let incoming = [
+                (hit.as_str(), hit_l.as_str()),
+                (short.as_str(), short_end.as_str()),
+            ];
+            ctx.block().phi(DOUBLE, &incoming)
         })
         .collect()
 }
@@ -1302,7 +1366,7 @@ pub(crate) fn lower_record_next(
 }
 #[cfg(test)]
 mod compact_read_tests {
-    use crate::{compile_module, CompileOptions};
+    use crate::{CompileOptions, compile_module};
     use perry_hir::types::Type;
     use perry_hir::{Expr, Function, Module, Param, Stmt};
 
@@ -1322,6 +1386,7 @@ mod compact_read_tests {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 },
                 Param {
@@ -1332,6 +1397,7 @@ mod compact_read_tests {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 },
             ],

@@ -28,10 +28,7 @@ pub(super) unsafe fn identical_entry(map: *const MapHeader, key: f64) -> Option<
 /// normalization. None for a small map or any other key type.
 #[inline(always)]
 pub(super) unsafe fn indexed_string_entry(map: *const MapHeader, key: f64) -> Option<i32> {
-    let tag = key.to_bits() >> 48;
-    if (*map).used > SIDE_TABLE_THRESHOLD
-        && (tag == crate::value::SHORT_STRING_TAG >> 48 || tag == crate::value::STRING_TAG >> 48)
-    {
+    if (*map).used > SIDE_TABLE_THRESHOLD && crate::value::is_string_bits(key.to_bits()) {
         return Some(string_key::find_indexed(map, key.to_bits()));
     }
     None
@@ -212,7 +209,7 @@ unsafe fn grow_rooted(map: *mut MapHeader, key: f64, value: f64) -> (f64, f64, b
 
 /// The key is normalized and absent; caller has resolved/rooted the receiver.
 #[inline(never)]
-unsafe fn append_resolved(map: *mut MapHeader, key: f64, value: f64) {
+pub(super) unsafe fn append_resolved(map: *mut MapHeader, key: f64, value: f64) {
     // Key doesn't exist, append a new entry. `ensure_capacity` can fire a
     // MOVING minor (via gc_note_external_side_alloc) — its "conservative +
     // non-moving" comment is false under evacuation. `key`/`value` are held
@@ -254,31 +251,25 @@ unsafe fn append_resolved(map: *mut MapHeader, key: f64, value: f64) {
     (*map).used = used + 1;
     (*(*map).store).used = (*map).used as usize;
 
-    // Update the O(1) side-tables: numeric keys by bits, string keys by
-    // content hash, pointer keys (objects/symbols/bigints) in the
-    // GC-rebuilt pointer index (#6084).
+    // A small map scans and keeps no index; the entry past the small extent
+    // indexes all of them (`rebuild_indexes`).
+    if used <= SIDE_TABLE_THRESHOLD {
+        if used == SIDE_TABLE_THRESHOLD {
+            rebuild_indexes(map);
+        }
+        return;
+    }
     let key_bits = key.to_bits();
+    let store = &mut *(*map).store;
     if is_safe_numeric_key(key_bits) {
-        if let Some(index) = (*map).store.as_mut().map(|store| &mut store.numeric) {
-            index.insert(NumericKey(key_bits), used);
-        }
+        store.numeric.insert(NumericKey(key_bits), used);
     } else if is_string_like(key_bits) {
-        // String key: content-hashed index bypasses the gen-GC stale-bits
-        // constraint by storing entry indexes (not pointers) keyed by
-        // Map-local word digest of the bytes.
-        if let Some(h) = string_content_hash(key_bits) {
-            (*(*map).store).strings.insert(h, used);
-        }
+        store.index_string_key(key_bits, used);
     } else {
-        let store = &mut *(*map).store;
-        let before = hash_index_bytes(&store.pointers);
-        store.pointers.insert(MapPtrKey(key), used);
-        note_index_bytes_changed(before, hash_index_bytes(&store.pointers));
+        store.index_pointer_key(key, used);
         // A large map finds an array key that growth left as a stub by its
-        // identity token (#13792); a small one scans and needs none.
-        if used >= SIDE_TABLE_THRESHOLD {
-            index_large_map_array_key(map, key_bits, used);
-        }
+        // identity token (#13792).
+        index_large_map_array_key(map, key_bits, used);
     }
 }
 

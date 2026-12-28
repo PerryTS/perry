@@ -37,10 +37,12 @@ fn prepare() {
     gc_register_mutable_root_scanner(crate::object::scan_transition_cache_roots_mut);
     gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
     crate::gc::initialize_runtime_fixture();
-    assert!(crate::object::iterator_prototype_for_class_id(
-        crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID
-    )
-    .is_some());
+    assert!(
+        crate::object::iterator_prototype_for_class_id(
+            crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID
+        )
+        .is_some()
+    );
     COPIED.with(|count| count.set(0));
     ORDER.with(|order| order.set(0));
 }
@@ -386,10 +388,10 @@ fn flat_map_inner_state_follows_callback_and_inner_step_relocation() {
                 result(dispatch(f64::from_bits(js_shadow_slot_get(0)), "next", &[])),
                 (expected, false)
             );
-            assert!(JSValue::from_bits(
-                crate::object::js_object_get_field(current_helper(), 3).bits()
-            )
-            .is_pointer());
+            assert!(
+                JSValue::from_bits(crate::object::js_object_get_field(current_helper(), 3).bits())
+                    .is_pointer()
+            );
         }
         assert!(result(dispatch(f64::from_bits(js_shadow_slot_get(0)), "next", &[])).1);
         assert_relocated(before);

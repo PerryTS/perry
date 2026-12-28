@@ -1,0 +1,33 @@
+import { Buffer } from "node:buffer";
+const buffer: any = Buffer.from("ab");
+const symbol = Symbol("added");
+console.log("extra" in buffer, symbol in buffer, Reflect.has(buffer, "extra"));
+(Buffer.prototype as any).extra = 1;
+(Buffer.prototype as any)[symbol] = 1;
+(Uint8Array.prototype as any).shared = 1;
+console.log("extra" in buffer, symbol in buffer, Reflect.has(buffer, "extra"), "shared" in buffer);
+console.log("extra" in new Uint8Array(1), symbol in new Uint8Array(1), "shared" in new Uint8Array(1));
+console.log("toString" in buffer, "readUInt8" in buffer, "length" in buffer, "absent" in buffer, 0 in buffer, 5 in buffer, "0" in buffer, "5" in buffer);
+delete (Buffer.prototype as any).extra;
+console.log("extra" in buffer);
+
+// The builtin names answer only while the chain is the original one.
+const row = (b: any) => ["write", "readUInt8", "subarray", "toString", "map", "length", "own", "2", "zzz", 0, 5].map((k) => Number(k in b)).join("");
+const fresh = (): any => Buffer.from("abc");
+const withOwn = fresh();
+withOwn.own = 1;
+console.log(row(fresh()), row(new Uint8Array(3)), "getInt8" in fresh(), "setInt8" in fresh(), "set" in fresh());
+console.log(row(Object.create(withOwn)), row(Object.create(Object.create(withOwn))), row(Object.create(new Uint8Array(3))), row(Object.create(new Uint16Array(3))), Reflect.has(Object.create(withOwn), "own"));
+console.log("byteLength" in Object.create(new DataView(new ArrayBuffer(2))), "write" in Object.create(new ArrayBuffer(2)));
+console.log(row(Object.setPrototypeOf(fresh(), { own: 1 })), row(Object.setPrototypeOf(fresh(), Uint8Array.prototype)), row(Object.setPrototypeOf(fresh(), null)));
+console.log(row(Object.setPrototypeOf(Object.setPrototypeOf(fresh(), null), Buffer.prototype)));
+const proto: any = Buffer.prototype;
+const write = proto.write;
+delete proto.write;
+delete proto.readUInt8;
+console.log(row(fresh()), row(Object.create(fresh())));
+proto.write = write;
+proto.readUInt8 = undefined;
+console.log(row(fresh()));
+delete proto.toString;
+console.log("toString" in fresh());

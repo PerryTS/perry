@@ -1,4 +1,5 @@
 use super::{
+    State,
     bindings::wasi::sockets::{
         network::{ErrorCode, IpAddressFamily, IpSocketAddress},
         udp, udp_create_socket,
@@ -7,7 +8,6 @@ use super::{
     network::{Network, SocketError, SocketResult},
     sockets::*,
     streams::Pollable,
-    State,
 };
 use perry_abi::component_io as abi;
 use std::sync::Arc;

@@ -58,20 +58,20 @@ fn loads(expr: &Expr) -> bool {
         Expr::NativeMethodCall { module, method, .. }
             if is_module(module) && method != "createRequire" && is_loader(module, method) =>
         {
-            return true
+            return true;
         }
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. }
             if matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
                 if name == EXPORT_READ) =>
         {
             return matches!(args.as_slice(), [Expr::String(module), Expr::String(name)]
-                if is_loader(module, name))
+                if is_loader(module, name));
         }
         Expr::DynamicImport { paths, arg, .. }
             if paths.iter().any(|path| is_module(path))
                 || matches!(arg.as_ref(), Expr::String(path) if is_module(path)) =>
         {
-            return true
+            return true;
         }
         Expr::Closure { body, .. } if super::stmts_any_expr(body, &mut loads) => return true,
         expr if whole_module(expr) => return true,
@@ -101,7 +101,8 @@ mod tests {
     use crate::commands::compile::collect_modules::native_esm_namespace::rewrite_static;
 
     /// `source` as `collect_modules` lowers it: a namespace import used as a
-    /// value reads the synthetic module.
+    /// value reads the synthetic module, and so does `export * from` a builtin:
+    /// its loaders are found when that module is collected.
     fn found(source: &str) -> bool {
         let ast = perry_parser::parse_typescript(source, "entry.ts").expect("parse");
         let cache = tempfile::tempdir().expect("cache directory");
@@ -129,7 +130,6 @@ mod tests {
             "import Module from 'node:module'; export default Module;",
             "class A { m() { return import('node:module'); } } new A().m();",
             "export * as M from 'node:module';",
-            "export * from 'node:module';",
             "export { createRequire } from 'node:module';",
             "import { getBuiltinModule } from 'node:process'; const g = [getBuiltinModule]; g[0]('fs');",
             "export { getBuiltinModule } from 'node:process';",

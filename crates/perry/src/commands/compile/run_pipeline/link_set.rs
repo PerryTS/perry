@@ -48,7 +48,7 @@ pub(super) fn resolve(
     // is in each module's object-cache key. `--no-link` resolves the same set.
     let gc_effects = {
         use super::super::gc_effects_sidecar::{
-            compilation_gc_effects, stdlib_on_link_line, EffectsLinkSet,
+            EffectsLinkSet, compilation_gc_effects, stdlib_on_link_line,
         };
         let link_set = if native_link_set_skipped {
             EffectsLinkSet::Undescribed("no native link set (WASI)")

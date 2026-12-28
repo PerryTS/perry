@@ -86,7 +86,7 @@ pub unsafe extern "C" fn perry_probe_family_method(
     let Some(table) = d.methods.as_ref() else {
         return 0;
     };
-    if key & crate::value::TAG_MASK != crate::value::STRING_TAG {
+    if !crate::value::is_heap_string_bits(key) {
         return 0;
     }
     let k = (key & crate::value::POINTER_MASK) as *const StringHeader;

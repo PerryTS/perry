@@ -16,16 +16,16 @@
 //!   `Box(...)` inline-style destructure helpers).
 //! The giant `lower_native_method_call` dispatcher itself stays here.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_dispatch::ReturnKind as UiReturnKind;
-use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
+use perry_hir::types::Type as HirType;
 
 use crate::expr::{
-    emit_root_nanbox_store_on_block, lower_expr, lower_expr_as_i32, nanbox_pointer_inline,
-    unbox_to_i64, FnCtx,
+    FnCtx, emit_root_nanbox_store_on_block, lower_expr, lower_expr_as_i32, nanbox_pointer_inline,
+    unbox_to_i64,
 };
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
 use crate::types::{DOUBLE, I32, I64, PTR};
 
 // Re-export parent items so siblings can pick them up via `use super::*;`.
@@ -33,18 +33,21 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 // fire from children — `use super::name` (no `pub`) keeps the item
 // scoped to mod.rs only and `super::*` from siblings can't see it.
 pub(super) use super::{
-    apply_inline_style, branch_values, collect_closure_introduced_ids, config_defined, config_or,
-    config_reads_of, config_typeof_is, extract_literal_options, find_outer_writes_stmt,
-    find_thread_hazard_in_body, get_raw_string_ptr, hazardous_module_global_ids, if_config_defined,
-    lower_fetch_native_method, lower_native_module_dispatch, lower_notification_schedule,
-    lower_perry_ui_table_call, native_module_lookup, perry_audio_table_lookup,
-    perry_i18n_table_lookup, perry_ios_table_lookup, perry_media_table_lookup,
-    perry_plugin_instance_method_lookup, perry_plugin_table_lookup, perry_system_table_lookup,
-    perry_ui_instance_method_lookup, perry_ui_table_lookup, perry_updater_table_lookup,
-    with_config_reads, ThreadClosureHazard,
+    ThreadClosureHazard, apply_inline_style, branch_values, collect_closure_introduced_ids,
+    config_defined, config_or, config_reads_of, config_typeof_is, extract_literal_options,
+    find_outer_writes_stmt, find_thread_hazard_in_body, get_raw_string_ptr,
+    hazardous_module_global_ids, if_config_defined, lower_fetch_native_method,
+    lower_native_module_dispatch, lower_notification_schedule, lower_perry_ui_table_call,
+    native_module_lookup, perry_audio_table_lookup, perry_i18n_table_lookup,
+    perry_ios_table_lookup, perry_media_table_lookup, perry_plugin_instance_method_lookup,
+    perry_plugin_table_lookup, perry_system_table_lookup, perry_ui_instance_method_lookup,
+    perry_ui_table_lookup, perry_updater_table_lookup, with_config_reads,
 };
 
 mod box_style;
+pub(crate) mod field_head;
+#[cfg(test)]
+mod field_head_tests;
 mod perf_hooks;
 mod runtime_config;
 mod walk_entry;
@@ -346,7 +349,8 @@ pub(crate) fn lower_native_method_call(
                                      silently lost or corrupted relative to user expectations. Return values \
                                      from the closure and aggregate them on the main thread instead. \
                                      See docs/src/threading/overview.md#no-shared-mutable-state.",
-                                    method, first_outer,
+                                    method,
+                                    first_outer,
                                 );
                             }
                             // #6185 Tier-1 containment: reject async work,
@@ -387,7 +391,8 @@ pub(crate) fn lower_native_method_call(
                                          (use-after-free; issue #6185). Do the async work on the main thread \
                                          and pass plain data into the worker, or return a value from the \
                                          worker and `await` the {} result on the main thread instead.",
-                                        method, method,
+                                        method,
+                                        method,
                                     );
                                 }
                                 Some(ThreadClosureHazard::NestedThreadCall(inner)) => {
@@ -398,7 +403,8 @@ pub(crate) fn lower_native_method_call(
                                          another thread's result into the wrong arena (issue #6185). \
                                          Restructure so all `spawn`/`parallelMap`/`parallelFilter` calls \
                                          happen on the main thread.",
-                                        inner, method,
+                                        inner,
+                                        method,
                                     );
                                 }
                                 Some(ThreadClosureHazard::ModuleGlobalAccess(id)) => {
@@ -415,7 +421,8 @@ pub(crate) fn lower_native_method_call(
                                          `const name = (...) => ...`. Primitive module globals (numbers, \
                                          strings, booleans) are unaffected. \
                                          See docs/src/threading/overview.md#no-shared-mutable-state.",
-                                        method, id,
+                                        method,
+                                        id,
                                     );
                                 }
                             }
@@ -437,7 +444,8 @@ pub(crate) fn lower_native_method_call(
                                  variables which would be silently lost on the deep-copy worker boundary. \
                                  Workaround: wrap the named function in an inline closure — \
                                  `{}(xs, (x) => myFn(x))`. See docs/src/threading/overview.md#no-shared-mutable-state.",
-                                method, method,
+                                method,
+                                method,
                             );
                         }
                         _ => {}
@@ -511,67 +519,6 @@ pub(crate) fn lower_native_method_call(
     // runtime's method dispatcher so per-instance streams, indentation, and
     // counters are used instead of the process-global console helpers.
     if module == "console" && class_name == Some("Console") {
-        if let Some(recv) = object {
-            // #11789 sweep: the receiver is held across every argument, each
-            // of which is held across the ones after it.
-            let (recv_box, lowered_args, call_group) =
-                super::lower_operands_rooted(ctx, recv, args)?;
-
-            let (args_ptr, args_len) = if lowered_args.is_empty() {
-                ("null".to_string(), "0".to_string())
-            } else {
-                let n = lowered_args.len();
-                let buf = ctx.func.alloca_entry_array(DOUBLE, n);
-                {
-                    let blk = ctx.block();
-                    for (i, value) in lowered_args.iter().enumerate() {
-                        let slot = blk.gep(DOUBLE, &buf, &[(I64, &i.to_string())]);
-                        blk.store(DOUBLE, value, &slot);
-                    }
-                }
-                (buf, n.to_string())
-            };
-
-            let method_idx = ctx.strings.intern(method);
-            let entry = ctx.strings.entry(method_idx);
-            let bytes_global = format!("@{}", entry.bytes_global);
-            let name_len = entry.byte_len.to_string();
-            let result = ctx.block().call(
-                DOUBLE,
-                "js_native_call_method",
-                &[
-                    (DOUBLE, &recv_box),
-                    (PTR, &bytes_global),
-                    (I64, &name_len),
-                    (PTR, &args_ptr),
-                    (I64, &args_len),
-                ],
-            );
-            call_group.release(ctx);
-            return Ok(result);
-        }
-    }
-
-    // `X509Certificate` instances are compact native handles.  Their method
-    // calls normally miss the static native table. `js_native_call_method_nullsafe`
-    // also serves native *property reads*, so its zero-argument path asks the
-    // handle-property dispatcher first. For `cert.toLegacyObject()` that returns the bound
-    // method closure instead of invoking it.
-    //
-    // Bare method-value reads (`const f = cert.toLegacyObject`) remain ordinary
-    // `PropertyGet`s in HIR (`is_native_dispatch_member` deliberately excludes
-    // crypto), so an actual `NativeMethodCall` for this exact class is
-    // unambiguously a call.  Route it through the non-property dispatcher just
-    // like the Console instance arm above.
-    //
-    // The same holds for a better-sqlite3 method without a table row, and for
-    // `server._getServerData()`: `stmt.pluck()` must not read as the method
-    // without running it.
-    if module == "crypto" && class_name == Some("X509Certificate")
-        || module == "tls" && class_name == Some("Server") && method == "_getServerData"
-        || module == "better-sqlite3"
-            && native_module_lookup(module, true, method, class_name).is_none()
-    {
         if let Some(recv) = object {
             // #11789 sweep: the receiver is held across every argument, each
             // of which is held across the ones after it.

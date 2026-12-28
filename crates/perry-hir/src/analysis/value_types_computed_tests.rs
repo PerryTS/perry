@@ -87,7 +87,9 @@ fn rest_array_fact_survives_only_without_reassignment() {
 #[test]
 fn private_array_length_keeps_the_numeric_generator_cursor() {
     for declaration in ["#items: unknown[] = [];", "#items = [];"] {
-        let source = format!("class C {{ {declaration} *[Symbol.iterator]() {{ for (let cursor = this.#items.length - 1; cursor >= 0; cursor--) yield this.#items[cursor]; }} }}");
+        let source = format!(
+            "class C {{ {declaration} *[Symbol.iterator]() {{ for (let cursor = this.#items.length - 1; cursor >= 0; cursor--) yield this.#items[cursor]; }} }}"
+        );
         let ast = perry_parser::parse_typescript(&source, "private.ts").unwrap();
         let module = crate::lower_module(&ast, "private.ts", "private.ts").unwrap();
         let env = HirTypeEnv::from_module(&module);

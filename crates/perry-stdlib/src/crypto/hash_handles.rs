@@ -810,7 +810,7 @@ extern "C" fn hmac_digest_thunk(_c: *const ClosureHeader, this: JsThis, enc: f64
     match payload_state(this.get_nanbox_f64(), DigestKind::Hmac) {
         Err(PayloadMiss::Foreign) => return UNDEFINED,
         Err(PayloadMiss::Closed) => {
-            return unsafe { super::hash_chain::DigestEncoding::of_used_hmac(enc) }
+            return unsafe { super::hash_chain::DigestEncoding::of_used_hmac(enc) };
         }
         Ok(()) => {}
     }
@@ -890,11 +890,7 @@ extern "C" fn digest_transform(
             JsThis::from_f64(UNDEFINED),
             error.as_slice(),
         );
-        if ok {
-            UNDEFINED
-        } else {
-            result
-        }
+        if ok { UNDEFINED } else { result }
     }
 }
 

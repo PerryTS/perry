@@ -11,18 +11,18 @@ use std::collections::{HashMap, HashSet};
 use perry_hir::types::{ObjectType, PropertyInfo, Type};
 use perry_hir::{Class, Expr, Function, Module, Stmt};
 
-use super::spec_abi::{spec_ta_kind_class_name, SpecFnPlan};
+use super::spec_abi::{SpecFnPlan, spec_ta_kind_class_name};
 use crate::collectors::SpecParamRep;
 
 struct ProofCtx<'a> {
     functions: HashMap<u32, &'a Function>,
     classes: HashMap<String, &'a Class>,
     plans: &'a HashMap<u32, SpecFnPlan>,
-    aliases: &'a HashMap<String, Type>,
+    aliases: &'a crate::TypeAliases,
     candidates: &'a HashSet<u32>,
 }
 
-fn normalize(aliases: &HashMap<String, Type>, ty: &Type) -> Type {
+fn normalize(aliases: &crate::TypeAliases, ty: &Type) -> Type {
     let mut current = ty.clone();
     for _ in 0..32 {
         let Type::Named(name) = &current else {
@@ -39,12 +39,7 @@ fn normalize(aliases: &HashMap<String, Type>, ty: &Type) -> Type {
     current
 }
 
-fn assignable(
-    aliases: &HashMap<String, Type>,
-    actual: &Type,
-    expected: &Type,
-    depth: usize,
-) -> bool {
+fn assignable(aliases: &crate::TypeAliases, actual: &Type, expected: &Type, depth: usize) -> bool {
     if actual == expected {
         return true;
     }
@@ -193,6 +188,38 @@ fn call_is_proven(
         })
 }
 
+/// The type of the element `index` of an `owner`, when there is one.
+fn element_type(owner: Type, index: &Expr) -> Option<Type> {
+    match owner {
+        Type::Array(element) => Some(*element),
+        Type::Tuple(elements) => match index {
+            Expr::Integer(index) => elements.get(usize::try_from(*index).ok()?).cloned(),
+            _ if !elements.is_empty() && elements.windows(2).all(|pair| pair[0] == pair[1]) => {
+                elements.first().cloned()
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// [`infer_expr`] where a property or an element of `expr` is read: an absent
+/// element throws there, so its type needs no proof of presence.
+fn infer_owner(
+    ctx: &ProofCtx<'_>,
+    locals: &HashMap<u32, Type>,
+    expr: &Expr,
+    depth: usize,
+) -> Option<Type> {
+    match expr {
+        Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
+            let owner = infer_owner(ctx, locals, object, depth + 1)?;
+            element_type(normalize(ctx.aliases, &owner), index)
+        }
+        _ => infer_expr(ctx, locals, expr, depth),
+    }
+}
+
 fn infer_expr(
     ctx: &ProofCtx<'_>,
     locals: &HashMap<u32, Type>,
@@ -216,26 +243,13 @@ fn infer_expr(
             object, property, ..
         } => property_type(
             ctx,
-            &infer_expr(ctx, locals, object, depth + 1)?,
+            &infer_owner(ctx, locals, object, depth + 1)?,
             property,
             0,
         ),
-        Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
-            let owner = normalize(ctx.aliases, &infer_expr(ctx, locals, object, depth + 1)?);
-            match owner {
-                Type::Array(element) => Some(*element),
-                Type::Tuple(elements) => match index.as_ref() {
-                    Expr::Integer(index) => elements.get(usize::try_from(*index).ok()?).cloned(),
-                    _ if !elements.is_empty()
-                        && elements.windows(2).all(|pair| pair[0] == pair[1]) =>
-                    {
-                        elements.first().cloned()
-                    }
-                    _ => None,
-                },
-                _ => None,
-            }
-        }
+        // The element type of an array proves no element: a read past the end
+        // is `undefined`.
+        Expr::IndexGet { .. } | Expr::RegionOut { .. } => None,
         Expr::Array(elements, _) => {
             if elements.is_empty() {
                 return Some(Type::Array(Box::new(Type::Never)));
@@ -523,7 +537,7 @@ fn root_local(expr: &Expr) -> Option<u32> {
     }
 }
 
-pub(crate) fn is_reference_like(aliases: &HashMap<String, Type>, ty: &Type, depth: usize) -> bool {
+pub(crate) fn is_reference_like(aliases: &crate::TypeAliases, ty: &Type, depth: usize) -> bool {
     if depth > 32 {
         return true;
     }
@@ -891,7 +905,7 @@ fn verify_function(ctx: &ProofCtx<'_>, function: &Function) -> bool {
 pub(crate) fn collect_proven_returns(
     hir: &Module,
     plans: &HashMap<u32, SpecFnPlan>,
-    aliases: &HashMap<String, Type>,
+    aliases: &crate::TypeAliases,
 ) -> HashMap<u32, Type> {
     let functions: HashMap<u32, &Function> = hir.functions.iter().map(|f| (f.id, f)).collect();
     let classes: HashMap<String, &Class> =
@@ -930,8 +944,8 @@ pub(crate) fn collect_proven_returns(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codegen::spec_abi::SpecParamGuard;
     use crate::codegen::SpecDispatch;
+    use crate::codegen::spec_abi::SpecParamGuard;
     use perry_hir::{Param, TypeAlias};
 
     fn function(id: u32, name: &str, body: Vec<Stmt>, payload: &Type) -> Function {
@@ -948,6 +962,7 @@ mod tests {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }],
             return_type: payload.clone(),
@@ -1074,6 +1089,7 @@ mod tests {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }],
             return_type: Type::Number,
@@ -1138,7 +1154,7 @@ mod tests {
             (4, plan(&payload)),
             (5, plan(&payload)),
         ]);
-        let proofs = collect_proven_returns(&module, &plans, &HashMap::new());
+        let proofs = collect_proven_returns(&module, &plans, &Default::default());
         assert!(proofs.contains_key(&1));
         assert!(proofs.contains_key(&2));
         assert!(!proofs.contains_key(&3));

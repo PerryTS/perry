@@ -35,12 +35,26 @@
 
 #[cfg(feature = "async-bridge")]
 pub(crate) use crate::common::async_bridge::{
-    ensure_pump_registered, js_promise_new_for_native_resolution, js_stdlib_process_pending,
-    queue_deferred_resolution, queue_promise_resolution,
+    ResolutionOwnerScope, ensure_pump_registered, js_promise_new_for_native_resolution,
+    js_stdlib_process_pending, queue_deferred_resolution, queue_promise_resolution,
+    resolution_owner,
 };
 
 #[cfg(not(feature = "async-bridge"))]
 mod inline {
+    /// No queue, so no entry to mark with its agent.
+    pub(crate) fn resolution_owner() -> perry_runtime::agent::AgentId {
+        perry_runtime::agent::current_agent()
+    }
+
+    pub(crate) struct ResolutionOwnerScope;
+
+    impl ResolutionOwnerScope {
+        pub(crate) fn enter(_agent: perry_runtime::agent::AgentId) -> Self {
+            Self
+        }
+    }
+
     /// No bridge means no pump to register.
     pub(crate) fn ensure_pump_registered() {}
 
@@ -83,6 +97,7 @@ mod inline {
 
 #[cfg(not(feature = "async-bridge"))]
 pub(crate) use inline::{
-    ensure_pump_registered, js_promise_new_for_native_resolution, js_stdlib_process_pending,
-    queue_deferred_resolution, queue_promise_resolution,
+    ResolutionOwnerScope, ensure_pump_registered, js_promise_new_for_native_resolution,
+    js_stdlib_process_pending, queue_deferred_resolution, queue_promise_resolution,
+    resolution_owner,
 };

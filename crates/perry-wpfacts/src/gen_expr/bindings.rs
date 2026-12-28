@@ -1,7 +1,7 @@
 //! Local, global and `with` bindings.
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::Expr;
 
 impl<'a> Gen<'a> {
@@ -192,9 +192,8 @@ impl<'a> Gen<'a> {
                     false,
                 );
                 match fallback {
-                    perry_hir::WithSetFallback::Local(id)
-                    | perry_hir::WithSetFallback::SloppyImplicit(id) => {
-                        let l = self.local_write(mi, *id);
+                    perry_hir::WithSetFallback::Local(id) => {
+                        let l = self.local(mi, *id);
                         self.m.edge(v, l);
                         self.narrowed_write(mi, *id, v);
                     }

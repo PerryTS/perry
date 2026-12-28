@@ -51,8 +51,7 @@ pub(crate) fn raw_string_metadata(data: *const u8, len: u32) -> (u32, u32) {
 /// calls through a function pointer it stores on first use; once that is
 /// inlined into a runtime helper (prod's codegen units do it), the GC
 /// call-effects analyzer sees an indirect call that may reach JS, and every
-/// string-making entry that validates (`js_nanbox_string`, the URL getters,
-/// `js_string_builder_new`, ...) turns Reenters.
+/// string-making entry that validates (`js_nanbox_string`, the URL getters, ...) turns Reenters.
 #[inline]
 pub(crate) fn is_utf8(bytes: &[u8]) -> bool {
     #[cfg(target_arch = "x86_64")]

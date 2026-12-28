@@ -1,7 +1,7 @@
 use super::Reset;
-use crate::{core::UntypedVal, engine::TranslationError, ir::Slot, Error};
+use crate::{Error, core::UntypedVal, engine::TranslationError, ir::Slot};
 use alloc::{
-    collections::{btree_map, BTreeMap},
+    collections::{BTreeMap, btree_map},
     vec::Vec,
 };
 use core::{iter::Rev, slice::Iter as SliceIter};

@@ -1,10 +1,10 @@
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use console::style;
 use dialoguer::{Confirm, Input, Password, Select};
 use std::path::PathBuf;
 use std::process::Command;
 
-use super::super::publish::{config_path, HarmonyosSavedConfig, PerryConfig};
+use super::super::publish::{HarmonyosSavedConfig, PerryConfig, config_path};
 
 pub fn harmonyos_wizard(saved: &mut PerryConfig) -> Result<()> {
     println!("  {}", style("HarmonyOS Setup").bold());

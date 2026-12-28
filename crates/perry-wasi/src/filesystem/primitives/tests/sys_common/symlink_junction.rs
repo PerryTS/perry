@@ -63,7 +63,7 @@ pub fn cvt(i: windows_sys::core::BOOL) -> io::Result<windows_sys::core::BOOL> {
 #[cfg(windows)]
 fn symlink_junction_inner(original: &Path, dir: &fs::File, junction: &Path) -> io::Result<()> {
     use crate::filesystem::primitives::{
-        create_dir, open, DirOptions, OpenOptions, OpenOptionsExt,
+        DirOptions, OpenOptions, OpenOptionsExt, create_dir, open,
     };
     use std::mem::MaybeUninit;
     use std::os::windows::ffi::OsStrExt;

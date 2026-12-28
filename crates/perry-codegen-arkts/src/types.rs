@@ -50,10 +50,10 @@ pub(crate) struct LazyDataSource {
 /// is a no-op at codegen time — the draw closure is already wired to
 /// the Canvas's draw cycle.
 #[allow(dead_code)] // kind / width / height / points / title are
-                    // baked into the draw closure at emit time, but
-                    // we also stash them on the instance so a future
-                    // diagnostic pass (e.g. "how many points does each
-                    // chart have?") can read them off the harvest.
+// baked into the draw closure at emit time, but
+// we also stash them on the instance so a future
+// diagnostic pass (e.g. "how many points does each
+// chart have?") can read them off the harvest.
 pub(crate) struct ChartInstance {
     /// Per-page sequential id used to name `__chart_<n>_ctx`.
     pub(crate) field_id: String,
@@ -79,9 +79,9 @@ pub(crate) struct ChartInstance {
 /// `__tree_<n>_flatten()` method walks the graph using the expanded set
 /// and produces the visible rows ArkUI's `ForEach` iterates over.
 #[allow(dead_code)] // on_select_idx is used in the inline ForEach
-                    // body (literal interpolation) rather than read
-                    // back at emit time, but we record it on the
-                    // instance for diagnostic clarity.
+// body (literal interpolation) rather than read
+// back at emit time, but we record it on the
+// instance for diagnostic clarity.
 pub(crate) struct TreeViewInstance {
     /// Per-page sequential id used to name fields + helper method.
     pub(crate) field_id: String,

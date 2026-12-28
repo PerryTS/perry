@@ -847,9 +847,7 @@ fn record_expr_use(e: &Expr, depth: u32, scan: &mut ModuleScan) {
         // cannot reach it — a hole this scan carried since it was written, and
         // one #7170 R1's callee proof would inherit.
         Expr::WithSet { fallback, .. } => {
-            if let perry_hir::WithSetFallback::Local(id)
-            | perry_hir::WithSetFallback::SloppyImplicit(id) = fallback
-            {
+            if let perry_hir::WithSetFallback::Local(id) = fallback {
                 scan.writes.insert(*id);
                 note_write_class(scan, *id, None);
                 scan.with_fallback_writes.insert(*id);

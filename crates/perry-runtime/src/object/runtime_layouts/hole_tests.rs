@@ -186,6 +186,15 @@ static mut LITERAL_FAMILY: PerryLayoutDesc = PerryLayoutDesc {
     _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
 };
 
+/// A class family instance with every slot the hole, and two of its keys: a
+/// late one and a declared one.
+pub(crate) unsafe fn class_family_object() -> (*mut ObjectHeader, [*const crate::StringHeader; 2]) {
+    crate::gc::initialize_runtime_fixture();
+    let desc = std::ptr::addr_of!(CLASS_HOLEY);
+    let object = crate::object::layout_desc::perry_alloc_layout(desc);
+    (object, [H_A.string, H_B.string])
+}
+
 const TRUE: u64 = crate::value::TAG_TRUE;
 
 unsafe fn string(value: crate::JSValue) -> String {
@@ -565,8 +574,8 @@ fn deleting_absent_class_family_keys_preserves_birth_word() {
 fn a_class_family_primes_a_loop_region_word_with_the_presence_test() {
     crate::gc::initialize_runtime_fixture();
     use crate::object::shapes::{
-        js_region_loop_prime, object_shape_stamp, REGION_GUARD_WORD_EMPTY,
-        REGION_LOOP_WORD_PRESENCE_TEST, REGION_LOOP_WORD_VALUE_TEST,
+        REGION_GUARD_WORD_EMPTY, REGION_LOOP_WORD_PRESENCE_TEST, REGION_LOOP_WORD_VALUE_TEST,
+        js_region_loop_prime, object_shape_stamp,
     };
     let _global = crate::gc::global_side_table_test_lock();
     let _gc = crate::gc::GcSuppressScope::new();
@@ -851,9 +860,11 @@ fn classless_optional_family_keeps_shape_and_routes_unknown_keys_to_overflow() {
             0,
             "the immutable layout alone would incorrectly admit this store"
         );
-        assert!(!crate::object::get_property_attrs(obj as usize, "holes_a")
-            .unwrap()
-            .writable());
+        assert!(
+            !crate::object::get_property_attrs(obj as usize, "holes_a")
+                .unwrap()
+                .writable()
+        );
         let atom = crate::string::property_atom(H_A.string);
         assert_eq!(
             crate::object::layout_probe::perry_probe_set(

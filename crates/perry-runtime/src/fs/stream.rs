@@ -7,13 +7,14 @@ use std::collections::HashMap as StdHashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use crate::closure::{js_closure_alloc, js_closure_get_capture_ptr, ClosureHeader};
-use crate::object::{js_object_set_field, ObjectHeader};
-use crate::value::bool_value;
+use crate::closure::{ClosureHeader, js_closure_alloc, js_closure_get_capture_ptr};
+use crate::object::{ObjectHeader, js_object_set_field};
 use crate::value::JSValue;
+use crate::value::bool_value;
 
 const READ_STREAM_DEFAULT_HWM: usize = 64 * 1024;
-const WRITE_STREAM_DEFAULT_HWM: usize = 16 * 1024;
+/// How much of a `_writev` goes to one `write(2)`.
+const WRITE_BATCH: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum StreamKind {
@@ -34,13 +35,6 @@ struct StreamListener {
     once: bool,
 }
 
-/// #9493: a chunk `WriteStream.write()`/`end()` accepted, awaiting its turn.
-struct PendingWrite {
-    bytes: Vec<u8>,
-    /// `write(chunk, cb)`'s callback; `undefined` when absent.
-    callback: f64,
-}
-
 /// State for a single file stream (read OR write).
 pub(crate) struct StreamState {
     kind: StreamKind,
@@ -59,28 +53,18 @@ pub(crate) struct StreamState {
     encoding: Option<String>,
     auto_close: bool,
     emit_close: bool,
-    listeners: StdHashMap<String, Vec<StreamListener>>,
     object_value: f64,
     opened: bool,
-    errored: bool,
     error_msg: Option<String>,
     ended: bool,
-    finished: bool,
     closed: bool,
     destroyed: bool,
-    writable_length: usize,
-    writable_need_drain: bool,
-    /// #9493: chunks accepted by `write()`/`end()` and not yet written. Node
-    /// hands each to the thread pool; perry performs them on a later
-    /// event-loop turn (`run_write_stream_turn`), so a `process.exit()` in the
-    /// same tick abandons them exactly as Node does.
-    pending_writes: Vec<PendingWrite>,
-    /// #9493: `end(cb)`'s callback — runs before `'finish'` (Node's
-    /// `kOnFinished`). `undefined` when absent.
-    end_callback: f64,
-    /// #9493: node-shaped error value (`.code`/`.syscall`/`.path`) from the
-    /// deferred open, handed to the pending callbacks and to `'error'`.
-    /// `undefined` until then; `error_msg` stays the "errored" flag.
+    /// A write stream's open or write is in flight: `_destroy` waits for it.
+    io_pending: bool,
+    /// The error and the callback of the `_destroy` that waits.
+    close_request: Option<(f64, f64)>,
+    /// #10451: a read stream's node-shaped failure; `undefined` until then,
+    /// `error_msg` stays the "errored" flag.
     error_value: f64,
     /// #10451: a read stream's constructor-time open failure, held as the OS
     /// error until `store_open_failure` turns it into `error_value`.
@@ -136,40 +120,22 @@ pub(crate) struct Utf8StreamState {
 /// and other state that must remain owned by the registry.
 #[derive(Clone)]
 struct CommonProps {
-    kind: StreamKind,
     path: String,
     fd: Option<i32>,
-    high_water_mark: usize,
     opened: bool,
     error_msg_is_none: bool,
-    ended: bool,
-    finished: bool,
-    closed: bool,
-    destroyed: bool,
-    writable_length: usize,
-    writable_need_drain: bool,
     bytes_read: u64,
-    bytes_written: u64,
     object_value: f64,
 }
 
 impl From<&StreamState> for CommonProps {
     fn from(state: &StreamState) -> Self {
         Self {
-            kind: state.kind,
             path: state.path.clone(),
             fd: state.fd,
-            high_water_mark: state.high_water_mark,
             opened: state.opened,
             error_msg_is_none: state.error_msg.is_none(),
-            ended: state.ended,
-            finished: state.finished,
-            closed: state.closed,
-            destroyed: state.destroyed,
-            writable_length: state.writable_length,
-            writable_need_drain: state.writable_need_drain,
             bytes_read: state.bytes_read,
-            bytes_written: state.bytes_written,
             object_value: state.object_value,
         }
     }
@@ -225,29 +191,21 @@ impl StreamState {
             flags: String::new(),
             mode: None,
             mode_error: None,
-            high_water_mark: match kind {
-                StreamKind::Read => READ_STREAM_DEFAULT_HWM,
-                StreamKind::Write => WRITE_STREAM_DEFAULT_HWM,
-            },
+            high_water_mark: READ_STREAM_DEFAULT_HWM,
             start: None,
             end: None,
             position: 0,
             encoding: None,
             auto_close: true,
             emit_close: true,
-            listeners: StdHashMap::new(),
             object_value: f64::from_bits(crate::value::TAG_UNDEFINED),
             opened: false,
-            errored: false,
             error_msg: None,
             ended: false,
-            finished: false,
             closed: false,
             destroyed: false,
-            writable_length: 0,
-            writable_need_drain: false,
-            pending_writes: Vec::new(),
-            end_callback: f64::from_bits(crate::value::TAG_UNDEFINED),
+            io_pending: false,
+            close_request: None,
             error_value: f64::from_bits(crate::value::TAG_UNDEFINED),
             open_failure: None,
             turn_pending: false,
@@ -342,16 +300,10 @@ pub(crate) fn scan_fs_stream_roots_mut(visitor: &mut crate::gc::RuntimeRootVisit
             if let FdOwner::FileHandle(handle) = &mut state.owner {
                 visitor.visit_nanbox_f64_slot(handle);
             }
-            for listeners in state.listeners.values_mut() {
-                for listener in listeners {
-                    visitor.visit_nanbox_f64_slot(&mut listener.callback);
-                }
+            if let Some((error, callback)) = &mut state.close_request {
+                visitor.visit_nanbox_f64_slot(error);
+                visitor.visit_nanbox_f64_slot(callback);
             }
-            // #9493: the deferred-write queue holds JS callbacks across turns.
-            for write in &mut state.pending_writes {
-                visitor.visit_nanbox_f64_slot(&mut write.callback);
-            }
-            visitor.visit_nanbox_f64_slot(&mut state.end_callback);
             visitor.visit_nanbox_f64_slot(&mut state.error_value);
         }
     });
@@ -382,26 +334,17 @@ pub(crate) fn path_from_value(v: f64) -> String {
 /// Extract raw bytes from strings, Buffer, TypedArray, and DataView-like
 /// BufferHeader values.
 pub(crate) fn bytes_from_value(v: f64) -> Vec<u8> {
-    unsafe {
-        let addr = crate::value::addr_class::object_ref_addr(v);
-        if crate::buffer::is_registered_buffer(addr)
-            || crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some()
-        {
-            return crate::buffer::bytes::no_gc(|scope| {
-                crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(addr as i64), scope)
-                    .map(<[u8]>::to_vec)
-                    .unwrap_or_default()
-            });
-        }
-        // A short string carries inline bytes, not a heap pointer.
-        let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        match crate::string::str_bytes_from_jsvalue(v, &mut scratch) {
-            Some((ptr, len)) if !ptr.is_null() => {
-                std::slice::from_raw_parts(ptr, len as usize).to_vec()
-            }
-            _ => Vec::new(),
-        }
+    let addr = crate::value::addr_class::object_ref_addr(v);
+    if crate::buffer::is_registered_buffer(addr)
+        || crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some()
+    {
+        return crate::buffer::bytes::no_gc(|scope| {
+            crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(addr as i64), scope)
+                .map(<[u8]>::to_vec)
+                .unwrap_or_default()
+        });
     }
+    bytes_from_string_value(v, 0)
 }
 
 pub(in crate::fs) fn is_direct_write_data(value: f64) -> bool {
@@ -453,12 +396,20 @@ fn bytes_from_buffer_value(value: f64) -> Vec<u8> {
     })
 }
 
-fn bytes_from_string_value(value: f64, encoding_tag: i32) -> Vec<u8> {
-    let buf = crate::buffer::js_buffer_from_value(value.to_bits() as i64, encoding_tag);
-    if buf.is_null() {
-        return Vec::new();
+/// The bytes of a string of either representation; empty for any other value.
+pub(super) fn bytes_from_string_value(value: f64, encoding_tag: i32) -> Vec<u8> {
+    let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    match crate::string::str_bytes_ascii_from_jsvalue(value, &mut scratch) {
+        Some((ptr, len, ascii)) if !ptr.is_null() => {
+            // SAFETY: Nothing allocates in the JS heap while the slice is read.
+            let text = unsafe { std::slice::from_raw_parts(ptr, len as usize) };
+            if ascii && encoding_tag == 0 {
+                return text.to_vec();
+            }
+            crate::buffer::string_bytes_in_encoding(text, encoding_tag).into_owned()
+        }
+        _ => Vec::new(),
     }
-    bytes_from_buffer_value(crate::value::js_nanbox_pointer(buf as i64))
 }
 
 mod write_file_input;
@@ -674,23 +625,6 @@ fn current_position_for_fd(fd: i32) -> u64 {
     })
 }
 
-fn end_position_for_fd(fd: i32) -> u64 {
-    FD_REGISTRY.with(|registry| {
-        let mut registry = registry.borrow_mut();
-        let Some(file) = registry.get_mut(&fd) else {
-            return 0;
-        };
-        let current = file.stream_position().unwrap_or(0);
-        let end = file.seek(SeekFrom::End(0)).unwrap_or(current);
-        let _ = file.seek(SeekFrom::Start(current));
-        end
-    })
-}
-
-fn fd_append_mode(fd: i32) -> bool {
-    FD_APPEND_MODE.with(|flags| flags.borrow().get(&fd).copied().unwrap_or(false))
-}
-
 fn update_common_props(props: &CommonProps) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj = scope.root_nanbox_f64(props.object_value);
@@ -703,47 +637,7 @@ fn update_common_props(props: &CommonProps) {
         b"pending",
         bool_value(!props.opened && props.error_msg_is_none),
     );
-    match props.kind {
-        StreamKind::Read => {
-            set_object_field_rooted(&scope, &obj, b"bytesRead", props.bytes_read as f64);
-        }
-        StreamKind::Write => {
-            set_object_field_rooted(&scope, &obj, b"closed", bool_value(props.closed));
-            set_object_field_rooted(&scope, &obj, b"destroyed", bool_value(props.destroyed));
-            set_object_field_rooted(
-                &scope,
-                &obj,
-                b"writable",
-                bool_value(!props.finished && !props.destroyed),
-            );
-            set_object_field_rooted(&scope, &obj, b"writableEnded", bool_value(props.ended));
-            set_object_field_rooted(
-                &scope,
-                &obj,
-                b"writableFinished",
-                bool_value(props.finished),
-            );
-            set_object_field_rooted(
-                &scope,
-                &obj,
-                b"writableLength",
-                props.writable_length as f64,
-            );
-            set_object_field_rooted(
-                &scope,
-                &obj,
-                b"writableNeedDrain",
-                bool_value(props.writable_need_drain),
-            );
-            set_object_field_rooted(
-                &scope,
-                &obj,
-                b"writableHighWaterMark",
-                props.high_water_mark as f64,
-            );
-            set_object_field_rooted(&scope, &obj, b"bytesWritten", props.bytes_written as f64);
-        }
-    }
+    set_object_field_rooted(&scope, &obj, b"bytesRead", props.bytes_read as f64);
 }
 
 fn refresh_props(id: usize) {
@@ -755,113 +649,6 @@ fn refresh_props(id: usize) {
 
 fn event_name(value: f64) -> String {
     String::from_utf8_lossy(&bytes_from_value(value)).into_owned()
-}
-
-fn add_listener(id: usize, event: &str, cb: f64, once: bool) {
-    if !is_callable_value(cb) {
-        return;
-    }
-    STREAM_REGISTRY.with(|registry| {
-        if let Some(state) = registry.borrow_mut().get_mut(&id) {
-            state
-                .listeners
-                .entry(event.to_string())
-                .or_default()
-                .push(StreamListener { callback: cb, once });
-        }
-    });
-}
-
-fn callbacks_for_event(id: usize, event: &str) -> Vec<f64> {
-    STREAM_REGISTRY.with(|registry| {
-        let mut registry = registry.borrow_mut();
-        let Some(state) = registry.get_mut(&id) else {
-            return Vec::new();
-        };
-        let Some(listeners) = state.listeners.get_mut(event) else {
-            return Vec::new();
-        };
-        let callbacks = listeners.iter().map(|listener| listener.callback).collect();
-        listeners.retain(|listener| !listener.once);
-        callbacks
-    })
-}
-
-/// Forward `event` to node:stream's listener registry for this stream's object.
-///
-/// A read stream carries node:stream's async iterator (installed in
-/// `js_fs_create_read_stream`), and that iterator's `data`/`end`/`error`
-/// listeners register in node:stream's registry — not the per-id one above. Without
-/// this, `for await (const chunk of fs.createReadStream(p))` would hang forever.
-///
-/// `handled_locally` — this stream's own registry delivered the event. An
-/// `'error'` it handled is forwarded only to listeners node:stream actually
-/// holds: that emitter throws an `'error'` nobody listens to (#9493 — the
-/// deferred open's failure reaches here for real, where the old synchronous
-/// replay never did), and "nobody" has to mean neither registry.
-fn bridge_to_stream_listeners(id: usize, event: &str, args: &[f64], handled_locally: bool) {
-    let object_value = STREAM_REGISTRY.with(|registry| {
-        registry
-            .borrow()
-            .get(&id)
-            .map(|state| state.object_value)
-            .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
-    });
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let object_value = scope.root_nanbox_f64(object_value);
-    let args = scope.root_nanbox_f64_slice(args);
-    if object_value.get_nanbox_f64().to_bits() == crate::value::TAG_UNDEFINED {
-        return;
-    }
-    if event == "error"
-        && handled_locally
-        && !crate::node_stream::has_stream_listeners(
-            object_value.get_nanbox_f64(),
-            event.as_bytes(),
-        )
-    {
-        return;
-    }
-    crate::node_stream::emit_to_stream_listeners(
-        object_value.get_nanbox_f64(),
-        event.as_bytes(),
-        &crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args),
-    );
-}
-
-fn emit_event0(id: usize, event: &str) {
-    use crate::closure::js_closure_call0;
-    let callbacks = callbacks_for_event(id, event);
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let callbacks = scope.root_nanbox_f64_slice(&callbacks);
-    let handled_locally = !callbacks.is_empty();
-    for cb in &callbacks {
-        let cb_ptr = extract_closure_ptr(cb.get_nanbox_f64());
-        if !cb_ptr.is_null() {
-            js_closure_call0(cb_ptr, crate::closure::plain_call_receiver());
-        }
-    }
-    bridge_to_stream_listeners(id, event, &[], handled_locally);
-}
-
-fn emit_event1(id: usize, event: &str, arg: f64) {
-    use crate::closure::js_closure_call1;
-    let callbacks = callbacks_for_event(id, event);
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let callbacks = scope.root_nanbox_f64_slice(&callbacks);
-    let arg = scope.root_nanbox_f64(arg);
-    let handled_locally = !callbacks.is_empty();
-    for cb in &callbacks {
-        let cb_ptr = extract_closure_ptr(cb.get_nanbox_f64());
-        if !cb_ptr.is_null() {
-            js_closure_call1(
-                cb_ptr,
-                crate::closure::plain_call_receiver(),
-                arg.get_nanbox_f64(),
-            );
-        }
-    }
-    bridge_to_stream_listeners(id, event, &[arg.get_nanbox_f64()], handled_locally);
 }
 
 fn call_js_method0(receiver: f64, name: &[u8]) -> f64 {
@@ -909,8 +696,8 @@ fn close_fd_for_state(state: &mut StreamState) -> Option<(i32, FdOwner)> {
     };
     state.fd = None;
     state.closed = true;
-    // Node's ReadStream tests `!fd`, so fd 0 (stdin) is never closed on destroy.
-    let keep_open = state.kind == StreamKind::Read && fd == 0;
+    // Node tests `!stream.fd`, so fd 0 (stdin) is never closed on destroy.
+    let keep_open = fd == 0;
     (fd_is_registered(fd) && !keep_open).then_some((fd, state.owner))
 }
 
@@ -953,280 +740,12 @@ fn close_stream_fd(id: usize, force: bool) -> Option<bool> {
 fn release_stream_roots(id: usize) {
     STREAM_REGISTRY.with(|registry| {
         if let Some(state) = registry.borrow_mut().get_mut(&id) {
-            state.listeners.clear();
             state.object_value = f64::from_bits(crate::value::TAG_UNDEFINED);
             if let FdOwner::FileHandle(handle) = &mut state.owner {
                 *handle = f64::from_bits(crate::value::TAG_UNDEFINED);
             }
         }
     });
-}
-
-fn maybe_close_stream(id: usize, force: bool) {
-    let Some(should_emit_close) = close_stream_fd(id, force) else {
-        return;
-    };
-    if should_emit_close {
-        emit_event0(id, "close");
-    }
-    release_stream_roots(id);
-}
-
-fn normalize_write_args(chunk: f64, encoding: f64, cb: f64) -> (Option<f64>, Option<f64>) {
-    if is_callable_value(chunk) {
-        return (None, Some(chunk));
-    }
-    if is_callable_value(encoding) {
-        return (Some(chunk), Some(encoding));
-    }
-    let callback = if is_callable_value(cb) {
-        Some(cb)
-    } else {
-        None
-    };
-    let value = JSValue::from_bits(chunk.to_bits());
-    if value.is_null() || value.is_undefined() {
-        (None, callback)
-    } else {
-        (Some(chunk), callback)
-    }
-}
-
-fn write_to_stream_fd(id: usize, bytes: &[u8]) -> Result<(), String> {
-    if bytes.is_empty() {
-        return Ok(());
-    }
-    let (fd, position, append) = STREAM_REGISTRY.with(|registry| {
-        let registry = registry.borrow();
-        let Some(state) = registry.get(&id) else {
-            return (None, 0, false);
-        };
-        (
-            state.fd,
-            state.position,
-            matches!(state.flags.as_str(), "a" | "a+" | "ax" | "ax+")
-                || state.fd.is_some_and(fd_append_mode),
-        )
-    });
-    let Some(fd) = fd else {
-        return Err("bad file descriptor".to_string());
-    };
-    let result = FD_REGISTRY.with(|registry| {
-        let mut registry = registry.borrow_mut();
-        let Some(file) = registry.get_mut(&fd) else {
-            return Err("bad file descriptor".to_string());
-        };
-        if append {
-            file.seek(SeekFrom::End(0)).map_err(|err| err.to_string())?;
-        } else {
-            file.seek(SeekFrom::Start(position))
-                .map_err(|err| err.to_string())?;
-        }
-        file.write_all(bytes).map_err(|err| err.to_string())
-    });
-    if result.is_ok() {
-        STREAM_REGISTRY.with(|registry| {
-            if let Some(state) = registry.borrow_mut().get_mut(&id) {
-                state.position = state.position.saturating_add(bytes.len() as u64);
-                state.bytes_written = state.bytes_written.saturating_add(bytes.len() as u64);
-            }
-        });
-        refresh_props(id);
-    }
-    result
-}
-
-fn call_stream_callback0(callback: f64) {
-    if is_callable_value(callback) {
-        let cb_ptr = extract_closure_ptr(callback);
-        if !cb_ptr.is_null() {
-            crate::closure::js_closure_call0(cb_ptr, crate::closure::plain_call_receiver());
-        }
-    }
-}
-
-fn call_stream_callback1(callback: f64, arg: f64) {
-    if is_callable_value(callback) {
-        let cb_ptr = extract_closure_ptr(callback);
-        if !cb_ptr.is_null() {
-            crate::closure::js_closure_call1(cb_ptr, crate::closure::plain_call_receiver(), arg);
-        }
-    }
-}
-
-mod write_turn;
-use write_turn::{schedule_next_write_stream_step, schedule_write_stream_turn};
-
-pub(crate) extern "C" fn write_stream_write_impl(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    chunk: f64,
-    encoding: f64,
-    cb: f64,
-) -> f64 {
-    let id = stream_id_of(closure);
-    crate::validators::refuse_key_chunk(chunk);
-    let (chunk_value, callback) = normalize_write_args(chunk, encoding, cb);
-    let Some(chunk_value) = chunk_value else {
-        call_stream_callback0(callback.unwrap_or_else(undefined_value));
-        return bool_value(true);
-    };
-    // Decoding the chunk can allocate; the callback outlives that.
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let callback = scope.root_nanbox_f64(callback.unwrap_or_else(undefined_value));
-    let bytes = bytes_from_value(chunk_value);
-    // #9493: accept the chunk into the queue and answer the back-pressure
-    // question from the queued length, as Node does; the write itself runs on
-    // a later turn.
-    let accepted = with_stream_props_mut(id, |state| {
-        if state.kind != StreamKind::Write || state.ended || state.destroyed || state.closed {
-            return None;
-        }
-        state.writable_length = state.writable_length.saturating_add(bytes.len());
-        let over_hwm = state.writable_length >= state.high_water_mark;
-        if over_hwm {
-            state.writable_need_drain = true;
-        }
-        state.pending_writes.push(PendingWrite {
-            bytes,
-            callback: callback.get_nanbox_f64(),
-        });
-        Some(!over_hwm)
-    });
-    let Some((below_hwm, props)) = accepted else {
-        return bool_value(false);
-    };
-    update_common_props(&props);
-    schedule_write_stream_turn(id);
-    bool_value(below_hwm)
-}
-
-pub(crate) extern "C" fn write_stream_end_impl(
-    closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
-    chunk: f64,
-    encoding: f64,
-    cb: f64,
-) -> f64 {
-    let id = stream_id_of(closure);
-    crate::validators::refuse_key_chunk(chunk);
-    let (chunk_value, callback) = normalize_write_args(chunk, encoding, cb);
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let callback = scope.root_nanbox_f64(callback.unwrap_or_else(undefined_value));
-    let bytes = chunk_value.map(bytes_from_value);
-    let accepted = with_stream_props_mut(id, |state| {
-        if state.kind != StreamKind::Write || state.ended || state.destroyed || state.closed {
-            return None;
-        }
-        if let Some(bytes) = bytes {
-            if !bytes.is_empty() {
-                state.writable_length = state.writable_length.saturating_add(bytes.len());
-                state.pending_writes.push(PendingWrite {
-                    bytes,
-                    callback: undefined_value(),
-                });
-            }
-        }
-        state.ended = true;
-        state.end_callback = callback.get_nanbox_f64();
-        Some(())
-    });
-    if let Some(((), props)) = accepted {
-        update_common_props(&props);
-        // #9493: `'finish'` and the callback land once the queue has drained,
-        // on a later turn — `writableEnded` flips now, `writableFinished`
-        // then, as in Node.
-        schedule_write_stream_turn(id);
-    } else {
-        emit_stored_error(id);
-    }
-    current_receiver_value(this)
-}
-
-pub(crate) extern "C" fn write_stream_on_impl(
-    closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
-    event: f64,
-    cb: f64,
-) -> f64 {
-    stream_on_common(stream_id_of(closure), event, cb, false);
-    current_receiver_value(this)
-}
-
-pub(crate) extern "C" fn write_stream_once_impl(
-    closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
-    event: f64,
-    cb: f64,
-) -> f64 {
-    stream_on_common(stream_id_of(closure), event, cb, true);
-    current_receiver_value(this)
-}
-
-pub(crate) extern "C" fn write_stream_off_impl(
-    closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
-    event: f64,
-    cb: f64,
-) -> f64 {
-    let id = stream_id_of(closure);
-    let event = event_name(event);
-    STREAM_REGISTRY.with(|registry| {
-        if let Some(listeners) = registry
-            .borrow_mut()
-            .get_mut(&id)
-            .and_then(|state| state.listeners.get_mut(&event))
-        {
-            if let Some(i) = listeners
-                .iter()
-                .rposition(|listener| listener.callback.to_bits() == cb.to_bits())
-            {
-                listeners.remove(i);
-            }
-        }
-    });
-    current_receiver_value(this)
-}
-
-/// node's `listenerCount`: `pipe()` reads it to decide whether a destination
-/// `'error'` is unhandled once its own listener is gone.
-pub(crate) extern "C" fn write_stream_listener_count_impl(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    event: f64,
-    listener: f64,
-) -> f64 {
-    let id = stream_id_of(closure);
-    let event = event_name(event);
-    let any = crate::value::JSValue::from_bits(listener.to_bits()).is_undefined();
-    STREAM_REGISTRY.with(|registry| {
-        registry
-            .borrow()
-            .get(&id)
-            .and_then(|state| state.listeners.get(&event))
-            .map_or(0, |listeners| {
-                listeners
-                    .iter()
-                    .filter(|l| any || l.callback.to_bits() == listener.to_bits())
-                    .count()
-            }) as f64
-    })
-}
-
-pub(crate) extern "C" fn stream_emit_impl(
-    closure: *const ClosureHeader,
-    _this: crate::closure::JsThis,
-    event: f64,
-    arg: f64,
-) -> f64 {
-    let id = stream_id_of(closure);
-    let name = event_name(event);
-    if arg.to_bits() == crate::value::TAG_UNDEFINED {
-        emit_event0(id, &name);
-    } else {
-        emit_event1(id, &name, arg);
-    }
-    bool_value(true)
 }
 
 fn throw_plain_type_error_value(message: &str) -> ! {
@@ -1239,58 +758,18 @@ use options_init::*;
 mod read_turn;
 use read_turn::*;
 mod readable;
-pub(crate) use readable::is_read_stream_instance;
 use readable::{create_read_stream_with_state, deliver_read_outcome, read_stream_deliver_impl};
+pub(crate) use readable::{install_stream_methods, is_stream_instance};
 #[cfg(test)]
 mod readable_tests;
 mod stream_errors;
 use stream_errors::*;
 mod utf8_stream;
 pub(crate) use utf8_stream::*;
+mod writable;
+use writable::{checked_encoding_option, create_write_stream};
 #[cfg(test)]
 mod utf8_stream_tests;
-
-pub(crate) extern "C" fn write_stream_close_impl(
-    closure: *const ClosureHeader,
-    this: crate::closure::JsThis,
-    cb: f64,
-) -> f64 {
-    let id = stream_id_of(closure);
-    if is_callable_value(cb) {
-        add_listener(id, "close", cb, true);
-    }
-    write_stream_destroy_by_id(id);
-    current_receiver_value(this)
-}
-
-fn write_stream_destroy_by_id(id: usize) {
-    if let Some(((), props)) = with_stream_props_mut(id, |state| {
-        state.destroyed = true;
-        state.pending_writes.clear();
-        state.writable_length = 0;
-        state.writable_need_drain = false;
-        Some(())
-    }) {
-        update_common_props(&props);
-    }
-    maybe_close_stream(id, true);
-}
-
-/// The generic `stream.destroy` of an `fs.WriteStream`, without going back
-/// through its public `destroy`; an already destroyed stream is left alone.
-pub(crate) fn write_stream_destroy_value(stream_value: f64) {
-    let live = STREAM_REGISTRY.with(|registry| {
-        registry.borrow().iter().find_map(|(id, state)| {
-            (state.kind == StreamKind::Write
-                && state.object_value.to_bits() == stream_value.to_bits()
-                && !state.destroyed)
-                .then_some(*id)
-        })
-    });
-    if let Some(id) = live {
-        write_stream_destroy_by_id(id);
-    }
-}
 
 /// The next read of a read stream over a pipe, socket or terminal: its
 /// `read(2)` waits for the other end, so it must not run on the JS thread
@@ -1396,12 +875,12 @@ fn read_next_chunk(id: usize) -> Result<Option<Vec<u8>>, FsReadFailure> {
         };
         // Without `start` the read continues from the fd's own offset, which
         // is also all a pipe or tty has.
-        if let Some(pos) = pos {
-            file.seek(SeekFrom::Start(pos))
-                .map_err(FsReadFailure::read)?;
-        }
         let mut buffer = vec![0; amount];
-        let read = file.read(&mut buffer).map_err(FsReadFailure::read)?;
+        let read = match pos {
+            Some(pos) => file.read_at(&mut buffer, pos),
+            None => file.read(&mut buffer),
+        };
+        let read = read.map_err(FsReadFailure::read)?;
         buffer.truncate(read);
         Ok(buffer)
     })?;
@@ -1416,112 +895,6 @@ fn read_next_chunk(id: usize) -> Result<Option<Vec<u8>>, FsReadFailure> {
         update_common_props(&props);
     }
     Ok(Some(result))
-}
-
-fn stream_on_common(id: usize, event_value: f64, cb: f64, once: bool) {
-    let event = event_name(event_value);
-    let immediate = STREAM_REGISTRY.with(|registry| {
-        let registry = registry.borrow();
-        let Some(state) = registry.get(&id) else {
-            return None;
-        };
-        match event.as_str() {
-            "error" if state.errored => stored_error_value(state).map(|err| ("error", err)),
-            "finish" if state.kind == StreamKind::Write && state.finished => {
-                Some(("finish", undefined_value()))
-            }
-            "close" if state.closed && state.emit_close => Some(("close", undefined_value())),
-            _ => None,
-        }
-    });
-    if let Some((name, arg)) = immediate {
-        if is_callable_value(cb) {
-            let cb_ptr = extract_closure_ptr(cb);
-            if !cb_ptr.is_null() {
-                if name == "error" {
-                    crate::closure::js_closure_call1(
-                        cb_ptr,
-                        crate::closure::plain_call_receiver(),
-                        arg,
-                    );
-                } else {
-                    crate::closure::js_closure_call0(cb_ptr, crate::closure::plain_call_receiver());
-                }
-            }
-        }
-        return;
-    }
-    add_listener(id, &event, cb, once);
-}
-
-fn create_write_stream_with_state(state: StreamState) -> f64 {
-    let id = alloc_stream(state);
-    let method_funcs: [(&str, *const crate::closure::JsFunctionInfo); 11] = [
-        (
-            "write",
-            crate::fn_info!(write_stream_write_impl, 3; with_declared(3)),
-        ),
-        (
-            "end",
-            crate::fn_info!(write_stream_end_impl, 3; with_declared(3)),
-        ),
-        (
-            "on",
-            crate::fn_info!(write_stream_on_impl, 2; with_declared(2)),
-        ),
-        (
-            "once",
-            crate::fn_info!(write_stream_once_impl, 2; with_declared(2)),
-        ),
-        (
-            "addListener",
-            crate::fn_info!(write_stream_on_impl, 2; with_declared(2)),
-        ),
-        (
-            "removeListener",
-            crate::fn_info!(write_stream_off_impl, 2; with_declared(2)),
-        ),
-        (
-            "off",
-            crate::fn_info!(write_stream_off_impl, 2; with_declared(2)),
-        ),
-        (
-            "listenerCount",
-            crate::fn_info!(write_stream_listener_count_impl, 2; with_declared(2)),
-        ),
-        (
-            "close",
-            crate::fn_info!(write_stream_close_impl, 1; with_declared(1)),
-        ),
-        (
-            "destroy",
-            crate::fn_info!(write_stream_close_impl, 1; with_declared(1)),
-        ),
-        (
-            "emit",
-            crate::fn_info!(stream_emit_impl, 2; with_declared(2)),
-        ),
-    ];
-    let obj = build_stream_object(id, CLASS_ID_FS_WRITE_STREAM, &method_funcs);
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let value = scope.root_nanbox_f64(object_value(obj));
-    if let Some(((), props)) = with_stream_props_mut(id, |state| {
-        state.object_value = value.get_nanbox_f64();
-        Some(())
-    }) {
-        update_common_props(&props);
-    }
-    // #9493: a path-owned stream opens on the next turn. Scheduling allocates
-    // the turn closure, so the object is re-read from its rooted slot rather
-    // than from the local that created it.
-    schedule_next_write_stream_step(id);
-    STREAM_REGISTRY.with(|registry| {
-        registry
-            .borrow()
-            .get(&id)
-            .map(|state| state.object_value)
-            .unwrap_or_else(|| value.get_nanbox_f64())
-    })
 }
 
 fn install_utf8_stream_dispose_symbol(value: f64, method: f64) {
@@ -1636,7 +1009,7 @@ pub extern "C" fn js_fs_create_write_stream(path_value: f64, options_value: f64)
     let options_value =
         crate::fs::validate::validate_string_or_object_options("options", options_value);
     let state = init_write_state_from_options(path_value, options_value, None);
-    create_write_stream_with_state(state)
+    create_write_stream(state, options_value)
 }
 
 #[unsafe(no_mangle)]
@@ -1675,7 +1048,7 @@ pub(crate) fn js_fs_create_write_stream_from_filehandle(
     options_value: f64,
 ) -> f64 {
     let state = init_write_state_from_options(path_value, options_value, Some((fd, Some(handle))));
-    create_write_stream_with_state(state)
+    create_write_stream(state, options_value)
 }
 
 pub(crate) use crate::closure::extract_closure_ptr;

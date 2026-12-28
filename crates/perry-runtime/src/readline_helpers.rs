@@ -2,11 +2,11 @@
 
 use crate::array::{js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64};
 use crate::closure::{
-    get_valid_func_ptr, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,
-    ClosureHeader,
+    ClosureHeader, get_valid_func_ptr, js_closure_alloc, js_closure_get_capture_f64,
+    js_closure_set_capture_f64,
 };
-use crate::string::{js_string_from_bytes, StringHeader};
-use crate::value::{js_jsvalue_to_string, JSValue, TAG_FALSE, TAG_UNDEFINED};
+use crate::string::{StringHeader, js_string_from_bytes};
+use crate::value::{JSValue, TAG_UNDEFINED, js_jsvalue_to_string};
 
 fn undefined() -> f64 {
     f64::from_bits(TAG_UNDEFINED)
@@ -51,21 +51,6 @@ fn number_arg(value: f64, default: f64) -> f64 {
     }
 }
 
-fn optional_callback(args: *const crate::array::ArrayHeader, start: u32) -> f64 {
-    if args.is_null() {
-        return undefined();
-    }
-    let len = js_array_length(args);
-    for i in start..len {
-        let value = js_array_get_f64(args, i);
-        if is_callable(value) {
-            return value;
-        }
-    }
-    undefined()
-}
-
-// These helpers have one fixed callback position, unlike cursorTo's overloads.
 fn validated_callback(args: *const crate::array::ArrayHeader, index: u32) -> f64 {
     let callback = arg(args, index);
     if !JSValue::from_bits(callback.to_bits()).is_undefined() && !is_callable(callback) {
@@ -78,12 +63,76 @@ fn validated_callback(args: *const crate::array::ArrayHeader, index: u32) -> f64
     callback
 }
 
+fn is_nullish(value: f64) -> bool {
+    let js = JSValue::from_bits(value.to_bits());
+    js.is_undefined() || js.is_null()
+}
+
+/// node's answer when there is nothing to write: the callback comes on a tick.
+fn nothing_to_write(callback: f64) -> f64 {
+    if let Some(callback) = raw_ptr_from_value(callback).filter(|_| is_callable(callback)) {
+        let null = f64::from_bits(crate::value::TAG_NULL);
+        // SAFETY: a live closure, and one argument that outlives the call.
+        unsafe { crate::builtins::js_queue_next_tick_args(callback, &null, 1) };
+    }
+    f64::from_bits(crate::value::TAG_TRUE)
+}
+
 fn write_escape(stream: f64, bytes: &[u8], callback: f64) -> f64 {
-    let Some(raw) = raw_ptr_from_value(stream) else {
-        return f64::from_bits(TAG_FALSE);
-    };
-    let chunk = boxed_str(bytes);
-    crate::node_stream::js_node_stream_method_write(raw, chunk, undefined(), callback)
+    if is_nullish(stream) {
+        return nothing_to_write(callback);
+    }
+    write_to_output(stream, bytes, &[callback])
+}
+
+/// What an interface throws once it is closed.
+pub fn use_after_close_error() -> crate::error::CoreError {
+    crate::error::CoreError::with_code("readline was closed", "ERR_USE_AFTER_CLOSE", 0)
+}
+
+/// Whether `input.<name>` can be called. A TLS socket is a native handle, which
+/// has no fields of its own to look at.
+pub fn has_method(input: f64, name: &str) -> bool {
+    // SAFETY: the name outlives the call.
+    let method =
+        unsafe { crate::value::js_get_property(input, name.as_ptr() as i64, name.len() as i64) };
+    crate::object::value_is_callable(method)
+}
+
+/// `output.write(text, ...rest)`: a method call, so that a socket, a subclass
+/// and an object with a `write` of its own all get their receiver.
+pub fn write_to_output(output: f64, text: &[u8], rest: &[f64]) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let output = scope.root_nanbox_f64(output);
+    let rest = scope.root_nanbox_f64_slice(rest);
+    let mut args = vec![boxed_str(text)];
+    args.extend(rest.iter().map(|value| value.get_nanbox_f64()));
+    // SAFETY: the name and `args` outlive the call.
+    unsafe {
+        crate::object::js_native_call_method(
+            output.get_nanbox_f64(),
+            b"write".as_ptr().cast(),
+            5,
+            args.as_ptr(),
+            args.len(),
+        )
+    }
+}
+
+/// Takes the text of a chunk of bytes, and leaves a character that it cuts in
+/// `partial` for the next one, as node's `StringDecoder`.
+pub fn decode_chunk(partial: &mut Vec<u8>, chunk: &[u8]) -> String {
+    partial.extend_from_slice(chunk);
+    let cut = (1..=partial.len().min(3))
+        .map(|tail| partial.len() - tail)
+        .find(|&at| {
+            std::str::from_utf8(&partial[at..])
+                .is_err_and(|err| err.valid_up_to() == 0 && err.error_len().is_none())
+        });
+    let rest = partial.split_off(cut.unwrap_or(partial.len()));
+    let whole = std::mem::replace(partial, rest);
+    String::from_utf8(whole)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }
 
 fn ansi_clear_line(dir: f64) -> &'static [u8] {
@@ -110,20 +159,31 @@ pub extern "C" fn js_readline_clear_screen_down_args(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_readline_cursor_to_args(args: *const crate::array::ArrayHeader) -> f64 {
-    let x = number_arg(arg(args, 1), 0.0).max(0.0) as i32 + 1;
-    let y_arg = arg(args, 2);
-    let y_js = JSValue::from_bits(y_arg.to_bits());
-    let seq = if y_js.is_undefined() || is_callable(y_arg) {
-        format!("\x1b[{x}G")
-    } else {
-        let y = number_arg(y_arg, 0.0).max(0.0) as i32 + 1;
-        format!("\x1b[{y};{x}H")
+    let (stream, x) = (arg(args, 0), arg(args, 1));
+    let (mut y, mut callback) = (arg(args, 2), validated_callback(args, 3));
+    if is_callable(y) {
+        (y, callback) = (undefined(), y);
+    }
+    let number = |value: f64| {
+        let js = JSValue::from_bits(value.to_bits());
+        js.is_number().then_some(value)
     };
-    write_escape(
-        arg(args, 0),
-        seq.as_bytes(),
-        optional_callback(args, if y_js.is_undefined() { 2 } else { 3 }),
-    )
+    for (name, value) in [("x", x), ("y", y)] {
+        if number(value).is_some_and(f64::is_nan) {
+            crate::validators::throw_invalid_arg_value_inspected(name, "is invalid", value);
+        }
+    }
+    let seq = match (number(x), number(y)) {
+        _ if is_nullish(stream) => return nothing_to_write(callback),
+        (None, None) => return nothing_to_write(callback),
+        (None, Some(_)) => crate::fs::validate::throw_type_error_with_code(
+            "Cannot set cursor row without setting its column",
+            "ERR_INVALID_CURSOR_POS",
+        ),
+        (Some(x), None) => format!("\x1b[{}G", x + 1.0),
+        (Some(x), Some(y)) => format!("\x1b[{};{}H", y + 1.0, x + 1.0),
+    };
+    write_escape(stream, seq.as_bytes(), callback)
 }
 
 #[unsafe(no_mangle)]
@@ -141,6 +201,9 @@ pub extern "C" fn js_readline_move_cursor_args(args: *const crate::array::ArrayH
         seq.push_str(&format!("\x1b[{}A", -dy));
     } else if dy > 0 {
         seq.push_str(&format!("\x1b[{dy}B"));
+    }
+    if seq.is_empty() {
+        return nothing_to_write(callback);
     }
     write_escape(arg(args, 0), seq.as_bytes(), callback)
 }

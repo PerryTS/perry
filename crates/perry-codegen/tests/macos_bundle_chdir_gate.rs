@@ -5,7 +5,7 @@
 //! cross runtime then failed the link with
 //! `undefined symbol: _perry_macos_bundle_chdir`.
 
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::{Module, ModuleInitKind};
 
 fn entry_opts(target: Option<&str>) -> CompileOptions {
@@ -40,7 +40,7 @@ fn entry_opts(target: Option<&str>) -> CompileOptions {
         constructor_param_counts: Default::default(),
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),

@@ -1,4 +1,4 @@
-use super::input::{quietly, OnChange};
+use super::input::{OnChange, quietly};
 use gtk4::prelude::*;
 use gtk4::{Adjustment, Orientation, Scale};
 use perry_ui::geisterhand::{self, Event, Widget};

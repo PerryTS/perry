@@ -248,7 +248,7 @@ console.log( d[ key ].p );
 
 // F4: `d0 !== -1` true excludes -1 from the reads it guards (7.2.15 on
 // Numbers; a guard clip is for a function's locals), as `d0 > -1` does;
-// `ne0` (the guard on another local) leaves `d0`'s -1: "obj" is a key.
+// `ne5` (the guard on another local) leaves `d0`'s -1: "obj" is a key.
 #[test]
 fn key2_f4_ne_guard_excludes_the_point() {
     for (tag, test) in [
@@ -256,6 +256,7 @@ fn key2_f4_ne_guard_excludes_the_point() {
         ("und-and-ne", "d0 !== undefined && d0 !== -1"),
         ("gt", "d0 > -1"),
         ("ne0", "d1 !== 0"),
+        ("ne5", "d1 !== 5"),
     ] {
         let pf = facts(&format!(
             r#"class A {{ p = 1; }}
@@ -274,7 +275,10 @@ console.log( d[ f( 'obj' ) ].p );
         let r = recv(&pf, "p");
         eprintln!("KEY2 F4 {tag}: {r:?}");
         match tag {
-            "ne0" => assert_eq!(r, v(&["A", "undefined (TypeError)"]), "F4 {tag}"),
+            // `'obj'.indexOf( 'o' )` is 0, so `d1 !== 0` is false (rule
+            // R-INT-EQ): the arm never runs.
+            "ne0" => assert_eq!(r, v(&["A"]), "F4 {tag}"),
+            "ne5" => assert!(r.iter().any(|x| x.contains("undefined")), "F4 {tag}: {r:?}"),
             _ => assert_eq!(r, v(&["A"]), "F4 {tag}"),
         }
     }

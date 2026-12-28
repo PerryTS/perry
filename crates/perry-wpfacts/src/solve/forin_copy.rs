@@ -91,16 +91,7 @@ impl Model {
                 self.enum_key_any(o, w, site);
             }
             let up = self.proto_node(t);
-            self.cons(
-                up,
-                Cons::EnumKeyStore {
-                    o,
-                    src: w,
-                    site,
-                    from: Some(t),
-                    copy: Some(c),
-                },
-            );
+            self.cons(up, Cons::enum_key_store(o, w, site, Some(t), Some(c)));
         }
     }
 
@@ -213,7 +204,7 @@ impl Model {
         toks: crate::delta::Tokens<'_>,
         prim: u16,
     ) {
-        use crate::builtins::{members, Family};
+        use crate::builtins::{Family, members};
         let non_null = prim & !(prim::NULL | prim::UNDEF);
         if non_null != 0 {
             self.copy_chain_keys(o, site, None, non_null, members::prim_families(non_null));

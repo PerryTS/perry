@@ -90,7 +90,7 @@
 //! / google-auth wrappers follow the same convention.
 #![deny(unsafe_op_in_unsafe_fn)]
 
-use perry_ffi::{read_string, spawn_blocking, JsPromise, JsString, StringHeader};
+use perry_ffi::{JsPromise, JsString, StringHeader, read_string, spawn_blocking};
 
 // =====================================================================
 // Shared helpers — each platform path funnels through these so the

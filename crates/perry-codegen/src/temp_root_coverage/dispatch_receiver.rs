@@ -35,7 +35,7 @@ use super::{allocating, entry_opts, under_both_lowerings};
 use crate::testing::temp_slots::{
     assert_rooted_across, first_call_result, temp_root_slot_holding, temp_root_slots,
 };
-use crate::{compile_module, AppMetadata, CompileOptions};
+use crate::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Param, Stmt};
 
@@ -119,6 +119,7 @@ fn tagged_class_with_rest_method() -> perry_hir::Class {
         default: None,
         decorators: Vec::new(),
         is_rest: true,
+        optional: false,
         arguments_object: None,
     });
     class

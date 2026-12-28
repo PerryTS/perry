@@ -92,6 +92,23 @@ fn the_two_statement_form_fuses() {
     assert!(fused(&ir), "two-statement form did not fuse:\n{ir}");
 }
 
+/// The entry may hold a reference that the snapshot log owes the collector.
+#[test]
+fn the_inline_store_waits_for_no_cycle_to_mark() {
+    let _g = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
+    let mut stmts = prologue();
+    stmts.push(local(CUR, false, get(M, K)));
+    stmts.push(Stmt::Expr(set(M, K, Expr::Number(1.0))));
+    let ir = ir_for("pip_fuse_marking", stmts);
+    let to = ir.find("label %map_entry.set.fast").expect("a fused set");
+    let from = ir[..to].rfind(":\n").expect("a block label");
+    let block = &ir[from..to];
+    assert!(
+        block.contains("load i8, ptr @PERRY_GC_SATB_MARKING"),
+        "the inline store does not ask whether a cycle marks:\n{block}"
+    );
+}
+
 #[test]
 fn a_different_key_or_receiver_does_not_fuse() {
     let _g = SWITCH.lock().unwrap_or_else(|e| e.into_inner());

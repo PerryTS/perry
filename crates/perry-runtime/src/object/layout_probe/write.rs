@@ -111,7 +111,7 @@ pub(super) unsafe fn probe_add(
     hash: u64,
     bits: u64,
 ) -> i32 {
-    if key_bits & TAG_MASK != STRING_TAG {
+    if !crate::value::is_heap_string_bits(key_bits) {
         return ADD_DECLINED;
     }
     let verdict = add_verdict(dir, obj, r, key_bits, hash);

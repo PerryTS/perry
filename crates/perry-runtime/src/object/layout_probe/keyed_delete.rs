@@ -87,7 +87,7 @@ pub(crate) unsafe fn probe_delete_keyed(obj: *mut ObjectHeader, key_bits: u64) -
         return None;
     }
     let (key, hash) = computed_key(key_bits)?;
-    if key & TAG_MASK != STRING_TAG || hash == write::PROTO_KEY_HASH {
+    if !crate::value::is_heap_string_bits(key) || hash == write::PROTO_KEY_HASH {
         return None;
     }
     let text = (key & POINTER_MASK) as *const crate::StringHeader;

@@ -37,7 +37,7 @@ const METHOD_ENTRY: u8 = crate::object::key_attrs::ENTRY_NON_ENUMERABLE;
 /// Missing proof takes ordinary prototype birth. This check cannot allocate.
 pub(super) fn static_parent_matches(class_id: u32, requested: ShapeId, parent_bits: u64) -> bool {
     use crate::object::shapes::{
-        shape_record_by_id, PROTO_ID_CLASS, PROTO_ID_DEFAULT, PROTO_ID_MIXED,
+        PROTO_ID_CLASS, PROTO_ID_DEFAULT, PROTO_ID_MIXED, shape_record_by_id,
     };
     let declaration = super::declarations::class_declaration(class_id);
     let family_parent = if declaration.is_some_and(|d| !d.instance_layout.is_null()) {
@@ -437,12 +437,21 @@ fn decl_accessor_pair_value(
     at: super::declarations::DeclAt,
     name: &[u8],
 ) -> Option<(f64, u8)> {
-    use crate::object::accessor_pair::{pair_new, Accessor};
+    use crate::object::accessor_pair::{Accessor, pair_new};
     use crate::object::key_attrs as ka;
     let scope = crate::gc::RuntimeHandleScope::new();
     let (raw_get, raw_set) = class_own_accessor_ptrs_at(class_id, at)?;
+    // The declared prototype belongs to the class's first evaluation.
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let home = |raw| super::borrowed_method::accessor_home(class_id, raw, undefined);
+    let compiled = |raw| if home(raw).is_some() { 0 } else { raw };
     let get = scope.root_nanbox_f64(class_accessor_function_value_bytes(
-        raw_get, false, false, name, None,
+        raw_get,
+        false,
+        false,
+        name,
+        None,
+        home(raw_get),
     ));
     let set = scope.root_nanbox_f64(class_accessor_function_value_bytes(
         raw_set,
@@ -450,6 +459,7 @@ fn decl_accessor_pair_value(
         false,
         name,
         class_own_setter_length_at(class_id, at),
+        home(raw_set),
     ));
     // SAFETY: both halves are rooted across the pair's allocation; the pair
     // is returned before anything else allocates.
@@ -457,8 +467,8 @@ fn decl_accessor_pair_value(
         pair_new(Accessor {
             get: get.get_nanbox_f64().to_bits(),
             set: set.get_nanbox_f64().to_bits(),
-            raw_get,
-            raw_set,
+            raw_get: compiled(raw_get),
+            raw_set: compiled(raw_set),
             static_get: 0,
             static_set: 0,
         })

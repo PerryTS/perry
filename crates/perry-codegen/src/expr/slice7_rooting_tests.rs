@@ -508,7 +508,7 @@ fn reflect_set_roots_its_target_across_three_later_operands() {
             target: Box::new(allocating("t")),
             key: Box::new(allocating("k")),
             value: Box::new(allocating("v")),
-            receiver: Box::new(allocating("r")),
+            receiver: Some(Box::new(allocating("r"))),
         })],
     );
     assert_operand_survives_the_window(

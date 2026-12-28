@@ -43,7 +43,8 @@ pub extern "C" fn js_array_concat(
     let kind = unsafe { crate::value::addr_class::try_read_tracked_gc_header(src as usize) }
         .map(|header| unsafe { header.as_ref().obj_type });
     if kind == Some(crate::gc::GC_TYPE_SET) && crate::set::is_registered_set(src as usize) {
-        let arr = crate::set::js_set_to_array(src as *const crate::set::SetHeader);
+        let arr =
+            crate::collection_hook_slots::js_set_to_array(src as *const crate::set::SetHeader);
         return js_array_concat(dest, arr);
     }
     // Same treatment for Maps — `[...map]` materializes [key, value]
@@ -53,7 +54,7 @@ pub extern "C" fn js_array_concat(
     // companion `Array.from(map)` path goes through `js_array_clone`
     // which already has the matching Map arm.
     if kind == Some(crate::gc::GC_TYPE_MAP) && crate::map::is_registered_map(src as usize) {
-        let arr = crate::map::js_map_entries(src as *const crate::map::MapHeader);
+        let arr = crate::collection_hook_slots::js_map_entries(src as *const crate::map::MapHeader);
         return js_array_concat(dest, arr);
     }
     // Issue #578: typed-array source — materialize through the per-kind
@@ -150,14 +151,9 @@ pub extern "C" fn js_array_concat(
             return result;
         }
 
-        // Grow once, then publish only the newly appended slots through the
-        // ordinary array store protocol. The destination's existing layout
-        // and remembered-set coverage survive `js_array_grow`; rebuilding the
-        // layout from slot zero after every fixed-size append made repeated
-        // `push(...chunk)` scan the complete accumulated prefix and therefore
-        // grow quadratically. Advancing `length` one slot at a time keeps the
-        // all-pointer and homogeneous-element append proofs exact, while each
-        // new edge receives its layout note and write barrier.
+        // Grow once, then append the run. The destination's existing layout and
+        // remembered-set coverage survive `js_array_grow`, so the cost follows
+        // the appended elements and not the accumulated prefix.
         let scope = crate::gc::RuntimeHandleScope::new();
         let source_handle = scope.root_raw_const_ptr(src);
         let dest_handle = scope.root_raw_mut_ptr(dest_resolved);
@@ -180,56 +176,7 @@ pub extern "C" fn js_array_concat(
         if source.is_null() || result.is_null() {
             return result;
         }
-        let source_elements = crate::array::array_elements_ptr(source) as *const f64;
-        for i in 0..src_len as usize {
-            let source_value = *source_elements.add(i);
-            // Array iteration observes a hole as `undefined`; the internal
-            // TAG_HOLE sentinel must not escape into the destination.
-            let value = if source_value.to_bits() == crate::value::TAG_HOLE {
-                f64::from_bits(crate::value::TAG_UNDEFINED)
-            } else {
-                source_value
-            };
-            let index = (*result).length as usize;
-            // GC_STORE_AUDIT(BARRIERED): note_array_slot records layout and
-            // emits the write barrier before the slot becomes reachable.
-            note_array_slot(result, index, value.to_bits());
-            (*result).length += 1;
-        }
-        result
-    }
-}
-
-/// JS-semantic `Array.prototype.concat`: returns a NEW array with the
-/// elements of both `arr` and `other`. Neither input is mutated. This is
-/// what users get when they call `a.concat(b)`. `js_array_concat` above
-/// mutates its first argument and is reserved for the internal
-/// push-spread desugaring path.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_array_concat_new(
-    arr: *const ArrayHeader,
-    other: *const ArrayHeader,
-) -> *mut ArrayHeader {
-    let a = clean_arr_ptr(arr);
-    let b = clean_arr_ptr(other);
-    unsafe {
-        let a_len = if a.is_null() { 0 } else { (*a).length };
-        let b_len = if b.is_null() { 0 } else { (*b).length };
-        let total = a_len + b_len;
-
-        let mut result = js_array_alloc(total);
-        if !a.is_null() && a_len > 0 {
-            let src = crate::array::array_elements_ptr(a as *const ArrayHeader) as *const f64;
-            for i in 0..a_len as usize {
-                result = js_array_push_f64(result, *src.add(i));
-            }
-        }
-        if !b.is_null() && b_len > 0 {
-            let src = crate::array::array_elements_ptr(b as *const ArrayHeader) as *const f64;
-            for i in 0..b_len as usize {
-                result = js_array_push_f64(result, *src.add(i));
-            }
-        }
+        super::dense_append::append_dense_run(result, source, src_len);
         result
     }
 }
@@ -283,6 +230,8 @@ pub extern "C" fn js_array_reverse(arr: *mut ArrayHeader) -> *mut ArrayHeader {
             return reverse_array_spec_path(arr);
         }
         let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
+        // SATB: the swaps move every element inside the cell; log the old words first.
+        crate::gc::satb_log_range(elements as *const u64, len);
         let mut i = 0usize;
         let mut j = len - 1;
         while i < j {
@@ -645,6 +594,8 @@ unsafe fn fill_slots(
         value = value_handle.get_nanbox_f64();
     }
     let elements = crate::array::array_elements_ptr(arr as *const ArrayHeader) as *mut f64;
+    // SATB: the filled range drops its elements; log the old words first.
+    crate::gc::satb_log_range(elements.add(start) as *const u64, end - start);
     for i in start..end {
         // GC_STORE_AUDIT(BARRIERED): fill slot writes are followed by layout/barrier rebuild.
         *elements.add(i) = value;

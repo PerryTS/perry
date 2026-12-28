@@ -1,5 +1,5 @@
-use gtk4::prelude::*;
 use gtk4::Orientation;
+use gtk4::prelude::*;
 
 /// Create a GtkBox with vertical orientation.
 pub fn create(spacing: f64) -> i64 {

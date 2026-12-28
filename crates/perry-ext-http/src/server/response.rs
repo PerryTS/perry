@@ -8,7 +8,7 @@ use super::response_payload::{self as heap, Key as ResponseKey};
 use perry_ext_net::native_transport as net;
 use std::collections::HashMap;
 
-use perry_ffi::{alloc_string, get_handle, get_handle_mut, register_handle, JsValue, StringHeader};
+use perry_ffi::{JsValue, StringHeader, alloc_string, get_handle, get_handle_mut, register_handle};
 
 use crate::client_outgoing::pick_trailing_callback;
 use crate::server::http2_server::server_stream;
@@ -18,8 +18,8 @@ use crate::server::response_cork::{
 };
 use crate::server::response_end::call_program;
 use crate::server::types::{
-    js_json_stringify, js_node_setheaders_entries, js_value_is_closure, jsvalue_to_body_bytes,
-    read_string_header, PTR_MASK, STRING_TAG, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
+    PTR_MASK, STRING_TAG, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED, js_json_stringify,
+    js_node_setheaders_entries, js_value_is_closure, jsvalue_to_body_bytes, read_string_header,
 };
 
 /// Node's default `highWaterMark` for an HTTP `OutgoingMessage` (16 KiB).
@@ -51,6 +51,22 @@ fn response_headers_sent(handle: i64) -> bool {
     let scope = perry_ffi::TransientRootScope::enter();
     let owner = scope.root_addr(handle);
     heap::closed_field(owner.get(), b"_header").is_some_and(heap::truthy)
+}
+
+/// The error of a head that already left, worded as the response's API does.
+fn throw_headers_sent(handle: i64, verb: &str) -> ! {
+    let http2 = response_state(handle).is_some_and(|sr| sr.http2_compat);
+    let (message, code) = match http2 {
+        true => (
+            "Response has already been initiated.".to_string(),
+            "ERR_HTTP2_HEADERS_SENT",
+        ),
+        false => (
+            format!("Cannot {verb} headers after they are sent to the client"),
+            "ERR_HTTP_HEADERS_SENT",
+        ),
+    };
+    perry_ffi::throw_with_code(&message, code, perry_ffi::ErrorKind::Error)
 }
 
 /// `lib/internal/http.js` link-header format: a `<uri>` followed by at least
@@ -132,9 +148,8 @@ pub struct ResponseState {
     /// line per element rather than a single comma-joined line, so the wire
     /// serializer expands these into repeated `name: value` lines (#4826).
     pub native_header_value_lists: HashMap<String, Vec<String>>,
-    /// Lowercase-keyed trailer map for HTTP trailers emitted after the
-    /// response body, per Node's `ServerResponse.addTrailers` contract.
-    pub trailers: HashMap<String, String>,
+    /// What the last `addTrailers()` gave, in its order.
+    pub trailers: Vec<(String, String)>,
     /// Lowercase → original spelling for the wire. The original JS values
     /// are kept in the owner's traced record, not in this Rust metadata.
     pub raw_header_names: HashMap<String, String>,
@@ -142,7 +157,6 @@ pub struct ResponseState {
     /// intentionally stay hash-based; this side list preserves Node's wire
     /// ordering for `writeHead({...})` and sequential `setHeader` calls.
     pub header_order: Vec<String>,
-    pub raw_trailer_names: HashMap<String, String>,
     pub headers_sent: bool,
     /// True once `writeHead()` has committed the status line + headers (Node's
     /// `_header`). Distinct from `headers_sent` (the wire flush, set at
@@ -153,7 +167,11 @@ pub struct ResponseState {
     pub writable_ended: bool,
     pub writable_finished: bool,
     pub send_date: bool,
+    /// What `removeHeader()` keeps the head from getting by itself.
+    pub removed: RemovedHeaders,
     pub strict_content_length: bool,
+    /// The body bytes that `strict_content_length` has let through.
+    pub strict_written: u64,
     pub req_handle: i64,
     /// The public connection Socket is a traced edge, retained after close.
     pub socket_value: f64,
@@ -187,8 +205,12 @@ pub struct ResponseState {
     /// request after the first one was destroyed. `None` for a standalone
     /// `new http.ServerResponse(req)` and a bare `OutgoingMessage`.
     pub(crate) turnloop: Option<(crate::server::turnloop_route::ResponseConnection, u64)>,
+    /// The last chunk that the program gave.
+    pub(crate) first: FirstChunk,
     /// The `Http2StreamHandle` that answers through this response, or zero.
     pub(crate) h2_stream: i64,
+    /// The transport dropped the stream this answers.
+    pub(crate) h2_retired: bool,
     /// The compat pair emitted its `'close'`, or is about to.
     pub(crate) pair_closed: bool,
     /// The milliseconds of an HTTP/2 stream's `setTimeout()`, and the timer
@@ -212,6 +234,25 @@ pub struct ResponseState {
     pub chunked_buffer: Vec<u8>,
 }
 
+/// What the body starts with. Node joins a string for UTF-8 to the head, and
+/// sends both as UTF-8, unless the size of a chunk goes between them. Any other
+/// head goes out as latin1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstChunk {
+    Text,
+    /// It has no size.
+    EmptyText,
+    Other,
+}
+
+/// node's `_removedContLen`, `_removedTE` and `_removedConnection`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RemovedHeaders {
+    pub content_length: bool,
+    pub transfer_encoding: bool,
+    pub connection: bool,
+}
+
 /// Owned shape produced by `.end()` (or by `begin_streaming` for the head
 /// alone) and handed to the connection's encoder.
 pub struct ResponseShape {
@@ -225,6 +266,8 @@ pub struct ResponseShape {
     /// True when Perry synthesized Content-Length for a fully buffered body,
     /// rather than the application setting it explicitly.
     pub auto_content_length: bool,
+    pub removed: RemovedHeaders,
+    pub first: FirstChunk,
 }
 
 impl ServerResponse {
@@ -284,16 +327,17 @@ impl ResponseState {
             status_message: None,
             native_headers: HashMap::new(),
             native_header_value_lists: HashMap::new(),
-            trailers: HashMap::new(),
+            trailers: Vec::new(),
             raw_header_names: HashMap::new(),
             header_order: Vec::new(),
             header_committed: false,
-            raw_trailer_names: HashMap::new(),
             headers_sent: false,
             writable_ended: false,
             writable_finished: false,
             send_date: true,
+            removed: RemovedHeaders::default(),
             strict_content_length: false,
+            strict_written: 0,
             req_handle: 0,
             socket_value: f64::from_bits(TAG_UNDEFINED),
             outgoing_message_only: false,
@@ -303,7 +347,9 @@ impl ResponseState {
             standalone_req_method: None,
             destroyed: false,
             turnloop: None,
+            first: FirstChunk::Other,
             h2_stream: 0,
+            h2_retired: false,
             pair_closed: false,
             timeout: 0.0,
             timer: 0,
@@ -359,16 +405,7 @@ impl ResponseState {
     }
 
     pub(crate) fn snapshot_trailers(&self) -> Vec<(String, String)> {
-        let mut out = Vec::with_capacity(self.trailers.len());
-        for (lower_k, v) in &self.trailers {
-            let orig = self
-                .raw_trailer_names
-                .get(lower_k)
-                .cloned()
-                .unwrap_or_else(|| lower_k.clone());
-            out.push((orig, v.clone()));
-        }
-        out
+        self.trailers.clone()
     }
 
     /// Auto-fill `Content-Length` only while the header block is still open.
@@ -391,7 +428,8 @@ impl ResponseState {
         ) {
             return false;
         }
-        if !self.native_headers.contains_key("content-length")
+        if !self.removed.content_length
+            && !self.native_headers.contains_key("content-length")
             && !self.native_headers.contains_key("transfer-encoding")
         {
             self.remember_header("content-length");
@@ -416,6 +454,9 @@ pub extern "C" fn js_node_http_res_set_status(handle: i64, code: f64) {
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
     if heap::program_set(response_root.get(), b"statusCode", code) {
+        return;
+    }
+    if crate::server::http2_server::compat_response::set_status(response_root.get(), code) {
         return;
     }
     if let Some(sr) = response_state_mut(response_root.get()) {
@@ -485,14 +526,10 @@ pub unsafe extern "C" fn js_node_http_res_set_header(
     // #4907 — Node's `OutgoingMessage.setHeader` throws if headers are already
     // sent, then validates the field name, before touching any state.
     if response_headers_sent(response_root.get()) {
-        perry_ffi::throw_with_code(
-            "Cannot set headers after they are sent to the client",
-            "ERR_HTTP_HEADERS_SENT",
-            perry_ffi::ErrorKind::Error,
-        );
+        throw_headers_sent(response_root.get(), "set");
     }
     // `validate` checks the name first (node's order), then the value.
-    header_values::validate(&name, value_root.get());
+    header_values::validate(response_root.get(), &name, value_root.get());
     header_values::set(response_root.get(), &name, value_root.get());
 }
 
@@ -535,11 +572,7 @@ pub unsafe extern "C" fn js_node_http_res_remove_header(
     // #4907 — Node's `OutgoingMessage.removeHeader` throws once headers are
     // sent (distinct "remove" wording from `setHeader`).
     if response_headers_sent(response_root.get()) {
-        perry_ffi::throw_with_code(
-            "Cannot remove headers after they are sent to the client",
-            "ERR_HTTP_HEADERS_SENT",
-            perry_ffi::ErrorKind::Error,
-        );
+        throw_headers_sent(response_root.get(), "remove");
     }
     let name = match read_string_header(name_ptr as *mut _) {
         Some(s) => s.to_lowercase(),
@@ -554,6 +587,12 @@ pub unsafe extern "C" fn js_node_http_res_remove_header(
     }
     header_values::remove(response_root.get(), &name);
     if let Some(sr) = response_state_mut(response_root.get()) {
+        match name.as_str() {
+            "content-length" => sr.removed.content_length = true,
+            "transfer-encoding" => sr.removed.transfer_encoding = true,
+            "connection" => sr.removed.connection = true,
+            _ => {}
+        }
         if !sr.headers_sent {
             sr.native_headers.remove(&name);
             sr.native_header_value_lists.remove(&name);
@@ -604,13 +643,9 @@ pub unsafe extern "C" fn js_node_http_res_append_header(
     let value = scope.root_nanbox(value);
     let name = read_string_header(name_ptr as *mut _).unwrap_or_default();
     if response_headers_sent(owner.get()) {
-        perry_ffi::throw_with_code(
-            "Cannot append headers after they are sent to the client",
-            "ERR_HTTP_HEADERS_SENT",
-            perry_ffi::ErrorKind::Error,
-        );
+        throw_headers_sent(owner.get(), "append");
     }
-    header_values::validate(&name, value.get());
+    header_values::validate(owner.get(), &name, value.get());
     header_values::append(owner.get(), &name, value.get());
     owner.get()
 }
@@ -644,11 +679,7 @@ pub extern "C" fn js_node_http_res_set_headers(handle: i64, headers_value: f64) 
         .map(|sr| sr.headers_sent || sr.header_committed)
         .unwrap_or(false);
     if committed {
-        perry_ffi::throw_with_code(
-            "Cannot set headers after they are sent to the client",
-            "ERR_HTTP_HEADERS_SENT",
-            perry_ffi::ErrorKind::Error,
-        );
+        throw_headers_sent(response_root.get(), "set");
     }
     let headers_value = response_scope.root_nanbox(headers_value);
     let entries =
@@ -820,11 +851,7 @@ pub unsafe extern "C" fn js_node_http_res_write_head(
     let arg2 = response_scope.root_nanbox(f64::from_bits(arg2 as u64));
     let arg3 = response_scope.root_nanbox(f64::from_bits(arg3 as u64));
     if response_headers_sent(response_root.get()) {
-        perry_ffi::throw_with_code(
-            "Cannot write headers after they are sent to the client",
-            "ERR_HTTP_HEADERS_SENT",
-            perry_ffi::ErrorKind::Error,
-        );
+        throw_headers_sent(response_root.get(), "write");
     }
     heap::sync_head_options(response_root.get());
     let arg2 = arg2.get().to_bits() as i64;
@@ -1105,7 +1132,7 @@ pub extern "C" fn js_node_http_res_write(handle: i64, chunk: f64) -> i32 {
         .map(|sr| sr.writable_ended)
         .unwrap_or(true);
     if ended {
-        return 1;
+        return i32::from(!refuse_ended_write(response_root.get(), 0));
     }
     if let Some(below_hwm) = stream_write(response_root.get(), &bytes) {
         return below_hwm as i32;
@@ -1124,12 +1151,70 @@ pub extern "C" fn js_node_http_res_write(handle: i64, chunk: f64) -> i32 {
     1
 }
 
-/// The chunk of `res.write()` or `res.end()`, checked as Node checks it. On
-/// HTTP/2 it is the Buffer of `encoding`, which allocates. A chunk after the
-/// end has no type to check in `end()`, and is dropped unless it is data.
+/// The chunk of `res.write()` or `res.end()`, checked as Node checks it. It is
+/// the Buffer of `encoding` on HTTP/2 and for any encoding but UTF-8, which
+/// allocates. A chunk after the end has no type to check in `end()`, and is
+/// dropped unless it is data.
 pub(crate) fn checked_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let owner = scope.root_addr(handle);
+    let chunk = scope.root_nanbox(encoded_chunk(handle, chunk, encoding, ends));
+    if js_node_http_res_strict_content_length(owner.get()) != 0 {
+        check_declared_length(owner.get(), chunk.get(), ends);
+    }
+    chunk.get()
+}
+
+/// Node's `strictContentLength`: the body may not pass the declared length,
+/// nor end before it.
+#[cold]
+fn check_declared_length(handle: i64, chunk: f64, ends: bool) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let owner = scope.root_addr(handle);
+    let len = jsvalue_to_body_bytes(chunk).map_or(0, |bytes| bytes.len() as u64);
+    let headers = header_values::snapshot(owner.get());
+    let field = |name: &str| headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name));
+    let Some(declared) = field("content-length").and_then(|(_, v)| v.trim().parse::<u64>().ok())
+    else {
+        return;
+    };
+    let head_request = match req_handle_of(owner.get()) {
+        0 => false,
+        req => {
+            let method = unsafe { perry_ffi::runtime_get(handle_to_pointer_f64(req), b"method") };
+            unsafe { crate::extract_string_value(method) }.is_some_and(|m| m == "HEAD")
+        }
+    };
+    let Some(sr) = response_state_mut(owner.get()) else {
+        return;
+    };
+    if sr.http2_compat
+        || sr.writable_ended
+        || sr.destroyed
+        || field("transfer-encoding").is_some()
+        || super::turnloop_serve::wire::body_forbidden(sr.status_code, "GET")
+        || head_request
+    {
+        return;
+    }
+    let total = sr.strict_written + len;
+    if total > declared || ends && total != declared {
+        perry_ffi::throw_with_code(
+            &format!(
+                "Response body's content-length of {total} byte(s) does not match the \
+                 content-length of {declared} byte(s) set in header"
+            ),
+            "ERR_HTTP_CONTENT_LENGTH_MISMATCH",
+            perry_ffi::ErrorKind::Error,
+        );
+    }
+    sr.strict_written = total;
+}
+
+fn encoded_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) -> f64 {
     unsafe extern "C" {
         fn js_util_types_is_uint8_array(value: f64) -> f64;
+        fn js_buffer_is_encoding(value: f64) -> i32;
     }
     let undefined = f64::from_bits(TAG_UNDEFINED);
     let value = JsValue::from_bits(chunk.to_bits());
@@ -1144,6 +1229,22 @@ pub(crate) fn checked_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) 
     let is_bytes = value.is_any_string()
         || unsafe { js_util_types_is_uint8_array(chunk) }.to_bits() == TAG_TRUE;
     if is_bytes && !crate::client_incoming_emitter::is_key(chunk) {
+        let first = match value.is_any_string() && is_utf8(encoding) {
+            true if heap::truthy(chunk) => FirstChunk::Text,
+            // Node's `end("")` writes nothing.
+            true if !ends => FirstChunk::EmptyText,
+            _ => FirstChunk::Other,
+        };
+        if let Some(sr) = response_state_mut(handle) {
+            sr.first = first;
+        }
+        let text = value.is_any_string();
+        // An unknown name is refused later, and only on a chunked message.
+        if text && !is_utf8(encoding) && unsafe { js_buffer_is_encoding(encoding) } != 0 {
+            if let Some(bytes) = crate::client_incoming_read::unshift_bytes(chunk, encoding) {
+                return crate::server::http2_server::buffer_value_from_bytes(&bytes);
+            }
+        }
         return chunk;
     }
     if ends && (!open || !heap::truthy(chunk)) {
@@ -1160,11 +1261,18 @@ pub(crate) fn checked_chunk(handle: i64, chunk: f64, encoding: f64, ends: bool) 
     server_stream::throw_invalid_type("chunk", expected, chunk)
 }
 
+/// Whether a string written with `encoding` joins its head: Node compares the
+/// name, so `'utf-8'` does not.
+fn is_utf8(encoding: f64) -> bool {
+    !crate::is_string_value(encoding)
+        || unsafe { crate::extract_string_value(encoding) }
+            .is_none_or(|name| name.is_empty() || name == "utf8")
+}
+
 /// `res.write(chunk[, encoding][, callback])` — the full Node surface routed
 /// from the static native dispatch table. The trailing `(encoding?,
 /// callback?)` args arrive as raw NaN-boxed JSValues (`NA_JSV`); the callback
-/// runs once the socket took the chunk and the encoding string is
-/// ignored for the buffered body. Returns a NaN-boxed boolean: `false` once
+/// runs once the socket took the chunk. Returns a NaN-boxed boolean: `false` once
 /// the buffered body passes the 16 KiB high-water mark (Node's backpressure
 /// signal, which terminates `while (res.write(buf))` producer loops), else
 /// `true` (#4909).
@@ -1190,7 +1298,8 @@ pub extern "C" fn js_node_http_res_write_full(
         .map(|sr| sr.writable_ended)
         .unwrap_or(true);
     if ended {
-        return f64::from_bits(TAG_TRUE);
+        let refused = refuse_ended_write(response_root.get(), callback_root.get());
+        return f64::from_bits(if refused { TAG_FALSE } else { TAG_TRUE });
     }
     let encoding = encoding.get().to_bits() as i64;
     throw_unknown_chunked_encoding(response_root.get(), chunk.get(), encoding);
@@ -1240,11 +1349,7 @@ pub extern "C" fn js_node_http_res_add_trailers(handle: i64, headers_value: f64)
         if sr.writable_ended {
             return;
         }
-        for (name, value) in trailers {
-            let lower = name.to_lowercase();
-            sr.trailers.insert(lower.clone(), value);
-            sr.raw_trailer_names.insert(lower, name);
-        }
+        sr.trailers = trailers;
     }
     if super::response_payload::is_response(response_root.get()) {
         super::response_payload::restate(response_root.get());
@@ -1382,6 +1487,8 @@ pub(crate) fn finalize_buffered_end(
         trailers,
         body,
         auto_content_length,
+        removed: sr.removed,
+        first: sr.first,
     };
     let turnloop = sr.turnloop;
     store_encoded_head(response_root.get());
@@ -1494,6 +1601,8 @@ pub(crate) fn begin_streaming_head(handle: i64, defer_head: bool) -> bool {
         trailers: Vec::new(),
         body: Vec::new(),
         auto_content_length: false,
+        removed: sr.removed,
+        first: sr.first,
     };
     let conn = conn.root(response_socket(response_root.get()));
     let first = std::mem::take(&mut sr.buffered_body);
@@ -1585,8 +1694,8 @@ pub extern "C" fn js_node_http_res_flush_headers(handle: i64) {
     }
 }
 
-/// `res.setTimeout(msecs[, callback])` — expose Node's chainable control
-/// surface; actual transport timeout scheduling is handled at the server.
+/// `res.setTimeout(msecs[, callback])`: the timeout of the connection's socket,
+/// which the response hears as `'timeout'`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_timeout(handle: i64, msecs: f64, callback: i64) -> i64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
@@ -1594,6 +1703,22 @@ pub extern "C" fn js_node_http_res_set_timeout(handle: i64, msecs: f64, callback
     // An HTTP/2 response shares the timer of its request.
     if is_legacy_response_handle(handle) {
         crate::server::request::js_node_http_im_set_timeout(req_handle_of(handle), msecs, callback);
+        return response_root.get();
+    }
+    let object = |address: i64| f64::from_bits(JsValue::from_object_ptr(address as *mut u8).bits());
+    let root = |value: f64| response_scope.root_nanbox(value);
+    if callback != 0 {
+        let callback = root(object(callback));
+        let event = root(f64::from_bits(
+            JsValue::from_string_ptr(perry_ffi::alloc_string("timeout").as_raw()).bits(),
+        ));
+        let args = [event.get(), callback.get()];
+        unsafe { perry_ffi::runtime_call(object(response_root.get()), b"on", &args) };
+    }
+    let socket = root(response_socket(response_root.get()));
+    if JsValue::from_bits(socket.get().to_bits()).is_pointer() {
+        crate::server::turnloop_serve::inactivity::watch(socket.get(), object(response_root.get()));
+        unsafe { perry_ffi::runtime_call(socket.get(), b"setTimeout", &[msecs]) };
     }
     response_root.get()
 }
@@ -1667,11 +1792,7 @@ pub(crate) fn write_early_hints(handle: i64, hints: f64, callback: i64) -> bool 
     };
     let (sent, route) = (sr.headers_sent || sr.header_committed, sr.turnloop);
     if sent && !http2 {
-        perry_ffi::throw_with_code(
-            "Cannot write headers after they are sent to the client",
-            "ERR_HTTP_HEADERS_SENT",
-            perry_ffi::ErrorKind::Error,
-        );
+        throw_headers_sent(response.get(), "write");
     }
     let Some((conn, seq)) = route else {
         return false;
@@ -1955,6 +2076,9 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
     if refuse_destroyed_write(response_root.get(), callback_root.get()) {
         return 0;
     }
+    if refuse_ended_write(response_root.get(), callback_root.get()) {
+        return 0;
+    }
     implicit_header(response_root.get());
     let bytes = jsvalue_to_body_bytes(chunk_root.get());
     // Honor streaming mode (after `res.flushHeaders()` / a prior streamed
@@ -2002,21 +2126,21 @@ pub extern "C" fn js_node_http_res_write_with_cb(handle: i64, chunk: f64, callba
         heap::restate(response_root.get());
         heap::mark_header_sent(response_root.get());
     }
-    if below_hwm {
-        1
-    } else {
-        0
-    }
+    if below_hwm { 1 } else { 0 }
 }
 
 /// Invoke `socket.write(chunk)` on an arbitrary JS value through the
 /// runtime's dynamic method-call path.
-pub(crate) unsafe fn socket_write_str(socket: f64, chunk: &str) {
+pub(crate) unsafe fn socket_write(socket: f64, chunk: &[u8]) {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let socket = scope.root_nanbox(socket);
-        let chunk_val =
-            f64::from_bits(JsValue::from_string_ptr(alloc_string(chunk).as_raw()).bits());
+        let chunk_val = match std::str::from_utf8(chunk) {
+            Ok(text) => {
+                f64::from_bits(JsValue::from_string_ptr(alloc_string(text).as_raw()).bits())
+            }
+            Err(_) => super::http2_server::buffer_value_from_bytes(chunk),
+        };
         let args = [chunk_val];
         let _ = perry_ffi::runtime_call(socket.get(), b"write", &args);
     }
@@ -2042,10 +2166,11 @@ pub(crate) fn _force_link_helpers(v: f64) -> bool {
 #[path = "response_turnloop.rs"]
 mod turnloop_shape;
 pub(crate) use turnloop_shape::{
-    alloc_http1_server_response_for_turnloop, alloc_server_response_for_turnloop,
-    exchange_response, limit_exchange, req_handle_of, response_route, stream_receiver_gone,
-    ResponseRoute,
+    ResponseRoute, alloc_h2_writer, alloc_http1_server_response_for_turnloop,
+    alloc_server_response_for_turnloop, exchange_response, limit_exchange, req_handle_of,
+    response_route, stream_receiver_gone,
 };
+pub(crate) use turnloop_shape::{retire_h2, write_interim};
 
 #[cfg(test)]
 #[path = "response_tests.rs"]
@@ -2161,6 +2286,17 @@ fn refuse_destroyed_write(handle: i64, callback: i64) -> bool {
         push_write_callback(response.get(), callback.get());
         response_cork::queue_write_callbacks(response.get(), true);
     }
+    true
+}
+/// Node's `write()` after `end()` sends nothing: a tick gives the error to its
+/// callback and then to the listeners of `'error'`.
+#[cold]
+fn refuse_ended_write(handle: i64, callback: i64) -> bool {
+    let compat = match response_state(handle) {
+        Some(sr) if sr.writable_ended => sr.http2_compat,
+        _ => return false,
+    };
+    response_cork::queue_write_after_end(handle, callback, compat);
     true
 }
 /// The callback of a `write()` of an HTTP/2 compat response, which has no

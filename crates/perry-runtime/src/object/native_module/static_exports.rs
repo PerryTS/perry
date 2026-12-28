@@ -167,6 +167,12 @@ fn installed_export_begin(
             length,
         )
     });
+    // A function that node writes as a method has no `prototype`.
+    if !constructor_exports::is_native_module_constructor_export(module, property) {
+        closure.with_mut_ptr(|c: *mut crate::closure::ClosureHeader| {
+            callable_exports::set_builtin_closure_non_constructable(c as usize)
+        });
+    }
     let value = scope.root_nanbox_f64(closure.with_mut_ptr(
         |c: *mut crate::closure::ClosureHeader| crate::value::js_nanbox_pointer(c as i64),
     ));
@@ -380,7 +386,7 @@ pub(crate) unsafe fn call_minted(
 mod messaging_constructor_ownership_tests {
     use super::*;
     use crate::gc::RuntimeHandleScope;
-    use crate::value::{js_nanbox_get_pointer, JSValue};
+    use crate::value::{JSValue, js_nanbox_get_pointer};
 
     #[test]
     fn a_runtime_read_first_keeps_the_exports_construct() {
@@ -446,14 +452,16 @@ mod messaging_constructor_ownership_tests {
         }
         assert!(crate::clone_markers::is_untransferable(value()));
         let movement = scope.root_nanbox_f64(js_native_export_776f726b65725f74687265616473_6d6f76654d657373616765506f7274546f436f6e74657874(0));
-        assert!(crate::exception::catch_js_throw(|| unsafe {
-            crate::closure::call_value(
-                movement.get_nanbox_f64(),
-                crate::closure::JsThis::from_f64(f64::from_bits(crate::value::TAG_UNDEFINED)),
-                &[value(), value()],
-            )
-        })
-        .is_err());
+        assert!(
+            crate::exception::catch_js_throw(|| unsafe {
+                crate::closure::call_value(
+                    movement.get_nanbox_f64(),
+                    crate::closure::JsThis::from_f64(f64::from_bits(crate::value::TAG_UNDEFINED)),
+                    &[value(), value()],
+                )
+            })
+            .is_err()
+        );
     }
 
     #[test]

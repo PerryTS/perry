@@ -18,16 +18,16 @@ pub use self::{
 };
 use super::{Reset, ReusableAllocations};
 use crate::{
+    Engine, Error, ValType,
     core::TypedVal,
     engine::{
+        BlockType,
         translator::{
-            func::{stack::operands::PeekedOperands, LocalIdx},
+            func::{LocalIdx, stack::operands::PeekedOperands},
             labels::LabelRef,
             utils::Instr,
         },
-        BlockType,
     },
-    Engine, Error, ValType,
 };
 use alloc::vec::Vec;
 
@@ -195,10 +195,11 @@ impl Stack {
         debug_assert!(self.is_fuel_metering_enabled() == consume_fuel.is_some());
         let len_params = usize::from(ty.len_params(&self.engine));
         let block_height = self.height() - len_params;
-        debug_assert!(self
-            .operands
-            .peek(len_params)
-            .all(|operand| operand.is_temp()));
+        debug_assert!(
+            self.operands
+                .peek(len_params)
+                .all(|operand| operand.is_temp())
+        );
         self.controls
             .push_loop(ty, block_height, label, consume_fuel);
         Ok(())

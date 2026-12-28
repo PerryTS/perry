@@ -2,7 +2,7 @@
 //! Extracted from the trunk `lower_expr.rs`. Pure code move.
 
 use super::*;
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_ecma_ast as ast;
 
 pub(crate) fn lower_expr_assignment(

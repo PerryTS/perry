@@ -2,7 +2,7 @@ use crate::p2::bindings::{
     clocks::{monotonic_clock, wall_clock},
     random::{insecure, insecure_seed, random},
 };
-use crate::{clocks::WasiClocksCtxView, io, WasiCtx, WasiCtxView, WasiView};
+use crate::{WasiCtx, WasiCtxView, WasiView, clocks::WasiClocksCtxView, io};
 use futures_lite::future::block_on;
 use io::bindings::wasi::io::poll::{Host as AsyncPoll, HostPollable as AsyncPollable};
 use io::sync::wasi::io::poll::{Host as SyncPoll, HostPollable as SyncPollable};
@@ -89,19 +89,23 @@ fn pollable_drop_cancels_timer_and_releases_capacity() {
         let mut table = ResourceTable::new();
         let timer = subscribe(&mut ctx, &mut table, 5_000_000_000);
         assert_eq!(ctx.outstanding_io(), 1);
-        assert!(monotonic_clock::Host::subscribe_duration(
-            &mut WasiClocksCtxView {
-                ctx: &mut ctx.clocks,
-                table: &mut table
-            },
-            1_000_000
-        )
-        .is_err());
+        assert!(
+            monotonic_clock::Host::subscribe_duration(
+                &mut WasiClocksCtxView {
+                    ctx: &mut ctx.clocks,
+                    table: &mut table
+                },
+                1_000_000
+            )
+            .is_err()
+        );
         let rep = timer.rep();
         SyncPollable::drop(&mut table, timer).unwrap();
-        assert!(table
-            .get(&Resource::<io::poll::DynPollable>::new_borrow(rep))
-            .is_err());
+        assert!(
+            table
+                .get(&Resource::<io::poll::DynPollable>::new_borrow(rep))
+                .is_err()
+        );
         // Wait for cancellation acknowledgement using a bounded deadline.
         let until = std::time::Instant::now() + Duration::from_secs(5);
         while ctx.outstanding_io() != 0 {

@@ -89,7 +89,7 @@ unsafe fn client_overload(module: &str, method: &str, args: Args) -> i64 {
         let array = array.get();
         match (module, method) {
             ("http", "get") => crate::js_http_get_overload(array),
-            ("http", "request") => crate::js_http_request_overload(array),
+            ("http", "request" | "ClientRequest") => crate::js_http_request_overload(array),
             ("https", "get") => crate::js_https_get_overload(array),
             _ => crate::js_https_request_overload(array),
         }
@@ -175,13 +175,13 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
         let handle = match (module, method) {
             ("bun", "serve") => super::bun_server::js_bun_serve(arg(0)),
             ("http", "createServer") => {
-                return super::js_node_http_create_server_with_options(arg(0), arg(1))
+                return super::js_node_http_create_server_with_options(arg(0), arg(1));
             }
             ("http", "Server") => return super::js_node_http_server_new(arg(0), arg(1)),
             ("https", "createServer") => return super::js_node_https_create_server(arg(0), arg(1)),
             ("https", "Server") => return super::js_node_https_server_new(arg(0), arg(1)),
             ("#tls-server", _) => {
-                return super::https_server::tls_method(arg(0), method, arg(1), arg(2))
+                return super::https_server::tls_method(arg(0), method, arg(1), arg(2));
             }
             ("http" | "https", "#Server.prototype") => {
                 super::server::object::install_prototype(arg(0), module == "https");
@@ -205,7 +205,7 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
                     arg(1),
                     arg(2),
                     module == "https",
-                )
+                );
             }
             ("http", "OutgoingMessage" | "IncomingMessage" | "ServerResponse") => {
                 http_native_construct(method, args)
@@ -226,13 +226,14 @@ pub unsafe extern "C" fn js_ext_http_native_dispatch(
                 let receiver = super::request_payload::construct_this(arg(0), arg(1));
                 (receiver.to_bits() & POINTER_MASK) as i64
             }
-            ("http" | "https", "get" | "request") => client_overload(module, method, args),
+            ("http" | "https", "get" | "request") | ("http", "ClientRequest") => {
+                client_overload(module, method, args)
+            }
             ("http", "Agent") => crate::js_http_agent_new(arg(0)),
             ("https", "Agent") => crate::js_https_agent_new(arg(0)),
             ("http" | "https", "#Agent.new") => {
                 crate::agent::js_agent_new_for_instance(arg(0), module == "https")
             }
-            ("http", "ClientRequest") => crate::js_http_client_request_standalone_new(arg(0)),
             ("http2", _) => create_server(module, method, args),
             _ => 0,
         };

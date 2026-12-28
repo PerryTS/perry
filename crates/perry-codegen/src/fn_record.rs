@@ -117,7 +117,9 @@ fn section(format: RecordFormat) -> &'static str {
 /// `target - from` as an `i32` constant; both operands are pointer constants
 /// (`@sym` or a constant `getelementptr`).
 fn rel(target: &str, from: &str) -> String {
-    format!("i32 trunc (i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {from} to i64)) to i32)")
+    format!(
+        "i32 trunc (i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {from} to i64)) to i32)"
+    )
 }
 
 /// `body`'s record definition.

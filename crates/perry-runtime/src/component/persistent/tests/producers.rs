@@ -130,12 +130,10 @@ fn factory_metadata_mutation_cannot_change_its_private_type_and_writes_decode_re
         ))),
         json!({"written":1,"remaining":[],"cancelled":false,"closed":true})
     );
-    assert!(crate::exception::catch_js_throw(|| invoke(
-        writer.get_nanbox_f64(),
-        b"write",
-        &[42.0]
-    ))
-    .is_err());
+    assert!(
+        crate::exception::catch_js_throw(|| invoke(writer.get_nanbox_f64(), b"write", &[42.0]))
+            .is_err()
+    );
     assert_eq!(
         poll::has_active(),
         0,
@@ -232,11 +230,13 @@ fn payload_free_chunks_materialize_undefined_units_instead_of_null_payloads() {
         3
     );
     for i in 0..3 {
-        assert!(JSValue::from_bits(
-            crate::array::js_array_get_f64(array_pointer(chunk.get_nanbox_f64()).unwrap(), i)
-                .to_bits()
-        )
-        .is_undefined());
+        assert!(
+            JSValue::from_bits(
+                crate::array::js_array_get_f64(array_pointer(chunk.get_nanbox_f64()).unwrap(), i)
+                    .to_bits()
+            )
+            .is_undefined()
+        );
     }
     finish_component(component.get_nanbox_f64());
 }

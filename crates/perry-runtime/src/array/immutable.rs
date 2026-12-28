@@ -30,7 +30,7 @@ pub(super) fn throw_invalid_index(index: f64) -> ! {
 /// `undefined`.
 unsafe fn copy_slots(arr: *const ArrayHeader, from: usize, to: usize, dst: *mut f64) {
     let src = crate::array::array_elements_ptr(arr) as *const f64;
-    // GC_STORE_AUDIT(BARRIERED): the caller's result is unpublished and rebuilt after the copy.
+    // GC_STORE_AUDIT(INIT): the caller's result is unpublished and rebuilt after the copy.
     std::ptr::copy_nonoverlapping(src.add(from), dst, to - from);
     // The dense prefix holds no hole.
     for i in from.max((*arr).ek_prefix as usize)..to {
@@ -282,11 +282,7 @@ pub extern "C" fn js_array_to_spliced(
         // +Infinity -> len, -Infinity -> 0. Avoid `f as isize` on non-finite.
         let start_int = if start.is_nan() { 0.0 } else { start };
         let mut s: isize = if !start_int.is_finite() {
-            if start_int > 0.0 {
-                len
-            } else {
-                0
-            }
+            if start_int > 0.0 { len } else { 0 }
         } else if start_int < 0.0 {
             (start_int + len as f64).max(0.0) as isize
         } else {
@@ -307,11 +303,7 @@ pub extern "C" fn js_array_to_spliced(
             delete_count
         };
         let mut dc: isize = if !dc_int.is_finite() {
-            if dc_int > 0.0 {
-                len - s
-            } else {
-                0
-            }
+            if dc_int > 0.0 { len - s } else { 0 }
         } else if dc_int <= 0.0 {
             0
         } else {

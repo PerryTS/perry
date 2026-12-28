@@ -18,30 +18,60 @@
 //! unchanged node takes it.
 //!
 //! Both hold only of values whose verdict is fixed when their token is
-//! made (`Model::guard_plain`). A marker admits a test only while no value
-//! is beside it and leaves a wake per guard (DECISIONS 74, 75); a
+//! made (Model::guard_plain). A
 //! native-born value, a Proxy and a builtin prototype taken as a value are
-//! applied per guard before the test (`Model::apply_tokens`). A delta or a
-//! set that holds one is applied to every guard, as without the rule.
+//! applied per guard before the test (`Model::apply_tokens`). A set that
+//! holds one is replayed for every guard, as without the rule.
+//!
+//! Rule GUARD-SPLIT: a delta that holds such values beside plain ones is
+//! split (`Model::guard_split`). A guard asks of its values only whether
+//! one admits the test, and a plain token's answer reads that token alone:
+//! not what is beside it, nor what the pop did before. So the plain part
+//! has one verdict per test, and the one token that admitted stands for
+//! all of it. Each guard is applied, in its place in the list, to the
+//! values that are not plain and to that witness: they admit the test
+//! exactly when the whole delta does, and each guard runs
+//! on each native-born value, Proxy or builtin prototype as before.
+//! The pop costs guards + tokens, not their product.
 //!
 //! Cost only: every set, edge, reach mask and wake is the same with and
 //! without the rule (`tests::guard_once`).
 use super::*;
 use crate::delta::Delta;
-use crate::model::guard::{Admit, GuardOnceSabotage};
 use crate::model::GuardSeen;
+use crate::model::guard::{Admit, GuardOnceSabotage};
 
 /// How a pop treats the entries of its node.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum GuardPass {
     /// The node holds no member guard: every entry, in list order.
     Each,
-    /// The delta holds a value no verdict can be shared on: every entry.
+    /// BLAST (no verdict is shared): every entry, on the whole delta.
     Whole,
+    /// The delta holds a value no verdict can be shared on: every entry,
+    /// the member guards on those values and one witness of the others.
+    Split,
     /// Nothing a guard reads arrived: the entries that are no member guard.
     Idle,
     /// Those, and the open guards of each test the delta admits.
     Once,
+}
+
+/// A delta parted for the member guards of its node (rule GUARD-SPLIT).
+pub(super) struct GuardSplit {
+    /// The tokens whose verdict is fixed (`Model::guard_plain_tok`).
+    plain: Vec<Tok>,
+    /// The others, in the delta's order.
+    special: Vec<Tok>,
+    /// Per test reached: what its guards are applied to.
+    tests: Vec<(u8, Vec<Tok>)>,
+}
+
+impl GuardSplit {
+    /// What the guards of `tests[at]` are applied to.
+    pub(super) fn values(&self, at: usize) -> &[Tok] {
+        &self.tests[at].1
+    }
 }
 
 /// The open guards of one test during a pop.
@@ -76,13 +106,8 @@ impl Model {
 
     /// Token `t` admits `test` (`ctor`: `guard_ctor` of the test).
     pub(crate) fn guard_admits(&self, test: u8, ctor: Option<Tok>, t: Tok) -> bool {
-        // A marker beside its values is no value (DECISIONS 74): the test
-        // waits for them, and fires if the marker leaves (75). A marker
-        // with none beside it holds anything.
         t == TOP
-            || if self.is_marker(t) {
-                !self.beside_values(t)
-            } else if let Some(c) = ctor {
+            || if let Some(c) = ctor {
                 t != c
             } else if test == guard::NOT_CALLABLE {
                 !crate::builtins::surely_callable(self, t)
@@ -121,21 +146,63 @@ impl Model {
     }
 
     /// Every token of `toks` reaches a guard's test as itself, with a
-    /// verdict fixed when the token was made: none is a marker, a
+    /// verdict fixed at creation. This excludes every
     /// native-born value, a Proxy or a builtin prototype taken as a value
     /// (`Model::apply_tokens`, `native_proto_alias`). Under BLAST ⊤ is
     /// applied apart, for its ledger: nothing is shared then.
     pub(crate) fn guard_plain(&self, toks: Tokens<'_>) -> bool {
-        let markers = self.guard_once_sabotage != GuardOnceSabotage::Marker;
-        !crate::hold_ledger::blast()
-            && toks.iter().all(|&t| {
-                !(self.is_native_value(t)
-                    || markers && (self.is_marker(t) || self.beside_markers.contains(&t))
-                    || matches!(
-                        self.toks[t as usize],
-                        TokKind::Proxy(_) | TokKind::NativeProto(..)
-                    ))
-            })
+        !crate::hold_ledger::blast() && toks.iter().all(|&t| self.guard_plain_tok(t))
+    }
+
+    /// `guard_plain` of one token.
+    fn guard_plain_tok(&self, t: Tok) -> bool {
+        !(self.is_native_value(t)
+            || matches!(
+                self.toks[t as usize],
+                TokKind::Proxy(_) | TokKind::NativeProto(..)
+            ))
+    }
+
+    /// The parts of `delta` for a `GuardPass::Split` pop.
+    pub(super) fn guard_split(&self, delta: &Delta) -> GuardSplit {
+        let (mut plain, mut special): (Vec<Tok>, Vec<Tok>) =
+            (delta.iter().copied()).partition(|&t| self.guard_plain_tok(t));
+        match self.guard_once_sabotage {
+            GuardOnceSabotage::SplitDrop => special.clear(),
+            GuardOnceSabotage::SplitPlain => plain.append(&mut special),
+            _ => {}
+        }
+        GuardSplit {
+            plain,
+            special,
+            tests: Vec::new(),
+        }
+    }
+
+    /// The index in `split.tests` of `test`: what a guard of it is applied
+    /// to in place of the delta. The first guard of a test decides it on
+    /// the plain tokens; the visit is work.
+    pub(super) fn guard_split_test(&mut self, split: &mut GuardSplit, test: u8) -> usize {
+        if let Some(at) = split.tests.iter().position(|&(t, _)| t == test) {
+            return at;
+        }
+        let mut values = split.special.clone();
+        if !split.plain.is_empty() {
+            self.guard_work(split.plain.len() as u64 + 1);
+            if let Some(Admit::Tok(t)) = self.guard_admit(test, Tokens::Slice(&split.plain), 0) {
+                values.push(t);
+            }
+        }
+        split.tests.push((test, values));
+        split.tests.len() - 1
+    }
+
+    /// Work a pop does to decide its guards.
+    pub(super) fn guard_work(&mut self, work: u64) {
+        self.charge_work(work);
+        if let Some(p) = self.prof.as_mut() {
+            p.step[0] += work;
+        }
     }
 
     /// The edge a guard makes now is every run's and delivered: made
@@ -151,7 +218,8 @@ impl Model {
 
     /// The pass of a pop of `n` with `delta` over its `entries` entries,
     /// and the entries it charges the delta for: one per entry it applies
-    /// to the whole delta, one for the scan of the delta (`guard_plain`).
+    /// to the whole delta, one for the scan of the delta (`guard_plain`);
+    /// a split pop charges a member guard's values where it applies it.
     /// `idle`: the pop carries nothing a guard reads.
     pub(super) fn guard_pass(
         &self,
@@ -168,8 +236,10 @@ impl Model {
             (GuardPass::Idle, rest)
         } else if self.guard_plain(Tokens::Pending(delta)) {
             (GuardPass::Once, rest + 1)
-        } else {
+        } else if crate::hold_ledger::blast() {
             (GuardPass::Whole, entries as u64 + 1)
+        } else {
+            (GuardPass::Split, rest + 1)
         }
     }
 

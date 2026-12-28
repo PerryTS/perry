@@ -9,8 +9,11 @@
 //! with its state under the same names. A [`Tick`] is one of its `nextTick`s.
 
 use super::*;
-use perry_runtime::closure::{call_value, JsThis};
+use perry_runtime::closure::{JsThis, call_value};
 use perry_runtime::gc::RuntimeHandleScope;
+use perry_runtime::object::handle_expando::{
+    CLOSE_ERROR_KEY, handle_expando_get, handle_expando_set,
+};
 use perry_runtime::promise::microtasks::run_poll_callback_checkpoint;
 use std::collections::VecDeque;
 
@@ -56,6 +59,8 @@ pub(super) struct Flow {
     end_emitted: bool,
     destroyed: bool,
     ended: bool,
+    /// `allowHalfOpen`.
+    half_open: bool,
     /// Everything written was sent, `end()` included.
     finished: bool,
     last_write: u64,
@@ -64,6 +69,12 @@ pub(super) struct Flow {
     writes: VecDeque<Write>,
     /// The argument of `destroy(error)`.
     error: Option<f64>,
+    /// `'error'` was emitted with it.
+    error_emitted: bool,
+    did_read: bool,
+    received: u64,
+    accepted: u64,
+    pipes: Vec<pipe::Pipe>,
 }
 
 struct Write {
@@ -85,6 +96,12 @@ const DESTROYED: Refusal = (
     "ERR_STREAM_DESTROYED",
     "Cannot call write after a stream was destroyed",
 );
+const DESTROYED_END: Refusal = (
+    "ERR_STREAM_DESTROYED",
+    "Cannot call end after a stream was destroyed",
+);
+/// Node's `writeAfterFIN`.
+const ENDED_BY_PEER: Refusal = ("EPIPE", "This socket has been ended by the other party");
 
 /// What the runtime's `for await` finds in `_perryIteratorState`: the socket can
 /// still deliver, or it ended, was destroyed before its end, or failed.
@@ -94,6 +111,13 @@ pub(super) const CUT: f64 = 2.0;
 const FAILED: f64 = 3.0;
 
 impl Flow {
+    pub(super) fn new(half_open: bool) -> Self {
+        Self {
+            half_open,
+            ..Self::default()
+        }
+    }
+
     fn iterator_state(&mut self) -> f64 {
         match self {
             Flow { error: Some(_), .. } => FAILED,
@@ -131,11 +155,13 @@ impl Flow {
             }
         }
         self.held_len -= size;
+        self.did_read = true;
         bytes
     }
 
     fn push(&mut self, id: u64, len: usize, callback: i64) {
         self.queued += len;
+        self.accepted += len as u64;
         self.writes.push_back(Write {
             id,
             len,
@@ -144,13 +170,34 @@ impl Flow {
         });
     }
 
+    /// `readable`: until `'end'` was emitted.
+    fn reads(&self) -> bool {
+        !self.end_emitted && !self.destroyed
+    }
+
     fn refuses_bytes(&self) -> Option<Refusal> {
         match self {
             Flow {
                 destroyed: true, ..
             } => Some(DESTROYED),
-            Flow { ended: true, .. } => Some(AFTER_END),
+            Flow { ended: true, .. } => Some(self.after_end()),
             _ => None,
+        }
+    }
+
+    /// Of a `write()` after `end()`.
+    fn after_end(&self) -> Refusal {
+        match self.end_emitted && !self.half_open {
+            true => ENDED_BY_PEER,
+            false => AFTER_END,
+        }
+    }
+
+    /// Of an `end()` without a chunk.
+    fn refuses_end(&self) -> Option<Refusal> {
+        match self {
+            Flow { finished: true, .. } => Some(FINISHED),
+            _ => self.destroyed.then_some(DESTROYED_END),
         }
     }
 
@@ -169,14 +216,17 @@ impl Flow {
         for write in self.writes.iter_mut().filter(|w| w.callback != 0) {
             visitor.visit_i64_slot(&mut write.callback);
         }
-        if let Some(error) = &mut self.error {
-            visitor.visit_nanbox_f64_slot(error);
+        let piped = self.pipes.iter_mut().flat_map(pipe::Pipe::values);
+        for value in self.error.iter_mut().chain(piped) {
+            visitor.visit_nanbox_f64_slot(value);
         }
     }
 
     pub(super) fn release(&mut self, freed: &perry_runtime::arena::thread_exit::FreedRanges) {
         self.writes.retain(|w| !freed.holds_i64(w.callback));
         self.error.take_if(|error| freed.holds_value(*error));
+        self.pipes
+            .retain_mut(|pipe| !pipe.values().any(|value| freed.holds_value(*value)));
     }
 }
 
@@ -187,6 +237,55 @@ fn with_flow<R>(handle: i64, f: impl FnOnce(&mut Flow) -> R) -> Option<R> {
         .get_mut(&handle)
         .filter(|socket| socket.live_transport)
         .map(|socket| f(&mut socket.flow))
+}
+
+/// Read the state of a socket, which one that closed still has.
+fn view<R>(handle: i64, f: impl FnOnce(&Flow) -> R) -> Option<R> {
+    let sockets = sockets().lock().unwrap();
+    if let Some(socket) = sockets.get(&handle) {
+        return socket.live_transport.then(|| f(&socket.flow));
+    }
+    drop(sockets);
+    let last = |closed: &TlsHandle| closed.last.get().map(f);
+    crate::common::handle::with_handle(handle, last).flatten()
+}
+
+/// Keep what a closed socket tells. Its error goes to the properties of the
+/// handle, which the collector traces while the program holds the socket.
+pub(super) fn keep(handle: i64, socket: &TlsSocketState) {
+    let flow = &socket.flow;
+    let last = Flow {
+        flowing: flow.flowing,
+        end_emitted: flow.end_emitted,
+        destroyed: true,
+        ended: flow.ended,
+        half_open: flow.half_open,
+        finished: flow.finished,
+        did_read: flow.did_read,
+        received: flow.received,
+        accepted: flow.accepted,
+        ..Flow::default()
+    };
+    if socket.live_transport {
+        crate::common::handle::with_handle(handle, |closed: &TlsHandle| closed.last.set(last));
+        if let Some(error) = flow.error {
+            handle_expando_set(handle, CLOSE_ERROR_KEY, error);
+        }
+    }
+}
+
+pub(super) fn with_pipes<R>(handle: i64, f: impl FnOnce(&mut Vec<pipe::Pipe>) -> R) -> Option<R> {
+    with_flow(handle, |flow| f(&mut flow.pipes))
+}
+
+/// Keep a new pipe, unless the socket has nothing more to give it.
+pub(super) fn add_pipe(handle: i64, pipe: impl FnOnce() -> pipe::Pipe) -> bool {
+    with_flow(handle, |flow| {
+        if !flow.end_emitted {
+            flow.pipes.push(pipe());
+        }
+        flow.end_emitted
+    }) != Some(false)
 }
 
 pub(super) fn null() -> f64 {
@@ -304,7 +403,7 @@ pub(super) fn resume(handle: i64) {
     with_flow(handle, |flow| flow.resume(handle));
 }
 
-fn pause(handle: i64) {
+pub(super) fn pause(handle: i64) {
     with_flow(handle, |flow| {
         if !flow.destroyed {
             flow.flowing = Some(false);
@@ -324,7 +423,9 @@ pub(super) unsafe fn on_data(handle: i64, bytes: Vec<u8>) {
             after_eof = true;
             return None;
         }
+        flow.received += bytes.len() as u64;
         if flow.flowing == Some(true) && flow.held.is_empty() {
+            flow.did_read = true;
             return Some(bytes);
         }
         flow.held_len += bytes.len();
@@ -528,17 +629,15 @@ unsafe fn unshift(handle: i64, chunk: f64, encoding: f64) -> f64 {
 
 // ── Writing ─────────────────────────────────────────────────────────────────
 
+/// Throws for a chunk that is no string and no view, `undefined` and `null` too.
 fn chunk_bytes(chunk: f64, encoding: f64) -> Vec<u8> {
-    if js_is_undefined_or_null(chunk) || is_closure_value(chunk) {
-        return Vec::new();
-    }
-    perry_runtime::validators::refuse_key_chunk(chunk);
     // SAFETY: both are live values, which the conversion roots.
     unsafe { perry_ext_net::jsvalue_to_encoded_socket_bytes(chunk, encoding) }.unwrap_or_default()
 }
 
-/// `(chunk, encoding, callback)`, each of the last two optional.
-fn write_args(args: &[f64]) -> (Vec<u8>, i64) {
+/// `(chunk, encoding, callback)`, each of the last two optional; with `end` the
+/// chunk too.
+fn write_args(args: &[f64], end: bool) -> (Vec<u8>, i64) {
     let scope = RuntimeHandleScope::new();
     let arg = |i: usize| args.get(i).copied().unwrap_or_else(undefined);
     let callback = args.iter().copied().find(|arg| is_closure_value(*arg));
@@ -548,13 +647,17 @@ fn write_args(args: &[f64]) -> (Vec<u8>, i64) {
     } else {
         arg(1)
     };
-    let bytes = chunk_bytes(arg(0), encoding);
+    let bytes = if end && (js_is_undefined_or_null(arg(0)) || is_closure_value(arg(0))) {
+        Vec::new()
+    } else {
+        chunk_bytes(arg(0), encoding)
+    };
     let callback = callback.and_then(|callback| pointer_addr(callback.get_nanbox_f64()));
     (bytes, callback.unwrap_or(0) as i64)
 }
 
 fn write(handle: i64, args: &[f64]) -> f64 {
-    let (bytes, callback) = write_args(args);
+    let (bytes, callback) = write_args(args, false);
     let accepted = with_flow(handle, |flow| {
         if let Some(refusal) = flow.refuses_bytes() {
             flow.refuse(handle, callback, refusal);
@@ -566,6 +669,7 @@ fn write(handle: i64, args: &[f64]) -> f64 {
         Some((flow.last_write, flow.queued < HIGH_WATER_MARK))
     });
     let Some((id, below)) = accepted.flatten() else {
+        fail_after_end(handle);
         return boolean(false);
     };
     turnloop_server::write(handle, bytes, id);
@@ -573,12 +677,12 @@ fn write(handle: i64, args: &[f64]) -> f64 {
 }
 
 fn end(handle: i64, args: &[f64]) -> f64 {
-    let (bytes, callback) = write_args(args);
+    let (bytes, callback) = write_args(args, true);
     let first = with_flow(handle, |flow| {
         let refusal = match flow.refuses_bytes() {
+            Some(ENDED_BY_PEER) if !bytes.is_empty() => Some(AFTER_END),
             Some(refusal) if !bytes.is_empty() => Some(refusal),
-            _ if flow.finished => Some(FINISHED),
-            _ => flow.destroyed.then_some(DESTROYED),
+            _ => flow.refuses_end(),
         };
         match refusal {
             Some(refusal) => flow.refuse(handle, callback, refusal),
@@ -589,7 +693,23 @@ fn end(handle: i64, args: &[f64]) -> f64 {
     if first == Some(true) {
         turnloop_server::end(handle, Some(bytes).filter(|bytes| !bytes.is_empty()));
     }
+    fail_after_end(handle);
     nanbox_handle(handle)
+}
+
+/// A write after `end()` destroys the socket at once; its callback, which gets
+/// the same error, runs later.
+fn fail_after_end(handle: i64) {
+    let late = with_flow(handle, |flow| {
+        let mut refused = flow.writes.iter().filter_map(|w| w.refused);
+        let late = refused.find(|refusal| [AFTER_END, ENDED_BY_PEER].contains(refusal));
+        late.filter(|_| !flow.destroyed)
+    });
+    if let Some((code, message)) = late.flatten() {
+        destroy(handle, unsafe {
+            build_error_object_with_code(message, Some(code))
+        });
+    }
 }
 
 fn destroy(handle: i64, error: f64) -> f64 {
@@ -626,7 +746,45 @@ pub(super) unsafe fn on_wrote(handle: i64, id: u64) {
             notify(handle, &"drain".into(), &[]);
             run_poll_callback_checkpoint();
         }
-        call(handle, callback.get_nanbox_f64(), &[]);
+        call(handle, callback.get_nanbox_f64(), &[null()]);
+    }
+}
+
+/// Whether `handle` is a closed connection of a server.
+pub(super) fn was_accepted(handle: i64) -> bool {
+    is_closed_tls_handle(handle) && view(handle, |_| ()).is_some()
+}
+
+/// `write()` and `end()` of a closed socket: the callback gets the error in the
+/// next tick.
+pub(super) fn after_close(handle: i64, method: &str, args: &[f64]) -> f64 {
+    let (bytes, callback) = write_args(args, method == "end");
+    let ends = method == "end";
+    let scope = RuntimeHandleScope::new();
+    let callback = scope.root_nanbox_f64(boxed(callback));
+    let refusal = view(handle, |last| match last {
+        _ if ends && bytes.is_empty() => last.refuses_end().unwrap_or(DESTROYED_END),
+        Flow {
+            ended: false,
+            finished: false,
+            ..
+        } => DESTROYED,
+        _ if ends => AFTER_END,
+        _ => last.after_end(),
+    });
+    if is_closure_value(callback.get_nanbox_f64()) {
+        let (code, message) = refusal.unwrap_or(DESTROYED);
+        // SAFETY: both texts are live, and the tick queue roots what it is given.
+        unsafe {
+            let error = [build_error_object_with_code(message, Some(code))];
+            let callback = pointer_addr(callback.get_nanbox_f64()).unwrap_or(0) as i64;
+            perry_runtime::builtins::js_queue_next_tick_args(callback, error.as_ptr(), 1);
+        }
+    }
+    if ends {
+        nanbox_handle(handle)
+    } else {
+        boolean(false)
     }
 }
 
@@ -638,20 +796,45 @@ pub(super) unsafe fn on_finish(handle: i64) {
     notify(handle, &"finish".into(), &[]);
 }
 
-/// What came too late fails, and a `write()` after `end()` fails the socket.
+/// What came too late fails.
 pub(super) unsafe fn on_late_write(handle: i64) {
-    if let Some(error) = fail_writes(handle, |write| write.refused.is_some()) {
-        destroy(handle, error);
+    fail_writes(handle, |write| write.refused.is_some());
+}
+
+/// The transport failed: that destroys the socket with this error, unless the
+/// program destroyed it first.
+pub(super) unsafe fn on_error(handle: i64, failure: &SocketFailure) {
+    let scope = RuntimeHandleScope::new();
+    let error = scope.root_nanbox_f64(match failure {
+        SocketFailure::Net(syscall, code) => perry_ext_net::socket_error_value(syscall, code, None),
+        SocketFailure::Tls(message, code) => build_error_object_with_code(message, *code),
+    });
+    let first = with_flow(handle, |flow| {
+        if std::mem::replace(&mut flow.destroyed, true) {
+            return false;
+        }
+        flow.error = Some(error.get_nanbox_f64());
+        flow.error_emitted = true;
+        true
+    });
+    if first == Some(true) {
+        notify(handle, &"error".into(), &[error.get_nanbox_f64()]);
     }
 }
 
 /// Before `'close'`: the writes that were not sent, and `destroy()`'s error.
-pub(super) unsafe fn on_close(handle: i64) {
+/// The argument of `'close'`: whether the socket failed.
+pub(super) unsafe fn on_close(handle: i64) -> f64 {
     with_flow(handle, |flow| flow.destroyed = true);
     fail_writes(handle, |_| true);
-    if let Some(error) = with_flow(handle, |flow| flow.error.take()).flatten() {
+    let error = with_flow(handle, |flow| {
+        let told = std::mem::replace(&mut flow.error_emitted, true);
+        flow.error.filter(|_| !told)
+    });
+    if let Some(error) = error.flatten() {
         notify(handle, &"error".into(), &[error]);
     }
+    boolean(with_flow(handle, |flow| flow.error.is_some()) == Some(true))
 }
 
 /// Whether a listener of `'close'` wrote, whose callback is still to run.
@@ -659,29 +842,41 @@ pub(super) fn owes_callbacks(handle: i64) -> bool {
     with_flow(handle, |flow| !flow.writes.is_empty()) == Some(true)
 }
 
-/// Call the callbacks of these writes with their error. Returns the one of a
-/// `write()` after `end()`.
-unsafe fn fail_writes(handle: i64, which: impl Fn(&Write) -> bool) -> Option<f64> {
+/// Call the callbacks of these writes with their error, which for a `write()`
+/// after `end()` is the socket's.
+unsafe fn fail_writes(handle: i64, which: impl Fn(&Write) -> bool) {
     let scope = RuntimeHandleScope::new();
     let failed = with_flow(handle, |flow| {
         let (failed, kept) = flow.writes.drain(..).partition::<Vec<_>, _>(&which);
         flow.writes = kept.into();
         failed
             .iter()
-            .map(|w| (scope.root_nanbox_f64(boxed(w.callback)), w.len, w.refused))
+            .map(|w| {
+                let unsent = if w.id == END {
+                    DESTROYED_END
+                } else {
+                    DESTROYED
+                };
+                let callback = scope.root_nanbox_f64(boxed(w.callback));
+                // What was not sent fails with the error of the socket.
+                let own = w
+                    .refused
+                    .is_none_or(|refusal| [AFTER_END, ENDED_BY_PEER].contains(&refusal));
+                (callback, w.len, own, w.refused.unwrap_or(unsent))
+            })
             .collect::<Vec<_>>()
-    })?;
-    let mut after_end = None;
-    for (callback, len, refused) in failed {
-        with_flow(handle, |flow| flow.queued -= len);
-        let (code, message) = refused.unwrap_or(DESTROYED);
-        let error = scope.root_nanbox_f64(build_error_object_with_code(message, Some(code)));
-        if refused == Some(AFTER_END) {
-            after_end = Some(error);
-        }
+    });
+    for (callback, len, own, (code, message)) in failed.unwrap_or_default() {
+        let own = with_flow(handle, |flow| {
+            flow.queued -= len;
+            flow.error.filter(|_| own)
+        });
+        let error = own
+            .flatten()
+            .unwrap_or_else(|| build_error_object_with_code(message, Some(code)));
+        let error = scope.root_nanbox_f64(error);
         call(handle, callback.get_nanbox_f64(), &[error.get_nanbox_f64()]);
     }
-    after_end.map(|error| error.get_nanbox_f64())
 }
 
 fn boxed(callback: i64) -> f64 {
@@ -713,6 +908,8 @@ pub(super) fn method_name(method: &str) -> Option<&'static [u8]> {
         "isPaused" => Some(b"isPaused"),
         "read" => Some(b"read"),
         "unshift" => Some(b"unshift"),
+        "pipe" => Some(b"pipe"),
+        "unpipe" => Some(b"unpipe"),
         _ => None,
     }
 }
@@ -726,13 +923,30 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> f64 {
             .unwrap_or_else(undefined),
         "write" => write(handle, args),
         "end" => end(handle, args),
-        "destroy" => destroy(handle, first),
+        "destroy" => {
+            let scope = RuntimeHandleScope::new();
+            let callback = args.get(1).copied().unwrap_or_else(undefined);
+            let [callback, error] = [callback, first].map(|value| scope.root_nanbox_f64(value));
+            let over = with_flow(handle, |flow| flow.destroyed) == Some(true);
+            destroy(handle, first);
+            let [callback, error] = [callback, error].map(|value| value.get_nanbox_f64());
+            perry_ffi::call_destroy_callback(callback, over, error);
+            nanbox_handle(handle)
+        }
         "read" => read(handle, first),
         "unshift" => unshift(
             handle,
             first,
             args.get(1).copied().unwrap_or_else(undefined),
         ),
+        "pipe" => {
+            let options = args.get(1).copied().unwrap_or_else(undefined);
+            pipe::pipe(handle, first, options)
+        }
+        "unpipe" => {
+            pipe::unpipe(handle, first);
+            nanbox_handle(handle)
+        }
         "isPaused" => {
             let paused = |f: &mut Flow| f.paused == Some(true) || f.flowing == Some(false);
             boolean(with_flow(handle, paused) == Some(true))
@@ -749,7 +963,25 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> f64 {
 }
 
 pub(super) fn property(handle: i64, name: &str) -> Option<f64> {
-    with_flow(handle, |flow| match name {
+    if name == "readyState" {
+        let sides = view(handle, |flow| {
+            (flow.reads(), flow.refuses_bytes().is_none())
+        })?;
+        // Its string is allocated without the lock, which a collection takes.
+        return Some(nanbox_str(match sides {
+            (true, true) => "open",
+            (true, false) => "readOnly",
+            (false, true) => "writeOnly",
+            (false, false) => "closed",
+        }));
+    }
+    if name == "errored" {
+        // Read without the lock, for the same reason.
+        let error = view(handle, |flow| flow.error)?;
+        let error = error.or_else(|| handle_expando_get(handle, CLOSE_ERROR_KEY));
+        return Some(error.unwrap_or_else(null));
+    }
+    view(handle, |flow| match name {
         "readableFlowing" => Some(match flow.flowing {
             Some(flowing) => boolean(flowing),
             None => null(),
@@ -758,7 +990,19 @@ pub(super) fn property(handle: i64, name: &str) -> Option<f64> {
         "readableLength" => Some(flow.held_len as f64),
         "writableLength" => Some(flow.queued as f64),
         "writableNeedDrain" => Some(boolean(flow.need_drain && !flow.ended && !flow.destroyed)),
-        "destroyed" => Some(boolean(flow.destroyed)),
+        "destroyed" | "closed" | "pending" => Some(boolean(flow.destroyed)),
+        "readable" => Some(boolean(flow.reads())),
+        "writable" => Some(boolean(flow.refuses_bytes().is_none())),
+        "writableEnded" => Some(boolean(flow.ended)),
+        "writableFinished" => Some(boolean(flow.finished)),
+        "readableAborted" => Some(boolean(flow.destroyed && !flow.end_emitted)),
+        "readableDidRead" => Some(boolean(flow.did_read)),
+        "readableObjectMode" | "writableObjectMode" | "connecting" => Some(boolean(false)),
+        "readableHighWaterMark" | "writableHighWaterMark" => Some(HIGH_WATER_MARK as f64),
+        "writableCorked" => Some(0.0),
+        "readableEncoding" => Some(null()),
+        "bytesRead" => Some(flow.received as f64),
+        "bytesWritten" => Some(flow.accepted as f64),
         _ => None,
     })
     .flatten()

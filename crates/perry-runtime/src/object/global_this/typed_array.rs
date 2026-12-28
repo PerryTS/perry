@@ -935,6 +935,7 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     };
     crate::object::TYPED_ARRAY_INTRINSIC_PTR.store(ctor as i64, Ordering::Release);
     crate::object::TYPED_ARRAY_INTRINSIC_PROTO_PTR.store(proto as i64, Ordering::Release);
+    crate::object::typed_array_chain::cells::note_shared_prototype(proto as usize);
     // Built after the realm's `Array` (phase B of a two-phase realm, or a
     // reader that asks for the intrinsic on its own between the phases): its
     // `toString` is `Array.prototype.toString` from this moment, as the
@@ -995,8 +996,8 @@ pub(crate) fn typed_array_uint8_intrinsic_prototype_value() -> f64 {
 
 /// Shared typed native accessors keep exact declared receiver/body signatures.
 #[cfg(feature = "native-host-objects")]
-pub(crate) fn native_binary_accessors(
-) -> [(u32, &'static str, &'static crate::closure::JsFunctionInfo); 9] {
+pub(crate) fn native_binary_accessors()
+-> [(u32, &'static str, &'static crate::closure::JsFunctionInfo); 9] {
     const FLAGS: u32 =
         crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_STRICT;
     [

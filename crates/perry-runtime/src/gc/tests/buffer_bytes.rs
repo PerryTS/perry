@@ -45,9 +45,11 @@ fn pinned_native_call_survives_a_moving_collection() {
     clear_marks();
     clear_mark_seeds();
     unsafe {
-        assert!(std::slice::from_raw_parts(pin.as_ptr(), pin.len())
-            .iter()
-            .all(|b| *b == 37));
+        assert!(
+            std::slice::from_raw_parts(pin.as_ptr(), pin.len())
+                .iter()
+                .all(|b| *b == 37)
+        );
     }
     assert_eq!(bytes::pin(value).unwrap().as_ptr(), pin.as_ptr());
 }

@@ -117,44 +117,6 @@ pub(crate) const fn full(name: &'static str, category: Category) -> Feature {
 /// just like the old `&[Feature]` API.
 pub static FEATURES: LazyLock<Vec<Feature>> = LazyLock::new(|| features::ALL.concat());
 
-/// Returns features filtered by category, sorted by name.
-pub fn features_by_category(cat: Category) -> Vec<&'static Feature> {
-    // FEATURES is a `static`, so each element's reference is `'static`.
-    let mut v: Vec<&'static Feature> = FEATURES.iter().filter(|f| f.category == cat).collect();
-    v.sort_by_key(|f| f.name);
-    v
-}
-
-/// All categories in display order.
-pub const CATEGORY_ORDER: &[Category] = &[
-    AppLifecycle,
-    Timer,
-    WidgetCreation,
-    ChildManagement,
-    StateSystem,
-    StateBind,
-    TextStyling,
-    ButtonOps,
-    TextFieldOps,
-    ScrollView,
-    Styling,
-    Canvas,
-    Menu,
-    Clipboard,
-    Dialog,
-    KeyboardShortcut,
-    Events,
-    Animation,
-    Layout,
-    ForEach,
-    Navigation,
-    Picker,
-    Image,
-    ProgressView,
-    Advanced,
-    SystemApi,
-];
-
 impl std::fmt::Display for Category {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {

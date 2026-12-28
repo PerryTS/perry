@@ -3,14 +3,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use perry_hir::Function;
 
 use crate::expr::FnCtx;
 use crate::module::LlModule;
 use crate::stmt;
 use crate::strings::StringPool;
-use crate::types::{LlvmType, DOUBLE, I1, I32, I64, PTR};
+use crate::types::{DOUBLE, I1, I32, I64, LlvmType, PTR};
 
 use super::helpers::{node_stream_parent_kind, scoped_static_method_name};
 use super::method_trampolines::{
@@ -25,11 +25,11 @@ mod typed;
 #[path = "method_static.rs"]
 mod static_method;
 use super::typed_abi::{
-    generic_method_body_name, lower_typed_f64_body, lower_typed_f64_receiver_body,
-    lower_typed_i1_body, lower_typed_i32_body, lower_typed_string_body, typed_f64_method_name,
-    typed_f64_receiver_method_name, typed_i1_method_name, typed_i32_method_name,
-    typed_param_reps_for_params, typed_string_method_name, TypedFunctionTrampolineKind,
-    TypedReceiverMethodInfo,
+    TypedFunctionTrampolineKind, TypedReceiverMethodInfo, generic_method_body_name,
+    lower_typed_f64_body, lower_typed_f64_receiver_body, lower_typed_i1_body, lower_typed_i32_body,
+    lower_typed_string_body, typed_f64_method_name, typed_f64_receiver_method_name,
+    typed_i1_method_name, typed_i32_method_name, typed_param_reps_for_params,
+    typed_string_method_name,
 };
 pub(super) use static_method::compile_static_method;
 pub(super) use typed::{
@@ -142,7 +142,7 @@ pub(super) fn compile_method(
     module_globals: &HashMap<u32, String>,
     module_global_types: &HashMap<u32, perry_hir::types::Type>,
     import_function_prefixes: &HashMap<String, String>,
-    enums: &HashMap<(String, String), perry_hir::EnumValue>,
+    enums: &crate::EnumTable,
     static_field_globals: &HashMap<(String, String), String>,
     class_ids: &HashMap<String, u32>,
     func_signatures: &HashMap<u32, (usize, bool, bool)>,
@@ -435,6 +435,7 @@ pub(super) fn compile_method(
     let _ = lf.create_block("entry");
     let _verify_body = crate::verify_facts::body_scope(&lf.name);
     crate::verify_facts::raw_body_entry(lf, method.id);
+    let _cold = crate::verify_facts::cold_body(method.id);
 
     let current_closure_slot = if generator_owner {
         lf.reserve_shadow_slot().map(|idx| {
@@ -731,7 +732,7 @@ pub(super) fn compile_method(
         for_in: Default::default(),
         numeric_order_functions: cross_module.numeric_order_functions,
         numeric_order_closures: cross_module.numeric_order_closures,
-        numeric_order_ready: Default::default(),
+        initialized_lets: Default::default(),
         program_has_worker: cross_module.program_has_worker,
         program_has_tla: cross_module.program_has_tla,
         program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
@@ -820,6 +821,7 @@ pub(super) fn compile_method(
         closure_captures: HashMap::new(),
         current_closure_ptr: generator_owner.then(|| "%generator_owner".into()),
         current_closure_slot,
+        step_cells: None,
         enums,
         is_async_fn: method.is_async,
         is_strict_fn: true,
@@ -1077,6 +1079,7 @@ pub(super) fn compile_method(
             })
             .unwrap_or_default(),
         typed_i32_methods: &cross_module.typed_i32_methods,
+        typed_f64_receiver_methods: &cross_module.typed_f64_receiver_methods,
         typed_i1_methods: &cross_module.typed_i1_methods,
         typed_string_methods: &cross_module.typed_string_methods,
         typed_i1_method_param_reps: &cross_module.typed_i1_method_param_reps,
@@ -1860,6 +1863,9 @@ pub(super) fn compile_method(
     crate::expr::numeric_order::parameters_ready(&mut ctx, &method.params);
     let stack_guard_site = crate::expr::stack_guard::emit_stack_guard(&mut ctx);
     crate::expr::agent_ptr::begin_activation(&mut ctx);
+    if !is_constructor_method {
+        super::direct_body::enter(&mut ctx, class, method);
+    }
     super::facts_number_locals::emit_param_witnesses(
         &mut ctx,
         &facts_number_params,
@@ -2099,7 +2105,7 @@ mod tests {
             LoweredFnArtifacts {
                 ic_globals: vec!["perry_ic_9890".to_string()],
                 typed_parse_rodata: vec![
-                    "@issue_9890_rodata = private constant i64 9890".to_string()
+                    "@issue_9890_rodata = private constant i64 9890".to_string(),
                 ],
                 ic_end: 11,
                 pending_helpers: vec![],

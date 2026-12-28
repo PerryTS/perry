@@ -3,7 +3,7 @@
 //! string lowering so a later routing refactor cannot silently seed the
 //! generic body or discard the proof-bearing clone.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::{ObjectType, PropertyInfo, Type};
 use perry_hir::{BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, TypeAlias, UpdateOp};
 use std::collections::HashMap;
@@ -47,6 +47,7 @@ fn guarded_string_literal_parameter_length_is_numeric_only_in_the_guarded_body()
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Number,
@@ -132,6 +133,7 @@ fn public_guard_routes_to_proof_clone_and_conservative_fallback() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::String,
@@ -189,7 +191,7 @@ fn public_guard_routes_to_proof_clone_and_conservative_fallback() {
         unloadable_image: false,
         ..Default::default()
     };
-    std::sync::Arc::make_mut(&mut opts.type_aliases).insert("Payload".to_string(), payload);
+    opts.type_aliases = std::sync::Arc::new([("Payload".to_string(), payload)].into());
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
         .expect("LLVM IR is UTF-8");
 
@@ -235,6 +237,7 @@ fn mixed_ta_clone_guards_numeric_array_shape_at_the_direct_call() {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let table = Param {
@@ -245,6 +248,7 @@ fn mixed_ta_clone_guards_numeric_array_shape_at_the_direct_call() {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let loaded = Expr::IndexGet {
@@ -415,6 +419,7 @@ fn numeric_by_construction_local_drops_specialized_clone_root() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Void,
@@ -517,6 +522,7 @@ fn guarded_typed_array_clone_keeps_prefix_update_indices_native() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Number,
@@ -688,6 +694,7 @@ fn nonsuspending_async_function_needs_no_direct_call_site_for_its_guarded_clone(
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
             Param {
@@ -698,6 +705,7 @@ fn nonsuspending_async_function_needs_no_direct_call_site_for_its_guarded_clone(
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
         ],
@@ -757,6 +765,7 @@ fn nonsuspending_async_function_needs_no_direct_call_site_for_its_guarded_clone(
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::String,
@@ -800,6 +809,7 @@ fn nonsuspending_async_function_needs_no_direct_call_site_for_its_guarded_clone(
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Boolean,
@@ -847,7 +857,7 @@ fn nonsuspending_async_function_needs_no_direct_call_site_for_its_guarded_clone(
         unloadable_image: false,
         ..Default::default()
     };
-    std::sync::Arc::make_mut(&mut opts.type_aliases).insert("Payload".to_string(), payload);
+    opts.type_aliases = std::sync::Arc::new([("Payload".to_string(), payload)].into());
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
         .expect("LLVM IR is UTF-8");
     let public = function_ir(&ir, "@perry_fn_ordinary_param_guard_async_ts__renderAsync(");
@@ -988,6 +998,7 @@ fn guarded_discriminant_branch_narrows_a_union_parameter_inside_the_clone() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Number,
@@ -1046,6 +1057,7 @@ fn guarded_discriminant_branch_narrows_a_union_parameter_inside_the_clone() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Number,
@@ -1109,7 +1121,7 @@ fn guarded_discriminant_branch_narrows_a_union_parameter_inside_the_clone() {
         unloadable_image: false,
         ..Default::default()
     };
-    std::sync::Arc::make_mut(&mut opts.type_aliases).insert("FlatNode".to_string(), flat_node);
+    opts.type_aliases = std::sync::Arc::new([("FlatNode".to_string(), flat_node)].into());
     let ir = String::from_utf8(compile_module(&module, opts).expect("module compiles"))
         .expect("LLVM IR is UTF-8");
     let public = function_ir(&ir, "@perry_fn_recursive_guard_narrowing_ts__evalNode(");
@@ -1242,6 +1254,7 @@ fn a_class_parameter_is_guarded_by_identity_and_declared_fields() {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,
@@ -1376,6 +1389,7 @@ fn specialized_typed_parameter_keeps_its_own_owner_root() {
                     default: None,
                     decorators: vec![],
                     is_rest: false,
+                    optional: false,
                     arguments_object: None,
                 })
                 .collect(),

@@ -197,10 +197,12 @@ mod tests {
         );
         assert!(family.slot_count > family.own_count);
         for (slot, key) in ["first", "second", "next"].iter().enumerate() {
-            assert!(family
-                .keys
-                .iter()
-                .any(|(k, at)| k == *key && *at == slot as u32));
+            assert!(
+                family
+                    .keys
+                    .iter()
+                    .any(|(k, at)| k == *key && *at == slot as u32)
+            );
         }
         assert!(
             family.variants.is_empty(),

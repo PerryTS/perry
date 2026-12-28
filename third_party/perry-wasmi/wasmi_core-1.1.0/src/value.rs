@@ -1,4 +1,4 @@
-use crate::{hint::unlikely, TrapCode};
+use crate::{TrapCode, hint::unlikely};
 
 /// Type of a value.
 ///

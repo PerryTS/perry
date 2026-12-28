@@ -96,9 +96,11 @@ mod tests {
         cmd.arg("-dynamiclib").arg("plugin.o");
         push_unix_dylib_output(&mut cmd, false, Path::new("out.dylib"));
         let args = args(&cmd);
-        assert!(!args
-            .iter()
-            .any(|a| LINUX_DYLIB_SYSTEM_LIBS.contains(&a.as_str())));
+        assert!(
+            !args
+                .iter()
+                .any(|a| LINUX_DYLIB_SYSTEM_LIBS.contains(&a.as_str()))
+        );
         assert_eq!(args, ["-dynamiclib", "plugin.o", "-o", "out.dylib"]);
     }
 }

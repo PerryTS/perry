@@ -148,11 +148,6 @@ impl Pts {
         }
     }
 
-    /// Both hold the same storage (equal content).
-    pub(crate) fn same_storage(&self, other: &Self) -> bool {
-        matches!((self, other), (Pts::Set(a), Pts::Set(b)) if Rc::ptr_eq(a, b))
-    }
-
     /// The address of shared storage (statistics: equal addresses are one
     /// stored set).
     pub(crate) fn storage_id(&self) -> Option<usize> {
@@ -216,6 +211,26 @@ impl Pts {
                     let at = out.len();
                     out.extend(h.iter().copied());
                     sort_u32(&mut out[at..]);
+                }
+            },
+        }
+    }
+
+    /// The least member `keep` holds (`None`: it holds none), found without
+    /// sorting: the answer a search of the sorted members gives.
+    pub(crate) fn min_where(&self, mut keep: impl FnMut(u32) -> bool) -> Option<u32> {
+        match self {
+            Pts::Small(v) => v.filter(|&t| keep(t)),
+            Pts::Set(s) => match &s.items {
+                Items::Sorted(v) => v.iter().copied().find(|&t| keep(t)),
+                Items::Hashed(h) => {
+                    let mut least = None;
+                    for &t in h {
+                        if least.is_none_or(|b| t < b) && keep(t) {
+                            least = Some(t);
+                        }
+                    }
+                    least
                 }
             },
         }
@@ -324,6 +339,24 @@ pub struct SetTable {
     /// The solve without the memo: the same sets for more work (tests
     /// compare the two).
     pub subset_off: bool,
+    /// Rule OFFERED: (set id, target node) -> the offer epoch
+    /// (`Model::offered_known`) at which every member of that set was last
+    /// offered to that node. An id names one content and a node id one node
+    /// for the whole solve; a memo of results, dropped at any time
+    /// (`Model::offered_learn`'s bound, `clear`).
+    /// The id's two halves and the node: 16 bytes a record.
+    offered: FxHashMap<[u32; 3], u32>,
+    /// Statistics of that memo: [records learnt, hits, times emptied at the
+    /// bound, most records held, the hits that were made at a pop].
+    pub offered_stats: [u64; 5],
+    /// The solve without rule OFFERED (`PERRY_FACTS_OFFERED=0`; tests
+    /// compare the two).
+    pub offered_off: bool,
+}
+
+/// The key of a record of rule OFFERED (`SetTable::offered`).
+fn offered_key(a: u64, d: u32) -> [u32; 3] {
+    [a as u32, (a >> 32) as u32, d]
 }
 
 /// The memo of subset pairs is emptied when it holds this many (16 bytes a
@@ -500,6 +533,33 @@ impl SetTable {
         self.first = Default::default();
         self.more = Default::default();
         self.subsets = Default::default();
+        self.offered = Default::default();
+    }
+
+    /// Rule OFFERED: the epoch at which the set with id `a` was last offered
+    /// whole to node `d`, if that is recorded.
+    pub(crate) fn offered_at(&self, a: u64, d: u32) -> Option<u32> {
+        self.offered.get(&offered_key(a, d)).copied()
+    }
+
+    /// Rule OFFERED: every member of the set with id `a` was offered to node
+    /// `d` at `epoch`. At `bound` records the memo is emptied and its
+    /// storage freed: a miss only costs the delivery it would have saved.
+    pub(crate) fn offered_learn(&mut self, a: u64, d: u32, epoch: u32, bound: usize) {
+        let key = offered_key(a, d);
+        if self.offered.len() >= bound && !self.offered.contains_key(&key) {
+            self.offered = Default::default();
+            self.offered_stats[2] += 1;
+        }
+        if self.offered.insert(key, epoch).is_none() {
+            self.offered_stats[0] += 1;
+            self.offered_stats[3] = self.offered_stats[3].max(self.offered.len() as u64);
+        }
+    }
+
+    /// Rule OFFERED: no record is left.
+    pub(crate) fn offered_clear(&mut self) {
+        self.offered = Default::default();
     }
 
     /// Rule SUBSET-MEMO: is "set `a` ⊆ set `b`" a learnt pair? `None` when

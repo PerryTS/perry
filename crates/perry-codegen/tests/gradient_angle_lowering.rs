@@ -1,7 +1,7 @@
 //! `gradient: { angle }` with an angle that is only known at run time: native targets
 //! reduce it through `perry_ui_gradient_axis`, a page draws the exact angle.
 
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module, Stmt};
 
@@ -37,7 +37,7 @@ fn options(target: Option<&str>) -> CompileOptions {
         constructor_param_counts: Default::default(),
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: Default::default(),
         imported_func_has_rest: Default::default(),

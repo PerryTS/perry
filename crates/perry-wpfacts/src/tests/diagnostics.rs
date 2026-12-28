@@ -107,15 +107,17 @@ fn diagnostic_raw_callee_survives_a_failed_verdict() {
             ..Default::default()
         },
     );
-    assert!(pf
-        .sites
-        .iter()
-        .any(|s| matches!(&s.verdict, Verdict::No(_)) && s.is_call));
-    assert!(pf
-        .diagnostics
-        .iter()
-        .flat_map(|(_, l)| l)
-        .any(|l| l.contains("\"record\":\"site\"") && l.contains("\"raw\":[0")));
+    assert!(
+        pf.sites
+            .iter()
+            .any(|s| matches!(&s.verdict, Verdict::No(_)) && s.is_call)
+    );
+    assert!(
+        pf.diagnostics
+            .iter()
+            .flat_map(|(_, l)| l)
+            .any(|l| l.contains("\"record\":\"site\"") && l.contains("\"raw\":[0"))
+    );
 }
 
 #[test]

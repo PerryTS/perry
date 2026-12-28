@@ -32,6 +32,7 @@ pub(super) fn ir() -> String {
             default: None,
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         })
         .collect();

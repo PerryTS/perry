@@ -53,7 +53,7 @@
 use super::collections::cb_call_spread_in;
 use super::*;
 use crate::pts::FxHashMap;
-use perry_hir::realm_manifest::{held_key, held_uses, HeldKey};
+use perry_hir::realm_manifest::{HeldKey, held_key, held_uses};
 use perry_hir::realm_manifest::{
     RealmCloneOf, RealmEffect, RealmEntry, RealmField, RealmFormatArgs, RealmFreshField, RealmKind,
     RealmOperand, RealmOwnValue, RealmPrim, RealmProtocol, RealmSlot, RealmSlotRoot, RealmSlotStep,
@@ -633,10 +633,7 @@ pub(crate) fn declared_proto_getter(identity: &str) -> Option<&'static RealmEntr
 /// (`loads::bobj_declared_getter`); a declared object's own prototype
 /// (`AbortController.prototype`) keeps its declared results.
 pub(super) fn declared_getter_results() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_DECLARED_GETTER_RESULTS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_DECLARED_GETTER_RESULTS")
 }
 
 /// `dst` ⊇ what getter `e` (`declared_getter`) of key `a` returns on
@@ -1153,7 +1150,13 @@ impl Run {
             (r, []) => self.root(m, r),
             // The values iterating a slot yields, or its own enumerable
             // properties' values: taken from the slot the step is in.
-            (r, [inner @ .., st @ (RealmSlotStep::Iterated | RealmSlotStep::OwnValues)]) => {
+            (
+                r,
+                [
+                    inner @ ..,
+                    st @ (RealmSlotStep::Iterated | RealmSlotStep::OwnValues),
+                ],
+            ) => {
                 let of = RealmSlot {
                     root: r,
                     steps: Cow::Owned(inner.to_vec()),
@@ -1194,10 +1197,12 @@ impl Run {
             // `this`.
             (
                 r,
-                [st @ (RealmSlotStep::Field(_)
-                | RealmSlotStep::FieldSymbol(_)
-                | RealmSlotStep::Internal(_)
-                | RealmSlotStep::StrKey)],
+                [
+                    st @ (RealmSlotStep::Field(_)
+                    | RealmSlotStep::FieldSymbol(_)
+                    | RealmSlotStep::Internal(_)
+                    | RealmSlotStep::StrKey),
+                ],
             ) => {
                 let key = step_key(m, st);
                 let roots = self.root(m, r).nodes;
@@ -1525,7 +1530,7 @@ impl Run {
             RealmOperand::Integer(value) => {
                 let n = m.node_l("native-integer");
                 m.nodes[n as usize].set_ruled(true);
-                m.nodes[n as usize].range = Iv::literal(f64::from(*value));
+                m.nodes[n as usize].set_range(Iv::literal(f64::from(*value)));
                 m.add_prim(n, prim::NUM);
                 n
             }
@@ -2536,9 +2541,8 @@ pub(crate) struct DeclaredArm {
 impl DeclaredArm {
     pub(crate) fn install(mut self, m: &mut Model) {
         let call = self.run.call;
-        let receiver = self.run.t;
-        m.native_frame(call, self.native, receiver, |m| {
-            m.per_token_nodes(|m| m.with_b(|m| run_block(m, &mut self.run, self.effects.iter())));
+        m.native_frame(call, self.native, |m| {
+            m.with_b(|m| run_block(m, &mut self.run, self.effects.iter()));
         });
     }
 }

@@ -112,7 +112,7 @@ fn literal_length_spec_clone_element_access_has_no_runtime_call() {
     );
     for helper in [
         "@js_typed_array_get(",
-        "@js_typed_array_read_f64(",
+        "@js_typed_array_get_number_key(",
         "@js_number_coerce(",
         "@js_typed_array_index_get_dynamic(",
         "@lookup_registered_typed_array_kind(",
@@ -191,7 +191,7 @@ fn computed_length_spec_clone_element_access_and_arithmetic_have_no_runtime_call
     );
     for helper in [
         "@js_typed_array_get(",
-        "@js_typed_array_read_f64(",
+        "@js_typed_array_get_number_key(",
         "@js_number_coerce(",
         "@js_typed_array_index_get_dynamic(",
         "@lookup_registered_typed_array_kind(",

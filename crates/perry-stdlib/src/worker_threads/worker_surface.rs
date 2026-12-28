@@ -75,18 +75,6 @@ pub extern "C" fn js_worker_threads_is_worker(value: f64) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_worker_threads_worker_post_message(
-    receiver: i64,
-    value: f64,
-    transfer: f64,
-) -> f64 {
-    let Some(worker_id) = worker_id_from_receiver(receiver) else {
-        return js_undefined();
-    };
-    worker_post_message_by_id(worker_id, value, transfer)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn js_worker_threads_worker_on(receiver: i64, event: f64, callback: i64) -> f64 {
     let Some(worker_id) = worker_id_from_receiver(receiver) else {
         return js_undefined();
@@ -382,6 +370,11 @@ pub(super) fn web_worker_global_handler(name: &str) -> Option<u64> {
     ))
 }
 
+pub(super) fn has_global_message_handler() -> bool {
+    web_worker_global_handler("onmessage").is_some()
+        || web_worker_global_handler("onmessageerror").is_some()
+}
+
 extern "C" fn web_worker_post_message(
     _closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
@@ -399,7 +392,7 @@ extern "C" fn web_worker_add_event_listener(
     options: f64,
 ) -> f64 {
     parent_port::worker_parent_port_object();
-    message_port::add_event_listener(parent_port::id(), event, callback, options, true)
+    message_port::add_event_listener(parent_port::id(), event, callback, options)
 }
 
 extern "C" fn web_worker_remove_event_listener(

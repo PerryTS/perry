@@ -164,7 +164,7 @@ pub unsafe extern "C" fn js_class_env_refresh(cid: u32, class_value: f64, caps: 
 /// inherited static runs in its defining evaluation; an instance answers with
 /// its recorded brand's ancestor for `cid`.
 fn member_evaluation(receiver: f64, cid: u32) -> Option<u64> {
-    let lexical = super::field_get_set::current_private_lexical_brand_value(cid);
+    let lexical = super::field_get_set::running_evaluation_value(cid, receiver);
     // A frame entered at the template's own class value names its first
     // evaluation: the owner. Only the frame says so; a static dispatch or a
     // receiver naming the template still walks to its own evaluation.
@@ -176,7 +176,7 @@ fn member_evaluation(receiver: f64, cid: u32) -> Option<u64> {
     }
     let candidates = [
         lexical,
-        super::static_private_owner_current(),
+        super::static_private_owner_for(receiver, cid),
         Some(receiver),
     ];
     for candidate in candidates.into_iter().flatten() {
@@ -218,7 +218,7 @@ pub extern "C" fn js_class_direct_method_owner(receiver: f64, cid: u32) -> f64 {
 /// Its class's heritage names the evaluation it extends — the same walk an
 /// inherited static takes — so resolve it through the instance's class ref.
 /// An instance of the guarded class itself stays unresolved (the owner).
-fn subclass_instance_evaluation(receiver: f64, cid: u32) -> Option<u64> {
+pub(super) fn subclass_instance_evaluation(receiver: f64, cid: u32) -> Option<u64> {
     let value = crate::value::JSValue::from_bits(receiver.to_bits());
     if !value.is_pointer() || super::class_registry::is_class_object_value(receiver) {
         return None;

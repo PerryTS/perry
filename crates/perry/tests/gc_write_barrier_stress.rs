@@ -97,7 +97,7 @@ fn run_compiled_binary_with_timeout(mut command: Command, timeout: Duration) -> 
             Some(_) => {
                 return child
                     .wait_with_output()
-                    .expect("collect compiled binary output")
+                    .expect("collect compiled binary output");
             }
             None if start.elapsed() >= timeout => {
                 #[cfg(unix)]

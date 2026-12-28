@@ -473,7 +473,7 @@ fn terminal_prototype_id(value: f64) -> Option<u64> {
     }
     let record =
         unsafe { crate::object::shapes::object_shape_record(addr as *const ObjectHeader) }?;
-    use crate::object::shapes::{ShapeObjectKind, PROTO_ID_DEFAULT, PROTO_ID_NULL};
+    use crate::object::shapes::{PROTO_ID_DEFAULT, PROTO_ID_NULL, ShapeObjectKind};
     let proto_id = record.proto_id();
     if !matches!(proto_id, PROTO_ID_DEFAULT | PROTO_ID_NULL) {
         return None;

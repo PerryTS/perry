@@ -1,6 +1,6 @@
 //! Summarization: indexing, slicing, planning and building the summaries.
 
-use super::body::{encode_body, BodyCall, BodyCons, BodyInput, CallOperand, Operand};
+use super::body::{BodyCall, BodyCons, BodyInput, CallOperand, Operand, encode_body};
 use super::*;
 
 /// Index of the constraints and calls that mention owned nodes.
@@ -668,6 +668,7 @@ fn disposition(
 /// read on the model, before any slice exists).
 fn results_in_own_closure(
     m: &Model,
+    ix: &Index,
     lex: &Lex,
     capt: &FxHashMap<FnIdx, Vec<NodeId>>,
     cvs: &FxHashMap<FnIdx, Vec<NodeId>>,
@@ -699,6 +700,28 @@ fn results_in_own_closure(
         for &y in &m.nodes[x as usize].succ {
             if m.node_fn[y as usize] == f && seen.insert(y) {
                 work.push(y);
+            }
+        }
+        // A copy an arm of a conditional makes (`if (c) fn = a; else fn =
+        // b;`, `c ? a : b`) is a guard, not an edge, and a copy all the
+        // same: the value reaches the target in the runs that take the arm
+        // (ECMA-262 14.6.2, 13.14.1). A maker whose closures are all made
+        // or chosen in arms is a maker.
+        if m.arm_copy_off {
+            continue;
+        }
+        let own = m.nodes[x as usize].cons.iter();
+        let named = ix
+            .refs
+            .get(&x)
+            .into_iter()
+            .flatten()
+            .map(|&(h, i)| &m.nodes[h as usize].cons[i as usize]);
+        for c in own.chain(named) {
+            if let Cons::Guard { from, dst, .. } = c {
+                if *from == x && m.node_fn[*dst as usize] == f && seen.insert(*dst) {
+                    work.push(*dst);
+                }
             }
         }
     }
@@ -825,7 +848,23 @@ fn plan(
             capt.get(g)
                 .is_some_and(|v| v.iter().any(|x| all_dof.contains_key(x)))
         });
-        if !carries && slice(m, ix, f, &[], &through, pinned).is_empty() {
+        // Rule R-ENV-RUN: what a closure captures from the frame of a
+        // closure maker is a value of the slice, whatever initializes it
+        // (`let c;`, `let c = 0`) and whoever writes it. Each call of the
+        // maker has its own environment record, so its own binding
+        // (ECMA-262 10.2.1.1 PrepareForOrdinaryCall step 7, 9.1.2.4
+        // NewFunctionEnvironment): the closures of one run share it, those
+        // of another run do not see it. It is an interface term of its own:
+        // a maker without a parameter or a `this` (`() => { let c; .. }`)
+        // has runs too.
+        let maker = results_in_own_closure(m, ix, lex, &capt, cvs, f);
+        let env: Vec<NodeId> = caps
+            .iter()
+            .filter(|_| maker && !m.env_run_off)
+            .map(|&(x, _)| x)
+            .filter(|x| m.node_fn[*x as usize] == f && !pinned.contains(x))
+            .collect();
+        if !carries && env.is_empty() && slice(m, ix, f, &[], &through, pinned).is_empty() {
             continue;
         }
         // A literal this body births is a value of the slice.
@@ -848,7 +887,7 @@ fn plan(
         // that is not per instance (a method of a class the body declares)
         // then calls both copies, which merges what the runs kept apart
         // (awfy cd.js, a CJS module body: RLC6).
-        let maker = results_in_own_closure(m, lex, &capt, cvs, f);
+        roots.extend(env.iter().copied());
         for (x, _) in caps.iter().filter(|_| maker) {
             if m.node_fn[*x as usize] != f || pinned.contains(x) {
                 continue;
@@ -865,6 +904,11 @@ fn plan(
                     }
                 }
             }
+        }
+        // The active function object of a body with outer terms carries
+        // the environment of the run: a value of the slice.
+        if !through.is_empty() {
+            roots.extend(m.active_fn.get(&f).into_iter().flatten().copied());
         }
         // Rule M1: what a clause of the body's switch on a parameter makes
         // is a value of the slice: each run of one string constant has its
@@ -920,7 +964,10 @@ fn plan(
                 capt.get(g)
                     .is_some_and(|v| v.iter().any(|x| all_nb.contains_key(x)))
             });
-            let d_nb = if !carries_nb && slice(m, ix, f, &[], &through_nb, pinned).is_empty() {
+            let d_nb = if !carries_nb
+                && env.is_empty()
+                && slice(m, ix, f, &[], &through_nb, pinned).is_empty()
+            {
                 Vec::new()
             } else {
                 grow(
@@ -1294,7 +1341,7 @@ pub(super) fn build_summaries(m: &mut Model) -> FxHashSet<NodeId> {
                 refused: &refused,
             },
         );
-        let s = encode_body(input, &m.binding_reads);
+        let s = encode_body(input, &m.binding_reads, !m.arm_copy_off);
         obs_toks.extend(observations);
         let e = &entries[&f];
         let of = &outer[&f];
@@ -1807,7 +1854,7 @@ fn args_index_reads(
     a: NodeId,
     atoms: &[String],
     nodes: &[crate::model::Node],
-    labels: &[&'static str],
+    labels: &crate::model::Labels,
 ) -> Vec<(u32, NodeId, usize)> {
     let ix = |x: NodeId| (x != NO_NODE && x & SLOT != 0).then(|| (x & !SLOT) as usize);
     let Some(sl) = s.orig.iter().position(|&o| o == a) else {
@@ -1865,9 +1912,9 @@ fn args_index_reads(
         }
         let nd = &nodes[n as usize];
         (labels[n as usize] == "NUMLIT"
-            && nd.range.lo == nd.range.hi
-            && (0..=u32::MAX as i64).contains(&{ nd.range.lo }))
-        .then_some(nd.range.lo as u32)
+            && nd.range().lo == nd.range().hi
+            && (0..=u32::MAX as i64).contains(&{ nd.range().lo }))
+        .then_some(nd.range().lo as u32)
     };
     let mut reads = Vec::new();
     for (ci, (h, c)) in s.cons.iter().enumerate() {
@@ -2166,6 +2213,12 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
             }
         }
     }
+    let active = m.active_fn.get(&f).map_or(&[][..], |v| v.as_slice());
+    for &x in active {
+        if let Some(&sl) = slot.get(&x) {
+            s.closures.push((sl, f, Vec::new(), CAP_ACTIVE));
+        }
+    }
     for &x in d {
         let node = &m.nodes[x as usize];
         // A token one of this body's own calls made in the template run
@@ -2177,7 +2230,7 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
             .pts
             .to_sorted()
             .into_iter()
-            .filter(|t| !strip.contains(t))
+            .filter(|t| !strip.contains(t) && !active.contains(&x))
             .filter(
                 |&t| !matches!(m.toks[t as usize], TokKind::Obj(_, c) if callix.contains_key(&c)),
             )
@@ -2214,8 +2267,7 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
         let c = &m.nodes[h as usize].cons[i as usize];
         s.cons.push((enc(h), BodyCons::capture(c, enc, kenc)));
         if let Some(st) = m.stop_top.as_ref() {
-            let p = st.cons_pos.get(&(h, i)).copied();
-            s.cons_pos.push(p.unwrap_or(crate::topstop::NOPOS));
+            s.cons_pos.push(st.origins.rule_pos(h, i));
         }
         if sw {
             s.cons_reach
@@ -2226,8 +2278,7 @@ fn batch_body_input(m: &Model, f: FnIdx, p: BodyPlan<'_>) -> (BodyInput, Vec<(To
         let c = &m.nodes[h as usize].cons[i as usize];
         s.cons.push((enc(h), BodyCons::capture(c, enc, kenc)));
         if let Some(st) = m.stop_top.as_ref() {
-            let p = st.cons_pos.get(&(h, i)).copied();
-            s.cons_pos.push(p.unwrap_or(crate::topstop::NOPOS));
+            s.cons_pos.push(st.origins.rule_pos(h, i));
         }
         if sw {
             s.cons_reach

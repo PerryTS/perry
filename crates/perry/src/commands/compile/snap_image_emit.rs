@@ -222,9 +222,13 @@ fn judge(name: &str, v: &Val) -> Judge {
     let p = sym_path(name);
     let is = |q: &str| under(&p, q);
     if is("perry_runtime::object::class_image::PRIMARY_IMAGE") {
-        Judge::Stop("the class tables are filled by module init and the image has no form that restores them")
+        Judge::Stop(
+            "the class tables are filled by module init and the image has no form that restores them",
+        )
     } else if is("perry_runtime::tls_hot::CLAIM_LOCK") {
-        Judge::Stop("the hot-slot claims are indices the imaged declarations cache, and the image has no form that restores the claim table")
+        Judge::Stop(
+            "the hot-slot claims are indices the imaged declarations cache, and the image has no form that restores the claim table",
+        )
     } else if TIMER_COUNTERS.iter().any(|q| is(q)) && *v != Val::Scalar(0) {
         Judge::Stop("a timer or check callback is pending at the cut")
     } else if is("perry_runtime::object::field_get_set::class_object_template::NEXT_THREAD_TOKEN") {
@@ -414,7 +418,7 @@ fn val_ll(v: &Val, ncells: usize) -> Result<(u64, String), String> {
                 r => {
                     return Err(format!(
                         "a value points into region {r}, which has no address"
-                    ))
+                    ));
                 }
             };
             (2 | (u64::from(*region) << 8), at(sym, add(*hi, *off)))
@@ -473,7 +477,9 @@ fn image_ll(img: &Image, words: &[Word], data_start: u64) -> Result<String, Stri
     }
     let table = |name: &str, n: usize, w: usize, rows: &[String]| {
         if n == 0 {
-            format!("@{name} = global [0 x [{w} x i64]] zeroinitializer, section \"{SECTION}\", align 8\n")
+            format!(
+                "@{name} = global [0 x [{w} x i64]] zeroinitializer, section \"{SECTION}\", align 8\n"
+            )
         } else {
             format!(
                 "@{name} = global [{n} x [{w} x i64]] [{}], section \"{SECTION}\", align 8\n",
@@ -756,7 +762,7 @@ fn check_b0_layout(secs: &[Sec], end: u64) -> Result<(), String> {
             return Err(format!(
                 "B0 has the placeholder at {:#x}, wanted {IMAGE_ADDR:#x}",
                 s.addr
-            ))
+            ));
         }
         None => return Err("B0 has no placeholder section".into()),
     }
@@ -1080,7 +1086,9 @@ mod tests {
             Some("perry_global_x")
         );
         assert!(sym_at(&t.mem, 0x600008).is_none());
-        let s = parse_secs("  [ 0]                   NULL            0000000000000000 000000 000000 00      0   0  0\n  [16] .tdata            PROGBITS        0000000000600000 001000 000010 00 WAT  0   0  8\n");
+        let s = parse_secs(
+            "  [ 0]                   NULL            0000000000000000 000000 000000 00      0   0  0\n  [16] .tdata            PROGBITS        0000000000600000 001000 000010 00 WAT  0   0  8\n",
+        );
         assert_eq!(
             s,
             vec![Sec {
@@ -1191,7 +1199,9 @@ mod tests {
 
     #[test]
     fn a_changed_word_of_a_pristine_static_is_judged_by_the_pristine_list() {
-        let t = parse_syms("Symbol table '.symtab' contains 2 entries:\n   Num:    Value          Size Type    Bind   Vis      Ndx Name\n    10: 0000000000600000     8 OBJECT  LOCAL  DEFAULT   24 theap_main\n    11: 0000000000600008     8 OBJECT  LOCAL  DEFAULT   24 SOME_CACHE\n");
+        let t = parse_syms(
+            "Symbol table '.symtab' contains 2 entries:\n   Num:    Value          Size Type    Bind   Vis      Ndx Name\n    10: 0000000000600000     8 OBJECT  LOCAL  DEFAULT   24 theap_main\n    11: 0000000000600008     8 OBJECT  LOCAL  DEFAULT   24 SOME_CACHE\n",
+        );
         let ws = [
             word(format::WORD_DATA, 0, Val::Opaque(0x7f00_0000_1000)),
             word(format::WORD_DATA, 8, Val::Opaque(0x7f00_0000_2000)),
@@ -1359,7 +1369,9 @@ mod tests {
 
     #[test]
     fn registry_statics_are_dropped_only_when_a_record_covers_them() {
-        let t = parse_syms("Symbol table '.symtab' contains 1 entries:\n   Num:    Value          Size Type    Bind   Vis      Ndx Name\n    10: 0000000000600000     8 OBJECT  LOCAL  DEFAULT   24 MODULE_PATH_REGISTRY\n");
+        let t = parse_syms(
+            "Symbol table '.symtab' contains 1 entries:\n   Num:    Value          Size Type    Bind   Vis      Ndx Name\n    10: 0000000000600000     8 OBJECT  LOCAL  DEFAULT   24 MODULE_PATH_REGISTRY\n",
+        );
         let ws = [word(format::WORD_DATA, 0, Val::Opaque(0x7f00_0000_1000))];
         assert_eq!(classify(&ws, &t, 0x600000).unresolved.len(), 1);
         let r = classify_with(&ws, &t, 0x600000, true);
@@ -1588,10 +1600,11 @@ mod unit_tests {
             "only the single-word static stays: {:?}",
             c.unresolved
         );
-        assert!(c
-            .unresolved
-            .iter()
-            .any(|u| u.contains("ATOMS") && u.contains("stops as one unit")));
+        assert!(
+            c.unresolved
+                .iter()
+                .any(|u| u.contains("ATOMS") && u.contains("stops as one unit"))
+        );
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! CTEVAL: the candidate set, the runner unit and the capture run.
 //!
-//! On by default; `PERRY_CTEVAL=0` turns it off and `PERRY_CTEVAL=1` asks
-//! for it explicitly (perry-codegen `cteval::Mode`). `start` installs the
+//! On by default in a normal build; `PERRY_CTEVAL=0` turns it off and
+//! `PERRY_CTEVAL=1` asks for it explicitly (perry-codegen `cteval::Mode`). A
+//! debug build runs it only when asked ([`requested`]). `start` installs the
 //! codegen collector for a plain host program (no Worker, no top-level await,
 //! no `--target`, Linux x86_64 glibc, the runner archives installed). After
 //! codegen, `runner_object` solves the candidate set (perry-codegen
@@ -129,16 +130,29 @@ impl AgentReach {
     }
 }
 
+/// Whether this compile asks for CTEVAL, and if so whether explicitly.
+///
+/// The image only moves the work of a module init from every start of the
+/// program into the compile: the init computes the same values without it. It
+/// costs a second link, a run of the program and, because the candidate set
+/// comes from each module's codegen, the object cache. A debug build is made
+/// for the time to the next start, so it runs CTEVAL only on request.
+fn requested(mode: cteval::Mode, debug_build: bool) -> Option<bool> {
+    match mode {
+        cteval::Mode::Explicit => Some(true),
+        cteval::Mode::Default if !debug_build => Some(false),
+        cteval::Mode::Default | cteval::Mode::Off => None,
+    }
+}
+
 pub(super) fn start(
     ctx: &CompilationContext,
     target: Option<&str>,
     agents: AgentReach,
     output_is_executable: bool,
 ) -> Result<Option<Session>> {
-    let explicit = match cteval::mode() {
-        cteval::Mode::Off => return Ok(None),
-        cteval::Mode::Default => false,
-        cteval::Mode::Explicit => true,
+    let Some(explicit) = requested(cteval::mode(), super::bootstrap::is_debug_build()) else {
+        return Ok(None);
     };
     if let Some(why) = agents.off_reason() {
         if explicit {
@@ -330,7 +344,9 @@ impl Session {
         };
         let ms = started.elapsed().as_millis();
         if !st.success() {
-            eprintln!("perry: CTEVAL runner failed ({st}) after {ms} ms: the program is linked without an image");
+            eprintln!(
+                "perry: CTEVAL runner failed ({st}) after {ms} ms: the program is linked without an image"
+            );
             return Ok(None);
         }
         if !out.is_file() {
@@ -694,6 +710,17 @@ fn plan(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_debug_build_runs_cteval_only_on_request() {
+        use cteval::Mode::{Default, Explicit, Off};
+        assert_eq!(requested(Default, false), Some(false));
+        assert_eq!(requested(Default, true), None);
+        for debug_build in [false, true] {
+            assert_eq!(requested(Explicit, debug_build), Some(true));
+            assert_eq!(requested(Off, debug_build), None);
+        }
+    }
 
     /// A program that ends without running the runner leaves no image file:
     /// the compile goes on without an image.

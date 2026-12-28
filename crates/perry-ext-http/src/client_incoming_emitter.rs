@@ -181,13 +181,13 @@ pub(crate) fn listeners(handle: Handle, args: &[f64], raw: bool) -> f64 {
     };
     let entries = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
         let mut entries: Vec<i64> = internal.into_iter().collect();
-        entries.extend(im.listeners.get(&event).into_iter().flatten().map(|entry| {
-            if raw {
-                *entry
-            } else {
-                original_of(im, *entry)
-            }
-        }));
+        entries.extend(
+            im.listeners
+                .get(&event)
+                .into_iter()
+                .flatten()
+                .map(|entry| if raw { *entry } else { original_of(im, *entry) }),
+        );
         entries
     })
     .unwrap_or_default();

@@ -6,9 +6,9 @@
 // option. This file may not be copied, modified, or distributed
 // except according to those terms.
 
+use crate::Url;
 use crate::host::Host;
 use crate::parser::default_port;
-use crate::Url;
 use alloc::borrow::ToOwned;
 use alloc::format;
 use alloc::string::String;

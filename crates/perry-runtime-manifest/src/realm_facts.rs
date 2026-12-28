@@ -1,7 +1,7 @@
 //! Human realm facts. ABI, default function properties and header encodings are
 //! constructed here, rather than copied from a reflective snapshot.
 use super::info::{self, Info};
-use super::{hash, Token};
+use super::{Token, hash};
 use crate::realm_json::Value;
 use perry_abi::realm_header::{ClosureBirth, Integrity};
 use std::collections::{BTreeMap, BTreeSet};
@@ -438,6 +438,11 @@ pub(super) fn constant(ts: &[Token<'_>]) -> Result<Value, String> {
             "crypto.Cipheriv.",
             "crypto.Decipheriv.",
             "net.Socket.",
+            // `undefined` where the system has no such call.
+            "fs.lchmod",
+            // The listener state `EventEmitter.init` gives the agent.
+            "http.globalAgent.",
+            "https.globalAgent.",
         ]
         .iter()
         .any(|p| binding.starts_with(p))

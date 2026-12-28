@@ -119,7 +119,7 @@ impl JSValue {
     /// [`is_reference`](Self::is_reference) instead (#12540).
     #[inline]
     pub fn is_pointer(&self) -> bool {
-        (self.bits & !POINTER_MASK) == POINTER_TAG
+        self.bits >> 48 == POINTER_TAG >> 48
     }
 
     /// A reference value: a GC-headed heap word (`POINTER_TAG`, which also
@@ -144,8 +144,10 @@ impl JSValue {
         (self.bits & POINTER_MASK) as usize
     }
 
-    /// Check if this is a heap-allocated string pointer
-    /// (STRING_TAG only — inline SSO values return false). This is
+    /// A string that [`as_string_ptr`](Self::as_string_ptr) gives a header
+    /// for: a heap string, or a growing one, whose buffer that call closes.
+    /// Inline SSO values return false. A caller that masks the payload itself
+    /// asks `is_heap_string_bits` or converts with `flat_string_bits`. This is
     /// the legacy predicate that most call sites rely on: they
     /// follow `is_string()` with `as_string_ptr()` assuming a real
     /// `*mut StringHeader`. Keeping this strict avoids a massive
@@ -170,7 +172,8 @@ impl JSValue {
     /// safe exception: stored keys are always heap `STRING_TAG`.
     #[inline]
     pub fn is_string(&self) -> bool {
-        (self.bits & !POINTER_MASK) == STRING_TAG
+        string_word::is_heap_string_bits(self.bits)
+            || string_word::is_growing_string_bits(self.bits)
     }
 
     /// Accepts both heap `STRING_TAG` pointers and inline
@@ -182,20 +185,19 @@ impl JSValue {
     /// data.
     #[inline]
     pub fn is_any_string(&self) -> bool {
-        let tag = self.bits & TAG_MASK;
-        tag == STRING_TAG || tag == SHORT_STRING_TAG
+        string_word::is_string_bits(self.bits)
     }
 
     /// Check if this is specifically an inline SSO string.
     #[inline]
     pub fn is_short_string(&self) -> bool {
-        (self.bits & TAG_MASK) == SHORT_STRING_TAG
+        string_word::is_short_string_bits(self.bits)
     }
 
     /// Check if this is a BigInt pointer
     #[inline]
     pub fn is_bigint(&self) -> bool {
-        (self.bits & !POINTER_MASK) == BIGINT_TAG
+        self.bits >> 48 == BIGINT_TAG >> 48
     }
 
     /// Get as f64 (panics if not a number)
@@ -224,11 +226,7 @@ impl JSValue {
         if self.is_number() {
             self.as_number()
         } else if self.is_bool() {
-            if self.as_bool() {
-                1.0
-            } else {
-                0.0
-            }
+            if self.as_bool() { 1.0 } else { 0.0 }
         } else if self.is_null() {
             0.0
         } else if self.is_undefined() {
@@ -332,19 +330,15 @@ impl JSValue {
     #[inline]
     pub fn short_string_to_buf(&self, buf: &mut [u8; SHORT_STRING_MAX_LEN]) -> usize {
         debug_assert!(self.is_short_string());
-        let len = ((self.bits & SHORT_STRING_LEN_MASK) >> SHORT_STRING_LEN_SHIFT) as usize;
-        let data = self.bits & SHORT_STRING_DATA_MASK;
-        for i in 0..len {
-            buf[i] = ((data >> (i * 8)) & 0xFF) as u8;
-        }
-        len
+        buf.copy_from_slice(&self.bits.to_le_bytes()[..SHORT_STRING_MAX_LEN]);
+        self.short_string_len()
     }
 
     /// Return the byte length of an SSO string (0..=5).
     #[inline]
     pub fn short_string_len(&self) -> usize {
         debug_assert!(self.is_short_string());
-        ((self.bits & SHORT_STRING_LEN_MASK) >> SHORT_STRING_LEN_SHIFT) as usize
+        short_string_parts(self.bits).0 as usize
     }
 
     /// JavaScript-visible UTF-16 length, without materializing a heap string.
@@ -360,6 +354,10 @@ impl JSValue {
     #[inline]
     pub fn as_string_ptr(&self) -> *const crate::string::StringHeader {
         debug_assert!(self.is_string(), "Value is not a string");
+        // The heap form first: after `is_string` the compiler knows that answer.
+        if !string_word::is_heap_string_bits(self.bits) {
+            return string_word::header_of_other(self.bits);
+        }
         (self.bits & POINTER_MASK) as *const crate::string::StringHeader
     }
 

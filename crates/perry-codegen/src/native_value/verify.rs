@@ -1,4 +1,4 @@
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 #[cfg(test)]
 use super::artifact::{NativeAbiTransitionOp, NativeAbiTransitionRecord};

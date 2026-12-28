@@ -1,0 +1,1 @@
+- `perry dev` rebuilds after an edit that leaves the program unchanged (a comment at the end of a file) end once the modules have been read: the rest of the build is kept with everything it read, and is taken over when all of that is unchanged.

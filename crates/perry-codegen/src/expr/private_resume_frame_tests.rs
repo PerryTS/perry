@@ -33,6 +33,7 @@ fn private_resume_frame_uses_parent_owner_and_nonzero_offset() {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             })
             .collect();
@@ -151,6 +152,7 @@ fn async_adapter_queues_the_allocation_owner_and_keeps_managed_slot_barriers() {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             })
             .collect();
@@ -306,6 +308,7 @@ fn private_resume_ir(body: Vec<Stmt>) -> String {
             default: None,
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         })
         .collect();

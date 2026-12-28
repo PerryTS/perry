@@ -70,18 +70,28 @@ pub fn message_event(data: f64) -> f64 {
         |run| run(data),
     )
 }
-static MESSAGE_EVENT_WITH_PORTS: Hook<fn(f64, f64) -> f64> = Hook::empty();
+static MESSAGE_EVENT_WITH_PORTS: Hook<fn(&str, f64, f64) -> f64> = Hook::empty();
 pub fn message_event_with_ports(data: f64, ports: f64) -> f64 {
+    named_message_event("message", data, ports)
+}
+pub fn named_message_event(name: &str, data: f64, ports: f64) -> f64 {
     MESSAGE_EVENT_WITH_PORTS.get().map_or_else(
         || f64::from_bits(crate::value::TAG_UNDEFINED),
-        |run| run(data, ports),
+        |run| run(name, data, ports),
     )
 }
-static NODE_MESSAGE_EVENT: Hook<fn(f64, Option<f64>) -> f64> = Hook::empty();
+static NODE_MESSAGE_EVENT: Hook<fn(&str, f64, f64) -> f64> = Hook::empty();
 pub fn node_message_event(data: f64, ports: Option<f64>) -> f64 {
+    named_node_message_event(
+        "message",
+        data,
+        ports.unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED)),
+    )
+}
+pub fn named_node_message_event(name: &str, data: f64, ports: f64) -> f64 {
     NODE_MESSAGE_EVENT.get().map_or_else(
         || f64::from_bits(crate::value::TAG_UNDEFINED),
-        |run| run(data, ports),
+        |run| run(name, data, ports),
     )
 }
 static MESSAGE_DISPATCH_STATE: Hook<fn(f64, f64, bool) -> bool> = Hook::empty();

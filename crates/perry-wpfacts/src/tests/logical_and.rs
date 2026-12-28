@@ -1,8 +1,6 @@
 //! `l && r` is `l` only when `l` is falsy (ES ToBoolean: every object is
 //! truthy). The result holds `r` and the falsy part of `l`: its primitive
-//! kinds that have a falsy value, ⊤ as those primitives only, and the
-//! parameter or argument markers it carries. No object or function token
-//! of the left side reaches the result.
+//! kinds that admit a falsy value. TOP contributes only those primitives.
 
 use super::*;
 
@@ -183,32 +181,22 @@ fn string_left_stays_a_string() {
     );
 }
 
-/// The rule itself on one node: a parameter marker passes (it stands for a
-/// caller's value), an object token does not, ⊤ passes as the falsy
-/// primitive kinds only, and of the primitive kinds only `symbol` (never
-/// falsy) is dropped; a number keeps `number` (0, -0 and NaN are falsy).
+/// Objects and symbols are truthy. Numbers include zero and NaN.
 #[test]
-fn falsy_cons_passes_markers_and_falsy_kinds_only() {
-    use crate::model::{guard, prim, Cons, TokKind, TOP};
+fn falsy_cons_passes_falsy_kinds_only() {
+    use crate::model::{Cons, TOP, TokKind, guard, prim};
     let mut m = super::copy_solver_model();
-    let mk = m.tok(TokKind::ModNs(900));
     let o = m.tok(TokKind::ModNs(901));
-    m.param_marker.insert(mk, (0, 0));
     let (l, d, t, u) = (m.node_l("l"), m.node_l("d"), m.node_l("t"), m.node_l("u"));
     let (n, e) = (m.node_l("n"), m.node_l("e"));
-    // The nodes of one run, so the marker does not cross (MRK).
-    for x in [l, d, t, u, n, e] {
-        m.nodes[x as usize].frame = 1;
-    }
     m.cons(l, Cons::Falsy { dst: d });
     m.cons(t, Cons::Falsy { dst: u });
     m.cons(n, Cons::Falsy { dst: e });
-    m.add(l, &[mk, o], prim::SYMBOL);
+    m.add(l, &[o], prim::SYMBOL);
     m.add_tok(t, TOP);
     m.add(n, &[o], prim::NUM | prim::SYMBOL);
     m.solve();
     let has = |m: &crate::model::Model, x, t| m.nodes[x as usize].pts.contains_tok(t);
-    assert!(has(&m, d, mk), "the marker passes");
     assert!(!has(&m, d, o), "no object");
     assert_eq!(m.nodes[d as usize].prim, 0, "symbol is never falsy");
     assert!(!has(&m, u, TOP), "no ⊤");

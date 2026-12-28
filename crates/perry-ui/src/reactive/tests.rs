@@ -2,7 +2,7 @@
 //! thread, so the thread-local core and ops start empty.
 
 use super::*;
-use perry_ffi::{alloc_string, ClosureHeader, JsThis};
+use perry_ffi::{ClosureHeader, JsThis, alloc_string};
 use std::cell::RefCell;
 
 /// The handle of the `n`th state created, from 1.

@@ -2,7 +2,7 @@
 //! stdlib FFI declarations (extracted from stdlib_ffi.rs).
 
 use crate::module::LlModule;
-use crate::types::{DOUBLE, I1, I32, I64, PTR, VOID};
+use crate::types::{DOUBLE, I32, I64, PTR, VOID};
 
 pub(crate) fn declare_net_http(module: &mut LlModule) {
     // ========== node:vm ==========
@@ -29,11 +29,6 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
         &[DOUBLE, DOUBLE],
     );
     module.declare_function("js_worker_threads_register_entry", VOID, &[PTR, I64, I64]);
-    module.declare_function(
-        "js_worker_threads_worker_post_message",
-        DOUBLE,
-        &[I64, DOUBLE, DOUBLE],
-    );
     module.declare_function("js_worker_threads_worker_on", DOUBLE, &[I64, DOUBLE, I64]);
     module.declare_function("js_worker_threads_worker_once", DOUBLE, &[I64, DOUBLE, I64]);
     module.declare_function("js_worker_threads_worker_off", DOUBLE, &[I64, DOUBLE, I64]);
@@ -128,31 +123,6 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     module.declare_function("js_http_on", I64, &[I64, I64, I64]);
     module.declare_function("js_http_once", I64, &[I64, I64, I64]);
     module.declare_function("js_http_request", I64, &[DOUBLE, I64]);
-    module.declare_function("js_http_request_body", I64, &[I64]);
-    module.declare_function("js_http_request_body_length", DOUBLE, &[I64]);
-    module.declare_function("js_http_request_content_type", I64, &[I64]);
-    module.declare_function("js_http_request_has_header", I1, &[I64, I64]);
-    module.declare_function("js_http_request_header", I64, &[I64, I64]);
-    module.declare_function("js_http_request_headers_all", I64, &[I64]);
-    module.declare_function("js_http_request_id", DOUBLE, &[I64]);
-    module.declare_function("js_http_request_is_method", I1, &[I64, I64]);
-    module.declare_function("js_http_request_method", I64, &[I64]);
-    module.declare_function("js_http_request_path", I64, &[I64]);
-    module.declare_function("js_http_request_query", I64, &[I64]);
-    module.declare_function("js_http_request_query_all", I64, &[I64]);
-    module.declare_function("js_http_request_query_param", I64, &[I64, I64]);
-    module.declare_function("js_http_respond_error", DOUBLE, &[I64, DOUBLE, I64]);
-    module.declare_function("js_http_respond_html", DOUBLE, &[I64, DOUBLE, I64]);
-    module.declare_function("js_http_respond_json", DOUBLE, &[I64, DOUBLE, I64]);
-    module.declare_function("js_http_respond_not_found", DOUBLE, &[I64]);
-    module.declare_function("js_http_respond_redirect", DOUBLE, &[I64, I64, DOUBLE]);
-    module.declare_function("js_http_respond_status_text", I64, &[DOUBLE]);
-    module.declare_function("js_http_respond_text", DOUBLE, &[I64, DOUBLE, I64]);
-    module.declare_function(
-        "js_http_respond_with_headers",
-        DOUBLE,
-        &[I64, DOUBLE, I64, I64],
-    );
     module.declare_function("js_http_response_headers", DOUBLE, &[I64]);
     module.declare_function("js_http_response_trailers", DOUBLE, &[I64]);
     // #10467 — client rawHeaders / httpVersion* / complete accessors.
@@ -164,9 +134,6 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     module.declare_function("js_http_incoming_message_socket", DOUBLE, &[I64]);
     module.declare_function("js_http_incoming_message_req", DOUBLE, &[I64]);
     module.declare_function("js_http_incoming_message_set_encoding", I64, &[I64, I64]);
-    module.declare_function("js_http_server_accept_v2", I64, &[I64]);
-    module.declare_function("js_http_server_close", DOUBLE, &[I64]);
-    module.declare_function("js_http_server_create", I64, &[DOUBLE]);
     module.declare_function("js_http_set_header", I64, &[I64, I64, I64]);
     module.declare_function("js_http_set_timeout", I64, &[I64, DOUBLE]);
     module.declare_function("js_http_status_code", DOUBLE, &[I64]);
@@ -234,7 +201,7 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     module.declare_function("js_node_http_im_remote_port", DOUBLE, &[I64]);
     module.declare_function("js_node_http_im_pause", VOID, &[I64]);
     module.declare_function("js_node_http_im_resume", VOID, &[I64]);
-    module.declare_function("js_node_http_im_destroy", DOUBLE, &[I64, DOUBLE]);
+    module.declare_function("js_node_http_im_destroy", DOUBLE, &[I64, DOUBLE, DOUBLE]);
     module.declare_function("js_node_http_im_on", DOUBLE, &[I64, I64, I64]);
     module.declare_function("js_node_http_im_once", DOUBLE, &[I64, I64, I64]);
     module.declare_function("js_node_http_im_read", DOUBLE, &[I64, DOUBLE]);

@@ -3,8 +3,8 @@
 //!
 //! Split out of `header.rs` to keep it under the 2,000-line file gate.
 
-use super::header::*;
 use super::ArrayHeader;
+use super::header::*;
 
 #[cfg(test)]
 thread_local! {

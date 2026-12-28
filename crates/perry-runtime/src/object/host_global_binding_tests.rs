@@ -1,7 +1,7 @@
 //! The global environment's binding object provider (`perry_host_global_object_install_v1`):
 //! identifier resolution reads and writes it, `globalThis` stays the outer value.
 use super::*;
-use crate::value::{js_nanbox_string, JSValue, TAG_UNDEFINED};
+use crate::value::{JSValue, TAG_UNDEFINED, js_nanbox_string};
 use std::cell::Cell;
 
 /// The fake realm's binding object lives on this thread's ordinary global

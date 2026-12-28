@@ -80,8 +80,7 @@ pub extern "C" fn js_fetch_set_pending_redirect(redirect: f64) {
         if !value.is_string() {
             -1
         } else {
-            let redirect =
-                crate::value::js_nanbox_get_pointer(redirect) as *const crate::StringHeader;
+            let redirect = value.as_string_ptr();
             let len = unsafe { (*redirect).byte_len as usize };
             let bytes = unsafe { std::slice::from_raw_parts(redirect.add(1) as *const u8, len) };
             match bytes {
@@ -182,6 +181,7 @@ pub extern "C" fn js_register_global_fetch_body_init_ptr(
     init_ptr: extern "C" fn(f64) -> i64,
     convert: extern "C" fn(f64) -> f64,
 ) {
+    // GC_STORE_AUDIT(POINTER_FREE): a code address.
     GLOBAL_FETCH_BODY_INIT_PTR.store(init_ptr as *mut (), Ordering::Release);
     GLOBAL_FETCH_BODY_CONVERT.store(convert as *mut (), Ordering::Release);
 }

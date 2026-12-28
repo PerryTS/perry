@@ -8,7 +8,7 @@
 //! fixture that never calls the function.
 use super::*;
 
-fn objs(pf: &ProgramFacts, key: &str) -> (bool, usize) {
+pub(super) fn objs(pf: &ProgramFacts, key: &str) -> (bool, usize) {
     let fs: Vec<_> = pf
         .templates
         .iter()

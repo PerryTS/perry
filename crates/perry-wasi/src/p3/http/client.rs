@@ -1,14 +1,15 @@
 use super::{
+    HttpError, HttpResult,
     bindings::http::{
         client::{Host, HostWithStore},
         types::{ErrorCode, Request, Response},
     },
     body::Body,
-    HttpError, HttpResult,
 };
 use crate::http::{
-    p2::{get_content_length, WasiHttp, WasiHttpCtxView},
-    transport, Error,
+    Error,
+    p2::{WasiHttp, WasiHttpCtxView, get_content_length},
+    transport,
 };
 use futures_channel::oneshot;
 use futures_util::future::BoxFuture;

@@ -75,12 +75,19 @@ fn a_store_through_top_writes_no_locked_member() {
     }
 }
 
+/// May field `x` of the literal `p` hold a String?
+fn p_holds_a_string(pf: &ProgramFacts) -> bool {
+    pf.templates
+        .iter()
+        .flat_map(|t| &t.fields)
+        .any(|f| f.key == "x" && f.kind.prims & crate::model::prim::STR != 0)
+}
+
 /// Soundness arms: what the runtime leaves writable stays written.
 /// `constructor` of an array through ⊤ (exempt from the lock), a NEW key on
 /// `Map.prototype` (no add-locked family) and a non-member name on
-/// `Array.prototype`: the call runs what was stored, so its argument
-/// escapes and the argument's later read loses its proof. Each against its
-/// control without the store.
+/// `Array.prototype`: the call runs what was stored, so the argument's field
+/// may hold the String it writes. Each against its control without the store.
 #[test]
 fn a_store_through_top_still_writes_what_the_lock_leaves_open() {
     for (store, body) in [
@@ -97,12 +104,16 @@ fn a_store_through_top_still_writes_what_the_lock_leaves_open() {
             "const a: any = [1]; const p: any = { x: 1 }; a.myHelper(p); return p.x;",
         ),
     ] {
-        let pf = one(&program("", body));
+        // The prototype of a global, which a global itself never is.
+        let program = |store| {
+            program(store, body).replace("[process.argv[2]]", "[process.argv[2]].prototype")
+        };
+        let pf = one(&program(""));
         let v = verdicts(&pf, "x", false);
         assert!(proven(&v), "control {body}: {v:?}");
-        let pf = one(&program(store, body));
-        let v = verdicts(&pf, "x", false);
-        assert!(unproven(&v), "{store}: {v:?}\n{}", pf.dump_text());
+        assert!(!p_holds_a_string(&pf), "control {body}");
+        let pf = one(&program(store));
+        assert!(p_holds_a_string(&pf), "{store}\n{}", pf.dump_text());
     }
 }
 

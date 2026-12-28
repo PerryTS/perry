@@ -1,18 +1,20 @@
 //! `IncomingMessage` — the Node.js Readable stream returned to a
-//! `(req, res) => …` server handler. The whole body is buffered before the
-//! handler is dispatched: [`arrive_body`] and [`arrive_end`] hand it over as one
-//! chunk once the listeners of the request have run. From there an HTTP/2
-//! request is node's `Readable`, function by function
-//! (`lib/internal/streams/readable.js`).
+//! `(req, res) => …` server handler. What came of the body before the handler
+//! ran is one chunk: [`arrive_body`] and [`arrive_end`] hand it over once the
+//! listeners of the request have run. The rest of an open HTTP/2 body follows
+//! through [`arrive_data`]. From there an HTTP/2 request is node's `Readable`,
+//! function by function (`lib/internal/streams/readable.js`).
 
 use std::collections::{BTreeMap, HashMap};
 
 use perry_ffi::{
-    alloc_string, register_handle, JsClosure, JsValue, RawClosureHeader, StringHeader,
+    JsClosure, JsValue, RawClosureHeader, StringHeader, alloc_string, register_handle,
 };
 
 use crate::response_headers::is_single_value_header;
-use crate::server::types::{jsvalue_to_owned_string, read_string_header, PTR_MASK, STRING_TAG};
+use crate::server::http2_server::client_stream::READ_AHEAD;
+use crate::server::http2_server::stream_state::Transport;
+use crate::server::types::{PTR_MASK, STRING_TAG, jsvalue_to_owned_string, read_string_header};
 
 /// Per-request handle backing `IncomingMessage` JS-side. Stored in
 /// the perry-ffi handle registry; both Rust (request dispatch path)
@@ -32,14 +34,13 @@ pub struct IncomingMessage {
     /// The `http2` compat API's request: its prototype is
     /// `Http2ServerRequest.prototype` (#13802).
     pub(crate) http2_compat: bool,
-    /// Fully-buffered request body. Phase 1 collects the entire body
-    /// before invoking the user handler, so Readable-stream consumers
-    /// can drain it on a single tick.
+    /// The body that came and was not dropped as read yet.
     pub body_bytes: Vec<u8>,
     /// The body was still arriving when the handler was dispatched: its
-    /// connection pushes the rest as it is decoded, and `body_bytes` stays
-    /// empty.
+    /// connection pushes the rest as it is decoded.
     pub(crate) body_open: bool,
+    /// How the stream of an open body ended before the program had the request.
+    pub(crate) cut: Option<Transport>,
     /// True once `'end'` has been emitted (or would have been —
     /// on a 0-listener request, body is implicitly complete).
     pub complete: bool,
@@ -74,7 +75,7 @@ pub struct IncomingMessage {
     wanted: usize,
     /// `read()` ran. Node's compat request takes nothing from its stream
     /// before that; `waiting` is what came until then.
-    pulled: bool,
+    pub(crate) pulled: bool,
     waiting: Vec<fn(i64)>,
     /// Node's `readableFlowing`: `None` until something chooses.
     pub(crate) flowing: Option<bool>,
@@ -111,6 +112,8 @@ pub struct IncomingMessage {
     pub signal: f64,
     /// True once `'close'` has fired.
     pub close_emitted: bool,
+    /// `closed` of a compat request, which its own `destroy()` alone sets.
+    pub(crate) closed: bool,
     /// The exchange is over and the collector owns the payload: it stores no
     /// new JS edge, since a listener naming `req` would keep it reachable.
     pub(crate) retired: bool,
@@ -152,6 +155,7 @@ impl IncomingMessage {
             http2_compat: false,
             body_bytes: body,
             body_open: false,
+            cut: None,
             complete: false,
             destroyed: false,
             error: f64::from_bits(crate::server::types::TAG_UNDEFINED),
@@ -187,6 +191,7 @@ impl IncomingMessage {
             signal_controller: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             signal: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             close_emitted: false,
+            closed: false,
             retired: false,
             standalone: false,
             socket_value: f64::from_bits(crate::server::types::TAG_UNDEFINED),
@@ -316,6 +321,11 @@ impl IncomingMessage {
                 }
             }
         }
+    }
+
+    /// Whether nothing asked for the body yet.
+    pub(crate) fn is_untouched(&self) -> bool {
+        !self.pulled && self.flowing.is_none()
     }
 
     /// Whether another reader, its stream, holds the body until this one asks.
@@ -464,11 +474,7 @@ pub(crate) fn incoming_http_version_part(handle: i64, minor: bool) -> f64 {
         .next()
         .and_then(|p| p.parse::<f64>().ok())
         .unwrap_or(1.0);
-    if minor {
-        minor_v
-    } else {
-        major
-    }
+    if minor { minor_v } else { major }
 }
 
 /// `req.headers` — JSON-stringify the lowercase-keyed header map.
@@ -586,11 +592,33 @@ pub extern "C" fn js_node_http_im_trailers_json(handle: i64) -> *mut StringHeade
     alloc_string(&s).as_raw()
 }
 
-/// `req.rawTrailers` — flat original-case trailer list. Trailers are not
-/// collected yet, so this is currently the Node-compatible empty array.
+/// `req.rawTrailers` — flat trailer list.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_im_raw_trailers_json(_handle: i64) -> *mut StringHeader {
-    alloc_string("[]").as_raw()
+pub extern "C" fn js_node_http_im_raw_trailers_json(handle: i64) -> *mut StringHeader {
+    let flat: Vec<&str> = message(handle)
+        .into_iter()
+        .flat_map(|im| &im.raw_trailers)
+        .flat_map(|(name, value)| [name.as_str(), value.as_str()])
+        .collect();
+    let s = serde_json::to_string(&flat).unwrap_or_else(|_| "[]".to_string());
+    alloc_string(&s).as_raw()
+}
+
+/// The trailers of an HTTP/2 request, for `reader` or the compat request that
+/// it feeds.
+pub(crate) fn set_trailers(reader: i64, block: &[(String, String)]) {
+    let feeds = message(reader).map_or(0, |im| im.feeds);
+    let Some(im) = message_mut(if feeds != 0 { feeds } else { reader }) else {
+        return;
+    };
+    im.raw_trailers = block.to_vec();
+    for (name, value) in block {
+        let known = im.trailers.entry(name.clone()).or_default();
+        if !known.is_empty() {
+            known.push_str(", ");
+        }
+        known.push_str(value);
+    }
 }
 
 /// `req.trailersDistinct` — lowercase trailer keys mapped to arrays.
@@ -752,21 +780,23 @@ pub extern "C" fn js_node_http_im_resume_self(handle: i64) -> i64 {
     handle
 }
 
-/// `message.destroy([error])`: destroy a request handle, or the transport
-/// behind an accepted socket. Returns the message.
+/// `message.destroy([error[, callback]])`: destroy a request handle, or the
+/// transport behind an accepted socket. Returns the message.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_im_destroy(handle: i64, error: f64) -> f64 {
-    if let Some(message) = crate::server::request_payload::call(handle, b"destroy", &[error]) {
+pub extern "C" fn js_node_http_im_destroy(handle: i64, error: f64, callback: f64) -> f64 {
+    let args = [error, callback];
+    if let Some(message) = crate::server::request_payload::call(handle, b"destroy", &args) {
         return message;
     }
     if crate::client_surface::js_http_is_incoming_message(handle) != 0 {
         let error = perry_ffi::JsValue::from_bits(error.to_bits());
         let error = (!error.is_undefined() && !error.is_null()).then(|| error.to_abi());
         // SAFETY: `handle` is a live client IncomingMessage (checked above).
-        return unsafe { crate::client_incoming_read::destroy(handle, error) };
+        return unsafe { crate::client_incoming_read::destroy(handle, error, callback) };
     }
     if message(handle).is_some_and(|im| im.http2_compat) {
-        destroy_compat(handle, None);
+        let error = Some(error).filter(|error| super::http2_server::server_stream::truthy(*error));
+        destroy_compat(handle, error, callback);
         return handle_to_pointer_f64(handle);
     }
     let message = handle_to_pointer_f64(handle);
@@ -804,8 +834,12 @@ pub unsafe fn js_node_http_im_pipe(handle: i64, dest: f64, options: f64) -> f64 
         || perry_ffi::object_field_by_name(options, "end").bits()
             != crate::server::types::TAG_FALSE;
     let listener = |info: &'static perry_ffi::JsFunctionInfo| {
-        let closure = perry_ffi::alloc_closure(info, 1);
-        unsafe { perry_ffi::set_closure_capture_f64(closure, 0, dest.get()) };
+        let closure = perry_ffi::alloc_closure(info, 3);
+        unsafe {
+            perry_ffi::set_closure_capture_f64(closure, 0, dest.get());
+            perry_ffi::set_closure_capture_f64(closure, 1, handle_to_pointer_f64(handle));
+            perry_ffi::set_closure_capture_f64(closure, PIPE_WAITS, 0.0);
+        }
         scope.root_addr(closure as i64)
     };
     let write =
@@ -833,14 +867,50 @@ pub unsafe fn js_node_http_im_pipe(handle: i64, dest: f64, options: f64) -> f64 
     dest.get()
 }
 
+/// The capture of [`pipe_write`] that says its `'drain'` is awaited.
+const PIPE_WAITS: u32 = 2;
+
 unsafe extern "C" fn pipe_write(
     closure: *const RawClosureHeader,
     _: perry_ffi::JsThis,
     chunk: f64,
 ) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let write = scope.root_addr(closure as i64);
+    let write = || write.get() as *mut RawClosureHeader;
     unsafe {
-        let dest = perry_ffi::closure_capture_f64(closure, 0);
-        crate::client_events::forward_pipe_write_value(dest, chunk);
+        let dest = scope.root_nanbox(perry_ffi::closure_capture_f64(closure, 0));
+        let below = crate::client_events::forward_pipe_write_value(dest.get(), chunk);
+        if below.to_bits() == crate::server::types::TAG_FALSE {
+            let source = perry_ffi::closure_capture_f64(write(), 1);
+            js_node_http_im_pause((source.to_bits() & PTR_MASK) as i64);
+            if perry_ffi::closure_capture_f64(write(), PIPE_WAITS) == 0.0 {
+                perry_ffi::set_closure_capture_f64(write(), PIPE_WAITS, 1.0);
+                let info =
+                    perry_ffi::js_function_info!(pipe_drain, 0; with_flags(perry_ffi::FN_BUILTIN));
+                let drain = scope.root_addr(perry_ffi::alloc_closure(info, 1) as i64);
+                perry_ffi::set_closure_capture_f64(
+                    drain.get() as *mut RawClosureHeader,
+                    0,
+                    handle_to_pointer_f64(write() as i64),
+                );
+                crate::client_events::once_pipe_drain(
+                    dest.get(),
+                    handle_to_pointer_f64(drain.get()),
+                );
+            }
+        }
+    }
+    f64::from_bits(crate::server::types::TAG_UNDEFINED)
+}
+
+unsafe extern "C" fn pipe_drain(closure: *const RawClosureHeader, _: perry_ffi::JsThis) -> f64 {
+    unsafe {
+        let write = perry_ffi::closure_capture_f64(closure, 0).to_bits() & PTR_MASK;
+        let write = write as *mut RawClosureHeader;
+        perry_ffi::set_closure_capture_f64(write, PIPE_WAITS, 0.0);
+        let source = perry_ffi::closure_capture_f64(write, 1);
+        js_node_http_im_resume((source.to_bits() & PTR_MASK) as i64);
     }
     f64::from_bits(crate::server::types::TAG_UNDEFINED)
 }
@@ -1243,6 +1313,7 @@ fn read(handle: i64, size: f64) -> f64 {
             if im.h2_stream != 0 {
                 crate::server::http2_server::client_stream::grant(im.h2_stream);
             }
+            draw(handle);
         } else if length == 0 {
             schedule_end(handle);
         }
@@ -1262,13 +1333,40 @@ fn read(handle: i64, size: f64) -> f64 {
     if stream != 0 {
         crate::server::http2_server::client_stream::grant(stream);
     }
+    draw(handle);
     if let Some(im) = message(handle).filter(|im| im.h2_stream == 0 || !is_silent(im)) {
-        if message(im.feeds).is_some_and(|reader| reader.pulled) {
-            arrive_body(im.feeds);
+        match message(im.feeds).filter(|reader| reader.pulled) {
+            Some(reader) if reader.body_open => {
+                let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+                let piece = crate::client_incoming_read::unshift_bytes(chunk.get(), undefined);
+                feed(handle, im.feeds, &piece.unwrap_or_default());
+            }
+            Some(_) => arrive_body(im.feeds),
+            None => {}
         }
         emit_event(handle, "data", || [chunk.get()]);
     }
     chunk.get()
+}
+
+/// `source`, the reader of a stream, gives a piece to its compat request, which
+/// stops it when it has enough.
+fn feed(source: i64, compat: i64, piece: &[u8]) {
+    arrive_data(compat, piece);
+    if message(compat).is_some_and(|reader| !reader.wants_more(READ_AHEAD)) {
+        js_node_http_im_pause(source);
+    }
+}
+
+/// Node's `_read` of a compat request: the stream that [`feed`] stopped goes on.
+fn draw(handle: i64) {
+    let short =
+        |im: &&IncomingMessage| im.body_open && im.pulled && !im.ended && im.wants_more(READ_AHEAD);
+    let source = message(handle).filter(short).and_then(source_of);
+    let stopped = |source: &i64| message(*source).is_some_and(|im| im.flowing == Some(false));
+    if let Some(source) = source.filter(stopped) {
+        next_tick(source, |source| js_node_http_im_resume(source));
+    }
 }
 
 /// What an iterator reads next. The body is here as a whole, so this cuts it
@@ -1293,17 +1391,20 @@ pub(crate) fn read_to_end(handle: i64) -> bool {
 }
 
 /// Node's `Readable.destroy()` of a compat request. Its stream goes on.
-pub(crate) fn destroy_compat(handle: i64, error: Option<f64>) {
+pub(crate) fn destroy_compat(handle: i64, error: Option<f64>, callback: f64) {
+    let given = error.unwrap_or(f64::from_bits(crate::server::types::TAG_UNDEFINED));
     let Some(im) = message_mut(handle).filter(|im| !im.destroyed) else {
-        return;
+        return perry_ffi::call_destroy_callback(callback, true, given);
     };
     im.destroyed = true;
     im.error = error.unwrap_or(im.error);
+    perry_ffi::call_destroy_callback(callback, false, given);
     next_tick(handle, |handle| {
         let Some(im) = message_mut(handle) else {
             return;
         };
         let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
+        im.closed = true;
         let (error, this) = (im.error, handle_to_pointer_f64(handle));
         let listeners = im.listeners.get("error").cloned().unwrap_or_default();
         let uncaught = if error.to_bits() == undefined.to_bits() {
@@ -1363,12 +1464,8 @@ pub(crate) fn end_closed(handle: i64) {
     }
 }
 
-/// The reader of the stream that a compat request gets its body from. The id of
-/// its response can name another one once the request is retired.
+/// The reader of the stream that a compat request gets its body from.
 fn source_of(im: &IncomingMessage) -> Option<i64> {
-    if im.retired {
-        return None;
-    }
     let response = perry_ffi::get_handle::<super::response::ServerResponse>(im.h2_response)?;
     crate::server::http2_server::server_stream::own_request(response.h2_stream)
 }
@@ -1412,11 +1509,17 @@ pub(crate) fn arrive_data(handle: i64, bytes: &[u8]) {
     if crate::server::http2_server::server_stream::is_closed(im.h2_stream) {
         return;
     }
+    let feeds = message(im.feeds).is_some_and(|reader| reader.pulled);
+    let listens = im.has_listeners("data");
+    if feeds && im.flowing == Some(true) && !listens && im.encoding.is_none() && im.unread() == 0 {
+        // Nobody else reads it.
+        return feed(handle, im.feeds, bytes);
+    }
     im.push_data(bytes);
     if im.unread() == 0 {
         return;
     }
-    if im.flowing == Some(true) && im.has_listeners("data") {
+    if im.flowing == Some(true) && (feeds || listens) {
         read(handle, f64::NAN);
     } else if im.need_readable {
         emit_readable(handle);
@@ -1426,7 +1529,7 @@ pub(crate) fn arrive_data(handle: i64, bytes: &[u8]) {
 /// `copy` belongs to a stream made after the body of `request` came: it has
 /// what nobody asked for yet.
 pub(crate) fn catch_up(copy: i64, request: i64) {
-    let Some(im) = message(request) else {
+    let Some(im) = message(request).filter(|im| !im.body_open) else {
         return;
     };
     let (came, taken, ended) = (im.waiting.clone(), im.arrived, im.ended);
@@ -1686,6 +1789,8 @@ pub(crate) fn retire_incoming_message(handle: i64) {
             return;
         }
         im.destroyed = true;
+        // Only this field names the response's id, which is about to be reused.
+        im.h2_response = 0;
         if !im.aborted {
             im.complete = true;
             im.end_emitted = true;
@@ -1981,14 +2086,6 @@ pub unsafe extern "C" fn js_node_http_im_add_header_line(
     }
 }
 
-pub(crate) fn _force_jsvalue_link(v: f64) -> Option<String> {
-    jsvalue_to_owned_string(v)
-}
-
-pub(crate) fn _force_jsvalue_extract(v: f64) -> bool {
-    JsValue::from_bits(v.to_bits()).is_pointer()
-}
-
 #[cfg(test)]
 mod add_header_line_tests {
     use super::*;
@@ -2104,9 +2201,9 @@ mod add_header_line_tests {
         standalone_fixture();
         let undefined = f64::from_bits(crate::server::types::TAG_UNDEFINED);
         let handle = js_node_http_incoming_message_standalone_new(undefined);
-        js_node_http_im_destroy(handle, undefined);
+        js_node_http_im_destroy(handle, undefined, undefined);
         assert_eq!(js_node_http_im_destroyed(handle), 1);
-        js_node_http_im_destroy(handle, undefined);
+        js_node_http_im_destroy(handle, undefined, undefined);
         assert_eq!(js_node_http_im_destroyed(handle), 1);
     }
 }

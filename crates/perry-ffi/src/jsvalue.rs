@@ -22,7 +22,10 @@
 //! TAG_FALSE     = 0x7FFC_0000_0000_0003
 //! TAG_TRUE      = 0x7FFC_0000_0000_0004
 //! SHORT_STRING_TAG = 0x7FF9  (SSO — inline string ≤5 bytes; len in
-//!                             bits 40..=47, data in bits 0..=39)
+//!                             bits 40..=46, data in bits 0..=39). With bit 47
+//!                             set the word is a long string the runtime still
+//!                             appends to: it counts as a heap string here, and
+//!                             `as_string_ptr` asks the runtime for its header
 //! BIGINT_TAG    = 0x7FFA  (lower 48 = ptr)
 //! POINTER_TAG   = 0x7FFD  (lower 48 = ptr to ObjectHeader / ArrayHeader / etc.)
 //! 0x7FFE        runtime-internal words, never a JS value (a Number is
@@ -33,7 +36,7 @@
 //! These tag values are part of perry-ffi's stable API — a
 //! perry-runtime renumbering bumps perry-ffi major.
 
-use crate::{alloc_string, ArrayHeader, ObjectHeader, StringHeader};
+use crate::{ArrayHeader, ObjectHeader, StringHeader, alloc_string};
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
@@ -41,6 +44,9 @@ const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 const STRING_TAG: u64 = 0x7FFF_0000_0000_0000;
 const SHORT_STRING_TAG: u64 = 0x7FF9_0000_0000_0000;
+/// `SHORT_STRING_TAG` with bit 47: a growing string (see the module docs).
+const GROWING_STRING_TAG: u64 = SHORT_STRING_TAG | 1 << 47;
+const GROWING_STRING_TAG_MASK: u64 = TAG_MASK | 1 << 47;
 const SHORT_STRING_LEN_SHIFT: u64 = 40;
 const SHORT_STRING_LEN_MASK: u64 = 0x0000_FF00_0000_0000;
 const SHORT_STRING_DATA_MASK: u64 = 0x0000_00FF_FFFF_FFFF;
@@ -197,7 +203,11 @@ impl JsValue {
     /// real heap `*StringHeader`.
     #[inline]
     pub const fn is_string(self) -> bool {
-        (self.0 & TAG_MASK) == STRING_TAG
+        (self.0 & TAG_MASK) == STRING_TAG || self.is_growing_string()
+    }
+
+    const fn is_growing_string(self) -> bool {
+        (self.0 & GROWING_STRING_TAG_MASK) == GROWING_STRING_TAG
     }
 
     /// True for any string representation — a heap `STRING_TAG`
@@ -216,7 +226,7 @@ impl JsValue {
     /// NaN-box payload, no heap allocation).
     #[inline]
     pub const fn is_short_string(self) -> bool {
-        (self.0 & TAG_MASK) == SHORT_STRING_TAG
+        (self.0 & GROWING_STRING_TAG_MASK) == SHORT_STRING_TAG
     }
 
     /// Copy an inline SSO string into `buffer` without allocating in the Perry
@@ -328,11 +338,13 @@ impl JsValue {
         0
     }
 
-    /// Extract the `*mut StringHeader` for a `STRING_TAG`-tagged
-    /// value. Returns null for non-strings.
+    /// The `*mut StringHeader` of a heap string ([`is_string`](Self::is_string)).
+    /// Returns null for every other value. It never collects.
     #[inline]
     pub fn as_string_ptr(self) -> *mut StringHeader {
-        if self.is_string() {
+        if self.is_growing_string() {
+            growing_string_header(self)
+        } else if self.is_string() {
             (self.0 & POINTER_MASK) as *mut StringHeader
         } else {
             std::ptr::null_mut()
@@ -375,6 +387,18 @@ impl std::fmt::Debug for JsValue {
             write!(f, "JsValue::from_number({})", self.to_number())
         }
     }
+}
+
+#[cfg(any(not(test), feature = "runtime-link"))]
+fn growing_string_header(value: JsValue) -> *mut StringHeader {
+    // SAFETY: a pure runtime entry that accepts any value.
+    unsafe { js_ffi_arg_ptr(value.to_abi()) as *mut StringHeader }
+}
+
+/// The unit tests of this crate link no runtime, and make no growing string.
+#[cfg(all(test, not(feature = "runtime-link")))]
+fn growing_string_header(_: JsValue) -> *mut StringHeader {
+    unreachable!("no runtime is linked")
 }
 
 // ── string arguments for `*const StringHeader` natives ───────────
@@ -428,6 +452,11 @@ unsafe extern "C" {
 
     /// Number of elements in the array.
     pub fn js_array_length(arr: *const ArrayHeader) -> u32;
+
+    /// Remove the first element with exactly `value`'s bits from an array the
+    /// binding owns, in place and keeping the order; returns 0 when there is
+    /// none. Runs no JS and cannot collect.
+    pub fn js_array_remove_value(arr: *mut ArrayHeader, value: JsValue) -> u32;
 
     /// Write to `index` in-place. No bounds check — caller's
     /// responsibility.
@@ -652,6 +681,16 @@ mod tests {
         assert!(JsValue::TRUE.is_bool());
         assert_eq!(JsValue::TRUE.to_bool(), true);
         assert_eq!(JsValue::FALSE.to_bool(), false);
+    }
+
+    /// A long string the runtime still appends to shares the tag of an inline
+    /// one, and must never be decoded as one.
+    #[test]
+    fn a_growing_string_is_a_heap_string() {
+        let v = JsValue::from_bits(0x7FF9_8000_1234_5678);
+        assert!(v.is_string() && v.is_any_string());
+        assert!(!v.is_short_string() && !v.is_number() && !v.is_pointer());
+        assert_eq!(v.short_string_to_buf(&mut [0; SHORT_STRING_MAX_LEN]), None);
     }
 
     #[test]

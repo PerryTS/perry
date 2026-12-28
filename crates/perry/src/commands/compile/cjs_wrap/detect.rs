@@ -375,6 +375,33 @@ fn skip_js_trivia(mut source: &str) -> &str {
     }
 }
 
+/// Tells the code of a source from the text it holds: a scan for a statement
+/// also finds it in a comment, a string or a template literal, where it is none.
+pub(super) struct CodeText<'a> {
+    source: &'a str,
+    masked: std::cell::OnceCell<String>,
+}
+
+impl<'a> CodeText<'a> {
+    pub(super) fn of(source: &'a str) -> Self {
+        Self {
+            source,
+            masked: Default::default(),
+        }
+    }
+
+    /// Does the first word of `range` stand in code?
+    pub(super) fn holds(&self, range: std::ops::Range<usize>) -> bool {
+        let word = |b: u8| b == b'_' || b == b'$' || b.is_ascii_alphanumeric();
+        let bytes = &self.source.as_bytes()[range.clone()];
+        let Some(at) = bytes.iter().position(|b| word(*b)) else {
+            return false;
+        };
+        let masked = (self.masked).get_or_init(|| strip_comments_and_strings(self.source));
+        masked.as_bytes().get(range.start + at) == bytes.get(at)
+    }
+}
+
 /// Replace comment bodies and string/template-literal contents with spaces
 /// so token scans (`require(`, `import `) only see real code. Same scanner
 /// shape as `looks_like_es_module` in perry-parser, including the

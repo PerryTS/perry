@@ -100,10 +100,12 @@ fn literal_compile_replaces_only_one_instance_matcher() {
         let source = re.with_const_ptr(|p| super::super::js_regexp_get_source(p));
         assert_eq!(super::super::string_as_str(source), "before");
     }
-    assert!(super::super::regexp_data_of(
-        a.with_const_ptr::<RegExpHeader, _>(|p| js_nanbox_pointer(p as i64))
-    )
-    .is_some());
+    assert!(
+        super::super::regexp_data_of(
+            a.with_const_ptr::<RegExpHeader, _>(|p| js_nanbox_pointer(p as i64))
+        )
+        .is_some()
+    );
 }
 
 #[test]

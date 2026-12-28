@@ -10,7 +10,6 @@ mod keyed;
 mod loads;
 mod ops;
 mod proto;
-mod store_out;
 mod strings;
 
 impl Model {
@@ -21,8 +20,8 @@ impl Model {
         // Rule R-KEY-OBJECT: the one place a rule of a computed key (read,
         // call, own read, store, define, delete) takes its key objects.
         let rest;
-        let toks = match c.converts_key()
-            && !toks.is_empty()
+        let toks = match c.converts_key_at(n)
+            && (!toks.is_empty() || self.objkey_routed(n))
             && !self.key_object_sabotage
             && !self.to_prim_ret_nodes.contains(&n)
         {
@@ -37,6 +36,11 @@ impl Model {
     }
 
     fn apply_rule(&mut self, n: NodeId, c: &Cons, toks: Tokens<'_>, prim: u16) {
+        // One worklist step can apply rules for a minute (`fill_instance`).
+        // What is left out no longer matters: a stopped solve has no facts.
+        if self.stopped() {
+            return;
+        }
         match *c {
             Cons::ClassBindingGet { dst } => self.read_class_binding(toks, dst),
             Cons::ClassBindingSet { src } => self.write_class_binding(toks, src),
@@ -57,6 +61,7 @@ impl Model {
             | Cons::ProtoKey { .. }
             | Cons::CjsPublish { .. }
             | Cons::LenIndex { .. }
+            | Cons::RestLen { .. }
             | Cons::LenPermuted { .. }
             | Cons::CopyLen { .. }
             | Cons::IndexHole { .. }
@@ -83,13 +88,7 @@ impl Model {
             | Cons::HandRaise { .. }
             | Cons::InterpRuns { .. }
             | Cons::TopSink { .. }
-            | Cons::RuntimeStore { .. }
-            | Cons::OwnOnly { .. }
-            | Cons::CallerValue { .. }
-            | Cons::HandOver { .. } => self.apply_invoke(n, c, toks, prim),
-            Cons::StoreOut { .. } | Cons::ContractThis { .. } | Cons::OverrideThis { .. } => {
-                self.apply_store_out(c, toks, prim)
-            }
+            | Cons::RuntimeStore { .. } => self.apply_invoke(n, c, toks, prim),
             Cons::GreaterThan { .. }
             | Cons::IntegerEqual { .. }
             | Cons::PrimEqual { .. }
@@ -131,7 +130,6 @@ impl Model {
             | Cons::TopIfTop { .. } => self.apply_truthy(n, c, toks, prim),
             Cons::DeleteKey { .. }
             | Cons::Hard { .. }
-            | Cons::Miss { .. }
             | Cons::DefineKey { .. }
             | Cons::DefineAll { .. }
             | Cons::DefineDesc { .. }
@@ -207,6 +205,8 @@ impl Model {
             | Cons::ArrayLenArg { .. }
             | Cons::ViewedBuffer { .. }
             | Cons::StrReplace { .. }
+            | Cons::TextOp { .. }
+            | Cons::StrSplit { .. }
             | Cons::StrIndex { .. }
             | Cons::StrSubstring { .. }
             | Cons::StrAt { .. }
@@ -217,15 +217,12 @@ impl Model {
             | Cons::ConvBufferWatch { .. } => self.apply_strings(n, c, toks, prim),
             Cons::ThisTo { .. }
             | Cons::CallArgs { .. }
-            | Cons::RetInto { .. }
-            | Cons::ArgInto { .. }
             | Cons::Spread { .. }
             | Cons::JsonCopy { .. }
             | Cons::SpreadFrom { .. }
             | Cons::OwnComputedKey { .. }
             | Cons::OwnProtoKey { .. }
             | Cons::NativeThis { .. } => self.apply_args(n, c, toks, prim),
-            Cons::WalkLive => self.walk_live(n),
             Cons::ThisInst { .. }
             | Cons::ProxyCallee { .. }
             | Cons::BuiltinCallee { .. }

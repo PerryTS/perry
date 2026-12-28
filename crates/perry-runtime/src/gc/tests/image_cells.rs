@@ -1205,7 +1205,8 @@ mod under_a_host_heap {
             exclude,
             f64::from_bits(crate::value::STRING_TAG | key("done") as u64),
         );
-        let rest = crate::object::js_object_rest(obj, exclude);
+        let rest =
+            crate::object::js_object_rest(crate::value::js_nanbox_pointer(obj as i64), exclude);
         let keys = unsafe { crate::object::object_keys(rest) };
         assert_eq!(keys.count(), 1, "the rest keeps `value` and drops `done`");
         let name = unsafe { keys.get(0) };

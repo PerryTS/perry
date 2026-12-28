@@ -1,12 +1,12 @@
 use super::*;
-use crate::common::{drop_handle, get_handle, register_handle, Handle};
+use crate::common::{Handle, drop_handle, get_handle, register_handle};
 use perry_runtime::{
-    js_array_alloc, js_array_push, js_object_alloc_with_shape, js_object_set_field,
-    js_string_from_bytes, ArrayHeader, JSValue, ObjectHeader, StringHeader,
+    ArrayHeader, JSValue, ObjectHeader, StringHeader, js_array_alloc, js_array_push,
+    js_object_alloc_with_shape, js_object_set_field, js_string_from_bytes,
 };
-use rusqlite::{types::Value as SqliteValue, Connection};
-use std::sync::atomic::{AtomicBool, Ordering};
+use rusqlite::{Connection, types::Value as SqliteValue};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const DATABASE_NOT_OPEN: &str = "The database connection is not open";
 
@@ -218,15 +218,12 @@ pub(crate) unsafe fn params_from_array(
 
     for i in 0..len {
         let val = *elements.add(i);
-        let bits = val.to_bits();
+        let bits = perry_runtime::value::flat_string_bits(val.to_bits());
 
         const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
         const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
         const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
         const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-        const STRING_TAG: u64 = 0x7FFF;
-
-        let top16 = bits >> 48;
 
         if bits == TAG_NULL || bits == TAG_UNDEFINED {
             params.push(Box::new(rusqlite::types::Null));
@@ -234,7 +231,7 @@ pub(crate) unsafe fn params_from_array(
             params.push(Box::new(1i64));
         } else if bits == TAG_FALSE {
             params.push(Box::new(0i64));
-        } else if top16 == STRING_TAG {
+        } else if perry_runtime::value::is_heap_string_bits(bits) {
             // String: extract pointer
             let ptr = (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader;
             if let Some(s) = string_from_header(ptr) {
@@ -544,11 +541,7 @@ pub unsafe extern "C" fn js_sqlite_rollback(db_handle: Handle) -> i32 {
 /// Close the database connection.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_sqlite_close(db_handle: Handle) -> i32 {
-    if drop_handle(db_handle) {
-        1
-    } else {
-        0
-    }
+    if drop_handle(db_handle) { 1 } else { 0 }
 }
 
 /// db.inTransaction -> boolean

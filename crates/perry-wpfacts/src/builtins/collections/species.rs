@@ -225,7 +225,6 @@ fn synthetic_fn(m: &mut Model, name: &str, params: Vec<NodeId>) -> (Tok, FnIdx, 
         forwards_super: false,
         at_most_once: None,
         parent: NO_FN,
-        forwarded: false,
         ret_param: None,
     });
     (tok, fx, ret)
@@ -428,11 +427,7 @@ fn species_link(m: &mut Model, tm: TmplId, cn: NodeId) -> bool {
         }
     };
     let node = &m.nodes[cn as usize];
-    let linked = match &node.succ_set {
-        Some(s) => s.contains(&sc),
-        None => node.succ.contains(&sc),
-    };
-    if linked {
+    if node.succ.linked(sc) {
         return made;
     }
     m.edge(cn, sc);

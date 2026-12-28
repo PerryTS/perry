@@ -1,7 +1,7 @@
 //! Shared NaN-boxing constants, runtime extern declarations, and
 //! port/host extraction helpers.
 
-use perry_ffi::{read_bytes, ArrayHeader, BufferHeader, JsString, JsValue, StringHeader};
+use perry_ffi::{ArrayHeader, BufferHeader, JsString, JsValue, StringHeader, read_bytes};
 
 pub const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 pub const PTR_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
@@ -22,8 +22,6 @@ unsafe extern "C" {
     /// Must be called on the main thread. Defined in
     /// `crates/perry-runtime/src/symbol/properties.rs::js_handle_clear_side_tables`.
     pub fn js_handle_clear_side_tables(handle: i64);
-    pub fn js_promise_state(ptr: *mut Promise) -> i32;
-    pub fn js_promise_reason(ptr: *mut Promise) -> f64;
     pub fn js_json_stringify(value: f64, type_hint: u32) -> *mut StringHeader;
     /// Issue #1124 — returns 1 if `ptr` is a registered Buffer / Uint8Array
     /// in the runtime's BUFFER_REGISTRY (which is the only safe way to tell
@@ -273,8 +271,7 @@ pub fn jsvalue_to_owned_string(value: f64) -> Option<String> {
         return v.to_owned_string();
     }
     if v.is_string() {
-        let bits = value.to_bits();
-        let ptr = (bits & PTR_MASK) as *mut StringHeader;
+        let ptr = v.as_string_ptr();
         if ptr.is_null() {
             return None;
         }
@@ -377,12 +374,6 @@ pub(crate) fn read_string_header(ptr: *mut StringHeader) -> Option<String> {
 pub(crate) fn read_string_header_bytes(ptr: *mut StringHeader) -> Option<Vec<u8>> {
     let handle = unsafe { JsString::from_raw(ptr) };
     read_bytes(handle).map(<[u8]>::to_vec)
-}
-
-// _force_*_link: references js_promise_reason to force its link; nothing calls it
-#[allow(dead_code)]
-pub(crate) unsafe fn _force_promise_reason_link(p: *mut Promise) -> f64 {
-    unsafe { js_promise_reason(p) }
 }
 
 #[cfg(test)]

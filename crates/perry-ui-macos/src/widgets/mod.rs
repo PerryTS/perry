@@ -63,8 +63,8 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::{NSControlSize, NSStackView, NSStackViewGravity, NSView};
 use objc2_foundation::NSObjectProtocol;
 use objc2_foundation::NSString;
-use perry_ui::geisterhand::{self, Event, Frame, Widget};
 use perry_ui::ControlSize;
+use perry_ui::geisterhand::{self, Event, Frame, Widget};
 use std::cell::RefCell;
 
 thread_local! {
@@ -563,46 +563,6 @@ pub fn set_edge_insets(handle: i64, top: f64, left: f64, bottom: f64, right: f64
 pub fn set_width(handle: i64, width: f64) {
     max_width::clear_cap(handle);
     size::set_width(handle, width);
-}
-
-/// Pin a child view's width to match its containing NSStackView.
-/// Walks the superview chain to find the nearest NSStackView, then pins
-/// the child's widthAnchor to that stack's widthAnchor. Useful for VStack
-/// children (especially embedded NSViews) that should stretch horizontally.
-pub fn match_stack_width(child_handle: i64) {
-    if let Some(child) = get_layout_widget(child_handle) {
-        unsafe {
-            // Walk up the superview chain to find the NSStackView.
-            // NSStackView may wrap arranged subviews in intermediate views.
-            let stack_cls = AnyClass::get(c"NSStackView");
-            if stack_cls.is_none() {
-                eprintln!("match_parent_width: NSStackView class not found");
-                return;
-            }
-            let stack_cls = stack_cls.unwrap();
-            let mut sv: *const NSView = msg_send![&*child, superview];
-            let mut found_stack: *const NSView = std::ptr::null();
-            let mut depth = 0;
-            while !sv.is_null() && depth < 10 {
-                let is_stack: bool = msg_send![sv, isKindOfClass: stack_cls];
-                if is_stack {
-                    found_stack = sv;
-                    break;
-                }
-                sv = msg_send![sv, superview];
-                depth += 1;
-            }
-            if found_stack.is_null() {
-                eprintln!("match_parent_width: no NSStackView ancestor found");
-                return;
-            }
-            let child_width: Retained<AnyObject> = msg_send![&*child, widthAnchor];
-            let stack_width: Retained<AnyObject> = msg_send![found_stack, widthAnchor];
-            let c: Retained<AnyObject> =
-                msg_send![&*child_width, constraintEqualToAnchor: &*stack_width];
-            let _: () = msg_send![&*c, setActive: true];
-        }
-    }
 }
 
 /// Fill the height of the parent.

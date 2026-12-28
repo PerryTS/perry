@@ -1,5 +1,5 @@
 //! Native system predicates return i64 flags, which must become JS booleans.
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Import, ImportSpecifier, Module, ModuleKind, Stmt};
 

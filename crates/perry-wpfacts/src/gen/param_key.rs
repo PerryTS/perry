@@ -18,10 +18,10 @@
 
 use super::*;
 use crate::model::KeyShape;
+use perry_hir::Expr;
 use perry_hir::tdz_check::{
     for_each_class_expr, for_each_expr_in, for_each_function_expr, for_each_stmts_expr,
 };
-use perry_hir::Expr;
 
 /// A module's call-only functions: each parameter that holds only what the
 /// calls pass, and each function's direct calls.
@@ -153,20 +153,15 @@ impl<'a> Gen<'a> {
     ) -> Option<KeyShape> {
         match e {
             Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } => match callee.as_ref() {
-                Expr::FuncRef(id)
-                    if !self.view.is_some_and(|v| v.foreign_funcs.contains_key(id)) =>
-                {
-                    self.modules[mi as usize]
-                        .1
-                        .functions
-                        .iter()
-                        .find(|f| f.id == *id)
-                        .and_then(KeyShape::of_returns)
-                }
+                Expr::FuncRef(id) => self.modules[mi as usize]
+                    .1
+                    .functions
+                    .iter()
+                    .find(|f| f.id == *id)
+                    .and_then(KeyShape::of_returns),
                 _ => None,
             },
-            // Per unit another unit's calls are not in the module.
-            Expr::LocalGet(id) if self.view.is_none() && self.is_call_param(mi, *id) => {
+            Expr::LocalGet(id) if self.is_call_param(mi, *id) => {
                 self.param_key_shape(mi, *id, seen)
             }
             // A constant binding (`Gen::const_key_set`) is its strings; one

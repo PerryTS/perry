@@ -355,6 +355,28 @@ pub(super) fn begin_write(
         detail,
     );
     drive(s.get_nanbox_f64(), hooks);
+    own_waiting_input(s.get_nanbox_f64());
+}
+
+/// A write that waits for its next step keeps its bytes when the program
+/// transfers or changes the chunk, as node's codec keeps the memory it reads.
+fn own_waiting_input(stream: f64) {
+    if number_slot(stream, NATIVE_OP_KEY) != REC_WRITE || flag(stream, NATIVE_DONE_KEY) {
+        return;
+    }
+    let chunk = get_hidden_value(stream, NATIVE_CHUNK_KEY).unwrap_or(f64::from_bits(TAG_UNDEFINED));
+    if JSValue::from_bits(chunk.to_bits()).is_any_string() {
+        return;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let Ok(bytes) = crate::buffer::bytes::no_gc(|scope| {
+        crate::buffer::bytes::bytes(chunk, scope).map(<[u8]>::to_vec)
+    }) else {
+        return;
+    };
+    let copy = buffer_value_from_bytes(&bytes);
+    super::set_internal_value(stream.get_nanbox_f64(), NATIVE_CHUNK_KEY, copy);
 }
 
 /// `_final` for a hooked Transform: the Final record runs once every buffered

@@ -2,9 +2,9 @@
 //! registered before it (names, order, budgeted step/state, source), and the
 //! merged list keeps every run-time registration in its old place.
 
-use super::super::roots::{MutableRootScannerEntry, MutableRootScannerList, MUTABLE_ROOT_SCANNERS};
+use super::super::roots::{MUTABLE_ROOT_SCANNERS, MutableRootScannerEntry, MutableRootScannerList};
 use super::super::runtime_root_table::{
-    H1, H2, H3, H4, H5, H6, H7, RUNTIME_ROOT_SCANNERS, RUNTIME_ROOT_SCANNER_COUNT,
+    H1, H2, H3, H4, H5, H6, H7, RUNTIME_ROOT_SCANNER_COUNT, RUNTIME_ROOT_SCANNERS,
 };
 use super::super::*;
 

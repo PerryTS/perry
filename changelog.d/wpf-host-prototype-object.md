@@ -1,0 +1,1 @@
+- wpfacts: the `prototype` object of a host function (`setTimeout.prototype`) is an ordinary object with the one own key `constructor`, so a conversion or a read of another key of it is no longer unknown.

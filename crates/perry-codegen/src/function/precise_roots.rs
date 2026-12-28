@@ -10,27 +10,7 @@ mod decode_fold;
 pub(super) mod reload_reuse;
 mod remat;
 
-fn parse_shadow_bind(line: &str) -> Option<(usize, String)> {
-    let args =
-        crate::gc_call_effects::directive_args(line, crate::gc_call_effects::SHADOW_SLOT_BIND)?;
-    let (idx, ptr) = args.strip_prefix("i32 ")?.split_once(", ptr ")?;
-    Some((idx.parse().ok()?, ptr.trim().to_string()))
-}
-
-fn parse_shadow_set(line: &str) -> Option<(usize, String)> {
-    let args =
-        crate::gc_call_effects::directive_args(line, crate::gc_call_effects::SHADOW_SLOT_SET)?;
-    let (idx, value) = args.strip_prefix("i32 ")?.split_once(", i64 ")?;
-    Some((idx.parse().ok()?, value.trim().to_string()))
-}
-
-/// Characters that may continue an unquoted LLVM local name after its `%`
-/// sigil, as this module has always tokenized them. Both the fail-closed scan
-/// below and the landing-pad liveness count split on this set, so a root
-/// `%r2` never matches inside `%r21`.
-fn is_local_name_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '%' || c == '_' || c == '.'
-}
+use super::ir_line::{Body, Edit, Line, Name, Op, Site, Ty};
 
 /// The identity barrier every root reload passes through (#9499).
 ///
@@ -71,7 +51,7 @@ fn is_local_name_char(c: char) -> bool {
 /// client throws `TypeError: value is not a function` on every run, where the
 /// `asm` form connects. Do not "simplify" this back to `freeze` without
 /// re-running `secret-tests`' MCP anchor end to end.
-const ROOT_RELOAD_LAUNDER: &str = "call i64 asm \"\", \"=r,0\"";
+pub(super) const ROOT_RELOAD_LAUNDER: &str = "call i64 asm \"\", \"=r,0\"";
 
 /// The identity every root STORE passes through: the launder's other
 /// direction, NaN-boxed `i64` bits in, the `ptr addrspace(1)` root out.
@@ -210,146 +190,112 @@ pub(crate) fn lower_root_boxes_text(ir: &str) -> String {
     out
 }
 
-/// Rewrite one root-alloca access (`store`/`load` of `i64`/`double` whose
-/// pointer operand is a root) into its `ptr addrspace(1)` form. `None` when
-/// the line is not such an access; the caller then falls through to the
+/// Rewrite one root-alloca access (a whole `store`/`load` of `i64`/`double`
+/// whose pointer operand is a root) into its `ptr addrspace(1)` form. `false`
+/// when the line is not such an access; the caller then falls through to the
 /// fail-closed scan.
 ///
-/// One shape parse per line, then a set lookup on the pointer operand. The
-/// previous form iterated every root per line and built the candidate
-/// suffixes with `format!` inside that loop — O(lines × roots) with four
-/// allocations per pair, which on the 68 MB Claude Code entry function
-/// (~1.2 M lines, thousands of slots) was the bulk of a 27-minute
-/// "partitioning" phase (#8583). The accepted shapes are unchanged: the
-/// pointer operand must be the whole tail after the last `, ptr ` (so a
-/// trailing `, align 8` still falls through), and a load must be exactly
-/// `<reg> = load <ty>, ptr <root>`.
+/// A load or store that carries anything behind its pointer (`, align 8`) is
+/// no [`Op::Load`] / [`Op::Store`] and still falls through.
 fn rewrite_root_access(
-    trimmed: &str,
-    roots: &std::collections::HashSet<&str>,
+    out: &mut Edit<'_>,
+    line: &Line,
+    is_root: impl Fn(Name) -> bool,
     cast_counter: &mut usize,
-) -> Option<String> {
-    if let Some(rest) = trimmed.strip_prefix("store i64 ") {
-        let (value, ptr) = rest.rsplit_once(", ptr ")?;
-        if !roots.contains(ptr) {
-            return None;
+) -> bool {
+    let body = out.body();
+    let text = match line.op {
+        Op::Store { ty, value, ptr, .. } if is_root(ptr) => {
+            let (null, cast, to) = match ty {
+                Ty::I64 => ("0", "or i64", ", 9222527611924643840"),
+                Ty::Double => ("0.0", "bitcast double", " to i64"),
+                _ => return false,
+            };
+            let (value, ptr) = (body.str(value), body.name(ptr));
+            if value == null {
+                format!("  store ptr addrspace(1) null, ptr %{ptr}\n")
+            } else {
+                *cast_counter += 1;
+                let n = *cast_counter;
+                format!(
+                    "  %rs4gc.b{n} = {cast} {value}{to}\n  {}\n  store ptr addrspace(1) %rs4gc.s{n}, ptr %{ptr}\n",
+                    root_box(&format!("%rs4gc.s{n}"), &format!("%rs4gc.b{n}"))
+                )
+            }
         }
-        let value = value.trim();
-        if value == "0" {
-            return Some(format!("  store ptr addrspace(1) null, ptr {ptr}\n"));
+        Op::Load { ty, ptr } if is_root(ptr) => {
+            let Some(result) = line.result else {
+                return false;
+            };
+            let (decode, mask) = match ty {
+                Ty::I64 => ("and i64", ", 281474976710655"),
+                Ty::Double => ("bitcast i64", " to double"),
+                _ => return false,
+            };
+            let (result, ptr) = (body.name(result), body.name(ptr));
+            format!(
+                "  %{result}.rs4p = load ptr addrspace(1), ptr %{ptr}\n  %{result}.rs4o = {ROOT_RELOAD_LAUNDER}(ptr addrspace(1) %{result}.rs4p) \"gc-leaf-function\"\n  %{result} = {decode} %{result}.rs4o{mask}\n"
+            )
         }
-        *cast_counter += 1;
-        let n = *cast_counter;
-        return Some(format!(
-            "  %rs4gc.b{n} = or i64 {value}, 9222527611924643840\n  {}\n  store ptr addrspace(1) %rs4gc.s{n}, ptr {ptr}\n",
-            root_box(&format!("%rs4gc.s{n}"), &format!("%rs4gc.b{n}"))
-        ));
-    }
-    if let Some(rest) = trimmed.strip_prefix("store double ") {
-        let (value, ptr) = rest.rsplit_once(", ptr ")?;
-        if !roots.contains(ptr) {
-            return None;
-        }
-        let value = value.trim();
-        if value == "0.0" {
-            return Some(format!("  store ptr addrspace(1) null, ptr {ptr}\n"));
-        }
-        *cast_counter += 1;
-        let n = *cast_counter;
-        return Some(format!(
-            "  %rs4gc.b{n} = bitcast double {value} to i64\n  {}\n  store ptr addrspace(1) %rs4gc.s{n}, ptr {ptr}\n",
-            root_box(&format!("%rs4gc.s{n}"), &format!("%rs4gc.b{n}"))
-        ));
-    }
-    if let Some((result, ptr)) = trimmed.split_once(" = load i64, ptr ") {
-        if result.contains(' ') || !roots.contains(ptr) {
-            return None;
-        }
-        return Some(format!(
-            "  {result}.rs4p = load ptr addrspace(1), ptr {ptr}\n  {result}.rs4o = {ROOT_RELOAD_LAUNDER}(ptr addrspace(1) {result}.rs4p) \"gc-leaf-function\"\n  {result} = and i64 {result}.rs4o, 281474976710655\n"
-        ));
-    }
-    if let Some((result, ptr)) = trimmed.split_once(" = load double, ptr ") {
-        if result.contains(' ') || !roots.contains(ptr) {
-            return None;
-        }
-        return Some(format!(
-            "  {result}.rs4p = load ptr addrspace(1), ptr {ptr}\n  {result}.rs4o = {ROOT_RELOAD_LAUNDER}(ptr addrspace(1) {result}.rs4p) \"gc-leaf-function\"\n  {result} = bitcast i64 {result}.rs4o to double\n"
-        ));
-    }
-    None
+        _ => return false,
+    };
+    out.push(&text);
+    true
 }
 
-/// The operation of a trimmed instruction line, without the result it defines:
-/// one look at the head of the line for a question the text passes ask about
-/// every line several times.
-fn operation(trimmed: &str) -> &str {
-    if trimmed.starts_with('%') {
-        if let Some((_, operation)) = trimmed.split_once('=') {
-            return operation.trim_start();
-        }
-    }
-    trimmed
-}
-
-/// Compute a conservative set of active logical shadow slots before each IR
-/// line. Joins use union ("active on any incoming path"), so a stale local can
-/// be retained but a live root cannot be omitted.
+/// Lower the shadow-slot directives and the accesses of `root_ptrs` to RS4GC's
+/// input form. `false`, with the body half rewritten, when a root is used in a
+/// way the lowering does not know.
 ///
-/// Linear in the function text: every per-line decision is a prefix/suffix
-/// parse plus a hash lookup against the root set (see `rewrite_root_access`).
-/// `equivalence_tests` pins this against the previous per-root form on
-/// generated functions, so the output is identical by test, not by argument.
+/// Linear in the function text: every per-line decision reads the line's
+/// parsed form and a flag per name. `equivalence_tests` pins this against the
+/// previous per-root form on generated functions, so the output is identical
+/// by test, not by argument.
 fn lower_roots_for_rs4gc(
     gc: &crate::gc_call_effects::GcEffects,
-    lines: &[&str],
-    root_ptrs: &[String],
-) -> Option<String> {
-    let roots: std::collections::HashSet<&str> = root_ptrs.iter().map(String::as_str).collect();
-    let mut out = String::with_capacity(lines.len() * 48 + root_ptrs.len() * 96);
+    body: &mut Body,
+    root_ptrs: &[Name],
+) -> bool {
+    let mut roots = vec![false; body.name_count()];
+    for root in root_ptrs {
+        roots[root.index()] = true;
+    }
+    // The audited table's verdict per callee, asked at its first call.
+    let mut audited: Vec<Option<bool>> = vec![None; body.name_count()];
+    let is_root = |name: Name| roots[name.index()];
     let mut cast_counter = 0usize;
+    let mut known = true;
 
-    for line in lines {
-        if parse_shadow_bind(line).is_some() || parse_shadow_set(line).is_some() {
-            continue;
+    body.rewrite(|out, _, line| {
+        if matches!(line.op, Op::ShadowBind { .. } | Op::ShadowSet) {
+            return;
         }
-        let trimmed = line.trim_start();
 
         // Root-alloca definition: retype + null-init (mem2reg needs a
         // dominating definition for paths that read before the first bind,
         // same reason the i64 zero-init existed).
         // Root locals are emitted as `alloca double` (the NaN-box home) or
         // occasionally `alloca i64`; both become an addrspace(1) slot.
-        if let Some(reg) = trimmed
-            .strip_suffix("= alloca i64")
-            .or_else(|| trimmed.strip_suffix("= alloca double"))
-            .map(str::trim_end)
-            .filter(|reg| roots.contains(reg))
-        {
-            out.push_str(&format!("  {reg} = alloca ptr addrspace(1)\n"));
-            out.push_str(&format!("  store ptr addrspace(1) null, ptr {reg}\n"));
-            continue;
+        if let (Op::Alloca(_), Some(reg)) = (line.op, line.result.filter(|&reg| is_root(reg))) {
+            let reg = out.body().name(reg);
+            let text = format!(
+                "  %{reg} = alloca ptr addrspace(1)\n  store ptr addrspace(1) null, ptr %{reg}\n"
+            );
+            return out.push(&text);
         }
 
-        if let Some(rewritten) = rewrite_root_access(trimmed, &roots, &mut cast_counter) {
-            out.push_str(&rewritten);
-            continue;
+        if rewrite_root_access(out, &line, is_root, &mut cast_counter) {
+            return;
         }
 
         // Fail closed: any other appearance of a root alloca name.
-        if !roots.is_empty()
-            && line
-                .split(|c: char| !is_local_name_char(c))
-                .any(|tok| tok.starts_with('%') && roots.contains(tok))
-        {
-            return None;
+        if !root_ptrs.is_empty() && out.body().mentions(&line).iter().any(|m| is_root(m.name)) {
+            known = false;
         }
 
         // Audited non-collecting callees become RS4GC leaf calls: the pass
         // will not treat them as safepoints, transferring the call-effect
         // table wholesale. AllocNoReentry keeps its contract gating.
-        let operation = operation(trimmed);
-        let is_call = operation.starts_with("call ") || operation.starts_with("tail call ");
         // Inline asm must be marked leaf explicitly: RS4GC otherwise rewrites
         // it into a statepoint whose callee is the asm value, which the
         // verifier rejects outright ("Cannot take the address of an inline
@@ -357,24 +303,41 @@ fn lower_roots_for_rs4gc(
         // emit zero-instruction asm barriers.
         // A slow arm's call says `cold` after its argument list
         // (`LlBlock::push_inst`); it is the same call for the leaf mark.
-        if is_call && crate::gc_call_effects::before_cold_site(trimmed).ends_with(')') {
-            let leaf = trimmed.contains(" asm ")
-                || direct_callee_name(line).is_some_and(|callee| audited_leaf_callee(gc, callee));
-            if leaf {
-                out.push_str(line.trim_end());
-                out.push_str(" \"gc-leaf-function\"\n");
-                continue;
+        //
+        // An `invoke` gets the verdict of a call (#11500): inside a `try` the
+        // same audited helper is emitted as `invoke`, and a callee that cannot
+        // collect cannot collect on either successor. Its attribute goes
+        // behind the argument list, BEFORE `to label` ([`Site::end`]).
+        // A site that already carries an attribute, a leaf mark emitted by
+        // `call_gc_leaf` among them, is not `bare` and is left alone.
+        match line.op {
+            Op::Call(site)
+                if site.bare
+                    && !site.fixed_tail
+                    && (site.asm || audited_leaf_site(gc, out.body(), &site, &mut audited)) =>
+            {
+                out.push_leaf_marked(line, site.end)
             }
+            _ => out.keep(line),
         }
-        if let Some(marked) = leaf_marked_invoke(gc, line) {
-            out.push_str(&marked);
-            continue;
-        }
+    });
+    known
+}
 
-        out.push_str(line);
-        out.push('\n');
-    }
-    Some(out)
+/// Whether `site` calls a function of the audited table directly.
+fn audited_leaf_site(
+    gc: &crate::gc_call_effects::GcEffects,
+    body: &Body,
+    site: &Site,
+    audited: &mut [Option<bool>],
+) -> bool {
+    let Some(callee) = site.callee.filter(|_| site.plain_type) else {
+        return false;
+    };
+    *audited[callee.index()].get_or_insert_with(|| {
+        body.global(callee)
+            .is_some_and(|callee| !callee.contains('-') && audited_leaf_callee(gc, callee))
+    })
 }
 
 /// Whether the audited call-effect table lets RS4GC skip the safepoint at a
@@ -388,58 +351,6 @@ fn audited_leaf_callee(gc: &crate::gc_call_effects::GcEffects, callee: &str) -> 
         crate::gc_call_effects::GcCallEffect::Unknown => false,
     };
     leaf && !callee.starts_with("llvm.")
-}
-
-/// The `invoke` arm of the leaf marking above (#11500).
-///
-/// Inside a `try`, the same audited helper is emitted as
-/// `[%r =] invoke TY @name(ARGS) to label %cont unwind label %pad`, which the
-/// `call`-only classification never saw — so every such site became a full
-/// statepoint relocating every live GC value (164k of 291k
-/// `js_closure_get_capture_bits` sites on one real bundle). The verdict is
-/// the call arm's, unchanged: a callee that cannot collect cannot collect on
-/// either successor, so neither edge needs relocations.
-///
-/// The one textual difference is placement. An invoke's function attributes
-/// sit after the argument list and BEFORE `to label`; appended at the end of
-/// the line they would be a parse error. The head must end in `)` — the call
-/// arm's `ends_with(')')` — so a site already carrying a call-site attribute,
-/// including a leaf mark emitted by `call_gc_leaf`, is left alone. Inline asm
-/// is marked for the call arm's reason: RS4GC cannot wrap it at all.
-fn leaf_marked_invoke(gc: &crate::gc_call_effects::GcEffects, line: &str) -> Option<String> {
-    let line = line.trim_end();
-    let trimmed = line.trim_start();
-    if !operation(trimmed).starts_with("invoke ") {
-        return None;
-    }
-    let (head, edges) = line.split_at(line.rfind(" to label %")?);
-    if !crate::gc_call_effects::before_cold_site(head).ends_with(')') {
-        return None;
-    }
-    let leaf = head.contains(" asm ")
-        || direct_invoke_callee_name(head).is_some_and(|callee| audited_leaf_callee(gc, callee));
-    leaf.then(|| format!("{head} \"gc-leaf-function\"{edges}\n"))
-}
-
-fn direct_callee_name(line: &str) -> Option<&str> {
-    callee_before_args(line.trim().split_once("call ")?.1)
-}
-
-fn direct_invoke_callee_name(line: &str) -> Option<&str> {
-    callee_before_args(line.trim().split_once("invoke ")?.1)
-}
-
-/// The `@name` token ending the text before the first `(` of `call`, the
-/// remainder of a call or invoke line after its opcode.
-fn callee_before_args(call: &str) -> Option<&str> {
-    let args_open = call.find('(')?;
-    let target = call[..args_open].trim();
-    let name = target.split_ascii_whitespace().last()?.strip_prefix('@')?;
-    (!name.is_empty()
-        && name
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '$')))
-    .then_some(name)
 }
 
 /// Lower this function's shadow-slot binding IR into RS4GC's input form.
@@ -458,21 +369,20 @@ fn callee_before_args(call: &str) -> Option<&str> {
 /// would emit a frame whose roots the collector cannot find.
 pub(super) fn lower_precise_roots_to_native_stack(
     gc: &crate::gc_call_effects::GcEffects,
-    ir: &str,
+    body: &mut Body,
     function_name: &str,
     slot_count: u32,
-) -> String {
-    let lines: Vec<&str> = ir.lines().collect();
+) {
     // A logical shadow slot can be rebound to a different physical alloca when
     // disjoint source scopes reuse one LocalId (for example, the synthetic
     // locals produced by `using` lowering). The runtime shadow stack needs only
     // the currently bound address, but RS4GC roots physical allocas, so retain
     // every address ever bound to the logical slot. Each is null-initialized
     // below, making an inactive scope's alloca a harmless conservative root.
-    let mut roots: Vec<Vec<String>> = vec![Vec::new(); slot_count as usize];
-    for line in &lines {
-        if let Some((idx, ptr)) = parse_shadow_bind(line) {
-            if let Some(slot_roots) = roots.get_mut(idx) {
+    let mut roots: Vec<Vec<Name>> = vec![Vec::new(); slot_count as usize];
+    for line in body.lines() {
+        if let Op::ShadowBind { slot, ptr } = line.op {
+            if let Some(slot_roots) = roots.get_mut(slot as usize) {
                 if !slot_roots.contains(&ptr) {
                     slot_roots.push(ptr);
                 }
@@ -480,24 +390,17 @@ pub(super) fn lower_precise_roots_to_native_stack(
         }
     }
 
-    let root_ptrs: Vec<String> = roots.into_iter().flatten().collect();
+    let mut root_ptrs: Vec<Name> = roots.into_iter().flatten().collect();
 
     // Slots that only ever hold a copy of an immutable, collector-rewritten
     // global (string-literal handles, class-keys arrays) are re-read from that
     // global at each use instead of being relocated. See `remat.rs` for the
     // conditions; a slot that fails any of them stays a root below.
-    let remat_plans = remat::plan(&lines, &root_ptrs);
-    let remat_ir;
-    let (lines, root_ptrs) = if remat_plans.is_empty() {
-        (lines, root_ptrs)
-    } else {
-        remat_ir = remat::apply(&lines, &remat_plans);
-        let kept = root_ptrs
-            .into_iter()
-            .filter(|ptr| !remat_plans.contains_key(ptr))
-            .collect::<Vec<_>>();
-        (remat_ir.lines().collect::<Vec<&str>>(), kept)
-    };
+    let remat_plans = remat::plan(body, &root_ptrs);
+    if !remat_plans.is_empty() {
+        remat::apply(body, &remat_plans);
+        root_ptrs.retain(|ptr| remat_plans.get(*ptr).is_none());
+    }
 
     let report = crate::statepoint_report::enabled().then(|| {
         crate::statepoint_report::FunctionRecord::new(
@@ -514,29 +417,43 @@ pub(super) fn lower_precise_roots_to_native_stack(
     // statepoint. Found on the Claude Code bundle, where an early return
     // skipped leaf-marking and the verifier aborted with "Cannot take the
     // address of an inline asm!".
-    match lower_roots_for_rs4gc(gc, &lines, &root_ptrs) {
-        Some(out) => {
-            if let Some(mut report) = report {
-                report.note_call(root_ptrs.len());
-                crate::statepoint_report::record(report);
-            }
-            // A reload decoded only to address a field becomes one `add`.
-            decode_fold::fuse_reload_decode_offsets(&out)
-        }
-        None => panic!(
+    if !lower_roots_for_rs4gc(gc, body, &root_ptrs) {
+        panic!(
             "perry: native-root lowering could not recognise a root-alloca use in @{} \
              ({} root slots). This used to fall back to the explicit statepoint bridge, \
              which is gone; emitting anything else would produce a frame whose roots the \
              collector cannot find. Report the function shape on #7174.",
             function_name,
             root_ptrs.len(),
-        ),
+        );
     }
+    if let Some(mut report) = report {
+        report.note_call(root_ptrs.len());
+        crate::statepoint_report::record(report);
+    }
+    // A reload decoded only to address a field becomes one `add`,
+    // which saves an instruction and changes no address.
+    if crate::linker::builds_for_speed() {
+        decode_fold::fuse_reload_decode_offsets(body);
+    }
+}
+
+/// [`lower_precise_roots_to_native_stack`] from text to text.
+#[cfg(test)]
+fn lower_text(
+    gc: &crate::gc_call_effects::GcEffects,
+    ir: &str,
+    function_name: &str,
+    slot_count: u32,
+) -> String {
+    let mut body = Body::parse(ir.to_string());
+    lower_precise_roots_to_native_stack(gc, &mut body, function_name, slot_count);
+    body.into_text()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::lower_precise_roots_to_native_stack;
+    use super::lower_text as lower_precise_roots_to_native_stack;
 
     /// #8132: the audited capture/box accessors must not become statepoints;
     /// box allocation remains a statepoint.
@@ -641,8 +558,8 @@ mod tests {
     /// body is also an invoke and must stay a statepoint, so this fails in
     /// both directions, as the #8132 test above does.
     ///
-    /// Sabotage: deleting the `leaf_marked_invoke` arm from
-    /// `lower_roots_for_rs4gc` turns the accessor into a third statepoint.
+    /// Sabotage: marking only `call` sites in `lower_roots_for_rs4gc` turns
+    /// the accessor into a third statepoint.
     #[test]
     fn audited_accessor_invoke_inside_try_takes_no_statepoint() {
         let _native = crate::codegen::helpers::NativeRootsPin::native();
@@ -886,7 +803,7 @@ entry:
         for name in &relocates {
             assert!(
                 !live
-                    .split(|c: char| !super::is_local_name_char(c))
+                    .split(|c: char| !(c.is_alphanumeric() || matches!(c, '%' | '_' | '.')))
                     .any(|tok| tok == *name),
                 "#9499: the last safepoint's gc-live operand is {name}, the \
                  relocate an EARLIER safepoint produced. That value is not \
@@ -918,96 +835,43 @@ entry:
     }
 }
 
-/// Count, per local name, how many times `text` mentions it as a whole
-/// token: a `%` followed by a maximal run of local-name characters. This is
-/// the same predicate `mentions_register` applies one register at a time,
-/// computed for every register in a single pass so the landing-pad retype
-/// below is linear instead of rescanning the function per pad (#8583).
-fn count_local_mentions<'a>(text: &'a str, counts: &mut std::collections::HashMap<&'a str, usize>) {
-    let mut chars = text.char_indices().peekable();
-    while let Some((start, c)) = chars.next() {
-        if c != '%' {
-            continue;
-        }
-        let mut end = start + 1;
-        while let Some(&(at, next)) = chars.peek() {
-            // `mentions_register` ends a match at any character outside the
-            // local-name alphabet, including another `%`, which then starts
-            // the next run on the outer loop's next iteration.
-            if next != '%' && is_local_name_char(next) {
-                end = at + next.len_utf8();
-                chars.next();
-            } else {
-                break;
-            }
-        }
-        *counts.entry(&text[start..end]).or_insert(0) += 1;
+/// Give every catch-all landing pad whose value nothing reads the `token`
+/// type RS4GC wants. A pad that is read keeps its type: retyping it would
+/// break the reader silently.
+pub(super) fn retype_landing_pads_for_statepoints(body: &mut Body) {
+    if !body.lines().iter().any(|line| line.op == Op::CatchAllPad) {
+        return;
     }
+    // One pass over the whole function for the mention census; a pad is read
+    // when its name is mentioned anywhere but in its own definition.
+    let mentions = count_mentions(body);
+    body.rewrite(|out, _, line| match line.result {
+        Some(pad) if line.op == Op::CatchAllPad && mentions[pad.index()] == 1 => {
+            let text = format!("%{} = landingpad token cleanup\n", out.body().name(pad));
+            out.push(&text);
+        }
+        _ => out.keep(line),
+    });
 }
 
-pub(super) fn retype_landing_pads_for_statepoints(ir: &str) -> String {
-    const ITANIUM: &str = "landingpad { ptr, i32 } catch ptr null";
-    if !ir.contains(ITANIUM) {
-        return ir.to_string();
-    }
-    // One pass over the whole function for the mention census; each pad then
-    // subtracts its own line's mentions and asks whether anything is left.
-    let mut mentions = std::collections::HashMap::new();
-    count_local_mentions(ir, &mut mentions);
-    let mut out = String::with_capacity(ir.len());
-    for line in ir.lines() {
-        let rewritten = match line.split_once(" = ") {
-            Some((reg, rest)) if rest.trim() == ITANIUM => {
-                let reg = reg.trim();
-                // Referenced anywhere else? Then its payload is live.
-                let used = if reg.starts_with('%')
-                    && reg[1..].chars().all(|c| c != '%' && is_local_name_char(c))
-                {
-                    let mut own = std::collections::HashMap::new();
-                    count_local_mentions(line, &mut own);
-                    mentions.get(reg).copied().unwrap_or(0) > own.get(reg).copied().unwrap_or(0)
-                } else {
-                    // A pad name outside the tokenizer's alphabet (never emitted
-                    // by Perry): keep the exact per-line predicate.
-                    ir.lines().any(|other| {
-                        !std::ptr::eq(other.as_ptr(), line.as_ptr())
-                            && mentions_register(other, reg)
-                    })
-                };
-                if used {
-                    None
-                } else {
-                    Some(format!("{} = landingpad token cleanup", reg))
-                }
-            }
-            _ => None,
-        };
-        match rewritten {
-            Some(r) => out.push_str(&r),
-            None => out.push_str(line),
+/// How many times the body mentions each local.
+fn count_mentions(body: &Body) -> Vec<u32> {
+    let mut mentions = vec![0u32; body.name_count()];
+    for line in body.lines() {
+        for mention in body.mentions(line) {
+            mentions[mention.name.index()] += 1;
         }
-        out.push('\n');
     }
-    out
-}
-
-/// Whether `line` mentions SSA register `reg` as a whole token rather than as
-/// a prefix of a longer name (`%r2` must not match `%r21`).
-fn mentions_register(line: &str, reg: &str) -> bool {
-    let mut from = 0;
-    while let Some(idx) = line[from..].find(reg) {
-        let at = from + idx;
-        let after = line[at + reg.len()..].chars().next();
-        if !matches!(after, Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == '.') {
-            return true;
-        }
-        from = at + reg.len();
-    }
-    false
+    mentions
 }
 
 #[cfg(test)]
 mod stack_map_tests {
+    fn retype_landing_pads_for_statepoints(ir: &str) -> String {
+        let mut body = super::Body::parse(ir.to_string());
+        super::retype_landing_pads_for_statepoints(&mut body);
+        body.into_text()
+    }
 
     #[test]
     fn retypes_dead_landing_pads_for_rs4gc() {
@@ -1016,7 +880,7 @@ mod stack_map_tests {
                   %lp = landingpad { ptr, i32 } catch ptr null\n\
                   br label %next\n\
                   }\n";
-        let out = super::retype_landing_pads_for_statepoints(ir);
+        let out = retype_landing_pads_for_statepoints(ir);
         assert!(out.contains("%lp = landingpad token cleanup"), "{out}");
     }
 
@@ -1031,18 +895,11 @@ mod stack_map_tests {
                   %exn = extractvalue { ptr, i32 } %lp, 0\n\
                   br label %next\n\
                   }\n";
-        let out = super::retype_landing_pads_for_statepoints(ir);
+        let out = retype_landing_pads_for_statepoints(ir);
         assert!(
             out.contains("%lp = landingpad { ptr, i32 } catch ptr null"),
             "{out}"
         );
-    }
-
-    #[test]
-    fn register_match_is_whole_token() {
-        // `%r2` must not be considered used by a mention of `%r21`.
-        assert!(super::mentions_register("  br label %r2", "%r2"));
-        assert!(!super::mentions_register("  %x = add i64 %r21, 1", "%r2"));
     }
 }
 

@@ -123,3 +123,21 @@ pub(crate) unsafe fn member_value(value: f64, key_bits: u64) -> f64 {
         site_key_hash::<true>(key_bits, 0),
     )
 }
+
+/// The live `[[Prototype]]` of home object `home`, when the shapes name an
+/// ordinary object there: where `super.key` starts. GC leaf.
+///
+/// # Safety
+/// `home` is a live value.
+pub(crate) unsafe fn super_base(home: f64) -> Option<*const ObjectHeader> {
+    let obj = object_of(home)?;
+    let dir = super::super::ordinary_dir_addr();
+    let r = record_of(dir, LayoutWord((*obj).parent_class_id));
+    if r.is_null() || !(*r).present() || !lists_every_own_key(obj, r) {
+        return None;
+    }
+    match link_of(dir, obj, r) {
+        super::inherited::Next::Object(base) => Some(base),
+        _ => None,
+    }
+}

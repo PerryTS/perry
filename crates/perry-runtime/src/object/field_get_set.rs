@@ -264,9 +264,9 @@ mod class_object_template;
 #[cfg(test)]
 pub(crate) use class_object_template::js_class_evaluation_object;
 pub(crate) use class_object_template::{
-    class_object_add_internal_for, class_object_set_instance_layout, class_object_template_cell,
-    evaluation_instance_layout, record_instance_link, set_static_method_home, static_method_value,
-    template_instance, InternalKey, TemplateCell, TemplateInstance, CLASS_TEMPLATE_KEY,
+    CLASS_TEMPLATE_KEY, InternalKey, TemplateCell, TemplateInstance, class_object_add_internal_for,
+    class_object_set_instance_layout, class_object_template_cell, evaluation_instance_layout,
+    record_instance_link, set_static_method_home, static_method_value, template_instance,
 };
 pub(crate) mod entries_shape;
 pub(crate) mod enumeration;
@@ -369,14 +369,13 @@ pub(crate) use enumeration::{
     keys_contain_array_index, own_key_hidden_bytes, own_keys_may_hide, own_slot_hidden,
 };
 pub use enumeration::{
-    js_for_in_begin, js_for_in_key_live, js_for_in_keys_value, js_for_in_loop_fact,
-    js_object_entries, js_object_entries_value, js_object_keys, js_object_keys_value,
-    js_object_values, js_object_values_value,
+    js_for_in_begin, js_for_in_key_live, js_for_in_keys_value, js_object_entries,
+    js_object_entries_value, js_object_keys, js_object_keys_value, js_object_values,
+    js_object_values_value,
 };
 pub use field_ops::{
     js_object_free, js_object_get_class_id, js_object_get_field_f64, js_object_set_field,
-    js_object_set_field_by_index, js_object_set_field_f64, js_object_set_keys, js_object_to_value,
-    js_value_to_object,
+    js_object_set_field_f64, js_object_set_keys, js_object_to_value, js_value_to_object,
 };
 pub(crate) use get_field_by_name::class_value_get_field;
 pub use get_field_by_name::js_object_get_field_by_name;
@@ -385,32 +384,35 @@ pub(crate) use get_field_by_name::primitive_tagged_get;
 pub(crate) use get_field_by_name_tail::get_field_by_name_object_tail;
 pub(super) use has_property::native_module_own_field_by_key;
 pub(crate) use has_property::{
-    closure_dynamic_prop_by_key, prototype_value_has_property, reified_function_method_name,
-    wide_key_index_lookup, wide_key_index_note_hit, WIDE_KEY_INDEX_MIN_KEYS,
+    WIDE_KEY_INDEX_MIN_KEYS, closure_dynamic_prop_by_key, prototype_value_has_property,
+    reified_function_method_name, wide_key_index_lookup, wide_key_index_note_hit,
 };
 pub use has_property::{js_in_operator, js_object_has_property};
+pub(crate) use ic_miss::RuntimePrivateElement;
 #[cfg(test)]
 pub(crate) use ic_miss::get_field_miss;
 pub(crate) use ic_miss::intrinsic_private_add;
 pub(crate) use ic_miss::intrinsic_private_get;
 pub(crate) use ic_miss::intrinsic_private_set;
-#[cfg(test)]
 pub(crate) use ic_miss::private_lexical_brand_depth;
 #[cfg(test)]
+pub(crate) use ic_miss::private_lexical_brand_push;
+#[cfg(test)]
 pub(crate) use ic_miss::private_member_access_hints_depth;
-pub(crate) use ic_miss::RuntimePrivateElement;
 pub(crate) use ic_miss::{
-    bind_primitive_proto_method_static, cannot_be_private_member_name, class_evaluation_of,
-    current_private_lexical_brand_value, define_static_private_field,
-    note_private_template_evaluated, private_evaluation_brand_value,
-    private_lexical_brand_check_marks, private_lexical_brand_pop, private_lexical_brand_push,
-    private_lexical_brand_push_at, private_lexical_brand_unwind_to,
+    IntrinsicPrivateReadSite, PrivateHintBrandScope, bind_primitive_proto_method_static,
+    cannot_be_private_member_name, class_evaluation_of, current_private_lexical_brand_value,
+    define_static_private_field, is_built_by_evaluation, note_borrowed_receiver,
+    note_private_template_evaluated, private_evaluation_brand_value, private_field_of,
+    private_lexical_brand_check_marks, private_lexical_brand_pop, private_lexical_brand_push_at,
+    private_lexical_brand_push_for, private_lexical_brand_rebind, private_lexical_brand_unwind_to,
     private_member_access_hints_check_marks, private_member_access_hints_unwind_to,
     private_member_call_by_name, private_member_get_by_name, private_member_set_by_name,
-    private_namespace_bytes, private_static_method_value, scan_private_lexical_brand_roots_mut,
+    private_namespace_bytes, private_static_method_value, receiver_answers_without_entry,
+    running_evaluation_value, scan_private_lexical_brand_roots_mut,
     stamp_private_birth_evaluation_brand, stamp_private_evaluation_brand,
-    take_private_method_call_hint, take_private_method_owner_hint, IntrinsicPrivateReadSite,
-    PrivateHintBrandScope,
+    static_lexical_brand_push, take_private_method_call_hint, take_private_method_owner_hint,
+    template_evaluated_again,
 };
 pub use ic_miss::{
     js_class_field_add, js_object_get_field_by_name_f64, js_object_get_field_by_property_id_f64,

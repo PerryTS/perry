@@ -1,5 +1,5 @@
 use objc2::rc::Retained;
-use objc2::{define_class, msg_send, sel, ClassType, DefinedClass, MainThreadOnly};
+use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_core_foundation::{CGRect, CGSize};
 use objc2_foundation::{MainThreadMarker, NSObjectProtocol};
 use objc2_ui_kit::{NSDirectionalEdgeInsets, UIButton, UIEdgeInsets, UITextField, UIView};

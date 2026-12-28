@@ -99,6 +99,7 @@ pub fn scan_class_side_table_roots_mut(visitor: &mut crate::gc::RuntimeRootVisit
     // so an evacuating minor must visit and forward it — the `super()` leg reads
     // its pinned heritage back after any allocation the body performs.
     super::evaluation_heritage::scan_active_class_evaluations_mut(visitor);
+    super::borrowed_method::scan_borrowed_method_roots_mut(visitor);
 }
 
 fn class_side_table_root_snapshot() -> Vec<ClassSideTableRootSlot> {

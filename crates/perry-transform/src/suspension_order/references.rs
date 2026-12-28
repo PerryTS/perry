@@ -2,14 +2,59 @@
 //! object and key of an assignment target, the receiver and callee of a call.
 //! When an operand suspends, those parts move to temps ahead of it.
 
+use perry_hir::lower::receiver_local_call;
 use perry_hir::stable_hash::same_expr_structure;
 use perry_hir::types::{LocalId, Type};
 use perry_hir::{
-    ArrayElement, CallArg, CompareOp, Expr, ImportSpecifier, Module, ModuleKind, Stmt,
+    ArrayElement, CallArg, CompareOp, Expr, ImportSpecifier, LogicalOp, Module, ModuleKind, Stmt,
+    UnaryOp,
 };
 use perry_hir::{Export, WithSetFallback};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+
+/// `object` is the guarded receiver of a private getter, whose read runs code.
+fn is_private_accessor(object: &Expr) -> bool {
+    matches!(object, Expr::PrivateGuard { kind: 2..=4, .. })
+}
+
+/// `guarded == null || !(#name in guarded)`, for a guarded receiver.
+fn lacks_private_name(guarded: &Expr) -> Option<Expr> {
+    let Expr::PrivateGuard {
+        class_name,
+        class_id,
+        field_name,
+        kind,
+        op,
+        receiver_is_brand_owner,
+        object,
+    } = guarded
+    else {
+        return None;
+    };
+    Some(Expr::Logical {
+        byte_offset: 0,
+        op: LogicalOp::Or,
+        left: Box::new(Expr::Compare {
+            byte_offset: 0,
+            op: CompareOp::LooseEq,
+            left: object.clone(),
+            right: Box::new(Expr::Null),
+        }),
+        right: Box::new(Expr::Unary {
+            op: UnaryOp::Not,
+            operand: Box::new(Expr::PrivateBrandCheck {
+                class_name: class_name.clone(),
+                class_id: *class_id,
+                field_name: field_name.clone(),
+                kind: *kind,
+                is_static: *op >= 2,
+                receiver_is_brand_owner: *receiver_is_brand_owner,
+                object: object.clone(),
+            }),
+        }),
+    })
+}
 
 /// What an import names, and what its module assigns again after declaring it.
 #[derive(Clone, Debug, PartialEq)]
@@ -17,10 +62,34 @@ pub enum ImportedName {
     Binding {
         assigned: bool,
     },
-    /// The assigned exports of the module; `None` when they are not known.
+    /// The assigned exports of the module; `None` when they are not known. The
+    /// exports of a namespace it exports follow its name and a dot:
+    /// `export * as star` gives `star.f`, or `star.*` when they are not known.
     Namespace {
         assigned: Option<HashSet<String>>,
     },
+}
+
+/// The namespace object of an import, or one below it.
+struct Namespace<'a> {
+    /// The assigned exports of the imported module; `None` when not known.
+    assigned: Option<&'a HashSet<String>>,
+    /// Where the exports of this one are in `assigned`: ``, `star.`.
+    path: String,
+}
+
+impl Namespace<'_> {
+    fn assigns(&self, export: &str) -> bool {
+        self.assigned.is_none_or(|names| {
+            names.contains(&format!("{}{export}", self.path))
+                || !self.path.is_empty() && names.contains(&format!("{}*", self.path))
+        })
+    }
+
+    fn assigns_any(&self) -> bool {
+        self.assigned
+            .is_none_or(|names| names.iter().any(|name| name.starts_with(&self.path)))
+    }
 }
 
 /// What the module says about names a later read could see changed.
@@ -28,26 +97,95 @@ pub enum ImportedName {
 struct ModuleNames {
     /// Locals written after their declaration.
     reassigned: HashSet<LocalId>,
+    /// Locals that a function other than their own can assign.
+    shared: HashSet<LocalId>,
+    /// Locals whose only value is an object, from their declaration on.
+    objects: HashSet<LocalId>,
     /// Properties defined with a getter, so reading one can run code.
     accessors: HashSet<String>,
+    /// Properties the module assigns: a call reads the function first.
+    written: HashSet<String>,
+    /// Whether it assigns a property by a computed key.
+    writes_computed: bool,
     /// Names imported from a compiled module.
     imported: HashMap<String, ImportedName>,
-    /// Temps that hold the namespace object of an import.
-    namespace_temps: HashMap<LocalId, String>,
+    /// Locals that hold a namespace: the import, and the path below it.
+    namespace_locals: HashMap<LocalId, (String, String)>,
 }
 
 impl ModuleNames {
-    /// The assigned exports of the namespace `expr` names.
-    fn namespace(&self, expr: &Expr) -> Option<&Option<HashSet<String>>> {
-        let name = match expr {
-            Expr::ExternFuncRef { name, .. } => name,
-            Expr::LocalGet(id) => self.namespace_temps.get(id)?,
+    /// The namespace `expr` names, if it is one.
+    fn namespace(&self, expr: &Expr) -> Option<Namespace<'_>> {
+        let (name, path) = match expr {
+            Expr::ExternFuncRef { name, .. } => (name, ""),
+            Expr::LocalGet(id) => {
+                let (name, path) = self.namespace_locals.get(id)?;
+                (name, path.as_str())
+            }
+            Expr::PropertyGet {
+                object, property, ..
+            } => {
+                let outer = self.namespace(object)?;
+                let inner = Namespace {
+                    assigned: Some(outer.assigned?),
+                    path: format!("{}{property}.", outer.path),
+                };
+                return inner.assigns_any().then_some(inner);
+            }
             _ => return None,
         };
         match self.imported.get(name)? {
-            ImportedName::Namespace { assigned } => Some(assigned),
+            ImportedName::Namespace { assigned } => Some(Namespace {
+                assigned: assigned.as_ref(),
+                path: path.to_string(),
+            }),
             ImportedName::Binding { .. } => None,
         }
+    }
+
+    /// Note that the local `id` holds `value`, if that is a namespace.
+    fn bind(&mut self, id: LocalId, value: &Expr) {
+        let Some(Namespace { path, .. }) = self.namespace(value) else {
+            return;
+        };
+        let import = match root(value) {
+            Expr::ExternFuncRef { name, .. } => name.clone(),
+            Expr::LocalGet(id) => self.namespace_locals[id].0.clone(),
+            _ => return,
+        };
+        self.namespace_locals.insert(id, (import, path));
+    }
+
+    /// Note the aliases of namespaces that `stmt` declares. A declaration
+    /// comes before its uses, so an alias of an alias finds the first one.
+    /// A module that awaits declares its constants first (`split`) and gives
+    /// them their one value later.
+    fn bind_aliases(&mut self, stmt: &Stmt, split: &mut HashSet<LocalId>) {
+        match stmt {
+            Stmt::Let {
+                id,
+                init: Some(init),
+                lexical,
+                ..
+            } if !self.reassigned.contains(id) => {
+                // A `var` is undefined ahead of its declaration.
+                if *lexical && makes_object(init) {
+                    self.objects.insert(*id);
+                }
+                self.bind(*id, init)
+            }
+            Stmt::Let {
+                id,
+                mutable: false,
+                init: None,
+                ..
+            } => {
+                split.insert(*id);
+            }
+            Stmt::Expr(Expr::LocalSet(id, value)) if split.contains(id) => self.bind(*id, value),
+            _ => {}
+        }
+        perry_hir::walker::stmt_for_each_child(stmt, &mut |child| self.bind_aliases(child, split));
     }
 
     /// Whether `expr` reads an import binding, by its name or as a member of a
@@ -60,17 +198,65 @@ impl ModuleNames {
             ),
             Expr::PropertyGet {
                 object, property, ..
-            } => self.namespace(object).is_some_and(|assigned| {
-                assigned
-                    .as_ref()
-                    .is_none_or(|names| names.contains(property))
-            }),
+            } => self
+                .namespace(object)
+                .is_some_and(|namespace| namespace.assigns(property)),
             Expr::IndexGet { object, .. } => self
                 .namespace(object)
-                .is_some_and(|assigned| assigned.as_ref().is_none_or(|names| !names.is_empty())),
+                .is_some_and(|namespace| namespace.assigns_any()),
             _ => false,
         }
     }
+}
+
+fn makes_object(init: &Expr) -> bool {
+    matches!(
+        init,
+        Expr::Array(..)
+            | Expr::ArraySpread(_)
+            | Expr::Object(_)
+            | Expr::New { .. }
+            | Expr::MapNew
+            | Expr::MapNewFromArray(_)
+            | Expr::SetNew
+            | Expr::SetNewFromArray(_)
+            | Expr::DateNew(_)
+    )
+}
+
+/// Whether `expr` is the null check of a receiver (`lower_call` states one ahead
+/// of a typed operation) that is an object: it does nothing.
+pub(crate) fn is_check_of_object(expr: &Expr) -> bool {
+    let Expr::Conditional {
+        condition,
+        then_expr,
+        else_expr,
+        ..
+    } = expr
+    else {
+        return false;
+    };
+    matches!(
+        (condition.as_ref(), then_expr.as_ref(), else_expr.as_ref()),
+        (
+            Expr::Compare { op: CompareOp::LooseEq, left, right, .. },
+            Expr::PropertyGet { .. },
+            Expr::Undefined,
+        ) if matches!(right.as_ref(), Expr::Null) && is_object(left)
+    )
+}
+
+/// Whether `expr` reads a local that always holds an object.
+fn is_object(expr: &Expr) -> bool {
+    matches!(expr, Expr::LocalGet(id) if NAMES.with(|names| names.borrow().objects.contains(id)))
+}
+
+/// `a` in `a.b.c`.
+fn root(mut expr: &Expr) -> &Expr {
+    while let Expr::PropertyGet { object, .. } = expr {
+        expr = object;
+    }
+    expr
 }
 
 fn assigned_import(expr: &Expr) -> bool {
@@ -145,13 +331,23 @@ fn for_each_var<'a>(
     }
 }
 
+/// Every local that `stmts` declares, outside their closures.
+fn declared<'a>(stmts: impl IntoIterator<Item = &'a Stmt>, ids: &mut HashSet<LocalId>) {
+    for stmt in stmts {
+        if let Stmt::Let { id, .. } = stmt {
+            ids.insert(*id);
+        }
+        perry_hir::walker::stmt_for_each_child(stmt, &mut |child| declared([child], ids));
+    }
+}
+
 /// The local `expr` writes.
 fn written_local(expr: &Expr) -> Option<LocalId> {
     match expr {
         Expr::LocalSet(id, _)
         | Expr::Update { id, .. }
         | Expr::WithSet {
-            fallback: WithSetFallback::Local(id) | WithSetFallback::SloppyImplicit(id),
+            fallback: WithSetFallback::Local(id),
             ..
         } => Some(*id),
         _ => None,
@@ -161,14 +357,7 @@ fn written_local(expr: &Expr) -> Option<LocalId> {
 /// `value`, bound to the temp `id`, may be a namespace: `ns.f?.(x)` calls
 /// through the temp.
 pub(super) fn bind_temp(id: LocalId, value: &Expr) {
-    if let Expr::ExternFuncRef { name, .. } = value {
-        NAMES.with(|names| {
-            let mut names = names.borrow_mut();
-            if names.namespace(value).is_some() {
-                names.namespace_temps.insert(id, name.clone());
-            }
-        });
-    }
+    NAMES.with(|names| names.borrow_mut().bind(id, value));
 }
 
 /// Record `module`'s names for the pass that is about to hoist its suspensions.
@@ -198,10 +387,23 @@ pub(crate) fn scan_module(module: &Module) {
                 .insert(local.clone(), known.unwrap_or(unknown));
         }
     }
+    declared(&module.init, &mut names.shared);
     perry_hir::walker::module_for_each_expr(module, &mut |expr| match expr {
+        Expr::Closure {
+            mutable_captures, ..
+        } => names.shared.extend(mutable_captures),
         write if written_local(write).is_some() => {
             names.reassigned.extend(written_local(write));
         }
+        Expr::PropertySet { property, .. } => {
+            names.written.insert(property.clone());
+        }
+        Expr::PutValueSet { key, .. } | Expr::IndexSet { index: key, .. } => match string_of(key) {
+            Some(key) => {
+                names.written.insert(key);
+            }
+            None => names.writes_computed = true,
+        },
         Expr::ObjectDefineProperty(_, key, descriptor) if may_have_getter(module, descriptor) => {
             names.accessors.extend(string_of(key));
         }
@@ -215,6 +417,28 @@ pub(crate) fn scan_module(module: &Module) {
             }
         }
         _ => {}
+    });
+    let mut split = HashSet::new();
+    let mut aliases = |body: &[Stmt]| {
+        body.iter()
+            .for_each(|stmt| names.bind_aliases(stmt, &mut split));
+    };
+    aliases(&module.init);
+    module.functions.iter().for_each(|f| aliases(&f.body));
+    for class in &module.classes {
+        let accessors = class.getters.iter().chain(&class.setters).map(|(_, f)| f);
+        let methods = class.methods.iter().chain(&class.static_methods);
+        let computed = class.computed_members.iter().map(|member| &member.function);
+        let functions = class.constructor.iter().chain(methods);
+        functions
+            .chain(accessors)
+            .chain(computed)
+            .for_each(|f| aliases(&f.body));
+    }
+    perry_hir::walker::module_for_each_expr(module, &mut |expr| {
+        if let Expr::Closure { body, .. } = expr {
+            aliases(body);
+        }
     });
     NAMES.with(|n| *n.borrow_mut() = names);
 }
@@ -302,31 +526,44 @@ impl Hoist<'_> {
     }
 
     /// `object.name(...args)` read `object.name` before `args` when `name` has
-    /// a getter or is an `assigned` export of a namespace, and call the value
-    /// it gave with `object` as `this`: nothing is read off the function, which
-    /// may be a Proxy or have a `call` of its own.
+    /// a getter, is written somewhere in the module or is an `assigned` export
+    /// of a namespace, and call the value it gave with `object` as `this`:
+    /// nothing is read off the function, which may be a Proxy or have a `call`
+    /// of its own.
     /// A value that is no function is called as it is, for the TypeError.
     /// A member of a global or a module (`console.log`) stays a call by name:
     /// codegen knows it by its spelling, and it may have no value to read.
-    fn call_member(&mut self, call: &mut Expr, assigned: bool) {
+    /// Answers whether it did.
+    fn call_member(&mut self, call: &mut Expr, assigned: bool) -> bool {
         let (Expr::Call { callee, .. } | Expr::CallSpread { callee, .. }) = &*call else {
-            return;
+            return false;
         };
-        let has_getter = NAMES.with(|names| match callee.as_ref() {
-            Expr::PropertyGet { property, .. } => names.borrow().accessors.contains(property),
-            Expr::IndexGet { .. } => !names.borrow().accessors.is_empty(),
-            _ => false,
+        let may_change = NAMES.with(|names| {
+            let names = names.borrow();
+            match callee.as_ref() {
+                Expr::PropertyGet { object, .. } if is_private_accessor(object) => true,
+                Expr::PropertyGet { property, .. } => {
+                    names.accessors.contains(property) || names.written.contains(property)
+                }
+                Expr::IndexGet { .. } => {
+                    names.writes_computed
+                        || !names.accessors.is_empty()
+                        || !names.written.is_empty()
+                }
+                _ => false,
+            }
         });
         let object = match callee.as_ref() {
             Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. }
                 if assigned
-                    || has_getter
-                        && !matches!(object.as_ref(), Expr::PrivateGuard { .. })
+                    || may_change
+                        && (is_private_accessor(object)
+                            || !matches!(object.as_ref(), Expr::PrivateGuard { kind, .. } if *kind != 0))
                         && (super::is_fixed(object) || !is_static_path(object)) =>
             {
                 object.as_ref().clone()
             }
-            _ => return,
+            _ => return false,
         };
         let mut method = callee.as_ref().clone();
         self.to_temp(&mut method);
@@ -371,6 +608,51 @@ impl Hoist<'_> {
             }),
             else_expr: Box::new(refused),
         };
+        true
+    }
+
+    /// The read of `object.name` in a call that keeps it after the arguments
+    /// throws for a null `object` before them. `member`'s parts have moved, so
+    /// naming it twice evaluates nothing twice.
+    fn require_object(&mut self, member: Expr) {
+        let (Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. }) = &member else {
+            return;
+        };
+        // So does the read of a private name that `object` does not have.
+        if let Some(condition) = lacks_private_name(object) {
+            self.hoisted.push(Stmt::If {
+                condition,
+                then_branch: vec![Stmt::Expr(member)],
+                else_branch: None,
+            });
+            return;
+        }
+        // An access path stays by name; only a receiver that is a value of its
+        // own can be null.
+        let checked = match object.as_ref() {
+            Expr::LocalGet(_) => !is_object(object),
+            Expr::StaticFieldGet { .. } => true,
+            Expr::ExternFuncRef { name, .. } => NAMES.with(|names| {
+                matches!(
+                    names.borrow().imported.get(name),
+                    Some(ImportedName::Binding { .. })
+                )
+            }),
+            _ => false,
+        };
+        if !checked {
+            return;
+        }
+        self.hoisted.push(Stmt::If {
+            condition: Expr::Compare {
+                byte_offset: 0,
+                op: CompareOp::LooseEq,
+                left: object.clone(),
+                right: Box::new(Expr::Null),
+            },
+            then_branch: vec![Stmt::Expr(member)],
+            else_branch: None,
+        });
     }
 
     /// `new Name(...)` and `Name.method(...)` name an imported class by its
@@ -435,9 +717,32 @@ impl Hoist<'_> {
         };
     }
 
+    /// An array or set mutation names its receiver by a local. When an operand
+    /// or another function assigns that one, the mutation becomes a call, whose
+    /// receiver is read first.
+    fn mutated_local(&mut self, expr: &mut Expr) {
+        fn add_writes(expr: &Expr, writes: &mut HashSet<LocalId>) {
+            writes.extend(written_local(expr));
+            perry_hir::walker::walk_expr_children(expr, &mut |child| add_writes(child, writes));
+        }
+        let mut writes = HashSet::new();
+        add_writes(expr, &mut writes);
+        let call = NAMES.with(|names| {
+            let names = names.borrow();
+            writes.extend(names.reassigned.intersection(&names.shared));
+            receiver_local_call(expr, &writes)
+        });
+        if let Some(call) = call {
+            *expr = call;
+        }
+    }
+
     /// Move the parts of `expr`'s reference ahead of the operand that suspends.
     pub(super) fn settle(&mut self, expr: &mut Expr) {
         self.class_by_value(expr);
+        if (self.suspends)(expr) {
+            self.mutated_local(expr);
+        }
         match expr {
             Expr::PutValueSet {
                 target,
@@ -471,7 +776,10 @@ impl Hoist<'_> {
             Expr::Call { callee, args, .. } if args.iter().any(self.suspends) => {
                 let assigned = assigned_import(callee);
                 self.callee(callee);
-                self.call_member(expr, assigned);
+                let member = callee.as_ref().clone();
+                if !self.call_member(expr, assigned) {
+                    self.require_object(member);
+                }
             }
             Expr::NewDynamicSpread { callee, args, .. } if self.any_suspends(args) => {
                 self.part(callee);
@@ -479,7 +787,10 @@ impl Hoist<'_> {
             Expr::CallSpread { callee, args, .. } if self.any_suspends(args) => {
                 let assigned = assigned_import(callee);
                 self.callee(callee);
-                self.call_member(expr, assigned);
+                let member = callee.as_ref().clone();
+                if !self.call_member(expr, assigned) {
+                    self.require_object(member);
+                }
             }
             _ => {}
         }
@@ -500,6 +811,15 @@ impl Hoist<'_> {
                 self.key(index);
             }
             Expr::LocalGet(_) | Expr::ExternFuncRef { .. } => self.part(callee),
+            // `(0, o.f)(..)` calls the value of `o.f`, without a receiver.
+            Expr::Sequence(values) => match values.last() {
+                Some(Expr::PropertyGet { .. } | Expr::ExternFuncRef { .. })
+                    if values.last().is_some_and(assigned_import) =>
+                {
+                    self.to_temp(callee)
+                }
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -561,10 +881,12 @@ mod tests {
         }
         .settle(expr);
         let init = |stmt| match stmt {
-            Stmt::Let { init, .. } => init.expect("a temp has a value"),
+            Stmt::Let { init, .. } => Some(init.expect("a temp has a value")),
+            // The null check of a receiver that stays in place.
+            Stmt::If { .. } => None,
             other => panic!("{other:?}"),
         };
-        hoisted.into_iter().map(init).collect()
+        hoisted.into_iter().filter_map(init).collect()
     }
 
     fn awaited() -> Expr {
@@ -612,10 +934,13 @@ mod tests {
         }
     }
 
-    /// A module that assigns its export `live`.
+    /// A module that assigns its export `live`, exports the namespace of a
+    /// module that does the same as `star`, and one nobody knows as `cycle`.
     fn namespace() -> ImportedName {
         ImportedName::Namespace {
-            assigned: Some(HashSet::from(["live".to_string()])),
+            assigned: Some(HashSet::from(
+                ["live", "star.live", "cycle.*"].map(str::to_string),
+            )),
         }
     }
 
@@ -631,7 +956,7 @@ mod tests {
                 ),
                 ("ns".to_string(), namespace()),
             ]),
-            namespace_temps: HashMap::new(),
+            ..ModuleNames::default()
         };
         NAMES.with(|n| *n.borrow_mut() = names);
     }
@@ -703,17 +1028,111 @@ mod tests {
         assert!(settle(&mut sync).is_empty());
     }
 
+    #[test]
+    fn a_receiver_that_stays_is_checked_before_a_suspending_argument() {
+        with_names(&[], &[]);
+        let checks = |arg| {
+            let mut expr = call(member(Expr::LocalGet(8), "run"), vec![arg]);
+            let (mut next_id, mut hoisted) = (100, Vec::new());
+            Hoist {
+                next_id: &mut next_id,
+                hoisted: &mut hoisted,
+                suspends: is_await,
+                full: no_hoist,
+            }
+            .settle(&mut expr);
+            hoisted
+        };
+        assert!(matches!(
+            checks(awaited()).as_slice(),
+            [Stmt::If { then_branch, .. }]
+                if matches!(then_branch.as_slice(), [Stmt::Expr(Expr::PropertyGet { .. })])
+        ));
+        assert!(checks(Expr::Integer(1)).is_empty());
+    }
+
+    #[test]
+    fn a_mutation_of_an_assigned_local_works_on_the_value_read_first() {
+        fn holds_await(expr: &Expr) -> bool {
+            let mut found = is_await(expr);
+            perry_hir::walker::walk_expr_children(expr, &mut |child| found |= holds_await(child));
+            found
+        }
+        let settled = |value| {
+            let mut expr = Expr::ArrayPush {
+                array_id: 8,
+                value: Box::new(value),
+                field_writeback: None,
+            };
+            let (mut next_id, mut hoisted) = (100, Vec::new());
+            Hoist {
+                next_id: &mut next_id,
+                hoisted: &mut hoisted,
+                suspends: holds_await,
+                full: no_hoist,
+            }
+            .settle(&mut expr);
+            (expr, hoisted)
+        };
+        with_names(&[8], &[]);
+        let (own, _) = settled(awaited());
+        assert!(matches!(own, Expr::ArrayPush { .. }), "no one assigns 8");
+        NAMES.with(|names| names.borrow_mut().shared.insert(8));
+        let (call, hoisted) = settled(awaited());
+        assert!(matches!(call, Expr::Call { .. }));
+        assert!(matches!(
+            hoisted.as_slice(),
+            [
+                Stmt::Let {
+                    init: Some(Expr::LocalGet(8)),
+                    ..
+                },
+                Stmt::If { .. }
+            ]
+        ));
+        let (sync, _) = settled(Expr::Integer(1));
+        assert!(matches!(sync, Expr::ArrayPush { .. }));
+    }
+
+    #[test]
+    fn a_local_that_holds_an_object_needs_no_null_check() {
+        with_names(&[], &[]);
+        let declare = |id, lexical| Stmt::Let {
+            lexical,
+            byte_offset: 0,
+            id,
+            name: String::new(),
+            ty: Type::Any,
+            mutable: false,
+            init: Some(Expr::MapNew),
+        };
+        NAMES.with(|names| {
+            let mut names = names.borrow_mut();
+            names.bind_aliases(&declare(8, true), &mut HashSet::new());
+            names.bind_aliases(&declare(9, false), &mut HashSet::new());
+        });
+        assert!(is_object(&Expr::LocalGet(8)));
+        assert!(!is_object(&Expr::LocalGet(9)), "a var is undefined first");
+    }
+
     /// Only an import that its module assigns loses its call by name.
     #[test]
     fn an_assigned_import_is_called_by_the_value_it_had() {
         with_names(&[], &[]);
         bind_temp(50, &extern_ref("ns"));
+        let star = || member(extern_ref("ns"), "star");
+        let last_of = |value| Expr::Sequence(vec![Expr::Integer(0), value]);
         for (callee, moves) in [
             (extern_ref("live"), true),
             (extern_ref("fixed"), false),
             (member(extern_ref("ns"), "live"), true),
             (member(extern_ref("ns"), "fixed"), false),
             (member(Expr::LocalGet(50), "live"), true),
+            (member(star(), "live"), true),
+            (member(star(), "fixed"), false),
+            (member(member(extern_ref("ns"), "cycle"), "any"), true),
+            (last_of(member(extern_ref("ns"), "live")), true),
+            (last_of(member(extern_ref("ns"), "fixed")), false),
         ] {
             let text = format!("{callee:?}");
             let mut expr = call(callee, vec![awaited()]);
@@ -763,6 +1182,66 @@ mod tests {
         });
         let names = ["b2", "twice2", "branch2"].map(str::to_string);
         assert_eq!(assigned_exports(&module), HashSet::from(names));
+    }
+
+    /// `const star = ns.star`, declared at once or split from its value, and
+    /// an alias of that alias.
+    #[test]
+    fn an_alias_of_a_namespace_names_it() {
+        let declare = |id, init| Stmt::Let {
+            lexical: true,
+            byte_offset: 0,
+            id,
+            name: format!("l{id}"),
+            ty: Type::Any,
+            mutable: false,
+            init,
+        };
+        let star = || member(extern_ref("ns"), "star");
+        let mut names = ModuleNames {
+            imported: HashMap::from([("ns".to_string(), namespace())]),
+            reassigned: HashSet::from([2]),
+            ..ModuleNames::default()
+        };
+        let mut split = HashSet::new();
+        for stmt in [
+            declare(1, Some(star())),
+            declare(2, None),
+            Stmt::Expr(Expr::LocalSet(2, Box::new(star()))),
+            declare(4, Some(Expr::LocalGet(1))),
+            declare(5, Some(extern_ref("ns"))),
+        ] {
+            names.bind_aliases(&stmt, &mut split);
+        }
+        NAMES.with(|n| *n.borrow_mut() = names);
+        let direct = |id| member(Expr::LocalGet(id), "live");
+        for (callee, moves) in [
+            (direct(1), true),
+            (direct(2), true),
+            (direct(4), true),
+            (direct(5), true),
+            (member(Expr::LocalGet(1), "fixed"), false),
+            (member(member(Expr::LocalGet(5), "star"), "live"), true),
+        ] {
+            let text = format!("{callee:?}");
+            let mut expr = call(callee, vec![awaited()]);
+            assert_eq!(!settle(&mut expr).is_empty(), moves, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_member_the_module_writes_is_read_before_the_arguments() {
+        let mut module = Module::new("t");
+        module.init.push(Stmt::Expr(store(
+            Expr::LocalGet(1),
+            Expr::String("run".into()),
+            Expr::Integer(1),
+        )));
+        scan_module(&module);
+        for (name, moves) in [("run", true), ("walk", false)] {
+            let mut expr = call(member(Expr::LocalGet(8), name), vec![awaited()]);
+            assert_eq!(!settle(&mut expr).is_empty(), moves, "{name}");
+        }
     }
 
     #[test]

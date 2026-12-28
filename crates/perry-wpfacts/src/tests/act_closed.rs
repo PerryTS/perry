@@ -427,3 +427,33 @@ fn work_budget_covers_activation_and_the_solve() {
         }
     }
 }
+
+/// The caller's stop flag ends either pass with nothing claimed, whatever
+/// the limits are; a flag that is not set changes nothing.
+#[test]
+fn a_set_stop_flag_ends_both_passes_without_facts() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static STOP: AtomicBool = AtomicBool::new(false);
+    let parsed = perry_parser::parse_typescript(PARAM, "t.ts").unwrap();
+    let hir = perry_hir::lower_module(&parsed, "t", "t.ts").unwrap();
+    let list = [("t.ts".to_owned(), &hir)];
+    let cfg = FactsConfig {
+        stop: Some(&STOP),
+        ..Default::default()
+    };
+    let plain = crate::compute_with(&list, &FactsConfig::default(), None);
+    let pass = crate::activation(&list, &cfg);
+    assert!(pass.bound_error().is_none());
+    let unset = crate::compute_with(&list, &cfg, None);
+    assert!(!unset.stats.aborted && !unset.sites.is_empty());
+    assert_eq!(
+        unset.dump_text().lines().count(),
+        plain.dump_text().lines().count()
+    );
+    STOP.store(true, Ordering::Relaxed);
+    // The solve after a whole activation pass, and the activation pass.
+    let cut = crate::compute_with(&list, &cfg, Some(pass));
+    assert!(cut.stats.aborted && cut.sites.is_empty() && cut.templates.is_empty());
+    assert!(cut.bound_error.unwrap().contains("stopped by its caller"));
+    assert!(crate::activation(&list, &cfg).bound_error().is_some());
+}

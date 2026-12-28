@@ -646,11 +646,7 @@ fn end_from(k: usize, fp: usize) {
             r.in_probe = false;
             r.minors += 1;
             r.sync();
-            if ran {
-                r.minor_id
-            } else {
-                0
-            }
+            if ran { r.minor_id } else { 0 }
         })
         .unwrap_or(0);
     }

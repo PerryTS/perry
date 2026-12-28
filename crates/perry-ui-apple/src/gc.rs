@@ -1,6 +1,6 @@
 use std::sync::Once;
 
-use perry_ffi::{gc_register_mutable_root_scanner_named, GcRootVisitor};
+use perry_ffi::{GcRootVisitor, gc_register_mutable_root_scanner_named};
 
 static GC_REGISTERED: Once = Once::new();
 

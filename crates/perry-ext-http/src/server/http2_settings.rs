@@ -19,9 +19,9 @@
 //! and `ERR_INVALID_ARG_TYPE`.
 
 use perry_ffi::{
+    BufferHeader, ErrorKind, JsValue, StringHeader, TransientRootScope, TransientRootedNanbox,
     alloc_buffer, alloc_string, json_stringify, object_field_by_name, throw_with_code,
-    value_byte_slice, BufferHeader, ErrorKind, JsValue, StringHeader, TransientRootScope,
-    TransientRootedNanbox,
+    value_byte_slice,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;

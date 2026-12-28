@@ -9,7 +9,7 @@
 //! exception and reads as `undefined`, or as the previous receipt limit: it
 //! must not unwind the native frames of a completion or of `res.end()`.
 
-use super::{idle_close, idle_close_ms, object, object_handle, with_base_server, HttpServer};
+use super::{HttpServer, idle_close, idle_close_ms, object, object_handle, with_base_server};
 use std::time::Duration;
 
 use perry_ffi::{JsValue, TransientRootScope, TransientRootedNanbox};
@@ -42,11 +42,7 @@ fn advertised(value: JsValue) -> f64 {
     } else {
         value.to_number()
     };
-    if ms.is_finite() {
-        ms
-    } else {
-        0.0
-    }
+    if ms.is_finite() { ms } else { 0.0 }
 }
 
 /// What a request that arrives now takes from its server (node's
@@ -108,6 +104,13 @@ pub(crate) fn idle_limit(server: i64) -> u64 {
     let timeout = read(&owner, "keepAliveTimeout").to_number();
     let buffer = read(&owner, "keepAliveTimeoutBuffer").to_number();
     idle_close(timeout, buffer)
+}
+
+/// `server.timeout`, in ms. Zero is none.
+pub(crate) fn socket_timeout(server: i64) -> u64 {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(object::value(server));
+    finite(read(&owner, "timeout")).unwrap_or(0.0) as u64
 }
 
 /// Take the interval at which receipt limits are checked, as the server starts

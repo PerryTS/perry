@@ -25,22 +25,23 @@
 //! independent of this file.
 
 use std::cell::RefCell;
-use std::io::Write;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use perry_runtime::closure::{
-    get_valid_func_ptr, js_closure_alloc, js_closure_call0, js_closure_call1, js_closure_call2,
-    js_closure_get_capture_f64, js_closure_set_capture_f64, js_native_call_value, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_call0, js_closure_call1, js_closure_call2,
+    js_closure_get_capture_f64, js_closure_set_capture_f64,
 };
 use perry_runtime::object::{
-    js_object_alloc_with_shape, js_object_get_field_by_name_f64, js_object_set_field, ObjectHeader,
+    ObjectHeader, js_object_alloc_with_shape, js_object_get_field_by_name_f64, js_object_set_field,
 };
-use perry_runtime::string::{js_string_from_bytes, StringHeader};
-use perry_runtime::value::{js_jsvalue_to_string, JSValue};
+use perry_runtime::readline_helpers::{decode_chunk, has_method, write_to_output};
+use perry_runtime::string::{StringHeader, js_string_from_bytes};
+use perry_runtime::value::{JSValue, js_jsvalue_to_string};
 
 /// Singleton handle for the legacy stdin-backed readline interface.
+/// No registry hands this id out (`perry_ffi`'s `FFI_HANDLE_ID_START`).
 const STDIN_READLINE_HANDLE: i64 = 1;
 
 #[derive(Clone)]
@@ -48,13 +49,24 @@ struct ReadlineInterfaceState {
     input: f64,
     output: f64,
     prompt: String,
-    line: String,
     pending: String,
-    line_callback: Option<i64>,
-    close_callback: Option<i64>,
-    question_callback: Option<i64>,
+    /// The bytes of a UTF-8 character that the last chunk cut.
+    partial: Vec<u8>,
+    listeners: Vec<events::Listener>,
+    /// A `'line'` listener or a question was there: later lines wait for none.
+    observed: bool,
+    question: Option<events::Question>,
+    questions_asked: u64,
+    /// node's `paused`: undefined until the first `pause()`.
+    paused: Option<bool>,
     terminal: bool,
     closed: bool,
+    max_listeners: f64,
+    /// The lines of a chunk are on their way: node delivers them all, also
+    /// behind a `close()` that one of their callbacks makes.
+    delivering: bool,
+    /// The slot is to be freed once `delivering` ends.
+    release_due: bool,
     cursor_cols: i32,
     cursor_rows: i32,
     uses_custom_stream: bool,
@@ -74,6 +86,11 @@ struct ReadlineInterfaceState {
 }
 
 impl ReadlineInterfaceState {
+    /// node's `line`: what is typed of the next line, which only a terminal edits.
+    fn typed(&self) -> &str {
+        if self.terminal { &self.pending } else { "" }
+    }
+
     fn new(
         input: f64,
         output: f64,
@@ -85,13 +102,18 @@ impl ReadlineInterfaceState {
             input,
             output,
             prompt,
-            line: String::new(),
             pending: String::new(),
-            line_callback: None,
-            close_callback: None,
-            question_callback: None,
+            partial: Vec::new(),
+            listeners: Vec::new(),
+            observed: false,
+            question: None,
+            questions_asked: 0,
+            paused: None,
             terminal,
             closed: false,
+            max_listeners: 10.0,
+            delivering: false,
+            release_due: false,
             cursor_cols: 0,
             cursor_rows: 0,
             uses_custom_stream,
@@ -111,7 +133,9 @@ impl ReadlineInterfaceState {
 // ---------------------------------------------------------------------------
 
 /// Lines waiting for the main thread to dispatch.
-static PENDING_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// `false` marks the text behind the last newline, which the end of stdin makes
+/// a line only for an interface that is still open.
+static PENDING_LINES: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
 /// Ordered blocks received from perry-runtime's sole fd-0 reader. The reader
 /// thread deliberately does not classify them: synchronous JS can remove and
 /// replace listeners before the next event-loop turn, and Node applies the
@@ -190,7 +214,7 @@ static READABLE_CALLBACKS: StdinListeners = Mutex::new(Vec::new());
 /// A `Vec` keyed like DATA/READABLE_CALLBACKS, fired in registration order.
 static STDIN_END_CALLBACKS: StdinListeners = Mutex::new(Vec::new());
 
-pub(crate) use perry_runtime::os::{remove_fired_once, StdinListener, StdinListeners};
+pub(crate) use perry_runtime::os::{StdinListener, StdinListeners, remove_fired_once};
 
 /// True while at least one `process.stdin.on("readable", …)` listener is
 /// registered — Node's paused ("pull") mode, where bytes are buffered until the
@@ -216,17 +240,9 @@ static STDIN_PULL_MODE: AtomicBool = AtomicBool::new(false);
 // ---------------------------------------------------------------------------
 
 thread_local! {
-    static READLINE_INTERFACES: RefCell<Vec<Option<ReadlineInterfaceState>>> =
+    /// By handle, which is an id of the common registry.
+    static READLINE_INTERFACES: RefCell<Vec<Option<Box<ReadlineInterfaceState>>>> =
         const { RefCell::new(Vec::new()) };
-    static NEXT_READLINE_HANDLE: RefCell<i64> = const { RefCell::new(2) };
-    /// One-shot callback registered by `rl.question(prompt, cb)`.
-    static QUESTION_CALLBACK: RefCell<Option<i64>> = const { RefCell::new(None) };
-    /// Persistent callback registered by `rl.on('line', cb)`.
-    static LINE_CALLBACK: RefCell<Option<i64>> = const { RefCell::new(None) };
-    /// Persistent callback registered by `rl.on('close', cb)`.
-    static CLOSE_CALLBACK: RefCell<Option<i64>> = const { RefCell::new(None) };
-    /// Whether the close callback has already fired.
-    static CLOSE_FIRED: RefCell<bool> = const { RefCell::new(false) };
 }
 
 // ---------------------------------------------------------------------------
@@ -326,32 +342,16 @@ fn scan_readline_roots_mut(visitor: &mut perry_runtime::gc::RuntimeRootVisitor<'
             visitor.visit_i64_slot(&mut listener.cb);
         }
     }
-    // Main-thread one-shot / persistent readline callbacks. `try_borrow_mut`
-    // is defensive: at the moving safepoint (wait-entry) no dispatch is in
-    // flight so it always succeeds; if a non-moving GC ever re-enters mid-borrow
-    // the skip is harmless (non-moving never relocates).
-    for cell in [&QUESTION_CALLBACK, &LINE_CALLBACK, &CLOSE_CALLBACK] {
-        cell.with(|c| {
-            if let Ok(mut b) = c.try_borrow_mut() {
-                if let Some(v) = b.as_mut() {
-                    visitor.visit_i64_slot(v);
-                }
-            }
-        });
-    }
     READLINE_INTERFACES.with(|ifaces| {
         if let Ok(mut b) = ifaces.try_borrow_mut() {
             for st in b.iter_mut().flatten() {
                 visitor.visit_nanbox_f64_slot(&mut st.input);
                 visitor.visit_nanbox_f64_slot(&mut st.output);
-                if let Some(v) = st.line_callback.as_mut() {
-                    visitor.visit_i64_slot(v);
+                for listener in &mut st.listeners {
+                    visitor.visit_i64_slot(&mut listener.callback);
                 }
-                if let Some(v) = st.close_callback.as_mut() {
-                    visitor.visit_i64_slot(v);
-                }
-                if let Some(v) = st.question_callback.as_mut() {
-                    visitor.visit_i64_slot(v);
+                if let Some(question) = &mut st.question {
+                    visitor.visit_i64_slot(&mut question.callback);
                 }
                 if st.pending_next != 0 {
                     visitor.visit_usize_slot(&mut st.pending_next);
@@ -551,12 +551,6 @@ extern "C" fn stdin_off_op(name_ptr: *const u8, name_len: usize, cb: i64) {
             if let Ok(mut v) = STDIN_END_CALLBACKS.lock() {
                 v.retain(|r| r.cb != cb);
             }
-            CLOSE_CALLBACK.with(|slot| {
-                let mut slot = slot.borrow_mut();
-                if *slot == Some(cb) {
-                    *slot = None;
-                }
-            });
         }
         _ => {}
     }
@@ -718,11 +712,7 @@ fn raw_ptr_from_value(value: f64) -> Option<i64> {
         return None;
     }
     let raw = js.as_pointer::<u8>() as i64;
-    if raw >= 0x10000 {
-        Some(raw)
-    } else {
-        None
-    }
+    if raw >= 0x10000 { Some(raw) } else { None }
 }
 
 fn key_ptr(key: &[u8]) -> *mut StringHeader {
@@ -747,9 +737,7 @@ fn object_field(value: f64, key: &[u8]) -> Option<f64> {
 }
 
 fn is_callable(value: f64) -> bool {
-    raw_ptr_from_value(value)
-        .map(|raw| !get_valid_func_ptr(raw as *const ClosureHeader).is_null())
-        .unwrap_or(false)
+    !perry_runtime::closure::extract_closure_ptr(value).is_null()
 }
 
 fn throw_type_error(message: &str) -> ! {
@@ -767,82 +755,75 @@ fn is_true_value(value: f64) -> bool {
     js.is_bool() && js.as_bool()
 }
 
-fn stream_is_readable(value: f64) -> bool {
-    is_true_value(perry_runtime::node_stream::js_node_stream_is_readable(
-        value,
-    ))
+/// `process.stdin` has its own reader; every other input is read through its
+/// events, whatever kind of emitter it is (a socket, a child's pipe, a stream).
+fn is_process_stdin(value: f64) -> bool {
+    raw_ptr_from_value(value).is_some_and(perry_runtime::os::is_process_stdin_handle)
 }
 
-fn stream_is_writable(value: f64) -> bool {
-    is_true_value(perry_runtime::node_stream::js_node_stream_is_writable(
-        value,
-    ))
-}
-
-/// A `child_process` stdio pipe (e.g. `child.stdout`) is a synthetic
-/// EventEmitter marked with `__cpHandle`, not a `node:stream` instance, so
-/// `js_node_stream_is_readable` returns null for it. Recognise it here so
-/// `readline.createInterface({ input: child.stdout })` drives a per-interface
-/// custom stream instead of silently falling back to the stdin singleton.
-/// Gating on the `__cpHandle` marker keeps `process.stdin` (which also exposes
-/// a callable `.on`) on its dedicated Phase 1/2 path.
-fn is_event_emitter_input(value: f64) -> bool {
-    object_field(value, b"__cpHandle").is_some()
-        && object_field(value, b"on").is_some_and(is_callable)
-}
-
+/// node's `kWriteToOutput`: an interface without an output writes nothing.
 fn call_write_value(output: f64, text: &str) {
-    let chunk = boxed_str(text.as_bytes());
-    if stream_is_writable(output) {
-        if let Some(raw) = raw_ptr_from_value(output) {
-            let _ = perry_runtime::node_stream::js_node_stream_method_write(
-                raw,
-                chunk,
-                undefined(),
-                undefined(),
-            );
-            return;
-        }
+    let js = JSValue::from_bits(output.to_bits());
+    if !js.is_undefined() && !js.is_null() {
+        write_to_output(output, text.as_bytes(), &[]);
     }
-    if let Some(write) = object_field(output, b"write").filter(|v| is_callable(*v)) {
-        let args = [chunk];
-        unsafe {
-            let _ = js_native_call_value(
-                write,
-                perry_runtime::closure::plain_call_receiver(),
-                args.as_ptr(),
-                args.len(),
-            );
-        }
-        return;
+}
+
+fn call_input_method(input: f64, name: &str) {
+    // SAFETY: a method without arguments; the name outlives the call.
+    unsafe {
+        perry_runtime::object::js_native_call_method(
+            input,
+            name.as_ptr().cast(),
+            name.len(),
+            std::ptr::null(),
+            0,
+        );
     }
-    let stdout = perry_runtime::agent_state::stdio::stdout();
-    let mut h = stdout.lock();
-    let _ = h.write_all(text.as_bytes());
-    let _ = h.flush();
+}
+
+/// What the common registry holds of an interface over a stream. A closed one
+/// belongs to the JavaScript values that name it, and its state goes with it.
+struct Registered(i64);
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        let handle = self.0;
+        let state = READLINE_INTERFACES.try_with(|interfaces| {
+            let mut interfaces = interfaces.try_borrow_mut().ok()?;
+            interfaces.get_mut(handle as usize)?.take()
+        });
+        drop(state);
+    }
 }
 
 fn allocate_interface(state: ReadlineInterfaceState) -> i64 {
+    let handle = if state.uses_custom_stream {
+        crate::common::handle::register_with_identity(Registered)
+    } else {
+        STDIN_READLINE_HANDLE
+    };
     READLINE_INTERFACES.with(|interfaces| {
         let mut interfaces = interfaces.borrow_mut();
-        let handle = if state.uses_custom_stream {
-            NEXT_READLINE_HANDLE.with(|next| {
-                let handle = *next.borrow();
-                *next.borrow_mut() = handle + 1;
-                handle
-            })
-        } else {
-            STDIN_READLINE_HANDLE
-        };
         let index = handle as usize;
         if interfaces.len() <= index {
             interfaces.resize_with(index + 1, || None);
         }
-        interfaces[index] = Some(state);
-        handle
-    })
+        interfaces[index] = Some(Box::new(state));
+    });
+    handle
 }
 
+/// The interface as a JavaScript value, which keeps its id from another.
+fn handle_value(handle: i64) -> f64 {
+    perry_runtime::value::js_nanbox_handle(handle)
+}
+
+fn captured_handle(closure: *const ClosureHeader) -> i64 {
+    perry_runtime::value::js_nanbox_get_handle(js_closure_get_capture_f64(closure, 0))
+}
+
+#[inline(always)]
 fn with_interface_mut<R>(
     handle: i64,
     f: impl FnOnce(&mut ReadlineInterfaceState) -> R,
@@ -852,7 +833,7 @@ fn with_interface_mut<R>(
         interfaces
             .get_mut(handle as usize)
             .and_then(|slot| slot.as_mut())
-            .map(f)
+            .map(|state| f(state))
     })
 }
 
@@ -862,7 +843,7 @@ fn with_interface<R>(handle: i64, f: impl FnOnce(&ReadlineInterfaceState) -> R) 
         interfaces
             .get(handle as usize)
             .and_then(|slot| slot.as_ref())
-            .map(f)
+            .map(|state| f(state))
     })
 }
 
@@ -870,101 +851,68 @@ fn callback_arg(line: &str) -> f64 {
     boxed_str(line.as_bytes())
 }
 
-fn close_custom_interface(handle: i64) {
-    // End async iteration before delivering the `'close'` event.
-    let _ = end_async_iter(handle);
-    let cb = with_interface_mut(handle, |state| {
-        if state.closed {
-            None
-        } else {
-            state.closed = true;
-            state.close_callback.take()
-        }
-    })
-    .flatten();
-    if let Some(cb_i64) = cb {
-        js_closure_call0(
-            cb_i64 as *const ClosureHeader,
-            perry_runtime::closure::plain_call_receiver(),
-        );
-        // Release the slot once the close notification has an observer. If the
-        // custom stream completed before user code could attach `rl.on`
-        // listeners, retain the closed state temporarily; `js_readline_on`
-        // replays the buffered lines and close below. This compensates for
-        // Perry's native-call checkpoint draining Readable.from microtasks
-        // between adjacent JS statements (#6764).
-        release_interface(handle);
-    }
-}
-
 /// Frees the slot of a closed interface, unless its async iterator still has
-/// lines to hand out: those come before `{ done: true }`.
+/// lines to hand out (those come before `{ done: true }`) or its listeners do.
 fn release_interface(handle: i64) {
     READLINE_INTERFACES.with(|interfaces| {
         if let Some(slot) = interfaces.borrow_mut().get_mut(handle as usize) {
-            slot.take_if(|state| !state.async_iter_active || state.buffered_lines.is_empty());
+            slot.take_if(|state| {
+                state.release_due = state.delivering;
+                !state.delivering && (!state.async_iter_active || state.buffered_lines.is_empty())
+            });
         }
     });
+}
+
+/// Appends `text` to `pending` and takes out every complete line, without its
+/// `\n` or `\r\n`. `pending` holds no `\n` between calls, so only `text` is
+/// searched, and the consumed lines leave the buffer in one move.
+fn take_lines(pending: &mut String, text: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let (mut start, mut from) = (0, pending.len());
+    pending.push_str(text);
+    while let Some(pos) = pending[from..].find('\n') {
+        let end = from + pos;
+        #[cfg(test)]
+        test_support::count_line_buffer_bytes(pos + 1);
+        let line = &pending[start..end];
+        lines.push(line.strip_suffix('\r').unwrap_or(line).to_owned());
+        start = end + 1;
+        from = start;
+    }
+    #[cfg(test)]
+    test_support::count_line_buffer_bytes(pending.len() - from);
+    if start > 0 {
+        #[cfg(test)]
+        test_support::count_line_buffer_bytes(pending.len() - start);
+        pending.drain(..start);
+    }
+    lines
 }
 
 fn append_custom_input(handle: i64, chunk: f64) {
-    let text = value_to_string(chunk);
+    if with_interface(handle, |state| state.closed).unwrap_or(true) {
+        return;
+    }
+    let bytes = perry_runtime::buffer::bytes::no_gc(|scope| {
+        perry_runtime::buffer::bytes::bytes(chunk, scope).map(<[u8]>::to_vec)
+    });
+    let text = match bytes {
+        Ok(bytes) => with_interface_mut(handle, |state| decode_chunk(&mut state.partial, &bytes))
+            .unwrap_or_default(),
+        Err(_) => value_to_string(chunk),
+    };
     // Collect complete lines first, then dispatch outside the state borrow so
     // line delivery (which may resolve a Promise and run JS) doesn't re-enter a
     // held `with_interface_mut` borrow.
-    let mut lines: Vec<String> = Vec::new();
-    let _ = with_interface_mut(handle, |state| {
-        state.pending.push_str(&text);
-        while let Some(pos) = state.pending.find('\n') {
-            let mut line: String = state.pending.drain(..=pos).collect();
-            if line.ends_with('\n') {
-                line.pop();
-            }
-            if line.ends_with('\r') {
-                line.pop();
-            }
-            lines.push(line);
-        }
-    });
-    deliver_custom_lines(handle, lines, true);
+    let lines = with_interface_mut(handle, |state| take_lines(&mut state.pending, &text))
+        .unwrap_or_default();
+    deliver_lines(handle, lines, true);
 }
 
-/// Give `lines` to the async iterator, or to a waiting question if they can
-/// answer one (`answers`), or to the `'line'` listener.
-fn deliver_custom_lines(handle: i64, lines: Vec<String>, answers: bool) {
-    if with_interface(handle, |state| state.async_iter_active).unwrap_or(false) {
-        for line in lines {
-            deliver_async_iter_line(handle, line);
-        }
-    } else {
-        // Pull the callback under a short borrow, invoke with it released:
-        // the callback may re-enter the interface (`rl.close()`, a nested
-        // emit) — a held RefCell borrow panics, and the GC scanner skips
-        // borrowed interface slots (stale roots under a moving GC).
-        for line in lines {
-            let cb = with_interface_mut(handle, |state| {
-                state.line.clear();
-                let question = if answers {
-                    state.question_callback.take()
-                } else {
-                    None
-                };
-                question.or(state.line_callback)
-            })
-            .flatten();
-            if let Some(cb_i64) = cb {
-                js_closure_call1(
-                    cb_i64 as *const ClosureHeader,
-                    perry_runtime::closure::plain_call_receiver(),
-                    callback_arg(&line),
-                );
-            } else {
-                let _ = with_interface_mut(handle, |state| {
-                    state.buffered_lines.push_back(line);
-                });
-            }
-        }
-    }
+/// Takes the text of a line that has not ended yet.
+fn take_pending(handle: i64) -> String {
+    with_interface_mut(handle, |state| std::mem::take(&mut state.pending)).unwrap_or_default()
 }
 
 /// Feed a line to the async iterator: resolve a waiting `next()` Promise if one
@@ -1072,7 +1020,7 @@ extern "C" fn readline_aiter_next(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    let handle = js_closure_get_capture_f64(closure, 0) as i64;
+    let handle = captured_handle(closure);
     // Decide the outcome without holding the interface borrow across the Promise
     // allocation below (GC must be free to scan READLINE_INTERFACES).
     let action = with_interface_mut(handle, |state| {
@@ -1102,7 +1050,7 @@ extern "C" fn readline_aiter_return(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    let handle = js_closure_get_capture_f64(closure, 0) as i64;
+    let handle = captured_handle(closure);
     let pending = with_interface_mut(handle, |state| {
         state.ended = true;
         state.buffered_lines.clear();
@@ -1154,7 +1102,7 @@ pub extern "C" fn js_readline_iterator(handle: i64) -> i64 {
         perry_runtime::fn_info!(readline_aiter_next, 0; with_declared(0)),
         1,
     );
-    js_closure_set_capture_f64(next_cl, 0, handle as f64);
+    js_closure_set_capture_f64(next_cl, 0, handle_value(handle));
     js_object_set_field(
         obj_handle.get_raw_mut_ptr::<ObjectHeader>(),
         0,
@@ -1164,7 +1112,7 @@ pub extern "C" fn js_readline_iterator(handle: i64) -> i64 {
         perry_runtime::fn_info!(readline_aiter_return, 0; with_declared(0)),
         1,
     );
-    js_closure_set_capture_f64(ret_cl, 0, handle as f64);
+    js_closure_set_capture_f64(ret_cl, 0, handle_value(handle));
     js_object_set_field(
         obj_handle.get_raw_mut_ptr::<ObjectHeader>(),
         1,
@@ -1203,7 +1151,7 @@ extern "C" fn custom_input_data(
     _this: perry_runtime::closure::JsThis,
     chunk: f64,
 ) -> f64 {
-    let handle = js_closure_get_capture_f64(closure, 0) as i64;
+    let handle = captured_handle(closure);
     append_custom_input(handle, chunk);
     undefined()
 }
@@ -1215,20 +1163,19 @@ extern "C" fn custom_input_end(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    let handle = js_closure_get_capture_f64(closure, 0) as i64;
-    let rest = with_interface_mut(handle, |state| std::mem::take(&mut state.pending));
-    let rest = rest.unwrap_or_default();
+    let handle = captured_handle(closure);
+    let rest = take_pending(handle);
     let open = || with_interface(handle, |state| !state.closed).unwrap_or(false);
     let (ended, tail) = rest.rsplit_once('\r').unzip();
     if let Some(ended) = ended.filter(|_| open()) {
         let ended = ended.split('\r').map(str::to_owned).collect();
-        deliver_custom_lines(handle, ended, true);
+        deliver_lines(handle, ended, true);
     }
     let tail = tail.unwrap_or(&rest);
     if !tail.is_empty() && open() {
-        deliver_custom_lines(handle, vec![tail.to_owned()], false);
+        deliver_lines(handle, vec![tail.to_owned()], false);
     }
-    close_custom_interface(handle);
+    close_interface(handle);
     undefined()
 }
 
@@ -1236,15 +1183,12 @@ extern "C" fn custom_input_close(
     closure: *const ClosureHeader,
     _this: perry_runtime::closure::JsThis,
 ) -> f64 {
-    let handle = js_closure_get_capture_f64(closure, 0) as i64;
-    close_custom_interface(handle);
+    let handle = captured_handle(closure);
+    close_interface(handle);
     undefined()
 }
 
 fn attach_custom_input(handle: i64, input: f64) {
-    if raw_ptr_from_value(input).is_none() {
-        return;
-    }
     // These are native listener closures, so the generic stream emitter needs
     // their public arities before it can select call0/call1 correctly. Without
     // registration Readable.from-backed interfaces retained the callbacks but
@@ -1259,69 +1203,42 @@ fn attach_custom_input(handle: i64, input: f64) {
         perry_runtime::fn_info!(custom_input_data, 1; with_declared(1)),
         1,
     );
-    js_closure_set_capture_f64(data, 0, handle as f64);
+    js_closure_set_capture_f64(data, 0, handle_value(handle));
     let data_handle =
         scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(data as *const u8).bits()));
     let close = js_closure_alloc(
         perry_runtime::fn_info!(custom_input_close, 0; with_declared(0)),
         1,
     );
-    js_closure_set_capture_f64(close, 0, handle as f64);
+    js_closure_set_capture_f64(close, 0, handle_value(handle));
     let close_handle =
         scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(close as *const u8).bits()));
     let end = js_closure_alloc(
         perry_runtime::fn_info!(custom_input_end, 0; with_declared(0)),
         1,
     );
-    js_closure_set_capture_f64(end, 0, handle as f64);
+    js_closure_set_capture_f64(end, 0, handle_value(handle));
     let end_handle =
         scope.root_nanbox_f64(f64::from_bits(JSValue::pointer(end as *const u8).bits()));
     let data_event = scope.root_nanbox_f64(boxed_str(b"data"));
     let end_event = scope.root_nanbox_f64(boxed_str(b"end"));
     let close_event = scope.root_nanbox_f64(boxed_str(b"close"));
-    // A `child_process` stdio pipe is not a `node:stream` instance, so the
-    // node_stream `on` helper can't be used. Register through the object's own
-    // bound `.on` method (its closure already carries `this`), which routes the
-    // listener into the child_process reactor's event delivery.
-    if !stream_is_readable(input_handle.get_nanbox_f64()) {
-        let on = object_field(input_handle.get_nanbox_f64(), b"on").filter(|v| is_callable(*v));
-        if let Some(on) = on {
-            let on_handle = scope.root_nanbox_f64(on);
-            for (event, cb) in [
-                (data_event, data_handle),
-                (end_event, end_handle),
-                (close_event, close_handle),
-            ] {
-                // Each `.on` call runs JS and may GC — rebuild the argument
-                // slice from the handles every iteration.
-                let args = [event.get_nanbox_f64(), cb.get_nanbox_f64()];
-                unsafe {
-                    let _ = js_native_call_value(
-                        on_handle.get_nanbox_f64(),
-                        perry_runtime::closure::plain_call_receiver(),
-                        args.as_ptr(),
-                        args.len(),
-                    );
-                }
-            }
-        }
-        return;
-    }
     for (event, cb) in [
         (data_event, data_handle),
         (end_event, end_handle),
         (close_event, close_handle),
     ] {
-        // Recompute the raw stream pointer per call: the previous `.on`
-        // may have moved the stream object.
-        let Some(raw) = raw_ptr_from_value(input_handle.get_nanbox_f64()) else {
-            return;
-        };
-        let _ = perry_runtime::node_stream::js_node_stream_method_on(
-            raw,
-            event.get_nanbox_f64(),
-            cb.get_nanbox_f64(),
-        );
+        // Each call runs JS and may collect: read the values from their roots.
+        let args = [event.get_nanbox_f64(), cb.get_nanbox_f64()];
+        unsafe {
+            perry_runtime::object::js_native_call_method(
+                input_handle.get_nanbox_f64(),
+                b"on".as_ptr() as *const _,
+                2,
+                args.as_ptr(),
+                args.len(),
+            );
+        }
     }
 }
 
@@ -1331,10 +1248,11 @@ fn prompt_from_options(opts: f64) -> String {
         .unwrap_or_else(|| "> ".to_string())
 }
 
-fn terminal_from_options(opts: f64) -> bool {
+/// The `terminal` option, or whether the output is one.
+fn terminal_from_options(opts: f64, output: &perry_runtime::gc::RuntimeHandle<'_>) -> bool {
     object_field(opts, b"terminal")
-        .map(|v| perry_runtime::value::js_is_truthy(v) != 0)
-        .unwrap_or(false)
+        .or_else(|| object_field(output.get_nanbox_f64(), b"isTTY"))
+        .is_some_and(|v| perry_runtime::value::js_is_truthy(v) != 0)
 }
 
 fn create_interface_from_options(opts: f64) -> i64 {
@@ -1347,19 +1265,24 @@ fn create_interface_from_options(opts: f64) -> i64 {
             false,
         ));
     };
-    let Some(input) = object_field(opts, b"input") else {
+    // Each read of an option can run a getter and collect.
+    let scope = perry_runtime::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts);
+    let option = |name| object_field(opts.get_nanbox_f64(), name);
+    let Some(input) = option(b"input").map(|input| scope.root_nanbox_f64(input)) else {
         throw_type_error("input.on is not a function");
     };
-    if !stream_is_readable(input) && !object_field(input, b"on").is_some_and(is_callable) {
+    if !has_method(input.get_nanbox_f64(), "on") {
         throw_type_error("input.on is not a function");
     }
-    let output = object_field(opts, b"output").unwrap_or_else(undefined);
-    let prompt = prompt_from_options(opts);
-    let terminal = terminal_from_options(opts);
-    let uses_custom_stream = stream_is_readable(input) || is_event_emitter_input(input);
+    let output = scope.root_nanbox_f64(option(b"output").unwrap_or_else(undefined));
+    let prompt = prompt_from_options(opts.get_nanbox_f64());
+    let terminal = terminal_from_options(opts.get_nanbox_f64(), &output);
+    let input = input.get_nanbox_f64();
+    let uses_custom_stream = !is_process_stdin(input);
     let handle = allocate_interface(ReadlineInterfaceState::new(
         input,
-        output,
+        output.get_nanbox_f64(),
         prompt,
         terminal,
         uses_custom_stream,
@@ -1424,9 +1347,8 @@ pub extern "C" fn js_readline_create_interface(opts: f64) -> i64 {
     // moving collector must rewrite even if `question`/`on` are never
     // called on this interface.
     ensure_gc_scanner_registered();
-    CLOSE_FIRED.with(|f| *f.borrow_mut() = false);
-    CLOSE_CALLBACK.with(|cb| *cb.borrow_mut() = None);
     try_register_pump();
+    emitter::install();
     let handle = create_interface_from_options(opts);
     if !with_interface(handle, |state| state.uses_custom_stream).unwrap_or(false) {
         // Node's Interface constructor calls input.resume(). This matters for
@@ -1438,213 +1360,6 @@ pub extern "C" fn js_readline_create_interface(opts: f64) -> i64 {
         ensure_reader_started();
     }
     handle
-}
-
-/// rl.question(prompt, callback) — write `prompt` to stdout (no
-/// trailing newline) and register `callback` as a one-shot to fire with
-/// the next line read.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_readline_question(
-    handle: i64,
-    prompt_ptr: *const StringHeader,
-    callback: i64,
-) -> f64 {
-    ensure_gc_scanner_registered();
-    let prompt = string_header_to_string(prompt_ptr);
-    if with_interface_mut(handle, |state| {
-        if state.uses_custom_stream {
-            call_write_value(state.output, &prompt);
-            state.question_callback = Some(callback);
-            true
-        } else {
-            false
-        }
-    })
-    .unwrap_or(false)
-    {
-        return undefined();
-    }
-    if !prompt.is_empty() {
-        let stdout = perry_runtime::agent_state::stdio::stdout();
-        let mut h = stdout.lock();
-        let _ = h.write_all(prompt.as_bytes());
-        let _ = h.flush();
-    }
-    QUESTION_CALLBACK.with(|cb| *cb.borrow_mut() = Some(callback));
-    try_register_pump();
-    ensure_reader_started();
-    undefined()
-}
-
-/// rl.on(event, callback) — register a persistent callback for the
-/// `'line'` or `'close'` event.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_readline_on(
-    handle: i64,
-    event_ptr: *const StringHeader,
-    callback: i64,
-) -> f64 {
-    ensure_gc_scanner_registered();
-    if event_ptr.is_null() {
-        return undefined();
-    }
-    let event = string_header_to_string(event_ptr);
-    let mut replay_lines = false;
-    let mut replay_close = false;
-    if with_interface_mut(handle, |state| {
-        if !state.uses_custom_stream {
-            return false;
-        }
-        match event.as_str() {
-            "line" => {
-                state.line_callback = Some(callback);
-                replay_lines = !state.buffered_lines.is_empty();
-            }
-            "close" => {
-                state.close_callback = Some(callback);
-                replay_close = state.closed;
-            }
-            _ => {}
-        }
-        true
-    })
-    .unwrap_or(false)
-    {
-        if replay_lines {
-            loop {
-                let next =
-                    with_interface_mut(handle, |state| state.buffered_lines.pop_front()).flatten();
-                let Some(line) = next else {
-                    break;
-                };
-                let cb = with_interface(handle, |state| state.line_callback).flatten();
-                if let Some(cb_i64) = cb {
-                    js_closure_call1(
-                        cb_i64 as *const ClosureHeader,
-                        perry_runtime::closure::plain_call_receiver(),
-                        callback_arg(&line),
-                    );
-                }
-            }
-        }
-        if replay_close {
-            let cb = with_interface(handle, |state| state.close_callback).flatten();
-            if let Some(cb_i64) = cb {
-                js_closure_call0(
-                    cb_i64 as *const ClosureHeader,
-                    perry_runtime::closure::plain_call_receiver(),
-                );
-            }
-            release_interface(handle);
-        }
-        return undefined();
-    }
-    match event.as_str() {
-        "line" => {
-            LINE_CALLBACK.with(|cb| *cb.borrow_mut() = Some(callback));
-            try_register_pump();
-            ensure_reader_started();
-        }
-        "close" => {
-            CLOSE_CALLBACK.with(|cb| *cb.borrow_mut() = Some(callback));
-        }
-        _ => {}
-    }
-    undefined()
-}
-
-/// rl.close() — synchronously pause the input and fire the close callback,
-/// matching Node's `Interface.close()` semantics.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_readline_close(_handle: i64) -> f64 {
-    match with_interface(_handle, |state| state.uses_custom_stream) {
-        Some(true) => {
-            close_custom_interface(_handle);
-            return undefined();
-        }
-        // Custom-interface handles are never reused. A missing non-stdin slot
-        // therefore means this interface was already closed and released;
-        // do not fall through and mutate the unrelated stdin singleton.
-        None if _handle != STDIN_READLINE_HANDLE => return undefined(),
-        _ => {}
-    }
-    // Node implements Interface.close() by calling Interface.pause(), which
-    // in turn pauses the input stream. Do not mark stdin as EOF: user code can
-    // explicitly resume the shared stream after the interface is gone.
-    STDIN_PAUSED.store(true, Ordering::Release);
-    // Node stops emitting 'line' after close(). Without clearing these, the
-    // pump would still deliver a queued late line to the 'line' handler and
-    // `has_line_callbacks` would keep the event loop alive.
-    QUESTION_CALLBACK.with(|cb| *cb.borrow_mut() = None);
-    LINE_CALLBACK.with(|cb| *cb.borrow_mut() = None);
-    let _ = end_async_iter(STDIN_READLINE_HANDLE);
-    let already = CLOSE_FIRED.with(|f| {
-        let was = *f.borrow();
-        *f.borrow_mut() = true;
-        was
-    });
-    if !already {
-        let cb = CLOSE_CALLBACK.with(|c| c.borrow_mut().take());
-        if let Some(cb_i64) = cb {
-            let closure = cb_i64 as *const ClosureHeader;
-            js_closure_call0(closure, perry_runtime::closure::plain_call_receiver());
-        }
-    }
-    undefined()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_readline_pause(handle: i64) -> i64 {
-    match with_interface(handle, |state| (state.uses_custom_stream, state.input)) {
-        Some((true, input)) => {
-            if let Some(raw) = raw_ptr_from_value(input) {
-                let _ = perry_runtime::node_stream::js_node_stream_method_pause(raw);
-            }
-        }
-        Some((false, _)) => {
-            // Stdin-backed interface: its input is not a node stream, so
-            // pausing must gate the shared stdin state or 'line' delivery
-            // keeps flowing (the pump holds queued lines while paused).
-            STDIN_PAUSED.store(true, Ordering::Release);
-        }
-        None => {}
-    }
-    handle
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_readline_resume(handle: i64) -> i64 {
-    match with_interface(handle, |state| (state.uses_custom_stream, state.input)) {
-        Some((true, input)) => {
-            if let Some(raw) = raw_ptr_from_value(input) {
-                let _ = perry_runtime::node_stream::js_node_stream_method_resume(raw);
-            }
-        }
-        Some((false, _)) => {
-            if !STDIN_DESTROYED.load(Ordering::Acquire) {
-                STDIN_PAUSED.store(false, Ordering::Release);
-                try_register_pump();
-                ensure_reader_started();
-            }
-        }
-        None => {}
-    }
-    handle
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_readline_prompt(handle: i64) -> f64 {
-    // Write outside the interface borrow: `call_write_value` can run a JS
-    // `write` method that re-enters the interface (RefCell) or allocates
-    // while the GC scanner would skip the borrowed slots.
-    let out = with_interface_mut(handle, |state| {
-        state.cursor_cols = state.prompt.chars().count() as i32;
-        (state.output, state.prompt.clone())
-    });
-    if let Some((output, prompt)) = out {
-        call_write_value(output, &prompt);
-    }
-    undefined()
 }
 
 #[unsafe(no_mangle)]
@@ -1663,21 +1378,6 @@ pub extern "C" fn js_readline_get_prompt(handle: i64) -> *mut StringHeader {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_readline_write(handle: i64, chunk: f64) -> f64 {
-    let text = value_to_string(chunk);
-    // Node's Interface.write() writes the chunk to the output stream. Write
-    // outside the borrow (see js_readline_prompt).
-    let output = with_interface_mut(handle, |state| {
-        state.cursor_cols = state.cursor_cols.max(text.chars().count() as i32);
-        state.output
-    });
-    if let Some(output) = output {
-        call_write_value(output, &text);
-    }
-    undefined()
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn js_readline_get_cursor_pos(handle: i64) -> i64 {
     let (cols, rows) =
         with_interface(handle, |state| (state.cursor_cols, state.cursor_rows)).unwrap_or((0, 0));
@@ -1689,7 +1389,7 @@ pub extern "C" fn js_readline_get_cursor_pos(handle: i64) -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_readline_line(handle: i64) -> *mut StringHeader {
-    let line = with_interface(handle, |state| state.line.clone()).unwrap_or_default();
+    let line = with_interface(handle, |state| state.typed().to_owned()).unwrap_or_default();
     js_string_from_bytes(line.as_ptr(), line.len() as u32)
 }
 
@@ -1897,10 +1597,12 @@ pub extern "C" fn js_readline_stdin_destroy() -> f64 {
     if let Ok(mut v) = READABLE_CALLBACKS.lock() {
         v.clear();
     }
-    QUESTION_CALLBACK.with(|cb| *cb.borrow_mut() = None);
-    LINE_CALLBACK.with(|cb| *cb.borrow_mut() = None);
-    CLOSE_CALLBACK.with(|cb| *cb.borrow_mut() = None);
-    CLOSE_FIRED.with(|f| *f.borrow_mut() = true);
+    // The interface goes with its input, without a 'close'.
+    with_interface_mut(STDIN_READLINE_HANDLE, |state| {
+        state.closed = true;
+        state.listeners.clear();
+        state.question = None;
+    });
     perry_runtime::os::mark_process_stdin_destroyed();
     perry_runtime::value::js_nanbox_handle(STDIN_READLINE_HANDLE)
 }
@@ -1911,6 +1613,19 @@ pub extern "C" fn js_readline_stdin_destroy() -> f64 {
 // `js_readline_process_pending` / `js_readline_has_active` externs.
 // ---------------------------------------------------------------------------
 
+mod events;
+use events::{close_interface, deliver_line, deliver_lines};
+mod emitter;
+pub use emitter::{
+    js_readline_emit, js_readline_event_names, js_readline_get_max_listeners,
+    js_readline_listeners, js_readline_raw_listeners, js_readline_set_max_listeners,
+};
+pub use events::{
+    js_readline_close, js_readline_listener_count, js_readline_off, js_readline_on,
+    js_readline_once, js_readline_pause, js_readline_prepend, js_readline_prepend_once,
+    js_readline_prompt, js_readline_question, js_readline_remove_all_listeners, js_readline_resume,
+    js_readline_write,
+};
 mod pump;
 pub(crate) use pump::js_readline_next_wake_ms;
 pub use pump::{js_readline_has_active, js_readline_process_pending};

@@ -1,7 +1,7 @@
 // Adapted from Wasmtime 48.0.5; Apache-2.0 WITH LLVM-exception. See PROVENANCE.md.
+use crate::I32Exit;
 use crate::cli::WasiCliCtxView;
 use crate::p2::bindings::cli::exit;
-use crate::I32Exit;
 
 impl exit::Host for WasiCliCtxView<'_> {
     fn exit(&mut self, status: Result<(), ()>) -> wasmtime::Result<()> {

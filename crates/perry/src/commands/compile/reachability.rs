@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use perry_hir::{Export, Import, ImportSpecifier};
+use perry_parser::reads::{self, AskPath};
 
 use super::resolve::cached_resolve_import;
 use super::{CompilationContext, SideEffects};
@@ -510,13 +511,13 @@ pub(super) fn resolve_edge(
 ) -> Option<PathBuf> {
     if let Some(rp) = resolved_path {
         let canon = PathBuf::from(rp);
-        let canon = canon.canonicalize().unwrap_or(canon);
+        let canon = canon.ask_canonicalize().unwrap_or(canon);
         if key_set.contains(&canon) {
             return Some(canon);
         }
     }
     let (p, _kind) = cached_resolve_import(source, importer, ctx)?;
-    let canon = p.canonicalize().unwrap_or(p);
+    let canon = p.ask_canonicalize().unwrap_or(p);
     if key_set.contains(&canon) {
         Some(canon)
     } else {
@@ -587,7 +588,7 @@ fn side_effects_of(ctx: &mut CompilationContext, module_path: &Path) -> SideEffe
     let mut dir = module_path.parent().map(Path::to_path_buf);
     while let Some(d) = dir {
         let candidate = d.join("package.json");
-        if candidate.exists() {
+        if candidate.ask_exists() {
             if let Some(cached) = ctx.side_effects_cache.get(&d) {
                 return cached.clone();
             }
@@ -601,7 +602,7 @@ fn side_effects_of(ctx: &mut CompilationContext, module_path: &Path) -> SideEffe
 }
 
 fn parse_side_effects(pkg_json: &Path) -> SideEffects {
-    let Ok(content) = std::fs::read_to_string(pkg_json) else {
+    let Ok(content) = reads::read_to_string(pkg_json) else {
         return SideEffects::Unknown;
     };
     let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) else {
@@ -815,6 +816,6 @@ pub(super) fn resolve_edge_cached(
 ) -> Option<PathBuf> {
     let rp = resolved_path?;
     let canon = PathBuf::from(rp);
-    let canon = canon.canonicalize().unwrap_or(canon);
+    let canon = canon.ask_canonicalize().unwrap_or(canon);
     key_set.contains(&canon).then_some(canon)
 }

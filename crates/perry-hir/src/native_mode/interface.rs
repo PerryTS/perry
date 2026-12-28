@@ -3,9 +3,9 @@
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 
+use super::DeclaredVariables;
 use super::body::{File, Signature};
 use super::ir::Scalar;
-use super::DeclaredVariables;
 use crate::ir as hir;
 use crate::types::Type;
 use crate::{Export, Expr, ImportSpecifier, Stmt, TypeExport};
@@ -16,6 +16,16 @@ pub(super) fn exports(module: &hir::Module) -> impl Iterator<Item = (&str, &str)
         Export::Named { local, exported } => Some((local.as_str(), exported.as_str())),
         _ => None,
     })
+}
+
+/// Whether the file has `export declare function name`: to regular code that
+/// exports only a type, and to native files it is the C function.
+pub(super) fn exports_c_function(module: &hir::Module, name: &str) -> bool {
+    let is_exported = module
+        .type_exports
+        .iter()
+        .any(|export| matches!(export, TypeExport::Name { exported } if exported == name));
+    is_exported && module.extern_funcs.iter().any(|(own, ..)| own == name)
 }
 
 /// The module native code is made from: the lowered file without the checks

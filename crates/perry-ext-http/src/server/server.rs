@@ -9,16 +9,15 @@ use std::sync::{Arc, Mutex};
 
 use perry_ext_net::native_transport::RootedSocket;
 use perry_ffi::{
-    alloc_string, get_handle, get_handle_mut, JsClosure, JsValue, RawClosureHeader, StringHeader,
+    JsClosure, JsValue, RawClosureHeader, StringHeader, alloc_string, get_handle, get_handle_mut,
 };
 
 use crate::server::ensure_gc_scanner_registered;
 use crate::server::request::handle_to_pointer_f64;
-use crate::server::response::ResponseShape;
+use crate::server::response::{FirstChunk, ResponseShape};
 use crate::server::types::{
-    js_handle_clear_side_tables, js_promise_run_microtasks, js_promise_state,
-    jsvalue_to_owned_string, read_string_header, Promise, POINTER_TAG, PTR_MASK, TAG_NULL,
-    TAG_UNDEFINED,
+    PTR_MASK, TAG_NULL, TAG_UNDEFINED, js_handle_clear_side_tables, js_promise_run_microtasks,
+    jsvalue_to_owned_string, read_string_header,
 };
 
 // #4728 — in-flight (async-handler) request tracking + the reaper that
@@ -33,7 +32,7 @@ pub(crate) mod object;
 #[cfg(test)]
 pub(crate) use in_flight::InFlightRequest;
 pub(crate) use in_flight::{
-    abort_disconnected_requests, finalize_or_park_request, finalize_request_handles_deferred,
+    abort_disconnected_requests, finalize_or_park_request, finalize_request_handles,
     has_in_flight_requests, reap_in_flight_requests, response_writable_ended,
 };
 pub(crate) mod deferred_events;
@@ -1027,24 +1026,27 @@ impl ListenPlan {
         // closes → fd < 0), so it runs on its own thread for the server's
         // lifetime. It never touches the loop: each descriptor is posted to
         // the owner, which adopts it.
-        std::thread::spawn(move || loop {
-            let fd = crate::server::cluster_bind::recv_fd(key_id);
-            if fd < 0 {
-                break;
+        std::thread::spawn(move || {
+            loop {
+                let fd = crate::server::cluster_bind::recv_fd(key_id);
+                if fd < 0 {
+                    break;
+                }
+                // SAFETY: `recv_fd` returns a descriptor received over SCM_RIGHTS
+                // that nothing else in this process owns.
+                let stream = unsafe {
+                    <std::net::TcpStream as std::os::unix::io::FromRawFd>::from_raw_fd(fd)
+                };
+                if closed.load(Ordering::Acquire) {
+                    // `server.close()` ran: stop accepting. Dropping the stream
+                    // closes the connection the primary handed over.
+                    drop(stream);
+                    break;
+                }
+                // Match Node's per-connection `noDelay` (default on).
+                let _ = stream.set_nodelay(no_delay);
+                crate::server::turnloop_serve::adopt_connection(server_handle, stream.into());
             }
-            // SAFETY: `recv_fd` returns a descriptor received over SCM_RIGHTS
-            // that nothing else in this process owns.
-            let stream =
-                unsafe { <std::net::TcpStream as std::os::unix::io::FromRawFd>::from_raw_fd(fd) };
-            if closed.load(Ordering::Acquire) {
-                // `server.close()` ran: stop accepting. Dropping the stream
-                // closes the connection the primary handed over.
-                drop(stream);
-                break;
-            }
-            // Match Node's per-connection `noDelay` (default on).
-            let _ = stream.set_nodelay(no_delay);
-            crate::server::turnloop_serve::adopt_connection(server_handle, stream.into());
         });
         true
     }
@@ -1114,11 +1116,7 @@ pub extern "C" fn js_node_http_server_close_all_connections(handle: i64) {
     signal_connections_close(handle, false);
     // Parked async requests on the destroyed connections can never flush
     // a response (their connection is gone) — drop them now so `has_in_flight_requests()`
-    // doesn't pin the event loop for the 300s grace window. The response
-    // never ended, so a handler still suspended on a slow `await` could
-    // resume and write through the bare id; defer recycling that id until the
-    // retirement grace deadline (same use-after-recycle guard as the reaper's
-    // peer-gone path) so a late write hits an empty slot, not a recycled one.
+    // doesn't pin the event loop.
     let roots = perry_ffi::TransientRootScope::enter();
     // Rooted as soon as they leave the server: no allocation in between.
     let parked: Vec<_> = with_base_server_mut(handle, |s| std::mem::take(&mut s.in_flight))
@@ -1128,17 +1126,12 @@ pub extern "C" fn js_node_http_server_close_all_connections(handle: i64) {
             let owner = object::value(handle);
             let (request, response) = e.values(owner);
             e.release(owner);
-            (
-                roots.root_nanbox(request),
-                roots.root_nanbox(response),
-                e.recycle_deadline(),
-            )
+            (roots.root_nanbox(request), roots.root_nanbox(response))
         })
         .collect();
-    for (req, res, deadline) in parked {
-        let recycle_deadline =
-            (!response_writable_ended(object_handle(res.get()))).then_some(deadline);
-        finalize_request_handles_deferred(req.get(), res.get(), recycle_deadline);
+    for (req, res) in parked {
+        let answered = response_writable_ended(object_handle(res.get()));
+        finalize_request_handles(req.get(), res.get(), answered);
     }
 }
 
@@ -1829,6 +1822,8 @@ pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
                 trailers: Vec::new(),
                 body,
                 auto_content_length,
+                removed: sr.removed,
+                first: FirstChunk::Other,
             };
             if let Some((conn, seq)) = sr.turnloop {
                 let conn = conn.root(crate::server::response::response_socket(response_handle));
@@ -1844,16 +1839,6 @@ pub(crate) fn synthesize_default_response_if_needed(response_handle: i64) {
 
 fn _force_link_helpers(v: f64) -> Option<String> {
     jsvalue_to_owned_string(v)
-}
-
-// _force_*_link: references js_promise_state to force its link; nothing calls it
-#[allow(dead_code)]
-fn _force_promise_link(p: *mut Promise) -> i32 {
-    unsafe { js_promise_state(p) }
-}
-
-fn _force_tag_link() -> u64 {
-    TAG_NULL | (POINTER_TAG & PTR_MASK)
 }
 
 #[cfg(test)]

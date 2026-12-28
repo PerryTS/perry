@@ -1,5 +1,5 @@
 //! Getter, call and comparison inputs from the removed numeric-expression regions.
-use perry_hir::{types::Type, CatchClause, Function, Module, Param};
+use perry_hir::{CatchClause, Function, Module, Param, types::Type};
 use perry_hir::{CompareOp, Expr, Stmt};
 
 fn get(object: Expr, key: &str) -> Expr {
@@ -29,6 +29,7 @@ fn ir(body: Vec<Stmt>, in_loop: bool) -> String {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let protected = Stmt::Try {

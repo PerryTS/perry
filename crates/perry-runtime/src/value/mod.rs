@@ -35,13 +35,14 @@
 
 pub mod addr_class;
 mod dyn_index;
-mod dynamic_arith;
+pub(crate) mod dynamic_arith;
 mod dynamic_array;
-mod dynamic_object;
+pub(crate) mod dynamic_object;
 pub(crate) mod equality;
 mod handle;
 mod jsvalue;
 mod nanbox;
+pub(crate) mod string_word;
 mod tags;
 pub(crate) mod to_string;
 pub(crate) mod to_string_array;
@@ -60,9 +61,17 @@ mod tests;
 // ----- Tag constants (load-bearing for codegen + cross-module match patterns) -----
 // `TAG_MARKER` lives in `tags.rs`, not re-exported: no in-crate consumer
 // outside it references it.
+pub(crate) use string_word::{
+    flat_str_bytes, flat_str_bytes_ascii, is_short_tag_bits, short_string_parts,
+    short_tag_has_text, string_value_utf16_len,
+};
+pub use string_word::{
+    flat_string_bits, flat_string_value, heap_ref_addr, is_growing_string_bits, is_heap_ref_bits,
+    is_heap_string_bits, is_short_string_bits, is_string_bits, with_heap_ref_addr,
+};
 pub(crate) use tags::{
-    BIGINT_TAG, INTERNAL_WORD_TAG, JS_HANDLE_TAG, POINTER_MASK, POINTER_TAG,
-    SHORT_STRING_DATA_MASK, SHORT_STRING_LEN_MASK, SHORT_STRING_LEN_SHIFT, SHORT_STRING_TAG,
+    BIGINT_TAG, GROWING_STRING_ADDR_SHIFT, GROWING_STRING_TAG, INTERNAL_WORD_TAG, JS_HANDLE_TAG,
+    POINTER_MASK, POINTER_TAG, SHORT_STRING_LEN_MASK, SHORT_STRING_LEN_SHIFT, SHORT_STRING_TAG,
     STRING_TAG, TAG_FALSE, TAG_HOLE, TAG_MARKER, TAG_MASK, TAG_NULL, TAG_TDZ, TAG_TRUE,
     TAG_UNDEFINED,
 };
@@ -81,14 +90,14 @@ pub use tags::is_reference_bits;
 // Crate-internal handle dispatch atomics + callback type aliases (read by
 // every dispatcher that needs to call back into perry-jsruntime).
 pub(crate) use tags::{
-    JsHandleArrayGetFn, JsHandleArrayLengthFn, JsHandleCallMethodFn, JsHandleObjectGetPropertyFn,
-    JsHandleToStringFn, JsHandleTypeofFn, JsNativeAsyncLocalStorageSubclassInitFn,
-    JsNativeBunTcpDispatchFn, JsNativeCryptoDispatchFn, JsNativeDomainDispatchFn,
-    JsNativeEventsConstructFn, JsNativeHttpDispatchFn, JsNativeModuleJsLoaderFn,
-    JsNativeNetDispatchFn, JsNativeQuerystringDispatchFn, JsNativeSqliteDispatchFn,
-    JsNativeSubclassInitFn, JsNativeTlsDispatchFn, JsNativeWebCryptoDispatchFn,
-    JsNativeZlibDispatchFn, JsNewFromHandleV8Fn, JS_HANDLE_ARRAY_GET, JS_HANDLE_ARRAY_LENGTH,
-    JS_HANDLE_OBJECT_GET_PROPERTY, JS_HANDLE_TO_STRING,
+    JS_HANDLE_ARRAY_GET, JS_HANDLE_ARRAY_LENGTH, JS_HANDLE_OBJECT_GET_PROPERTY,
+    JS_HANDLE_TO_STRING, JsHandleArrayGetFn, JsHandleArrayLengthFn, JsHandleCallMethodFn,
+    JsHandleObjectGetPropertyFn, JsHandleToStringFn, JsHandleTypeofFn,
+    JsNativeAsyncLocalStorageSubclassInitFn, JsNativeBunTcpDispatchFn, JsNativeCryptoDispatchFn,
+    JsNativeDomainDispatchFn, JsNativeEventsConstructFn, JsNativeHttpDispatchFn,
+    JsNativeModuleJsLoaderFn, JsNativeNetDispatchFn, JsNativeQuerystringDispatchFn,
+    JsNativeSqliteDispatchFn, JsNativeSubclassInitFn, JsNativeTlsDispatchFn,
+    JsNativeWebCryptoDispatchFn, JsNativeZlibDispatchFn, JsNewFromHandleV8Fn,
 };
 
 // ----- JSValue type + impls -----
@@ -97,15 +106,15 @@ pub use jsvalue::JSValue;
 // ----- JS handle FFI registration + helpers -----
 pub(crate) use handle::js_handle_is_function;
 pub use handle::{
-    is_js_handle, js_handle_array_get, js_handle_array_length, js_set_handle_array_get,
-    js_set_handle_array_length, js_set_handle_call_method, js_set_handle_object_get_property,
-    js_set_handle_to_string, js_set_handle_typeof, js_set_native_async_hooks_construct,
-    js_set_native_async_local_storage_subclass_init, js_set_native_bun_tcp_dispatch,
-    js_set_native_crypto_dispatch, js_set_native_domain_dispatch, js_set_native_events_dispatch,
-    js_set_native_http_dispatch, js_set_native_module_js_loader, js_set_native_net_dispatch,
-    js_set_native_querystring_dispatch, js_set_native_sqlite_dispatch, js_set_native_subclass_init,
-    js_set_native_tls_dispatch, js_set_native_webcrypto_dispatch, js_set_native_zlib_dispatch,
-    js_set_new_from_handle_v8, native_module_try_js_property, NATIVE_SQLITE_DISPATCH_PROTOTYPE,
+    NATIVE_SQLITE_DISPATCH_PROTOTYPE, is_js_handle, js_handle_array_get, js_handle_array_length,
+    js_set_handle_array_get, js_set_handle_array_length, js_set_handle_call_method,
+    js_set_handle_object_get_property, js_set_handle_to_string, js_set_handle_typeof,
+    js_set_native_async_hooks_construct, js_set_native_async_local_storage_subclass_init,
+    js_set_native_bun_tcp_dispatch, js_set_native_crypto_dispatch, js_set_native_domain_dispatch,
+    js_set_native_events_dispatch, js_set_native_http_dispatch, js_set_native_module_js_loader,
+    js_set_native_net_dispatch, js_set_native_querystring_dispatch, js_set_native_sqlite_dispatch,
+    js_set_native_subclass_init, js_set_native_tls_dispatch, js_set_native_webcrypto_dispatch,
+    js_set_native_zlib_dispatch, js_set_new_from_handle_v8, native_module_try_js_property,
 };
 
 // ----- Basic NaN-box pack / unpack FFI -----
@@ -114,7 +123,7 @@ pub use nanbox::{
     js_checkpoint, js_debug_val, js_ffi_arg_ptr, js_get_string_pointer_unified, js_nanbox_bigint,
     js_nanbox_get_bigint, js_nanbox_get_handle, js_nanbox_get_pointer,
     js_nanbox_get_string_pointer, js_nanbox_handle, js_nanbox_is_bigint, js_nanbox_is_pointer,
-    js_nanbox_is_string, js_nanbox_pointer, js_nanbox_string,
+    js_nanbox_pointer, js_nanbox_string,
 };
 
 // ----- Dynamic arithmetic dispatch (BigInt vs float) -----
@@ -132,8 +141,8 @@ pub use dyn_index::{js_dyn_index_get, js_dyn_index_set, js_dyn_index_set_strict}
 
 // ----- to-string conversion helpers -----
 pub use to_string::{
-    js_ensure_string_ptr, js_jsvalue_to_string, js_jsvalue_to_string_coerce,
-    js_jsvalue_to_string_method, js_jsvalue_to_string_method_box, js_value_to_str_ptr_for_ffi,
+    js_jsvalue_to_string, js_jsvalue_to_string_coerce, js_jsvalue_to_string_method,
+    js_jsvalue_to_string_method_box, js_value_to_str_ptr_for_ffi,
 };
 pub(crate) use to_string_array::{
     array_prototype_to_string, call_array_prototype_to_string_method,
@@ -141,9 +150,9 @@ pub(crate) use to_string_array::{
 #[cfg(any(test, target_os = "wasi"))]
 pub(crate) use to_string_primitive::to_primitive_levels_restore_depth;
 pub(crate) use to_string_primitive::{
-    exotic_instance_to_primitive, function_to_primitive_for_add, function_to_string_method_result,
-    ordinary_to_primitive_for_toprimitive, ordinary_to_primitive_number_for_add,
-    to_primitive_number, OrdinaryToPrimitiveOutcome,
+    OrdinaryToPrimitiveOutcome, exotic_instance_to_primitive, function_to_primitive_for_add,
+    function_to_string_method_result, ordinary_to_primitive_for_toprimitive,
+    ordinary_to_primitive_number_for_add, to_primitive_number,
 };
 #[cfg(test)]
 pub(crate) use to_string_primitive::{test_push_catch_to_primitive, to_primitive_levels_depth};
@@ -164,16 +173,12 @@ pub(crate) use equality::{resolve_forwarding, resolve_value_forwarding};
 pub use truthy::js_is_truthy;
 
 // ----- Dynamic array dispatchers -----
-pub use dynamic_array::{
-    js_dynamic_array_find, js_dynamic_array_findIndex, js_dynamic_array_get,
-    js_dynamic_array_length,
-};
+pub use dynamic_array::{js_dynamic_array_get, js_dynamic_array_length};
 
 // ----- Dynamic object property / collection method / Object.keys -----
 pub use dynamic_object::{
-    js_collection_method_dispatch, js_dynamic_object_get_property, js_dynamic_object_keys,
-    js_get_property, js_value_length_f64, js_value_length_property_f64,
-    js_value_length_property_key_f64,
+    js_dynamic_object_get_property, js_dynamic_object_keys, js_get_property, js_value_length_f64,
+    js_value_length_property_f64, js_value_length_property_key_f64,
 };
 
 pub(crate) mod boxed_text;

@@ -6,7 +6,7 @@ impl ProgramFacts {
     /// element record. Updates publish both Read and Write.
     /// Offsets use the HIR's
     /// SWC 1-based coordinates; zero is an unlocated/synthetic site. A missing
-    /// site (including an aborted or per-unit solve) gives no receiver proof.
+    /// site (including an aborted solve) gives no receiver proof.
     pub fn element(&self, module: u32, byte_offset: u32, op: ElementOp) -> Option<&ElementFacts> {
         if byte_offset == 0 {
             return None;
@@ -37,9 +37,7 @@ impl ProgramFacts {
             .all(|(id, name)| !on.contains(&(path.to_owned(), *id, name.clone())))
     }
 
-    /// Conservative program-wide metadata effect contract. Handing a shared
-    /// object to another analyzed unit is not itself a mutation; every actual
-    /// mutation or exposure to unmodeled code withholds this proof.
+    /// Mutation or exposure to unmodeled code withholds this proof.
     pub fn indexed_metadata_pristine(&self) -> bool {
         !self.stats.aborted && self.indexed_metadata_unwritten
     }
@@ -122,12 +120,6 @@ impl ProgramFacts {
         dump::dump_text(self)
     }
 
-    /// Dump only: writes the diagnostic records streamed to the sidecar,
-    /// after `dump_text`.
-    pub fn append_streamed(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
-        dump::append_streamed(self, out)
-    }
-
     /// The constraint relations for `scripts/wpfacts_recompute.py`.
     pub fn relations_text(&self) -> Option<String> {
         dump::relations_text(self)
@@ -145,7 +137,7 @@ pub(super) fn field_truthy_filters(m: &model::Model) -> (u64, u64) {
                 if n.pts
                     .to_sorted()
                     .into_iter()
-                    .any(|t| t != model::TOP && !m.is_marker(t) && !out.contains_tok(t))
+                    .any(|t| t != model::TOP && !out.contains_tok(t))
                 {
                     removing += 1;
                 }
@@ -156,7 +148,7 @@ pub(super) fn field_truthy_filters(m: &model::Model) -> (u64, u64) {
 }
 
 /// Dump only: one row per rule G2 filter (`# ftr`): its key, the body it
-/// is in, its host's object tokens (⊤, markers), how many passed and were
+/// is in, its host's object tokens (⊤), how many passed and were
 /// left out, and per passing object token (the first 6) what its read of
 /// the key holds (`field-truthy-token` / `field-truthy-read`, apply.rs).
 pub(super) fn field_truthy_rows(m: &model::Model) -> Vec<String> {
@@ -193,12 +185,8 @@ pub(super) fn field_truthy_rows(m: &model::Model) -> Vec<String> {
             let toks = n.pts.to_sorted();
             let dpts = &m.nodes[dst as usize].pts;
             let top = toks.iter().any(|&t| t == model::TOP);
-            let markers = toks.iter().filter(|&&t| m.is_marker(t)).count();
-            let objs: Vec<_> = toks
-                .iter()
-                .copied()
-                .filter(|&t| t != model::TOP && !m.is_marker(t))
-                .collect();
+            let markers = 0;
+            let objs: Vec<_> = toks.iter().copied().filter(|&t| t != model::TOP).collect();
             let pass: Vec<_> = objs
                 .iter()
                 .copied()
@@ -334,9 +322,25 @@ pub(super) fn builtin_fields(m: &model::Model) -> (usize, Vec<(String, usize)>, 
     (count, top, m.r1_sinks)
 }
 
-/// Dump only: the objects with index slots (`Model::index_slot`), their
-/// slots and the slot merges (`# index-slots`); summary instances by
-/// function, the 20 largest (`# insts-by-fn`).
+/// Break ties before truncating so a hash seed cannot change which entries reach the dump.
+fn top_counts<K: Ord, V>(
+    counts: std::collections::HashMap<K, V>,
+    limit: usize,
+    count: impl Fn(&V) -> u64,
+) -> impl Iterator<Item = (K, V)> {
+    let mut rows: Vec<_> = counts.into_iter().collect();
+    rows.sort_unstable_by(|(ka, a), (kb, b)| count(b).cmp(&count(a)).then_with(|| ka.cmp(kb)));
+    rows.into_iter().take(limit)
+}
+
+#[test]
+fn counter_ties_use_the_key_even_at_the_cutoff() {
+    let counts = std::collections::HashMap::from([("z", 8), ("c", 2), ("a", 2), ("b", 2)]);
+    let rows: Vec<_> = top_counts(counts, 3, |&n| n).collect();
+    assert_eq!(rows, [("z", 8), ("a", 2), ("b", 2)]);
+}
+
+/// Dump-only counters for index slots, birth contexts and summary instances.
 pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
     use std::collections::{HashMap, HashSet};
     let mut objs = HashSet::new();
@@ -358,14 +362,11 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
         "# store-relays made={} uses={}",
         m.store_relay_made, m.store_relay_uses
     ));
-    // NATIVE-SITE: nodes the widened builtin runs share, and those of a run.
-    let shared = m.nodes.iter().filter(|n| n.native_shared());
-    let framed = shared.clone().filter(|n| n.frame != 0).count();
     v.push(format!(
-        "# native-site shared={} framed={}",
-        shared.count(),
-        framed
+        "# load-relays made={} uses={}",
+        m.load_relay_made, m.load_relay_uses
     ));
+    v.push("# native-site shared=0 framed=0".to_string());
     let mut by: HashMap<model::FnIdx, (u64, u64)> = HashMap::new();
     for i in &m.sum.insts {
         let e = by.entry(i.f).or_default();
@@ -438,14 +439,10 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
             m.funcs[f as usize].name.clone()
         }
     };
-    let mut mk: Vec<_> = makers.into_iter().collect();
-    mk.sort_by(|a, b| b.1.cmp(&a.1));
-    for ((k, f), n) in mk.into_iter().take(15) {
+    for ((k, f), n) in top_counts(makers, 15, |&n| n) {
         v.push(format!("# births-by-maker n={n} kind={k} fn={}", nm(f)));
     }
-    let mut ot: Vec<_> = other.into_iter().collect();
-    ot.sort_by(|a, b| b.1.cmp(&a.1));
-    for ((k, f), n) in ot.into_iter().take(15) {
+    for ((k, f), n) in top_counts(other, 15, |&n| n) {
         v.push(format!("# insts-nonbirth n={n} kind={k} fn={}", nm(f)));
     }
     // Tokens by variant; birth runs (kind 5): distinct receivers and
@@ -499,16 +496,14 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
         k5t.len(),
         k5f.len()
     ));
-    let mut tm: Vec<_> = k5tm.into_iter().collect();
-    tm.sort_by(|a, b| b.1.cmp(&a.1));
-    for (n, c) in tm.into_iter().take(12) {
+    for (n, c) in top_counts(k5tm, 12, |&n| n) {
         v.push(format!("# birth-runs-by-tmpl n={c} tmpl={n}"));
     }
     // Objects by birth context: the function of the birth site and the
     // maker (`# makers`), the root of the maker chain (`# roots`), and
     // summary instances by function and key kind (`# insts-by-fn-kind`).
     {
-        use crate::summary::{Maker, BORN};
+        use crate::summary::{BORN, Maker};
         let nmade = m.sum.made.len() as u32;
         let entry = |c: model::CallId| -> Option<(model::CallId, Maker)> {
             if c >= BORN || c < BORN - nmade {
@@ -560,7 +555,7 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
             model::TokKind::Obj(tm, _) => m.tmpls[tm as usize].display.clone(),
             _ => "?".into(),
         };
-        let mut makers: HashMap<(String, String), (u64, HashSet<u32>)> = HashMap::new();
+        let mut makers: HashMap<String, (u64, HashSet<u32>)> = HashMap::new();
         let mut roots: HashMap<(String, String), (u64, HashSet<model::Tok>)> = HashMap::new();
         for (t, tk) in m.toks.iter().enumerate() {
             let model::TokKind::Obj(_, c) = *tk else {
@@ -590,7 +585,7 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
                 ),
                 None => (format!("site-fn={} maker=-", call_fn(c)), u32::MAX),
             };
-            let e = makers.entry((mkey, String::new())).or_default();
+            let e = makers.entry(mkey).or_default();
             e.0 += 1;
             e.1.insert(mid);
             let mut x = t as model::Tok;
@@ -616,14 +611,10 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
             e.0 += 1;
             e.1.insert(x);
         }
-        let mut mk: Vec<_> = makers.into_iter().collect();
-        mk.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
-        for ((k, _), (n, ms)) in mk.into_iter().take(30) {
+        for (k, (n, ms)) in top_counts(makers, 30, |row| row.0) {
             v.push(format!("# makers objects={n} makers={} {k}", ms.len()));
         }
-        let mut rt: Vec<_> = roots.into_iter().collect();
-        rt.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
-        for ((tm, rc), (n, rs)) in rt.into_iter().take(30) {
+        for ((tm, rc), (n, rs)) in top_counts(roots, 30, |row| row.0) {
             v.push(format!(
                 "# roots objects={n} roots={} tmpl={tm} at={rc}",
                 rs.len()
@@ -637,26 +628,18 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
                 e[8] += 1;
             }
         }
-        let mut fv: Vec<_> = fk.into_iter().collect();
-        fv.sort_by(|a, b| {
-            b.1.iter()
-                .take(8)
-                .sum::<u64>()
-                .cmp(&a.1.iter().take(8).sum::<u64>())
-        });
-        for (f, a) in fv.into_iter().take(30) {
+        let total = |a: &[u64; 9]| a[..8].iter().sum::<u64>();
+        for (f, a) in top_counts(fk, 30, total) {
             v.push(format!(
                 "# insts-by-fn-kind n={} k={:?} by-val={} fn={}",
-                a.iter().take(8).sum::<u64>(),
+                total(&a),
                 &a[..8],
                 a[8],
                 nm(f)
             ));
         }
     }
-    let mut r: Vec<_> = by.into_iter().collect();
-    r.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
-    for (f, (n, nv)) in r.into_iter().take(8) {
+    for (f, (n, nv)) in top_counts(by, 8, |row| row.0) {
         v.push(format!(
             "# insts-by-fn n={n} by-val={nv} fn={}",
             m.funcs[f as usize].name

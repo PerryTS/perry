@@ -4,7 +4,7 @@
 //! Split out of `node_vm.rs` to keep that file under the 2,000-line cap
 //! (#10750); pure relocation.
 
-use super::{ExportBinding, ImportBinding, ParsedSource, CACHE_PREFIX};
+use super::{CACHE_PREFIX, ExportBinding, ImportBinding, ParsedSource};
 
 pub(super) fn source_hash(kind: u8, source: &str, params: &[String]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;

@@ -28,11 +28,7 @@ pub const LAYOUT_ROW_LIMIT: u32 = 1 << 26;
 /// refuses a larger image for its target; the runtime asserts the same bound
 /// when an agent starts.
 pub const fn static_layout_rows_limit(ilp32: bool) -> u32 {
-    if ilp32 {
-        1 << 15
-    } else {
-        1 << 20
-    }
+    if ilp32 { 1 << 15 } else { 1 << 20 }
 }
 /// A word's row bits are its physical row minus this, modulo the row limit
 /// (see [`FUNCTION_LAYOUT_WORD`]).
@@ -637,11 +633,7 @@ pub const fn canonical_array_index_bytes(bytes: &[u8]) -> Option<u32> {
         };
         i += 1;
     }
-    if index == u32::MAX {
-        None
-    } else {
-        Some(index)
-    }
+    if index == u32::MAX { None } else { Some(index) }
 }
 
 /// Does key enumeration decode a name that starts with `first` (an index or
@@ -1761,11 +1753,13 @@ mod tests {
             let empty = PerryProgramTableV1::EMPTY;
             assert!(image(&empty, n, 4).valid());
             assert!(!image(&empty, n + 1, 0).valid());
-            assert!(!PerryLayoutImageV1 {
-                program: core::ptr::null(),
-                ..PerryLayoutImageV1::RUNTIME
-            }
-            .valid());
+            assert!(
+                !PerryLayoutImageV1 {
+                    program: core::ptr::null(),
+                    ..PerryLayoutImageV1::RUNTIME
+                }
+                .valid()
+            );
         }
     }
 
@@ -2107,6 +2101,20 @@ pub const CLASS_MEMBER_NAME_UTF8: u8 = 4;
 /// symbol's spelling (`@@__perry_wk_<name>` or a registry key without that
 /// prefix), never a string key.
 pub const CLASS_MEMBER_NAME_SYMBOL: u8 = 8;
+/// `ClassMemberDecl.flags`: an accessor half of a class evaluated more than
+/// once whose body reads its own evaluation (a captured variable, a private
+/// name, `super`), so it is called through its function object.
+pub const CLASS_MEMBER_AT_HOME: u8 = 16;
+/// `ClassMemberDecl.flags`: the body reads the class's captured variables from
+/// hidden fields of its receiver.
+pub const CLASS_MEMBER_READS_CAPTURES: u8 = 32;
+/// `ClassDeclaration.flags`: the methods read the class's captured variables
+/// from hidden fields of the instance.
+pub const CLASS_DECL_INSTANCE_CAPTURES: u32 = 128;
+/// `ClassDeclaration.flags`: the class has a default derived constructor and
+/// no instance element (field, private method or accessor, captured variable),
+/// so constructing it runs only its superclass.
+pub const CLASS_DECL_ONLY_SUPER: u32 = 256;
 
 /// Explicit dynamic mints: all returns and finalizer carriers are LayoutWords.
 pub mod dynamic_layout_ffi {

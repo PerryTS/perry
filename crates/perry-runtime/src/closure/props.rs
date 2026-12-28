@@ -177,11 +177,7 @@ pub(crate) unsafe fn is_declared_static(ptr: usize, key: &[u8]) -> bool {
 #[inline(always)]
 pub(crate) unsafe fn born_bag_of(ptr: usize) -> *mut ObjectHeader {
     let bag = bag_of(ptr);
-    if bag.is_null() {
-        unborn_bag(ptr)
-    } else {
-        bag
-    }
+    if bag.is_null() { unborn_bag(ptr) } else { bag }
 }
 
 /// [`born_bag_of`]'s slow path: births the family of an unborn lazy
@@ -290,10 +286,12 @@ unsafe fn bag_born<const ROOM: u32>(ptr: usize, entries: &[(&str, f64)], attrs: 
     {
         return false;
     }
-    debug_assert!(entries
-        .iter()
-        .enumerate()
-        .all(|(i, (a, _))| entries[..i].iter().all(|(b, _)| a != b)));
+    debug_assert!(
+        entries
+            .iter()
+            .enumerate()
+            .all(|(i, (a, _))| entries[..i].iter().all(|(b, _)| a != b))
+    );
     // A function's intrinsic data slots precede subsequently defined keys.
     // Materializing them at bag birth preserves their creation order when
     // a later definition makes either slot enumerable. Classes already birth
@@ -897,6 +895,8 @@ pub(crate) unsafe fn bag_define_data_with_attrs_bytes(
         } else {
             let slot = prototype_slot(ptr);
             if !slot.is_null() {
+                // SATB: the function's old prototype leaves the slot; log it first.
+                crate::gc::satb_pre_store(slot as *const u64);
                 *slot = crate::value::TAG_HOLE;
             }
         }
@@ -1636,7 +1636,9 @@ pub(crate) unsafe fn seal_to_layout(
     let built = crate::value::js_nanbox_pointer(old as i64);
     let Some(image) = crate::object::layout_desc::prototype_image(&*desc, built, serial, &[])
     else {
-        eprintln!("Perry internal error: native constructor bag {module}.{name} differs from its static layout");
+        eprintln!(
+            "Perry internal error: native constructor bag {module}.{name} differs from its static layout"
+        );
         std::process::abort();
     };
     let bag = crate::value::js_nanbox_get_pointer(image) as *mut crate::object::ObjectHeader;

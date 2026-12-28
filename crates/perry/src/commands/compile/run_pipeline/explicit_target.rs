@@ -1,6 +1,6 @@
 //! Validation of an explicit `--target` name before anything is compiled.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 
 /// `--target` names routed to a dedicated codegen backend by the dispatch
 /// arms inside [`super::run_with_parse_cache`], instead of going through the
@@ -9,6 +9,17 @@ use anyhow::{bail, Result};
 /// these lists so backend target coverage cannot drift (#13717).
 pub(super) const WEB_LEGACY_TARGET_NAMES: &[&str] = &[super::super::web_target::WEB_LEGACY];
 pub(super) const WEB_PAGE_TARGET: &str = super::super::web_target::WEB;
+
+/// Which `perry-host.js` the module of a web page needs.
+#[derive(Clone, Copy)]
+pub(super) enum WebHost {
+    #[cfg_attr(not(feature = "target-wasi"), expect(dead_code))]
+    Plain,
+    /// The program draws through `perry/ui`.
+    Dom,
+    /// The program is constant output (`tiny_program`).
+    Tiny,
+}
 pub(super) const IOS_WIDGET_TARGET_NAMES: &[&str] = &["ios-widget", "ios-widget-simulator"];
 pub(super) const WATCHOS_WIDGET_TARGET_NAMES: &[&str] =
     &["watchos-widget", "watchos-widget-simulator"];
@@ -71,7 +82,7 @@ pub(super) fn validate_brotli(brotli: bool, target: Option<&str>) -> Result<()> 
 
 #[cfg(test)]
 mod explicit_target_validation_tests {
-    use super::{validate_brotli, validate_explicit_target, BACKEND_TARGET_NAME_GROUPS};
+    use super::{BACKEND_TARGET_NAME_GROUPS, validate_brotli, validate_explicit_target};
 
     #[test]
     fn brotli_is_only_accepted_for_a_web_runtime_page() {

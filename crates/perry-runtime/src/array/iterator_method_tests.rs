@@ -72,10 +72,12 @@ fn array_iterator_slot_data_accessor_and_intrinsic_are_distinct() {
         crate::object::shapes::learn_object_constfn_lanes(owner, |i, bits| {
             i == slot && bits == method.to_bits()
         });
-        assert!(crate::object::shapes::object_shape_record(owner)
-            .unwrap()
-            .constfn_info(slot)
-            .is_some());
+        assert!(
+            crate::object::shapes::object_shape_record(owner)
+                .unwrap()
+                .constfn_info(slot)
+                .is_some()
+        );
         assert!(
             matches!(iterator_method_at(owner, slot), IteratorMethod::Data(v) if v.to_bits() == method.to_bits()),
             "a ConstFn with the wrong body must still call that body"

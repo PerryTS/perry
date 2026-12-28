@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::{Context, Result};
 use serde::Serialize;
 
-use crate::types::{LlvmType, DOUBLE};
+use crate::types::{DOUBLE, LlvmType};
 
 use super::buffer::{
     AliasState, BoundsState, BufferAccessFacts, BufferAccessMode, NativeOwnedViewFact,

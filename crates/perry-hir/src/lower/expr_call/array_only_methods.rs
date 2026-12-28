@@ -290,7 +290,7 @@ fn chain_roots_at_builtin_iterator(ctx: &LoweringContext, expr: &ast::Expr) -> b
     }
 }
 
-use super::super::{lower_expr, LoweringContext};
+use super::super::{LoweringContext, lower_expr};
 
 /// Wall 17 (nestjs / iterare): is `expr` statically KNOWN to be an Array?
 ///
@@ -457,8 +457,6 @@ pub(super) fn try_array_only_methods(
                 // `Expr::CallSpread`, whose member-callee arm flattens the spread
                 // into one argument array and dispatches the array method by name
                 // with `this` bound to the receiver (`js_native_call_method_apply_by_id`).
-                // `push` is excluded: it has a dedicated spread-aware arm below
-                // (`push_spread`) that materializes the spread correctly.
                 if call.args.iter().any(|a| a.spread.is_some()) {
                     return Ok(Err(args));
                 }
@@ -1098,7 +1096,7 @@ pub(super) fn try_array_only_methods(
                             }));
                         }
                         if matches!(
-                            &array_expr,
+                            crate::tdz_check::without_checks(&array_expr),
                             Expr::ArrayMap { .. } | Expr::ArrayFilter { .. } | Expr::ArraySort { .. } |
                                     Expr::ArraySlice { .. } | Expr::Array(_, _) | Expr::ArraySpread(_) |
                                     Expr::ArrayFrom(_, _) | Expr::ArrayFromArrayLikeHoley(_) |
@@ -1142,7 +1140,7 @@ pub(super) fn try_array_only_methods(
                     "join" if args.len() <= 1 && !recv_is_class => {
                         let array_expr = lower_expr(ctx, &member.obj)?;
                         let is_array_producing = matches!(
-                            &array_expr,
+                            crate::tdz_check::without_checks(&array_expr),
                             Expr::Array(_, _)
                                 | Expr::ArrayMap { .. }
                                 | Expr::ArrayFilter { .. }
@@ -1206,7 +1204,7 @@ pub(super) fn try_array_only_methods(
                             // value type and routes string- vs. array-`indexOf`
                             // correctly — exactly as the `slice` arm above does.
                             if matches!(
-                                &array_expr,
+                                crate::tdz_check::without_checks(&array_expr),
                                 Expr::ArrayMap { .. }
                                     | Expr::ArrayFilter { .. }
                                     | Expr::ArraySort { .. }
@@ -1242,7 +1240,7 @@ pub(super) fn try_array_only_methods(
                             // accesses fall through to the runtime-type-checked
                             // generic dispatch.
                             if matches!(
-                                &array_expr,
+                                crate::tdz_check::without_checks(&array_expr),
                                 Expr::ArrayMap { .. }
                                     | Expr::ArrayFilter { .. }
                                     | Expr::ArraySort { .. }

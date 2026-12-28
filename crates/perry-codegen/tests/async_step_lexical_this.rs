@@ -7,7 +7,7 @@
 //!
 //! An IR census of the capture words the closure births carry.
 
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 
 const CAPTURES_THIS: u64 = 0x8000_0000;
 const NO_THIS_REBIND: u64 = 0x4000_0000;

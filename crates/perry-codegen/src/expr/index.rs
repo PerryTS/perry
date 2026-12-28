@@ -1,13 +1,13 @@
 //! Array index-set fast-path lowering (extracted from `expr.rs`, issue
 //! #1098). Pure move — no logic changes.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 use super::write_barrier::emit_append_layout_note_gated;
 use super::{
-    emit_jsvalue_slot_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
+    FnCtx, emit_jsvalue_slot_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
     emit_write_barrier_slot_on_block, emit_write_barrier_slot_value_and_generation_tested,
-    nanbox_pointer_inline, raw_f64_layout_fact, FnCtx,
+    nanbox_pointer_inline, raw_f64_layout_fact,
 };
 use crate::block::LlBlock;
 use crate::nanbox::POINTER_MASK_I64;
@@ -16,9 +16,11 @@ use crate::native_value::{
 };
 use crate::types::{DOUBLE, I1, I16, I32, I64};
 
+use super::index_set_head::{emit_local_head_writeback, still_holds, store_into_assignable};
+
 use super::index_get::guarded_array::{
-    emit_array_guard_word, ARRAY_STORE_GUARD_EXPECT_I32, ARRAY_STORE_GUARD_MASK_I32,
-    HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_STORE_BAND_SPAN_I64,
+    ARRAY_STORE_GUARD_EXPECT_I32, ARRAY_STORE_GUARD_MASK_I32, HEAP_POINTER_BAND_BASE_I64,
+    emit_array_guard_word, heap_pointer_store_band_span_i64,
 };
 
 /// Check mode, on the arm that fills a hole below `length` with the in-bounds
@@ -147,6 +149,9 @@ pub(crate) fn lower_index_set_fast(
     // and a silent no-op.
     assignment_strict: bool,
     feedback_site_id: &str,
+    // The operands may have assigned the local since `arr_box` was read
+    // (`index_set_head::may_assign`): the three write-backs test it.
+    may_assign: bool,
 ) -> Result<String> {
     // #8583-followup: if evaluating an operand diverged — a throwing
     // sub-expression (e.g. a TDZ access on a captured `let`) emitted a
@@ -244,11 +249,12 @@ pub(crate) fn lower_index_set_fast(
         let deref_idx = ctx.new_block("idxset.guard.deref");
         let deref_label = ctx.block_label(deref_idx);
         {
+            let store_span = heap_pointer_store_band_span_i64(ctx.target_triple);
             let blk = ctx.block();
-            // A heap pointer iff the box, less `POINTER_TAG << 48 | 1 MiB`,
-            // lands below 2^47 - 1 MiB (`is_valid_obj_ptr`'s ceiling, #7396).
+            // A heap pointer iff the box, less `POINTER_TAG << 48 | floor`,
+            // lands below the target's `is_valid_obj_ptr` ceiling (#7396).
             let band_offset = blk.sub(I64, &arr_bits, HEAP_POINTER_BAND_BASE_I64);
-            let heap_candidate = blk.icmp_ult(I64, &band_offset, HEAP_POINTER_STORE_BAND_SPAN_I64);
+            let heap_candidate = blk.icmp_ult(I64, &band_offset, &store_span);
             blk.cond_br(&heap_candidate, &deref_label, &cold_label);
         }
         ctx.current_block = deref_idx;
@@ -321,9 +327,13 @@ pub(crate) fn lower_index_set_fast(
         // This iteration still guards/falls back on the ORIGINAL value
         // (chain-following keeps it correct); the NEXT iteration re-loads
         // the repaired slot and takes the inline tier.
-        let blk = ctx.block();
-        let fresh = blk.call(DOUBLE, "js_array_refresh_local_head", &[(DOUBLE, arr_box)]);
-        blk.store(DOUBLE, &fresh, &slot);
+        // Not where the operands may have assigned the binding: it then keeps
+        // its value, and a stale one heals at its next use.
+        if !may_assign {
+            let blk = ctx.block();
+            let fresh = blk.call(DOUBLE, "js_array_refresh_local_head", &[(DOUBLE, arr_box)]);
+            blk.store(DOUBLE, &fresh, &slot);
+        }
     }
     let guard_ok = {
         let blk = ctx.block();
@@ -350,7 +360,7 @@ pub(crate) fn lower_index_set_fast(
 
     ctx.current_block = guard_fallback_idx;
     crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_STORE_FALLBACK);
-    let (fallback_box, fallback_value) =
+    let fallback_store = |ctx: &mut FnCtx<'_>| {
         super::helpers::store_keeping_value(ctx, val_double, write_barrier_needed, |ctx| {
             let strict_flag = if assignment_strict { "1" } else { "0" };
             ctx.block().call(
@@ -364,10 +374,17 @@ pub(crate) fn lower_index_set_fast(
                     (I32, strict_flag),
                 ],
             )
-        });
+        })
+    };
+    let (fallback_box, fallback_value) = if may_assign {
+        store_into_assignable(ctx, local_id, arr_box, fallback_store)?
+    } else {
+        let stored = fallback_store(ctx);
+        ctx.block().store(DOUBLE, &stored.0, &slot);
+        stored
+    };
     let fallback_end = ctx.current_block_label();
     {
-        ctx.block().store(DOUBLE, &fallback_box, &slot);
         ctx.block().br(&merge_label);
         if require_numeric_layout {
             let fallback = LoweredValue {
@@ -692,6 +709,10 @@ pub(crate) fn lower_index_set_fast(
             blk.cond_br(&dense_append, &call_label, &realloc_label);
         }
         ctx.current_block = call_idx;
+        let unchanged = match may_assign {
+            true => Some(still_holds(ctx, local_id, arr_box)?),
+            false => None,
+        };
         let grown = {
             let blk = ctx.block();
             let grown = blk.call(I64, super::array_push::GROW_FOR_PUSH, &[(I64, &arr_handle)]);
@@ -700,14 +721,10 @@ pub(crate) fn lower_index_set_fast(
             grown
         };
         ctx.current_block = grown_idx;
-        {
-            // The local slot takes the grown head, as the realloc arm's.
-            let blk = ctx.block();
-            let grown_box = nanbox_pointer_inline(blk, &grown);
-            blk.store(DOUBLE, &grown_box, &slot);
-            blk.br(&extend_inline_label);
-        }
-        Some((grown, ctx.block_label(grown_idx)))
+        // The local slot takes the grown head, as the realloc arm's.
+        emit_local_head_writeback(ctx, local_id, unchanged.as_deref(), &grown)?;
+        ctx.block().br(&extend_inline_label);
+        Some((grown, ctx.current_block_label()))
     } else {
         ctx.block()
             .cond_br(&can_extend_inline, &extend_inline_label, &realloc_label);
@@ -899,21 +916,32 @@ pub(crate) fn lower_index_set_fast(
         // entry's `Throw` argument is unobservable. The strict entry is kept
         // because it is the one that carries the fused key/policy/store
         // path (#9394 left this arm alone deliberately).
-        let (new_handle, kept) =
-            super::helpers::store_keeping_value(ctx, val_double, write_barrier_needed, |ctx| {
-                ctx.block().call(
-                    I64,
-                    "js_array_set_f64_extend_strict",
-                    &[
-                        (I64, &pre_grow_handle),
-                        (I32, &idx_i32),
-                        (DOUBLE, val_double),
-                    ],
-                )
-            });
+        let mut new_handle = String::new();
+        let mut extend = |ctx: &mut FnCtx<'_>| {
+            let (handle, kept) =
+                super::helpers::store_keeping_value(ctx, val_double, write_barrier_needed, |ctx| {
+                    ctx.block().call(
+                        I64,
+                        "js_array_set_f64_extend_strict",
+                        &[
+                            (I64, &pre_grow_handle),
+                            (I32, &idx_i32),
+                            (DOUBLE, val_double),
+                        ],
+                    )
+                });
+            let new_box = nanbox_pointer_inline(ctx.block(), &handle);
+            new_handle = handle;
+            (new_box, kept)
+        };
+        let kept = if may_assign {
+            store_into_assignable(ctx, local_id, arr_box, extend)?.1
+        } else {
+            let (new_box, kept) = extend(ctx);
+            ctx.block().store(DOUBLE, &new_box, &slot);
+            kept
+        };
         let blk = ctx.block();
-        let new_box = nanbox_pointer_inline(blk, &new_handle);
-        blk.store(DOUBLE, &new_box, &slot);
         let val_bits = blk.bitcast_double_to_i64(&kept);
         // #7640 section E: the grow helper can return a replacement allocation.
         // The pre-call raw handle then names the forwarding source, not the array

@@ -13,7 +13,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::nanbox::POINTER_MASK_I64;
-use crate::types::{DOUBLE, I1, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 
 /// A SPILL-located key publishes its ShapeId into the compact word with this
 /// bit flipped. **Must equal `PACKED_SPILL_FLIP` in the runtime.**
@@ -80,11 +80,7 @@ fn recv_handle(
 /// them per pointer width with `offset_of!` asserts;
 /// `collection_meta_offsets_match_the_runtime` ties these literals to them.
 pub(super) const fn collection_meta_offsets(ilp32: bool) -> (&'static str, &'static str) {
-    if ilp32 {
-        ("16", "12")
-    } else {
-        ("24", "16")
-    }
+    if ilp32 { ("16", "12") } else { ("24", "16") }
 }
 
 /// `perry_runtime::gc::GC_FLAG_FORWARDED` (0x80), spelled as a signed `i8`.
@@ -288,6 +284,11 @@ pub(crate) fn lower_generic_property_get(
     property: &str,
     byte_offset: u32,
 ) -> Result<String> {
+    // The layout probe of a `length` site names the object part of the runtime,
+    // which a wasm module of strings and numbers links without.
+    if property == "length" && crate::target_layout::wasm32_lowering(ctx.target_triple) {
+        return crate::expr::string_length::lower_string_first(ctx, object);
+    }
     lower_property_site(ctx, object, property, byte_offset, None)
 }
 
@@ -662,6 +663,7 @@ pub(crate) fn lower_property_site_tail(
             let object_end = ctx.block().label.clone();
             ctx.block().br(&done_label);
             ctx.current_block = primitive_idx;
+            // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
             let is_string = ctx.block().icmp_eq(I64, &tag, "32767"); // 0x7FFF
             ctx.block().cond_br(&is_string, &string_label, &other_label);
             ctx.current_block = string_idx;
@@ -689,8 +691,11 @@ pub(crate) fn lower_property_site_tail(
                 ],
             ));
         }
-        if !property.is_empty() && property.bytes().all(|b| b.is_ascii_digit()) {
-            // An array-index name may be an element key no layout lists.
+        // An array-index name may be an element key no layout lists. A body
+        // that never runs has no use for the probe.
+        if crate::verify_facts::in_cold_body()
+            || (!property.is_empty() && property.bytes().all(|b| b.is_ascii_digit()))
+        {
             return Ok(ctx
                 .block()
                 .call(DOUBLE, "js_object_get_field_value", &entry_args));
@@ -774,7 +779,7 @@ pub(crate) fn lower_property_site_tail(
         let is_sso = ctx.block().icmp_eq(I64, &obj_tag, "32761"); // 0x7FF9
         ctx.block().cond_br(&is_sso, &sso_label, &nonptr_label);
         ctx.current_block = sso_idx;
-        let sso_val = super::super::string_length::lower_sso_length(ctx, &obj_bits);
+        let sso_val = super::super::string_length::lower_sso_length(ctx, &obj_bits, Some(&obj_box));
         let sso_end_label = ctx.block().label.clone();
         ctx.block().br(&merge_label);
         ctx.current_block = nonptr_idx;
@@ -1005,10 +1010,11 @@ pub(crate) fn lower_property_site_tail(
     let key_box = ctx.block().load(DOUBLE, &key_handle_global);
     let key_bits = ctx.block().bitcast_double_to_i64(&key_box);
     let hash = (crate::layout_desc::atom_hash(property) as i64).to_string();
-    // An array-index name may be an element key, which no layout lists, and a
-    // private name (`#x` after its brand guard) may be a method or accessor of
-    // the declaring ClassBody, which no layout lists either: such a site takes
-    // only answers the probe finds, never absence.
+    // An array-index name is an element key of an Array: its layout lists it
+    // with its attributes only, never its value, so the complete read answers.
+    // A private name (`#x` after its brand guard) may be a method or accessor
+    // of the declaring ClassBody, which no layout lists: such a site takes only
+    // answers the probe finds, never absence.
     let index_name = !property.is_empty() && property.bytes().all(|b| b.is_ascii_digit());
     let private_name = property.starts_with('#');
     // An accessor is answered from the receiver's shape (the pair in the
@@ -1043,18 +1049,23 @@ pub(crate) fn lower_property_site_tail(
             arm
         });
     crate::expr::note_site("probe");
-    let answered = ctx.block().call(
-        DOUBLE,
-        // A global binding must tell absent from `undefined`.
-        if global_binding || index_name || private_name {
-            "perry_probe_get_binding"
-        } else if inline_string_length {
-            "perry_probe_get_length"
-        } else {
-            "perry_probe_get"
-        },
-        &probe_args,
-    );
+    let answered = if index_name && !global_binding {
+        ctx.block()
+            .bitcast_i64_to_double(crate::nanbox::TAG_HOLE_I64)
+    } else {
+        ctx.block().call(
+            DOUBLE,
+            // A global binding must tell absent from `undefined`.
+            if global_binding || private_name {
+                "perry_probe_get_binding"
+            } else if inline_string_length {
+                "perry_probe_get_length"
+            } else {
+                "perry_probe_get"
+            },
+            &probe_args,
+        )
+    };
     let answered_bits = ctx.block().bitcast_double_to_i64(&answered);
     let served = ctx
         .block()

@@ -21,8 +21,8 @@
 //!    an intrinsic, or marked), or the callee is a `noinline` birth helper
 //!    (`perry_birth_*`) called with a non-null raw pointer, which never takes
 //!    its allocating arm.
-use crate::gc_call_effects::{table_from_rows, GcCallEffect, GcEffects};
-use crate::native_root_coverage::{ir_opts, NATIVE_TARGETS};
+use crate::gc_call_effects::{GcCallEffect, GcEffects, table_from_rows};
+use crate::native_root_coverage::{NATIVE_TARGETS, ir_opts};
 
 const MEMORY_ATTRIBUTES: [&str; 6] = [
     "readnone",

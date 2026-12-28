@@ -4,7 +4,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use super::{lower_expr, unbox_to_i64, FnCtx};
+use super::{FnCtx, lower_expr, unbox_to_i64};
 use crate::types::{DOUBLE, I64};
 
 /// Lower one of the scalar URL getters (`url.href`, `url.pathname`, …).

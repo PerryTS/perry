@@ -11,11 +11,12 @@ fn run_web_source_then(source: &str, after_boot: &str) -> String {
     run_web_source_with_dom(source, STUB_DOM, after_boot)
 }
 
-/// The runtime injects a `<style>` at load, so `document` must exist even for
+/// The runtime adopts a style sheet at load, so `document` must exist even for
 /// programs that never build a widget.
 const STUB_DOM: &str = r#"
 const stub = {appendChild() {}, style: {}};
-globalThis.document = {createElement: () => ({...stub}), getElementById: () => null, head: stub, body: stub};
+globalThis.document = {createElement: () => ({...stub}), getElementById: () => null, head: stub, body: stub, adoptedStyleSheets: []};
+globalThis.CSSStyleSheet = class { replaceSync() {} };
 "#;
 
 /// Enough of the DOM for a perry/ui widget to be built, inspected and sent an
@@ -45,7 +46,8 @@ class FakeElement {
     return found;
   }
 }
-globalThis.document = {createElement: tag => new FakeElement(tag), getElementById: () => null, head: new FakeElement("head"), body: new FakeElement("body")};
+globalThis.document = {createElement: tag => new FakeElement(tag), getElementById: () => null, head: new FakeElement("head"), body: new FakeElement("body"), adoptedStyleSheets: []};
+globalThis.CSSStyleSheet = class { replaceSync() {} };
 "#;
 
 /// `run_web_source_then` against `WIDGET_DOM`; `after_boot` finds the widgets in
@@ -454,6 +456,29 @@ console.log(spreads() + " | " + each() + " | " + [..."ab"].join("-") + " | " + [
         ),
         "1,2,3 0,x a1,b2 a,b1,2 | xx2,yy2,a=1,b=2 | a-b | 200000"
     );
+}
+
+// A loop over a view asks the value for it: one of its own is a compiled function, which
+// the host cannot call.
+#[test]
+fn a_loop_over_a_view_calls_the_values_own() {
+    let output = run_web_source(
+        r#"
+const m = new Map<string, number>([["a", 1], ["b", 2]]);
+for (const [k, v] of m.entries()) console.log(k, v);
+for (const v of m.values()) console.log(v);
+const a: string[] = ["x", "y"];
+for (const [i, v] of a.entries()) console.log(i, v);
+let q: any = new Map([["z", 1]]);
+const keys = () => { for (const k of q.keys()) console.log(k); };
+keys();
+q.keys = () => ["own"];
+keys();
+q = { keys: () => ["plain"] };
+keys();
+"#,
+    );
+    assert_eq!(output, "a 1\nb 2\n1\n2\n0 x\n1 y\nz\nown\nplain");
 }
 
 // `==` / `!=` (and the `?.` guard, which is `base == null`) follow JS loose equality.
@@ -1098,7 +1123,9 @@ console.log(click("next"));
     let modified = "next=false next=false next=false next=false next=false\nnext=false\n";
     assert_eq!(
         run("http://h.test/a", "console.log('push ' + path);"),
-        format!("push http://h.test/next\nroute /a\nnext=true mail=false tel=false file=false frag=false top=false\n{modified}push http://h.test/next\nroute /a\nnext=true\nnext=false")
+        format!(
+            "push http://h.test/next\nroute /a\nnext=true mail=false tel=false file=false frag=false top=false\n{modified}push http://h.test/next\nroute /a\nnext=true\nnext=false"
+        )
     );
     for (page, push) in [
         ("file:///a/index.html", "console.log('push ' + path);"),
@@ -1106,7 +1133,9 @@ console.log(click("next"));
     ] {
         assert_eq!(
             run(page, push),
-            format!("next=false mail=false tel=false file=false frag=false top=false\n{modified}next=false\nnext=false")
+            format!(
+                "next=false mail=false tel=false file=false frag=false top=false\n{modified}next=false\nnext=false"
+            )
         );
     }
 }

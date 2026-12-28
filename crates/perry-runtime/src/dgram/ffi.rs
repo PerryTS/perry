@@ -238,11 +238,6 @@ pub extern "C" fn js_dgram_socket_get_send_buffer_size(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_dgram_socket_chain(handle: i64, _args: *const ArrayHeader) -> f64 {
-    socket_value_from_handle(handle)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn js_dgram_socket_ref(handle: i64, _args: *const ArrayHeader) -> f64 {
     ref_impl(socket_value_from_handle(handle), true)
 }
@@ -255,9 +250,4 @@ pub extern "C" fn js_dgram_socket_unref(handle: i64, _args: *const ArrayHeader) 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dgram_socket_zero(_handle: i64, _args: *const ArrayHeader) -> f64 {
     0.0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_dgram_socket_noop(_handle: i64, _args: *const ArrayHeader) -> f64 {
-    undefined_value()
 }

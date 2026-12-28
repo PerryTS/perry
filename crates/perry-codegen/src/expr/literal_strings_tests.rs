@@ -1,7 +1,7 @@
 //! The static-child cleanup (`expr::literal_strings::enabled`): a class-field
 //! store of a static child emits no bookkeeping arm.
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 /// A class-field store of a static child (a String literal, a selection of
 /// literals) emits no barrier (`write_barrier::with_static_child`) and, for

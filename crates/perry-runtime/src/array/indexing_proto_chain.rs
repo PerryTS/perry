@@ -38,6 +38,16 @@ pub(crate) fn array_holes_are_absent(arr: *const ArrayHeader) -> bool {
 /// Spec `[[HasProperty]]`(O, ToString(index)) for an ordinary Array receiver:
 /// own property OR inherited indexed property from `Array.prototype`.
 pub(crate) fn array_spec_has_index(arr: *const ArrayHeader, index: u32) -> bool {
+    array_index_present::<false>(arr, index)
+}
+
+/// Is `index` an own property of the Array `arr`, whatever a prototype holds?
+pub(crate) fn array_own_index_present(arr: *const ArrayHeader, index: u32) -> bool {
+    array_index_present::<true>(arr, index)
+}
+
+#[inline(always)]
+fn array_index_present<const OWN: bool>(arr: *const ArrayHeader, index: u32) -> bool {
     let arr = clean_arr_ptr(arr);
     if arr.is_null() {
         return false;
@@ -56,13 +66,16 @@ pub(crate) fn array_spec_has_index(arr: *const ArrayHeader, index: u32) -> bool 
         if array_has_own_index(arr, index) {
             return true;
         }
+        if OWN {
+            return false;
+        }
         // An explicit `Object.setPrototypeOf(arr, p)` REPLACES the default
         // chain. Every custom prototype answers the whole lookup, including
         // an array whose own prototype may be retargeted or null (#9785).
         match array_custom_prototype(arr) {
             Some(ArrayCustomProto::Null) => return false,
             Some(ArrayCustomProto::Other(bits)) => {
-                return array_object_proto_index_has(bits, index)
+                return array_object_proto_index_has(bits, index);
             }
             Some(ArrayCustomProto::Array(proto_arr)) => {
                 return array_spec_has_index(proto_arr, index);
@@ -153,11 +166,7 @@ fn pointer_bits_of_recorded_prototype(bits: u64) -> Option<usize> {
     } else {
         return None;
     };
-    if raw == 0 {
-        None
-    } else {
-        Some(raw)
-    }
+    if raw == 0 { None } else { Some(raw) }
 }
 
 /// A custom `[[Prototype]]` installed on `arr` via `Object.setPrototypeOf`

@@ -58,7 +58,7 @@ fn build_static_lib(pkg_dir: &Path) -> Option<PathBuf> {
         .arg(&obj)
         .output()
         .ok()?; // cc not spawnable → skip the test
-                // A non-zero exit is a real failure, not a skip — surface it.
+    // A non-zero exit is a real failure, not a skip — surface it.
     assert!(
         cc_out.status.success(),
         "cc failed while building the test archive\nstdout:\n{}\nstderr:\n{}",

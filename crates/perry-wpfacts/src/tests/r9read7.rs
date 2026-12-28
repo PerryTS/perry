@@ -14,10 +14,7 @@ fn hirs(src: &str) -> Vec<(String, Module)> {
 fn facts(src: &str) -> crate::ProgramFacts {
     let h = hirs(src);
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)
 }
 
@@ -111,7 +108,9 @@ fn r9read7_a2_typed_own_length() {
 #[test]
 fn r9read7_a3_typed_proto_written() {
     not_proven(
-        &s("Object.defineProperty(Object.getPrototypeOf(Float32Array.prototype), \"length\", { get() { return 1; } });"),
+        &s(
+            "Object.defineProperty(Object.getPrototypeOf(Float32Array.prototype), \"length\", { get() { return 1; } });",
+        ),
         "length",
     );
 }

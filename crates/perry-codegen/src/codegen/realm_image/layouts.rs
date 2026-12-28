@@ -5,7 +5,7 @@
 use super::*;
 
 mod absent;
-use crate::layout_desc::{desc_tail_with_chain_image, key_off, ATOM_TY, DESC_TY, KEY_TY};
+use crate::layout_desc::{ATOM_TY, DESC_TY, KEY_TY, desc_tail_with_chain_image, key_off};
 pub(crate) use absent::define_unreached_runtime_layouts;
 
 pub(crate) struct LayoutKey {
@@ -275,9 +275,17 @@ fn descriptor(
     Ok((
         format!(
             "{DESC_TY} {{ i32 {}, i16 {}, i8 {}, i8 {}, i32 {}, i32 {}, i64 {}, ptr {prototype}, ptr @{base}_keys, i32 {key_count}, i32 {}, ptr @{base}_index, i32 {}, i32 {}, ptr null, i32 0, i32 {}, ptr {list}, {} }}",
-            layout.family, layout.variant, layout.kind.code(), layout.integrity,
-            layout.slot_count, layout.word as i32, crate::nanbox::i64_literal(layout.rep),
-            capacity - 1, layout.class_id, layout.parent_class_id, gc_plan as i32,
+            layout.family,
+            layout.variant,
+            layout.kind.code(),
+            layout.integrity,
+            layout.slot_count,
+            layout.word as i32,
+            crate::nanbox::i64_literal(layout.rep),
+            capacity - 1,
+            layout.class_id,
+            layout.parent_class_id,
+            gc_plan as i32,
             desc_tail_with_chain_image(
                 &module.target_triple,
                 crate::target_layout::HeaderForm::Meta,

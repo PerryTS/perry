@@ -114,9 +114,24 @@ pub(crate) fn req_handle_of(handle: i64) -> i64 {
 /// session table's lock (`turnloop_h2::stream::dispatch_request`), where a
 /// heap birth may not allocate.
 pub(crate) fn alloc_server_response_for_turnloop(conn_id: i64, seq: u64, req_handle: i64) -> i64 {
+    alloc_h2_writer(conn_id, seq, req_handle, None)
+}
+
+pub(crate) fn alloc_h2_writer(
+    conn_id: i64,
+    seq: u64,
+    req_handle: i64,
+    client_stream: Option<i64>,
+) -> i64 {
     let mut response = ServerResponse::new().with_request_handle(req_handle);
-    response.http2_compat = true;
-    response.socket_value = crate::server::http2_server::socket_of_session(conn_id);
+    if let Some(stream) = client_stream {
+        response.headers_sent = true;
+        response.turnloop_streaming = true;
+        response.h2_stream = stream;
+    } else {
+        response.http2_compat = true;
+        response.socket_value = crate::server::http2_server::socket_of_session(conn_id);
+    }
     response.turnloop = Some((
         crate::server::turnloop_route::ResponseConnection::H2Session(conn_id),
         seq,
@@ -259,11 +274,16 @@ pub(crate) fn limit_exchange(server: f64, socket: f64, response: f64) -> bool {
     unsafe { js_node_http_response_copy_request_limit(max.get(), response.get()) };
     let listener = crate::server::server::object::response_finish_listener(server.get());
     listen_res_on_finish(response.get(), Some(listener));
-    JsValue::from_bits(socket.get().to_bits()).is_pointer()
-        && crate::server::turnloop_serve::begin_exchange(
-            &perry_ext_net::native_transport::RootedSocket::new(socket.get()),
-            &limits,
-        )
+    if !JsValue::from_bits(socket.get().to_bits()).is_pointer() {
+        return false;
+    }
+    let id = perry_ext_net::native_transport::RootedSocket::new(socket.get());
+    crate::server::turnloop_serve::inactivity::begin(
+        &id,
+        crate::server::server::object_handle(server.get()),
+        response.get(),
+    );
+    crate::server::turnloop_serve::begin_exchange(&id, &limits)
 }
 
 /// node's `new server[kServerResponse](req, { highWaterMark:
@@ -359,6 +379,18 @@ fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
     custom.get()
 }
 
+/// The stream `h2_id` of `session` is gone. `response` is the id it had, which
+/// another response can have by now.
+pub(crate) fn retire_h2(response: i64, session: i64, h2_id: u32) {
+    use crate::server::turnloop_route::ResponseConnection::H2Session;
+    let response = perry_ffi::get_handle_mut::<ServerResponse>(response);
+    if let Some(response) = response.filter(|response| {
+        matches!(response.turnloop, Some((H2Session(of), id)) if of == session && id == u64::from(h2_id))
+    }) {
+        response.h2_retired = true;
+    }
+}
+
 /// True when a response's connection died under it (client disconnect /
 /// server close), or its HTTP/2 stream did, which leaves the session open.
 pub(crate) fn stream_receiver_gone(handle: i64) -> bool {
@@ -383,25 +415,47 @@ pub(crate) fn stream_receiver_gone(handle: i64) -> bool {
 /// wire here.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_write_continue(handle: i64) {
-    if let Some((conn, seq)) = response_state(handle).and_then(|sr| sr.turnloop) {
-        crate::server::turnloop_route::send_interim(
-            &conn.root(response_socket(handle)),
-            seq,
-            b"HTTP/1.1 100 Continue\r\n\r\n",
-            None,
-        );
-    }
+    write_interim(handle, 100, 0);
 }
 
-/// `res.writeProcessing()` — emits an HTTP/1.1 102-Processing. Stub.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_res_write_processing(handle: i64) {
+/// Send the head of status 100 or 102, which the response's own must not
+/// precede. `callback` runs once it is written. HTTP/2 answers whether it was
+/// sent, and never throws for a sent head.
+pub(crate) fn write_interim(handle: i64, status: u16, callback: i64) -> bool {
+    if response_state(handle).is_some_and(|sr| sr.http2_compat) {
+        let route = response_state(handle).and_then(|sr| sr.turnloop);
+        return route.is_some_and(|(conn, seq)| {
+            let conn = conn.root(response_socket(handle));
+            crate::server::turnloop_route::send_informational(&conn, seq, status, &[])
+        });
+    }
+    if response_headers_sent(handle) {
+        perry_ffi::throw_with_code(
+            "Cannot write headers after they are sent to the client",
+            "ERR_HTTP_HEADERS_SENT",
+            perry_ffi::ErrorKind::Error,
+        );
+    }
+    let scope = perry_ffi::TransientRootScope::enter();
+    let callback = scope.root_addr(callback);
+    let mut notify = || handle_to_pointer_f64(callback.get());
+    let notify = (callback.get() != 0).then_some(&mut notify as &mut dyn FnMut() -> f64);
     if let Some((conn, seq)) = response_state(handle).and_then(|sr| sr.turnloop) {
         crate::server::turnloop_route::send_interim(
             &conn.root(response_socket(handle)),
             seq,
-            b"HTTP/1.1 102 Processing\r\n\r\n",
-            None,
+            match status {
+                100 => b"HTTP/1.1 100 Continue\r\n\r\n",
+                _ => b"HTTP/1.1 102 Processing\r\n\r\n",
+            },
+            notify,
         );
     }
+    true
+}
+
+/// `res.writeProcessing()` — emits an HTTP/1.1 102-Processing.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_node_http_res_write_processing(handle: i64) {
+    write_interim(handle, 102, 0);
 }

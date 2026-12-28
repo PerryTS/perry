@@ -8,7 +8,7 @@
 //! existing `crate::<fn>` call sites in `lib.rs` and the sibling modules
 //! (`tls`, `classes`, `ip`, `lifecycle`, `option_setters`) are unchanged.
 
-use perry_ffi::{read_string, BufferHeader, JsString, JsValue, ObjectHeader, StringHeader};
+use perry_ffi::{BufferHeader, JsString, JsValue, ObjectHeader, StringHeader, read_string};
 
 pub(crate) unsafe fn string_from_header_i64(ptr: i64) -> Option<String> {
     unsafe {
@@ -133,8 +133,7 @@ pub(crate) unsafe fn jsvalue_to_socket_bytes(value: f64) -> Option<Vec<u8>> {
             }
             // Non-buffer pointer: do NOT reinterpret it as a `StringHeader`. A real
             // JS string carries STRING_TAG and is handled by the `v.is_string()`
-            // branch above (the runtime never tags a string with POINTER_TAG —
-            // `js_nanbox_is_string` keys solely off STRING_TAG). A POINTER_TAG value
+            // branch above (the runtime never tags a string with POINTER_TAG). A POINTER_TAG value
             // here is a heap object/closure using the `ObjectHeader` layout, so
             // reading it through `StringHeader` would put object metadata and
             // adjacent heap bytes on the wire (e.g. `socket.write({})`). Reject it.
@@ -160,49 +159,85 @@ pub(crate) unsafe fn jsvalue_to_socket_bytes(value: f64) -> Option<Vec<u8>> {
 /// an unknown one throws `ERR_UNKNOWN_ENCODING`.
 pub(crate) unsafe fn encoding_tag_or_throw(encoding: f64) -> i32 {
     unsafe {
-        let scope = perry_ffi::TransientRootScope::enter();
-        let encoding = scope.root_nanbox(encoding);
-        if js_is_truthy(encoding.get()) == 0 {
+        if js_is_truthy(encoding) == 0 {
             0
         } else {
-            if !JsValue::from_bits(encoding.get().to_bits()).is_any_string()
-                || js_buffer_is_encoding(encoding.get()) == 0
-            {
-                let name = if JsValue::from_bits(encoding.get().to_bits()).is_any_string() {
-                    jsvalue_to_owned_string(encoding.get()).unwrap_or_default()
-                } else {
-                    // Node's unknown-encoding error inspects non-string arguments,
-                    // rather than coercing them through user-defined toString.
-                    let text = scope.root_nanbox(js_util_inspect(
-                        encoding.get(),
-                        f64::from_bits(JsValue::UNDEFINED.bits()),
-                    ));
-                    jsvalue_to_owned_string(text.get()).unwrap_or_default()
-                };
-                perry_ffi::throw_with_code(
-                    &format!("Unknown encoding: {name}"),
-                    "ERR_UNKNOWN_ENCODING",
-                    perry_ffi::ErrorKind::TypeError,
-                );
-            }
-            js_encoding_tag_from_value(encoding.get())
+            named_encoding_tag(encoding)
         }
     }
 }
 
-/// Refuses a KeyObject or CryptoKey as a chunk. It is stored as a string or a
-/// buffer, so the socket would send its key.
-unsafe fn refuse_key(chunk: f64) {
+/// The tag that `setDefaultEncoding(encoding)` stores: a name in any case.
+pub(crate) unsafe fn default_encoding_tag(encoding: f64) -> i32 {
+    unsafe {
+        let name = JsValue::from_bits(encoding.to_bits())
+            .is_any_string()
+            .then(|| jsvalue_to_owned_string(encoding))
+            .flatten();
+        named_encoding_tag(match name {
+            Some(name) => {
+                let name = perry_ffi::alloc_string(&name.to_ascii_lowercase());
+                f64::from_bits(JsValue::from_string_ptr(name.as_raw()).bits())
+            }
+            None => encoding,
+        })
+    }
+}
+
+/// The tag of an encoding that must be a name node knows.
+unsafe fn named_encoding_tag(encoding: f64) -> i32 {
+    unsafe {
+        let scope = perry_ffi::TransientRootScope::enter();
+        let encoding = scope.root_nanbox(encoding);
+        if !JsValue::from_bits(encoding.get().to_bits()).is_any_string()
+            || js_buffer_is_encoding(encoding.get()) == 0
+        {
+            let name = if JsValue::from_bits(encoding.get().to_bits()).is_any_string() {
+                jsvalue_to_owned_string(encoding.get()).unwrap_or_default()
+            } else {
+                // Node's unknown-encoding error inspects non-string arguments,
+                // rather than coercing them through user-defined toString.
+                let text = scope.root_nanbox(js_util_inspect(
+                    encoding.get(),
+                    f64::from_bits(JsValue::UNDEFINED.bits()),
+                ));
+                jsvalue_to_owned_string(text.get()).unwrap_or_default()
+            };
+            perry_ffi::throw_with_code(
+                &format!("Unknown encoding: {name}"),
+                "ERR_UNKNOWN_ENCODING",
+                perry_ffi::ErrorKind::TypeError,
+            );
+        }
+        js_encoding_tag_from_value(encoding.get())
+    }
+}
+
+/// Refuses a chunk that is no string and no view, as node does. A KeyObject or
+/// CryptoKey is none either: it is stored as a string or a buffer, so the
+/// socket would send its key.
+unsafe fn check_chunk(chunk: f64) {
     unsafe extern "C" {
         fn js_util_types_is_key_object(value: f64) -> f64;
         fn js_util_types_is_crypto_key(value: f64) -> f64;
+        fn js_util_types_is_array_buffer_view(value: f64) -> f64;
         fn js_runtime_describe_received(value: f64) -> f64;
     }
     unsafe {
-        if js_is_truthy(js_util_types_is_key_object(chunk)) == 0
-            && js_is_truthy(js_util_types_is_crypto_key(chunk)) == 0
+        let value = JsValue::from_bits(chunk.to_bits());
+        let is = |answer: f64| js_is_truthy(answer) != 0;
+        if (value.is_any_string() || is(js_util_types_is_array_buffer_view(chunk)))
+            && !is(js_util_types_is_key_object(chunk))
+            && !is(js_util_types_is_crypto_key(chunk))
         {
             return;
+        }
+        if value.is_null() {
+            perry_ffi::throw_with_code(
+                "May not write null values to stream",
+                "ERR_STREAM_NULL_VALUES",
+                perry_ffi::ErrorKind::TypeError,
+            );
         }
         let received = jsvalue_to_owned_string(js_runtime_describe_received(chunk));
         perry_ffi::throw_with_code(
@@ -217,18 +252,46 @@ unsafe fn refuse_key(chunk: f64) {
     }
 }
 
+/// The bytes any view shows; none when its buffer is detached or too short.
+unsafe fn view_bytes(view: f64) -> Option<Vec<u8>> {
+    let view = JsValue::from_bits(view.to_bits());
+    Some(perry_ffi::bytes::no_gc(|guard| {
+        perry_ffi::bytes::borrow(view, guard).map_or_else(Vec::new, <[u8]>::to_vec)
+    }))
+}
+
 /// Socket-only outbound conversion. Keep the legacy extractor unchanged for
 /// Bun, options and certificate consumers. Validate encoding even for binary
 /// chunks, but only strings pass through the canonical Buffer decoder.
 pub unsafe fn jsvalue_to_encoded_socket_bytes(value: f64, encoding: f64) -> Option<Vec<u8>> {
+    unsafe { socket_write_bytes(value, encoding, 0) }
+}
+
+/// [`jsvalue_to_encoded_socket_bytes`], where a falsy encoding is
+/// `default_encoding`. "buffer" goes with bytes, as a stream gives them.
+pub(crate) unsafe fn socket_write_bytes(
+    value: f64,
+    encoding: f64,
+    default_encoding: i32,
+) -> Option<Vec<u8>> {
     unsafe {
         let scope = perry_ffi::TransientRootScope::enter();
         let value = scope.root_nanbox(value);
         let encoding = scope.root_nanbox(encoding);
-        refuse_key(value.get());
-        let tag = encoding_tag_or_throw(encoding.get());
-        if !JsValue::from_bits(value.get().to_bits()).is_any_string() {
-            return jsvalue_to_socket_bytes(value.get());
+        check_chunk(value.get());
+        let is_string = JsValue::from_bits(value.get().to_bits()).is_any_string();
+        let tag = if js_is_truthy(encoding.get()) == 0 {
+            default_encoding
+        } else if !is_string
+            && JsValue::from_bits(encoding.get().to_bits()).is_any_string()
+            && jsvalue_to_owned_string(encoding.get()).as_deref() == Some("buffer")
+        {
+            0
+        } else {
+            named_encoding_tag(encoding.get())
+        };
+        if !is_string {
+            return view_bytes(value.get());
         }
         let buffer =
             scope.root_addr(js_buffer_from_value(value.get().to_bits() as i64, tag) as i64);

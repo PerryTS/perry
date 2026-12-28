@@ -1,5 +1,6 @@
 //! `module.exports = …` / `exports.X = …` detection and key extraction.
 
+use super::detect::CodeText;
 use super::*;
 
 /// Issue #665: detect `module.exports = <BareIdentifier>;` patterns. Returns
@@ -19,8 +20,12 @@ pub fn extract_single_module_exports_assignment(source: &str) -> Option<String> 
     )
     .ok()?;
     let ident_re = perry_perex::tooling::Regex::new(r#"^[A-Za-z_$][A-Za-z0-9_$]*$"#).ok()?;
+    let code = CodeText::of(source);
     let mut found: Option<String> = None;
     for cap in re.captures_iter(source) {
+        if !code.holds(cap.get(0)?.range()) {
+            continue;
+        }
         let rhs = cap.get(1)?.as_str().trim();
         if !ident_re.is_match(rhs) {
             return None;
@@ -54,11 +59,14 @@ pub fn module_exports_is_opaque(source: &str) -> bool {
     let Ok(binding) = perry_perex::tooling::Regex::new(r#"^[A-Za-z_$][A-Za-z0-9_$]*$"#) else {
         return false;
     };
+    let code = CodeText::of(source);
     re.captures_iter(source).any(|cap| {
-        cap.get(1).is_some_and(|value| {
-            let value = value.as_str().trim();
-            !value.starts_with('{') && !binding.is_match(value)
-        })
+        let written = cap.get(0).is_some_and(|m| code.holds(m.range()));
+        written
+            && cap.get(1).is_some_and(|value| {
+                let value = value.as_str().trim();
+                !value.starts_with('{') && !binding.is_match(value)
+            })
     })
 }
 
@@ -100,10 +108,14 @@ pub fn module_reexport_specs(source: &str) -> Vec<String> {
     )
     .unwrap();
     let bytes = source.as_bytes();
+    let code = CodeText::of(source);
     let mut specs: Vec<String> = Vec::new();
     for cap in re.captures_iter(source) {
         let Some(spec) = cap.get(1) else { continue };
         let whole = cap.get(0).unwrap();
+        if !code.holds(whole.range()) {
+            continue;
+        }
         // Probe the first non-whitespace byte after the match.
         let mut e = whole.end();
         while e < bytes.len() && (bytes[e] == b' ' || bytes[e] == b'\t') {
@@ -143,9 +155,12 @@ pub fn extract_named_exports_from_require(source: &str) -> Vec<(String, String)>
     )
     .unwrap();
 
+    let code = CodeText::of(source);
+    let in_code =
+        |cap: &perry_perex::tooling::Captures| cap.get(0).is_some_and(|m| code.holds(m.range()));
     let mut found: Vec<(String, String)> = Vec::new();
     let mut seen_names: Vec<String> = Vec::new();
-    for cap in require_re.captures_iter(source) {
+    for cap in require_re.captures_iter(source).filter(in_code) {
         if let (Some(name), Some(spec)) = (cap.get(1), cap.get(2)) {
             let name = name.as_str().to_string();
             if name == "__esModule" {
@@ -165,7 +180,7 @@ pub fn extract_named_exports_from_require(source: &str) -> Vec<(String, String)>
     // looser regex; if a name we matched has an RHS that doesn't start with
     // `require(`, drop the pair.
     let mut disqualified: Vec<String> = Vec::new();
-    for cap in other_re.captures_iter(source) {
+    for cap in other_re.captures_iter(source).filter(in_code) {
         if let (Some(name), Some(rhs)) = (cap.get(1), cap.get(2)) {
             let name = name.as_str();
             if seen_names.iter().any(|n| n == name) {
@@ -217,7 +232,10 @@ pub fn extract_object_literal_exports_from_require(source: &str) -> Vec<(String,
     let header_re =
         perry_perex::tooling::Regex::new(r#"(?m)^[^\S\n]*(?:module\.exports|exports)\s*=\s*\{"#)
             .unwrap();
-    let last_match = header_re.find_iter(source).last();
+    let code = CodeText::of(source);
+    let last_match = (header_re.find_iter(source))
+        .filter(|m| code.holds(m.range()))
+        .last();
     let m = match last_match {
         Some(m) => m,
         None => return Vec::new(),
@@ -295,6 +313,9 @@ pub fn extract_object_literal_exports_from_require(source: &str) -> Vec<(String,
     let mut alias_to_spec: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     for cap in alias_re.captures_iter(source) {
+        if !cap.get(0).is_some_and(|m| code.holds(m.range())) {
+            continue;
+        }
         if let (Some(name), Some(spec)) = (cap.get(1), cap.get(2)) {
             // First binding wins (matches JS hoisting / shadowing semantics).
             alias_to_spec
@@ -487,7 +508,10 @@ pub fn extract_initial_object_exports(source: &str) -> Vec<String> {
     let replace_re =
         perry_perex::tooling::Regex::new(r"(?:^|[^A-Za-z0-9_$.])module\.exports\s*=(?:[^=]|$)")
             .expect("module.exports replacement regex");
-    if !source.contains("module.exports") || !replace_re.is_match(source) {
+    let code = CodeText::of(source);
+    if !source.contains("module.exports")
+        || !(replace_re.find_iter(source)).any(|m| code.holds(m.range()))
+    {
         return stored;
     }
     let alias_re = perry_perex::tooling::Regex::new(
@@ -496,6 +520,7 @@ pub fn extract_initial_object_exports(source: &str) -> Vec<String> {
     .expect("exports alias write regex");
     let alias: Vec<String> = alias_re
         .captures_iter(source)
+        .filter(|c| c.get(0).is_some_and(|m| code.holds(m.range())))
         .filter_map(|c| {
             c.get(1)
                 .or_else(|| c.get(2))
@@ -571,6 +596,7 @@ fn value_is_bare_identifier(value: &str, name: &str) -> bool {
 /// an esbuild getter, the getter's body expression), or `None` when the shape
 /// does not show the stored value textually (a defineProperty descriptor).
 fn for_each_export_write(source: &str, out: &mut dyn FnMut(&str, Option<&str>)) {
+    let code = CodeText::of(source);
     // Shape 1: `exports.X = ...` / `module.exports.X = ...`
     // The boundary class excludes `.` so `e.exports.X = …` (a property write on
     // some OTHER object — e.g. a webpack/ncc inner module's own exports param,
@@ -593,7 +619,9 @@ fn for_each_export_write(source: &str, out: &mut dyn FnMut(&str, Option<&str>)) 
         .flatten()
     {
         if let (Some(write), Some(m)) = (cap.get(0), cap.get(1)) {
-            out(m.as_str(), Some(&source[write.end()..]));
+            if code.holds(write.range()) {
+                out(m.as_str(), Some(&source[write.end()..]));
+            }
         }
     }
 
@@ -616,7 +644,9 @@ fn for_each_export_write(source: &str, out: &mut dyn FnMut(&str, Option<&str>)) 
         .flatten()
     {
         if let (Some(write), Some(m)) = (cap.get(0), cap.get(1)) {
-            out(m.as_str(), Some(&source[write.end()..]));
+            if code.holds(write.range()) {
+                out(m.as_str(), Some(&source[write.end()..]));
+            }
         }
     }
 
@@ -629,23 +659,13 @@ fn for_each_export_write(source: &str, out: &mut dyn FnMut(&str, Option<&str>)) 
     )
     .unwrap();
     let has_descriptor = source.contains("defineProperty");
-    let stripped = if has_descriptor {
-        detect::strip_comments_and_strings(source)
-    } else {
-        String::new()
-    };
     for cap in has_descriptor
         .then(|| descriptor_re.captures_iter(source))
         .into_iter()
         .flatten()
     {
         let call = cap.get(1).unwrap();
-        // Ignore examples embedded in comments and strings.
-        if stripped
-            .as_bytes()
-            .get(call.start()..)
-            .is_some_and(|rest| rest.starts_with(b"Object"))
-        {
+        if code.holds(call.range()) {
             out(cap.get(2).unwrap().as_str(), None);
         }
     }
@@ -699,7 +719,7 @@ fn for_each_export_write(source: &str, out: &mut dyn FnMut(&str, Option<&str>)) 
             .take_while(|&b| b != b'\n')
             .all(|b| b == b' ' || b == b'\t');
         let accept = stmt_boundary || (line_start_ok && !expr_continuation);
-        if !accept {
+        if !accept || !code.holds(abs..abs + "module.exports".len()) {
             search_from = abs + 1;
             continue;
         }
@@ -775,6 +795,9 @@ fn for_each_export_write(source: &str, out: &mut dyn FnMut(&str, Option<&str>)) 
         let Some(open_rel) = source[export_call.start()..export_call.end()].rfind('{') else {
             continue;
         };
+        if !code.holds(export_call.range()) {
+            continue;
+        }
         let open = export_call.start() + open_rel;
         let mut depth: i32 = 1;
         let mut q = open + 1;

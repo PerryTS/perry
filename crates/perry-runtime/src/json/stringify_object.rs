@@ -4,14 +4,14 @@
 //! value dispatch that reaches it stays there.
 
 use super::stringify::{
-    arm_to_json_result_guard, array_get_to_json, check_stringify_nesting_depth, is_closure_value,
-    is_symbol_value, json_key_non_enumerable, object_get_to_json, object_key_str,
+    ToJson, arm_to_json_result_guard, array_get_to_json, check_stringify_nesting_depth,
+    is_closure_value, is_symbol_value, json_key_non_enumerable, object_get_to_json, object_key_str,
     stringify_value_depth, tracked_keys, write_escaped_string, write_number, write_short_string,
-    write_url_href_json, ToJson,
+    write_url_href_json,
 };
 use super::stringify_shape_template::{shape_template_for, try_emit_shape_element};
 use super::*;
-use crate::{js_string_from_bytes, JSValue, StringHeader};
+use crate::{JSValue, StringHeader, js_string_from_bytes};
 use std::fmt::Write as FmtWrite;
 
 /// SerializeJSONProperty step 2 (`toJSON`) for a heap-valued object member,
@@ -151,7 +151,7 @@ unsafe fn write_member_key(buf: &mut String, key_bits: u64, f: u32) {
     // An inline short key — most property names — is quoted straight from its
     // payload: plain ASCII needs neither UTF-8 validation nor an escape scan,
     // and anything else declines before writing and takes the general decode.
-    if key_bits & crate::value::TAG_MASK == crate::value::SHORT_STRING_TAG {
+    if crate::value::is_short_string_bits(key_bits) {
         let len = JSValue::from_bits(key_bits).short_string_to_buf(&mut key_sso);
         if write_short_string(buf, &key_sso[..len]) {
             buf.push(':');
@@ -561,7 +561,7 @@ unsafe fn stringify_object_walk(
     }
     let ptr = if to_json_possible && !to_json_resolved {
         *global_proof = false;
-        match object_get_to_json(obj_handle.get_raw_const_ptr::<u8>()) {
+        match obj_handle.with_const_ptr(|p| object_get_to_json(p)) {
             ToJson::Called(to_json_val) => {
                 if depth > MAX_FAST_DEPTH {
                     STRINGIFY_STACK.with(|s| s.borrow_mut().pop());
@@ -803,12 +803,16 @@ unsafe fn stringify_object_walk(
             buf.push_str("true");
         } else if field_bits == TAG_FALSE {
             buf.push_str("false");
-        } else if val_tag == STRING_TAG {
+        } else if crate::value::is_heap_string_bits(field_bits) {
             let str_ptr = (field_bits & POINTER_MASK) as *const StringHeader;
             if !write_heap_string(buf, str_ptr) {
                 buf.push_str("null");
             }
-        } else if val_tag == crate::value::SHORT_STRING_TAG {
+        } else if crate::value::is_short_tag_bits(field_bits) {
+            if crate::value::is_growing_string_bits(field_bits) {
+                write_growing_string(buf, field_bits);
+                continue;
+            }
             // v0.5.213 SSO — decode inline 5-byte string and emit.
             let jsval = JSValue::from_bits(field_bits);
             let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];

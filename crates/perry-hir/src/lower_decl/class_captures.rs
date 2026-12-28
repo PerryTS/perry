@@ -198,6 +198,16 @@ fn closure_free_exprs_of_stmt(stmt: &Stmt, f: &mut dyn FnMut(&Expr)) {
     }
 }
 
+/// The capture rebinds put ahead of `function`'s body, `own_len` statements
+/// long before them, run when a generator is called and not at its first
+/// `next()`: its parameters read them, and they belong to that call.
+fn run_captures_at_call(ctx: &mut LoweringContext, function: &Function, own_len: usize) {
+    let added = function.body.len().saturating_sub(own_len);
+    if function.is_generator && added > 0 {
+        *ctx.gen_param_prologue_len.entry(function.id).or_default() += added;
+    }
+}
+
 /// Drop the leading `prologue_len` capture rebinds of a member body that the
 /// rest of the body never names. Every member rebinds the class's whole
 /// capture union; in the class environment a rebind is a load plus a rooted
@@ -367,6 +377,7 @@ pub(super) fn default_constructor(
             default: None,
             decorators: Vec::new(),
             is_rest: true,
+            optional: false,
             arguments_object: None,
         }];
         let body = vec![Stmt::Expr(Expr::SuperCallSpread(vec![CallArg::Spread(
@@ -761,18 +772,29 @@ pub fn synthesize_class_captures(
                 append_self_new_args_stmt(stmt, name, &cap_args);
             }
         };
-    // In the class environment an unused rebind is pure per-call cost (see
-    // `prune_unused_capture_rebinds`); the instance path keeps its rebinds.
+    // An unused rebind is pure per-call cost (see
+    // `prune_unused_capture_rebinds`). The instance path keeps all of them or
+    // none: the last read ends what a borrowed call armed
+    // (`object/class_registry/borrowed_method.rs`).
     let prune = |body: &mut Vec<Stmt>| {
+        let rebinds = captures_vec.len();
         if env_mode {
-            prune_unused_capture_rebinds(body, captures_vec.len());
+            prune_unused_capture_rebinds(body, rebinds);
+        } else {
+            let mut used = body.clone();
+            prune_unused_capture_rebinds(&mut used, rebinds);
+            if used.len() + rebinds == body.len() {
+                *body = used;
+            }
         }
     };
 
     for m in methods.iter_mut() {
+        let own_len = m.body.len();
         let id_map = rewrite_method_body(ctx, &mut m.body);
         append_self_sites(&mut m.body, &id_map);
         prune(&mut m.body);
+        run_captures_at_call(ctx, m, own_len);
         if guarded {
             stamp_self_constructions(ctx, name, &mut m.body);
         }
@@ -803,9 +825,11 @@ pub fn synthesize_class_captures(
         .iter_mut()
         .filter(|member| !member.is_static)
     {
+        let own_len = member.function.body.len();
         let id_map = rewrite_method_body(ctx, &mut member.function.body);
         append_self_sites(&mut member.function.body, &id_map);
         prune(&mut member.function.body);
+        run_captures_at_call(ctx, &member.function, own_len);
         if guarded {
             stamp_self_constructions(ctx, name, &mut member.function.body);
         }
@@ -864,11 +888,13 @@ pub fn synthesize_class_captures(
                 }),
             });
         }
+        let own_len = sm.body.len();
         remap_static(&mut sm.body, &id_map);
         prologue.append(&mut sm.body);
         sm.body = prologue;
         append_self_sites(&mut sm.body, &id_map);
         prune(&mut sm.body);
+        run_captures_at_call(ctx, sm, own_len);
         if guarded {
             stamp_self_constructions(ctx, name, &mut sm.body);
         }
@@ -961,11 +987,13 @@ pub fn synthesize_class_captures(
                 }),
             });
         }
+        let own_len = member.function.body.len();
         remap_static(&mut member.function.body, &id_map);
         prologue.append(&mut member.function.body);
         member.function.body = prologue;
         append_self_sites(&mut member.function.body, &id_map);
         prune(&mut member.function.body);
+        run_captures_at_call(ctx, &member.function, own_len);
         if guarded {
             stamp_self_constructions(ctx, name, &mut member.function.body);
         }
@@ -1027,6 +1055,7 @@ pub fn synthesize_class_captures(
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         });
         // param = js_param_or_class_capture_value(param, class_id, slot)

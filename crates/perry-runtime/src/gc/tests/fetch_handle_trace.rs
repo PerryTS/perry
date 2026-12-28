@@ -218,7 +218,7 @@ fn a_pool_provider_with_nothing_parked_costs_no_observation() {
 /// log drains, or the id would be released while the heap holds it. The store
 /// that publishes the id elsewhere makes no offer of its own.
 fn pool_id_dropped_during_marking(sabotaged: bool) -> usize {
-    use super::super::barrier::satb::{satb_drain, SATB_LOG_SABOTAGED};
+    use super::super::barrier::satb::{SATB_LOG_SABOTAGED, satb_drain};
     let _guard = GcTestIsolationGuard::new();
     clear_marks();
     clear_mark_seeds();
@@ -302,4 +302,21 @@ fn provider_edges_obey_the_precise_jsvalue_contract() {
     }
     clear_marks();
     clear_mark_seeds();
+}
+
+/// A registry asks once and waits for the trace to begin, so a full that was
+/// already running when it asked must leave the request standing.
+#[test]
+fn a_request_during_a_full_outlives_it() {
+    let _guard = GcTestIsolationGuard::new();
+    let pending = || policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.get());
+    begin_full_trace();
+    perry_ffi_gc_request_handle_collection();
+    finish_full_trace();
+    finish_full_old_reclaim_baseline(0);
+    assert!(pending(), "the running full answers no request");
+    begin_full_trace();
+    finish_full_trace();
+    finish_full_old_reclaim_baseline(0);
+    assert!(!pending(), "the next one does");
 }

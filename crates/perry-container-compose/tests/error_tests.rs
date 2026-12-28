@@ -1,4 +1,4 @@
-use perry_container_compose::error::{compose_error_to_js, ComposeError};
+use perry_container_compose::error::{ComposeError, compose_error_to_js};
 
 // Feature: perry-container | Layer: unit | Req: 2.6 | Property: 11
 #[test]

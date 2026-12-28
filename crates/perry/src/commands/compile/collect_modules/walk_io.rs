@@ -10,11 +10,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use perry_hir::PatchedBuiltins;
 use perry_hir::lowering_notes::{self, LoweringNotes};
 use perry_hir::realm_reach::RealmReach;
-use perry_hir::PatchedBuiltins;
 use perry_hir::{ClassIds, ModuleKind};
-use perry_parser::reads;
+use perry_parser::reads::{self, Evidence};
 
 use super::super::export_demand;
 use super::super::foreign_native_census;
@@ -25,7 +25,7 @@ use super::assigned_imports::Assigned;
 use super::record;
 use super::reexport_prune::{self, scan::Scanner};
 use super::walk_config::WalkConfig;
-use super::walk_view::WalkView;
+use super::walk_view::{Adds, WalkView};
 use super::worker_url::WorkerUrlCandidate;
 use crate::commands::compile::{NativeAddonModule, NativeLibraryManifest};
 use crate::commands::typecheck::TsGoClient;
@@ -33,12 +33,31 @@ use crate::commands::typecheck::TsGoClient;
 type ResolveKey = (String, PathBuf);
 type Resolved = Option<(PathBuf, ModuleKind)>;
 
-/// The answers a part of a module's work gave to imports, and the files it
-/// noted on the way.
+/// How the imports a finding rests on resolved, and the files noted on the way.
+/// A finding belongs to no module: each that uses it asks these questions
+/// itself, in the scope it has ([`ModuleWalk::add_resolved`]).
 #[derive(Default)]
 pub(super) struct ResolvedImports {
-    cache: HashMap<ResolveKey, Resolved>,
+    /// By edge and importer.
+    own: BTreeMap<(ResolveKey, PathBuf), Resolved>,
     inputs: BTreeSet<PathBuf>,
+    /// Those of the findings this one was made from.
+    parts: Vec<Arc<ResolvedImports>>,
+    /// The questions of `own` and `parts` for a module that adds nothing to
+    /// the scope.
+    questions: Evidence,
+}
+
+impl ResolvedImports {
+    /// Visit this and all it was made from once.
+    fn each<'r>(&'r self, seen: &mut HashSet<*const Self>, visit: &mut impl FnMut(&'r Self)) {
+        if seen.insert(self) {
+            visit(self);
+            for part in &self.parts {
+                part.each(seen, visit);
+            }
+        }
+    }
 }
 
 /// The work of one module: all it can read of the program, and what it wrote.
@@ -59,6 +78,8 @@ pub(crate) struct ModuleWalk<'a> {
     pub(crate) repeatable: bool,
     /// What the part of the work resolves whose finding is kept.
     resolved_part: Option<ResolvedImports>,
+    /// The answers such parts got, which this module has not noted yet.
+    found_imports: HashMap<ResolveKey, Resolved>,
     reexport_scan: Scanner,
 }
 
@@ -118,58 +139,70 @@ impl<'a> ModuleWalk<'a> {
             return Some(generated);
         }
         let key = resolve::resolve_cache_key(source, importer);
-        if let Some(known) = self.out.resolve_cache.get(&key).cloned() {
-            if let Some(part) = &mut self.resolved_part {
-                part.cache.insert(key, known.clone());
-            }
-            return known;
-        }
-        let same_scope = !self.out.solid_client && self.out.compile_package_dirs.is_empty();
-        let known = match same_scope || self.out.solid_client {
-            true => None,
-            false => self.view.known_import(&key),
-        };
-        if let Some(known) = known {
-            return known.clone();
-        }
-        let resolved = if same_scope {
-            self.view.resolve(&key, importer)
-        } else {
-            self.view
-                .resolve_scope()
-                .with(&self.out.compile_package_dirs, self.out.solid_client)
-                .resolve(source, importer)
-        };
+        let noted = self.out.resolve_cache.get(&key);
+        let known = noted.or_else(|| self.found_imports.get(&key)).cloned();
+        let is_noted = noted.is_some();
+        let resolved = known.unwrap_or_else(|| self.view.look_up(&key, importer, self.out.adds()));
         if let Some(part) = &mut self.resolved_part {
-            part.cache.insert(key.clone(), resolved.clone());
+            // Whoever uses the finding rests on this answer, this module too:
+            // it is noted with the finding, also where it was known before.
+            if !is_noted {
+                self.found_imports.insert(key.clone(), resolved.clone());
+            }
+            let edge = (key, importer.to_owned());
+            part.own.insert(edge, resolved.clone());
+        } else if !is_noted {
+            let adds = self.out.adds();
+            self.view.note_import(&key, importer, adds, &resolved);
+            self.out.resolve_cache.insert(key, resolved.clone());
         }
-        self.out.resolve_cache.insert(key, resolved.clone());
         resolved
     }
 
-    /// Note what is resolved from here on up to [`Self::end_resolved`], also
-    /// where this module knew the answer.
+    /// What is resolved from here on up to [`Self::end_resolved`] is part of a
+    /// finding, not of this module's own work.
     pub(super) fn begin_resolved(&mut self) -> Option<ResolvedImports> {
         self.resolved_part.replace(ResolvedImports::default())
     }
 
     pub(super) fn end_resolved(&mut self, before: Option<ResolvedImports>) -> ResolvedImports {
-        std::mem::replace(&mut self.resolved_part, before).unwrap_or_default()
+        let part = std::mem::replace(&mut self.resolved_part, before);
+        let mut part = part.unwrap_or_default();
+        let ((), questions) = Evidence::of(true, || {
+            for ((key, importer), found) in &part.own {
+                let adds = Adds::nothing();
+                self.view.note_import(key, importer, adds, found);
+            }
+            part.parts.iter().for_each(|part| part.questions.note());
+        });
+        part.questions = questions;
+        part
     }
 
-    /// Resolve again what a part of an earlier module's work resolved.
-    pub(super) fn add_resolved(&mut self, resolved: &ResolvedImports) {
-        for (key, found) in &resolved.cache {
+    /// This module, or the finding it is making, uses a finding that rests on
+    /// `resolved`.
+    pub(super) fn add_resolved(&mut self, resolved: &Arc<ResolvedImports>) {
+        if let Some(part) = &mut self.resolved_part {
+            part.parts.push(Arc::clone(resolved));
+            return;
+        }
+        if self.out.adds().is_nothing() {
+            resolved.questions.note();
+        }
+        let mut found = BTreeMap::new();
+        resolved.each(&mut HashSet::new(), &mut |part| {
+            found.extend(&part.own);
+            let inputs = part.inputs.iter().cloned();
+            self.out.resolve_inputs.extend(inputs);
+        });
+        found.retain(|(key, _), _| !self.out.resolve_cache.contains_key(key));
+        for ((key, importer), found) in found {
+            let adds = self.out.adds();
+            if !adds.is_nothing() {
+                self.view.note_import(key, importer, adds, found);
+            }
             let known = self.out.resolve_cache.entry(key.clone());
             known.or_insert_with(|| found.clone());
-        }
-        let inputs = resolved.inputs.iter().cloned();
-        self.out.resolve_inputs.extend(inputs);
-        if let Some(part) = &mut self.resolved_part {
-            let cache = resolved.cache.iter();
-            part.cache
-                .extend(cache.map(|(k, v)| (k.clone(), v.clone())));
-            part.inputs.extend(resolved.inputs.iter().cloned());
         }
     }
 
@@ -212,6 +245,7 @@ impl<'a> ModuleWalk<'a> {
         if !self.view.solid_client() && !self.out.solid_client {
             self.out.solid_client = true;
             self.out.resolve_cache.clear();
+            self.found_imports.clear();
         }
     }
 
@@ -272,7 +306,14 @@ impl<'a> ModuleWalk<'a> {
         work: impl FnOnce(&mut ModuleWalk<'_>) -> R,
     ) -> R {
         // Read ahead and grown on demand, not program state.
-        let reexport_scan = std::mem::take(&mut ctx.reexport_pruner.scan);
+        let mut reexport_scan = std::mem::take(&mut ctx.reexport_pruner.scan);
+        if let Some(records) = ctx.walk_records.as_deref_mut() {
+            match records.is_apart() {
+                true if of.is_some() => reexport_scan = Scanner::default(),
+                true => {}
+                false => reexport_scan.lent = Some(std::mem::take(&mut records.texts)),
+            }
+        }
         let type_checker = ctx.type_checker.take();
         let mut unit = ModuleWalk {
             config: WalkConfig::of(ctx),
@@ -282,6 +323,7 @@ impl<'a> ModuleWalk<'a> {
             type_checker,
             repeatable: true,
             resolved_part: None,
+            found_imports: HashMap::new(),
             reexport_scan,
         };
         let given = class_ids.given();
@@ -298,9 +340,12 @@ impl<'a> ModuleWalk<'a> {
             out,
             type_checker,
             repeatable,
-            reexport_scan,
+            mut reexport_scan,
             ..
         } = unit;
+        if let Some((records, texts)) = ctx.walk_records.as_mut().zip(reexport_scan.lent.take()) {
+            records.texts = texts;
+        }
         ctx.type_checker = type_checker;
         ctx.reexport_pruner.scan = reexport_scan;
         match log {
@@ -325,8 +370,20 @@ impl<'a> ModuleWalk<'a> {
     }
 }
 
+/// The module a stage finished, on its way into the program.
+#[derive(Clone)]
+pub(crate) struct FinishedModule(pub(crate) PathBuf, pub(crate) perry_hir::Module);
+
+/// No two are known to be equal: a record holds the module beside the
+/// contribution, and compares it there.
+impl PartialEq for FinishedModule {
+    fn eq(&self, _: &Self) -> bool {
+        false
+    }
+}
+
 /// Everything collecting one module adds to the program state.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct Contribution {
     // Program requirements: a flag, once set, stays set.
     pub(crate) needs_ui: bool,
@@ -381,7 +438,7 @@ pub(crate) struct Contribution {
     pub(crate) native_files: NativeFiles,
     pub(crate) cjs_support_keys: Vec<String>,
     pub(crate) loop_copy_growth: Option<perry_transform::inline::GrowthStep>,
-    pub(crate) finished: Option<(PathBuf, perry_hir::Module)>,
+    pub(crate) finished: Option<FinishedModule>,
     pub(crate) assigned_exports: Option<(PathBuf, Assigned)>,
 
     // What lowering saw. `patched_builtins` is the whole set after this
@@ -400,6 +457,14 @@ pub(crate) struct Contribution {
 }
 
 impl Contribution {
+    /// What the module adds to the scope imports resolve in.
+    fn adds(&self) -> Adds<'_> {
+        Adds {
+            compile_package_dirs: &self.compile_package_dirs,
+            solid_client: self.solid_client,
+        }
+    }
+
     /// Can a later build take these writes from a record? Not those of build
     /// steps and native code, whose own files no question covers.
     pub(super) fn is_repeatable(&self) -> bool {
@@ -518,7 +583,9 @@ impl Contribution {
         if let Some(step) = loop_copy_growth {
             ctx.loop_copy_growth = ctx.loop_copy_growth.then(step);
         }
-        ctx.native_modules.extend(finished);
+        if let Some(FinishedModule(path, module)) = finished {
+            ctx.native_modules.insert(path, module);
+        }
         ctx.assigned_exports.extend(assigned_exports);
         lowering_notes.install();
         if let Some(patched) = patched_builtins {

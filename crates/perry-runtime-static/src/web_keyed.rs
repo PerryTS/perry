@@ -7,8 +7,8 @@ use perry_runtime::ui_text_registry::{
 use perry_runtime::web_dom::{insert_child, owners, remove_child};
 use perry_runtime::web_state;
 use perry_ui::reactive::{
-    foreach_keyed_handler, forget_host, has_host, nanboxed_child_handle, nanboxed_closure_ptr,
-    register_ops, register_state_ops, NativeOps, StateOps, TextfieldSync,
+    NativeOps, StateOps, TextfieldSync, foreach_keyed_handler, forget_host, has_host,
+    nanboxed_child_handle, nanboxed_closure_ptr, register_ops, register_state_ops,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 

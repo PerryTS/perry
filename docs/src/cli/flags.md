@@ -273,8 +273,11 @@ Use `--output-type` to change what's produced:
 | `dylib` | Shared library (`.dylib`/`.so`) for [plugins](../plugins/overview.md) |
 | `staticlib` | Static archive (`.a`/`.lib`) exposing `perry_module_init` for a native host |
 | `cdylib` | Shared C library (`lib<name>.dylib`/`lib<name>.so`) made of [native files](../language/native-files.md) only, without Perry's runtime |
+| `cstaticlib` | The same C library as a static archive (`lib<name>.a`) with the same header; a program that links it needs only the C library |
 
-A `cdylib` exports the functions that its entry file exports, under the names they have there, and nothing else; every file of the program must start with `"use native"`. It is for macOS and Linux.
+Any other value is an error that lists these five.
+
+A `cdylib` or `cstaticlib` exports the functions that its entry file exports, under the names they have there, and nothing else; every file of the program must start with `"use native"`. It is for macOS and Linux. Beside the library Perry writes `<name>.h`, a header for C and C++ with the classes these functions use as structs, the exported number and boolean constants as `#define` and a prototype for each function; an array parameter `a` is a pointer `a` and its length `a_length`. The header ends with checks that the C compiler lays every struct out as Perry does. [C Libraries](../language/c-libraries.md) has the types, the rules for memory and threads, and examples in C, Python, Go and Rust.
 
 A native `staticlib` build also writes a manifest beside the archive, named with the archive's extension replaced: `libfoo.a` gets `libfoo.linkdeps.json`. The host passes the C compiler driver its `archive`, every `link_archives[].path` and every `link_args` entry; the arguments include the target’s system libraries (on Linux, `-lm -lpthread -ldl`). Supply any additional archives and frameworks required by `perry.nativeLibrary` packages.
 
@@ -488,7 +491,8 @@ the generating asset module where applicable.
 | `--no-codegen` | Skip the `package.json` `perry.codegen` build-time steps (also `PERRY_SKIP_CODEGEN=1`). See [Project Configuration](../getting-started/project-config.md) |
 | `--keep-intermediates` | Keep `.o` and `.asm` intermediate files |
 | `--debug-symbols` | Retain symbols/DWARF (and emit a Windows PDB) instead of stripping the result, and emit a DWARF **line table** mapping machine code back to your `.ts` lines so debuggers can set breakpoints. See [Source-level debugging](debugging.md). |
-| `--native-debug` | Check the memory of files that start with `"use native"` while the program runs. It stops at an index outside of an array, a use after `free`, a second `free`, a `null` used as an object and a value that does not fit its declared type, naming the line in your file, and it lists what was never freed when it ends. For macOS and Linux; slower, and freed memory is never reused. |
+| `--native-debug` | Check the memory of files that start with `"use native"` while the program runs. It stops at an index outside of an array, a use after `free`, a second `free`, a `null` used as an object, a value that does not fit its declared type and a second `join` of a thread, naming the line in your file, and it lists what was never freed and every thread that was never joined when it ends. The checks work on every thread. For macOS and Linux; slower, and freed memory is never reused. |
+| `--native-sanitize <thread\|address>` | Build the code of files that start with `"use native"` with a sanitizer of LLVM, which reports while the program runs. `thread` (ThreadSanitizer) reports two threads that use the same memory with nothing that orders them. `address` (AddressSanitizer) reports memory that is used after `free`, freed twice or outside of what was allocated. Only native code is watched, and a report names the native function. For programs on macOS and Linux, not for libraries and not with `--target`; clang and its sanitizer libraries (compiler-rt) link the program, clang 23 is the one that is tested. Not together with `--native-debug`. See [Native files](../language/native-files.md#sanitizers). |
 | `--debug` | Debug build: compile as fast as possible, at the cost of a slower program. Generated code is not optimized (LLVM `-O0`); the program behaves as in a normal build. A native Linux (glibc) build links with lld when `ld.lld` 13 or newer is on `PATH`, without the startup layout order; `PERRY_LINK_LLD=off` keeps the system linker. Also `PERRY_DEBUG_BUILD=1` or `debug = true` in perry.toml `[build]`; an explicit `PERRY_LL_OPT_LEVEL` wins. On a very large program the whole-program analysis stops at a fixed budget and the program is compiled without it; a line says so, and later builds skip the attempt until modules, imports, exports or declarations change. `--facts`, `--facts-budget`, `PERRY_FACTS_MODE` and `PERRY_FACTS_MAX_WORK` override that budget. On Linux the compiler process does not use transparent huge pages in a debug build; `PERRY_HUGE_PAGES=on` keeps them, `PERRY_HUGE_PAGES=off` turns them off in any build, and an exported `MIMALLOC_ALLOW_THP` is followed. The program is not affected. `perry dev` builds this way. Not the same as `--debug-symbols`, which keeps symbols and changes no optimization. |
 | `--function-source <full\|header>` | How much `Function.prototype.toString` source to keep. `full` (default) stores interned original source (nested functions share one module blob). `header` stores `function name(params) { /* source elided */ }` instead — enough for name/parameter extraction, much smaller. Also `PERRY_FUNCTION_SOURCE`. |
 | `--no-cache` | Disable the per-module object cache for this build; also `PERRY_NO_CACHE=1`. |
@@ -638,6 +642,7 @@ counts the type errors an annotation adds to the file.
 | `--fast-math` | Permit floating-point reassociation; see [Fast-math](fast-math.md). |
 | `--facts production\|off\|dev` | Choose the normal analysis (default), skip analysis or stop at the first unknown value. See [Whole-program analysis](whole-program-analysis.md). |
 | `--facts-budget <UNITS\|unlimited>` | Set a work budget (default: unlimited). Zero also means unlimited. |
+| `--facts-memory <GB\|unlimited>` | The memory the compiler may hold during the whole-program analysis (default: half of the computer's or container's memory). Past it the program is built without the analysis. See [Whole-program analysis](whole-program-analysis.md#the-memory-limit). |
 | `--facts-stop-at <N>` | In dev mode, stop at unknown number N (default 1). |
 | `--facts-list-unknown` | In dev mode, list all unknown values and continue. |
 | `--fp-contract off\|on\|fast` | Control fused multiply-add contraction separately from reassociation. |
@@ -703,6 +708,7 @@ shrink less, proportionally.
 | `RUST_LOG` | Debug logging level (`debug`, `info`, `trace`) |
 | `PERRY_FACTS_MODE` | Same modes as `--facts`. The flag takes precedence. |
 | `PERRY_FACTS_MAX_WORK` | The whole-program analysis's work budget, same as `--facts-budget` (0 = unlimited; the flag wins) |
+| `PERRY_FACTS_MAX_MEMORY` | The memory limit of the whole-program analysis in gigabytes, same as `--facts-memory` (0 = unlimited; the flag wins) |
 | `PERRY_PROGRAM_FACTS=0` | No whole-program analysis, same as `--facts off` |
 | `PERRY_OPT_REPORT` | `1`/`text` or `json` — same as `--opt-report[=json]`, for driving the report from an environment where adding a flag is awkward |
 

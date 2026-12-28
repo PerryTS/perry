@@ -16,7 +16,7 @@
 //! fix (`root_fields_run_at_own_super`) exists to prevent, and for a private
 //! field it would throw at run time.
 
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Class, ClassField, Expr, Function, Module, ModuleInitKind, Stmt};
 

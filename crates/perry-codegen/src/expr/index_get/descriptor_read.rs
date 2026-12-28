@@ -34,15 +34,12 @@ use perry_hir::{Expr, Stmt};
 use super::FnCtx;
 use crate::collectors::{ReceiverArrayValidationKind, RegionEnder};
 use crate::nanbox::POINTER_MASK_I64;
-use crate::types::{DOUBLE, I1, I32, I64, I8};
+use crate::types::{DOUBLE, I1, I8, I32, I64};
 
 /// `PERRY_RECEIVER_COLD_ARM_REFRESH=0` restores the loops' admission
 /// without b2.
 fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_RECEIVER_COLD_ARM_REFRESH").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_RECEIVER_COLD_ARM_REFRESH")
 }
 
 /// Negative controls (`PERRY_RECEIVER_COLD_ARM_SABOTAGE`): drop one step of

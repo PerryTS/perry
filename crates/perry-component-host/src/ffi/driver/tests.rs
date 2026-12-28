@@ -304,10 +304,12 @@ fn ffi_driver_overlaps_calls_refreshes_origins_and_allows_queue_only_reentry() {
             let observed = state.seen.iter().find(|(v, _, _)| *v == value).unwrap();
             assert_eq!(observed.1.to_string(), *expected);
             assert_eq!(observed.2, 10);
-            assert!(initial["retained"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(expected)));
+            assert!(
+                initial["retained"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(expected))
+            );
         }
         for (value, expected, marker) in [(3, &third, 20), (2, &second, 30), (1, &first, 40)] {
             resolve(&mut state, value, true);
@@ -346,10 +348,12 @@ fn ffi_driver_keeps_post_return_context_and_reports_background_import_failure() 
         let failed = poll(&mut state, 40);
         assert_eq!(failed["retired"], true);
         assert_eq!(failed["failedOrigins"], json!([id]));
-        assert!(failed["error"]
-            .as_str()
-            .unwrap()
-            .contains("expected rejected import"));
+        assert!(
+            failed["error"]
+                .as_str()
+                .unwrap()
+                .contains("expected rejected import")
+        );
         assert_eq!(failed["retained"], json!([]));
         assert!(submit(state.host, call(7)).is_err());
         finish(&mut state);
@@ -552,10 +556,12 @@ fn ffi_driver_routes_retirement_to_cleanup_frame_without_replacing_primary_error
         let id=submit(state.host,json!({"op":"call","interface":"","function":"consume-imported","args":[owned("primary")]})).unwrap();
         let failed = poll(&mut state, 70);
         assert_eq!(failed["retired"], true);
-        assert!(failed["completed"][0]["error"]
-            .as_str()
-            .unwrap()
-            .contains("primary synchronous import error"));
+        assert!(
+            failed["completed"][0]["error"]
+                .as_str()
+                .unwrap()
+                .contains("primary synchronous import error")
+        );
         assert_eq!(failed["failedOrigins"], json!([id, "0"]));
         let drops: Vec<_> = state
             .resources
@@ -563,9 +569,11 @@ fn ffi_driver_routes_retirement_to_cleanup_frame_without_replacing_primary_error
             .filter(|(event, _, _)| event["kind"] == "drop")
             .collect();
         assert!(!drops.is_empty());
-        assert!(drops
-            .iter()
-            .all(|(_, origin, marker)| *origin == 0 && *marker == 1070));
+        assert!(
+            drops
+                .iter()
+                .all(|(_, origin, marker)| *origin == 0 && *marker == 1070)
+        );
         assert_eq!(
             poll(&mut state, 80)["failedOrigins"],
             json!([]),
@@ -589,11 +597,13 @@ fn ffi_driver_preflight_quota_null_output_and_mode_guards_preserve_queued_work()
             "null output must not consume replies or run guest code"
         );
         assert!(submit(state.host, json!({"op":"create","index":99999})).is_err());
-        assert!(submit(
-            state.host,
-            json!({"op":"call","interface":"","function":"run","args":[],"unknown":1})
-        )
-        .is_err());
+        assert!(
+            submit(
+                state.host,
+                json!({"op":"call","interface":"","function":"run","args":[],"unknown":1})
+            )
+            .is_err()
+        );
         let mut out = Buffer::default();
         let status = perry_component_host_call(
             state.host,
@@ -606,10 +616,12 @@ fn ffi_driver_preflight_quota_null_output_and_mode_guards_preserve_queued_work()
             0,
             &mut out,
         );
-        assert!(reply(status, out)
-            .unwrap_err()
-            .to_string()
-            .contains("legacy"));
+        assert!(
+            reply(status, out)
+                .unwrap_err()
+                .to_string()
+                .contains("legacy")
+        );
         assert_eq!(poll(&mut state, 10)["retired"], false);
         resolve(&mut state, 4, true);
         assert_eq!(poll(&mut state, 20)["completed"][0]["id"], id);
@@ -620,10 +632,12 @@ fn ffi_driver_preflight_quota_null_output_and_mode_guards_preserve_queued_work()
             )
             .unwrap();
         }
-        assert!(submit(state.host, call(5))
-            .unwrap_err()
-            .to_string()
-            .contains("too many pending"));
+        assert!(
+            submit(state.host, call(5))
+                .unwrap_err()
+                .to_string()
+                .contains("too many pending")
+        );
         let done = poll(&mut state, 30);
         assert_eq!(done["completed"].as_array().unwrap().len(), 64);
         assert_eq!(done["retired"], false);
@@ -674,11 +688,13 @@ fn ffi_driver_explicit_disposal_reports_released_error_and_native_drop_calls_no_
                     .collect();
                 assert_eq!(drops.len(), 1);
                 assert_eq!(drops[0].2, 500);
-                assert!(submit(
-                    state.host,
-                    json!({"op":"call","interface":"","function":"keep","args":[]})
-                )
-                .is_err());
+                assert!(
+                    submit(
+                        state.host,
+                        json!({"op":"call","interface":"","function":"keep","args":[]})
+                    )
+                    .is_err()
+                );
                 finish(&mut state);
             } else {
                 perry_component_host_drop(state.host);

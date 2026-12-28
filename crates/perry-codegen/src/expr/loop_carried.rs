@@ -15,8 +15,8 @@ use perry_hir::walker::{stmt_any_expr, stmt_for_each_child};
 use perry_hir::{BinaryOp, CompareOp, Expr, LogicalOp, Stmt, UpdateOp};
 use std::collections::{HashMap, HashSet};
 
-use super::range_facts::{int_range_expr, IntRange};
 use super::FnCtx;
+use super::range_facts::{IntRange, int_range_expr};
 
 /// One write of a local.
 enum Write<'a> {
@@ -284,12 +284,16 @@ fn positive_literal(expr: &Expr) -> bool {
 
 /// The first thing `condition` tests is that `id` is at least 0.
 fn bounds_below(condition: &Expr, id: u32) -> bool {
+    let mut condition = condition;
+    while let Expr::Logical {
+        op: LogicalOp::And,
+        left,
+        ..
+    } = condition
+    {
+        condition = left;
+    }
     match condition {
-        Expr::Logical {
-            op: LogicalOp::And,
-            left,
-            ..
-        } => bounds_below(left, id),
         Expr::Compare {
             op, left, right, ..
         } => {

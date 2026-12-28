@@ -1,12 +1,11 @@
 //! Menus, toolbars, windows, sheets and alerts over DOM primitives.
 use super::dom::element;
 use super::events::{self, On};
-use super::{copy, Host, Web};
+use super::{Host, Web, copy};
+use super::{Widget, register_widget};
 use crate::ui_text_registry::decode_jsvalue_string;
 use crate::web_state::{self, Control};
 use crate::{array, gc, value};
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
 use self::sink::*;
@@ -197,7 +196,16 @@ pub extern "C" fn perry_ui_widget_set_context_menu(widget: i64, menu: i64) {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_toolbar_create() -> i64 {
-    element("div", BAR)
+    let node = element("div", BAR);
+    register_widget(
+        node,
+        Widget::Toolbar {
+            parent: None,
+            items: Default::default(),
+        },
+        0,
+    );
+    node
 }
 
 /// A toolbar has one item for each identifier: a later one with the same is ignored.
@@ -208,7 +216,11 @@ pub extern "C" fn perry_ui_toolbar_add_item(
     label: i64,
     callback: f64,
 ) {
-    if !TOOLBAR_ITEMS.with(|items| items.borrow_mut().insert((toolbar, copy(identifier)))) {
+    let id = copy(identifier);
+    if !web_state::with_widgets(|w| match w.nodes.get_mut(&toolbar) {
+        Some(Widget::Toolbar { items, .. }) => items.insert(id),
+        _ => false,
+    }) {
         return;
     }
     let item = button(&copy(label), FLAT);
@@ -216,27 +228,30 @@ pub extern "C" fn perry_ui_toolbar_add_item(
     Web::append(toolbar, item);
 }
 
-crate::perry_thread_local! {
-    // Each window's content element.
-    static WINDOWS: RefCell<BTreeMap<i64, i64>> = RefCell::default();
-    /// The toolbar of each window. The app is window 0.
-    static TOOLBARS: RefCell<BTreeMap<i64, i64>> = RefCell::default();
-    /// The identifiers that each toolbar has.
-    static TOOLBAR_ITEMS: RefCell<BTreeSet<(i64, Vec<u8>)>> = RefCell::default();
-}
-
 fn window_body(window: i64) -> Option<i64> {
-    WINDOWS.with(|windows| windows.borrow().get(&window).copied())
+    web_state::with_widgets(|w| match w.nodes.get(&window)? {
+        Widget::Window { body, .. } => Some(*body),
+        _ => None,
+    })
 }
 
 /// Into the window, or above the app's root when it is not one, in place of the toolbar there.
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_toolbar_attach(toolbar: i64, window: i64) {
-    let of_window = window_body(window).is_some();
-    let earlier = TOOLBARS.with(|toolbars| {
-        let mut toolbars = toolbars.borrow_mut();
-        toolbars.retain(|_, other| *other != toolbar);
-        toolbars.insert(if of_window { window } else { 0 }, toolbar)
+    let (of_window, earlier) = web_state::with_widgets(|w| {
+        let (owner, slot) = match w.nodes.get_mut(&window) {
+            Some(Widget::Window { toolbar, .. }) => (window, toolbar),
+            _ => (0, &mut w.app_toolbar),
+        };
+        let old = std::mem::replace(slot, toolbar);
+        // A toolbar can move to another window before its old window replaces it.
+        let detach = old != toolbar
+            && matches!(w.nodes.get(&old),
+            Some(Widget::Toolbar { parent: Some(parent), .. }) if *parent == owner);
+        if let Some(Widget::Toolbar { parent, .. }) = w.nodes.get_mut(&toolbar) {
+            *parent = Some(owner);
+        }
+        (owner != 0, detach.then_some(old))
     });
     if let Some(earlier) = earlier {
         // An element outside the page.
@@ -297,7 +312,7 @@ pub extern "C" fn perry_ui_window_create(title: i64, width: f64, height: f64) ->
     Web::append(window, bar);
     Web::append(window, body);
     mount(window, false);
-    WINDOWS.with(|windows| windows.borrow_mut().insert(window, body));
+    register_widget(window, Widget::Window { body, toolbar: 0 }, 0);
     window
 }
 

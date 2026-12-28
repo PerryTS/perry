@@ -3,11 +3,12 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
+use super::nanbox_inline::GROWING_STRING_BIT;
 use crate::nanbox::POINTER_MASK_I64;
 use crate::type_analysis::{is_array_expr, is_string_expr, string_value_is_runtime_guaranteed};
 use crate::types::{DOUBLE, I1, I32, I64};
 
-use super::{lower_expr, static_string_lowering_enabled, FnCtx};
+use super::{FnCtx, lower_expr, static_string_lowering_enabled};
 
 /// Lower string `.length` as an inline UTF-16 count or a heap-header load.
 ///
@@ -23,10 +24,17 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<Option<Str
         return Ok(None);
     }
 
+    lower_string_first(ctx, object).map(Some)
+}
+
+/// `object.length` with the String representations inline and every other
+/// receiver in `js_value_length_property_f64`, whatever the static type.
+pub(crate) fn lower_string_first(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<String> {
     let proven_string = string_value_is_runtime_guaranteed(ctx, object);
     let recv_box = lower_expr(ctx, object)?;
     let bits = ctx.block().bitcast_double_to_i64(&recv_box);
     let tag = ctx.block().lshr(I64, &bits, "48");
+    // Emitted inline for speed; `value/string_word.rs` is the runtime's copy.
     let is_sso = ctx
         .block()
         .icmp_eq(I64, &tag, crate::nanbox::SHORT_STRING_TAG_TOP16_I64);
@@ -44,7 +52,9 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<Option<Str
     ctx.block().cond_br(&is_sso, &sso_label, &non_sso_label);
 
     ctx.current_block = sso_idx;
-    let sso_len = lower_sso_length(ctx, &bits);
+    // The loop guard refuses a window that holds a growing string.
+    let in_window = super::string_window::proves_index_string(ctx, object);
+    let sso_len = lower_sso_length(ctx, &bits, (!in_window).then_some(recv_box.as_str()));
     let sso_pred = ctx.block().label.clone();
     ctx.block().br(&merge_label);
 
@@ -73,14 +83,14 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<Option<Str
         ctx.block().br(&merge_label);
 
         ctx.current_block = merge_idx;
-        return Ok(Some(ctx.block().phi(
+        return Ok(ctx.block().phi(
             DOUBLE,
             &[
                 (&sso_len, &sso_pred),
                 (&heap_len, &heap_pred),
                 (&slow_len, &slow_pred),
             ],
-        )));
+        ));
     }
 
     ctx.current_block = heap_idx;
@@ -91,10 +101,9 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<Option<Str
     ctx.block().br(&merge_label);
 
     ctx.current_block = merge_idx;
-    Ok(Some(ctx.block().phi(
-        DOUBLE,
-        &[(&sso_len, &sso_pred), (&heap_len, &heap_pred)],
-    )))
+    Ok(ctx
+        .block()
+        .phi(DOUBLE, &[(&sso_len, &sso_pred), (&heap_len, &heap_pred)]))
 }
 
 /// Read an already tag-checked SSO receiver's UTF-16 length without calls or
@@ -102,12 +111,18 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, object: &Expr) -> Result<Option<Str
 /// runtime's bounded WTF-8 counter over the five inline payload bytes. Tracking
 /// the next sequence boundary also preserves its malformed-byte convention.
 /// Call-free lowering is required by the element-shape loop clone (#10191).
-pub(crate) fn lower_sso_length(ctx: &mut FnCtx<'_>, bits: &str) -> String {
+///
+/// With `value`, a growing string (which has the same tag) is answered by the
+/// runtime; without it the caller proved an inline string. The ASCII test
+/// carries bit 47, so an inline ASCII string pays nothing for it.
+pub(crate) fn lower_sso_length(ctx: &mut FnCtx<'_>, bits: &str, value: Option<&str>) -> String {
     let shifted = ctx.block().lshr(I64, bits, "40");
     let byte_len = ctx.block().and(I64, &shifted, "255");
     let ascii_len = ctx.block().uitofp(I64, &byte_len, DOUBLE);
     // High bit of each of the five payload bytes; excludes the length/tag.
-    let high_bits = ctx.block().and(I64, bits, &0x80_80_80_80_80u64.to_string());
+    let growing = GROWING_STRING_BIT * u64::from(value.is_some());
+    let not_ascii = 0x80_80_80_80_80 | growing;
+    let high_bits = ctx.block().and(I64, bits, &not_ascii.to_string());
     let ascii = ctx.block().icmp_eq(I64, &high_bits, "0");
     let ascii_end = ctx.block().label.clone();
     let unicode_idx = ctx.new_block("sso.utf16");
@@ -117,6 +132,24 @@ pub(crate) fn lower_sso_length(ctx: &mut FnCtx<'_>, bits: &str) -> String {
     ctx.block().cond_br(&ascii, &done_label, &unicode_label);
 
     ctx.current_block = unicode_idx;
+    let growing_len = value.map(|value| {
+        let bit = ctx.block().and(I64, bits, &GROWING_STRING_BIT.to_string());
+        let is_growing = ctx.block().icmp_ne(I64, &bit, "0");
+        let growing_idx = ctx.new_cold_block("sso.growing");
+        let count_idx = ctx.new_block("sso.utf16.count");
+        let growing_label = ctx.block_label(growing_idx);
+        let count_label = ctx.block_label(count_idx);
+        ctx.block()
+            .cond_br(&is_growing, &growing_label, &count_label);
+        ctx.current_block = growing_idx;
+        let len = ctx
+            .block()
+            .call(DOUBLE, "js_value_length_property_f64", &[(DOUBLE, value)]);
+        let end = ctx.block().label.clone();
+        ctx.block().br(&done_label);
+        ctx.current_block = count_idx;
+        (len, end)
+    });
     let mut next = "0".to_string();
     let mut count = "0".to_string();
     for i in 0..5 {
@@ -154,8 +187,12 @@ pub(crate) fn lower_sso_length(ctx: &mut FnCtx<'_>, bits: &str) -> String {
     let unicode_end = ctx.block().label.clone();
     ctx.block().br(&done_label);
     ctx.current_block = done_idx;
-    ctx.block().phi(
-        DOUBLE,
-        &[(&ascii_len, &ascii_end), (&unicode_len, &unicode_end)],
-    )
+    let mut incoming = vec![
+        (ascii_len.as_str(), ascii_end.as_str()),
+        (&unicode_len, &unicode_end),
+    ];
+    if let Some((len, end)) = &growing_len {
+        incoming.push((len, end));
+    }
+    ctx.block().phi(DOUBLE, &incoming)
 }

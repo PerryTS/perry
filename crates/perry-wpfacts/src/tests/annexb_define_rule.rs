@@ -170,19 +170,156 @@ fn a_define_of_a_stored_key_leaves_the_layout() {
 /// is all a key of `o` may gain; the object itself keeps no layout.
 #[test]
 fn a_define_under_an_unknown_key_writes_the_values_it_names() {
-    for define in [
-        "o.__defineGetter__(k, () => new Y());",
-        "Object.defineProperty(o, k, { get: () => new Y() });",
+    let define = "Object.defineProperty(o, k, { get: () => new Y() });";
+    let [(read, _), (call, recv)] = verdicts(&format!(
+        r#"declare const k: string;
+        const o: any = {{ witness: new X() }};
+        {define}
+        console.log(o.witness.hi());"#
+    ));
+    assert!(matches!(read, Verdict::No(_)), "{read:?}");
+    assert!(!matches!(call, Verdict::No(_)), "{call:?}");
+    assert!(recv.iter().any(|r| r.contains('Y')), "{recv:?}");
+}
+
+/// The one site with key `key`.
+fn site(pf: &crate::ProgramFacts, key: &str) -> (Verdict, Vec<String>) {
+    let s: Vec<_> = pf.sites.iter().filter(|s| s.key == key).collect();
+    assert_eq!(s.len(), 1, "{key}: {s:?}");
+    (s[0].verdict.clone(), s[0].receivers.clone())
+}
+
+/// Rule R-ANNEXB-ANY: under a key of unknown value the receiver has one
+/// accessor of unknown code under any key: every read of it answers
+/// unknown, what is stored on it is that code's, and so is what an access
+/// of it throws.
+#[test]
+fn an_annexb_define_under_an_unknown_key_is_an_unknown_accessor() {
+    let mut known = Vec::new();
+    for (define, body) in [
+        (
+            "o.__defineGetter__(k, () => new Y());",
+            "console.log(o.witness.hi());",
+        ),
+        (
+            "o.__defineGetter__(k, () => new Y());",
+            "console.log(o.other.hi());",
+        ),
+        (
+            "o.__defineGetter__(k, () => new Y());",
+            "for (const n in o) console.log(o[n].hi());",
+        ),
+        ("o[m](k, () => new Y());", "console.log(o.witness.hi());"),
+        (
+            "o.__defineGetter__(k, () => { throw new Y(); });",
+            "try { o.witness; } catch (e: any) { console.log(e.hi()); }",
+        ),
+        (
+            "o.__defineSetter__(k, (v: any) => { throw new Y(); });",
+            "try { o.witness = 1; } catch (e: any) { console.log(e.hi()); }",
+        ),
+        (
+            "o.__defineGetter__(k, () => new Y());",
+            "console.log(o.__lookupGetter__('witness')().hi());",
+        ),
+        (
+            "o.__defineGetter__(k, () => new Y());",
+            "console.log((Object.getOwnPropertyDescriptor(o, 'witness') as any).get().hi());",
+        ),
+        (
+            "o.__defineSetter__(k, (v: any) => { v.f = new Y(); });",
+            "const x: any = { f: new X() }; o.witness = x; console.log(x.f.hi());",
+        ),
+        (
+            "o.__defineGetter__(k, function (this: any) { this.p.f = new Y(); });",
+            "const x: any = { f: new X() }; o.p = x; o.witness; console.log(x.f.hi());",
+        ),
+        (
+            "const c = Object.create(o); o.__defineGetter__(k, () => new Y());",
+            "console.log(c.other.hi());",
+        ),
     ] {
-        let [(read, _), (call, recv)] = verdicts(&format!(
-            r#"declare const k: string;
-            const o: any = {{ witness: new X() }};
+        let pf = facts(&format!(
+            r#"{CLASSES}
+            const k: string = JSON.parse('"witness"');
+            const m: string = JSON.parse('"__defineGetter__"');
+            const o: any = {{ witness: new X(), p: null }};
             {define}
-            console.log(o.witness.hi());"#
+            {body}"#
         ));
-        assert!(matches!(read, Verdict::No(_)), "{define}: {read:?}");
-        assert!(!matches!(call, Verdict::No(_)), "{define}: {call:?}");
+        let (call, recv) = site(&pf, "hi");
+        if !matches!(call, Verdict::No(_)) {
+            known.push(format!("{define} {body}: {call:?} {recv:?}"));
+        }
+    }
+    assert!(known.is_empty(), "{known:#?}");
+}
+
+/// The functions of the second argument run with any `this` and arguments.
+#[test]
+fn an_annexb_define_under_an_unknown_key_lets_its_function_go() {
+    for name in ["__defineGetter__", "__defineSetter__"] {
+        for define in [
+            format!("o.{name}(k, f);"),
+            // The definer is not read from the receiver.
+            format!("(Object.prototype as any).{name}.call(o, k, f);"),
+        ] {
+            let pf = facts(&format!(
+                r#"{CLASSES}
+            const k: string = JSON.parse('"z"');
+            const f: any = function (this: any, v: any) {{ v.arg; return this.self; }};
+            f({{ arg: 1 }});
+            const o: any = {{ a: 1 }};
+            {define}
+            console.log(o.a);"#
+            ));
+            for key in ["arg", "self"] {
+                let (v, _) = site(&pf, key);
+                assert!(matches!(v, Verdict::No(_)), "{define} {key}: {v:?}");
+            }
+        }
+    }
+}
+
+/// B.2.2.2 step 2: what is no function is not defined (a TypeError) and
+/// goes nowhere.
+#[test]
+fn an_annexb_define_hands_out_functions_only() {
+    let pf = facts(&format!(
+        r#"{CLASSES}
+        const k: string = JSON.parse('"z"');
+        const z: any = {{ w: new X() }};
+        const o: any = {{ a: 1 }};
+        try {{ o.__defineGetter__(k, z); }} catch (e) {{}}
+        console.log(z.w.hi(), o.a);"#
+    ));
+    let (v, _) = site(&pf, "hi");
+    assert!(!matches!(v, Verdict::No(_)), "{v:?}");
+}
+
+/// A key the solve knows is that key: each constant takes the function by
+/// name, the other fields keep their values.
+#[test]
+fn an_annexb_define_under_known_keys_stays_exact() {
+    for define in [
+        "o.__defineGetter__('witness', () => new Y());",
+        "const k = 'witness'; o.__defineGetter__(k, () => new Y());",
+        "for (const k of ['witness', 'q']) o.__defineGetter__(k, () => new Y());",
+        "const d = (k: string) => o.__defineGetter__(k, () => new Y()); d('witness'); d('q');",
+    ] {
+        let pf = facts(&format!(
+            r#"{CLASSES}
+            class Z {{ ho() {{ return "Z"; }} }}
+            const o: any = {{ witness: new X(), kept: new Z() }};
+            {define}
+            console.log(o.witness.hi(), o.kept.ho());"#
+        ));
+        let (v, recv) = site(&pf, "hi");
+        assert!(!matches!(v, Verdict::No(_)), "{define}: {v:?}");
         assert!(recv.iter().any(|r| r.contains('Y')), "{define}: {recv:?}");
+        let (v, recv) = site(&pf, "ho");
+        assert!(!matches!(v, Verdict::No(_)), "{define}: {v:?}");
+        assert!(!recv.iter().any(|r| r.contains('Y')), "{define}: {recv:?}");
     }
 }
 
@@ -199,4 +336,22 @@ fn a_computed_define_then_unknown_code_writes_every_field() {
         console.log(o.witness.hi());"#,
     );
     assert!(matches!(call, Verdict::No(_)), "{call:?}");
+}
+
+/// The same on a receiver whose keys the define does not split (a
+/// function): the function stays named.
+#[test]
+fn an_annexb_define_under_known_keys_of_a_function_names_its_result() {
+    let pf = facts(&format!(
+        r#"{CLASSES}
+        const f: any = function () {{ return 1; }};
+        for (const k of ['witness', 'q']) f.__defineGetter__(k, () => new Y());
+        console.log(f.witness.hi());"#
+    ));
+    let (v, recv) = site(&pf, "hi");
+    assert!(recv.iter().any(|r| r.contains('Y')), "{v:?} {recv:?}");
+    assert!(
+        !matches!(&v, Verdict::No(why) if why.contains("TOP")),
+        "{v:?}"
+    );
 }

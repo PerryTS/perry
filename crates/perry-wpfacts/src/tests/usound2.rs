@@ -39,7 +39,9 @@ fn usound2_keep_direct_tick_and_plain_spread() {
     assert!(!reaches_g(
         "const xs: number[] = [Number(process.argv[2]), 2]; Math.max(...xs);"
     ));
-    assert!(!reaches_g("const xs: number[] = [Number(process.argv[2]), 2]; process.nextTick(...([(): number => 0] as [any]));"));
+    assert!(!reaches_g(
+        "const xs: number[] = [Number(process.argv[2]), 2]; process.nextTick(...([(): number => 0] as [any]));"
+    ));
 }
 
 /// KEEP: a promise that never reaches unknown code hands its value to no
@@ -55,7 +57,9 @@ fn usound2_keep_local_promise() {
 /// (no ToNumber); a Number key of an object does run `valueOf`.
 #[test]
 fn usound2_keep_typed_array_number_store() {
-    assert!(!reaches_g("const te = new Float32Array(16); const x = Number(process.argv[2]); for (let i = 0; i < 16; i++) { te[i] = x * i; }"));
+    assert!(!reaches_g(
+        "const te = new Float32Array(16); const x = Number(process.argv[2]); for (let i = 0; i < 16; i++) { te[i] = x * i; }"
+    ));
     assert!(!reaches_g(
         "const ta: any = new Float32Array(4); ta.foo = o;"
     ));

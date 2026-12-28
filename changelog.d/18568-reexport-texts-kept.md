@@ -1,0 +1,1 @@
+- `perry dev` rebuilds are cheaper: what the re-export scan read of an unchanged file is kept between builds instead of being read and parsed again after every edit.

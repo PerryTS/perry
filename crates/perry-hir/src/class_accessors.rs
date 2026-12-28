@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use perry_parser::reads::{self, digest_of_text, Digest, Question};
+use perry_parser::reads::{self, Digest, Question, digest_of_text};
 
 /// Declared instance field types per class name, of every class a first module
 /// walk lowered. The second walk's modules all read the one map: a module's

@@ -8,29 +8,26 @@
 //! is called by `drain_pending` once the tables are no longer borrowed.
 
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use perry_runtime::turnloop_net as tl;
 use turnloop_http::client::{self as tlc, Acquire, PoolKey};
 use turnloop_http::http1;
 
-use super::content_decoding::{apply_default_accept_encoding, ContentDecoder};
+use super::content_decoding::{ContentDecoder, apply_default_accept_encoding};
 use super::{
-    deliver, flush_emissions, Conn, Delivery, Engine, Outcome, Req, ResponseOut, BODY_LIMIT,
-    CONNECTED, DECODED, ENGINE, REDIRECTS, REUSED, SUBSYSTEM, TUNNELS,
+    BODY_LIMIT, CONNECTED, Conn, DECODED, Delivery, ENGINE, Engine, Outcome, REDIRECTS, REUSED,
+    Req, ResponseOut, SUBSYSTEM, TUNNELS, deliver, flush_emissions,
 };
 
 /// A transport failure in the shape `fetch` reports it: Node's `cause.code`,
 /// the message, and the `syscall` when one is known.
 #[derive(Clone, Debug)]
 pub(crate) struct ClientError {
-    /// Node's `cause.code`. `&'static str` because that is what
-    /// `register_error_code_pub` takes, and every producer on this path —
-    /// `turnloop::Error`, `turnloop_net::NodeError`, `turnloop_tls::
-    /// node_error_code` — already has one.
-    pub(crate) code: &'static str,
+    /// Native transports use static names. A page may report arbitrary strings.
+    pub(crate) code: std::borrow::Cow<'static, str>,
     pub(crate) message: String,
-    pub(crate) syscall: Option<&'static str>,
+    pub(crate) syscall: Option<std::borrow::Cow<'static, str>>,
     /// Set for an `AbortSignal` cancellation, which rejects with the
     /// signal's reason rather than a `TypeError` with a cause.
     pub(crate) aborted: bool,
@@ -40,9 +37,12 @@ pub(crate) struct ClientError {
 }
 
 impl ClientError {
-    pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(super) fn new(
+        code: impl Into<std::borrow::Cow<'static, str>>,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
-            code,
+            code: code.into(),
             message: message.into(),
             syscall: None,
             aborted: false,
@@ -52,7 +52,7 @@ impl ClientError {
 
     pub(super) fn aborted(abort_reason: usize) -> Self {
         Self {
-            code: "ABORT_ERR",
+            code: "ABORT_ERR".into(),
             message: "This operation was aborted".into(),
             syscall: None,
             aborted: true,
@@ -194,7 +194,20 @@ fn start_locked(engine: &mut Engine, id: u64) {
             cancel_idle_timer(engine, conn_id);
             let _ = tl::set_ref(conn_id, true);
             attach(engine, conn_id, id);
-            send_head(engine, conn_id);
+            // Poll an idle connection before sending if the peer may have closed it.
+            let now = tl::check_phases();
+            let mut ready = engine.conns.get(&conn_id).map_or(0, |c| c.released) + POLLED;
+            if now >= ready && tl::has_unread(conn_id) {
+                ready = now + POLLED;
+            }
+            // Preview 2 can advance check phases without polling the host and
+            // cannot peek at the socket. Hold the request until the pump reads it.
+            if !cfg!(all(target_os = "wasi", target_env = "p2")) && now >= ready {
+                send_head(engine, conn_id);
+            } else if let Some(conn) = engine.conns.get_mut(&conn_id) {
+                conn.held = true;
+                tl::wake_at_phase(conn_id, SUBSYSTEM, ready);
+            }
         }
         Acquire::Connect(pool_id) => {
             trace!("acquire connect pool_id={pool_id:?} origin={}", key.origin);
@@ -249,8 +262,9 @@ fn start_locked(engine: &mut Engine, id: u64) {
                     input: Vec::new(),
                     request: Some(id),
                     idle_timer: None,
+                    released: 0,
+                    held: false,
                     closing: false,
-                    used: false,
                     proxy,
                     tunnel: tunnelled.then(|| {
                         Box::new(super::Tunnel {
@@ -285,6 +299,38 @@ fn start_locked(engine: &mut Engine, id: u64) {
                 .push_back(id);
         }
     }
+}
+
+/// Check phases from the end of a response until a whole poll has run: the one
+/// of the iteration that read it, and the next iteration's.
+const POLLED: u64 = 2;
+
+/// The loop polled since the last response on `conn_id`: send what waits.
+fn on_polled(engine: &mut Engine, conn_id: i64) {
+    let conn = engine.conns.get_mut(&conn_id);
+    if conn.is_some_and(|c| !c.closing && std::mem::take(&mut c.held)) {
+        send_head(engine, conn_id);
+    }
+}
+
+/// Close a connection that broke while its request was still held, and start
+/// the request on another one. `false` if no request was held.
+fn restart_held(engine: &mut Engine, conn_id: i64) -> bool {
+    let Some(conn) = engine.conns.get_mut(&conn_id) else {
+        return false;
+    };
+    if !std::mem::take(&mut conn.held) {
+        return false;
+    }
+    let Some(req_id) = conn.request.take() else {
+        return false;
+    };
+    if let Some(req) = engine.requests.get_mut(&req_id) {
+        req.conn = None;
+    }
+    close_conn(engine, conn_id);
+    start_locked(engine, req_id);
+    true
 }
 
 fn attach(engine: &mut Engine, conn_id: i64, req_id: u64) {
@@ -514,6 +560,7 @@ pub(super) fn on_completion(
     ENGINE.with(|e| {
         let mut engine = e.borrow_mut();
         match kind {
+            tl::NET_TIMER if engine.conns.contains_key(&id) => on_polled(&mut engine, id),
             tl::NET_TIMER => on_idle_timeout(&mut engine, id),
             tl::NET_CONNECT => on_connect(&mut engine, id),
             tl::NET_DATA => on_data(&mut engine, id, bytes),
@@ -856,6 +903,10 @@ enum Produced {
 /// Returns how many leading bytes of `input` the codec consumed.
 fn feed(engine: &mut Engine, conn_id: i64, input: &[u8]) -> usize {
     let mut pos = 0;
+    // The codec refuses to run before the request it answers is written.
+    if input.is_empty() && engine.conns.get(&conn_id).is_some_and(|c| c.held) {
+        return pos;
+    }
     loop {
         let request = engine.conns.get(&conn_id).and_then(|c| c.request);
         if let Some(id) = request {
@@ -930,7 +981,11 @@ fn feed(engine: &mut Engine, conn_id: i64, input: &[u8]) -> usize {
                     };
                     Ok((consumed, produced))
                 }
-                Err(e) => Err(ClientError::new(e.code, e.message)),
+                Err(e) => {
+                    let (code, reason) =
+                        perry_ffi::refused_response(e.code, e.message, &input[pos..]);
+                    Err(ClientError::new(code, reason))
+                }
             }
         })();
         let (consumed, produced) = match step {
@@ -955,6 +1010,11 @@ fn feed(engine: &mut Engine, conn_id: i64, input: &[u8]) -> usize {
         // timeout closing the socket: every fetch took five seconds and no
         // connection was ever reusable.
         match produced {
+            Produced::Head(head) if head.status == 101 => {
+                let error = ClientError::new("UND_ERR_SOCKET", "bad upgrade");
+                fail_conn(engine, conn_id, error);
+                return pos;
+            }
             Produced::Head(head) => {
                 if let Err(error) = on_head(engine, conn_id, *head) {
                     fail_conn(engine, conn_id, error);
@@ -1172,7 +1232,7 @@ fn header_pairs(head: &http1::Head) -> Vec<(String, String)> {
         .map(|h| {
             (
                 h.name.clone(),
-                String::from_utf8_lossy(&h.value).to_string(),
+                h.value.iter().copied().map(char::from).collect(),
             )
         })
         .collect()
@@ -1193,7 +1253,6 @@ fn finish_response(engine: &mut Engine, conn_id: i64, complete: bool) {
         let Some(conn) = conns.get_mut(&conn_id) else {
             return;
         };
-        conn.used = true;
         let Some(req_id) = conn.request.take() else {
             return;
         };
@@ -1226,7 +1285,7 @@ fn finish_response(engine: &mut Engine, conn_id: i64, complete: bool) {
             Err(e) => Some(Err(ClientError::new(e.code, e.message))),
         }
     });
-    release(engine, conn_id, reusable);
+    release(engine, conn_id, idle_time(&head).filter(|_| reusable));
     match follow {
         Some(Ok(())) => {
             REDIRECTS.fetch_add(1, Ordering::Relaxed);
@@ -1238,7 +1297,6 @@ fn finish_response(engine: &mut Engine, conn_id: i64, complete: bool) {
                         .unwrap_or(false);
                 }
                 req.conn = None;
-                req.retried = false;
                 // Re-resolve the route for the NEW url. `HTTP_PROXY` and
                 // `HTTPS_PROXY` are different variables and `NO_PROXY` is
                 // per-host, so a redirect that changes scheme or host can change
@@ -1292,23 +1350,43 @@ fn reason(status: u16) -> String {
 
 // ── Connection lifecycle ───────────────────────────────────────────────────
 
-/// Hand a finished connection back to the pool, or close it. Then start
-/// whatever was queued behind it.
-fn release(engine: &mut Engine, conn_id: i64, reusable: bool) {
+/// How long the connection of `head` may wait for its next request, or `None`
+/// for one that the server is about to close. A request that meets the
+/// server's close fails, so undici gives a connection back early.
+pub(super) fn idle_time(head: &http1::Head) -> Option<Duration> {
+    let hint = head.get("keep-alive").and_then(|value| {
+        let value = std::str::from_utf8(value).ok()?;
+        let seconds = value.split_once("timeout=")?.1;
+        let digits = seconds.find(|c: char| !c.is_ascii_digit());
+        seconds[..digits.unwrap_or(seconds.len())].parse().ok()
+    });
+    let Some(seconds) = hint else {
+        return Some(super::POOL_IDLE);
+    };
+    let left = Duration::from_secs(seconds).saturating_sub(super::KEEP_ALIVE_MARGIN);
+    (!left.is_zero()).then(|| left.min(super::POOL_IDLE_MAX))
+}
+
+/// Hand a finished connection back to the pool for `idle`, or close it. Then
+/// start whatever was queued behind it.
+fn release(engine: &mut Engine, conn_id: i64, idle: Option<Duration>) {
     let Some(conn) = engine.conns.get(&conn_id) else {
         return;
     };
     let pool_id = conn.pool_id;
     let origin = conn.key.origin.clone();
     let now = Instant::now();
-    trace!("release conn={conn_id} reusable={reusable}");
-    let _ = engine.pool().release(pool_id, reusable, now);
-    if reusable {
+    trace!("release conn={conn_id} idle={idle:?}");
+    let _ = engine.pool().release(pool_id, idle.is_some(), now);
+    if let Some(idle) = idle {
         // An idle pooled socket must not keep the process alive on its own, and
         // it must not stay open forever: unreference it and arm the pool's own
         // idle deadline as a turnloop timer (P5's `NET_TIMER`).
         let _ = tl::set_ref(conn_id, false);
-        arm_idle_timer(engine, conn_id);
+        if let Some(conn) = engine.conns.get_mut(&conn_id) {
+            conn.released = tl::check_phases();
+        }
+        arm_idle_timer(engine, conn_id, idle);
     } else {
         close_conn(engine, conn_id);
     }
@@ -1349,9 +1427,9 @@ fn admit_waiter(engine: &mut Engine, origin: &str) {
     }
 }
 
-fn arm_idle_timer(engine: &mut Engine, conn_id: i64) {
+fn arm_idle_timer(engine: &mut Engine, conn_id: i64, idle: Duration) {
     let timer_id = engine.alloc_id();
-    if tl::timer_arm(timer_id, SUBSYSTEM, super::POOL_IDLE.as_millis() as u64).is_ok() {
+    if tl::timer_arm(timer_id, SUBSYSTEM, idle.as_millis() as u64).is_ok() {
         if let Some(conn) = engine.conns.get_mut(&conn_id) {
             conn.idle_timer = Some(timer_id);
         }
@@ -1443,7 +1521,6 @@ fn on_closed(engine: &mut Engine, conn_id: i64) {
         fail_request(
             engine,
             req_id,
-            conn.used,
             ClientError::new("ECONNRESET", "socket hang up"),
         );
     }
@@ -1451,6 +1528,9 @@ fn on_closed(engine: &mut Engine, conn_id: i64) {
 
 fn on_eof(engine: &mut Engine, conn_id: i64) {
     trace!("eof conn={conn_id}");
+    if restart_held(engine, conn_id) {
+        return;
+    }
     let Engine {
         conns, requests, ..
     } = &mut *engine;
@@ -1478,7 +1558,6 @@ fn on_eof(engine: &mut Engine, conn_id: i64) {
         let _ = feed(engine, conn_id, &[]);
         return;
     }
-    let reused = conn.used;
     // Detached for the same reason as in `fail_conn`.
     let req_id = conn.request.take();
     close_conn(engine, conn_id);
@@ -1486,8 +1565,7 @@ fn on_eof(engine: &mut Engine, conn_id: i64) {
         fail_request(
             engine,
             req_id,
-            reused,
-            ClientError::new("ECONNRESET", "socket hang up"),
+            ClientError::new("UND_ERR_SOCKET", "other side closed"),
         );
     }
 }
@@ -1501,25 +1579,25 @@ fn on_error(engine: &mut Engine, conn_id: i64, code: Option<&str>, syscall: Opti
 }
 
 fn fail_conn(engine: &mut Engine, conn_id: i64, error: ClientError) {
+    if restart_held(engine, conn_id) {
+        return;
+    }
     // Detach the request BEFORE closing. `close_conn` can run its terminal path
     // synchronously (when the handle is already gone — a connect that never
     // produced one, which is exactly the `getaddrinfo ENOTFOUND` case), and
     // that path reports a generic socket hang-up. Delivering it first would
     // win the exactly-once guard and throw away the real error.
-    let (req_id, reused) = match engine.conns.get_mut(&conn_id) {
-        Some(conn) => (conn.request.take(), conn.used),
-        None => (None, false),
-    };
+    let conn = engine.conns.get_mut(&conn_id);
+    let req_id = conn.and_then(|conn| conn.request.take());
     close_conn(engine, conn_id);
     if let Some(req_id) = req_id {
-        fail_request(engine, req_id, reused, error);
+        fail_request(engine, req_id, error);
     }
 }
 
-/// Fail a request, retrying once on a fresh connection when the failure landed
-/// on a *reused* socket before any response byte — the idle-connection race
-/// every pooling client has to absorb.
-fn fail_request(engine: &mut Engine, req_id: u64, reused: bool, mut error: ClientError) {
+/// Fail a request. It is not sent again, on a reused connection either: the
+/// server may have acted on it, and undici leaves that choice to the program.
+fn fail_request(engine: &mut Engine, req_id: u64, mut error: ClientError) {
     // Node's `getaddrinfo ENOTFOUND <host>` names the host it could not
     // resolve, and callers match on that text. The socket layer reports the
     // code and the syscall; the host is the request's, so it is appended here
@@ -1534,21 +1612,6 @@ fn fail_request(engine: &mut Engine, req_id: u64, reused: bool, mut error: Clien
                 error.message = format!("{} {host}", error.message);
             }
         }
-    }
-    let retry = engine.requests.get(&req_id).is_some_and(|req| {
-        reused && !req.retried && req.head.is_none() && req.request.replayable && !req.delivered
-    });
-    if retry {
-        if let Some(req) = engine.requests.get_mut(&req_id) {
-            req.retried = true;
-            req.conn = None;
-            req.head = None;
-            req.body.clear();
-            req.decoded.clear();
-            req.decoder = None;
-        }
-        start_locked(engine, req_id);
-        return;
     }
     deliver(engine, req_id, Outcome::Err(error));
 }
@@ -1585,13 +1648,13 @@ pub(super) fn abort(req_id: u64, abort_reason: usize) {
 
 fn from_node_error(code: &'static str, syscall: &'static str) -> ClientError {
     ClientError {
-        code,
+        code: code.into(),
         message: if syscall.is_empty() {
             code.to_string()
         } else {
             format!("{syscall} {code}")
         },
-        syscall: (!syscall.is_empty()).then_some(syscall),
+        syscall: (!syscall.is_empty()).then_some(syscall.into()),
         aborted: false,
         abort_reason: 0,
     }

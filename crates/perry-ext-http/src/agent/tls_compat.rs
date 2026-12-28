@@ -23,8 +23,6 @@ pub(crate) fn set_max_cached_sessions(handle: Handle, limit: f64) {
 
 #[derive(Clone)]
 pub(crate) struct TlsSessionEntry {
-    /// The id `TLSSocket` reports; the session's own bytes stay in rustls.
-    id: u64,
     /// The server's port, kept apart so that nothing parses the key.
     port: u16,
     authorized: bool,
@@ -39,19 +37,10 @@ pub(crate) fn resumption(handle: Handle, key: &str, port: u16) -> rustls::client
     })
 }
 
-pub(crate) fn tls_session_for_request(handle: Handle, key: &str, port: u16) -> (u64, bool) {
-    let (entry, known) = session_entry(handle, key, port);
-    if let Some(entry) = entry {
-        return (entry.id, known);
-    }
-    (next_session_id(handle), false)
-}
-
-fn next_session_id(handle: Handle) -> u64 {
-    get_handle_mut::<AgentHandle>(handle).map_or(1, |agent| {
-        agent.next_tls_session = agent.next_tls_session.wrapping_add(1).max(1);
-        agent.next_tls_session
-    })
+/// Whether the agent already has a store for `key`; it has one from now on,
+/// if it caches at all.
+pub(crate) fn tls_session_for_request(handle: Handle, key: &str, port: u16) -> bool {
+    session_entry(handle, key, port).1
 }
 
 /// The entry of `key`, born here within `maxCachedSessions`, and whether it
@@ -74,7 +63,6 @@ fn session_entry(handle: Handle, key: &str, port: u16) -> (Option<TlsSessionEntr
         agent.tls_sessions.remove(&oldest);
     }
     let entry = TlsSessionEntry {
-        id: next_session_id(handle),
         port,
         authorized: false,
         resumption: rustls::client::Resumption::in_memory_sessions(8),

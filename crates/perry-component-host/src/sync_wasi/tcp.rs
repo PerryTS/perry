@@ -1,4 +1,5 @@
 use super::{
+    State,
     bindings::wasi::sockets::{
         network::{ErrorCode, IpAddressFamily, IpSocketAddress},
         tcp, tcp_create_socket,
@@ -8,7 +9,6 @@ use super::{
     sockets::*,
     streams::{Input, Output, Pollable},
     tcp_io::{Connection, Read, Write},
-    State,
 };
 use perry_abi::component_io as abi;
 use std::{
@@ -595,9 +595,11 @@ mod tests {
         );
         assert!(!T::keep_alive_enabled(&mut s, borrow(&socket)).unwrap());
         let readable = I::subscribe(&mut s, borrow(&input)).unwrap();
-        assert!(I::blocking_read(&mut s, borrow(&input), 0)
-            .unwrap()
-            .is_empty());
+        assert!(
+            I::blocking_read(&mut s, borrow(&input), 0)
+                .unwrap()
+                .is_empty()
+        );
         peer.write_all(b"abc").unwrap();
         wait(&mut s, &readable);
         assert_eq!(I::read(&mut s, borrow(&input), 2).unwrap(), b"ab");

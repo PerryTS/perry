@@ -1,0 +1,1 @@
+fix: iterating a `Map` or a `Set` uses an own `[Symbol.iterator]` that `Object.defineProperty` put on it, as a value or as a getter. `Array.from` of a collection whose `[Symbol.iterator]` is `undefined` or `null` copies its indexed elements instead of throwing.

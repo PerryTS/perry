@@ -6,8 +6,8 @@
 //! - Other fixable patterns
 
 use perry_diagnostics::{FileId, Span};
-use perry_parser::swc_ecma_ast::*;
 use perry_parser::Spanned;
+use perry_parser::swc_ecma_ast::*;
 use std::collections::HashMap;
 
 /// A fixable issue with its suggested replacement

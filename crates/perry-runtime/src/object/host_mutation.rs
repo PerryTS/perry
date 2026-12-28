@@ -1,6 +1,6 @@
 //! Rooted native [[HasProperty]], [[Set]] and [[Delete]] dispatch.
 //! This module requires explicit installation by the renderer binding layer.
-use super::host_objects::{perry_host_object_is_v1, HostObjectResult};
+use super::host_objects::{HostObjectResult, perry_host_object_is_v1};
 use crate::gc::RuntimeHandleScope;
 use crate::value::{TAG_FALSE, TAG_TRUE};
 
@@ -170,12 +170,4 @@ pub(crate) fn assign(
         super::throw_object_type_error(b"Native object rejected a property assignment");
     }
     Some(value.get_nanbox_f64())
-}
-
-pub(crate) fn delete_operator(target: f64, key: f64, strict: bool) -> Option<f64> {
-    let accepted = delete(target, key)?;
-    if strict && accepted.to_bits() == TAG_FALSE {
-        super::throw_object_type_error(b"Native object rejected a property deletion");
-    }
-    Some(accepted)
 }

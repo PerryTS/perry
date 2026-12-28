@@ -8,12 +8,9 @@ use perry_ffi::{get_handle, get_handle_mut};
 
 use perry_ext_net::listen_args::ListenTarget;
 
-use super::{Http2SecureServer, Http2SettingsState};
+use crate::server::turnloop_h2::conn::ResetBudget;
 
-/// Node's `maxSessionMemory`, in MB. The receive window is not reopened past
-/// this much buffered, undispatched body — see `turnloop_h2::stream`'s
-/// flow-control policy.
-const DEFAULT_MAX_SESSION_MEMORY_MB: usize = 10;
+use super::{Http2SecureServer, Http2SettingsState};
 
 /// Where an HTTP/2 server listens.
 #[derive(Clone)]
@@ -109,7 +106,6 @@ pub(super) fn try_listen_on_turnloop(server_handle: i64, target: &H2Target) -> H
         tls,
         allow_http1,
         settings,
-        DEFAULT_MAX_SESSION_MEMORY_MB * 1024 * 1024,
         reuse_port,
         no_delay,
     ) {
@@ -162,19 +158,20 @@ pub(super) fn listen_posted(server_handle: i64, target: &H2Target, closes: Optio
     }
 }
 
-/// `options.settings` and `options.allowHTTP1` on `createServer` /
-/// `createSecureServer`, read once at construction because the options object
-/// is not kept until `listen()`.
+/// `options.settings`, `options.allowHTTP1` and the two `streamReset` limits on
+/// `createServer` / `createSecureServer`, read once at construction because the
+/// options object is not kept until `listen()`.
 ///
 /// `settings` merges over the RFC 9113 defaults the same way
 /// `session.settings()` merges.
-pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool) {
+pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool, ResetBudget) {
     let mut settings = Http2SettingsState::default();
     // Node's own server default for MAX_CONCURRENT_STREAMS is 100; the
     // unlimited `u32::MAX` in `Http2SettingsState::default` is the *protocol*
     // default, which is not what a server advertises.
     settings.max_concurrent_streams = 100;
     let mut allow_http1 = false;
+    let mut resets = ResetBudget::default();
     let value = perry_ffi::JsValue::from_bits(opts.to_bits());
     if value.is_pointer() {
         if let Some(json) = perry_ffi::json_stringify(value) {
@@ -186,10 +183,16 @@ pub(super) fn server_options(opts: f64) -> (Http2SettingsState, bool) {
                     .get("allowHTTP1")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
+                // As in Node, one without the other has no effect.
+                let limit = |name| Some(parsed.get(name)?.as_f64()?.max(1.0) as u64);
+                if let Some((burst, rate)) = limit("streamResetBurst").zip(limit("streamResetRate"))
+                {
+                    resets = ResetBudget::new(burst, rate);
+                }
             }
         }
     }
-    (settings, allow_http1)
+    (settings, allow_http1, resets)
 }
 
 #[cfg(test)]

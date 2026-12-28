@@ -23,7 +23,7 @@ use perry_hir::walker::walk_expr_children;
 use perry_hir::{Expr, Function, Module, Stmt};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::MethodCandidate;
+use super::MethodImport;
 
 /// The resolved path identifies the module for linking and whole-program
 /// facts. A package specifier also selects the native-library manifest for
@@ -70,10 +70,7 @@ pub(crate) struct DestinationNames {
 }
 
 impl DestinationNames {
-    pub(crate) fn new(
-        module: &Module,
-        candidates: &HashMap<(String, String), MethodCandidate>,
-    ) -> Self {
+    pub(crate) fn new(module: &Module, required: &BTreeSet<MethodImport>) -> Self {
         let mut names = Self {
             bound: HashMap::new(),
             own: HashSet::new(),
@@ -95,10 +92,8 @@ impl DestinationNames {
                 }
             }
         }
-        for candidate in candidates.values() {
-            for (name, origin) in &candidate.required_extern_imports {
-                names.bind(name, origin, name);
-            }
+        for (_, name, origin) in required {
+            names.bind(name, origin, name);
         }
         names
     }

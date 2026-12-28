@@ -7,18 +7,18 @@
 //! binary, and replaces the load with `process.dlopen` against the sidecar's
 //! portable logical id.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use swc_common::{Globals, Mark, SyntaxContext, GLOBALS};
+use swc_common::{GLOBALS, Globals, Mark, SyntaxContext};
 use swc_ecma_ast as ast;
 use swc_ecma_ast::Pass;
 use swc_ecma_transforms_base::resolver;
 use swc_ecma_visit::{Visit, VisitWith};
 
+use super::ModuleWalk;
 use super::native_addon::{collect_node_addon_request, is_other_target_package_addon};
 use super::static_require_transform::resolve_static_require;
-use super::ModuleWalk;
 
 fn strip_transparent_expr(mut expression: &ast::Expr) -> &ast::Expr {
     loop {

@@ -115,17 +115,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_typed_array_view", I64, &[I32, DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function("js_typed_array_length", I32, &[I64]);
     module.declare_function("js_typed_array_get", DOUBLE, &[I64, I32]);
-    // Cold fallback for the inline checked-i32 typed-array element read
-    // (returns ToInt32 of the element, or 0 for OOB / view / wrong-kind).
-    module.declare_function("js_typed_array_read_int32", I32, &[I64, I32]);
-    // Cold fallback for the inline checked-f64 typed-array element read (numeric
-    // context): numeric element in-bounds, TAG_UNDEFINED double for OOB / view /
-    // wrong-kind — bit-exact with js_typed_array_get.
-    module.declare_function("js_typed_array_read_f64", DOUBLE, &[I64, I32]);
     module.declare_function("js_typed_array_get_number_key", DOUBLE, &[I64, DOUBLE]);
-    // #9342: priming slow arm of the inline Uint8Array byte read
-    // (expr/u8_buffer_read.rs); delegates to js_uint8array_index_get_value.
-    module.declare_function("js_u8_buffer_read_f64", DOUBLE, &[I64, I32]);
     module.declare_function("js_ta_read_receiver_is_kind", I32, &[DOUBLE, I32]);
     // #2063: string / dynamic-key `ta[key]` [[Get]] dispatcher (canonical
     // numeric index → element, else ordinary named-property [[Get]]).
@@ -180,33 +170,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_object_has_own", DOUBLE, &[DOUBLE, DOUBLE]);
     // #11915: `Object.prototype.<m>.call(x, …)` under the builtin-prototype
     // proof (`perry-runtime/src/object/builtin_proto.rs`).
-    module.declare_function("js_borrowed_object_to_string", DOUBLE, &[DOUBLE]);
     module.declare_function("js_borrowed_object_has_own", DOUBLE, &[DOUBLE, DOUBLE]);
-    module.declare_function(
-        "js_borrowed_object_property_is_enumerable",
-        DOUBLE,
-        &[DOUBLE, DOUBLE],
-    );
-    module.declare_function(
-        "js_borrowed_object_define_getter",
-        DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE],
-    );
-    module.declare_function(
-        "js_borrowed_object_define_setter",
-        DOUBLE,
-        &[DOUBLE, DOUBLE, DOUBLE],
-    );
-    module.declare_function(
-        "js_borrowed_object_lookup_getter",
-        DOUBLE,
-        &[DOUBLE, DOUBLE],
-    );
-    module.declare_function(
-        "js_borrowed_object_lookup_setter",
-        DOUBLE,
-        &[DOUBLE, DOUBLE],
-    );
     module.declare_function("js_builtin_proto_contract_check", VOID, &[I64]);
     module.declare_function(
         "js_builtin_namespace_contract_check",
@@ -555,7 +519,6 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_object_is_extensible", DOUBLE, &[DOUBLE]);
     // Error subclasses (Agent B's runtime work).
     module.declare_function("js_aggregateerror_new", I64, &[I64, I64]);
-    module.declare_function("js_error_new_with_cause", I64, &[I64, DOUBLE]);
     // #2838/#2836: full AggregateError ctor — errors as raw value, options.
     module.declare_function("js_aggregateerror_new_full", I64, &[DOUBLE, DOUBLE, DOUBLE]);
     // #2836: Error/subclass ctor honoring a runtime `{ cause }` options value.
@@ -650,7 +613,6 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_crypto_private_decrypt", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_private_encrypt", I64, &[DOUBLE, DOUBLE]);
     module.declare_function("js_crypto_public_decrypt", I64, &[DOUBLE, DOUBLE]);
-    module.declare_function("js_crypto_create_public_key", I64, &[I64]);
     module.declare_function("js_crypto_create_private_key_value", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_create_public_key_value", DOUBLE, &[DOUBLE]);
     module.declare_function("js_crypto_generate_key_pair_sync_rsa", I64, &[DOUBLE]);
@@ -907,7 +869,6 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // js_get_exception() returns the thrown NaN-boxed value.
     // js_clear_exception() resets the exception state.
     // js_has_exception() returns i32 (1 if exception is active, 0 otherwise).
-    // js_enter_finally() / js_leave_finally() bracket finally blocks.
     // One shape on every native target, windows-msvc included: funclet EH (SEH/catchpad)
     // cannot coexist with rewrite-statepoints-for-gc (#7354, see
     // `stmt/try_stmt.rs::emit_eh_dispatch`). WASI keeps setjmp transport:
@@ -932,8 +893,6 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // (`stmt/try_stmt.rs`; on WASI it also pops the setjmp handler).
     module.declare_function("js_catch_enter", DOUBLE, &[]);
     module.declare_function("js_has_exception", I32, &[]);
-    module.declare_function("js_enter_finally", VOID, &[]);
-    module.declare_function("js_leave_finally", VOID, &[]);
     module.declare_function("js_await_any_promise", DOUBLE, &[DOUBLE]);
     module.declare_function("js_promise_new", I64, &[]);
     module.declare_function("js_promise_new_with_executor", I64, &[I64]);
@@ -995,7 +954,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_clear_interval_value", VOID, &[DOUBLE]);
     module.declare_function("js_clear_immediate_value", VOID, &[DOUBLE]);
     module.declare_function("js_buffer_from_array", I64, &[I64]);
-    module.declare_function("js_buffer_from_arraybuffer_slice", I64, &[I64, I32, I32]);
+    module.declare_function("js_buffer_from_args", I64, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function("js_buffer_length", I32, &[I64]);
     module.declare_function("js_buffer_get", I32, &[I64, I32]);
     module.declare_function("js_buffer_index_get_value", DOUBLE, &[I64, I32]);
@@ -1158,6 +1117,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_array_unshift_variadic", I64, &[I64, PTR, I32]);
     module.declare_function("js_array_push_variadic", I64, &[I64, PTR, I32]);
     module.declare_function("js_array_push_list", I64, &[I64, I64]);
+    module.declare_function("js_array_push_spread", I64, &[I64, DOUBLE]);
     module.declare_function("js_array_entries", I64, &[I64]);
     module.declare_function("js_array_keys", I64, &[I64]);
     module.declare_function("js_array_values", I64, &[I64]);
@@ -1296,8 +1256,6 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // Blob instance methods (issue #234) — handle is f64 (registry id).
     // arrayBuffer/bytes/text return a Promise pointer (i64); slice returns a
     // new blob handle as f64.
-    module.declare_function("js_blob_size", DOUBLE, &[DOUBLE]);
-    module.declare_function("js_blob_type", I64, &[DOUBLE]);
     module.declare_function("js_blob_array_buffer", I64, &[DOUBLE]);
     module.declare_function("js_blob_bytes", I64, &[DOUBLE]);
     module.declare_function("js_blob_text", I64, &[DOUBLE]);
@@ -1312,8 +1270,6 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_blob_options_endings", DOUBLE, &[DOUBLE]);
     module.declare_function("js_blob_options_type", DOUBLE, &[DOUBLE]);
     module.declare_function("js_blob_prepare", DOUBLE, &[DOUBLE, DOUBLE]);
-    module.declare_function("js_file_name", I64, &[DOUBLE]);
-    module.declare_function("js_file_last_modified", DOUBLE, &[DOUBLE]);
     module.declare_function("js_url_create_object_url", I64, &[DOUBLE]);
     module.declare_function("js_url_revoke_object_url", VOID, &[DOUBLE]);
     module.declare_function("js_buffer_resolve_object_url", DOUBLE, &[DOUBLE]);
@@ -1456,7 +1412,6 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     );
     module.declare_function("js_transform_stream_readable", DOUBLE, &[DOUBLE]);
     module.declare_function("js_transform_stream_writable", DOUBLE, &[DOUBLE]);
-    module.declare_function("js_text_encoding_stream_new", DOUBLE, &[]);
     module.declare_function("js_text_encoder_stream_new", DOUBLE, &[]);
     module.declare_function("js_text_decoder_stream_new", DOUBLE, &[]);
     module.declare_function("js_stream_web_text_encoder_stream_new", DOUBLE, &[]);

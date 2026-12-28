@@ -8,6 +8,8 @@ use crate::walker::{stmt_any_expr, walk_expr_children};
 pub(crate) fn uses_this_expr(expr: &Expr) -> bool {
     match expr {
         Expr::This => true,
+        // The class evaluation a private name belongs to is found from `this`.
+        Expr::PrivateGuard { .. } | Expr::PrivateBrandCheck { .. } => true,
         Expr::SuperCall(_, _)
         | Expr::SuperCallSpread(_)
         | Expr::SuperMethodCall { .. }

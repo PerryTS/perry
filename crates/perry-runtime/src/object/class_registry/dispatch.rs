@@ -252,7 +252,11 @@ pub(crate) unsafe fn call_vtable_method_value(
         .or_else(|| crate::object::private_evaluation_brand_value(this_f64))
         .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
     let derived_super_depth = crate::object::derived_super_binding_len();
-    crate::object::private_lexical_brand_push(private_brand);
+    crate::object::private_lexical_brand_push_for(
+        crate::exception::frame_mark(),
+        private_brand,
+        this_f64,
+    );
     let result = call_fn_with_this_and_args(
         func_ptr,
         this_f64,

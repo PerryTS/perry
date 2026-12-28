@@ -914,13 +914,17 @@ impl Model {
         if self.proxy_made(p, ProxyOp::DefineDesc(o, key)) {
             return;
         }
-        if self.define_on.insert((o, key, true)) {
+        let fresh = !self.define_en.contains_key(&(o, key));
+        let en = self.define_enumerable(o, key);
+        self.add_prim(en, prim::BOOL);
+        if self.define_on.insert((o, key, true)) || fresh {
             self.cons(
                 o,
                 Cons::DefineKey {
                     key,
                     data: true,
                     reason,
+                    en,
                 },
             );
         }

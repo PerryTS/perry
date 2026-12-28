@@ -195,10 +195,12 @@ fn compile_plan_records_effective_target_and_native_tuning() {
             format!("-mcpu={cpu}")
         }
     });
-    assert!(!plan
-        .clang_args
-        .iter()
-        .any(|arg| arg == "-march=native" || arg == "-mcpu=native"));
+    assert!(
+        !plan
+            .clang_args
+            .iter()
+            .any(|arg| arg == "-march=native" || arg == "-mcpu=native")
+    );
     assert_eq!(plan.native_tuning_arg, expected);
     assert!(!plan.effective_target.is_empty());
 }
@@ -295,13 +297,16 @@ fn compile_plan_explicit_target_gets_the_same_baseline_as_a_host_build() {
     assert_eq!(plan.effective_target, "x86_64-unknown-linux-gnu");
     assert_eq!(plan.native_tuning_arg.as_deref(), Some("-march=x86-64-v3"));
     assert!(plan.clang_args.contains(&"-march=x86-64-v3".to_string()));
-    assert!(plan
-        .analysis_clang_args
-        .contains(&"-march=x86-64-v3".to_string()));
-    assert!(!plan
-        .clang_args
-        .iter()
-        .any(|arg| arg == "-march=native" || arg == "-mcpu=native"));
+    assert!(
+        plan.analysis_clang_args
+            .contains(&"-march=x86-64-v3".to_string())
+    );
+    assert!(
+        !plan
+            .clang_args
+            .iter()
+            .any(|arg| arg == "-march=native" || arg == "-mcpu=native")
+    );
 }
 
 #[test]

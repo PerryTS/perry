@@ -1,6 +1,6 @@
 //! Common utilities for stdlib modules
 
-use perry_runtime::{string::str_bytes_from_jsvalue, value::JSValue, StringHeader};
+use perry_runtime::{StringHeader, string::str_bytes_from_jsvalue, value::JSValue};
 
 pub mod handle;
 #[cfg(test)]

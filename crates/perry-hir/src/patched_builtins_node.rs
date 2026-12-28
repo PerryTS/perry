@@ -49,13 +49,14 @@ use std::collections::BTreeMap;
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
-use super::{is_global_object, peel, static_member_name, str_arg, ANY_MEMBER};
+use super::names::{Binding, Names};
+use super::{ANY_MEMBER, is_global_object, peel, static_member_name, str_arg};
 
 /// A node-core namespace value: the module key and the member path below it.
 pub(crate) type NsPath = (String, String);
 
-/// Identifiers bound to a node-core namespace (or a member of one) by name.
-pub(crate) type NodeBindings = BTreeMap<String, NsPath>;
+/// Declarations that hold a node-core namespace (or a member of one).
+pub(super) type NodeBindings = BTreeMap<Binding, NsPath>;
 
 /// `("node:<top>", <dotted rest>)` for a node-core module specifier
 /// (`"path"`, `"node:fs/promises"`, the lowering's `"process.namespace"`).
@@ -159,23 +160,30 @@ fn require_literal(e: &ast::Expr) -> Option<String> {
 }
 
 /// The node-core namespace value `e` denotes, if any: a bound identifier, the
-/// global `process`, `require("<node-core>")`, or a static member chain of one.
-pub(crate) fn resolve(e: &ast::Expr, bindings: &NodeBindings) -> Option<NsPath> {
-    match peel(e) {
-        ast::Expr::Ident(id) => bindings
-            .get(id.sym.as_ref())
-            .cloned()
-            .or_else(|| (id.sym == "process").then(|| ("node:process".to_string(), String::new()))),
-        ast::Expr::Member(m) => {
-            let name = static_member_name(&m.prop)?;
-            if is_global_object(&m.obj) {
-                return (name == "process").then(|| ("node:process".to_string(), String::new()));
-            }
-            let ns = resolve(&m.obj, bindings)?;
-            Some(entry(&ns, Some(&name)))
+/// global `process`, `require("<node-core>")`, or a static member chain of one,
+/// optional (`path?.posix`) or not.
+pub(super) fn resolve(e: &ast::Expr, names: &Names, bindings: &NodeBindings) -> Option<NsPath> {
+    if let Some(m) = super::member_of(e) {
+        let name = static_member_name(&m.prop)?;
+        if is_global_object(&m.obj) {
+            return (name == "process").then(|| ("node:process".to_string(), String::new()));
         }
+        let ns = resolve(&m.obj, names, bindings)?;
+        return Some(entry(&ns, Some(&name)));
+    }
+    match peel(e) {
+        ast::Expr::Ident(id) => names.get(bindings, id).cloned().or_else(|| process(id)),
         other => module_key(&require_literal(other)?),
     }
+}
+
+/// The global `process`, by name: a local one can only add a write.
+pub(super) fn process(id: &ast::Ident) -> Option<NsPath> {
+    (id.sym == "process").then(process_namespace)
+}
+
+pub(super) fn process_namespace() -> NsPath {
+    ("node:process".to_string(), String::new())
 }
 
 fn import_name(n: &ast::ModuleExportName) -> Option<String> {
@@ -186,22 +194,29 @@ fn import_name(n: &ast::ModuleExportName) -> Option<String> {
 }
 
 /// Collects the module's node-core namespace bindings, in source order.
-pub(crate) struct BindingCollector<'a> {
-    pub(crate) bindings: &'a mut NodeBindings,
+pub(super) struct BindingCollector<'a> {
+    pub(super) names: &'a Names,
+    pub(super) bindings: &'a mut NodeBindings,
 }
 
 impl BindingCollector<'_> {
+    fn bind(&mut self, id: &ast::Ident, ns: NsPath) {
+        if let Some(binding) = self.names.binding(id) {
+            self.bindings.insert(binding, ns);
+        }
+    }
+
     fn bind_pat(&mut self, pat: &ast::Pat, ns: &NsPath) {
         match pat {
             ast::Pat::Ident(b) => {
-                self.bindings.insert(b.id.sym.to_string(), ns.clone());
+                self.bind(&b.id, ns.clone());
             }
             ast::Pat::Object(o) => {
                 for p in &o.props {
                     match p {
                         ast::ObjectPatProp::Assign(a) => {
                             let k = a.key.sym.to_string();
-                            self.bindings.insert(k.clone(), entry(ns, Some(&k)));
+                            self.bind(&a.key.id, entry(ns, Some(&k)));
                         }
                         ast::ObjectPatProp::KeyValue(kv) => {
                             if let Some(k) = super::prop_name_key(&kv.key) {
@@ -218,6 +233,7 @@ impl BindingCollector<'_> {
 }
 
 impl Visit for BindingCollector<'_> {
+    only_code!();
     fn visit_import_decl(&mut self, import: &ast::ImportDecl) {
         let Some(src) = import.src.value.as_str() else {
             return;
@@ -231,10 +247,10 @@ impl Visit for BindingCollector<'_> {
         for s in &import.specifiers {
             match s {
                 ast::ImportSpecifier::Default(d) => {
-                    self.bindings.insert(d.local.sym.to_string(), ns.clone());
+                    self.bind(&d.local, ns.clone());
                 }
                 ast::ImportSpecifier::Namespace(n) => {
-                    self.bindings.insert(n.local.sym.to_string(), ns.clone());
+                    self.bind(&n.local, ns.clone());
                 }
                 ast::ImportSpecifier::Named(n) if !n.is_type_only => {
                     let imported = n
@@ -247,7 +263,7 @@ impl Visit for BindingCollector<'_> {
                     } else {
                         entry(&ns, Some(&imported))
                     };
-                    self.bindings.insert(n.local.sym.to_string(), path);
+                    self.bind(&n.local, path);
                 }
                 ast::ImportSpecifier::Named(_) => {}
             }
@@ -257,14 +273,16 @@ impl Visit for BindingCollector<'_> {
     fn visit_ts_import_equals_decl(&mut self, d: &ast::TsImportEqualsDecl) {
         if let ast::TsModuleRef::TsExternalModuleRef(r) = &d.module_ref {
             if let Some(ns) = r.expr.value.as_str().and_then(module_key) {
-                self.bindings.insert(d.id.sym.to_string(), ns);
+                self.bind(&d.id, ns);
             }
+        } else if let Some(var) = crate::lower::import_alias_as_var(d) {
+            var.visit_with(self);
         }
     }
 
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
         if let Some(init) = &d.init {
-            if let Some(ns) = resolve(init, self.bindings) {
+            if let Some(ns) = resolve(init, self.names, self.bindings) {
                 self.bind_pat(&d.name, &ns);
             }
         }

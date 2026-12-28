@@ -626,8 +626,15 @@ pub(super) fn report_burst_boundary(arm: &'static str) {
         let debt = ACCOUNT.with(|account| account.0.get());
         eprintln!(
             "[gc-log] owed arm={arm} pressure={} allocated={} large={} burst={} live_after_full={} unpaid={} backoff={} burst_backoff={}",
-            super::policy::old_gen_reclaimable_pressure_bytes().saturating_add(super::policy::external_side_live_bytes()), debt.allocated, debt.large, debt.burst, debt.live_after_full,
-            debt.burst_unpaid_at_full, debt.backoff, debt.burst_backoff
+            super::policy::old_gen_reclaimable_pressure_bytes()
+                .saturating_add(super::policy::external_side_live_bytes()),
+            debt.allocated,
+            debt.large,
+            debt.burst,
+            debt.live_after_full,
+            debt.burst_unpaid_at_full,
+            debt.backoff,
+            debt.burst_backoff
         );
     }
 }

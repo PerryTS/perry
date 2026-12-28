@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use swc_common::{Globals, Mark, Spanned, DUMMY_SP, GLOBALS};
+use swc_common::{DUMMY_SP, GLOBALS, Globals, Mark, Spanned};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitMut, VisitMutWith, VisitWith};
 

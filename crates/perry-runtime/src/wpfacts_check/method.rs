@@ -21,10 +21,10 @@
 //! and the prototype chain gives an accessor whose getter (setter) is
 //! exactly the proven compiled body.
 
-use super::{describe, report::Witness, CHECKS, POINTER_MASK, POINTER_TAG, SHORT_STRING_TAG};
+use super::{CHECKS, POINTER_MASK, POINTER_TAG, SHORT_STRING_TAG, describe, report::Witness};
 use super::{STRING_TAG, TAG_MASK};
-use crate::object::native_call_method::class_holder::{chain_method, ChainMethod, MethodKey};
 use crate::object::ObjectHeader;
+use crate::object::native_call_method::class_holder::{ChainMethod, MethodKey, chain_method};
 
 /// One proven direct method call: `recv` the receiver, `key` the method
 /// name (a string value), `info` the `JsFunctionInfo` of the function object
@@ -108,13 +108,14 @@ unsafe fn receiver_without_own_key<'a>(
     if !object {
         return Err("the receiver is not an object");
     }
-    let name: &[u8] = match key.to_bits() & TAG_MASK {
+    let key = crate::value::flat_string_bits(key.to_bits());
+    let name: &[u8] = match key & TAG_MASK {
         STRING_TAG => {
-            let ptr = (key.to_bits() & POINTER_MASK) as *const crate::StringHeader;
+            let ptr = (key & POINTER_MASK) as *const crate::StringHeader;
             std::slice::from_raw_parts(crate::string::string_data(ptr), (*ptr).byte_len as usize)
         }
         SHORT_STRING_TAG => {
-            let n = crate::JSValue::from_bits(key.to_bits()).short_string_to_buf(scratch);
+            let n = crate::JSValue::from_bits(key).short_string_to_buf(scratch);
             &scratch[..n]
         }
         _ => return Err("the site's key is not a string"),

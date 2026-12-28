@@ -1,5 +1,5 @@
 //! Fixed record births inherit their layout and key order from runtime_record!.
-use super::{birth, info, tokens, Token};
+use super::{Token, birth, info, tokens};
 use crate::realm_json::Value;
 use perry_abi::realm_header::ObjectLayout;
 use std::collections::BTreeMap;

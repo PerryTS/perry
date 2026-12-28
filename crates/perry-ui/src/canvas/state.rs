@@ -1,7 +1,7 @@
 //! The drawing state while a frame replays.
 
 use super::font::CanvasFont;
-use super::path::{points, subpaths, Point, Subpath};
+use super::path::{Point, Subpath, points, subpaths};
 use super::{Color, DrawCommand};
 
 /// Starts as HTML canvas does: black, one unit wide, no path.

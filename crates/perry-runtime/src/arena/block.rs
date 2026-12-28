@@ -13,11 +13,7 @@ pub(crate) const BLOCK_SIZE: usize = super::region::ALIGN - super::region::META;
 /// (`ArenaBlock::alloc`'s refusal branch), so it needs no larger bound.
 #[inline]
 pub(crate) const fn bump_end_for(size: usize) -> usize {
-    if size < BLOCK_SIZE {
-        size
-    } else {
-        BLOCK_SIZE
-    }
+    if size < BLOCK_SIZE { size } else { BLOCK_SIZE }
 }
 pub(crate) const FRESH_GENERAL_BLOCK_MIN_USED_BYTES: usize = 256 * 1024;
 

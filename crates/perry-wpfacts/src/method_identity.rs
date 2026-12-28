@@ -83,7 +83,7 @@ pub(crate) fn unread(m: &Model, modules: &[(&str, &Module)]) -> BTreeSet<(u32, u
     // Nodes share the storage of equal sets: each is read once.
     let mut seen: FxHashSet<usize> = FxHashSet::default();
     let mut toks = Vec::new();
-    for (n, node) in m.nodes.iter().enumerate() {
+    for (n, node) in m.value_holders() {
         if unread.is_empty() {
             break;
         }

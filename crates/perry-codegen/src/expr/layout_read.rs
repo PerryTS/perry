@@ -26,7 +26,7 @@
 //! the object's own data and immutable layout facts.
 
 use crate::nanbox::TAG_HOLE_I64;
-use crate::types::{DOUBLE, I16, I32, I64, I8, PTR};
+use crate::types::{DOUBLE, I8, I16, I32, I64, PTR};
 use perry_hir::Expr;
 
 use super::FnCtx;
@@ -563,6 +563,10 @@ pub(crate) fn admitted(ctx: &FnCtx<'_>, property: &str) -> Option<(u32, u32)> {
     if crate::target_layout::target_is_ilp32(ctx.target_triple)
         || ctx.target_triple.contains("wasm")
     {
+        return None;
+    }
+    // A body that never runs takes the complete read.
+    if crate::verify_facts::in_cold_body() {
         return None;
     }
     ctx.program_layouts.colored(property)

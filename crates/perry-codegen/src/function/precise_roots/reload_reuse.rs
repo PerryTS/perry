@@ -38,6 +38,8 @@
 //! prevent. `test-parity/language/class/class-field-loop-gc-pressure.ts`
 //! must fail under it.
 
+use super::super::ir_line::{Body, Line, Name, Op, Ty};
+use perry_hir::fact_flags;
 use std::collections::HashMap;
 
 /// LLVM intrinsics that never lower to a call into the runtime. Anything with
@@ -85,123 +87,60 @@ const PURE_INTRINSIC_PREFIXES: &[&str] = &[
     "llvm.prefetch",
 ];
 
-/// `PERRY_UNBOXED_CLASS_FIELDS` value -> whether the pass runs.
-fn switch_allows(value: Option<&str>) -> bool {
-    !matches!(value, Some("0") | Some("off") | Some("false"))
-}
-
-pub(super) fn enabled() -> bool {
-    switch_allows(std::env::var("PERRY_UNBOXED_CLASS_FIELDS").ok().as_deref())
-}
-
-/// `(X, R)` when `line` is the parent lowering's reload head
-/// `X.rs4p = load ptr addrspace(1), ptr R`.
-fn reload_head(line: &str) -> Option<(&str, &str)> {
-    let (lhs, ptr) = line.trim().split_once(" = load ptr addrspace(1), ptr ")?;
-    let result = lhs.strip_suffix(".rs4p")?;
-    (!ptr.contains(' ') && !ptr.contains(',')).then_some((result, ptr))
-}
-
-/// Whether `line` is the launder half of the reload of `result`.
-fn is_launder_of(line: &str, result: &str) -> bool {
-    let t = line.trim();
-    t.strip_prefix(result)
-        .and_then(|r| r.strip_prefix(".rs4o = call i64 asm \"\", \"=r,0\"(ptr addrspace(1) "))
-        .and_then(|r| r.strip_prefix(result))
-        .is_some_and(|r| r.starts_with(".rs4p)"))
-}
-
-/// The root slot a `store ptr addrspace(1) ..., ptr R` writes, if any.
-fn root_store(line: &str) -> Option<&str> {
-    let t = line.trim();
-    if !t.starts_with("store ptr addrspace(1) ") {
+/// `(X.rs4o, R)` when `line` and `next` are the parent lowering's reload,
+/// `X.rs4p = load ptr addrspace(1), ptr R` and its launder.
+fn reload(body: &Body, line: &Line, next: Option<&Line>) -> Option<(Name, Name)> {
+    let (Op::Load { ty: Ty::Root, ptr }, Some(head)) = (line.op, line.result) else {
         return None;
-    }
-    Some(t.rsplit_once(", ptr ")?.1.trim())
-}
-
-fn is_label(line: &str) -> Option<&str> {
-    if line.starts_with(' ') || line.starts_with('\t') {
+    };
+    let next = next?;
+    let (Op::Launder { root }, Some(word)) = (next.op, next.result) else {
         return None;
-    }
-    let head = line.split(';').next()?.trim_end();
-    let name = head.strip_suffix(':')?;
-    (!name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '$' | '-')))
-    .then_some(name)
+    };
+    let result = body.name(head).strip_suffix(".rs4p")?;
+    (root == head && body.name(word).strip_suffix(".rs4o") == Some(result)).then_some((word, ptr))
 }
 
-/// The `.rs4o` whose bits `store ptr addrspace(1) %s, ptr R` writes, when `%s`
+/// The `.rs4o` whose bits a store of `value` into a root writes, when `value`
 /// is the parent lowering's re-root of a re-read:
 /// `%s = <root box>(i64 %b)`, `%b = bitcast double %v to i64`,
 /// `%v = bitcast i64 %x.rs4o to double`.
-fn stored_rs4o(defs: &HashMap<&str, &str>, line: &str) -> Option<String> {
-    let value = line
-        .trim()
-        .strip_prefix("store ptr addrspace(1) ")?
-        .rsplit_once(", ptr ")?
-        .0
-        .trim();
-    let b = super::root_box_operand(defs.get(value)?)?;
-    let v = defs
-        .get(b)?
-        .strip_prefix("bitcast double ")?
-        .strip_suffix(" to i64")?;
-    let x = defs
-        .get(v)?
-        .strip_prefix("bitcast i64 ")?
-        .strip_suffix(" to double")?;
-    x.ends_with(".rs4o").then(|| x.to_string())
+fn stored_rs4o(body: &Body, defs: &[Op], value: Option<Name>) -> Option<Name> {
+    let Op::RootBox { bits } = defs[value?.index()] else {
+        return None;
+    };
+    let Op::WordCast { to: Ty::I64, src } = defs[bits.index()] else {
+        return None;
+    };
+    let Op::WordCast {
+        to: Ty::Double,
+        src,
+    } = defs[src.index()]
+    else {
+        return None;
+    };
+    body.name(src).ends_with(".rs4o").then_some(src)
 }
 
 /// Could executing `line` reach a safepoint?
-fn may_collect(line: &str) -> bool {
-    let t = line.trim();
-    let operation = super::operation(t);
-    let is_call = ["call ", "tail call ", "musttail call ", "notail call "]
-        .iter()
-        .any(|call| operation.starts_with(call));
-    let is_invoke = operation.starts_with("invoke ");
-    if !is_call && !is_invoke {
+fn may_collect(body: &Body, line: &Line) -> bool {
+    let Op::Call(site) = line.op else {
+        return false;
+    };
+    if site.leaf {
         return false;
     }
-    if t.contains("\"gc-leaf-function\"") {
-        return false;
-    }
-    if is_call {
-        if let Some(callee) = t
-            .split_once('@')
-            .map(|(_, rest)| rest.split('(').next().unwrap_or(""))
-        {
-            if PURE_INTRINSIC_PREFIXES
+    let callee = site.callee.and_then(|callee| body.global(callee));
+    site.invoke
+        || !callee.is_some_and(|callee| {
+            PURE_INTRINSIC_PREFIXES
                 .iter()
                 .any(|p| callee.starts_with(p))
-            {
-                return false;
-            }
-        }
-    }
-    true
+        })
 }
 
-fn successors(line: &str, out: &mut Vec<String>) {
-    let mut rest = line;
-    while let Some(at) = rest.find("label %") {
-        let tail = &rest[at + "label %".len()..];
-        let name: String = tail
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '$' | '-'))
-            .collect();
-        if !name.is_empty() {
-            out.push(name);
-        }
-        rest = tail;
-    }
-}
-
-type Avail = HashMap<String, String>;
+/// Per root slot, the laundered integer that still holds its bits.
+type Avail = HashMap<Name, Name>;
 
 struct Block {
     start: usize,
@@ -227,44 +166,51 @@ fn meet(into: &mut Option<Avail>, from: &Avail) -> bool {
 /// receives each line and, for a reload whose value is available, the name to
 /// reuse.
 fn walk(
-    lines: &[&str],
-    defs: &HashMap<&str, &str>,
+    body: &Body,
+    defs: &[Op],
     block: &Block,
     sabotage: bool,
     mut state: Avail,
-    mut emit: impl FnMut(usize, Option<&str>),
+    mut emit: impl FnMut(usize, Option<Name>),
 ) -> Avail {
+    let lines = &body.lines()[..block.end];
     let mut i = block.start;
     while i < block.end {
-        let line = lines[i];
-        if let Some((result, root)) = reload_head(line) {
-            if i + 1 < block.end && is_launder_of(lines[i + 1], result) {
-                if let Some(prev) = state.get(root) {
-                    emit(i, Some(prev.as_str()));
-                } else {
-                    state.insert(root.to_string(), format!("{result}.rs4o"));
-                    emit(i, None);
-                    emit(i + 1, None);
-                }
-                i += 2;
-                continue;
+        let line = &lines[i];
+        if let Some((word, root)) = reload(body, line, lines.get(i + 1)) {
+            if let Some(&prev) = state.get(&root) {
+                emit(i, Some(prev));
+            } else {
+                state.insert(root, word);
+                emit(i, None);
+                emit(i + 1, None);
             }
+            i += 2;
+            continue;
+        }
+        match line.op {
             // An unrecognised read of the slot: forget it.
-            state.remove(root);
-        } else if let Some(root) = root_store(line) {
+            Op::Load { ty: Ty::Root, ptr } => {
+                state.remove(&ptr);
+            }
             // A store of a re-read's own bits (`bitcast` chain back to an
             // `.rs4o`) leaves the slot holding exactly those bits until the
             // next safepoint, so a later read of it may name them too.
-            match stored_rs4o(defs, line) {
+            Op::Store {
+                ty: Ty::Root,
+                local,
+                ptr,
+                ..
+            } => match stored_rs4o(body, defs, local) {
                 Some(src) => {
-                    state.insert(root.to_string(), src);
+                    state.insert(ptr, src);
                 }
                 None => {
-                    state.remove(root);
+                    state.remove(&ptr);
                 }
-            }
-        } else if !sabotage && may_collect(line) {
-            state.clear();
+            },
+            _ if !sabotage && may_collect(body, line) => state.clear(),
+            _ => {}
         }
         emit(i, None);
         i += 1;
@@ -272,37 +218,44 @@ fn walk(
     state
 }
 
-/// Rewrite one lowered function body. Returns the input unchanged when the
-/// pass is off or finds nothing to reuse.
-pub(in crate::function) fn reuse_root_reloads(ir: &str) -> String {
-    if !enabled() {
-        return ir.to_string();
-    }
-    let sabotage = std::env::var("PERRY_UNBOXED_CLASS_FIELDS").as_deref() == Ok("sabotage");
-    reuse_with(ir, sabotage)
+/// Rewrite one lowered function body. Leaves it unchanged when the pass is
+/// off or finds nothing to reuse.
+pub(in crate::function) fn reuse_root_reloads(body: &mut Body) {
+    let setting = std::env::var(fact_flags::UNBOXED_CLASS_FIELDS);
+    reuse_with(body, setting.as_deref().ok());
 }
 
 #[cfg(test)]
 fn reuse(ir: &str) -> String {
-    reuse_with(ir, false)
+    let mut body = Body::parse(ir.to_string());
+    reuse_with(&mut body, None);
+    body.into_text()
 }
 
-fn reuse_with(ir: &str, sabotage: bool) -> String {
-    if !ir.contains(".rs4p = load ptr addrspace(1)") {
-        return ir.to_string();
+fn reuse_with(body: &mut Body, setting: Option<&str>) {
+    if !fact_flags::enabled_value(setting) {
+        return;
     }
-    let lines: Vec<&str> = ir.lines().collect();
-    let defs: HashMap<&str, &str> = lines
+    let sabotage = setting == Some("sabotage");
+    let lines = body.lines();
+    if !lines
         .iter()
-        .filter_map(|l| l.trim().split_once(" = "))
-        .filter(|(lhs, _)| lhs.starts_with('%') && !lhs.contains(' '))
-        .collect();
+        .any(|line| matches!(line.op, Op::Launder { .. }))
+    {
+        return;
+    }
+    let mut defs = vec![Op::Other; body.name_count()];
+    for line in lines {
+        if let Some(result) = line.result {
+            defs[result.index()] = line.op;
+        }
+    }
     // Blocks: the text before the first label is the entry block.
     let mut blocks: Vec<Block> = Vec::new();
-    let mut names: HashMap<&str, usize> = HashMap::new();
+    let mut block_of: Vec<Option<usize>> = vec![None; body.name_count()];
     let mut start = 0usize;
     for (i, line) in lines.iter().enumerate() {
-        if let Some(name) = is_label(line) {
+        if let Op::Label { name, .. } = line.op {
             if i > start || blocks.is_empty() {
                 blocks.push(Block {
                     start,
@@ -310,7 +263,7 @@ fn reuse_with(ir: &str, sabotage: bool) -> String {
                     succs: Vec::new(),
                 });
             }
-            names.insert(name, blocks.len());
+            block_of[name.index()] = Some(blocks.len());
             start = i + 1;
         }
     }
@@ -320,19 +273,15 @@ fn reuse_with(ir: &str, sabotage: bool) -> String {
         succs: Vec::new(),
     });
     for b in &mut blocks {
-        let mut succ_names = Vec::new();
         for line in &lines[b.start..b.end] {
-            successors(line, &mut succ_names);
-        }
-        let mut succs: Vec<usize> = Vec::new();
-        for n in succ_names {
-            match names.get(n.as_str()) {
-                Some(&idx) => succs.push(idx),
-                // An edge we cannot resolve: refuse the whole function.
-                None => return ir.to_string(),
+            for target in body.targets(line) {
+                match block_of[target.index()] {
+                    Some(idx) => b.succs.push(idx),
+                    // An edge we cannot resolve: refuse the whole function.
+                    None => return,
+                }
             }
         }
-        b.succs = succs;
     }
 
     // Forward must-availability to a fixpoint. `None` = not yet reached.
@@ -353,10 +302,10 @@ fn reuse_with(ir: &str, sabotage: bool) -> String {
         steps += 1;
         if steps > blocks.len().saturating_mul(64).max(4096) {
             // Pathological CFG: keep the original lowering.
-            return ir.to_string();
+            return;
         }
         let state = entry[b].clone().unwrap_or_default();
-        let exit = walk(&lines, &defs, &blocks[b], sabotage, state, |_, _| {});
+        let exit = walk(body, &defs, &blocks[b], sabotage, state, |_, _| {});
         for &s in &blocks[b].succs {
             if meet(&mut entry[s], &exit) && !queued[s] {
                 queued[s] = true;
@@ -365,46 +314,34 @@ fn reuse_with(ir: &str, sabotage: bool) -> String {
         }
     }
 
-    let mut out = String::with_capacity(ir.len());
-    let mut reused = 0usize;
-    let mut cursor = 0usize;
-    for (bi, block) in blocks.iter().enumerate() {
-        while cursor < block.start {
-            out.push_str(lines[cursor]);
-            out.push('\n');
-            cursor += 1;
+    // `(line of the reload's head, the integer it reuses)`, in line order.
+    let mut reused: Vec<(usize, Name)> = Vec::new();
+    for (block, entry) in blocks.iter().zip(entry) {
+        let state = entry.unwrap_or_default();
+        walk(body, &defs, block, sabotage, state, |i, prev| {
+            if let Some(prev) = prev {
+                reused.push((i, prev));
+            }
+        });
+    }
+    let mut next = reused.into_iter().peekable();
+    if next.peek().is_none() {
+        return;
+    }
+    let mut reuse = None;
+    body.rewrite(|out, i, line| {
+        if let Some((_, prev)) = next.next_if(|reused| reused.0 == i) {
+            // The head goes; its launder, the next line, names `prev`.
+            reuse = Some(prev);
+            return;
         }
-        let state = entry[bi].clone().unwrap_or_default();
-        walk(
-            &lines,
-            &defs,
-            block,
-            sabotage,
-            state,
-            |i, prev| match prev {
-                Some(prev) => {
-                    // `walk` already consumed the launder line after this head.
-                    let (result, _) = reload_head(lines[i]).expect("reload head");
-                    out.push_str(&format!("  {result}.rs4o = add i64 {prev}, 0\n"));
-                    reused += 1;
-                }
-                None => {
-                    out.push_str(lines[i]);
-                    out.push('\n');
-                }
-            },
-        );
-        cursor = block.end;
-    }
-    while cursor < lines.len() {
-        out.push_str(lines[cursor]);
-        out.push('\n');
-        cursor += 1;
-    }
-    if reused == 0 {
-        return ir.to_string();
-    }
-    out
+        let (Some(prev), Some(word)) = (reuse.take(), line.result) else {
+            return out.keep(line);
+        };
+        let body = out.body();
+        let text = format!("  %{} = add i64 %{}, 0\n", body.name(word), body.name(prev));
+        out.push(&text);
+    });
 }
 
 #[cfg(test)]

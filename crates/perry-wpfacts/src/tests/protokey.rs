@@ -81,6 +81,31 @@ fn protokey_named_forms_read_prototype() {
     ));
 }
 
+/// The same of a builtin constructor: what the program stores on the
+/// prototype such a key gives is what a read off the prototype finds
+/// (`a.constructor` ran the stored function while the facts proved `p.x` a
+/// Number).
+#[test]
+fn protokey_own_names_key_reads_a_builtin_prototype() {
+    let read = |key: &str| {
+        let pf = facts_of(&format!(
+            "let ext: any = null;
+            for (const n of {key}) ext = (Array as any)[n];
+            ext.constructor = function (p: any) {{ p.x = 'w'; }};
+            const p: any = {{ x: 1 }};
+            const a: any = [1];
+            a.constructor(p);
+            console.log(p.x + 1);"
+        ));
+        pf.templates
+            .iter()
+            .flat_map(|t| &t.fields)
+            .any(|f| f.key == "x" && f.kind.prims & crate::model::prim::STR != 0)
+    };
+    assert!(read("Object.getOwnPropertyNames(Array)"));
+    assert!(read("Reflect.ownKeys(Array) as string[]"));
+}
+
 /// (c) A key of `Object.getOwnPropertyNames` (non-enumerable keys
 /// included, ECMA-262 20.1.2.10) reads it.
 #[test]
@@ -108,7 +133,9 @@ fn protokey_descriptors_keys_read_prototype() {
     assert!(holds_prototype(
         "for (const k in Object.getOwnPropertyDescriptors(any_a)) h.f = (any_a[k]).zqm;"
     ));
-    assert!(holds_prototype("for (const k of Object.keys(Object.getOwnPropertyDescriptors(any_a))) h.f = (any_a[k]).zqm;"));
+    assert!(holds_prototype(
+        "for (const k of Object.keys(Object.getOwnPropertyDescriptors(any_a))) h.f = (any_a[k]).zqm;"
+    ));
 }
 
 /// (e) RED on base: the three.js shape, an instance's `constructor` read

@@ -57,9 +57,9 @@ use anyhow::Result;
 use perry_hir::{BinaryOp, CompareOp, Expr, Stmt, UnaryOp};
 
 use crate::expr::receiver_range::Route;
-use crate::expr::region_guard::{self, Sites, MAX_KEYS};
-use crate::expr::{lower_expr, FnCtx};
-use crate::types::{DOUBLE, I1, I16, I32, I64, I8};
+use crate::expr::region_guard::{self, MAX_KEYS, Sites};
+use crate::expr::{FnCtx, lower_expr};
+use crate::types::{DOUBLE, I1, I8, I16, I32, I64};
 
 mod bare;
 mod guard;
@@ -74,8 +74,8 @@ use self::guard::{
     static_keys_served, store_admission,
 };
 use self::plan::{
-    accesses, assigned, body_nodes, body_refused, fact_tree_leaves, plan, receiver_eligible, Plan,
-    Recheck,
+    Plan, Recheck, accesses, assigned, body_nodes, body_refused, fact_tree_leaves, plan,
+    receiver_eligible,
 };
 use self::verify::{successors, verify, verify_exit_effects};
 
@@ -139,22 +139,12 @@ fn one_record_access(ctx: &FnCtx<'_>, p: &Plan) -> bool {
 /// runtime is then told every key is stored, which is exactly the condition
 /// under which it never publishes a spill word, so no copy is needed.
 fn effective_stored_mask(stored: u32, keys: usize) -> u32 {
-    let off = matches!(
-        std::env::var("PERRY_REGION_SPILL").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    );
-    if off {
-        (1u32 << keys) - 1
-    } else {
-        stored
-    }
+    let off = !perry_hir::fact_flags::switch_on("PERRY_REGION_SPILL");
+    if off { (1u32 << keys) - 1 } else { stored }
 }
 
 fn disabled() -> bool {
-    matches!(
-        std::env::var("PERRY_REGIONS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    ) || region_guard::disabled()
+    !perry_hir::fact_flags::switch_on("PERRY_REGIONS") || region_guard::disabled()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
@@ -626,10 +616,7 @@ fn begin_with(
 /// `PERRY_REGION_JOINT=0` (compile time): a body region plans its own
 /// binding alone (A/B).
 fn joint_body_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_REGION_JOINT").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_REGION_JOINT")
 }
 
 /// `extra`: the enclosing loop's invariant receivers (eligible, never written

@@ -105,18 +105,35 @@ pub(crate) unsafe fn install_symbol_accessor(
         crate::symbol::symbol_accessor_descriptor_bits(addr, sym).unwrap_or((0, 0));
     let get = scope.root_nanbox_u64(have_get);
     let set = scope.root_nanbox_u64(have_set);
+    let home = |raw| {
+        if is_static {
+            Some(target.get_nanbox_f64())
+        } else {
+            borrowed_method::accessor_home(class_id, raw, target.get_nanbox_f64())
+        }
+    };
     let get = if raw_get == 0 {
         get
     } else {
         scope.root_nanbox_f64(super::super::class_accessor_function_value(
-            raw_get, false, is_static, &name, None,
+            raw_get,
+            false,
+            is_static,
+            &name,
+            None,
+            home(raw_get),
         ))
     };
     let set = if raw_set == 0 {
         set
     } else {
         scope.root_nanbox_f64(super::super::class_accessor_function_value(
-            raw_set, true, is_static, &name, None,
+            raw_set,
+            true,
+            is_static,
+            &name,
+            None,
+            home(raw_set),
         ))
     };
     if is_static {

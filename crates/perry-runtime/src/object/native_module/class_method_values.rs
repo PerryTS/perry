@@ -170,7 +170,7 @@ pub(crate) fn class_private_static_method_value_for_name(
     }
 
     use crate::object::class_registry::{
-        class_declaration_value, class_declaration_value_store, ClassDeclarationValueKind,
+        ClassDeclarationValueKind, class_declaration_value, class_declaration_value_store,
     };
     let kind = ClassDeclarationValueKind::PrivateStaticMethod;
     if let Some(bits) = class_declaration_value(owner_class_id, kind, method_name) {

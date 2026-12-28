@@ -41,7 +41,6 @@ wasi-node-modules = [
     "perry-stdlib/bundled-streams",
     "perry-stdlib/streams-compression",
     "perry-stdlib/crypto",
-    "perry-stdlib/http-server",
     "perry-stdlib/web-fetch",
     "perry-stdlib/external-http-client-pump",
     "perry-stdlib/external-http-server-pump",

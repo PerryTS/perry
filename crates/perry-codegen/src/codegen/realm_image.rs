@@ -25,7 +25,7 @@
 
 use crate::block::LlBlock;
 use crate::module::LlModule;
-use crate::types::{DOUBLE, I64, I8, PTR, VOID};
+use crate::types::{DOUBLE, I8, I64, PTR, VOID};
 
 #[cfg(test)]
 pub(crate) mod arrays;
@@ -743,7 +743,10 @@ pub(crate) fn emit_array_cell_with_fields(
         "@{name} = {linkage}global {{ i8, i8, i16, i32, i32, i32, ptr, {pad_ty}i32, i32, {{ {} }} }} \
          {{ i8 {GC_TYPE_ARRAY}, i8 {flags}, i16 {reserved}, i32 {size}, i32 {length}, i32 {capacity}, ptr {named}, {pad_init}i32 {dense_prefix}, i32 0, {{ {} }} {{ {} }} }}, \
          section \"{}\", align 8{associated}",
-        types.join(", "), types.join(", "), inits.join(", "), section(&triple)
+        types.join(", "),
+        types.join(", "),
+        inits.join(", "),
+        section(&triple)
     );
     if cell.coalesced {
         match cell.owner {

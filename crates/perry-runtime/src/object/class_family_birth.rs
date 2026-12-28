@@ -1,9 +1,9 @@
 //! Checked family birth for a class whose heritage evaluates at runtime.
 
+use super::ObjectHeader;
+use super::layout_desc::{PerryLayoutDesc, family_of_class, perry_alloc_layout};
 #[cfg(test)]
 use super::layout_desc::{family_desc_of, is_family_object};
-use super::layout_desc::{family_of_class, perry_alloc_layout, PerryLayoutDesc};
-use super::ObjectHeader;
 #[cfg(test)]
 use crate::codegen_abi::LayoutWord;
 
@@ -37,7 +37,7 @@ static KEEP_ALLOC_CLASS_FAMILY: unsafe extern "C" fn(
 mod tests {
     use super::*;
     use crate::object::class_registry::declarations::{
-        js_register_class_declaration, ClassDeclaration,
+        ClassDeclaration, js_register_class_declaration,
     };
 
     const CHILD: u32 = 60_271;
@@ -117,7 +117,7 @@ mod tests {
 mod evaluation_layout_tests {
     use super::*;
     use crate::object::class_registry::declarations::{
-        js_register_class_declaration, ClassDeclaration,
+        ClassDeclaration, js_register_class_declaration,
     };
     use crate::object::shapes;
 

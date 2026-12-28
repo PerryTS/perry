@@ -98,7 +98,6 @@ impl<'a> Gen<'a> {
             && self.m.rest_elems
             && self.m.array_reps
             && self.arr_lengths
-            && !self.m.unit_mode
             && !self.m.arr_floor_off
             // A direct eval in the constructor reaches `this` without naming it.
             && !self.m.interp_linked
@@ -256,7 +255,7 @@ impl<'a> Gen<'a> {
                 }
             });
         }
-        if unnamed || self.m.unit_mode {
+        if unnamed {
             return vec![true; n];
         }
         let mut side = vec![false; n];
@@ -311,7 +310,7 @@ impl<'a> Gen<'a> {
         for mi in 0..n {
             let imports = self.imports_of(mi);
             let target = |source: &str| self.reexport_target(mi as u32, source);
-            for i in &imports {
+            for i in imports {
                 if i.type_only || i.runtime_erased {
                     continue;
                 }
@@ -400,6 +399,7 @@ impl<'a> Gen<'a> {
         let r = self.m.raise_of(init_fn);
         if self.dynamic_only.contains(&mi) {
             self.m.edge(r, self.thrown);
+            crate::builtins::dynamic_module_raise(&mut self.m, r);
         } else {
             // R-HOSTREPORT: the runtime reports it (exception.rs
             // `exit_on_uncaught`).
@@ -518,17 +518,11 @@ impl<'a> Gen<'a> {
         let list_saved = self.list_enter_body();
         // The whole top-level body is one narrowing body; a unit's slice of
         // it is not (its locals are the whole body's).
-        let top = self
-            .unit_view(mi as usize)
-            .is_none()
-            .then(|| self.narrow_enter_top(mi, init_fn));
+        let top = self.narrow_enter_top(mi, init_fn);
         for s in self.init_of(mi as usize) {
             self.stmt(&fx, s);
-            self.name_enum_object(mi, s);
         }
-        if let Some(top) = top {
-            self.narrow_exit_body(top);
-        }
+        self.narrow_exit_body(top);
         (self.order_ok, self.loop_depth) = saved;
         self.at_most_once_pos = amo_saved;
         self.list_body = list_saved;

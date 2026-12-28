@@ -1,6 +1,7 @@
 use super::super::*;
 use super::support::*;
 use std::cell::Cell;
+mod array_spread_birth;
 mod arraylike_callbacks;
 mod arraylike_mutators;
 mod black_births;
@@ -17,6 +18,8 @@ mod handle_stack;
 mod hidden_keys;
 mod hook_dispatch_handles;
 mod interned_string_caches;
+#[cfg(feature = "dyn-eval")]
+mod interp_guards;
 mod iterator_helper_roots;
 mod json_construction;
 mod json_ic_leaf;

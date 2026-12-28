@@ -16,16 +16,22 @@ use crate::fast_hash::PtrHashMap;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::object::descriptors::{OwnNamesSnapshot, OwnProperty};
 
+use super::{BIGINT_TAG, INTERNAL_WORD_TAG, POINTER_MASK, POINTER_TAG, TAG_MASK};
 use super::{
-    fs_thread_codec, key_thread_codec, unsupported_transfer_type_name, SerializedValue,
-    VIEW_KIND_DATA_VIEW,
+    SerializedValue, VIEW_KIND_DATA_VIEW, fs_thread_codec, key_thread_codec,
+    unsupported_transfer_type_name,
 };
-use super::{BIGINT_TAG, INTERNAL_WORD_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
 use super::{TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
-use crate::bigint::{self, BigIntHeader, BIGINT_LIMBS};
-use crate::closure::{real_capture_count, ClosureHeader};
+use crate::bigint::{self, BIGINT_LIMBS, BigIntHeader};
+use crate::closure::{ClosureHeader, real_capture_count};
 use crate::gc;
 use crate::value::{JSValue, TAG_HOLE};
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static IDENTITIES_REBUILT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CloneMode {
@@ -163,8 +169,12 @@ pub unsafe fn serialize_message_with_ports(
         require_attached_transfer_buffer(buffer)?;
     }
     let tickets = crate::messaging::port_transport::commit(ports, source)?;
-    if let SerializedValue::Message { data, .. } = &mut value {
-        std::sync::Arc::get_mut(data).unwrap().ports = tickets;
+    match &mut value {
+        SerializedValue::Message { data, .. } => {
+            std::sync::Arc::get_mut(data).unwrap().ports = tickets;
+        }
+        SerializedValue::UnreadableMessage(ports) => *ports = tickets,
+        _ => unreachable!("successful message serialization produces a packet"),
     }
     commit_transfers(&mut value);
     for &buffer in transfer {
@@ -247,8 +257,10 @@ unsafe fn write_value(
             scope: &scope,
             sources: Vec::new(),
             seen: PtrHashMap::default(),
+            resizable: PtrHashMap::default(),
             layouts: PtrHashMap::default(),
             strings: PtrHashMap::default(),
+            epoch: gc::forwarding_epoch(),
             data: CloneMessage::default(),
             failure: None,
             next_index: 0,
@@ -270,6 +282,17 @@ unsafe fn write_value(
             None => {}
         }
         if writer.to_build.is_empty() {
+            // A later getter can resize the backing. Transfers still commit;
+            // only the receiver observes the failed read.
+            for (&index, bounds) in &writer.resizable {
+                let available = bounds.snapshot.unwrap_or_else(|| {
+                    let (root, _) = writer.sources[index as usize].as_ref().unwrap();
+                    root.with_const_ptr::<u8, _>(|p| crate::buffer::store::length(p as usize))
+                });
+                if bounds.required > available {
+                    return SerializedValue::UnreadableMessage(Vec::new());
+                }
+            }
             return if mode == CloneMode::Message {
                 SerializedValue::Message {
                     root: Box::new(value),
@@ -322,11 +345,19 @@ enum Failure<'a> {
     Unsupported(&'static str),
 }
 
+struct ViewBounds {
+    // Copies take their length at first sight; transfers take it at commit.
+    snapshot: Option<usize>,
+    required: usize,
+}
+
 struct Writer<'a> {
     scope: &'a RuntimeHandleScope,
     sources: Vec<Option<(RuntimeHandle<'a>, usize)>>,
     layouts: PtrHashMap<(usize, u32), (u32, RuntimeHandle<'a>)>,
     strings: PtrHashMap<usize, (u32, RuntimeHandle<'a>)>,
+    /// [`gc::forwarding_epoch`] the identity maps are keyed under.
+    epoch: u64,
     data: CloneMessage,
     failure: Option<Failure<'a>>,
     mode: CloneMode,
@@ -337,6 +368,7 @@ struct Writer<'a> {
     /// the reader creates objects in). Buffers backing a view use
     /// `addr | 1` so a Uint8Array and the bytes it owns get separate keys.
     seen: PtrHashMap<usize, u32>,
+    resizable: PtrHashMap<u32, ViewBounds>,
     next_index: u32,
     to_build: Vec<Pending>,
 }
@@ -385,6 +417,14 @@ impl Writer<'_> {
 
     #[optimize(size)]
     fn refresh_identities(&mut self) {
+        let epoch = gc::forwarding_epoch();
+        if epoch == self.epoch {
+            return;
+        }
+        self.epoch = epoch;
+        #[cfg(test)]
+        IDENTITIES_REBUILT
+            .with(|n| n.set(n.get() + self.seen.len() + self.layouts.len() + self.strings.len()));
         self.seen.clear();
         for (index, source) in self.sources.iter().enumerate() {
             if let Some((handle, low)) = source {
@@ -399,10 +439,9 @@ impl Writer<'_> {
         self.layouts = std::mem::take(&mut self.layouts)
             .into_iter()
             .map(|((_, count), (index, root))| {
-                (
-                    (root.with_const_ptr::<u8, _>(|p| p as usize), count),
-                    (index, root),
-                )
+                let addr =
+                    root.with_const_ptr::<u8, _>(|p| crate::value::resolve_forwarding(p as usize));
+                ((addr, count), (index, root))
             })
             .collect();
         self.strings = std::mem::take(&mut self.strings)
@@ -418,8 +457,7 @@ impl Writer<'_> {
 
     #[optimize(size)]
     unsafe fn slot(&mut self, bits: u64) -> CloneSlot {
-        let tag = bits & TAG_MASK;
-        if tag != POINTER_TAG && tag != STRING_TAG && tag != BIGINT_TAG {
+        if !crate::value::is_heap_ref_bits(bits) {
             return CloneSlot::inline(bits);
         }
         match self.value(bits) {
@@ -463,15 +501,17 @@ impl Writer<'_> {
         }
         match bits {
             TAG_UNDEFINED | TAG_NULL | TAG_TRUE | TAG_FALSE => {
-                return SerializedValue::Inline(bits)
+                return SerializedValue::Inline(bits);
             }
             _ => {}
         }
+        // The reader gets bytes: a buffer that grows stays on this thread.
+        let bits = crate::value::flat_string_bits(bits);
         let tag = bits & TAG_MASK;
         if tag == INTERNAL_WORD_TAG {
             return SerializedValue::Inline(bits);
         }
-        if tag == STRING_TAG {
+        if crate::value::is_heap_string_bits(bits) {
             let ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
             if !crate::value::addr_class::is_above_handle_band(ptr as usize) {
                 return SerializedValue::String(Vec::new());
@@ -556,7 +596,7 @@ impl Writer<'_> {
             return self.buffer(addr);
         }
         if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(addr) {
-            return self.typed_array(addr, kind);
+            return self.view(addr, kind);
         }
         let Some(header) = crate::value::addr_class::try_read_gc_header(addr) else {
             return self.unsupported("value of an unsupported type");
@@ -1352,14 +1392,9 @@ impl Writer<'_> {
         }
     }
 
-    /// ArrayBuffer, DataView, Uint8Array or Node Buffer: all are
-    /// `BufferHeader`s; a view finds its bytes through the view table.
+    /// A Node Buffer crosses as a Uint8Array.
     #[optimize(size)]
     unsafe fn buffer(&mut self, addr: usize) -> SerializedValue {
-        let header = addr as *const crate::buffer::BufferHeader;
-        if crate::buffer::is_detached_buffer(addr) {
-            return self.unsupported("detached ArrayBuffer");
-        }
         if crate::buffer::is_array_buffer(addr) {
             // An ArrayBuffer made for `buf.buffer` is a view over buf's bytes.
             return self.backing(crate::buffer::view::backing_of(addr));
@@ -1369,55 +1404,43 @@ impl Writer<'_> {
         } else {
             crate::typedarray_hook_slots::KIND_UINT8
         };
-        let length = crate::buffer::store::raw_length(header as usize);
-        if self.mode == CloneMode::Thread {
-            if kind == crate::typedarray_hook_slots::KIND_UINT8 {
-                // Keep perry/thread's plain-bytes form: no backing copy.
-                if let Err(seen) = self.begin(Some(addr)) {
-                    return seen;
-                }
-                return SerializedValue::Uint8Array(crate::buffer::bytes::no_gc(|scope| {
-                    crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(addr as i64), scope)
-                        .map(<[u8]>::to_vec)
-                        .unwrap_or_default()
-                }));
-            }
-            return self.visible_bytes_view(addr, kind, length);
-        }
-        if let Err(seen) = self.begin(Some(addr)) {
-            return seen;
-        }
-        let (backing, byte_offset) = match crate::buffer::view::lookup(addr) {
-            Some(info) => (info.backing, info.offset),
-            None => (addr, 0),
-        };
-        SerializedValue::View {
-            kind,
-            buffer: Box::new(self.backing(backing)),
-            byte_offset,
-            length,
-        }
+        self.view(addr, kind)
     }
 
     #[optimize(size)]
-    unsafe fn typed_array(&mut self, addr: usize, kind: u8) -> SerializedValue {
-        let length = crate::buffer::store::length(addr) as u32;
-        let meta = crate::typedarray_view::view_meta_of(addr);
-        if meta.is_some_and(|meta| crate::buffer::is_detached_buffer(meta.backing)) {
+    unsafe fn view(&mut self, addr: usize, kind: u8) -> SerializedValue {
+        if crate::buffer::is_detached_buffer(addr) {
             return self.unsupported("detached ArrayBuffer");
-        }
-        if self.mode == CloneMode::Thread {
-            let bytes = length * crate::typedarray_hook_slots::elem_size_for_kind(kind) as u32;
-            return self.visible_bytes_view(addr, kind, bytes);
         }
         if let Err(seen) = self.begin(Some(addr)) {
             return seen;
         }
-        // A typed array that owns its elements is its own backing store.
-        let (buffer, byte_offset) = match meta {
-            Some(meta) => (self.backing(meta.backing), meta.byte_offset),
-            None => (self.backing(addr), 0),
+        if self.mode == CloneMode::Thread {
+            return self.visible_bytes_view(addr, kind);
+        }
+        if crate::buffer::view::is_out_of_bounds_view(addr) {
+            return self.unsupported(if kind == VIEW_KIND_DATA_VIEW {
+                "#<DataView>"
+            } else {
+                "[object Object]"
+            });
+        }
+        let (backing, byte_offset) = match crate::buffer::view::lookup(addr) {
+            Some(meta) => (meta.backing, meta.offset),
+            None => (addr, 0),
         };
+        let buffer = self.backing(backing);
+        let mut length = Some(crate::buffer::store::length(addr) as u32);
+        if !self.resizable.is_empty()
+            && let Some(index) = self.seen.get(&(backing | 1))
+            && let Some(bounds) = self.resizable.get_mut(index)
+        {
+            if crate::buffer::view::is_length_tracking(addr) {
+                length = None;
+            }
+            let bytes = length.unwrap_or(0) as usize * crate::buffer::store::element_size(addr);
+            bounds.required = bounds.required.max(byte_offset as usize + bytes);
+        }
         SerializedValue::View {
             kind,
             buffer: Box::new(buffer),
@@ -1429,32 +1452,21 @@ impl Writer<'_> {
     /// `perry/thread` form of a view: only the bytes it shows, in a fresh
     /// buffer of their own.
     #[optimize(size)]
-    unsafe fn visible_bytes_view(
-        &mut self,
-        addr: usize,
-        kind: u8,
-        byte_len: u32,
-    ) -> SerializedValue {
-        if let Err(seen) = self.begin(Some(addr)) {
-            return seen;
+    unsafe fn visible_bytes_view(&mut self, addr: usize, kind: u8) -> SerializedValue {
+        let bytes = crate::buffer::bytes::no_gc(|scope| {
+            crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(addr as i64), scope)
+                .map(<[u8]>::to_vec)
+                .unwrap_or_default()
+        });
+        if kind == crate::typedarray_hook_slots::KIND_UINT8 {
+            return SerializedValue::Uint8Array(bytes);
         }
         let _ = self.begin(None);
-        let elem = if kind == VIEW_KIND_DATA_VIEW {
-            1
-        } else {
-            crate::typedarray_hook_slots::elem_size_for_kind(kind) as u32
-        };
         SerializedValue::View {
             kind,
-            buffer: Box::new(SerializedValue::ArrayBuffer(crate::buffer::bytes::no_gc(
-                |scope| {
-                    crate::buffer::bytes::bytes(crate::value::js_nanbox_pointer(addr as i64), scope)
-                        .map(<[u8]>::to_vec)
-                        .unwrap_or_default()
-                },
-            ))),
+            buffer: Box::new(SerializedValue::ArrayBuffer(bytes)),
             byte_offset: 0,
-            length: byte_len / elem,
+            length: Some(crate::buffer::store::length(addr) as u32),
         }
     }
 
@@ -1471,11 +1483,20 @@ impl Writer<'_> {
         if let Err(seen) = self.begin(Some(backing | 1)) {
             return seen;
         }
-        if self.transfer.contains(&backing) {
-            // A typed owner stores an element count; its ArrayBuffer carries bytes.
-            let length = crate::buffer::store::owner_byte_length(backing) as u32;
+        let transfer = self.transfer.contains(&backing);
+        let max = crate::buffer::resizable_max_byte_length(backing);
+        if max.is_some() && self.mode == CloneMode::Message {
+            self.resizable.insert(
+                self.next_index - 1,
+                ViewBounds {
+                    snapshot: (!transfer).then(|| crate::buffer::store::length(backing)),
+                    required: 0,
+                },
+            );
+        }
+        if transfer {
             return SerializedValue::TransferredArrayBuffer(
-                crate::buffer::TransferredBacking::pending(backing, length),
+                crate::buffer::TransferredBacking::pending(backing),
             );
         }
         let bytes = crate::buffer::bytes::no_gc(|scope| {
@@ -1483,7 +1504,10 @@ impl Writer<'_> {
                 .map(<[u8]>::to_vec)
                 .unwrap_or_default()
         });
-        SerializedValue::ArrayBuffer(bytes)
+        match max {
+            Some(max) => SerializedValue::ResizableArrayBuffer(bytes, max),
+            None => SerializedValue::ArrayBuffer(bytes),
+        }
     }
 
     /// Entries are read from the raw table; deleted entries are holes.
@@ -1583,9 +1607,16 @@ impl Writer<'_> {
             match result {
                 Ok(value) => {
                     let value = self.scope.root_nanbox_f64(value);
-                    let text = crate::value::js_get_string_pointer_unified(value.get_nanbox_f64())
-                        as *const crate::string::StringHeader;
-                    (!text.is_null()).then(|| string_bytes(text))
+                    // Only a string is cloned as the stack; any other value
+                    // leaves the clone without one.
+                    if JSValue::from_bits(value.get_nanbox_u64()).is_any_string() {
+                        let text =
+                            crate::value::js_get_string_pointer_unified(value.get_nanbox_f64())
+                                as *const crate::string::StringHeader;
+                        (!text.is_null()).then(|| string_bytes(text))
+                    } else {
+                        None
+                    }
                 }
                 Err(error) => {
                     self.failure = Some(Failure::Thrown(error.root(self.scope)));

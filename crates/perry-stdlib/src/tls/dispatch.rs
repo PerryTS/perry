@@ -10,8 +10,8 @@
 use perry_runtime::JSValue;
 
 use super::{
-    dispatch_event, flow, is_closed_tls_handle, is_tls_server_handle, is_tls_socket_handle,
-    js_tls_server_add_context, js_tls_server_address, js_tls_server_close,
+    TAG_UNDEFINED_BITS, dispatch_event, flow, is_closed_tls_handle, is_tls_server_handle,
+    is_tls_socket_handle, js_tls_server_add_context, js_tls_server_address, js_tls_server_close,
     js_tls_server_get_ticket_keys, js_tls_server_set_secure_context, js_tls_server_set_ticket_keys,
     js_tls_socket_export_keying_material, js_tls_socket_get_certificate, js_tls_socket_get_cipher,
     js_tls_socket_get_ephemeral_key_info, js_tls_socket_get_finished,
@@ -20,7 +20,7 @@ use super::{
     js_tls_socket_get_shared_sigalgs, js_tls_socket_get_x509_certificate,
     js_tls_socket_is_session_reused, js_tls_socket_set_key_cert,
     js_tls_socket_set_max_send_fragment, listen_server, nanbox_handle, nanbox_str, servers,
-    sockets, undefined, TAG_UNDEFINED_BITS,
+    sockets, undefined,
 };
 
 /// Whether `handle` is an established server-side connection.
@@ -117,6 +117,9 @@ pub fn should_dispatch_tls_handle(handle: i64, method: &str) -> bool {
     {
         return true;
     }
+    if matches!(method, "write" | "end") && flow::was_accepted(handle) {
+        return true;
+    }
     if is_tls_server_handle(handle) {
         return tls_server_method_name_static(method).is_some();
     }
@@ -182,7 +185,7 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                     handle,
                     args.first().copied().unwrap_or(undefined()),
                     args.get(1).copied().unwrap_or(undefined()),
-                )
+                );
             }
             "getTicketKeys" => return js_tls_server_get_ticket_keys(handle),
             "setTicketKeys" => {
@@ -190,7 +193,7 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                 return undefined();
             }
             "_getServerData" => {
-                return perry_runtime::tls::js_tls_server_get_data(nanbox_handle(handle))
+                return perry_runtime::tls::js_tls_server_get_data(nanbox_handle(handle));
             }
             "_setServerData" => {
                 let data = args.first().copied().unwrap_or(undefined());
@@ -201,6 +204,9 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
         }
     }
 
+    if matches!(method, "write" | "end") && flow::was_accepted(handle) {
+        return flow::after_close(handle, method, args);
+    }
     if is_tls_socket_handle(handle) {
         // Client TLSSockets returned by tls.connect are backed by perry-ext-net
         // (the only net provider since tokio lane L4). Keep their stream/event
@@ -226,6 +232,8 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                 }
                 return undefined();
             }
+            // A closed socket gives its destination nothing.
+            "pipe" => return args.first().copied().unwrap_or_else(undefined),
             _ if flow::method_name(method).is_some() => return undefined(),
             "getProtocol" => return js_tls_socket_get_protocol(handle),
             "getCipher" => return js_tls_socket_get_cipher(handle),
@@ -233,7 +241,7 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                 return js_tls_socket_get_peer_certificate(
                     handle,
                     args.first().copied().unwrap_or(undefined()),
-                )
+                );
             }
             "getCertificate" => return js_tls_socket_get_certificate(handle),
             "getSession" => return js_tls_socket_get_session(handle),
@@ -244,13 +252,13 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                     args.first().copied().unwrap_or(0.0),
                     args.get(1).copied().unwrap_or(undefined()).to_bits() as i64,
                     args.get(2).copied().unwrap_or(undefined()).to_bits() as i64,
-                )
+                );
             }
             "setMaxSendFragment" => {
                 return js_tls_socket_set_max_send_fragment(
                     handle,
                     args.first().copied().unwrap_or(0.0),
-                )
+                );
             }
             "getEphemeralKeyInfo" => return js_tls_socket_get_ephemeral_key_info(handle),
             "getFinished" => return js_tls_socket_get_finished(handle),
@@ -262,7 +270,7 @@ pub unsafe fn dispatch_tls_handle(handle: i64, method: &str, args: &[f64]) -> f6
                 return js_tls_socket_set_key_cert(
                     handle,
                     args.first().copied().unwrap_or(undefined()),
-                )
+                );
             }
             "ref" | "unref" => return nanbox_handle(handle),
             _ => return dispatch_event(handle, method, args),
@@ -369,7 +377,7 @@ pub unsafe fn dispatch_tls_property(handle: i64, property: &str) -> Option<f64> 
                         })
                         .map(|error| nanbox_str(&error))
                         .unwrap_or_else(|| f64::from_bits(perry_runtime::JSValue::null().bits())),
-                )
+                );
             }
             "servername" => {
                 return Some(
@@ -384,7 +392,7 @@ pub unsafe fn dispatch_tls_property(handle: i64, property: &str) -> Option<f64> 
                         })
                         .map(|servername| nanbox_str(&servername))
                         .unwrap_or_else(|| f64::from_bits(perry_runtime::JSValue::null().bits())),
-                )
+                );
             }
             "alpnProtocol" => {
                 if let Some(metadata) = perry_runtime::tls::tls_client_metadata(handle) {
@@ -431,7 +439,7 @@ pub unsafe fn dispatch_tls_property(handle: i64, property: &str) -> Option<f64> 
                         .and_then(|socket| socket.server_handle)
                         .map(nanbox_handle)
                         .unwrap_or_else(undefined),
-                )
+                );
             }
             _ => {}
         }
@@ -450,7 +458,8 @@ pub unsafe fn dispatch_tls_property(handle: i64, property: &str) -> Option<f64> 
             return Some(bind_static_handle_method(handle, method));
         }
     }
-    None
+    // A closed socket still tells how it ended.
+    flow::property(handle, property)
 }
 
 #[cfg(test)]

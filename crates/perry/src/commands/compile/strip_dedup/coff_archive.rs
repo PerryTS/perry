@@ -2,7 +2,7 @@
 //! and extracts the members, MSVC's `lib.exe` writes the new archive. Every
 //! install that links with `link.exe` has `lib.exe` beside it.
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use object::read::archive::ArchiveFile;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};

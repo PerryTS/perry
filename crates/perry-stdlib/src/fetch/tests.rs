@@ -824,7 +824,7 @@ fn a_bun_file_body_is_the_files_bytes_and_type() {
     let body = js_response_body_init_ptr(file.get_nanbox_f64());
     assert_eq!(body, 0, "a BunFile body travels out of band");
     assert_eq!(
-        take_pending_fetch_body_bytes().as_deref(),
+        take_pending_fetch_body().and_then(Result::ok).as_deref(),
         Some(&b"hello file\n"[..])
     );
     assert_eq!(
@@ -1028,7 +1028,7 @@ fn json_data_never_reads_a_file_as_a_body() {
     let text = perry_runtime::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
     let forged = unsafe { perry_runtime::json::js_json_parse(text) };
     let body = js_response_body_init_ptr(f64::from_bits(forged.bits()));
-    assert!(take_pending_fetch_body_bytes().is_none());
+    assert!(take_pending_fetch_body().is_none());
     assert_eq!(
         unsafe { dispatch::body_bytes_from_header(body as *const StringHeader) }.as_deref(),
         Some(&b"[object Object]"[..])
@@ -1043,7 +1043,7 @@ fn a_body_hands_over_its_content_type() {
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let extract = |value: f64| {
         assert_eq!(js_response_body_init_ptr(value), 0);
-        let bytes = String::from_utf8(take_pending_fetch_body_bytes().unwrap()).unwrap();
+        let bytes = String::from_utf8(take_pending_fetch_body().unwrap().ok().unwrap()).unwrap();
         (bytes, take_pending_fetch_body_content_type())
     };
 
@@ -1092,7 +1092,7 @@ fn an_open_as_blob_body_is_the_files_bytes_and_type() {
     assert_eq!(kept.to_bits(), blob.get_nanbox_f64().to_bits());
     assert_eq!(js_response_body_init_ptr(kept), 0);
     assert_eq!(
-        take_pending_fetch_body_bytes().as_deref(),
+        take_pending_fetch_body().and_then(Result::ok).as_deref(),
         Some(&[0u8, 255, 128, 10][..])
     );
     assert!(take_pending_fetch_body_content_type().is_none());
@@ -1140,6 +1140,6 @@ fn converting_a_body_keeps_its_kind_and_leaves_nothing_pending() {
     let object = perry_runtime::value::js_nanbox_pointer(object as i64);
     let converted = js_response_body_convert(object);
     assert!(JSValue::from_bits(converted.to_bits()).is_any_string());
-    assert!(take_pending_fetch_body_bytes().is_none());
+    assert!(take_pending_fetch_body().is_none());
     assert!(take_pending_fetch_body_content_type().is_none());
 }

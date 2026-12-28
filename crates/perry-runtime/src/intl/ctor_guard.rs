@@ -3,7 +3,7 @@
 //! `intl.rs` to keep that file under the repository's 2,000-line gate.
 
 use crate::closure::ClosureHeader;
-use crate::object::{js_object_get_field_by_name_f64, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_get_field_by_name_f64};
 use crate::string::js_string_from_bytes;
 use crate::value::JSValue;
 

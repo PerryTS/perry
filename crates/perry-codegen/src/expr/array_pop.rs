@@ -6,8 +6,8 @@
 //! tower of subclass / plain-object probes. In the wolf-ecs entity cycle the
 //! plain-array `packed.pop()` of `SparseSet.remove` and `createEntity` is 8–10%
 //! of self time with nothing but that fast path running (Linux `perf`, 10 s
-//! twins). This emits the same decision inline, exactly as the runtime makes
-//! it, and keeps the runtime call as the fallback for everything else:
+//! twins). This emits that fast path inline and keeps the runtime call as the
+//! fallback for everything else. The inline arm needs:
 //!
 //! * a `POINTER`-tagged heap handle (the receiver may be a claimed, not
 //!   proven, Array: a String or a NaN-boxed number takes the call);
@@ -17,17 +17,20 @@
 //!   throw, a descriptor-bearing one needs the descriptor-aware `[[Delete]]`;
 //! * `PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED == 0` — a polluted
 //!   `Array.prototype` can intercept the element read;
+//! * `PERRY_GC_SATB_MARKING == 0`: while a cycle marks, the popped word must
+//!   reach the SATB log, which `js_array_pop_f64` does
+//!   (`array_truncate_length`);
 //! * `0 < length <= capacity <= 100_000_000` and the popped slot is not the
 //!   hole sentinel (a hole reads through the prototype chain).
 //!
 //! On the inline arm the element is read, `length` is decremented and the
 //! element returned. Nothing is allocated and no pointer is stored (the
-//! length word is an `i32`), so there is no GC bookkeeping: the runtime's
-//! fast path performs none either. An empty array takes the call (it answers
-//! `undefined`, and that arm is the runtime's to keep fast).
-use crate::types::{DOUBLE, I1, I16, I32, I64, I8};
+//! length word is an `i32`), so it owes no write barrier. An empty array takes
+//! the call (it answers `undefined`, and that arm is the runtime's to keep
+//! fast).
+use crate::types::{DOUBLE, I1, I8, I16, I32, I64};
 
-use super::{unbox_to_i64, FnCtx};
+use super::{FnCtx, unbox_to_i64};
 
 /// `FROZEN | SEALED | NO_EXTEND` in the GcHeader's `_reserved` word (0x007) —
 /// the same mask `js_array_pop_f64` tests. Element descriptors (a
@@ -35,7 +38,6 @@ use super::{unbox_to_i64, FnCtx};
 const POP_BLOCKING_FLAGS_I16: &str = "7";
 const POINTER_TAG_HI16: &str = "32765"; // 0x7FFD
 const HANDLE_BAND_TOP: &str = crate::expr::receiver_range::HANDLE_BAND_TOP_LITERAL;
-const HEAP_LIMIT: &str = "140737488355328"; // 2^47
 const GC_FLAG_FORWARDED_I8: &str = "-128"; // 0x80 as i8
 const MAX_FAST_LENGTH_I32: &str = "100000000";
 
@@ -68,6 +70,8 @@ pub(crate) fn lower_array_pop_inline(ctx: &mut FnCtx<'_>, recv_box: &str) -> Str
     let slow_label = ctx.block_label(slow_idx);
     let merge_label = ctx.block_label(merge_idx);
 
+    let heap_limit =
+        crate::target_layout::heap_addr_upper_bound_exclusive(ctx.target_triple).to_string();
     let handle = {
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(recv_box);
@@ -75,7 +79,7 @@ pub(crate) fn lower_array_pop_inline(ctx: &mut FnCtx<'_>, recv_box: &str) -> Str
         let is_ptr = blk.icmp_eq(I64, &tag, POINTER_TAG_HI16);
         let handle = unbox_to_i64(blk, recv_box);
         let above_band = blk.icmp_ugt(I64, &handle, HANDLE_BAND_TOP);
-        let below_heap = blk.icmp_ult(I64, &handle, HEAP_LIMIT);
+        let below_heap = blk.icmp_ult(I64, &handle, &heap_limit);
         let in_heap = blk.and(I1, &above_band, &below_heap);
         let heap_candidate = blk.and(I1, &is_ptr, &in_heap);
         blk.cond_br(&heap_candidate, &hdr_label, &slow_label);
@@ -198,8 +202,11 @@ pub(crate) fn lower_array_pop_inline(ctx: &mut FnCtx<'_>, recv_box: &str) -> Str
         let nonempty = blk.icmp_ne(I32, &length, "0");
         let within_capacity = blk.icmp_ule(I32, &length, &capacity);
         let sane = blk.icmp_ule(I32, &length, MAX_FAST_LENGTH_I32);
+        let marking = crate::expr::write_barrier::emit_satb_marking_check(blk);
+        let not_marking = blk.xor(I1, &marking, "true");
         let mut ok = blk.and(I1, &nonempty, &within_capacity);
         ok = blk.and(I1, &ok, &sane);
+        ok = blk.and(I1, &ok, &not_marking);
         let new_length = blk.sub(I32, &length, "1");
         blk.cond_br(&ok, &read_label, &slow_label);
         new_length
@@ -369,6 +376,7 @@ mod tests {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             }],
             return_type: Type::Any,
@@ -418,6 +426,50 @@ mod tests {
         .expect("LLVM IR should be UTF-8")
     }
 
+    /// The branch that ends `len` goes on to the element read only while no
+    /// cycle marks: its condition is a conjunction that holds the negated
+    /// marking byte, and its false edge leads to `miss`.
+    fn assert_marking_leaves_the_inline_arm(ir: &str, len: &str, miss: &str, what: &str) {
+        let defined_by = |rhs: &str| {
+            len.lines()
+                .filter_map(|l| l.trim().split_once(" = "))
+                .find(|(_, def)| def.starts_with(rhs))
+                .map(|(reg, _)| reg)
+                .unwrap_or_else(|| panic!("{what}: no `{rhs}` in:\n{len}"))
+        };
+        let byte = defined_by("load i8, ptr @PERRY_GC_SATB_MARKING");
+        let marking = defined_by(&format!("icmp ne i8 {byte}, 0"));
+        let idle = defined_by(&format!("xor i1 {marking}, true"));
+        let branch: Vec<&str> = len
+            .lines()
+            .rev()
+            .find_map(|l| l.trim().strip_prefix("br i1 "))
+            .unwrap_or_else(|| panic!("{what}: no conditional branch:\n{len}"))
+            .split(", ")
+            .collect();
+        let mut conjuncts = vec![branch[0]];
+        let mut holds_idle = false;
+        while let Some(reg) = conjuncts.pop() {
+            holds_idle |= reg == idle;
+            let and = format!("{reg} = and i1 ");
+            if let Some(operands) = len.lines().find_map(|l| l.trim().strip_prefix(&and)) {
+                conjuncts.extend(operands.split(", "));
+            }
+        }
+        assert!(
+            holds_idle,
+            "{what}: the branch must require that no cycle marks:\n{len}"
+        );
+        let edge = |at: usize| {
+            let label = branch[at].trim_start_matches("label %");
+            crate::testing::past_stack_guard(ir, label)
+        };
+        assert!(
+            edge(1).starts_with("apop.read.") && edge(2).starts_with(miss),
+            "{what}: a marking cycle must lead to `{miss}`:\n{len}"
+        );
+    }
+
     fn assert_inline_pop_tier(ir: &str, what: &str) {
         for label in [
             "apop.hdr",
@@ -459,6 +511,9 @@ mod tests {
             "{what}: the header gate must test the receiver's own custom-prototype \
              bit, not only the process-wide latch (#10593):\n{hdr}"
         );
+        let len = super::super::class_field_barrier_tests::block_body(ir, "apop.len.")
+            .expect("length block");
+        assert_marking_leaves_the_inline_arm(ir, &len, "apop.slow.", what);
         let read = super::super::class_field_barrier_tests::block_body(ir, "apop.read.")
             .expect("read block");
         assert!(

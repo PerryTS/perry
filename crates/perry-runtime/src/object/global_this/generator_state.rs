@@ -629,17 +629,12 @@ pub(crate) unsafe fn resume_fixed_step(
     }
     set(3, crate::value::TAG_TRUE);
     if op == 0.0 {
-        // The ordinary next() call sends undefined. Its bits prove there is
-        // no managed edge to publish, just as for the frame's done/executing
-        // controls. Keep the full slot operation for sent values that need the
-        // barrier.
-        if arg.to_bits() == crate::value::TAG_UNDEFINED {
-            set(2, crate::value::TAG_UNDEFINED);
-        } else {
-            state.with_const_ptr::<crate::closure::ClosureHeader, _>(|p| {
-                js_generator_set_slot(p.cast_mut(), 2, arg.to_bits())
-            });
-        }
+        // The sent slot may still hold the previous sent value (the body does
+        // not clear it), so also an `undefined` takes the full slot operation:
+        // it logs the old word while a cycle marks.
+        state.with_const_ptr::<crate::closure::ClosureHeader, _>(|p| {
+            js_generator_set_slot(p.cast_mut(), 2, arg.to_bits())
+        });
     }
     // next consumes the sent slot from this refreshed frame at body entry,
     // including after barrier work. Abrupt arguments cross no slot barrier;

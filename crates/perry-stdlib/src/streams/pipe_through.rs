@@ -1,11 +1,11 @@
 //! `ReadableStream.prototype.pipeThrough`: argument validation and transform-pair resolution.
 
 use super::{
-    is_object_value, js_nanbox_get_pointer, js_object_get_field_by_name,
-    js_promise_mark_internally_handled, js_readable_stream_pipe_to, js_stream_unwrap_handle,
-    js_string_from_bytes, js_transform_stream_new, js_transform_stream_readable,
-    js_transform_stream_writable, rs_exists, stream_id, subclass, throw_type_error, with_rs,
-    ws_rec, ObjectHeader, RsRef, WsRef, TAG_UNDEFINED,
+    ObjectHeader, RsRef, TAG_UNDEFINED, WsRef, is_object_value, js_nanbox_get_pointer,
+    js_object_get_field_by_name, js_promise_mark_internally_handled, js_readable_stream_pipe_to,
+    js_stream_unwrap_handle, js_string_from_bytes, js_transform_stream_new,
+    js_transform_stream_readable, js_transform_stream_writable, rs_exists, stream_id, subclass,
+    throw_type_error, with_rs, ws_rec,
 };
 
 pub(super) fn pipe_through_validation_error(

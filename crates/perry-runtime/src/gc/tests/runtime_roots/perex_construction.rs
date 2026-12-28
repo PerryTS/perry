@@ -1,7 +1,7 @@
 use super::*;
 use crate::regex::RegExpHeader;
 use crate::string::StringHeader;
-use crate::value::{js_nanbox_pointer, js_nanbox_string, TAG_UNDEFINED};
+use crate::value::{TAG_UNDEFINED, js_nanbox_pointer, js_nanbox_string};
 
 fn text<'s>(scope: &'s RuntimeHandleScope, bytes: &[u8]) -> RuntimeHandle<'s> {
     scope.root_string_ptr(crate::string::js_string_from_bytes(
@@ -38,7 +38,7 @@ fn bytes(ptr: *const StringHeader) -> Vec<u8> {
 /// `poll_on_stride` call fails with 0.
 #[test]
 fn the_pre_search_poll_runs_on_one_search_in_sixty_four() {
-    use crate::regex::perex_runtime::{PRE_SEARCH_POLLS_RUN, PRE_SEARCH_POLL_STRIDE};
+    use crate::regex::perex_runtime::{PRE_SEARCH_POLL_STRIDE, PRE_SEARCH_POLLS_RUN};
 
     let scope = RuntimeHandleScope::new();
     let re = construct(&scope, b"[0-9]+", b"");
@@ -231,9 +231,12 @@ fn perex_constructor_validates_before_publication_and_preserves_display_units() 
         let flags = text(&scope, flags.as_bytes());
         let roots = RuntimeHandleScope::active_len_for_tests();
         let live = external_side_live_bytes();
-        assert!(crate::exception::catch_js_throw(|| pattern
-            .with_const_ptr(|p| { flags.with_const_ptr(|f| crate::regex::js_regexp_new(p, f)) }))
-        .is_err());
+        assert!(
+            crate::exception::catch_js_throw(|| pattern.with_const_ptr(|p| {
+                flags.with_const_ptr(|f| crate::regex::js_regexp_new(p, f))
+            }))
+            .is_err()
+        );
         assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);
         assert_eq!(external_side_live_bytes(), live);
     }
@@ -247,16 +250,18 @@ fn perex_recompile_publishes_after_success_before_throwing_lastindex_write() {
     let scope = RuntimeHandleScope::new();
     let re = construct(&scope, b"a", b"g");
     let invalid = text(&scope, b"(");
-    assert!(crate::exception::catch_js_throw(|| re.with_mut_ptr(|re| {
-        invalid.with_const_ptr(|source: *const StringHeader| {
-            crate::regex::js_regexp_compile_value(
-                re,
-                js_nanbox_string(source as i64),
-                f64::from_bits(TAG_UNDEFINED),
-            )
-        })
-    }))
-    .is_err());
+    assert!(
+        crate::exception::catch_js_throw(|| re.with_mut_ptr(|re| {
+            invalid.with_const_ptr(|source: *const StringHeader| {
+                crate::regex::js_regexp_compile_value(
+                    re,
+                    js_nanbox_string(source as i64),
+                    f64::from_bits(TAG_UNDEFINED),
+                )
+            })
+        }))
+        .is_err()
+    );
     assert_eq!(
         bytes(re.with_const_ptr(|p| crate::regex::js_regexp_get_source(p))),
         b"a"
@@ -269,16 +274,18 @@ fn perex_recompile_publishes_after_success_before_throwing_lastindex_write() {
             crate::object::PropertyAttrs::new(false, false, false),
         )
     });
-    assert!(crate::exception::catch_js_throw(|| re.with_mut_ptr(|re| {
-        next.with_const_ptr(|source: *const StringHeader| {
-            crate::regex::js_regexp_compile_value(
-                re,
-                js_nanbox_string(source as i64),
-                f64::from_bits(TAG_UNDEFINED),
-            )
-        })
-    }))
-    .is_err());
+    assert!(
+        crate::exception::catch_js_throw(|| re.with_mut_ptr(|re| {
+            next.with_const_ptr(|source: *const StringHeader| {
+                crate::regex::js_regexp_compile_value(
+                    re,
+                    js_nanbox_string(source as i64),
+                    f64::from_bits(TAG_UNDEFINED),
+                )
+            })
+        }))
+        .is_err()
+    );
     assert_eq!(
         bytes(re.with_const_ptr(|p| crate::regex::js_regexp_get_source(p))),
         b"b"

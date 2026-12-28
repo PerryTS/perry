@@ -353,9 +353,6 @@ pub(super) fn declares_const_enum(
     subpath: Option<&str>,
     names: &[String],
 ) -> bool {
-    static FROM: OnceLock<Option<perry_perex::tooling::Regex>> = OnceLock::new();
-    let from = FROM
-        .get_or_init(|| perry_perex::tooling::Regex::new(r#"\bfrom\s*['"](\.[^'"\n]*)['"]"#).ok());
     let patterns: Vec<perry_perex::tooling::Regex> = names
         .iter()
         .filter_map(|name| {
@@ -369,16 +366,30 @@ pub(super) fn declares_const_enum(
     let Some(entry) = resolve_package_declaration_entry(package_dir, subpath, None) else {
         return false;
     };
+    any_declaration(entry, |text| patterns.iter().any(|re| re.is_match(text)))
+}
+
+/// True when `matches` holds for the text of the declaration file `entry` or
+/// of one it reaches by relative re-exports and imports, each read once.
+pub(super) fn any_declaration(entry: PathBuf, mut matches: impl FnMut(&str) -> bool) -> bool {
+    static FROM: OnceLock<Option<perry_perex::tooling::Regex>> = OnceLock::new();
+    let from = FROM
+        .get_or_init(|| perry_perex::tooling::Regex::new(r#"\bfrom\s*['"](\.[^'"\n]*)['"]"#).ok());
     let mut queue = vec![entry];
     let mut seen: HashSet<PathBuf> = HashSet::new();
     while let Some(declaration) = queue.pop() {
+        // Folders that import each other through `../` spell one file in ever
+        // longer ways: only its canonical path ends the walk.
+        let Ok(declaration) = declaration.ask_canonicalize() else {
+            continue;
+        };
         if !seen.insert(declaration.clone()) {
             continue;
         }
         let Ok(text) = reads::read_to_string(&declaration) else {
             continue;
         };
-        if patterns.iter().any(|re| re.is_match(&text)) {
+        if matches(&text) {
             return true;
         }
         let (Some(re), Some(dir)) = (from.as_ref(), declaration.parent()) else {

@@ -1,6 +1,7 @@
 //! `ReadableStream` construction, `getReader()`, reader acquisition, `locked` and `cancel()`.
 
 use super::{
+    AcquireError, JSValue, Promise, ReadableState, RsRef, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED,
     acquire_reader, alloc_readable, alloc_readable_with_strategy, alloc_readable_with_type,
     alloc_uint8array_from_bytes, byob, close_pending, closure_from_bits, ensure_gc_registered,
     invoke_start, js_promise_new, js_promise_reject, js_promise_rejected, js_promise_resolve,
@@ -8,10 +9,9 @@ use super::{
     rejected_type_error_with_code, rs_rec, settle_stream_action_promise,
     strategy::size_then_high_water_mark, stream_action_promise, stream_id, stream_object_field,
     stream_value, tee, throw_type_error, throw_type_error_with_code, transform,
-    try_call_stream_action, with_rs, AcquireError, JSValue, Promise, ReadableState, RsRef,
-    TAG_FALSE, TAG_TRUE, TAG_UNDEFINED,
+    try_call_stream_action, with_rs,
 };
-use super::{state, ClosureHeader};
+use super::{ClosureHeader, state};
 
 /// `new ReadableStream({ start, pull, cancel })` — `start_cb` / `pull_cb`
 /// / `cancel_cb` are NaN-boxed `*ClosureHeader` bits (or undefined). The

@@ -64,9 +64,12 @@ console.log(({} as any) instanceof f);"#;
 
 #[test]
 fn a_prototype_getter_no_instanceof_reads_stays_inactive() {
-    assert!(!hit_runs(&format!(
-        "const f: any = () => 0;\nObject.defineProperty(f, 'prototype', {{ {GET} }});\nconsole.log(({{}} as any) instanceof Array);"
-    ), None));
+    assert!(!hit_runs(
+        &format!(
+            "const f: any = () => 0;\nObject.defineProperty(f, 'prototype', {{ {GET} }});\nconsole.log(({{}} as any) instanceof Array);"
+        ),
+        None
+    ));
 }
 
 #[test]

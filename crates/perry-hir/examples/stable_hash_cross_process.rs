@@ -70,6 +70,7 @@ fn build_canonical() -> Module {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
             byte_offset: 0,
         }],

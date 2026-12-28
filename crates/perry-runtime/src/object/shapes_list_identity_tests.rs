@@ -76,10 +76,12 @@ fn an_owned_lists_family_stays_keyed_by_its_heap_address() {
     let record = crate::state::state().shapes.slab().get_handle(id).unwrap();
     assert_eq!(record.keys_node(), canonical_keys::NO_NODE);
     let inner = crate::state::state().shapes.inner.borrow();
-    assert!(inner
-        .owned_families
-        .get(&(arr as u64))
-        .is_some_and(|ids| ids.contains(id)));
+    assert!(
+        inner
+            .owned_families
+            .get(&(arr as u64))
+            .is_some_and(|ids| ids.contains(id))
+    );
 }
 
 /// The determinism test: the same program state built twice, once with the
@@ -145,12 +147,14 @@ fn a_backings_slot_index_lives_on_its_owner_node() {
             }
         });
         assert_eq!(homes, 1, "one index per backing");
-        assert!(crate::state::state()
-            .shapes
-            .inner
-            .borrow()
-            .owned_indices
-            .is_empty());
+        assert!(
+            crate::state::state()
+                .shapes
+                .inner
+                .borrow()
+                .owned_indices
+                .is_empty()
+        );
         // A complete index proves absence.
         let missing = b"cki_s2_missing";
         let hash = crate::object::key_bytes_hash(missing.as_ptr(), missing.len());

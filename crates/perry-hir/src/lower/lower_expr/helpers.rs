@@ -261,36 +261,13 @@ pub(crate) fn wrap_with_gets(property: &str, fallback: Expr, envs: Vec<LocalId>)
         })
 }
 
-/// The HOLE-sentinel `Stmt::Let` for a with-fallback implicit global,
-/// emitted just ahead of the with statement that minted it.
-pub(crate) fn with_implicit_unset_let(id: LocalId, name: String) -> Stmt {
-    Stmt::Let {
-        lexical: false,
-        byte_offset: 0, /*HPOS*/
-        id,
-        name,
-        ty: Type::Any,
-        mutable: true,
-        init: Some(Expr::Call {
-            byte_end: 0,
-            callee: Box::new(Expr::ExternFuncRef {
-                name: "js_with_implicit_unset".to_string(),
-                param_types: vec![],
-                return_type: Type::Any,
-            }),
-            args: vec![],
-            type_args: vec![],
-            byte_offset: 0,
-            callee_text: None,
-        }),
-    }
-}
-
+/// Where a write inside `with` goes when no object of it has the name. `None`
+/// is a sloppy write to an undeclared name: a property of the global object.
 pub(crate) fn with_set_fallback_for_ident(
-    ctx: &mut LoweringContext,
+    ctx: &LoweringContext,
     name: &str,
-) -> WithSetFallback {
-    if ctx.dead_binding_named(name).is_some() {
+) -> Option<WithSetFallback> {
+    Some(if ctx.dead_binding_named(name).is_some() {
         WithSetFallback::ThrowReferenceError
     } else if let Some(id) = ctx.lookup_local(name) {
         if ctx.is_local_immutable(id) {
@@ -303,21 +280,8 @@ pub(crate) fn with_set_fallback_for_ident(
     } else if ctx.current_strict {
         WithSetFallback::ThrowReferenceError
     } else {
-        perry_parser::say!(
-            "  Warning: Assignment to undeclared variable '{}', creating implicit local",
-            name
-        );
-        // Sloppy implicit global — must survive the with-body block scope so
-        // reads AFTER the with statement resolve to the same binding
-        // (`with (o) { result = f(); } … use result` — test262 S13.2.2_A19).
-        // Whether the binding materialises is decided at RUNTIME (the env may
-        // own the property and take the write — with/12.10-0-7), so the local
-        // starts as a HOLE sentinel and reads check it.
-        let id = ctx.define_sloppy_implicit_global(name.to_string());
-        ctx.with_sloppy_implicit_ids.insert(id, name.to_string());
-        ctx.pending_with_implicit_inits.push((id, name.to_string()));
-        WithSetFallback::SloppyImplicit(id)
-    }
+        return None;
+    })
 }
 
 pub(crate) fn anonymous_class_has_static_name_member(class: &ast::Class) -> bool {

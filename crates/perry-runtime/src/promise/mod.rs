@@ -14,7 +14,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
 use crate::async_context::{
-    capture_context, restore_context, scan_snapshot_roots_mut, AsyncContextSnapshot,
+    AsyncContextSnapshot, capture_context, restore_context, scan_snapshot_roots_mut,
 };
 
 mod all_slot;
@@ -25,9 +25,9 @@ mod await_reaction;
 pub mod checked_dispatch;
 pub mod combinators;
 mod job_queue;
+use job_queue::EnqueuePromiseJob;
 pub(crate) use job_queue::discard_cancelled_guest_jobs;
 pub(crate) use job_queue::eligible_guest_jobs_pending;
-use job_queue::EnqueuePromiseJob;
 #[cfg(test)]
 mod cross_thread_pin_tests;
 pub(crate) mod host_calls;
@@ -47,8 +47,8 @@ pub use host_jobs::{
 };
 #[cfg(feature = "native-host-rejections")]
 pub use host_rejections::{
-    perry_install_promise_tracker_v1, perry_promise_has_handler_v1,
-    perry_remove_promise_tracker_v1, HostPromiseTrackerV1,
+    HostPromiseTrackerV1, perry_install_promise_tracker_v1, perry_promise_has_handler_v1,
+    perry_remove_promise_tracker_v1,
 };
 pub mod native_async;
 pub(crate) mod operation_owner;
@@ -99,17 +99,17 @@ pub use microtasks::{
     js_promise_run_microtasks_await_loop, js_promise_run_microtasks_event_loop,
 };
 pub use native_async::{
+    NativeAsyncCompletion, PERRY_NATIVE_ASYNC_ALREADY_COMPLETED,
+    PERRY_NATIVE_ASYNC_CLEANUP_ON_CANCEL, PERRY_NATIVE_ASYNC_CLEANUP_ON_REJECT,
+    PERRY_NATIVE_ASYNC_CLEANUP_ON_SUCCESS, PERRY_NATIVE_ASYNC_INVALID, PERRY_NATIVE_ASYNC_OK,
+    PERRY_NATIVE_ASYNC_THREAD_MAIN, PERRY_NATIVE_ASYNC_WRONG_THREAD,
     js_native_async_completion_attach_handle, js_native_async_completion_cancel,
     js_native_async_completion_new, js_native_async_completion_promise,
     js_native_async_completion_reject_bits, js_native_async_completion_reject_promise_bits,
     js_native_async_completion_reject_string, js_native_async_completion_resolve_bits,
     js_native_async_completion_resolve_promise_bits, js_native_async_drop_promise_token,
     js_native_async_has_active, js_native_async_process_pending, native_async_promise_has_token,
-    scan_native_async_completion_roots_mut, NativeAsyncCompletion,
-    PERRY_NATIVE_ASYNC_ALREADY_COMPLETED, PERRY_NATIVE_ASYNC_CLEANUP_ON_CANCEL,
-    PERRY_NATIVE_ASYNC_CLEANUP_ON_REJECT, PERRY_NATIVE_ASYNC_CLEANUP_ON_SUCCESS,
-    PERRY_NATIVE_ASYNC_INVALID, PERRY_NATIVE_ASYNC_OK, PERRY_NATIVE_ASYNC_THREAD_MAIN,
-    PERRY_NATIVE_ASYNC_WRONG_THREAD,
+    scan_native_async_completion_roots_mut,
 };
 pub(crate) use reactions::js_promise_attach_settle_listener;
 pub(crate) use rejection::mark_rejection_handled;
@@ -132,7 +132,7 @@ pub(crate) use then::{
     promise_prototype_finally_thunk, promise_prototype_then_thunk,
 };
 pub use then::{
-    js_promise_bound_method, js_promise_catch, js_promise_finally, js_promise_free, js_promise_new,
+    js_promise_bound_method, js_promise_catch, js_promise_finally, js_promise_new,
     js_promise_new_cross_thread, js_promise_reason, js_promise_reject, js_promise_resolve,
     js_promise_resolve_with_promise, js_promise_result, js_promise_state, js_promise_then,
     js_promise_value,
@@ -654,6 +654,20 @@ pub struct Promise {
 }
 
 impl Promise {
+    /// A context was captured for this promise's reactions: the one in
+    /// `callback_context`, or the empty one while that is null, which needs no
+    /// holder. The flag is the first byte of `_shape_word_pad`; 0 and 1 are no
+    /// ShapeId.
+    #[inline]
+    pub(crate) fn context_captured(&self) -> bool {
+        self._shape_word_pad[0] != 0
+    }
+
+    #[inline]
+    pub(crate) fn set_context_captured(&mut self, captured: bool) {
+        self._shape_word_pad[0] = u8::from(captured);
+    }
+
     pub(crate) fn new() -> Self {
         Promise {
             state: PromiseState::Pending,
@@ -941,9 +955,7 @@ pub(crate) fn set_promise_context_snapshot(promise: *mut Promise, snapshot: Asyn
     let _no_move = crate::gc::GcSuppressScope::new();
     clear_promise_context(promise);
     unsafe {
-        // Byte +3 is outside the emitted ShapeId word (+4..+7). It records
-        // an explicitly captured EMPTY context without allocating a holder.
-        (*promise)._shape_word_pad[0] = 1;
+        (*promise).set_context_captured(true);
         if !snapshot.is_empty() {
             crate::gc::satb_pre_store_ptr(std::ptr::addr_of!((*promise).callback_context));
             (*promise).callback_context = crate::async_context::alloc_snapshot_holder(snapshot);
@@ -963,7 +975,7 @@ pub(crate) fn context_for_promise(promise: *mut Promise) -> AsyncContextSnapshot
     unsafe {
         if !(*promise).callback_context.is_null() {
             (*(*promise).callback_context).snapshot.clone()
-        } else if (*promise)._shape_word_pad[0] != 0 {
+        } else if (*promise).context_captured() {
             AsyncContextSnapshot::default()
         } else {
             capture_context()
@@ -976,8 +988,10 @@ pub(crate) fn clear_promise_context(promise: *mut Promise) {
         return;
     }
     unsafe {
+        // SATB: the snapshot holder leaves the promise; log it first.
+        crate::gc::satb_pre_store_ptr(std::ptr::addr_of!((*promise).callback_context));
         (*promise).callback_context = ptr::null_mut();
-        (*promise)._shape_word_pad[0] = 0;
+        (*promise).set_context_captured(false);
     }
 }
 

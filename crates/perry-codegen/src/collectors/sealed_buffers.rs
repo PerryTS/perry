@@ -858,9 +858,7 @@ impl<'a> Scan<'a> {
                 self.walk_children(e);
             }
             Expr::WithSet { fallback, .. } => {
-                if let perry_hir::WithSetFallback::Local(id)
-                | perry_hir::WithSetFallback::SloppyImplicit(id) = fallback
-                {
+                if let perry_hir::WithSetFallback::Local(id) = fallback {
                     self.assigned.insert(*id);
                     self.opaque_bindings.insert(*id);
                 }
@@ -1028,12 +1026,11 @@ fn number_key(e: &Expr, numbers: &Numbers<'_, '_>) -> bool {
         Expr::Integer(_) | Expr::Number(_) => true,
         Expr::LocalGet(id) | Expr::Update { id, .. } => numbers.ids.contains(id),
         Expr::Binary {
-            op: BinaryOp::Add,
-            left,
-            right,
-            ..
-        } => number_key(left, numbers) && number_key(right, numbers),
-        Expr::Binary { left, right, .. } => number_key(left, numbers) || number_key(right, numbers),
+            op: BinaryOp::Add, ..
+        } => perry_hir::walker::all_expr_children(e, |child| number_key(child, numbers)),
+        Expr::Binary { .. } => {
+            perry_hir::walker::any_expr_child(e, |child| number_key(child, numbers))
+        }
         Expr::IndexGet { object, index, .. } => match (object.as_ref(), index.as_ref()) {
             (Expr::LocalGet(view), Expr::Integer(i)) => numbers.in_bounds(*view, *i),
             _ => false,
@@ -1113,10 +1110,12 @@ impl Numbers<'_, '_> {
             return false;
         }
         let Some(
-            [Expr::TypedArrayNew {
-                kind,
-                arg: Some(len),
-            }],
+            [
+                Expr::TypedArrayNew {
+                    kind,
+                    arg: Some(len),
+                },
+            ],
         ) = self.scan.writes.get(&view).map(Vec::as_slice)
         else {
             return false;

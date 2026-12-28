@@ -1,0 +1,1 @@
+- `perry dev`: a module that re-exports from a package on an `export *` cycle no longer keeps the package's old entry file after its `package.json` names another one.

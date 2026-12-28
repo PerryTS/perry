@@ -1,4 +1,4 @@
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{Export, Expr, Function, Module, Param, Stmt};
 
@@ -49,6 +49,7 @@ fn dollar_export_aliases_resolve_function_identity_not_sanitized_spelling() {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             })
             .collect();

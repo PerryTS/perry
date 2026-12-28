@@ -106,7 +106,19 @@ impl Model {
             self.add_tok(u.dst, m);
         }
         for &p in names {
+            // 6.2.6.4 FromPropertyDescriptor: `enumerable` is the
+            // property's own attribute.
+            let hidden = self.member_hidden(u.of, p);
             if !self.descs_done.insert((m, p)) {
+                if !hidden && self.descs_hidden.remove(&(m, p)) {
+                    let d = self
+                        .descs_tok(base, u.of, Some(p))
+                        .expect("the map's birth gave a token");
+                    let a = self.atom("enumerable");
+                    let f = self.field(d, a);
+                    self.add_prim(f, prim::BOOL);
+                    more = true;
+                }
                 continue;
             }
             more = true;
@@ -127,7 +139,14 @@ impl Model {
             for name in ["writable", "enumerable", "configurable"] {
                 let a = self.atom(name);
                 let f = self.field(d, a);
-                self.add_prim(f, prim::BOOL);
+                let v = match hidden && name == "enumerable" {
+                    true => prim::FALSE,
+                    false => prim::BOOL,
+                };
+                self.add_prim(f, v);
+            }
+            if hidden {
+                self.descs_hidden.insert((m, p));
             }
             let f = self.field(m, p);
             self.add_tok(f, d);

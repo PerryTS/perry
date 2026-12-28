@@ -3,8 +3,8 @@
 //! (`node_stream::native_hooks::tests`). Their sabotages run from
 //! `every_stream_sabotage_makes_its_witness_red` there.
 use crate::node_stream::native_hooks::tests::{
-    new_rot13, pump, rot13_bytes, FamilyReset, Rot13Opts, CREATED, DATA, DROPPED, RELEASED, STEPS,
-    STEP_JOBS_SEEN,
+    CREATED, DATA, DROPPED, FamilyReset, RELEASED, Rot13Opts, STEP_JOBS_SEEN, STEPS, new_rot13,
+    pump, rot13_bytes,
 };
 use crate::value::{JSValue, TAG_UNDEFINED};
 use std::sync::atomic::Ordering;
@@ -146,6 +146,7 @@ fn z8_churn_releases_every_codec_at_completion_and_drops_every_payload() {
         crate::node_stream::js_node_stream_method_destroy(
             handle(rot.get_nanbox_f64()),
             f64::from_bits(TAG_UNDEFINED),
+            f64::from_bits(crate::value::TAG_UNDEFINED),
         );
         pump();
     }

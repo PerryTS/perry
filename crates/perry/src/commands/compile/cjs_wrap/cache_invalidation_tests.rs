@@ -82,23 +82,23 @@ fn computed_requires_refresh_evicted_path_modules() {
     );
 }
 
-/// A hoisted class reads only module-scope bindings, so the wrapper evaluates
-/// before it only a target whose alias it surfaces at module scope. A
-/// conditional alias stays in the body: its target loads when the edge runs
-/// (conditional_require_init: `class Unrelated {}` made `dep.cjs` run before
-/// the entry's first line).
+/// The definition of a hoisted class runs no code and its methods run after
+/// the body's edges, so no target is evaluated before the body: `dep.cjs` runs
+/// where its `require` stands, not before the entry's first line.
 #[test]
-fn a_hoisted_class_does_not_evaluate_a_conditional_require_first() {
+fn a_hoisted_class_evaluates_no_require_first() {
     let pre_init = "\n__perry_cjs_init(__perry_cjs_rec_0);\n";
     let conditional = wrapped(
         "class Unrelated {}\nif (process.argv.includes('--load')) {\n    const Value = require('./dep.cjs');\n    console.log(Value.value);\n}\n",
     );
     assert!(conditional.contains("class Unrelated {}"), "{conditional}");
     assert!(!conditional.contains(pre_init), "{conditional}");
-    // A module-scope alias, which a class could read, is still evaluated first.
-    let module_scope =
-        wrapped("class Unrelated {}\nconst Dep = require('./dep.cjs');\nconsole.log(Dep.value);\n");
-    assert!(module_scope.contains(pre_init), "{module_scope}");
+    let module_scope = wrapped(
+        "class Reader { read() { return Dep } }\nconst Dep = require('./dep.cjs');\nconsole.log(Dep.value);\n",
+    );
+    let factory = module_scope.find("const _cjs = (function()").unwrap();
+    assert!(module_scope.find("class Reader").unwrap() < factory);
+    assert!(!module_scope.contains(pre_init), "{module_scope}");
 }
 
 #[test]
@@ -215,9 +215,11 @@ fn deferred_require_cells_are_undefined_seeded_inside_the_factory() {
                     .any(|stmt| matches!(stmt, Stmt::PreallocateBoxes(ids) if ids.contains(&slot))),
                 "a generated require cell needs an undefined seed at factory entry"
             );
-            assert!(!body
-                .iter()
-                .any(|stmt| matches!(stmt, Stmt::PreallocateTdzBoxes(ids) if ids.contains(&slot))));
+            assert!(
+                !body.iter().any(
+                    |stmt| matches!(stmt, Stmt::PreallocateTdzBoxes(ids) if ids.contains(&slot))
+                )
+            );
         }
     });
     assert_eq!(factories, 1);

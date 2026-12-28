@@ -112,8 +112,10 @@ pub extern "C" fn js_private_static_field_set(
         0,
     );
     let name = intern_private_name(name).unwrap();
-    assert!(static_private_field_key(class_id, name)
-        .set_cached(receiver.get_nanbox_f64(), value.get_nanbox_f64()));
+    assert!(
+        static_private_field_key(class_id, name)
+            .set_cached(receiver.get_nanbox_f64(), value.get_nanbox_f64())
+    );
     value.get_nanbox_f64()
 }
 
@@ -223,6 +225,48 @@ fn private_evaluation_field_get(
     Some(name.get(receiver.get_nanbox_f64()))
 }
 
+/// The private field a template key names on one receiver, located without the
+/// access hints: for the runtime's own reads and stores beside a compiled
+/// access.
+pub(crate) struct PrivateFieldOf<'s> {
+    receiver: crate::gc::RuntimeHandle<'s>,
+    name: std::rc::Rc<PrivateStorageKey>,
+}
+
+/// The field the private template key `key` names on `receiver`; `None` for
+/// any other key. A receiver without the field answers in `get` and `set`.
+/// Only a `Some` may have allocated.
+pub(crate) fn private_field_of<'s>(
+    scope: &'s crate::gc::RuntimeHandleScope,
+    receiver: f64,
+    key: *const crate::StringHeader,
+) -> Option<PrivateFieldOf<'s>> {
+    let (class_id, name) = unsafe { private_value_request(key) }?;
+    let name = intern_private_name(name.as_bytes())?;
+    let receiver = scope.root_nanbox_f64(receiver);
+    let name = if private_template_may_be_evaluated(class_id) {
+        private_instance_value_name(class_id, name, receiver.get_nanbox_f64(), None)
+    } else {
+        private_storage_key_by_id(class_id, PRIVATE_TEMPLATE_EVALUATION_ID, name)
+    };
+    Some(PrivateFieldOf { receiver, name })
+}
+
+impl PrivateFieldOf<'_> {
+    /// The field's value; `None` when the receiver has no such field. A shape
+    /// and key-list lookup: no managed allocation, so no collection.
+    pub(crate) fn get(&self) -> Option<f64> {
+        self.name.get_cached(self.receiver.get_nanbox_f64())
+    }
+
+    /// Store into the field; an absent one stays absent. The field was located,
+    /// so its slot exists: the store allocates nothing, and the one path of the
+    /// slot stores that could (`spill_set_slow`) roots its operands itself.
+    pub(crate) fn set(&self, value: f64) {
+        self.name.set_cached(self.receiver.get_nanbox_f64(), value);
+    }
+}
+
 fn private_evaluation_field_set(
     obj: *mut ObjectHeader,
     key: *const crate::StringHeader,
@@ -297,14 +341,18 @@ fn private_evaluation_brand_is(obj: f64, expected: u64) -> bool {
 }
 
 fn private_access_owner(brand_owner: f64, class_id: u32) -> Option<u64> {
-    current_private_lexical_brand(class_id).or_else(|| {
-        let owner = if super::super::class_registry::is_class_object_value(brand_owner) {
-            super::super::static_private_owner_current().unwrap_or(brand_owner)
-        } else {
-            brand_owner
-        };
-        private_evaluation_brand(owner, class_id)
-    })
+    running_evaluation(class_id, Some(brand_owner))
+        .or_else(|| private_access_owner_of_receiver(brand_owner, class_id))
+}
+
+/// [`private_access_owner`] when no entry names the running evaluation.
+fn private_access_owner_of_receiver(brand_owner: f64, class_id: u32) -> Option<u64> {
+    let owner = if super::super::class_registry::is_class_object_value(brand_owner) {
+        super::super::static_private_owner_current().unwrap_or(brand_owner)
+    } else {
+        brand_owner
+    };
+    private_evaluation_brand(owner, class_id)
 }
 
 fn take_private_field_owner(class_id: u32, name: &str, is_write: bool) -> Option<u64> {

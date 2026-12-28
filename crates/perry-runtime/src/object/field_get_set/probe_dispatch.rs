@@ -22,6 +22,10 @@ pub(super) unsafe fn symbol_property_if_registered(
                 crate::symbol::js_symbol_description(sym_f64).to_bits(),
             ));
         }
+        let key = crate::value::js_nanbox_string(key as i64);
+        return Some(JSValue::from_bits(
+            super::primitive_canonical_get(sym_f64, key, "Symbol").to_bits(),
+        ));
     }
     Some(JSValue::undefined())
 }

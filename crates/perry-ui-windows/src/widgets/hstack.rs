@@ -3,12 +3,12 @@
 use crate::wide::to_wide;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{
-    CreateSolidBrush, FillRect, SetBkMode, COLOR_WINDOW, HBRUSH, HDC, TRANSPARENT,
+    COLOR_WINDOW, CreateSolidBrush, FillRect, HBRUSH, HDC, SetBkMode, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use super::{register_widget_with_layout, WidgetKind};
+use super::{WidgetKind, register_widget_with_layout};
 
 static HSTACK_CLASS_REGISTERED: std::sync::Once = std::sync::Once::new();
 

@@ -37,14 +37,27 @@ pub(super) fn note_push(stream: f64) -> bool {
 /// where `autoDestroy: false` keeps the stream. The program's own
 /// `emit("error")` does not set it.
 const READ_FAILED: f64 = 2.0;
+/// The `_read` destroyed the stream without a throw.
+const READ_GAVE_UP: f64 = 3.0;
 
 pub(super) fn mark_read_failed(stream: f64) {
     set_hidden_value(stream, hidden_read_invoked_key(), READ_FAILED);
 }
 
+/// The running `_read`, if one runs, destroys the stream itself.
+pub(super) fn mark_read_gave_up(stream: f64) {
+    if read_is_sync(stream) {
+        set_hidden_value(stream, hidden_read_invoked_key(), READ_GAVE_UP);
+    }
+}
+
 pub(super) fn read_failed(stream: f64) -> bool {
     get_hidden_value(stream, hidden_read_invoked_key())
-        .is_some_and(|v| v.to_bits() == READ_FAILED.to_bits())
+        .is_some_and(|v| v == READ_FAILED || v == READ_GAVE_UP)
+}
+
+pub(super) fn read_threw(stream: f64) -> bool {
+    get_hidden_value(stream, hidden_read_invoked_key()).is_some_and(|v| v == READ_FAILED)
 }
 
 /// A failed `_read` destroys the stream, but node's `flow()` still hands out
@@ -88,27 +101,38 @@ pub(super) fn hand_out_destroyed(stream: f64) {
     }
 }
 
-fn high_water_mark(stream: f64) -> f64 {
+pub(super) fn high_water_mark(stream: f64) -> f64 {
     get_hidden_value(stream, hidden_hwm_key()).unwrap_or_else(|| default_hwm(false))
 }
 
-fn buffered(stream: f64) -> f64 {
+/// node's `read(n)` lets the buffer hold what it asks for: the next power of two.
+pub(super) fn raise_high_water_mark(stream: f64, size: f64) {
+    const MAX: f64 = 1073741824.0;
+    if size > high_water_mark(stream) {
+        let raised = (size.min(MAX) as u32).next_power_of_two();
+        set_hidden_value(stream, hidden_hwm_key(), f64::from(raised));
+    }
+}
+
+pub(super) fn buffered(stream: f64) -> f64 {
     get_hidden_value(stream, hidden_buffered_key()).unwrap_or(0.0)
 }
 
 /// node's `read()` deciding to call `_read` before it takes `taking` units
 /// from the buffer: not while reading, ended, destroyed or constructing, and
 /// only while what stays buffered is below the high-water mark (or nothing
-/// is buffered). Calls it when so. A stream with no `_read` hook keeps the
-/// default read (`invoke_read_once`'s not-implemented error).
-pub(super) fn read_ahead(stream: f64, taking: f64) {
+/// is buffered). Calls it when so, and answers whether it did. A stream with no
+/// `_read` hook keeps the default read (`invoke_read_once`'s not-implemented
+/// error).
+pub(super) fn read_ahead(stream: f64, taking: f64) -> bool {
     if has_read_hook(stream) {
         let length = buffered(stream);
         if length != 0.0 && length - taking >= high_water_mark(stream) {
-            return;
+            return false;
         }
     }
     invoke_read_once(stream);
+    true
 }
 
 /// The units `read()` with no size takes: the head chunk (one in object
@@ -129,7 +153,7 @@ pub(super) fn chunk_units(stream: f64, chunk: f64) -> f64 {
     if readable_object_mode(stream) {
         1.0
     } else {
-        super::chunk_byte_len(chunk) as f64
+        super::readable_chunk_len(stream, chunk) as f64
     }
 }
 

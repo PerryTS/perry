@@ -27,20 +27,18 @@ fn open(path: &str, flags: f64) -> Result<i32, std::io::Error> {
     unsafe { fs_open_sync_result(boxed(path), flags) }.map_err(|(error, _)| error)
 }
 
-fn read(fd: i32, length: usize, position: f64) -> Vec<u8> {
+fn read(fd: i32, length: usize, position: Option<u64>) -> Vec<u8> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let buffer = scope.root_nanbox_f64(crate::buffer::bytes::from_slice(
         crate::buffer::bytes::Brand::Buffer,
         &vec![0; length],
     ));
-    let read = read_sync_result(
-        fd as f64,
-        buffer.get_nanbox_f64(),
-        0.0,
-        length as f64,
+    let range = IoRange {
+        offset: 0,
+        length,
         position,
-    )
-    .unwrap();
+    };
+    let read = read_sync_result(fd, buffer.get_nanbox_f64(), &range).unwrap();
     bytes_from_value(buffer.get_nanbox_f64())[..read as usize].to_vec()
 }
 
@@ -48,11 +46,11 @@ fn read(fd: i32, length: usize, position: f64) -> Vec<u8> {
 fn embedded_fd_reads_sequentially_and_by_position() {
     let _global = crate::gc::global_side_table_test_lock();
     let fd = open(PATH, undefined()).expect("embedded asset opens");
-    assert_eq!(read(fd, 4, undefined()), b"0123");
+    assert_eq!(read(fd, 4, None), b"0123");
     // A positional read leaves the descriptor's own offset alone.
-    assert_eq!(read(fd, 2, 8.0), b"89");
-    assert_eq!(read(fd, 16, undefined()), b"456789");
-    assert_eq!(read(fd, 4, undefined()), b"");
+    assert_eq!(read(fd, 2, Some(8)), b"89");
+    assert_eq!(read(fd, 16, None), b"456789");
+    assert_eq!(read(fd, 4, None), b"");
     assert_eq!(js_fs_close_sync(fd as f64), 1);
     assert!(!fd_is_registered(fd));
 }
@@ -61,7 +59,7 @@ fn embedded_fd_reads_sequentially_and_by_position() {
 fn embedded_fd_read_file_returns_the_rest_and_advances() {
     let _global = crate::gc::global_side_table_test_lock();
     let fd = open(PATH, boxed("r")).expect("embedded asset opens");
-    assert_eq!(read(fd, 3, undefined()), b"012");
+    assert_eq!(read(fd, 3, None), b"012");
     let rest = |fd: i32| {
         read_file_bytes_with_options(fd as f64, undefined())
             .ok()
@@ -81,7 +79,7 @@ fn embedded_fd_stats_as_a_read_only_file() {
         unsafe { options_number_field(stats, b"size") },
         Some(BYTES.len() as f64)
     );
-    let write = write_string_sync_result(fd, boxed("x"), undefined()).unwrap_err();
+    let write = write_string_sync_result(fd, boxed("x"), undefined(), undefined()).unwrap_err();
     assert_eq!(write.raw_os_error(), ebadf_os_error().raw_os_error());
     assert!(unsafe { fd_sync_ops::js_fs_ftruncate_result(fd as f64, 0.0) }.is_err());
     assert_eq!(js_fs_fsync_sync(fd as f64), 1);

@@ -3,7 +3,7 @@
 //! `js_json_get_*` accessors used by legacy callers.
 
 use super::*;
-use crate::{js_string_from_bytes, StringHeader};
+use crate::{StringHeader, js_string_from_bytes};
 
 /// Return one validated JSON number token and its exclusive end offset.
 /// The tape builder already accepted this input; the checks here keep the
@@ -288,19 +288,6 @@ pub unsafe extern "C" fn js_json_stringify_number(value: f64) -> *mut StringHead
     js_string_from_bytes(s.as_ptr(), s.len() as u32)
 }
 
-/// Stringify a boolean
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_json_stringify_bool(value: bool) -> *mut StringHeader {
-    let s = if value { "true" } else { "false" };
-    js_string_from_bytes(s.as_ptr(), s.len() as u32)
-}
-
-/// Stringify null
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_json_stringify_null() -> *mut StringHeader {
-    js_string_from_bytes(b"null".as_ptr(), 4)
-}
-
 #[cfg(test)]
 mod specialized_string_tests {
     use super::*;
@@ -397,53 +384,12 @@ mod specialized_string_tests {
     }
 }
 
-/// Check if a string is valid JSON
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_json_is_valid(text_ptr: *const StringHeader) -> f64 {
-    const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-    const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-    if text_ptr.is_null() {
-        return f64::from_bits(TAG_FALSE);
-    }
-    let len = (*text_ptr).byte_len as usize;
-    let data_ptr = (text_ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-    let bytes = std::slice::from_raw_parts(data_ptr, len);
-    if serde_json::from_slice::<serde_json::Value>(bytes).is_ok() {
-        f64::from_bits(TAG_TRUE)
-    } else {
-        f64::from_bits(TAG_FALSE)
-    }
-}
-
 // ─── Utility functions ────────────────────────────────────────────────────────
 
 /// Legacy wrapper that allocates a String from a StringHeader. A lone
 /// surrogate has no `String` form and becomes U+FFFD.
 pub(crate) unsafe fn string_from_header(ptr: *const StringHeader) -> Option<String> {
     bytes_from_header(ptr).map(crate::string::wtf8::to_string_lossy)
-}
-
-/// Get a value from parsed JSON by key (for object access)
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_json_get_string(
-    json_ptr: *const StringHeader,
-    key_ptr: *const StringHeader,
-) -> *mut StringHeader {
-    let json_str = match string_from_header(json_ptr) {
-        Some(j) => j,
-        None => return std::ptr::null_mut(),
-    };
-    let key = match str_from_header(key_ptr) {
-        Some(k) => k,
-        None => return std::ptr::null_mut(),
-    };
-    if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(&json_str)
-    {
-        if let Some(serde_json::Value::String(s)) = obj.get(key) {
-            return js_string_from_bytes(s.as_ptr(), s.len() as u32);
-        }
-    }
-    std::ptr::null_mut()
 }
 
 /// Get a number from parsed JSON by key
@@ -467,27 +413,4 @@ pub unsafe extern "C" fn js_json_get_number(
         }
     }
     f64::NAN
-}
-
-/// Get a boolean from parsed JSON by key
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_json_get_bool(
-    json_ptr: *const StringHeader,
-    key_ptr: *const StringHeader,
-) -> bool {
-    let json_str = match string_from_header(json_ptr) {
-        Some(j) => j,
-        None => return false,
-    };
-    let key = match str_from_header(key_ptr) {
-        Some(k) => k,
-        None => return false,
-    };
-    if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(&json_str)
-    {
-        if let Some(serde_json::Value::Bool(b)) = obj.get(key) {
-            return *b;
-        }
-    }
-    false
 }

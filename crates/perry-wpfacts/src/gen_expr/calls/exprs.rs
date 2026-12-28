@@ -1,8 +1,8 @@
 //! Call, spread-call and function-value expressions.
 
 use super::build::ArgItem;
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::{CallArg, Expr};
 
 impl<'a> Gen<'a> {
@@ -114,10 +114,6 @@ impl<'a> Gen<'a> {
                         g.call_with(fx, callee, a, s, None)
                     }
                 })
-            }
-            Expr::FuncRef(id) if self.view.is_some_and(|v| v.foreign_funcs.contains_key(id)) => {
-                let name = &self.view.expect("view").foreign_funcs[id];
-                self.extern_value(mi, name)
             }
             Expr::FuncRef(id) => {
                 let f = self.fn_by_id(mi, *id);

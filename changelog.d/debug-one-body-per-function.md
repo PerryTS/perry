@@ -1,0 +1,1 @@
+- compile: a debug build lowers each source function to one body and copies no body into its callers, so it makes no code that only serves run-time speed

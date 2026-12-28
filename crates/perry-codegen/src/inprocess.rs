@@ -28,6 +28,7 @@ mod direct_object;
 pub(crate) use direct_object::is_object;
 #[cfg(test)]
 pub(crate) use direct_object::on_the_assembly_path;
+mod early_inline;
 mod equivalent_shape_bodies;
 mod function_layout;
 mod inline_frames;
@@ -44,12 +45,14 @@ mod root_box;
 pub(crate) mod stack_checks;
 mod tail_calls;
 mod verify_facts_copies;
+pub(crate) use optimize_emit::has_crc32c;
 use optimize_emit::optimize_and_emit;
 
 use std::ffi::CString;
 use std::sync::Once;
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
+use inkwell::OptimizationLevel;
 use inkwell::context::Context;
 use inkwell::memory_buffer::MemoryBuffer;
 use inkwell::passes::PassBuilderOptions;
@@ -57,7 +60,6 @@ use inkwell::targets::{
     CodeModel, FileType, InitializationConfig, RelocMode, Target, TargetMachine, TargetTriple,
 };
 use inkwell::values::AsValueRef;
-use inkwell::OptimizationLevel;
 
 #[cfg(test)]
 use crate::linker::STATEPOINT_REWRITE_PASSES;
@@ -273,7 +275,8 @@ pub fn compile_ll_to_object_inprocess(
     module_name: &str,
     native_roots: bool,
 ) -> Result<Vec<Vec<u8>>> {
-    let (opt, mcpu_native, explicit_cpu, mllvm, emit_asm) = interpret_plan_args(clang_style_args)?;
+    let (opt, mcpu_native, explicit_cpu, mllvm, emit_asm, sanitizer) =
+        interpret_plan_args(clang_style_args)?;
     // Same guard as the external `opt` path (`linker::rs4gc_funclet_refusal`):
     // rewrite-statepoints-for-gc crashes on WinEH funclet pads, and here the
     // pass runs inside THIS process — the crash would take the compiler down
@@ -299,6 +302,7 @@ pub fn compile_ll_to_object_inprocess(
         explicit_cpu.as_deref(),
         &mllvm,
         emit_asm,
+        sanitizer,
         native_roots,
         unit_timings.then_some(&mut stats),
     )?;
@@ -360,8 +364,17 @@ fn default_cpu_for_triple(triple: &str) -> &'static str {
 #[allow(clippy::type_complexity)]
 fn interpret_plan_args(
     clang_style_args: &[String],
-) -> Result<(char, bool, Option<String>, Vec<String>, bool)> {
+) -> Result<(
+    char,
+    bool,
+    Option<String>,
+    Vec<String>,
+    bool,
+    Option<crate::native_mode::Sanitizer>,
+)> {
     let mut opt = '0';
+    // `-fsanitize=`: the passes of that sanitizer run after the optimizer.
+    let mut sanitizer = None;
     // `-S` asks for assembly rather than an object. The statepoint backends
     // need it: #7314's compact-map rewriter rewrites `.llvm_stackmaps` at
     // ASSEMBLY time, where LLVM prints function addresses as symbol names, so
@@ -393,16 +406,19 @@ fn interpret_plan_args(
             s if s.starts_with("-mcpu=") => explicit_cpu = Some(s["-mcpu=".len()..].to_string()),
             s if s.starts_with("-march=") => explicit_cpu = Some(s["-march=".len()..].to_string()),
             s if s.starts_with("-O") => opt = s.chars().nth(2).unwrap_or('0'),
+            s if crate::native_mode::Sanitizer::of_clang_flag(s).is_some() => {
+                sanitizer = crate::native_mode::Sanitizer::of_clang_flag(s);
+            }
             s if !s.starts_with('-') => {} // input/output paths from the plan
             other => {
                 return Err(anyhow!(
                     "in-process backend does not understand clang arg `{other}`; \
                      refusing to silently drop it"
-                ))
+                ));
             }
         }
     }
-    Ok((opt, mcpu_native, explicit_cpu, mllvm, emit_asm))
+    Ok((opt, mcpu_native, explicit_cpu, mllvm, emit_asm, sanitizer))
 }
 
 /// Parse IR text into a module in `context`. Shared by the transport path
@@ -485,7 +501,8 @@ pub(crate) fn optimize_and_emit_module_with_stats(
     native_roots: bool,
     stats: Option<&mut UnitCodegenStats>,
 ) -> Result<Vec<Vec<u8>>> {
-    let (opt, mcpu_native, explicit_cpu, mllvm, emit_asm) = interpret_plan_args(clang_style_args)?;
+    let (opt, mcpu_native, explicit_cpu, mllvm, emit_asm, sanitizer) =
+        interpret_plan_args(clang_style_args)?;
     optimize_and_emit(
         module,
         effective_target,
@@ -494,6 +511,7 @@ pub(crate) fn optimize_and_emit_module_with_stats(
         explicit_cpu.as_deref(),
         &mllvm,
         emit_asm,
+        sanitizer,
         native_roots,
         stats,
     )

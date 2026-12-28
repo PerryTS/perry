@@ -102,6 +102,15 @@ fn listen(owner: f64, event: &str, callback: f64, remove: bool) {
         }
     }
 }
+/// Run `name` (`on`, `removeListener`, `emit`) of a destination, which can be a
+/// registry handle with no state of a stream.
+fn announce(dest: f64, name: &str, event: &str, arg: f64) {
+    let scope = TransientRootScope::enter();
+    let dest = scope.root_nanbox(dest);
+    let arg = scope.root_nanbox(arg);
+    let event = events::string(event);
+    method(dest.get(), name, &[event, arg.get()]);
+}
 pub(crate) fn pipe(owner: f64, dest: f64, options: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
@@ -149,8 +158,8 @@ pub(crate) fn pipe(owner: f64, dest: f64, options: f64) -> f64 {
     if ends {
         listen(owner.get(), "end", on_end.get(), false);
     }
-    listen(dest.get(), "drain", on_drain.get(), false);
-    events::emit(dest.get(), "pipe", &[owner.get()]);
+    announce(dest.get(), "on", "drain", on_drain.get());
+    announce(dest.get(), "emit", "pipe", owner.get());
     // A full destination resumes the source with its `'drain'`.
     let full = get(dest.get(), "writableNeedDrain").to_bits() == JsValue::TRUE.bits();
     socket::set_paused(owner.get(), full);
@@ -202,7 +211,7 @@ pub(crate) fn unpipe(owner: f64, dest: f64) -> f64 {
         if socket::is_callback(on_end.get()) {
             listen(owner.get(), "end", on_end.get(), true);
         }
-        listen(target.get(), "drain", on_drain.get(), true);
+        announce(target.get(), "removeListener", "drain", on_drain.get());
         // Each destination gets its own cleanup marker.
         let info = scope.root_nanbox(p::boxed_addr(
             unsafe { js_object_alloc_null_proto(0, 1) } as i64

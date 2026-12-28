@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{apply_local, guard_imported, strip_unused_markers, ImportedClassRead};
+use super::{ImportedClassRead, apply_local, guard_imported, strip_unused_markers};
 use crate::ir::*;
 use crate::tdz_check;
 
@@ -162,4 +162,31 @@ fn removing_markers_keeps_each_class_on_its_first_statement() {
     strip_unused_markers(&mut module);
     assert!(!has_marker(&module));
     assert_eq!(first(&module), before);
+}
+
+/// `new C()` as the class it names, or by the value its binding holds.
+fn constructs_by_name(source: &str) -> bool {
+    format!("{:?}", lower(source).init).contains("New { class_name: \"C\"")
+}
+
+#[test]
+fn a_class_var_constructed_above_its_value_is_an_ordinary_binding() {
+    assert!(!constructs_by_name("new C(); var C = class { v = 1; };"));
+    assert!(!constructs_by_name(
+        "{ try { new C(); } catch {} } var C = class {};"
+    ));
+    // The function runs later, when the binding holds its class.
+    assert!(constructs_by_name(
+        "const f = () => new C(); var C = class {}; new C(); f();"
+    ));
+}
+
+#[test]
+fn an_immediately_constructed_class_in_a_function_is_evaluated_each_time() {
+    let source = |new: &str| format!("function f() {{ return {new}; }} f(); f();");
+    let inside = lower(&source("new (class { v = 1; })()"));
+    let body = format!("{:?}", inside.functions[0].body);
+    assert!(body.contains("NewDynamic"), "{body}");
+    let top = lower("const o = new (class { v = 1; })();");
+    assert!(!format!("{:?}", top.init).contains("NewDynamic"));
 }

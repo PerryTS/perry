@@ -27,17 +27,12 @@
 use anyhow::Result;
 use perry_hir::{CompareOp, Expr};
 
-use super::{FnCtx, I32ChainEnv, I32_CHAIN_LEAF_BITS};
+use super::{FnCtx, I32_CHAIN_LEAF_BITS, I32ChainEnv};
 use crate::types::I32;
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_WP_REP_TEMPS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_WP_REP_TEMPS"))
 }
 
 /// The magnitude bound of a selection over i32-chain operands, or `None`
@@ -82,16 +77,23 @@ fn value_is_int32(
     env: I32ChainEnv<'_>,
     bits: fn(&Expr, I32ChainEnv<'_>) -> Option<u32>,
 ) -> bool {
+    if let Expr::Conditional {
+        then_expr,
+        else_expr,
+        ..
+    } = a
+    {
+        return [then_expr, else_expr].into_iter().all(|e| {
+            value_is_int32(e, env, bits) || bits(e, env).is_some_and(|b| b < I32_CHAIN_LEAF_BITS)
+        });
+    }
+    leaf_is_int32(a, env)
+}
+
+fn leaf_is_int32(a: &Expr, env: I32ChainEnv<'_>) -> bool {
     match a {
         Expr::LocalGet(id) => env.i32_slots.contains_key(id) && !env.unsigned_locals.contains(id),
-        Expr::Conditional {
-            then_expr,
-            else_expr,
-            ..
-        } => [then_expr, else_expr].into_iter().all(|e| {
-            value_is_int32(e, env, bits) || bits(e, env).is_some_and(|b| b < I32_CHAIN_LEAF_BITS)
-        }),
-        // Admitted, so its own operands were asked.
+        // The operands of a min or max already passed admission.
         Expr::MathMin(_) | Expr::MathMax(_) => true,
         _ => {
             super::clamp_calls::is_int32_operator(a)
@@ -270,22 +272,12 @@ mod tests;
 /// LLVM's fold of the two `sitofp` (the lowering before).
 fn slot_compare() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_I32_SLOT_COMPARE").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_I32_SLOT_COMPARE"))
 }
 
 /// `PERRY_IMUL_EXACT=0` keeps a `Math.imul` result off the exact-int32
 /// leaves (its sum with a literal is then computed in doubles).
 fn imul_exact() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_IMUL_EXACT").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_IMUL_EXACT"))
 }

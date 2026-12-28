@@ -133,7 +133,9 @@ fn ranked_case(suffix_count: usize) -> (usize, usize) {
         (prefix, excluded, suffix),
         ("fixed", !(alphabet_mask | suffix_mask), "")
     );
-    println!("COVERAGE_FACTS parts={count} prefix={prefix} excluded={excluded:032x} suffix={suffix:?} checks={work}");
+    println!(
+        "COVERAGE_FACTS parts={count} prefix={prefix} excluded={excluded:032x} suffix={suffix:?} checks={work}"
+    );
     (count, work)
 }
 #[test]
@@ -225,51 +227,8 @@ fn observed_base64_dimensions_keep_every_incomparable_pair() {
 }
 
 #[test]
-fn fallback_tag_join_settles_without_growing_the_atom_table() {
+fn joining_constants_preserves_spelling_without_interning_more_atoms() {
     let mut m = Model::default();
-    m.finite_fallback = true;
-    let tag = m.atom("[object Object]");
-    let suffix = m.atom("x");
-    let left = model_node(&mut m, vec![tag], prim::STR | prim::UNDEF);
-    let right = model_node(&mut m, vec![suffix], prim::STR);
-    let atoms = m.atoms.len();
-    let (first, _) = m.plus_strs(left, right, [false; 2]);
-    assert!(m.join_strs(left, first));
-    let (next, _) = m.plus_strs(left, right, [false; 2]);
-    assert!(!m.join_strs(left, next));
-    assert!(m.strs_can_spell(next, "prototype"));
-    assert_eq!(m.atoms.len(), atoms);
-}
-
-#[test]
-fn fallback_doubling_and_substring_never_materialize_prefixes() {
-    use crate::model::Iv;
-    let mut m = Model::default();
-    m.finite_fallback = true;
-    let a = m.atom("a");
-    let mut recv = model_node(&mut m, vec![a], prim::STR);
-    let atoms = m.atoms.len();
-    for _ in 0..32 {
-        let (s, _) = m.plus_strs(recv, recv, [false; 2]);
-        recv = model_node(&mut m, vec![], prim::STR);
-        m.nodes[recv as usize].strs = s;
-    }
-    let start = m.node_l("start");
-    let end = m.node_l("end");
-    let dst = m.node_l("substring-result");
-    for (n, hi) in [(start, 0), (end, 1_i64 << 32)] {
-        m.nodes[n as usize].prim = prim::NUM;
-        m.nodes[n as usize].range = Iv::int(0, hi);
-    }
-    m.str_substring(dst, recv, start, end);
-    assert_eq!(m.nodes[dst as usize].strs, STRS_ALL);
-    assert_eq!(m.atoms.len(), atoms);
-}
-
-#[test]
-fn fallback_join_keeps_the_spellings_of_both_sides() {
-    let mut m = Model::default();
-    m.finite_fallback = true;
     let a = m.atom("a");
     let b = m.atom("b");
     let sa = m.str_set(&[a]);
@@ -279,7 +238,7 @@ fn fallback_join_keeps_the_spellings_of_both_sides() {
     assert_eq!(m.str_atoms(ab), &[a, b]);
     assert!(!m.strs_can_spell(ab, "prototype"));
     assert_eq!(m.strs_join(ab, sa), ab);
-    assert_eq!(m.strs_join(ab, STRS_TOP), STRS_ALL);
+    assert_eq!(m.strs_join(ab, STRS_TOP), STRS_TOP);
     assert_eq!(m.atoms.len(), atoms);
 }
 fn texts(m: &Model, s: StrSet) -> Vec<String> {
@@ -341,9 +300,11 @@ fn named_primitive_parts_are_their_texts() {
     assert!(!texts(&m, s).iter().any(|t| t == "aundefinedundefined"));
     let num = model_node(&mut m, vec![a], prim::STR | prim::UNDEF | prim::NUM);
     let (s, _) = m.plus_strs(l, num, [false; 2]);
-    assert!(texts(&m, s)
-        .iter()
-        .all(|t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom)));
+    assert!(
+        texts(&m, s)
+            .iter()
+            .all(|t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom))
+    );
 }
 
 /// The galloping union and the chunked shared-run walk give what a merge
@@ -427,7 +388,7 @@ fn substring_span_is_the_listed_set_for_every_reader() {
                             let mut p = 0;
                             if let Some((lo, hi)) = iv {
                                 p |= prim::NUM;
-                                m.nodes[n as usize].range = Iv::int(lo, hi);
+                                m.nodes[n as usize].set_range(Iv::int(lo, hi));
                             }
                             if u {
                                 p |= prim::UNDEF;
@@ -548,7 +509,7 @@ fn substring_of_a_long_constant_by_a_counter_is_one_entry() {
     let (start, end) = (m.node_l("start"), m.node_l("end"));
     for (n, lo) in [(start, -1), (end, 0)] {
         m.nodes[n as usize].prim = prim::NUM;
-        m.nodes[n as usize].range = Iv::int(lo, 1_i64 << 40);
+        m.nodes[n as usize].set_range(Iv::int(lo, 1_i64 << 40));
     }
     let atoms = m.atoms.len();
     let dst = m.node_l("substring-result");
@@ -634,9 +595,10 @@ fn product_past_the_prefix_limit_keeps_the_common_head() {
     let lost = head_product(&mut control, &["C:"], &[]);
     assert_eq!(lost.len(), entries.len());
     assert_eq!(lost.iter().filter(|e| e.0.is_none()).count(), 136);
-    assert!(lost
-        .iter()
-        .any(|e| e.0.is_none() && e.2 == Some((!ascii_mask("0a:C"), ":".into()))));
+    assert!(
+        lost.iter()
+            .any(|e| e.0.is_none() && e.2 == Some((!ascii_mask("0a:C"), ":".into())))
+    );
     // Same (E, s) parts either way: the rule only adds the head.
     assert_eq!(bare(&lost), bare(&entries));
 }
@@ -662,12 +624,14 @@ fn product_of_no_common_head_is_unchanged() {
         let (rule, control) = (run(false), run(true));
         assert_eq!(rule, control);
         // Every entry that had a suffix is a bare exclusion entry.
-        assert!(rule
-            .iter()
-            .any(|e| e.0.is_none() && e.2.as_ref().is_some_and(|x| x.1 == ":")));
-        assert!(rule
-            .iter()
-            .all(|e| e.1.as_ref().is_none_or(|(_, _, s)| s.is_empty())));
+        assert!(
+            rule.iter()
+                .any(|e| e.0.is_none() && e.2.as_ref().is_some_and(|x| x.1 == ":"))
+        );
+        assert!(
+            rule.iter()
+                .all(|e| e.1.as_ref().is_none_or(|(_, _, s)| s.is_empty()))
+        );
     }
 }
 
@@ -735,4 +699,217 @@ fn headed_product_key_never_meets_a_read_of_another_head() {
     // The control: the bare (E, ":") entries meet every `node:` read.
     let control = meets(true);
     assert!(control[..3].iter().all(|&n| n > 0), "{control:?}");
+}
+
+// An entry's key reads back as it was written, for digits of every value.
+#[test]
+fn excluded_set_key_reads_back() {
+    let mut m = Model::default();
+    for e in [
+        1,
+        0xf,
+        !0,
+        0x0123_4567_89ab_cdef_fedc_ba98_7654_3210,
+        1 << 127,
+    ] {
+        for (p, s) in [("", "x"), ("p\u{e9}", ""), ("0123456789abcdef", "\u{1}s")] {
+            let a = m.pfx_excl_atom(p, e, s);
+            assert_eq!(m.atom_pfx_excl(a), Some((p, e, s)));
+            assert_eq!(
+                m.atoms[a as usize],
+                format!("{PFXEXCL_MARK}{e:032x}{:08x}{p}{s}", p.len())
+            );
+        }
+    }
+    assert_eq!(read_hex("0g"), None);
+    assert_eq!(
+        ascii_mask("a\u{e9}\u{1f600}\u{7f}\0"),
+        1 << 97 | 1 << 127 | 1
+    );
+}
+
+// Sums of large sets: a copy of a sum, the sum after its left operand grew,
+// and one whose right operand holds another value beside the same set give
+// what a model that computed nothing before gives.
+#[test]
+fn large_sums_are_the_same_after_earlier_ones() {
+    // The spellings of `left + right`: `n` entries of 7 excluded sets, and
+    // two constants, with `undefined` beside them when `undef`.
+    let sum = |m: &mut Model, n: usize, undef: bool, flip: bool| {
+        let mut atoms: Vec<_> = (0..n)
+            .map(|i| m.pfx_excl_atom("head", !(1u128 << (65 + i % 7)), &format!("{i:03}")))
+            .collect();
+        if flip {
+            // On the right: any string of no newline, which holds the rest.
+            atoms.extend(m.excl_atom(1 << 10, ""));
+        }
+        let big = model_node(m, atoms, prim::STR);
+        let (x, y) = (m.atom("A;"), m.atom("z"));
+        let extra = if undef { prim::UNDEF } else { 0 };
+        let small = model_node(m, vec![x, y], prim::STR | extra);
+        let (l, r) = if flip { (small, big) } else { (big, small) };
+        let (s, gated) = m.plus_strs(l, r, [false; 2]);
+        assert!(s >= STRS_SET0 && !gated);
+        let mut out: Vec<_> = m
+            .str_atoms(s)
+            .iter()
+            .map(|&a| m.atoms[a as usize].clone())
+            .collect();
+        out.sort();
+        out
+    };
+    let mut used = Model::default();
+    for flip in [false, true] {
+        for (n, undef) in [
+            (300, false),
+            (300, false),
+            (400, false),
+            (400, true),
+            (300, true),
+        ] {
+            let fresh = sum(&mut Model::default(), n, undef, flip);
+            assert_eq!(sum(&mut used, n, undef, flip), fresh, "{n} {undef} {flip}");
+        }
+    }
+    // The memo answered: the first case has one result for its two sums.
+    assert!(used.sum_memo.sums.values().all(|v| v.len() <= 2));
+    assert!(!used.sum_memo.sums.is_empty() && !used.sum_memo.parts.is_empty());
+}
+
+// Rule SUM-ONE-MASK. The names of the units below: `n` and one letter.
+fn name_mask(i: usize) -> u128 {
+    !ascii_mask(&format!("n{}", (b'a' + i as u8) as char))
+}
+
+/// The entries of `n` as (prefix, excluded set, suffix), each prefix entry
+/// that another of the same prefix and suffix covers left out: the
+/// language, whatever finer entries stayed on the way.
+fn maximal(m: &Model, set: StrSet) -> Vec<(String, u128, String)> {
+    let all: Vec<_> = m
+        .str_atoms(set)
+        .iter()
+        .filter_map(|&a| m.atom_pfx_excl(a))
+        .map(|(p, e, s)| (p.to_string(), e, s.to_string()))
+        .collect();
+    let mut out: Vec<_> = all
+        .iter()
+        .filter(|(p, e, s)| {
+            !all.iter()
+                .any(|(q, f, t)| (p, s) == (q, t) && e != f && e & f == *f)
+        })
+        .cloned()
+        .collect();
+    out.sort();
+    out
+}
+
+/// `C: X 1..1` for each mask (every entry its own suffix), plus ':'.
+fn masks_product(masks: &[u128], sabotage: bool) -> Vec<(String, u128, String)> {
+    let mut m = Model::default();
+    m.one_mask_sabotage = sabotage;
+    let atoms = masks
+        .iter()
+        .enumerate()
+        .map(|(i, &e)| m.pfx_excl_atom("C:", e, &"1".repeat(i + 1)))
+        .collect();
+    let left = model_node(&mut m, atoms, prim::STR);
+    let colon = m.atom(":");
+    let right = model_node(&mut m, vec![colon], prim::STR);
+    let (set, _) = m.plus_strs(left, right, [false; 2]);
+    m.str_atoms(set)
+        .iter()
+        .map(|&a| m.atom_pfx_excl(a).unwrap())
+        .map(|(p, e, s)| (p.to_string(), e, s.to_string()))
+        .collect()
+}
+
+/// Set `i` of the letters `a` to `i`.
+fn letters_mask(i: usize) -> u128 {
+    let letters: String = (0..9)
+        .filter(|b| i >> b & 1 == 1)
+        .map(|b| (b'a' + b) as char)
+        .collect();
+    !ascii_mask(&letters)
+}
+
+#[test]
+fn a_result_inside_the_limit_keeps_each_mask() {
+    // 256 masks and one of them twice: past the product limit (257 left
+    // entries), a result of 256 entries, each as it was.
+    let mut masks: Vec<u128> = (0..PLUS_PREFIXES_K).map(letters_mask).collect();
+    masks.push(letters_mask(0));
+    let exact = masks_product(&masks, false);
+    assert_eq!(exact.len(), PLUS_PREFIXES_K);
+    let one = ascii_mask("1");
+    for &e in &masks {
+        assert!(exact.contains(&("C:".to_string(), e & !one, ":".to_string())));
+    }
+}
+
+#[test]
+fn a_result_past_the_limit_holds_one_mask_per_head_and_suffix() {
+    let masks: Vec<u128> = (0..=PLUS_PREFIXES_K).map(letters_mask).collect();
+    let joined = masks_product(&masks, false);
+    let all = !ascii_mask("abcdefghi1");
+    assert_eq!(joined, [("C:".to_string(), all, ":".to_string())]);
+    // The control excludes the characters of one product as well.
+    let wrong = masks_product(&masks, true);
+    assert_eq!(wrong.len(), 1);
+    assert!(wrong[0].1 & all == all && wrong[0].1 != all);
+}
+
+/// `flow += <text of a name>` in a loop: the `rounds` of right operands
+/// arrive one after the other, the sum feeds its own left operand until it
+/// is stable. Returns the flow's language, its entry count and the
+/// evaluations it took.
+fn self_fed(rounds: &[Vec<usize>]) -> (Vec<(String, u128, String)>, usize, usize) {
+    let mut m = Model::default();
+    let start = m.atom("// code\n\n");
+    let flow = model_node(&mut m, vec![start], prim::STR);
+    let (mut names, mut turns) = (Vec::new(), 0);
+    for round in rounds {
+        for &i in round {
+            names.push(m.pfx_excl_atom("\t// ", name_mask(i), "\n"));
+            names.push(m.excl_atom(name_mask(i), "\n\t").unwrap());
+        }
+        let right = model_node(&mut m, names.clone(), prim::STR);
+        loop {
+            turns += 1;
+            assert!(turns < 1000, "no end");
+            let (sum, _) = m.plus_strs(flow, right, [false; 2]);
+            assert!(sum >= STRS_SET0 && sum != STRS_TOP);
+            if !m.join_strs(flow, sum) {
+                break;
+            }
+        }
+    }
+    let set = m.nodes[flow as usize].strs;
+    (maximal(&m, set), m.str_atoms(set).len(), turns)
+}
+
+#[test]
+fn a_self_fed_sum_ends_with_one_entry_per_head_and_suffix() {
+    let (flow, entries, turns) = self_fed(&[(0..24).collect()]);
+    // More than 24 * 24 products per suffix; every mask joined allows the
+    // letters of all names. The start's own products are cut to no suffix.
+    let suffixes: Vec<_> = flow.iter().map(|(_, _, s)| s.as_str()).collect();
+    assert_eq!(suffixes, ["", "\n", "\n\t"], "{flow:?}");
+    let letters = (0..24).fold(!0, |e, i| e & name_mask(i));
+    assert!(flow.iter().all(|(_, e, _)| e & !letters == 0), "{flow:?}");
+    assert!(entries < 2 * PLUS_PREFIXES_K, "{entries}");
+    assert!(turns < 10, "{turns}");
+}
+
+#[test]
+fn a_self_fed_sum_does_not_depend_on_the_order_of_its_names() {
+    let all = self_fed(&[(0..24).collect()]);
+    let up: Vec<_> = (0..24).map(|i| vec![i]).collect();
+    let down: Vec<_> = (0..24).rev().map(|i| vec![i]).collect();
+    let halves = [(12..24).collect(), (0..12).collect::<Vec<_>>()];
+    for order in [&up[..], &down[..], &halves[..]] {
+        let one = self_fed(order);
+        assert_eq!(one.0, all.0);
+        // At most 2 exact results of the limit and a mask per letter stay.
+        assert!(one.1 < 4 * PLUS_PREFIXES_K, "{}", one.1);
+    }
 }

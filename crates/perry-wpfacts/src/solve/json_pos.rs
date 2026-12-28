@@ -195,7 +195,7 @@ impl Model {
             self.json_pos.len()
         );
         let mut ls: Vec<_> = lab.into_iter().collect();
-        ls.sort_by(|a, b| b.1 .0.cmp(&a.1 .0));
+        ls.sort_by(|a, b| b.1.0.cmp(&a.1.0));
         for (l, (s, j, c)) in ls.iter().take(15) {
             eprintln!("perry: wpfacts abort-label {l} sum={s} json={j} nodes={c}");
         }

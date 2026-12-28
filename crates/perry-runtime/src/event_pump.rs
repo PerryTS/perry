@@ -60,13 +60,13 @@ pub use loop_hooks::loop_statistics;
 // turnloop P6: perry-stdlib's outbound-client counters reach the stats line
 // through this, because the dependency edge runs stdlib → runtime.
 #[cfg(not(target_arch = "wasm32"))]
-pub use agent_loop::{register_stats_reporter, StatsReporter};
+pub use agent_loop::{StatsReporter, register_stats_reporter};
 // perry#10395 step 1: hand work to the loop of an agent ANOTHER thread owns.
 // The decline path — a second thread acting for an agent that already has an
 // owner — is the single root cause behind 19 of the remaining tokio edges, and
 // this is what those bindings convert to instead of keeping a tokio fallback.
 #[cfg(not(target_arch = "wasm32"))]
-pub use agent_loop::{post_to_agent, PostToAgentError};
+pub use agent_loop::{PostToAgentError, post_to_agent};
 #[cfg(not(target_arch = "wasm32"))]
 pub use loop_hooks::has_route;
 // P3's timer token, so P10's token-space test can name the real constant it
@@ -1406,8 +1406,8 @@ pub(crate) mod tests {
         js_notify_main_thread();
         let t2 = Instant::now();
         js_wait_for_event(); // consumes NOTIFIED, returns immediately
-                             // #1444: 5ms was scheduler-preemption-tight under CI load; 200ms is
-                             // robust and still well below any budget-blocking behavior.
+        // #1444: 5ms was scheduler-preemption-tight under CI load; 200ms is
+        // robust and still well below any budget-blocking behavior.
         assert!(
             t2.elapsed() < Duration::from_millis(200),
             "notify fast-path was not zero-latency: {:?}",

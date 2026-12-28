@@ -28,14 +28,13 @@ pub(super) fn try_reflect_statics(
                     let mut it = args.into_iter();
                     let target = it.next().unwrap_or(Expr::Undefined);
                     let key = it.next().unwrap_or(Expr::Undefined);
-                    // #2766: optional `receiver` (3rd arg) used as the
-                    // `this` binding for accessor getters. Default to
-                    // `undefined` — the runtime substitutes `target`.
-                    let receiver = it.next().unwrap_or(Expr::Undefined);
+                    // The optional `receiver` (3rd arg) is the `this` of an
+                    // accessor.
+                    let receiver = it.next().map(Box::new);
                     return Ok(Ok(Expr::ReflectGet {
                         target: Box::new(target),
                         key: Box::new(key),
-                        receiver: Box::new(receiver),
+                        receiver,
                     }));
                 }
                 "set" => {
@@ -43,14 +42,12 @@ pub(super) fn try_reflect_statics(
                     let target = it.next().unwrap_or(Expr::Undefined);
                     let key = it.next().unwrap_or(Expr::Undefined);
                     let value = it.next().unwrap_or(Expr::Undefined);
-                    // Optional `receiver` (4th arg): default `undefined`
-                    // and the runtime substitutes `target`.
-                    let receiver = it.next().unwrap_or(Expr::Undefined);
+                    let receiver = it.next().map(Box::new);
                     return Ok(Ok(Expr::ReflectSet {
                         target: Box::new(target),
                         key: Box::new(key),
                         value: Box::new(value),
-                        receiver: Box::new(receiver),
+                        receiver,
                     }));
                 }
                 "has" => {

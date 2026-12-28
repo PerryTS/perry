@@ -112,10 +112,15 @@ fn classic_stream_publishes_props_after_registry_borrow_and_roots_listener() {
     crate::fs::set_stream_property_hook_for_tests(Some(property_publication_gc_hook));
     let chunk = scope.root_nanbox_f64(string_value(b"x"));
     let _ = call_method(stream.get_nanbox_f64(), b"write", &[chunk.get_nanbox_f64()]);
+    // The open publishes `fd`, on a later turn.
+    for _ in 0..4 {
+        crate::promise::js_promise_run_microtasks();
+        crate::timer::js_callback_timer_tick();
+    }
     crate::fs::set_stream_property_hook_for_tests(None);
     assert_gc_moved_receiver();
     assert_eq!(
-        field(stream.get_nanbox_f64(), b"writableLength"),
+        field(stream.get_nanbox_f64(), b"bytesWritten"),
         1.0f64.to_bits()
     );
     let _ = call_method(stream.get_nanbox_f64(), b"emit", &[event.get_nanbox_f64()]);

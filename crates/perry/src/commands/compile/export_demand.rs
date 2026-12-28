@@ -25,11 +25,11 @@ mod tests;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use swc_ecma_ast as ast;
 
-use super::collect_modules::ModuleWalk;
 use super::CompilationContext;
+use super::collect_modules::ModuleWalk;
 
 pub(crate) use plan::Prune;
 pub(crate) use summary::Summary;
@@ -51,7 +51,7 @@ fn enabled() -> bool {
 }
 
 /// What one module adds to the walk state.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct Recorded {
     summary: Option<(PathBuf, Summary)>,
     changed: Option<PathBuf>,

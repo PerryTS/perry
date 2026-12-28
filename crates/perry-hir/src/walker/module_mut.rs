@@ -207,6 +207,7 @@ fn function(func: &mut Function, instance_class: Option<&str>, f: &mut dyn FnMut
         name: _,
         ty: _,
         is_rest: _,
+        optional: _,
         arguments_object: _,
         byte_offset: _,
     } in params

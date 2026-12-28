@@ -19,8 +19,8 @@
 use std::sync::Mutex;
 
 use crate::buffer::BufferHeader;
-use crate::object::{js_object_alloc, js_object_set_field_by_name, ObjectHeader};
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::object::{ObjectHeader, js_object_alloc, js_object_set_field_by_name};
+use crate::string::{StringHeader, js_string_from_bytes};
 
 // WHATWG single-byte index tables + `resolve_single_byte()`, generated in
 // build.rs from encoding_rs (only the `[u16; 128]` arrays ship in the binary).
@@ -452,11 +452,7 @@ pub extern "C" fn js_text_encoder_encode_llvm(value: f64) -> i64 {
 
 fn text_value_pointer_addr(value: f64) -> usize {
     let ptr = crate::value::js_nanbox_get_pointer(value);
-    if ptr <= 0 {
-        0
-    } else {
-        ptr as usize
-    }
+    if ptr <= 0 { 0 } else { ptr as usize }
 }
 
 fn text_string_header_to_string(ptr: *const StringHeader) -> String {

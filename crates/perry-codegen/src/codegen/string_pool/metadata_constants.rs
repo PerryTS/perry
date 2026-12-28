@@ -1,6 +1,6 @@
 //! String-pool metadata constants, emitted before the init function borrows
 //! the module. Kept separate for the codegen file-size limit.
-use super::{image, IMAGE_STRING_HEADER_BYTES};
+use super::{IMAGE_STRING_HEADER_BYTES, image};
 use crate::module::LlModule;
 use crate::strings::StringPool;
 

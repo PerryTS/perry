@@ -982,7 +982,9 @@ pub(crate) fn test_keyed_foreach_roots_snapshot() -> (u64, u64) {
 #[cfg(all(test, not(feature = "ohos-napi")))]
 #[test]
 fn a_for_each_built_before_the_handlers_paints_once_both_are_registered() {
-    static PAINTED: Mutex<Vec<(i64, f64, bool)>> = Mutex::new(Vec::new());
+    per_test_global! {
+        static PAINTED: Mutex<Vec<(i64, f64, bool)>> = Mutex::new(Vec::new());
+    }
     extern "C" fn paint(container: i64, _render: f64, count: f64) {
         let keyed_ready = !FOREACH_KEYED_HANDLER.load(Ordering::Acquire).is_null();
         PAINTED

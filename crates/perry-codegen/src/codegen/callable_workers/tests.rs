@@ -15,8 +15,8 @@ fn callable_workers_preserve_fixed_generator_controls() {
     let mut hir =
         perry_hir::lower_module(&ast, "generator-workers", "generator-workers.ts").unwrap();
     perry_transform::transform_generators_without_private_frames(&mut hir);
-    // Four workers split 65 closures into chunks of 17. The wrapper is the
-    // last closure in the first chunk; its resume body starts the next one.
+    // The calling thread lowers up to the wrapper and a helper starts with
+    // its resume body, or the other way round, wherever the two meet.
     assert_eq!(
         perry_hir::emitted_closures::emitted_closures(&hir).len(),
         65
@@ -37,6 +37,9 @@ fn callable_workers_preserve_fixed_generator_controls() {
     assert!(String::from_utf8_lossy(&serial).contains("fptosi double"));
     assert_same(&serial, &compile(4));
     assert_same(&serial, &compile(3));
+    for helped in 44..=52 {
+        assert_same(&serial, &with_helped(helped, || compile(4)));
+    }
 }
 
 fn module() -> perry_hir::Module {
@@ -231,34 +234,42 @@ fn owned_function_roundtrip_keeps_builder_state() {
     assert_eq!(before, restored.to_ir());
 }
 
+/// Wait until `ready`, at most half a minute.
+fn wait_until(ready: impl Fn() -> bool) {
+    let started = std::time::Instant::now();
+    while !ready() && started.elapsed().as_secs() < 30 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 #[test]
 fn callable_lowering_uses_multiple_owned_workers() {
     let owners = std::sync::Mutex::new(std::collections::HashSet::new());
     let mut module = LlModule::new("x86_64-unknown-linux-gnu");
     let mut strings = StringPool::new();
     let items: Vec<u32> = (0..72).collect();
+    let lower_item = |module: &mut LlModule, strings: &mut StringPool, id: &u32| {
+        owners.lock().unwrap().insert(std::thread::current().id());
+        // The calling thread is one of the four.
+        wait_until(|| owners.lock().unwrap().len() == 4);
+        let index = strings.intern(&format!("literal{}", id % 7));
+        let global = strings.entry(index).handle_global.clone();
+        let f = module.define_function(format!("f{id}"), crate::types::DOUBLE, vec![]);
+        let block = f.create_block("entry");
+        let value = block.load(crate::types::DOUBLE, &format!("@{global}"));
+        block.ret(crate::types::DOUBLE, &value);
+        Ok(())
+    };
+    // The first two helpers take 18 and 13 items and leave the rest to the
+    // third and the calling thread.
     with_jobs(4, || {
-        lower(
-            &mut module,
-            &mut strings,
-            &items,
-            true,
-            |module, strings, id| {
-                owners.lock().unwrap().insert(std::thread::current().id());
-                let index = strings.intern(&format!("literal{}", id % 7));
-                let global = strings.entry(index).handle_global.clone();
-                let f = module.define_function(format!("f{id}"), crate::types::DOUBLE, vec![]);
-                let block = f.create_block("entry");
-                let value = block.load(crate::types::DOUBLE, &format!("@{global}"));
-                block.ret(crate::types::DOUBLE, &value);
-                Ok(())
-            },
-            |_| {},
-        )
+        with_helped(24, || {
+            lower(&mut module, &mut strings, &items, true, lower_item, |_| {})
+        })
     })
     .unwrap();
     assert_eq!(
-        owners.into_inner().unwrap().len(),
+        owners.lock().unwrap().len(),
         4,
         "parallel path must be live"
     );
@@ -269,42 +280,119 @@ fn callable_lowering_uses_multiple_owned_workers() {
         "group-local literals must coalesce in serial order"
     );
     let ir = module.to_ir();
-    assert!(ir.contains("define double @f71"));
+    let at = |id: u32| ir.find(&format!("define double @f{id}(")).expect("body");
+    assert!((1..72).all(|id| at(id - 1) < at(id)), "source order");
 }
 
+/// The module's IR does not depend on where the calling thread and the
+/// helpers meet, nor on how many helpers there are.
 #[test]
-fn a_failed_worker_still_hands_over_its_unknown_ui_calls() {
-    crate::unknown_ui_calls::begin_module();
+fn callable_workers_preserve_serial_ir_wherever_they_meet() {
+    let hir = module();
+    let compile = |jobs, helped| {
+        with_jobs(jobs, || {
+            with_helped(helped, || {
+                crate::compile_module(
+                    &hir,
+                    crate::CompileOptions {
+                        emit_ir_only: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+            })
+        })
+    };
+    let serial = compile(1, 0);
+    for jobs in [2, 4, 8] {
+        for helped in [0, 1, 20, 50, usize::MAX] {
+            assert_same(&serial, &compile(jobs, helped));
+        }
+    }
+}
+
+/// A module that starts while every CPU slot is taken gets a helper when one
+/// becomes free, and never more threads than slots.
+#[test]
+fn a_helper_joins_when_a_slot_becomes_free() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let budget = std::sync::Arc::new(crate::workers::CodegenBudget::new(2, 8 << 30));
+    let _own = budget.acquire(1 << 20);
+    let other = std::sync::Mutex::new(Some(budget.acquire(1 << 20)));
+    let owners = std::sync::Mutex::new(std::collections::HashSet::new());
+    let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let caller = std::thread::current().id();
+    let items: Vec<u32> = (0..256).collect();
     let mut module = LlModule::new("x86_64-unknown-linux-gnu");
     let mut strings = StringPool::new();
-    let items: Vec<u32> = (0..72).collect();
-    let err = with_jobs(4, || {
-        lower(
-            &mut module,
-            &mut strings,
-            &items,
-            true,
-            |_, _, id| match id {
-                0 => {
-                    crate::unknown_ui_calls::record("failedWorkerCall", 0);
-                    anyhow::bail!("argument failed")
-                }
-                71 => {
-                    crate::unknown_ui_calls::record("lastWorkerCall", 0);
-                    Ok(())
-                }
-                _ => Ok(()),
-            },
-            |_| {},
-        )
+    crate::workers::with_budget(&budget, || {
+        with_jobs(8, || {
+            with_helped(0, || {
+                lower(
+                    &mut module,
+                    &mut strings,
+                    &items,
+                    true,
+                    |_, _, id| {
+                        most.fetch_max(running.fetch_add(1, SeqCst) + 1, SeqCst);
+                        owners.lock().unwrap().insert(std::thread::current().id());
+                        if *id == 10 {
+                            assert_eq!(owners.lock().unwrap().len(), 1, "no slot is free yet");
+                            drop(other.lock().unwrap().take());
+                        }
+                        if *id == 11 && std::thread::current().id() == caller {
+                            wait_until(|| owners.lock().unwrap().len() == 2);
+                        }
+                        running.fetch_sub(1, SeqCst);
+                        Ok(())
+                    },
+                    |_| {},
+                )
+            })
+        })
     })
-    .unwrap_err();
-    assert_eq!(err.to_string(), "argument failed");
-    let msg = crate::unknown_ui_calls::finish_module()
-        .unwrap_err()
-        .to_string();
-    assert!(msg.contains("'failedWorkerCall'"), "{msg}");
-    assert!(msg.contains("'lastWorkerCall'"), "{msg}");
+    .unwrap();
+    assert_eq!(owners.lock().unwrap().len(), 2, "a helper joined");
+    assert!(most.load(SeqCst) <= 2, "one thread per slot");
+}
+
+/// The module's error is the first one in the order of the items, with the
+/// unknown perry/ui calls up to it, whoever lowered them: what the serial
+/// loop reports.
+#[test]
+fn a_failed_helper_reports_what_the_serial_loop_does() {
+    let report = |jobs| {
+        crate::unknown_ui_calls::begin_module();
+        let mut module = LlModule::new("x86_64-unknown-linux-gnu");
+        let mut strings = StringPool::new();
+        let items: Vec<u32> = (0..72).collect();
+        let err = with_jobs(jobs, || {
+            lower(
+                &mut module,
+                &mut strings,
+                &items,
+                true,
+                |_, _, id| match id {
+                    3 | 40 | 71 => {
+                        crate::unknown_ui_calls::record(&format!("call{id}"), 0);
+                        anyhow::ensure!(*id != 71, "last argument failed");
+                        Ok(())
+                    }
+                    41 => anyhow::bail!("argument failed"),
+                    _ => Ok(()),
+                },
+                |_| {},
+            )
+        })
+        .unwrap_err();
+        let calls = crate::unknown_ui_calls::finish_module().unwrap_err();
+        (err.to_string(), calls.to_string())
+    };
+    let serial = report(1);
+    assert_eq!(serial.0, "argument failed");
+    assert!(serial.1.contains("'call3'") && serial.1.contains("'call40'"));
+    assert!(!serial.1.contains("'call71'"));
+    assert_eq!(report(4), serial);
 }
 
 fn assert_same(expected: &[u8], actual: &[u8]) {

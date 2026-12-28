@@ -41,7 +41,7 @@ pub extern "C" fn js_new_target_value() -> f64 {
 
 mod compiled_function;
 pub(crate) use compiled_function::{
-    forget_birth_record_of_class, ordinary_compiled_function_has_instance, OrdinaryInstanceof,
+    OrdinaryInstanceof, forget_birth_record_of_class, ordinary_compiled_function_has_instance,
 };
 mod builtin;
 pub(crate) use builtin::construct_stream_family;
@@ -49,6 +49,7 @@ pub(in crate::object) use builtin::{
     web_text_construct, web_url_construct, web_webcrypto_construct, web_webfetch_construct,
 };
 mod collections;
+pub(crate) use collections::construct as construct_collection;
 mod native_receiver;
 mod rooted_arguments;
 pub(crate) use rooted_arguments::construct_rooted_arguments;
@@ -226,6 +227,9 @@ pub(super) unsafe fn construct_function_impl(
     // the callee is a proxy statically (e.g. `new record.proxy()`). newTarget
     // for a plain `new` is the constructor being invoked — the proxy itself.
     if crate::proxy_hooks::proxy_is_proxy(func_value) == 1 {
+        if !crate::proxy_hooks::proxy_is_constructor(func_value) {
+            throw_named_not_constructor(callee_text);
+        }
         let arr = crate::array::js_array_alloc(0);
         let mut a = arr;
         if !args_ptr.is_null() {
@@ -410,7 +414,7 @@ pub(super) unsafe fn construct_function_impl(
         );
     }
     #[cfg(feature = "dyn-eval")]
-    if let Some(value) = crate::dyn_eval::construct_derived_default(
+    if let Some(value) = crate::dyn_eval_hooks::construct_derived_default(
         func_value,
         raw_args(args_ptr, args_len),
         func_value,
@@ -1065,9 +1069,11 @@ unsafe fn new_function_construct_with_new_target_impl(
         return value;
     }
     #[cfg(feature = "dyn-eval")]
-    if let Some(value) =
-        crate::dyn_eval::construct_derived_default(func_value, raw_args(args_ptr, args_len), nt)
-    {
+    if let Some(value) = crate::dyn_eval_hooks::construct_derived_default(
+        func_value,
+        raw_args(args_ptr, args_len),
+        nt,
+    ) {
         return value;
     }
     if nt.to_bits() == func_value.to_bits() {
@@ -1105,7 +1111,7 @@ unsafe fn new_function_construct_with_new_target_impl(
             std::slice::from_raw_parts(args_ptr, args_len)
         };
         if collections::handles(identity) {
-            return collections::construct(identity, func_value, args, nt);
+            return crate::collection_hook_slots::construct()(identity, func_value, args, nt);
         }
         if identity == BuiltinConstructorIdentity::Object {
             return construct_object_with_new_target(nt);

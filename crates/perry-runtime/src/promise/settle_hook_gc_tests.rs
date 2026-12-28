@@ -7,7 +7,7 @@
 //! malloc-resident: it never moves, but a full collection in the hook frees it
 //! when only the native caller holds it. Each test makes the hook collect once
 //! and asserts that the collection reached the values under test.
-use super::combinators::gc_tests::{moving_gc, MovingGc};
+use super::combinators::gc_tests::{MovingGc, moving_gc};
 use super::*;
 use crate::closure::ClosureHeader;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};

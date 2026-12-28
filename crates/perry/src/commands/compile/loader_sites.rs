@@ -166,7 +166,7 @@ pub(super) fn link_builtins_loaded_by_value(ctx: &mut super::CompilationContext)
     // Runtime-only builtins with a part that is linked on demand.
     ctx.uses_dns |= names.contains("dns") || names.contains("dns/promises");
     ctx.uses_dgram |= names.contains("dgram");
-    ctx.uses_child_process |= names.contains("child_process");
+    ctx.uses_child_process |= names.contains("child_process") || names.contains("cluster");
     names.retain(|name| perry_hir::requires_stdlib(name));
     ctx.needs_stdlib |= !names.is_empty();
     ctx.native_module_imports.extend(names);

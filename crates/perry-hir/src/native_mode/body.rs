@@ -2,21 +2,22 @@
 //! and their statements.
 
 use anyhow::Result;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use swc_common::{BytePos, Span};
 
 use super::class::{self, Members, Source};
 use super::debug::Sites;
+use super::expr::known;
 use super::ir::{self, Callee, JumpId, Machine, NativeModule, Scalar, Value};
 use super::library::Library;
 use super::number::{self, Kind, Range, Typed};
 use super::sum::Sums;
-use super::{is_memory_package, DeclaredVariables};
+use super::{DeclaredVariables, is_memory_package};
+use crate::ImportSpecifier;
 use crate::ir as hir;
 use crate::lower_bail;
 use crate::types::{FuncId, LocalId, Type};
-use crate::ImportSpecifier;
 
 /// The one position a node keeps, as a span an error can carry.
 pub(super) fn position(at: u32) -> Span {
@@ -67,6 +68,8 @@ pub type FileError = (usize, anyhow::Error);
 /// What all native files of a program share.
 #[derive(Default)]
 pub(super) struct Program {
+    /// The value of `__platform__`.
+    platform: u32,
     pub structs: Vec<ir::Struct>,
     pub members: Members,
     /// For each class: a new object is all zero bytes.
@@ -74,7 +77,13 @@ pub(super) struct Program {
     /// Classes whose objects' addresses become numbers, or the other way.
     pub addressed: RefCell<HashSet<u32>>,
     pub sites: RefCell<Sites>,
+    /// Some function starts a thread or waits for one.
+    pub has_threads: Cell<bool>,
+    pub has_crc32c: Cell<bool>,
     globals: Vec<ir::Global>,
+    /// The C functions the files declare, and for each parameter whether its
+    /// type has `null`.
+    pub externals: Vec<(ir::External, Vec<bool>)>,
 }
 
 /// The files so that each comes after those it imports, except in a cycle.
@@ -109,6 +118,8 @@ fn native_imports(sources: &[SourceFile<'_>], at: usize) -> Vec<(String, usize, 
             let mut exports = super::interface::exports(sources[from].module);
             if let Some((name, _)) = exports.find(|(_, exported)| exported == imported) {
                 names.push((local.clone(), from, name.to_string()));
+            } else if super::interface::exports_c_function(sources[from].module, imported) {
+                names.push((local.clone(), from, imported.clone()));
             }
         }
     }
@@ -207,7 +218,7 @@ pub fn entries(sources: &[SourceFile<'_>]) -> std::result::Result<Vec<Entry>, Fi
                 Err((at, error.into()))
             };
             for (scalar, param) in params.iter().zip(&function.params) {
-                if matches!(scalar, Scalar::Structs(_) | Scalar::Arena) {
+                if matches!(scalar, Scalar::Structs(_) | Scalar::Arena | Scalar::Thread) {
                     return refuse(
                         "a regular file cannot pass this; pass an object of a native class \
                          that has it as a field",
@@ -215,7 +226,9 @@ pub fn entries(sources: &[SourceFile<'_>]) -> std::result::Result<Vec<Entry>, Fi
                     );
                 }
             }
-            if let Some(Scalar::Numbers(_) | Scalar::Structs(_) | Scalar::Arena) = result {
+            if let Some(Scalar::Numbers(_) | Scalar::Structs(_) | Scalar::Arena | Scalar::Thread) =
+                result
+            {
                 return refuse(
                     "a regular file cannot hold this; return an object of a native class \
                      that has it as a field",
@@ -238,16 +251,20 @@ pub fn entries(sources: &[SourceFile<'_>]) -> std::result::Result<Vec<Entry>, Fi
 
 /// The typed form of a program's native files, or the first thing in them
 /// that has none. In a `library` only the exported functions of its entry
-/// file are left for others to call.
+/// file are left for others to call. `platform` is the value of `__platform__`.
 pub fn lower_program(
     sources: &[SourceFile<'_>],
     library: Option<&Library<'_>>,
+    platform: u32,
 ) -> std::result::Result<NativeModule, FileError> {
     let no_variables = DeclaredVariables::new();
     let imports: Vec<_> = (0..sources.len())
         .map(|at| native_imports(sources, at))
         .collect();
-    let mut program = Program::default();
+    let mut program = Program {
+        platform,
+        ..Program::default()
+    };
     let mut files = open_files(sources, &imports, &no_variables);
     for (at, source) in sources.iter().enumerate() {
         let structs =
@@ -257,6 +274,20 @@ pub fn lower_program(
         program
             .starts_as_zeros
             .extend(classes.map(class::starts_as_zeros));
+    }
+    for (at, source) in sources.iter().enumerate() {
+        for (name, params, result) in &source.module.extern_funcs {
+            let declared = files[at]
+                .external(name, params, result, source.module.byte_offset)
+                .map_err(|error| (at, error))?;
+            let signature = Signature {
+                params: declared.0.params.clone(),
+                result: declared.0.result,
+            };
+            let target = Callee::External(program.externals.len() as u32);
+            program.externals.push(declared);
+            files[at].imports.insert(name.clone(), (target, signature));
+        }
     }
     let import_constants = |files: &mut Vec<File<'_>>, at: usize| {
         for (local, from, name) in &imports[at] {
@@ -301,6 +332,11 @@ pub fn lower_program(
             if let Some(function) = module.functions.iter().find(|f| f.name == *name) {
                 let target = files[*from].functions[&function.id].clone();
                 files[at].imports.insert(local.clone(), target);
+            } else if module.extern_funcs.iter().any(|(own, ..)| own == name) {
+                // The C function the other file declares.
+                if let Some(target) = files[*from].imports.get(name).cloned() {
+                    files[at].imports.insert(local.clone(), target);
+                }
             } else if let Some(Global::Variable(..)) = files[*from].global(module, name) {
                 let error = crate::error::LowerError::new(
                     format!(
@@ -313,7 +349,7 @@ pub fn lower_program(
             }
         }
     }
-    let functions = functions
+    let lowered = functions
         .iter()
         .map(|(at, function, signature)| {
             let symbol = (sources[*at].symbol)(&function.function.name);
@@ -336,13 +372,26 @@ pub fn lower_program(
     for class in program.addressed.take() {
         program.structs[class as usize].is_addressed = true;
     }
+    let header = match (library, &c_names) {
+        (Some(library), Some(names)) => {
+            let structs = &program.structs;
+            Some(super::header::text(
+                sources, library, &files, structs, &functions, names,
+            )?)
+        }
+        _ => None,
+    };
     Ok(NativeModule {
+        header,
         sites: (sources.iter())
             .any(|source| source.place.is_some())
             .then(|| program.sites.take().names),
+        has_threads: program.has_threads.get(),
+        has_crc32c: program.has_crc32c.get(),
+        externals: program.externals.into_iter().map(|c| c.0).collect(),
         structs: program.structs,
         globals: program.globals,
-        functions,
+        functions: lowered,
     })
 }
 
@@ -403,7 +452,7 @@ impl<'a> File<'a> {
     }
 
     /// The type a variable is declared with in the source.
-    fn declared(&self, name: &str, ty: &Type, at: u32) -> Option<Scalar> {
+    pub(super) fn declared(&self, name: &str, ty: &Type, at: u32) -> Option<Scalar> {
         let is_typed = self.typed_variables.contains(&(at, name.to_string()));
         self.scalar(ty).filter(|_| is_typed)
     }
@@ -434,8 +483,63 @@ impl<'a> File<'a> {
         Ok(Signature { params, result })
     }
 
+    /// The C function `declare function name(params): result` names, and
+    /// which of its parameters take `null`. C gets numbers, the address of an
+    /// array of numbers and the address of an object.
+    fn external(
+        &self,
+        name: &str,
+        params: &[Type],
+        result: &Type,
+        at: u32,
+    ) -> Result<(ir::External, Vec<bool>)> {
+        let is_passed = |ty: Option<Scalar>| match ty {
+            Some(Scalar::Structs(_) | Scalar::Arena | Scalar::Thread) | None => None,
+            ty => ty,
+        };
+        let mut scalars = Vec::new();
+        for param in params {
+            let Some(ty) = is_passed(self.scalar(param)) else {
+                lower_bail!(
+                    position(at),
+                    "`declare function {name}`: a C function takes numbers, booleans, arrays \
+                     of numbers and objects of native classes"
+                );
+            };
+            scalars.push(ty);
+        }
+        let result = match result {
+            Type::Void => None,
+            ty => match self.scalar(ty).filter(|ty| !ty.is_reference()) {
+                Some(ty) => Some(ty),
+                None => lower_bail!(
+                    position(at),
+                    "`declare function {name}`: a C function returns a number, a boolean or \
+                     nothing; declare an address as `u64` and use `fromAddress`"
+                ),
+            },
+        };
+        let is_nullable = |ty: &Type| matches!(ty, Type::Union(all) if all.contains(&Type::Null));
+        let function = ir::External {
+            name: name.to_string(),
+            params: scalars,
+            result,
+        };
+        Ok((function, params.iter().map(is_nullable).collect()))
+    }
+
     fn lower_globals(&mut self, module: &hir::Module, program: &mut Program) -> Result<()> {
         for stmt in &module.init {
+            // It has no value of its own, or `undefined` in its place if a
+            // function may run before the declaration.
+            if let hir::Stmt::Let { id, name, init, .. } = stmt {
+                let has_value = !matches!(init, None | Some(hir::Expr::Undefined));
+                if name == super::PLATFORM && !has_value {
+                    let platform = Typed::whole(program.platform as i128);
+                    self.globals.insert(*id, Global::Constant(platform));
+                    continue;
+                }
+            }
             let hir::Stmt::Let {
                 id,
                 name,
@@ -570,6 +674,9 @@ pub(super) struct Body<'a> {
     next_jump: JumpId,
     /// The source position of the last node that had one.
     pub at: u32,
+    /// Constants that are a bigint made a number, as the integer from before
+    /// the rounding.
+    pub whole: HashMap<LocalId, Typed>,
     /// Locals `using` can release.
     disposable: HashSet<LocalId>,
     /// What the open `using` declarations release, the last one first.
@@ -601,6 +708,7 @@ impl<'a> Body<'a> {
             sums: Sums::default(),
             next_jump: 0,
             at,
+            whole: HashMap::new(),
             disposable: HashSet::new(),
             releases: Vec::new(),
         }
@@ -621,6 +729,7 @@ impl<'a> Body<'a> {
                     .find(|(_, element)| Scalar::from_name(element) == Some(*ty));
                 format!("`{}`", array.map_or("array", |(array, _)| array))
             }
+            Kind::Memory(Scalar::Thread) => "`Thread`".to_string(),
             Kind::Memory(_) => "`Arena`".to_string(),
             kind => kind.name().to_string(),
         }
@@ -630,6 +739,7 @@ impl<'a> Body<'a> {
         self.pass += 1;
         self.has_changed = false;
         self.facts.clear();
+        self.whole.clear();
         self.slots.clear();
         self.locals.clear();
         self.sums.start_pass();
@@ -692,6 +802,10 @@ impl<'a> Body<'a> {
         if self.pass > 3 {
             new = match new {
                 Kind::Int(_) if self.pass > MAX_PASSES => Kind::Float,
+                // A counter stays below 2^53, where no other number rounds to it.
+                Kind::Int(range) if range.is_in(Range::UNIQUE) => {
+                    Kind::Int(range.widen(Range::UNIQUE))
+                }
                 Kind::Int(range) => Kind::Int(range.widen(Range::EXACT)),
                 Kind::Big(range) => Kind::Big(range.widen(Range::I64.join(Range::U64))),
                 other => other,
@@ -756,6 +870,7 @@ impl<'a> Body<'a> {
                 id,
                 name,
                 ty,
+                mutable,
                 init,
                 byte_offset,
                 ..
@@ -781,6 +896,7 @@ impl<'a> Body<'a> {
                     None | Some(hir::Expr::Undefined) => {
                         self.facts.remove(id);
                     }
+                    Some(init) if !mutable && self.set_rounded(*id, init, out)? => {}
                     Some(init) => {
                         self.assign(*id, init, out)?;
                     }
@@ -854,6 +970,16 @@ impl<'a> Body<'a> {
                     return self.block(labels, std::slice::from_ref(stmt), out);
                 }
                 let test = self.condition(condition)?;
+                // What a constant rules out is not part of the program: a C
+                // function called only there is not needed.
+                if let Some(is_true) = known(&test) {
+                    self.narrow(condition, is_true)?;
+                    return match (is_true, else_branch) {
+                        (true, _) => self.stmts(then_branch, out),
+                        (false, Some(other)) => self.stmts(other, out),
+                        (false, None) => Ok(true),
+                    };
+                }
                 let before = self.facts.clone();
                 self.narrow(condition, true)?;
                 let mut then = Vec::new();

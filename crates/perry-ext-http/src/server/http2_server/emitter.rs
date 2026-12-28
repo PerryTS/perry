@@ -1,11 +1,11 @@
 //! The `EventEmitter` members of the HTTP/2 objects that are handles: a
 //! session, a stream, and the compat request and response.
 
-use perry_ffi::{get_handle, get_handle_mut, JsThis, TransientRootScope};
+use perry_ffi::{JsThis, TransientRootScope, get_handle, get_handle_mut};
 
 use super::server_stream::{self, function_arg};
 use super::*;
-use crate::server::request::{self, create_im_once_wrapper, IncomingMessage, STREAM_TIMEOUT};
+use crate::server::request::{self, IncomingMessage, STREAM_TIMEOUT, create_im_once_wrapper};
 use crate::server::response::{self, ServerResponse};
 
 static METHODS: [&[u8]; 14] = [
@@ -213,6 +213,23 @@ fn array_of<T>(items: &[T], value: impl Fn(&T) -> f64) -> f64 {
         .map(|item| scope.root_nanbox(value(item)))
         .collect();
     headers::array(&items)
+}
+
+/// The callbacks to run for `event`, without the `once` ones from now on. For an
+/// event with more arguments than a `once` wrapper passes on.
+pub(super) fn take(handle: i64, event: &str) -> Vec<i64> {
+    let scope = TransientRootScope::enter();
+    let listeners = scope.root_addrs(&listeners_of(handle, event));
+    let targets: Vec<_> = listeners
+        .iter()
+        .map(|listener| scope.root_addr(original(listener.get())))
+        .collect();
+    for listener in &listeners {
+        if request::once_target(listener.get()).is_some() {
+            remove(handle, event, listener.get());
+        }
+    }
+    targets.iter().map(|target| target.get()).collect()
 }
 
 /// `emit()` by the program: a throw reaches it.

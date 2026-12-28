@@ -22,81 +22,84 @@
 //! null home has no object to address; deriving a field address from it is
 //! already invalid before this fusion.
 
-use super::is_local_name_char;
+use super::super::ir_line::{Body, Line, Name, Op};
 
 /// The constant the parent lowering masks every `i64`-home reload with.
-const DECODE_MASK: &str = "281474976710655";
+const DECODE_MASK: i64 = 281_474_976_710_655;
 
 /// `%r` when `line` is the parent lowering's reload decode
 /// `%r = and i64 %r.rs4o, 281474976710655`.
-fn decode_result(line: &str) -> Option<&str> {
-    let (result, rhs) = line.trim_start().split_once(" = and i64 ")?;
-    let rest = rhs.strip_prefix(result)?.strip_prefix(".rs4o, ")?;
-    (rest.trim_end() == DECODE_MASK).then_some(result)
-}
-
-/// `(%y, C)` when `line` is `%y = add i64 <decoded>, C` with a literal `C`.
-fn constant_offset<'a>(line: &'a str, decoded: &str) -> Option<(&'a str, i64)> {
-    let (result, rhs) = line.trim_start().split_once(" = add i64 ")?;
-    let offset = rhs.strip_prefix(decoded)?.strip_prefix(", ")?;
-    Some((result, offset.trim_end().parse().ok()?))
+fn decode_result(body: &Body, line: &Line) -> Option<Name> {
+    let Op::And {
+        lhs,
+        rhs: DECODE_MASK,
+    } = line.op
+    else {
+        return None;
+    };
+    let result = line.result?;
+    (body.name(lhs).strip_suffix(".rs4o") == Some(body.name(result))).then_some(result)
 }
 
 /// Fuse each single-use reload decode into the constant `add` that follows
 /// it. Linear in the function text: one pass names the decodes, one counts
-/// their mentions, one rewrites.
-pub(super) fn fuse_reload_decode_offsets(ir: &str) -> String {
-    let lines: Vec<&str> = ir.lines().collect();
-    let mut mentions: std::collections::HashMap<&str, u32> = lines
-        .iter()
-        .filter_map(|line| decode_result(line))
-        .map(|result| (result, 0))
-        .collect();
-    if mentions.is_empty() {
-        return ir.to_string();
-    }
-    for line in &lines {
-        for token in line.split(|c: char| !is_local_name_char(c)) {
-            if let Some(count) = mentions.get_mut(token) {
-                *count += 1;
-            }
-        }
-    }
+/// the mentions, one rewrites.
+pub(super) fn fuse_reload_decode_offsets(body: &mut Body) {
     let tag = crate::nanbox::POINTER_TAG as i64;
-    let mut out = String::with_capacity(ir.len());
-    let mut index = 0;
-    while index < lines.len() {
-        let line = lines[index];
-        // Two mentions: the decode's own definition and its one use.
-        let fused = decode_result(line)
-            .filter(|decoded| mentions.get(decoded) == Some(&2))
-            .and_then(|decoded| {
-                let next = lines.get(index + 1)?;
-                let (result, offset) = constant_offset(next, decoded)?;
-                Some(format!(
-                    "  {result} = add i64 {decoded}.rs4o, {}\n",
-                    offset.wrapping_sub(tag)
-                ))
-            });
-        if let Some(fused) = fused {
-            out.push_str(&fused);
-            index += 2;
+    // `(line of the decode, its word, the add's result, the fused offset)`.
+    let mut fused: Vec<(usize, Name, Name, i64)> = Vec::new();
+    let mut mentions: Option<Vec<u32>> = None;
+    for (i, pair) in body.lines().windows(2).enumerate() {
+        let Some(decoded) = decode_result(body, &pair[0]) else {
             continue;
+        };
+        let (Op::And { lhs: word, .. }, Op::Add { lhs, rhs }, Some(result)) =
+            (pair[0].op, pair[1].op, pair[1].result)
+        else {
+            continue;
+        };
+        // Two mentions: the decode's own definition and its one use.
+        let mentions = mentions.get_or_insert_with(|| super::count_mentions(body));
+        if lhs == decoded && mentions[decoded.index()] == 2 {
+            fused.push((i, word, result, rhs.wrapping_sub(tag)));
         }
-        out.push_str(line);
-        out.push('\n');
-        index += 1;
     }
-    out
+    if fused.is_empty() {
+        return;
+    }
+    let mut next = fused.into_iter().peekable();
+    let mut skip = None;
+    body.rewrite(|out, i, line| {
+        if skip == Some(i) {
+            return;
+        }
+        let Some((_, word, result, offset)) = next.next_if(|fused| fused.0 == i) else {
+            return out.keep(line);
+        };
+        let body = out.body();
+        let text = format!(
+            "  %{} = add i64 %{}, {offset}\n",
+            body.name(result),
+            body.name(word)
+        );
+        out.push(&text);
+        skip = Some(i + 1);
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn fuse_reload_decode_offsets(ir: &str) -> String {
+        let mut body = Body::parse(ir.to_string());
+        super::fuse_reload_decode_offsets(&mut body);
+        body.into_text()
+    }
+
     #[test]
     fn decode_mask_is_the_pointer_mask() {
-        assert_eq!(DECODE_MASK, crate::nanbox::POINTER_MASK.to_string());
+        assert_eq!(DECODE_MASK as u64, crate::nanbox::POINTER_MASK);
     }
 
     /// The fused constant addresses the same byte as mask-then-add for every

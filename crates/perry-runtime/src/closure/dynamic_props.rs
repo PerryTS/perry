@@ -222,8 +222,8 @@ pub fn is_closure_bits(bits: u64) -> bool {
 }
 
 /// C-ABI predicate: returns 1 when `value_bits` (a NaN-boxed JSValue passed as
-/// raw bits) is a closure/function — a `POINTER_TAG` value whose pointee
-/// is a `GC_TYPE_CLOSURE` cell — and 0 for objects, arrays, strings, numbers, and
+/// raw bits) is a callback — a `POINTER_TAG` value that names a closure or a
+/// Proxy around a function, see [`super::extract_closure_ptr`] — and 0 for objects, arrays, strings, numbers, and
 /// everything else. Exposed for external wrapper crates that link the runtime
 /// only by C ABI (e.g. perry-ext-http's `parse_listen_args`, #2041),
 /// which need to tell a callback argument apart from an options-object
@@ -236,7 +236,7 @@ pub extern "C" fn js_value_is_closure(value_bits: i64) -> i32 {
     if (bits & !POINTER_MASK) != POINTER_TAG {
         return 0;
     }
-    i32::from(is_closure_bits(bits))
+    i32::from(!super::extract_closure_ptr(f64::from_bits(bits)).is_null())
 }
 
 /// Get a dynamic property stored on a closure.

@@ -4,7 +4,7 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_core_foundation::CGPoint;
 use objc2_ui_kit::UIGestureRecognizer;
 use perry_ui::pointer::{self, Device, Event, Pointer};

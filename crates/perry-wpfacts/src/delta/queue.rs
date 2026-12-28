@@ -3,26 +3,19 @@ use super::{Batch, Delta, Event, Values};
 const PAGE: usize = (4096 - 2 * std::mem::size_of::<u32>()) / std::mem::size_of::<Slot>();
 #[derive(Clone, Debug, Default)]
 pub struct Pending {
-    head: u32,
+    // A circular FIFO: the tail links back to the first event.
     tail: u32,
-    /// The pending values: each is a token new to the node (not in its
-    /// `pts`, delivered once, `Model::add_tokens_v`, `adopt_delivery`), so
-    /// at most the number of tokens (`Tok` ids are `u32`).
-    len: u32,
-}
-impl Pending {
-    pub fn len(&self) -> usize {
-        self.len as usize
-    }
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
 }
 #[derive(Clone, Debug)]
 struct Slot {
     event: Option<Event>,
     next: u32,
+    // Only the tail counts the entire queue. Each pending token is new to
+    // this node, so the count fits the token ID space even across batches.
+    len: u32,
 }
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Slot>() == 40);
 #[derive(Clone, Debug)]
 struct Page {
     slots: [Slot; PAGE],
@@ -34,6 +27,7 @@ impl Page {
         Self {
             slots: std::array::from_fn(|i| Slot {
                 event: None,
+                len: 0,
                 next: if i + 1 == PAGE { 0 } else { i as u32 + 2 },
             }),
             free: 1,
@@ -55,7 +49,6 @@ pub(crate) struct EventQueue {
     live: usize,
 }
 impl EventQueue {
-    #[cfg(test)]
     fn slot(&self, id: u32) -> &Slot {
         let i = id as usize - 1;
         &self.pages[i / PAGE].page.as_ref().unwrap().slots[i % PAGE]
@@ -87,7 +80,7 @@ impl EventQueue {
         }
         self.available = id;
     }
-    fn allocate(&mut self, event: Event) -> u32 {
+    fn allocate(&mut self, event: Event, len: u32) -> u32 {
         if self.available == 0 {
             let id = if self.free_page != 0 {
                 let id = self.free_page;
@@ -107,7 +100,7 @@ impl EventQueue {
         let offset = page.free - 1;
         let slot = &mut page.slots[offset as usize];
         page.free = slot.next;
-        slot.next = 0;
+        slot.len = len;
         slot.event = Some(event);
         page.live += 1;
         if page.free == 0 {
@@ -146,15 +139,39 @@ impl EventQueue {
         }
         (event, next)
     }
-    fn append_event(&mut self, pending: &mut Pending, event: Event) {
-        let id = self.allocate(event);
+    pub(crate) fn len(&self, pending: &Pending) -> usize {
         if pending.tail == 0 {
-            pending.head = id;
+            0
         } else {
-            self.slot_mut(pending.tail).next = id;
+            self.slot(pending.tail).len as usize
         }
+    }
+
+    fn append_event(&mut self, pending: &mut Pending, event: Event) {
+        let len = self.len(pending) + event.values.len();
+        let id = self.allocate(event, len as u32);
+        let head = if pending.tail == 0 {
+            id
+        } else {
+            std::mem::replace(&mut self.slot_mut(pending.tail).next, id)
+        };
+        self.slot_mut(id).next = head;
         pending.tail = id;
     }
+
+    fn merge_tail(&mut self, pending: &Pending, boundary: u32, extra: u32) -> Option<&mut Values> {
+        if pending.tail == 0 {
+            return None;
+        }
+        let tail = self.slot_mut(pending.tail);
+        let event = tail.event.as_mut().unwrap();
+        if !event.mergeable || event.boundary != boundary {
+            return None;
+        }
+        tail.len += extra;
+        Some(&mut event.values)
+    }
+
     pub(crate) fn split_tail(&mut self, pending: &Pending) {
         if pending.tail != 0 {
             let last = self.slot_mut(pending.tail).event.as_mut().unwrap();
@@ -164,13 +181,9 @@ impl EventQueue {
         }
     }
     pub(crate) fn push_to(&mut self, pending: &mut Pending, t: u32, boundary: u32) {
-        pending.len += 1;
-        if pending.tail != 0 {
-            let last = self.slot_mut(pending.tail).event.as_mut().unwrap();
-            if last.mergeable && last.boundary == boundary {
-                last.values.push(t);
-                return;
-            }
+        if let Some(values) = self.merge_tail(pending, boundary, 1) {
+            values.push(t);
+            return;
         }
         self.append_event(
             pending,
@@ -186,12 +199,8 @@ impl EventQueue {
         if batch.len() == 0 {
             return 0;
         }
-        pending.len += batch.len() as u32;
-        if pending.tail != 0 {
-            let last = self.slot_mut(pending.tail).event.as_mut().unwrap();
-            if last.mergeable && last.boundary == boundary {
-                return last.values.append(batch);
-            }
+        if let Some(values) = self.merge_tail(pending, boundary, batch.len() as u32) {
+            return values.append(batch);
         }
         self.append_event(
             pending,
@@ -206,31 +215,47 @@ impl EventQueue {
     }
     pub(crate) fn take(&mut self, pending: &mut Pending, out: &mut Delta) {
         debug_assert!(out.is_empty());
-        let pending = std::mem::take(pending);
-        out.len = pending.len as usize;
-        let mut id = pending.head;
+        let tail = std::mem::take(&mut pending.tail);
+        if tail == 0 {
+            return;
+        }
+        let slot = self.slot_mut(tail);
+        out.len = slot.len as usize;
+        let mut id = std::mem::take(&mut slot.next);
         while id != 0 {
             let (event, next) = self.release(id);
             out.events.push(event);
             id = next;
         }
     }
+    fn for_each_mut(&mut self, pending: &Pending, mut f: impl FnMut(&mut Event)) {
+        if pending.tail == 0 {
+            return;
+        }
+        let mut id = self.slot(pending.tail).next;
+        loop {
+            let slot = self.slot_mut(id);
+            f(slot.event.as_mut().unwrap());
+            if id == pending.tail {
+                break;
+            }
+            id = slot.next;
+        }
+    }
+
     /// Drops the pending values `keep` refuses (`Delta::retain`); each
     /// event keeps its subscribers. Returns how many were dropped.
     pub(crate) fn retain(&mut self, pending: &mut Pending, keep: impl Fn(u32) -> bool) -> usize {
-        let mut len = 0;
-        let mut id = pending.head;
-        while id != 0 {
-            let slot = self.slot_mut(id);
-            len += slot.event.as_mut().unwrap().retain(&keep);
-            id = slot.next;
+        if pending.tail == 0 {
+            return 0;
         }
-        let dropped = pending.len as usize - len;
-        pending.len = len as u32;
-        dropped
+        let mut len = 0;
+        self.for_each_mut(pending, |event| len += event.retain(&keep));
+        let old = std::mem::replace(&mut self.slot_mut(pending.tail).len, len as u32);
+        old as usize - len
     }
     pub(crate) fn remap(&mut self, pending: &Pending, keep: &[bool]) {
-        if pending.head == 0 {
+        if pending.tail == 0 {
             return;
         }
         let mut rank = Vec::with_capacity(keep.len() + 1);
@@ -238,12 +263,7 @@ impl EventQueue {
         for &kept in keep {
             rank.push(rank.last().unwrap() + u32::from(kept));
         }
-        let mut id = pending.head;
-        while id != 0 {
-            let slot = self.slot_mut(id);
-            slot.event.as_mut().unwrap().remap(&rank);
-            id = slot.next;
-        }
+        self.for_each_mut(pending, |event| event.remap(&rank));
     }
     pub(crate) fn retained_bytes(&self) -> usize {
         self.pages.capacity() * std::mem::size_of::<PageEntry>()
@@ -251,14 +271,18 @@ impl EventQueue {
     }
     #[cfg(test)]
     pub(crate) fn snapshot(&self, pending: &Pending) -> Delta {
-        let mut out = Delta {
-            events: Vec::new(),
-            len: pending.len as usize,
-        };
-        let mut id = pending.head;
-        while id != 0 {
+        let mut out = Delta::default();
+        if pending.tail == 0 {
+            return out;
+        }
+        out.len = self.len(pending);
+        let mut id = self.slot(pending.tail).next;
+        loop {
             let slot = self.slot(id);
             out.events.push(slot.event.as_ref().unwrap().clone());
+            if id == pending.tail {
+                break;
+            }
             id = slot.next;
         }
         out

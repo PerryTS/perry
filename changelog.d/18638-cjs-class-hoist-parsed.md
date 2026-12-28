@@ -1,0 +1,1 @@
+Fixed: a class in a CommonJS module could throw `ReferenceError`, run a required module or a static field too early, or be lost when a comment or template literal contained text that looks like a statement.

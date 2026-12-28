@@ -944,7 +944,11 @@ fn record_pat_bindings(pat: &ast::Pat, writes: &mut HashMap<String, usize>, shad
             record_pat_bindings(&a.left, writes, shadow);
             scan_expr_writes(&a.right, writes, shadow);
         }
-        _ => {}
+        ast::Pat::Expr(e) => match crate::patched_builtins::peel(e) {
+            ast::Expr::Ident(id) => record_write(&id.sym, writes, shadow),
+            e => scan_expr_writes(e, writes, shadow),
+        },
+        ast::Pat::Invalid(_) => {}
     }
 }
 
@@ -1441,6 +1445,20 @@ mod tests {
             "an ambient `declare var` must not resolve to a constant: {:?}",
             env.entries
         );
+    }
+
+    /// A loop head writes its target, also under a TypeScript assertion.
+    #[test]
+    fn a_wrapped_loop_head_is_a_write() {
+        for head in ["body", "(body)", "body!", "(body as any)", "(<any>body)"] {
+            let source = format!(
+                "var control = 'a', body = 'a'; for ({head} of l) new Function(body); new Function(control);"
+            );
+            let module = perry_parser::parse_typescript(&source, "fn-ctor-head.ts").unwrap();
+            let env = build_fn_ctor_env(&module);
+            assert!(env.entries.contains_key("control"), "{source}");
+            assert!(!env.entries.contains_key("body"), "{source}");
+        }
     }
 
     /// An erased `declare var` inside a function does not shadow the module

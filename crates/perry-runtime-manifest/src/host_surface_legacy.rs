@@ -25,8 +25,8 @@
 //! semantics: [LegacyUnenumerableNamedProperties] (the names are not
 //! enumerable, §3.9.1 step 2.7) and [LegacyOverrideBuiltIns] (a supported
 //! name wins over the prototype chain, §3.9.1 named property visibility).
-use super::super::{validate_host_effects, RealmEffect, RealmOperand};
-use super::{qualify_effects, HostObject, Index, Scope};
+use super::super::{RealmEffect, RealmOperand, validate_host_effects};
+use super::{HostObject, Index, Scope, qualify_effects};
 use serde::{Deserialize, Serialize};
 
 /// The indexed properties of an interface's instances.

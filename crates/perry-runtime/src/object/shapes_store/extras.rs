@@ -1,4 +1,4 @@
-use super::{new_extras, ShapeRecord};
+use super::{ShapeRecord, new_extras};
 use crate::codegen_abi::LayoutWord;
 
 pub(in crate::object) type ShapeExtras =

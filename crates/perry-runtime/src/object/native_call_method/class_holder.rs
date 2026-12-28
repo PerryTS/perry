@@ -224,9 +224,9 @@ pub(crate) unsafe fn key_position(
     let atom = key.atom as u64;
     let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     for i in (0..n).rev() {
-        let bits = (*slots.add(i)).to_bits();
-        match bits >> 48 {
-            0x7FFF => {
+        let bits = crate::value::flat_string_bits((*slots.add(i)).to_bits());
+        match () {
+            _ if crate::value::is_heap_string_bits(bits) => {
                 let sp = (bits & crate::value::POINTER_MASK) as *const crate::StringHeader;
                 if sp as u64 == atom && atom != 0 {
                     return Some(i as u32);
@@ -239,7 +239,7 @@ pub(crate) unsafe fn key_position(
                     return Some(i as u32);
                 }
             }
-            0x7FF9 => {
+            _ if crate::value::is_short_string_bits(bits) => {
                 if crate::string::js_string_key_bytes(crate::JSValue::from_bits(bits), &mut sso)
                     == Some(want)
                 {

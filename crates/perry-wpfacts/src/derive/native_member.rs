@@ -15,8 +15,7 @@ use crate::model::{Model, TmplKind, Tok, TokKind};
 ///    collection of one kind, or every object a RegExp, or every object a
 ///    native Promise, or every primitive a Number and no object, or every
 ///    object a Buffer (a method `Buffer.prototype` owns), or every object a
-///    URL (a `URL.prototype` member); closed markers are skipped (their callers'
-///    values are beside them), ⊤ and other markers are none.
+/// URL (a URL.prototype member). TOP cannot prove a native family.
 ///    R-NULLISH-FAMILY: `null`/`undefined` may sit beside the objects when
 ///    their family is DataView or TypedArray. Each is a TypeError arm: GetV
 ///    (7.3.2) runs ToObject (7.1.18), which throws for them before any
@@ -24,13 +23,13 @@ use crate::model::{Model, TmplKind, Tok, TokKind};
 ///    families keep the site unproven (owner scope; Array has its own arm).
 /// 2. The family's intrinsic chain defines the key: a function for a call,
 ///    a function or a data member for a read (`builtins::native_described`).
-/// 3. No receiver holds the key as an own property ([`native_own_free`]).
+/// 3. No receiver holds the key as an own property, and each object still
+///    has the prototype it was born with ([`native_own_free`]).
 /// 4. No builtin prototype is written under the key or under any key: no
 ///    accessor on `Object.prototype` (E23), no redefinition of a builtin
 ///    prototype's key (defineProperty on one or through ⊤) and no hard
 ///    operation on them, no program write onto them, no store into ⊤
-///    (which may be any of them). Per unit, other units' writes are
-///    replayed into the same facts (`SharedWrite`).
+/// (which may be any of them).
 pub(crate) fn native_member(
     m: &Model,
     s: &crate::r#gen::ReadSite,
@@ -40,7 +39,7 @@ pub(crate) fn native_member(
     use crate::builtins::NativeFamily;
     let mut fam: Option<NativeFamily> = None;
     // A nullish value beside one primitive family: its TypeError arm.
-    let (prim, mut receivers) = nullish_arms(m, toks, prim).unwrap_or((prim, Vec::new()));
+    let (prim, mut receivers) = nullish_arms(toks, prim).unwrap_or((prim, Vec::new()));
     // R-NULLISH-FAMILY: a nullish value beside objects of one DataView or
     // typed-array family (checked once the family is known).
     let nn_obj = prim & (crate::model::prim::NULL | crate::model::prim::UNDEF);
@@ -62,14 +61,11 @@ pub(crate) fn native_member(
         receivers.push(r.to_string());
     }
     for &t in toks {
-        if m.closed_marker(t) {
-            continue;
-        }
         let f = if exact_array(m, t) {
             NativeFamily::Array
         } else {
             match m.toks[t as usize] {
-                TokKind::Obj(tm, _) if !m.is_marker(t) => match m.tmpls[tm as usize].kind {
+                TokKind::Obj(tm, _) => match m.tmpls[tm as usize].kind {
                     TmplKind::BObj {
                         what: w @ ("Map" | "Set" | "WeakMap" | "WeakSet"),
                         ..
@@ -78,25 +74,21 @@ pub(crate) fn native_member(
                     TmplKind::BObj {
                         what: "Promise", ..
                     } => NativeFamily::Promise,
-                    // The per-unit solve misses a write onto `Buffer.prototype`
-                    // through `Object.assign`: it proves no Buffer member.
-                    TmplKind::BObj { what: "Buffer", .. } if !m.unit_mode => NativeFamily::Buffer,
+                    TmplKind::BObj { what: "Buffer", .. } => NativeFamily::Buffer,
                     TmplKind::BObj {
                         what: "TypedArray", ..
                     } => NativeFamily::TypedArray,
-                    // As for a Buffer: the per-unit solve does not replay
-                    // every write onto `DataView.prototype`.
                     TmplKind::BObj {
                         what: "DataView", ..
-                    } if !m.unit_mode => NativeFamily::DataView,
+                    } => NativeFamily::DataView,
                     // A `new URL` birth: its [[Prototype]] is `%URL.prototype%`,
                     // a declared realm prototype (whole-program only).
                     TmplKind::BObj { what: "URL", .. }
-                        if crate::builtins::declared_family(m, "URL.prototype") =>
+                        if crate::builtins::declared_family("URL.prototype") =>
                     {
                         NativeFamily::Declared("URL.prototype")
                     }
-                    TmplKind::BObj { what, .. } if crate::builtins::declared_family(m, what) => {
+                    TmplKind::BObj { what, .. } if crate::builtins::declared_family(what) => {
                         NativeFamily::Declared(what)
                     }
                     _ => return Err(None),
@@ -126,7 +118,7 @@ pub(crate) fn native_member(
         return Err(None);
     }
     for &t in toks {
-        if !m.closed_marker(t) && !native_own_free(m, fam, t, a) {
+        if !native_own_free(m, fam, t, a) {
             return Err(None);
         }
     }

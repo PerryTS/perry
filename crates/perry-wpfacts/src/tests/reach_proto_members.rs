@@ -293,8 +293,9 @@ fn the_held_rows_add_keys_and_no_shape() {
     // A node module's function kept its rows in both.
     for d in [&with, &without] {
         let shape = d.named("node:stream.Readable", &m).expect("Readable");
-        assert!(d
-            .property(shape, "prototype", &m)
-            .is_some_and(|p| p.own_namespace));
+        assert!(
+            d.property(shape, "prototype", &m)
+                .is_some_and(|p| p.own_namespace)
+        );
     }
 }

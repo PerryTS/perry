@@ -17,7 +17,8 @@ fn run_modules_after(modules: &[(String, Module)], after: &str) -> String {
         r#"
 globalThis.window = globalThis;
 const stub = {{appendChild() {{}}, style: {{}}}};
-globalThis.document = {{createElement: () => ({{...stub}}), getElementById: () => null, head: stub, body: stub}};
+globalThis.document = {{createElement: () => ({{...stub}}), getElementById: () => null, head: stub, body: stub, adoptedStyleSheets: []}};
+globalThis.CSSStyleSheet = class {{ replaceSync() {{}} }};
 (async () => {{
 {runtime}
 const __asyncFuncImpls = {{{async_js}}};
@@ -459,7 +460,9 @@ catch (error) { console.log(error === null); }
 
 #[test]
 fn host_interop_catch_precedes_expression_effects_and_preserves_nesting() {
-    assert_eq!(run_ts_after(r#"
+    assert_eq!(
+        run_ts_after(
+            r#"
 const decode = globalThis.decodeURIComponent;
 let calls = 0;
 function later() { calls++; return 'later'; }
@@ -478,11 +481,15 @@ try {
 } catch (error) { console.log('unexpected outer catch'); }
 finally { console.log('finally'); }
 console.log(decode('ok'));
-"#, r#"
+"#,
+            r#"
 const assert = require('node:assert/strict');
 assert.equal(tryDepth, 0);
 assert.equal(__memDispatch.has_exception(), 0);
-"#), "arguments caught\n0\nconditional caught\nlogical caught\ninner caught\nouter continued\nfinally\nok");
+"#
+        ),
+        "arguments caught\n0\nconditional caught\nlogical caught\ninner caught\nouter continued\nfinally\nok"
+    );
 }
 
 #[test]
@@ -633,8 +640,16 @@ fn host_interop_imported_callees_stop_before_following_effects() {
             "fail()"
         };
         let sources = [
-            ("helper", "export function fail() { throw 7; console.log('wrong callee'); }".to_string()),
-            ("entry", format!("{import} try {{ {call}; console.log('wrong caller'); }} catch (error) {{ console.log(error); }}")),
+            (
+                "helper",
+                "export function fail() { throw 7; console.log('wrong callee'); }".to_string(),
+            ),
+            (
+                "entry",
+                format!(
+                    "{import} try {{ {call}; console.log('wrong caller'); }} catch (error) {{ console.log(error); }}"
+                ),
+            ),
         ];
         let modules: Vec<_> = sources
             .iter()
@@ -657,7 +672,9 @@ fn host_interop_imported_callees_stop_before_following_effects() {
 
 #[test]
 fn host_interop_abrupt_scopes_and_function_signatures() {
-    assert_eq!(run_ts_after(r#"
+    assert_eq!(
+        run_ts_after(
+            r#"
 const decode = globalThis.decodeURIComponent;
 function noValue() { decode('%'); console.log('wrong void'); }
 function value() { decode('%'); return 'wrong value'; }
@@ -679,7 +696,11 @@ for(let i=0;i<2;i++) { try { throw 8; } finally { break; } }
 console.log('break suppressed');
 try { for(let i=0;i<2;i++) { if(i===0) continue; break; } throw 9; } catch(e) { console.log(e); }
 console.log(decode('done'));
-"#, r#"const a=require('node:assert/strict');a.equal(tryDepth,0);a.equal(__memDispatch.has_exception(),0);"#),"void caught\nvalue caught\nconstructor caught\nstatic caught\ninner final\nouter final\n1\ncatch final\n3\n5\nlabel cleanup\nlabel cleanup\nbreak suppressed\n9\ndone");
+"#,
+            r#"const a=require('node:assert/strict');a.equal(tryDepth,0);a.equal(__memDispatch.has_exception(),0);"#
+        ),
+        "void caught\nvalue caught\nconstructor caught\nstatic caught\ninner final\nouter final\n1\ncatch final\n3\n5\nlabel cleanup\nlabel cleanup\nbreak suppressed\n9\ndone"
+    );
 }
 
 #[test]
@@ -769,7 +790,9 @@ console.log(choose());
 
 #[test]
 fn host_interop_lexical_continue_and_for_each_success() {
-    assert_eq!(run_ts_after(r#"
+    assert_eq!(
+        run_ts_after(
+            r#"
 function choose() {
  for(let i=0;i<2;i++) {
   try { while(true) { return 'wrong'; } }
@@ -779,7 +802,11 @@ function choose() {
 }
 console.log(choose());
 let sum=0;const xs=[1,2,3];xs.forEach((v)=>{sum+=v;});console.log(sum);
-"#, "require('node:assert/strict').equal(tryDepth,0);require('node:assert/strict').equal(__memDispatch.has_exception(),0);"),"0\n1\ncorrect\n6");
+"#,
+            "require('node:assert/strict').equal(tryDepth,0);require('node:assert/strict').equal(__memDispatch.has_exception(),0);"
+        ),
+        "0\n1\ncorrect\n6"
+    );
 }
 
 #[test]
@@ -807,7 +834,9 @@ fn host_interop_nested_finalizers_have_linear_code_growth() {
         for i in 1..=depth {
             body = format!("try {{ {body} }} finally {{ if (flag) return {i}; }}");
         }
-        format!("function nested(flag: boolean) {{ {body} }} console.log(nested(false)); console.log(nested(true));")
+        format!(
+            "function nested(flag: boolean) {{ {body} }} console.log(nested(false)); console.log(nested(true));"
+        )
     }
     fn size(depth: usize) -> usize {
         let ast = perry_parser::parse_typescript(&source(depth), "nested.ts").unwrap();
@@ -856,7 +885,9 @@ fn host_interop_native_for_each_statement_has_balanced_stack() {
 
 #[test]
 fn host_interop_shared_finalizers_preserve_payloads_and_jumps() {
-    assert_eq!(run_ts_after(r#"
+    assert_eq!(
+        run_ts_after(
+            r#"
 const object={value:7};
 function payload(){try{return object;}finally{try{console.log('nested');}finally{console.log('nested final');}}}
 console.log(payload()===object);
@@ -869,12 +900,18 @@ function jump(){outer:for(let i=0;i<3;i++){try{try{return 'wrong';}finally{conso
 console.log(jump());
 function breaking(){outer:while(true){try{try{return 'wrong';}finally{break outer;}}finally{console.log('break final');}}return 'broken';}
 console.log(breaking());
-"#, "require('node:assert/strict').equal(tryDepth,0);require('node:assert/strict').equal(__memDispatch.has_exception(),0);"),"nested\nnested final\ntrue\noverride final\n8\n9\npending final\npending nested\ntrue\n0\nouter\n1\nouter\n2\nouter\ndone\nbreak final\nbroken");
+"#,
+            "require('node:assert/strict').equal(tryDepth,0);require('node:assert/strict').equal(__memDispatch.has_exception(),0);"
+        ),
+        "nested\nnested final\ntrue\noverride final\n8\n9\npending final\npending nested\ntrue\n0\nouter\n1\nouter\n2\nouter\ndone\nbreak final\nbroken"
+    );
 }
 
 #[test]
 fn host_interop_closure_calls_pad_after_captures_only() {
-    assert_eq!(run_ts(r#"
+    assert_eq!(
+        run_ts(
+            r#"
 function factory(offset: number) {
   return (a: number, b?: number, c?: number, d?: number) => {
     console.log(offset);
@@ -888,7 +925,10 @@ const callback = factory(9);
 callback(1);
 callback(1, 2);
 callback(1, 2, 3);
-"#), "9\n1\nundefined\nundefined\nundefined\n9\n1\n2\nundefined\nundefined\n9\n1\n2\n3\nundefined");
+"#
+        ),
+        "9\n1\nundefined\nundefined\nundefined\n9\n1\n2\nundefined\nundefined\n9\n1\n2\n3\nundefined"
+    );
 }
 
 #[test]
@@ -914,7 +954,9 @@ console.log(total);
 
 #[test]
 fn host_interop_legacy_closure_calls_pad_after_captures_only() {
-    assert_eq!(run_ts_after(r#"
+    assert_eq!(
+        run_ts_after(
+            r#"
 function factory(offset: number) {
   return (a: number, b?: number, c?: number, d?: number) => {
     console.log(offset);
@@ -925,11 +967,15 @@ function factory(offset: number) {
   };
 }
 globalThis.savedCallback = factory(9);
-"#, r#"
+"#,
+            r#"
 const rt = buildImports().rt;
 const callback = fromJsValue(globalThis.savedCallback);
 rt.closure_call_1(callback, 1);
 rt.closure_call_2(callback, 1, 2);
 rt.closure_call_3(callback, 1, 2, 3);
-"#), "9\n1\nundefined\nundefined\nundefined\n9\n1\n2\nundefined\nundefined\n9\n1\n2\n3\nundefined");
+"#
+        ),
+        "9\n1\nundefined\nundefined\nundefined\n9\n1\n2\nundefined\nundefined\n9\n1\n2\n3\nundefined"
+    );
 }

@@ -3,10 +3,10 @@
 
 use super::*;
 
-use perry_ffi::{alloc_string, get_handle, get_handle_mut, StringHeader};
+use perry_ffi::{StringHeader, alloc_string, get_handle, get_handle_mut};
 
 use crate::server::request::handle_to_pointer_f64;
-use crate::server::types::{read_string_header, TAG_UNDEFINED};
+use crate::server::types::{TAG_UNDEFINED, read_string_header};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ext_http2_session_is_handle(handle: i64) -> i32 {
@@ -188,17 +188,48 @@ pub unsafe extern "C" fn js_ext_http2_session_dispatch_property(
             "state" => get_handle::<Http2SessionHandle>(handle)
                 .map(session_state_value)
                 .unwrap_or_else(empty_object_value),
-            "socket" => {
-                let socket = super::socket_of_session(handle);
-                if perry_ext_net::native_transport::socket_link(socket).is_ok() {
-                    socket
-                } else {
-                    empty_object_value()
-                }
-            }
+            "socket" => session_socket(handle),
             _ => undef,
         }
     }
+}
+
+/// `session.socket`.
+pub(super) fn session_socket(handle: i64) -> f64 {
+    let socket = super::socket_of_session(handle);
+    if perry_ext_net::native_transport::socket_link(socket).is_ok() {
+        socket
+    } else {
+        client_socket(handle)
+    }
+}
+
+/// The socket of a client session is no stream of the program's: it tells the
+/// two ends of the connection and its state.
+fn client_socket(handle: i64) -> f64 {
+    let Some(session) = get_handle::<Http2SessionHandle>(handle) else {
+        return empty_object_value();
+    };
+    let open = !session.connecting && !session.destroyed;
+    let mut socket = serde_json::json!({
+        "connecting": session.connecting,
+        "destroyed": session.destroyed,
+        "readable": open,
+        "writable": open,
+        "encrypted": session.encrypted,
+    });
+    let id = session.turnloop_conn;
+    for (side, end) in [
+        ("remote", perry_ffi::turnloop_net::peer_address(id)),
+        ("local", perry_ffi::turnloop_net::local_address(id)),
+    ] {
+        if let Some(end) = end {
+            socket[format!("{side}Address")] = end.address.into();
+            socket[format!("{side}Port")] = end.port.into();
+            socket[format!("{side}Family")] = format!("IPv{}", end.family).into();
+        }
+    }
+    json_value(&socket)
 }
 
 #[unsafe(no_mangle)]

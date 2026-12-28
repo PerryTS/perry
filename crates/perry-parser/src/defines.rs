@@ -2,8 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::{bail, Context, Result};
-use swc_common::{Globals, Mark, SyntaxContext, GLOBALS};
+use anyhow::{Context, Result, bail};
+use swc_common::{GLOBALS, Globals, Mark, SyntaxContext};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{VisitMut, VisitMutWith};
 

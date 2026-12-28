@@ -85,7 +85,9 @@ fn nested_function_declaration_parameter_default() {
 #[test]
 fn functions_without_arguments_get_no_binding() {
     assert_eq!(
-        synthesized_bindings("var o = { get g() { return 1; }, set s(v) { this.v = v; } }; function f(a, b = 2) { for (var i = 0; i < a; i++) {} return b; } var e = function (x = 1) { return x; };"),
+        synthesized_bindings(
+            "var o = { get g() { return 1; }, set s(v) { this.v = v; } }; function f(a, b = 2) { for (var i = 0; i < a; i++) {} return b; } var e = function (x = 1) { return x; };"
+        ),
         0,
         "no synthetic arguments object for functions that never read it"
     );

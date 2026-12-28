@@ -112,6 +112,7 @@ fn untyped_param_module(rows_ty: Type, sum_ty: Type, body: Vec<Stmt>) -> Module 
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
             perry_hir::Param {
@@ -122,6 +123,7 @@ fn untyped_param_module(rows_ty: Type, sum_ty: Type, body: Vec<Stmt>) -> Module 
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
             perry_hir::Param {
@@ -132,6 +134,7 @@ fn untyped_param_module(rows_ty: Type, sum_ty: Type, body: Vec<Stmt>) -> Module 
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
         ],

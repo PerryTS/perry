@@ -698,7 +698,7 @@ fn test_block_pool_allowance_scales_below_small_heap_budgets() {
 fn test_moving_defer_reachable_when_the_arena_trigger_is_due() {
     use super::super::heap_budget::budget_scaled_with;
     use super::super::policy::{
-        moving_defer_within_slack, GC_MOVING_DEFER_SLACK_BYTES, GC_TRIGGER_ABSOLUTE_CEILING,
+        GC_MOVING_DEFER_SLACK_BYTES, GC_TRIGGER_ABSOLUTE_CEILING, moving_defer_within_slack,
     };
     const MB: usize = 1024 * 1024;
     // `gc_scavenge_nursery_cap_bytes()`'s default; moving mode clamps the
@@ -806,8 +806,8 @@ fn test_moving_defer_slack_still_has_a_safety_valve() {
 fn test_effective_arena_trigger_respects_armed_values() {
     use super::super::heap_budget::gc_trigger_absolute_ceiling_bytes;
     use super::super::policy::{
-        effective_next_arena_trigger, gc_moving_loop_polls_enabled, gc_scavenge_nursery_cap_bytes,
-        GC_NEXT_TRIGGER_BYTES, GC_TRIGGER_ARMED,
+        GC_NEXT_TRIGGER_BYTES, GC_TRIGGER_ARMED, effective_next_arena_trigger,
+        gc_moving_loop_polls_enabled, gc_scavenge_nursery_cap_bytes,
     };
     // `effective_next_arena_trigger` additionally clamps to the small nursery cap
     // whenever the collection that clamp schedules can EVACUATE; otherwise it

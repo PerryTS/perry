@@ -166,7 +166,10 @@ fn native_program_store_is_called() {
 
 #[test]
 fn native_alias_store_is_called() {
-    check("const s = new Set(); const f: any = s.keys; const alias: any = s.values; alias.zap = g; f.zap(o);", false);
+    check(
+        "const s = new Set(); const f: any = s.keys; const alias: any = s.values; alias.zap = g; f.zap(o);",
+        false,
+    );
 }
 
 #[test]

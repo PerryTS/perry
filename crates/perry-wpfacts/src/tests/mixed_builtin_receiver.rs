@@ -15,10 +15,7 @@ fn facts(src: &str) -> crate::ProgramFacts {
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = perry_hir::lower_module(&module, "a", &path).expect("lowers");
     let list: Vec<(String, &Module)> = vec![(path, &hir)];
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)
 }
 
@@ -41,7 +38,10 @@ const PRE: &str = "function add(a: any, b: any) { return \"replaced\"; }\nconst 
 #[test]
 fn a_store_through_a_mixed_receiver_reaches_the_constructor() {
     let table = [
-        ("const r: any = c.a ? c : Number; r.parseFloat = add;", "N.parseFloat"),
+        (
+            "const r: any = c.a ? c : Number; r.parseFloat = add;",
+            "N.parseFloat",
+        ),
         (
             "const r: any = c.a ? c : Number; Object.defineProperty(r, \"parseFloat\", { value: add });",
             "N.parseFloat",
@@ -66,10 +66,19 @@ fn a_store_through_a_mixed_receiver_reaches_the_constructor() {
             "const both: any[] = [c, Number]; for (const r of both) r.parseFloat = add;",
             "N.parseFloat",
         ),
-        ("const r: any = c.a ? c : Number; r.parseFloat = 5;", "N.parseFloat"),
-        ("const r: any = c.a ? c : Array; r.isArray = add;", "A.isArray"),
+        (
+            "const r: any = c.a ? c : Number; r.parseFloat = 5;",
+            "N.parseFloat",
+        ),
+        (
+            "const r: any = c.a ? c : Array; r.isArray = add;",
+            "A.isArray",
+        ),
         ("const r: any = c.a ? c : Object; r.keys = add;", "O.keys"),
-        ("const r: any = c.a ? c : Promise; r.resolve = add;", "P.resolve"),
+        (
+            "const r: any = c.a ? c : Promise; r.resolve = add;",
+            "P.resolve",
+        ),
         ("const r: any = c.a ? c : Math; r.floor = add;", "M.floor"),
         (
             "const r: any = c.a ? c : Error; r.captureStackTrace = add;",

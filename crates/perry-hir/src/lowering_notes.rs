@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::eval_classifier::{DeferredEvalSite, DeferredImports};
 use crate::patched_builtins::{DirectCall, PatchedBuiltins};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct LoweringNotes {
     /// Sites deferred to a runtime error (#5206), each once: a module lowered
     /// more than once notes the same `(kind, location)`.

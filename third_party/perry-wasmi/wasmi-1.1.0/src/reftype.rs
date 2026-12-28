@@ -1,8 +1,8 @@
 use crate::{
+    AsContextMut, Func, StoreContext,
     collections::arena::ArenaIndex,
     core::{ReadAs, UntypedVal, WriteAs},
     store::Stored,
-    AsContextMut, Func, StoreContext,
 };
 use alloc::boxed::Box;
 use core::{any::Any, mem, num::NonZeroU32};

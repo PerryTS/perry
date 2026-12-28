@@ -1,11 +1,11 @@
 //! Minimal node:domain surface on an ordinary native-payload object.
 
-use perry_runtime::array::{js_array_alloc, js_array_length, js_array_push_f64, ArrayHeader};
+use perry_runtime::array::{ArrayHeader, js_array_alloc, js_array_length, js_array_push_f64};
 use perry_runtime::closure::{ClosureHeader, JsThis};
 use perry_runtime::native_payload::{self, NativePayloadFamily, PayloadPrototype};
 use perry_runtime::object::ObjectHeader;
-use perry_runtime::string::{js_string_from_bytes, StringHeader};
-use perry_runtime::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue};
+use perry_runtime::string::{StringHeader, js_string_from_bytes};
+use perry_runtime::value::{JSValue, js_nanbox_get_pointer, js_nanbox_pointer};
 use std::cell::{Cell, RefCell};
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
@@ -261,26 +261,6 @@ unsafe fn emit_domain_event(domain: f64, event: &str, args: &[f64]) -> bool {
     call_args.extend(perry_runtime::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args));
     perry_runtime::value::js_is_truthy(event_method(domain.get_nanbox_f64(), b"emit", &call_args))
         != 0
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_domain_emit_error(
-    receiver: i64,
-    error: f64,
-    emitter: f64,
-    domain_thrown: bool,
-) -> bool {
-    let scope = perry_runtime::gc::RuntimeHandleScope::new();
-    let domain = scope.root_nanbox_f64(receiver_value(receiver));
-    let error = scope.root_nanbox_f64(error);
-    annotate_error(
-        domain.get_nanbox_f64(),
-        error.get_nanbox_f64(),
-        emitter,
-        undefined(),
-        domain_thrown,
-    );
-    emit_domain_event(domain.get_nanbox_f64(), "error", &[error.get_nanbox_f64()])
 }
 
 unsafe fn call_with_domain(domain: f64, callback: f64, args: &[f64]) -> f64 {

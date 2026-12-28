@@ -6,7 +6,7 @@
 //! reached — fails here rather than only in the gap suite.
 
 use crate::temp_root_coverage::main_ir_for;
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
     BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, SwitchCase, UnaryOp, UpdateOp,
@@ -80,6 +80,7 @@ fn param(id: u32, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }
@@ -320,7 +321,7 @@ fn two_argument_math_max_min_use_intrinsics_behind_a_plain_double_test() {
         )],
     );
     assert!(
-        !ir.contains("@js_math_max_array("),
+        !ir.contains("call double @js_math_minmax_spread("),
         "proven numbers need no helper:\n{ir}"
     );
 }
@@ -343,10 +344,7 @@ fn nary_math_max_min_fold_inline_without_an_array() {
             ),
         ],
     );
-    assert!(
-        !ir.contains("@js_math_min_array(") && !ir.contains("@js_math_max_array("),
-        "{ir}"
-    );
+    assert!(!ir.contains("call double @js_math_minmax_spread("), "{ir}");
     assert!(!ir.contains("@js_array_alloc("), "{ir}");
     assert_eq!(
         ir.matches("@llvm.maximum.f64(").count()
@@ -366,7 +364,7 @@ fn nary_math_max_min_fold_inline_without_an_array() {
             ]),
         )],
     );
-    assert!(!ir.contains("@js_math_min_array("), "{ir}");
+    assert!(!ir.contains("call double @js_math_minmax_spread("), "{ir}");
     assert!(!ir.contains("@js_array_alloc("), "{ir}");
     assert!(
         ir.contains("@js_math_min_3("),

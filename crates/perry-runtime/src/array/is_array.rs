@@ -5,7 +5,7 @@ crate::cteval!(pure);
 /// Returns a NaN-boxed TAG_TRUE/TAG_FALSE JS boolean per JS semantics.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_is_array(value: f64) -> f64 {
-    use crate::gc::{GcHeader, GC_HEADER_SIZE};
+    use crate::gc::{GC_HEADER_SIZE, GcHeader};
     use crate::value::JSValue;
 
     const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;

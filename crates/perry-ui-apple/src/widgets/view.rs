@@ -1,6 +1,6 @@
 //! What every view has: its opacity, its place and whether it takes input.
 
-use super::{get_widget, NativeView};
+use super::{NativeView, get_widget};
 use objc2::{msg_send, sel};
 use objc2_core_foundation::CGRect;
 use perry_ui::geisterhand::Frame;

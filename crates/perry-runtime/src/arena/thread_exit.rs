@@ -70,11 +70,10 @@ impl FreedRanges {
     /// the dead thread's heap anyway.
     #[inline]
     pub fn holds_bits(&self, bits: u64) -> bool {
-        let tag = bits >> 48;
-        if matches!(tag, 0x7FFD | 0x7FFF | 0x7FFA) {
-            return self.contains((bits & 0x0000_FFFF_FFFF_FFFF) as usize);
+        if crate::value::is_heap_ref_bits(bits) {
+            return self.contains(crate::value::heap_ref_addr(bits));
         }
-        tag == 0 && self.contains(bits as usize)
+        bits >> 48 == 0 && self.contains(bits as usize)
     }
 
     /// [`holds_bits`](Self::holds_bits) for an `f64`-typed JS value.

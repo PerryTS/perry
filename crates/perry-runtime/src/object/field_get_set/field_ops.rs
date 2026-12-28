@@ -185,7 +185,11 @@ pub extern "C" fn js_object_set_field(obj: *mut ObjectHeader, field_index: u32, 
         if field_index >= alloc_limit {
             eprintln!(
                 "[PERRY WARN] js_object_set_field: OOB write field_index={} alloc_limit={} (field_count={}) obj={:p} class_id={}",
-                field_index, alloc_limit, stored_field_count, obj, (*obj).class_id
+                field_index,
+                alloc_limit,
+                stored_field_count,
+                obj,
+                (*obj).class_id
             );
             return;
         }
@@ -307,67 +311,6 @@ pub extern "C" fn js_object_set_field_f64(obj: *mut ObjectHeader, field_index: u
                 (obj as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
             if (*gc)._reserved & crate::gc::OBJ_FLAG_FROZEN != 0 {
                 return;
-            }
-        }
-    }
-    js_object_set_field(obj, field_index, JSValue::from_bits(value.to_bits()));
-}
-
-/// Set a field by index with a raw f64 value (for dynamic object creation)
-/// This is a convenience wrapper that takes field_index as u32 and value as f64.
-/// Honors `Object.freeze` and per-key `writable: false` descriptors so codegen
-/// paths that resolve property writes to a field index still respect the JS
-/// invariants set up by `Object.defineProperty`.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_object_set_field_by_index(
-    obj: *mut ObjectHeader,
-    key: *const crate::string::StringHeader,
-    field_index: u32,
-    value: f64,
-) {
-    #[cfg(debug_assertions)]
-    debug_assert_one_number_encoding(value.to_bits());
-    if obj.is_null() || (obj as usize) < 0x10000 {
-        return;
-    }
-    unsafe {
-        // Frozen objects reject all writes.
-        let gc = (obj as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-        if (*gc)._reserved & crate::gc::OBJ_FLAG_FROZEN != 0 {
-            return;
-        }
-        // Per-key writable / accessor check when the key string is provided.
-        if !key.is_null() {
-            let name_ptr = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-            let name_len = (*key).byte_len as usize;
-            let name_bytes = std::slice::from_raw_parts(name_ptr, name_len);
-            // Gate on the per-object descriptor flag: `ACCESSOR_DESCRIPTORS`
-            // is keyed by raw address, so a fresh object reusing a freed
-            // address must not pick up the previous tenant's stale accessor
-            // (it would silently drop `obj.k = v` for a getter-only stale
-            // entry). A fresh allocation has the flag clear.
-            if super::super::object_has_descriptors(obj as usize) {
-                if let Some(acc) =
-                    super::super::get_accessor_descriptor_bytes(obj as usize, name_bytes)
-                {
-                    if acc.set != 0 {
-                        let closure = (acc.set & crate::value::POINTER_MASK)
-                            as *const crate::closure::ClosureHeader;
-                        if !closure.is_null() {
-                            crate::closure::js_closure_call1(
-                                closure,
-                                crate::closure::plain_call_receiver(),
-                                value,
-                            );
-                        }
-                    }
-                    return;
-                }
-            }
-            if let Some(attrs) = super::super::get_property_attrs_bytes(obj as usize, name_bytes) {
-                if !attrs.writable() {
-                    return;
-                }
             }
         }
     }

@@ -134,9 +134,11 @@ fn random_short_reads_are_bounded_and_the_insecure_seed_is_stable() {
         insecure_random: Box::new(crate::random::Deterministic::new(vec![7])),
         ..Default::default()
     };
-    assert!(random::Host::get_random_bytes(&mut random_ctx, 0)
-        .unwrap()
-        .is_empty());
+    assert!(
+        random::Host::get_random_bytes(&mut random_ctx, 0)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         random::Host::get_random_bytes(&mut random_ctx, u64::MAX)
             .unwrap()
@@ -166,9 +168,11 @@ fn random_short_reads_are_bounded_and_the_insecure_seed_is_stable() {
         (7, 12)
     );
     random_ctx.max_size = 0;
-    assert!(random::Host::get_random_bytes(&mut random_ctx, 0)
-        .unwrap()
-        .is_empty());
+    assert!(
+        random::Host::get_random_bytes(&mut random_ctx, 0)
+            .unwrap()
+            .is_empty()
+    );
     assert!(random::Host::get_random_bytes(&mut random_ctx, 1).is_err());
     assert!(insecure::Host::get_insecure_random_bytes(&mut random_ctx, 1).is_err());
     random_ctx.max_size = u64::MAX;

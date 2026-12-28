@@ -13,7 +13,7 @@
 #![allow(dead_code)]
 
 use perry_codegen::testing::NativeRootsPin;
-use perry_codegen::{compile_module, AppMetadata, CompileOptions};
+use perry_codegen::{AppMetadata, CompileOptions, compile_module};
 use perry_hir::types::{FunctionType, ObjectType, PropertyInfo, Type};
 use perry_hir::{
     BinaryOp, Class, ClassField, CompareOp, Expr, Function, Module, Param, Stmt, UpdateOp,
@@ -22,8 +22,8 @@ use perry_hir::{
 #[path = "native_proof_support/mod.rs"]
 mod native_proof_support;
 use native_proof_support::{
-    artifact_env_lock, artifact_for_module, assert_no_native_buffer_element_access, probe_body,
-    NativeRepsEnv,
+    NativeRepsEnv, artifact_env_lock, artifact_for_module, assert_no_native_buffer_element_access,
+    probe_body,
 };
 
 #[path = "native_proof_buffer_views/runtime_fallback.rs"]
@@ -70,7 +70,7 @@ fn empty_opts() -> CompileOptions {
         constructor_param_counts: Default::default(),
         imported_classes: Vec::new(),
         object_literal_method_candidates: std::sync::Arc::default(),
-        imported_enums: Vec::new(),
+        imported_enums: Default::default(),
         type_aliases: Default::default(),
         imported_func_param_counts: std::collections::HashMap::new(),
         imported_func_has_rest: std::collections::HashSet::new(),
@@ -226,6 +226,7 @@ fn param(id: u32, name: &str, ty: Type) -> Param {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     }
 }

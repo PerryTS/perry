@@ -907,6 +907,7 @@ fn lift_sequence_with_await(expr: &mut Expr, next_id: &mut LocalId, hoisted: &mu
         *expr = Expr::Undefined;
         return;
     };
+    ops.retain(|op| !crate::suspension_order::is_check_of_object(op));
     for mut op in ops {
         hoist_awaits_in_expr_full(&mut op, next_id, hoisted);
         hoisted.push(Stmt::Expr(op));

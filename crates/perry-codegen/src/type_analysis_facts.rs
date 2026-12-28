@@ -1,7 +1,7 @@
 //! HIR-backed type facts for codegen type analysis.
 
 use perry_hir::types::Type as HirType;
-use perry_hir::{infer_expr_type, infer_refinable_expr_type, Expr, HirTypeFacts};
+use perry_hir::{Expr, HirTypeFacts, infer_expr_type, infer_refinable_expr_type};
 
 use crate::expr::FnCtx;
 
@@ -18,7 +18,7 @@ pub(crate) struct CodegenTypeFacts<'a> {
     /// `PropertyGet { object: This }`) would otherwise re-derive the instance
     /// type that `static_type_of`'s own `Expr::This` arm now refuses.
     pub(crate) in_static_member: bool,
-    pub(crate) enums: &'a std::collections::HashMap<(String, String), perry_hir::EnumValue>,
+    pub(crate) enums: &'a crate::EnumTable,
 }
 
 impl<'a> CodegenTypeFacts<'a> {

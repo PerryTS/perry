@@ -370,12 +370,6 @@ impl HirTypeEnv {
         self.globals.insert(id, ty);
     }
 
-    /// Builder-style global registration for tests and staged callers.
-    pub fn with_global(mut self, id: GlobalId, ty: Type) -> Self {
-        self.insert_global(id, ty);
-        self
-    }
-
     /// Register or override a function return type.
     pub fn insert_function_return(&mut self, id: FuncId, ty: Type) {
         self.function_returns.insert(id, ty);
@@ -1932,11 +1926,7 @@ fn unify_types(types: impl IntoIterator<Item = Type>) -> Type {
 }
 
 fn same_type_or_any(left: Type, right: Type) -> Type {
-    if left == right {
-        left
-    } else {
-        Type::Any
-    }
+    if left == right { left } else { Type::Any }
 }
 
 #[cfg(test)]

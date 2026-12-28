@@ -22,14 +22,14 @@
 //! extraction in absolute LOC, but each carries its own helper fns and
 //! cross-references that need careful coordination.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use swc_ecma_ast as ast;
 
 use crate::ir::{BinaryOp, Expr, UpdateOp};
 use crate::lower::expr_assign::throw_type_error_const_assignment;
 use crate::lower_patterns::unescape_template;
 
-use super::{lower_expr, LoweringContext};
+use super::{LoweringContext, lower_expr};
 
 pub(super) fn lower_cond(ctx: &mut LoweringContext, cond: &ast::CondExpr) -> Result<Expr> {
     // A conditional in callee position — `(c ? a : JSON.parse)(x)` — is itself
@@ -649,7 +649,7 @@ pub(super) fn lower_yield(ctx: &mut LoweringContext, y: &ast::YieldExpr) -> Resu
 
 #[cfg(test)]
 mod import_meta_path_tests {
-    use super::{import_meta_paths, LoweringContext};
+    use super::{LoweringContext, import_meta_paths};
 
     #[test]
     fn windows_verbatim_drive_path_becomes_standard_file_url() {

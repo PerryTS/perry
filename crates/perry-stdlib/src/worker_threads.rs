@@ -8,8 +8,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::io::{self, BufRead, Write};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::io::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -17,8 +17,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use perry_runtime::agent::AgentId;
 use perry_runtime::closure::ClosureHeader;
 use perry_runtime::messaging::port_transport::{self, Lease};
-use perry_runtime::string::{js_string_from_bytes, StringHeader};
-use perry_runtime::thread::{deserialize_nanbox_on_current_thread, SerializedValue};
+use perry_runtime::string::{StringHeader, js_string_from_bytes};
+use perry_runtime::thread::{SerializedValue, deserialize_nanbox_on_current_thread};
 use perry_runtime::value::JSValue;
 
 // #7764: async-bridge entry points that exist in both feature configurations.
@@ -82,19 +82,17 @@ use message_port::message_port_object;
 pub(crate) use message_port::register_codec as register_message_port_codec;
 #[cfg(test)]
 use worker_pump::deliver_parent_port_message;
-use worker_pump::start_stdin_reader;
 
 use worker_options::{WorkerOptions, WorkerResourceLimits};
 use worker_surface::{
     empty_object, js_worker_threads_is_worker, js_worker_threads_worker_off,
-    js_worker_threads_worker_on, js_worker_threads_worker_once,
-    js_worker_threads_worker_post_message, js_worker_threads_worker_ref,
+    js_worker_threads_worker_on, js_worker_threads_worker_once, js_worker_threads_worker_ref,
     js_worker_threads_worker_reload, js_worker_threads_worker_terminate,
     js_worker_threads_worker_unref, worker_id_from_receiver, worker_object, worker_profile_handle,
     worker_readable_stream_object, worker_resource_limits_object,
 };
 
-// JSON functions are in perry-stdlib/src/framework/json.rs (behind http-server feature).
+// JSON functions are in perry-runtime/src/json/.
 // They are #[unsafe(no_mangle)] pub extern "C" so we can link to them at link time.
 // JSValue is #[repr(transparent)] over u64, so it's u64 at C ABI level.
 unsafe extern "C" {
@@ -160,9 +158,8 @@ struct MessagePortState {
     message_event_cbs: Vec<EventListener>,
     /// The Web Worker global's `close` listeners.
     close_event_cbs: Vec<EventListener>,
-    /// Whether `.start()` (or a `message` listener) has been attached. Until a
-    /// port is started, queued messages are not dispatched to the listener
-    /// (Node semantics), though `receiveMessageOnPort` still drains them.
+    /// Explicit `start()` enables delivery even with only `messageerror`
+    /// listeners. Removing the last `message` listener stops it again.
     started: bool,
     /// Whether a close event still needs to be delivered.
     close_pending: bool,
@@ -171,10 +168,9 @@ struct MessagePortState {
     /// unreferenced; attaching its first message listener references it, and
     /// ref()/unref() then update this flag explicitly.
     refed: bool,
-    /// Last observed callability of the public `onmessage` slot. Property
-    /// writes use the ordinary object path, so hasRef() folds a transition in
-    /// this slot into the handle state lazily.
-    onmessage_callable: bool,
+    /// The port's EventTarget reports its `message` listener count separately
+    /// from the worker global's listeners.
+    has_port_listeners: bool,
     /// The port's `MESSAGEPORT` async resource (node: a MessagePort is its own
     /// async resource; its message callbacks run inside it, in the context the
     /// port was created in). `None` for ports that carry no resource of their own.
@@ -182,6 +178,16 @@ struct MessagePortState {
 }
 
 impl MessagePortState {
+    fn has_message_listeners(&self) -> bool {
+        self.has_port_listeners || !self.message_event_cbs.is_empty()
+    }
+    fn update_listener_refs(&mut self, had_listeners: bool) {
+        let listening = self.has_message_listeners();
+        if listening != had_listeners {
+            self.started = listening;
+            self.refed = listening && !self.closed();
+        }
+    }
     fn closed(&self) -> bool {
         !port_transport::alive(self.lease)
     }
@@ -214,9 +220,6 @@ struct BroadcastChannelState {
 struct EventListener {
     callback_bits: u64,
     once: bool,
-    /// Web Worker global listeners receive an event targeted at `self`;
-    /// MessagePort EventTarget listeners receive one targeted at the port.
-    global_event: bool,
 }
 
 static NEXT_WORKER_ID: AtomicU64 = AtomicU64::new(1);
@@ -249,6 +252,8 @@ enum WorkerCommand {
 #[derive(Clone)]
 struct WorkerSender {
     tx: Sender<WorkerCommand>,
+    /// An unreadable startup leaves only the termination channel active.
+    unreadable_startup: bool,
     /// The worker's agent id, published by the worker thread before it runs
     /// any JS (so before it can have I/O in flight); 0 until then.
     agent: std::sync::Arc<AtomicU64>,
@@ -259,9 +264,10 @@ struct WorkerSender {
 }
 
 impl WorkerSender {
-    fn new(tx: Sender<WorkerCommand>) -> Self {
+    fn new(tx: Sender<WorkerCommand>, unreadable_startup: bool) -> Self {
         Self {
             tx,
+            unreadable_startup,
             agent: std::sync::Arc::new(AtomicU64::new(0)),
             termination: perry_runtime::loop_interrupt::TerminationHandle::new(),
         }
@@ -398,6 +404,12 @@ enum WorkerEvent {
     /// The worker ended on an uncaught exception: a clone of the thrown value.
     Error(u64, worker_error::WorkerErrorMessage),
     Exit(u64, i32),
+    /// `postMessageToThread(0, ...)`: the message, its sender, the answer.
+    DirectMessage(
+        SerializedValue,
+        u64,
+        Sender<direct_message::DirectMessageResult>,
+    ),
 }
 
 fn ensure_environment_data_gc_scanner() {
@@ -520,7 +532,7 @@ pub(crate) mod thread_exit_probe {
         let mut record = WorkerRecord {
             data_port: port_transport::pair().0,
             owner_agent: perry_runtime::agent::current_agent(),
-            sender: WorkerSender::new(tx),
+            sender: WorkerSender::new(tx, false),
             object_bits,
             listeners,
             alive: false,
@@ -1428,7 +1440,8 @@ fn worker_new_started(
         };
     let worker_id = NEXT_WORKER_ID.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel::<WorkerCommand>();
-    let sender = WorkerSender::new(tx);
+    let unreadable_startup = matches!(payload, SerializedValue::UnreadableMessage(_));
+    let sender = WorkerSender::new(tx, unreadable_startup);
     let published_agent = sender.agent.clone();
     let termination = sender.termination.clone();
     let resource_scope = perry_runtime::gc::RuntimeHandleScope::new();
@@ -1466,7 +1479,7 @@ fn worker_new_started(
     let mut record = WorkerRecord {
         data_port,
         owner_agent: perry_runtime::agent::current_agent(),
-        sender: sender.clone(),
+        sender,
         object_bits: object_value(worker_obj.get_raw_mut_ptr()).to_bits(),
         thread_name: Arc::from(options_state.thread_name.as_str()),
         resource_limits: options_state.resource_limits,
@@ -1503,6 +1516,17 @@ fn worker_new_started(
     let spawned = std::thread::Builder::new()
         .stack_size(crate::common::thread_config::blocking_thread_stack_size())
         .spawn(move || {
+            if unreadable_startup {
+                // No parentPort will drain this inbox. Release queued transfers
+                // while keeping the termination channel open.
+                drop(payload);
+                drop(worker_ticket);
+                let _ = rx
+                    .iter()
+                    .find(|cmd| matches!(cmd, WorkerCommand::Terminate));
+                push_parent_event(parent_agent, WorkerEvent::Exit(worker_id, 1));
+                return;
+            }
             perry_runtime::object::class_image::adopt_image(class_image);
             perry_runtime::module_require::adopt_path_init_image(path_inits);
             // #10854/#6185: claim this thread's own agent id BEFORE it can allocate
@@ -1715,23 +1739,6 @@ pub extern "C" fn js_worker_threads_post_message(data: f64, transfer: f64) -> f6
     js_undefined()
 }
 
-/// Legacy native entry: use the same listener state as MessagePort methods.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_worker_threads_on(event_ptr: i64, callback: i64) -> f64 {
-    parent_port::worker_parent_port_object();
-    if CURRENT_WORKER_ID.with(Cell::get) == 0 {
-        start_stdin_reader();
-    }
-    let port = parent_port::worker_parent_port_object();
-    perry_runtime::event_target_hook_slots::add_node_style_listener(
-        port,
-        f64::from_bits(event_ptr as u64),
-        perry_runtime::value::js_nanbox_pointer(callback),
-        false,
-    );
-    js_undefined()
-}
-
 // `#[used]` keepalive anchors (#3157/#3159) — these `#[unsafe(no_mangle)]` entry points
 // are emitted by codegen (native-table dispatch) and called only from generated
 // `.o`. The auto-optimize whole-program-LLVM rebuild internalizes + dead-strips
@@ -1755,9 +1762,6 @@ static KEEP_WT_WORKER_NEW_BY_SPEC: extern "C" fn(f64, f64) -> f64 =
 #[used(compiler)]
 static KEEP_WT_REGISTER_ENTRY: unsafe extern "C" fn(*const u8, i64, i64) =
     js_worker_threads_register_entry;
-#[used(compiler)]
-static KEEP_WT_WORKER_POST_MESSAGE: extern "C" fn(i64, f64, f64) -> f64 =
-    js_worker_threads_worker_post_message;
 #[used(compiler)]
 static KEEP_WT_WORKER_ON: extern "C" fn(i64, f64, i64) -> f64 = js_worker_threads_worker_on;
 #[used(compiler)]

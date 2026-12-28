@@ -14,7 +14,7 @@
 
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::server::HttpServer;
-use crate::server::types::{js_promise_run_microtasks, POINTER_TAG, PTR_MASK};
+use crate::server::types::{POINTER_TAG, PTR_MASK, js_promise_run_microtasks};
 
 fn upgrade_head_arg(head_data: &[u8]) -> f64 {
     let head = perry_ffi::alloc_buffer(head_data);
@@ -99,7 +99,7 @@ fn _force_link() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{upgrade_head_arg, POINTER_TAG, PTR_MASK};
+    use super::{POINTER_TAG, PTR_MASK, upgrade_head_arg};
 
     fn head_bytes(data: &[u8]) -> Vec<u8> {
         let arg = upgrade_head_arg(data);

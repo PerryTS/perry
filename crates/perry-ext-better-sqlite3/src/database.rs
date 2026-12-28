@@ -9,16 +9,16 @@ use std::time::Duration;
 use perry_ffi::agent_post::current_agent;
 use perry_ffi::handle_lifecycle::ParkedPayloadOwner;
 use perry_ffi::{
-    alloc_string, call_value, register_handle, Handle, JsThis, JsValue, NativeRegistrationIdentity,
-    TransientRootScope, TransientRootedNanbox,
+    Handle, JsThis, JsValue, NativeRegistrationIdentity, TransientRootScope, TransientRootedNanbox,
+    alloc_string, call_value, register_handle,
 };
-use rusqlite::{config::DbConfig, ffi, types::Value as SqliteValue, Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, config::DbConfig, ffi, types::Value as SqliteValue};
 
 use crate::error::Failure;
 use crate::rows::{Mode, RowShape};
-use crate::statement::{check_database, check_idle, owned_rows, DATABASE_BUSY};
+use crate::statement::{DATABASE_BUSY, check_database, check_idle, owned_rows};
+use crate::{NOT_A_STRING, SqliteDbHandle, SqliteStmtHandle, TYPEOF_FUNCTION, TYPEOF_OBJECT};
 use crate::{bits, js, js_value_typeof_tag, prepare_statement, with_connection};
-use crate::{SqliteDbHandle, SqliteStmtHandle, NOT_A_STRING, TYPEOF_FUNCTION, TYPEOF_OBJECT};
 
 unsafe extern "C" {
     fn js_object_has_property(object: f64, key: f64) -> f64;
@@ -357,7 +357,7 @@ pub(crate) fn pragma_rows(
     Ok((shape, rows, simple))
 }
 
-fn has_logger(db_handle: Handle) -> bool {
+pub(crate) fn has_logger(db_handle: Handle) -> bool {
     perry_ffi::with_handle::<SqliteDbHandle, _, _>(db_handle, |db| !nullish(db.verbose()))
         .unwrap_or(false)
 }

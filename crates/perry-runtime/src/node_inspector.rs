@@ -2,11 +2,11 @@ use std::cell::RefCell;
 use std::sync::{LazyLock, Mutex};
 
 use crate::array::ArrayHeader;
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use crate::node_repl::{get_hidden_value, listener_event_key, string_to_rust};
 use crate::node_submodules::consumers::{gc_type_for_ptr, raw_ptr_from_value};
 use crate::object::{
-    js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name, ObjectHeader,
+    ObjectHeader, js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name,
 };
 use crate::value::{JSValue, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
 

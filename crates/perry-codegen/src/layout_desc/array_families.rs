@@ -129,17 +129,16 @@ impl<'a> Flow<'a> {
                 }
             }
             Expr::PutValueSet {
-                receiver,
-                key,
-                value,
-                ..
+                target, key, value, ..
             }
             | Expr::ReflectSet {
-                receiver,
-                key,
-                value,
-                ..
+                target, key, value, ..
             } => {
+                let receiver = match e {
+                    Expr::PutValueSet { receiver, .. } => receiver,
+                    Expr::ReflectSet { receiver, .. } => receiver.as_ref().unwrap_or(target),
+                    _ => target,
+                };
                 if let Expr::String(key) = key.as_ref() {
                     self.write(expr(receiver), key);
                     let field = self.field(scope, receiver, key);

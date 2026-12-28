@@ -1,4 +1,4 @@
-use perry_hir::{lower_module, CallArg, Expr, Stmt};
+use perry_hir::{CallArg, Expr, Stmt, lower_module};
 use perry_parser::parse_typescript;
 
 #[test]

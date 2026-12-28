@@ -350,21 +350,21 @@ fn decode_root_word_round_trips_each_representation() {
         decode_root_word(POINTER_TAG | addr as u64),
         Some(RootWord::Nanboxed {
             addr,
-            tag: POINTER_TAG
+            bits: POINTER_TAG | addr as u64
         })
     );
     assert_eq!(
         decode_root_word(STRING_TAG | addr as u64),
         Some(RootWord::Nanboxed {
             addr,
-            tag: STRING_TAG
+            bits: STRING_TAG | addr as u64
         })
     );
     assert_eq!(
         decode_root_word(BIGINT_TAG | addr as u64),
         Some(RootWord::Nanboxed {
             addr,
-            tag: BIGINT_TAG
+            bits: BIGINT_TAG | addr as u64
         })
     );
     assert_eq!(decode_root_word(addr as u64), Some(RootWord::Bare { addr }));

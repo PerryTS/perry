@@ -4,12 +4,12 @@
 //! Pure mechanical move — match arm bodies are verbatim copies, called from
 //! `lower_expr`'s outer dispatch.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use perry_hir::types::Type as HirType;
 use perry_hir::{BinaryOp, Expr};
 
-use crate::nanbox::{double_literal, POINTER_MASK_I64};
-use crate::rooting::{operand_may_collect, with_rooted_group, RootedGroup};
+use crate::nanbox::{POINTER_MASK_I64, double_literal};
+use crate::rooting::{RootedGroup, operand_may_collect, with_rooted_group};
 use crate::type_analysis::{
     is_bigint_expr, set_static_type_args, string_value_is_runtime_guaranteed,
 };
@@ -19,11 +19,11 @@ use super::math_simple::{
     can_lower_i32_for_collection_value, is_perry_f32_type, is_perry_u32_type, literal_f64,
 };
 use super::{
-    i32_bool_to_nanbox, lower_array_literal, lower_expr, lower_expr_native, nanbox_bigint_inline,
-    nanbox_pointer_inline, record_collection_number_key_fallback,
+    FnCtx, i32_bool_to_nanbox, lower_array_literal, lower_expr, lower_expr_native,
+    nanbox_bigint_inline, nanbox_pointer_inline, record_collection_number_key_fallback,
     record_collection_number_key_selected, record_collection_string_key_fallback,
     record_collection_string_key_selected, record_collection_typed_value_fallback,
-    record_collection_typed_value_selected, unbox_collection_receiver, unbox_to_i64, FnCtx,
+    record_collection_typed_value_selected, unbox_collection_receiver, unbox_to_i64,
 };
 
 fn number_coerce_operand_is_already_primitive_number(ctx: &FnCtx<'_>, operand: &Expr) -> bool {
@@ -445,23 +445,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let bits = blk.bitcast_double_to_i64(&keys_arr_boxed);
                 blk.and(I64, &bits, POINTER_MASK_I64)
             };
-            // `js_object_rest` takes an object POINTER. The source is any
-            // value: only a heap pointer (POINTER_TAG / STRING_TAG) is
-            // masked down to one; a primitive (a Number above all, whose
-            // low bits are no address) has no own properties to copy and is
-            // passed as null, which answers the empty object.
-            let obj_handle = {
-                let bits = blk.bitcast_double_to_i64(&obj_box);
-                let top16 = blk.lshr(I64, &bits, "48");
-                let masked_tag = blk.and(I64, &top16, "65533"); // 0xFFFD
-                let is_heap_ptr = blk.icmp_eq(I64, &masked_tag, "32765"); // 0x7FFD
-                let masked = blk.and(I64, &bits, POINTER_MASK_I64);
-                blk.select(crate::types::I1, &is_heap_ptr, I64, &masked, "0")
-            };
+            // The source is any value: a string has its characters to copy.
             let rest_ptr = blk.call(
                 I64,
                 "js_object_rest",
-                &[(I64, &obj_handle), (I64, &keys_arr)],
+                &[(DOUBLE, &obj_box), (I64, &keys_arr)],
             );
             let boxed = nanbox_pointer_inline(blk, &rest_ptr);
             rest_group.release(ctx);
@@ -544,11 +532,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         perry_hir::analysis::NumericOrder::Ascending => "1",
                         perry_hir::analysis::NumericOrder::Descending => "-1",
                         perry_hir::analysis::NumericOrder::Keyed { descending, .. } => {
-                            if descending {
-                                "-1"
-                            } else {
-                                "1"
-                            }
+                            if descending { "-1" } else { "1" }
                         }
                     };
                     if key.is_some() {

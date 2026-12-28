@@ -63,6 +63,7 @@ fn callback(body: Vec<Stmt>) -> Expr {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             })
             .collect(),
@@ -170,6 +171,7 @@ fn sign_proof_closes_helpers_and_projection_bodies_transitively() {
             default: None,
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,

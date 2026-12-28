@@ -117,11 +117,13 @@ fn for_in_shape<'s>(
     body: &'s [Stmt],
     keys_of: impl Fn(u32) -> Option<KeysOf>,
 ) -> Option<ForIn<'s>> {
-    let [Stmt::If {
-        condition,
-        then_branch,
-        else_branch: None,
-    }] = body
+    let [
+        Stmt::If {
+            condition,
+            then_branch,
+            else_branch: None,
+        },
+    ] = body
     else {
         return None;
     };
@@ -332,17 +334,22 @@ fn defining_loops<'s>(body: &'s [Stmt]) -> Vec<(&'s Expr, ForIn<'s>)> {
     let mut out = Vec::new();
     for l in lists {
         for w in l.windows(4) {
-            let [Stmt::Let {
-                id: obj,
-                init: Some(src),
-                ..
-            }, Stmt::Let {
-                id: keys,
-                init: Some(Expr::ForInKeys(of)),
-                ..
-            }, Stmt::Let {
-                init: Some(bound), ..
-            }, Stmt::For { body: fb, .. }] = w
+            let [
+                Stmt::Let {
+                    id: obj,
+                    init: Some(src),
+                    ..
+                },
+                Stmt::Let {
+                    id: keys,
+                    init: Some(Expr::ForInKeys(of)),
+                    ..
+                },
+                Stmt::Let {
+                    init: Some(bound), ..
+                },
+                Stmt::For { body: fb, .. },
+            ] = w
             else {
                 continue;
             };
@@ -377,11 +384,7 @@ impl<'a> Gen<'a> {
     /// writers of `this`, decided per function).
     pub(crate) fn for_in_of<'s>(&mut self, fx: &Fx, body: &'s [Stmt]) -> Option<ForIn<'s>> {
         let mi = fx.module;
-        // A module-level variable another unit may write (a unit solve sees
-        // only its own items' writes).
-        let fi = &self.m.funcs[fx.f as usize];
-        let top_level = fi.parent == NO_FN && fi.func_id == u32::MAX;
-        if fx.ctor_of.is_some() || (top_level && self.unit_view(mi as usize).is_some()) {
+        if fx.ctor_of.is_some() {
             return None;
         }
         let keys_of = |k| self.for_in_keys_of.get(&(mi, k)).copied();
@@ -491,7 +494,6 @@ impl<'a> Gen<'a> {
             forwards_super: false,
             at_most_once: None,
             parent: fx.f,
-            forwarded: false,
             ret_param: None,
         });
         // A per-key body has no separate HIR deferral point. In a
@@ -1136,12 +1138,6 @@ impl<'a> Gen<'a> {
         if fi.parent == NO_FN && fi.func_id == u32::MAX {
             return false;
         }
-        if self
-            .view
-            .is_some_and(|v| v.foreign_locals.contains_key(&src))
-        {
-            return false;
-        }
         match self.mods[mi as usize].locals.get(&src) {
             Some(&n) if self.m.node_fn[n as usize] == fx.f => {}
             _ => return false,
@@ -1221,14 +1217,7 @@ impl<'a> Gen<'a> {
                         }
                     }
                 };
-                match self.unit_view(mi) {
-                    None => scan(None, Vec::new(), &self.modules[mi].1.init),
-                    Some(_) => {
-                        for s in &w.init {
-                            scan(None, Vec::new(), std::slice::from_ref(*s));
-                        }
-                    }
-                }
+                scan(None, Vec::new(), &self.modules[mi].1.init);
                 for f in &w.fns {
                     scan(Some(f.id), f.params.iter().map(|p| p.id).collect(), &f.body);
                 }
@@ -1258,9 +1247,7 @@ impl<'a> Gen<'a> {
                         bound.insert(*id, *func_id);
                     }
                 };
-                for s in &w.init {
-                    for_each_stmt_deep(std::slice::from_ref(*s), &mut note);
-                }
+                for_each_stmt_deep(w.init, &mut note);
                 for f in &w.fns {
                     for_each_stmt_deep(&f.body, &mut note);
                 }
@@ -1298,29 +1285,26 @@ impl<'a> Gen<'a> {
     }
 }
 
-/// The HIR a solve walks of one module: a unit's items (a unit view borrows
-/// the whole module), else the module's.
+/// The declarations and bodies walked for a module.
 pub(super) struct Walked<'a> {
     /// Declarations and class members (closures are found as expressions).
     pub(super) fns: Vec<&'a Function>,
-    decls: Vec<&'a Function>,
-    classes: Vec<&'a Class>,
-    pub(super) init: Vec<&'a Stmt>,
+    decls: &'a [Function],
+    classes: &'a [Class],
+    pub(super) init: &'a [Stmt],
     globals: Vec<&'a Expr>,
 }
 
 impl<'a> Walked<'a> {
     /// Every expression, closure bodies included.
     pub(super) fn each_expr(&self, f: &mut dyn FnMut(&Expr)) {
-        for func in &self.decls {
+        for func in self.decls {
             for_each_function_expr(func, f);
         }
-        for c in &self.classes {
+        for c in self.classes {
             for_each_class_expr(c, f);
         }
-        for s in &self.init {
-            for_each_stmts_expr(std::slice::from_ref(*s), f);
-        }
+        for_each_stmts_expr(self.init, f);
         for e in &self.globals {
             for_each_expr_in(e, f);
         }
@@ -1339,7 +1323,7 @@ impl<'a> Walked<'a> {
             }
             for_each_stmt_deep(&func.body, f);
         }
-        for c in &self.classes {
+        for c in self.classes {
             for d in &c.decorators {
                 for a in &d.args {
                     for_each_expr_stmt_deep(a, f);
@@ -1360,9 +1344,7 @@ impl<'a> Walked<'a> {
                 }
             }
         }
-        for s in &self.init {
-            for_each_stmt_deep(std::slice::from_ref(*s), f);
-        }
+        for_each_stmt_deep(self.init, f);
         for e in &self.globals {
             for_each_expr_stmt_deep(e, f);
         }
@@ -1373,8 +1355,8 @@ impl<'a> Gen<'a> {
     pub(super) fn walked(&self, mi: usize) -> Walked<'a> {
         let classes = self.classes_of(mi);
         let decls = self.functions_of(mi);
-        let mut fns = decls.clone();
-        for c in &classes {
+        let mut fns: Vec<_> = decls.iter().collect();
+        for c in classes {
             fns.extend(c.constructor.iter());
             fns.extend(c.methods.iter().chain(&c.static_methods));
             fns.extend(c.getters.iter().chain(&c.setters).map(|(_, f)| f));
@@ -1461,10 +1443,76 @@ fn local_written_by(e: &Expr) -> Option<u32> {
     match e {
         Expr::LocalSet(id, _) | Expr::Update { id, .. } => Some(*id),
         Expr::WithSet {
-            fallback:
-                perry_hir::WithSetFallback::Local(id) | perry_hir::WithSetFallback::SloppyImplicit(id),
+            fallback: perry_hir::WithSetFallback::Local(id),
             ..
         } => Some(*id),
         _ => None,
+    }
+}
+
+impl<'a> Gen<'a> {
+    /// Rule R-IDX-SELF (`solve/idx_self.rs`): the assignment
+    /// `a[i] = f(.., a[i], ..)` (`target`, `receiver` = `a`, `key` = `i`,
+    /// `v` the node of the right side `value`) has the form: `a` and `i`
+    /// are locals of the function being walked that no closure captures and
+    /// the right side does not write, and the right side is a plain call
+    /// without a spread (behind its dead-zone check, if it has one) that has
+    /// the read `a[i]` as an argument. The call
+    /// is noted; the caller notes the store sites before their constraints
+    /// exist (generation solves online).
+    pub(crate) fn idx_self_form(
+        &mut self,
+        fx: &Fx,
+        target: &Expr,
+        receiver: &Expr,
+        key: &Expr,
+        value: &Expr,
+        v: NodeId,
+    ) -> bool {
+        let (Expr::LocalGet(a), Expr::LocalGet(r), Expr::LocalGet(i)) = (target, receiver, key)
+        else {
+            return false;
+        };
+        if a != r {
+            return false;
+        }
+        // A dead-zone check before the call (the callee is a `const` declared
+        // further down) adds a throw and no value.
+        let value = perry_hir::tdz_check::without_checks(value);
+        let Expr::Call { args, .. } = value else {
+            return false;
+        };
+        let pos: Vec<u32> = args
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| {
+                matches!(x, Expr::IndexGet { object, index, .. }
+                    if matches!((object.as_ref(), index.as_ref()),
+                        (Expr::LocalGet(o), Expr::LocalGet(k)) if o == a && k == i))
+            })
+            .map(|(p, _)| p as u32)
+            .collect();
+        if pos.is_empty() {
+            return false;
+        }
+        let Some(c) = self.m.idx_self.last_call else {
+            return false;
+        };
+        let cs = &self.m.calls[c as usize];
+        if cs.ret != v || cs.args.len() != args.len() || !cs.spread.is_empty() {
+            return false;
+        }
+        for id in [*a, *i] {
+            let mut hit = false;
+            for_each_expr_in(value, &mut |x| hit |= local_written_by(x) == Some(id));
+            // `enum_src_held` with no statement: a local of this function
+            // that no closure captures.
+            if hit || !self.enum_src_held(fx, id, &[]) {
+                return false;
+            }
+        }
+        self.m.idx_self.calls.insert(c, pos);
+        self.m.idx_self.ret.insert(v, c);
+        true
     }
 }

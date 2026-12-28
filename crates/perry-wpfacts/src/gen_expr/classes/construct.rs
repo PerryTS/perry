@@ -1,7 +1,7 @@
 //! `new` and the chunked literal births it carries.
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::Expr;
 
 /// `e` evaluates to a value that is never a Number: an object (`new`, an

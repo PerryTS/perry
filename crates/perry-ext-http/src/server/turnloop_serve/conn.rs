@@ -20,6 +20,9 @@
 //! body never holds it in memory. A body that arrived with its head is
 //! dispatched whole, on the same path as before.
 
+#[path = "inactivity.rs"]
+pub(crate) mod inactivity;
+
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -33,18 +36,19 @@ use perry_ffi::{JsValue, TransientRootScope};
 use turnloop_http::http1;
 
 use super::wire::{self, Framing};
+use crate::latin1;
 use crate::server::client_error::{self, ClientError, ClientErrorKind};
-use crate::server::request::{alloc_incoming_message, incoming_socket_assign, IncomingMessage};
+use crate::server::request::{IncomingMessage, alloc_incoming_message, incoming_socket_assign};
 use crate::server::request_payload::ParsedRequest;
 use crate::server::response::{
-    alloc_http1_server_response_for_turnloop, response_route, ResponseShape,
+    ResponseShape, alloc_http1_server_response_for_turnloop, response_route,
 };
-use crate::server::server::{limits, with_base_server, with_base_server_mut, HttpPendingRequest};
+use crate::server::server::{HttpPendingRequest, limits, with_base_server, with_base_server_mut};
 
 #[path = "body_delivery.rs"]
 mod body_delivery;
+use body_delivery::{INCOMING_KEY, note_body, set_reading};
 pub(crate) use body_delivery::{flush_bodies, flush_body_of, resume_body};
-use body_delivery::{note_body, set_reading, INCOMING_KEY};
 
 #[cfg(test)]
 #[path = "body_feed_tests.rs"]
@@ -532,6 +536,10 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
         net::destroy(socket.value());
         return;
     }
+    net::share_deadline(socket.value(), true);
+    if let ServerOwner::Http(_) = server {
+        inactivity::start(&socket, server.address());
+    }
     if secure && announce {
         // HTTP receipt begins after TLS, including a peer that sends no HTTP
         // bytes. This ordinary once-listener is owned by the same Socket.
@@ -986,7 +994,7 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
             Step::Again => continue,
             Step::BodyEnded => {
                 // Parked, as between requests: `end_feed` re-arms it.
-                net::deadline_park(id.value());
+                park_deadline(id);
                 continue;
             }
             Step::Continue => {
@@ -997,7 +1005,7 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                 // A streamed request's deadline keeps running for its body.
                 let streamed = message.body_open;
                 if !streamed {
-                    net::deadline_park(id.value());
+                    park_deadline(id);
                 }
                 // The messages are born outside the connection borrow: a
                 // birth allocates. Nothing allocates between the last one
@@ -1128,7 +1136,7 @@ fn building_from(head: http1::Head) -> Building {
     let raw_headers: Vec<(String, String)> = head
         .headers
         .into_iter()
-        .filter_map(|header| Some((header.name, String::from_utf8(header.value).ok()?)))
+        .map(|header| (header.name, crate::latin1::decode(header.value)))
         .collect();
     let connection = last_header(&raw_headers, "connection").map(str::to_owned);
     let upgrade_to = last_header(&raw_headers, "upgrade");
@@ -1234,10 +1242,11 @@ fn owns(c: &Conn, seq: u64) -> bool {
 
 /// Decide the response's `Connection` / `Keep-Alive` headers and whether the
 /// connection survives it.
-fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
-    let (version, connection) = {
+fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> Prepared {
+    let (version, connection, method) = {
         let active = c.active.as_ref().expect("an active request");
-        (active.version, active.connection.clone())
+        let method = active.method.clone();
+        (active.version, active.connection.clone(), method)
     };
     let server_closing = match c.server {
         ServerOwner::Http(link) => !net::is_listening(link),
@@ -1247,7 +1256,22 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
     };
     // The client may never send a body it was not told to continue.
     let body_unasked = c.active.as_ref().is_some_and(|a| a.awaits_continue);
-    let default_connection = if server_closing || body_unasked {
+    // node: a coding on a response without a body ends the connection, and
+    // HTTP/1.0 is kept only for a length the handler set.
+    let header = |name: &str| {
+        let mut headers = shape.headers.iter();
+        headers.find(|(k, _)| k.eq_ignore_ascii_case(name))
+    };
+    let unframed = matches!(shape.status, 204 | 304)
+        && header("transfer-encoding").is_some_and(|(_, v)| wire::names_chunked(v))
+        || version == 0 && (shape.auto_content_length || header("content-length").is_none());
+    // With both framing headers removed the body has no end but the connection's.
+    let framed = |name: &str| header(name).is_some();
+    let endless = shape.removed.transfer_encoding
+        && !framed("content-length")
+        && !framed("transfer-encoding")
+        && !wire::body_forbidden(shape.status, &method);
+    let default_connection = if server_closing || body_unasked || unframed {
         Some("close".to_string())
     } else {
         connection
@@ -1274,10 +1298,25 @@ fn prepare_headers(c: &mut Conn, shape: &mut ResponseShape) -> bool {
             *value = "close".to_string();
         }
     }
-    if let Some(active) = c.active.as_mut() {
-        active.keep_alive = keep_alive;
+    if shape.removed.connection && !explicit {
+        shape
+            .headers
+            .retain(|h| !is_connection(h) && !h.0.eq_ignore_ascii_case("keep-alive"));
     }
-    keep_alive
+    if let Some(active) = c.active.as_mut() {
+        active.keep_alive = keep_alive && !endless;
+    }
+    Prepared {
+        keep_alive,
+        endless,
+    }
+}
+
+struct Prepared {
+    /// What the head tells the client.
+    keep_alive: bool,
+    /// The connection closes after this response, whatever the head says.
+    endless: bool,
 }
 
 /// `res.end()` on a fully buffered response. `notify` builds a callback that
@@ -1293,7 +1332,10 @@ pub(crate) fn send_response_notified(
         if !owns(c, seq) {
             return None;
         }
-        let keep_alive = prepare_headers(c, &mut shape);
+        let Prepared {
+            keep_alive,
+            endless,
+        } = prepare_headers(c, &mut shape);
         let (method, version) = {
             let a = c.active.as_ref().expect("an active request");
             (a.method.clone(), a.version)
@@ -1302,7 +1344,7 @@ pub(crate) fn send_response_notified(
         // An HTTP/1.0 response that will close the connection is close-delimited
         // in Node, with no length header — but only when the length was Perry's
         // own synthesis; a handler that set `Content-Length` keeps it.
-        let eof_framed = version == 0 && !keep_alive && shape.auto_content_length;
+        let eof_framed = version == 0 && !keep_alive && shape.auto_content_length || endless;
         let framing = wire::framing_for(
             &shape.headers,
             shape.status,
@@ -1313,7 +1355,7 @@ pub(crate) fn send_response_notified(
             None,
             eof_framed,
         );
-        if framing == Framing::UntilClose {
+        if framing == Framing::UntilClose && !endless && !shape.removed.connection {
             shape.headers.retain(|(name, _)| {
                 !name.eq_ignore_ascii_case("connection") && !name.eq_ignore_ascii_case("keep-alive")
             });
@@ -1329,6 +1371,9 @@ pub(crate) fn send_response_notified(
             && shape.trailers.is_empty()
             && let Some(mut out) = wire::plain_head(shape.status, message, &shape.headers, framing)
         {
+            if !joins_body(&shape, framing) {
+                out = latin1::encode_head(out);
+            }
             out.extend_from_slice(&body);
             if let Some(active) = c.active.as_mut() {
                 active.head_sent = true;
@@ -1350,25 +1395,28 @@ pub(crate) fn send_response_notified(
                 ))
             }
         };
-        let mut out = head.bytes;
-        if !matches!(framing, Framing::NoBody) && !body.is_empty() {
+        let mut out = match joins_body(&shape, framing) {
+            true => head.bytes,
+            false => latin1::encode_head(head.bytes),
+        };
+        if !matches!(framing, Framing::NoBody) {
             match head.encoder {
                 Some(mut encoder) => {
-                    let _ = encoder.body(&body, &mut out);
+                    if !body.is_empty() {
+                        let _ = encoder.body(&body, &mut out);
+                    }
                     let trailers: Vec<http1::Header> = shape
                         .trailers
                         .iter()
                         .map(|(name, value)| http1::Header {
                             name: name.clone(),
-                            value: value.as_bytes().to_vec(),
+                            value: latin1::encode_field(value),
                         })
                         .collect();
                     let _ = encoder.finish(&trailers, &mut out);
                 }
                 None => out.extend_from_slice(&body),
             }
-        } else if let Some(mut encoder) = head.encoder {
-            let _ = encoder.finish(&[], &mut out);
         }
         if let Some(active) = c.active.as_mut() {
             active.head_sent = true;
@@ -1464,6 +1512,16 @@ pub(crate) fn send_interim(
     }
 }
 
+/// Whether the head goes out in one string with the first of the body.
+fn joins_body(shape: &ResponseShape, framing: Framing) -> bool {
+    use crate::server::response::FirstChunk;
+    match shape.first {
+        FirstChunk::Text => !matches!(framing, Framing::NoBody | Framing::Chunked),
+        FirstChunk::EmptyText => framing != Framing::NoBody,
+        FirstChunk::Other => false,
+    }
+}
+
 /// `res.flushHeaders()` / the first `res.write(...)`: encode the head and
 /// stream the body afterwards. `defer_head` keeps the head unsent until the
 /// first body bytes or the terminator (a corked first write); otherwise it is
@@ -1478,13 +1536,19 @@ pub(crate) fn begin_stream(
         if !owns(c, seq) {
             return None;
         }
-        prepare_headers(c, &mut shape);
+        let endless = prepare_headers(c, &mut shape).endless;
         let (method, version) = {
             let a = c.active.as_ref().expect("an active request");
             (a.method.clone(), a.version)
         };
-        let framing =
-            wire::framing_for(&shape.headers, shape.status, &method, version, None, false);
+        let framing = wire::framing_for(
+            &shape.headers,
+            shape.status,
+            &method,
+            version,
+            None,
+            endless,
+        );
         wire::align_headers(&mut shape.headers, framing, shape.auto_content_length);
         let head = match wire::encode_head(
             shape.status,
@@ -1500,7 +1564,10 @@ pub(crate) fn begin_stream(
         active.framing = framing;
         active.encoder = head.encoder;
         if defer_head {
-            active.pending_head = head.bytes;
+            active.pending_head = match joins_body(&shape, framing) {
+                true => head.bytes,
+                false => latin1::encode_head(head.bytes),
+            };
             return Some(Vec::new());
         }
         Some(head.bytes)
@@ -1609,7 +1676,7 @@ pub(crate) fn finish_body_notified(
                 .iter()
                 .map(|(name, value)| http1::Header {
                     name: name.clone(),
-                    value: value.as_bytes().to_vec(),
+                    value: latin1::encode_field(value),
                 })
                 .collect();
             let _ = encoder.finish(&headers, &mut out);
@@ -1885,8 +1952,25 @@ fn fail(conn_id: &RootedSocket, code: &str, kind: ClientErrorKind, read_ended: b
         return;
     }
     cancel_deadline(conn_id);
+    let request = with_conn(conn_id, |c| c.active.as_ref().map(|a| a.request_handle))
+        .flatten()
+        .unwrap_or(0);
     drop_exchange(conn_id);
-    queue_client_error(conn_id, server.address(), code, kind, read_ended, head_sent);
+    let sent = Received {
+        read_ended,
+        head_sent,
+        request,
+    };
+    queue_client_error(conn_id, server.address(), code, kind, sent);
+}
+
+/// How far the exchange of a connection got before its failure.
+#[derive(Default)]
+struct Received {
+    read_ended: bool,
+    head_sent: bool,
+    /// The request without its whole body, or 0.
+    request: i64,
 }
 
 fn queue_client_error(
@@ -1894,8 +1978,7 @@ fn queue_client_error(
     server_handle: i64,
     code: &str,
     kind: ClientErrorKind,
-    read_ended: bool,
-    head_sent: bool,
+    received: Received,
 ) {
     use crate::server::server::{exchanges, object, object_handle};
     let scope = TransientRootScope::enter();
@@ -1904,7 +1987,11 @@ fn queue_client_error(
         exchanges::save(
             owner,
             conn_id.value(),
-            f64::from_bits(JsValue::UNDEFINED.bits()),
+            if received.request == 0 {
+                f64::from_bits(JsValue::UNDEFINED.bits())
+            } else {
+                crate::server::request::handle_to_pointer_f64(received.request)
+            },
         )
     });
     let error = ClientError {
@@ -1916,8 +2003,8 @@ fn queue_client_error(
         },
         code: code.to_string(),
         kind,
-        read_ended,
-        head_sent,
+        read_ended: received.read_ended,
+        head_sent: received.head_sent,
     };
     with_base_server_mut(object_handle(owner.get()), move |server| {
         server.with_client_errors(|errors| errors.push_back(error));
@@ -2094,6 +2181,10 @@ fn on_closed(id: &RootedSocket) {
 }
 
 fn on_timer(id: &RootedSocket) {
+    if inactivity::left(id).is_some() && net::take_inactivity(id.value()) {
+        inactivity::ended(id);
+        return;
+    }
     // The program may have changed the limits since this deadline was armed.
     if let Some(Some(server)) = with_conn(id, |c| {
         matches!(conn_deadline(c).0, Clock::Receiving(_)).then(|| c.server.address())
@@ -2102,17 +2193,6 @@ fn on_timer(id: &RootedSocket) {
         with_conn(id, |c| c.next_check = Instant::now() + interval);
     }
     match with_conn(id, |c| conn_deadline(c)) {
-        // node's `socketOnError`: no 408 once the request's response has
-        // started or finished; the connection is destroyed instead.
-        Some((Clock::Receiving(_), Some(left)))
-            if left.is_zero()
-                && with_conn(id, |c| {
-                    c.feed.is_some() && c.active.as_ref().is_none_or(|a| a.head_sent)
-                })
-                .unwrap_or(false) =>
-        {
-            destroy_connection(id)
-        }
         Some((Clock::Receiving(_), Some(left))) if left.is_zero() => {
             with_conn(id, |c| {
                 c.paused = true;
@@ -2127,7 +2207,14 @@ fn on_timer(id: &RootedSocket) {
                 false,
             );
         }
-        Some((Clock::KeepAlive(_), Some(left))) if left.is_zero() => finish_and_close(id),
+        Some((Clock::KeepAlive(_), Some(left))) if left.is_zero() => {
+            // Node's idle limit is a timeout of the socket too.
+            if inactivity::heard(id) {
+                with_conn(id, |c| c.idle_close_ms = 0);
+            } else {
+                finish_and_close(id);
+            }
+        }
         _ => refresh_deadline(id),
     }
 }
@@ -2151,7 +2238,7 @@ fn on_error(id: &RootedSocket, code: Option<&str>, syscall: Option<&str>, termin
         let kind = ClientErrorKind::Transport {
             syscall: syscall.unwrap_or("read").to_string(),
         };
-        queue_client_error(id, server_handle, code, kind, false, false);
+        queue_client_error(id, server_handle, code, kind, Received::default());
     }
     destroy_connection(id);
 }
@@ -2234,7 +2321,7 @@ fn refresh_deadline(id: &RootedSocket) {
 
 /// Arm, park or run the deadline; whether it ran, and may have closed `id`.
 fn apply_deadline(id: &RootedSocket, clock: Clock, remaining: Option<Duration>) -> bool {
-    match remaining {
+    match remaining.into_iter().chain(inactivity::left(id)).min() {
         Some(left) if left.is_zero() => {
             on_timer(id);
             return true;
@@ -2250,6 +2337,14 @@ fn apply_deadline(id: &RootedSocket, clock: Clock, remaining: Option<Duration>) 
         None => {}
     }
     false
+}
+
+/// Nothing of HTTP limits the connection now; the socket's own timeout may.
+fn park_deadline(id: &RootedSocket) {
+    net::deadline_park(id.value());
+    if net::inactivity_used() {
+        apply_deadline(id, Clock::Off, None);
+    }
 }
 
 fn cancel_deadline(id: &RootedSocket) {
@@ -2373,6 +2468,7 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
     let sabotage_route = std::env::var("PERRY_NET_A_HTTP_SABOTAGE").as_deref() == Ok("route");
     #[cfg(not(test))]
     let sabotage_route = false;
+    net::share_deadline(id.value(), false);
     if !sabotage_route && net::set_route(id.value(), net::ROUTE).is_err() {
         destroy_connection(id);
         return;
@@ -2438,11 +2534,7 @@ mod building_tests {
         ]);
         assert_eq!(b.connection.as_deref(), Some("keep-alive, Upgrade"));
         assert!(b.upgrade && b.websocket && b.expects_continue);
-        assert_eq!(
-            b.raw_headers.len(),
-            5,
-            "a value that is not UTF-8 is dropped"
-        );
+        assert_eq!(b.raw_headers.last().unwrap().1, "\u{ff}");
         assert_eq!(
             lowercase_headers(&b.raw_headers).get("connection").unwrap(),
             "keep-alive, Upgrade"

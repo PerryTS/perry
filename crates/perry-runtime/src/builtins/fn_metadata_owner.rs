@@ -8,10 +8,10 @@
 //! link keeps a record exactly when it keeps the body, so the section between
 //! its bounds lists the surviving bodies and nothing roots the others.
 use crate::codegen_abi::{
-    FunctionMetadataIdentity, FunctionMetadataOwner, FunctionRecordBounds, JsFunctionInfo,
-    FUNCTION_RECORD_BYTES,
+    FUNCTION_RECORD_BYTES, FunctionMetadataIdentity, FunctionMetadataOwner, FunctionRecordBounds,
+    JsFunctionInfo,
 };
-use std::sync::{atomic::Ordering, Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, atomic::Ordering};
 #[derive(Default)]
 struct Overrides {
     name: Option<Arc<[u8]>>,

@@ -1,0 +1,1 @@
+- One runtime module decides whether a value is a string and where its bytes are, and a lint gate keeps new code from testing the string tags by itself. `Map` and `Set` operations run about 5 % fewer instructions.

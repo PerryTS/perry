@@ -34,9 +34,15 @@ fn plain_calls(k: &str) -> Vec<String> {
         format!("const h: any = {{ k: pick({k}) }}; try {{ h.k(o); }} catch (e) {{}}"),
         format!("try {{ Reflect.apply(pick({k}), o, [o]); }} catch (e) {{}}"),
         format!("try {{ (Function.prototype.call as any).call(pick({k}), o, o); }} catch (e) {{}}"),
-        format!("const p: any = {{ toString: pick({k}), v: o }}; try {{ console.log(\"\" + p); }} catch (e) {{}}"),
-        format!("const p: any = {{ [Symbol.toPrimitive]: pick({k}), v: o }}; try {{ console.log(+p); }} catch (e) {{}}"),
-        format!("const p: any = {{ v: o }}; Object.defineProperty(p, \"x\", {{ get: pick({k}) }}); try {{ console.log(p.x); }} catch (e) {{}}"),
+        format!(
+            "const p: any = {{ toString: pick({k}), v: o }}; try {{ console.log(\"\" + p); }} catch (e) {{}}"
+        ),
+        format!(
+            "const p: any = {{ [Symbol.toPrimitive]: pick({k}), v: o }}; try {{ console.log(+p); }} catch (e) {{}}"
+        ),
+        format!(
+            "const p: any = {{ v: o }}; Object.defineProperty(p, \"x\", {{ get: pick({k}) }}); try {{ console.log(p.x); }} catch (e) {{}}"
+        ),
     ]
 }
 

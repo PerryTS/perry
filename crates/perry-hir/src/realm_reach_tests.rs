@@ -179,7 +179,9 @@ fn all_non_top_features_stay_partial_and_include_their_births() {
 
 #[test]
 fn local_names_and_types_are_not_global_references() {
-    let r = reach("function f(Map, globalThis, require) { globalThis[key]; require(key); return Map; } type X = Set;");
+    let r = reach(
+        "function f(Map, globalThis, require) { globalThis[key]; require(key); return Map; } type X = Set;",
+    );
     assert!(!r.is_full(), "{r:?}");
     assert!(!r.names.contains("Map"));
     assert!(!r.names.contains("Set"));
@@ -232,7 +234,9 @@ fn merged_modules_close_new_edges_and_apply_program_signals() {
 
 #[test]
 fn constant_global_keys_and_module_names_are_not_top() {
-    let r=reach("const a='Ma'; const b=a+'p'; globalThis[b]; globalThis[42]; globalThis[undefined]; const fs='node:fs'; require(fs);");
+    let r = reach(
+        "const a='Ma'; const b=a+'p'; globalThis[b]; globalThis[42]; globalThis[undefined]; const fs='node:fs'; require(fs);",
+    );
     assert!(!r.is_full(), "{r:?}");
     assert!(r.names.contains("Map"));
     assert!(r.names.contains("node:fs"));
@@ -417,7 +421,10 @@ fn create_require_results_are_require_for_reach() {
         "import { createRequire } from \"node:module\"; let req = createRequire(__filename); req(\"fs\");",
         "import { createRequire } from \"node:module\"; use(createRequire(__filename));",
     ] {
-        assert!(reach(source).top.contains(&RealmTop::DynamicModule), "{source}");
+        assert!(
+            reach(source).top.contains(&RealmTop::DynamicModule),
+            "{source}"
+        );
     }
     // Without createRequire the same call names nothing and stays partial.
     let plain = reach("const req = make(); req(\"fs\");");
@@ -592,7 +599,10 @@ fn create_require_result_used_as_a_value_is_top() {
     assert_escapes("stored", &format!("{head} const o = {{ load: req }};"));
     assert_escapes("shorthand", &format!("{head} const o = {{ req }};"));
     assert_escapes("call", &format!("{head} req.call(null, \"fs\");"));
-    assert_escapes("exported", "import { createRequire } from \"node:module\"; export const req = createRequire(__filename);");
+    assert_escapes(
+        "exported",
+        "import { createRequire } from \"node:module\"; export const req = createRequire(__filename);",
+    );
     assert_escapes("export list", &format!("{head} export {{ req }};"));
     assert_escapes(
         "maker as a value",

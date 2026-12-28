@@ -43,7 +43,15 @@ pub(crate) struct SocketFields {
     /// The `setEncoding` Buffer tag, and the bytes its last chunk left over.
     pub encoding: Option<i32>,
     pub undecoded: Vec<u8>,
+    /// The `setDefaultEncoding` Buffer tag.
+    pub default_encoding: i32,
     pub timeout_ms: u64,
+    /// The HTTP server runs its own limits on this socket's one timer, so
+    /// activity only records its time here ([`super::native_transport::inactivity_left`]).
+    pub shared_deadline: bool,
+    pub active_at: Option<std::time::Instant>,
+    /// The bytes that waited to be sent when the timeout last ended.
+    pub stuck_bytes: usize,
     pub tcp_async_id: u64,
     pub connect_async_id: u64,
     pub shutdown_async_id: u64,
@@ -66,7 +74,12 @@ pub(crate) struct SocketFields {
     /// The state holds the [`super::payload_provider::WRITE`] resource.
     pub write_resource: bool,
     pub bytes_read: u64,
+    /// The bytes of the writes that completed.
     pub bytes_written: u64,
+    /// The bytes that the transport took, which it may still have to send.
+    pub submitted: u64,
+    /// The program got data.
+    pub did_read: bool,
     pub queued: usize,
     pub callback_seq: u64,
     pub cork_depth: u32,
@@ -135,6 +148,12 @@ pub(crate) trait TlsSessionOps {
     fn take_output(&mut self) -> Vec<u8>;
     fn take_plaintext(&mut self) -> Vec<u8>;
     fn failure(&self) -> Option<&str>;
+    fn export_keying_material(
+        &self,
+        length: usize,
+        label: &[u8],
+        context: Option<&[u8]>,
+    ) -> Result<Vec<u8>, perry_tls_session::exporter::ExportError>;
     fn other_host(&self) -> Option<crate::turnloop_tls::OtherHost>;
     fn handshake_facts(
         &self,

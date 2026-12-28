@@ -677,6 +677,7 @@ fn lower_list(
                     name: "__frame_op".into(),
                     ty: Type::Number,
                     is_rest: false,
+                    optional: false,
                     default: None,
                     decorators: vec![],
                     arguments_object: None,

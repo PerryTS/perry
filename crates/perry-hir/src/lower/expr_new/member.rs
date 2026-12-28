@@ -12,7 +12,7 @@ use swc_ecma_ast as ast;
 use crate::ir::Expr;
 
 use super::super::expr_new_builtins::global_member_constructor_name;
-use super::super::{lower_expr, LoweringContext};
+use super::super::{LoweringContext, lower_expr};
 
 /// Issue #422: `new net.Socket()` over a `net` module alias and the many other
 /// `new <module>.<Ctor>(...)` native-module dispatch forms. Reroutes to a
