@@ -10,13 +10,16 @@ const calls = (round: string) => {
   ok.then((v: number) => log.push(`${round} then ${v}`));
   ok.then();
   ok.then(1, "x").then((v: number) => log.push(`${round} not callable ${v}`));
-  ok[name]((v: number) => log.push(`${round} computed ${v}`));
-  ok.then(...none, (v: number) => log.push(`${round} spread ${v}`));
   no.catch((e: Error) => log.push(`${round} catch ${e.message}`));
   no.then(null, (e: Error) => log.push(`${round} rejected ${e.message}`));
   no.finally(() => log.push(`${round} finally`)).catch(() => 0);
+  ok[name]((v: number) => log.push(`${round} computed ${v}`));
+  ok.then(...none, (v: number) => log.push(`${round} spread ${v}`));
   return ok.finally(() => 2).then((v: number) => log.push(`${round} kept ${v}`));
 };
+await calls("before");
+console.log(log.splice(0).join("\n"));
+
 // The same call many times: which way it is answered must not show.
 const many = async (count: number) => {
   const p = pick(Promise.resolve(1));
@@ -33,8 +36,6 @@ const many = async (count: number) => {
   return JSON.stringify(seen);
 };
 console.log(await many(1100));
-await calls("before");
-console.log(log.splice(0).join("\n"));
 
 const proto = Promise.prototype as any;
 console.log(typeof proto.then, pick(Promise.resolve(1)).then() instanceof Promise);
