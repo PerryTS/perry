@@ -894,6 +894,9 @@ fn lower_fn_body_block_stmt_inner(
     // initialized before that reference runs). The FuncRef value is pure, so
     // reordering it ahead of other statements is safe.
     let mut hoisted_id_set: HashSet<LocalId> = HashSet::new();
+    // The declarations themselves, by local and source position: a `var P`
+    // beside `function P` shares the local, and its initializer runs in place.
+    let mut hoisted_decls: HashSet<(LocalId, u32)> = HashSet::new();
     for stmt in stmts {
         if let ast::Stmt::Decl(ast::Decl::Fn(fn_decl)) = stmt {
             if fn_decl.function.body.is_none() {
@@ -918,6 +921,7 @@ fn lower_fn_body_block_stmt_inner(
                 ctx.define_local(name.clone(), Type::Any)
             };
             hoisted_id_set.insert(local_id);
+            hoisted_decls.insert((local_id, fn_decl.function.span.lo.0));
         }
     }
 
@@ -1114,8 +1118,11 @@ fn lower_fn_body_block_stmt_inner(
         return Ok(result);
     }
 
-    // Phase 3: split — pull every top-level `Stmt::Let` whose id is in the
-    // hoisted set to the front (preserving relative source order).
+    // Phase 3: split — pull the `Stmt::Let` of every function declaration to
+    // the front (preserving relative source order). Only the declaration is
+    // instantiated at entry (ECMA-262 FunctionDeclarationInstantiation); the
+    // initializer of a `var` with the same name is a statement like any other
+    // (VariableStatement evaluation).
     let mut hoisted_lets: Vec<Stmt> = Vec::new();
     let mut other: Vec<Stmt> = Vec::new();
     for s in body {
@@ -1125,12 +1132,12 @@ fn lower_fn_body_block_stmt_inner(
         // hoisted to the front per spec function-declaration semantics.
         let is_hoisted = matches!(
             &s,
-            Stmt::Let { id, init: Some(Expr::Closure { .. }), .. }
-                if hoisted_id_set.contains(id)
-        ) || matches!(
-            &s,
-            Stmt::Let { id, init: Some(Expr::FuncRef(_)), .. }
-                if hoisted_id_set.contains(id)
+            Stmt::Let {
+                id,
+                byte_offset,
+                init: Some(Expr::Closure { .. } | Expr::FuncRef(_)),
+                ..
+            } if hoisted_decls.contains(&(*id, *byte_offset))
         );
         if is_hoisted {
             hoisted_lets.push(s);
