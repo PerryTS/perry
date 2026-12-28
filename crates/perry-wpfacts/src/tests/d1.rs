@@ -17,10 +17,7 @@ fn hirs(src: &str) -> Vec<(String, Module)> {
 fn verdicts(src: &str, key: &str) -> Vec<crate::Verdict> {
     let h = hirs(src);
     let list: Vec<(String, &Module)> = h.iter().map(|(p, m)| (p.clone(), m)).collect();
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     let pf = crate::compute(&list, &cfg);
     let mi = pf
         .module_paths

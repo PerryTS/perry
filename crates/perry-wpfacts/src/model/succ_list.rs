@@ -58,6 +58,12 @@ fn push(v: &mut Vec<NodeId>, b: NodeId) {
 }
 
 impl SuccList {
+    pub(crate) fn release_index(&mut self) {
+        if let Self::Hub(hub) = self {
+            *self = Self::Heap(std::mem::take(&mut hub.list));
+        }
+    }
+
     pub fn linked(&self, b: NodeId) -> bool {
         match self {
             SuccList::Hub(h) => h.set.contains(b),

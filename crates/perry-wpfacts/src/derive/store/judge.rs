@@ -62,8 +62,7 @@ pub(in crate::derive) fn judge_store(
                 top = true;
                 why.get_or_insert("store: receiver from unmodeled code (TOP)".into());
             }
-            TokKind::Obj(..) if m.closed_marker(t) => {}
-            TokKind::Obj(tm, _) if !m.is_marker(t) && by_id.contains_key(tm) => {
+            TokKind::Obj(tm, _) if by_id.contains_key(tm) => {
                 let tf = by_id[tm];
                 receivers.push(tf.display.clone());
                 if m.tmpls[*tm as usize].per_evaluation && private {
@@ -192,13 +191,13 @@ pub(in crate::derive) fn judge_store(
     // (`builtin_chain_plain`). A TypeError arm as rule N's.
     let prim_obj = prim & !(crate::model::prim::NULL | crate::model::prim::UNDEF);
     let prim_throws = prim_obj == 0 || (strict && builtin_chain_plain(m, key, s.key));
-    let nullish_beside = prim != 0 && prim_throws && !toks.iter().all(|&t| m.closed_marker(t));
-    // R9STORE4 rule T: only `undefined` / `null` reach the base (no object,
-    // every token a closed marker): PutValue's ToObject (6.2.5.6 step 3.a,
+    let nullish_beside = prim != 0 && prim_throws && !toks.is_empty();
+    // Only undefined or null reaches the base. PutValue calls ToObject (6.2.5.6
+    // step 3.a,
     // 7.1.18) throws the TypeError after the value was evaluated (13.15.2),
     // on every run: `Verdict::Throws` (the caller demotes it when a source
     // left a value out). The emitted store stays the generic one.
-    let only_nullish = prim != 0 && prim_throws && toks.iter().all(|&t| m.closed_marker(t));
+    let only_nullish = prim != 0 && prim_throws && toks.is_empty();
     if prim != 0 && !nullish_beside && !only_nullish {
         why.get_or_insert("store: primitive receiver".into());
     }

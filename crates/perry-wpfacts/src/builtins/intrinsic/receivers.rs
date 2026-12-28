@@ -52,12 +52,11 @@ pub(crate) fn native_receiver(m: &Model, fam: Family, what: Option<&'static str>
 /// Is receiver token `r` a value that is never callable: an object the
 /// program or the runtime made that is no function (a literal, a class
 /// instance or prototype, an array, a builtin object of a non-function
-/// kind), or `Object.prototype`? `false` for a function value, a parameter
-/// marker (it stands for the caller's values), ⊤, and every other token.
+/// kind), or Object.prototype? Return false for all other tokens.
 /// A `Function.prototype` method called with such a `this` throws a
 /// TypeError before it reads `this` or an argument (`Model::native_call`).
 pub(crate) fn never_callable(m: &Model, r: Tok) -> bool {
-    if m.is_marker(r) || m.is_native_value(r) {
+    if m.is_native_value(r) {
         return false;
     }
     match &m.toks[r as usize] {
@@ -81,7 +80,7 @@ pub(crate) fn never_callable(m: &Model, r: Tok) -> bool {
 /// wrapper (a program object, a prototype, a builtin function; not a
 /// builtin namespace: `Number.prototype` is itself a Number object, 21.1.3;
 /// only `Family::Wrapper` objects carry such a slot, 21.1.1.1, 20.3.1.1,
-/// 20.4.1, 21.2.1, 7.1.18). A marker or an unknown value may be one.
+/// 20.4.1, 21.2.1, 7.1.18). An unknown value may be one.
 ///
 /// A `%TypedArray%.prototype` method (`what` `TypedArray`; a concrete
 /// typed array prototype's own methods too) starts with ValidateTypedArray
@@ -90,7 +89,7 @@ pub(crate) fn never_callable(m: &Model, r: Tok) -> bool {
 /// object or array, a function, a builtin function or namespace, a
 /// prototype, a builtin object of a described kind that is no typed
 /// array); a `TypedArray`/`Buffer` object, an undescribed (`Box`/`Opaque`
-/// family) builtin object, a marker or an unknown value may have it. The
+/// family) builtin object, an unknown value may have it. The
 /// runtime's check: `typed_array_proto_thunks.rs` `ta_receiver_or_throw`.
 /// Rule PRIMTHIS: every method of `Number.prototype`, `Boolean.prototype`,
 /// `Symbol.prototype` and `BigInt.prototype` starts with thisNumberValue /
@@ -140,7 +139,6 @@ pub(crate) fn no_this_value(m: &Model, fam: Family, what: Option<&str>, r: Tok) 
             fam,
             Family::Num | Family::Bool | Family::Sym | Family::BigInt
         ))
-        || m.is_marker(r)
     {
         return false;
     }

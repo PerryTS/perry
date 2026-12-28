@@ -3258,7 +3258,7 @@
     "PERRY_TRANSITION_IC_HITS"
    ],
    "verdict": "no_heap_address",
-   "why": "#[no_mangle] probe counter bumped by generated transition-IC hit paths under PERRY_TRANSITION_IC_PROBE=1 and printed by js_transition_ic_probe_report."
+   "why": "Exported atomic counter read by js_transition_ic_probe_report. It holds no heap addresses."
   },
   {
    "file": "crates/perry-runtime/src/turnloop_net/sink.rs",

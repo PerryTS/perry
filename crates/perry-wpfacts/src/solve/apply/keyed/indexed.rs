@@ -182,20 +182,20 @@ impl Model {
                 // `toString` / `valueOf` returns (`to_prim_ret`; an object
                 // result is no key: TypeError or the next method). It
                 // stores under that result's key (this rule on that node).
-                // ⊤, a marker or a token without the protocol's result keep
+                // ⊤, a token without the protocol's result keep
                 // the any-key store. For every receiver (R-INSPKEY): a
                 // String result never writes a symbol-keyed property such as
-                // the inspect hook. In a result node, ⊤ or a marker (no
+                // the inspect hook. In a result node, ⊤ (no
                 // primitive bits: `add_top_inner`) may be a Symbol and keeps
                 // the any-key store.
                 let ret_node = self.to_prim_ret_nodes.contains(&n);
                 let mut obj_key = false;
                 if ret_node {
-                    obj_key = toks.iter().any(|&t| t == TOP || self.is_marker(t));
+                    obj_key = toks.iter().any(|&t| t == TOP);
                 } else {
                     let r = self.reason("ToPropertyKey");
                     for &t in toks {
-                        let ret = match t != TOP && !self.is_marker(t) {
+                        let ret = match t != TOP {
                             true => {
                                 self.implicit(
                                     t,
@@ -241,8 +241,8 @@ impl Model {
                 // never one any-key store for their union. A delta that
                 // brings Symbol and String together then stores what two
                 // deltas bringing them one by one store (worklist order).
-                // Only an object key without a known ToPrimitive result (⊤,
-                // a marker) keeps the any-key store.
+                // an object key without a known ToPrimitive result keeps the
+                // any-key store.
                 let sym_part = shape == 0 && !obj_key && prim & prim::SYMBOL != 0;
                 let not_str = obj_key || (shape != 0 && prim & prim::SYMBOL != 0);
                 // ECMA-262 7.1.19: a BigInt key is ToString of one: decimal

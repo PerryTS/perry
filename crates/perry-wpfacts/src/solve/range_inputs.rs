@@ -9,7 +9,7 @@ impl Model {
     pub(crate) fn rg(&self, n: NodeId) -> crate::model::Rg {
         let nd = &self.nodes[n as usize];
         crate::model::Rg {
-            num: nd.range,
+            num: nd.range(),
             chr: nd.crange.iv(),
             frac: nd.frac(),
         }
@@ -36,7 +36,7 @@ impl Model {
         }
         let mut out = Iv::EMPTY;
         if nd.prim & prim::NUM != 0 {
-            out = out.join(nd.range);
+            out = out.join(nd.range());
         }
         if nd.prim & prim::STR != 0 {
             out = out.join(crate::model::range::chars_to_number(nd.crange.iv()));
@@ -59,7 +59,7 @@ impl Model {
         if nd.pts.is_empty() && nd.prim == 0 {
             Iv::EMPTY
         } else if nd.pts.is_empty() && nd.prim == prim::NUM {
-            nd.range
+            nd.range()
         } else {
             Iv::TOP
         }
@@ -95,19 +95,20 @@ pub(crate) fn grow_crange(node: &mut Node, iv: Iv) -> bool {
 }
 
 pub(crate) fn grow_range(node: &mut Node, iv: Iv) -> bool {
-    let joined = node.range.join(iv);
-    if joined == node.range {
+    let held = node.range();
+    let joined = held.join(iv);
+    if joined == held {
         return false;
     }
     use crate::model::range::{WIDEN_LIMIT, WIDEN_STEPS, widen};
     node.rsteps = node.rsteps.saturating_add(1);
-    node.range = if node.rsteps > WIDEN_LIMIT {
+    node.set_range(if node.rsteps > WIDEN_LIMIT {
         Iv::TOP
     } else if node.rsteps > WIDEN_STEPS {
-        widen(node.range, joined)
+        widen(held, joined)
     } else {
         joined
-    };
+    });
     node.set_drange(true);
     true
 }
@@ -132,16 +133,17 @@ pub(crate) fn grow_range(node: &mut Node, iv: Iv) -> bool {
 /// argument missed).
 pub(crate) fn grow_rule_range(node: &mut Node, iv: Iv) -> bool {
     use crate::model::range::{WIDEN_LIMIT, widen};
-    let joined = node.range.join(iv);
-    if joined == node.range {
+    let held = node.range();
+    let joined = held.join(iv);
+    if joined == held {
         return false;
     }
     node.rsteps = node.rsteps.saturating_add(1);
-    node.range = if node.rsteps > WIDEN_LIMIT {
-        widen(node.range, joined)
+    node.set_range(if node.rsteps > WIDEN_LIMIT {
+        widen(held, joined)
     } else {
         joined
-    };
+    });
     node.set_drange(true);
     true
 }

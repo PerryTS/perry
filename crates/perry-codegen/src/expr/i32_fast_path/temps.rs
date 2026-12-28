@@ -32,12 +32,7 @@ use crate::types::I32;
 
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_WP_REP_TEMPS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_WP_REP_TEMPS"))
 }
 
 /// The magnitude bound of a selection over i32-chain operands, or `None`
@@ -277,22 +272,12 @@ mod tests;
 /// LLVM's fold of the two `sitofp` (the lowering before).
 fn slot_compare() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_I32_SLOT_COMPARE").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_I32_SLOT_COMPARE"))
 }
 
 /// `PERRY_IMUL_EXACT=0` keeps a `Math.imul` result off the exact-int32
 /// leaves (its sum with a literal is then computed in doubles).
 fn imul_exact() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_IMUL_EXACT").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_IMUL_EXACT"))
 }

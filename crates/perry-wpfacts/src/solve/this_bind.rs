@@ -87,9 +87,7 @@ impl Model {
         }
     }
 
-    /// Rule R-THIS-CALLABLE: the values the `this` half acts on, a
-    /// function, ⊤ and the any-native (`this_to`, `this_calls`,
-    /// `fb_lookup_recv`). For every other value all three are no-ops.
+    /// Values on which `this_to` and `this_calls` can act.
     pub(super) fn this_acts_on(&self, t: Tok) -> bool {
         match self.toks[t as usize] {
             // R-GEN-NOT-CALLABLE: a generator object is no function.
@@ -232,28 +230,6 @@ impl Model {
         }
     }
 
-    /// FB-RECV-BIND: receiver `origin` of function value `t` found by a
-    /// method lookup joins `t`'s lookup node, the `this` input of every
-    /// run a lookup's call binds (`fb_bind_run`).
-    pub(super) fn fb_lookup_recv(&mut self, t: Tok, origin: Tok) {
-        if let TokKind::Func(f, _) = self.toks[t as usize] {
-            if !self.funcs[f as usize].lexical_this && !self.generator_object(t) {
-                let n = self.fb_lookup_node(t);
-                self.add_tok(n, origin);
-            }
-        }
-    }
-
-    /// FB-RECV-BIND: the lookup node of function value `t`.
-    pub(crate) fn fb_lookup_node(&mut self, t: Tok) -> NodeId {
-        if let Some(&n) = self.fb_lookup_this.get(&t) {
-            return n;
-        }
-        let n = self.node_l("fb-lookup-this");
-        self.fb_lookup_this.insert(t, n);
-        n
-    }
-
     /// The argument half of `call_tok(call, t, Some(_))` (builtin namespace
     /// values excepted: they run per receiver, `BuiltinCallee`).
     pub(super) fn call_args(&mut self, call: CallId, t: Tok) {
@@ -276,14 +252,6 @@ impl Model {
                     self.call_bound(call, t);
                 }
             }
-            // A bare marker under a key of this unit's object (`o.k()` with
-            // `k` holding a parameter's own marker, DECISIONS 119): both
-            // halves at once. `call_tok` records the call for the caller's
-            // unit with the receiver described as its `this` (DECISIONS
-            // 140), or escapes marker, receiver and arguments as a call of
-            // an unknown function value, as whole does. (`this_to` has no
-            // arm for a marker.)
-            _ if self.bare_marker(t) => self.call_tok(call, t, None),
             _ => {}
         }
     }

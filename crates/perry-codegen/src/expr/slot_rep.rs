@@ -207,12 +207,7 @@ pub(crate) fn report_context_denial(denial: Option<&'static str>) -> bool {
 pub(crate) fn canonical_i32_locals_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_CANONICAL_I32_LOCALS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_CANONICAL_I32_LOCALS"))
 }
 
 /// `PERRY_CANONICAL_STR_LOCALS` gate (repsel Phase 3a). Enabled by default;
@@ -223,12 +218,7 @@ pub(crate) fn canonical_i32_locals_enabled() -> bool {
 pub(crate) fn canonical_str_locals_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_CANONICAL_STR_LOCALS").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *CACHED.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_CANONICAL_STR_LOCALS"))
 }
 
 fn repsel_debug_enabled() -> bool {

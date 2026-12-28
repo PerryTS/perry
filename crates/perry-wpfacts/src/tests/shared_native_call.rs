@@ -204,3 +204,20 @@ fn only_a_callback_method_relays_its_receiver() {
     }
     assert!(relays("a.forEach((v: any, i: any, all: any) => console.log(all))") > 0);
 }
+
+#[test]
+fn nested_native_frames_restore_the_enclosing_builtin() {
+    let mut m = crate::model::Model::default();
+    m.native_frame(1, Some(2), |m| {
+        m.native_frame(3, Some(4), |m| {
+            assert_eq!(m.cur_native_callee, Some((3, 4)));
+        });
+        assert_eq!(m.cur_native_call, Some(1));
+        assert_eq!(m.cur_native_callee, Some((1, 2)));
+        m.native_frame(1, None, |m| {
+            assert_eq!(m.cur_native_callee, Some((1, 2)));
+        });
+    });
+    assert_eq!(m.cur_native_call, None);
+    assert_eq!(m.cur_native_callee, None);
+}

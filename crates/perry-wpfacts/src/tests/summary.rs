@@ -290,7 +290,7 @@ fn body_encoding_is_inert_and_does_not_snapshot_incoming_values() {
     use crate::model::{Cons, Key, NO_NODE, TokKind};
     use crate::summary::SLOT;
     use crate::summary::body::{BodyCons, BodyInput, CallOperand, Operand, encode_body};
-    let mut m = marker_model();
+    let mut m = single_function_model();
     let param = m.node_l("parameter");
     let constant = m.node_l("constant");
     let ret = m.funcs[0].ret;
@@ -457,4 +457,43 @@ for (const n of ["Blob"]) dump(n);
         assert!(!site.top && !pf.dead_site("t.ts", site), "{site:?}");
         assert!(!site.receiver_values.is_empty(), "{site:?}");
     }
+}
+
+pub(super) fn single_function_model() -> crate::model::Model {
+    use crate::model::{FuncInfo, NO_CTX, NO_FN, TokKind};
+    let mut m = copy_solver_model();
+    let (this, ret, args) = (m.node_l("this"), m.node_l("ret"), m.node_l("args"));
+    let token = m.tok(TokKind::Func(0, NO_CTX));
+    m.funcs.push(FuncInfo {
+        #[cfg(test)]
+        body_packet: Default::default(),
+        module: 0,
+        func_id: 0,
+        raise: u32::MAX,
+        name: "f".into(),
+        params: Vec::new(),
+        rest: None,
+        this,
+        ret,
+        args_all: args,
+        has_arguments: false,
+        arguments: None,
+        own_test: crate::model::OwnTestBody::Unknown,
+        token,
+        ctor_of: None,
+        lexical_this: false,
+        no_summary: true,
+        foreign_params: true,
+        gen_proto: None,
+        gen_fn_protos: None,
+        gen_async: false,
+        gen_reyields: false,
+        proto: None,
+        forwards_super: false,
+        at_most_once: None,
+        parent: NO_FN,
+        captures: Vec::new(),
+        ret_param: None,
+    });
+    m
 }

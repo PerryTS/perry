@@ -11,11 +11,7 @@ impl<'a> Gen<'a> {
         self.shared_closures.bodies = self
             .modules
             .iter()
-            .enumerate()
-            .map(|(mi, (_, module))| match self.unit_view(mi) {
-                Some(v) => v.closure_bodies.clone(),
-                None => perry_hir::emitted_closures(module).into_iter().collect(),
-            })
+            .map(|(_, module)| perry_hir::emitted_closures(module).into_iter().collect())
             .collect();
     }
 
