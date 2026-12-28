@@ -441,6 +441,8 @@ fn module_features(
             "Buffer",
             "TextEncoder",
             "NativeMemory",
+            // `memory.buffer` is an ArrayBuffer.
+            "WebAssembly",
             "ProcessStdin",
             // The embedded-file read of `perry` returns a Buffer.
             "readEmbedded",
