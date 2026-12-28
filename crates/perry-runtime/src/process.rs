@@ -28,7 +28,7 @@ pub(crate) use env_misc::{
     process_env_delete_field, process_env_get_field, process_env_has_field, process_env_set_field,
     refresh_process_env, run_fatal_exit_sequence, scan_process_env_cache_roots_mut,
 };
-mod finalization;
+pub(crate) mod finalization;
 pub(crate) mod ipc;
 mod ipc_bootstrap;
 mod ipc_hooks;
@@ -77,6 +77,9 @@ pub(crate) fn install_image_environment(entries: Option<Vec<(String, String)>>) 
 }
 
 // ── env_misc re-exports (preserve `crate::process::*` paths) ────────────────
+#[cfg(target_family = "wasm")]
+pub(crate) use env_misc::run_exit_sequence_with_listeners;
+pub(crate) use env_misc::store_exit_code;
 pub use env_misc::{
     is_process_env_object, is_process_env_ptr, js_getenv, js_getenv_value, js_process_abort,
     js_process_active_resources_info, js_process_add_uncaught_exception_capture_callback,

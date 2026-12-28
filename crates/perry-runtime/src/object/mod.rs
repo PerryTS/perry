@@ -196,7 +196,7 @@ pub(crate) mod builtin_chain_image;
 mod builtin_method;
 pub(crate) mod builtin_namespace;
 pub mod builtin_proto;
-mod builtin_proto_entries;
+pub(crate) mod builtin_proto_entries;
 #[cfg(feature = "native-host-objects")]
 pub mod builtin_proto_host;
 pub(crate) mod chain_desc;

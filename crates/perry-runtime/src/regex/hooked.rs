@@ -209,6 +209,16 @@ fn symbol_call(
     argument: &crate::gc::RuntimeHandle<'_>,
 ) -> Option<f64> {
     require_coercible(receiver.get_nanbox_f64(), symbol);
+    crate::object_value_doors::object_door!(SYMBOL_CALL, object_symbol_call)
+        .and_then(|call| call(symbol, receiver, search, argument))
+}
+
+pub(crate) fn object_symbol_call(
+    symbol: &str,
+    receiver: &crate::gc::RuntimeHandle<'_>,
+    search: &crate::gc::RuntimeHandle<'_>,
+    argument: &crate::gc::RuntimeHandle<'_>,
+) -> Option<f64> {
     let scope = crate::gc::RuntimeHandleScope::new();
     if !crate::proxy::reflect_value_is_object(search.get_nanbox_f64()) {
         return None;

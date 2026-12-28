@@ -9,6 +9,7 @@
 #[cfg(feature = "ohos-napi")]
 use super::println;
 use super::*;
+use crate::object_value_doors::object_door;
 
 /// Print a value to stdout (console.log implementation)
 #[unsafe(no_mangle)]
@@ -389,13 +390,7 @@ pub extern "C" fn js_console_log_i64(value: i64) {
 crate::realm_decl! { "console.log", effects = { util_format(rest(0)); bind(pool("node:diagnostics_channel:subscribers")); when(local(0), callable, { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [fresh(Array.prototype, elems = [rest(0)]), prim(str)]) }); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_log_spread(arr_ptr: *const crate::array::ArrayHeader) {
-    if arr_ptr.is_null() {
-        println!();
-        return;
-    }
-
-    crate::node_submodules::diagnostics_channel_publish_console("log", arr_ptr);
-    print_console_formatted(arr_ptr, false);
+    print_console("log", arr_ptr, false);
 }
 
 // R-HELD F1: it publishes its argument array to the `console.info`
@@ -405,13 +400,7 @@ pub extern "C" fn js_console_log_spread(arr_ptr: *const crate::array::ArrayHeade
 crate::realm_decl! { "console.info", effects = { util_format(rest(0)); bind(pool("node:diagnostics_channel:subscribers")); when(local(0), callable, { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [fresh(Array.prototype, elems = [rest(0)]), prim(str)]) }); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_info_spread(arr_ptr: *const crate::array::ArrayHeader) {
-    if arr_ptr.is_null() {
-        println!();
-        return;
-    }
-
-    crate::node_submodules::diagnostics_channel_publish_console("info", arr_ptr);
-    print_console_formatted(arr_ptr, false);
+    print_console("info", arr_ptr, false);
 }
 
 // R-HELD F1: it publishes its argument array to the `console.debug`
@@ -421,13 +410,7 @@ pub extern "C" fn js_console_info_spread(arr_ptr: *const crate::array::ArrayHead
 crate::realm_decl! { "console.debug", effects = { util_format(rest(0)); bind(pool("node:diagnostics_channel:subscribers")); when(local(0), callable, { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [fresh(Array.prototype, elems = [rest(0)]), prim(str)]) }); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_debug_spread(arr_ptr: *const crate::array::ArrayHeader) {
-    if arr_ptr.is_null() {
-        println!();
-        return;
-    }
-
-    crate::node_submodules::diagnostics_channel_publish_console("debug", arr_ptr);
-    print_console_formatted(arr_ptr, false);
+    print_console("debug", arr_ptr, false);
 }
 
 // R-HELD F1: it publishes its argument array to the `console.error`
@@ -438,13 +421,7 @@ crate::realm_decl! { "console.error", effects = { util_format(rest(0)); bind(poo
 /// Print multiple values to stderr (console.error with spread support)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_error_spread(arr_ptr: *const crate::array::ArrayHeader) {
-    if arr_ptr.is_null() {
-        eprintln!();
-        return;
-    }
-
-    crate::node_submodules::diagnostics_channel_publish_console("error", arr_ptr);
-    print_console_formatted(arr_ptr, true);
+    print_console("error", arr_ptr, true);
 }
 
 // R-HELD F1: it publishes its argument array to the `console.warn`
@@ -456,12 +433,7 @@ crate::realm_decl! { "console.warn", effects = { util_format(rest(0)); bind(pool
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_warn_spread(arr_ptr: *const crate::array::ArrayHeader) {
     // console.warn is essentially the same as console.error in Node.js
-    if arr_ptr.is_null() {
-        eprintln!();
-        return;
-    }
-    crate::node_submodules::diagnostics_channel_publish_console("warn", arr_ptr);
-    print_console_formatted(arr_ptr, true);
+    print_console("warn", arr_ptr, true);
 }
 
 // R-HELD F1: it publishes its argument array to the `console.log`
@@ -472,6 +444,50 @@ crate::realm_decl! { "console.dirxml", effects = { util_format(rest(0)); bind(po
 /// `console.dirxml(...data)`: node's `this.log(...data)`.
 pub fn js_console_dirxml_spread(arr_ptr: *const crate::array::ArrayHeader) {
     js_console_log_spread(arr_ptr)
+}
+
+/// Print one console call's arguments to its stream: a blank line for a null
+/// array, which is a call without arguments.
+fn print_console(channel: &str, args: *const crate::array::ArrayHeader, stderr: bool) {
+    if let Some(print) = object_door!(CONSOLE_PRINT, print_with_object_support) {
+        return print(channel, args, stderr);
+    }
+    if args.is_null() {
+        return write_plain_line("", stderr);
+    }
+    // SAFETY: a live argument array; the formatting allocates no heap value.
+    let args = unsafe {
+        std::slice::from_raw_parts(
+            crate::array::array_elements_ptr(args) as *const f64,
+            (*args).length as usize,
+        )
+    };
+    let text = super::formatting::format_primitives(args);
+    write_plain_line(&text, stderr);
+}
+
+/// A line written to the stream itself: without objects the program has
+/// replaced neither stream's `write` and opened no console group.
+fn write_plain_line(text: &str, stderr: bool) {
+    use std::io::Write;
+    if stderr {
+        let _ = writeln!(crate::agent_state::stdio::stderr().lock(), "{text}");
+    } else {
+        let _ = writeln!(crate::agent_state::stdio::stdout().lock(), "{text}");
+    }
+}
+
+/// [`print_console`] for arguments of any type.
+pub(crate) fn print_with_object_support(
+    channel: &str,
+    args: *const crate::array::ArrayHeader,
+    stderr: bool,
+) {
+    if args.is_null() {
+        return print_console_text("", stderr);
+    }
+    crate::node_submodules::diagnostics_channel_publish_console(channel, args);
+    print_console_formatted(args, stderr);
 }
 
 fn print_console_formatted(arr_ptr: *const crate::array::ArrayHeader, stderr: bool) {

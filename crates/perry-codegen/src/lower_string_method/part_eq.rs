@@ -74,6 +74,7 @@ fn try_index(ctx: &mut FnCtx<'_>, left: &Expr, right: &Expr) -> Result<Option<St
         return Ok(None);
     }
     let operands = std::slice::from_ref(index.as_ref());
+    let entry = crate::expr::index_get::string_index_entry(ctx, index);
     crate::expr::with_character_read(ctx, object, operands, |ctx| {
         crate::rooting::with_operands_rooted(
             ctx,
@@ -81,7 +82,7 @@ fn try_index(ctx: &mut FnCtx<'_>, left: &Expr, right: &Expr) -> Result<Option<St
             |ctx, vals| {
                 let (recv, idx) = (vals[0].clone(), vals[1].clone());
                 Ok(super::char_code_at::lower_index_is_inline(
-                    ctx, object, &recv, &idx, unit,
+                    ctx, object, &recv, &idx, entry, unit,
                 ))
             },
         )
