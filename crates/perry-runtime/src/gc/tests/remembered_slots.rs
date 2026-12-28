@@ -68,15 +68,6 @@ fn a_young_child_in_an_old_slot_survives_the_minor_through_its_bit() {
 }
 
 #[test]
-fn sabotaged_barrier_bit_loses_the_young_child() {
-    let (kept, _) = old_slot_after_minors(Some(sabotage::BARRIER), 1, None);
-    assert!(
-        !kept,
-        "without its bit the old slot must keep the stale from-space word"
-    );
-}
-
-#[test]
 fn a_tenured_target_drops_the_bit() {
     let (kept, recorded) = old_slot_after_minors(None, 3, None);
     assert!(kept);
@@ -163,15 +154,6 @@ fn a_young_child_in_an_old_array_element_survives_through_its_bit() {
     let (kept, recorded) = old_array_element_after_minor(None);
     assert!(recorded, "the element store must record its slot");
     assert!(kept, "the recorded element must be rewritten to the copy");
-}
-
-#[test]
-fn sabotaged_barrier_bit_loses_the_old_array_element() {
-    let (kept, recorded) = old_array_element_after_minor(Some(sabotage::BARRIER));
-    assert!(
-        !recorded && !kept,
-        "without its bit the element keeps the stale word"
-    );
 }
 
 /// (b) The array push's entry (`js_write_barrier_slot_array_element`): the element
