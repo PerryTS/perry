@@ -251,9 +251,8 @@ codegen-units = 1
 [profile.release.package.perry-ext-ws]
 codegen-units = 1
 
-# Fast developer profile. Keep Cargo's standard `dev` profile genuinely quick
-# and debuggable; `perry-dev` remains as a compatibility profile for CI and
-# scripts that rely on its established target/perry-dev artifact directory.
+# The plain debug profile (`--profile dev`): quick to compile and debuggable. A
+# bare cargo command uses `perry-dev` (`[build] profile` in .cargo/config.toml).
 # Debug info and assertions stay enabled, but panic=abort keeps compiled Perry
 # runtime archives on the same exception-transport strategy as production.
 [profile.dev]
@@ -292,7 +291,7 @@ debug-assertions = false
 opt-level = 3
 debug-assertions = false
 
-# Optimized local developer profile retained for existing tests and CI.
+# The local developer profile, and the default of a bare cargo command.
 [profile.perry-dev]
 inherits = "release"
 debug = "line-tables-only"

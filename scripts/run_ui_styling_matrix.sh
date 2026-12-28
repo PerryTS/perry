@@ -45,7 +45,7 @@ fi
 
 echo "[2/3] Verifying matrix vs lib.rs reality (--check)"
 _summary_phase="check"
-./target/debug/styling-matrix --check
+cargo run --quiet -p perry-ui --bin styling-matrix -- --check
 status=$?
 if [[ $status -ne 0 ]]; then
     echo
@@ -57,7 +57,7 @@ fi
 
 echo "[3/3] Regenerating docs/src/ui/styling-matrix.md (--gen)"
 _summary_phase="gen"
-./target/debug/styling-matrix --gen
+cargo run --quiet -p perry-ui --bin styling-matrix -- --gen
 status=$?
 if [[ $status -ne 0 ]]; then
     echo "FAIL: matrix generation errored"

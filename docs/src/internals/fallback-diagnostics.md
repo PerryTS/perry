@@ -40,7 +40,7 @@ instead of publishing an incomplete mapping as successful.
 The diagnostic image must pass the instruction-count perturbation gate before
 its profile is used. The off image carries none of these attributes.
 
-Run the targeted acceptance check after a normal `cargo build-perry` build:
+Run the targeted acceptance check after a `cargo build-perry --release` build:
 
 ```sh
 PERRY_RUNTIME_DIR=target/release python3 scripts/DG-fallback-gap.py target/release/perry

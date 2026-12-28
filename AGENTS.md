@@ -37,15 +37,16 @@ A comment earns its lines only by saying what the code cannot: the invariant, th
 
 ```bash
 scripts/dev_build.sh   # the local round on macOS: the next two lines, skipping what did not change
-cargo build --profile perry-dev -p perry -p perry-runtime-static -p perry-stdlib-static
+cargo build -p perry -p perry-runtime-static -p perry-stdlib-static
 scripts/gc_call_effects/sidecars.sh target/perry-dev   # perry refuses to link without them
-cargo test --profile perry-dev -p perry-runtime   # CI runs it with --release
+cargo test -p perry-runtime   # CI runs it with --release
 export PERRY_BIN=target/perry-dev/perry   # parity.py defaults to target/release/perry
 python3 scripts/parity.py run language typescript --mode fast   # the gap lane of a compiler PR
-cargo run --profile perry-dev -- file.ts --trace hir --focus fnName   # one function's HIR
-cargo run --profile perry-dev -- file.ts --trace llvm                 # IR in .perry-trace/llvm/
+cargo run -- file.ts --trace hir --focus fnName   # one function's HIR
+cargo run -- file.ts --trace llvm                 # IR in .perry-trace/llvm/
 ```
 
+- A cargo command without a profile uses `perry-dev` (`[build] profile` in `.cargo/config.toml`), without debug assertions; `--profile dev` gives the plain debug build, in `target/debug`. CI sets `CARGO_BUILD_PROFILE=dev`.
 - Iterate with `perry-dev`: after a runtime edit it rebuilds the archives in about 25 s and the runtime test binary in about 65 s, where `--release` takes about 95 s and 140 s because it is not incremental and re-runs thin LTO. Programs print the same output. Run the suite once with `--release` before the PR, as CI does, and measure performance with `--release` or `prod`; `perry-dev` builds the runtime at `opt-level = 1`.
 - Some rebuilds are wider than the edit, by design: editing `perry-stdlib` or a `perry-ext-*` crate also rebuilds `perry-runtime`, and editing `perry-runtime` also rebuilds `perry-codegen`, `perry-wpfacts` and `perry`, because the realm generator, run by the build scripts of `perry-runtime` and `perry-realm-table` (which `perry-codegen` and `perry-wpfacts` depend on), reads the sources of every crate linked with the runtime. `scripts/dev_build.sh` skips the crates whose inputs kept their content; `CARGO_INCREMENTAL=0` makes each of them a full compile, so never set it yourself: `scripts/dev_build.sh --no-incremental` is for a worktree that builds a tree once. `docs/src/contributing/building.md` has its `test`, `instr`, `clone` and `clean` commands.
 - A worktree nested inside another checkout also loads that checkout's `.cargo/config.toml`, and Cargo concatenates arrays across the two: `cargo build-perry` then fails with `unexpected argument 'build' found`, and `rustflags` carries the outer copy too. Pass the alias's `-p` list by hand there.

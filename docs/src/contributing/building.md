@@ -66,16 +66,18 @@ platform exclusions described in the [crate policy](crate-policy.md).
 
 ## Build taxonomy (dev / prod, with compatibility profiles)
 
-Use `dev` and `prod` for new builds. Cargo's `debug` output directory is the
-artifact directory for the `dev` profile; it is not a separate Cargo profile.
-The legacy `perry-dev`, `release`, and `dist` profile names remain for existing
-CI, tooling, and reproducible investigations.
+A cargo command without a profile uses `perry-dev` (`[build] profile` in
+`.cargo/config.toml`) and shares `target/perry-dev` with `scripts/dev_build.sh`;
+`--profile dev`, or `CARGO_BUILD_PROFILE=dev`, gives the plain debug build in
+`target/debug`. CI sets that variable. `cargo install` and `cargo bench` keep
+their own profiles. The `release` and `dist` names remain for existing CI,
+tooling, and reproducible investigations.
 
 | Goal | Command | Profile |
 |------|---------|---------|
-| Fastest correctness feedback | `cargo check -p perry` | — |
-| Fast, debuggable local development | `make build-dev` (or `cargo build --profile dev -p perry`) | `dev` |
-| Optimized local development / CI | `cargo build --profile perry-dev -p perry` | `perry-dev` |
+| Fastest correctness feedback | `cargo check -p perry` | `perry-dev` |
+| Plain debug build | `make build-dev` (or `cargo build --profile dev -p perry`) | `dev` |
+| Local development | `cargo build -p perry` | `perry-dev` |
 | Fully optimized local production build | `make build-prod` | `prod` |
 | Release-compatible build | `cargo build --release` | `release` |
 | Official distribution artifacts | `cargo build --profile prod ...` | `prod` |
@@ -126,7 +128,7 @@ scripts/dev_build.sh clean                     # delete what the current build d
   from then on the script keeps it up to date:
 
   ```bash
-  cargo build --profile perry-dev -p perry -p perry-runtime-static \
+  cargo build -p perry -p perry-runtime-static \
     -p perry-stdlib-static -p perry-ext-better-sqlite3
   ```
 
@@ -203,7 +205,7 @@ Cargo through the wrapper:
 ./scripts/cargo_cached.sh check -p perry
 
 # Slim, optimized developer CLI
-./scripts/cargo_cached.sh build --profile perry-dev -p perry \
+./scripts/cargo_cached.sh build -p perry \
   --no-default-features --features dev-cli
 ```
 

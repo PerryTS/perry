@@ -60,7 +60,7 @@ tiny executable; use normal compilation when investigating runtime behavior.
 Local verification:
 
 ```sh
-RUST_TEST_THREADS=1 cargo test --profile perry-dev -p perry --bin perry -- tiny_program --test-threads=1
+RUST_TEST_THREADS=1 cargo test -p perry --bin perry -- tiny_program --test-threads=1
 python3 scripts/verify_tiny_program.py /absolute/path/to/perry /absolute/path/to/results
 ```
 

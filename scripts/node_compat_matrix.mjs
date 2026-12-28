@@ -460,7 +460,7 @@ async function runMatrix(args) {
     throw new Error(
       `perry release binary missing at ${PERRY_BIN}\n` +
         `  build it: cargo build --release -p perry\n` +
-        `  or point at an existing build: PERRY_BIN=<path-to-perry> (e.g. target/debug/perry.exe)`,
+        `  or point at an existing build: PERRY_BIN=<path-to-perry> (e.g. target/perry-dev/perry.exe)`,
     )
   }
   const pin = loadNodePin()

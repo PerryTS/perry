@@ -1310,6 +1310,7 @@ pub(super) fn collect_library_candidates_from(
     // to avoid linking host-platform libraries into the wrong target
     if let Some(triple) = rust_target_triple(target) {
         candidates.push(PathBuf::from(format!("target/{}/release/{}", triple, name)));
+        candidates.push(PathBuf::from(format!("target/{triple}/perry-dev/{name}")));
         candidates.push(PathBuf::from(format!("target/{}/debug/{}", triple, name)));
         // When targeting the host platform (e.g. --target windows on Windows),
         // also check the default target/release/ directory since native builds
@@ -1360,6 +1361,7 @@ pub(super) fn collect_library_candidates_from(
                 // `target/aarch64-apple-ios-sim/release/`.
                 if let Some(target_dir) = dir.parent() {
                     candidates.push(target_dir.join(triple).join("release").join(name));
+                    candidates.push(target_dir.join(triple).join("perry-dev").join(name));
                     candidates.push(target_dir.join(triple).join("debug").join(name));
                 }
                 // When cargo install'd, check the original source tree's target dir

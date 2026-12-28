@@ -66,7 +66,7 @@ This is a first slice — **lines and function frames only**:
 The print-, trace- and verify-only run-time variables below are read only by the
 instrumented runtime (the `perry_diagnostics` cfg: `scripts/build_instr_runtime.sh`
 builds those `_instr` archives, and a compile with `PERRY_GC_INSTRUMENTS=1`
-links them; `cargo test` debug builds have them too). A release binary does not
+links them; `cargo test --profile dev` builds have them too). A release binary does not
 read them and links none of their reporting code, so setting one there does nothing.
 
 `PERRY_REJECTION_DIAG`,

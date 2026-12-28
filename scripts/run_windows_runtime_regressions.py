@@ -36,9 +36,11 @@ def run(command, env, timeout):
 
 
 def main():
+    # Where a cargo build without a profile puts its result (.cargo/config.toml).
+    target = ROOT / "target" / ("debug" if os.environ.get("CARGO_BUILD_PROFILE") == "dev" else "perry-dev")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--compiler", type=Path, default=ROOT / "target/debug/perry.exe")
-    parser.add_argument("--runtime-dir", type=Path, default=ROOT / "target/debug")
+    parser.add_argument("--compiler", type=Path, default=target / "perry.exe")
+    parser.add_argument("--runtime-dir", type=Path, default=target)
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("These regressions require a native Windows host")

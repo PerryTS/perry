@@ -127,7 +127,7 @@ alloc-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 # no shipped program needs. (`PERRY_GC_VERIFY_EVACUATION` is NOT here: CI
 # harnesses set it at run time on binaries compiled without it.) In
 # `default`, but the code only compiles when `build.rs` turns the
-# `perry_gc_instruments` cfg on: in debug-profile builds (`cargo test`) and in
+# `perry_gc_instruments` cfg on: in `--profile dev` builds and in
 # the instrumented prebuilt variant (`PERRY_RUNTIME_INSTRUMENTS=1`,
 # `scripts/build_instr_runtime.sh`), which perry links instead of the default
 # archives when one of those knobs (or `PERRY_GC_INSTRUMENTS=1`) is set at

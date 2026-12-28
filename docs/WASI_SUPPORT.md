@@ -365,9 +365,9 @@ Configure the repository's pinned Rust and LLVM 22 toolchain first. Python
 rustup target add wasm32-wasip2
 cargo build --locked -p perry --no-default-features --features compile-cli,target-wasi
 python scripts/wasi_build_runtime.py
-python scripts/wasi_run.py target/debug/perry.exe --suite smoke --output .cache/wasi-smoke
-python scripts/wasi_run.py target/debug/perry.exe --suite acceptance --output .cache/wasi-acceptance
-python scripts/wasi_run.py target/debug/perry.exe --suite gap --node <path-to-pinned-node> --output .cache/wasi-gap
+python scripts/wasi_run.py target/perry-dev/perry.exe --suite smoke --output .cache/wasi-smoke
+python scripts/wasi_run.py target/perry-dev/perry.exe --suite acceptance --output .cache/wasi-acceptance
+python scripts/wasi_run.py target/perry-dev/perry.exe --suite gap --node <path-to-pinned-node> --output .cache/wasi-gap
 ```
 
 The checksum-pinned PowerShell installer supports Windows x64 and ARM64;
