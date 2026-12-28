@@ -82,9 +82,13 @@ fn default_read_copies_no_buffered_chunk() {
 fn partial_read_leaves_a_view_of_the_head() {
     let scope = RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(readable(false, b"abcdefgh"));
-    let start = data_address(head(stream.get_nanbox_f64()));
-    for offset in [3, 6] {
-        js_node_stream_method_read(raw_ptr_from_value(stream.get_nanbox_f64()) as i64, 3.0);
+    let read =
+        |size| js_node_stream_method_read(raw_ptr_from_value(stream.get_nanbox_f64()) as i64, size);
+    // The first read takes the chunk from the source.
+    read(2.0);
+    let start = data_address(head(stream.get_nanbox_f64())) - 2;
+    for offset in [4, 6] {
+        read(2.0);
         let rest = head(stream.get_nanbox_f64());
         assert_eq!(bytes_of(rest), b"abcdefgh"[offset..]);
         assert_eq!(data_address(rest), start + offset);

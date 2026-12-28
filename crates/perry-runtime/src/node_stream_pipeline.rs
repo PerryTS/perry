@@ -47,7 +47,7 @@ pub(super) extern "C" fn pipeline_success_callback(
             call_listener_args(
                 f64::from_bits(TAG_UNDEFINED),
                 callback.get_nanbox_f64(),
-                &[err.get_nanbox_f64()],
+                &[err.get_nanbox_f64(), f64::from_bits(TAG_UNDEFINED)],
             );
         }
         return f64::from_bits(TAG_UNDEFINED);
@@ -56,7 +56,7 @@ pub(super) extern "C" fn pipeline_success_callback(
         call_listener_args(
             f64::from_bits(TAG_UNDEFINED),
             callback.get_nanbox_f64(),
-            &[],
+            &[f64::from_bits(TAG_UNDEFINED); 2],
         );
     }
     f64::from_bits(TAG_UNDEFINED)
@@ -142,7 +142,7 @@ fn fail_pipeline(stages: f64, callback: f64, err: f64) {
         call_listener_args(
             f64::from_bits(TAG_UNDEFINED),
             callback.get_nanbox_f64(),
-            &[err.get_nanbox_f64()],
+            &[err.get_nanbox_f64(), f64::from_bits(TAG_UNDEFINED)],
         );
     }
 }
@@ -786,7 +786,7 @@ pub(super) fn fail_collected_pipeline(
         call_listener_args(
             f64::from_bits(TAG_UNDEFINED),
             callback.get_nanbox_f64(),
-            &[err.get_nanbox_f64()],
+            &[err.get_nanbox_f64(), f64::from_bits(TAG_UNDEFINED)],
         );
     }
 }

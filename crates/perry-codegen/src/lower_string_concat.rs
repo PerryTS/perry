@@ -532,7 +532,7 @@ fn lower_tag_dispatched_str_self_append(
     // the whole accumulator every time a ≤5-byte part arrives — O(n²).
     //
     //   dest heap, rhs heap  → append(h, h)                 (hot, no calls)
-    //   dest heap, rhs SSO   → unified(rhs), append(h, h)   (still in-place)
+    //   dest heap, rhs SSO   → append_short(h, bits)        (still in-place)
     //   dest heap, rhs lie   → dynamic `+`                  (cold)
     //   dest other           → js_string_concat_box          (SSO-aware and
     //                          total: lies delegate to dynamic `+`)
@@ -593,18 +593,11 @@ fn lower_tag_dispatched_str_self_append(
         ctx.block().cond_br(&r_sso, &rsso_label, &dynamic_label);
 
         ctx.current_block = rsso_idx;
-        let r_handle = unbox_str_handle(ctx.block(), &rhs_box);
-        let lhs_after_materialize = if protect_lhs {
-            group.reread_emitted(ctx, lhs_root)
-        } else {
-            target.load(ctx)?
-        };
-        let bits_d_after = ctx.block().bitcast_double_to_i64(&lhs_after_materialize);
-        let h_d_after = ctx.block().and(I64, &bits_d_after, POINTER_MASK_I64);
+        let h_d = ctx.block().and(I64, &bits_d, POINTER_MASK_I64);
         let h_sso = ctx.block().call(
             I64,
-            "js_string_append_known_heap",
-            &[(I64, &h_d_after), (I64, &r_handle)],
+            "js_string_append_short",
+            &[(I64, &h_d), (I64, &bits_r)],
         );
         let box_sso = nanbox_string_inline(ctx.block(), &h_sso);
         let rsso_pred = ctx.block().label.clone();

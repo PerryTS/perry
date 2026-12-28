@@ -307,6 +307,29 @@ pub(crate) unsafe fn extract_string_array(ptr: *const u8) -> Vec<Vec<u8>> {
     collect_property_list_keys(keys.into_iter())
 }
 
+/// The key list of a Proxy around an array, read through its traps; `None` for
+/// any other value. A revoked Proxy throws, as in `IsArray`.
+pub(super) unsafe fn proxied_property_list(replacer: f64) -> Option<Vec<Vec<u8>>> {
+    use crate::proxy_hooks as proxy;
+    if proxy::proxy_is_proxy(replacer) == 0 || !super::super::reviver::json_is_array(replacer) {
+        return None;
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let list = scope.root_nanbox_f64(replacer);
+    let len = crate::array::array_like_length_f64(list.get_nanbox_f64());
+    let mut keys = Vec::new();
+    let mut index = 0.0;
+    while index < len {
+        let key = crate::string::js_number_to_string(index);
+        let key = crate::value::js_nanbox_string(key as i64);
+        if let Some(key) = json_property_list_key(proxy::proxy_get(list.get_nanbox_f64(), key)) {
+            keys.push(key);
+        }
+        index += 1.0;
+    }
+    Some(collect_property_list_keys(keys.into_iter()))
+}
+
 /// Keep the first occurrence of each coerced key without changing read order.
 /// Membership is indexed separately so distinct keys do not scan the prefix.
 fn collect_property_list_keys<K: Clone + Eq + std::hash::Hash>(

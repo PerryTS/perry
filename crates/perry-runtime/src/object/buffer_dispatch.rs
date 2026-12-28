@@ -1098,6 +1098,11 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
                 dst_bits
             };
             let dst_ptr = dst_addr as *mut crate::buffer::BufferHeader;
+            if crate::buffer::is_out_of_bounds_data_view(dst_addr as usize) {
+                crate::collection_iter::throw_type_error(
+                    "Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer",
+                );
+            }
             let target_start = if args.len() >= 2 { arg_i32(1) } else { 0 };
             let source_start = if args.len() >= 3 { arg_i32(2) } else { 0 };
             let source_end = if args.len() >= 4 {
