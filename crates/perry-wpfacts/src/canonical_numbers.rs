@@ -27,19 +27,11 @@ use crate::r#gen::Gen;
 use crate::model::prim;
 
 /// `PERRY_FACTS_CANONICAL_NUMBERS=0` exports nothing.
-pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_CANONICAL_NUMBERS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+pub use perry_hir::fact_flags::canonical_numbers as enabled;
 
 /// `PERRY_FACTS_INT32_READS=0` exports no `int32_element_reads`.
 pub fn int32_reads_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_INT32_READS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_INT32_READS")
 }
 
 /// Fill `ModuleBindings::number_element_reads` and `int32_element_reads`

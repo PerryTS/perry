@@ -253,7 +253,7 @@ impl Model {
     }
 
     /// `PERRY_WPF_FILTER_CHECK`: a token new at the output of a
-    /// `Cons::FieldTruthy` (not ⊤, not a marker) must be in one of its
+    /// `Cons::FieldTruthy` (not ⊤) must be in one of its
     /// hosts' sets now; the first 5 that are not are printed.
     pub(super) fn filter_check(&mut self, n: NodeId, toks: Tokens<'_>) {
         let Some(hosts) = self.ft_check.as_ref().and_then(|m| m.get(&n)) else {
@@ -261,7 +261,7 @@ impl Model {
         };
         let mut bad = Vec::new();
         for &t in toks.iter() {
-            if t == TOP || self.is_marker(t) || self.nodes[n as usize].pts.contains_tok(t) {
+            if t == TOP || self.nodes[n as usize].pts.contains_tok(t) {
                 continue;
             }
             if !hosts

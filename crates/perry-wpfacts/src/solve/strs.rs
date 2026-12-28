@@ -564,19 +564,6 @@ impl Model {
         if a == STRS_NONE {
             return b;
         }
-        // Finite fallback: two finite sets join to their union (below), a set
-        // of atoms the solve already holds, so the sets are subsets of that
-        // finite atom universe (DESIGN 2, key 7). Any other join is the
-        // unrestricted element, which covers every name any entry supplies.
-        if self.finite_fallback {
-            let (x, y) = (a & !STRS_RUN, b & !STRS_RUN);
-            if x == y {
-                return a | b;
-            }
-            if x < STRS_SET0 || y < STRS_SET0 {
-                return STRS_ALL;
-            }
-        }
         if strs_unrestricted(a) || strs_unrestricted(b) {
             let other = if strs_unrestricted(a) { b } else { a };
             return if self.strs_reflective(other) {
@@ -1089,9 +1076,6 @@ impl Model {
     /// keeps its infix entries (`infix_strs`); any other receiver gives any
     /// string.
     pub(crate) fn case_map_strs(&mut self, n: NodeId, upper: bool) -> StrSet {
-        if self.finite_fallback {
-            return STRS_ALL;
-        }
         let node = &self.nodes[n as usize];
         let (p, bare, s) = (node.prim, node.pts.is_empty(), node.strs);
         if p == prim::STR && bare && s >= STRS_SET0 {
@@ -1187,8 +1171,8 @@ impl Model {
     /// May the set hold a string that is no constant of it (⊤, or a known
     /// prefix)? Every reader of constants asks this, not `== STRS_TOP`.
     /// Rule CONSOLE-PCT: may `n` hold a String that contains `%`, the one
-    /// character `js_util_format` parses a specifier at? ⊤ and a bare
-    /// marker may be any String; else each string entry: a constant by its
+    /// character js_util_format parses a specifier at? TOP admits every String.
+    /// Check a constant by its
     /// text, an exclusion entry (also of a prefix-and-free one) unless `%`
     /// is excluded and its known texts hold none, every other entry (a
     /// prefix, infix or suffix: its unknown part is any text) may.
@@ -1215,12 +1199,7 @@ impl Model {
 
     pub(crate) fn may_hold_percent(&self, n: NodeId) -> bool {
         let node = &self.nodes[n as usize];
-        if node
-            .pts
-            .to_sorted()
-            .into_iter()
-            .any(|t| t == TOP || self.bare_marker(t))
-        {
+        if node.pts.to_sorted().into_iter().any(|t| t == TOP) {
             return true;
         }
         if node.prim & prim::STR == 0 {
@@ -1255,7 +1234,7 @@ impl Model {
             .pts
             .to_sorted()
             .into_iter()
-            .filter(|&t| t == TOP || self.bare_marker(t))
+            .filter(|&t| t == TOP)
             .map(|t| {
                 if t == TOP {
                     "TOP".to_string()
@@ -1589,7 +1568,7 @@ impl Model {
         nested: [bool; 2],
         key: bool,
     ) -> (StrSet, bool) {
-        if key && !self.finite_fallback {
+        if key {
             if let Some(s) = self.plus_key_concat(l, r) {
                 if self.key_concat_sabotage && s != STRS_NONE {
                     let wrong = self.atom("wrong-key");
@@ -1660,13 +1639,6 @@ impl Model {
     /// `.1`: the result used a text that holds only while no unknown code
     /// exists (rule M8's builtin-function form, `excl_parts`).
     pub(crate) fn plus_strs(&mut self, l: NodeId, r: NodeId, nested: [bool; 2]) -> (StrSet, bool) {
-        if self.finite_fallback {
-            let empty = [l, r].into_iter().any(|n| {
-                let v = &self.nodes[n as usize];
-                v.prim == 0 && v.pts.is_empty()
-            });
-            return (if empty { STRS_NONE } else { STRS_ALL }, false);
-        }
         if let Some(s) = self
             .plus_const(l, r)
             .or_else(|| self.plus_named(l, r, nested))
@@ -1725,7 +1697,7 @@ impl Model {
     /// `valueOf` on `Object.prototype` either (the `valueOf` that hint
     /// tries first is inherited from there and returns the function).
     pub(crate) fn native_fn_text(&mut self, t: Tok, number: bool) -> bool {
-        if self.unseen_builtin_writer() || t == TOP || self.is_marker(t) {
+        if self.unseen_builtin_writer() || t == TOP {
             return false;
         }
         let callable = match self.toks[t as usize] {
@@ -1808,7 +1780,7 @@ impl Model {
     /// (perry-abi lock.rs): no `toString` replaced, no `@@toPrimitive` or
     /// `@@toStringTag` added; the program writes none of the four there
     /// either. The chain, or `None` (any string: arrays join, functions
-    /// show their source, builtin and host objects, ⊤, markers).
+    /// show their source, builtin and host objects, ⊤).
     pub(crate) fn object_tag_chain(&mut self, t: Tok) -> Option<Vec<Tok>> {
         self.object_tag_chain_of(t, false)
     }
@@ -1817,7 +1789,7 @@ impl Model {
     /// string, all four members) or for ToPropertyKey (`key` true, rule
     /// R-KEY-OBJECT: hint string, so `valueOf` is never read).
     pub(crate) fn object_tag_chain_of(&mut self, t: Tok, key: bool) -> Option<Vec<Tok>> {
-        if t == TOP || self.is_marker(t) {
+        if t == TOP {
             return None;
         }
         let ordinary = match self.toks[t as usize] {
@@ -2102,10 +2074,6 @@ impl Model {
         let (Some(a), Some(b)) = (self.int_operand(start), self.int_operand(end)) else {
             return;
         };
-        if self.finite_fallback {
-            self.add_s(dst, &[], prim::STR, STRS_ALL);
-            return;
-        }
         // Each operand as its pieces: the `undefined` default (0 for the
         // start, the length for the end) and the clamped interval.
         let pieces = |(iv, undef): (crate::model::Iv, bool), dflt: u32, len: u32| {

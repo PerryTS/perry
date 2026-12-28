@@ -454,7 +454,7 @@ impl Model {
                     );
                 }
                 eprintln!(
-                    "KS2   made_root={:?} keyed={:?} bound_synth={} protocol={} contract_new={} ctor={}",
+                    "KS2   made_root={:?} keyed={:?} bound_synth={} protocol={} contract_new=false ctor=false",
                     self.made_root.get(&c),
                     self.solver_keyed
                         .iter()
@@ -463,9 +463,7 @@ impl Model {
                         .take(3)
                         .collect::<Vec<_>>(),
                     self.bound_synth.contains(&c),
-                    self.protocol_calls.contains(&c),
-                    self.contract_new.contains(&c),
-                    self.ctor_calls.contains(&c)
+                    self.protocol_calls.contains(&c)
                 );
                 if let ThisArg::Node(tn) = cs.this {
                     eprintln!("KS2   this {}", self.ks2_node(ks, tn));

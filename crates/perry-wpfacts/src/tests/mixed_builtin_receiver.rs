@@ -15,10 +15,7 @@ fn facts(src: &str) -> crate::ProgramFacts {
     let module = perry_parser::parse_typescript(src, &path).expect("parses");
     let hir = perry_hir::lower_module(&module, "a", &path).expect("lowers");
     let list: Vec<(String, &Module)> = vec![(path, &hir)];
-    let cfg = FactsConfig {
-        unit_io: true,
-        ..Default::default()
-    };
+    let cfg = FactsConfig::default();
     crate::compute(&list, &cfg)
 }
 

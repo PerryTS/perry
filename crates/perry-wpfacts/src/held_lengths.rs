@@ -36,9 +36,6 @@
 //!    site or call; none of `T`'s is in `H`, and none is unplaced.
 //! 4. `H` is plain and has no `arguments` object.
 //!
-//! A program whose solve has a marker (a stand-in for another unit's
-//! argument or a contract function's parameter: its values are not in the
-//! node that holds it) gets no fact at all, as a per-unit solve gets none.
 //!
 //! **Why that is enough.** Let `H`'s activation hold instance `I` in `a`.
 //! `H` is plain, so until it returns only `H`'s own code and the
@@ -80,12 +77,7 @@ use crate::model::{FnIdx, Model, NO_FN, NodeId, ThisArg, Tok, TokKind};
 use crate::pts::{FxHashMap, FxHashSet};
 
 /// `PERRY_FACTS_HELD_LENGTHS=0` turns the fact off.
-pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_HELD_LENGTHS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+pub use perry_hir::fact_flags::held_lengths as enabled;
 
 /// What the rules know of one candidate token.
 #[derive(Default)]
@@ -210,16 +202,7 @@ pub(crate) fn collect(
     mut probe: Option<&mut Vec<String>>,
 ) {
     let m = &g.m;
-    if !m.held_lengths || m.aborted || m.unit_mode {
-        return;
-    }
-    // A marker stands for values that are not in the node that holds it
-    // (another unit's argument, a contract function's parameter): rule 1
-    // could not see such a holder. No program with one gets the fact.
-    if !m.param_marker.is_empty() || m.arg_bits.iter().any(|&w| w != 0) {
-        if let Some(p) = probe.as_deref_mut() {
-            p.push("# held_len off=markers".to_string());
-        }
+    if !m.held_lengths || m.aborted {
         return;
     }
     let bodies = plain_bodies(g);

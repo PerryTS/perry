@@ -30,7 +30,7 @@ fn copy_floor(g: &Gen<'_>, recv: NodeId, idx: NodeId) -> Option<u32> {
     }
     let mut floor = u32::MAX;
     for t in node.pts.to_sorted() {
-        if !matches!(m.toks[t as usize], TokKind::Obj(..)) || !m.is_arr(t) || m.is_marker(t) {
+        if !matches!(m.toks[t as usize], TokKind::Obj(..)) || !m.is_arr(t) {
             return None;
         }
         let &ln = m.arr_len.get(&t)?;

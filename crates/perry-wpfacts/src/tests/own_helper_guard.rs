@@ -96,8 +96,6 @@ fn helper_summary_body_site_proven() {
         &[("t.ts", &hir)],
         &FactsConfig::default(),
         None,
-        None,
-        None,
         crate::Hold::Midway,
         std::time::Instant::now(),
         0,
