@@ -146,11 +146,7 @@ pub(crate) fn jsvalue_string_content(value: f64) -> Option<String> {
     }
     unsafe {
         let bytes = std::slice::from_raw_parts(ptr, len as usize);
-        Some(
-            std::str::from_utf8(bytes)
-                .unwrap_or("[invalid utf8]")
-                .to_string(),
-        )
+        Some(crate::util_usv::printable_text(bytes).into_owned())
     }
 }
 /// Format a BigInt JSValue as its Node literal form (digits + `n`),

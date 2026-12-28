@@ -237,6 +237,9 @@ pub extern "C" fn js_proxy_construct(proxy_boxed: f64, args_array: f64, new_targ
             f64::from_bits(TAG_UNDEFINED),
             false,
         ));
+    if !super::proxy_is_constructor(proxy_boxed) {
+        return throw_type_error("target is not a constructor");
+    }
     if revoked {
         return revoked_return();
     }
