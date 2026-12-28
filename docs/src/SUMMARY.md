@@ -32,6 +32,7 @@
   - [Authoring a Native Binding](native-libraries/authoring-guide.md)
   - [`perry-ffi` ABI Reference](native-libraries/abi.md)
   - [Manifest Schema (spec v1)](native-libraries/manifest-v1.md)
+  - [WebAssembly Components (`perry/component`)](native-libraries/components.md)
   - [Upstream Provenance Pins](native-libraries/upstream-pins.md)
   - [Zero-config Bindings and Faithfulness](native-libraries/zero-config-and-faithfulness.md)
 
@@ -90,6 +91,8 @@
 - [Linux (GTK4)](platforms/linux.md)
 - [Web](platforms/web.md)
 - [WebAssembly](platforms/wasm.md)
+- [WASI](platforms/wasi.md)
+  - [Hosting a WASI 0.1 program](platforms/wasi-preview1-host.md)
 
 # Standard Library
 
@@ -98,6 +101,7 @@
 - [HTTP & Networking](stdlib/http.md)
 - [Databases](stdlib/database.md)
 - [Cryptography](stdlib/crypto.md)
+- [WebAssembly Modules (`node:wasi`)](stdlib/wasi.md)
 - [Containers](stdlib/container.md)
 - [Utilities](stdlib/utilities.md)
 - [Other Modules](stdlib/other.md)
@@ -225,6 +229,10 @@
   - [Runtime claim diagnostics](internals/runtime-claim-checks.md)
 - [Program facts](internals/program-facts.md)
   - [Whole-program representation](internals/representation.md)
+  - [Program facts dump](internals/program-facts-dump.md)
+- [Native regions](internals/native-regions.md)
+- [Native payloads](internals/native-payload.md)
+- [Component host](internals/component-host.md)
 - [Local binding type evidence](internals/local-binding-type-evidence.md)
 - [Codegen mechanisms and workload evidence](internals/codegen-mechanisms.md)
 - [Incremental GC step bounds](internals/gc-step-bounds.md)
@@ -240,4 +248,6 @@
 - [Building from Source](contributing/building.md)
 - [Environment Variables for Work on Perry](contributing/environment-variables.md)
 - [Linux agent build storage](contributing/build-storage.md)
+- [Translating the Docs](contributing/translating.md)
+- [Landing Pull Requests](contributing/merging.md)
 - [Releasing Perry](contributing/releasing.md)

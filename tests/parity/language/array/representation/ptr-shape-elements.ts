@@ -1,5 +1,5 @@
 // Representation-selection Phase 3b, #7034 §3: array-element shape facts
-// (RFC docs/representation-selection-rfc.md §5.5-§5.7,
+// (internals/representation.md §12-§14,
 // collectors/ptr_shape_elements.rs).
 //
 // Behavioural guard for the escape this opens: `rows.push(row)` no longer
@@ -19,7 +19,7 @@
 //  2. reader side, indexed: `const s = rows[i]` under `i < rows.length`,
 //  3. reader side, iterator: `for (const r of rows)`, which desugars to (2),
 //  4. GC movement between the element read and the field reads — the
-//     tagged-at-rest slot must be re-derived and rewritten (RFC §5.6),
+//     tagged-at-rest slot must be re-derived and rewritten (internals/representation.md §13),
 //  5. the numeric-field STAND-DOWN: a NaN / Infinity / -0 / string stored
 //     through one group member and read back through another,
 //  6. arrays that must NOT be proven: one that escapes to a callee, one
