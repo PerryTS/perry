@@ -7,6 +7,11 @@ use crate::{CompileOptions, compile_module};
 
 /// IR of `src`, in a program that writes no member of array iteration.
 fn ir(src: &str) -> String {
+    ir_after(src, |_| {})
+}
+
+/// [`ir`], with `transform` run on the module first.
+fn ir_after(src: &str, transform: fn(&mut perry_hir::Module)) -> String {
     let src = src.to_string();
     let module = std::thread::Builder::new()
         .stack_size(32 * 1024 * 1024)
@@ -14,7 +19,10 @@ fn ir(src: &str) -> String {
             let mut cache = perry_diagnostics::SourceCache::new();
             let parsed = perry_parser::parse_typescript_with_cache(&src, "cr.ts", &mut cache)
                 .expect("parses");
-            perry_hir::lower_module(&parsed.module, "cr", "cr.ts").expect("lowers")
+            let mut module =
+                perry_hir::lower_module(&parsed.module, "cr", "cr.ts").expect("lowers");
+            transform(&mut module);
+            module
         })
         .expect("spawn")
         .join()
@@ -205,9 +213,11 @@ fn a_plain_collection_is_entered_and_ended_inline() {
 #[test]
 fn an_exit_to_an_outer_label_releases_the_entry() {
     let stores = |head: &str, exit: &str| {
-        let f = ir(&format!(
+        let src = format!(
             "declare function g(x: any): any;\nexport function f(m: any): any {{ outer: for (let i = 0; i < 3; i++) {{ for (const {head} of m) {{ if (g(k)) {exit} g(v); }} }} return 0; }}\n"
-        ));
+        );
+        // The compiler puts the loop's `finally` before each exit from it.
+        let f = ir_after(&src, perry_transform::inline_finally_into_returns);
         f.lines()
             .filter(|l| l.trim_start().starts_with("store volatile"))
             .count()
@@ -234,7 +244,7 @@ fn a_view_of_a_plain_receiver_makes_no_call() {
     for (head, method) in [("k", "keys"), ("v", "values"), ("[k, v]", "entries")] {
         let f = view_loop(head, method);
         assert!(f.contains(&format!("@js_bm_{method}0(")), "{method}: {f}");
-        for name in ["collection.entry.plain", "view.source.plain_array"] {
+        for name in ["collection.entry.plain", "view.source.held_array"] {
             let found = blocks(&f, name);
             assert!(!found.is_empty(), "{method} {name}: {f}");
             for block in found {
@@ -245,6 +255,7 @@ fn a_view_of_a_plain_receiver_makes_no_call() {
         for name in [
             "collection.entry.plain",
             "view.source.plain_array",
+            "view.source.held_array",
             "view.source.done",
             "view.entry.held",
             "collection.step",
