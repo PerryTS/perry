@@ -87,24 +87,29 @@ empty list allows nothing. Your own code may do everything.
 }
 ```
 
-| Name | Allows |
+| Name | Allows these calls, and only these are refused without it |
 |---|---|
 | `fs:read` | `fs.readFileSync`, `fs.existsSync` |
-| `fs:write` | `fs.writeFileSync`, `appendFileSync`, `mkdirSync`, `unlinkSync`, `rmSync` |
+| `fs:write` | `fs.writeFileSync`, `appendFileSync`, `mkdirSync`, `unlinkSync` |
 | `proc:env`, `proc:argv` | `process.env`, `process.argv` |
 | `proc:exec` | `child_process` |
 | `net:fetch` | `fetch()` |
-| `net:connect`, `net:listen` | connections and servers of `node:net` |
-| `crypto` | `node:crypto` |
+| `net:listen` | `net.createServer` |
 | `*` | everything |
 
 The build stops with a list of each package, call and missing name. To start, set
 `"*": []`, build, and allow what the list shows and you agree with.
 
-Not seen, and so not refused: the functions of `fs` with a callback and `fs/promises`,
-`http`, `https`, `tls`, `WebSocket`, `globalThis.fetch`, a function kept in a variable, and
-functions taken out of a CommonJS `require`. Some calls of `net` and `crypto` are not seen
-either.
+Everything else passes without a message. That includes:
+
+- the rest of `fs`, such as `rmSync`, `readdirSync`, `statSync`, the functions with a callback
+  and `fs/promises`;
+- `net.connect`, `http`, `https`, `tls`, `WebSocket` and `globalThis.fetch`;
+- `node:crypto`;
+- a function kept in a variable, or taken out of a CommonJS `require`.
+
+The names `net:connect` and `crypto` exist, but the usual calls (`net.connect`,
+`crypto.randomBytes`, `crypto.createHash`) pass without them.
 
 ## Allowed hosts {#allowed-hosts}
 
