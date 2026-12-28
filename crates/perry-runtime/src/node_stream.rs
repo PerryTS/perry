@@ -1898,11 +1898,9 @@ pub extern "C" fn js_node_stream_method_emit(stream_handle: i64, event: f64, arg
     if let Some(result) = crate::fs_hook_slots::utf8_stream_emit_value(stream, event, arg) {
         return result;
     }
-    let mut args = crate::array::js_array_alloc(0);
-    if arg.to_bits() != TAG_UNDEFINED {
-        args = crate::array::js_array_push_f64(args, arg);
-    }
-    emit_stream_event_from_array(stream, event, args)
+    let args = [arg];
+    let given = usize::from(arg.to_bits() != TAG_UNDEFINED);
+    event_emitter::emit_stream_event(stream, event, &args[..given])
 }
 
 #[unsafe(no_mangle)]

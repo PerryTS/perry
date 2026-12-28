@@ -2111,6 +2111,10 @@ pub const CLASS_MEMBER_READS_CAPTURES: u8 = 32;
 /// `ClassDeclaration.flags`: the methods read the class's captured variables
 /// from hidden fields of the instance.
 pub const CLASS_DECL_INSTANCE_CAPTURES: u32 = 128;
+/// `ClassDeclaration.flags`: the class has a default derived constructor and
+/// no instance element (field, private method or accessor, captured variable),
+/// so constructing it runs only its superclass.
+pub const CLASS_DECL_ONLY_SUPER: u32 = 256;
 
 /// Explicit dynamic mints: all returns and finalizer carriers are LayoutWords.
 pub mod dynamic_layout_ffi {
