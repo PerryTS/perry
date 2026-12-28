@@ -640,6 +640,7 @@ fn generate<'a>(
     g.roots = cfg.roots.clone();
     g.dynimport_sabotage = cfg.sabotage.as_deref() == Some("dynimport");
     g.import_parent_written_sabotage = cfg.sabotage.as_deref() == Some("importparentwritten");
+    g.value_parent_two_sabotage = cfg.sabotage.as_deref() == Some("valueparenttwo");
     g.import_parent_star_sabotage = cfg.sabotage.as_deref() == Some("importparentstar");
     g.dead_arm_call_sabotage = cfg.sabotage.as_deref() == Some("deadarmcall");
     g.chain_call_sabotage = cfg.sabotage.as_deref() == Some("chaincall");

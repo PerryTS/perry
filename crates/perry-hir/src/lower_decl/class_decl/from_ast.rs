@@ -600,6 +600,16 @@ fn lower_class_from_ast_strict(
         }
     }
 
+    // The accessor names registered here also let `C.prototype.<accessor> = v`
+    // run the setter instead of patching a method (`expr_assign.rs`).
+    class_reservations::reserve_constructor_stores(
+        ctx,
+        class,
+        name,
+        extends_name.as_deref(),
+        &mut fields,
+    );
+
     // `this` in static field initializers — see the matching substitution in
     // `lower_class_decl` above.
     // A fresh evaluation's static `this` is its own class object (the
@@ -658,26 +668,6 @@ fn lower_class_from_ast_strict(
             );
         }
     }
-
-    // Mirror `lower_class_decl`: register the union of this class's accessor
-    // names (own get/set, including private and the parent chain) so the
-    // assignment recogniser in `expr_assign.rs` treats `C.prototype.<accessor>
-    // = v` as a setter INVOCATION instead of a prototype-method monkey-patch.
-    // `lower_class_decl` registers these for class declarations; without the
-    // parallel call here, a class EXPRESSION's instance setters (e.g.
-    // `var C = class { set ''(p){…} }; C.prototype[''] = v`) were silently
-    // dropped to `RegisterPrototypeMethod`. Test262 accessor-name-inst setters.
-    {
-        let mut accessor_names = runtime_instance_accessor_names(&class.body);
-        if let Some(ref parent_name) = extends_name {
-            if let Some(parent_accessors) = ctx.lookup_class_accessor_names(parent_name) {
-                accessor_names.extend_from(parent_accessors);
-            }
-        }
-        ctx.register_class_accessor_names(name.to_string(), accessor_names);
-    }
-
-    crate::lower_decl::class_field_assign::settle_reservations(ctx, class, &mut fields);
 
     // Issue #740: synthesize __perry_cap_* capture machinery for class
     // expressions that reference enclosing-fn locals (e.g. `const Inner =

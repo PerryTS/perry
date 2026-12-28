@@ -749,7 +749,9 @@ fn require_path(path: &std::path::Path, parent_filename: &str) -> f64 {
         link_parent(cache_handle.get_nanbox_f64(), record, parent_filename);
         return exports.get_nanbox_f64();
     }
+    let mut ran = false;
     let mut registered = registered_path_module_value(&filename).unwrap_or_else(|| {
+        ran = true;
         PENDING_REQUIRE_PARENT.with(|pending| {
             *pending.borrow_mut() = Some(parent_filename.to_string());
         });
@@ -762,17 +764,16 @@ fn require_path(path: &std::path::Path, parent_filename: &str) -> f64 {
         run_custom_extension(path, record, &filename);
         return exports;
     }
-    if cjs_record_field(registered, "loaded").is_some_and(|loaded| {
+    // Not when this call ran the body: that run removed its own entry.
+    let loaded = cjs_record_field(registered, "loaded").is_some_and(|loaded| {
         JSValue::from_bits(loaded.to_bits()).is_bool()
             && JSValue::from_bits(loaded.to_bits()).as_bool()
-    }) {
+    });
+    if loaded && !ran {
         if let Some(factory) = path_module_factory(&filename) {
-            let factory_handle = scope.root_nanbox_f64(factory);
-            crate::closure::js_closure_call0(
-                crate::value::js_nanbox_get_pointer(factory_handle.get_nanbox_f64())
-                    as *const ClosureHeader,
-                crate::closure::plain_call_receiver(),
-            );
+            if let Err(error) = failed_evaluation::rerun(&module_lookup_key(&filename), factory) {
+                crate::exception::rethrow_caught(error)
+            }
             if let Some((record, cached)) = cached_record(cache_handle.get_nanbox_f64(), &filename)
             {
                 link_parent(cache_handle.get_nanbox_f64(), record, parent_filename);
@@ -1266,10 +1267,7 @@ pub unsafe extern "C" fn js_run_module_init_catching(init_addr: i64) {
         Ok(_) => {
             MODULE_PATH_REGISTRY.with(|r| r.finish_module_boundary(boundary, None));
         }
-        Err(error) => {
-            MODULE_PATH_REGISTRY.with(|r| r.finish_module_boundary(boundary, Some(error)));
-            crate::exception::rethrow_caught(error)
-        }
+        Err(error) => crate::exception::rethrow_caught(failed_evaluation::finish(boundary, error)),
     }
 }
 
@@ -1325,7 +1323,8 @@ pub unsafe extern "C" fn js_run_module_init_guarded(init_addr: i64, guard_addr: 
             // reaches the same record and rethrows its rooted failure.
             *(guard_addr as *mut u8) = 0;
             match error {
-                PathModuleRequireError::Initializer(error) => {
+                PathModuleRequireError::Initializer(error)
+                | PathModuleRequireError::FailedBefore(error) => {
                     crate::exception::rethrow_caught(error);
                 }
                 PathModuleRequireError::OwnershipConflict => {
@@ -1388,7 +1387,10 @@ fn run_path_initializer(addr: usize) -> Result<(), crate::exception::Caught> {
 }
 
 fn require_path_key(key: &str) -> Result<Option<u64>, PathModuleRequireError> {
-    MODULE_PATH_REGISTRY.with(|r| r.require_with(key, &run_path_initializer))
+    match MODULE_PATH_REGISTRY.with(|r| r.require_with(key, &run_path_initializer)) {
+        Err(PathModuleRequireError::FailedBefore(error)) => failed_evaluation::retry(key, error),
+        outcome => outcome,
+    }
 }
 
 /// Codegen FFI: resolve a runtime `require(absolutePath.js)` to an AOT module.
@@ -1401,7 +1403,10 @@ pub extern "C" fn js_require_path_module(path_value: f64) -> f64 {
     let key = module_lookup_key(&path);
     match require_path_key(&key) {
         Ok(Some(bits)) => return path_module_exports(bits),
-        Err(PathModuleRequireError::Initializer(error)) => crate::exception::rethrow_caught(error),
+        Err(
+            PathModuleRequireError::Initializer(error)
+            | PathModuleRequireError::FailedBefore(error),
+        ) => crate::exception::rethrow_caught(error),
         Err(PathModuleRequireError::OwnershipConflict) => {
             crate::fs::validate::throw_error_with_code(
                 "Perry rejected a cross-owner path-module initialization cycle",
@@ -1414,9 +1419,10 @@ pub extern "C" fn js_require_path_module(path_value: f64) -> f64 {
         let candidate = module_lookup_key(&candidate);
         match require_path_key(&candidate) {
             Ok(Some(bits)) => return path_module_exports(bits),
-            Err(PathModuleRequireError::Initializer(error)) => {
-                crate::exception::rethrow_caught(error)
-            }
+            Err(
+                PathModuleRequireError::Initializer(error)
+                | PathModuleRequireError::FailedBefore(error),
+            ) => crate::exception::rethrow_caught(error),
             Err(PathModuleRequireError::OwnershipConflict) => {
                 crate::fs::validate::throw_error_with_code(
                     "Perry rejected a cross-owner path-module initialization cycle",
@@ -1849,6 +1855,7 @@ mod builtin_allowlist_parity_tests {
 #[path = "module_require/init_guard_tests.rs"]
 mod init_guard_tests;
 
+mod failed_evaluation;
 pub(crate) mod file_url_text;
 
 /// The SNAP census check run: evaluate the module whose initializer is

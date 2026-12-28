@@ -10,11 +10,7 @@ fn constructed(mods: &[(&str, &str)]) -> Vec<Vec<String>> {
             let path = format!("{name}.ts");
             let parsed = perry_parser::parse_typescript(src, &path).expect("parses");
             let mut hir = perry_hir::lower_module(&parsed, name, &path).expect("lowers");
-            for imp in &mut hir.imports {
-                if let Some(n) = imp.source.strip_prefix("./") {
-                    imp.resolved_path = Some(format!("{n}.ts"));
-                }
-            }
+            super::resolve_siblings(&mut hir);
             (path, hir)
         })
         .collect();

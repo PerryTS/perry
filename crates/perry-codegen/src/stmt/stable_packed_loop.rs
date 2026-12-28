@@ -1415,7 +1415,7 @@ pub(crate) fn has_numeric_index_fact(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
         return true;
     }
     ctx.stable_packed_loop_facts.iter().rev().any(|fact| {
-        fact.numeric_elements
+        fact.numeric_on_every_path
             && fact.array_local_id == *array_id
             && fact.counter_local_id == *counter_id
     })
@@ -1690,7 +1690,7 @@ pub(super) fn lower(
     // fast clone so `s += arr[counter]` lowers to a native `fadd`. Admission
     // requires `numeric_elements` — without the element proof the accumulator
     // walk's `array[counter]` leaf has nothing to stand on.
-    let numeric_accumulators = if candidate.numeric_elements {
+    let mut numeric_accumulators = if candidate.numeric_elements {
         // The stable-packed tier is left as it was; widening it needs its own
         // proof that an offset read lowers inline here.
         collect_numeric_accumulators(
@@ -1706,6 +1706,18 @@ pub(super) fn lower(
     } else {
         Vec::new()
     };
+    // A body of numeric writes to accumulators runs no user code, so nothing
+    // can put another value in the array between two reads. After any other
+    // body the fallback of a read may yield a string, a BigInt or an object.
+    let numeric_on_every_path = candidate.numeric_elements
+        && (!revalidate_before_indexed_read
+            || body.iter().all(|stmt| {
+                matches!(stmt, Stmt::Expr(Expr::LocalSet(id, _) | Expr::Update { id, .. })
+                    if numeric_accumulators.contains(id))
+            }));
+    if !numeric_on_every_path {
+        numeric_accumulators.clear();
+    }
     if !numeric_accumulators.is_empty() {
         let mut all_numbers: Option<String> = None;
         for id in &numeric_accumulators {
@@ -1780,6 +1792,7 @@ pub(super) fn lower(
         repeated_read_cache,
         live_receiver_handle: Some(fast_raw),
         numeric_elements: candidate.numeric_elements,
+        numeric_on_every_path,
         u32_index_elements,
         u32_component_bound: installed_typed_array_views
             .as_ref()

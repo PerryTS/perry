@@ -849,7 +849,7 @@ fn number_key(ctx: &mut FnCtx<'_>, index: &Expr, value: String) -> Lane {
 /// `i64::MIN` and the saturating conversion `i64::MIN` / `i64::MAX`; every
 /// such result, like every negative integer, is unsigned-above every array
 /// length (at most 2^32 - 1), so the bounds test misses.
-fn emit_integral_index(ctx: &mut FnCtx<'_>, key: &str) -> String {
+pub(super) fn emit_integral_index(ctx: &mut FnCtx<'_>, key: &str) -> String {
     let x86 = ctx.target_triple.starts_with("x86_64");
     let blk = ctx.block();
     if x86 {

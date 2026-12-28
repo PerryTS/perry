@@ -1439,7 +1439,7 @@ fn path_body_pure(body: &[Stmt], key: u32) -> bool {
 
 /// The local `e` assigns: `=`, `++`, or the binding a
 /// sloppy `with` assignment falls back to when the object lacks the name.
-fn local_written_by(e: &Expr) -> Option<u32> {
+pub(super) fn local_written_by(e: &Expr) -> Option<u32> {
     match e {
         Expr::LocalSet(id, _) | Expr::Update { id, .. } => Some(*id),
         Expr::WithSet {
