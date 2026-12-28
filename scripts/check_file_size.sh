@@ -22,12 +22,12 @@ ALLOWLIST=$(cat <<'EOF'
 # Representation-aware HIR fact collection; further decomposition is tracked in #1435.
 crates/perry-codegen/src/collectors/hir_facts.rs	2673
 # Representation-aware expression dispatch; further decomposition is tracked in #1435.
-crates/perry-codegen/src/expr/mod.rs	3265
+crates/perry-codegen/src/expr/mod.rs	3269
 # Representation-aware map core; further decomposition is tracked in #1435.
 crates/perry-runtime/src/map.rs	2984
 # Representation-aware set core; further decomposition is tracked in #1435.
 # Representation feedback core; further decomposition is tracked in #1435.
-crates/perry-runtime/src/typed_feedback.rs	2432
+crates/perry-runtime/src/typed_feedback.rs	2433
 # Snapshot census runner (instr-only, #13935); split after #14259 lands (snap census owner).
 crates/perry-runtime/src/snap_census/runner.rs	4943
 # Native ABI proof cases; test organization is a separate follow-up.

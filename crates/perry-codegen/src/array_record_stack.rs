@@ -7,13 +7,13 @@ use perry_hir::{CompareOp, Expr, Stmt};
 
 #[derive(Clone)]
 pub(crate) struct Record {
-    base: String,
-    fields: Vec<String>,
+    pub(crate) base: String,
+    pub(crate) fields: Vec<String>,
     source: u32,
     payload: u32,
     next: u32,
-    value: u32,
-    mode: u32,
+    pub(crate) value: u32,
+    pub(crate) mode: u32,
     fused: bool,
     /// The source holds only sync generator objects on their birth layout
     /// whose protocol is the intrinsic one (`ElisionFacts::generator_sources`):
@@ -21,6 +21,10 @@ pub(crate) struct Record {
     /// then has a seventh rooted word, the generator's home while its body
     /// runs (the payload word is clear then, as the dispatcher clears it).
     generator: bool,
+    /// `Some`: a fused loop, which steps a `Map` or a `Set` itself.
+    pub(crate) collection: Option<crate::collection_record::Slots>,
+    /// 0 = default, 1 = entries(), 2 = keys(), 3 = values().
+    pub(crate) view: u8,
 }
 fn runtime<'a>(e: &'a Expr, method: &str) -> Option<&'a [Expr]> {
     match e {
@@ -129,12 +133,12 @@ pub(crate) fn prepare(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
         // does not declare (a region parameter: the splitter cut between the
         // declaration and its loop) keeps its own binding, and the loop takes
         // the generic entry; adopting it would read the unpublished word.
-        if !stmts[..i]
-            .iter()
-            .any(|s| matches!(s, Stmt::Let { id, .. } if id == source))
-        {
+        let Some(source_init) = stmts[..i].iter().find_map(|s| match s {
+            Stmt::Let { id, init, .. } if id == source => Some(init.as_ref()),
+            _ => None,
+        }) else {
             continue;
-        }
+        };
         let Some((payload, next, value, _state, fused)) = bound(&stmts[i + 1..], *id) else {
             continue;
         };
@@ -144,6 +148,18 @@ pub(crate) fn prepare(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
         let (base, fields) = ctx
             .func
             .alloca_entry_root_record(if generator { 7 } else { 6 });
+        let is_array = crate::expr::index_get::proven_array::receiver_is_proven_array(
+            ctx,
+            &Expr::LocalGet(*source),
+        );
+        let collection = (fused && !generator && !is_array)
+            .then(|| crate::collection_record::Slots::new(ctx))
+            .flatten();
+        let view = if collection.is_some() {
+            source_init.and_then(collection_view_kind).unwrap_or(0)
+        } else {
+            0
+        };
         let r = Record {
             base,
             fields,
@@ -154,6 +170,8 @@ pub(crate) fn prepare(ctx: &mut FnCtx<'_>, stmts: &[Stmt]) {
             mode: *id,
             fused,
             generator,
+            collection,
+            view,
         };
         for local in [*source, *id, payload, next, value] {
             ctx.array_stack_records.insert(local, r.clone());
@@ -191,6 +209,11 @@ pub(crate) fn bind_field(
         }
     } else if id == r.source {
         if let Some(init) = init {
+            let init = if r.view != 0 {
+                collection_view_receiver(init).unwrap_or(init)
+            } else {
+                init
+            };
             let value = lower_expr(ctx, init)?;
             ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);
         }
@@ -245,7 +268,7 @@ pub(crate) fn write_local(ctx: &mut FnCtx<'_>, id: u32, value: &str, expr: &Expr
     }
     true
 }
-fn dispatch(ctx: &mut FnCtx<'_>, r: &Record, op: &str) -> String {
+pub(crate) fn dispatch(ctx: &mut FnCtx<'_>, r: &Record, op: &str) -> String {
     ctx.block().call(
         DOUBLE,
         "js_array_record_stack_dispatch",
@@ -501,16 +524,22 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
             let value = lower_expr(ctx, input)?;
             ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);
             let counted = matches!(args.get(1), Some(Expr::Bool(true)));
+            let flags = (u32::from(counted) | (u32::from(r.view) << 1)).to_string();
             let writable = crate::expr::array_iteration_facts(&ctx.wpfacts).to_string();
-            let verdict = ctx.block().call(
-                I32,
-                "js_array_record_stack_enter",
-                &[
-                    (PTR, &r.base),
-                    (I32, &writable),
-                    (I32, if counted { "1" } else { "0" }),
-                ],
-            );
+            let enter = |ctx: &mut FnCtx<'_>| {
+                ctx.block().call(
+                    I32,
+                    "js_array_record_stack_enter",
+                    &[(PTR, &r.base), (I32, &writable), (I32, &flags)],
+                )
+            };
+            let (verdict, kind) = match &r.collection {
+                Some(slots) => crate::collection_record::lower_entry(ctx, &r, slots, &value, enter),
+                None => {
+                    let verdict = enter(ctx);
+                    (verdict.clone(), verdict)
+                }
+            };
             let needs = if counted {
                 let admission = ctx
                     .record_packed_admissions
@@ -523,7 +552,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
                 ctx.record_packed_admissions.insert(*source, admission);
                 ctx.block().and(I32, &verdict, "1")
             } else {
-                verdict
+                kind
             };
             return Ok(Some(crate::expr::i32_bool_to_nanbox(ctx.block(), &needs)));
         }
@@ -627,9 +656,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, method: &str, args: &[Expr]) -> Result<
                 } else {
                     crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
                 };
-                let flag = lower_expr(ctx, &Expr::LocalGet(r.mode))?;
-                let bits = ctx.block().bitcast_double_to_i64(&flag);
-                let protocol = ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64);
+                let protocol = match &r.collection {
+                    Some(slots) => slots.walks_an_iterator(ctx),
+                    None => {
+                        let flag = lower_expr(ctx, &Expr::LocalGet(r.mode))?;
+                        let bits = ctx.block().bitcast_double_to_i64(&flag);
+                        ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64)
+                    }
+                };
                 let close_idx = ctx.new_block("arec.close");
                 let join_idx = ctx.new_block("arec.closed");
                 let (close_label, join_label) =
@@ -743,21 +777,51 @@ pub(crate) fn next_test(ctx: &mut FnCtx<'_>, args: &[Expr]) -> Result<Option<Str
         crate::expr::bind_lowered_value_to_local(ctx, r.value, &value, &Expr::LocalGet(r.value))?;
         return Ok(Some(ready));
     }
+    let Expr::LocalGet(counter) = args[2] else {
+        return Ok(None);
+    };
     let array = lower_expr(ctx, &Expr::LocalGet(r.payload))?;
     let index = lower_expr(ctx, &args[2])?;
     let protocol = crate::lower_conditional::lower_test(ctx, &args[0])?;
-    let (value, ready) = crate::expr::lower_record_next(
-        ctx,
-        &array,
-        &index,
-        &protocol,
-        &r.base,
-        &r.fields[2],
-        &r.fields[5],
-    )?;
+    let (value, ready) =
+        crate::expr::lower_record_next(ctx, &array, (counter, &index), &protocol, &r)?;
     crate::expr::invalidate_local_write_facts(ctx, r.value);
     crate::expr::bind_lowered_value_to_local(ctx, r.value, &value, &Expr::LocalGet(r.value))?;
     Ok(Some(ready))
+}
+
+fn collection_view_kind(expr: &Expr) -> Option<u8> {
+    if matches!(expr, Expr::ArrayEntries(_)) {
+        return Some(1);
+    }
+    let Expr::Call { callee, args, .. } = expr else {
+        return None;
+    };
+    if !args.is_empty() {
+        return None;
+    }
+    let Expr::PropertyGet { property, .. } = callee.as_ref() else {
+        return None;
+    };
+    match property.as_str() {
+        "entries" => Some(1),
+        "keys" => Some(2),
+        "values" => Some(3),
+        _ => None,
+    }
+}
+
+fn collection_view_receiver(expr: &Expr) -> Option<&Expr> {
+    if let Expr::ArrayEntries(inner) = expr {
+        return Some(inner);
+    }
+    let Expr::Call { callee, .. } = expr else {
+        return None;
+    };
+    let Expr::PropertyGet { object, .. } = callee.as_ref() else {
+        return None;
+    };
+    Some(object)
 }
 
 // Step bound the output for both representations; do not repeat the old
@@ -768,18 +832,23 @@ pub(crate) fn has_fused_value(ctx: &FnCtx<'_>, id: u32) -> bool {
         .is_some_and(|r| r.fused && r.value == id)
 }
 
-pub(crate) fn fused_condition(ctx: &FnCtx<'_>, condition: Option<&Expr>) -> bool {
-    let Some(Expr::Compare {
+pub(crate) fn fused_record(ctx: &FnCtx<'_>, condition: Option<&Expr>) -> Option<Record> {
+    let Expr::Compare {
         op: CompareOp::Lt,
         right,
         ..
-    }) = condition
+    } = condition?
     else {
-        return false;
+        return None;
     };
     runtime(right, "arrayRecordForBound")
         .and_then(|args| args.first())
         .and_then(mode)
         .and_then(|id| ctx.array_stack_records.get(&id))
-        .is_some_and(|r| r.fused)
+        .filter(|r| r.fused)
+        .cloned()
+}
+
+pub(crate) fn fused_condition(ctx: &FnCtx<'_>, condition: Option<&Expr>) -> bool {
+    fused_record(ctx, condition).is_some()
 }

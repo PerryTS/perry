@@ -1230,6 +1230,8 @@ pub(crate) struct FnCtx<'a> {
     /// Entry-proved source, scoped to the existing length-property lowering.
     pub array_record_length_local: Option<u32>,
     pub array_stack_records: std::collections::HashMap<u32, crate::array_record_stack::Record>,
+    /// The for-of loop being lowered, if it may walk a `Map` or a `Set`.
+    pub(crate) collection_loop: Option<crate::collection_record::CollectionLoop>,
     pub pending_declares: Vec<(String, crate::types::LlvmType, Vec<crate::types::LlvmType>)>,
 
     /// LocalIds that are provably integer-valued — i.e., initialized from

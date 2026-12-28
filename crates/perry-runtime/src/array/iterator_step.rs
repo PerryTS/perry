@@ -285,6 +285,8 @@ pub unsafe extern "C-unwind" fn js_array_record_enter_counted(
 crate::cteval!(pure);
 /// Admission and protocol acquisition share the receiver/owner facts. The
 /// caller publishes all six words before entry; only a refused proof reenters.
+/// `counted` bit 0 requests packed-f64 admission; bits 1..3 encode the view
+/// (0 = default, 1 = entries, 2 = keys, 3 = values).
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_stack_enter(
     record: *mut super::iterator_stack_record::ArrayStackRecord,
@@ -292,17 +294,83 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_enter(
     counted: u32,
 ) -> i32 {
     let value = std::ptr::read_volatile(std::ptr::addr_of!((*record).payload));
+    let view = (counted >> 1) & 3;
+    if view != 0 {
+        if let Some(collection) = crate::object::map_set_subclass::plain_collection_for_view(value)
+        {
+            super::iterator_stack_record::enter_collection(record, collection);
+            return 1;
+        }
+        if view == 1
+            && (iterator_writable & super::ITERATION_NEXT_REACHABLE == 0
+                || crate::object::iterator_prototypes::array_iterator_next_is_canonical())
+            && JSValue::from_bits(value.to_bits()).is_pointer()
+        {
+            let raw = js_nanbox_get_pointer(value) as usize;
+            if let Some(header) = crate::value::addr_class::try_read_gc_header(raw) {
+                if matches!(header.obj_type, crate::gc_array_type_pat!()) {
+                    let array =
+                        crate::array::clean_arr_ptr(raw as *const crate::array::ArrayHeader);
+                    if !array.is_null() && crate::array::array_has_plain_shape_resolved(array) {
+                        // GC_STORE_AUDIT(STACK): publish the live array head into the record.
+                        std::ptr::write_volatile(
+                            std::ptr::addr_of_mut!((*record).payload),
+                            crate::value::js_nanbox_pointer(array as i64),
+                        );
+                        return 0;
+                    }
+                }
+            }
+        }
+        // Clear the record before calling the view method, which may reenter or throw.
+        super::iterator_stack_record::clear_record(record);
+        let name: &[u8] = match view {
+            1 => b"entries",
+            2 => b"keys",
+            _ => b"values",
+        };
+        let source = crate::object::js_native_call_method(
+            value,
+            name.as_ptr().cast(),
+            name.len(),
+            std::ptr::null(),
+            0,
+        );
+        return array_record_refused_protocol(source, record, None);
+    }
     array_record_enter(
         value,
         std::ptr::addr_of_mut!((*record).payload),
         iterator_writable,
-        counted != 0,
+        (counted & 1) != 0,
         record,
     )
 }
 
 #[cold]
 unsafe fn array_record_refused(
+    value: f64,
+    record: *mut super::iterator_stack_record::ArrayStackRecord,
+    method: Option<super::iterator_method::IteratorMethod>,
+) -> i32 {
+    if record.is_null() {
+        return 1;
+    }
+    if method.is_none() {
+        if let Some(collection) =
+            crate::object::map_set_subclass::default_iteration_collection(value).or_else(|| {
+                crate::object::map_set_subclass::subclass_backing_for_default_iteration(value)
+            })
+        {
+            super::iterator_stack_record::enter_collection(record, collection);
+            return 1;
+        }
+    }
+    array_record_refused_protocol(value, record, method)
+}
+
+#[cold]
+unsafe fn array_record_refused_protocol(
     value: f64,
     record: *mut super::iterator_stack_record::ArrayStackRecord,
     method: Option<super::iterator_method::IteratorMethod>,
@@ -320,6 +388,14 @@ unsafe fn array_record_refused(
     let scope = crate::gc::RuntimeHandleScope::new();
     let iter = scope.root_nanbox_f64(iter);
     let next = iterator_next_method_rooted(&iter);
+    // Keep non-callable `next` distinct from the numeric cursor stored by
+    // `enter_collection`; `js_iterator_step` throws the same TypeError for any
+    // non-callable value.
+    let next = if crate::proxy::is_callable_function(next) {
+        next
+    } else {
+        f64::from_bits(TAG_UNDEFINED)
+    };
     // GC_STORE_AUDIT(STACK): publish the sole captured IteratorRecord after reentry.
     std::ptr::write_volatile(
         std::ptr::addr_of_mut!((*record).payload),

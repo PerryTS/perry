@@ -17,7 +17,6 @@
 //! next to the array iterator one; `flat_clone.rs` detects the class id so
 //! `[...m.entries()]` / `Array.from(s.values())` drive `.next()`.
 
-use crate::array::ArrayHeader;
 use crate::map::MapHeader;
 use crate::object::{ObjectHeader, js_object_alloc, js_object_get_field, js_object_set_field};
 use crate::set::SetHeader;
@@ -196,18 +195,54 @@ static KEEP_SET_ENTRIES_ITER: extern "C" fn(*const SetHeader) -> i64 = js_set_en
 // `iter_result::emit_iter_result_cached` and imports no constructor of its own.
 
 /// `[key, value]` pair array for Map entries / Set entries (`[v, v]`).
-unsafe fn make_pair_array(a: f64, b: f64) -> f64 {
+pub(crate) unsafe fn make_pair_array(a: f64, b: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let a = scope.root_nanbox_f64(a);
     let b = scope.root_nanbox_f64(b);
-    let pair = scope.root_raw_mut_ptr(crate::array::js_array_alloc(2));
-    pair.with_mut_ptr::<ArrayHeader, _>(|pair| {
-        crate::array::store_array_slot(pair, 0, a.get_nanbox_u64());
-        crate::array::store_array_slot(pair, 1, b.get_nanbox_u64());
-        (*pair).length = 2;
-        crate::array::rebuild_array_layout_exact(pair);
-    });
-    pair.with_mut_ptr::<ArrayHeader, _>(|pair| js_nanbox_pointer(pair as i64))
+    let arr = crate::array::js_array_alloc_literal(2);
+    let values = [a.get_nanbox_f64(), b.get_nanbox_f64()];
+    crate::array::fill_newborn_array(arr, values.as_ptr(), 2);
+    js_nanbox_pointer(arr as i64)
+}
+
+/// The next live entry of a `Map` or a `Set` from a raw cursor and compaction
+/// epoch. `cursor` is the next raw index to inspect; `epoch` is the collection's
+/// compaction epoch after the step.
+pub(crate) struct CollectionEntry {
+    pub cursor: u32,
+    pub epoch: u32,
+    pub key: f64,
+    pub value: f64,
+}
+
+/// Find the next live entry of `collection` at or after `cursor` (rebased from
+/// `epoch`), without allocating.
+pub(crate) unsafe fn next_collection_entry(
+    collection: crate::object::map_set_subclass::CollectionBacking,
+    cursor: u32,
+    epoch: u32,
+) -> Option<CollectionEntry> {
+    match collection {
+        crate::object::map_set_subclass::CollectionBacking::Map(map) => {
+            let at = crate::map::map_cursor_next_raw(map, cursor, epoch)?;
+            Some(CollectionEntry {
+                cursor: at + 1,
+                epoch: crate::map::map_compaction_epoch(map),
+                key: crate::map::map_entry_key_raw(map, at),
+                value: crate::map::map_entry_value_raw(map, at),
+            })
+        }
+        crate::object::map_set_subclass::CollectionBacking::Set(set) => {
+            let at = crate::set::set_cursor_next_raw(set, cursor, epoch)?;
+            let value = crate::set::set_value_raw(set, at);
+            Some(CollectionEntry {
+                cursor: at + 1,
+                epoch: crate::set::set_compaction_epoch(set),
+                key: value,
+                value,
+            })
+        }
+    }
 }
 
 /// Dispatch `.next()` / `[Symbol.iterator]()` on a Map iterator object.
@@ -221,11 +256,6 @@ pub unsafe fn dispatch_map_iterator_method(iter_obj: *mut ObjectHeader, method_n
 }
 
 /// Builtin advance only — the canonical prototype thunk's entry (#9019).
-/// `%MapIteratorPrototype%.next.call(it)` (including a `.bind(it)` taken
-/// before a patch was installed) must run the builtin algorithm even when
-/// the instance carries an own patched `next`: honoring the override there
-/// would make a patch that delegates to the bound original re-enter itself
-/// forever, and it is also not what the spec function does.
 pub(crate) unsafe fn dispatch_map_iterator_method_builtin(
     iter_obj: *mut ObjectHeader,
     method_name: &str,
@@ -244,67 +274,7 @@ pub(crate) unsafe fn dispatch_map_iterator_method_emit(
     target: crate::iter_result::IterResultTarget,
     honor_override: bool,
 ) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let iter_h = scope.root_nanbox_f64(js_nanbox_pointer(iter_obj as i64));
-    let iter_obj = || js_nanbox_get_pointer(iter_h.get_nanbox_f64()) as *mut ObjectHeader;
-    match method_name {
-        "next" => {
-            if honor_override {
-                if let Some(result) =
-                    crate::object::call_overridden_iterator_next(iter_obj(), MAP_ITERATOR_CLASS_ID)
-                {
-                    return result;
-                }
-            }
-            let backing = f64::from_bits(js_object_get_field(iter_obj(), 0).bits());
-            let map_h = scope.root_nanbox_f64(backing);
-            let map = || js_nanbox_get_pointer(map_h.get_nanbox_f64()) as *const MapHeader;
-            let kind = f64::from_bits(js_object_get_field(iter_obj(), 2).bits()) as i32;
-            if map().is_null() {
-                return emit_iter_result(target, JSValue::undefined(), true);
-            }
-            let cursor = f64::from_bits(js_object_get_field(iter_obj(), 1).bits()) as u32;
-            // Field 3: the backing Map's compaction epoch this iterator last
-            // synchronised with. `map_cursor_next_raw` rebases the cursor
-            // through every squeeze since (exactly — by removed-slot count,
-            // not by re-finding a key that may itself be gone), then steps
-            // over tombstones.
-            let epoch = f64::from_bits(js_object_get_field(iter_obj(), 3).bits());
-            let epoch = if epoch > 0.0 { epoch as u32 } else { 0 };
-            let used = crate::map::map_used_entries(map());
-            let next = crate::map::map_cursor_next_raw(map(), cursor, epoch);
-            js_object_set_field(
-                iter_obj(),
-                3,
-                JSValue::number(crate::map::map_compaction_epoch(map()) as f64),
-            );
-            let Some(idx) = next else {
-                js_object_set_field(iter_obj(), 1, JSValue::number(used as f64));
-                // Once a collection iterator is exhausted it stays exhausted,
-                // even if entries are appended later.
-                js_object_set_field(iter_obj(), 0, JSValue::undefined());
-                return emit_iter_result(target, JSValue::undefined(), true);
-            };
-
-            let entry_key = crate::map::map_entry_key_raw(map(), idx);
-            // Record the cursor BEFORE any allocation below.
-            js_object_set_field(iter_obj(), 1, JSValue::number((idx + 1) as f64));
-
-            let value = match kind {
-                KIND_KEYS => JSValue::from_bits(entry_key.to_bits()),
-                KIND_VALUES => {
-                    JSValue::from_bits(crate::map::map_entry_value_raw(map(), idx).to_bits())
-                }
-                _ => {
-                    let val = crate::map::map_entry_value_raw(map(), idx);
-                    JSValue::from_bits(make_pair_array(entry_key, val).to_bits())
-                }
-            };
-            emit_iter_result(target, value, false)
-        }
-        "Symbol.iterator" | "@@iterator" => js_nanbox_pointer(iter_obj() as i64),
-        _ => f64::from_bits(TAG_UNDEFINED),
-    }
+    dispatch_collection_iterator_method_emit(iter_obj, method_name, target, honor_override)
 }
 
 /// Dispatch `.next()` / `[Symbol.iterator]()` on a Set iterator object.
@@ -336,68 +306,45 @@ pub(crate) unsafe fn dispatch_set_iterator_method_emit(
     target: crate::iter_result::IterResultTarget,
     honor_override: bool,
 ) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let iter_h = scope.root_nanbox_f64(js_nanbox_pointer(iter_obj as i64));
-    let iter_obj = || js_nanbox_get_pointer(iter_h.get_nanbox_f64()) as *mut ObjectHeader;
+    dispatch_collection_iterator_method_emit(iter_obj, method_name, target, honor_override)
+}
+
+unsafe fn dispatch_collection_iterator_method_emit(
+    iter: *mut ObjectHeader,
+    method_name: &str,
+    target: crate::iter_result::IterResultTarget,
+    honor_override: bool,
+) -> f64 {
     match method_name {
         "next" => {
             if honor_override {
+                let scope = crate::gc::RuntimeHandleScope::new();
+                let iter_h = scope.root_nanbox_f64(js_nanbox_pointer(iter as i64));
                 if let Some(result) =
-                    crate::object::call_overridden_iterator_next(iter_obj(), SET_ITERATOR_CLASS_ID)
+                    crate::object::call_overridden_iterator_next(iter, (*iter).class_id)
                 {
                     return result;
                 }
+                let iter = js_nanbox_get_pointer(iter_h.get_nanbox_f64()) as *mut ObjectHeader;
+                let value = advance_collection_iterator(iter);
+                return crate::iter_result::emit_iter_result(
+                    target,
+                    crate::iter_result::IterResultOrder::ValueDone,
+                    value.unwrap_or(JSValue::undefined()),
+                    value.is_none(),
+                );
             }
-            let backing = f64::from_bits(js_object_get_field(iter_obj(), 0).bits());
-            let set_h = scope.root_nanbox_f64(backing);
-            let set = || js_nanbox_get_pointer(set_h.get_nanbox_f64()) as *const SetHeader;
-            let kind = f64::from_bits(js_object_get_field(iter_obj(), 2).bits()) as i32;
-            if set().is_null() {
-                return emit_iter_result(target, JSValue::undefined(), true);
-            }
-            let cursor = f64::from_bits(js_object_get_field(iter_obj(), 1).bits()) as u32;
-            // Field 3: the backing Set's compaction epoch (see the Map arm).
-            let epoch = f64::from_bits(js_object_get_field(iter_obj(), 3).bits());
-            let epoch = if epoch > 0.0 { epoch as u32 } else { 0 };
-            let used = crate::set::set_used_entries(set());
-            let next = crate::set::set_cursor_next_raw(set(), cursor, epoch);
-            js_object_set_field(
-                iter_obj(),
-                3,
-                JSValue::number(crate::set::set_compaction_epoch(set()) as f64),
-            );
-            let Some(idx) = next else {
-                js_object_set_field(iter_obj(), 1, JSValue::number(used as f64));
-                js_object_set_field(iter_obj(), 0, JSValue::undefined());
-                return emit_iter_result(target, JSValue::undefined(), true);
-            };
-
-            let elem = crate::set::set_value_raw(set(), idx);
-            js_object_set_field(iter_obj(), 1, JSValue::number((idx + 1) as f64));
-
-            let value = match kind {
-                // For Sets, keys === values; entries yields [v, v] pairs.
-                KIND_ENTRIES => JSValue::from_bits(make_pair_array(elem, elem).to_bits()),
-                _ => JSValue::from_bits(elem.to_bits()),
-            };
-            emit_iter_result(target, value, false)
+            let value = advance_collection_iterator(iter);
+            crate::iter_result::emit_iter_result(
+                target,
+                crate::iter_result::IterResultOrder::ValueDone,
+                value.unwrap_or(JSValue::undefined()),
+                value.is_none(),
+            )
         }
-        "Symbol.iterator" | "@@iterator" => js_nanbox_pointer(iter_obj() as i64),
+        "Symbol.iterator" | "@@iterator" => js_nanbox_pointer(iter as i64),
         _ => f64::from_bits(TAG_UNDEFINED),
     }
-}
-
-unsafe fn emit_iter_result(
-    target: crate::iter_result::IterResultTarget,
-    value: JSValue,
-    done: bool,
-) -> f64 {
-    crate::iter_result::emit_iter_result(
-        target,
-        crate::iter_result::IterResultOrder::ValueDone,
-        value,
-        done,
-    )
 }
 
 /// The first `count` slots of an iterator object, when they lie in the object
@@ -409,54 +356,56 @@ pub(crate) unsafe fn inline_iterator_slots(obj: *mut ObjectHeader, count: u32) -
         .then(|| obj.add(1).cast())
 }
 
-/// The step of an iterator that has entries left, read and advanced in its own
-/// slots. `false`, with nothing written, leaves the step to the general advance.
-unsafe fn step_in_slots(
-    obj: *mut ObjectHeader,
-    out: *mut crate::iter_result::IteratorStep,
-) -> bool {
-    let Some(slots) = inline_iterator_slots(obj, 4) else {
-        return false;
+/// One step of a branded Map or Set iterator: its next value, or `None` when
+/// it is exhausted. Only the pair of an `entries()` iterator allocates, after
+/// the last use of `iter`.
+pub(crate) unsafe fn advance_collection_iterator(iter: *mut ObjectHeader) -> Option<JSValue> {
+    let slots = inline_iterator_slots(iter, 4);
+    let read_slot = |slot: usize| -> u64 {
+        match slots {
+            Some(base) => *base.add(slot),
+            None => js_object_get_field(iter, slot as u32).bits(),
+        }
     };
-    let backing = JSValue::from_bits(*slots);
+    let backing = JSValue::from_bits(read_slot(0));
     if !backing.is_pointer() {
-        return false;
+        return None;
     }
-    let number = |slot: usize| f64::from_bits(*slots.add(slot)) as u32;
-    let (cursor, kind, epoch) = (number(1), number(2) as i32, number(3));
-    let (next, epoch, key, value) = if (*obj).class_id == MAP_ITERATOR_CLASS_ID {
-        let map = backing.as_pointer::<MapHeader>();
-        let Some(at) = crate::map::map_cursor_next_raw(map, cursor, epoch) else {
-            return false;
-        };
-        (
-            at + 1,
-            crate::map::map_compaction_epoch(map),
-            crate::map::map_entry_key_raw(map, at),
-            crate::map::map_entry_value_raw(map, at),
+    let cursor = f64::from_bits(read_slot(1)) as u32;
+    let kind = f64::from_bits(read_slot(2)) as i32;
+    let seen = f64::from_bits(read_slot(3)) as u32;
+    let collection = if (*iter).class_id == MAP_ITERATOR_CLASS_ID {
+        crate::object::map_set_subclass::CollectionBacking::Map(
+            backing.as_pointer::<MapHeader>().cast_mut(),
         )
     } else {
-        let set = backing.as_pointer::<SetHeader>();
-        let Some(at) = crate::set::set_cursor_next_raw(set, cursor, epoch) else {
-            return false;
-        };
-        let item = crate::set::set_value_raw(set, at);
-        (at + 1, crate::set::set_compaction_epoch(set), item, item)
+        crate::object::map_set_subclass::CollectionBacking::Set(
+            backing.as_pointer::<SetHeader>().cast_mut(),
+        )
     };
-    // GC_STORE_AUDIT(POINTER_FREE): the cursor and the epoch, a Number over a Number.
-    *slots.add(1) = JSValue::number(next as f64).bits();
-    // GC_STORE_AUDIT(POINTER_FREE): as above.
-    *slots.add(3) = JSValue::number(epoch as f64).bits();
-    // The pair is allocated last: nothing read before it is used after.
-    let item = match kind {
-        KIND_KEYS => key,
-        KIND_VALUES => value,
-        _ => make_pair_array(key, value),
+    let Some(entry) = next_collection_entry(collection, cursor, seen) else {
+        // An exhausted iterator stays exhausted when entries are appended.
+        js_object_set_field(iter, 0, JSValue::undefined());
+        return None;
     };
-    // GC_STORE_AUDIT(STACK): the native result sink is a caller-frame local.
-    (*out).value = item;
-    (*out).done = false;
-    true
+    match slots {
+        Some(base) => {
+            // GC_STORE_AUDIT(POINTER_FREE): the cursor and the epoch, a Number over a Number.
+            *base.add(1) = JSValue::number(f64::from(entry.cursor)).bits();
+            // GC_STORE_AUDIT(POINTER_FREE): as above.
+            *base.add(3) = JSValue::number(f64::from(entry.epoch)).bits();
+        }
+        None => {
+            js_object_set_field(iter, 1, JSValue::number(f64::from(entry.cursor)));
+            js_object_set_field(iter, 3, JSValue::number(f64::from(entry.epoch)));
+        }
+    }
+    let value = match kind {
+        KIND_KEYS => entry.key,
+        KIND_VALUES => entry.value,
+        _ => make_pair_array(entry.key, entry.value),
+    };
+    Some(JSValue::from_bits(value.to_bits()))
 }
 
 /// Native consumer of the same Map/Set advance used by manual next calls.
@@ -464,9 +413,6 @@ pub(crate) unsafe fn dispatch_collection_iterator_step(
     obj: *mut ObjectHeader,
     out: *mut crate::iter_result::IteratorStep,
 ) {
-    if step_in_slots(obj, out) {
-        return;
-    }
     let target = crate::iter_result::IterResultTarget::Step(out);
     match (*obj).class_id {
         MAP_ITERATOR_CLASS_ID => {

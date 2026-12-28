@@ -1,0 +1,1 @@
+- perf: walk Map, Set, and their entries/keys/values views directly in the common for-of record without allocating iterator objects or pair arrays
