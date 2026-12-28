@@ -117,6 +117,7 @@ mod closure_context;
 mod clsanon1;
 mod clsenv1;
 mod code_unit_lanes;
+mod collection_loop_items;
 mod collection_read;
 mod collection_this;
 mod computed_delete_absent;
