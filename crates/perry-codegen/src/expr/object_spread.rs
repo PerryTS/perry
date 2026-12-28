@@ -822,8 +822,8 @@ miss:
         after_at = spread_table::AFTER,
         map_at = spread_table::MAP,
         no_slot = spread_table::NO_SLOT,
-        optional = u64::from(spread_table::MAY_LACK_KEY) << spread_table::CHECKS,
-        shadowed = u64::from(spread_table::MAY_OVERFLOW) << spread_table::CHECKS,
+        optional = u64::from(spread_table::MAY_LACK_KEY) << spread_table::CHECK_BITS,
+        shadowed = u64::from(spread_table::MAY_OVERFLOW) << spread_table::CHECK_BITS,
         hole = crate::nanbox::TAG_HOLE,
         undefined = TAG_UNDEFINED_I64,
     ));

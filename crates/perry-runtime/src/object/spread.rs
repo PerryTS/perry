@@ -392,7 +392,7 @@ const _: () = {
     assert!(offset_of!(SpreadWay, width) == abi::FACTS + abi::WIDTH as usize / 8);
     assert!(offset_of!(SpreadWay, filled) == abi::FACTS + abi::FILLED as usize / 8);
     assert!(offset_of!(SpreadWay, prefix) == abi::FACTS + abi::PREFIX as usize / 8);
-    assert!(offset_of!(SpreadWay, checks) == abi::FACTS + abi::CHECKS as usize / 8);
+    assert!(offset_of!(SpreadWay, checks) == abi::FACTS + abi::CHECK_BITS as usize / 8);
     assert!(offset_of!(SpreadWay, after) == abi::AFTER && offset_of!(SpreadWay, map) == abi::MAP);
     assert!(cfg!(target_endian = "little"));
 };

@@ -22,13 +22,13 @@ pub const BASE: u32 = 8;
 pub const WIDTH: u32 = 16;
 pub const FILLED: u32 = 24;
 pub const PREFIX: u32 = 32;
-pub const CHECKS: u32 = 40;
+pub const CHECK_BITS: u32 = 40;
 
 /// The slot byte of a key that is found or defined by name.
 pub const NO_SLOT: u64 = 255;
 /// The bit of the word at [`LITERAL`] for a row that needs a closer look.
 pub const NOT_PLAIN: usize = 1;
-/// The bits of the byte at [`CHECKS`].
+/// The bits of the byte at [`CHECK_BITS`].
 pub const MAY_LACK_KEY: u8 = 1;
 pub const MAY_OVERFLOW: u8 = 2;
 

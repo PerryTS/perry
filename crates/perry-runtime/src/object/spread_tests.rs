@@ -765,8 +765,7 @@ fn a_collection_keeps_the_layout_a_live_source_steps_to() {
     }
 }
 
-/// A full collection drops the steps of a live source whose prefix layout died,
-/// and keeps no other step without its end.
+/// A full collection drops the steps of a live source whose prefix layout died.
 #[test]
 fn a_collection_drops_the_steps_from_dead_prefixes() {
     let _lock = crate::gc::global_side_table_test_lock();
@@ -786,15 +785,12 @@ fn a_collection_drops_the_steps_from_dead_prefixes() {
             assert_eq!(get(step, "last_b"), 2.0, "{round}");
         }
         assert_eq!(steps().1, before.1 + 200);
+        // The other owner of the prefix layouts: the edges that added their key.
+        super::test_clear_transition_cache_root();
         for _ in 0..3 {
             crate::gc::js_gc_collect();
         }
-        // A prefix layout can have other owners, and then its step stays.
-        assert!(steps().1 < before.1 + 200, "{:?} of {before:?}", steps());
-        let lives = |word| shapes::shape_record_for_word(word).is_some();
-        for (prefix, target) in shapes::prefixed_spread_steps() {
-            assert!(lives(prefix) && lives(target));
-        }
+        assert_eq!(steps(), before);
         assert!(shapes::shape_record_for_word(word).is_some());
     }
 }
