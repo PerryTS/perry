@@ -29,7 +29,7 @@ pub extern "C" fn js_proto_key_guard_arm() {
     ARMED.store(true, Relaxed);
 }
 
-/// The computed key is compared without allocating, including for inline strings.
+/// Compare without allocating or flattening a growing key.
 #[inline]
 pub(crate) fn key_is_proto(key: f64) -> bool {
     crate::string::with_string_bytes(key, |bytes| bytes == b"__proto__").unwrap_or(false)
@@ -84,9 +84,11 @@ mod tests {
     }
 
     #[test]
-    fn only_the_exact_heap_string_is_the_proto_key() {
+    fn only_the_exact_string_is_the_proto_key() {
         crate::test_support::isolated_test(|| {
             assert!(key_is_proto(heap("__proto__")));
+            let key = crate::string::growing::append(heap("__proto"), heap("__")).unwrap();
+            assert!(key_is_proto(key));
             assert!(!key_is_proto(heap("__proto_x")));
             assert!(!key_is_proto(heap("__proto__ ")));
             assert!(!key_is_proto(heap("proto")));

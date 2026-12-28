@@ -8,7 +8,8 @@
 //!
 //! ```text
 //! may_carry_heap_pointer(bits) :=
-//!       (bits >> 48) ∈ { 0x7FFA, 0x7FFD, 0x7FFF }          // NaN-boxed heap tags
+//!       (bits >> 48) ∈ { 0x7FFD, 0x7FFF }                  // NaN-boxed heap tags
+//!    || (bits >> 47) - 0xFFF3 < 3                          // growing string, BigInt
 //!    || ((bits >> 48) == 0 && bits >= 0x1000)              // bare heap address
 //! ```
 //!
@@ -35,7 +36,8 @@ use super::support::*;
 /// The exact tag comparands emitted by `emit_may_carry_heap_pointer_check`.
 /// Kept as literals so a drift in codegen has to be mirrored here by hand
 /// rather than silently inherited.
-const CODEGEN_HEAP_TAG_TOP16: [u64; 3] = [0x7FFA, 0x7FFD, 0x7FFF];
+const CODEGEN_HEAP_TAG_TOP16: [u64; 2] = [0x7FFD, 0x7FFF];
+const CODEGEN_GROWING_TOP17: u64 = 0xFFF3;
 /// The bare-address floor codegen emits — `layout_pointer_bearing_bits`' own
 /// `0x1000`, which is the LOWER of the two runtime floors (`decode_heap_addr`
 /// uses `0x10000`). Using the lower one is what makes the codegen test a
@@ -44,7 +46,9 @@ const CODEGEN_BARE_ADDR_FLOOR: u64 = 0x1000;
 
 fn codegen_may_carry_heap_pointer(bits: u64) -> bool {
     let top16 = bits >> 48;
-    CODEGEN_HEAP_TAG_TOP16.contains(&top16) || (top16 == 0 && bits >= CODEGEN_BARE_ADDR_FLOOR)
+    CODEGEN_HEAP_TAG_TOP16.contains(&top16)
+        || (bits >> 47).wrapping_sub(CODEGEN_GROWING_TOP17) < 3
+        || (top16 == 0 && bits >= CODEGEN_BARE_ADDR_FLOOR)
 }
 
 /// Payload patterns exercised under every tag: zero, an 8-aligned address below

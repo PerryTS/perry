@@ -116,6 +116,7 @@ mod base64_codec;
 mod char_ops;
 mod compare;
 mod compare_value_eq;
+pub(crate) mod growing;
 #[cfg(test)]
 pub(crate) use compare::test_key_byte_reads;
 pub(crate) mod concat;
@@ -427,29 +428,7 @@ pub fn is_valid_string_ptr(p: *const StringHeader) -> bool {
     (p as usize) >= 0x1000
 }
 
-/// The bytes of a string value (heap or inline), handed to `f`; `None` for
-/// any other value. The callback must not trigger collection.
-pub(crate) fn with_string_bytes<R>(key: f64, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
-    let value = crate::value::JSValue::from_bits(key.to_bits());
-    if value.is_string() {
-        let ptr = value.as_string_ptr();
-        if ptr.is_null() {
-            return None;
-        }
-        // SAFETY: a string value's pointer names a live string header whose
-        // payload follows it.
-        let bytes = unsafe {
-            std::slice::from_raw_parts(crate::string::string_data(ptr), (*ptr).byte_len as usize)
-        };
-        return Some(f(bytes));
-    }
-    if value.is_short_string() {
-        let mut buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        let n = value.short_string_to_buf(&mut buf);
-        return Some(f(&buf[..n]));
-    }
-    None
-}
+pub(crate) use crate::value::string_word::with_string_value_bytes as with_string_bytes;
 
 /// Borrowed byte view for a Perry string-like dispatch key.
 ///

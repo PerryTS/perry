@@ -127,7 +127,7 @@ pub(super) unsafe fn key_piece(bits: u64) -> Option<Piece> {
 
 unsafe fn string_piece_for<const KEY: bool>(bits: u64) -> Option<Piece> {
     let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-    let (ptr, len) = crate::string::str_bytes_from_jsvalue(f64::from_bits(bits), &mut scratch)?;
+    let (ptr, len) = crate::value::flat_str_bytes(f64::from_bits(bits), &mut scratch)?;
     if ptr.is_null() || len > u32::MAX - 2 {
         return None;
     }
@@ -180,7 +180,9 @@ pub(super) unsafe fn scalar_piece(bits: u64) -> Option<Piece> {
         _ => {}
     }
     match bits & crate::value::TAG_MASK {
-        _ if crate::value::is_string_bits(bits) => return string_piece(bits),
+        _ if crate::value::is_string_bits(bits) => {
+            return string_piece(crate::value::flat_string_bits(bits));
+        }
         POINTER_TAG | BIGINT_TAG | crate::value::HANDLE_TAG => return None,
         _ => {}
     }
@@ -387,7 +389,7 @@ unsafe fn parsed_plain_string_piece(bits: u64) -> Option<Piece> {
         return None;
     }
     let mut scratch = [0; crate::value::SHORT_STRING_MAX_LEN];
-    let (_, len) = crate::string::str_bytes_from_jsvalue(f64::from_bits(bits), &mut scratch)?;
+    let (_, len) = crate::value::flat_str_bytes(f64::from_bits(bits), &mut scratch)?;
     if len < 64 || len > u32::MAX - 2 {
         return None;
     }

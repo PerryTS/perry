@@ -1685,6 +1685,22 @@ fn assert_assign_chain(f: &str, entry: &str, source: &Expr, fresh: bool) {
             "each copy returns the relocated target and must update the accumulator:\n{f}"
         );
     }
+    assert_no_argument_is_evaluated_between_the_links(f);
+}
+
+/// ECMA-262 20.1.2.1: every argument is evaluated before the first copy, so
+/// between the first and the last link only links may collect.
+fn assert_no_argument_is_evaluated_between_the_links(f: &str) {
+    let lines: Vec<&str> = f.lines().collect();
+    let is_link = |l: &str| l.contains("@js_object_assign_");
+    let first = lines.iter().position(|l| is_link(l)).expect("a link");
+    let last = lines.iter().rposition(|l| is_link(l)).expect("a link");
+    assert!(
+        lines[first..=last]
+            .iter()
+            .all(|l| is_link(l) || !line_may_collect(l)),
+        "{f}"
+    );
 }
 
 #[test]
@@ -1719,6 +1735,8 @@ fn the_fresh_object_assign_target_is_born_after_all_sources_and_rooted_across_co
             calls_to(f, "js_object_assign_validate_target").is_empty(),
             "{f}"
         );
+        let first = call_operands(f, "js_object_assign_fresh").expect("its operand");
+        assert!(derives_from_slot_load(f, &first[0], 4), "{f}");
         let acc = first_call_result(f, "js_object_assign_fresh").unwrap();
         assert_rooted_across(f, &acc, entry, "fresh target across the second copy");
         assert_assign_chain(f, entry, &source, true);

@@ -228,10 +228,18 @@ impl Where {
         all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
     ))]
     fn val(&self, bits: u64) -> Result<Val, u64> {
-        use crate::value::POINTER_MASK;
+        // The image keeps the top 16 bits and the address of a word; a growing
+        // string has another form, so no image holds one.
+        if crate::value::is_growing_string_bits(bits) {
+            return Err(bits);
+        }
         // Strip the NaN-box tag: the payload is what could be an address.
         let (hi, bare, a) = if crate::value::is_heap_ref_bits(bits) {
-            ((bits >> 48) as u16, false, (bits & POINTER_MASK) as usize)
+            (
+                (bits >> 48) as u16,
+                false,
+                crate::value::heap_ref_addr(bits),
+            )
         } else {
             (0, true, bits as usize)
         };
@@ -709,7 +717,7 @@ pub(crate) fn mark_live(
     use crate::value::POINTER_MASK;
     let cell_of = |hs: &[usize], bits: u64| -> Option<usize> {
         let a = if crate::value::is_heap_ref_bits(bits) {
-            (bits & POINTER_MASK) as usize
+            crate::value::heap_ref_addr(bits)
         } else {
             bits as usize
         };

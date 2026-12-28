@@ -108,6 +108,17 @@ pub(crate) use crate::string::quote::escaping::{
     write_escaped_string, write_escaped_wtf8_bytes, write_wtf8_key,
 };
 
+/// A growing string has its own arm behind the inline one, not a test before
+/// the others: the writers run for every value of a document.
+#[cold]
+#[inline(never)]
+pub(crate) unsafe fn write_growing_string(buf: &mut String, bits: u64) {
+    debug_assert!(crate::value::is_growing_string_bits(bits));
+    if !write_heap_string(buf, crate::string::growing::flatten(bits)) {
+        buf.push_str("null");
+    }
+}
+
 /// Quote a heap string, using parser provenance to skip a redundant escape
 /// scan for payloads borrowed from an unescaped JSON token.
 #[inline]
@@ -209,7 +220,9 @@ pub(crate) unsafe fn bigint_apply_to_json(value: f64) -> Option<f64> {
     );
     // The user callback may have installed/removed `Object.prototype.toJSON`.
     invalidate_object_proto_tojson_state();
-    Some(result)
+    Some(f64::from_bits(crate::value::flat_string_bits(
+        result.to_bits(),
+    )))
 }
 
 /// Serialize a BigInt: apply `BigInt.prototype.toJSON` if present, else throw a

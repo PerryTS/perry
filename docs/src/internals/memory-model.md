@@ -59,8 +59,31 @@ internally; they are not user-observable values.
 Three consequences worth noting:
 
 1. **Numbers are free.** A plain `f64` value is its own representation — no boxing, no header, no allocation. Numeric hot loops cost nothing in memory traffic.
-2. **The GC can identify pointer values from the tag alone.** When tracing a value, the collector masks the high bits, checks for `0x7FFA`/`0x7FFD`/`0x7FFF`, and either follows the low-48-bit pointer or skips. There is no per-value runtime type lookup.
+2. **The GC can identify pointer values from the tag alone.** When tracing a value, the collector masks the high bits, checks for `0x7FFA`/`0x7FFD`/`0x7FFF`, and either follows the low-48-bit pointer or skips. One form needs one more bit, the growing string below. There is no per-value runtime type lookup.
 3. **Type checks are bitwise.** `typeof` and many fast paths in the runtime are register-level mask-and-compare operations.
+
+## Growing strings
+
+A string value has three forms: inline (`0x7FF9`, up to 5 bytes in the word),
+heap (`0x7FFF`, a pointer to a header with its bytes behind it) and growing
+(`0x7FF9` with bit 47 set). The payload of a growing string is the address of a
+32-byte cell divided by 8, because a heap address may itself use bit 47. The
+cell holds two lengths, a start and a pointer to a buffer, which is an ordinary
+heap string. `value/string_word.rs` answers which form a word has, and
+`string/growing.rs` owns the cell.
+
+- A cell never changes the text it shows. An append writes behind the last byte
+  that any cell shows and returns a new cell, so a second append to the same
+  value copies.
+- Code that needs a header asks for one, which closes the buffer: nothing
+  appends to it any more. Keys of objects, `Map` and `Set`, and every value that
+  leaves the thread or enters native code, are flat.
+- Emitted code never reads a cell. It sends the word to the runtime call it
+  already has for the other string forms.
+
+No compiled program makes this form yet. `PERRY_GROWING_STRINGS=1`, set while
+compiling and while running, makes `+` and slices use it, so a whole test suite
+can run over it.
 
 ## Property atoms during realm bootstrap
 
