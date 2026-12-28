@@ -12,8 +12,6 @@ pub(crate) use mark_slots::{
 };
 pub(super) use mark_slots::{trace_heap_rewrite_slots, trace_heap_rewrite_slots_remembering};
 
-#[path = "mark/promotion_record.rs"]
-pub(crate) mod promotion_record;
 
 #[cold]
 fn note_forwarded_stub_membership_recovery() {

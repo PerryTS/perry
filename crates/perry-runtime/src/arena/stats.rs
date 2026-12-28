@@ -326,3 +326,16 @@ pub(crate) fn allocation_totals() -> (usize, usize) {
     SURVIVOR_ARENA_1.with(&mut add);
     (bytes, large)
 }
+
+/// The young occupancy: the bytes handed to the page heap's allocation states
+/// (and to young large runs) since the last collection. With young collections
+/// switched off (`PHEAP_NO_YOUNG`) the old-growth rule reads those bytes
+/// instead (`old_gen_in_use_bytes`), so the nursery arms read nothing.
+#[inline]
+pub(crate) fn copying_from_space_in_use_bytes() -> usize {
+    if crate::pheap::young_enabled() {
+        crate::pheap::young_bytes_since_gc()
+    } else {
+        0
+    }
+}

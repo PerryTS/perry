@@ -74,11 +74,6 @@ pub(crate) use knobs::{
 };
 pub(in crate::gc) use knobs::{gc_trace_enabled, gc_trace_known_off};
 
-mod leaf_window;
-use leaf_window::leaf_memory_due_at_cap;
-pub(in crate::gc) use leaf_window::leaf_service_precedes_copying_cap;
-#[cfg(test)]
-pub(in crate::gc) use leaf_window::leaf_window_due;
 
 mod major_pacing;
 pub(in crate::gc) use major_pacing::{
@@ -183,20 +178,7 @@ pub(in crate::gc) use parse_pressure::{
     tiny_parse_pressure_headroom_bytes, GC_SUPPRESSED_TINY_PARSE_BYTES,
 };
 
-mod promotion_handoff;
-#[cfg(test)]
-pub(in crate::gc) use promotion_handoff::survivor_promotion_handoff_suppressions;
-#[cfg(test)]
-pub(in crate::gc) use promotion_handoff::{
-    copied_minor_promotable_active_survivor_bytes, copied_minor_promotion_handoff_pressure_due,
-    survivor_promotion_handoff_awaiting_minor,
-};
-pub(in crate::gc) use promotion_handoff::{
-    copied_minor_promotion_handoff_due, credit_promoted_bytes_to_old_baseline,
-    note_copying_minor_completed, note_copying_minor_young_survival,
-    note_survivor_promotion_handoff_full, note_sweep_measured_young_survival_for_pacing,
-    GC_COPY_PROMOTION_HANDOFF_MIN_BYTES,
-};
+pub(in crate::gc) use major_pacing::note_copying_minor_young_survival;
 
 mod rebaseline;
 pub(in crate::gc) use rebaseline::gc_bump_malloc_trigger_with_snapshot;
@@ -215,7 +197,7 @@ pub(in crate::gc) use safepoint::{
 };
 #[cfg(test)]
 pub(in crate::gc) use safepoint::{
-    run_promoted_cohort_full_if_due, safepoint_only_contract_from_value,
+    safepoint_only_contract_from_value,
     test_safepoint_moving_minor_with, SafepointOnlyContract,
 };
 

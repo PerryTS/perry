@@ -475,31 +475,6 @@ fn pointer_bearing_objects_get_a_wider_born_tenured_threshold_than_pointer_free_
     });
 }
 
-/// Everything the widened threshold admits to the nursery must be MOVABLE.
-///
-/// Two independent ceilings, and a violation of either is silent: an object
-/// larger than `MAX_YOUNG_MOVE_BYTES` is refused by `move_young` and left
-/// behind in from-space, and one larger than a nursery block cannot be
-/// bump-allocated there at all. Neither would fail a correctness test until a
-/// collection landed on such an object, so the invariant is asserted directly
-/// on the constants.
-#[test]
-fn pointer_bearing_large_object_threshold_is_movable() {
-    assert!(
-        crate::gc::LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES < crate::gc::MAX_YOUNG_MOVE_BYTES,
-        "the allocator must not admit to the nursery an object move_young refuses to relocate"
-    );
-    assert!(
-        crate::gc::LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES <= block::BLOCK_SIZE,
-        "a nursery-resident object must fit in a nursery block"
-    );
-    assert!(
-        crate::gc::LARGE_OBJECT_THRESHOLD_BYTES
-            <= crate::gc::LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES,
-        "the pointer-bearing threshold is a widening, never a narrowing"
-    );
-}
-
 /// The type table, not a hardcoded type list, is what selects the threshold.
 #[test]
 fn large_object_threshold_follows_the_type_table_pointer_free_flag() {

@@ -248,8 +248,6 @@ fn z9_moving_gc_inside_data_keeps_the_output_correct() {
     let _no_stack = super::support::ConservativeScanDisabledGuard::new();
     // The bytes a chunk moved out of read as poison, so a slice held across
     // the move cannot pass by reading the stale copy.
-    let _poison =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     let copies_before = crate::gc::copying_minor_cycles();
     Z9_MOVED.with(|m| m.set(0));
     let scope = crate::gc::RuntimeHandleScope::new();

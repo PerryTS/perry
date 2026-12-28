@@ -33,8 +33,6 @@ fn object_mutators_follow_the_receiver_across_a_collecting_length_getter() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     // (method, args, returned value or None for "the receiver", final elements)
@@ -175,8 +173,6 @@ fn object_mutators_follow_object_values_across_a_collection() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     // shift: element 0 is an object; reading element 1 collects.
@@ -251,8 +247,6 @@ fn restricted_array_mutators_return_the_live_receiver() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     fn restricted(scope: &RuntimeHandleScope) -> crate::gc::RuntimeHandle<'_> {
@@ -334,8 +328,6 @@ fn concat_appends_the_live_arguments() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     let receivers: [(&str, fn() -> usize); 2] = [
@@ -448,8 +440,6 @@ fn concat_fills_a_hole_from_a_collecting_inherited_getter() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     // concat births realm intrinsics lazily inside the window
     // (%TypedArray%.prototype, prototype chain records): the production
     // scanner set, handles included, rewrites that runtime state as it does
@@ -490,8 +480,6 @@ fn searches_find_the_live_value_past_a_collecting_inherited_getter() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     for method in ["indexOf", "includes", "lastIndexOf"] {
@@ -556,8 +544,6 @@ fn reverse_value_follows_the_receiver_across_a_collection() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();
@@ -618,8 +604,6 @@ fn push_appends_the_live_arguments() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     let scope = RuntimeHandleScope::new();
@@ -711,7 +695,6 @@ struct CollectingWindow {
     _guard: CopyingNurseryTestGuard,
     _triggers: GcTriggerThresholdTestGuard,
     _evacuation: ForcedEvacuationTestGuard,
-    _protection: crate::arena::ProtectionModeGuard,
 }
 
 impl CollectingWindow {
@@ -720,9 +703,6 @@ impl CollectingWindow {
             _guard: CopyingNurseryTestGuard::new(0),
             _triggers: GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
             _evacuation: ForcedEvacuationTestGuard::on(),
-            _protection: crate::arena::ProtectionModeGuard::set(
-                crate::arena::FromSpaceProtection::PoisonOnly,
-            ),
         };
         crate::gc::gc_init();
         window

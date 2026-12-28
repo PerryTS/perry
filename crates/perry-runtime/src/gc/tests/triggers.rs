@@ -442,45 +442,6 @@ fn old_reclaim_backoff_ignores_a_growing_live_set() {
     test_set_old_reclaim_backoff_shift(previous);
 }
 
-/// #7592: the handoff full fires on CURRENT old-gen pressure only, without
-/// `promotable_bytes`: those bytes sit in the survivor space, where a full mark-sweep can
-/// neither reclaim them nor the old-gen space they have not yet occupied, so a handoff
-/// over a near-empty old-gen is futile.
-#[test]
-fn test_copying_minor_promotion_handoff_requires_current_old_pressure() {
-    // Below the handoff minimum: never due, whatever old-gen looks like.
-    assert!(!copied_minor_promotion_handoff_pressure_due(
-        GC_COPY_PROMOTION_HANDOFF_MIN_BYTES - 1,
-        GC_OLD_GEN_RECLAIM_THRESHOLD_BYTES,
-        0,
-    ));
-    // The #7592 shape: a huge imminent promotion over a near-empty old-gen.
-    // Predicted pressure said "due" here; a full over 4 MB frees nothing.
-    assert!(!copied_minor_promotion_handoff_pressure_due(
-        108 * 1024 * 1024,
-        4 * 1024 * 1024,
-        0,
-    ));
-    // Current old-gen pressure is real (threshold crossing): due.
-    assert!(copied_minor_promotion_handoff_pressure_due(
-        GC_COPY_PROMOTION_HANDOFF_MIN_BYTES,
-        GC_OLD_GEN_RECLAIM_THRESHOLD_BYTES,
-        0,
-    ));
-    // Current growth past the baseline exceeds the proportional band: due.
-    assert!(copied_minor_promotion_handoff_pressure_due(
-        26 * 1024 * 1024,
-        60 * 1024 * 1024,
-        8 * 1024 * 1024,
-    ));
-    // Same growth, but the baseline's proportional band swallows it: not due.
-    assert!(!copied_minor_promotion_handoff_pressure_due(
-        26 * 1024 * 1024,
-        160 * 1024 * 1024,
-        120 * 1024 * 1024,
-    ));
-}
-
 /// #7592: the proportional old-reclaim growth band and the promoted-bytes
 /// baseline credit.
 #[test]
@@ -505,27 +466,6 @@ fn test_old_reclaim_band_is_proportional_and_promotion_credits_baseline() {
     // from the same proportional band.
     assert_eq!(gc_old_reclaim_debt_bytes(baseline + band - 1, baseline), 0);
     assert_eq!(gc_old_reclaim_debt_bytes(baseline + band + 1, baseline), 1);
-
-    // Promotion credit: promoted bytes are live by construction, so a reclaim
-    // must not become due merely because promotion crossed a threshold.
-    let _guard = GcTestIsolationGuard::new();
-    let prev = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.get());
-    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.set(4 * 1024 * 1024));
-    credit_promoted_bytes_to_old_baseline(270 * 1024 * 1024);
-    let credited = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.get());
-    assert_eq!(credited, 274 * 1024 * 1024);
-    // The #7592 cycle-6 shape: old-gen jumped to 274 MB purely by promotion.
-    assert!(
-        !old_reclaim_pressure_due(274 * 1024 * 1024, credited),
-        "a reclaim right after promotion is guaranteed to free nothing"
-    );
-    credit_promoted_bytes_to_old_baseline(0);
-    assert_eq!(
-        GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.get()),
-        credited,
-        "zero promotion must not move the baseline"
-    );
-    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.set(prev));
 }
 
 /// #10928: what survives #7937 now that the absolute arm is deleted.
@@ -579,62 +519,6 @@ fn the_retaining_latch_widens_the_band_and_the_rule_still_bounds_it() {
         baseline + retaining_band,
         baseline
     ));
-}
-
-/// #7592: a handoff full must not repeat without the copying minor it exists to
-/// enable.
-///
-/// The handoff replaces a minor with a full mark-sweep to make room for
-/// survivors about to be promoted, but a full mark-sweep is non-moving and
-/// promotes nothing — so it cannot relieve the pressure that scheduled it, and
-/// the predicate is true again at the next minor. Without the latch that is a
-/// livelock: json_pipeline at 200k records ran 19 consecutive
-/// `survivor_promotion_bytes` fulls, each freeing 0.0 MB at ~400 ms.
-///
-/// The latch short-circuits before any arena inspection, so this asserts the
-/// suppression itself rather than reproducing the heap state that arms it.
-#[test]
-fn test_survivor_promotion_handoff_waits_for_the_copying_minor() {
-    let _guard = GcTestIsolationGuard::new();
-
-    note_copying_minor_completed();
-    assert!(
-        !survivor_promotion_handoff_awaiting_minor(),
-        "latch must start clear"
-    );
-
-    note_survivor_promotion_handoff_full();
-    assert!(survivor_promotion_handoff_awaiting_minor());
-    // Assert the SUPPRESSION, not just the `false`. With an empty heap the
-    // predicate returns false at the survivor-occupancy check regardless, so a
-    // bare `assert!(!due)` passes with the latch deleted — it would be a test
-    // that cannot fail. The counter only moves if the latch branch ran.
-    for kind in [GcTriggerKind::ArenaBytes, GcTriggerKind::MallocCount] {
-        let before = survivor_promotion_handoff_suppressions();
-        assert!(
-            !copied_minor_promotion_handoff_due(kind),
-            "a second handoff must be suppressed while the first still awaits \
-             its copying minor ({kind:?})"
-        );
-        assert_eq!(
-            survivor_promotion_handoff_suppressions(),
-            before + 1,
-            "the latch branch must be what rejected it ({kind:?})"
-        );
-    }
-    // A trigger kind the handoff never applies to must not be counted as a
-    // latch suppression — it is rejected earlier, on its own merits.
-    let before = survivor_promotion_handoff_suppressions();
-    assert!(!copied_minor_promotion_handoff_due(GcTriggerKind::Direct));
-    assert_eq!(survivor_promotion_handoff_suppressions(), before);
-
-    // Only a COPYING minor clears it: a non-moving minor fallback promotes
-    // nothing and would reinstate the livelock at half rate.
-    note_copying_minor_completed();
-    assert!(
-        !survivor_promotion_handoff_awaiting_minor(),
-        "the copying minor consumes the handoff"
-    );
 }
 
 // 2026-07-09 audit (device-blind policy): budget-scaled threshold math.

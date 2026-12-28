@@ -1,7 +1,6 @@
 use super::*;
 use std::any::Any;
 
-mod diagnostic;
 mod mutable_slot;
 mod rooted_values;
 pub(super) use mutable_slot::{mark_mutable_slot, MutableRootSlot, MutableRootSlotKind};
@@ -26,7 +25,6 @@ pub(super) use stack_maps::initialize as initialize_stack_maps;
 pub(super) use stack_maps::native_maps_active as native_stack_maps_active;
 pub(super) use stack_maps::publish_rewrite_walk_stats as stack_maps_publish_rewrite_walk_stats;
 pub(super) use stack_maps::record_native_stack_walk_source;
-pub(super) use stack_maps::verify_native_slots_post_walk as stack_maps_native_slot_verify;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 pub(crate) use walk_origin::offering_entry_asm;
 pub(crate) use walk_origin::{EntryOrigin as EntryWalkOrigin, WalkOrigin};
@@ -953,22 +951,8 @@ pub(super) enum RuntimeRootVisitMode<'a> {
     Mark {
         valid_ptrs: &'a ValidPointerSet,
     },
-    CopyingCheck {
-        checker: &'a mut CopyingNurseryPreflight,
-    },
-    CopyingMark {
-        collector: &'a mut CopyingNurseryCollector,
-    },
-    CopyingRewrite {
-        collector: &'a CopyingNurseryCollector,
-    },
     Rewrite {
         valid_ptrs: &'a ValidPointerSet,
-    },
-    Verify {
-        context: diagnostic::DiagnosticRootContext<'a>,
-        visit: diagnostic::DiagnosticRootCallback,
-        metadata_rewrite: bool,
     },
     Copy {
         mark: &'a mut dyn FnMut(f64),
@@ -1018,52 +1002,6 @@ impl<'a> RuntimeRootVisitor<'a> {
     pub(crate) fn for_rewrite(valid_ptrs: &'a ValidPointerSet) -> Self {
         Self {
             mode: RuntimeRootVisitMode::Rewrite { valid_ptrs },
-            root_source_stats: None,
-            young_scope: false,
-        }
-    }
-
-    pub(super) fn for_copying_check(checker: &'a mut CopyingNurseryPreflight) -> Self {
-        Self {
-            mode: RuntimeRootVisitMode::CopyingCheck { checker },
-            root_source_stats: None,
-            young_scope: true,
-        }
-    }
-
-    pub(super) fn for_copying_mark<const DIAGNOSTICS: bool>(
-        collector: &'a mut CopyingNurseryCollector,
-    ) -> Self {
-        Self {
-            mode: if DIAGNOSTICS {
-                RuntimeRootVisitMode::Verify {
-                    context: diagnostic::DiagnosticRootContext::CopyingMark(collector),
-                    visit: diagnostic::copying_mark,
-                    metadata_rewrite: false,
-                }
-            } else {
-                RuntimeRootVisitMode::CopyingMark { collector }
-            },
-            root_source_stats: None,
-            young_scope: true,
-        }
-    }
-
-    pub(super) fn for_copying_rewrite(collector: &'a CopyingNurseryCollector) -> Self {
-        Self {
-            mode: RuntimeRootVisitMode::CopyingRewrite { collector },
-            root_source_stats: None,
-            young_scope: true,
-        }
-    }
-
-    pub(super) fn for_verify(verifier: EvacuationVerifier<'a>, surface: &'static str) -> Self {
-        Self {
-            mode: RuntimeRootVisitMode::Verify {
-                context: diagnostic::DiagnosticRootContext::Verify { verifier, surface },
-                visit: diagnostic::verify_root,
-                metadata_rewrite: true,
-            },
             root_source_stats: None,
             young_scope: false,
         }
@@ -1134,15 +1072,7 @@ impl<'a> RuntimeRootVisitor<'a> {
     /// metadata-only pointer keys can be rewritten without making those
     /// keys roots.
     pub fn is_metadata_rewrite_phase(&self) -> bool {
-        matches!(
-            &self.mode,
-            RuntimeRootVisitMode::Rewrite { .. }
-                | RuntimeRootVisitMode::CopyingRewrite { .. }
-                | RuntimeRootVisitMode::Verify {
-                    metadata_rewrite: true,
-                    ..
-                }
-        )
+        matches!(&self.mode, RuntimeRootVisitMode::Rewrite { .. })
     }
 
     #[inline]
@@ -1152,23 +1082,8 @@ impl<'a> RuntimeRootVisitor<'a> {
                 mark_precise_root(PreciseRoot::JSValue(bits), valid_ptrs);
                 None
             }
-            RuntimeRootVisitMode::CopyingCheck { checker } => {
-                if decode_nanboxed_root_word(bits).is_some() {
-                    checker.check_bits(bits);
-                }
-                None
-            }
-            RuntimeRootVisitMode::CopyingMark { collector } => decode_nanboxed_root_word(bits)
-                .and_then(|word| collector.visit_root_word::<{ cfg!(test) }>(word)),
-            RuntimeRootVisitMode::CopyingRewrite { collector } => {
-                decode_nanboxed_root_word(bits).and_then(|_| collector.rewrite_value_bits(bits))
-            }
-            RuntimeRootVisitMode::Rewrite { valid_ptrs } => {
-                try_rewrite_nanboxed_value(bits, valid_ptrs)
-            }
-            RuntimeRootVisitMode::Verify { context, visit, .. } => {
-                visit(context, diagnostic::DiagnosticRootSlot::Nanbox(bits))
-            }
+            // The collector forwards nothing: no slot is ever rewritten.
+            RuntimeRootVisitMode::Rewrite { .. } => None,
             RuntimeRootVisitMode::Copy { mark } => {
                 (*mark)(f64::from_bits(bits));
                 None
@@ -1186,20 +1101,8 @@ impl<'a> RuntimeRootVisitor<'a> {
                 mark_precise_root(PreciseRoot::GcPointer(addr), valid_ptrs);
                 None
             }
-            RuntimeRootVisitMode::CopyingCheck { checker } => {
-                checker.check_addr(addr);
-                None
-            }
-            RuntimeRootVisitMode::CopyingMark { collector } => {
-                collector.visit_raw_addr::<{ cfg!(test) }>(addr)
-            }
-            RuntimeRootVisitMode::CopyingRewrite { collector } => collector.rewrite_raw_addr(addr),
-            RuntimeRootVisitMode::Rewrite { valid_ptrs } => try_rewrite_raw_addr(addr, valid_ptrs),
-            RuntimeRootVisitMode::Verify { context, visit, .. } => visit(
-                context,
-                diagnostic::DiagnosticRootSlot::Tagged(addr, copy_tag),
-            )
-            .map(|addr| addr as usize),
+            // The collector forwards nothing: no slot is ever rewritten.
+            RuntimeRootVisitMode::Rewrite { .. } => None,
             RuntimeRootVisitMode::Copy { mark } => {
                 (*mark)(f64::from_bits(copy_tag | (addr as u64 & POINTER_MASK)));
                 None
@@ -1213,14 +1116,8 @@ impl<'a> RuntimeRootVisitor<'a> {
             return None;
         }
         match &mut self.mode {
-            RuntimeRootVisitMode::Rewrite { valid_ptrs } => try_rewrite_raw_addr(addr, valid_ptrs),
-            RuntimeRootVisitMode::CopyingCheck { .. } => None,
-            RuntimeRootVisitMode::CopyingMark { .. } => None,
-            RuntimeRootVisitMode::CopyingRewrite { collector } => collector.rewrite_raw_addr(addr),
-            RuntimeRootVisitMode::Verify { context, visit, .. } => {
-                visit(context, diagnostic::DiagnosticRootSlot::Metadata(addr))
-                    .map(|addr| addr as usize)
-            }
+            // The collector forwards nothing: no slot is ever rewritten.
+            RuntimeRootVisitMode::Rewrite { .. } => None,
             RuntimeRootVisitMode::Mark { .. } | RuntimeRootVisitMode::Copy { .. } => None,
         }
     }

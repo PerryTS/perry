@@ -445,8 +445,6 @@ fn test_structured_clone_map_runtime_handles_survive_nested_copied_minor_gc() {
     // Two copying minors may recycle the original address with a different
     // allocation layout. Quarantine it so the address-change assertions below
     // prove relocation rather than depending on backing-store sizes.
-    let _protect =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     let outer_key = test_string_value(b"clone-map-outer-key");
     let outer_key_original = (outer_key.to_bits() & POINTER_MASK) as usize;

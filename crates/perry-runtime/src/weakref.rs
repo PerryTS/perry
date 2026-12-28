@@ -466,40 +466,6 @@ pub(crate) fn weak_target_current(
     }
 }
 
-/// [`weak_target_array`] for a copying minor: the end of `ptr`'s forwarding
-/// chain (`CopyingPointerSet::classify_current`).
-#[inline]
-fn weak_target_array_copied<T>(
-    ptr: usize,
-    ptrs: &crate::gc::CopyingPointerSet,
-    judge: impl FnOnce(usize, bool) -> T,
-) -> Option<T> {
-    if growth_stub_judged_at_itself() {
-        let cp = ptrs.classify(ptr)?;
-        return Some(judge(ptr, ptrs.weak_target_died(cp)));
-    }
-    let (current, cp) = ptrs.classify_current(ptr)?;
-    // A chain that ends at a stub names no array any more: dead, the full's
-    // answer (`died_in_this_minor` is "not dead" for every stub).
-    let lost = unsafe { (*cp.header).gc_flags } & crate::gc::GC_FLAG_FORWARDED != 0;
-    Some(judge(current, lost || ptrs.weak_target_died(cp)))
-}
-
-/// Copied-minor twin of [`weak_target_current`].
-pub(crate) fn weak_target_current_copied(
-    target_bits: u64,
-    ptrs: &crate::gc::CopyingPointerSet,
-) -> u64 {
-    if target_bits == TAG_UNDEFINED || crate::value::is_js_handle(f64::from_bits(target_bits)) {
-        return target_bits;
-    }
-    heap_ptr_from_tagged_bits(target_bits)
-        .and_then(|ptr| weak_target_array_copied(ptr, ptrs, |current, _| current))
-        .map_or(target_bits, |current| {
-            (target_bits & !POINTER_MASK) | current as u64
-        })
-}
-
 pub(crate) fn weak_target_should_clear(
     target_bits: u64,
     valid_ptrs: &crate::gc::ValidPointerSet,
@@ -1079,100 +1045,6 @@ impl WeakLiveness for FullCycleLiveness<'_> {
     }
 }
 
-/// Copied-minor liveness: probe the copy's page-metadata classifier. Callers
-/// pass value words that have ALREADY been made current — weak target slots by
-/// `repair_weak_slots`, holder strong fields (entries array, records) by the
-/// collector's evacuation rewrite — so this does not itself follow forwarding.
-struct CopiedMinorLiveness<'a> {
-    ptrs: &'a crate::gc::CopyingPointerSet,
-}
-
-impl WeakLiveness for CopiedMinorLiveness<'_> {
-    fn target_should_clear(&self, target_bits: u64) -> bool {
-        weak_target_should_clear_copied(target_bits, self.ptrs)
-    }
-    fn current_target(&self, target_bits: u64) -> u64 {
-        weak_target_current_copied(target_bits, self.ptrs)
-    }
-    unsafe fn as_live_array(&self, bits: u64) -> Option<*mut ArrayHeader> {
-        classify_gc_type_child(bits, self.ptrs, crate::gc_array_type_pat!())
-            .map(|ptr| ptr as *mut ArrayHeader)
-    }
-    unsafe fn as_live_object_with_class(
-        &self,
-        bits: u64,
-        class_id: u32,
-    ) -> Option<*mut ObjectHeader> {
-        let ptr = classify_object_child(bits, self.ptrs)?;
-        let obj = ptr as *mut ObjectHeader;
-        ((*obj).class_id == class_id).then_some(obj)
-    }
-}
-
-/// Copied-minor twin of `weak_target_should_clear`. A weak target is collected
-/// iff the classifier attributes it to this heap and it died in this minor
-/// (`gc::died_in_this_minor`), or it is a malloc object this minor's malloc
-/// sweep frees.
-///
-/// * A classifier miss (`None`) means "not a collectible heap object" — a
-///   handle-band id (Proxy / node:http / fetch / Web-Stream) or any non-heap
-///   pointer — so KEEP it: treating "not in valid_ptrs" as dead would FALSE-tombstone live
-///   handle-band weak keys ≥0x1000 on the first GC.
-/// * A copied minor does not mark the old generation, so an old or longlived
-///   target is kept whatever its mark bit says (a full collection judges it).
-///   The young set the minor traces is judged by its mark bit: from-space and
-///   the blocks a traced minor promotes in place. A dead object there is not
-///   handed back: the same minor frees the young-large and malloc objects only
-///   it held.
-pub(crate) fn weak_target_should_clear_copied(
-    target_bits: u64,
-    ptrs: &crate::gc::CopyingPointerSet,
-) -> bool {
-    if target_bits == TAG_UNDEFINED {
-        return false;
-    }
-    let target = f64::from_bits(target_bits);
-    if crate::value::is_js_handle(target) {
-        return false;
-    }
-    let Some(ptr) = heap_ptr_from_tagged_bits(target_bits) else {
-        return false;
-    };
-    // An array that grew is judged where it is now: its stub is never marked,
-    // and `died_in_this_minor` answers "not dead" for every stub.
-    // Band-id handle / non-heap pointer: not collectible, keep.
-    weak_target_array_copied(ptr, ptrs, |_, died| died).unwrap_or(false)
-}
-
-/// Resolve `bits` to a heap object of `obj_type` using the copied-minor
-/// classifier, without following forwarding (the caller's fields are already
-/// current). Returns the user address, or `None` if not a valid heap object of
-/// that type.
-///
-/// This intentionally does NOT gate on the mark bit: it resolves a STRONG child
-/// of a holder whose liveness `resolve_live_holder_copied` already established
-/// (a FinalizationRegistry's entries array and records). Requiring MARKED would
-/// wrongly drop an entries array or record that was PROMOTED to old-gen (a minor
-/// doesn't mark old-gen), delaying finalization — the original
-/// `object_value_to_array` / `object_value_with_class` resolvers only checked
-/// validity + `obj_type`, never MARKED.
-unsafe fn classify_object_child(bits: u64, ptrs: &crate::gc::CopyingPointerSet) -> Option<usize> {
-    let ptr = heap_ptr_from_tagged_bits(bits)?;
-    let cp = ptrs.classify(ptr)?;
-    crate::gc_type_is_object!(unsafe { (*cp.header).obj_type }).then_some(ptr)
-}
-
-#[inline(never)]
-unsafe fn classify_gc_type_child(
-    bits: u64,
-    ptrs: &crate::gc::CopyingPointerSet,
-    obj_type: u8,
-) -> Option<usize> {
-    let ptr = heap_ptr_from_tagged_bits(bits)?;
-    let cp = ptrs.classify(ptr)?;
-    (unsafe { (*cp.header).obj_type } == obj_type).then_some(ptr)
-}
-
 /// What a registry-scoped weak pass should do with a holder address.
 enum HolderDisposition {
     /// Live holder at its current address: process its weak slots.
@@ -1184,46 +1056,6 @@ enum HolderDisposition {
     /// Provably dead (unmarked nursery holder) or unclassifiable (stale /
     /// recycled address): remove it from the registry.
     Drop,
-}
-
-/// Decide the disposition of a registered holder in a copied minor. Copied-minor
-/// only: it reads pre-flip from-space headers, so the FORWARDED bit and the
-/// forwarding address are still valid.
-///
-/// A copied minor traces its young set only (`gc::died_in_this_minor`), not
-/// the old generation. So:
-/// * a live young holder is evacuated (FORWARDED) or marked in place; the
-///   copy or the object carries MARKED and had its weak slots repaired this
-///   cycle → `Process`;
-/// * a holder that died in this minor → `Drop`;
-/// * an unmarked OLD/longlived holder can be neither proven dead nor live
-///   here → `Keep`: the minor clears its targets that died in this minor, and
-///   a full GC queues its jobs.
-unsafe fn resolve_weak_holder_copied(
-    ptrs: &crate::gc::CopyingPointerSet,
-    addr: usize,
-) -> HolderDisposition {
-    let Some(cp) = ptrs.classify(addr) else {
-        return HolderDisposition::Drop;
-    };
-    let (cur_addr, cur) = if (*cp.header).gc_flags & crate::gc::GC_FLAG_FORWARDED != 0 {
-        let fwd = crate::gc::forwarding_address(cp.header) as usize;
-        match ptrs.classify(fwd) {
-            Some(cp2) => (fwd, cp2),
-            None => return HolderDisposition::Drop,
-        }
-    } else {
-        (addr, cp)
-    };
-    if header_is_live(cur.header) {
-        // MARKED|PINNED ⇒ scanned this cycle ⇒ weak slots repaired ⇒ processable.
-        return HolderDisposition::Process(cur_addr);
-    }
-    if ptrs.died_in_this_minor(cur) {
-        HolderDisposition::Drop
-    } else {
-        HolderDisposition::Keep
-    }
 }
 
 /// Resumable full/fallback weak processing. Lives in [`sliced`], which carries
@@ -1260,59 +1092,6 @@ unsafe fn resolve_weak_holder_full(
         HolderDisposition::Keep
     } else {
         HolderDisposition::Drop
-    }
-}
-
-/// Copied-minor weak processing (#6182). Iterates ONLY the registered holders
-/// — following each through evacuation and dropping dead ones — instead of
-/// walking the whole arena, and tombstones dead weak targets with the O(1)
-/// page-metadata classifier instead of a full-heap valid-pointer BTreeSet.
-///
-/// Runs at the copied-minor completion point AFTER `repair_weak_slots` and
-/// BEFORE the from-space flip, so weak target slots and holder strong fields
-/// are already current and dead holders' from-space headers are still intact.
-pub(crate) fn process_weak_targets_from_registry(
-    ptrs: &crate::gc::CopyingPointerSet,
-    enqueue_callbacks: bool,
-) {
-    let liveness = CopiedMinorLiveness { ptrs };
-    // Snapshot addresses so the registry can be mutated (rekey moved holders,
-    // drop dead ones) while iterating. Holders don't allocate GC objects in
-    // the helpers below, so no re-entrant `WEAK_HOLDERS` borrow occurs.
-    let snapshot: Vec<usize> =
-        WEAK_HOLDERS.with(|holders| holders.borrow().iter().copied().collect());
-    for addr in snapshot {
-        match unsafe { resolve_weak_holder_copied(ptrs, addr) } {
-            HolderDisposition::Drop => {
-                WEAK_HOLDERS.with(|holders| {
-                    holders.borrow_mut().remove(&addr);
-                });
-            }
-            // Old holder: a minor never marks or frees it, so it may be dead,
-            // and only a full cycle may queue its jobs. Its young targets that
-            // died here must still be cleared now: after the flip their slots
-            // would name reused from-space, which the full can take for live.
-            // A cleared cell stays `Collected` until a full queues it.
-            HolderDisposition::Keep => unsafe {
-                dispatch_weak_holder(addr as *mut ObjectHeader, &liveness, false);
-            },
-            HolderDisposition::Process(current) => {
-                if current != addr {
-                    WEAK_HOLDERS.with(|holders| {
-                        let mut holders = holders.borrow_mut();
-                        holders.remove(&addr);
-                        holders.insert(current);
-                    });
-                }
-                unsafe {
-                    dispatch_weak_holder(
-                        current as *mut ObjectHeader,
-                        &liveness,
-                        enqueue_callbacks,
-                    );
-                }
-            }
-        }
     }
 }
 

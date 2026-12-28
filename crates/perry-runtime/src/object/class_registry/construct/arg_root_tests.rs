@@ -29,7 +29,6 @@ struct MovingGc {
     _nursery: crate::gc::CopyingNurseryTestGuard,
     _triggers: crate::gc::GcTriggerThresholdTestGuard,
     _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard,
-    _poison: crate::arena::ProtectionModeGuard,
 }
 
 fn moving_gc() -> MovingGc {
@@ -37,9 +36,6 @@ fn moving_gc() -> MovingGc {
         _nursery: crate::gc::CopyingNurseryTestGuard::new(0),
         _triggers: crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers(),
         _evacuate: crate::gc::knob_overrides::ForcedEvacuationTestGuard::on(),
-        _poison: crate::arena::ProtectionModeGuard::set(
-            crate::arena::FromSpaceProtection::PoisonOnly,
-        ),
     };
     crate::gc::register_runtime_handle_root_scanner_for_tests();
     guards

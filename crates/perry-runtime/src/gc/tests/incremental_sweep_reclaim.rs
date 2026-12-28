@@ -629,7 +629,7 @@ fn budgeted_reclaim_slices_conservative_pin_cleanup() {
 
     let mut status = budgeted_step_until_phase(GcCyclePhase::Reclaim);
     seed_conservative_pins(6);
-    let initial = cons_pinned_count();
+    let initial = CONS_PINNED.with(|s| s.borrow().len());
     assert_eq!(initial, 6);
 
     assert_eq!(
@@ -638,7 +638,7 @@ fn budgeted_reclaim_slices_conservative_pin_cleanup() {
     );
     assert_eq!(status.phase, GcCyclePhase::Reclaim.ffi_code());
     assert_eq!(
-        cons_pinned_count(),
+        CONS_PINNED.with(|s| s.borrow().len()),
         initial - 1,
         "one reclaim work unit should clear exactly one conservative pin"
     );
@@ -651,13 +651,13 @@ fn budgeted_reclaim_slices_conservative_pin_cleanup() {
         assert_eq!(status.phase, GcCyclePhase::Reclaim.ffi_code());
     }
     assert!(
-        cons_pinned_count() > 0,
+        CONS_PINNED.with(|s| s.borrow().len()) > 0,
         "conservative pin cleanup should still be active after a few one-unit steps"
     );
 
     let completed = complete_budgeted_gc_cycle();
     assert_eq!(completed.status, JS_GC_STEP_STATUS_COMPLETED);
-    assert_eq!(cons_pinned_count(), 0);
+    assert_eq!(CONS_PINNED.with(|s| s.borrow().len()), 0);
     assert_eq!(tracked_malloc_headers_matching(&dead_headers), 0);
     assert_eq!(js_shadow_slot_get(0) & POINTER_MASK, live as u64);
 }

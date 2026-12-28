@@ -171,14 +171,6 @@ pub(super) fn manual_gc_collect_now() {
     // escalation here costs nothing it was protecting.
     //
     // Default-off knob, so nothing about an ordinary `gc()` changes.
-    if super::gc_force_evacuate_enabled() {
-        crate::pheap::scan::from_entry(|| {
-            super::gc_collect_forced_evacuating_minor(GcTriggerSnapshot::capture(
-                GcTriggerKind::Manual,
-            ))
-        })
-        .emit_after_current();
-    }
     // STEP VII-3, rule NP-5: the entry of a manual `gc()`.
     crate::pheap::scan::from_entry(|| {
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual))

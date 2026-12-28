@@ -75,9 +75,6 @@ pub(super) struct ArenaSweepObjectsState {
     /// The full's dead-owner prune already dropped the side-table entries of
     /// every dead object, so a dead payload skips its own table removals.
     full_dead_owners_pruned: bool,
-    /// #10241: a promoted-cohort full armed `promoted_cohort`'s survival
-    /// probe, and this is the synchronous full sweep that answers it.
-    survival_probe: bool,
 }
 
 impl ArenaSweepObjectsState {
@@ -125,10 +122,6 @@ impl ArenaSweepObjectsState {
             dead_objects: 0,
             hole_free: vec![false; n_blocks],
             full_dead_owners_pruned: false,
-            // The probe reads the whole-block walk of a full's sweep, whose
-            // marks are final; a minor's sweep never feeds it.
-            survival_probe: !minor_sweep
-                && super::super::promoted_cohort::survival::survival_probe_armed(),
         }
     }
 
@@ -199,13 +192,6 @@ impl ArenaSweepObjectsState {
             skip[block_idx] = true;
             any = true;
             let bytes = snapshot.offset as u64;
-            if self.survival_probe {
-                super::super::promoted_cohort::survival::note_probe_block_swept(
-                    snapshot.data,
-                    snapshot.offset,
-                    0,
-                );
-            }
             self.freed_bytes = self.freed_bytes.saturating_add(bytes);
             if general {
                 self.eden_dead_bytes = self.eden_dead_bytes.saturating_add(bytes);
@@ -320,16 +306,8 @@ impl ArenaSweepObjectsState {
         let mut done = false;
         if budget == usize::MAX && self.cursor.at_block_boundary() {
             while let Some((block_idx, data, offset, size)) = self.cursor.next_whole_block() {
-                let live_before = self.arena_live_bytes;
                 // SAFETY: the block was snapshotted by this sweep's cursor.
                 unsafe { self.sweep_whole_block(block_idx, data, offset, size) };
-                if self.survival_probe {
-                    super::super::promoted_cohort::survival::note_probe_block_swept(
-                        data,
-                        offset,
-                        self.arena_live_bytes - live_before,
-                    );
-                }
             }
             remaining = 0;
             done = true;

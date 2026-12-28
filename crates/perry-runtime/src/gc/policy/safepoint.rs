@@ -303,24 +303,6 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
     // mirror would leave the back-edge poll armed forever.
     set_safepoint_pending(false);
     let _declared = DeclaredSafepointGuard::enter();
-    // The trigger ladder coalesces the two young resources into the existing
-    // precise handoff. Only small occupancy/capacity selects small copying,
-    // unless a young large container is alive: its edges need the trace.
-    if due == Some(BudgetedGcTrigger::YoungScavengeCap)
-        && !scheduled
-        && gen_gc_enabled()
-        && leaf_service_precedes_copying_cap(
-            scavenge_nursery_cap_dueness_bytes(),
-            crate::arena::copying_from_space_in_use_bytes(),
-        )
-        && !crate::arena::young_large_containers_exist()
-    {
-        super::leaf_service::collect();
-        if open_full {
-            pace_open_full_after_minor();
-        }
-        return true;
-    }
     let kind = match due {
         // #7909: the nursery cap and the whole-arena trigger are the same
         // collection here — this IS the evacuating collector the cap is for.
@@ -396,21 +378,8 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
             _ => "ArenaBytes",
         },
     );
-    // #10241: when this minor's promotion can bring the promoted cohort to its
-    // bound, its promotion walk records the blocks it promotes for the cohort
-    // full that would follow at this safepoint (its survival probe).
-    let record_census = matches!(kind, GcTriggerKind::ArenaBytes)
-        && super::promoted_cohort::promotion_may_reach_bound(
-            crate::arena::copying_from_space_in_use_bytes(),
-        );
-    if record_census {
-        super::mark::promotion_record::begin_recording();
-    }
     // No `force_full_scan`: roots are precise at this safepoint.
     let outcome = super::gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(kind));
-    if record_census {
-        super::mark::promotion_record::finish_recording();
-    }
     match kind {
         GcTriggerKind::MallocCount => {
             gc_finish_malloc_trigger_collection(pre_malloc_count, pre_in_use, outcome);
@@ -427,91 +396,7 @@ fn gc_safepoint_moving_minor_collect(due: impl FnOnce() -> Option<BudgetedGcTrig
     if open_full {
         pace_open_full_after_minor();
     }
-    run_promoted_cohort_full_if_due();
-    super::mark::promotion_record::discard();
     true
-}
-
-/// #10182: run the promoted-cohort full (`gc::promoted_cohort`) if the nursery
-/// minor this precise safepoint just ran brought the cohort to its bound.
-///
-/// Same collection the OldReclaim safepoint arm runs — a synchronous full with
-/// `SkipDisabled` roots — at the same kind of point, and right after a minor,
-/// so an in-place promotion has left no young object for the remembered-set
-/// rebuild to find. Returns whether a full ran.
-pub(in crate::gc) fn run_promoted_cohort_full_if_due() -> bool {
-    // An open budgeted full verifies the cohort when it completes.
-    if !super::promoted_cohort::full_due()
-        || GC_OLD_RECLAIM_IN_PROGRESS.with(Cell::get)
-        || gc_budgeted_cycle_active()
-    {
-        return false;
-    }
-    let _reentry = OldReclaimReentryGuard::enter();
-    let cohort = super::promoted_cohort::promoted_since_full();
-    let bound = super::promoted_cohort::bound_bytes();
-    let before = old_gen_reclaimable_pressure_bytes().saturating_add(external_side_live_bytes());
-    super::diagnostic_hooks::site_trigger_decision("safepoint", "PromotedCohort");
-    super::diagnostic_hooks::site_set_full_site("safepoint_promoted_cohort");
-    // #10241: the full's sweep measures how much of what the minor at this
-    // safepoint promoted is still reachable (`promoted_cohort::PromotedSurvival`).
-    super::promoted_cohort::survival::arm_survival_probe(
-        super::mark::promotion_record::ready_blocks(),
-    );
-    // R-ARM-OWNS (TRIGFULL1 v2, row 5): the cohort's full is the budgeted
-    // full (arm cohort); its probe is read out when it completes.
-    if super::budgeted::gc_safepoint_try_open_cohort_full(cohort, bound, before) {
-        super::mark::promotion_record::discard();
-        return true;
-    }
-    // No `force_full_scan`: roots are precise at this safepoint.
-    gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::OldGenBytes))
-        .emit_after_current();
-    super::mark::promotion_record::discard();
-    finish_promoted_cohort_full(cohort, bound, before);
-    true
-}
-
-/// #10182/#10241: after the promoted-cohort full (synchronous, or the budgeted
-/// full at its completion): read its survival probe, price its yield.
-pub(in crate::gc) fn finish_promoted_cohort_full(cohort: usize, bound: usize, before: usize) {
-    let survival = super::promoted_cohort::survival::take_survival_probe();
-    #[cfg(test)]
-    let feed = !super::promoted_cohort::survival::sabotage::unfed();
-    #[cfg(not(test))]
-    let feed = true;
-    let survival_permille = survival.as_ref().and_then(|s| {
-        if feed && s.minor_view == super::promoted_cohort::survival::MinorView::Exact {
-            super::note_full_measured_promotion_survival(s.promoted_bytes, s.live_bytes)
-        } else {
-            s.permille()
-        }
-    });
-    let after = old_gen_reclaimable_pressure_bytes().saturating_add(external_side_live_bytes());
-    let reclaimed = before.saturating_sub(after);
-    let productive = super::promoted_cohort::record_full_yield(cohort, reclaimed);
-    if super::diagnostic_hooks::enabled() {
-        let (blocks, promoted_by_minor, live_of_promoted, minor_view) =
-            survival.as_ref().map_or((0, 0, 0, "none"), |s| {
-                (
-                    s.blocks,
-                    s.promoted_bytes,
-                    s.live_bytes,
-                    s.minor_view.as_str(),
-                )
-            });
-        eprintln!(
-            "[gc-promoted-cohort] full cohort={cohort} bound={bound} reclaimed={reclaimed} \
-             productive={productive} backoff_shift={} \
-             promoted_blocks={blocks} promoted_by_minor={promoted_by_minor} \
-             live_of_promoted={live_of_promoted} survival_permille={} minor_view={minor_view} \
-             predictor={}",
-            super::promoted_cohort::backoff_shift(),
-            survival_permille.map_or_else(|| "none".to_string(), |p| p.to_string()),
-            super::last_young_survival_permille()
-                .map_or_else(|| "none".to_string(), |p| p.to_string())
-        );
-    }
 }
 
 /// Arm the precise-safepoint poll for work owed there (a deferred collection,

@@ -5,8 +5,6 @@ fn suffix_cursor_offsets_survive_source_evacuation_and_split_slice_owns_its_byte
     use crate::string::suffix_cursor::*;
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _mode =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     let bytes = "ä中😀Ö".repeat(100);

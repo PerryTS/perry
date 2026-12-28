@@ -420,8 +420,6 @@ pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize) {
             "[gc-log] kind=baseline occupancy={old_in_use} born_old={born_old} baseline={baseline}"
         );
     }
-    // #10182: this full verified everything old; the promoted cohort starts over.
-    super::promoted_cohort::note_full_finished(old_in_use);
     // Price escalation against old objects on both sides of the full:
     // R-BASELINE-MARKED for the growth arm's baseline and yield too.
     let post_old = pacing_old_in_use_bytes().saturating_sub(born_old);
@@ -432,8 +430,4 @@ pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize) {
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
     super::rearm_owed_handle_collection();
     GC_OLD_RECLAIM_DEFER_BASE.with(|base| base.set(None));
-    // #7742: the dead bytes that whole-block promotion parked in old-gen are
-    // exactly what this collection just reclaimed, so the running budget that
-    // caps them starts over.
-    super::note_full_collection_reclaimed_old_gen();
 }

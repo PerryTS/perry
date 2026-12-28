@@ -33,9 +33,7 @@ pub(super) unsafe fn remember_mutable_old_to_young_slot(
     if child_addr == 0 || !crate::gc::barrier::remembered_child_needs_tracking(child_addr) {
         return false;
     }
-    // Every rebuild (arming reconstruct, promotion repair) holds an old or
-    // malloc parent here, so a young leaf in the slot has escaped.
-    super::leaf_escape::probe_old_parent_child(child_addr);
+
     sticky.remember_slot(
         parent_header,
         mutable_slot,
@@ -220,8 +218,8 @@ fn restore_surviving_dirty_coverage_impl<const DIAGNOSTICS: bool>(
         if header.is_null() {
             return;
         }
-        let arena_parent = plausible_gc_header(header, true);
-        let malloc_parent = !arena_parent && plausible_gc_header(header, false);
+        let arena_parent = super::root_words::plausible_gc_header(header, true);
+        let malloc_parent = !arena_parent && super::root_words::plausible_gc_header(header, false);
         if !arena_parent && !malloc_parent {
             return;
         }
@@ -348,8 +346,8 @@ fn cross_check_covered_parent(header: *mut GcHeader, sticky: &mut StickyRemember
         if header.is_null() {
             return;
         }
-        let arena_parent = plausible_gc_header(header, true);
-        let malloc_parent = !arena_parent && plausible_gc_header(header, false);
+        let arena_parent = super::root_words::plausible_gc_header(header, true);
+        let malloc_parent = !arena_parent && super::root_words::plausible_gc_header(header, false);
         if !arena_parent && !malloc_parent {
             return;
         }
@@ -375,18 +373,6 @@ fn cross_check_covered_parent(header: *mut GcHeader, sticky: &mut StickyRemember
             remember_mutable_old_to_young_slot(sticky, header, slot);
         });
     }
-}
-
-pub(super) fn rebuild_evacuated_old_to_young_remembered_set<const DIAGNOSTICS: bool>(
-    evacuated_headers: &[*mut GcHeader],
-) -> StickyRememberedSet {
-    let mut sticky = StickyRememberedSet::default();
-    for &header in evacuated_headers {
-        unsafe {
-            remember_evacuated_old_copy_young_slots::<DIAGNOSTICS>(&mut sticky, header);
-        }
-    }
-    sticky
 }
 
 /// The debug/test twin of the rebuild over every moved object: looks the bits
@@ -622,4 +608,20 @@ pub(crate) mod arming_walk_sabotage {
             SKIP_ALL.with(|s| s.set(prior));
         }
     }
+}
+
+/// R-STUB-SLOT, the mutator's half: array chain compression
+/// (`array::forwarding`) rewrites the first stub's forwarding word to the
+/// live head. An in-place promotion leaves the stubs of an Eden chain old and
+/// a young-large head young, so an old stub's word can come to name a young
+/// head it did not name before: remember that word exactly as the promotion
+/// rebuild does for a forwarded header (`repair_promoted_leaf_edges`). A
+/// young stub owes nothing; an old head needs no bit.
+pub(crate) unsafe fn remember_rewritten_growth_stub(h: *mut GcHeader) {
+    if !crate::arena::pointer_in_old_gen(h as usize + GC_HEADER_SIZE) {
+        return;
+    }
+    let mut sticky = StickyRememberedSet::default();
+    remember_evacuated_old_to_young_slot(&mut sticky, h, (h as *mut u8).add(GC_HEADER_SIZE).cast());
+    sticky.restore();
 }

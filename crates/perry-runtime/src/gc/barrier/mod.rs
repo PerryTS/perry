@@ -1059,7 +1059,6 @@ pub(in crate::gc) fn old_arena_parent_store(
     slot_addr: usize,
     child_addr: usize,
 ) {
-    super::leaf_escape::probe_store(parent_addr, child_addr);
     if unsafe { bits.is_recorded(slot_addr) } {
         return;
     }
@@ -1270,8 +1269,7 @@ pub(super) fn write_barrier_parent_without_bits(
     child_addr: usize,
     external_slot: bool,
 ) {
-    // Escape evidence precedes every exit below.
-    super::leaf_escape::probe_store(parent_addr, child_addr);
+
     let Some(parent_kind) = barrier_remembering_parent(parent_addr) else {
         bump_write_barrier_trace_counter(BarrierTraceCounter::ParentNotOldSkips);
         return;
@@ -1367,16 +1365,14 @@ pub(super) fn replay_old_parent_slot_range(parent_addr: usize, slots: *mut u64, 
         if let Some(bits) = bits {
             let run = unsafe { bits.recorded_run(slot_addr, count - i) };
             if run != 0 {
-                for j in i..i + run {
-                    super::leaf_escape::probe_store_bits(parent_addr, unsafe { *slots.add(j) });
-                }
+
                 i += run;
                 continue;
             }
         }
         i += 1;
         let child = unsafe { *(slot_addr as *const u64) };
-        super::leaf_escape::probe_store_bits(parent_addr, child);
+
         let child_addr = decode_heap_addr(child);
         bump_write_barrier_trace_counter(BarrierTraceCounter::Calls);
         if child_addr == 0 {
@@ -1649,7 +1645,7 @@ pub(super) fn decode_heap_addr(bits: u64) -> usize {
         if (bits >> 48) != 0 || addr < 0x10000 || addr & 0x7 != 0 {
             return 0;
         }
-        decode_raw_pointer_candidate(addr)
+        super::root_words::decode_raw_pointer_candidate(addr)
     } else {
         // SHORT_STRING_TAG (0x7FF9), INTERNAL_WORD_TAG (0x7FFE),
         // primitive (0x7FFC), JS_HANDLE (0x7FFB) — none are
@@ -1843,7 +1839,6 @@ fn ever_dirty_tracking_enabled() -> bool {
         // convention, so `PERRY_GC_VERIFY_EVACUATION=0` switched the verifier
         // off while leaving its side table being populated on every barrier.
         super::env_flag_enabled("PERRY_GC_VERIFY_EVACUATION")
-            || super::fromspace_scan::fromspace_scan_enabled()
     })
 }
 
@@ -1964,7 +1959,6 @@ pub(crate) fn runtime_compare_exchange_root_atomic_raw_i64(
 mod runtime_stores;
 pub(crate) use runtime_stores::*;
 
-mod leaf;
 // GCCONC slice 3: the SATB log (flag, per-thread chunk, drain).
 pub(crate) mod satb;
 pub(crate) use satb::{satb_log_range, satb_marking, satb_pre_store, satb_pre_store_ptr};
@@ -1979,7 +1973,6 @@ mod maintenance;
 // Remembered-set root marking (dirty-slot work + `RememberedSetRootMarkState`)
 // lives in a sibling module for the 2000-line file-size gate (#10750).
 mod remembered_mark;
-pub(super) use leaf::{decode_raw_pointer_candidate, raw_child_needs_tracking};
 pub(super) use remembered_mark::{dirty_slot_ranges_for, RememberedSetRootMarkState};
 
 pub(super) use super::barrier_store::{barrier_child_prologue, barrier_remembering_active};

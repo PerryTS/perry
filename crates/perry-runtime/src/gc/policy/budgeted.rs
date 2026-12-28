@@ -60,9 +60,6 @@ struct BudgetedGcCycle {
     /// R-ASSIST-QUANTUM: the steps allocation paid (`MutatorAssist`), for the
     /// done line.
     assists: usize,
-    /// A promoted-cohort full (#10182): the cohort, its bound and the reading
-    /// before it, read out at completion (`finish_promoted_cohort_full`).
-    cohort: Option<(usize, usize, usize)>,
 }
 
 /// R-ARM-OWNS (TRIGFULL1 v2): the arm that owes an old full and its headroom
@@ -815,8 +812,6 @@ fn gc_start_budgeted_full_cycle_with(
         let _ = super::super::gc_collect_minor_with_trigger_inner(
             GcTriggerSnapshot::capture(trigger_kind),
             super::super::FullEscalation::Refused,
-            super::super::CopyingFastPath::Allowed,
-            super::super::FallbackMoves::LowPause,
         );
         super::instruments::note_start_minor_duration(
             minor_started
@@ -874,7 +869,6 @@ fn gc_start_budgeted_full_cycle_with(
         mark_done: 0,
         drained: false,
         assists: 0,
-        cohort: None,
     }
 }
 
@@ -912,36 +906,12 @@ fn gc_start_budgeted_minor_fallback_cycle_with_snapshot(
     let start = Instant::now();
     crate::arena::old_pages_begin_gc_cycle();
     clear_mark_seeds();
-    let previous_pause_us = gc_last_pause_us();
-    let current_rss_bytes = crate::process::get_rss_bytes();
-    let low_pause_non_moving = progress_kind.is_budgeted();
-    // The move veto has two controllers (#7611): `low_pause_non_moving` (behavioural test
-    // `budgeted_low_pause_minor_does_not_evacuate`) and the imprecise-point
-    // veto (`an_imprecise_point_moves_no_object`), both in `evacuation_veto`.
-    let move_veto = evacuation_veto(low_pause_non_moving);
-    let evacuation_policy_allowed = move_veto.is_none();
-    let force_evacuation = evacuation_policy_allowed && gc_force_evacuate_enabled();
-    let evacuation_policy_disabled_reason = move_veto.unwrap_or(EVACUATION_POLICY_DISABLED_REASON);
-    let old_page_selection = if evacuation_policy_allowed && old_to_young_tracking_complete() {
-        select_old_page_defrag_pages(force_evacuation)
-    } else {
-        OldPageDefragSelection::default()
-    };
-    let old_page_source_blocks =
-        crate::arena::old_arena_source_blocks_for_pages(&old_page_selection.pages);
     let state = GcCycleState::new_minor_fallback(
         trigger,
         trace,
         start,
         progress_kind,
         prev_in_alloc,
-        previous_pause_us,
-        current_rss_bytes,
-        evacuation_policy_allowed,
-        force_evacuation,
-        evacuation_policy_disabled_reason,
-        old_page_selection,
-        old_page_source_blocks,
     );
     BudgetedGcCycle {
         collection_kind: state.collection_kind(),
@@ -959,7 +929,6 @@ fn gc_start_budgeted_minor_fallback_cycle_with_snapshot(
         owed_units: 0,
         drained: false,
         assists: 0,
-        cohort: None,
     }
 }
 
@@ -1190,9 +1159,6 @@ fn gc_finish_budgeted_cycle(mut cycle: BudgetedGcCycle) -> GcStepReport {
                 super::idle_reclaim::note_cycle_completed(freed);
             }
         }
-    }
-    if let Some((cohort, bound, before)) = cycle.cohort {
-        super::safepoint::finish_promoted_cohort_full(cohort, bound, before);
     }
     GC_BUDGETED_CYCLE_ACTIVE.with(|active| active.set(false));
     // R-ASSIST-QUANTUM: no full open, the limit is the block's again.
@@ -1485,46 +1451,6 @@ pub(in crate::gc) fn test_open_escalated_full(prev_in_alloc: u8) -> GcCollectOut
         malloc_swept: false,
         trace: None,
     }
-}
-
-/// Row 5 of v2 §1a: the promoted cohort at its bound opens the budgeted full
-/// (arm cohort, `H = bound - promoted`); the safepoint minor that brought it
-/// there is the opening minor. Its survival probe is armed by the caller and
-/// read out at completion. Returns whether it opened.
-pub(in crate::gc) fn gc_safepoint_try_open_cohort_full(
-    cohort: usize,
-    bound: usize,
-    before: usize,
-) -> bool {
-    // The caller holds the old-reclaim reentry guard (it asked it first).
-    // A cohort at its bound is at its threshold (R-AT-THRESHOLD-IS-SYNC).
-    let owed = FullOwed {
-        arm: "cohort",
-        headroom: bound.saturating_sub(cohort),
-    };
-    if !opens_ahead(owed)
-        || gc_budgeted_cycle_active()
-        || gc_budgeted_start_blocked()
-        || super::schedule::budgeted_old_reclaim_forced()
-    {
-        return false;
-    }
-    let Some(_guard) = BudgetedGcStepGuard::enter() else {
-        return false;
-    };
-    GC_TRIGGER_BUMPED.with(|c| c.set(false));
-    let mut cycle = gc_start_budgeted_full_cycle_with(
-        GcTriggerKind::OldGenBytes,
-        BudgetedGcRebaseline::OldReclaim,
-        GcProgressKind::NormalIncremental,
-        owed,
-        OpeningMinor::AlreadyRan,
-    );
-    cycle.cohort = Some((cohort, bound, before));
-    install_old_full(cycle);
-    drop(_guard);
-    ask_open_full_limit(LimitAsk::Safepoint);
-    true
 }
 
 /// Open the budgeted old full now (OldGenBytes, rebaselined as an old

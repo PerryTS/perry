@@ -271,38 +271,6 @@ fn old_only_remembered_rebuild_preserves_unfiltered_arena_and_malloc_edges() {
     run_isolated(|| old_only_rebuild_matches_whole_heap(false));
 }
 
-/// The first remembered-set read can occur AFTER the copying minor retags
-/// Eden old but BEFORE it transfers those blocks into OLD_ARENA. A cursor
-/// that only snapshots OLD_ARENA would silently lose this old-to-malloc edge.
-#[test]
-fn remembered_rebuild_keeps_parents_during_in_place_promotion() {
-    run_isolated(|| {
-        let (parent, fields) = unsafe { alloc_nursery_test_object(1) };
-        let child = gc_malloc(16, GC_TYPE_STRING);
-        assert!(malloc_user_ptr_tracked(child));
-        raw_store(parent as usize, fields, string_bits(child as usize));
-        let promotion = crate::arena::retag_young_for_in_place_promotion(false);
-        assert!(matches!(
-            crate::arena::classify_heap_space(parent as usize),
-            crate::arena::HeapSpace::PromotedYoung
-        ));
-        let fast = OldToYoungRememberedRebuildState::new(false).finish_unbounded();
-        let reference =
-            OldToYoungRememberedRebuildState::whole_heap_for_test(false).finish_unbounded();
-        assert!(
-            reference.old_slots != 0,
-            "the promotion-window edge must be live"
-        );
-        assert_eq!(fast.old_slots, reference.old_slots);
-        assert_eq!(fast.external_pages, reference.external_pages);
-        let finished = crate::arena::finish_in_place_promotion(
-            promotion,
-            crate::arena::PromotionLiveness::AssumeAllLive,
-        );
-        assert!(finished.objects > 0);
-    });
-}
-
 fn step_to(state: &mut GcCycleState, target: GcCyclePhase) {
     for _ in 0..100_000 {
         if state.phase() == target {

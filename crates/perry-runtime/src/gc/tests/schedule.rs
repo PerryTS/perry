@@ -297,37 +297,3 @@ fn a_blocked_safepoint_consumes_no_schedule_slot() {
         "a blocked safepoint must not tick the schedule"
     );
 }
-
-/// A scheduled minor that leaves survivors in place would move nothing, so it
-/// could not surface a stale-pointer bug at all — the mode would be a knob whose
-/// name promises relocation stress and whose effect is sweep pressure. A
-/// resolved seed therefore implies forced evacuation, UNCONDITIONALLY:
-/// `PERRY_GEN_GC_EVACUATE`, whose `=0` an earlier draft granted precedence over
-/// the seed, was deleted by #7611 as the one way an ambient environment
-/// variable could silently turn a #7154 instrument into a no-op.
-#[cfg(perry_gc_instruments)]
-#[test]
-fn the_schedule_implies_forced_evacuation() {
-    let _off = ScheduleGuard::off();
-    let off = gc_force_evacuate_enabled();
-    let _on = ScheduleGuard::set(7, rate_threshold(1.0));
-    assert!(
-        gc_force_evacuate_enabled(),
-        "a resolved seed must force evacuation in every environment (force_off={off})"
-    );
-}
-
-/// Inertness, stated as the collector sees it: with no seed the two knobs change
-/// nothing about evacuation policy, which is the only collector decision this
-/// mode reaches into outside the safepoint arm asserted above.
-#[test]
-fn unset_is_inert_for_evacuation_policy() {
-    let _off = ScheduleGuard::off();
-    let baseline = super::super::env_flag_enabled("PERRY_GC_FORCE_EVACUATE");
-    assert_eq!(
-        gc_force_evacuate_enabled(),
-        baseline,
-        "with no seed set, forced evacuation must be decided exactly as it was \
-         before this mode existed"
-    );
-}

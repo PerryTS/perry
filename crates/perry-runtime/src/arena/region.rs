@@ -492,31 +492,6 @@ mod tests {
     }
 
     #[test]
-    fn dense_nursery_advice_survives_speculative_and_committed_promotion() {
-        crate::arena::tests::run_with_fresh_arenas(|| {
-            let user = crate::arena::arena_alloc_gc(24, 8, crate::gc::GC_TYPE_STRING);
-            let base = (user as usize & !(ALIGN - 1)) as *mut u8;
-            assert!(flags_for(base).split_whitespace().any(|v| v == "hg"));
-            let speculative = crate::arena::retag_young_for_in_place_promotion(true);
-            assert!(
-                !speculative.is_empty(),
-                "LIVE SUBJECT: retagged nursery block"
-            );
-            assert!(flags_for(base).split_whitespace().any(|v| v == "hg"));
-            crate::arena::undo_in_place_promotion_retag(&speculative);
-            assert!(flags_for(base).split_whitespace().any(|v| v == "hg"));
-            let promotion = crate::arena::retag_young_for_in_place_promotion(false);
-            let stats = crate::arena::finish_in_place_promotion(
-                promotion,
-                crate::arena::PromotionLiveness::AssumeAllLive,
-            );
-            assert!(stats.objects > 0);
-            assert!(crate::arena::pointer_in_old_gen(user as usize));
-            assert!(flags_for(base).split_whitespace().any(|v| v == "hg"));
-        });
-    }
-
-    #[test]
     fn mature_complete_units_keep_partial_tails_on_base_pages() {
         unsafe {
             let len = ALIGN + 4096;

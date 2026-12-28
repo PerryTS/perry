@@ -7,7 +7,6 @@
 //! even where an enclosing scope would still advance the generation.
 
 use super::super::heap_generation::{heap_changes_of_kind, heap_generation, HeapChangeKind};
-use super::super::promote_in_place::InPlacePromotionTestGuard;
 use super::super::*;
 use super::support::*;
 
@@ -49,27 +48,6 @@ fn a_copying_minor_advances_the_heap_generation() {
         "the witness must actually have moved"
     );
     assert_advanced(HeapChangeKind::CopyingMinor, generation, kind);
-}
-
-#[test]
-fn an_in_place_promotion_advances_the_heap_generation() {
-    let _guard = CopyingNurseryTestGuard::new(4);
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _promote = InPlacePromotionTestGuard::enabled(1000);
-    let child = young_leaf();
-    js_shadow_slot_set(0, ptr_bits(child));
-    let (generation, kind) = (
-        heap_generation(),
-        heap_changes_of_kind(HeapChangeKind::Promotion),
-    );
-
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-
-    assert!(
-        trace.copying_nursery.in_place_promoted_objects > 0,
-        "the cycle must have promoted in place"
-    );
-    assert_advanced(HeapChangeKind::Promotion, generation, kind);
 }
 
 #[test]
@@ -168,27 +146,6 @@ fn an_incremental_reclaim_step_advances_the_heap_generation() {
     assert_advanced(HeapChangeKind::Reclaim, generation, kind);
 }
 
-fn forced_evacuating_minor() -> GcCycleTrace {
-    isolate_runtime_layout_blocks();
-    let _defrag = super::super::oldgen_defrag::OldDefragTestEnable::new();
-    let (parent, fields) = unsafe { alloc_old_test_object(1) };
-    let parent_header = unsafe { header_from_user_ptr(parent as *const u8) };
-    let _dead = crate::arena::arena_alloc_gc_old(40, 8, GC_TYPE_STRING);
-    unsafe {
-        crate::gc::mark_state::set_marked(parent_header);
-    }
-    let _ = sweep_with_age_bump(false);
-    let _frame = js_shadow_frame_push(1);
-    let child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    let _copy_only_root_guard = TemporaryCopyOnlyRootScanner::rust_bits(&[ptr_bits(child)]);
-    unsafe {
-        *fields = ptr_bits(child);
-    }
-    js_write_barrier_slot(ptr_bits(parent as usize), fields as u64, ptr_bits(child));
-    js_shadow_slot_set(0, ptr_bits(parent as usize));
-    collect_minor_trace(GcTriggerKind::Direct)
-}
-
 struct ResetGcTestState;
 
 impl Drop for ResetGcTestState {
@@ -219,40 +176,6 @@ macro_rules! evacuation_setup {
     };
 }
 
-#[test]
-fn minor_prelude_evacuation_advances_the_heap_generation() {
-    evacuation_setup!();
-    let (generation, kind) = (
-        heap_generation(),
-        heap_changes_of_kind(HeapChangeKind::Evacuation),
-    );
-
-    let trace = forced_evacuating_minor();
-
-    assert!(
-        trace.evacuation.objects > 0,
-        "the minor must have evacuated"
-    );
-    assert_advanced(HeapChangeKind::Evacuation, generation, kind);
-}
-
-#[test]
-fn old_page_compaction_advances_the_heap_generation() {
-    evacuation_setup!();
-    let (generation, kind) = (
-        heap_generation(),
-        heap_changes_of_kind(HeapChangeKind::Compaction),
-    );
-
-    let trace = forced_evacuating_minor();
-
-    assert!(
-        trace.evacuation.old_page_moved_objects >= 1,
-        "the minor must have moved an object off a selected old page"
-    );
-    assert_advanced(HeapChangeKind::Compaction, generation, kind);
-}
-
 /// Restores the pinned scan mode a test lifted to engage a valve's guard.
 struct RestoreScanOverride(Option<roots::ConservativeStackScanMode>);
 
@@ -260,33 +183,6 @@ impl Drop for RestoreScanOverride {
     fn drop(&mut self) {
         roots::set_conservative_stack_scan_override(self.0);
     }
-}
-
-/// An allocation-point valve asks for the conservative scan; where the target
-/// cannot run it (wasm, modelled by `ConservativeScanEffectiveTestGuard`) the
-/// collection is not at a precise point, so it moves no existing object: the
-/// forced fixture that `old_page_compaction_advances_the_heap_generation` moves
-/// stays put, and the policy names why.
-#[test]
-fn an_imprecise_point_moves_no_object() {
-    evacuation_setup!();
-    let _effective = crate::gc::roots::ConservativeScanEffectiveTestGuard::set(false);
-    let _restore = RestoreScanOverride(roots::set_conservative_stack_scan_override(None));
-    let _scan =
-        roots::ManualGcScanGuard::force_full_scan(ConservativeScanSite::OldReclaimAllocPoint);
-    assert!(matches!(
-        roots::conservative_stack_scan_decision(),
-        roots::ConservativeStackScanDecision::Scan
-    ));
-    let generation = heap_changes_of_kind(HeapChangeKind::Compaction);
-
-    let trace = forced_evacuating_minor();
-
-    assert_eq!(trace.evacuation_policy.reason, "imprecise_point");
-    assert!(!trace.evacuation_policy.enabled);
-    assert_eq!(trace.evacuation.objects, 0, "nothing may move");
-    assert_eq!(trace.evacuation.old_page_moved_objects, 0);
-    assert_eq!(heap_changes_of_kind(HeapChangeKind::Compaction), generation);
 }
 
 #[test]

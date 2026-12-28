@@ -26,7 +26,6 @@
 //! records without protecting pages. Freed memory stays mapped for the life of
 //! the process, so use it on bounded runs.
 
-use super::quarantine::{mprotect_range, page_interior, FromSpaceProtection};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static SPANS_RETIRED: AtomicU64 = AtomicU64::new(0);
@@ -51,7 +50,7 @@ pub(crate) fn old_sweep_protection_mode() -> FromSpaceProtection {
     use std::sync::OnceLock;
     static CACHED: OnceLock<FromSpaceProtection> = OnceLock::new();
     *crate::once_init::get_or_init(&CACHED, || {
-        super::quarantine::parse_protection_mode(
+        parse_protection_mode(
             std::env::var("PERRY_GC_PROTECT_OLD_SWEEP").ok().as_deref(),
         )
     })
@@ -268,7 +267,7 @@ extern "C" fn sweep_fault_handler(
                 describe(what, value, span);
             }
             eprintln!("  backtrace:");
-            super::quarantine::emit_native_backtrace();
+            emit_native_backtrace();
         }
     }
     // Hand the fault back to whoever handled it before: the instruction faults
@@ -360,3 +359,102 @@ mod tests {
         assert_eq!(left, vec![kept_header]);
     }
 }
+
+// ---- From the deleted `arena/quarantine.rs` (the from-space quarantine): the
+// protection mode and the page helpers the sweep quarantine shares.
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FromSpaceProtection {
+    /// Knob unset or explicitly off — the ordinary reset path runs.
+    Off,
+    /// Poison the retired bytes, do not change page protection.
+    PoisonOnly,
+    /// Poison, then `mprotect(PROT_NONE)` the page-aligned interior.
+    ProtectPages,
+}
+
+/// Pure knob parse, so the mapping is testable without mutating process
+/// environment (the live reader caches in a `OnceLock`, as every other GC knob
+/// does, and a cached knob cannot be re-read by a later test).
+pub(crate) fn parse_protection_mode(raw: Option<&str>) -> FromSpaceProtection {
+    match raw {
+        Some("1") | Some("on") | Some("true") => FromSpaceProtection::ProtectPages,
+        Some("poison") => FromSpaceProtection::PoisonOnly,
+        _ => FromSpaceProtection::Off,
+    }
+}
+
+#[cfg(unix)]
+fn page_size() -> usize {
+    use std::sync::OnceLock;
+    static CACHED: OnceLock<usize> = OnceLock::new();
+    *crate::once_init::get_or_init(&CACHED, || {
+        let raw = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if raw > 0 {
+            raw as usize
+        } else {
+            4096
+        }
+    })
+}
+
+/// Non-Unix: no `sysconf`. Only used to size the would-be protected interior,
+/// which `mprotect_range` then declines to protect, so the value is inert.
+#[cfg(not(unix))]
+fn page_size() -> usize {
+    4096
+}
+
+/// The page-aligned interior of `[base, base + size)`, or `None` when the block
+/// is too small / too badly aligned to contain a whole page.
+fn page_interior(base: usize, size: usize) -> Option<(usize, usize)> {
+    let page = page_size();
+    let start = base.checked_add(page - 1)? & !(page - 1);
+    let end = (base.checked_add(size)?) & !(page - 1);
+    if end > start {
+        Some((start, end - start))
+    } else {
+        None
+    }
+}
+
+#[cfg(unix)]
+fn mprotect_range(base: usize, len: usize, prot: libc::c_int) -> bool {
+    // SAFETY: `base`/`len` are page-aligned and describe memory this process
+    // owns (an arena block detached from the arena and held by the quarantine).
+    unsafe { libc::mprotect(base as *mut libc::c_void, len, prot) == 0 }
+}
+
+/// Non-Unix: there is no `mprotect`. Reporting failure is what makes the
+/// degradation to poison-only visible in `bytes_protected` rather than silent.
+#[cfg(not(unix))]
+fn mprotect_range(_base: usize, _len: usize, _prot: i32) -> bool {
+    false
+}
+
+// `libc::backtrace`/`backtrace_symbols_fd` are a glibc extension: they do not
+// exist in musl, so `target_os = "linux"` alone selected a body that cannot
+// compile for `x86_64-unknown-linux-musl` (#9245-era release leg, E0425). The
+// musl build takes the empty arm below.
+#[cfg(all(
+    unix,
+    any(target_os = "macos", all(target_os = "linux", target_env = "gnu"))
+))]
+fn emit_native_backtrace() {
+    const MAX_FRAMES: usize = 64;
+    let mut frames = [std::ptr::null_mut::<libc::c_void>(); MAX_FRAMES];
+    // SAFETY: `backtrace`/`backtrace_symbols_fd` are the async-signal-safe pair
+    // (`_fd` writes directly and does not call `malloc`).
+    unsafe {
+        let n = libc::backtrace(frames.as_mut_ptr(), MAX_FRAMES as libc::c_int);
+        if n > 0 {
+            libc::backtrace_symbols_fd(frames.as_ptr(), n, 2);
+        }
+    }
+}
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))
+))]
+fn emit_native_backtrace() {}

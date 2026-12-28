@@ -36,7 +36,6 @@
 //! `gc::tests::static_scan` proves the check fires on a sabotaged plan and that
 //! both collectors take the path.
 
-use super::copying_parent_facts::ParentRemembering;
 use super::*;
 
 /// One object's scan: the explicit edges and the payload mask.
@@ -107,38 +106,6 @@ unsafe fn static_scan_body<const BASE: usize, const META: bool>(
     #[cfg(any(test, debug_assertions))]
     assert_matches_generic_walk(header, record, &scan, full.is_some());
     Some(scan)
-}
-
-impl<const PAR: bool> CopyingNurseryCollector<PAR> {
-    /// The copying minor's walk of a [`StaticScan`].
-    #[inline(always)]
-    pub(super) unsafe fn visit_static_scan<const DIAGNOSTICS: bool>(
-        &mut self,
-        scan: &StaticScan,
-        header: *mut GcHeader,
-        weak: bool,
-        remembering: ParentRemembering,
-    ) {
-        if let Some(slot) = scan.meta_edge {
-            self.visit_slot_with_parent_facts::<DIAGNOSTICS>(
-                GcMutableSlot::pointer(slot.cast()),
-                header,
-                weak,
-                remembering,
-            );
-        }
-        let mut word = scan.mask;
-        while word != 0 {
-            let index = word.trailing_zeros() as usize;
-            word &= word - 1;
-            self.visit_slot_with_parent_facts::<DIAGNOSTICS>(
-                GcMutableSlot::new(scan.payload.add(index), None),
-                header,
-                weak,
-                remembering,
-            );
-        }
-    }
 }
 
 /// The edges of a [`StaticScan`] for the full mark, with the layout kinds the

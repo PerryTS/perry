@@ -11,7 +11,6 @@
 //! Each test runs its subject and the twin that restores one wrong answer of
 //! the predicate (`died_sabotage`); the twin must give the other result.
 use super::super::dead_owner::died_sabotage;
-use super::super::promote_in_place::InPlacePromotionTestGuard;
 use super::super::*;
 use super::support::*;
 
@@ -65,7 +64,6 @@ fn on_promoting_heap<T: Send + 'static>(mode: u8, body: fn() -> T) -> T {
     std::thread::spawn(move || {
         let _guard = CopyingNurseryTestGuard::new(4);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _promote = InPlacePromotionTestGuard::enabled(1000);
         let _mode = died_sabotage::Guard::arm(mode);
         body()
     })

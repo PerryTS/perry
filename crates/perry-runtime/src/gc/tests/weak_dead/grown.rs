@@ -216,7 +216,6 @@ fn tenured_weakref(lives: bool, promote: bool, twin: bool) -> (Seen, bool) {
         js_shadow_slot_set(0, ptr_bits(holder as usize));
         js_shadow_slot_set(2, ptr_bits(first));
         {
-            let _promote = InPlacePromotionTestGuard::enabled(1000);
             traced_promoting_minor();
         }
         let holder = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
@@ -225,7 +224,6 @@ fn tenured_weakref(lives: bool, promote: bool, twin: bool) -> (Seen, bool) {
         crate::weakref::test_support::set_weakref_target(holder as *mut _, ptr_bits(source));
         let grown = crate::array::js_array_grow(source as *mut _, 2 * LARGE_CAPACITY) as usize;
         js_shadow_slot_set(1, if lives { ptr_bits(grown) } else { 0 });
-        let _promote = promote.then(|| InPlacePromotionTestGuard::enabled(1000));
         let trace = collect_minor_trace(GcTriggerKind::Direct);
         assert!(
             !promote || trace.copying_nursery.in_place_promotion,
@@ -284,7 +282,6 @@ fn old_stub_of_a_young_array(set: bool, budgeted: bool, unrecorded: bool) -> (us
         let holder = if set { Holder::Set } else { Holder::Map };
         let _ = hold(holder, first);
         {
-            let _promote = InPlacePromotionTestGuard::enabled(1000);
             traced_promoting_minor();
         }
         let source = (js_shadow_slot_get(1) & POINTER_MASK) as usize;

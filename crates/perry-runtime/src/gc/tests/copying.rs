@@ -6,17 +6,14 @@ mod fabricated_map_rejection;
 mod key_object;
 mod latch;
 mod malloc_weak_owners;
-mod nursery_parent_probe;
 mod pointer_publish_7154;
 mod probe_index_moves;
 mod promise_side_tables;
-mod promoted_remembered_7803;
 mod regexp_matcher_edge;
 mod shift_queue;
 mod splice_unshift;
 mod survival_and_malloc;
 mod verify_malloc_borrow;
-mod verify_mark_old_child;
 mod verify_parent_context;
 mod weak_holder_registry;
 mod weak_semantics;
@@ -721,27 +718,6 @@ fn test_copied_minor_eligibility_falls_back_for_barriers_inactive() {
 }
 
 #[test]
-fn test_copied_minor_eligibility_falls_back_for_conservative_stack_scan() {
-    let _isolation = copying_nursery_isolation_lock();
-    let _barrier_guard = GeneratedWriteBarrierTestGuard::active();
-
-    let eligibility = CopiedMinorEligibility::evaluate_with_stack_decision::<{ cfg!(test) }>(
-        GcTriggerKind::Direct,
-        ConservativeStackScanDecision::Scan,
-    );
-
-    assert!(!eligibility.eligible);
-    assert_eq!(
-        eligibility.fallback_reason,
-        CopiedMinorFallbackReason::ConservativeStack
-    );
-    assert_eq!(
-        conservative_stack_scan_decision_for(ConservativeStackScanMode::Full, false),
-        ConservativeStackScanDecision::Scan
-    );
-}
-
-#[test]
 fn test_copied_minor_eligibility_auto_skips_conservative_stack_scan() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -855,25 +831,6 @@ fn test_copied_minor_eligibility_empty_ffi_copy_only_scanner_falls_back() {
         1
     );
     assert_eq!(trace.legacy_copy_only_scanner_pinned.emitted_roots, 0);
-}
-
-#[test]
-fn test_copied_minor_eligibility_rejects_copy_only_without_scanning_roots() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let child = young_leaf();
-    let _copy_only_root_guard = TemporaryCopyOnlyRootScanner::rust_bits(&[ptr_bits(child)]);
-
-    let eligibility = CopiedMinorEligibility::evaluate::<{ cfg!(test) }>(GcTriggerKind::Direct);
-
-    assert!(!eligibility.eligible);
-    assert_eq!(
-        eligibility.fallback_reason,
-        CopiedMinorFallbackReason::CopyOnlyRoots
-    );
-    assert_eq!(eligibility.legacy_root_stats.registered_rust_scanners, 1);
-    assert_eq!(eligibility.legacy_root_stats.emitted_roots, 0);
-    assert_eq!(eligibility.legacy_root_stats.emitted_young_roots, 0);
 }
 
 #[test]

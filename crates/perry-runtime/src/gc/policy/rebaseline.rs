@@ -303,13 +303,7 @@ fn gc_rebaseline_arena_trigger_after_collection(
     let stepped = new_total.saturating_add(step);
     let capped = stepped.min(gc_trigger_absolute_ceiling_bytes());
     let floor = new_total.saturating_add(gc_trigger_headroom_floor_bytes());
-    // #7742: whole-block promotion hands Eden's blocks to old-gen instead of
-    // recycling them, so the free young capacity that would have carried the
-    // mutator to the next collection is gone from `new_total`. Give it back as
-    // headroom (consumed once) rather than by re-reserving the blocks, which
-    // would map memory the program may never reach.
-    let next_trigger =
-        std::cmp::max(capped, floor).saturating_add(super::take_promoted_young_capacity_credit());
+    let next_trigger = std::cmp::max(capped, floor);
     GC_NEXT_TRIGGER_BYTES.with(|c| c.set(next_trigger));
     GC_TRIGGER_ARMED.with(|a| a.set(true));
     if crate::gc::diagnostic_hooks::enabled() {

@@ -5,7 +5,7 @@
 use std::sync::OnceLock;
 
 use super::policy::{
-    GC_COPY_PROMOTION_HANDOFF_MIN_BYTES, GC_MOVING_DEFER_SLACK_BYTES,
+    GC_MOVING_DEFER_SLACK_BYTES,
     GC_OLD_GEN_RECLAIM_GROWTH_BYTES, GC_OLD_GEN_RECLAIM_THRESHOLD_BYTES,
     GC_SUPPRESSED_TINY_PARSE_FULL_GC_IN_USE_TRIGGER_BYTES,
     GC_SUPPRESSED_TINY_PARSE_IN_USE_TRIGGER_BYTES, GC_TRIGGER_ABSOLUTE_CEILING,
@@ -170,13 +170,6 @@ budget_scaled_accessor!(
     GC_OLD_GEN_RECLAIM_GROWTH_BYTES,
     1,
     12,
-    2 * 1024 * 1024
-);
-budget_scaled_accessor!(
-    gc_copy_promotion_handoff_min_dyn_bytes,
-    GC_COPY_PROMOTION_HANDOFF_MIN_BYTES,
-    1,
-    16,
     2 * 1024 * 1024
 );
 budget_scaled_accessor!(

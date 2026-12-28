@@ -102,8 +102,6 @@ fn json_lazy_growth_owner_alone_retains_forwarded_array_and_children_across_mino
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     let scope = RuntimeHandleScope::new();
     unsafe {
@@ -201,8 +199,6 @@ fn json_owned_tape_roots_its_blob_through_copied_minor_during_construction() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     let source = br#"["owned-alpha-long","owned-beta-long"]"#;
     let text = crate::js_string_from_bytes(source.as_ptr(), source.len() as u32);
@@ -380,8 +376,6 @@ fn json_lazy_assignment_roots_heap_key_and_value_during_materialization() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _evacuation = ForcedEvacuationTestGuard::on();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
     let lazy = unsafe { owned_small(b"[1,2,3]") };
     // The header is movable now, and this test forces an evacuation through

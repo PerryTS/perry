@@ -282,10 +282,10 @@ fn collect(collector: Collector) {
         }
         Collector::EvacuatingMinor => {
             let _force = ForcedEvacuationTestGuard::on();
-            gc_collect_compacting_minor(trigger());
+            gc_collect_minor_with_trigger(trigger());
         }
         Collector::CompactingMinor => {
-            gc_collect_compacting_minor(trigger());
+            gc_collect_minor_with_trigger(trigger());
         }
         Collector::BudgetedMinor => {
             // Just due (`make_arena_trigger_due`), then suppressed again: the
@@ -912,82 +912,6 @@ fn a_store_that_bypasses_the_barrier_aborts_the_verified_collection() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn evacuating_the_image_forwards_every_pointer_into_the_copy() {
-    let _image = ImageFixture::take();
-    let _quiet = quiet();
-    let evacuation = crate::gc::image_evacuate::evacuate_realm_image();
-    assert!(evacuation.cell_count() >= 2);
-    let leftovers = crate::gc::image_evacuate::words_pointing_into_image(&evacuation);
-    assert!(
-        leftovers.is_empty(),
-        "words still naming the image: {leftovers:x?}"
-    );
-    let copy = evacuation
-        .forward(object_user())
-        .expect("the object cell was copied");
-    let closure_copy = evacuation
-        .forward(closure_user())
-        .expect("the function cell was copied");
-    assert!(!crate::value::addr_class::realm::is_image_object(copy));
-    assert!(
-        heap_objects().contains(&copy),
-        "the copy is an ordinary heap cell"
-    );
-    let scope = RuntimeHandleScope::new();
-    let rooted = scope.root_raw_mut_ptr(copy as *mut u8);
-    let read = |name: &str| {
-        crate::object::js_object_get_field_by_name(
-            rooted.get_raw_mut_ptr::<ObjectHeader>(),
-            key(name),
-        )
-        .bits()
-    };
-    assert_eq!(
-        read("value"),
-        POINTER_TAG | closure_copy as u64,
-        "the copy names the copied function"
-    );
-    // A patch on the copy is invisible to the image, and vice versa.
-    crate::object::js_object_set_field_by_name(
-        rooted.get_raw_mut_ptr::<ObjectHeader>(),
-        key("done"),
-        7.0,
-    );
-    assert_eq!(get("done"), crate::value::TAG_FALSE);
-    set("done", crate::value::TAG_TRUE);
-    assert_eq!(read("done"), 7.0f64.to_bits());
-    // The copy is traced and movable like any heap cell.
-    for collector in EVERY_COLLECTOR {
-        collect(collector);
-        let value = read("value");
-        let call = crate::closure::js_closure_call0(
-            (value & POINTER_MASK) as *const ClosureHeader,
-            crate::closure::plain_call_receiver(),
-        );
-        assert_eq!(call, 42.0, "the copied function after {collector:?}");
-        assert!(!crate::value::addr_class::realm::is_image_object(
-            (value & POINTER_MASK) as usize
-        ));
-    }
-}
-
-#[test]
-fn knockout_forwarding_leaves_words_naming_the_image() {
-    let _image = ImageFixture::take();
-    let _quiet = quiet();
-    let _knock = sabotage::Guard::arm(sabotage::FORWARD);
-    let evacuation = crate::gc::image_evacuate::evacuate_realm_image();
-    let leftovers = crate::gc::image_evacuate::words_pointing_into_image(&evacuation);
-    let copy = evacuation.forward(object_user()).unwrap();
-    assert!(
-        leftovers
-            .iter()
-            .any(|&(at, _)| at > copy && at < copy + OBJECT_CELL as usize),
-        "the object copy's `value` slot must still name the image: {leftovers:x?}"
-    );
-}
-
-#[test]
 fn image_birth_facts_match_heap_births_and_integrity_changes_pass_the_audit() {
     for change in [
         crate::object::js_object_freeze,
@@ -1058,36 +982,6 @@ fn runtime_layout_image_keys_need_no_full_trace_visit() {
         assert_eq!(get("done"), crate::value::TAG_FALSE);
         assert_eq!(call_value(), 42.0);
     }
-}
-
-#[test]
-fn evacuation_shares_lists_and_copies_realm_objects_and_functions() {
-    let _image = ImageFixture::take();
-    let _quiet = quiet();
-    let record = crate::object::shapes::shape_record_for_word(LayoutWord(ITERATOR_RESULT)).unwrap();
-    let keys = record.keys() as usize;
-    assert!(crate::value::addr_class::realm::is_image_object(keys));
-    set("done", POINTER_TAG | keys as u64);
-    let evacuation = crate::gc::image_evacuate::evacuate_realm_image();
-    assert!(evacuation.cell_count() >= 2);
-    assert_eq!(
-        evacuation.forward(keys),
-        None,
-        "a shared list never forwards"
-    );
-    let copy = evacuation.forward(object_user()).expect("object copied");
-    let function = evacuation.forward(closure_user()).expect("function copied");
-    unsafe {
-        let slots = (copy as *const u8)
-            .add(std::mem::size_of::<ObjectHeader>())
-            .cast::<u64>();
-        assert_eq!(*slots, POINTER_TAG | function as u64);
-        assert_eq!(*slots.add(1), POINTER_TAG | keys as u64);
-    }
-    assert!(
-        crate::gc::image_evacuate::words_pointing_into_image(&evacuation).is_empty(),
-        "every remaining image pointer must name a shared list cell"
-    );
 }
 
 /// A realm-image cell is admitted by its section whether or not a host heap
@@ -1873,82 +1767,6 @@ fn names_program_image(bits: u64) -> bool {
     } as usize;
     let (start, end) = crate::value::addr_class::program_image::bounds();
     addr >= start && addr < end
-}
-
-/// CTEVAL forced on beside a worker: the primary agent grows and writes its
-/// program cell (an imaged module value), then a worker's realm is born by
-/// the evacuation. The copy is of the static realm alone: no program cell is
-/// a source, no copied word names one, so the worker sees none of the
-/// primary's pushes or writes; it evaluates its modules itself (its module
-/// values are its own births). The primary's cell keeps its own grown head.
-#[test]
-fn a_worker_realm_never_sees_the_primary_program_cells() {
-    let _cell = GrowCell::take();
-    let _quiet = quiet();
-    let head = grow_image_array("primary-push");
-    let mut realm_cells = 0usize;
-    crate::value::addr_class::realm::for_each_cell(&mut |_| realm_cells += 1);
-    let evacuation = crate::gc::image_evacuate::evacuate_realm_image();
-    assert!(
-        evacuation.cell_count() <= realm_cells,
-        "the copy sources realm cells only"
-    );
-    assert_eq!(
-        evacuation.forward(grow_user() as usize),
-        None,
-        "no copy of the program cell"
-    );
-    assert_eq!(evacuation.forward(head), None);
-    for copy in evacuation.copies() {
-        let size = unsafe { (*copy).size } as usize;
-        let mut at = copy as usize + GC_HEADER_SIZE;
-        while at + 8 <= copy as usize + size {
-            let bits = unsafe { std::ptr::read(at as *const u64) };
-            assert!(
-                !names_program_image(bits),
-                "a worker copy names a program cell: {bits:#x}"
-            );
-            assert_ne!(
-                bits & POINTER_MASK,
-                head as u64,
-                "a worker copy names the primary's head"
-            );
-            at += 8;
-        }
-    }
-    assert!(
-        crate::gc::image_evacuate::words_pointing_into_image(&evacuation).is_empty(),
-        "every realm word was forwarded into the worker's copies"
-    );
-    // The worker's own module value: a fresh birth in its heap, `[1, 2]`.
-    let fresh = crate::array::js_array_alloc(2);
-    unsafe {
-        let fresh = crate::array::js_array_push_jsvalue(fresh, 1.0f64.to_bits());
-        let fresh = crate::array::js_array_push_jsvalue(fresh, 2.0f64.to_bits());
-        assert_eq!(
-            (*fresh).length,
-            2,
-            "the worker's value is not the primary's grown one"
-        );
-        assert!(!crate::value::addr_class::program_image::contains(
-            fresh as usize
-        ));
-    }
-    // The primary still sees its own grown value.
-    assert_head_live("primary-push");
-}
-
-/// A realm cell the primary wrote to name a program cell would carry that
-/// edge into a worker's copy: the evacuation refuses it (a primary-written
-/// cell is never a source).
-#[test]
-#[should_panic(expected = "primary-written")]
-fn a_worker_realm_copy_refuses_a_primary_written_program_edge() {
-    let _cell = GrowCell::take();
-    let _quiet = quiet();
-    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
-    unsafe { *done_slot() = POINTER_TAG | grow_user() as u64 };
-    let _ = crate::gc::image_evacuate::evacuate_realm_image();
 }
 
 #[path = "image_cells_program.rs"]

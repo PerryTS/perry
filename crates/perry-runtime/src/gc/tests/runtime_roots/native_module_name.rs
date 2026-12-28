@@ -3,7 +3,6 @@
 
 use super::super::super::*;
 use super::super::support::*;
-use crate::arena::FromSpaceProtection;
 
 #[test]
 fn dynamic_native_module_get_owns_names_across_collection() {
@@ -11,7 +10,6 @@ fn dynamic_native_module_get_owns_names_across_collection() {
     let _scan = ConservativeScanDisabledGuard::new();
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _force = ForcedEvacuationTestGuard::on();
-    let _protect = crate::arena::ProtectionModeGuard::set(FromSpaceProtection::PoisonOnly);
     register_runtime_handle_root_scanner_for_tests();
 
     let namespace = crate::object::js_create_native_module_namespace(b"net".as_ptr(), 3);

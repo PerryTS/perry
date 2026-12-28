@@ -51,54 +51,6 @@ pub fn arena_reset_all_blocks_to_zero() {
     });
 }
 
-/// Is layout-neutral from-space poisoning on? Parsed BY VALUE (#7993).
-fn poison_fromspace_enabled() -> bool {
-    use std::sync::OnceLock;
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *crate::once_init::get_or_init(&ENABLED, || {
-        matches!(
-            std::env::var("PERRY_GC_POISON_FROMSPACE").ok().as_deref(),
-            Some("1") | Some("on") | Some("true")
-        )
-    })
-}
-
-/// Scribble every live byte of a retiring region with the quarantine's poison
-/// word, IN PLACE — no detach, no hold, no `mprotect`, so the blocks recycle
-/// into Eden exactly as they would have.
-///
-/// Only `[0, offset)` is touched: beyond the bump pointer there was never an
-/// object, and writing there would dirty pages the allocator has not faulted
-/// in yet, which would be a layout change of its own.
-fn poison_region_in_place(arena: &mut Arena) {
-    for block in arena.blocks.iter_mut() {
-        if !block.bump_target() || block.offset == 0 {
-            continue;
-        }
-        // SAFETY: `[data, data+offset)` is this block's allocated span, owned
-        // by the arena and dead at this point in the flip.
-        unsafe {
-            let words = block.offset / 8;
-            let p = block.data as *mut u64;
-            for i in 0..words {
-                // GC_STORE_AUDIT(POINTER_FREE): this dead from-space span
-                // receives non-pointer diagnostic poison.
-                p.add(i)
-                    .write(crate::arena::quarantine::QUARANTINE_POISON_WORD);
-            }
-            let tail = block.offset % 8;
-            let base = block.data as *mut u8;
-            for i in 0..tail {
-                // GC_STORE_AUDIT(POINTER_FREE): trailing dead bytes repeat
-                // the non-pointer poison pattern.
-                base.add(words * 8 + i).write(
-                    (crate::arena::quarantine::QUARANTINE_POISON_WORD >> (8 * (i % 8))) as u8,
-                );
-            }
-        }
-    }
-}
-
 /// What a from-space reset does with each block's idle-cycle count.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DeadCycles {
@@ -145,12 +97,6 @@ fn reset_region_to_zero(arena: &mut Arena, dead_cycles: DeadCycles) -> (usize, u
     (reset_blocks, reusable_bytes)
 }
 
-/// Reset the inactive survivor semispace before a copying minor starts.
-pub(crate) fn copying_prepare_to_space() -> usize {
-    let idx = inactive_survivor_index();
-    with_survivor_arena_mut(idx, |arena| reset_region_to_zero(arena, DeadCycles::Clear)).0
-}
-
 /// Bytes currently allocated in the active survivor from-space.
 pub(crate) fn copying_active_survivor_in_use_bytes() -> usize {
     let active = ACTIVE_SURVIVOR.with(|active| active.get());
@@ -161,7 +107,7 @@ pub(crate) fn copying_active_survivor_in_use_bytes() -> usize {
 
 /// Bytes currently allocated in Eden plus the active survivor from-space.
 /// O(1) between layout changes; see `arena/from_space.rs`.
-pub(crate) use super::from_space::copying_from_space_in_use_bytes;
+pub(crate) use super::stats::copying_from_space_in_use_bytes;
 
 /// #7901: is `block_idx` inside the copying collector's from-space (Eden plus
 /// the ACTIVE survivor semispace)? The inactive semispace is to-space and is
@@ -192,99 +138,6 @@ pub(crate) fn active_survivor_block_index_range() -> std::ops::Range<usize> {
         0 => general_n..general_n + survivor0_n,
         1 => general_n + survivor0_n..general_n + survivor0_n + survivor1_n,
         _ => general_n..general_n,
-    }
-}
-
-/// Reset Eden and the active survivor from-space, then flip the survivor
-/// roles so the to-space populated by the copying collector becomes active.
-///
-/// **This is the single site `PERRY_GC_PROTECT_FROMSPACE` gates** (#7154
-/// tooling). With the knob on, the from-space blocks are quarantined instead of
-/// recycled, so a stale pointer faults immediately; with it off — the default —
-/// the branch below is not taken and this function behaves exactly as it always
-/// has. No other reclaim path (the non-moving minor's `arena_reset_empty_blocks`,
-/// the full mark-sweep, old-gen defrag) is affected by that knob.
-pub(crate) fn copying_reset_from_spaces_and_flip() -> ArenaResetStats {
-    crate::gc::heap_generation::debug_assert_heap_change_open();
-    if protect_fromspace_enabled() {
-        return copying_quarantine_from_spaces_and_flip();
-    }
-    // #7803: LAYOUT-NEUTRAL from-space poisoning, behind
-    // `PERRY_GC_POISON_FROMSPACE=1`.
-    //
-    // Note what this function does NOT do: `reset_region_to_zero` resets
-    // `block.offset`, it does not zero the bytes. Retired from-space therefore
-    // keeps the dead objects intact until new allocations bump over them, and
-    // THAT is why every existing instrument suppresses #7803:
-    //
-    //   unprotected  pages recycle into Eden, new objects overwrite the dead
-    //                ones, and a stale pointer reads A DIFFERENT OBJECT ->
-    //                property miss -> `undefined`. The failure.
-    //   quarantined  pages are held out of Eden, nothing overwrites them, a
-    //                stale pointer reads its own dead object, still intact,
-    //                and the program is CORRECT. The suppression.
-    //
-    // So the quarantine does not fail to catch the bug by bad luck; it hides
-    // it by construction, and `--debug-symbols` hides it for the same family
-    // of reasons (a different layout reuses different bytes). Both of the
-    // interventions that make #7803 vanish are LAYOUT interventions, while
-    // four separate rooting fixes left it untouched.
-    //
-    // This mode changes no layout at all — same pages, same order, same
-    // addresses, recycled at the same moment — and only scribbles the retired
-    // bytes first. A stale read then finds the poison word rather than a
-    // plausible object, which turns "wrong answer, cycles later, somewhere
-    // else" into a value that names itself at the point of use
-    // (`obj_type == QUARANTINE_POISON_OBJ_TYPE`).
-    let poison = poison_fromspace_enabled();
-    sync_inline_arena_state();
-    let mut reset_blocks = 0usize;
-    let mut reusable_bytes = 0usize;
-    let mut released = ArenaResetStats::default();
-    ARENA.with(|arena| unsafe {
-        let arena = &mut *arena.get();
-        if poison {
-            poison_region_in_place(arena);
-        }
-        // #11736: before the reset erases which blocks the mutator touched.
-        released = release_idle_eden_blocks(arena);
-        let (blocks, bytes) = reset_region_to_zero(arena, DeadCycles::Keep);
-        reset_blocks += blocks;
-        reusable_bytes = reusable_bytes.saturating_add(bytes);
-        point_eden_at_first_mapped_block(arena);
-        crate::gc::ARENA_FREE_LIST.with(|fl| fl.borrow_mut().clear());
-        crate::gc::ARENA_FREE_LIST_NONEMPTY.with(|c| c.set(false));
-        super::layarea::epoch_end();
-        INLINE_STATE.with(|s| {
-            let inline = &mut *s.get();
-            if !inline.data.is_null() {
-                let block = &arena.blocks[arena.current];
-                inline.data = block.data;
-                inline.offset = block.offset;
-                inline.size =
-                    super::inline::allocation_limit(block.data, block.offset, block.bump_end);
-            }
-        });
-    });
-
-    let active = ACTIVE_SURVIVOR.with(|active| active.get());
-    if poison {
-        with_survivor_arena_mut(active, |a| {
-            poison_region_in_place(a);
-            (0usize, 0usize)
-        });
-    }
-    let (blocks, bytes) = with_survivor_arena_mut(active, |arena| {
-        reset_region_to_zero(arena, DeadCycles::Clear)
-    });
-    reset_blocks += blocks;
-    reusable_bytes = reusable_bytes.saturating_add(bytes);
-    ACTIVE_SURVIVOR.with(|active_cell| active_cell.set(1 - active));
-
-    ArenaResetStats {
-        reset_blocks,
-        reusable_bytes,
-        ..released
     }
 }
 

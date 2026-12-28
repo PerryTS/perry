@@ -30,8 +30,6 @@ fn a_spread_birth_that_moves_its_source_reads_it_at_its_new_address() {
     let _guard = CopyingNurseryTestGuard::new(1);
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
     let _scan = ConservativeScanDisabledGuard::new();
-    let _protection =
-        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
     let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     register_runtime_handle_root_scanner_for_tests();
     let source = mixed_source();

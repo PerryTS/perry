@@ -153,7 +153,7 @@ pub(super) fn gc_budgeted_due_trigger_probe() -> (Option<BudgetedGcTrigger>, boo
     // decision, so it can never starve old-reclaim.
     if GC_YOUNG_LEAF_BORN_OLD.with(TriggerInput::get) {
         GC_YOUNG_LEAF_BORN_OLD.with(|flag| flag.set(false));
-        if !super::young_generation_measured_retained() && young_scavenge_cap_due() {
+        if young_scavenge_cap_due() {
             return (Some(BudgetedGcTrigger::YoungScavengeCap), false, RETIRED);
         }
     }

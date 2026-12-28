@@ -382,7 +382,6 @@ impl RootScanCycleState {
         &mut self,
         valid_ptrs: &ValidPointerSet,
         trace: &mut Option<GcCycleTrace>,
-        consider_evacuation: bool,
         budget: usize,
         allow_synchronous_scanners: bool,
         pin_only_old_conservative: bool,
@@ -407,15 +406,8 @@ impl RootScanCycleState {
                     conservative_scan_decision,
                     pin_only_old_conservative,
                 );
-                let conservative_pin_stats = if consider_evacuation
-                    && matches!(
-                        conservative_scan_decision,
-                        ConservativeStackScanDecision::Scan
-                    ) {
-                    pin_currently_marked_as_conservative()
-                } else {
-                    ConservativePinTraceStats::default()
-                };
+                // Nothing moves, so no conservative discovery needs a pin.
+                let conservative_pin_stats = ConservativePinTraceStats::default();
                 if let Some(trace) = trace.as_mut().filter(|_| DIAGNOSTICS) {
                     trace.conservative_root_count = conservative_root_stats.root_count;
                     trace.conservative_pinned = conservative_pin_stats.pinned_roots;
@@ -488,7 +480,7 @@ impl RootScanCycleState {
                     .get_or_insert_with(LegacyRegisteredRootScanState::new);
                 if state.step(
                     valid_ptrs,
-                    consider_evacuation,
+                    /* consider_evacuation = */ false,
                     budget,
                     allow_synchronous_scanners,
                 ) {
@@ -534,20 +526,6 @@ impl RootScanCycleState {
 
 struct MinorCycleContext {
     prev_in_alloc: u8,
-    previous_pause_us: u64,
-    current_rss_bytes: u64,
-    malloc_sweep_due: bool,
-    evacuation_policy_allowed: bool,
-    force_evacuation: bool,
-    /// The idle-time compaction's own collection: exempt from the
-    /// pause-budget gate, since nothing is waiting on it.
-    idle_compaction: bool,
-    evacuation_policy_disabled_reason: &'static str,
-    old_page_selection: OldPageDefragSelection,
-    old_page_source_blocks: crate::arena::OldArenaSourceBlockSelection,
-    evacuation_policy: EvacuationPolicyDecision,
-    evacuation: EvacuationTraceStats,
-    evacuation_sticky: StickyRememberedSet,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -796,13 +774,6 @@ impl GcCycleState {
         start: Instant,
         progress_kind: GcProgressKind,
         prev_in_alloc: u8,
-        previous_pause_us: u64,
-        current_rss_bytes: u64,
-        evacuation_policy_allowed: bool,
-        force_evacuation: bool,
-        evacuation_policy_disabled_reason: &'static str,
-        old_page_selection: OldPageDefragSelection,
-        old_page_source_blocks: crate::arena::OldArenaSourceBlockSelection,
     ) -> Self {
         // Same invariant as `new_full`; see the note there.
         super::roots::ensure_stack_maps_built();
@@ -811,8 +782,6 @@ impl GcCycleState {
         // sweep step, which runs `pheap::finish_young`) an old cell is a
         // marked leaf and a mark on any other cell means "reached". A young
         // collection never sweeps malloc objects (their marks are cleared).
-        let malloc_sweep_due =
-            copied_minor_malloc_sweep_due(trigger.kind) && !crate::pheap::ALL_CELLS_PAGED;
         crate::pheap::begin_young();
         let trigger_kind = trigger.kind;
         // Allocate-black for the WHOLE cycle — see `new_full` above for why the
@@ -835,21 +804,7 @@ impl GcCycleState {
             ephemerons: super::ephemeron::Ephemerons::default(),
             block_persist: None,
             atomic_finalize: None,
-            minor: Some(MinorCycleContext {
-                prev_in_alloc,
-                previous_pause_us,
-                current_rss_bytes,
-                malloc_sweep_due,
-                evacuation_policy_allowed,
-                force_evacuation,
-                idle_compaction: matches!(trigger_kind, GcTriggerKind::IdleCompact),
-                evacuation_policy_disabled_reason,
-                old_page_selection,
-                old_page_source_blocks,
-                evacuation_policy: EvacuationPolicyDecision::default(),
-                evacuation: EvacuationTraceStats::default(),
-                evacuation_sticky: StickyRememberedSet::default(),
-            }),
+            minor: Some(MinorCycleContext { prev_in_alloc }),
             live_old_to_young_sticky: None,
             pre_clear_dirty_snapshot: None,
             sweep_state: None,
@@ -1171,10 +1126,8 @@ impl GcCycleState {
         scrub_dead_stack_below();
         // A minor whose sweep frees malloc judges weak references to malloc
         // objects by that sweep (`sweep_malloc` below); a full sweeps by marks.
-        let malloc_swept = self
-            .minor
-            .as_ref()
-            .is_some_and(|minor| minor.malloc_sweep_due);
+        // No minor sweeps malloc (that was the copying minor's sweep): constant.
+        let malloc_swept = false;
         self.valid_ptrs = Some(ValidPointerSet::for_cycle(malloc_swept));
         if self.minor.is_none() {
             begin_full_trace();
@@ -1210,43 +1163,12 @@ impl GcCycleState {
             }
         }
 
-        let active_elapsed_us = self.active_elapsed_us();
-        let budgeted = self.progress_kind.is_budgeted();
-        if let Some(minor) = self.minor.as_mut() {
-            // Stage 1 input: tenured bytes still in nursery blocks. Walked
-            // over the nursery only, and only when this synchronous minor may
-            // evacuate (a budgeted minor never had it: 0, as before).
-            let tenured_in_nursery = if !budgeted && minor.evacuation_policy_allowed {
-                crate::arena::nursery_tenured_bytes()
-            } else {
-                0
-            };
-            minor.evacuation_policy = evacuation_policy_initial_decision(
-                tenured_in_nursery,
-                minor.current_rss_bytes,
-                minor.previous_pause_us,
-                active_elapsed_us,
-                minor.evacuation_policy_allowed,
-                minor.force_evacuation,
-                minor.idle_compaction,
-                minor.evacuation_policy_disabled_reason,
-                old_to_young_tracking_complete(),
-                minor.old_page_selection.selected_pages,
-            );
-            if let Some(trace) = self.trace.as_mut().filter(|_| DIAGNOSTICS) {
-                trace.evacuation_policy = minor.evacuation_policy;
-            }
-        }
 
         self.phase = GcCyclePhase::RootScan;
     }
 
     fn step_root_scan<const DIAGNOSTICS: bool>(&mut self, budget: GcWorkBudget) {
         let valid_ptrs = self.valid_ptrs.as_ref().expect("valid pointer set built");
-        let consider_evacuation = self
-            .minor
-            .as_ref()
-            .is_some_and(|minor| minor.evacuation_policy.considered);
 
         let minor_only = matches!(self.collection_kind, GcCollectionKind::Minor);
         self.root_scan
@@ -1278,7 +1200,6 @@ impl GcCycleState {
                 .step_current_subphase::<DIAGNOSTICS>(
                     valid_ptrs,
                     &mut self.trace,
-                    consider_evacuation,
                     budget.work_units,
                     allow_synchronous_scanners,
                     self.minor.is_some(),
@@ -1512,18 +1433,11 @@ impl GcCycleState {
                 // every live object's store facts agree with its shape.
                 crate::object::shapes::store_kind::audit_heap_at_full_sweep_start();
             }
-            if self.trace_marks_final_without_window(full_trace) {
-                // #10241: same point, for a promoted-cohort full's survival
-                // probe (a no-op unless one is armed). It reads marks and
-                // prunes nothing, so a drained budgeted full qualifies.
-                super::promoted_cohort::survival::check_minor_view_at_full_sweep_start();
-            }
+
 
             crate::arena::note_sweep_started(self.progress_kind.is_budgeted());
             let (do_age_bump, reclaim_dead_old_blocks, targeted_old_blocks, sweep_malloc) =
-                if let Some(minor) = self.minor.as_ref() {
-                    let targeted_old_blocks = (minor.evacuation.old_page_moved_bytes > 0)
-                        .then(|| minor.old_page_source_blocks.block_indices.clone());
+                if self.minor.is_some() {
                     // Budgeted cycles must NOT age-bump: whole-cycle
                     // allocate-black (#6224 soundness) marks every mid-cycle
                     // birth, and the age-bump reads MARKED as "survived" —
@@ -1535,7 +1449,9 @@ impl GcCycleState {
                     // the copied-minor path, which runs between budgeted
                     // cycles and ages genuinely-surviving objects only.
                     let age_bump = !self.progress_kind.is_budgeted();
-                    (age_bump, false, targeted_old_blocks, minor.malloc_sweep_due)
+                    // A young collection never sweeps malloc objects and no
+                    // old block is a move's source.
+                    (age_bump, false, None, false)
                 } else {
                     (false, true, None, true)
                 };
@@ -1587,15 +1503,12 @@ impl GcCycleState {
         self.counts.dead_objects = sweep.dead_objects;
         self.counts.dead_block_bytes = sweep.dead_block_bytes;
 
-        if let Some(minor) = self.minor.as_mut() {
-            minor.evacuation.retained_forwarded_stub_objects =
-                sweep.retained_forwarded_stub_objects;
-            minor.evacuation.retained_forwarded_stub_bytes = sweep.retained_forwarded_stub_bytes;
-            if DIAGNOSTICS {
-                maybe_print_evacuation_policy_diag(minor.evacuation_policy, minor.evacuation);
-            }
+        if self.minor.is_some() {
             if let Some(trace) = self.trace.as_mut().filter(|_| DIAGNOSTICS) {
-                trace.evacuation = minor.evacuation;
+                trace.evacuation.retained_forwarded_stub_objects =
+                    sweep.retained_forwarded_stub_objects;
+                trace.evacuation.retained_forwarded_stub_bytes =
+                    sweep.retained_forwarded_stub_bytes;
             }
         }
         if let Some(trace) = self.trace.as_mut().filter(|_| DIAGNOSTICS) {
@@ -1689,9 +1602,7 @@ impl GcCycleState {
                         } else {
                             None
                         };
-                        if let Some(minor) = self.minor.as_ref() {
-                            minor.evacuation_sticky.restore();
-                        }
+
                         if let Some(sticky) = self.live_old_to_young_sticky.as_ref() {
                             sticky.restore();
                         }
@@ -1957,11 +1868,7 @@ impl GcCycleState {
             );
         }
 
-        let malloc_swept = self
-            .minor
-            .as_ref()
-            .map(|minor| minor.malloc_sweep_due)
-            .unwrap_or(true);
+        let malloc_swept = self.minor.is_none();
 
         super::barrier::set_birth_extra_flags(0);
         crate::arena::clear_cycle_tams(self.young_out);

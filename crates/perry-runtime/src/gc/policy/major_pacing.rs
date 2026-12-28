@@ -425,3 +425,23 @@ pub(in crate::gc) fn major_pacing_escalation_threshold_for(
     let growth_boundary = baseline.checked_mul(growth)?.checked_add(1)?;
     Some(floor_bytes.max(growth_boundary))
 }
+
+/// Feed a young collection's measured survival ratio to arena-growth pacing
+/// (from the deleted `promotion_handoff.rs`; the caller is the page heap's
+/// young collection, `pheap_cycle::feed_nursery_policy_inner`).
+///
+/// * It arms/disarms `GC_MAJOR_PACING_RETAINING`, which widens the escalation
+///   growth band (see `MAJOR_PACING_RETAINING_GROWTH_MULTIPLIER`).
+/// * While retaining, it re-baselines arena-growth pacing on the occupancy that
+///   survived this collection. The re-baseline is a ratchet (`max`), never a
+///   decrease, so a young collection cannot pull the boundary in below what
+///   the last full established.
+pub(in crate::gc) fn note_copying_minor_young_survival(survival_permille: u64) {
+    let retaining = survival_permille >= MAJOR_PACING_RETAINING_SURVIVAL_PERMILLE;
+    GC_MAJOR_PACING_RETAINING.with(|c| c.set(retaining));
+    if !retaining {
+        return;
+    }
+    let survived = pacing_old_in_use_bytes();
+    GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.set(bytes.get().max(survived)));
+}

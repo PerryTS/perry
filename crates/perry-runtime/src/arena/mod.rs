@@ -12,13 +12,11 @@ pub(crate) mod alloc_life;
 pub(crate) mod alloc_sample;
 mod allocators;
 mod block;
-mod copy_bump;
 pub(crate) use block::discard_dead_payload_pages;
 mod construction;
-mod from_space;
 #[cfg(test)]
 pub(crate) fn young_in_use_bytes() -> usize {
-    from_space::copying_from_space_in_use_bytes() + young_large::young_large_in_use_bytes()
+    stats::copying_from_space_in_use_bytes() + young_large::young_large_in_use_bytes()
 }
 /// Dead strings until the young generation holds one block: what a nursery
 /// minor needs before the whole-arena trigger will schedule one (#9839).
@@ -26,14 +24,13 @@ pub(crate) fn young_in_use_bytes() -> usize {
 #[cfg(test)]
 pub(crate) fn fill_one_young_block() {
     const BYTES: usize = 8 * 1024;
-    while from_space::copying_from_space_in_use_bytes() < BLOCK_SIZE {
+    while stats::copying_from_space_in_use_bytes() < BLOCK_SIZE {
         let p = arena_alloc_gc(BYTES, 8, crate::gc::GC_TYPE_STRING);
         // SAFETY: a fresh `BYTES`-byte payload; zero is an empty string.
         unsafe { p.write_bytes(0, BYTES) };
     }
 }
 mod young_large;
-pub(crate) use from_space::copying_from_space_in_use_bytes_and_leaf_free;
 pub(crate) use young_large::{
     copying_capacity_bytes, exact_young_leaf_header, finish_copied_young_large,
     finish_swept_young_large, for_each_young_small_header, is_large_storage, is_young_large_owner,
@@ -55,17 +52,14 @@ pub(crate) use owned_stores::{
     finalize_dead_copied_minor_from_space_owned_stores, note_owned_store_copied,
     note_young_owned_store, young_owned_stores_may_exist,
 };
-/// #7742: whole-block in-place promotion of a (near-)fully-live young
-/// generation, in place of object-by-object evacuation.
-mod promote;
-/// #7154 tooling: from-space quarantine + poison + `mprotect` so a stale
-/// pointer faults at the instruction that used it. Default-off.
-mod quarantine;
 pub(crate) use old_sweep_quarantine::{
     note_sweep_started, old_sweep_quarantine_enabled, retire_swept_object, RetiredKind,
 };
 #[cfg(test)]
 pub(crate) use old_sweep_quarantine::{old_sweep_quarantine_stats, OldSweepProtectionGuard};
+#[cfg(test)]
+#[allow(unused_imports)]
+pub(crate) use old_sweep_quarantine::FromSpaceProtection;
 mod remembered_slots;
 pub(crate) use remembered_slots::*;
 mod mark_bits;
@@ -93,11 +87,6 @@ mod tests_page_walk;
 #[cfg(test)]
 mod tests_promoted_runs;
 
-#[cfg(test)]
-pub(crate) use copy_bump::sabotage as copy_bump_sabotage;
-pub(crate) use copy_bump::{
-    old_arena_cell, old_bump, old_note_extent_copy, SurvivorCursor, COPY_BUMP_LARGE,
-};
 
 // Cross-sibling shared types/thread-locals (used by sibling modules via
 // `use super::*;`). These are not part of the crate-public surface
@@ -199,7 +188,6 @@ pub(crate) use walk::{young_judged_for_tests, YOUNG_CLEAN_END_SABOTAGED};
 pub(crate) use reset::{
     active_survivor_block_index_range, block_in_copying_from_space,
     copying_active_survivor_in_use_bytes, copying_from_space_in_use_bytes,
-    copying_prepare_to_space, copying_reset_from_spaces_and_flip,
     discard_previously_idle_eden_pages, old_arena_reclaim_dead_blocks,
     old_arena_reclaim_selected_dead_blocks, survivor_arena_reclaim_dead_blocks,
     survivor_block_index_range, ArenaResetEmptyBlocksState, OldArenaReclaimDeadBlocksState,
@@ -208,24 +196,8 @@ pub(crate) use reset::{
 pub use reset::{arena_reset_all_blocks_to_zero, arena_reset_empty_blocks};
 
 // promote.rs (#7742 whole-block in-place promotion)
-#[cfg(debug_assertions)]
-pub(crate) use promote::young_in_use_bytes_after_retag;
-pub(crate) use promote::{
-    finish_in_place_promotion, mip_report_at_exit, mip_verify_note,
-    retag_young_for_in_place_promotion, undo_in_place_promotion_retag,
-    InPlacePromotion, InPlacePromotionStats, PromotionLiveness,
-};
 
 // quarantine.rs (#7154 from-space protection; default-off)
-#[cfg(feature = "gc-test-hooks")]
-pub use quarantine::gc_collect_minor_poisoning_from_space;
-pub(crate) use quarantine::{copying_quarantine_from_spaces_and_flip, protect_fromspace_enabled};
-#[cfg(test)]
-pub(crate) use quarantine::{
-    parse_protection_mode, parse_quarantine_depth, quarantine_depth, FromSpaceProtection,
-    ProtectionModeGuard, QUARANTINE_POISON_OBJ_TYPE, QUARANTINE_POISON_WORD,
-};
-pub use quarantine::{quarantine_stats, QuarantineStats};
 
 // stats.rs
 #[cfg(perry_gc_instruments)]

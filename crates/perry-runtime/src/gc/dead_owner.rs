@@ -419,23 +419,6 @@ pub(super) fn prune_dead_owner_side_tables_copied_minor(
     detail
 }
 
-/// Leaf-service fan-out: the service retires its dead young leaves to the
-/// block pool, and the next young large of the same size takes the address
-/// back, so the entries they own go first. Runs while the verdict's marks
-/// are set: a dead leaf is an exact young leaf neither marked nor pinned, the
-/// rule `arena::finish_copied_young_large` retires by.
-pub(super) fn prune_dead_owner_side_tables_leaf_service() {
-    fan_out(
-        &|addr| {
-            crate::arena::exact_young_leaf_header(addr)
-                .is_some_and(|h| unsafe { !crate::gc::mark_state::is_marked_or_pinned(h) })
-        },
-        /* young_only = */ true,
-        /* malloc_swept = */ false,
-        None,
-    );
-}
-
 /// Owner domain recorded by the remaining address-keyed prune inventory.
 /// Function-class metadata and its closure-specific predicate are gone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

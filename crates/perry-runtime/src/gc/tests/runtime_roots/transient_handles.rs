@@ -116,46 +116,6 @@ fn test_transient_runtime_handle_scope_drop_removes_roots() {
 }
 
 #[test]
-fn test_set_gc_field_rewrite_reindexes_elements() {
-    clear_marks();
-    clear_mark_seeds();
-
-    let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
-    let nursery_bits = ptr_bits(nursery_user as usize);
-    let set = crate::set::js_set_alloc(4);
-    crate::set::js_set_add(set, f64::from_bits(nursery_bits));
-
-    let old_user = crate::arena::arena_alloc_gc_old(64, 8, GC_TYPE_OBJECT);
-    let old_bits = ptr_bits(old_user as usize);
-    unsafe {
-        set_forwarding_address(
-            header_from_user_ptr(nursery_user) as *mut GcHeader,
-            old_user,
-        );
-    }
-
-    let valid_ptrs = build_valid_pointer_set();
-    unsafe {
-        let store = crate::set::test_set_store_word(set);
-        rewrite_heap_object_fields::<{ cfg!(test) }>(
-            header_from_user_ptr(store as *const u8),
-            &valid_ptrs,
-        );
-    }
-
-    assert_eq!(crate::set::js_set_value_at(set, 0).to_bits(), old_bits);
-    assert_eq!(crate::set::js_set_has(set, f64::from_bits(old_bits)), 1);
-    assert_eq!(
-        crate::set::js_set_has(set, f64::from_bits(nursery_bits)),
-        0,
-        "set lookup index should be rebuilt after element rewrites"
-    );
-
-    clear_marks();
-    clear_mark_seeds();
-}
-
-#[test]
 fn test_transient_runtime_handle_string_concat_gc() {
     let _legacy_pacing = crate::gc::policy::force_legacy_gc_pacing();
     let _guard = CopyingNurseryTestGuard::new(0);

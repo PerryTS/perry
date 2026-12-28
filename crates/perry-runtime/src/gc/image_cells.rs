@@ -432,71 +432,6 @@ pub(super) fn mark_image_roots(valid_ptrs: &ValidPointerSet, minor_only: bool) -
     marked
 }
 
-/// The copying minor's root pass over the remembered image cells: each young
-/// child is copied and the slot rewritten; nothing is re-remembered (the cell
-/// stays in this set). Returns the number of slots that changed.
-#[cold]
-#[inline(never)]
-pub(super) unsafe fn visit_image_roots_copying<const DIAGNOSTICS: bool>(
-    collector: &mut CopyingNurseryCollector,
-) -> usize {
-    #[cfg(test)]
-    if sabotage::knocked(sabotage::COPY) {
-        return 0;
-    }
-    let mut rewritten = 0usize;
-    for header in image_remembered_headers() {
-        let mut changed = false;
-        visit_cell_slots(header, &mut |slot| {
-            let before = slot.read();
-            collector.visit_image_root_slot::<DIAGNOSTICS>(slot, header);
-            changed |= slot.read() != before;
-            rewritten += usize::from(slot.read() != before);
-        });
-        if changed && (*header).gc_flags & GC_FLAG_FORWARDED == 0 {
-            run_gc_rewrite_hook(
-                (*header).obj_type,
-                (header as *mut u8).add(GC_HEADER_SIZE) as usize,
-            );
-        }
-    }
-    rewritten
-}
-
-/// The copying minor's pinned-young preflight over the same slots.
-#[cold]
-#[inline(never)]
-pub(super) unsafe fn preflight_image_roots(checker: &mut CopyingNurseryPreflight) {
-    for header in image_remembered_headers() {
-        visit_cell_slots(header, &mut |slot| checker.check_bits(slot.read()));
-    }
-}
-
-/// After a collection that moved objects without the copying minor's own
-/// rewrite (evacuating cycles, old-generation defragmentation, idle
-/// compaction): rewrite the forwarded slots of the cells a full trace visits
-/// ([`root_cells`]): the visit also rewrites the shape record's keys
-/// word an image object may be the only carrier of.
-#[cold]
-#[inline(never)]
-pub(super) fn rewrite_image_roots(valid_ptrs: &ValidPointerSet) {
-    #[cfg(test)]
-    if sabotage::knocked(sabotage::REWRITE) {
-        return;
-    }
-    for header in root_cells(false) {
-        unsafe {
-            // `rewrite_heap_object_fields` skips a forwarded header (a heap
-            // original is dead); a forwarded image cell is a live root whose
-            // forwarding word must follow its head.
-            match forwarded_cell_slot(header) {
-                Some(slot) => rewrite_mutable_slot(slot, valid_ptrs),
-                None => rewrite_heap_object_fields::<{ cfg!(test) }>(header, valid_ptrs),
-            }
-        }
-    }
-}
-
 /// Every image cell, remembered or not, for the verifiers: a verifier must
 /// not trust the set it checks.
 pub(super) fn for_each_image_cell(mut visit: impl FnMut(*mut GcHeader)) {
@@ -612,12 +547,6 @@ pub(crate) mod sabotage {
             let prior = self.0;
             KNOCKED.with(|k| k.set(prior));
         }
-    }
-}
-
-pub(super) unsafe fn visit_leaf_service_roots(mut visit: impl FnMut(u64)) {
-    for header in image_remembered_headers() {
-        visit_cell_slots(header, &mut |slot| visit(slot.read()));
     }
 }
 

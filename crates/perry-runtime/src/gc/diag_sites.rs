@@ -70,9 +70,7 @@ pub(super) fn trigger_decision(site: &'static str, kind: &'static str) {
          external_drained={external_drained} old_baseline={old_baseline} \
          old_band={old_band} old_threshold={old_threshold} old_threshold_governs=0 \
          old_pending={old_pending} retaining={retaining} \
-         malloc={malloc} next_malloc={next_malloc} promoted_since_full={} cohort_bound={}",
-        promoted_cohort::promoted_since_full(),
-        promoted_cohort::bound_bytes()
+         malloc={malloc} next_malloc={next_malloc}"
     );
 }
 

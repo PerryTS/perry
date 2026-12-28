@@ -940,7 +940,6 @@ impl Arena {
     pub(crate) fn set_current(&mut self, idx: usize) {
         self.current = idx;
         self.blocks[idx].prepare_reuse();
-        super::from_space::invalidate_sealed_young_bytes();
         // #10698: the trigger watermark bounds the offset of the block that
         // WAS current against the bytes sealed in the others; neither holds
         // across a switch.

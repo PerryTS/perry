@@ -87,7 +87,6 @@ fn publish(data: *mut u8, size: usize, total: usize, align: usize) -> *mut u8 {
         install(arena, block);
     });
     ARENA_TOTAL_BYTES.with(|bytes| bytes.set(bytes.get().saturating_add(size)));
-    super::from_space::invalidate_sealed_young_bytes();
     crate::gc::trigger_watermark::retire_trigger_watermark();
     raw
 }
@@ -135,7 +134,7 @@ pub(crate) fn young_large_in_use_bytes() -> usize {
 /// The nursery budget includes large ownership. The copying/reset quantity
 /// excludes it, so it cannot skew small-object survival or survivor influx.
 pub(crate) fn moving_from_space_in_use_bytes() -> usize {
-    super::from_space::copying_from_space_in_use_bytes()
+    super::stats::copying_from_space_in_use_bytes()
 }
 
 /// The one exact test that `addr` is the user address of a live dedicated
@@ -258,9 +257,9 @@ pub(crate) fn finish_swept_young_large(
     snapshots: &[ArenaBlockSnapshot],
     live: &[bool],
 ) -> ArenaResetStats {
-    finish(Some(snapshots), Some(live), |header| unsafe {
-        crate::gc::remember_promoted_large_container(header)
-    })
+    // No young large block storage is published any more (`allocate` has no
+    // caller), so no container reaches this visit.
+    finish(Some(snapshots), Some(live), |_header| {})
 }
 
 fn finish(
@@ -345,8 +344,7 @@ fn finish(
             }
         }
     });
-    // Leaf occupancy changed: the sealed-bytes cache also carries leaf-ness.
-    super::from_space::invalidate_sealed_young_bytes();
+
     // No arena borrow is held while the promoted containers are visited.
     for header in containers {
         promoted(header);
