@@ -313,9 +313,8 @@ mod lock_integration_tests {
         )
         .unwrap();
 
-        let archives =
-            collect_native_archives_for_lock(project, Some("macos"), OutputFormat::Json)
-                .expect("scan");
+        let archives = collect_native_archives_for_lock(project, Some("macos"), OutputFormat::Json)
+            .expect("scan");
         assert_eq!(archives.len(), 1);
         assert_eq!(archives[0].package, "@bloom/engine");
         // Derived from host arch so the test passes on both arm64 Mac dev

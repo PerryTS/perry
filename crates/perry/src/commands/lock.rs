@@ -75,11 +75,7 @@ fn scan_archives(
         args.target.clone(),
         args.wasi_preview.as_deref(),
     )?;
-    collect(
-        &args.project_root,
-        target.as_deref(),
-        format,
-    )
+    collect(&args.project_root, target.as_deref(), format)
 }
 
 /// Entry point for `perry lock`. Discovers every prebuilt archive

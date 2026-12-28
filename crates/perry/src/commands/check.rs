@@ -19,6 +19,7 @@ use super::fix_applier::FixApplier;
 use super::fixer::{Confidence, Fixer};
 use super::progress::{ProgressSnapshot, VerboseProgress};
 use crate::OutputFormat;
+use crate::cli::paths::plain_paths;
 
 #[derive(Args, Debug)]
 #[command(after_help = "\
@@ -141,10 +142,12 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
     if verbose > 0 || matches!(format, OutputFormat::Text) {
         match format {
             OutputFormat::Text => {
-                println!("Checking {} file(s)...", files.len());
-                if args.check_deps {
-                    println!("Dependency checking enabled.");
-                }
+                let packages = if args.check_deps {
+                    " and the packages in node_modules"
+                } else {
+                    ""
+                };
+                println!("Checking {}{packages}...", count(files.len(), "file"));
             }
             OutputFormat::Json => {}
         }
@@ -374,138 +377,65 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
     }
 
     // Emit diagnostics
-    let stderr = std::io::stderr();
+    let errors = all_diagnostics.error_count();
+    let warnings = all_diagnostics.warning_count();
+    let failed = errors > 0 || (args.strict && warnings > 0);
 
     match format {
         OutputFormat::Text => {
-            let mut emitter = TerminalEmitter::new(stderr.lock(), use_color);
-            emitter.emit_all(&all_diagnostics, &source_cache)?;
+            let mut rendered = Vec::new();
+            TerminalEmitter::new(&mut rendered, use_color)
+                .emit_all(&all_diagnostics, &source_cache)?;
+            eprint!("{}", plain_paths(&String::from_utf8_lossy(&rendered)));
 
+            // The error this function returns is the summary of a failed check.
             println!();
-
-            // Print summary
-            let errors = all_diagnostics.error_count();
-            let warnings = all_diagnostics.warning_count();
-
-            if errors > 0 {
-                if use_color {
-                    println!(
-                        "{}: {} error(s), {} warning(s)",
-                        console::style("Check failed").red().bold(),
-                        errors,
-                        warnings
-                    );
+            if !failed {
+                let summary = if warnings > 0 {
+                    console::style(format!("Check passed with {}", count(warnings, "warning")))
+                        .yellow()
                 } else {
-                    println!("Check failed: {} error(s), {} warning(s)", errors, warnings);
-                }
-            } else if warnings > 0 && args.strict {
-                if use_color {
-                    println!(
-                        "{}: {} warning(s) (strict mode)",
-                        console::style("Check failed").yellow().bold(),
-                        warnings
-                    );
-                } else {
-                    println!("Check failed: {} warning(s) (strict mode)", warnings);
-                }
-            } else if warnings > 0 {
-                if use_color {
-                    println!(
-                        "{}: {} warning(s)",
-                        console::style("Check passed").yellow(),
-                        warnings
-                    );
-                } else {
-                    println!("Check passed: {} warning(s)", warnings);
-                }
-            } else {
-                if use_color {
-                    println!(
-                        "{} - {} file(s) checked",
-                        console::style("All checks passed!").green().bold(),
-                        checked_files
-                    );
-                } else {
-                    println!("All checks passed! - {} file(s) checked", checked_files);
-                }
-            }
-
-            // Print compilation guarantee
-            if args.check_deps && errors == 0 && (warnings == 0 || !args.strict) {
-                println!();
-                if use_color {
-                    println!(
-                        "{}",
-                        console::style("✓ Parsing, HIR lowering, and dependency checks passed")
-                            .green()
-                    );
-                    println!(
-                        "{}",
-                        console::style("  (codegen not verified — run `perry compile` for end-to-end validation)").dim()
-                    );
-                } else {
-                    println!("[OK] Parsing, HIR lowering, and dependency checks passed");
-                    println!(
-                        "     (codegen not verified — run `perry compile` for end-to-end validation)"
-                    );
-                }
-            } else if args.check_deps {
-                println!();
-                if use_color {
-                    println!(
-                        "{}",
-                        console::style("✗ Compilation may fail due to issues above").red()
-                    );
-                } else {
-                    println!("[FAIL] Compilation may fail due to issues above");
-                }
-            } else if errors == 0 {
-                println!();
-                println!("Note: Run with --check-deps to verify dependencies.");
+                    console::style(format!(
+                        "No problems found in {}",
+                        count(checked_files, "file")
+                    ))
+                    .green()
+                    .bold()
+                };
+                println!("{}", paint(summary, use_color));
+                println!(
+                    "{}",
+                    if args.check_deps {
+                        "`perry compile` can still find other problems."
+                    } else {
+                        "Add --check-deps to also check the packages in node_modules."
+                    }
+                );
             }
 
             // Handle fix output
             if args.fix_dry_run && fix_applier.pending_fixes() > 0 {
                 println!();
-                if use_color {
-                    println!(
-                        "{}",
-                        console::style(format!(
-                            "Would fix {} issue(s) in {} file(s)",
-                            fix_applier.pending_fixes(),
-                            fix_applier.pending_files()
-                        ))
-                        .cyan()
-                    );
-                } else {
-                    println!(
-                        "Would fix {} issue(s) in {} file(s)",
-                        fix_applier.pending_fixes(),
-                        fix_applier.pending_files()
-                    );
-                }
-                println!("Run with --fix to apply changes.");
+                let summary = format!(
+                    "--fix would fix {} in {}",
+                    count(fix_applier.pending_fixes(), "problem"),
+                    count(fix_applier.pending_files(), "file")
+                );
+                println!("{}", paint(console::style(summary).cyan(), use_color));
                 println!();
-                println!("{}", fix_applier.dry_run());
+                println!("{}", plain_paths(&fix_applier.dry_run()));
             } else if args.fix && fix_applier.pending_fixes() > 0 {
                 let result = fix_applier.apply();
                 println!();
-                if use_color {
-                    println!(
-                        "{}",
-                        console::style(format!(
-                            "Fixed {} issue(s) in {} file(s)",
-                            result.fixes_applied, result.files_modified
-                        ))
-                        .green()
-                        .bold()
-                    );
-                } else {
-                    println!(
-                        "Fixed {} issue(s) in {} file(s)",
-                        result.fixes_applied, result.files_modified
-                    );
-                }
+                let summary = format!(
+                    "Fixed {} in {}",
+                    count(result.fixes_applied, "problem"),
+                    count(result.files_modified, "file")
+                );
+                println!(
+                    "{}",
+                    paint(console::style(summary).green().bold(), use_color)
+                );
                 for err in &result.errors {
                     eprintln!("Error: {}", err);
                 }
@@ -515,8 +445,6 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
             let mut emitter = JsonEmitter::new(std::io::stdout().lock());
             emitter.emit_all(&all_diagnostics, &source_cache)?;
 
-            let errors = all_diagnostics.error_count();
-            let warnings = all_diagnostics.warning_count();
             // Key `compilation_guaranteed`: the check runs only parse, HIR lowering, and
             // dependency checks, not codegen. The name is part of the JSON output contract.
             let compilation_guaranteed =
@@ -547,14 +475,38 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
         }
     }
 
-    let has_blocking_issues =
-        all_diagnostics.has_errors() || (args.strict && all_diagnostics.warning_count() > 0);
-
-    if has_blocking_issues {
-        Err(anyhow!("Check failed with errors"))
-    } else {
+    if !failed {
         Ok(())
+    } else if matches!(format, OutputFormat::Json) {
+        Err(anyhow!("Check failed with errors"))
+    } else if errors == 0 {
+        Err(anyhow!(
+            "found {}, and --strict allows none",
+            count(warnings, "warning")
+        ))
+    } else if warnings == 0 {
+        Err(anyhow!("found {}", count(errors, "error")))
+    } else {
+        Err(anyhow!(
+            "found {} and {}",
+            count(errors, "error"),
+            count(warnings, "warning")
+        ))
     }
+}
+
+/// Also without colors where `console` allows them but the user asked for none.
+fn paint(text: console::StyledObject<String>, use_color: bool) -> String {
+    if use_color {
+        text.to_string()
+    } else {
+        text.force_styling(false).to_string()
+    }
+}
+
+/// `1 file`, `2 files`.
+fn count(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
 /// Extract imports from AST without full HIR lowering

@@ -90,7 +90,6 @@ fn build_and_run_android_impl(
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     if let Ok(entries) = std::fs::read_dir(staging_dir) {
-        let mut bundled = 0usize;
         for entry in entries.flatten() {
             let path = entry.path();
             // Only sibling `.so` files; the main output was already copied as
@@ -111,28 +110,19 @@ fn build_and_run_android_impl(
             };
             match std::fs::copy(&path, jni_dir.join(name)) {
                 Ok(_) => {
-                    bundled += 1;
                     if let OutputFormat::Text = format {
-                        println!("  Bundled companion library: {}", name.to_string_lossy());
+                        println!("  Added the library {}", name.to_string_lossy());
                     }
                 }
                 Err(e) => {
                     if let OutputFormat::Text = format {
                         println!(
-                            "Warning: failed to bundle companion library {}: {}",
+                            "Warning: could not add the library {}: {}",
                             name.to_string_lossy(),
                             e
                         );
                     }
                 }
-            }
-        }
-        if bundled > 0 {
-            if let OutputFormat::Text = format {
-                println!(
-                    "  Bundled {} companion .so into jniLibs/arm64-v8a (#1527)",
-                    bundled
-                );
             }
         }
     }
@@ -172,7 +162,7 @@ fn build_and_run_android_impl(
     if manifest_path.exists() {
         if let Err(e) = inject_android_deeplinks(&manifest_path, project_root, format) {
             if let OutputFormat::Text = format {
-                println!("Warning: deep-link intent filters not applied: {}", e);
+                println!("Warning: could not add the deep links: {}", e);
             }
         }
     }
@@ -182,10 +172,7 @@ fn build_and_run_android_impl(
     // reads via R.string.google_auth_server_client_id.
     if let Err(e) = inject_google_auth_android_resources(&build_dir, project_root, format) {
         if let OutputFormat::Text = format {
-            println!(
-                "Warning: [google_auth] not applied to Android resources: {}",
-                e
-            );
+            println!("Warning: could not add the Google sign-in client ID: {}", e);
         }
     }
 
@@ -193,7 +180,7 @@ fn build_and_run_android_impl(
     // AndroidManifest.xml from `[ads].android_app_id` in perry.toml.
     if let Err(e) = inject_ads_android_manifest(&build_dir, project_root, format) {
         if let OutputFormat::Text = format {
-            println!("Warning: [ads] not applied to AndroidManifest.xml: {}", e);
+            println!("Warning: could not add the Google Mobile Ads app ID: {}", e);
         }
     }
 
@@ -203,7 +190,10 @@ fn build_and_run_android_impl(
     // the Kotlin bridge compiles into the produced APK.
     if let Err(e) = wire_native_lib_kotlin_sources(&build_dir, project_root, format) {
         if let OutputFormat::Text = format {
-            println!("Warning: nativeLibrary Kotlin sources not wired: {}", e);
+            println!(
+                "Warning: could not add the Kotlin code of the native libraries: {}",
+                e
+            );
         }
     }
 
@@ -229,7 +219,7 @@ fn build_and_run_android_impl(
         Ok(n) if n > 0 => {
             if let OutputFormat::Text = format {
                 println!(
-                    "  Embedded {} Glance widget{} into the APK",
+                    "  Added {} home-screen widget{} to the app",
                     n,
                     if n == 1 { "" } else { "s" }
                 );
@@ -238,7 +228,7 @@ fn build_and_run_android_impl(
         Ok(_) => {}
         Err(e) => {
             if let OutputFormat::Text = format {
-                println!("Warning: Glance widget build path failed: {}", e);
+                println!("Warning: could not build the home-screen widgets: {}", e);
             }
         }
     }
@@ -256,8 +246,7 @@ fn build_and_run_android_impl(
         match wrapper_status {
             Ok(s) if s.success() => {}
             _ => bail!(
-                "Failed to generate Gradle wrapper. Install Gradle: brew install gradle\n\
-                 Or install Android Studio which includes Gradle."
+                "`gradle wrapper` failed; install Gradle (https://gradle.org/install) and try again"
             ),
         }
     }
@@ -273,7 +262,7 @@ fn build_and_run_android_impl(
     }
 
     if let OutputFormat::Text = format {
-        println!("Running Gradle assembleDebug...");
+        println!("Building the Android app...");
     }
 
     // Run gradle build. `gradlew` is `build_dir.join("gradlew")`, which is a
@@ -435,7 +424,7 @@ pub fn inject_google_auth_android_resources(
     std::fs::write(res_dir.join("google_auth.xml"), xml)?;
 
     if let OutputFormat::Text = format {
-        println!("  google_auth: wrote res/values/google_auth.xml (#1138)");
+        println!("  Added the Google sign-in client ID to the app");
     }
     Ok(())
 }
@@ -519,7 +508,7 @@ pub fn inject_ads_android_manifest(
     std::fs::write(&manifest_path, updated)?;
 
     if let OutputFormat::Text = format {
-        println!("  ads: injected GoogleMobileAds APPLICATION_ID meta-data (#867)");
+        println!("  Added the Google Mobile Ads app ID to the app");
     }
     Ok(())
 }
@@ -690,7 +679,7 @@ pub fn wire_native_lib_kotlin_sources(
         && matches!(format, OutputFormat::Text)
     {
         println!(
-            "  nativeLibrary: wired {} Kotlin source(s) + {} gradle dep(s) + {} uses-feature(s)",
+            "  Added from native libraries: {} Kotlin file(s), {} Gradle package(s), {} device feature(s)",
             kotlin_copied,
             gradle_deps.len(),
             uses_features.len()

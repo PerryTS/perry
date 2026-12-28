@@ -185,7 +185,7 @@ a new version.
 perry doctor
 ```
 
-`--quiet` shows only the checks that fail.
+`--quiet` shows only the checks that fail. `-v` adds details for people who work on Perry.
 [Compatibility reports](telemetry.md) have two flags here: `--show-pending-reports` and
 `--clear-report-cache`.
 
