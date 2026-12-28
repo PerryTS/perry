@@ -301,11 +301,36 @@ pub(super) unsafe fn subarray_length(addr: usize) -> usize {
     match checked_length(addr) {
         Ok(len) => len,
         Err(InvalidExtent::Detached) => invalid_view(),
-        Err(InvalidExtent::Offset) => {
+        Err(InvalidExtent::Offset) if !is_shrunk_node_buffer(addr) => {
             crate::byte_cell_support::throw_range_error(b"Invalid typed array offset")
         }
-        Err(InvalidExtent::Length) => 0,
+        Err(InvalidExtent::Offset | InvalidExtent::Length) => 0,
     }
+}
+
+/// Whether `addr` is a Node `Buffer` whose store shrank below it. Its offset and
+/// its length read 0, and node's `Buffer.prototype.slice` starts from those;
+/// `%TypedArray%.prototype.subarray` starts from the view's own offset.
+unsafe fn is_shrunk_node_buffer(addr: usize) -> bool {
+    !super::is_uint8array_buffer(addr)
+        && matches!(
+            checked_length(addr),
+            Err(InvalidExtent::Offset | InvalidExtent::Length)
+        )
+}
+
+/// The byte offset in its owner that a subarray of `addr` starts from.
+pub(super) unsafe fn view_offset(addr: usize) -> u32 {
+    if is_view(addr) && !is_shrunk_node_buffer(addr) {
+        (*(addr as *const BufferHeader)).capacity
+    } else {
+        0
+    }
+}
+
+/// [`view_offset`], and the owner's bytes now.
+pub(super) unsafe fn view_window(addr: usize) -> (usize, usize) {
+    (view_offset(addr) as usize, owner_byte_length(owner(addr)))
 }
 
 enum InvalidExtent {

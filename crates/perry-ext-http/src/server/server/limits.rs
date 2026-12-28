@@ -106,6 +106,13 @@ pub(crate) fn idle_limit(server: i64) -> u64 {
     idle_close(timeout, buffer)
 }
 
+/// `server.timeout`, in ms. Zero is none.
+pub(crate) fn socket_timeout(server: i64) -> u64 {
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(object::value(server));
+    finite(read(&owner, "timeout")).unwrap_or(0.0) as u64
+}
+
 /// Take the interval at which receipt limits are checked, as the server starts
 /// listening (node's `setupConnectionsTracking`).
 pub(crate) fn start_checking(server: f64) {

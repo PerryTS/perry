@@ -29,20 +29,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/net/method-values/socket-server": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
-    "node-suite/net/module-surface": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/net/net-socket-fd-pipe-read": {
       "status": "node_fail",
       "issue": null,

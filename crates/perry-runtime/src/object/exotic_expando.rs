@@ -155,10 +155,12 @@ pub(crate) fn value_store(_kind: ExoticKind, addr: usize, key: &str, bits: u64) 
         && super::get_property_attrs(addr, key).is_none()
         && unsafe { crate::error::js_error_has_builtin_own_property(addr as *mut _, key) }
     {
+        let header = (addr - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+        let sealed = unsafe { (*header)._reserved } & crate::gc::OBJ_FLAG_SEALED != 0;
         super::set_property_attrs(
             addr,
             key.to_string(),
-            super::PropertyAttrs::new(true, false, true),
+            super::PropertyAttrs::new(true, false, !sealed),
         );
     }
     expando_store(addr, key, bits);
@@ -213,6 +215,20 @@ pub(crate) unsafe fn exotic_set_property(
         }
     }
     if value_lookup(kind, addr, name).is_some() {
+        value_store(kind, addr, name, value.to_bits());
+        return true;
+    }
+    let reserved = (*((addr as *const u8).sub(crate::gc::GC_HEADER_SIZE)
+        as *const crate::gc::GcHeader))
+        ._reserved;
+    // An Error keeps `message`, `stack`, `cause` and `errors` in its cell: the
+    // write replaces an own property, which asks for no extensible object.
+    if kind == ExoticKind::Error
+        && crate::error::js_error_has_builtin_own_property(addr as *mut _, name)
+    {
+        if reserved & crate::gc::OBJ_FLAG_FROZEN != 0 {
+            return false;
+        }
         value_store(kind, addr, name, value.to_bits());
         return true;
     }
@@ -301,8 +317,7 @@ pub(crate) unsafe fn exotic_set_property(
         }
     }
     // New property: reject when the instance was made non-extensible.
-    let gc = (addr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-    if (*gc)._reserved & crate::gc::OBJ_FLAG_NO_EXTEND != 0 {
+    if reserved & crate::gc::OBJ_FLAG_NO_EXTEND != 0 {
         return false;
     }
     value_store(kind, addr, name, value.to_bits());
@@ -562,6 +577,13 @@ pub(crate) unsafe fn exotic_define_own_property(
     } else if existing_accessor.is_some() {
         // Accessor → data with no value: slot becomes undefined.
         value_store(kind, addr, name, crate::value::TAG_UNDEFINED);
+    } else if kind == ExoticKind::Error && value_lookup(kind, addr, name).is_none() {
+        // The attributes live in the property bag, whose entry then answers
+        // for the cell: it takes the cell's value along.
+        let _no_move = crate::gc::GcSuppressScope::new();
+        if let Some(value) = crate::error::builtin_slot_value(addr as *mut _, name) {
+            value_store(kind, addr, name, value.to_bits());
+        }
     }
     super::set_property_attrs(
         addr,

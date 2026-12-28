@@ -1591,6 +1591,7 @@ pub(super) fn compile_function(
         closure_captures: HashMap::new(),
         current_closure_ptr: None,
         current_closure_slot: None,
+        step_cells: None,
         enums,
         is_async_fn: f.is_async,
         is_strict_fn: f.is_strict,

@@ -367,6 +367,7 @@ mod slice7_rooting_tests;
 #[cfg(test)]
 mod slice8_rooting_tests;
 mod slot_rep;
+pub(crate) mod step_cells;
 #[cfg(test)]
 mod tagged_template_site_tests;
 // #7128: the env-knob table and the pure `gates -> context flags` derivation.
@@ -832,6 +833,8 @@ pub(crate) struct FnCtx<'a> {
     /// read/write into a no-op. Reload through this slot at every capture
     /// access instead.
     pub current_closure_slot: Option<String>,
+    /// The iter-result pair of a plain-async step (`step_cells`).
+    pub(crate) step_cells: Option<step_cells::StepCells>,
     /// Map from (enum_name, member_name) → enum value. Built once in
     /// `compile_module` from `hir.enums`. Used by `Expr::EnumMember`
     /// to lower enum references to constants.
@@ -5451,6 +5454,7 @@ fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Low
             operand,
         } => unary::lower_bitnot_value(ctx, operand),
         Expr::BooleanCoerce(operand) if matches!(operand.as_ref(), Expr::IterResultGetValue) => {
+            step_cells::publish(ctx);
             let value_i32 = ctx.block().call(I32, "js_iter_result_get_value_i1", &[]);
             let value = ctx.block().icmp_ne(I32, &value_i32, "0");
             let lowered = LoweredValue::i1(value);

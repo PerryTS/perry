@@ -215,28 +215,35 @@ pub(crate) fn global_dispatcher_proxy() -> Option<(String, Option<String>)> {
 
 /// Request headers `fetch` refuses outright, and the failure to reject with.
 ///
-/// The Fetch standard's forbidden-header list is mostly *ignored* — a value is
-/// dropped and the request goes out — but `Expect` is different in undici: it
-/// throws, so `fetch()` rejects. Perry did neither thing consistently. On the
-/// reqwest path the header went on the wire and the request SUCCEEDED, which is
-/// a silent divergence from Node. On the turnloop path it reached
-/// `Http1Connection::start`, which read `expect: 100-continue` on a non-empty
-/// body as "park the upload until the server says 100" — `can_send_body()` went
-/// false and the very next `send_body` failed `UND_ERR_INVALID_ARG "request
-/// body is not writable"`, so the POST never left the process and the promise
-/// rejected with a message naming the body rather than the header.
-///
-/// So the same program gave three different answers depending on transport, and
-/// none of them was Node's. Deciding it before the request is built is what makes the
-/// answer transport-independent.
-///
-/// It is the HTTP dispatcher that refuses it, so a `blob:` or `data:` fetch,
-/// which never reaches one, carries the header without complaint.
-fn forbidden_header_failure(headers: &[(String, String)]) -> Option<transport_error::FetchFailure> {
-    headers
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("expect"))
-        .map(|_| transport_error::FetchFailure::forbidden_header("expect"))
+/// Most of the Fetch standard's forbidden headers are only ignored, but undici's
+/// dispatcher throws for these. A `blob:` or `data:` fetch never reaches the
+/// dispatcher, and carries them without complaint. They are refused before the
+/// request is built: `Http1Connection::start` would take `expect` as "park the
+/// upload", and drops the framing headers.
+fn forbidden_header_failure(
+    headers: &[(String, String)],
+    body_length: Option<usize>,
+) -> Option<transport_error::FetchFailure> {
+    use transport_error::FetchFailure;
+    headers.iter().find_map(|(name, value)| {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "expect" => FetchFailure::forbidden_header("expect"),
+            name @ ("transfer-encoding" | "upgrade" | "keep-alive") => {
+                FetchFailure::invalid_header(name)
+            }
+            name @ "content-length" => {
+                if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
+                    return Some(FetchFailure::invalid_header(name));
+                }
+                // A length that overflows is no body's either.
+                if body_length.is_none_or(|body| value.parse() == Ok(body)) {
+                    return None;
+                }
+                FetchFailure::body_length_mismatch()
+            }
+            _ => return None,
+        })
+    })
 }
 
 fn alloc_fetch_handle_id() -> usize {

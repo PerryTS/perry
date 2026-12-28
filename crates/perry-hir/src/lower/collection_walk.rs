@@ -39,14 +39,15 @@ use swc_ecma_ast as ast;
 /// `for (x of m.keys())` into the entry head `[x]`: an iterator's own item is
 /// then `x` itself, not an entry.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
 pub(crate) enum CollectionView {
-    Default = 0,
-    Entries = 1,
-    Keys = 2,
-    Values = 3,
+    Default = perry_abi::WALK_VIEW_DEFAULT,
+    Entries = perry_abi::WALK_VIEW_ENTRIES,
+    Keys = perry_abi::WALK_VIEW_KEYS,
+    Values = perry_abi::WALK_VIEW_VALUES,
     /// `for (… of a.entries())` over a source typed as an array: the entry of
     /// index `i` is `[i, a[i]]` while `i < a.length` (ECMA-262 23.1.5.1).
-    ArrayEntries = 4,
+    ArrayEntries = perry_abi::WALK_VIEW_ARRAY_ENTRIES,
 }
 
 impl CollectionView {

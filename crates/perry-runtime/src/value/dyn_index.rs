@@ -877,8 +877,14 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
         && crate::buffer::is_non_indexed_buffer_view(raw_ptr)
     {
         if let Some(key) = crate::buffer::canonical_index_key(index) {
-            crate::buffer::buffer_set_own_prop(raw_ptr, &key, value);
-            return value;
+            return crate::typedarray_props::store_keeping_value(value, |value| {
+                crate::object::property_ops::set::set_buffer_index_property(
+                    raw_ptr,
+                    &key,
+                    value(),
+                    strict != 0,
+                );
+            });
         }
     }
     if crate::buffer::is_registered_buffer(raw_ptr) {

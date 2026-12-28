@@ -392,14 +392,6 @@ unsafe fn own_property_ordinary(obj_value: f64, key_value: f64) -> Option<OwnPro
                             attrs.configurable(),
                         );
                     }
-                    if let Some(descriptor) =
-                        crate::object::class_value::class_static_accessor_descriptor_bytes(
-                            class_id,
-                            &method_name,
-                        )
-                    {
-                        return OwnProperty::public(descriptor);
-                    }
                 }
             }
         }

@@ -520,7 +520,7 @@ crate::realm_decl! { info crate::fn_info!(export static NS_PASSTHROUGH_TRANSFORM
 crate::realm_decl! { info crate::fn_info!(export static NS_TRANSFORM_FINAL_INFO = crate::node_stream::proto_methods::ns_transform_final1, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)); realm { "node:stream.Transform.prototype._final", provider = closure, receiver = undefined; } }
 
 /// Call `callback(arg)` with an undefined receiver, when it is callable.
-fn call_callback(callback: f64, args: &[f64]) {
+pub(super) fn call_callback(callback: f64, args: &[f64]) {
     if !is_callable_value(callback) {
         return;
     }

@@ -2643,7 +2643,8 @@ pub extern "C" fn js_typed_feedback_array_index_set_fallback_boxed(
         && crate::buffer::is_non_indexed_buffer_view(raw_addr)
     {
         if let Some(key) = crate::buffer::canonical_index_key(index) {
-            crate::buffer::buffer_set_own_prop(raw_addr, &key, value);
+            let store = crate::object::property_ops::set::set_buffer_index_property;
+            store(raw_addr, &key, value, strict != 0);
             return receiver;
         }
     }

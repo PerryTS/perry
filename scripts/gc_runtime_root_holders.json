@@ -36,6 +36,12 @@
   ],
   "holders": [
     {
+      "file": "crates/perry-runtime/src/os_process_streams.rs",
+      "name": "STDIO_ENDING",
+      "verdict": "not_a_gc_pointer",
+      "why": "Two booleans: whether end() of stdout and of stderr waits for its tick."
+    },
+    {
       "file": "crates/perry-ext-ws/src/lib.rs",
       "name": "WS_PENDING_EVENTS",
       "verdict": "not_a_gc_pointer",

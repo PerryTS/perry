@@ -106,9 +106,11 @@ pub(crate) unsafe fn install_symbol_accessor(
     let get = scope.root_nanbox_u64(have_get);
     let set = scope.root_nanbox_u64(have_set);
     let home = |raw| {
-        (!is_static)
-            .then(|| borrowed_method::accessor_home(class_id, raw, target.get_nanbox_f64()))
-            .flatten()
+        if is_static {
+            Some(target.get_nanbox_f64())
+        } else {
+            borrowed_method::accessor_home(class_id, raw, target.get_nanbox_f64())
+        }
     };
     let get = if raw_get == 0 {
         get

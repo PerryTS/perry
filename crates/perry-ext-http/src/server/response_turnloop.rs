@@ -274,11 +274,16 @@ pub(crate) fn limit_exchange(server: f64, socket: f64, response: f64) -> bool {
     unsafe { js_node_http_response_copy_request_limit(max.get(), response.get()) };
     let listener = crate::server::server::object::response_finish_listener(server.get());
     listen_res_on_finish(response.get(), Some(listener));
-    JsValue::from_bits(socket.get().to_bits()).is_pointer()
-        && crate::server::turnloop_serve::begin_exchange(
-            &perry_ext_net::native_transport::RootedSocket::new(socket.get()),
-            &limits,
-        )
+    if !JsValue::from_bits(socket.get().to_bits()).is_pointer() {
+        return false;
+    }
+    let id = perry_ext_net::native_transport::RootedSocket::new(socket.get());
+    crate::server::turnloop_serve::inactivity::begin(
+        &id,
+        crate::server::server::object_handle(server.get()),
+        response.get(),
+    );
+    crate::server::turnloop_serve::begin_exchange(&id, &limits)
 }
 
 /// node's `new server[kServerResponse](req, { highWaterMark:

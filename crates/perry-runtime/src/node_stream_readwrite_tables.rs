@@ -320,7 +320,7 @@ crate::realm_decl! { info crate::fn_info!(export static NS_UNPIPE1_INFO = crate:
 crate::realm_decl! { info crate::fn_info!(export static NS_WRAP1_INFO = crate::node_stream::ns_wrap1, 1; with_declared(1)); realm { "node:stream.Readable.prototype.wrap", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_PAUSE0_INFO = crate::node_stream::ns_pause0, 0; with_declared(0)); realm { "node:stream.Readable.prototype.pause", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_RESUME0_INFO = crate::node_stream::ns_resume0, 0; with_declared(0)); realm { "node:stream.Readable.prototype.resume", provider = closure, receiver = undefined; } }
-crate::realm_decl! { info crate::fn_info!(export static NS_DESTROY1_INFO = crate::node_stream::destroy_state::ns_destroy1, 1; with_declared(1)); realm { "node:stream.Duplex.prototype.destroy", provider = closure, receiver = undefined; "node:stream.Readable.prototype.destroy", provider = closure, receiver = undefined; "node:stream.Writable.prototype.destroy", provider = closure, receiver = undefined; } }
+crate::realm_decl! { info crate::fn_info!(export static NS_DESTROY2_INFO = crate::node_stream::destroy_state::ns_destroy2, 2; with_declared(2)); realm { "node:stream.Duplex.prototype.destroy", provider = closure, receiver = undefined; "node:stream.Readable.prototype.destroy", provider = closure, receiver = undefined; "node:stream.Writable.prototype.destroy", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_SET_ENCODING1_INFO = crate::node_stream::ns_set_encoding1, 1); realm { "node:stream.Readable.prototype.setEncoding", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_IS_PAUSED0_INFO = crate::node_stream::ns_is_paused0, 0; with_declared(0)); realm { "node:stream.Readable.prototype.isPaused", provider = closure, receiver = undefined; } }
 crate::realm_decl! { info crate::fn_info!(export static NS_ITER_TO_ARRAY_INFO = crate::node_stream::iter_helpers::ns_iter_to_array, 1; with_declared(1)); realm { "node:stream.Readable.prototype.toArray", provider = closure, receiver = undefined; } }
@@ -370,7 +370,7 @@ pub(crate) fn readable_methods() -> [(&'static str, StubFn); 39] {
         ("wrap", &NS_WRAP1_INFO),
         ("pause", &NS_PAUSE0_INFO),
         ("resume", &NS_RESUME0_INFO),
-        ("destroy", &NS_DESTROY1_INFO),
+        ("destroy", &NS_DESTROY2_INFO),
         ("setEncoding", &NS_SET_ENCODING1_INFO),
         ("isPaused", &NS_IS_PAUSED0_INFO),
         // #1558: async iterator helpers; arities pad missing options args.
@@ -443,7 +443,7 @@ pub(crate) fn writable_methods() -> [(&'static str, StubFn); 22] {
         ("end", &NS_END3_INFO),
         ("cork", &NS_CORK0_INFO),
         ("uncork", &NS_UNCORK0_INFO),
-        ("destroy", &NS_DESTROY1_INFO),
+        ("destroy", &NS_DESTROY2_INFO),
         ("setDefaultEncoding", &NS_SET_DEFAULT_ENCODING_INFO),
         ("_write", &NS_CHAIN3_INFO),
     ]

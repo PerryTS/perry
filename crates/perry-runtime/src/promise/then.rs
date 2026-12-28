@@ -334,6 +334,9 @@ pub extern "C" fn js_promise_resolve(mut promise: *mut Promise, value: f64) {
         if (*promise).state != PromiseState::Pending {
             return; // Already settled
         }
+        if super::await_reaction::try_fulfil_plain(promise, value) {
+            return;
+        }
         let mut value = match (*promise).vf_payload {
             0 => value,
             _ => crate::wpfacts_check::native_promise_settles(promise, value, true),

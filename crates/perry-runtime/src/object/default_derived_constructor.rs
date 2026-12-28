@@ -4,6 +4,10 @@ use super::class_registry::declarations::{CLASS_DECL_DEFAULT_DERIVED, class_decl
 use super::class_value::class_value_id;
 use perry_abi::layouts::CLASS_DECL_ONLY_SUPER;
 
+/// The classes [`constructs_only_promise`] looks at: a bound on its walk. A
+/// deeper chain only loses the fast path.
+const MAX_PROMISE_CHAIN: usize = 32;
+
 /// Whether `new ctor(executor)` only runs %Promise% and gives the result the
 /// prototype of `ctor`: a chain of classes with nothing of their own to
 /// construct (an image fact of each declaration) that ends at the intrinsic.
@@ -11,7 +15,7 @@ use perry_abi::layouts::CLASS_DECL_ONLY_SUPER;
 /// it, so `Object.setPrototypeOf` on a class is seen here.
 pub(crate) fn constructs_only_promise(ctor: f64) -> bool {
     let mut ctor = ctor;
-    for _ in 0..32 {
+    for _ in 0..MAX_PROMISE_CHAIN {
         let plain = class_value_id(ctor)
             .and_then(class_declaration)
             .is_some_and(|declaration| declaration.flags & CLASS_DECL_ONLY_SUPER != 0);

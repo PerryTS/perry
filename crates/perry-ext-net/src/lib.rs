@@ -48,6 +48,7 @@ mod payload_server;
 mod payload_socket;
 #[cfg(test)]
 mod payload_tests;
+mod payload_timeout;
 mod payload_tls;
 mod payload_transport;
 mod payload_unshift;

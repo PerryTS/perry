@@ -118,22 +118,153 @@ pub(super) fn suspend(
     result
 }
 
+/// [`suspend`] for the common await: a later await of the running activation
+/// on a pending promise nobody else reacts to yet, from code with no
+/// AsyncLocalStorage entry. Every fact is read here, on the promise itself or
+/// on this thread's hook and context cells, and nothing below allocates or
+/// runs JS, so none can change before the stores:
+/// - no `meta`: no own `then` or `constructor`, no recorded prototype, no
+///   other reaction list and no operation owner to notify;
+/// - an empty slot and no hooks (`can_attach`);
+/// - no context holder to replace, and none to record.
+///
+/// A pending promise is in no rejection set, so there is nothing to unmark.
+#[inline]
+pub(super) fn try_suspend_plain(value: f64, step: ClosurePtr) -> Option<*mut Promise> {
+    let trap = super::INLINE_TRAP.with(|slot| slot.get());
+    if cfg!(feature = "native-host-rejections")
+        || trap.trap_next.is_null()
+        || step.is_null()
+        || super::js_value_is_promise(value) == 0
+    {
+        return None;
+    }
+    let awaited = crate::value::js_nanbox_get_pointer(value) as *mut Promise;
+    if !can_attach(awaited)
+        || unsafe { !(*awaited).meta.is_null() || !(*awaited).callback_context.is_null() }
+        || !crate::async_context::active_is_default()
+    {
+        return None;
+    }
+    super::async_step::trace_async_suspend(awaited);
+    unsafe {
+        store_promise_closure_slot(
+            awaited,
+            std::ptr::addr_of_mut!((*awaited).on_fulfilled),
+            step,
+        );
+        store_promise_closure_slot(
+            awaited,
+            std::ptr::addr_of_mut!((*awaited).on_rejected),
+            step,
+        );
+        store_promise_next_slot(
+            awaited,
+            std::ptr::addr_of_mut!((*awaited).next),
+            trap.trap_next,
+        );
+        // GC_STORE_AUDIT(POINTER_FREE): the token word is a small number over
+        // the zero word `can_attach` saw.
+        (*awaited).value = token_word(trap.box_activation);
+        (*awaited).set_context_captured(true);
+    }
+    Some(trap.trap_next)
+}
+
+/// Fulfil the pending `promise` whose only reaction is an Await reaction
+/// attached without a context: store the value and queue the resumption. False,
+/// and nothing written, for any other promise. Like [`try_suspend_plain`], it
+/// reads its facts at the moment of use and neither allocates in the GC heap
+/// nor runs JS: no `meta` means no other list of reactions, a zero reason word
+/// means no step completion.
+#[inline]
+pub(super) fn try_fulfil_plain(promise: *mut Promise, value: f64) -> bool {
+    unsafe {
+        let Some(token) = attached_token(promise) else {
+            return false;
+        };
+        if (*promise).reason.to_bits() != 0
+            || (*promise).vf_payload != 0
+            || (*promise).native_pinned != 0
+            || !(*promise).meta.is_null()
+            || !(*promise).callback_context.is_null()
+            || !(*promise).context_captured()
+            || !crate::async_context::outside_guest_tasks()
+            || crate::async_hook_slots::promise_hooks_active()
+            || crate::v8::promise_hooks_active()
+        {
+            return false;
+        }
+        super::async_step::trace_async_settle(promise, "fulfill");
+        (*promise).state = PromiseState::Fulfilled;
+        store_promise_jsvalue_slot(promise, std::ptr::addr_of_mut!((*promise).value), value);
+        let context = crate::async_context::AsyncContextSnapshot::default_for_job();
+        hand_over(promise, value, true, context, token, |job| {
+            super::TASK_QUEUE.with(|queue| queue.borrow_mut().push_back(job));
+        });
+        (*promise).set_context_captured(false);
+    }
+    crate::event_pump::js_notify_promise_progress();
+    true
+}
+
+/// The activation token of the Await reaction in the slot of the pending
+/// `promise`, or `None` when the slot holds none.
+#[inline]
+unsafe fn attached_token(promise: *mut Promise) -> Option<*mut AsyncBoxActivation> {
+    let word = (*promise).value;
+    (word.to_bits() != 0
+        && !(*promise).on_fulfilled.is_null()
+        && (*promise).on_fulfilled == (*promise).on_rejected
+        && !(*promise).next.is_null())
+    .then(|| word_token(word))
+}
+
+/// `push` the resumption of the activation in the slot of `promise` to the
+/// job queue, and empty the slot. The promise's context stays with the caller.
+#[inline]
+unsafe fn hand_over(
+    promise: *mut Promise,
+    value: f64,
+    fulfilled: bool,
+    context: crate::async_context::AsyncContextSnapshot,
+    token: *mut AsyncBoxActivation,
+    push: impl FnOnce(Task),
+) {
+    let step = (*promise).on_fulfilled;
+    let next = (*promise).next;
+    // The queue is a scanned root; the slot stops naming step/next below.
+    // The queued job owns one token reference until its dispatch releases it.
+    crate::r#box::retain_async_box_activation(token);
+    push(Task::AsyncStep(
+        step, value, next, !fulfilled, context, token, 0, 0,
+    ));
+    store_promise_closure_slot(
+        promise,
+        std::ptr::addr_of_mut!((*promise).on_fulfilled),
+        std::ptr::null(),
+    );
+    store_promise_closure_slot(
+        promise,
+        std::ptr::addr_of_mut!((*promise).on_rejected),
+        std::ptr::null(),
+    );
+    store_promise_next_slot(
+        promise,
+        std::ptr::addr_of_mut!((*promise).next),
+        std::ptr::null_mut(),
+    );
+}
+
 /// Called by settlement while `promise` is still pending, before the result
 /// word is written: take the activation token of an Await reaction in the
 /// slot, clearing the word. `None` when the slot holds no Await reaction.
 #[inline]
 pub(super) fn take_token(promise: *mut Promise) -> Option<*mut AsyncBoxActivation> {
     unsafe {
-        let word = (*promise).value;
-        if word.to_bits() == 0
-            || (*promise).on_fulfilled.is_null()
-            || (*promise).on_fulfilled != (*promise).on_rejected
-            || (*promise).next.is_null()
-        {
-            return None;
-        }
+        let token = attached_token(promise)?;
         store_promise_jsvalue_slot(promise, std::ptr::addr_of_mut!((*promise).value), 0.0);
-        Some(word_token(word))
+        Some(token)
     }
 }
 
@@ -150,29 +281,9 @@ pub(super) fn enqueue_resume(
 ) {
     use super::job_queue::EnqueuePromiseJob;
     unsafe {
-        let step = (*promise).on_fulfilled;
-        let next = (*promise).next;
-        // The queue is a scanned root; the slot stops naming step/next below.
-        // The queued job owns one token reference until its dispatch releases it.
-        crate::r#box::retain_async_box_activation(token);
-        queue.enqueue_promise_job(Task::AsyncStep(
-            step, value, next, !fulfilled, context, token, 0, 0,
-        ));
-        store_promise_closure_slot(
-            promise,
-            std::ptr::addr_of_mut!((*promise).on_fulfilled),
-            std::ptr::null(),
-        );
-        store_promise_closure_slot(
-            promise,
-            std::ptr::addr_of_mut!((*promise).on_rejected),
-            std::ptr::null(),
-        );
-        store_promise_next_slot(
-            promise,
-            std::ptr::addr_of_mut!((*promise).next),
-            std::ptr::null_mut(),
-        );
+        hand_over(promise, value, fulfilled, context, token, |job| {
+            queue.enqueue_promise_job(job);
+        });
     }
     clear_promise_context(promise);
 }

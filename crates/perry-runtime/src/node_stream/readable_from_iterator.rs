@@ -241,7 +241,7 @@ fn take(stream: &RuntimeHandle<'_>, value: f64) -> bool {
     }
     if value.to_bits() == TAG_NULL {
         if let Err(error) = catch_pipeline_throw(|| throw_writable_null_chunk()) {
-            fail(stream, error);
+            fail_in_read(stream, error);
         }
         return false;
     }
@@ -285,9 +285,7 @@ fn fail_in_read(stream: &RuntimeHandle<'_>, reason: f64) {
     let scope = RuntimeHandleScope::new();
     let reason = scope.root_nanbox_f64(reason);
     async_iterator::read_for_waiting_read(stream.get_nanbox_f64());
-    if read_more::read_is_sync(stream.get_nanbox_f64()) {
-        read_more::mark_read_failed(stream.get_nanbox_f64());
-    }
+    read_more::mark_read_gave_up(stream.get_nanbox_f64());
     fail(stream, reason.get_nanbox_f64());
 }
 

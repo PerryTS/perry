@@ -394,7 +394,6 @@ pub(crate) use ic_miss::get_field_miss;
 pub(crate) use ic_miss::intrinsic_private_add;
 pub(crate) use ic_miss::intrinsic_private_get;
 pub(crate) use ic_miss::intrinsic_private_set;
-#[cfg(test)]
 pub(crate) use ic_miss::private_lexical_brand_depth;
 #[cfg(test)]
 pub(crate) use ic_miss::private_lexical_brand_push;

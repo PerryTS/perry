@@ -20,6 +20,9 @@
 //! body never holds it in memory. A body that arrived with its head is
 //! dispatched whole, on the same path as before.
 
+#[path = "inactivity.rs"]
+pub(crate) mod inactivity;
+
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -533,6 +536,10 @@ fn initialize_connection(owner: f64, server: ServerOwner, announce: bool) {
         net::destroy(socket.value());
         return;
     }
+    net::share_deadline(socket.value(), true);
+    if let ServerOwner::Http(_) = server {
+        inactivity::start(&socket, server.address());
+    }
     if secure && announce {
         // HTTP receipt begins after TLS, including a peer that sends no HTTP
         // bytes. This ordinary once-listener is owned by the same Socket.
@@ -987,7 +994,7 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
             Step::Again => continue,
             Step::BodyEnded => {
                 // Parked, as between requests: `end_feed` re-arms it.
-                net::deadline_park(id.value());
+                park_deadline(id);
                 continue;
             }
             Step::Continue => {
@@ -998,7 +1005,7 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                 // A streamed request's deadline keeps running for its body.
                 let streamed = message.body_open;
                 if !streamed {
-                    net::deadline_park(id.value());
+                    park_deadline(id);
                 }
                 // The messages are born outside the connection borrow: a
                 // birth allocates. Nothing allocates between the last one
@@ -2174,6 +2181,10 @@ fn on_closed(id: &RootedSocket) {
 }
 
 fn on_timer(id: &RootedSocket) {
+    if inactivity::left(id).is_some() && net::take_inactivity(id.value()) {
+        inactivity::ended(id);
+        return;
+    }
     // The program may have changed the limits since this deadline was armed.
     if let Some(Some(server)) = with_conn(id, |c| {
         matches!(conn_deadline(c).0, Clock::Receiving(_)).then(|| c.server.address())
@@ -2196,7 +2207,14 @@ fn on_timer(id: &RootedSocket) {
                 false,
             );
         }
-        Some((Clock::KeepAlive(_), Some(left))) if left.is_zero() => finish_and_close(id),
+        Some((Clock::KeepAlive(_), Some(left))) if left.is_zero() => {
+            // Node's idle limit is a timeout of the socket too.
+            if inactivity::heard(id) {
+                with_conn(id, |c| c.idle_close_ms = 0);
+            } else {
+                finish_and_close(id);
+            }
+        }
         _ => refresh_deadline(id),
     }
 }
@@ -2303,7 +2321,7 @@ fn refresh_deadline(id: &RootedSocket) {
 
 /// Arm, park or run the deadline; whether it ran, and may have closed `id`.
 fn apply_deadline(id: &RootedSocket, clock: Clock, remaining: Option<Duration>) -> bool {
-    match remaining {
+    match remaining.into_iter().chain(inactivity::left(id)).min() {
         Some(left) if left.is_zero() => {
             on_timer(id);
             return true;
@@ -2319,6 +2337,14 @@ fn apply_deadline(id: &RootedSocket, clock: Clock, remaining: Option<Duration>) 
         None => {}
     }
     false
+}
+
+/// Nothing of HTTP limits the connection now; the socket's own timeout may.
+fn park_deadline(id: &RootedSocket) {
+    net::deadline_park(id.value());
+    if net::inactivity_used() {
+        apply_deadline(id, Clock::Off, None);
+    }
 }
 
 fn cancel_deadline(id: &RootedSocket) {
@@ -2442,6 +2468,7 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
     let sabotage_route = std::env::var("PERRY_NET_A_HTTP_SABOTAGE").as_deref() == Ok("route");
     #[cfg(not(test))]
     let sabotage_route = false;
+    net::share_deadline(id.value(), false);
     if !sabotage_route && net::set_route(id.value(), net::ROUTE).is_err() {
         destroy_connection(id);
         return;

@@ -71,6 +71,8 @@ use perry_hir::types::{FuncId, LocalId, Type};
 use perry_hir::{Expr, Function, Module, Stmt};
 use std::collections::{HashMap, HashSet};
 
+use crate::local_occurrences::locals_used_outside_their_list;
+
 mod call_sites;
 mod detect;
 mod out_usage;
@@ -149,7 +151,8 @@ pub fn run(module: &mut Module) {
     //
     // A producer with a fuse site keeps the rewrite at ALL of its sites: the
     // signature gains the accumulator parameter, so every call must pass one.
-    let fused = producers_with_fuse_sites(module, &producers);
+    let outside_list = locals_used_outside_their_list(module);
+    let fused = producers_with_fuse_sites(module, &producers, &outside_list);
     producers.retain(|id, _| fused.contains(id));
     if producers.is_empty() {
         return;
@@ -189,7 +192,14 @@ pub fn run(module: &mut Module) {
     for func in &mut module.functions {
         if let Some(info) = producers.get(&func.id) {
             let out_param = out_param_ids[&func.id];
-            rewrite_producer_body(func, info, out_param, &producers, &out_param_ids);
+            rewrite_producer_body(
+                func,
+                info,
+                out_param,
+                &producers,
+                &out_param_ids,
+                &outside_list,
+            );
         }
     }
 
@@ -202,6 +212,7 @@ pub fn run(module: &mut Module) {
         &mut module.init,
         &producers,
         &out_param_ids,
+        &outside_list,
         &mut next_local,
     );
     for func in &mut module.functions {
@@ -210,7 +221,13 @@ pub fn run(module: &mut Module) {
         if producers.contains_key(&func.id) {
             continue;
         }
-        rewrite_call_sites_in_stmts(&mut func.body, &producers, &out_param_ids, &mut next_local);
+        rewrite_call_sites_in_stmts(
+            &mut func.body,
+            &producers,
+            &out_param_ids,
+            &outside_list,
+            &mut next_local,
+        );
     }
 
     // Class member bodies (constructors, methods, accessors, static methods)
@@ -236,6 +253,7 @@ pub fn run(module: &mut Module) {
                     &mut ctor.body,
                     &producers,
                     &out_param_ids,
+                    &outside_list,
                     &mut next_local,
                 );
             }
@@ -246,6 +264,7 @@ pub fn run(module: &mut Module) {
                     &mut method.body,
                     &producers,
                     &out_param_ids,
+                    &outside_list,
                     &mut next_local,
                 );
             }
@@ -256,6 +275,7 @@ pub fn run(module: &mut Module) {
                     &mut getter.body,
                     &producers,
                     &out_param_ids,
+                    &outside_list,
                     &mut next_local,
                 );
             }
@@ -266,6 +286,7 @@ pub fn run(module: &mut Module) {
                     &mut setter.body,
                     &producers,
                     &out_param_ids,
+                    &outside_list,
                     &mut next_local,
                 );
             }
@@ -276,6 +297,7 @@ pub fn run(module: &mut Module) {
                     &mut method.body,
                     &producers,
                     &out_param_ids,
+                    &outside_list,
                     &mut next_local,
                 );
             }

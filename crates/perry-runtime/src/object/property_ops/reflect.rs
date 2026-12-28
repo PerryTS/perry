@@ -168,24 +168,7 @@ pub(crate) fn call_getter_with_receiver(
     let getter_bits = if unsafe { crate::symbol::js_is_symbol(property_key) } != 0 {
         unsafe { crate::symbol::reflect_symbol_getter_closure_bits(target, property_key) }
     } else {
-        match crate::object::reflect_getter(target, property_key)? {
-            (accessor, Some(home)) if accessor.static_get != 0 => {
-                use crate::object::{
-                    accessor_receiver_override_begin, accessor_receiver_override_end,
-                };
-                let previous = accessor_receiver_override_begin(receiver.get_nanbox_f64())
-                    .map(|value| scope.root_nanbox_f64(value));
-                // SAFETY: the walk read this accessor from its class.
-                let value = unsafe {
-                    crate::object::class_value::class_static_accessor_call_get(accessor, home)
-                };
-                accessor_receiver_override_end(
-                    previous.map(crate::gc::RuntimeHandle::into_nanbox_f64),
-                );
-                return Some(value);
-            }
-            (accessor, _) => Some(accessor.get),
-        }
+        crate::object::reflect_getter(target, property_key)
     }?;
     if getter_bits == 0 {
         // Accessor with no getter -> undefined.

@@ -654,6 +654,20 @@ pub struct Promise {
 }
 
 impl Promise {
+    /// A context was captured for this promise's reactions: the one in
+    /// `callback_context`, or the empty one while that is null, which needs no
+    /// holder. The flag is the first byte of `_shape_word_pad`; 0 and 1 are no
+    /// ShapeId.
+    #[inline]
+    pub(crate) fn context_captured(&self) -> bool {
+        self._shape_word_pad[0] != 0
+    }
+
+    #[inline]
+    pub(crate) fn set_context_captured(&mut self, captured: bool) {
+        self._shape_word_pad[0] = u8::from(captured);
+    }
+
     pub(crate) fn new() -> Self {
         Promise {
             state: PromiseState::Pending,
@@ -941,9 +955,7 @@ pub(crate) fn set_promise_context_snapshot(promise: *mut Promise, snapshot: Asyn
     let _no_move = crate::gc::GcSuppressScope::new();
     clear_promise_context(promise);
     unsafe {
-        // Byte +3 is outside the emitted ShapeId word (+4..+7). It records
-        // an explicitly captured EMPTY context without allocating a holder.
-        (*promise)._shape_word_pad[0] = 1;
+        (*promise).set_context_captured(true);
         if !snapshot.is_empty() {
             crate::gc::satb_pre_store_ptr(std::ptr::addr_of!((*promise).callback_context));
             (*promise).callback_context = crate::async_context::alloc_snapshot_holder(snapshot);
@@ -963,7 +975,7 @@ pub(crate) fn context_for_promise(promise: *mut Promise) -> AsyncContextSnapshot
     unsafe {
         if !(*promise).callback_context.is_null() {
             (*(*promise).callback_context).snapshot.clone()
-        } else if (*promise)._shape_word_pad[0] != 0 {
+        } else if (*promise).context_captured() {
             AsyncContextSnapshot::default()
         } else {
             capture_context()
@@ -979,7 +991,7 @@ pub(crate) fn clear_promise_context(promise: *mut Promise) {
         // SATB: the snapshot holder leaves the promise; log it first.
         crate::gc::satb_pre_store_ptr(std::ptr::addr_of!((*promise).callback_context));
         (*promise).callback_context = ptr::null_mut();
-        (*promise)._shape_word_pad[0] = 0;
+        (*promise).set_context_captured(false);
     }
 }
 

@@ -701,6 +701,9 @@ pub struct LoweringContext {
     /// enclosing function's variable scope.
     pub(crate) lowering_arrow_body: bool,
     pub(crate) var_hoisted_ids: HashSet<LocalId>,
+    /// Bindings that a closure in a parameter list reads: a `var` of the body
+    /// with the same name does not share them.
+    pub(crate) closure_read_params: HashSet<LocalId>,
     /// LocalIds of lexical let/const bindings that are forward-referenced
     /// (read before their declaration, directly or via a closure) in the
     /// current function/module body. These get a TDZ-seeded box via

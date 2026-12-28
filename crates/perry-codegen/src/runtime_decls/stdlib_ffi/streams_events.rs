@@ -113,7 +113,11 @@ pub(crate) fn declare_streams_events(module: &mut LlModule) {
     module.declare_function("js_node_stream_method_errored", DOUBLE, &[I64]);
     module.declare_function("js_node_stream_method_readable_did_read", DOUBLE, &[I64]);
     module.declare_function("js_node_stream_method_destroyed", DOUBLE, &[I64]);
-    module.declare_function("js_node_stream_method_destroy", DOUBLE, &[I64, DOUBLE]);
+    module.declare_function(
+        "js_node_stream_method_destroy",
+        DOUBLE,
+        &[I64, DOUBLE, DOUBLE],
+    );
     module.declare_function("js_node_stream_is_own_instance", I32, &[DOUBLE, I64]);
     module.declare_function("js_node_stream_method_pause", DOUBLE, &[I64]);
     module.declare_function("js_node_stream_method_readable", DOUBLE, &[I64]);

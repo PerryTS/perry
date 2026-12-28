@@ -911,7 +911,9 @@ pub(crate) fn get_field_by_name_object_tail(
                 if key_bytes == b"prototype" {
                     return super::class_object_props::class_object_prototype_value(obj);
                 }
-                if key_bytes == b"name" {
+                if key_bytes == b"name"
+                    && !crate::object::key_attrs::object_key_is_accessor(obj, key_bytes)
+                {
                     if let Some(v) = super::class_object_props::class_object_name_value(obj, key) {
                         return v;
                     }
