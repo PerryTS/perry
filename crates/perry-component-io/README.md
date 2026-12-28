@@ -1,10 +1,9 @@
 # Component provider I/O
 
 This crate is the native I/O boundary used by `perry-component-host` through
-`perry-wasi`. It does not itself implement WASI interfaces. The workspace
-no-Tokio gate passes with the selected provider. The required Turnloop repairs
-are currently qualified with an external validation patch; see
-[`perry-wasi` provenance](../perry-wasi/PROVENANCE.md) for release prerequisites.
+`perry-wasi`. It does not itself implement WASI interfaces. How
+the host uses it is in
+[the component host](../../docs/src/internals/component-host.md).
 
 `Driver` owns a Turnloop executor on one native thread. A component context owns
 the driver. Its resources hold weak `Submitter` endpoints, which cannot keep the
@@ -72,5 +71,4 @@ The provider integration retains these contracts: isolated
 arguments/environment/preopens, traversal and symlink confinement, descriptor
 and stream lifetimes, explicit stdio, exact IP/port grants, TCP bind-before-connect,
 UDP peer restrictions, DNS opt-in and typed WASI errors. Provider tests cover
-those contracts separately. HTTP, WASI 0.3 and complete platform qualification
-remain outstanding.
+those contracts separately.

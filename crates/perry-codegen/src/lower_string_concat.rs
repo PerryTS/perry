@@ -425,7 +425,7 @@ pub(crate) fn str_operand_handle_tag_dispatched(
 /// - **both strings, SSO involved**: `js_string_concat_box(box, box)` —
 ///   SSO-aware pairwise concat, assembles ≤5-byte ASCII results inline and
 ///   never mutates in place. No per-op heap materialization of SSO bits
-///   (RFC §4 "short-string values stay by-value").
+///   (`internals/representation.md` §14).
 /// - **anything else** (a lying `string` annotation):
 ///   `js_dynamic_string_or_number_add`, without any prior ToString coercion.
 fn lower_tag_dispatched_str_self_append(

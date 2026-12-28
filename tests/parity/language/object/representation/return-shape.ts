@@ -1,5 +1,5 @@
 // Representation-selection Phase 3b, #7034 §4: return-shape facts
-// (RFC docs/representation-selection-rfc.md §5.5-§5.7,
+// (internals/representation.md §12-§14,
 // collectors/ptr_shape_returns.rs).
 //
 // Behavioural guard for the two halves of the proof. Both must be BYTE-EXACT
@@ -22,7 +22,7 @@
 //     into a field whose constructor store was a plain finite number, read
 //     back by the caller — the caller never saw the producer's store,
 //  5. GC movement between the call and the field reads (the tagged-at-rest
-//     slot must be re-derived and rewritten, RFC §5.6),
+//     slot must be re-derived and rewritten, internals/representation.md §13),
 //  6. `finally` running after the return value is computed,
 //  7. producers that must NOT carry a fact: an aliased cache, a
 //     fall-through-to-undefined path, an indirect callee,

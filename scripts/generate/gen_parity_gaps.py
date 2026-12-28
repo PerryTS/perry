@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerate Perry's runtime-parity gap analysis from authoritative sources.
-
-This replaces the previously ad-hoc gap doc whose matcher massively
-over-reported gaps (e.g. claimed node:crypto had 124 missing APIs when the
-manifest already declares createCipheriv/createSign/timingSafeEqual/...).
+"""Report which Node APIs Perry does not dispatch yet, from authoritative sources.
 
 Coverage sources, in priority order:
   1. Manifest entries  -- crates/perry-api-manifest/src/entries.rs plus any
@@ -259,88 +255,12 @@ def compute():
     return rows
 
 
-# Carried forward verbatim from the hand-measured behavioral status; not
-# recomputed here (it comes from scripts/parity.py runs, not the manifest).
-BEHAVIORAL_NOTE = (
-    "> **Behavioral status.** This list counts individual API *surface* gaps, not\n"
-    "> behavioral pass rate. Measured against Node's own test suite\n"
-    "> (`tests/parity/node-suite/`, run by `scripts/parity.py`),\n"
-    "> Perry's runtime passes **~97%**; overall Node.js/TypeScript compatibility is\n"
-    "> around **95%**. Heavily-used modules (`fs`, `http`/`https`/`http2`,\n"
-    "> `net`/`tls`, `crypto`, `stream`, `events`, `child_process`,\n"
-    "> `worker_threads`, `process`, `zlib`) are real, not stubs.\n"
-)
-
-
-def emit_doc(rows) -> str:
-    tot_c = sum(c for _, c, _, _ in rows)
-    tot_g = sum(g for _, _, g, _ in rows)
-    out = []
-    w = out.append
-    w("# Perry Runtime Parity Gap List\n")
-    w("> **Generated** by `scripts/generate/gen_parity_gaps.py` from `docs/runtime-parity.md`")
-    w("> (the API inventory) reconciled against Perry's coverage sources. Do not")
-    w("> edit by hand — re-run the script to refresh.\n")
-    w("This is a structured gap analysis comparing the public Node.js API surface")
-    w("against the APIs Perry can dispatch. Coverage is derived from four sources:")
-    w("the unimplemented-API gate manifest (`crates/perry-api-manifest/src/entries.rs`")
-    w("and `entries/*.rs`, `method`/`property` rows), compound `Expr::*` HIR variants")
-    w("(`crates/perry-hir/src/ir/`), `js_*` FFI exports across `perry-runtime` /")
-    w("`perry-stdlib` / `perry-ext-*`, and module-gated method-dispatch literals.\n")
-    w(BEHAVIORAL_NOTE)
-    w("## Summary\n")
-    w(f"Across {len(rows)} `node:*` modules: **{tot_c} covered / {tot_g} gap** "
-      f"of {tot_c + tot_g} catalogued APIs.\n")
-    w("> Web / global APIs and Bun-only APIs are tracked separately in")
-    w("> `runtime-parity.md`; their coverage is curated, not recomputed here.\n")
-    w("| Module | Covered | Gap | Total |")
-    w("|--------|--------:|----:|------:|")
-    for module, cov, gap, _ in sorted(rows, key=lambda r: (-r[2], r[0])):
-        w(f"| `node:{module}` | {cov} | {gap} | {cov + gap} |")
-    w(f"| **Total** | **{tot_c}** | **{tot_g}** | **{tot_c + tot_g}** |\n")
-    w("## Per-module gaps\n")
-    w("Only modules with at least one remaining gap are listed, in descending")
-    w("gap-size order. Modules omitted here have **zero** catalogued gaps.\n")
-    for module, cov, gap, missing in sorted(rows, key=lambda r: (-r[2], r[0])):
-        if gap == 0:
-            continue
-        w(f"### node:{module}\n")
-        w(f"**Covered: {cov} · Gap: {gap}**\n")
-        for sig in missing:
-            w(f"- `{sig}`")
-        w("")
-    w("## Methodology & caveats\n")
-    w("- **Coverage = dispatchable, not byte-for-byte.** A manifest/FFI match means")
-    w("  Perry can dispatch the call, not that every option/overload matches Node.")
-    w("- **Module-gated dispatch.** Method-name string literals only count for")
-    w("  modules that have a real implementation (a manifest entry or a")
-    w("  `js_<module>_*` FFI export), so stub files naming methods in error strings")
-    w("  don't read as covered.")
-    w("- **Manual coverage overrides.** A few APIs are implemented in generic,")
-    w("  non-module-named dispatchers (e.g. `KeyObject` property access in")
-    w("  `perry-runtime/src/object/field_get_set.rs`). These are credited via an")
-    w("  audited `MANUAL_COVERAGE` table in the script.")
-    w("- **Constants & events** are credited as a block when the module exposes")
-    w("  `constants`/`codes` or an `on`/`emit` surface, rather than per-leaf.")
-    w("- `class X` declaration rows are excluded from counts.\n")
-    return "\n".join(out) + "\n"
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--module", help="focus a single module, e.g. crypto")
-    ap.add_argument("--emit", action="store_true",
-                    help="write the full regenerated doc to docs/runtime-parity-gaps.md")
     args = ap.parse_args()
 
     rows = compute()
-
-    if args.emit:
-        out = ROOT / "docs" / "runtime-parity-gaps.md"
-        out.write_text(emit_doc(rows))
-        tot_g = sum(g for _, _, g, _ in rows)
-        print(f"wrote {out.relative_to(ROOT)} ({tot_g} gaps across {len(rows)} modules)")
-        return
 
     focus = [r for r in rows if not args.module or r[0] == args.module]
     print(f"{'module':32} {'covered':>8} {'gap':>5} {'total':>6}")

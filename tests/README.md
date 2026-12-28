@@ -40,8 +40,9 @@ adding tests; sharing one parent directory does not flatten their fixtures.
 | Layout regressions | `python3 tests/tooling/coverage/test_coverage_layout.py -v`, `python3 tests/tooling/features/test_feature_layout.py -v`, `python3 tests/tooling/compat/test_compat_layout.py -v` |
 | Rust | The owning crate's Cargo command; see [AGENTS.md](../AGENTS.md#building-and-testing) |
 
-Existing runners remain in `scripts/`; their standalone regression sources
-and external fixture payloads live in the families above. Explicit unittest
+Runners that serve several suites live in [`scripts/`](../scripts/README.md); a
+runner of one suite lives beside its inputs here, as in `integration/facts/` and
+`integration/wasi/`. Explicit unittest
 start directories or qualified module names preserve collection; moving a
 module does not automatically enroll it in root-level discovery.
 

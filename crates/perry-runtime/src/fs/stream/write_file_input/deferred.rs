@@ -84,14 +84,21 @@ fn has_writes_to(fd: i32) -> bool {
         || OPERATIONS.with(|operations| operations.borrow().values().any(|op| op.writes_to(fd)))
 }
 
-/// `close()` waits for the `writer()` of `fd`, of which there is one at a time.
+/// `close()` waits for the `writer()` of `fd`, of which there is one at a time,
+/// and for its syncs. Each ends with a [`release_writer`].
 pub(crate) fn hold_for_writer(fd: i32) {
     WRITERS.with(|writers| writers.borrow_mut().push(fd));
 }
 
-/// The writer of `fd` ended: a `close()` that waited runs now.
+/// A writer or a sync of `fd` ended: a `close()` that waited for the last one
+/// runs now.
 pub(crate) fn release_writer(fd: i32) {
-    WRITERS.with(|writers| writers.borrow_mut().retain(|held| *held != fd));
+    WRITERS.with(|writers| {
+        let mut writers = writers.borrow_mut();
+        if let Some(at) = writers.iter().position(|held| *held == fd) {
+            writers.swap_remove(at);
+        }
+    });
     close_waiting_handle(fd);
 }
 

@@ -318,10 +318,9 @@ Perry implements a large, real (non-stub) slice of the Node.js standard library 
 (+ `stream/web`), `events`, `child_process`, `cluster`, `worker_threads`, `zlib`,
 `process`, `async_hooks` / `AsyncLocalStorage`, `Atomics` / `SharedArrayBuffer`,
 and the WHATWG web globals (`fetch`, `URL`, streams, `structuredClone`,
-WebCrypto, …). Against Node's own test suite (node v26, 53 `node:*` modules)
-Perry passes ~97% of cases, with overall Node/TypeScript compatibility around
-95%. The per-module surface and remaining gaps are tracked in
-`docs/runtime-parity-gaps.md`.
+WebCrypto, …). The
+[API reference](../api/reference.md) lists what each module provides, and the
+[Node compatibility matrix](../testing/node-compat-matrix.md) how it is compared with Node.
 
 ## Next Steps
 

@@ -255,6 +255,32 @@ commands drop out of `--help`, and disabled `--target` backends report a clear
 "built without the `<feature>` feature" error. See `crates/perry/Cargo.toml` for
 the full feature list (`full-cli`, `publish-cli`, `backend-wasm`, …).
 
+## Work on the WASI target
+
+`--target wasi` needs a toolchain of its own, which a script downloads and exports:
+
+```bash
+toolchain_env="$(./scripts/wasi/wasi_toolchain.sh .cache/wasi)" && eval "$toolchain_env"   # Linux, macOS
+. ./scripts/wasi/wasi_toolchain.ps1                                                       # Windows PowerShell
+```
+
+Then build the compiler and the runtime for WebAssembly, and run a suite:
+
+```bash
+rustup target add wasm32-wasip2
+cargo build --locked -p perry --no-default-features --features compile-cli,target-wasi
+python3 scripts/wasi/wasi_build_runtime.py
+python3 scripts/wasi/wasi_run.py target/debug/perry --suite smoke --output .cache/wasi-run
+```
+
+The suites are `smoke`, `core`, `acceptance` and `gap`; `gap` compares with Node and
+takes the pinned one in `--node`. `--flavour p1` tests the WASI 0.1 output, `--filter`
+selects cases by name and `--keep-intermediates` keeps the object files.
+
+On Linux and macOS, `perry` can carry LLVM's WebAssembly linker, so that users need no
+external one. The build adds it when it finds static lld in `PERRY_LLD_DIR` or beside
+LLVM. Windows builds always need an external `wasm-ld`.
+
 ## Run Tests
 
 ```bash
