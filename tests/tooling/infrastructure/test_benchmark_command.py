@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -146,6 +147,62 @@ class BrokenRuns(unittest.TestCase):
             with self.subTest(program), mock.patch.object(bench, "TIMEOUT_S", 2), mock.patch.object(bench, "counted", lambda cmd: (cmd, None)):
                 sample = bench.once([sys.executable, "-c", program], 1, "hello", bench.HERE)
                 self.assertEqual(sample["exit"], "killed")
+
+
+class Publish(unittest.TestCase):
+    def git(self, *cmd):
+        who = ("-c", "user.name=t", "-c", "user.email=t@localhost")
+        return subprocess.run(["git", *who, *cmd], cwd=self.root / "work", capture_output=True, text=True, check=True).stdout.strip()
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        (self.root / "work").mkdir()
+        subprocess.run(["git", "init", "-q", "--bare", self.root / "remote"], check=True)
+        self.git("init", "-q")
+        self.git("remote", "add", "origin", str(self.root / "remote"))
+        (self.root / "work/old.json").write_text("{}")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "old")
+        self.git("push", "-q", "origin", "HEAD:refs/heads/benchmarks")
+
+    def tip(self):
+        return self.git("ls-remote", "origin", "refs/heads/benchmarks").split()[0]
+
+    def run_all(self, measured, *more):
+        measured["perry"] |= {"compile_ms": 5, "ms_spread_pct": 0}
+        text = io.StringIO()
+        argv = ["bench.py", "run", "--perry", sys.executable, "--against", "", "--commit", "c" * 40, "--history", str(self.root / "history"), *more]
+        with contextlib.redirect_stdout(text), mock.patch.object(sys, "argv", argv), mock.patch.object(bench, "ROOT", self.root / "work"), \
+                mock.patch.object(bench, "find_cases", return_value={"s/a": None}), mock.patch.object(bench, "run_case", return_value=measured):
+            return bench.main(), text.getvalue()
+
+    def test_a_complete_run_adds_the_page_and_its_result(self):
+        before = self.tip()
+        self.assertEqual(self.run_all(case(5), "--publish")[0], 0)
+        after = self.tip()
+        files = self.git("ls-tree", "--name-only", after).splitlines()
+        self.assertEqual((len(files), files[1:]), (3, ["README.md", "old.json"]))
+        self.assertEqual(self.git("log", "-1", "--format=%P %an %cn", after), f"{before} perry-benchmarks perry-benchmarks")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_an_incomplete_run_publishes_nothing(self):
+        before = self.tip()
+        for status in ("failed", "wrong output", "skipped"):
+            code, text = self.run_all({**case(5), "status": status, "why": "x"}, "--publish")
+            self.assertEqual((code, self.tip()), (1, before))
+            self.assertIn("Nothing published", text)
+
+    def test_nothing_is_pushed_without_the_option(self):
+        before = self.tip()
+        self.assertEqual(self.run_all(case(5))[0], 0)
+        self.assertEqual(self.tip(), before)
+
+    def test_part_of_the_cases_cannot_be_published(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit), \
+                mock.patch.object(sys, "argv", ["bench.py", "run", "strings", "--history", "x", "--publish"]):
+            bench.main()
 
 
 if __name__ == "__main__":

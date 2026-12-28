@@ -48,6 +48,12 @@ A program may print `ms:<n>`, its own time without its setup. Choose sizes that 
 - **Perry / Node** below 1 means that Perry needs less. It compares instructions where counted.
   A case without `// sizes:` includes the start, about 0.6 G instructions for Node.
 
+## The public page
+
+[The page](https://github.com/PerryTS/perry/tree/benchmarks) has the newest numbers, the trend and what got
+slower. `run --history DIR --publish` pushes it with the new result to the branch `benchmarks`, only when
+every case was measured. The names given to `--compile` are public too.
+
 ## Limits in CI
 
 | What | Limit | Checked by |

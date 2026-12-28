@@ -4,7 +4,8 @@
   bench.py list [WHAT...]             the cases
   bench.py run [WHAT...]              compile and measure them, beside Node
   bench.py run --history DIR          the same; keeps the result in DIR, writes the page
-                                      DIR/README.md and prints only what got slower
+                                      DIR/README.md and prints only what got slower;
+                                      with --publish both go to the branch `benchmarks`
   bench.py page DIR                   write that page again
   bench.py check RESULT.json          compare a result with the limits of baseline.json
 
@@ -32,6 +33,7 @@ sys.path.insert(0, str(HERE))
 import page  # noqa: E402
 ROOT = HERE.parent
 BASELINE = HERE / "baseline.json"
+BRANCH = "benchmarks"
 SKIP_DIRS = {"gates"}
 TIMEOUT_S = 300
 MAC = sys.platform == "darwin"
@@ -367,7 +369,34 @@ def command_run(args):
     for name, case in bad.items():
         print(f"\n{name}: {case['status']}: {case['why']}")
     print(f"\n{len(steps) - len(bad)} of {len(steps)} cases measured; {out}")
+    if args.publish and bad:
+        print("Nothing published: the run is not complete")
+        return 1
+    if args.publish:
+        publish(args.history, out)
     return 1 if any(c["status"] != "skipped" for c in bad.values()) else 0
+
+
+def publish(folder, result):
+    """Add the page and one result to the branch `benchmarks`, without a checkout of it."""
+    with tempfile.TemporaryDirectory(prefix="perry-bench-") as tmp:
+        def git(*cmd):
+            done = subprocess.run(["git", *cmd], cwd=ROOT, env={**os.environ, "GIT_INDEX_FILE": f"{tmp}/index"}, capture_output=True, text=True)
+            if done.returncode:
+                sys.exit(f"bench.py: nothing published; git {cmd[0]}: {done.stderr.strip()[-600:]}")
+            return done.stdout.strip()
+
+        git("fetch", "--quiet", "--no-tags", "origin", f"refs/heads/{BRANCH}")
+        tip = git("rev-parse", "FETCH_HEAD")
+        git("read-tree", tip)
+        for path in (folder / "README.md", result):
+            blob = git("hash-object", "-w", str(path.resolve()))
+            git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path.name}")
+        # The branch is public: the commit does not carry the name of who measured.
+        who = ("-c", "user.name=perry-benchmarks", "-c", "user.email=perry-benchmarks@localhost")
+        commit = git(*who, "commit-tree", git("write-tree"), "-p", tip, "-m", f"Benchmarks {result.stem}")
+        git("push", "--quiet", "origin", f"{commit}:refs/heads/{BRANCH}")
+    print(f"Published in the branch {BRANCH}")
 
 
 def judge(base, now, limits, base_node, now_node):
@@ -427,6 +456,7 @@ def main():
     p.add_argument("--commit", help="the commit of that perry (default: HEAD)")
     p.add_argument("--out", type=Path, default=ROOT / ".bench-results/latest.json")
     p.add_argument("--history", type=Path, metavar="DIR", help="keep the result there, write the page and print only what got slower")
+    p.add_argument("--publish", action="store_true", help="with --history: push the page and the result of a complete run to the public branch benchmarks")
     p.add_argument("--compile", action="append", default=[], metavar="NAME=FILE", help="also compile a program from anywhere, without running it")
     p = commands.add_parser("page", help="write the page of a history again")
     p.add_argument("history", type=Path)
@@ -436,6 +466,8 @@ def main():
     p.add_argument("--warn-only", action="store_true", help="exit 0 on a regression")
     p.add_argument("--update", action="store_true", help="take the measured numbers as the new baseline")
     args = parser.parse_args()
+    if args.command == "run" and args.publish and (args.what or not args.history):
+        parser.error("--publish needs --history and a run of all cases")
     if args.command == "list":
         print("\n".join(find_cases(args.what)))
         return 0
