@@ -63,8 +63,8 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::{NSControlSize, NSStackView, NSStackViewGravity, NSView};
 use objc2_foundation::NSObjectProtocol;
 use objc2_foundation::NSString;
-use perry_ui::geisterhand::{self, Event, Frame, Widget};
 use perry_ui::ControlSize;
+use perry_ui::geisterhand::{self, Event, Frame, Widget};
 use std::cell::RefCell;
 
 thread_local! {

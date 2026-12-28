@@ -62,11 +62,11 @@
 //! against a Number tests the ordered case inline (`ucomisd`) and gives the
 //! unordered case (NaN, `undefined`, anything a lying annotation produced) to
 //! the runtime's relational helper. That is exact for every value.
+use super::FnCtx;
 use super::byte_cell::LaneMem;
 use super::fixed_owner::FixedOwner;
 use super::ta_element_read::{NumberRead, Want};
-use super::FnCtx;
-use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
+use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64};
 use anyhow::Result;
 use perry_hir::types::Type as HirType;
 use perry_hir::{BinaryOp, CompareOp, Expr};
@@ -3056,7 +3056,7 @@ fn quiet_compare(ctx: &FnCtx<'_>, op: CompareOp, l: &IntOperand<'_>, r: &IntOper
         (IntOperand::Element { .. }, other) => other,
         // The constant is evaluated ahead of the read.
         (IntOperand::Constant(..) | IntOperand::Ranged(_), IntOperand::Element { .. }) => {
-            return true
+            return true;
         }
         _ => return false,
     };

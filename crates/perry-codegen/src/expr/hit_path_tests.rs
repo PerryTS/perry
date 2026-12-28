@@ -6,10 +6,11 @@
 //! reached — fails here rather than only in the gap suite.
 
 use crate::temp_root_coverage::main_ir_for;
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{
-    BinaryOp, CompareOp, Expr, Function, Module, Param, Stmt, SwitchCase, UnaryOp, UpdateOp,
+    BinaryOp, CompareOp, Expr, Function, Module, ObjectPart, Param, Stmt, SwitchCase, UnaryOp,
+    UpdateOp,
 };
 
 const X: u32 = 1;
@@ -591,4 +592,44 @@ fn empty_literal_builders_start_with_an_ordinary_shape() {
     );
     assert!(ir.contains("call i64 @js_object_alloc_plain("), "{ir}");
     assert!(!ir.contains("call i64 @js_object_alloc("), "{ir}");
+}
+
+/// `{ k: 1, ...x, m: <last> }`.
+fn spread_ir(last: Expr) -> String {
+    let parts = vec![
+        ObjectPart::Define("k".into(), Expr::Integer(1)),
+        ObjectPart::Spread(Expr::LocalGet(X)),
+        ObjectPart::Define("m".into(), last),
+    ];
+    init_ir(
+        "spread_around.ts",
+        vec![let_any(R, "r", Expr::ObjectSpread { parts })],
+    )
+}
+
+/// The value after the spread collects: its store owes the barrier. The census
+/// reads the functions that follow a line break.
+pub(super) fn spread_after_ir() -> String {
+    let ir = spread_ir(Expr::Array(vec![Expr::LocalGet(Y)], None));
+    format!("\n{ir}")
+}
+
+/// One copy with the keys around the spread, looked up in the agent's table.
+/// The place of the spread owns a constant and no state.
+#[test]
+fn a_spread_copies_with_the_keys_around_it_and_keeps_no_state() {
+    let ir = spread_ir(Expr::Integer(2));
+    assert_eq!(
+        ir.matches("call i64 @perry_object_spread_copy(").count(),
+        1,
+        "{ir}"
+    );
+    let fallback = block_body(&ir, "spread.runtime");
+    assert!(fallback.contains("@js_object_spread_keys("), "{fallback}");
+    assert!(!ir.contains("call i64 @js_object_alloc_plain("), "{ir}");
+    let constant = ir.lines().find(|line| line.contains("_spread = "));
+    assert!(
+        constant.is_none_or(|line| line.contains(" constant ")),
+        "{ir}"
+    );
 }

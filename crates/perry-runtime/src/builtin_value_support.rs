@@ -1,5 +1,5 @@
 //! Shared key allocation and error-value construction.
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 
 pub(crate) fn key_ptr(key: &[u8]) -> *mut StringHeader {
     js_string_from_bytes(key.as_ptr(), key.len() as u32)

@@ -36,9 +36,11 @@ fn a_late_declared_collision_is_rejected_without_changing_a_live_literal() {
     );
     let shape = unsafe { crate::object::shapes::object_shape_stamp(obj) };
     let error = register_class_declaration(CID, &DECLARED).unwrap_err();
-    assert!(error
-        .to_string()
-        .contains("reused for anonymous and declared roles"));
+    assert!(
+        error
+            .to_string()
+            .contains("reused for anonymous and declared roles")
+    );
     assert_eq!(error.class_id, CID);
     assert_eq!(
         register_declared_identity(CID),

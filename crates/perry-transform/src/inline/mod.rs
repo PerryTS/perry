@@ -23,7 +23,7 @@ mod imul;
 mod loop_helper;
 pub(crate) use loop_helper::Copies as LoopHelperCopies;
 pub use loop_helper::{
-    program_growth, set_frames_named, set_program_growth, GrowthStep, ProgramGrowth,
+    GrowthStep, ProgramGrowth, program_growth, set_frames_named, set_program_growth,
 };
 mod numeric_loop;
 mod operand_order;
@@ -32,8 +32,8 @@ mod super_detect;
 // Public re-exports (explicit named — globs don't propagate transitively
 // through `pub(crate) use crate::inline::*` consumers).
 pub use candidates::{
-    collect_anon_refs, copied_shape_class, FunctionCandidate, FunctionCandidates, MethodCandidate,
-    MethodCandidates, MethodImport, RequiredExternImport, ShapeClasses,
+    FunctionCandidate, FunctionCandidates, MethodCandidate, MethodCandidates, MethodImport,
+    RequiredExternImport, ShapeClasses, collect_anon_refs, copied_shape_class,
 };
 pub use cross_module::{
     gather_cross_module_anon_classes, gather_cross_module_functions, gather_cross_module_methods,
@@ -46,7 +46,7 @@ pub(crate) use analysis::{
     scalar_aggregate_loop_param,
 };
 pub(crate) use call_inliner::{inline_calls_in_stmts, scalar_aggregate_call_len};
-pub(crate) use clamp::{is_clamp3, is_clamp_u8};
+pub(crate) use clamp::{is_clamp_u8, is_clamp3};
 pub(crate) use closure_analysis::{
     body_contains_closure_capturing, body_contains_super_call, body_references_dynamic_this,
     collect_closure_captured_local_ids, collect_declared_local_ids, collect_mutated_local_ids,

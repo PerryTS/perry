@@ -2,7 +2,7 @@
 use super::{fail, field, object_pointer, set_field, string};
 use crate::exception::catch_thrown;
 use crate::{gc::RuntimeHandleScope, value::JSValue};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 pub(super) mod retention;
 pub(super) mod typed;

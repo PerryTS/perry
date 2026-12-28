@@ -44,7 +44,7 @@ use super::combinators::PromiseAllState;
 use super::then::{
     store_promise_closure_slot, store_promise_jsvalue_slot, store_promise_next_slot,
 };
-use super::{owned_state, Promise, PromiseState, Task};
+use super::{Promise, PromiseState, Task, owned_state};
 use crate::array::ArrayHeader;
 
 /// The state array's slot holding the call's values array.

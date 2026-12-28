@@ -21,8 +21,8 @@
 //! exactly that state.
 
 use super::*;
-use crate::map::{js_map_alloc, js_map_set, js_map_size, MapHeader};
-use crate::set::{js_set_add, js_set_alloc, js_set_size, SetHeader};
+use crate::map::{MapHeader, js_map_alloc, js_map_set, js_map_size};
+use crate::set::{SetHeader, js_set_add, js_set_alloc, js_set_size};
 
 fn probes() -> (u64, u64) {
     (
@@ -353,7 +353,7 @@ fn every_registered_collection_address_carries_its_own_type_tag() {
 // the tag gate fails even though the answer would stay correct.
 // ---------------------------------------------------------------------------
 
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use std::cell::RefCell;
 
 thread_local! {

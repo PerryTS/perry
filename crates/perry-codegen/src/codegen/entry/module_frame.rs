@@ -8,7 +8,7 @@ pub(super) fn record(llmod: &mut LlModule, hir: &HirModule, body: &str, source: 
     // factory and must not add a second source frame. Without a factory (the
     // flat emission: R-CJS-FLAT, #4933) the initializer runs the source and
     // is the CommonJS top-level frame.
-    use perry_hir::source_remap::{baked_path, commonjs_frame_label, COMMONJS_FRAME};
+    use perry_hir::source_remap::{COMMONJS_FRAME, baked_path, commonjs_frame_label};
     let path = || baked_path(source.unwrap_or(&hir.name));
     let name = if crate::collectors::is_cjs_wrapped_module(hir) {
         if hir

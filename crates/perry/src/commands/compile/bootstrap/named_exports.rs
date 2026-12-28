@@ -1,7 +1,7 @@
 use super::super::cjs_wrap::{is_commonjs_file, module_exports_is_opaque};
-use super::export_table::{Availability, ExportTable, Space};
 use super::CompilationContext;
-use anyhow::{bail, Result};
+use super::export_table::{Availability, ExportTable, Space};
+use anyhow::{Result, bail};
 use perry_hir::walker::walk_expr_children;
 use perry_hir::{
     Class, Decorator, Expr, Function, ImportSpecifier, Module, ModuleKind, Stmt, TypeExport,
@@ -304,7 +304,11 @@ fn check_edge<'a>(
         "The requested module '{}' does not provide an export named '{}' \
          (imported as '{}' in {}). Resolved module: {}. \
          For CommonJS properties not exposed as named exports, use a default import and read the property from it.",
-        source, name, local, import_site(importer, source, local), target
+        source,
+        name,
+        local,
+        import_site(importer, source, local),
+        target
     );
 }
 

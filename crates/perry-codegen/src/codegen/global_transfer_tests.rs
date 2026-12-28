@@ -1,6 +1,6 @@
 use super::*;
-use perry_hir::types::Type;
 use perry_hir::Expr;
+use perry_hir::types::Type;
 
 #[test]
 fn structural_leaf_kinds_and_unknown_initializers_are_candidates() {

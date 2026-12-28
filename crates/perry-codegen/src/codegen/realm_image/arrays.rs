@@ -256,10 +256,12 @@ mod tests {
                 }
                 if cell.name == "Array.prototype" {
                     assert_eq!(parts.length, 0);
-                    assert!(parts
-                        .named
-                        .iter()
-                        .any(|p| p.symbol && p.key == "@@iterator"));
+                    assert!(
+                        parts
+                            .named
+                            .iter()
+                            .any(|p| p.symbol && p.key == "@@iterator")
+                    );
                     assert!(parts.named.iter().any(|p| p.key == "constructor"));
                 }
             }

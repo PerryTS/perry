@@ -9,7 +9,7 @@ use super::{
     bool_value, boxed_str, is_string_value, is_undefined_or_null, key_ptr, object_field,
     payload_bytes, promise_rejected, promise_value, value_to_string,
 };
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use crate::gc::{RootedValues, RuntimeHandle, RuntimeHandleScope};
 use crate::object::{js_object_alloc, js_object_set_field_by_name};
 use crate::string::js_string_from_bytes;
@@ -159,7 +159,7 @@ pub(crate) fn toml_parse_result_impl(
         Err(error) => {
             return Err(DataError::Core(syntax_error(&format!(
                 "Failed to parse TOML: {error}"
-            ))))
+            ))));
         }
     };
     let json = match serde_json::to_string(&parsed) {
@@ -167,7 +167,7 @@ pub(crate) fn toml_parse_result_impl(
         Err(error) => {
             return Err(DataError::Core(syntax_error(&format!(
                 "Failed to convert TOML value: {error}"
-            ))))
+            ))));
         }
     };
     let source = js_string_from_bytes(json.as_ptr(), json.len() as u32);

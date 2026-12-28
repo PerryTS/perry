@@ -3,7 +3,7 @@ use super::*;
 
 #[test]
 fn a_node_that_left_out_a_top_marker_never_takes_a_shared_set() {
-    use crate::model::{TokKind, TOP};
+    use crate::model::{TOP, TokKind};
     // DECISIONS 42: `d` holds ⊤, so the marker `mk` (reads as ⊤) is left
     // out of it; `d` no longer holds all of `s`. Equal sizes then prove
     // nothing: sharing `s`'s set would drop ⊤ from `d` (`copy_to`), and
@@ -33,7 +33,7 @@ fn a_node_that_left_out_a_top_marker_never_takes_a_shared_set() {
 
 #[test]
 fn a_delivery_never_adopts_a_marker_that_turned_top_beside_a_top() {
-    use crate::model::{TokKind, TOP};
+    use crate::model::{TOP, TokKind};
     // DECISIONS 42: `x` serves its successors before its rules, so `mk`
     // reaches `s` beside ⊤ while it does not read as ⊤ yet; then `x`'s
     // sink records the escape and `mk` reads as ⊤. `d` holds `s`'s old
@@ -69,7 +69,7 @@ fn a_delivery_never_adopts_a_marker_that_turned_top_beside_a_top() {
 
 #[test]
 fn a_parameter_node_holds_its_argument_marker() {
-    use crate::model::{FuncInfo, TokKind, MARK_READ, NO_CTX, NO_FN};
+    use crate::model::{FuncInfo, MARK_READ, NO_CTX, NO_FN, TokKind};
     // DECISIONS 44, the rule itself: a function's parameter node `p` holds
     // its argument marker in place of the markers that arrive, through a
     // delivery too (`try_copy_delivery` would adopt `s`'s set: `p` held all
@@ -149,7 +149,7 @@ fn a_parameter_node_holds_its_argument_marker() {
 
 #[test]
 fn a_store_into_a_marker_makes_no_field_of_it() {
-    use crate::model::{FuncInfo, Key, TokKind, MARK_ESCAPE, NO_CTX, NO_FN};
+    use crate::model::{FuncInfo, Key, MARK_ESCAPE, NO_CTX, NO_FN, TokKind};
     // DECISIONS 41, the rule itself (the unit-level growth test,
     // unit_mode::a_store_into_an_argument_keeps_no_field_of_the_marker, is
     // also held by DECISIONS 42): a marker stands for another unit's value,
@@ -215,7 +215,7 @@ fn a_store_into_a_marker_makes_no_field_of_it() {
 
 #[test]
 fn an_argument_marker_leaves_beside_when_a_valued_member_links() {
-    use crate::model::{Cons, FuncInfo, TokKind, NO_CTX, NO_FN};
+    use crate::model::{Cons, FuncInfo, NO_CTX, NO_FN, TokKind};
     // DECISIONS 75: an argument marker stands for its members alone. With
     // none (or only described closed parameter markers) it adds no kinds to
     // arithmetic; once a member that stands for real values links in (`f`
@@ -285,7 +285,7 @@ fn an_argument_marker_leaves_beside_when_a_valued_member_links() {
 
 /// A model with one function `f` whose parameter markers the tests make.
 pub(super) fn marker_model() -> crate::model::Model {
-    use crate::model::{FuncInfo, TokKind, NO_CTX, NO_FN};
+    use crate::model::{FuncInfo, NO_CTX, NO_FN, TokKind};
     let mut m = copy_solver_model();
     let (this, ret, args) = (m.node_l("this"), m.node_l("ret"), m.node_l("args"));
     let token = m.tok(TokKind::Func(0, NO_CTX));
@@ -511,7 +511,7 @@ fn a_keyed_use_in_a_recursion_walks_each_member_once_per_bit() {
 
 #[test]
 fn a_protocol_touch_of_an_argument_marker_reads_nothing() {
-    use crate::model::{Protocol, MARK_ESCAPE, MARK_TOUCH};
+    use crate::model::{MARK_ESCAPE, MARK_TOUCH, Protocol};
     // A marker has no accessors: a touch reads nothing off it (a read node
     // per touch would take a fresh marker each, `Model::crosses`, and JSON
     // would touch that one in turn without end). JSON's nested values are
@@ -530,10 +530,11 @@ fn a_protocol_touch_of_an_argument_marker_reads_nothing() {
         .count();
     assert_eq!(reads, 0, "a touch of a marker made read or call nodes");
     let reach = m.reach_of(r);
-    assert!(m
-        .marker_use
-        .get(&reach)
-        .is_some_and(|&u| u & MARK_TOUCH != 0));
+    assert!(
+        m.marker_use
+            .get(&reach)
+            .is_some_and(|&u| u & MARK_TOUCH != 0)
+    );
     let a = m.atom("toJSON");
     let tj = m.marker_load(r, Some(a));
     assert!(m.marker_use.get(&tj).is_some_and(|&u| u & MARK_ESCAPE != 0));

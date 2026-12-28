@@ -507,7 +507,7 @@ mod tests {
     use super::*;
 
     const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
-    use crate::{with_handle_mut, IncomingMessageHandle};
+    use crate::{IncomingMessageHandle, with_handle_mut};
     use std::collections::HashMap;
 
     fn incoming_message() -> i64 {
@@ -704,9 +704,10 @@ mod tests {
             rest.iter().map(|(_, this, _)| *this).collect::<Vec<_>>(),
             vec![a.get().to_bits(), c.get().to_bits()]
         );
-        assert!(rest
-            .iter()
-            .all(|(event, _, src)| event == "unpipe" && *src == response_value(handle)));
+        assert!(
+            rest.iter()
+                .all(|(event, _, src)| event == "unpipe" && *src == response_value(handle))
+        );
         perry_ffi::drop_handle(handle);
     }
 
@@ -821,10 +822,12 @@ mod tests {
             im.listeners
                 .insert("error".to_string(), vec![listener.get()]);
         });
-        assert!(thrown_by(|| {
-            call(handle, "emit", &[event.get(), error.get()]);
-        })
-        .is_none());
+        assert!(
+            thrown_by(|| {
+                call(handle, "emit", &[event.get(), error.get()]);
+            })
+            .is_none()
+        );
         perry_ffi::drop_handle(handle);
     }
 

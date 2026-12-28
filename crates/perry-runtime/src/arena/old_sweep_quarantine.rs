@@ -26,7 +26,7 @@
 //! records without protecting pages. Freed memory stays mapped for the life of
 //! the process, so use it on bounded runs.
 
-use super::quarantine::{mprotect_range, page_interior, FromSpaceProtection};
+use super::quarantine::{FromSpaceProtection, mprotect_range, page_interior};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static SPANS_RETIRED: AtomicU64 = AtomicU64::new(0);

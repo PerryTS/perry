@@ -12,10 +12,10 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 #[allow(unused_imports)]
 pub(super) use perry_abi::wasm_host::{
-    WasmHostOps, WasmImportCallback, WasmImportResolverCallback, WASM_EXTERN_KIND_FUNCTION,
-    WASM_EXTERN_KIND_GLOBAL, WASM_EXTERN_KIND_MEMORY, WASM_EXTERN_KIND_TABLE,
-    WASM_VAL_KIND_EXTERNREF, WASM_VAL_KIND_F32, WASM_VAL_KIND_F64, WASM_VAL_KIND_I32,
-    WASM_VAL_KIND_I64, WASM_VAL_KIND_NONE,
+    WASM_EXTERN_KIND_FUNCTION, WASM_EXTERN_KIND_GLOBAL, WASM_EXTERN_KIND_MEMORY,
+    WASM_EXTERN_KIND_TABLE, WASM_VAL_KIND_EXTERNREF, WASM_VAL_KIND_F32, WASM_VAL_KIND_F64,
+    WASM_VAL_KIND_I32, WASM_VAL_KIND_I64, WASM_VAL_KIND_NONE, WasmHostOps, WasmImportCallback,
+    WasmImportResolverCallback,
 };
 
 static HOST_OPS: AtomicPtr<WasmHostOps> = AtomicPtr::new(std::ptr::null_mut());

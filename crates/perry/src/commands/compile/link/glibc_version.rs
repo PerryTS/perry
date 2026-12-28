@@ -10,7 +10,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 // `Context::context` is only reached from the linux-gnu libc probe below.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 use anyhow::Context;

@@ -1,7 +1,7 @@
 //! Pin both the removed generic work and the fallback that remains necessary.
 
 use crate::testing::root_slots::function_slice;
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{CompareOp, Expr, Function, Module, Param, Stmt};
 

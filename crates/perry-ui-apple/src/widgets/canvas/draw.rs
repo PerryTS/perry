@@ -3,7 +3,7 @@
 use super::{image, text};
 use crate::widgets::graphics::{color_space, set_fill_color, set_stroke_color};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-use perry_ui::canvas::path::{clockwise_sweep, Point};
+use perry_ui::canvas::path::{Point, clockwise_sweep};
 use perry_ui::canvas::{Area, DrawCommand, DrawState};
 use std::ffi::c_void;
 

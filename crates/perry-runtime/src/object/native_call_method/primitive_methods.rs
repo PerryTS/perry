@@ -1,4 +1,3 @@
-use super::typed_array::*;
 use super::*;
 
 /// `C.m(args)` on a class function object (routed by the function-shape arm,
@@ -840,40 +839,6 @@ pub(super) unsafe fn dispatch_primitive(
             }
             _ => {
                 // Unknown BigInt method - fall through to general dispatch
-            }
-        }
-    }
-
-    let raw_bits = object.to_bits();
-
-    // Issue #654: typed-array method dispatch. The codegen for
-    // `new Float64Array(...)` (and the other typed-array constructors)
-    // returns the raw heap pointer bitcast to f64 — no POINTER_TAG —
-    // so neither `is_pointer()` nor the handle dispatch above catches
-    // it. Detect via the typed array's own header and route
-    // common methods (`sort`, `at`, `toSorted`, `toReversed`, `with`,
-    // `findLast`, `findLastIndex`) to their `js_typed_array_*` runtime
-    // helpers. Without this arm `(a: Float64Array).sort()` reached the
-    // `(number).sort is not a function` catch-all because raw pointer
-    // bits classify as `is_number()` (top16 outside the tagged range).
-    {
-        let top16 = raw_bits >> 48;
-        // #10694: a raw word must be allocator-owned before the brand read.
-        if top16 == 0 && raw_bits >= 0x10000 && crate::buffer::header_is_owned(raw_bits as usize) {
-            let addr = raw_bits as usize;
-            if crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some() {
-                let ta = addr as *mut crate::typedarray_hook_slots::TypedArrayHeader;
-                let call_args = crate::gc::RootedArgs::of(arg_handles);
-                if let Some(r) = dispatch_typed_array_method(ta, method_name, call_args) {
-                    return Some(r);
-                }
-                if typed_array_lacks_array_method(method_name) {
-                    return Some(dispatch_absent_typed_array_array_method(
-                        ta,
-                        method_name,
-                        arg_handles,
-                    ));
-                }
             }
         }
     }

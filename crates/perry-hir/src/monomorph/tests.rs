@@ -530,10 +530,12 @@ fn test_monomorphize_updates_native_arena_alloc_size_generic_call() {
 
     monomorphize_module(&mut module);
 
-    assert!(module
-        .functions
-        .iter()
-        .any(|f| f.name == "byteLength$Packet"));
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|f| f.name == "byteLength$Packet")
+    );
 
     let Stmt::Expr(Expr::NativeArenaAlloc(size)) = &module.init[0] else {
         panic!("Expected NativeArena.alloc expression");
@@ -560,10 +562,12 @@ fn test_monomorphize_updates_native_arena_view_operand_generic_calls() {
 
     monomorphize_module(&mut module);
 
-    assert!(module
-        .functions
-        .iter()
-        .any(|f| f.name == "makeArena$Packet"));
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|f| f.name == "makeArena$Packet")
+    );
     assert!(module.functions.iter().any(|f| f.name == "offset$Packet"));
     assert!(module.functions.iter().any(|f| f.name == "length$Packet"));
 
@@ -604,10 +608,12 @@ fn test_monomorphize_updates_native_pod_view_operand_generic_calls() {
 
     monomorphize_module(&mut module);
 
-    assert!(module
-        .functions
-        .iter()
-        .any(|f| f.name == "makeArena$Packet"));
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|f| f.name == "makeArena$Packet")
+    );
     assert!(module.functions.iter().any(|f| f.name == "offset$Packet"));
     assert!(module.functions.iter().any(|f| f.name == "count$Packet"));
 
@@ -642,10 +648,12 @@ fn test_monomorphize_updates_native_arena_dispose_owner_generic_call() {
 
     monomorphize_module(&mut module);
 
-    assert!(module
-        .functions
-        .iter()
-        .any(|f| f.name == "makeArena$Packet"));
+    assert!(
+        module
+            .functions
+            .iter()
+            .any(|f| f.name == "makeArena$Packet")
+    );
 
     let Stmt::Expr(Expr::NativeArenaDispose(owner)) = &module.init[0] else {
         panic!("Expected NativeArena.dispose expression");

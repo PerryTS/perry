@@ -17,8 +17,8 @@
 
 use super::*;
 
-use crate::object::{js_object_alloc, js_object_get_field, js_object_set_field, ObjectHeader};
-use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue, TAG_UNDEFINED};
+use crate::object::{ObjectHeader, js_object_alloc, js_object_get_field, js_object_set_field};
+use crate::value::{JSValue, TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_pointer};
 
 /// Class id reserved for Buffer iterators. Sits adjacent to
 /// `BUFFER_TYPE_ID` (0xFFFF0004) in the 0xFFFF prefix reserved for
@@ -96,7 +96,7 @@ pub extern "C" fn js_buffer_entries(buf_f64: f64) -> f64 {
 /// arrives as a NaN-boxed JSValue; `done` is a JS boolean.
 // #7564: was a local five-allocation copy with unrooted intermediates.
 use crate::iter_result::{
-    emit_iter_result, make_iter_result, IterResultOrder, IterResultTarget, IteratorStep,
+    IterResultOrder, IterResultTarget, IteratorStep, emit_iter_result, make_iter_result,
 };
 
 unsafe fn make_pair_array(idx: u32, byte: u8) -> f64 {

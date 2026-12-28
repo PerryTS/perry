@@ -2,10 +2,10 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 use perry_runtime::string::js_string_from_bytes;
-use perry_runtime::thread::{deserialize_nanbox_on_current_thread, SerializedValue};
+use perry_runtime::thread::{SerializedValue, deserialize_nanbox_on_current_thread};
 use perry_runtime::value::JSValue;
 
-use super::{is_undefined, js_bool, WorkerCommand, CURRENT_WORKER_ID, WORKERS};
+use super::{CURRENT_WORKER_ID, WORKERS, WorkerCommand, is_undefined, js_bool};
 
 pub(super) enum DirectMessageResult {
     Delivered,
@@ -402,7 +402,7 @@ mod admission_tests {
 #[cfg(all(test, feature = "async-bridge"))]
 mod waiter_tests {
     use super::*;
-    use crate::common::async_bridge::{resolution_owner, ResolutionOwnerScope};
+    use crate::common::async_bridge::{ResolutionOwnerScope, resolution_owner};
 
     #[test]
     fn a_waiter_settles_for_the_agent_that_sent_the_message() {

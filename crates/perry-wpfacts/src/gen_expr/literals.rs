@@ -1,7 +1,7 @@
 //! Object and array literals: one template per literal expression.
 
-use crate::model::*;
 use crate::r#gen::{Fx, Gen};
+use crate::model::*;
 use perry_hir::{ArrayElement, Expr, ObjectPart};
 
 impl<'a> Gen<'a> {

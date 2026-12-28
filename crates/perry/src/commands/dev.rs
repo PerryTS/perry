@@ -22,7 +22,7 @@
 //! session (`compile/parse_cache.rs`). Set `PERRY_DEV_VERBOSE=1` to print per
 //! rebuild what was taken over and how many files were parsed.
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use clap::Args;
 use console::style;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
@@ -31,7 +31,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use super::compile::{verify_requested, CompileArgs, DevSession};
+use super::compile::{CompileArgs, DevSession, verify_requested};
 use crate::OutputFormat;
 
 /// How long to wait after the first event before triggering a rebuild,

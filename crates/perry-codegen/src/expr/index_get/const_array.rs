@@ -13,11 +13,11 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use super::guarded_array::{
-    emit_array_guard_word, HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_BAND_SPAN_I64,
+    HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_BAND_SPAN_I64, emit_array_guard_word,
 };
-use super::{branch, typed_feedback_emission_enabled, FnCtx};
+use super::{FnCtx, branch, typed_feedback_emission_enabled};
 use crate::nanbox::POINTER_MASK_I64;
-use crate::types::{DOUBLE, I32, I64, I8};
+use crate::types::{DOUBLE, I8, I32, I64};
 
 /// The constant the read `expr` is, when the facts give one (module docs).
 pub(super) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<String>> {

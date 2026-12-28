@@ -1654,7 +1654,7 @@ mod prescan_tests {
     /// the transport with that message as the cause.
     #[test]
     fn a_refused_connect_errors_the_session_with_the_socket_error() {
-        use crate::server::http2_server::{Http2PendingEvent, H2_PENDING_EVENTS};
+        use crate::server::http2_server::{H2_PENDING_EVENTS, Http2PendingEvent};
         let session =
             perry_ffi::register_handle(crate::server::http2_server::test_client_session(0));
         let id = perry_ffi::reserve_handle_id();

@@ -418,7 +418,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function(
         "js_object_spread_keys",
         DOUBLE,
-        &[DOUBLE, DOUBLE, PTR, I64, PTR, PTR, PTR],
+        &[DOUBLE, DOUBLE, PTR, PTR, PTR],
     );
     module.declare_function(
         "js_object_literal_store",

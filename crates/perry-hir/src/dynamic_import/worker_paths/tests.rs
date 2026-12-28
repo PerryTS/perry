@@ -124,7 +124,10 @@ fn unsafe_helpers_stay_unresolved_with_reasons() {
         "const entry = () => opaque(); new Worker(entry());",
         "opaque call",
     );
-    rejected("const entry = () => console.log('x') ? './worker.js' : './worker.js'; new Worker(entry());", "selector");
+    rejected(
+        "const entry = () => console.log('x') ? './worker.js' : './worker.js'; new Worker(entry());",
+        "selector",
+    );
     rejected(
         "const entry = () => './worker.js'; new Worker(entry(console.log('x')));",
         "exact list",
@@ -150,8 +153,14 @@ fn mutation_and_recursion_are_rejected() {
         "let entry = () => './worker.js'; entry = () => './other.js'; new Worker(entry());",
         "mutable",
     );
-    rejected("function entry() { return './worker.js'; } entry = () => './other.js'; new Worker(entry());", "mutable");
-    rejected("let path = './worker.js'; path = './other.js'; const entry = () => path; new Worker(entry());", "mutable");
+    rejected(
+        "function entry() { return './worker.js'; } entry = () => './other.js'; new Worker(entry());",
+        "mutable",
+    );
+    rejected(
+        "let path = './worker.js'; path = './other.js'; const entry = () => path; new Worker(entry());",
+        "mutable",
+    );
     rejected(
         "function entry() { return entry(); } new Worker(entry());",
         "recursive",
@@ -174,7 +183,12 @@ fn candidate_depth_and_expansion_limits_are_enforced() {
         .map(|n| format!("p{n}: './worker{n}.js'"))
         .collect::<Vec<_>>()
         .join(",");
-    rejected(&format!("const registry = {{{registry}}}; const entry = () => registry.p0; new Worker(entry());"), "candidate count");
+    rejected(
+        &format!(
+            "const registry = {{{registry}}}; const entry = () => registry.p0; new Worker(entry());"
+        ),
+        "candidate count",
+    );
     rejected(
         &format!("const entry = () => {candidates}'./last.js'; new Worker(entry());"),
         "depth limit",
@@ -220,8 +234,14 @@ fn dynamic_import_resolution_does_not_follow_helpers() {
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn urls_remain_carriers_when_substituted_and_are_not_coerced_to_relative_strings() {
-    rejected("const stringify = (url) => `${url}`; new Worker(stringify(new URL('./worker.js', import.meta.url)));", "URL string coercion");
-    rejected("const prefix = (url) => './prefix' + url; new Worker(prefix(new URL('./worker.js', import.meta.url)));", "URL string coercion");
+    rejected(
+        "const stringify = (url) => `${url}`; new Worker(stringify(new URL('./worker.js', import.meta.url)));",
+        "URL string coercion",
+    );
+    rejected(
+        "const prefix = (url) => './prefix' + url; new Worker(prefix(new URL('./worker.js', import.meta.url)));",
+        "URL string coercion",
+    );
 }
 
 #[cfg(not(feature = "native-frontend-host"))]
@@ -265,14 +285,23 @@ fn awaited_helpers_and_if_return_unions() {
         "function entry() { if (opaque()) return './a.js'; return './b.js'; } new Worker(entry());",
         &["./a.js", "./b.js"],
     );
-    paths("function entry(path) { const file = path + '.js'; if (opaque()) { return file; } else { return './b.js'; } } new Worker(entry('./a'));", &["./a.js", "./b.js"]);
+    paths(
+        "function entry(path) { const file = path + '.js'; if (opaque()) { return file; } else { return './b.js'; } } new Worker(entry('./a'));",
+        &["./a.js", "./b.js"],
+    );
 }
 
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn return_union_rejections_and_limits() {
-    paths("async function entry() { if (await opaque()) return './a.js'; return opaque(); } new Worker(await entry());", &["./a.js"]);
-    rejected("async function entry() { if (true) return './a.js'; return await entry(); } new Worker(await entry());", "recursive");
+    paths(
+        "async function entry() { if (await opaque()) return './a.js'; return opaque(); } new Worker(await entry());",
+        &["./a.js"],
+    );
+    rejected(
+        "async function entry() { if (true) return './a.js'; return await entry(); } new Worker(await entry());",
+        "recursive",
+    );
     rejected(
         "function entry() { if (opaque()) return './a.js'; } new Worker(entry());",
         "fall through",
@@ -285,10 +314,22 @@ fn return_union_rejections_and_limits() {
         "function entry() { const ignored = opaque(); return './a.js'; } new Worker(entry());",
         "opaque call",
     );
-    rejected("function entry() { let path = './a.js'; if (path = './b.js') return './a.js'; return './b.js'; } new Worker(entry());", "no effects or mutation");
-    rejected("function entry() { if (obj.x = true) return './a.js'; return './b.js'; } new Worker(entry());", "mutation");
-    rejected("function entry() { const url = new URL('./a.js', import.meta.url); if (url.href = 'file:///b.js') return url; return './c.js'; } new Worker(entry());", "mutation");
-    rejected("function entry() { if (opaque()) return './a.js'; return new URL('./b.js', import.meta.url); } new Worker('./prefix' + entry());", "URL string coercion");
+    rejected(
+        "function entry() { let path = './a.js'; if (path = './b.js') return './a.js'; return './b.js'; } new Worker(entry());",
+        "no effects or mutation",
+    );
+    rejected(
+        "function entry() { if (obj.x = true) return './a.js'; return './b.js'; } new Worker(entry());",
+        "mutation",
+    );
+    rejected(
+        "function entry() { const url = new URL('./a.js', import.meta.url); if (url.href = 'file:///b.js') return url; return './c.js'; } new Worker(entry());",
+        "mutation",
+    );
+    rejected(
+        "function entry() { if (opaque()) return './a.js'; return new URL('./b.js', import.meta.url); } new Worker('./prefix' + entry());",
+        "URL string coercion",
+    );
     let branches = (0..=DYNAMIC_IMPORT_PATH_CAP)
         .map(|n| format!("if (opaque()) return './w{n}.js';"))
         .collect::<String>();
@@ -306,9 +347,18 @@ fn return_union_rejections_and_limits() {
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn opaque_return_keeps_static_siblings() {
-    paths("async function target() { if (typeof WORKER_PATH !== 'undefined') return WORKER_PATH; const dist = new URL('./dist.js', import.meta.url); if (await exists(dist)) return dist; return new URL('./worker.ts', import.meta.url); } new Worker(await target());", &["./dist.js", "./worker.ts"]);
-    paths("function target() { if (choose()) return './worker.ts'; return opaque(); } new Worker(target());", &["./worker.ts"]);
-    paths("function target() { if (choose()) return opaque(); return './worker.ts'; } const identity = (path) => path; new Worker(identity(target()));", &["./worker.ts"]);
+    paths(
+        "async function target() { if (typeof WORKER_PATH !== 'undefined') return WORKER_PATH; const dist = new URL('./dist.js', import.meta.url); if (await exists(dist)) return dist; return new URL('./worker.ts', import.meta.url); } new Worker(await target());",
+        &["./dist.js", "./worker.ts"],
+    );
+    paths(
+        "function target() { if (choose()) return './worker.ts'; return opaque(); } new Worker(target());",
+        &["./worker.ts"],
+    );
+    paths(
+        "function target() { if (choose()) return opaque(); return './worker.ts'; } const identity = (path) => path; new Worker(identity(target()));",
+        &["./worker.ts"],
+    );
 }
 
 #[cfg(not(feature = "native-frontend-host"))]
@@ -321,7 +371,10 @@ fn partial_marker_survives_nested_calls_and_string_operations() {
     ] {
         let (result, partial) = resolution_info(source);
         assert!(partial, "{source}");
-        assert!(matches!(result, Resolution::Set(ref paths) if paths == &["./worker.ts"]), "{result:?}");
+        assert!(
+            matches!(result, Resolution::Set(ref paths) if paths == &["./worker.ts"]),
+            "{result:?}"
+        );
     }
     assert!(
         !resolution_info("function target() { return './worker.ts'; } new Worker(target());").1
@@ -336,7 +389,9 @@ fn eval_source_retains_url_provenance() {
         "filename",
         "identity(filename)",
     ] {
-        let source = format!("const filename = new URL('./worker.cjs', import.meta.url); function identity(x) {{ return x; }} new Worker({filename}, {{eval:true}});");
+        let source = format!(
+            "const filename = new URL('./worker.cjs', import.meta.url); function identity(x) {{ return x; }} new Worker({filename}, {{eval:true}});"
+        );
         assert!(matches!(
             worker_resolution(&source, true).0,
             Resolution::Unresolved(_)

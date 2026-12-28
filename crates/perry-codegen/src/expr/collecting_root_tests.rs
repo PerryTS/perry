@@ -210,8 +210,11 @@ impl<'a> ColdCfg<'a> {
     // load and an operand, including native RS4GC's opaque identity asm.
     fn root_read(&self, operand: &str, consumer: Site<'_>) -> (&'a str, Site<'a>) {
         let (slot, read) = self.slot_read(operand, consumer);
-        assert!(expression_temp_slots(self.ir, self.blocks).contains(slot),
-            "cold operand must read an expression root, not its mutable source binding: {read:?}\n{}", self.ir);
+        assert!(
+            expression_temp_slots(self.ir, self.blocks).contains(slot),
+            "cold operand must read an expression root, not its mutable source binding: {read:?}\n{}",
+            self.ir
+        );
         (slot, read)
     }
 
@@ -398,8 +401,10 @@ fn single_dynamic_add_has_no_prior_call_window_or_added_temp_roots() {
             "{mode}: one consuming add:\n{ir}"
         );
         assert_hot_has_no_temp_traffic(&ir, &blocks, slow, merge);
-        assert!(expression_temp_slots(&ir, &blocks).is_empty(),
-            "single consuming add has no earlier collection window or expression-root allocations:\n{ir}");
+        assert!(
+            expression_temp_slots(&ir, &blocks).is_empty(),
+            "single consuming add has no earlier collection window or expression-root allocations:\n{ir}"
+        );
     });
 }
 
@@ -829,8 +834,11 @@ fn imported_constructor_receiver_refreshes_after_call_preparation() {
                             })
                         })
                         .collect();
-                    assert_eq!(initial.len(), 1,
-                        "{mode}: ancestor={walk_ancestor}, rest={has_rest}, arguments={has_arguments}: one initial packed-array publication in {slot}; publications={publications:?}\n{ir}");
+                    assert_eq!(
+                        initial.len(),
+                        1,
+                        "{mode}: ancestor={walk_ancestor}, rest={has_rest}, arguments={has_arguments}: one initial packed-array publication in {slot}; publications={publications:?}\n{ir}"
+                    );
                     let (producer, first) = initial[0];
                     for update in publications.iter().copied().filter(|site| {
                         cfg.dominates(producer, *site)

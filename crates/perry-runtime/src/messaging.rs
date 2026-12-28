@@ -1,15 +1,15 @@
 //! Minimal Web messaging globals used by Node-compatible `globalThis` and
 //! `node:worker_threads` constructor identity.
 
-use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_alloc};
 use crate::object::{self, ObjectHeader};
-use crate::string::{js_string_from_bytes, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes};
 use crate::value::JSValue;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicPtr, Ordering};
 
 mod broadcast_operations;
 mod node_event_target;
@@ -22,19 +22,19 @@ pub mod port_transport;
 mod worker_async_dispose;
 mod worker_metadata;
 pub use broadcast_operations::{
-    broadcast_channel_id, broadcast_channel_object_with_id, register_broadcast_channel_dispatch,
-    BroadcastChannelOperation,
+    BroadcastChannelOperation, broadcast_channel_id, broadcast_channel_object_with_id,
+    register_broadcast_channel_dispatch,
 };
 pub use port_operations::install_core_methods as install_message_port_core_methods;
 pub use port_operations::js_register_worker_threads_message_port_dispatch;
 pub use port_operations::{
-    message_port_id, message_port_object_with_id, post_message_arguments, MessagePortOperation,
+    MessagePortOperation, message_port_id, message_port_object_with_id, post_message_arguments,
 };
 pub(crate) use worker_async_dispose::{install as install_worker_async_dispose, settle_with_call};
 pub(crate) use worker_metadata::install_worker_metadata_getters;
 pub use worker_metadata::{
-    register_worker_metadata_provider, worker_id, worker_object_with_id, WorkerMetadataField,
-    WORKER_OWN_KEYS,
+    WORKER_OWN_KEYS, WorkerMetadataField, register_worker_metadata_provider, worker_id,
+    worker_object_with_id,
 };
 
 type MessageChannelFactory = extern "C" fn() -> f64;

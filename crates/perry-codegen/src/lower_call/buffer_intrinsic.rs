@@ -10,7 +10,7 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{access_facts_for_spec, attach_buffer_view_facts, BufferAccessSpec, FnCtx};
+use crate::expr::{BufferAccessSpec, FnCtx, access_facts_for_spec, attach_buffer_view_facts};
 use crate::native_value::{BufferElem, BufferEndian, LengthSource, LoweredValue};
 use crate::types::{DOUBLE, F32, I1, I32, I64, PTR};
 use perry_abi::BuiltinProto;

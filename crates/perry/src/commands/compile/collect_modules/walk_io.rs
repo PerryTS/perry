@@ -10,9 +10,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use perry_hir::PatchedBuiltins;
 use perry_hir::lowering_notes::{self, LoweringNotes};
 use perry_hir::realm_reach::RealmReach;
-use perry_hir::PatchedBuiltins;
 use perry_hir::{ClassIds, ModuleKind};
 use perry_parser::reads::{self, Evidence};
 

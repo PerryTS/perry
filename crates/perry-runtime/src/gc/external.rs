@@ -21,7 +21,7 @@ mod external_bytes;
 pub(crate) mod test_host;
 pub(crate) use external_bytes::host_note_external_bytes;
 #[cfg(test)]
-pub(crate) use external_bytes::{perry_gc_set_host_external_bytes_v1, HostExternalBytesV1};
+pub(crate) use external_bytes::{HostExternalBytesV1, perry_gc_set_host_external_bytes_v1};
 type EdgeCallback = unsafe extern "C" fn(*mut c_void, usize);
 type SuppressionCallback = unsafe extern "C" fn(u32);
 struct RootContext {
@@ -802,11 +802,7 @@ mod tests {
         };
         let addr = &cell.word as *const u64 as usize;
         unsafe extern "C" fn dead(context: *mut c_void, addr: usize) -> u32 {
-            if context as usize == addr {
-                2
-            } else {
-                0
-            }
+            if context as usize == addr { 2 } else { 0 }
         }
         unsafe extern "C" fn alive(_: *mut c_void, _: usize) -> u32 {
             1

@@ -622,10 +622,11 @@ fn the_bind_is_recorded_through_the_inline_form_too() {
         &[(crate::types::I32, "3"), (PTR, &slot)],
     );
     b.ret(DOUBLE, "0.0");
-    assert!(f
-        .reg_counter()
-        .shadow_slot_allocas()
-        .contains(slot.as_str()));
+    assert!(
+        f.reg_counter()
+            .shadow_slot_allocas()
+            .contains(slot.as_str())
+    );
 }
 
 #[test]

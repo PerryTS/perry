@@ -430,10 +430,12 @@ mod tests {
                     };
                     assert_eq!(numbers.len(), 1, "private async state fact lost");
                     assert_eq!(booleans.len(), 2, "private async boolean facts lost");
-                    assert!(numbers
-                        .iter()
-                        .chain(booleans)
-                        .all(|e| matches!(e,Expr::LocalGet(id) if declared.contains(id))));
+                    assert!(
+                        numbers
+                            .iter()
+                            .chain(booleans)
+                            .all(|e| matches!(e,Expr::LocalGet(id) if declared.contains(id)))
+                    );
                     checked += 1;
                 }
             }

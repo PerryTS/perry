@@ -1,14 +1,14 @@
 //! Object spread in a literal, copied by the source's layout. The layout the
 //! copy is born on is a step of the source's own shape (`ShapeSteps::spreads`):
 //! it depends on the layout of the object so far and on the static keys around
-//! the spread. A spread remembers the steps it took last ([`SpreadSite`]), and
-//! the emitted code makes a copy it knows without a call to this module. A
+//! the spread. The agent remembers the steps it took lately ([`Spreads`]), and
+//! the emitted code makes a copy it finds there without a call to this module. A
 //! source the layout does not answer for takes the generic
 //! CopyDataProperties.
 use super::header::meta_form_alloc_bytes;
 use super::*;
 use crate::codegen_abi::LayoutWord;
-use shapes::SpreadKeys;
+use shapes::{SpreadKeys, SpreadNames};
 
 /// A POINTER value carrying an ordinary-band shape is an ObjectHeader (rule
 /// 3). The slab record supplies both layout and the CopyDataProperties proof.
@@ -226,7 +226,7 @@ fn birth_width(count: u32, tail: u32) -> usize {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_spread_fresh(prefix: f64, source: f64, tail: u32) -> f64 {
     let keys = SpreadKeys::room_for(tail);
-    spread_with_keys(prefix, source, keys, ptr::null(), ptr::null_mut()).0
+    spread_with_keys(prefix, source, keys, ptr::null()).0
 }
 
 /// One spread of an object literal with the static keys around it
@@ -237,21 +237,22 @@ pub unsafe extern "C" fn js_object_spread_fresh(prefix: f64, source: f64, tail: 
 /// that has to be defined by name.
 ///
 /// # Safety
-/// `packed` and `counts` are the literal's constant, `before` holds the values
-/// it counts, `site` is the spread's own, and `after` is writable.
+/// `names` is the literal's constant, `before` holds the values
+/// it counts, and `after` is writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_object_spread_keys(
     prefix: f64,
     source: f64,
-    packed: *const u8,
-    counts: u64,
+    names: *const SpreadNames,
     before: *const f64,
-    site: *mut SpreadSite,
     after: *mut u64,
 ) -> f64 {
-    let packed = packed as usize;
-    let keys = SpreadKeys { packed, counts };
-    let (object, slots) = spread_with_keys(prefix, source, keys, before, site);
+    let keys = SpreadKeys {
+        packed: names as usize,
+        counts: (*names).counts,
+    };
+    let (object, slots) = spread_with_keys(prefix, source, keys, before);
+    // GC_STORE_AUDIT(POINTER_FREE): slot numbers, in the caller's frame.
     after.write(slots);
     object
 }
@@ -271,23 +272,22 @@ pub unsafe extern "C" fn js_object_literal_store(object: f64, key: f64, value: f
 }
 
 /// The slot byte of a key that is defined by name.
-const NO_SLOT: u64 = 255;
+const NO_SLOT: u64 = perry_abi::spread_table::NO_SLOT;
 
 unsafe fn spread_with_keys(
     prefix: f64,
     source: f64,
     keys: SpreadKeys,
     before: *const f64,
-    site: *mut SpreadSite,
 ) -> (f64, u64) {
-    if let Some(copied) = copy_by_layout(prefix, source, keys, before, site) {
+    if let Some(copied) = copy_by_layout(prefix, source, keys, before) {
         return copied;
     }
     if prefix.to_bits() != crate::value::TAG_UNDEFINED {
         return (js_object_literal_spread(prefix, source), u64::MAX);
     }
     if keys.before() != 0 {
-        let target = born_with_keys_before(keys, before, site);
+        let target = born_with_keys_before(keys, before);
         return (js_object_literal_spread(target, source), u64::MAX);
     }
     let room = keys.after() + keys.room();
@@ -307,45 +307,28 @@ unsafe fn spread_with_keys(
 /// The object of the `values` of a literal's keys before its spread, with room
 /// for the keys after it: what the literal is before a source that cannot be
 /// copied by layout. Nothing collects here, so the callers need no roots.
-unsafe fn born_with_keys_before(
-    keys: SpreadKeys,
-    values: *const f64,
-    site: *mut SpreadSite,
-) -> f64 {
-    let known = site.as_ref().and_then(|site| {
-        let way = site.ways.iter().find(|way| way.key == KEYS_BEFORE)?;
+unsafe fn born_with_keys_before(keys: SpreadKeys, values: *const f64) -> f64 {
+    let known = Spreads::get(KEYS_BEFORE, keys).and_then(|way| {
         // No step keeps this layout: it is asked for, and an id is never reused.
-        shapes::shape_record_for_word(LayoutWord(way.target)).map(|record| (way.target, record))
+        let word = (way.layout >> 32) as u32;
+        shapes::shape_record_for_word(LayoutWord(word)).map(|record| (word, record))
     });
     if let Some((word, record)) = known {
         let result = born_on(LayoutWord(word), record);
         for at in 0..keys.before() as usize {
             copy_value(result, at, (*values.add(at)).to_bits());
         }
-        initialize_slack(result, keys.before() as usize);
+        let width = birth_width(record.live_inline_slot_count(), 0);
+        initialize_slack(result, keys.before() as usize, width);
         return crate::value::js_nanbox_pointer(result as i64);
     }
     let _suppress = crate::gc::GcSuppressScope::new();
     let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
     let none = crate::value::js_nanbox_pointer(js_object_alloc_plain(0) as i64);
-    let (result, _) = copy_by_layout(undefined, none, keys.only_before(), values, ptr::null_mut())
+    let (result, _) = copy_by_layout(undefined, none, keys.only_before(), values)
         .expect("an object without keys is copied by its layout");
-    if !site.is_null() {
-        let object = crate::value::js_nanbox_get_pointer(result) as *const ObjectHeader;
-        SpreadSite::learn(
-            site,
-            SpreadWay {
-                key: KEYS_BEFORE,
-                target: (*object).shape_word(),
-                count: 0,
-                base: 0,
-                width: 0,
-                prefix: 0,
-                after: u64::MAX,
-                map: 0,
-            },
-        );
-    }
+    let object = crate::value::js_nanbox_get_pointer(result) as *const ObjectHeader;
+    Spreads::learn(SpreadWay::of(KEYS_BEFORE, (*object).shape_word()), keys);
     result
 }
 
@@ -353,72 +336,172 @@ unsafe fn born_with_keys_before(
 /// word has `LAYOUT_TAG`, so it answers for no source.
 const KEYS_BEFORE: u64 = 1;
 
-/// What one spread of the program copied last: the steps of the shapes it met,
-/// for the emitted copy (`perry-codegen`'s `expr::object_spread`, which reads
-/// this layout). An entry answers for a source on its layout only, and that
-/// layout's shape keeps the step's target (`ShapeSteps::spreads`), so an
-/// entry never names a layout that is gone. A program with workers has the
-/// sites of each thread apart.
-///
-/// The emitted code asks the first entry without a call when its facts have
-/// none of the [`WAY_CHECKS`].
-#[repr(C)]
-pub struct SpreadSite {
-    ways: [SpreadWay; 8],
-    /// How often a copy that no entry answered for could be remembered.
-    offered: u64,
+/// The copies this agent made lately, for the emitted copy (`perry-codegen`'s
+/// `expr::object_spread`, which reads this layout): a step of a shape, by the
+/// source's layout, the prefix object's and the literal. A row answers for a
+/// source on its layout only, and that layout's shape keeps the step's target
+/// (`ShapeSteps::spreads`), so a row never names a layout that is gone. A copy
+/// is in one of the rows from its own on (`spread_table::PROBES`), or in none.
+struct Spreads(*mut SpreadWay);
+
+crate::perry_thread_local! {
+    static SPREADS: std::cell::RefCell<Spreads> =
+        const { std::cell::RefCell::new(Spreads(ptr::null_mut())) };
 }
 
-#[repr(C)]
+#[repr(C, align(64))]
 #[derive(Clone, Copy)]
 struct SpreadWay {
-    /// The source's layout word, and above it the prefix object's or 0.
+    /// The source's layout word, and above it the prefix object's or 0. 0 for
+    /// an empty row.
     key: u64,
-    target: u32,
-    /// How many of the source's slots are copied. The top bit: a source lacks
-    /// a key where its slot holds the hole, and then it is another copy.
+    /// The address of the literal's [`SpreadNames`], with [`NOT_PLAIN`].
+    literal: usize,
+    /// The GC header of the result.
+    header: u64,
+    /// The result's layout word, above its class id 0.
+    layout: u64,
+    /// How many of the source's slots are copied.
     count: u8,
     /// The slot of the first, [`NO_SLOT`] when `map` has the slot of each.
     base: u8,
-    /// The slots of the result. The top bit: the source's word has the shadow
-    /// bit, so it has an overflow unless it has no meta record.
+    /// The slots of the result.
     width: u8,
-    /// How many of the slots come from the prefix.
+    /// The slots below have a value of a key before or of the source.
+    filled: u8,
+    /// How many of the slots come from the keys before.
     prefix: u8,
+    /// [`MAY_LACK_KEY`] and [`MAY_OVERFLOW`].
+    checks: u8,
     after: u64,
     map: u64,
 }
 
-const _: () = assert!(std::mem::size_of::<SpreadSite>() == 264);
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use perry_abi::spread_table as abi;
+    use std::mem::{offset_of, size_of};
+    assert!(size_of::<SpreadWay>() == abi::ROW_BYTES);
+    assert!(
+        offset_of!(SpreadWay, key) == abi::KEY && offset_of!(SpreadWay, literal) == abi::LITERAL
+    );
+    assert!(offset_of!(SpreadWay, header) == abi::HEADER);
+    assert!(offset_of!(SpreadWay, layout) == abi::LAYOUT);
+    assert!(offset_of!(SpreadWay, count) == abi::FACTS);
+    assert!(offset_of!(SpreadWay, base) == abi::FACTS + abi::BASE as usize / 8);
+    assert!(offset_of!(SpreadWay, width) == abi::FACTS + abi::WIDTH as usize / 8);
+    assert!(offset_of!(SpreadWay, filled) == abi::FACTS + abi::FILLED as usize / 8);
+    assert!(offset_of!(SpreadWay, prefix) == abi::FACTS + abi::PREFIX as usize / 8);
+    assert!(offset_of!(SpreadWay, checks) == abi::FACTS + abi::CHECKS as usize / 8);
+    assert!(offset_of!(SpreadWay, after) == abi::AFTER && offset_of!(SpreadWay, map) == abi::MAP);
+    assert!(cfg!(target_endian = "little"));
+};
 
-/// The top bit of [`SpreadWay::count`] and [`SpreadWay::width`].
-const WAY_CHECKS: u8 = 0x80;
+/// The bit of [`SpreadWay::literal`] for a row the emitted copy has to look at
+/// closer: one with checks or with a map.
+const NOT_PLAIN: usize = perry_abi::spread_table::NOT_PLAIN;
+/// A source lacks a key where its slot holds the hole: that is another copy.
+const MAY_LACK_KEY: u8 = perry_abi::spread_table::MAY_LACK_KEY;
+/// The source's word has the shadow bit: it has an overflow unless it has no
+/// meta record.
+const MAY_OVERFLOW: u8 = perry_abi::spread_table::MAY_OVERFLOW;
 
-/// The most slots of a result that a site remembers.
-const SITE_SLOTS: u32 = 62;
+/// The most slots of a result that the emitted copy makes.
+const COPY_SLOTS: usize = 62;
 
-/// [`WAY_CHECKS`] for a source whose word alone does not rule out an overflow
+/// [`MAY_OVERFLOW`] for a source whose word alone does not rule out an overflow
 /// table; the caller found none, but another object may share the word.
 unsafe fn shadow_check(source: *const ObjectHeader) -> u8 {
     if overflow::shadowed(source) {
-        WAY_CHECKS
+        MAY_OVERFLOW
     } else {
         0
     }
 }
 
-impl SpreadSite {
-    /// Remember `way` in the place of the oldest. A site that keeps meeting
-    /// more layouts than it holds takes one in sixteen of them.
-    unsafe fn learn(site: *mut SpreadSite, way: SpreadWay) {
-        let site = &mut *site;
-        if site.ways.iter().any(|known| known.key == way.key) {
+impl SpreadWay {
+    /// A row that only holds a layout for this module.
+    fn of(key: u64, layout: u32) -> SpreadWay {
+        SpreadWay {
+            key,
+            literal: 0,
+            header: 0,
+            layout: u64::from(layout) << 32,
+            count: 0,
+            base: 0,
+            width: 0,
+            filled: 0,
+            prefix: 0,
+            checks: 0,
+            after: u64::MAX,
+            map: 0,
+        }
+    }
+}
+
+impl Spreads {
+    /// The rows a copy may be in.
+    fn rows(key: u64, keys: SpreadKeys) -> impl Iterator<Item = usize> {
+        let first = perry_abi::spread_table::row(key as u32, (key >> 32) as u32, keys.counts);
+        (0..perry_abi::spread_table::PROBES)
+            .map(move |at| (first + at) % perry_abi::spread_table::ROWS)
+    }
+
+    fn get(key: u64, keys: SpreadKeys) -> Option<SpreadWay> {
+        SPREADS.with(|table| {
+            let table = table.borrow();
+            if table.0.is_null() {
+                return None;
+            }
+            // SAFETY: the table has `ROWS` rows.
+            Self::rows(key, keys)
+                .map(|at| unsafe { *table.0.add(at) })
+                .find(|way| way.key == key && way.literal & !NOT_PLAIN == keys.packed)
+        })
+    }
+
+    /// Remember `way` for the literal of `keys`, when they are all of its keys.
+    unsafe fn learn(mut way: SpreadWay, keys: SpreadKeys) {
+        let constant = keys.packed as *const SpreadNames;
+        if constant.is_null() || (*constant).counts != keys.counts {
             return;
         }
-        site.offered = site.offered.wrapping_add(1);
-        if site.offered < 64 || site.offered.is_multiple_of(16) {
-            site.ways.rotate_right(1);
-            site.ways[0] = way;
+        let plain = way.checks == 0 && u64::from(way.base) != NO_SLOT;
+        way.literal = keys.packed | if plain { 0 } else { NOT_PLAIN };
+        way.header = u64::from(crate::gc::GC_TYPE_OBJECT)
+            | u64::from(crate::gc::GC_FLAG_ARENA) << 8
+            | u64::from(crate::gc::OBJ_FLAG_PLAIN_ORDINARY) << 16
+            | ((crate::gc::GC_HEADER_SIZE + meta_form_alloc_bytes(way.width as usize)) as u64)
+                << 32;
+        SPREADS.with(|table| {
+            let table = &mut *table.borrow_mut();
+            if table.0.is_null() {
+                table.0 = std::alloc::alloc_zeroed(Self::memory()).cast();
+                assert!(!table.0.is_null(), "no memory for the spread table");
+                crate::agent_ptrs::publish_spreads(table.0.cast_const().cast());
+            }
+            let free = Self::rows(way.key, keys).find(|&at| {
+                let old = &*table.0.add(at);
+                old.key == 0 || (old.key == way.key && old.literal & !NOT_PLAIN == keys.packed)
+            });
+            let at = free.or_else(|| Self::rows(way.key, keys).next()).unwrap();
+            // GC_STORE_AUDIT(POINTER_FREE): layout words and an address of the program, in
+            // native memory.
+            table.0.add(at).write(way);
+        });
+    }
+
+    fn memory() -> std::alloc::Layout {
+        std::alloc::Layout::array::<SpreadWay>(perry_abi::spread_table::ROWS).unwrap()
+    }
+}
+
+impl Drop for Spreads {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            crate::agent_ptrs::publish_spreads(ptr::null());
+            // SAFETY: allocated by `learn` with this layout.
+            unsafe { std::alloc::dealloc(self.0.cast(), Self::memory()) };
         }
     }
 }
@@ -640,7 +723,6 @@ unsafe fn copy_by_layout(
     source: f64,
     keys: SpreadKeys,
     before: *const f64,
-    site: *mut SpreadSite,
 ) -> Option<(f64, u64)> {
     let (object, word) = spread_source(source)?;
     let record = shapes::shape_record_for_word(LayoutWord(word))?;
@@ -657,27 +739,23 @@ unsafe fn copy_by_layout(
         || record.logical_key_count().saturating_add(keys.room()) > inline
         || !overflow::table(object).is_null()
     {
-        return copy_to_target(prefix, object, word, record, keys, before, site);
+        return copy_to_target(prefix, object, word, record, keys, before);
     }
     let result = born_on(LayoutWord(word), record);
     for slot in 0..inline as usize {
         copy_value(result, slot, *fields(object).add(slot));
     }
-    initialize_slack(result, inline as usize);
-    if !site.is_null() && inline <= SITE_SLOTS {
-        SpreadSite::learn(
-            site,
-            SpreadWay {
-                key: u64::from((*object).parent_class_id),
-                target: word,
-                count: inline as u8,
-                base: 0,
-                width: object_inline_capacity(result) as u8 | shadow_check(object),
-                prefix: 0,
-                after: u64::MAX,
-                map: 0,
-            },
-        );
+    let width = birth_width(inline, 0);
+    initialize_slack(result, inline as usize, width);
+    if width <= COPY_SLOTS {
+        let way = SpreadWay {
+            count: inline as u8,
+            width: width as u8,
+            filled: inline as u8,
+            checks: shadow_check(object),
+            ..SpreadWay::of(u64::from((*object).parent_class_id), word)
+        };
+        Spreads::learn(way, keys);
     }
     Some((crate::value::js_nanbox_pointer(result as i64), u64::MAX))
 }
@@ -692,7 +770,6 @@ unsafe fn copy_to_target(
     record: shapes::ShapeRecordRef,
     keys: SpreadKeys,
     values: *const f64,
-    site: *mut SpreadSite,
 ) -> Option<(f64, u64)> {
     if !record.spread_by_layout() {
         return None;
@@ -749,12 +826,17 @@ unsafe fn copy_to_target(
             }
         }
     }
+    let width = birth_width(record.live_inline_slot_count(), 0);
     let mut map = 0;
     if target.base != u32::MAX {
         source.copy_into(result, target.base);
-        initialize_slack(result, first.max(target.base + source.count) as usize);
+        initialize_slack(
+            result,
+            first.max(target.base + source.count) as usize,
+            width,
+        );
     } else {
-        initialize_slack(result, first as usize);
+        initialize_slack(result, first as usize, width);
         let positions = crate::array::array_elements_ptr(record.keys() as usize as *const _);
         for position in (0..source.count).filter(|&at| !source.is_absent(at)) {
             let key = *source.keys().add(position as usize);
@@ -765,31 +847,29 @@ unsafe fn copy_to_target(
             }
         }
     }
-    let width = object_inline_capacity(result);
     let in_place = |copied: &Copied| copied.count <= copied.inline && !copied.slots_keyed;
-    if !site.is_null()
-        && kept
+    if kept
         && source.absent == 0
-        && width <= SITE_SLOTS
+        && width <= COPY_SLOTS
         && in_place(&source)
         && before
             .as_ref()
             .is_none_or(|before| in_place(before) && !overflow::shadowed(before.object))
         && (target.base != u32::MAX || source.count <= 8)
     {
-        SpreadSite::learn(
-            site,
-            SpreadWay {
-                key: u64::from((*object).parent_class_id) | u64::from(step.prefix) << 32,
-                target: target.layout.0,
-                count: source.count as u8 | if optional { WAY_CHECKS } else { 0 },
-                base: target.base.min(NO_SLOT as u32) as u8,
-                width: width as u8 | shadow_check(object),
-                prefix: first as u8,
-                after: target.after,
-                map,
-            },
-        );
+        let key = u64::from((*object).parent_class_id) | u64::from(step.prefix) << 32;
+        let way = SpreadWay {
+            count: source.count as u8,
+            base: target.base.min(NO_SLOT as u32) as u8,
+            width: width as u8,
+            filled: first.max(target.base.saturating_add(source.count)).min(255) as u8,
+            prefix: first as u8,
+            checks: shadow_check(object) | if optional { MAY_LACK_KEY } else { 0 },
+            after: target.after,
+            map,
+            ..SpreadWay::of(key, target.layout.0)
+        };
+        Spreads::learn(way, keys);
     }
     Some((crate::value::js_nanbox_pointer(result as i64), target.after))
 }
@@ -988,8 +1068,10 @@ unsafe fn finish_header(object: *mut ObjectHeader, word: LayoutWord) {
     shapes::store_kind::premark_plain_ordinary(object);
 }
 
-unsafe fn initialize_slack(object: *mut ObjectHeader, count: usize) {
-    for slot in count..object_inline_capacity(object) as usize {
+/// The slots of `object`, which has `width`, from `count` on.
+#[inline]
+unsafe fn initialize_slack(object: *mut ObjectHeader, count: usize, width: usize) {
+    for slot in count..width {
         // GC_STORE_AUDIT(INIT): untraced birth-width slack is undefined.
         fields(object)
             .cast_mut()

@@ -218,7 +218,7 @@ pub(super) const CONTAINER_ROWS: &[NativeModSig] = &[
 #[cfg(test)]
 mod tests {
     use super::super::super::native_module_lookup;
-    use perry_api_manifest::{ApiKind, API_MANIFEST};
+    use perry_api_manifest::{API_MANIFEST, ApiKind};
 
     const MODULES: &[&str] = &[
         "perry/container",

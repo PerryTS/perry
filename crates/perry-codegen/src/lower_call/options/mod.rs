@@ -19,8 +19,8 @@
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, FnCtx};
-use crate::rooting::{with_rooted_group, Repr};
+use crate::expr::{FnCtx, lower_expr};
+use crate::rooting::{Repr, with_rooted_group};
 use crate::types::{DOUBLE, I64};
 
 mod fetch;

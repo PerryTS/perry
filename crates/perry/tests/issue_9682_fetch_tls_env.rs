@@ -139,7 +139,7 @@ fn run_with_timeout(command: &mut Command) -> Output {
             Some(_) => {
                 return child
                     .wait_with_output()
-                    .expect("collect TLS fixture output")
+                    .expect("collect TLS fixture output");
             }
             None if Instant::now() >= deadline => {
                 let _ = child.kill();

@@ -2,11 +2,11 @@
 //! pool fetches and decodes, and only the final `apply` runs on the main thread.
 
 use objc2::msg_send;
-use objc2::rc::{autoreleasepool, Retained};
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
-use perry_ui_apple::queue::{later_on_main, Carried};
-use std::sync::mpsc::{channel, Sender};
+use perry_ui_apple::queue::{Carried, later_on_main};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 
 const WORKERS: usize = 4;
@@ -24,11 +24,13 @@ impl Pool {
         let rx = Arc::new(Mutex::new(rx));
         for _ in 0..workers {
             let rx = rx.clone();
-            std::thread::spawn(move || loop {
-                let job = rx.lock().unwrap().recv();
-                match job {
-                    Ok(job) => job(),
-                    Err(_) => break,
+            std::thread::spawn(move || {
+                loop {
+                    let job = rx.lock().unwrap().recv();
+                    match job {
+                        Ok(job) => job(),
+                        Err(_) => break,
+                    }
                 }
             });
         }

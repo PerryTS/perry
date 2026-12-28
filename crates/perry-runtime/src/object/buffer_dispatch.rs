@@ -206,11 +206,7 @@ pub(crate) unsafe fn node_buffer_search(
     } else {
         let end = crate::builtins::js_number_coerce(end);
         // Saturating, like the offset; the search clamps both to the data.
-        if end.is_nan() {
-            0
-        } else {
-            end as i64
-        }
+        if end.is_nan() { 0 } else { end as i64 }
     };
     let offset = crate::builtins::js_number_coerce(offset);
     let start = match (offset.is_nan(), last) {
@@ -958,13 +954,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             0
         }
     };
-    let arg_or_zero = |i: usize| -> f64 {
-        if i < args.len() {
-            args.at(i)
-        } else {
-            0.0
-        }
-    };
+    let arg_or_zero = |i: usize| -> f64 { if i < args.len() { args.at(i) } else { 0.0 } };
     let i32_bool = |b: i32| f64::from_bits(JSValue::bool(b != 0).bits());
     let i32_num = |n: i32| n as f64;
     // The numeric accessors take at most three operands and root them before
@@ -1201,7 +1191,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_body(
             let (start, end) = if no_offset || encoding == Some(1) {
                 (0.0, len)
             } else {
-                use crate::validators::{validate_integer, MAX_SAFE_INTEGER};
+                use crate::validators::{MAX_SAFE_INTEGER, validate_integer};
                 let start = validate_integer(args.at(1), "offset", 0.0, MAX_SAFE_INTEGER);
                 let no_end = JSValue::from_bits(args.at(2).to_bits()).is_undefined();
                 let end = if no_end || encoding == Some(2) {

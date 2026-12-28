@@ -8,7 +8,7 @@ use super::extract_requires::{
     extract_builtin_name_literals, extract_loader_call_specifiers,
     extract_require_aliases_with_ranges, extract_require_specifiers, function_local_specs,
 };
-use super::hoist_classes::{extract_top_level_class_decls, top_level_class_names};
+use super::hoist_classes::extract_top_level_class_decls;
 use super::wrap::{wrap_commonjs, wrap_commonjs_for_target, wrap_commonjs_with_body_offset};
 use std::fs;
 use std::path::PathBuf;
@@ -19,6 +19,8 @@ mod flat_export_collision;
 mod hoist_scanner;
 mod namespace_exports;
 mod source_graph;
+mod text_is_no_code;
+mod top_level_shapes;
 
 // #5247: the wrapped output must report where the ORIGINAL body begins, and
 // because blanking/hoisting preserve newlines, the prefix line count lets a
@@ -1080,10 +1082,10 @@ fn wrap_flat_emits_class_module_exports_that_closes_over_top_level_const() {
 }
 
 #[test]
-fn top_level_class_names_lists_refused_and_hoisted_classes() {
+fn top_level_lists_refused_and_hoisted_classes() {
     let src = "const t = 1;\nclass A { m(){ return t; } }\nclass B {}\n";
-    let names = top_level_class_names(src);
-    assert_eq!(names, vec!["A".to_string(), "B".to_string()]);
+    let top = super::TopLevel::of(src, &PathBuf::from("/tmp/test.js")).unwrap();
+    assert!(top.declares_class("A") && top.declares_class("B") && !top.declares_class("t"));
 }
 
 #[test]
@@ -1742,11 +1744,11 @@ fn module_reexport_specs_only_for_true_reexports() {
         vec!["./lib/index".to_string()]
     );
     assert_eq!(
-            module_reexport_specs(
-                "if (process.env.NODE_ENV === 'production') { module.exports = require('./prod'); } else { module.exports = require('./dev'); }"
-            ),
-            vec!["./prod".to_string(), "./dev".to_string()]
-        );
+        module_reexport_specs(
+            "if (process.env.NODE_ENV === 'production') { module.exports = require('./prod'); } else { module.exports = require('./dev'); }"
+        ),
+        vec!["./prod".to_string(), "./dev".to_string()]
+    );
     assert_eq!(
         module_reexport_specs("exports = require('./x');"),
         vec!["./x".to_string()]
@@ -1791,7 +1793,7 @@ fn internal_require_does_not_forward_sibling_exports() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// `collect_top_level_let_const_var_names` (via the #2310 hoist guard)
+/// `TopLevel` (via the #2310 hoist guard)
 /// must recognize destructured top-level bindings so a class closing
 /// over them is not hoisted out of the IIFE (which would sever the
 /// closure). Indirectly asserted through the wrap: a class referencing
@@ -1810,10 +1812,10 @@ fn destructured_iife_local_keeps_class_in_iife() {
     if let Some(iife_open) = wrapped.find("const _cjs = (function()") {
         if let Some(class_pos) = wrapped.find("class C ") {
             assert!(
-                    class_pos > iife_open,
-                    "class closing over destructured IIFE-local `tbl` must stay inside the IIFE; got:\n{}",
-                    wrapped
-                );
+                class_pos > iife_open,
+                "class closing over destructured IIFE-local `tbl` must stay inside the IIFE; got:\n{}",
+                wrapped
+            );
         }
     }
 }

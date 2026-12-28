@@ -1,4 +1,4 @@
-use super::{obj_key_from_f64, sym_key_from_f64, TAG_UNDEFINED};
+use super::{TAG_UNDEFINED, obj_key_from_f64, sym_key_from_f64};
 
 #[derive(Clone, Copy)]
 pub(super) struct SymbolAccessorDescriptor {

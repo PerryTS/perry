@@ -1,13 +1,13 @@
 pub(crate) use self::builder::InstanceEntityBuilder;
 pub use self::exports::{Export, ExportsIter, Extern, ExternType};
 use super::{
-    engine::DedupFuncType, AsContext, Func, Global, Memory, Module, StoreContext, Stored, Table,
+    AsContext, Func, Global, Memory, Module, StoreContext, Stored, Table, engine::DedupFuncType,
 };
 use crate::{
-    collections::{arena::ArenaIndex, Map},
+    AsContextMut, ElementSegment, Error, TypedFunc, WasmParams, WasmResults,
+    collections::{Map, arena::ArenaIndex},
     func::FuncError,
     memory::DataSegment,
-    AsContextMut, ElementSegment, Error, TypedFunc, WasmParams, WasmResults,
 };
 use alloc::{boxed::Box, sync::Arc};
 

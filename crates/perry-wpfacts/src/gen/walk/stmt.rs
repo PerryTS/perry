@@ -1049,15 +1049,14 @@ fn guarded_for_of_walk(s: &Stmt) -> Option<(u32, u32)> {
     }
     let (array, walk) = match then_branch.as_slice() {
         [walk] => (*t, walk),
-        [Stmt::Let {
-            id,
-            init: Some(Expr::LocalGet(src)),
-            ..
-        }, walk]
-            if src == t =>
-        {
-            (*id, walk)
-        }
+        [
+            Stmt::Let {
+                id,
+                init: Some(Expr::LocalGet(src)),
+                ..
+            },
+            walk,
+        ] if src == t => (*id, walk),
         _ => return None,
     };
     for_of_walk(walk).filter(|(a, _)| *a == array)
@@ -1084,10 +1083,15 @@ fn writes_local(e: &Expr, k: u32, a: u32) -> bool {
 /// arrayRecordForValue(mode, value, element); state = n; let s = value`.
 /// The value local.
 fn for_of_binding(ss: &[Stmt]) -> Option<u32> {
-    let [Stmt::Expr(Expr::LocalSet(value, read)), Stmt::Expr(Expr::LocalSet(state, n)), Stmt::Let {
-        init: Some(Expr::LocalGet(bound)),
-        ..
-    }, ..] = ss
+    let [
+        Stmt::Expr(Expr::LocalSet(value, read)),
+        Stmt::Expr(Expr::LocalSet(state, n)),
+        Stmt::Let {
+            init: Some(Expr::LocalGet(bound)),
+            ..
+        },
+        ..,
+    ] = ss
     else {
         return None;
     };

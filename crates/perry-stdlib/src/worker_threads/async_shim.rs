@@ -35,8 +35,9 @@
 
 #[cfg(feature = "async-bridge")]
 pub(crate) use crate::common::async_bridge::{
-    ensure_pump_registered, js_promise_new_for_native_resolution, js_stdlib_process_pending,
-    queue_deferred_resolution, queue_promise_resolution, resolution_owner, ResolutionOwnerScope,
+    ResolutionOwnerScope, ensure_pump_registered, js_promise_new_for_native_resolution,
+    js_stdlib_process_pending, queue_deferred_resolution, queue_promise_resolution,
+    resolution_owner,
 };
 
 #[cfg(not(feature = "async-bridge"))]
@@ -96,6 +97,7 @@ mod inline {
 
 #[cfg(not(feature = "async-bridge"))]
 pub(crate) use inline::{
-    ensure_pump_registered, js_promise_new_for_native_resolution, js_stdlib_process_pending,
-    queue_deferred_resolution, queue_promise_resolution, resolution_owner, ResolutionOwnerScope,
+    ResolutionOwnerScope, ensure_pump_registered, js_promise_new_for_native_resolution,
+    js_stdlib_process_pending, queue_deferred_resolution, queue_promise_resolution,
+    resolution_owner,
 };

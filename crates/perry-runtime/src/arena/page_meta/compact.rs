@@ -4,7 +4,7 @@
 //! describe overlaps with this page, not whole multi-page allocations. Public
 //! snapshots retain their usize ABI.
 
-use super::{generation_page_base, OldPageMeta, GENERATION_PAGE_SIZE};
+use super::{GENERATION_PAGE_SIZE, OldPageMeta, generation_page_base};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct StoredPageMeta {

@@ -4,7 +4,7 @@
 //! is a write, also through an unknown receiver or key. The rows of every other
 //! `Intl` prototype declare no such thing.
 use super::*;
-use perry_abi::lock::{final_on, refuses, InstanceReads, LockHolder, LockKey, LockMutation};
+use perry_abi::lock::{InstanceReads, LockHolder, LockKey, LockMutation, final_on, refuses};
 
 fn member_key(holder: &str, name: &str) -> LockKey {
     let e = crate::builtins::members::realm_entry(holder).expect("a declared prototype");

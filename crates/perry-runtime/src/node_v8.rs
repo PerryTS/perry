@@ -928,7 +928,7 @@ pub extern "C" fn js_v8_gc_profiler_report() -> f64 {
 #[cfg(test)]
 mod heap_snapshot_options_tests {
     use super::is_valid_heap_snapshot_options;
-    use crate::value::{addr_class, POINTER_TAG};
+    use crate::value::{POINTER_TAG, addr_class};
 
     fn handle_boxed(addr: usize) -> f64 {
         f64::from_bits(POINTER_TAG | (addr as u64))

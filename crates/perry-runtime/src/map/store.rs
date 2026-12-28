@@ -5,7 +5,7 @@
 //! buffers in the copying minor (`arena/owned_stores.rs`), an older one in the
 //! ordinary sweep through its finalize hook.
 use super::*;
-use crate::fast_hash::{new_ptr_hash_map, PtrHashMap};
+use crate::fast_hash::{PtrHashMap, new_ptr_hash_map};
 
 #[repr(C)]
 pub(crate) struct MapStore {

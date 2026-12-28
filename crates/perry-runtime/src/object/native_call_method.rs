@@ -726,7 +726,7 @@ pub(crate) fn throw_object_to_locale_string_nullish_receiver() -> ! {
 /// answer come here (`try_namespace_member_call`), and the module's dispatcher
 /// answers a name it does not know with `undefined`.
 unsafe fn member_get_code(recv: f64, name: &[u8]) -> Option<super::method_call::ReadCode> {
-    use super::method_call::{member_read_code, ReadCode};
+    use super::method_call::{ReadCode, member_read_code};
     if class_holder::is_non_property_member_name(name) {
         return None;
     }
@@ -1182,6 +1182,9 @@ unsafe fn native_call_method_tower_keyed(
     }
     // The name is validated once; the arms below ask for its text again.
     key.text = key.text();
+    let Some(mut method_name) = key.text else {
+        return call_invalid_utf8_method(object, key.bytes, args_ptr, args_len, key.callee_text);
+    };
     // The three arms below answer for a heap cell only.
     let is_cell = JSValue::from_bits(object.to_bits()).is_pointer();
     // An own member of a native namespace (`process.cwd()` on a value): one
@@ -1218,18 +1221,6 @@ unsafe fn native_call_method_tower_keyed(
     if is_cell {
         if let Some(result) = object_proto::call_object_proto_name(object, &key, args_ptr, args_len)
         {
-            return result;
-        }
-    }
-    if key.text.is_none() {
-        if let Some(result) = call_invalid_utf8_method_exact(
-            object,
-            method_name_ptr,
-            method_name_len,
-            args_ptr,
-            args_len,
-            key.callee_text,
-        ) {
             return result;
         }
     }
@@ -1304,56 +1295,6 @@ unsafe fn native_call_method_tower_keyed(
         }
     }
 
-    // Get the method name (parsed early for depth guard logging).
-    //
-    // #7769: borrowed, not owned. Codegen interns every method name as valid
-    // UTF-8 rodata, so the `Cow` is `Borrowed` on every real dispatch and the
-    // `into_owned()` this replaced was a `malloc`/`memcpy`/`free` per call.
-    let method_name_cow = if method_name_ptr.is_null() || method_name_len == 0 {
-        std::borrow::Cow::Borrowed("")
-    } else if let Some(name) = key.text {
-        // The call site proved the bytes valid UTF-8 (`method_key_of_string_ref`).
-        std::borrow::Cow::Borrowed(name)
-    } else {
-        let bytes = std::slice::from_raw_parts(method_name_ptr as *const u8, method_name_len);
-        // #10502: validate with `str::from_utf8` (ASCII word-at-a-time fast
-        // path); WTF-8 keys use the exact-byte property operation.
-        // A lossy decoder would walk `Utf8Chunks`
-        // chunk by chunk even for a valid name: ~1.5% of a prototype-method
-        // dispatch profile, on every call.
-        match std::str::from_utf8(bytes) {
-            Ok(name) => std::borrow::Cow::Borrowed(name),
-            Err(_) => {
-                // WTF-8 keys have no Rust str representation. Perform the
-                // same property operation on their exact bytes, rather than
-                // selecting a replacement-character property in the name tower.
-                let bytes = bytes.to_vec();
-                let scope = crate::gc::RuntimeHandleScope::new();
-                let receiver = scope.root_nanbox_f64(object);
-                let args = if args_ptr.is_null() {
-                    Vec::new()
-                } else {
-                    scope.root_nanbox_f64_slice(std::slice::from_raw_parts(args_ptr, args_len))
-                };
-                let key = crate::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-                let key = scope.root_nanbox_f64(crate::value::js_nanbox_string(key as i64));
-                let function = crate::proxy::js_reflect_get_with_explicit_receiver(
-                    receiver.get_nanbox_f64(),
-                    key.get_nanbox_f64(),
-                    receiver.get_nanbox_f64(),
-                );
-                let function = scope.root_nanbox_f64(function);
-                let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
-                return crate::object::method_call::js_method_call_value(
-                    function.get_nanbox_f64(),
-                    receiver.get_nanbox_f64(),
-                    args.as_ptr(),
-                    args.len(),
-                );
-            }
-        }
-    };
-    let mut method_name: &str = &method_name_cow;
     let root_scope = crate::gc::RuntimeHandleScope::new();
     let object_handle = root_scope.root_nanbox_f64(object);
     // The caller's buffer is a plain stack slot that no collection rewrites, so
@@ -2137,20 +2078,6 @@ unsafe fn native_call_method_tower_keyed(
         }
     }
 
-    if let Some(r) = collection_methods::dispatch_raw_pointer(
-        &root_scope,
-        &object_handle,
-        &arg_handles,
-        object(),
-        method_name,
-        method_name_ptr,
-        method_name_len,
-        args_ptr,
-        args_len,
-    ) {
-        return r;
-    }
-
     if let Some(r) = common_methods::dispatch_common(
         &root_scope,
         &object_handle,
@@ -2658,32 +2585,21 @@ unsafe fn native_call_method_tower_keyed(
 /// around Rust `str`; converting such a key lossily changes it to U+FFFD before
 /// the ordinary class/prototype lookup can answer it.
 ///
-/// Valid UTF-8 names keep using the existing specialized tower. For a pointer
-/// receiver and invalid UTF-8 key, do the equivalent `Get(receiver, key)` and
-/// call the resolved value with the original receiver as `this`.
+/// Does `Get(receiver, key)` and calls the resolved value with the original
+/// receiver as `this`.
 ///
 /// # Safety
-/// The method-name and argument slices are readable for their supplied
-/// lengths.
-unsafe fn call_invalid_utf8_method_exact(
+/// `args_ptr` is readable for `args_len` values.
+unsafe fn call_invalid_utf8_method(
     receiver: f64,
-    method_name_ptr: *const i8,
-    method_name_len: usize,
+    name_bytes: &[u8],
     args_ptr: *const f64,
     args_len: usize,
     callee_text: *const std::ffi::c_char,
-) -> Option<f64> {
-    if method_name_ptr.is_null() || method_name_len == 0 {
-        return None;
-    }
-    let name_bytes = std::slice::from_raw_parts(method_name_ptr.cast::<u8>(), method_name_len);
-    if std::str::from_utf8(name_bytes).is_ok() {
-        return None;
-    }
+) -> f64 {
     // Keep a stable copy before rooting/allocating anything; the source pointer
     // can refer to storage owned by a moving JS string.
     let name_bytes = name_bytes.to_vec();
-    let receiver = canonicalize_bare_gc_receiver(receiver);
     let args = if args_len != 0 && !args_ptr.is_null() {
         std::slice::from_raw_parts(args_ptr, args_len).to_vec()
     } else {
@@ -2717,12 +2633,12 @@ unsafe fn call_invalid_utf8_method_exact(
     // after the callee has been rooted, immediately before entering user code.
     let this_value = receiver.get_nanbox_f64();
     let args = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&args);
-    Some(crate::closure::native_call_value_this(
+    crate::closure::native_call_value_this(
         f64::from_bits(rebound.get_nanbox_u64()),
         crate::closure::JsThis::from_f64(this_value),
         args.as_ptr(),
         args.len(),
-    ))
+    )
 }
 
 #[cfg(test)]
@@ -2834,19 +2750,21 @@ mod receiver_repr_guard_tests {
             assert!(gc_pointer_and_type_from_value(1.25).is_none());
             let scope = crate::gc::RuntimeHandleScope::new();
             let object = scope.root_nanbox_f64(1.25);
-            assert!(primitive_methods::dispatch_primitive(
-                &scope,
-                &object,
-                &[],
-                1.25,
-                &class_holder::MethodKey::bytes(b"receiver_repr_miss"),
-                "receiver_repr_miss",
-                std::ptr::null(),
-                0,
-                std::ptr::null(),
-                0,
-            )
-            .is_none());
+            assert!(
+                primitive_methods::dispatch_primitive(
+                    &scope,
+                    &object,
+                    &[],
+                    1.25,
+                    &class_holder::MethodKey::bytes(b"receiver_repr_miss"),
+                    "receiver_repr_miss",
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    0,
+                )
+                .is_none()
+            );
         }
         assert_eq!(
             crate::object::prototype_chain::object_static_prototype(1),

@@ -386,11 +386,7 @@ unsafe fn abstract_relational(x: f64, y: f64, x_first: bool) -> i32 {
     if xn.is_nan() || yn.is_nan() {
         return REL_UNDEFINED;
     }
-    if xn < yn {
-        REL_TRUE
-    } else {
-        REL_FALSE
-    }
+    if xn < yn { REL_TRUE } else { REL_FALSE }
 }
 
 /// Materialize a string primitive's bytes into an owned `String` for
@@ -1086,7 +1082,7 @@ mod rel_numeric_fastpath_tests {
 
 #[cfg(test)]
 mod qstypeof_tests {
-    use super::{classify_value_typeof, ValueTypeofTag};
+    use super::{ValueTypeofTag, classify_value_typeof};
 
     #[test]
     fn qstypeof3_pointer_free_plain_object_is_not_callable() {

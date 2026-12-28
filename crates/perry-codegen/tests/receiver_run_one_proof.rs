@@ -3,7 +3,7 @@
 //! hole, and its key's bit is tested by the head (a read run's read bits, a
 //! store run's store bits) or, for a bit of the other mask, in that record. A
 //! call ends the run; so does a write to the receiver's local.
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_diagnostics::SourceCache;
 use perry_hir::lower_module;
 use perry_parser::parse_typescript_with_cache;

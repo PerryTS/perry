@@ -452,7 +452,12 @@ fn dfn16_enhanced_funnel_any_tail_with_object_in_warn_runs() {
 }
 #[test]
 fn dfn16_enhanced_spread_percent_j_runs() {
-    assert_ne!(verdict_of(&format!("{INH}{ENH16}function f(...p) {{ p = enh(p); console.warn(\"%j\", ...p); }}\nf(new A());\n")), crate::Verdict::Dead);
+    assert_ne!(
+        verdict_of(&format!(
+            "{INH}{ENH16}function f(...p) {{ p = enh(p); console.warn(\"%j\", ...p); }}\nf(new A());\n"
+        )),
+        crate::Verdict::Dead
+    );
 }
 // DEADFN18: `enh` runs per call site in the activation pass too, so each
 // message is exact, `error`'s holds no `%`, and no console request reaches

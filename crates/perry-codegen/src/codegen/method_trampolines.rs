@@ -3,14 +3,14 @@
 use perry_hir::Function;
 
 use crate::module::LlModule;
-use crate::types::{LlvmType, DOUBLE, I1, I32, I64};
+use crate::types::{DOUBLE, I1, I32, I64, LlvmType};
 
 use super::typed_abi::{
-    emit_typed_arg_to_raw, typed_f64_method_name, typed_i1_method_name, typed_i32_method_name,
-    typed_param_reps_for_params, typed_string_method_name, TypedFunctionTrampolineKind,
-    TypedParamRep,
+    TypedFunctionTrampolineKind, TypedParamRep, emit_typed_arg_to_raw, typed_f64_method_name,
+    typed_i1_method_name, typed_i32_method_name, typed_param_reps_for_params,
+    typed_string_method_name,
 };
-use super::typed_entry::{emit_tiered_entry_dispatch, typed_entry_arg_guard, EntryArgGuard};
+use super::typed_entry::{EntryArgGuard, emit_tiered_entry_dispatch, typed_entry_arg_guard};
 
 fn emit_typed_fast_value(
     blk: &mut crate::block::LlBlock,

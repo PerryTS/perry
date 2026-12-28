@@ -30,9 +30,9 @@ use std::collections::BTreeMap;
 use std::str;
 use std::sync::{Mutex, OnceLock};
 
-use crate::object::{js_object_alloc, js_object_set_field_by_name, ObjectHeader};
+use crate::object::{ObjectHeader, js_object_alloc, js_object_set_field_by_name};
 use crate::string::js_string_from_bytes;
-use crate::value::{js_nanbox_pointer, JSValue, TAG_TRUE};
+use crate::value::{JSValue, TAG_TRUE, js_nanbox_pointer};
 
 /// Virtual-path prefix that marks a path as an embedded asset, mirroring
 /// Bun's `$bunfs/`. `fs` and `readEmbedded` strip it before lookup; the

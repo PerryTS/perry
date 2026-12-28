@@ -237,7 +237,11 @@ fn a_host_stream_write_after_a_store_on_the_stream_stays_open() {
         let src = format!("{extra}{WRITE_RESULT}console.log(a.v); // SITE\n");
         let pf = facts(&src);
         let v = site(&pf, &src, "v");
-        assert!(v.iter().all(|v| matches!(v, Verdict::No(_))), "{extra}: {v:?}\n{}", pf.dump_text());
+        assert!(
+            v.iter().all(|v| matches!(v, Verdict::No(_))),
+            "{extra}: {v:?}\n{}",
+            pf.dump_text()
+        );
     }
 }
 

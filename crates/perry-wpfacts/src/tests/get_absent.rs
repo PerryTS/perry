@@ -100,7 +100,11 @@ fn a_dense_array_never_shortened_gives_the_predicate_its_elements_only() {
             "const a = [1, 2]; a.push(3); console.log(a.M(seen));",
             "const a = [1, 2, 3], b = [4, 5]; console.log(a.M((v: any) => { b.length = 0; return seen(v); }));",
         ] {
-            assert_eq!(seen(&body.replace(".M", &format!(".{m}"))), NUM, "{m}: {body}");
+            assert_eq!(
+                seen(&body.replace(".M", &format!(".{m}"))),
+                NUM,
+                "{m}: {body}"
+            );
         }
     }
 }

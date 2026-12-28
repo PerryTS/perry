@@ -1,7 +1,7 @@
 //! Native build-time execution uses the compiler and its existing host runtime.
 
-use super::{value::Envelope, Invocation};
-use anyhow::{bail, Context, Result};
+use super::{Invocation, value::Envelope};
+use anyhow::{Context, Result, bail};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};

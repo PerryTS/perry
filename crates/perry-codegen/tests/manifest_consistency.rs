@@ -33,7 +33,7 @@
 //! manifest tracks "is this method known on this module?", not the
 //! per-class signature variants.
 
-use perry_api_manifest::{ApiKind, ParamSpec, TypeSpec, API_MANIFEST};
+use perry_api_manifest::{API_MANIFEST, ApiKind, ParamSpec, TypeSpec};
 use perry_codegen::iter_native_method_signatures;
 
 /// #512: for every auto-derivable dispatch row (no receiver, no class

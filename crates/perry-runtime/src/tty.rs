@@ -16,15 +16,15 @@
 //! atomic flag); the actual callback dispatch happens on the next
 //! event-loop tick via `js_tty_resize_drain()`.
 
-use crate::closure::{js_closure_call0, ClosureHeader};
+use crate::closure::{ClosureHeader, js_closure_call0};
 use crate::object::ObjectHeader;
 use crate::string::StringHeader;
 use crate::value::{JSValue, TAG_FALSE, TAG_TRUE, TAG_UNDEFINED};
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 #[cfg(unix)]
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 // ---------------------------------------------------------------------------
 // Cross-thread state
@@ -278,11 +278,7 @@ fn validate_tty_write_fd(fd: f64) -> i32 {
 }
 
 fn js_bool(value: bool) -> f64 {
-    if value {
-        TAG_TRUE_F64
-    } else {
-        TAG_FALSE_F64
-    }
+    if value { TAG_TRUE_F64 } else { TAG_FALSE_F64 }
 }
 
 fn ptr_value(ptr: *mut ObjectHeader) -> f64 {

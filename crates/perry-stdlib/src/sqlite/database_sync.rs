@@ -23,8 +23,9 @@ use perry_runtime::native_payload::{
     PayloadMiss, PayloadPrototype,
 };
 use perry_runtime::{
-    js_array_alloc, js_array_get, js_array_length, js_array_push_f64, js_nanbox_pointer,
-    js_promise_rejected, js_promise_resolved, js_string_from_bytes, ArrayHeader, JSValue, Promise,
+    ArrayHeader, JSValue, Promise, js_array_alloc, js_array_get, js_array_length,
+    js_array_push_f64, js_nanbox_pointer, js_promise_rejected, js_promise_resolved,
+    js_string_from_bytes,
 };
 use rusqlite::ffi;
 use std::cell::Cell;
@@ -333,11 +334,7 @@ unsafe fn store_config_bits(db: f64, cfg: &DbConfig) {
 
 fn number_of(value: f64) -> f64 {
     let js = value_from_f64(value);
-    if js.is_number() {
-        js.as_number()
-    } else {
-        0.0
-    }
+    if js.is_number() { js.as_number() } else { 0.0 }
 }
 
 unsafe fn load_config(db: f64) -> DbConfig {
@@ -1549,7 +1546,7 @@ pub unsafe extern "C" fn js_node_sqlite_backup(
             return js_promise_rejected(error_value_with_code(
                 "database is not open",
                 "ERR_INVALID_STATE",
-            ))
+            ));
         }
         Ok(()) => {}
     }

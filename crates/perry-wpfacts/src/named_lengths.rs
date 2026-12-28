@@ -48,10 +48,10 @@
 //! line per `Arr` local: `verdict=named`, or `refused=<why>`.
 
 use crate::bindings::{ModuleBindings, Rep};
-use crate::held_lengths::{call_fn, site_fn};
-use crate::model::{FnIdx, NodeId, ThisArg, Tok, NO_FN, NO_NODE};
-use crate::pts::FxHashMap;
 use crate::r#gen::Gen;
+use crate::held_lengths::{call_fn, site_fn};
+use crate::model::{FnIdx, NO_FN, NO_NODE, NodeId, ThisArg, Tok};
+use crate::pts::FxHashMap;
 
 /// `PERRY_FACTS_NAMED_LENGTHS=0` turns the fact off.
 pub fn enabled() -> bool {
@@ -106,7 +106,7 @@ pub(crate) fn collect(
                     None if m.len_index_stores.contains(&recv)
                         || m.len_index_stores.contains(&orig) =>
                     {
-                        continue
+                        continue;
                     }
                     None => (None, recv),
                 }

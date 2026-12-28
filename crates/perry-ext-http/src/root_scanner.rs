@@ -1,5 +1,5 @@
 use super::*;
-use perry_ffi::{iter_handle_entries_of_mut, GcRootVisitor};
+use perry_ffi::{GcRootVisitor, iter_handle_entries_of_mut};
 
 /// Walk every client request, incoming message, and agent closure root.
 /// Raw closure pointers are exposed as mutable slots so copying GC can

@@ -1,8 +1,8 @@
 //! TCP streams retain owned native requests and implement half-close on drop.
 use super::{ErrorCode, Native, Slot, SocketResult, TcpSocket};
 use crate::sockets::{
-    tcp::{Failure, TcpConnection},
     WasiSocketsCtxView,
+    tcp::{Failure, TcpConnection},
 };
 use bytes::Bytes;
 use futures_channel::oneshot;
@@ -14,10 +14,10 @@ use std::{
     task::{Context, Poll},
 };
 use wasmtime::{
+    StoreContextMut,
     component::{
         Destination, Resource, Source, StreamConsumer, StreamProducer, StreamResult, VecBuffer,
     },
-    StoreContextMut,
 };
 
 type ReadTask = ResourceRequest<Result<Vec<u8>, Failure>>;

@@ -93,7 +93,9 @@ macro_rules! runtime_layout_refs {
 #[cold]
 #[inline(never)]
 fn undefined_runtime_layout(name: &'static str) -> ! {
-    eprintln!("Perry internal error: runtime layout {name} is born, but the program's realm does not reach it");
+    eprintln!(
+        "Perry internal error: runtime layout {name} is born, but the program's realm does not reach it"
+    );
     std::process::abort()
 }
 

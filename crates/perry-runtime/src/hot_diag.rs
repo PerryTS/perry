@@ -25,8 +25,8 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 /// How the diag output is delivered.
@@ -121,8 +121,8 @@ const DUMP_INTERVAL_MS: u128 = 1000;
 
 mod receiver_repr;
 pub use receiver_repr::{
-    receiver_repr_note_constructed, receiver_repr_note_decoded_pointer, receiver_repr_note_value,
-    receiver_repr_note_wrapped, receiver_repr_on, ReceiverReprFamily,
+    ReceiverReprFamily, receiver_repr_note_constructed, receiver_repr_note_decoded_pointer,
+    receiver_repr_note_value, receiver_repr_note_wrapped, receiver_repr_on,
 };
 #[cfg(test)]
 pub(crate) use receiver_repr::{
@@ -422,8 +422,15 @@ impl RegexDiag {
         use std::fmt::Write as _;
         let mut out = String::with_capacity(4096);
         let secs = self.started.map_or(0.0, |t| t.elapsed().as_secs_f64());
-        let _ = writeln!(out, "[regex-cache] perex_compiles={} validations={} identity_hits={} content_hits={} hash_bytes={}",
-            self.perex_compiles, self.perex_validations, self.program_identity_hits, self.program_content_hits, self.program_hash_bytes);
+        let _ = writeln!(
+            out,
+            "[regex-cache] perex_compiles={} validations={} identity_hits={} content_hits={} hash_bytes={}",
+            self.perex_compiles,
+            self.perex_validations,
+            self.program_identity_hits,
+            self.program_content_hits,
+            self.program_hash_bytes
+        );
         let _ = writeln!(
             out,
             "[regex-perex] canonical_execs={} searches={} scratch_allocs={} scratch_grows={}",

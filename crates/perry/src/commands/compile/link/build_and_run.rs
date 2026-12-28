@@ -1132,7 +1132,10 @@ pub(crate) fn build_and_run_link(
                     "cargo build --release -p perry-ui-tvos --target aarch64-apple-tvos",
                 )
             } else if is_visionos {
-                ("libperry_ui_visionos.a", "cargo build --release -p perry-ui-visionos --target aarch64-apple-visionos-sim")
+                (
+                    "libperry_ui_visionos.a",
+                    "cargo build --release -p perry-ui-visionos --target aarch64-apple-visionos-sim",
+                )
             } else if is_ios {
                 (
                     "libperry_ui_ios.a",

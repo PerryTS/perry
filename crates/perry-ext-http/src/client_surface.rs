@@ -339,11 +339,7 @@ pub extern "C" fn js_http_response_complete(handle: Handle) -> f64 {
         return v;
     }
     if let Some(v) = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |res| {
-        if res.complete {
-            TAG_TRUE
-        } else {
-            TAG_FALSE
-        }
+        if res.complete { TAG_TRUE } else { TAG_FALSE }
     }) {
         return f64::from_bits(v);
     }
@@ -432,11 +428,7 @@ pub(crate) fn bytes_of_text(bytes: &[u8], encoding: &str, units: usize) -> usize
                     seen += 1;
                 }
             }
-            if seen >= units {
-                at
-            } else {
-                bytes.len() + 1
-            }
+            if seen >= units { at } else { bytes.len() + 1 }
         }
         1 => units.div_ceil(2),
         2 | 3 => units.div_ceil(4).saturating_mul(3),

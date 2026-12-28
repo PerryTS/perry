@@ -3,9 +3,9 @@
 //! only after the option getters ran.
 
 use super::u8_codec::*;
-use crate::error::{ErrorHeader, ERROR_KIND_TYPE_ERROR};
+use crate::error::{ERROR_KIND_TYPE_ERROR, ErrorHeader};
 use crate::gc::RuntimeHandleScope;
-use crate::value::{js_nanbox_pointer, js_nanbox_string, JSValue, TAG_UNDEFINED};
+use crate::value::{JSValue, TAG_UNDEFINED, js_nanbox_pointer, js_nanbox_string};
 
 const UNDEFINED: f64 = f64::from_bits(TAG_UNDEFINED);
 

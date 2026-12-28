@@ -30,7 +30,7 @@
 //! for run-once classes as well.
 
 use std::collections::{HashMap, HashSet};
-use swc_common::{Globals, Mark, SyntaxContext, GLOBALS};
+use swc_common::{GLOBALS, Globals, Mark, SyntaxContext};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitMutWith, VisitWith};
 

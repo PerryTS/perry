@@ -24,7 +24,7 @@ use std::task::{Context, Poll};
 
 use turnloop::{Handle, ProcessSpec, ProcessStdio, Token};
 
-use super::{io_error, try_with_reactor, with_current, with_reactor, Event, Reactor};
+use super::{Event, Reactor, io_error, try_with_reactor, with_current, with_reactor};
 
 /// A child-process builder.
 #[derive(Clone, Debug)]

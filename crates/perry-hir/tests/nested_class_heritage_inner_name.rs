@@ -7,7 +7,7 @@
 //! `EditorCommand.bindToContribution`).
 
 use perry_diagnostics::SourceCache;
-use perry_hir::{lower_module, Class, Expr, Module};
+use perry_hir::{Class, Expr, Module, lower_module};
 use perry_parser::parse_typescript_with_cache;
 
 fn lower(src: &str) -> Module {

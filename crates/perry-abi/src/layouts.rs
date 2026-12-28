@@ -28,11 +28,7 @@ pub const LAYOUT_ROW_LIMIT: u32 = 1 << 26;
 /// refuses a larger image for its target; the runtime asserts the same bound
 /// when an agent starts.
 pub const fn static_layout_rows_limit(ilp32: bool) -> u32 {
-    if ilp32 {
-        1 << 15
-    } else {
-        1 << 20
-    }
+    if ilp32 { 1 << 15 } else { 1 << 20 }
 }
 /// A word's row bits are its physical row minus this, modulo the row limit
 /// (see [`FUNCTION_LAYOUT_WORD`]).
@@ -637,11 +633,7 @@ pub const fn canonical_array_index_bytes(bytes: &[u8]) -> Option<u32> {
         };
         i += 1;
     }
-    if index == u32::MAX {
-        None
-    } else {
-        Some(index)
-    }
+    if index == u32::MAX { None } else { Some(index) }
 }
 
 /// Does key enumeration decode a name that starts with `first` (an index or
@@ -1761,11 +1753,13 @@ mod tests {
             let empty = PerryProgramTableV1::EMPTY;
             assert!(image(&empty, n, 4).valid());
             assert!(!image(&empty, n + 1, 0).valid());
-            assert!(!PerryLayoutImageV1 {
-                program: core::ptr::null(),
-                ..PerryLayoutImageV1::RUNTIME
-            }
-            .valid());
+            assert!(
+                !PerryLayoutImageV1 {
+                    program: core::ptr::null(),
+                    ..PerryLayoutImageV1::RUNTIME
+                }
+                .valid()
+            );
         }
     }
 

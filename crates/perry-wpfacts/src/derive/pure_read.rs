@@ -1,7 +1,7 @@
 //! HASOWN7 PURE-READ: a named read whose evaluation runs no code and
 //! completes normally.
 use super::{builtin_protos_unwritten, object_proto_unwritten};
-use crate::model::{Atom, Model, Tok, TokKind, TOP};
+use crate::model::{Atom, Model, TOP, Tok, TokKind};
 
 /// Is a named read of key `a` over the receiver tokens `toks` (every copy
 /// of the site united), primitives `prim` and `dropped` (a source left a

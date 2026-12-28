@@ -21,7 +21,7 @@ use anyhow::Result;
 use crate::OutputFormat;
 
 use super::resolve::{has_perry_native_library, parse_native_library_manifest};
-use super::{is_android_target, windows_target_arch, CompilationContext};
+use super::{CompilationContext, is_android_target, windows_target_arch};
 
 /// #498 - discover every `perry.nativeLibrary` archive a build of
 /// the project at `project_root` would consume. Scans every
@@ -188,7 +188,7 @@ pub(crate) fn run_lock_verify_for_compile(
     ctx: &CompilationContext,
     target: Option<&str>,
 ) -> Result<()> {
-    use crate::commands::perry_lock::{verify_or_write, ArchiveEntry, LockMode};
+    use crate::commands::perry_lock::{ArchiveEntry, LockMode, verify_or_write};
 
     let mut archives: Vec<ArchiveEntry> = Vec::new();
     for manifest in &ctx.native_libraries {

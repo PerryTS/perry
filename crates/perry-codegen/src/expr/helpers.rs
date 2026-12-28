@@ -6,7 +6,7 @@ use anyhow::Result;
 use perry_hir::types::Type as HirType;
 use perry_hir::{BinaryOp, Expr, UnaryOp};
 
-use super::{lower_expr, FnCtx};
+use super::{FnCtx, lower_expr};
 use crate::block::LlBlock;
 use crate::nanbox::POINTER_MASK_I64;
 use crate::types::{DOUBLE, I64};

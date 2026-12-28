@@ -1,6 +1,6 @@
 //! Compact fixed-layout births. Color/overflow work stays in the shared helper.
 use crate::expr::FnCtx;
-use crate::types::{I64, I8};
+use crate::types::{I8, I64};
 
 /// Bound the replacement for the old header-store + helper-call sequence.
 /// Larger layouts keep their shared fill instead of growing code at each site.

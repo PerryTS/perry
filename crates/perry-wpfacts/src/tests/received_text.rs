@@ -92,7 +92,13 @@ fn the_constructors_name_is_read() {
 
 #[test]
 fn the_text_of_the_constructors_name_is_taken() {
-    assert_eq!(after("class C { static get name(): any { return { toString() { h.v = 1; return \"C\"; } }; } }", "new C()"), RUN);
+    assert_eq!(
+        after(
+            "class C { static get name(): any { return { toString() { h.v = 1; return \"C\"; } }; } }",
+            "new C()"
+        ),
+        RUN
+    );
     assert_eq!(
         after(
             "class C { static get name(): any { return { other() { h.v = 1; return \"C\"; } }; } }",
@@ -129,12 +135,24 @@ fn a_constructor_that_is_a_proxy_runs_its_has_trap() {
         ),
         RUN
     );
-    assert_eq!(after("", "{ constructor: new Proxy({ name: \"N\" }, { deleteProperty() { h.v = 1; return true; } }) }"), NOT_RUN);
+    assert_eq!(
+        after(
+            "",
+            "{ constructor: new Proxy({ name: \"N\" }, { deleteProperty() { h.v = 1; return true; } }) }"
+        ),
+        NOT_RUN
+    );
 }
 
 #[test]
 fn an_unnamed_value_runs_its_custom_inspection() {
-    assert_eq!(after("", "{ constructor: 0, [Symbol.for(\"nodejs.util.inspect.custom\")]() { h.v = 1; return \"\"; } }"), RUN);
+    assert_eq!(
+        after(
+            "",
+            "{ constructor: 0, [Symbol.for(\"nodejs.util.inspect.custom\")]() { h.v = 1; return \"\"; } }"
+        ),
+        RUN
+    );
     assert_eq!(
         after(
             "",
@@ -182,20 +200,50 @@ fn an_unnamed_value_reads_its_string_tag() {
 
 #[test]
 fn an_unnamed_error_reads_its_cause() {
-    assert_eq!(after("class E extends Error { get cause(): any { h.v = 1; return 0; } }\nE.prototype.constructor = undefined as any;", "new E()"), RUN);
-    assert_eq!(after("class E extends Error { get other(): any { h.v = 1; return 0; } }\nE.prototype.constructor = undefined as any;", "new E()"), NOT_RUN);
+    assert_eq!(
+        after(
+            "class E extends Error { get cause(): any { h.v = 1; return 0; } }\nE.prototype.constructor = undefined as any;",
+            "new E()"
+        ),
+        RUN
+    );
+    assert_eq!(
+        after(
+            "class E extends Error { get other(): any { h.v = 1; return 0; } }\nE.prototype.constructor = undefined as any;",
+            "new E()"
+        ),
+        NOT_RUN
+    );
 }
 
 /// Control: of a value that is no typed array the text has no `length`.
 #[test]
 fn an_unnamed_object_does_not_read_its_length() {
-    assert_eq!(after("class A { get length(): any { h.v = 1; return 1; } }\nA.prototype.constructor = undefined as any;", "new A()"), NOT_RUN);
+    assert_eq!(
+        after(
+            "class A { get length(): any { h.v = 1; return 1; } }\nA.prototype.constructor = undefined as any;",
+            "new A()"
+        ),
+        NOT_RUN
+    );
 }
 
 #[test]
 fn an_unnamed_typed_array_reads_its_length() {
-    assert_eq!(after("class A extends Uint8Array { get length(): any { h.v = 1; return 1; } }\nA.prototype.constructor = undefined as any;", "new A(1)"), RUN);
-    assert_eq!(after("class A extends Uint8Array { get other(): any { h.v = 1; return 1; } }\nA.prototype.constructor = undefined as any;", "new A(1)"), NOT_RUN);
+    assert_eq!(
+        after(
+            "class A extends Uint8Array { get length(): any { h.v = 1; return 1; } }\nA.prototype.constructor = undefined as any;",
+            "new A(1)"
+        ),
+        RUN
+    );
+    assert_eq!(
+        after(
+            "class A extends Uint8Array { get other(): any { h.v = 1; return 1; } }\nA.prototype.constructor = undefined as any;",
+            "new A(1)"
+        ),
+        NOT_RUN
+    );
 }
 
 /// The negative control of the kinds: an ordinary class instance runs none.

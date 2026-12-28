@@ -1,8 +1,8 @@
 //! Lazy iterator semantics and ownership through actual moving collection.
 use super::*;
-use crate::regex::{match_all, perex_api as api, perex_dispatch as dispatch, RegExpHeader};
+use crate::regex::{RegExpHeader, match_all, perex_api as api, perex_dispatch as dispatch};
 use crate::value::{
-    js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string, TAG_NULL, TAG_UNDEFINED,
+    TAG_NULL, TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_pointer, js_nanbox_string,
 };
 
 fn text<'s>(scope: &'s RuntimeHandleScope, bytes: &[u8]) -> RuntimeHandle<'s> {

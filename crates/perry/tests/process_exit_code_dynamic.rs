@@ -14,13 +14,41 @@ fn dynamic_process_exit_code_matches_node() {
         .canonicalize()
         .unwrap();
     let cases = [
-        ("global", "globalThis.process.exitCode = 3; globalThis.process.exit();", 3),
-        ("alias", "const p = globalThis.process; p.exitCode = 4; p.exit();", 4),
-        ("import", "import p from 'node:process'; p.exitCode = 5; p.exit();", 5),
-        ("natural", "const p = globalThis.process; p.exitCode = 6;", 6),
-        ("explicit", "const p = globalThis.process; p.exitCode = 7; p.exit(0);", 0),
-        ("deferred", "const p = globalThis.process; p.exitCode = 3; p.stdout.write('', () => p.stderr.write('', () => setImmediate(() => p.exit())));", 3),
-        ("coherent", "const p = globalThis.process; p.exitCode = '3'; console.log(p.exitCode, process.exitCode); process.exitCode = 4; console.log(p.exitCode); p.exitCode = undefined; console.log(p.exitCode, process.exitCode);", 0),
+        (
+            "global",
+            "globalThis.process.exitCode = 3; globalThis.process.exit();",
+            3,
+        ),
+        (
+            "alias",
+            "const p = globalThis.process; p.exitCode = 4; p.exit();",
+            4,
+        ),
+        (
+            "import",
+            "import p from 'node:process'; p.exitCode = 5; p.exit();",
+            5,
+        ),
+        (
+            "natural",
+            "const p = globalThis.process; p.exitCode = 6;",
+            6,
+        ),
+        (
+            "explicit",
+            "const p = globalThis.process; p.exitCode = 7; p.exit(0);",
+            0,
+        ),
+        (
+            "deferred",
+            "const p = globalThis.process; p.exitCode = 3; p.stdout.write('', () => p.stderr.write('', () => setImmediate(() => p.exit())));",
+            3,
+        ),
+        (
+            "coherent",
+            "const p = globalThis.process; p.exitCode = '3'; console.log(p.exitCode, process.exitCode); process.exitCode = 4; console.log(p.exitCode); p.exitCode = undefined; console.log(p.exitCode, process.exitCode);",
+            0,
+        ),
     ];
     for (name, source, expected_status) in cases {
         let entry = dir.path().join(format!("{name}.ts"));

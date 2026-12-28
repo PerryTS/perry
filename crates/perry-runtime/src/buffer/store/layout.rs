@@ -24,9 +24,9 @@ pub(crate) fn buffer_payload_size(capacity: usize) -> usize {
 // so it needs no address-keyed side table, latch, death prune, thread-exit hook or ABA
 // argument.
 use crate::gc::{
-    is_buffer_family_type, is_uint8array_buffer_type, GcHeader, GC_HEADER_SIZE,
-    GC_TYPE_BUFFER_ARRAY_BUFFER, GC_TYPE_BUFFER_CRYPTO_KEY, GC_TYPE_BUFFER_DATA_VIEW,
-    GC_TYPE_BUFFER_SECRET_KEY, GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER,
+    GC_HEADER_SIZE, GC_TYPE_BUFFER_ARRAY_BUFFER, GC_TYPE_BUFFER_CRYPTO_KEY,
+    GC_TYPE_BUFFER_DATA_VIEW, GC_TYPE_BUFFER_SECRET_KEY, GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER,
+    GcHeader, is_buffer_family_type, is_uint8array_buffer_type,
 };
 use std::cell::RefCell;
 #[cfg(test)]

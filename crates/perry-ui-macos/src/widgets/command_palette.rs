@@ -4,7 +4,7 @@
 use crate::srgb;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, Bool, Sel};
-use objc2::{class, define_class, msg_send, sel, AnyThread, ClassType};
+use objc2::{AnyThread, ClassType, class, define_class, msg_send, sel};
 use objc2_app_kit::{NSBackingStoreType, NSPanel, NSView, NSWindowStyleMask};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSObject, NSString};

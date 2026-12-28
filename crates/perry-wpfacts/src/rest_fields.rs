@@ -50,9 +50,9 @@
 
 use crate::bindings::Rep;
 use crate::derive::TemplateFacts;
-use crate::model::{Cons, Key, Model, NodeId, TmplId, Tok, TOP};
-use crate::pts::{FxHashMap, FxHashSet};
 use crate::r#gen::Gen;
+use crate::model::{Cons, Key, Model, NodeId, TOP, TmplId, Tok};
+use crate::pts::{FxHashMap, FxHashSet};
 
 /// `PERRY_REST_FIELDS=0` turns the field lanes off.
 pub(crate) fn enabled() -> bool {

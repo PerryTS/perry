@@ -325,7 +325,7 @@ pub(crate) fn fstat_stats_value(fd: i32, bigint: bool) -> Result<f64, crate::err
             FdEntry::Owned(file) => file,
             FdEntry::Adopted(file) => file,
             FdEntry::Embedded(cursor) => {
-                return Ok(unsafe { embedded_file_stats(cursor.get_ref().len(), bigint) })
+                return Ok(unsafe { embedded_file_stats(cursor.get_ref().len(), bigint) });
             }
         };
         match file.metadata() {

@@ -13,7 +13,7 @@
 //! function forgets it. No facts is always correct, so a kept outcome can
 //! cost speed of the program, never correctness.
 
-use super::compile_env::{compile_env_value, COMPILE_ENV_VARS};
+use super::compile_env::{COMPILE_ENV_VARS, compile_env_value};
 use super::types::CompileArgs;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -71,7 +71,9 @@ pub(super) fn knob_variable() -> Option<&'static str> {
 /// earlier build.
 pub(super) fn message(remembered: bool, budget: &str) -> String {
     let what = if remembered {
-        format!("skipped the whole-program analysis, which passed its budget of {budget} units in an earlier build")
+        format!(
+            "skipped the whole-program analysis, which passed its budget of {budget} units in an earlier build"
+        )
     } else {
         format!("stopped the whole-program analysis at its budget of {budget} units")
     };

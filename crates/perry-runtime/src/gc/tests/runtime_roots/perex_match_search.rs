@@ -1,9 +1,9 @@
 use super::*;
-use crate::regex::perex_match_search::{self as operations, Operation};
 use crate::regex::RegExpHeader;
+use crate::regex::perex_match_search::{self as operations, Operation};
 use crate::regex::{perex_api as api, perex_dispatch as dispatch};
 use crate::string::StringHeader;
-use crate::value::{js_nanbox_pointer, js_nanbox_string, TAG_NULL, TAG_UNDEFINED};
+use crate::value::{TAG_NULL, TAG_UNDEFINED, js_nanbox_pointer, js_nanbox_string};
 
 fn text<'s>(scope: &'s RuntimeHandleScope, s: &[u8]) -> RuntimeHandle<'s> {
     scope.root_nanbox_f64(js_nanbox_string(crate::string::js_string_from_bytes(

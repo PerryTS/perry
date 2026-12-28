@@ -15,7 +15,7 @@
 use perry_hir::{BinaryOp, Expr, UnaryOp};
 
 use crate::expr::FnCtx;
-use crate::types::{LlvmType, DOUBLE, I1, I32, I64};
+use crate::types::{DOUBLE, I1, I32, I64, LlvmType};
 
 /// The operands of `e` whose zero sign the operation observes.
 fn observed(e: &Expr) -> Vec<&Expr> {

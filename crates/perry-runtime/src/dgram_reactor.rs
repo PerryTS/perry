@@ -49,7 +49,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use crate::agent::{current_agent, AgentId, PRIMARY_AGENT};
+use crate::agent::{AgentId, PRIMARY_AGENT, current_agent};
 use crate::turnloop_proc::{Owner, StreamEvent};
 
 /// Poll cadence for the fallback recv loop. Only the thread path uses it.

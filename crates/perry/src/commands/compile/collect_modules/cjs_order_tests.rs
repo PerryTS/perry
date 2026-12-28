@@ -1,9 +1,9 @@
 //! The order `require.cache` declares its keys in: Node's static load order.
 
 use super::collect_modules;
+use crate::OutputFormat;
 use crate::commands::compile::CompilationContext;
 use crate::commands::progress::VerboseProgress;
-use crate::OutputFormat;
 use std::collections::HashSet;
 
 /// The file names of the declared cache keys, in declaration order, after

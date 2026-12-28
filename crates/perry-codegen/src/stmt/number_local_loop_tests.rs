@@ -25,7 +25,7 @@ use perry_hir::{
     BinaryOp, CompareOp, Expr, Function, LogicalOp, Module, Param, Stmt, UnaryOp, UpdateOp,
 };
 
-use crate::{compile_module, CompileOptions};
+use crate::{CompileOptions, compile_module};
 
 const SEED: u32 = 1;
 const N: u32 = 2;

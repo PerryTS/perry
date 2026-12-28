@@ -20,11 +20,11 @@
 //!    (defence in depth: even if someone wires a future variant that
 //!    skips redaction, building a `CompatibilityReport` would still fail).
 
-use perry_diagnostics::compat_report::{
-    redact_snippet, CompatibilityReport, RedactionError, ReportCategory, ReportStage,
-    MAX_SNIPPET_LEN,
-};
 use perry_diagnostics::DiagnosticCode;
+use perry_diagnostics::compat_report::{
+    CompatibilityReport, MAX_SNIPPET_LEN, RedactionError, ReportCategory, ReportStage,
+    redact_snippet,
+};
 
 struct RedactCase {
     name: &'static str,

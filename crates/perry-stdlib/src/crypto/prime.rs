@@ -119,7 +119,7 @@ unsafe fn prime_value(prime: &[u8], bigint: bool) -> f64 {
     if bigint {
         biguint_value(&RsaBigUint::from_bytes_be(prime))
     } else {
-        use perry_runtime::buffer::bytes::{from_slice, Brand};
+        use perry_runtime::buffer::bytes::{Brand, from_slice};
         from_slice(Brand::ArrayBuffer, prime)
     }
 }

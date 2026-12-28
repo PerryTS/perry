@@ -21,14 +21,14 @@
 //! runtime FFI symbol — same pattern as `state(0).get()`.
 
 use std::any::Any;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use crate::array::{
-    js_array_alloc, js_array_get_element_f64, js_array_get_length, js_array_push_f64, ArrayHeader,
+    ArrayHeader, js_array_alloc, js_array_get_element_f64, js_array_get_length, js_array_push_f64,
 };
 use crate::closure::{
-    js_closure_alloc, js_closure_call0, js_closure_set_capture_f64, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_call0, js_closure_set_capture_f64,
 };
 use crate::value::JSValue;
 
@@ -570,11 +570,7 @@ fn hash_deps_array(deps_array: i64) -> u64 {
         }
     }
     // Guard against the rare 0 collision — 0 is our "no deps" sentinel.
-    if h == 0 {
-        1
-    } else {
-        h
-    }
+    if h == 0 { 1 } else { h }
 }
 
 // ---------------------------------------------------------------------------
@@ -963,11 +959,7 @@ fn focus_step(forward: bool) {
                 is_active,
             } = slot
             {
-                if *is_active {
-                    Some(*focus_id)
-                } else {
-                    None
-                }
+                if *is_active { Some(*focus_id) } else { None }
             } else {
                 None
             }

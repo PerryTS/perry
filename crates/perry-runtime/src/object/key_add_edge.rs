@@ -23,7 +23,7 @@
 use super::{ShapeRecord, ShapeSlab};
 use crate::codegen_abi::LayoutWord;
 use crate::object::shapes::ShapeObjectKind;
-use crate::object::{field_rep, shadow, ObjectHeader};
+use crate::object::{ObjectHeader, field_rep, shadow};
 
 /// Edge flag: the shadow-name mask rejects the key for a receiver whose class
 /// may declare no member (`any_member` false).

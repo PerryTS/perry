@@ -7,7 +7,7 @@ pub(crate) mod tcp;
 mod tests;
 pub(crate) mod udp;
 use super::bindings::sockets::types;
-use crate::{sockets::WasiSocketsCtxView, TrappableError};
+use crate::{TrappableError, sockets::WasiSocketsCtxView};
 pub type SocketError = TrappableError<types::ErrorCode>;
 pub type SocketResult<T> = Result<T, SocketError>;
 impl types::Host for WasiSocketsCtxView<'_> {

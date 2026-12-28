@@ -12,16 +12,16 @@ use crate::array::{js_array_alloc, js_array_get_f64, js_array_length, js_array_p
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 use crate::object::layout_desc::StaticAtom;
 use crate::object::runtime_layouts::{
-    parse_args_slot as slot, PARSE_ARGS_ATOM_ALLOW_NEGATIVE, PARSE_ARGS_ATOM_ALLOW_POSITIONALS,
-    PARSE_ARGS_ATOM_ARGS, PARSE_ARGS_ATOM_DEFAULT, PARSE_ARGS_ATOM_MULTIPLE,
-    PARSE_ARGS_ATOM_OPTIONS, PARSE_ARGS_ATOM_SHORT, PARSE_ARGS_ATOM_STRICT, PARSE_ARGS_ATOM_TOKENS,
-    PARSE_ARGS_ATOM_TYPE,
+    PARSE_ARGS_ATOM_ALLOW_NEGATIVE, PARSE_ARGS_ATOM_ALLOW_POSITIONALS, PARSE_ARGS_ATOM_ARGS,
+    PARSE_ARGS_ATOM_DEFAULT, PARSE_ARGS_ATOM_MULTIPLE, PARSE_ARGS_ATOM_OPTIONS,
+    PARSE_ARGS_ATOM_SHORT, PARSE_ARGS_ATOM_STRICT, PARSE_ARGS_ATOM_TOKENS, PARSE_ARGS_ATOM_TYPE,
+    parse_args_slot as slot,
 };
 use crate::object::{
-    js_object_alloc, js_object_get_field_by_name_f64, js_object_keys, js_object_set_field_by_name,
-    ObjectHeader,
+    ObjectHeader, js_object_alloc, js_object_get_field_by_name_f64, js_object_keys,
+    js_object_set_field_by_name,
 };
-use crate::string::{js_string_from_bytes, js_string_materialize_to_heap, StringHeader};
+use crate::string::{StringHeader, js_string_from_bytes, js_string_materialize_to_heap};
 use crate::value::{JSValue, TAG_FALSE, TAG_HOLE, TAG_TRUE, TAG_UNDEFINED};
 
 const TAG_UNDEFINED_F64: f64 = f64::from_bits(TAG_UNDEFINED);

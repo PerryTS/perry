@@ -4,7 +4,7 @@
 //! such a name from a missing export (UNUSEDIMP1).
 
 use perry_diagnostics::SourceCache;
-use perry_hir::{lower_module, TypeAugmentation, TypeExport};
+use perry_hir::{TypeAugmentation, TypeExport, lower_module};
 use perry_parser::parse_typescript_with_cache;
 
 fn type_exports(src: &str) -> Vec<String> {

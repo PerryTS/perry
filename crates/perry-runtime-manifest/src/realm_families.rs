@@ -1,6 +1,6 @@
 //! Constructor-family encodings come from the runtime's existing declaration
 //! macro, including its enum order. The realm source never repeats those words.
-use super::{info, tokens, Token};
+use super::{Token, info, tokens};
 use crate::realm_json::Value;
 use std::collections::BTreeMap;
 

@@ -7,7 +7,7 @@
 //! The `any` receiver below is the control: it must keep the generic chain, so
 //! the body extraction and the call spellings are proven to see it.
 
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, Param, Stmt};
 

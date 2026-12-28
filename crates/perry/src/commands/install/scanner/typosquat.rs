@@ -40,8 +40,8 @@ use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use super::report::{Finding, Severity};
 use super::ScannedPackage;
+use super::report::{Finding, Severity};
 
 const TOP_PACKAGES_TXT: &str = include_str!("data/top_packages.txt");
 

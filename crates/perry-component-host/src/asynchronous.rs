@@ -4,13 +4,13 @@ pub(crate) mod dispatch;
 pub(crate) mod import_values;
 pub(crate) mod origin;
 pub(crate) mod retention;
-use crate::{host_resources, transport, Host, Import, Imports, Live, StoreData};
-use anyhow::{ensure, Context, Result};
+use crate::{Host, Import, Imports, Live, StoreData, host_resources, transport};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{collections::BTreeMap, future::Future, pin::Pin, sync::Arc};
 use wasmtime::{
-    component::{LinkerInstance, Val},
     AsContextMut,
+    component::{LinkerInstance, Val},
 };
 
 pub type ImportFuture = Pin<Box<dyn Future<Output = Result<Option<Value>>> + Send>>;

@@ -88,16 +88,22 @@ mod tests {
             None,
             "internal.invalid,127.0.0.1",
         );
-        assert!(resolve(&e, &url("http://api.internal.invalid/"))
-            .unwrap()
-            .is_none());
+        assert!(
+            resolve(&e, &url("http://api.internal.invalid/"))
+                .unwrap()
+                .is_none()
+        );
         assert!(resolve(&e, &url("http://127.0.0.1:9/")).unwrap().is_none());
-        assert!(resolve(&e, &url("http://other.invalid/"))
-            .unwrap()
-            .is_some());
-        assert!(resolve(&e, &url("https://other.invalid/"))
-            .unwrap()
-            .is_none());
+        assert!(
+            resolve(&e, &url("http://other.invalid/"))
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            resolve(&e, &url("https://other.invalid/"))
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

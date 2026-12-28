@@ -116,11 +116,7 @@ fn static_of(word: u64) -> usize {
 
 #[inline]
 fn closure_word(bits: u64) -> u64 {
-    if bits == 0 {
-        TAG_UNDEFINED
-    } else {
-        bits
-    }
+    if bits == 0 { TAG_UNDEFINED } else { bits }
 }
 
 #[inline]

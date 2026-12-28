@@ -106,11 +106,7 @@ fn parse_int_bytes(bytes: &[u8], radix: f64) -> f64 {
                 return f64::NAN;
             }
 
-            if is_negative {
-                -value
-            } else {
-                value
-            }
+            if is_negative { -value } else { value }
         } else {
             f64::NAN
         }
@@ -453,11 +449,7 @@ mod parse_float_tests {
 /// swallowed by a downstream `is_nan()` shortcut.
 pub extern "C" fn js_to_integer_or_infinity(value: f64) -> f64 {
     let n = js_number_coerce(value);
-    if n.is_nan() {
-        0.0
-    } else {
-        n.trunc()
-    }
+    if n.is_nan() { 0.0 } else { n.trunc() }
 }
 
 crate::cteval!(pure);
@@ -504,11 +496,7 @@ fn number_coerce_non_plain<const BIGINT_CONVERTS: bool>(value: f64) -> f64 {
     } else if jsval.is_null() {
         0.0
     } else if jsval.is_bool() {
-        if jsval.as_bool() {
-            1.0
-        } else {
-            0.0
-        }
+        if jsval.as_bool() { 1.0 } else { 0.0 }
     } else if jsval.is_any_string() {
         // Parse string as number. Accepts both STRING_TAG heap
         // pointers and SHORT_STRING_TAG inline SSO values

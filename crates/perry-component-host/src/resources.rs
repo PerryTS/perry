@@ -1,5 +1,5 @@
 use crate::ResourceRef;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use wasmtime::component::{ResourceAny, ResourceType};

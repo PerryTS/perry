@@ -5,8 +5,8 @@ use serde_json::json;
 use std::{
     collections::VecDeque,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Mutex,
+        atomic::{AtomicUsize, Ordering},
     },
 };
 
@@ -96,11 +96,12 @@ fn clock_host(
 #[test]
 fn native_async_calls_suspend_on_owned_imports_then_reuse_the_store() {
     let (mut host, gates, calls) = clock_host(false, Arc::default());
-    assert!(host
-        .call("", "run", &[json!({"$bigint":"7"})])
-        .unwrap_err()
-        .to_string()
-        .contains("call_async"));
+    assert!(
+        host.call("", "run", &[json!({"$bigint":"7"})])
+            .unwrap_err()
+            .to_string()
+            .contains("call_async")
+    );
     for _ in 0..2 {
         let args = [json!({"$bigint":"7"})];
         let mut call = Box::pin(host.call_async("", "run", &args));
@@ -188,13 +189,15 @@ fn production_host_executes_p3_clock_exports_and_rejects_async_contract_mismatch
     };
     let mut wrong = world.clone();
     wrong.exports[0].functions[0].async_ = false;
-    assert!(format!(
-        "{:#}",
-        Host::new(&bytes, &wrong, &Imports::new(), &options)
-            .err()
-            .unwrap()
-    )
-    .contains("async calling convention mismatch"));
+    assert!(
+        format!(
+            "{:#}",
+            Host::new(&bytes, &wrong, &Imports::new(), &options)
+                .err()
+                .unwrap()
+        )
+        .contains("async calling convention mismatch")
+    );
     let mut host = Host::new(&bytes, &world, &Imports::new(), &options).unwrap();
     let elapsed = block_on(host.call_async("", "run", &[json!({"$bigint":"1000000"})]))
         .unwrap()

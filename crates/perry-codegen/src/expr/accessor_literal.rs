@@ -19,7 +19,7 @@
 use anyhow::Result;
 use perry_hir::{Expr, Stmt};
 
-use super::{lower_expr, nanbox_pointer_inline, FnCtx};
+use super::{FnCtx, lower_expr, nanbox_pointer_inline};
 use crate::layout_desc::create_families::mentions;
 use crate::rooting::{self, Arg, Repr};
 use crate::types::{DOUBLE, I32, I64, PTR};

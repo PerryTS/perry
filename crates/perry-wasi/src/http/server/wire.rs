@@ -1,15 +1,15 @@
 use super::*;
 use crate::http::{
-    body::{BodyFrame, BodyReceiver, IncomingBody, StreamContext, CHUNK_SIZE},
+    FieldMap,
+    body::{BodyFrame, BodyReceiver, CHUNK_SIZE, IncomingBody, StreamContext},
     p2::bindings::http::types::Scheme,
     transport::{
         deadline,
-        reader::{fields, ReadMessage},
+        reader::{ReadMessage, fields},
     },
-    FieldMap,
 };
 use futures_util::{
-    future::{select, Either},
+    future::{Either, select},
     io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
 };
 use turnloop::ExecutorHandle;

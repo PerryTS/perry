@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use perry_hir::{Class, Expr, Function, Module, Stmt};
 
 use super::helpers::{sanitize, scoped_fn_name, scoped_method_name, scoped_static_method_name};

@@ -276,11 +276,7 @@ pub extern "C" fn js_proxy_is_revoked(proxy_boxed: f64) -> i32 {
 /// Query whether the given NaN-boxed value is a Proxy instance. Returns 1/0.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_proxy_is_proxy(value: f64) -> i32 {
-    if lookup(value).is_some() {
-        1
-    } else {
-        0
-    }
+    if lookup(value).is_some() { 1 } else { 0 }
 }
 
 /// `IsArray`'s Proxy branch (ECMA-262 §7.2.2). If `value` is a live Proxy,

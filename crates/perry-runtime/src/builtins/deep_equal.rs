@@ -156,13 +156,13 @@ fn kind(object: &RuntimeHandle<'_>) -> Kind {
                 Kind::Arguments
             } else {
                 Kind::Array
-            }
+            };
         }
         Some(crate::gc::GC_TYPE_MAP) => return Kind::Map,
         Some(crate::gc::GC_TYPE_SET) => return Kind::Set,
         _ => {}
     }
-    use crate::object::map_set_subclass::{subclass_backing_of, CollectionBacking};
+    use crate::object::map_set_subclass::{CollectionBacking, subclass_backing_of};
     if is_true(crate::array::js_array_is_array(value)) {
         return Kind::Array;
     }

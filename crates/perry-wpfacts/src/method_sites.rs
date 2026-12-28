@@ -60,8 +60,8 @@
 //! array_member=1|0(<why>)` (a fact that is switched off prints `-`).
 
 use crate::bindings::ModuleBindings;
-use crate::model::{Model, NodeId, TmplKind, TokKind, TOP};
 use crate::r#gen::Gen;
+use crate::model::{Model, NodeId, TOP, TmplKind, TokKind};
 use perry_hir::folded_call::Site;
 use std::collections::BTreeMap;
 

@@ -224,7 +224,7 @@ use crate::codegen_abi::SET_INDEX_EMPTY as EMPTY;
 trait SetIndexLookup {
     unsafe fn find(&self, set: *const SetHeader, value: f64, hash: u32) -> Option<usize>;
     unsafe fn find_number_bits(&self, set: *const SetHeader, bits: u64, hash: u32)
-        -> Option<usize>;
+    -> Option<usize>;
     unsafe fn find_by(
         &self,
         set: *const SetHeader,
@@ -600,9 +600,11 @@ mod tests {
             let pos = index.find(set, 7.0, 7).unwrap();
             index.remove_bucket(pos);
             assert!(index.find_number_bits(set, 7.0f64.to_bits(), 7).is_none());
-            assert!(index
-                .find_number_bits(set, (-3.5f64).to_bits(), 7)
-                .is_some());
+            assert!(
+                index
+                    .find_number_bits(set, (-3.5f64).to_bits(), 7)
+                    .is_some()
+            );
             // Both insertion/general probes and admitted-number probes must
             // use the same numeric hash in a mixed index.
             for value in [7.0f64, -3.5, f64::INFINITY, f64::NEG_INFINITY] {

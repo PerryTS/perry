@@ -10,7 +10,7 @@ use crate::object::layout_desc::{
     debug_assert_fixed_slots, keeps_fixed_slots, object_keeps_fixed_slots,
     perry_alloc_literal_layout, word_is_on_class_family,
 };
-use crate::object::shapes::shapes_last_key_rollback::{try_delete_named_step, NamedDelete};
+use crate::object::shapes::shapes_last_key_rollback::{NamedDelete, try_delete_named_step};
 
 /// The storage slot and slot word of each layout position of `obj`.
 unsafe fn slots(obj: *const ObjectHeader) -> Vec<(u32, u64)> {

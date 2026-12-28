@@ -29,7 +29,9 @@ fn guards1_plain_program_writes_neither() {
 
 #[test]
 fn guards1_typed_proto_length_getter() {
-    let pf = facts(&format!("{PLAIN} Object.defineProperty(Object.getPrototypeOf(Float32Array.prototype), \"length\", {{ get() {{ return 1; }} }});"));
+    let pf = facts(&format!(
+        "{PLAIN} Object.defineProperty(Object.getPrototypeOf(Float32Array.prototype), \"length\", {{ get() {{ return 1; }} }});"
+    ));
     assert!(pf.typed_metadata_written.is_some());
 }
 
@@ -81,7 +83,9 @@ fn guards1_other_builtin_write_keeps_both_facts() {
 
 #[test]
 fn guards1_other_builtin_define_keeps_both_facts() {
-    let pf = facts(&format!("{PLAIN} Object.defineProperty(Map.prototype, \"extra\", {{ value: 1 }}); delete (Set.prototype as any).add;"));
+    let pf = facts(&format!(
+        "{PLAIN} Object.defineProperty(Map.prototype, \"extra\", {{ value: 1 }}); delete (Set.prototype as any).add;"
+    ));
     assert_eq!(pf.typed_metadata_written, None);
     assert_eq!(pf.array_methods_written, None);
 }
@@ -98,7 +102,9 @@ fn guards1_store_reaching_object_proto_by_chain_withdraws() {
 
 #[test]
 fn guards1_store_on_maybe_object_proto_withdraws() {
-    let pf = facts(&format!("{PLAIN} const r: any = process.argv.length > 5 ? Map.prototype : Object.prototype; r.length = 1;"));
+    let pf = facts(&format!(
+        "{PLAIN} const r: any = process.argv.length > 5 ? Map.prototype : Object.prototype; r.length = 1;"
+    ));
     assert!(pf.typed_metadata_written.is_some());
     assert!(pf.array_methods_written.is_some());
 }
@@ -199,12 +205,14 @@ fn typed_store_noncanonical_digit_name_prevents_an_indexed_owner_proof() {
         r#"const a = new Uint16Array(8);
         (a as any)["1"] = 1; console.log(a[0]);"#,
     );
-    assert!(clean
-        .bindings_for("a.ts")
-        .unwrap()
-        .locals
-        .iter()
-        .any(|(_, b)| b.indexed_owner.is_some()));
+    assert!(
+        clean
+            .bindings_for("a.ts")
+            .unwrap()
+            .locals
+            .iter()
+            .any(|(_, b)| b.indexed_owner.is_some())
+    );
 }
 
 #[test]

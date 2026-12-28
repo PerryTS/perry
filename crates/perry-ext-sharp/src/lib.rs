@@ -14,9 +14,9 @@
 
 use image::{DynamicImage, GenericImageView, ImageFormat};
 use perry_ffi::{
-    alloc_buffer, alloc_string, get_handle, js_array_get, js_array_length, pool, read_buffer_bytes,
-    read_bytes, read_string, register_handle, ArrayHeader, BufferHeader, Handle, JsPromise,
-    JsString, JsValue, Promise, StringHeader, TransientRootScope,
+    ArrayHeader, BufferHeader, Handle, JsPromise, JsString, JsValue, Promise, StringHeader,
+    TransientRootScope, alloc_buffer, alloc_string, get_handle, js_array_get, js_array_length,
+    pool, read_buffer_bytes, read_bytes, read_string, register_handle,
 };
 use std::io::Cursor;
 

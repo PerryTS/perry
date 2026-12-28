@@ -16,7 +16,7 @@
 // declines every spawn, so the claim half is unused there.
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{CString, c_char, c_void};
 use std::io;
 use std::sync::Mutex;
 

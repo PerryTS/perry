@@ -244,7 +244,7 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
 /// Those do not read `@@iterator`: any collection of the kind is walked.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_collection_walk_iterator(value: f64, is_set: i32, view: i32) -> f64 {
-    use crate::object::map_set_subclass::{walked_by_index, CollectionKind};
+    use crate::object::map_set_subclass::{CollectionKind, walked_by_index};
     let kind = if is_set != 0 {
         CollectionKind::Set
     } else {

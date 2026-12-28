@@ -488,11 +488,16 @@ pub extern "C" fn perry_verify_facts_life_arg_dead(token: i64, every: i64, site:
 
 extern "C" fn totals_at_exit() {
     let line = Some(format!(
-            "{{\"marker\":\"PERRY_LIFE_TOTALS\",\"deaths_executed\":{},\"exact_at_death\":{},\"collections_checked\":{},\"unborn\":{},\"non_young\":{},\"dropped_unobserved\":{},\"died_in_call\":{},\"bets_failed\":{},\"violations\":0}}\n",
-            get(&totals::DEATHS), get(&totals::EXACT), get(&totals::CHECKED_MINORS), get(&totals::UNBORN),
-            get(&totals::NON_YOUNG), get(&totals::DROPPED_UNOBSERVED), get(&totals::DIED_IN_CALL),
-            get(&totals::BETS_FAILED)
-        ));
+        "{{\"marker\":\"PERRY_LIFE_TOTALS\",\"deaths_executed\":{},\"exact_at_death\":{},\"collections_checked\":{},\"unborn\":{},\"non_young\":{},\"dropped_unobserved\":{},\"died_in_call\":{},\"bets_failed\":{},\"violations\":0}}\n",
+        get(&totals::DEATHS),
+        get(&totals::EXACT),
+        get(&totals::CHECKED_MINORS),
+        get(&totals::UNBORN),
+        get(&totals::NON_YOUNG),
+        get(&totals::DROPPED_UNOBSERVED),
+        get(&totals::DIED_IN_CALL),
+        get(&totals::BETS_FAILED)
+    ));
     if let Some(line) = line {
         if std::env::var_os("PERRY_VERIFY_FACTS_LIFE_REPORT").is_some() {
             write_stderr(line.as_bytes());

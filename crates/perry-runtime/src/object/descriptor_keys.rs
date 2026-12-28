@@ -1,6 +1,6 @@
 //! Own string keys retained from an ordinary data shape, or from the
 //! family's public name snapshot. One enumeration loop consumes either.
-use super::{shapes, ObjectHeader, ObjectKeys};
+use super::{ObjectHeader, ObjectKeys, shapes};
 use crate::codegen_abi::LayoutWord;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
 
@@ -61,7 +61,7 @@ impl OwnProperty {
     /// materializes ordinary descriptors, and retains exotic public behavior.
     #[optimize(size)]
     pub(crate) unsafe fn value_and_flags(self) -> (u64, u8) {
-        use super::key_attrs::{attr_bits_to_entry, ENTRY_ACCESSOR, ENTRY_NON_ENUMERABLE};
+        use super::key_attrs::{ENTRY_ACCESSOR, ENTRY_NON_ENUMERABLE, attr_bits_to_entry};
         match self {
             Self::Data(value, attrs) => (value.to_bits(), attr_bits_to_entry(attrs.bits)),
             Self::Accessor(get, _, attrs) => (

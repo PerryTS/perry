@@ -18,7 +18,7 @@
 //! links, pre-order rebuild, freeing); the glue that lists a prototype's own
 //! keys and the read-path swap live beside the object code.
 
-use std::alloc::{alloc_zeroed, dealloc, Layout};
+use std::alloc::{Layout, alloc_zeroed, dealloc};
 use std::ptr;
 
 /// What a desc entry says about the holder's own key.

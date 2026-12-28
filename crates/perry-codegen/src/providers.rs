@@ -30,7 +30,7 @@
 //! ([`crate::ext_registry::check_emitted_providers`]), so a miss is a compile
 //! error naming the symbol, never a silent link change.
 
-use crate::ext_registry::{symbol_owners, OwnerKind, ProviderSet};
+use crate::ext_registry::{OwnerKind, ProviderSet, symbol_owners};
 use crate::native_routing::NativeRouting;
 use perry_hir::{Expr, Module};
 

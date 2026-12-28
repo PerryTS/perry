@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::regex::tests::make_string;
-use crate::regex::{js_regexp_new, RegExpHeader};
+use crate::regex::{RegExpHeader, js_regexp_new};
 
 const WORK: usize = usize::MAX;
 

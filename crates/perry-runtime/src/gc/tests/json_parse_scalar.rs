@@ -610,9 +610,11 @@ fn json_scalar_parse_allocates_no_managed_scratch_and_does_not_rebaseline() {
     let collections = gc_collection_count();
     for _ in 0..1000 {
         assert!(unsafe { crate::json::js_json_parse(input) }.as_bool());
-        assert!(unsafe { crate::json::js_json_parse_result(input) }
-            .unwrap()
-            .as_bool());
+        assert!(
+            unsafe { crate::json::js_json_parse_result(input) }
+                .unwrap()
+                .as_bool()
+        );
     }
     assert_eq!(crate::arena::arena_total_bytes(), before);
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), roots);

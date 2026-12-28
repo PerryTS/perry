@@ -1,6 +1,6 @@
 //! Runtime result sources shared by genuine CommonJS loaders, and namespace
 //! property reads that take a property from one of those callable objects.
-use super::{rust_tokens, Token};
+use super::{Token, rust_tokens};
 use std::fmt::Write;
 use std::path::Path;
 

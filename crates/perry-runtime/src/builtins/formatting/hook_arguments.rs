@@ -2,12 +2,12 @@
 //! (lib/internal/util/inspect.js `formatValue`, `getUserOptions`).
 
 use super::settings::{
-    inspect_settings, user_options, Getters, InspectSettings, InspectSettingsGuard,
+    Getters, InspectSettings, InspectSettingsGuard, inspect_settings, user_options,
 };
-use crate::closure::{js_closure_alloc, js_closure_get_capture_ptr, ClosureHeader, JsThis};
+use crate::closure::{ClosureHeader, JsThis, js_closure_alloc, js_closure_get_capture_ptr};
 use crate::gc::RuntimeHandleScope;
 use crate::object::ObjectHeader;
-use crate::value::{js_is_truthy, js_nanbox_get_pointer, js_nanbox_pointer, JSValue};
+use crate::value::{JSValue, js_is_truthy, js_nanbox_get_pointer, js_nanbox_pointer};
 use crate::value::{TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
 
 pub(super) fn boolean(value: bool) -> f64 {

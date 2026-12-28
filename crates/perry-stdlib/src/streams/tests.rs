@@ -1331,19 +1331,23 @@ fn byob_request_survives_a_rejected_response() {
         let (_, _, ctrl) = byte_stream_with_parked_read(1);
         let request = js_readable_stream_controller_byob_request(ctrl);
         let stream = state::byob_request_stream(request);
-        assert!(perry_runtime::exception::catch_js_throw(|| {
-            byob::byob_request_respond(request, 2.0)
-        })
-        .is_err());
+        assert!(
+            perry_runtime::exception::catch_js_throw(|| {
+                byob::byob_request_respond(request, 2.0)
+            })
+            .is_err()
+        );
         assert_eq!(
             js_readable_stream_controller_byob_request(ctrl).to_bits(),
             request.to_bits()
         );
         let empty = f64::from_bits(alloc_uint8array_from_bytes(&[]));
-        assert!(perry_runtime::exception::catch_js_throw(|| {
-            byob::byob_request_respond_with_new_view(stream, empty)
-        })
-        .is_err());
+        assert!(
+            perry_runtime::exception::catch_js_throw(|| {
+                byob::byob_request_respond_with_new_view(stream, empty)
+            })
+            .is_err()
+        );
         assert_eq!(
             js_readable_stream_controller_byob_request(ctrl).to_bits(),
             request.to_bits()

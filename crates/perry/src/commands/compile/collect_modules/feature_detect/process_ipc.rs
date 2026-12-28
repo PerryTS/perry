@@ -43,11 +43,12 @@ fn expression(expr: &Expr, discarded: bool) -> bool {
                 "process" | "process.default" | "process.namespace"
             ) =>
         {
-            return true
+            return true;
         }
         Expr::PropertyGet { property, .. } if property == "process" => return true,
-        Expr::IndexGet { index, .. } | Expr::RegionOut { index, .. } if matches!(index.as_ref(), Expr::String(key) if key == "process") => {
-            return true
+        Expr::IndexGet { index, .. } | Expr::RegionOut { index, .. } if matches!(index.as_ref(), Expr::String(key) if key == "process") =>
+        {
+            return true;
         }
         Expr::NativeMethodCall {
             module,
@@ -82,10 +83,10 @@ fn expression(expr: &Expr, discarded: bool) -> bool {
         Expr::PropertyGet {
             object, property, ..
         } if matches!(object.as_ref(), Expr::GlobalGet(0)) && listener_method(property) => {
-            return true
+            return true;
         }
         Expr::Closure { body, .. } if super::usage::statements(body, &mut expression) => {
-            return true
+            return true;
         }
         _ => {}
     }

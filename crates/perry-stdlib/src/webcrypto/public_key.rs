@@ -185,10 +185,10 @@ pub unsafe extern "C" fn js_webcrypto_get_public_key(
     match mat.kind {
         KeyKind::Private => {}
         KeyKind::Secret => {
-            return reject_with_dom_exception("NotSupportedError", "key must be a private key")
+            return reject_with_dom_exception("NotSupportedError", "key must be a private key");
         }
         KeyKind::Public => {
-            return reject_with_dom_exception("InvalidAccessError", "key must be a private key")
+            return reject_with_dom_exception("InvalidAccessError", "key must be a private key");
         }
     }
     let Some(name) = key_pair_algorithm_name(mat.algo) else {
@@ -219,16 +219,56 @@ mod tests {
     /// Perry private CryptoKey stores, and the SHA-256 of the public key Node
     /// exported for it (SPKI for RSA and AKP keys, raw otherwise).
     const NODE_KEY_PAIRS: &[(KeyAlgo, &str, &str)] = &[
-        (KeyAlgo::RsaPss, "30820154020100300d06092a864886f70d01010105000482013e3082013a02010002410097ddfc64079fc44dcc3ad99ed3b9860131a37732e41a279ebc5c22a033331a83bc68e20541c6e18c0e5312f89a32ea7b7903f0b372ab6085ff959e94792ecdf702030100010240439551557ea315ebfd400f4a843462b33350e8a1e82acf88ef901d04a7e44d1eb576a14a3560198197f8ad38022dea6144354d7e5b444461245aeb18493040f9022100c9bc71e6756dd274d43ba699ad754b643214f927b8f9938c90aed17dddf58c93022100c0b78fb8a35f02dffc29b01c5345e5f385446dc1e0737dc52369cdb3715bbb8d02204735424b23b6212c65e1ac5be0735faa3d5753df2696c9f33afaca2d9094650b022078be4980d07305d51a237060bed7cb7420ea37ae42177a145ad4be79902b7e3d022100bcd0db80663f022eb86d6283a7d0202fb8a3ff7c5227cf388f7bf04a2fd0404b", "ad1bd7a678aac33a829a116cd7496982ce6a048c8e23bf6f1feb428aeb2ccd81"),
-        (KeyAlgo::EcdsaP256, "353623f934298dc26f3ac25c1a5fae267fd70dce9854d8cd35fb773953ec03f4", "976381b3c8548650aab57dc213b5df8ad69ece8fadfd333f037a51f4260095c8"),
-        (KeyAlgo::EcdhP384, "1674a38a328fb86cb364e11a103ed2624b646bbe17c3fb53872700d45ffa72f44dcc52b89687c53e5904acbc22fcbd18", "7dceb5a92ab6403d55c11b38734e1f42ea2cbfbc928a72d63068d716d6d166eb"),
-        (KeyAlgo::EcdsaP521, "01f9dbe6d7aef437066ad21d55459d199eb6b4747019b10f35bf379f06dc88a94bf18b6e4cbf4af3040c70c53b079a48f6fae54141b982545b1c5c7e3d60b217fbbb", "a28aaab881ea445de4fd8915a8c8d5c5378fa33b34eece9ea164b25126237017"),
-        (KeyAlgo::Ed25519, "fcdee96ca5484aae11dab9f6ab80125d99265a5860b3df841a6be7c08ac1de0c", "67d11170229877341463478db71b284298eb1c19b419d7d14e28d6cd079caa57"),
-        (KeyAlgo::Ed448, "baf47459ab992f3cf9badfad65b77e36a1004430f6359052147650a129b418d91db512fb30dc991011d30f1833b95ef031fea5df9eca0ae4e7", "7b4e5e1a519cb4c153cc662df33af94ba2d43925f656d6c5eb98734141e92f4b"),
-        (KeyAlgo::X25519, "883b2e6db4b5682c0f1136900ce7c0e3ff6121f27d53a2f52b7fd8b168b8e34f", "9958bc57db49441c246e1c3065add9055519207d71bed9ed0eb6a446aaf1328c"),
-        (KeyAlgo::X448, "b466068dbc51287b9ec68fee4bad0e48c947bfa77cdc1277f1757a46ab074446114ba58958d7e25661bd7ac29a8d7616e7a60dcc35dcc4a3", "a49046d6551b6378a7daa42f87cc72837acaaba71f4032a4a782e1f94f4caad0"),
-        (KeyAlgo::MlDsa44, "3034020100300b060960864801650304031104228020e21b428ecc3489ff7d92be6c3c0aaff32ef95115b7bb4994e12b86a4835ce66c", "1d5187cd62ea9ebfbace67a66edb8c3fa5310edd4cb2fc74e2146517d06c971b"),
-        (KeyAlgo::MlKem512, "3054020100300b0609608648016503040401044280402608653074e55802fbd7dc0b4ed243d1eb8c73716ebaa7ce40673e551a1a88e9600148f4e0e2c43eed8556352a5c4e89353e355b8336a179bfd7a5b120f54791", "b3b92cd9df15f9f23fe6f2d53f0b7ce215abfd66e7288bce31c6f5f782f4c445"),
+        (
+            KeyAlgo::RsaPss,
+            "30820154020100300d06092a864886f70d01010105000482013e3082013a02010002410097ddfc64079fc44dcc3ad99ed3b9860131a37732e41a279ebc5c22a033331a83bc68e20541c6e18c0e5312f89a32ea7b7903f0b372ab6085ff959e94792ecdf702030100010240439551557ea315ebfd400f4a843462b33350e8a1e82acf88ef901d04a7e44d1eb576a14a3560198197f8ad38022dea6144354d7e5b444461245aeb18493040f9022100c9bc71e6756dd274d43ba699ad754b643214f927b8f9938c90aed17dddf58c93022100c0b78fb8a35f02dffc29b01c5345e5f385446dc1e0737dc52369cdb3715bbb8d02204735424b23b6212c65e1ac5be0735faa3d5753df2696c9f33afaca2d9094650b022078be4980d07305d51a237060bed7cb7420ea37ae42177a145ad4be79902b7e3d022100bcd0db80663f022eb86d6283a7d0202fb8a3ff7c5227cf388f7bf04a2fd0404b",
+            "ad1bd7a678aac33a829a116cd7496982ce6a048c8e23bf6f1feb428aeb2ccd81",
+        ),
+        (
+            KeyAlgo::EcdsaP256,
+            "353623f934298dc26f3ac25c1a5fae267fd70dce9854d8cd35fb773953ec03f4",
+            "976381b3c8548650aab57dc213b5df8ad69ece8fadfd333f037a51f4260095c8",
+        ),
+        (
+            KeyAlgo::EcdhP384,
+            "1674a38a328fb86cb364e11a103ed2624b646bbe17c3fb53872700d45ffa72f44dcc52b89687c53e5904acbc22fcbd18",
+            "7dceb5a92ab6403d55c11b38734e1f42ea2cbfbc928a72d63068d716d6d166eb",
+        ),
+        (
+            KeyAlgo::EcdsaP521,
+            "01f9dbe6d7aef437066ad21d55459d199eb6b4747019b10f35bf379f06dc88a94bf18b6e4cbf4af3040c70c53b079a48f6fae54141b982545b1c5c7e3d60b217fbbb",
+            "a28aaab881ea445de4fd8915a8c8d5c5378fa33b34eece9ea164b25126237017",
+        ),
+        (
+            KeyAlgo::Ed25519,
+            "fcdee96ca5484aae11dab9f6ab80125d99265a5860b3df841a6be7c08ac1de0c",
+            "67d11170229877341463478db71b284298eb1c19b419d7d14e28d6cd079caa57",
+        ),
+        (
+            KeyAlgo::Ed448,
+            "baf47459ab992f3cf9badfad65b77e36a1004430f6359052147650a129b418d91db512fb30dc991011d30f1833b95ef031fea5df9eca0ae4e7",
+            "7b4e5e1a519cb4c153cc662df33af94ba2d43925f656d6c5eb98734141e92f4b",
+        ),
+        (
+            KeyAlgo::X25519,
+            "883b2e6db4b5682c0f1136900ce7c0e3ff6121f27d53a2f52b7fd8b168b8e34f",
+            "9958bc57db49441c246e1c3065add9055519207d71bed9ed0eb6a446aaf1328c",
+        ),
+        (
+            KeyAlgo::X448,
+            "b466068dbc51287b9ec68fee4bad0e48c947bfa77cdc1277f1757a46ab074446114ba58958d7e25661bd7ac29a8d7616e7a60dcc35dcc4a3",
+            "a49046d6551b6378a7daa42f87cc72837acaaba71f4032a4a782e1f94f4caad0",
+        ),
+        (
+            KeyAlgo::MlDsa44,
+            "3034020100300b060960864801650304031104228020e21b428ecc3489ff7d92be6c3c0aaff32ef95115b7bb4994e12b86a4835ce66c",
+            "1d5187cd62ea9ebfbace67a66edb8c3fa5310edd4cb2fc74e2146517d06c971b",
+        ),
+        (
+            KeyAlgo::MlKem512,
+            "3054020100300b0609608648016503040401044280402608653074e55802fbd7dc0b4ed243d1eb8c73716ebaa7ce40673e551a1a88e9600148f4e0e2c43eed8556352a5c4e89353e355b8336a179bfd7a5b120f54791",
+            "b3b92cd9df15f9f23fe6f2d53f0b7ce215abfd66e7288bce31c6f5f782f4c445",
+        ),
     ];
 
     fn hex(text: &str) -> Vec<u8> {

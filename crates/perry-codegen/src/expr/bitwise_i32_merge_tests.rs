@@ -2,7 +2,7 @@
 //! the helper arm then returns an int32 Number or throws. With two operands
 //! of unknown type the helper may return a BigInt and the merge is a double.
 
-use super::bigint_bitwise_tests::{bin, function_ir, param, A, B};
+use super::bigint_bitwise_tests::{A, B, bin, function_ir, param};
 use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Stmt};
 

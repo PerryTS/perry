@@ -5,8 +5,8 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf, Prefix};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 static CWD: RwLock<Option<PathBuf>> = RwLock::new(None);
 

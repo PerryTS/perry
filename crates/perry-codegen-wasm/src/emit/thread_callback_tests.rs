@@ -1,6 +1,6 @@
 //! `perry/thread` callbacks on the web target.
 
-use super::{run_web_source, run_web_source_with_dom, STUB_DOM};
+use super::{STUB_DOM, run_web_source, run_web_source_with_dom};
 
 // A thread callback that declares more parameters than it is passed receives undefined
 // in the rest, as every other table call does (#15140).

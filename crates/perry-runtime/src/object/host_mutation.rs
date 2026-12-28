@@ -1,6 +1,6 @@
 //! Rooted native [[HasProperty]], [[Set]] and [[Delete]] dispatch.
 //! This module requires explicit installation by the renderer binding layer.
-use super::host_objects::{perry_host_object_is_v1, HostObjectResult};
+use super::host_objects::{HostObjectResult, perry_host_object_is_v1};
 use crate::gc::RuntimeHandleScope;
 use crate::value::{TAG_FALSE, TAG_TRUE};
 

@@ -1,8 +1,8 @@
 //! `perry/ui` Table as an HTML table, selecting and sorting as `NSTableView` does.
-use super::dom::{element, Dom};
-use super::{with_text, Host};
+use super::dom::{Dom, element};
+use super::{Host, with_text};
 use crate::web_state::{self, Callback, Control};
-use crate::{closure, gc, string, value, StringHeader};
+use crate::{StringHeader, closure, gc, string, value};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 

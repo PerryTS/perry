@@ -92,6 +92,8 @@ Perry releases frequently — often several patch versions between a PR being op
 
 We loosely follow [Conventional Commits](https://www.conventionalcommits.org/) — not enforced, but you'll see `feat:` / `fix:` / `docs:` / `chore:` / `refactor:` prefixes in the log. Match that style and your PR reads better in the changelog. A good commit message answers "why" more than "what"; the diff already shows what.
 
+`git config blame.ignoreRevsFile .git-blame-ignore-revs`, once per clone, makes `git blame` skip the commits that only reformat code.
+
 ### Claiming an issue
 
 Comment on the issue saying you'd like to take it. We'll assign it to you. If you go quiet for a week or two, we may un-assign to let someone else pick it up — no hard feelings, just keeping the board moving.

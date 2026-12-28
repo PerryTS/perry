@@ -7,8 +7,8 @@
 use super::super::*;
 use super::support::*;
 use crate::gc::{RuntimeHandle, RuntimeHandleScope};
-use crate::object::native_this_alias::{alias_handle_for_object, register_this_to_handle_alias};
 use crate::object::ObjectHeader;
+use crate::object::native_this_alias::{alias_handle_for_object, register_this_to_handle_alias};
 
 // Test-only ids in the native handle band; nothing dispatches them here.
 const HANDLE: i64 = 0xe1726;

@@ -38,7 +38,7 @@ pub(crate) mod methods;
 use crate::codegen_abi::{LayoutWord, ShapeId};
 use crate::string::StringHeader;
 use define_field::family_define_own;
-pub(crate) use define_field::{family_define_field, DefinedFill};
+pub(crate) use define_field::{DefinedFill, family_define_field};
 
 /// Bit 30 of the layout word: THE shadow bit (object model §3.6, §6a). One
 /// bit, one meaning, one stamping rule, shared by step 3 and step 4.
@@ -662,13 +662,13 @@ unsafe fn image_atom_symbol(atom: *const StaticAtom) -> Option<*mut crate::symbo
 }
 
 mod atoms;
+pub use atoms::StaticAtom;
 #[cfg(any(
     all(feature = "wasm-image-selftest", target_family = "wasm"),
     all(test, target_os = "windows")
 ))]
 use atoms::atom_bounds;
 pub(crate) use atoms::image_atoms;
-pub use atoms::StaticAtom;
 pub(crate) use atoms::{atom_bytes, coloured_atoms, seed_static_atoms, shadow_name_descriptor};
 
 #[path = "layout_desc/lazy_image.rs"]
@@ -685,6 +685,8 @@ pub(crate) use registration::runtime_layout_installed;
 pub(crate) fn registration_installs() -> u32 {
     registration::RUNTIME_LAYOUT_INSTALLS.with(|n| n.get())
 }
+#[cfg(test)]
+pub(crate) use registration::STARTUP_WALK_ROWS;
 pub(crate) use registration::birth_band_desc_rows;
 pub(crate) use registration::layout_key_word;
 pub(crate) use registration::register_function_layout;
@@ -697,8 +699,6 @@ pub(crate) use registration::register_static_layouts_in;
 pub(crate) use registration::verify_skipped_walk;
 #[cfg(test)]
 pub(crate) use registration::walk_leaves_row;
-#[cfg(test)]
-pub(crate) use registration::STARTUP_WALK_ROWS;
 
 /// Allocate an object of a registered layout: the header, `slot_count`
 /// slots holding the hole marker, and the layout word. The caller (a static
@@ -2329,6 +2329,7 @@ pub(crate) fn note_family_relink(previous: LayoutWord, id: LayoutWord) {
 
 #[path = "layout_desc/diagnostics.rs"]
 mod diagnostics;
+use diagnostics::FAMILY_DIAG;
 pub(crate) use diagnostics::diag_note_install;
 pub(crate) use diagnostics::family_diag_on;
 pub(crate) use diagnostics::family_diag_pairs_on;
@@ -2337,7 +2338,6 @@ pub(crate) use diagnostics::note_install_cause;
 use diagnostics::note_other_key;
 pub(crate) use diagnostics::note_out_of_order_pair;
 pub(crate) use diagnostics::note_run;
-use diagnostics::FAMILY_DIAG;
 pub(crate) use diagnostics::{family_diag_init, family_diag_report_before_immediate_exit};
 
 #[path = "layout_desc/store.rs"]
@@ -2500,9 +2500,19 @@ pub(crate) unsafe fn snap_image_replay_birth(
         .then(|| AtomicU64::from_ptr(std::ptr::addr_of!((*fam).serial).cast_mut()));
     if fam_serial != 0 {
         match &serial {
-            Some(s) if s.load(Acquire) == 0 => super::proto_validity::snap_image_set_prototype_serial_next(fam_serial),
-            Some(_) => return Err(format!("layout {layout:#x}: its family serial is drawn before the birth")),
-            None => return Err(format!("layout {layout:#x}: the record draws a family serial and the descriptor names no family")),
+            Some(s) if s.load(Acquire) == 0 => {
+                super::proto_validity::snap_image_set_prototype_serial_next(fam_serial)
+            }
+            Some(_) => {
+                return Err(format!(
+                    "layout {layout:#x}: its family serial is drawn before the birth"
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "layout {layout:#x}: the record draws a family serial and the descriptor names no family"
+                ));
+            }
         }
     }
     let word = if lazy {

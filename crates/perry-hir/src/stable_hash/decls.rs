@@ -2,8 +2,8 @@
 //! functions, globals, decorators). Split out of `stable_hash.rs` (no
 //! behavior change).
 
-use super::primitives::{tag, SH};
 use super::StableHasher;
+use super::primitives::{SH, tag};
 use crate::ir::*;
 
 // --- Top-level decls -------------------------------------------------------

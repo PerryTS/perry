@@ -1,7 +1,7 @@
 //! UI integer ABIs also accept JavaScript booleans at runtime. Boolean values
 //! use Perry's NaN-box tags, so they must be converted before an integer cast.
 
-use perry_codegen::{compile_module, CompileOptions};
+use perry_codegen::{CompileOptions, compile_module};
 use perry_hir::{Expr, Module, Stmt};
 
 fn compile_hidden_call(hidden: bool) -> String {

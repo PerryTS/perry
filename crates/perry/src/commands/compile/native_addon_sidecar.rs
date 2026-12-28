@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -6,7 +6,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use super::{host_target_triple, rust_target_triple, CompilationContext, NativeAddonModule};
+use super::{CompilationContext, NativeAddonModule, host_target_triple, rust_target_triple};
 
 pub(super) const NODE_API_POLICY_VERSION: u32 = 1;
 pub(super) const NODE_API_VERSION: u32 = 10;
@@ -622,19 +622,23 @@ mod tests {
             r#"{"perry":{"nativeAddonFiles":{"demo":["../escape"]}}}"#,
         )
         .unwrap();
-        assert!(addon_payload_files(&ctx, &addon)
-            .unwrap_err()
-            .to_string()
-            .contains("inside"));
+        assert!(
+            addon_payload_files(&ctx, &addon)
+                .unwrap_err()
+                .to_string()
+                .contains("inside")
+        );
         fs::write(
             dir.path().join("package.json"),
             r#"{"perry":{"nativeAddonFiles":{"demo":["missing.dat"]}}}"#,
         )
         .unwrap();
-        assert!(addon_payload_files(&ctx, &addon)
-            .unwrap_err()
-            .to_string()
-            .contains("missing"));
+        assert!(
+            addon_payload_files(&ctx, &addon)
+                .unwrap_err()
+                .to_string()
+                .contains("missing")
+        );
     }
 
     #[test]
@@ -689,12 +693,14 @@ mod tests {
             fs::set_permissions(&source, fs::Permissions::from_mode(0o744)).unwrap();
         }
         #[cfg(target_os = "macos")]
-        assert!(std::process::Command::new("xattr")
-            .args(["-w", "com.perry.payload-test", "retained"])
-            .arg(&source)
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            std::process::Command::new("xattr")
+                .args(["-w", "com.perry.payload-test", "retained"])
+                .arg(&source)
+                .status()
+                .unwrap()
+                .success()
+        );
         let (hash, size) = copy_and_hash_file(&source, &destination).unwrap();
         assert_eq!(size, bytes.len() as u64);
         assert_eq!(hash, perry_hex::encode(Sha256::digest(&bytes)));
@@ -862,7 +868,9 @@ mod tests {
         let entry = addon_pkg.join("lib/sharp-linux-x64-0.35.3.node");
         let addon_elf = synthetic_elf64_shared_object(
             &["libvips-cpp.so.8.18.3", "libc.so.6"],
-            Some("$ORIGIN/../../sharp-libvips-linux-x64/lib:$ORIGIN/../../../node_modules/@img/sharp-libvips-linux-x64/lib"),
+            Some(
+                "$ORIGIN/../../sharp-libvips-linux-x64/lib:$ORIGIN/../../../node_modules/@img/sharp-libvips-linux-x64/lib",
+            ),
             None,
         );
         fs::write(&entry, &addon_elf).unwrap();
@@ -991,7 +999,9 @@ mod tests {
         let addon_elf = synthetic_elf64_shared_object(
             &["libdep.so.1", "libescape.so.1"],
             Some("$ORIGIN/../../wrong-rpath/lib"),
-            Some("${ORIGIN}/../../../../node_modules/@scope/dep-linux-x64/lib:${ORIGIN}/../../../../../outside"),
+            Some(
+                "${ORIGIN}/../../../../node_modules/@scope/dep-linux-x64/lib:${ORIGIN}/../../../../../outside",
+            ),
         );
         fs::write(&entry, &addon_elf).unwrap();
         fs::write(

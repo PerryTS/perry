@@ -9,13 +9,13 @@ use super::pool::{List, Rooted};
 use super::*;
 use crate::server::call_catching;
 use crate::{
-    client_payloads, client_turnloop, is_string_value, push_event, request_agent,
-    ClientRequestHandle, PendingHttpEvent,
+    ClientRequestHandle, PendingHttpEvent, client_payloads, client_turnloop, is_string_value,
+    push_event, request_agent,
 };
 use perry_ext_net::native_transport as net;
 use perry_ffi::{
-    call_value, js_function_info, runtime_call, runtime_get, runtime_get_for, runtime_set,
-    throw_program_value, JsThis, TransientRootScope, FN_BUILTIN,
+    FN_BUILTIN, JsThis, TransientRootScope, call_value, js_function_info, runtime_call,
+    runtime_get, runtime_get_for, runtime_set, throw_program_value,
 };
 
 /// Who opens a request's connection, and how far that got.

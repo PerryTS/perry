@@ -14,7 +14,7 @@ use crate::lower_patterns::{
     pre_scan_node_http_client_request_socket_params, pre_scan_node_http_create_server_params,
 };
 
-use super::super::{try_desugar_reactive_animate, try_desugar_reactive_text, LoweringContext};
+use super::super::{LoweringContext, try_desugar_reactive_animate, try_desugar_reactive_text};
 
 /// Run all pre-scan registrations and reactive desugars that must
 /// happen BEFORE this call's args are lowered. Returns `Some(expr)`

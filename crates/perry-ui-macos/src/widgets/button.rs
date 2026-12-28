@@ -45,7 +45,7 @@ pub fn set_bordered(handle: i64, bordered: bool) {
             if !bordered {
                 // Set plain bezel style to avoid visual artifacts
                 let _: () = msg_send![btn, setBezelStyle: 0i64]; // NSBezelStyleRounded = 0, avoids shadow
-                                                                 // Re-apply attributed title (setBordered resets it)
+                // Re-apply attributed title (setBordered resets it)
                 if !attr_title.is_null() {
                     let _: () = msg_send![btn, setAttributedTitle: attr_title];
                 }

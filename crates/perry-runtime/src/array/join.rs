@@ -3,9 +3,9 @@
 use super::join_receivers::{self, Joining};
 use super::*;
 use crate::gc::RuntimeHandle;
-use crate::string::{StringHeader, STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED};
+use crate::string::{STRING_FLAG_HAS_LONE_SURROGATES, STRING_FLAG_WTF8_VALIDATED, StringHeader};
 use crate::value::{
-    short_string_parts, JSValue, POINTER_MASK, STRING_TAG, TAG_HOLE, TAG_UNDEFINED,
+    JSValue, POINTER_MASK, STRING_TAG, TAG_HOLE, TAG_UNDEFINED, short_string_parts,
 };
 use std::ptr;
 
@@ -630,11 +630,7 @@ unsafe fn estimated_element_bytes(bits: u64) -> u32 {
     } else if value.is_short_string() {
         value.short_string_len() as u32
     } else if value.is_bool() {
-        if value.as_bool() {
-            4
-        } else {
-            5
-        }
+        if value.as_bool() { 4 } else { 5 }
     } else if value.is_null() || value.is_undefined() {
         0
     } else {

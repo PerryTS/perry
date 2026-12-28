@@ -3,9 +3,9 @@
 //! the provider names the object and lists its fields; the layout is here.
 
 use super::{
-    closure_ptr, format_jsvalue_for_json, inherited_inspect_custom_closure, inspect_settings,
-    layout_object_parts, run_inspect_custom_hook, styled_property_key, InspectCustomHook,
-    InspectSettings, InspectSettingsGuard,
+    InspectCustomHook, InspectSettings, InspectSettingsGuard, closure_ptr, format_jsvalue_for_json,
+    inherited_inspect_custom_closure, inspect_settings, layout_object_parts,
+    run_inspect_custom_hook, styled_property_key,
 };
 use crate::feature_hooks::Hook;
 

@@ -30,66 +30,102 @@ fn basic_symlinks() {
     check!(h::symlink(&dir, "file", "file_symlink"));
     check!(h::symlink(&dir, "dir", "dir_symlink"));
 
-    assert!(check!(h::metadata(&dir, "file_symlink_file"))
-        .file_type()
-        .is_file());
+    assert!(
+        check!(h::metadata(&dir, "file_symlink_file"))
+            .file_type()
+            .is_file()
+    );
     assert!(check!(h::metadata(&dir, "dir_symlink_dir")).is_dir());
-    assert!(check!(h::metadata(&dir, "file_symlink"))
-        .file_type()
-        .is_file());
+    assert!(
+        check!(h::metadata(&dir, "file_symlink"))
+            .file_type()
+            .is_file()
+    );
     assert!(check!(h::metadata(&dir, "dir_symlink")).is_dir());
 
-    assert!(!check!(h::metadata(&dir, "file_symlink_file"))
-        .file_type()
-        .is_symlink());
-    assert!(!check!(h::metadata(&dir, "dir_symlink_dir"))
-        .file_type()
-        .is_symlink());
-    assert!(!check!(h::metadata(&dir, "file_symlink"))
-        .file_type()
-        .is_symlink());
-    assert!(!check!(h::metadata(&dir, "dir_symlink"))
-        .file_type()
-        .is_symlink());
+    assert!(
+        !check!(h::metadata(&dir, "file_symlink_file"))
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        !check!(h::metadata(&dir, "dir_symlink_dir"))
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        !check!(h::metadata(&dir, "file_symlink"))
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        !check!(h::metadata(&dir, "dir_symlink"))
+            .file_type()
+            .is_symlink()
+    );
 
-    assert!(check!(h::symlink_metadata(&dir, "file_symlink_file"))
-        .file_type()
-        .is_symlink());
-    assert!(check!(h::symlink_metadata(&dir, "dir_symlink_dir"))
-        .file_type()
-        .is_symlink());
-    assert!(check!(h::symlink_metadata(&dir, "file_symlink"))
-        .file_type()
-        .is_symlink());
-    assert!(check!(h::symlink_metadata(&dir, "dir_symlink"))
-        .file_type()
-        .is_symlink());
+    assert!(
+        check!(h::symlink_metadata(&dir, "file_symlink_file"))
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        check!(h::symlink_metadata(&dir, "dir_symlink_dir"))
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        check!(h::symlink_metadata(&dir, "file_symlink"))
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        check!(h::symlink_metadata(&dir, "dir_symlink"))
+            .file_type()
+            .is_symlink()
+    );
 
-    assert!(!check!(h::metadata(&dir, "file_symlink_file"))
-        .file_type()
-        .is_symlink());
-    assert!(!check!(h::metadata(&dir, "dir_symlink_dir"))
-        .file_type()
-        .is_symlink());
-    assert!(!check!(h::metadata(&dir, "file_symlink"))
-        .file_type()
-        .is_symlink());
-    assert!(!check!(h::metadata(&dir, "dir_symlink"))
-        .file_type()
-        .is_symlink());
+    assert!(
+        !check!(h::metadata(&dir, "file_symlink_file"))
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        !check!(h::metadata(&dir, "dir_symlink_dir"))
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        !check!(h::metadata(&dir, "file_symlink"))
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        !check!(h::metadata(&dir, "dir_symlink"))
+            .file_type()
+            .is_symlink()
+    );
 
-    assert!(check!(h::symlink_metadata(&dir, "file_symlink_file"))
-        .file_type()
-        .is_symlink());
-    assert!(check!(h::symlink_metadata(&dir, "dir_symlink_dir"))
-        .file_type()
-        .is_symlink());
-    assert!(check!(h::symlink_metadata(&dir, "file_symlink"))
-        .file_type()
-        .is_symlink());
-    assert!(check!(h::symlink_metadata(&dir, "dir_symlink"))
-        .file_type()
-        .is_symlink());
+    assert!(
+        check!(h::symlink_metadata(&dir, "file_symlink_file"))
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        check!(h::symlink_metadata(&dir, "dir_symlink_dir"))
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        check!(h::symlink_metadata(&dir, "file_symlink"))
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        check!(h::symlink_metadata(&dir, "dir_symlink"))
+            .file_type()
+            .is_symlink()
+    );
 }
 
 #[test]

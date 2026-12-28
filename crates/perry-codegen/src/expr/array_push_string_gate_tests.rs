@@ -6,7 +6,7 @@
 //! takes today's full sequence. No arm marks the string held: a store never
 //! does (the compiled read of an append target does).
 
-use crate::testing::{past_stack_guard, NATIVE_TARGETS};
+use crate::testing::{NATIVE_TARGETS, past_stack_guard};
 use perry_hir::types::Type;
 use perry_hir::{Expr, Function, Module as HirModule, Stmt};
 

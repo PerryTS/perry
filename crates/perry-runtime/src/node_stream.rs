@@ -21,14 +21,14 @@
 //! focused compatibility work.
 
 use crate::closure::{
-    js_closure_alloc, js_closure_get_capture_f64, js_closure_get_capture_ptr,
-    js_closure_set_capture_f64, js_closure_set_capture_ptr, ClosureHeader,
+    ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_get_capture_ptr,
+    js_closure_set_capture_f64, js_closure_set_capture_ptr,
 };
+#[cfg(test)]
+use crate::object::ObjectHeader;
 #[cfg(test)]
 use crate::object::js_object_get_field_by_name_f64;
 use crate::object::js_object_set_field_by_name;
-#[cfg(test)]
-use crate::object::ObjectHeader;
 use crate::utf8_stream_decoder::{Grouping, Utf8StreamDecoder};
 use crate::value::JSValue;
 
@@ -38,12 +38,12 @@ mod readable_from_promises;
 
 #[path = "node_stream_event_emitter.rs"]
 mod event_emitter;
+pub(crate) use event_emitter::{RootedArgs, emit_stream_event_rooted};
 use event_emitter::{
     add_stream_listener_for_event, call_listener_args, call_method, emit_stream_event,
     emit_stream_event_from_array, emit_stream_event_via_method, is_callable_value, ns_once2,
     remove_stream_listener_for_event, stream_listener_count_for_event,
 };
-pub(crate) use event_emitter::{emit_stream_event_rooted, RootedArgs};
 
 /// Dispatch `event` to the listeners registered on `stream` through node:stream's
 /// own emitter registry.
@@ -63,9 +63,9 @@ pub(crate) fn emit_to_stream_listeners(stream: f64, event: &[u8], args: &[f64]) 
 pub use event_emitter::validate_max_listeners;
 // node EventEmitter instance state (EventEmitter.init) and the prototype defaults.
 pub(crate) use event_emitter::{
-    init_event_emitter_capture, init_event_emitter_state, init_event_emitter_state_with_presence,
-    install_event_emitter_prototype_state, new_events_object, new_stream_events_object,
-    set_shape_mode, StreamEvents,
+    StreamEvents, init_event_emitter_capture, init_event_emitter_state,
+    init_event_emitter_state_with_presence, install_event_emitter_prototype_state,
+    new_events_object, new_stream_events_object, set_shape_mode,
 };
 pub use event_emitter::{
     js_node_stream_method_event_names, js_node_stream_method_get_max_listeners,
@@ -2317,8 +2317,8 @@ mod state_record;
 pub(crate) use constructors::instance_birth;
 pub(crate) use file_stream::{adopt_file_stream_overrides, file_stream_id, set_file_stream_id};
 pub(crate) use proto_methods::{
-    build_legacy_stream_prototype, build_passthrough_prototype, build_stream_prototype,
-    is_builtin_stream_method, stream_prototype_value, user_hook_value, StreamProto,
+    StreamProto, build_legacy_stream_prototype, build_passthrough_prototype,
+    build_stream_prototype, is_builtin_stream_method, stream_prototype_value, user_hook_value,
 };
 use state_record::*;
 pub(crate) use state_record::{

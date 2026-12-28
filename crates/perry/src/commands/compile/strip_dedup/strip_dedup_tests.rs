@@ -522,8 +522,9 @@ fn coff_well_known_wrapper_strips_forced_symbols() {
 #[test]
 fn stdlib_evidence_gate_keeps_members_when_stdlib_is_not_linked() {
     use super::{
-        archive_symbols::collect_archive_symbols_flat, find_llvm_tool_or_beside_lld,
-        rebuild_archive, strip_duplicate_objects_from_lib_with_evidence, StdlibEvidence,
+        StdlibEvidence, archive_symbols::collect_archive_symbols_flat,
+        find_llvm_tool_or_beside_lld, rebuild_archive,
+        strip_duplicate_objects_from_lib_with_evidence,
     };
     use std::path::Path;
     use std::process::Command;

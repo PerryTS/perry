@@ -66,8 +66,7 @@ console.log(a.x, o.position.y); // A_X
     )
 }
 
-const LEAK: &str =
-    "{ observe(o: any) { o.position.constructor.prototype.add = function (this: any) { delete this.x; this.q = 1; return this; }; } }";
+const LEAK: &str = "{ observe(o: any) { o.position.constructor.prototype.add = function (this: any) { delete this.x; this.q = 1; return this; }; } }";
 
 #[test]
 fn a_global_nothing_stores_hands_nothing_to_unseen_code() {

@@ -94,13 +94,17 @@ fn image_values_preserve_bits_and_do_not_turn_providers_into_constants() {
     };
     assert_eq!(symbol, "perry_image_literal_0_616c6c6f63");
     assert_eq!((offset, tag), (28, 0));
-    assert!(atoms
-        .value(&RealmValue::Dynamic("process.argv".into()))
-        .unwrap_err()
-        .contains("birth provider"));
-    assert!(atoms
-        .value(&RealmValue::RawWord("not a word".into()))
-        .is_err());
+    assert!(
+        atoms
+            .value(&RealmValue::Dynamic("process.argv".into()))
+            .unwrap_err()
+            .contains("birth provider")
+    );
+    assert!(
+        atoms
+            .value(&RealmValue::RawWord("not a word".into()))
+            .is_err()
+    );
 }
 
 #[test]
@@ -109,9 +113,10 @@ fn symbol_identities_are_unique_and_disjoint_from_dynamic_births() {
     let ids = identities.values().copied().collect::<BTreeSet<_>>();
     assert_eq!(ids.len(), identities.len());
     // Image ranks are below IMAGE_SYMBOL_ORDINALS; every dynamic birth ranks above.
-    assert!(ids
-        .iter()
-        .all(|&id| perry_abi::symbol_birth_rank(id) < perry_abi::IMAGE_SYMBOL_ORDINALS));
+    assert!(
+        ids.iter()
+            .all(|&id| perry_abi::symbol_birth_rank(id) < perry_abi::IMAGE_SYMBOL_ORDINALS)
+    );
     assert!(
         perry_abi::symbol_birth_rank(perry_abi::symbol_identity(1))
             > perry_abi::IMAGE_SYMBOL_ORDINALS
@@ -144,11 +149,12 @@ fn symbol_identities_are_unique_and_disjoint_from_dynamic_births() {
 #[test]
 fn function_prototype_state_key_links_to_its_image_string() {
     let plan = plan("console.log('hi');");
-    assert!(plan.cells.values().any(|cell| cell
-        .header
-        .as_ref()
-        .is_some_and(|h| h.gc_type == GC_TYPE_CLOSURE
-            && super::super::properties::function_has_prototype_state(cell).unwrap())));
+    assert!(plan.cells.values().any(|cell| {
+        cell.header.as_ref().is_some_and(|h| {
+            h.gc_type == GC_TYPE_CLOSURE
+                && super::super::properties::function_has_prototype_state(cell).unwrap()
+        })
+    }));
     assert!(plan.key_atoms.contains("p"));
     for target in [
         "x86_64-unknown-linux-gnu",

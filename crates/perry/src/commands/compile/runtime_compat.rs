@@ -15,7 +15,7 @@
 //! other runtime sources of the same version links; a table that disagrees
 //! with it is refused there.
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
@@ -153,7 +153,7 @@ pub(crate) fn runtime_library_status(path: &Path) -> RuntimeLibraryStatus {
         Ok(ScannedStamp::Unterminated) => {
             return RuntimeLibraryStatus::MalformedStamp(
                 "embedded stamp is unterminated or too long".to_string(),
-            )
+            );
         }
         Ok(ScannedStamp::Bytes(bytes)) => match RuntimeBuildStamp::parse(&bytes) {
             Ok(stamp) => stamp,
@@ -172,7 +172,7 @@ pub(crate) fn runtime_library_diagnostic(path: &Path, status: &RuntimeLibrarySta
     let expected = format!("v{EXPECTED_VERSION}");
     let reason = match status {
         RuntimeLibraryStatus::Compatible(found) => {
-            return format!("{} ({found}, matches this Perry)", path.display())
+            return format!("{} ({found}, matches this Perry)", path.display());
         }
         RuntimeLibraryStatus::MissingStamp => format!(
             "library build: unknown ({} has no build stamp and predates compatibility checks)\n  Perry build: {expected}",

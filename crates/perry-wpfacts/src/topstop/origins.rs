@@ -9,7 +9,7 @@
 //!   (`EdgeLog`): only a report asks for them, and it reads the whole log.
 
 use super::NOPOS;
-use crate::model::{NodeId, NodeVec, NO_NODE};
+use crate::model::{NO_NODE, NodeId, NodeVec};
 use crate::pts::FxHashMap;
 use std::panic::Location;
 

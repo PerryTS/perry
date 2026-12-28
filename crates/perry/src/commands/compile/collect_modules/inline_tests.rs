@@ -3,9 +3,9 @@
 //! still run.
 
 use super::collect_modules;
+use crate::OutputFormat;
 use crate::commands::compile::CompilationContext;
 use crate::commands::progress::VerboseProgress;
-use crate::OutputFormat;
 use std::collections::HashSet;
 
 /// The entry module of `source` after collection.
