@@ -132,9 +132,6 @@ pub(super) fn emit_module_artifacts(
             _ => None,
         })
         .collect();
-    // `PERRY_CALL_DEVIRT=0`/`off`/`false` empties the map, restoring the
-    // entry-resolved indirect path for every binding (A/B bisection).
-    let call_devirt_enabled = perry_hir::fact_flags::switch_on("PERRY_CALL_DEVIRT");
     let immutable_closure_bindings: std::collections::HashMap<u32, (u32, usize, bool)> =
         crate::collectors::spec_abi_sites::single_binding_closure_locals(hir)
             .into_iter()
@@ -145,7 +142,6 @@ pub(super) fn emit_module_artifacts(
             // capturing bodies (measured: 2.5 vs 5.1 ns). Seeding such an id
             // would also make the resolution emitter skip it, robbing the
             // call of the faster path.
-            .filter(|_| call_devirt_enabled)
             .filter(|(_, func_id)| !trusted_box_closures.contains_key(func_id))
             .filter_map(|(id, func_id)| {
                 closure_param_counts
@@ -156,16 +152,14 @@ pub(super) fn emit_module_artifacts(
     // `var f = function () {}` bindings: the same known entry, but the binding
     // can still hold `undefined` when called early, so the identity check stays.
     let mut immutable_closure_bindings = immutable_closure_bindings;
-    if call_devirt_enabled {
-        for (id, func_id) in crate::collectors::spec_abi_sites::hoisted_var_closure_locals(hir) {
-            if trusted_box_closures.contains_key(&func_id) {
-                continue;
-            }
-            if let Some(count) = closure_param_counts.get(&func_id) {
-                immutable_closure_bindings
-                    .entry(id)
-                    .or_insert((func_id, *count, false));
-            }
+    for (id, func_id) in crate::collectors::spec_abi_sites::hoisted_var_closure_locals(hir) {
+        if trusted_box_closures.contains_key(&func_id) {
+            continue;
+        }
+        if let Some(count) = closure_param_counts.get(&func_id) {
+            immutable_closure_bindings
+                .entry(id)
+                .or_insert((func_id, *count, false));
         }
     }
     progress.checkpoint("reassigned-local analysis");

@@ -61,12 +61,6 @@ mod literal;
 /// the `#` into `_`, so the symbol is `..._{parent}_region_{n}`.
 pub(crate) const REGION_MARK: &str = "#region_";
 
-/// `PERRY_SPLIT=0` turns splitting off (keyed into the object cache through
-/// the HIR it changes, and listed in compile_env).
-fn enabled() -> bool {
-    perry_hir::fact_flags::switch_on("PERRY_SPLIT")
-}
-
 fn env_usize(name: &str, default: usize) -> usize {
     std::env::var(name)
         .ok()
@@ -141,13 +135,8 @@ pub(crate) struct Limits {
     pub guard_min: usize,
     pub chunk_min: usize,
     pub closures: bool,
-    /// Sink hoisted function declarations to their first use.
-    pub sink: bool,
     /// Nodes a run region must hold per value crossing its boundary.
     pub interface_nodes: usize,
-    /// Give region parameters the parent's proofs (`PERRY_SPLIT_TYPED=0`:
-    /// every parameter untyped, an A/B control).
-    pub typed: bool,
     /// Stop after this many regions (`PERRY_SPLIT_MAX_REGIONS`, a bisection
     /// aid; unlimited by default).
     pub max_regions: usize,
@@ -162,9 +151,7 @@ impl Limits {
             chunk_min: chunk_min_nodes(),
             closures: closure_regions_enabled(),
             interface_nodes: INTERFACE_NODES,
-            sink: perry_hir::fact_flags::switch_on("PERRY_SPLIT_SINK"),
             max_regions: env_usize("PERRY_SPLIT_MAX_REGIONS", usize::MAX),
-            typed: perry_hir::fact_flags::switch_on("PERRY_SPLIT_TYPED"),
         }
     }
 }
@@ -791,7 +778,6 @@ fn try_extract(
                 .flatten()
             })
             .filter(is_proof_type)
-            .filter(|_| ctx.facts.limits.typed)
             .unwrap_or(Type::Any);
         let name = ctx
             .names
@@ -1629,10 +1615,8 @@ fn split_body(
     // The sinking only serves a region that can then own a declaration: a
     // body that ends up with no region keeps its original order (moving a
     // closure's creation is not free on its own).
-    let unsunk = facts.limits.sink.then(|| body.clone());
-    if facts.limits.sink {
-        sink_hoisted_functions(body, facts);
-    }
+    let unsunk = body.clone();
+    sink_hoisted_functions(body, facts);
     let declared = declared_ids(body, false);
     let mut captured = closure_captured_ids(body);
     // Constructor capture params are also read by member/field closures,
@@ -1710,9 +1694,7 @@ fn split_body(
         .collect();
     split_list(body, &mut ctx, sh, &dominating, &HashMap::new());
     if sh.out.len() + sh.closure_names.len() == before {
-        if let Some(original) = unsunk {
-            *body = original;
-        }
+        *body = unsunk;
     }
     if dump {
         eprintln!("perry-split dump AFTER {parent}: {body:#?}");
@@ -1891,9 +1873,6 @@ pub fn split_large_bodies_in_program(
     hir: &mut HirModule,
     namespace_members: &dyn Fn(&str) -> usize,
 ) -> usize {
-    if !enabled() {
-        return 0;
-    }
     split_large_bodies_with_cost(hir, Limits::from_env(), namespace_members)
 }
 

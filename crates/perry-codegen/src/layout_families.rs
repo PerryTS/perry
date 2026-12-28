@@ -371,16 +371,6 @@ fn explain() -> bool {
     std::env::var("PERRY_LAYOUT_REPORT").as_deref() == Ok("2")
 }
 
-/// Is the family analysis switched off (`PERRY_LAYOUT_FAMILIES=0`)?
-fn families_disabled() -> bool {
-    std::env::var("PERRY_LAYOUT_FAMILIES").as_deref() == Ok("0")
-}
-
-/// Is the colouring switched off (`PERRY_LAYOUT_READS=0`)?
-fn colouring_disabled() -> bool {
-    std::env::var("PERRY_LAYOUT_READS").as_deref() == Ok("0")
-}
-
 /// Mask bits a layout record carries (two words); the top bit is reserved.
 pub const MAX_COLOURED_KEYS: usize = 127;
 
@@ -1897,7 +1887,7 @@ pub fn compute_image_with_facts<'a>(
     let fresh: BTreeSet<u32> = fresh.copied().collect();
     let mut refused = BTreeMap::new();
     let mut fams: Vec<RawFamily> = Vec::new();
-    if families && !families_disabled() {
+    if families {
         fams = families_of_program(&program, reexports, census, &fresh, &mut refused);
     }
     // Literal admission must not change the nominal-family use census.
