@@ -788,6 +788,9 @@ pub(super) fn compile_module_entry(
             if !crate::expr::proto_key_guard::allowed() {
                 blk.call_void("js_proto_key_guard_arm", &[]);
             }
+            if crate::function::program_growing_strings_off() {
+                blk.call_void("js_growing_strings_off", &[]);
+            }
             if direct_members_len > 0 {
                 blk.call_void(
                     "js_builtin_write_guard_arm",
@@ -1165,7 +1168,7 @@ pub(super) fn compile_module_entry(
             for_in: Default::default(),
             numeric_order_functions: cross_module.numeric_order_functions,
             numeric_order_closures: cross_module.numeric_order_closures,
-            numeric_order_ready: Default::default(),
+            initialized_lets: Default::default(),
             program_has_worker: cross_module.program_has_worker,
             program_has_tla: cross_module.program_has_tla,
             program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,

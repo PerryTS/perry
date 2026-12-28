@@ -996,6 +996,7 @@ fn written_entries(
     }
     out.sort_unstable();
     out.dedup();
+    m.charge_step(out.len() as u64);
     out
 }
 
@@ -1459,7 +1460,7 @@ fn note_write(
     // unwritten change only when the entry is new.
     feed_answered(m, (t, k), value);
     if fresh || first_value || first_absent || first_enumerable {
-        replay_pending(m, Some((t, k)));
+        replay_pending(m, Some((t, k)), true);
     }
 }
 
@@ -1793,10 +1794,14 @@ pub(super) fn replay_native_missing(m: &mut Model) {
 /// [`replay_native_missing`] after write entry `by` changed (`None`: every
 /// lookup): only the lookups whose answer it may change ([`reached`]).
 fn replay_native_by(m: &mut Model, by: Option<(Tok, Option<Atom>)>) {
-    if m.native_missing.is_empty() && m.native_parked.is_empty() && m.native_answered.is_empty() {
+    if m.native_missing.is_empty()
+        && m.native_parked.is_empty()
+        && m.native_parked_accessors.is_empty()
+        && m.native_answered.is_empty()
+    {
         return;
     }
-    replay_pending(m, by);
+    replay_pending(m, by, false);
     let by = by.filter(|_| !realm_window(m));
     // Lookups answered by what the writes stored: refilled, or run as
     // opaque members once an opaque write reaches their key.
@@ -1847,22 +1852,38 @@ fn replay_native_by(m: &mut Model, by: Option<(Tok, Option<Atom>)>) {
 /// by an event that replays every lookup (`note_realm_held`,
 /// `note_global_in_top`, `note_handed_to_unknown`,
 /// `Model::native_replay_all`).
-fn replay_pending(m: &mut Model, by: Option<(Tok, Option<Atom>)>) {
+///
+/// `plain`: only a plain store or a delete changed the entry. It installs
+/// no accessor (ECMA-262 10.1.9.2, 10.1.10), so the parked accessor queries
+/// stay parked.
+fn replay_pending(m: &mut Model, by: Option<(Tok, Option<Atom>)>, plain: bool) {
     let all = std::mem::take(&mut m.native_replay_all) || realm_window(m);
     let by = by.filter(|_| !all);
-    if m.native_missing.is_empty() && m.native_parked.is_empty() {
+    if m.native_missing.is_empty()
+        && m.native_parked.is_empty()
+        && m.native_parked_accessors.is_empty()
+    {
         return;
     }
     m.native_replay_seq += 1;
     let seq = m.native_replay_seq;
     let mut pending = std::mem::take(&mut m.native_missing);
-    let groups: Vec<((Atom, Tok), Vec<NativeMiss>)> = match by {
+    let mut groups: Vec<((Atom, Tok), Vec<NativeMiss>)> = match by {
         None => std::mem::take(&mut m.native_parked).into_iter().collect(),
         Some(e) => reached(m, &m.native_parked, e)
             .into_iter()
             .filter_map(|g| m.native_parked.remove(&g).map(|v| (g, v)))
             .collect(),
     };
+    match by {
+        None => groups.extend(std::mem::take(&mut m.native_parked_accessors)),
+        Some(_) if plain => {}
+        Some(e) => {
+            for g in reached(m, &m.native_parked_accessors, e) {
+                groups.extend(m.native_parked_accessors.remove(&g).map(|v| (g, v)));
+            }
+        }
+    }
     for ((a, np), v) in groups {
         pending.extend(v.into_iter().map(|miss| (np, a, miss)));
     }
@@ -1909,7 +1930,12 @@ fn replay_pending(m: &mut Model, by: Option<(Tok, Option<Atom>)>) {
     });
     if m.native_replay_seq == seq {
         for (np, a, miss) in keep {
-            m.native_parked.entry((a, np)).or_default().push(miss);
+            let parked = if miss.reads_accessors_only() {
+                &mut m.native_parked_accessors
+            } else {
+                &mut m.native_parked
+            };
+            parked.entry((a, np)).or_default().push(miss);
         }
     } else {
         // Another replay ran meanwhile (a write it made, an event) or the

@@ -201,6 +201,21 @@ pub fn view_range(
     Some(crate::value::js_nanbox_pointer(out as i64))
 }
 
+/// node's `_uint8ArrayToBuffer`: a Buffer over the memory that `view` shows
+/// now, which is empty when its buffer is detached or ends before it.
+pub(crate) fn view_as_buffer(view: f64) -> Option<f64> {
+    let addr = view_cell(view)?;
+    let (offset, length) = if super::view::is_out_of_bounds_view(addr) {
+        (0, 0)
+    } else {
+        view_extent(view).map_or((0, 0), |(offset, length, _)| (offset, length))
+    };
+    let owner = unsafe { super::store::owner(addr) };
+    let brand = crate::gc::GC_TYPE_BUFFER;
+    let out = super::store::new_view(brand, owner, offset as u32, length as u32, false);
+    Some(crate::value::js_nanbox_pointer(out as i64))
+}
+
 /// `view`'s byteOffset, byteLength and its buffer's byteLength; `None` when
 /// it is not a view or its buffer is detached.
 pub fn view_extent(view: f64) -> Option<(usize, usize, usize)> {

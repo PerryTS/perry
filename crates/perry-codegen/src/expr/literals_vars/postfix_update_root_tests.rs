@@ -76,6 +76,7 @@ fn probe(body: Vec<Stmt>) -> Function {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,

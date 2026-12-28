@@ -1,0 +1,1 @@
+- Faster `perry dev` rebuilds: a session keeps the read lists of cached objects between builds.

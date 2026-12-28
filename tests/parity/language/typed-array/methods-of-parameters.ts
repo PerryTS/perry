@@ -43,12 +43,7 @@ function views(make: (values: number[]) => any) {
     show("findLast", () => view.findLast((x: any) => x < 3));
     show("findLastIndex", () => view.findLastIndex((x: any) => x < 3));
     show("indexOf", () => view.indexOf(view[1]));
-    // The name of the receiver in the message differs from Node, so only the error's name.
-    try {
-      view.noSuchMethod();
-    } catch (e) {
-      console.log("missing", (e as Error).name);
-    }
+    show("missing", () => view.noSuchMethod());
   }
 }
 for (const View of [

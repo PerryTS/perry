@@ -461,7 +461,10 @@ pub(super) fn try_module_static_methods(
                                 let arg_is_url = original_arg
                                     .map(|e| static_receiver_class(ctx, e) == Some("URL"))
                                     .unwrap_or(false)
-                                    || matches!(args.first(), Some(Expr::UrlNew { .. }));
+                                    || matches!(
+                                        args.first().map(crate::tdz_check::without_checks),
+                                        Some(Expr::UrlNew { .. })
+                                    );
                                 let mut it = args.into_iter();
                                 let mut value = it.next().unwrap();
                                 let replacer = it.next().unwrap_or(Expr::Null);

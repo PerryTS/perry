@@ -214,7 +214,7 @@ pub(crate) use helpers::{
     array_store_needs_layout_note, array_store_needs_write_barrier, buffer_alias_metadata_suffix,
     emit_all_pointer_array_declaration, emit_string_addref_if_heap_string,
     expr_has_numeric_pointer_free_array_layout, expr_produces_fresh_heap_allocation,
-    expr_produces_non_pointer_bits_by_construction, is_global_this_builtin_name,
+    expr_produces_non_pointer_bits_by_construction, is_global_this_builtin_name, lend_str_handle,
     lower_expr_with_expected_type, lower_js_args_array, unbox_ffi_str_arg, unbox_pointer_or_null,
     unbox_str_handle, unbox_to_i64,
 };
@@ -288,6 +288,8 @@ pub(crate) use write_barrier::{
 // and the `lower_expr` dispatch table moved into siblings to keep this file
 // under 2000 lines. Inherent methods (`record_value`) need no re-export.
 #[cfg(test)]
+mod absent_element_tests;
+#[cfg(test)]
 mod array_callback_shape_tests;
 #[cfg(test)]
 mod array_push_guard_tests;
@@ -299,6 +301,8 @@ mod array_push_own_tests;
 mod array_push_receiver_tests;
 #[cfg(test)]
 mod array_unshift_receiver_tests;
+#[cfg(test)]
+mod async_result_tests;
 #[cfg(test)]
 mod barrier1_tests;
 #[cfg(test)]
@@ -338,6 +342,8 @@ mod instanceof_imported_rhs_tests;
 mod method_value_shape_tests;
 #[cfg(test)]
 mod oob_nan_tests;
+#[cfg(test)]
+mod private_callee_order_tests;
 #[cfg(test)]
 mod private_field_site_tests;
 #[cfg(test)]
@@ -468,8 +474,8 @@ pub(crate) struct FnCtx<'a> {
     pub for_in: crate::expr::logical_collections::for_in_live::ForInSlots,
     pub numeric_order_functions: &'a [perry_hir::Function],
     pub numeric_order_closures: &'a [(u32, Expr)],
-    /// Lexical initialization dominance for closed callee reads.
-    pub numeric_order_ready: crate::stmt::binding_cell::ReadyCellRoots,
+    /// Which declarations ran before the code being lowered.
+    pub initialized_lets: crate::stmt::binding_cell::InitializedLets,
     /// wpfacts slice 2: this module's elision facts (`expr/wpfacts_access.rs`).
     pub wpfacts: std::sync::Arc<crate::codegen::ElisionFacts>,
     /// Object model step 5 (case 2c): the program's key colouring

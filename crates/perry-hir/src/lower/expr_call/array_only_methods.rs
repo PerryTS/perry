@@ -1096,7 +1096,7 @@ pub(super) fn try_array_only_methods(
                             }));
                         }
                         if matches!(
-                            &array_expr,
+                            crate::tdz_check::without_checks(&array_expr),
                             Expr::ArrayMap { .. } | Expr::ArrayFilter { .. } | Expr::ArraySort { .. } |
                                     Expr::ArraySlice { .. } | Expr::Array(_, _) | Expr::ArraySpread(_) |
                                     Expr::ArrayFrom(_, _) | Expr::ArrayFromArrayLikeHoley(_) |
@@ -1140,7 +1140,7 @@ pub(super) fn try_array_only_methods(
                     "join" if args.len() <= 1 && !recv_is_class => {
                         let array_expr = lower_expr(ctx, &member.obj)?;
                         let is_array_producing = matches!(
-                            &array_expr,
+                            crate::tdz_check::without_checks(&array_expr),
                             Expr::Array(_, _)
                                 | Expr::ArrayMap { .. }
                                 | Expr::ArrayFilter { .. }
@@ -1204,7 +1204,7 @@ pub(super) fn try_array_only_methods(
                             // value type and routes string- vs. array-`indexOf`
                             // correctly — exactly as the `slice` arm above does.
                             if matches!(
-                                &array_expr,
+                                crate::tdz_check::without_checks(&array_expr),
                                 Expr::ArrayMap { .. }
                                     | Expr::ArrayFilter { .. }
                                     | Expr::ArraySort { .. }
@@ -1240,7 +1240,7 @@ pub(super) fn try_array_only_methods(
                             // accesses fall through to the runtime-type-checked
                             // generic dispatch.
                             if matches!(
-                                &array_expr,
+                                crate::tdz_check::without_checks(&array_expr),
                                 Expr::ArrayMap { .. }
                                     | Expr::ArrayFilter { .. }
                                     | Expr::ArraySort { .. }

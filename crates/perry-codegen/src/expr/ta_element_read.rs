@@ -861,6 +861,7 @@ mod tests {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             };
             let mut module = Module::new("typed_loop_read.ts");

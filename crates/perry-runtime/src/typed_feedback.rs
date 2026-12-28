@@ -443,7 +443,7 @@ fn value_tag(bits: u64) -> u16 {
 
 fn value_pointer(bits: u64) -> usize {
     if crate::value::is_heap_ref_bits(bits) {
-        (bits & POINTER_MASK) as usize
+        crate::value::heap_ref_addr(bits)
     } else {
         0
     }
@@ -737,10 +737,10 @@ fn normalize_raw_object_addr(bits: u64) -> usize {
         if !crate::value::is_heap_ref_bits(bits) {
             return 0;
         }
-        bits & POINTER_MASK
+        crate::value::heap_ref_addr(bits)
     } else {
-        bits
-    } as usize;
+        bits as usize
+    };
     // Native module registry handles are carried as small raw values in several
     // dispatch paths. They are not GC objects, and probing `addr - header_size`
     // for them can fault before the generic native-handle dispatcher runs.
@@ -1529,7 +1529,9 @@ pub extern "C" fn js_string_array_range_loop_guard(
             crate::array::array_elements_ptr(raw_addr as *const ArrayHeader) as *const f64;
         for index in min_idx..max_idx_exclusive {
             let value = *elements.add(index as usize);
-            if !crate::value::JSValue::from_bits(value.to_bits()).is_any_string() {
+            let value = value.to_bits();
+            // The loop reads lengths inline, which a growing string has not.
+            if !crate::value::is_string_bits(value) || crate::value::is_growing_string_bits(value) {
                 return 0;
             }
         }
@@ -2303,11 +2305,7 @@ pub extern "C" fn js_typed_feedback_array_index_get_fallback_boxed(
             return f64::from_bits(TAG_UNDEFINED);
         };
         let buf = raw_addr as *const crate::buffer::BufferHeader;
-        let len = unsafe { crate::buffer::store::raw_length(buf as usize) };
-        if (index as u32) >= len {
-            return f64::from_bits(TAG_UNDEFINED);
-        }
-        return crate::buffer::js_buffer_get(buf, index) as f64;
+        return crate::buffer::js_buffer_index_get_value(buf, index);
     }
 
     // A Map/Set is no element vector: the ordinary keyed [[Get]].

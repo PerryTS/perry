@@ -51,6 +51,7 @@ fn recursive_module(lhs: Expr, rhs: Expr) -> Module {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Number,
@@ -155,6 +156,7 @@ fn bigint_capable_guarded_recursive_module() -> Module {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
             Param {
@@ -165,6 +167,7 @@ fn bigint_capable_guarded_recursive_module() -> Module {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
         ],

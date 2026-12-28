@@ -113,6 +113,7 @@ fn emit_check(ctx: &mut FnCtx<'_>, value: &str) {
     let handle = ctx.block().and(I64, &bits, POINTER_MASK_I64);
     let handle_ok = ctx.block().icmp_uge(I64, &handle, "4096");
     let heap = ctx.block().and(I1, &is_heap, &handle_ok);
+    let entry_idx = ctx.current_block;
     let len_idx = ctx.new_block("protokey.len");
     let call_idx = ctx.new_block("protokey.call");
     let done_idx = ctx.new_block("protokey.done");
@@ -121,7 +122,18 @@ fn emit_check(ctx: &mut FnCtx<'_>, value: &str) {
         ctx.block_label(call_idx),
         ctx.block_label(done_idx),
     );
-    ctx.block().cond_br(&heap, &len_l, &done_l);
+    let not_heap_l = if super::nanbox_inline::may_equal_growing_string("__proto__".len()) {
+        let growing_idx = ctx.new_block("protokey.growing");
+        let growing_l = ctx.block_label(growing_idx);
+        ctx.current_block = growing_idx;
+        let growing = super::nanbox_inline::emit_is_growing_string(ctx.block(), &bits);
+        ctx.block().cond_br(&growing, &call_l, &done_l);
+        growing_l
+    } else {
+        done_l.clone()
+    };
+    ctx.current_block = entry_idx;
+    ctx.block().cond_br(&heap, &len_l, &not_heap_l);
     ctx.current_block = len_idx;
     let hdr = ctx.block().inttoptr(I64, &handle);
     // `StringHeader::utf16_len` is at offset 0 (runtime ABI pin).

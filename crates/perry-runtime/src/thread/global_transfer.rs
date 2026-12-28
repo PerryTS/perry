@@ -99,6 +99,17 @@ unsafe fn leaf_record_from_owned(bits: u64) -> Option<LeafRecord> {
                 bytes,
             })
         }
+        // The record is the bytes: another agent never sees the cell, and the
+        // owner's buffer stays open.
+        _ if crate::value::is_growing_string_bits(bits) => {
+            let (data, len, _) = crate::string::growing::view(bits)?;
+            let (utf16_len, flags) = crate::string::growing::facts(bits);
+            Some(LeafRecord::String {
+                utf16_len,
+                flags: flags & crate::string::STRING_FLAG_HAS_LONE_SURROGATES,
+                bytes: std::slice::from_raw_parts(data, len as usize).into(),
+            })
+        }
         BIGINT_TAG => {
             let ptr = bigint::clean_bigint_ptr(payload as *const BigIntHeader);
             let limbs = if ptr.is_null() {

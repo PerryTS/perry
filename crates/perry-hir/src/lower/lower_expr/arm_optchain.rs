@@ -335,6 +335,12 @@ pub(crate) fn lower_opt_chain_expr(
             // Parentheses and the TS-only wrappers keep the callee's Reference
             // (ECMA-262 13.2.9.2), so `(o.m as F)?.(x)` binds `this` = `o`.
             let callee = expr_call::unwrap_call_callee_ts_wrappers(callee);
+            if let ast::Expr::Member(member) = callee {
+                let at = opt_chain.span.lo.0;
+                if let Some(e) = lower_private_accessor_optional_call(ctx, member, call, at)? {
+                    return Ok(e);
+                }
+            }
 
             // Check for spread arguments
             let has_spread = call.args.iter().any(|arg| arg.spread.is_some());
@@ -550,33 +556,10 @@ pub(crate) fn lower_opt_chain_expr(
                             None
                         };
                     // Build the callee with inner_else as the object (not the full Conditional)
-                    let fixed_callee = match callee_expr {
-                        Expr::PropertyGet {
-                            property,
-                            byte_offset,
-                            byte_end,
-                            ..
-                        } => Expr::PropertyGet {
-                            byte_end,
-                            byte_offset,
-                            object: inner_else,
-                            property,
-                        },
-                        Expr::IndexGet {
-                            index,
-                            byte_end,
-                            element_offset,
-                            byte_offset,
-                            ..
-                        } => Expr::IndexGet {
-                            element_offset,
-                            byte_offset,
-                            byte_end,
-                            object: inner_else,
-                            index,
-                        },
-                        other => other,
-                    };
+                    let mut fixed_callee = callee_expr;
+                    if let Some(object) = member_object(&mut fixed_callee) {
+                        *object = inner_else;
+                    }
                     let call_at = optional_call_at(&fixed_callee, opt_chain.span.lo.0);
                     let outer_call = if has_spread {
                         spread_call(fixed_callee.clone(), &call.args, args, call_at)
@@ -595,15 +578,12 @@ pub(crate) fn lower_opt_chain_expr(
                     // before calling — otherwise an `undefined` property is
                     // invoked and throws "X is not a function" (#4699).
                     let else_expr: Box<Expr> = if callee_from_chain {
-                        let guarded_call = Expr::Conditional {
-                            byte_offset: opt_chain.span.lo.0,
-                            condition: Box::new(opt_call_func_nullish_guard(
-                                fixed_callee,
-                                opt_chain.span.lo.0,
-                            )),
-                            then_expr: Box::new(Expr::Undefined),
-                            else_expr: Box::new(outer_call),
-                        };
+                        let guarded_call = guard_function_value(
+                            ctx,
+                            fixed_callee,
+                            outer_call,
+                            opt_chain.span.lo.0,
+                        );
                         let guarded_call = bind_bases(guarded_call, key_bindings);
                         // `a?.b?.method?.(args)` — the function-value guard above
                         // reads `(a.b).method`, which THROWS when the upstream
@@ -706,15 +686,7 @@ pub(crate) fn lower_opt_chain_expr(
             // invoked and throws "X is not a function" (#4699).
             let else_expr: Box<Expr> = match func_value_for_guard {
                 Some(func_value) => Box::new(bind_bases(
-                    Expr::Conditional {
-                        byte_offset: opt_chain.span.lo.0,
-                        condition: Box::new(opt_call_func_nullish_guard(
-                            func_value,
-                            opt_chain.span.lo.0,
-                        )),
-                        then_expr: Box::new(Expr::Undefined),
-                        else_expr: Box::new(call_expr),
-                    },
+                    guard_function_value(ctx, func_value, call_expr, opt_chain.span.lo.0),
                     std::mem::take(&mut key_bindings),
                 )),
                 None => Box::new(call_expr),
@@ -761,8 +733,54 @@ fn lower_super_optional_call(
     at: u32,
 ) -> Result<Expr> {
     let member = crate::lower::expr_misc::lower_super_prop(ctx, super_prop)?;
+    call_member_value(ctx, member, Expr::This, call, at, Vec::new())
+}
+
+/// `recv.#g?.(args)` of a private accessor, whose getter runs once. `None` for
+/// every other callee: reading a field again before the call shows nothing.
+fn lower_private_accessor_optional_call(
+    ctx: &mut LoweringContext,
+    member: &ast::MemberExpr,
+    call: &ast::OptCall,
+    at: u32,
+) -> Result<Option<Expr>> {
+    let ast::MemberProp::PrivateName(private) = &member.prop else {
+        return Ok(None);
+    };
+    let name = format!("#{}", private.name);
+    if !ctx
+        .resolve_private(&name)
+        .is_some_and(|(_, _, m)| matches!(m.kind, PrivKind::Get | PrivKind::GetSet))
+    {
+        return Ok(None);
+    }
     let mut bindings = Vec::new();
-    let func = capture_base(ctx, member, &mut bindings, false);
+    let base = lower_expr(ctx, &member.obj)?;
+    let this = capture_base(ctx, base, &mut bindings, false);
+    let read = Expr::PropertyGet {
+        byte_end: 0,
+        byte_offset: crate::lower::member_token(member),
+        object: expr_member::wrap_private_guard(
+            ctx,
+            Box::new(this.clone()),
+            &name,
+            expr_member::PRIV_OP_READ,
+        ),
+        property: expr_member::private_storage_property(ctx, &name),
+    };
+    call_member_value(ctx, read, this, call, at, bindings).map(Some)
+}
+
+/// `member?.(args)` with `this_arg`: `member` is read once, and called as the
+/// value it gave (EvaluateCall, 13.3.6.2). `bindings` come before the read.
+fn call_member_value(
+    ctx: &mut LoweringContext,
+    member: Expr,
+    this_arg: Expr,
+    call: &ast::OptCall,
+    at: u32,
+    bindings: Vec<(LocalId, Expr)>,
+) -> Result<Expr> {
     let mut elements = Vec::with_capacity(call.args.len());
     for arg in &call.args {
         let value = lower_expr(ctx, &arg.expr)?;
@@ -772,13 +790,25 @@ fn lower_super_optional_call(
             ArrayElement::Expr(value)
         });
     }
-    let args = argument_array(elements);
+    Ok(call_value(ctx, member, this_arg, elements, at, bindings))
+}
+
+/// [`call_member_value`] of evaluated arguments.
+fn call_value(
+    ctx: &mut LoweringContext,
+    member: Expr,
+    this_arg: Expr,
+    elements: Vec<ArrayElement>,
+    at: u32,
+    mut bindings: Vec<(LocalId, Expr)>,
+) -> Expr {
+    let func = capture_base(ctx, member, &mut bindings, false);
     let call_expr = Expr::ReflectApply {
         func: Box::new(func.clone()),
-        this_arg: Box::new(Expr::This),
-        args: Box::new(args),
+        this_arg: Box::new(this_arg),
+        args: Box::new(argument_array(elements)),
     };
-    Ok(bind_bases(
+    bind_bases(
         Expr::Conditional {
             byte_offset: at,
             condition: Box::new(Expr::Compare {
@@ -791,7 +821,60 @@ fn lower_super_optional_call(
             else_expr: Box::new(call_expr),
         },
         bindings,
-    ))
+    )
+}
+
+/// `func_value == null ? undefined : call`, where `call` calls `func_value`. A
+/// private member is read once, because its getter shows a second read.
+fn guard_function_value(
+    ctx: &mut LoweringContext,
+    mut func_value: Expr,
+    call: Expr,
+    at: u32,
+) -> Expr {
+    let private_receiver = matches!(&func_value, Expr::PropertyGet { object, .. }
+            if matches!(object.as_ref(), Expr::PrivateGuard { .. }))
+    .then(|| member_object(&mut func_value).map(|object| (**object).clone()))
+    .flatten();
+    match (private_receiver, call) {
+        (Some(this), Expr::Call { args, .. }) => {
+            let elements = args.into_iter().map(ArrayElement::Expr).collect();
+            call_value(ctx, func_value, this, elements, at, Vec::new())
+        }
+        (Some(this), Expr::CallSpread { args, .. }) => {
+            call_value(ctx, func_value, this, call_elements(args), at, Vec::new())
+        }
+        (_, call) => Expr::Conditional {
+            byte_offset: at,
+            condition: Box::new(opt_call_func_nullish_guard(func_value, at)),
+            then_expr: Box::new(Expr::Undefined),
+            else_expr: Box::new(call),
+        },
+    }
+}
+
+fn call_elements(args: Vec<CallArg>) -> Vec<ArrayElement> {
+    args.into_iter()
+        .map(|arg| match arg {
+            CallArg::Expr(e) => ArrayElement::Expr(e),
+            CallArg::Spread(e) => ArrayElement::Spread(e),
+        })
+        .collect()
+}
+
+/// The object a member read is of, inside the brand check of a private name.
+fn member_object(member: &mut Expr) -> Option<&mut Box<Expr>> {
+    let mut object = match member {
+        Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. } => object,
+        _ => return None,
+    };
+    while matches!(object.as_ref(), Expr::PrivateGuard { .. }) {
+        let Expr::PrivateGuard { object: inner, .. } = &mut **object else {
+            unreachable!("matched above");
+        };
+        object = inner;
+    }
+    Some(object)
 }
 
 /// `callee(...args)` for a chain link whose argument list has a spread.
@@ -862,20 +945,6 @@ pub(crate) fn lower_chain_reference_call(
     chain: &ast::OptChainExpr,
     args: Vec<CallArg>,
 ) -> Result<Option<Expr>> {
-    fn object_of(member: &mut Expr) -> Option<&mut Box<Expr>> {
-        let mut object = match member {
-            Expr::PropertyGet { object, .. } | Expr::IndexGet { object, .. } => object,
-            _ => return None,
-        };
-        // The brand check of a private name stays part of the read.
-        while matches!(object.as_ref(), Expr::PrivateGuard { .. }) {
-            let Expr::PrivateGuard { object: inner, .. } = &mut **object else {
-                unreachable!("matched above");
-            };
-            object = inner;
-        }
-        Some(object)
-    }
     let mut value = lower_opt_chain_expr(ctx, chain)?;
     let mut bindings = Vec::new();
     while let Expr::ScopedTemp { id, value: v, body } = value {
@@ -886,16 +955,10 @@ pub(crate) fn lower_chain_reference_call(
         return Ok(None);
     }
     let (mut live, frames) = split_short_circuit_spine(value);
-    let Some(object) = object_of(&mut live) else {
+    let Some(object) = member_object(&mut live) else {
         return Ok(None);
     };
-    let elements: Vec<ArrayElement> = args
-        .into_iter()
-        .map(|a| match a {
-            CallArg::Expr(e) => ArrayElement::Expr(e),
-            CallArg::Spread(e) => ArrayElement::Spread(e),
-        })
-        .collect();
+    let elements = call_elements(args);
     let single_guard = matches!(frames.as_slice(), [SpineFrame::Guard(..)]);
     let (func, this_arg) = match object.as_ref() {
         // One `?.`, right before the member: the object is a value already.

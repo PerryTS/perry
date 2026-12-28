@@ -63,6 +63,7 @@ fn shape_with(headers: Vec<(String, String)>) -> ResponseShape {
         trailers: Vec::new(),
         body: Vec::new(),
         auto_content_length: false,
+        removed: RemovedHeaders::default(),
         first: FirstChunk::Other,
     }
 }
@@ -184,6 +185,15 @@ fn buffered_end_preserves_explicit_framing_after_write_head() {
             expected
         );
     }
+}
+
+#[test]
+fn a_removed_length_is_not_inferred_again() {
+    let mut response = empty_response();
+    response.buffered_body.extend_from_slice(b"hello");
+    response.removed.content_length = true;
+    assert!(!response.ensure_content_length());
+    assert!(!response.native_headers.contains_key("content-length"));
 }
 
 // node f9175a212c: `cork()`/`uncork()` count on the message (`kCorked`), and a

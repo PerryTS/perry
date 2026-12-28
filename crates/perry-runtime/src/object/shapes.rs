@@ -4109,6 +4109,13 @@ unsafe fn install_cached_object_shape_version_impl(
     {
         return false;
     }
+    // The target was made on another object of the predecessor. When it does
+    // not fit this one, the caller derives the layout from this object.
+    if !shape_live_inline_slot_count_for_word(target_shape_id)
+        .is_some_and(|live| live <= crate::object::object_inline_capacity(obj))
+    {
+        return false;
+    }
 
     // Debug/test builds verify the cache-to-table invariant before trusting
     // the constant-time release publication. This lookup_ways is compiled out of

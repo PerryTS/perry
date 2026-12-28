@@ -39,6 +39,13 @@ fn get_then_collecting(value: f64) -> f64 {
     }
 }
 
+/// `IsCallable(then)`: a function, or a Proxy around one.
+fn then_is_callable(then: f64) -> bool {
+    callable_closure_value(then).is_some()
+        || (crate::proxy_hooks::proxy_is_proxy(then) == 1
+            && crate::proxy_hooks::proxy_wraps_callable(then))
+}
+
 fn is_native_array_value(value: f64) -> bool {
     let bits = value.to_bits();
     if (bits & crate::value::TAG_MASK) != crate::value::POINTER_TAG {
@@ -78,7 +85,7 @@ pub(super) fn get_array_prototype_then_action() -> Result<Option<f64>, f64> {
     let then = combinator_catch_js(|| unsafe {
         crate::value::js_dynamic_object_get_property(array_proto, b"then".as_ptr() as *const i8, 4)
     })?;
-    Ok(callable_closure_value(then).map(|_| then))
+    Ok(then_is_callable(then).then_some(then))
 }
 
 /// #5590: classification of a native Promise resolution's *own* `then` property
@@ -123,7 +130,7 @@ fn promise_own_then(value: f64) -> OwnThen {
             Some(t) => OwnThen::Callable(t),
             None => OwnThen::None,
         },
-        Some(t) if callable_closure_value(t).is_some() => OwnThen::Callable(t),
+        Some(t) if then_is_callable(t) => OwnThen::Callable(t),
         Some(_) => OwnThen::NonCallable,
     }
 }
@@ -155,7 +162,7 @@ fn get_then_action_read(value: f64) -> Result<Option<f64>, f64> {
         Some(then) => then,
         None => combinator_catch_js(|| get_then_collecting(value))?,
     };
-    if callable_closure_value(then).is_some() {
+    if then_is_callable(then) {
         return Ok(Some(then));
     }
     if is_native_array_value(value) {
@@ -462,7 +469,7 @@ extern "C" fn promise_resolve_thenable_job(
     }
     let thenable = js_closure_get_capture_f64(closure, 1);
     let then_action = js_closure_get_capture_f64(closure, 2);
-    if callable_closure_value(then_action).is_none() {
+    if !then_is_callable(then_action) {
         js_promise_resolve(promise, thenable);
         return 0.0;
     }
@@ -559,7 +566,7 @@ pub(super) fn assimilate_via_then_property(value: f64) -> f64 {
         }
     };
     let then_handle = scope.root_nanbox_f64(then_val);
-    if callable_closure_value(then_handle.get_nanbox_f64()).is_none() {
+    if !then_is_callable(then_handle.get_nanbox_f64()) {
         return value_handle.get_nanbox_f64();
     }
 

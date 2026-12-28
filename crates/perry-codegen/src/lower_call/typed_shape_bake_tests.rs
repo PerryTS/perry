@@ -146,6 +146,7 @@ fn two_field_ctor(f0: &str, f1: &str, f1_ty: Type) -> Function {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
             Param {
@@ -156,6 +157,7 @@ fn two_field_ctor(f0: &str, f1: &str, f1_ty: Type) -> Function {
                 default: None,
                 decorators: Vec::new(),
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             },
         ],
@@ -312,6 +314,7 @@ fn loop_new_module_with(name: &str, f1_ty: Type, first: Expr, second: Expr) -> M
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Number,

@@ -28,6 +28,7 @@ fn response_member_fn(id: u32, name: &str, member: Expr) -> Function {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,

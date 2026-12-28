@@ -958,7 +958,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_clear_interval_value", VOID, &[DOUBLE]);
     module.declare_function("js_clear_immediate_value", VOID, &[DOUBLE]);
     module.declare_function("js_buffer_from_array", I64, &[I64]);
-    module.declare_function("js_buffer_from_arraybuffer_slice", I64, &[I64, I32, I32]);
+    module.declare_function("js_buffer_from_args", I64, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function("js_buffer_length", I32, &[I64]);
     module.declare_function("js_buffer_get", I32, &[I64, I32]);
     module.declare_function("js_buffer_index_get_value", DOUBLE, &[I64, I32]);

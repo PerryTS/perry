@@ -132,12 +132,66 @@ fn check_write_arguments(chunk: f64, enc: f64) {
     {
         return;
     }
-    let message = format!(
+    crate::fs::validate::throw_type_error_with_code(
+        &invalid_chunk_message(chunk),
+        "ERR_INVALID_ARG_TYPE",
+    )
+}
+
+fn invalid_chunk_message(chunk: f64) -> String {
+    format!(
         "The \"chunk\" argument must be of type string or an instance of Buffer, \
          TypedArray, or DataView. Received {}",
         crate::fs::validate::describe_received(chunk)
-    );
-    crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE")
+    )
+}
+
+/// Whether every stream takes `chunk` as it is: a string or a Buffer.
+#[inline]
+pub(super) fn is_plain_chunk(chunk: f64) -> bool {
+    if JSValue::from_bits(chunk.to_bits()).is_any_string() {
+        return true;
+    }
+    let addr = crate::value::addr_class::object_ref_addr(chunk);
+    addr != 0 && crate::buffer::buffer_brand(addr) == Some(crate::buffer::BufferBrand::NodeBuffer)
+}
+
+/// A chunk of a stream that is not in object mode, as node has it: a string, or
+/// a Buffer over the bytes of any view. The error for every other value.
+pub(super) fn byte_chunk(chunk: f64) -> Result<f64, f64> {
+    if is_plain_chunk(chunk) {
+        return Ok(chunk);
+    }
+    match crate::object::view_brand::view_brand(chunk) {
+        Some(brand) if brand.has_storage() => {
+            Ok(crate::buffer::view_as_buffer(chunk).unwrap_or(chunk))
+        }
+        _ => Err(catch_pipeline_throw(|| {
+            crate::fs::validate::throw_type_error_with_code(
+                &invalid_chunk_message(chunk),
+                "ERR_INVALID_ARG_TYPE",
+            )
+        })
+        .unwrap_or_else(|error| error)),
+    }
+}
+
+/// What the mode of the stream makes of a pushed chunk. One that a byte stream
+/// refuses destroys it: `None`. `undefined` is no data there, not the end.
+pub(super) fn checked_push_chunk(stream: &crate::gc::RuntimeHandle<'_>, chunk: f64) -> Option<f64> {
+    if is_plain_chunk(chunk) || readable_object_mode(stream.get_nanbox_f64()) {
+        return Some(chunk);
+    }
+    if chunk.to_bits() == TAG_UNDEFINED {
+        return Some(string_value(b""));
+    }
+    match byte_chunk(chunk) {
+        Ok(chunk) => Some(chunk),
+        Err(error) => {
+            error_or_destroy(stream.get_nanbox_f64(), error, false);
+            None
+        }
+    }
 }
 
 /// One write, from the program or from a pipe.

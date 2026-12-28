@@ -564,6 +564,7 @@ mod scoped_collection_tests {
             default: Some(capture(3)),
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         };
         let mut map = BTreeMap::from([(2, 0)]);

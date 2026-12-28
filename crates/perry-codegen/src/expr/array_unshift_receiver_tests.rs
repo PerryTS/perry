@@ -24,6 +24,7 @@ fn call_ir(call: Expr) -> String {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     hir.functions.push(Function {

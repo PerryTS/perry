@@ -614,6 +614,7 @@ fn for_each_lowers_array_map_in_vstack() {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let inner_text = nmc("Text", vec![Expr::LocalGet(42)]);

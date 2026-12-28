@@ -1376,6 +1376,11 @@ pub const CLASS_PROTOTYPE_LINK_CAPTURE: usize = 2;
 /// A class function object's actual mutable [[Prototype]], a traced own edge.
 pub const CLASS_CONSTRUCTOR_PARENT_CAPTURE: usize = 3;
 
+/// The shortest text a compiled program may put in a growing string
+/// (`perry-runtime/src/string/growing.rs`). Emitted code compares a shorter
+/// literal, and a computed `"__proto__"`, without asking for that form.
+pub const GROWING_STRING_MIN_BYTES: usize = 256;
+
 /// `PERRY_NANBOX_OPERANDS` (`perry-runtime/src/value/tags.rs`): the read-only
 /// table x86-64 generated code reads its most frequent 64-bit operands from
 /// instead of encoding each use as a 10-byte `movabs`

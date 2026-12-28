@@ -317,8 +317,9 @@ pub(super) unsafe fn dispatch_handle(
         // Detect buffers via the BUFFER_REGISTRY first and route through the
         // dedicated dispatcher.
         if crate::buffer::is_registered_buffer(raw_ptr) {
-            return Some(dispatch_buffer_method(
+            return Some(crate::object::buffer_dispatch::call_buffer_method(
                 raw_ptr,
+                key,
                 method_name,
                 args_ptr,
                 args_len,
@@ -342,6 +343,7 @@ pub(super) unsafe fn dispatch_handle(
                 return Some(dispatch_absent_typed_array_array_method(
                     ta,
                     method_name,
+                    key,
                     arg_handles,
                 ));
             }

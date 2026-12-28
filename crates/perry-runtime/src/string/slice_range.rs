@@ -83,7 +83,12 @@ pub(super) fn copy_utf16_range_value(s: *const StringHeader, start: u32, end: u3
         let bytes = unsafe { slice::from_raw_parts(string_data(s).add(start as usize), len) };
         return f64::from_bits(crate::value::JSValue::short_string_unchecked(bytes).bits());
     }
-    f64::from_bits(crate::value::JSValue::string_ptr(copy_utf16_range(s, start, end)).bits())
+    if let Some(rest) = super::growing::switched_suffix(s, start, end) {
+        return rest;
+    }
+    super::growing::switched(crate::value::js_nanbox_string(
+        copy_utf16_range(s, start, end) as i64,
+    ))
 }
 
 /// Copy a normalized nonempty UTF-16 range, preserving split surrogate halves.

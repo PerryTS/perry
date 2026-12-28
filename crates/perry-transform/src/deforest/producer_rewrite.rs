@@ -26,6 +26,7 @@ pub fn rewrite_producer_body(
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     });
 

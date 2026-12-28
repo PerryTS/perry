@@ -88,8 +88,8 @@ pub(super) unsafe fn schedule_node_style_callback2(
     value: f64,
     provider_type: &'static str,
 ) {
-    let raw = callback_bits.to_bits() & 0x0000_FFFF_FFFF_FFFF;
-    if !perry_runtime::closure::is_closure_ptr(raw as usize) {
+    let raw = perry_runtime::closure::extract_closure_ptr(callback_bits);
+    if raw.is_null() {
         return;
     }
     perry_runtime::timer::schedule_native_job_callback(raw as i64, &[err, value], provider_type);
@@ -103,8 +103,8 @@ pub(super) unsafe fn schedule_plain_callback2(
     value: f64,
     provider_type: &'static str,
 ) {
-    let raw = callback_bits.to_bits() & 0x0000_FFFF_FFFF_FFFF;
-    if !perry_runtime::closure::is_closure_ptr(raw as usize) {
+    let raw = perry_runtime::closure::extract_closure_ptr(callback_bits);
+    if raw.is_null() {
         return;
     }
     perry_runtime::timer::schedule_native_callback(raw as i64, &[err, value], provider_type);
@@ -117,8 +117,8 @@ pub(super) unsafe fn schedule_node_style_callback3(
     b: f64,
     provider_type: &'static str,
 ) {
-    let raw = callback_bits.to_bits() & 0x0000_FFFF_FFFF_FFFF;
-    if !perry_runtime::closure::is_closure_ptr(raw as usize) {
+    let raw = perry_runtime::closure::extract_closure_ptr(callback_bits);
+    if raw.is_null() {
         return;
     }
     perry_runtime::timer::schedule_native_job_callback(raw as i64, &[err, a, b], provider_type);

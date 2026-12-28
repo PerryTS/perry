@@ -8,6 +8,7 @@ use crate::string::StringHeader;
 use std::alloc::Layout;
 use std::ptr;
 
+mod copy;
 mod index;
 pub(crate) use index::key_identity;
 #[cfg(test)]
@@ -424,13 +425,16 @@ fn normalize_zero(value: f64) -> f64 {
     }
     if value == 0.0 {
         0.0
-    } else if value.is_nan() && crate::value::JSValue::from_bits(value.to_bits()).is_number() {
+    } else if !value.is_nan() || crate::value::is_heap_string_bits(value.to_bits()) {
+        value
+    } else if crate::value::JSValue::from_bits(value.to_bits()).is_number() {
         // SameValueZero treats every NaN as the same value (23.2.3.x).
         // Canonicalize genuine number NaNs only — `is_number()` excludes
         // NaN-boxed tagged values (objects/strings/bigints).
         f64::NAN
     } else {
-        value
+        // A stored key is never a growing string.
+        crate::value::flat_string_value(value)
     }
 }
 
@@ -492,12 +496,13 @@ pub(crate) fn extract_string_ptr_from_value(bits: u64) -> *const StringHeader {
 /// Issue #434: pre-fix, `JSValueKey::hash` and `jsvalue_eq` only recognized
 /// heap-pointer string representations, so `Set.has(JSON.parse('"input"'))`
 /// missed the `"input"` literal stored as STRING_TAG.
+#[inline(always)]
 fn string_view_from_bits(
     bits: u64,
     scratch: &mut [u8; crate::value::SHORT_STRING_MAX_LEN],
 ) -> Option<(*const u8, u32)> {
     if crate::value::is_short_string_bits(bits) {
-        return crate::string::str_bytes_from_jsvalue(f64::from_bits(bits), scratch);
+        return crate::value::flat_str_bytes(f64::from_bits(bits), scratch);
     }
     let ptr = extract_string_ptr_from_value(bits);
     if ptr.is_null() || (ptr as usize) < 0x1000 {
@@ -1848,6 +1853,13 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
     };
     let adder = crate::collection_iter::normalize_callable_value(adder);
     let adder_handle = scope.root_nanbox_f64(adder);
+
+    if declared || crate::object::is_builtin_set_add_value(adder) {
+        if let Some(source) = copy::plain_source(value_handle.get_nanbox_f64()) {
+            copy::copy_elements(set_handle, scope.root_raw_const_ptr(source));
+            return set_handle.get_raw_mut_ptr::<SetHeader>();
+        }
+    }
 
     let add_value = |element: f64, iter_to_close: Option<crate::gc::RuntimeHandle<'_>>| {
         let args = [element];

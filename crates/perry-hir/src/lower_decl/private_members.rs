@@ -125,6 +125,7 @@ fn lower_private_method_in_scope(
             default: None,
             decorators: Vec::new(),
             is_rest,
+            optional: false,
             arguments_object: None,
         });
         param_pats.push(&param.pat);
@@ -321,6 +322,7 @@ fn lower_private_setter_in_scope(
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         });
     }

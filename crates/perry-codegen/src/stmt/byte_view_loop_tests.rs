@@ -44,6 +44,7 @@ fn ir_labelled(extra: Vec<Stmt>, label: Option<&str>) -> String {
             default: None,
             decorators: vec![],
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Number,

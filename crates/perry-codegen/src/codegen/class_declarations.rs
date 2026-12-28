@@ -14,7 +14,7 @@
 
 use crate::strings::StringPool;
 
-use super::spec_function_length;
+use perry_hir::expected_argument_count;
 
 /// The LLVM type of one runtime `ClassMemberDecl`.
 const MEMBER_TYPE: &str = "{ ptr, ptr, ptr, i32, i32, i32, i8, i8, i16 }";
@@ -34,34 +34,13 @@ const FLAG_READS_CAPTURES: u8 = perry_abi::layouts::CLASS_MEMBER_READS_CAPTURES;
 /// init emits none of those registrations (`string_pool`).
 const DECL_RECORD: u32 = 64;
 
-/// The class `.length`: the constructor's formal parameters before the first
-/// rest or default one (compiler cap fields are not parameters). The one
-/// formula for the record and for a registration.
+/// The class `.length`: its constructor's. The one formula for the record and
+/// for a registration.
 pub(crate) fn class_spec_length(class: &perry_hir::Class) -> u32 {
     class
         .constructor
         .as_ref()
-        .map(|ctor| {
-            ctor.params
-                .iter()
-                .take_while(|p| {
-                    !p.is_rest
-                        && p.default.is_none()
-                        && !perry_hir::cap_fields::is_cap_field_name(&p.name)
-                })
-                .count() as u32
-        })
-        .unwrap_or(0)
-}
-
-/// A method's spec `.length`: the parameters before the first rest, default
-/// or synthesized `arguments` one. The one formula for the record and for a
-/// registration.
-pub(crate) fn method_spec_length(params: &[perry_hir::Param]) -> u32 {
-    params
-        .iter()
-        .take_while(|p| p.arguments_object.is_none() && !p.is_rest && p.default.is_none())
-        .count() as u32
+        .map_or(0, |ctor| expected_argument_count(&ctor.params))
 }
 
 /// The record slot of a method's spec `.length`, when it fits (`i16`); a
@@ -187,7 +166,7 @@ pub(super) fn class_declaration_globals(
                     0
                 } | if rest { FLAG_REST } else { 0 }
                     | reads_captures(method),
-                set_length: record_method_length(method_spec_length(&method.params))
+                set_length: record_method_length(expected_argument_count(&method.params))
                     .map_or(-1, i32::from),
             });
         }
@@ -228,7 +207,7 @@ pub(super) fn class_declaration_globals(
                 param_count: 1,
                 kind: KIND_SETTER,
                 flags: at_home(setter),
-                set_length: spec_function_length(&setter.params) as i32,
+                set_length: expected_argument_count(&setter.params) as i32,
             });
         }
         for member in class.computed_members.iter().filter(|m| !m.is_static) {

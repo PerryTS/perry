@@ -1042,6 +1042,7 @@ fn idxset_inbounds_ir_for_target(target: Option<&str>) -> String {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,
@@ -1136,6 +1137,7 @@ fn idxset_recv_global_ir() -> String {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,
@@ -1240,6 +1242,7 @@ fn idxset_recv_captured_ir() -> String {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,
@@ -1388,6 +1391,7 @@ fn idxset_runtime_key_ir() -> String {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     m.functions = vec![Function {
@@ -1439,6 +1443,7 @@ fn dynarr_set_ir() -> String {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     m.functions = vec![Function {
@@ -1517,6 +1522,7 @@ fn idxset_bounded_ir_with(quiet: bool) -> String {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Any,
@@ -1606,6 +1612,7 @@ fn private_field_set_ir() -> String {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         }],
         return_type: Type::Void,
@@ -1737,6 +1744,7 @@ fn generator_state_ir() -> String {
                             ty: Type::Any,
                             default: None,
                             is_rest: false,
+                            optional: false,
                             decorators: Vec::new(),
                             arguments_object: None,
                         }],

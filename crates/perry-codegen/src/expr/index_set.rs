@@ -1806,11 +1806,12 @@ fn lower_unguarded(
                 // `o["k"] += v`) reach here as `IndexSet`. The receiver is
                 // evaluated once and rooted across the value
                 // (`property_set::lower_static_key_store`).
+                let value = super::proxy_reflect::value_after_static_key(ctx, index, value);
                 return super::property_set::lower_put_value_property_set_by_name(
                     ctx,
                     object,
                     &property,
-                    value,
+                    &value,
                     assignment_strict,
                 );
             }
@@ -1883,13 +1884,15 @@ fn lower_unguarded(
                     ctx.block().cond_br(&is_sym_bit, &sym_lbl, &nonsym_lbl);
                     // Symbol key → side-table set.
                     ctx.current_block = sym_set;
+                    let strict = i32::from(assignment_strict).to_string();
                     let symbol_value = ctx.block().call(
                         DOUBLE,
-                        "js_object_set_symbol_property",
+                        "js_dyn_index_set_strict",
                         &[
                             (DOUBLE, &obj_box),
                             (DOUBLE, &idx_box),
                             (DOUBLE, &val_double),
+                            (I32, &strict),
                         ],
                     );
                     let symbol_end = ctx.current_block_label();

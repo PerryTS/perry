@@ -29,13 +29,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "language/object/late-key-integrity": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-24",
-      "category": "untriaged",
-      "reason": ""
-    },
     "language/object/lazy-realm-namespace-members": {
       "status": "parity_fail",
       "issue": null,

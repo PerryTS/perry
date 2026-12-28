@@ -75,12 +75,7 @@ pub(crate) fn promisify_custom_symbol() -> f64 {
 }
 
 fn is_callable_closure(value: f64) -> bool {
-    let bits = value.to_bits();
-    if (bits & TAG_MASK) != POINTER_TAG {
-        return false;
-    }
-    let ptr = (bits & POINTER_MASK) as usize;
-    crate::closure::is_closure_ptr(ptr)
+    !crate::closure::extract_closure_ptr(value).is_null()
 }
 
 fn validate_original_function(fn_value: f64) {
@@ -284,7 +279,7 @@ fn function_length(value: f64) -> u32 {
         return 0;
     }
     let closure = jv.as_pointer::<ClosureHeader>();
-    if closure.is_null() {
+    if !crate::closure::is_closure_ptr(closure as usize) {
         return 0;
     }
     if let Some(len) = crate::object::builtin_closure_length(closure as usize) {
