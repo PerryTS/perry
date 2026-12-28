@@ -19,7 +19,7 @@ use crate::expr::{
     FnCtx, current_closure_ptr_value, emit_root_nanbox_store_on_block, lower_expr,
     nanbox_string_inline, operand_keeps_string, unbox_str_handle,
 };
-use crate::type_analysis::{is_string_claim, is_string_expr};
+use crate::type_analysis::{is_string_claim, is_string_expr, string_value_is_runtime_guaranteed};
 use crate::types::{DOUBLE, I1, I32, I64};
 
 use crate::rooting::{
@@ -613,7 +613,9 @@ fn lower_tag_dispatched_str_self_append(
 
         ctx.current_block = dynamic_idx;
         // The conversion of an object can run code that appends to `s`.
-        crate::expr::emit_string_addref_if_heap_string(ctx, &lhs_box);
+        if !string_value_is_runtime_guaranteed(ctx, rhs) {
+            crate::expr::emit_string_addref_if_heap_string(ctx, &lhs_box);
+        }
         let box_dynamic = ctx.block().call(
             DOUBLE,
             "js_dynamic_string_or_number_add",
