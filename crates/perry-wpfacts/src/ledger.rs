@@ -327,9 +327,14 @@ pub(crate) fn head(what: &str) -> Option<Head> {
     Some(
         if what == "param of escaped function"
             || what.starts_with("constructor args from")
-            // Unknown code calls a once wrapper with arguments of its own
-            // (rule EE-ONCE): the cause is the escape reason.
-            || what == "once wrapper args from unknown code"
+            // Unknown code calls a native function it holds with arguments
+            // of its own (a once wrapper, rule EE-ONCE; a function that runs
+            // the callbacks of a runtime pool, rule HELD-POOL): the cause is
+            // the escape reason.
+            || what == "native function args from unknown code"
+            // The same code fills an internal slot a callback is handed
+            // (rule CHAN: a stream's cancel reason).
+            || what == "handed to a callback by unknown code holding its object"
             || what == "argument of another unit's method"
             // Unknown code that holds a Proxy calls its traps with operands
             // of its own (`solve/proxy.rs`): the cause is the escape reason.

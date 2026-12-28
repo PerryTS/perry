@@ -712,6 +712,8 @@ fn generate<'a>(
     g.m.arr_len_sabotage = cfg.sabotage.as_deref() == Some("arrlen");
     g.m.seal_name_sabotage = cfg.sabotage.as_deref() == Some("sealname");
     g.m.held_state_sabotage = cfg.sabotage.as_deref() == Some("heldstate");
+    g.m.held_pool_sabotage = cfg.sabotage.as_deref() == Some("heldpool");
+    g.m.thrown_call_sabotage = cfg.sabotage.as_deref() == Some("throwncall");
     g.m.protodef_sabotage = sabotage_names(cfg, "protodef");
     g.m.work_sabotage = cfg.sabotage.as_deref() == Some("work");
     g.m.sets.stale_id_sabotage = matches!(

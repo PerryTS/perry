@@ -98,6 +98,7 @@ pub(crate) use constructors::{
 };
 pub(crate) use effects::strkey_set;
 pub(crate) use effects::{DeclaredArm, internal_atom};
+pub(crate) use effects::{callback_channel, holds_pool_natives, reaches_pool, realm_reaches_pools};
 pub(crate) use effects::{
     construct_layout, declared_initializer, declared_member, declared_member_receiver,
     declared_proto_getter, declared_proto_method, declared_receiver_method, declared_static,
