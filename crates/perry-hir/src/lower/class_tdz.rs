@@ -172,12 +172,16 @@ impl Declared {
 /// declaration, as far as the module alone shows. Lowering ends with this, while
 /// each body is where it was written: the inliner copies a check with its access,
 /// and an `await` in the access runs after it.
-pub(crate) fn apply_local(module: &mut Module) {
+///
+/// `enclosing`: a class, or a function by its id -> the classes whose bodies it
+/// is written in. It sees their inner bindings, which are initialized while the
+/// static elements run.
+pub(crate) fn apply_local(module: &mut Module, enclosing: &HashMap<String, Vec<String>>) {
     let Some(declared) = Declared::of(module) else {
         return;
     };
     let reach = declared.reach(module, false);
-    let guard = |threshold: usize, own: Option<String>| Local {
+    let guard = |threshold: usize, own: Vec<String>| Local {
         decl: &declared.decl,
         threshold,
         own,
@@ -187,27 +191,31 @@ pub(crate) fn apply_local(module: &mut Module) {
         .iter()
         .filter_map(|(class, start)| Some((*start, *declared.positions.get(class)?, class)))
         .collect();
+    let around = |member: &str| enclosing.get(member).cloned().unwrap_or_default();
     for (index, stmt) in module.init.iter_mut().enumerate() {
         if index >= declared.last {
             break;
         }
         let own = own_statements
             .iter()
-            .find(|(start, end, _)| (*start..*end).contains(&index))
-            .map(|(.., class)| (*class).clone());
+            .filter(|(start, end, _)| (*start..*end).contains(&index))
+            .map(|(.., class)| (*class).clone())
+            .collect();
         rw_stmt(stmt, &guard(index + 1, own));
     }
     for function in &mut module.functions {
         if let Some(&position) = reach.get(&function.id) {
             if position <= declared.last {
-                rw_function(function, &guard(position, None));
+                let own = around(&function.id.to_string());
+                rw_function(function, &guard(position, own));
             }
         }
     }
     for class in &mut module.classes {
         let position = declared.positions.get(&class.name).copied().unwrap_or(0);
         if position <= declared.last {
-            let own = Some(class.name.clone());
+            let mut own = around(&class.name);
+            own.push(class.name.clone());
             rw_class(class, &guard(position, own));
         }
     }
@@ -231,7 +239,7 @@ pub fn apply_in_cycle(module: &mut Module) {
             let guard = Local {
                 decl: &declared.decl,
                 threshold,
-                own: None,
+                own: Vec::new(),
             };
             rw_function(function, &guard);
         }
@@ -420,14 +428,14 @@ struct Local<'a> {
     decl: &'a HashMap<String, (usize, LocalId)>,
     /// A class declared at index `>= threshold` may be uninitialized here.
     threshold: usize,
-    /// The class whose own body this is: it reads the inner binding.
-    own: Option<String>,
+    /// The classes whose own body this is: it reads their inner bindings.
+    own: Vec<String>,
 }
 
 impl Guard for Local<'_> {
     fn check_for(&self, expr: &Expr) -> Option<Expr> {
         let class = class_named(expr)?;
-        if self.own.as_deref() == Some(class) {
+        if self.own.iter().any(|own| own == class) {
             return None;
         }
         let (index, id) = self.decl.get(class)?;

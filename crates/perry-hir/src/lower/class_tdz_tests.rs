@@ -209,9 +209,51 @@ fn an_immediately_constructed_class_in_a_function_is_evaluated_each_time() {
 
 /// The body of a class sees its inner binding, which is initialized while the
 /// static elements run, and so does a class nested in it at any depth.
+#[test]
+fn a_class_nested_in_a_class_reads_its_inner_binding() {
+    for name in ["class C"] {
+        for used in ["new C()", "C.n"] {
+            let module = lower(&format!(
+                "{name} {{\n\
+                 static n = 1;\n\
+                 static make() {{\n\
+                 class D {{ static go() {{\n\
+                 class E {{ static go() {{ return {used}; }} }}\n\
+                 return E.go(); }} }}\n\
+                 return D.go(); }}\n\
+                 static x = C.make();\n\
+                 }}\n\
+                 export {{}};"
+            ));
+            assert!(class_checks(&module).is_empty(), "{module:#?}");
+        }
+    }
+}
+
 /// A generator that is declared in a class body becomes a function of the module.
 /// It reads the inner binding, as a closure there does, and one outside the body
 /// the outer binding.
+#[test]
+fn a_function_declared_in_a_class_body_reads_its_inner_binding() {
+    for function in [
+        "function* f() { yield new C(); }",
+        "function f() { function g() { return new C(); } return g(); }",
+    ] {
+        let checks = |inside: &str, outside: &str| {
+            class_checks(&lower(&format!(
+                "class C {{\n\
+                 static make() {{ {inside} return f(); }}\n\
+                 static x = C.make();\n\
+                 }}\n\
+                 {outside}\n\
+                 export {{}};"
+            )))
+        };
+        assert!(checks(function, "").is_empty(), "{function}");
+        assert_eq!(checks("", function), ["C"], "{function}");
+    }
+}
+
 /// Lowering checks what the module alone shows, and a later pass over the module
 /// gives no access a second check.
 #[test]

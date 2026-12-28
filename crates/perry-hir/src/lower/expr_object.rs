@@ -439,6 +439,7 @@ fn lower_method_prop(
         let has_synth_args = params.last().is_some_and(|p| p.arguments_object.is_some());
         ctx.func_defaults
             .push((func_id, defaults, param_ids, rest_idx, has_synth_args));
+        ctx.note_in_class_bodies(&func_id.to_string());
         ctx.pending_functions.push(Function {
             byte_offset: method.function.span.lo.0,
             id: func_id,

@@ -407,6 +407,9 @@ pub struct LoweringContext {
     /// nested class's heritage and body still see an enclosing class's own
     /// name, exactly like any other binding of that enclosing class scope.
     pub(crate) enclosing_class_inner_names: Vec<(String, String, Option<usize>)>,
+    /// A class, or a function by its id -> the classes whose bodies it is written
+    /// in: see `class_tdz::apply_local`.
+    pub(crate) class_bodies: HashMap<String, Vec<String>>,
     /// Active lexical self-bindings for named class expressions that can be
     /// evaluated more than once. The source name is deliberately separate
     /// from the compiler-private local so the binding remains visible only
