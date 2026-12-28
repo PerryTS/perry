@@ -395,6 +395,7 @@ pub fn try_lower_closure_typed_local_call(
         // the call target, so give it the same lowering as the original
         // same-module function reference before consulting the type hint.
         if let Some(func_id) = ctx.local_func_ref_ids.get(id).copied() {
+            crate::expr::tdz_module_check::lower_read_of_known_local(ctx, *id)?;
             return super::func_ref::try_lower_func_ref_call(ctx, &Expr::FuncRef(func_id), args);
         }
         // The checked closure-unbox path below validates the current callee;

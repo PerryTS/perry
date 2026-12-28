@@ -126,7 +126,11 @@ fn match_constant_counted_for(
 
 fn match_nonnegative_constant_i32_with_ctx(ctx: &FnCtx<'_>, expr: &perry_hir::Expr) -> Option<i32> {
     match expr {
-        perry_hir::Expr::LocalGet(id) => {
+        // The clone does not read the variable: a read that can throw keeps
+        // the ordinary loop.
+        perry_hir::Expr::LocalGet(id)
+            if !crate::expr::tdz_module_check::read_can_throw(ctx, *id) =>
+        {
             let value = *ctx.const_number_locals.get(id)?;
             (value >= 0.0 && value <= i32::MAX as f64 && value.fract() == 0.0)
                 .then_some(value as i32)
