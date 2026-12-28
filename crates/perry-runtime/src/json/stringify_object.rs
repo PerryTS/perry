@@ -713,7 +713,14 @@ pub(super) unsafe fn stringify_object_walk(
         {
             continue;
         }
-        let mut field_bits = read_field_bits(f);
+        // In another list of keys a position is no slot number.
+        let mut field_bits = if moved.is_some() {
+            obj_handle.with_const_ptr(|obj: *const crate::ObjectHeader| {
+                crate::object::field_get_set::js_object_get_key_field(obj, f).bits()
+            })
+        } else {
+            read_field_bits(f)
+        };
         // Own accessor properties: serialize the getter's return value (Node
         // invokes the getter), not the raw slot — which holds the getter
         // closure (object-literal `get x() {}`) or an empty placeholder

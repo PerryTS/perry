@@ -14,6 +14,7 @@ const changes: [string, (holder: any) => void][] = [
   ["hidden", (o) => Object.defineProperty(o, "b", { enumerable: false })],
   ["function", (o) => { o.b = () => 1; }], ["undefined", (o) => { o.b = undefined; }], ["symbol", (o) => { o.b = Symbol("s"); }],
   ["deleted", (o) => { delete o.b; }], ["value", (o) => { o.b = { y: 1 }; }],
+  ["deleted and added", (o) => { delete o["b".slice()]; o.b = 5; }], ["deleted and added once", (o) => { if (o.b === 1) { delete o["b".slice()]; o.b = { y: 1 }; } }],
 ];
 for (const [kind, make] of kinds) for (const [mode, stringify] of modes) {
   const out: string[] = [];

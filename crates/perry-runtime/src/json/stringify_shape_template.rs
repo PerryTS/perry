@@ -368,20 +368,28 @@ unsafe fn emit_reference_field(
 }
 
 /// The field at position `at` of the element, which user code gave another shape:
-/// what its getter returns when it has one now, else `bits`, the slot.
+/// what its getter returns when it has one now, else its value. A key that was
+/// deleted and added again is at another position than its slot.
 ///
 /// # Safety
 /// `elem` roots a live object with a key at `at`. Runs user code.
 #[cold]
 #[inline(never)]
-unsafe fn field_or_getter(elem: &crate::gc::RuntimeHandle<'_>, at: usize, bits: u64) -> u64 {
+unsafe fn field_or_getter(elem: &crate::gc::RuntimeHandle<'_>, at: usize) -> u64 {
     let key = elem.with_const_ptr(|obj: *const crate::ObjectHeader| {
         (crate::object::key_attrs::object_summary(obj) & crate::object::key_attrs::SUMMARY_ACCESSOR
             != 0)
             .then(|| f64::from_bits(crate::object::object_keys(obj).get(at as u32).bits()))
     });
     key.and_then(|key| elem.with_const_ptr(|obj| crate::object::json_object_getter_value(obj, key)))
-        .map_or(bits, f64::to_bits)
+        .map_or_else(
+            || {
+                elem.with_const_ptr(|obj| {
+                    crate::object::field_get_set::js_object_get_key_field(obj, at as u32).bits()
+                })
+            },
+            f64::to_bits,
+        )
 }
 
 /// Fast emission path for an object element that matches the cached shape
@@ -575,11 +583,13 @@ pub(crate) unsafe fn try_emit_shape_element(
             let Some(at) = position(f, moved) else {
                 continue;
             };
-            let mut fb = field_bits_at(at);
-            if reshaped {
-                fb = field_or_getter(&elem_handle, at, fb);
+            let fb = if reshaped {
+                let bits = field_or_getter(&elem_handle, at);
                 moved = moved_now();
-            }
+                bits
+            } else {
+                field_bits_at(at)
+            };
             let field_val = f64::from_bits(fb);
             // UNDEFINED desyncs comma placement → roll back and let the
             // slow object path emit this element correctly.
@@ -716,11 +726,13 @@ pub(crate) unsafe fn try_emit_shape_element(
         let Some(at) = position(f, moved) else {
             continue;
         };
-        let mut fb = field_bits_at(at);
-        if reshaped {
-            fb = field_or_getter(&elem_handle, at, fb);
+        let fb = if reshaped {
+            let bits = field_or_getter(&elem_handle, at);
             moved = moved_now();
-        }
+            bits
+        } else {
+            field_bits_at(at)
+        };
         if called_out && (fb == TAG_UNDEFINED || is_closure_value(fb) || is_symbol_value(fb)) {
             continue;
         }
