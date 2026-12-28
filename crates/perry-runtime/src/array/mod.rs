@@ -453,9 +453,9 @@ pub(crate) use self::named_props::{
     array_named_property_delete_by_name, array_named_property_enumeration_names,
     array_named_property_get, array_named_property_get_by_name, array_named_property_has,
     array_named_property_has_by_name, array_named_property_names, array_named_property_set,
-    array_property_bag, array_property_bag_ensure, array_property_bag_resolved,
-    array_prototype_property_bag_ensure, carry_key_attrs_reserve, ensure_key_attrs_slot,
-    key_attrs_reserve, key_attrs_slot, store_key_attrs_word,
+    array_property_bag, array_property_bag_ensure, array_property_bag_ensure_with_room,
+    array_property_bag_resolved, array_prototype_property_bag_ensure, carry_key_attrs_reserve,
+    ensure_key_attrs_slot, key_attrs_reserve, key_attrs_slot, store_key_attrs_word,
 };
 
 // Sole caller is the regex-engine-gated `regex::perex_results`, so the helpers
