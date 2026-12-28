@@ -77,16 +77,31 @@ pub fn module_instance_require(m: &mut Model, call: CallId, recv: NodeId) {
 /// built-in's steps.
 pub fn call_builtin_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
     crate::family_reach::namespace(m, ns, None);
-    call_ns(m, ns, call);
+    call_ns(m, ns, None, call);
 }
 
 /// `call_builtin_ns` of the callee token `t` (`TokKind::Builtin(ns)`).
 pub fn call_builtin_tok(m: &mut Model, t: Tok, ns: BuiltinNs, call: CallId) {
     crate::family_reach::namespace_tok(m, t);
-    call_ns(m, ns, call);
+    call_ns(m, ns, Some(t), call);
 }
 
-fn call_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
+/// A call of undescribed built-in `ns`; `t`: its token, when the caller holds
+/// it. The reason's text and id are kept per token (`Model::ns_call_why`):
+/// both are fixed, and the id is the one its first use interned.
+fn unknown_ns_call(m: &mut Model, ns: BuiltinNs, t: Option<Tok>, call: CallId) {
+    if let Some((why, r)) = t.and_then(|t| m.ns_call_why.get(&t)).cloned() {
+        return unknown_method_reason(m, call, &why, r);
+    }
+    let text = format!("call of builtin {ns:?}");
+    unknown_method(m, call, &text);
+    if let Some(t) = t {
+        let r = m.reason(&text);
+        m.ns_call_why.insert(t, (text.into(), r));
+    }
+}
+
+fn call_ns(m: &mut Model, ns: BuiltinNs, t: Option<Tok>, call: CallId) {
     m.diagnostic_builtin(call, |_| format!("{ns:?}"));
     if call_throws(ns) {
         // As a class called without `new` (`solve/call_and_construct.rs`
@@ -172,7 +187,7 @@ fn call_ns(m: &mut Model, ns: BuiltinNs, call: CallId) {
             }
             ret_tok(m, call, arr);
         }
-        _ => unknown_method(m, call, &format!("call of builtin {ns:?}")),
+        _ => unknown_ns_call(m, ns, t, call),
     }
 }
 
