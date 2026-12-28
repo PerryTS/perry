@@ -35,6 +35,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, receiver: &Expr, value: &Expr) -> Resul
     let append_label = ctx.block_label(append);
     let call_label = ctx.block_label(call);
     let merge_label = ctx.block_label(merge);
+    let heap_limit =
+        crate::target_layout::heap_addr_upper_bound_exclusive(ctx.target_triple).to_string();
     let handle = {
         let blk = ctx.block();
         let bits = blk.bitcast_double_to_i64(&recv);
@@ -46,7 +48,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, receiver: &Expr, value: &Expr) -> Resul
             &handle,
             crate::expr::receiver_range::HANDLE_BAND_TOP_LITERAL,
         );
-        let below = blk.icmp_ult(I64, &handle, "140737488355328");
+        let below = blk.icmp_ult(I64, &handle, &heap_limit);
         let range = blk.and(I1, &above, &below);
         let heap = blk.and(I1, &pointer, &range);
         blk.cond_br(&heap, &hdr_label, &lookup_label);

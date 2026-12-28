@@ -67,6 +67,9 @@ pub(super) fn try_lower(
             let room = ctx.block_label(room_idx);
             let fast = ctx.block_label(fast_idx);
             let handle = {
+                let store_span = super::index_get::guarded_array::heap_pointer_store_band_span_i64(
+                    ctx.target_triple,
+                );
                 let blk = ctx.block();
                 let bits = blk.bitcast_double_to_i64(receiver);
                 let offset = blk.sub(
@@ -74,11 +77,7 @@ pub(super) fn try_lower(
                     &bits,
                     super::index_get::guarded_array::HEAP_POINTER_BAND_BASE_I64,
                 );
-                let valid = blk.icmp_ult(
-                    I64,
-                    &offset,
-                    super::index_get::guarded_array::HEAP_POINTER_STORE_BAND_SPAN_I64,
-                );
+                let valid = blk.icmp_ult(I64, &offset, &store_span);
                 let handle = blk.add(
                     I64,
                     &offset,
