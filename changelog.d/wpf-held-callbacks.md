@@ -1,0 +1,1 @@
+A callback registered on a `node:diagnostics_channel` channel, a `FinalizationRegistry` callback and the `cancel` of a stream no longer read a wrong value when code outside the analysis publishes on the channel or uses the object.

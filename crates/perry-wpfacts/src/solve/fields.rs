@@ -393,6 +393,9 @@ impl Model {
             if let Some(&r) = self.escaped.get(&t).or_else(|| self.held_state.get(&t)) {
                 self.cons(n, Cons::TopSink { reason: r });
             }
+            if self.is_escaped_writer(t) {
+                self.channel_top(a, n);
+            }
             return n;
         }
         let all = self.all_fields(t);

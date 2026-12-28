@@ -925,6 +925,7 @@ impl<'a> Gen<'a> {
         let r = m.reason("thrown into unknown code");
         m.sink_node(esc, r);
         m.esc_raise = esc;
+        m.esc_call = u32::MAX;
         let host = m.node_l("HOSTREPORT");
         crate::builtins::host_report_readers(&mut m, host);
         m.host_report = host;

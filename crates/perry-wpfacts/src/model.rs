@@ -3233,6 +3233,11 @@ pub struct Model {
     /// The region of calls unknown code makes to escaped functions: what they
     /// throw goes to unknown code (sunk; no catch reads it).
     pub esc_raise: NodeId,
+    /// The region of a native unknown code calls itself (rule HELD-POOL,
+    /// `Model::unknown_native_call`): what the native or a callback it runs
+    /// throws completes in that code (it feeds `esc_raise`), in no catch of
+    /// the program. `u32::MAX`: no such call yet.
+    pub esc_call: NodeId,
     /// R-HOSTREPORT: what the runtime reports as uncaught (perry-runtime
     /// exception.rs `with_uncaught_trap`, exception.rs `print_uncaught`,
     /// promise/rejection.rs `report_unhandled`). Its readers are the
@@ -3561,6 +3566,12 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=heldstate`): an undescribed
     /// operation runs nothing a host object keeps.
     pub held_state_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=heldpool`): unknown code runs
+    /// no callback the runtime keeps (rule HELD-POOL, slot channels off).
+    pub held_pool_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=throwncall`): a declaration's
+    /// `thrown(N)` is every value the program throws.
+    pub thrown_call_sabotage: bool,
     /// FVA 4.3b: a for-in body run's copy of its key variable -> the run's one
     /// key (the variable holds nothing else).
     pub key_nodes: FxHashMap<NodeId, Atom>,

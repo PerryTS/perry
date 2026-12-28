@@ -640,6 +640,9 @@ impl Model {
     /// whole.
     pub fn extent_region(&mut self, r: NodeId) -> NodeId {
         let t = self.thrown;
+        if r != u32::MAX && r == self.esc_call {
+            return r;
+        }
         if self.caught == t || r == t || r == u32::MAX || r == self.caught {
             return t;
         }
