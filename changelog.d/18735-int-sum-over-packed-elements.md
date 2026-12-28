@@ -1,1 +1,2 @@
 - `s = (s + a[i]) | 0` in a loop over an array of numbers is up to 9 times faster, and `s ^= a[i]` up to 6 times where the loop's guard has proved the elements numbers: the running value stays an integer.
+- A sum over the rows of a captured array (`for (...) s += row[j]`) is right when the loop's own body puts a string, a BigInt or an object into the row: `s += row[j]` gave that value itself, and `s = (s + row[j]) | 0` took it for `NaN`.
