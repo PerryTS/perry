@@ -4,8 +4,8 @@
 //! The default (non-strict) behavior:
 //!   1. compilation SUCCEEDS even with such a site in a cold (never-taken)
 //!      branch,
-//!   2. a visible end-of-compile NOTICE lists the degraded site(s)
-//!      (count + kind + `file:line`),
+//!   2. the end-of-compile notice does not list it, because the text runs in
+//!      the interpreter,
 //!   3. the binary runs fine when the eval path is never reached, and
 //!   4. if the eval path IS reached at runtime it is handled by the #6559
 //!      dyn-eval interpreter: INVALID source (this fixture's `return (not
@@ -109,7 +109,7 @@ fn compile(root: &std::path::Path, extra_args: &[&str]) -> std::process::Output 
 }
 
 #[test]
-fn default_defer_compiles_prints_notice_and_runs() {
+fn runtime_text_compiles_without_notice_and_runs() {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     std::fs::write(root.join("main.ts"), COLD_FIXTURE).expect("write entry");
@@ -121,20 +121,9 @@ fn default_defer_compiles_prints_notice_and_runs() {
         "default compile must succeed; stderr:\n{stderr}"
     );
 
-    // The visible end-of-compile notice: count + kind + file:line. #5230
-    // generalized the headline ("ahead-of-time-unsupported site(s)") so eval and
-    // dynamic-import deferrals share one notice.
     assert!(
-        stderr.contains("ahead-of-time-unsupported site"),
-        "expected the deferred-eval notice; stderr:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("new Function(...)"),
-        "notice must name the site kind; stderr:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("main.ts:3"),
-        "notice must name the site location; stderr:\n{stderr}"
+        !stderr.contains("ahead-of-time-unsupported site"),
+        "interpreted text is supported, so no notice; stderr:\n{stderr}"
     );
 
     // The JSON path runs fine (the deferred site is never invoked).
@@ -221,9 +210,5 @@ fn allow_eval_env_overrides_strict_config() {
     assert!(
         out.status.success(),
         "PERRY_ALLOW_EVAL=1 must override a strict config and build; stderr:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("ahead-of-time-unsupported site"),
-        "back-compat override must still print the deferred notice; stderr:\n{stderr}"
     );
 }
