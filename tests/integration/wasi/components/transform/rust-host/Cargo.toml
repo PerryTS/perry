@@ -10,7 +10,7 @@ publish = false
 anyhow = "1"
 wasmtime = { version = "=48.0.12", default-features = false, features = ["anyhow", "std", "runtime", "cranelift", "component-model", "gc-drc"] }
 perry-wasi = { path = "../../../../../../crates/perry-wasi" }
-wac-graph = "=0.12.0"
+wac-graph = "=0.12.1"
 
 [profile.release]
 opt-level = 1
