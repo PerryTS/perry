@@ -71,6 +71,10 @@ pub const SAB_NOLOG: u16 = 256;
 pub const SAB_NOROWS: u16 = 512;
 /// A weak slot hands the program its value without logging it.
 pub const SAB_NOWEAKLOG: u16 = 1024;
+/// The starting collection does not report the slots of a cell it promotes.
+/// The marker never scans such a cell (it is born marked), so the old cells
+/// only it names stay white.
+pub const SAB_NOPROMOSLOTS: u16 = 2048;
 
 /// WHAT THE CLOSING STEP MAY FEED THE MARKER (`PHEAP_CMARK_OWED`, a list of
 /// the names in [`Cm::read_env`]).
@@ -199,6 +203,12 @@ pub fn start_scans_whole_tables() -> bool {
 pub fn checking() -> bool {
     BUILT && heap().cm.checking
 }
+/// The trace tells the marker which cell it scans: in check mode, and in a
+/// starting collection under the sabotage word that needs the parent.
+#[inline]
+pub(super) fn wants_parent(h: &Heap) -> bool {
+    h.cm.checking || (h.cm.starting && h.cm.sab & SAB_NOPROMOSLOTS != 0)
+}
 pub fn ctx_phase(name: &'static str) {
     let h = heap();
     h.cm.ctx = (name, "", 0);
@@ -290,6 +300,13 @@ pub(super) struct Cm {
     /// closing step's stack report; `stack_reports`: lines printed so far.
     t0_stack: (usize, Vec<u64>),
     stack_reports: u32,
+    /// Check 3: the cells of `t0_cells` that had `fmark` at t0 without a push
+    /// (promoted or born old in the starting collection: the marker never
+    /// scans them), by address; the lowest address the starting collection's
+    /// stack scan read; the old cells a weak read handed out while white.
+    t0_promoted: Vec<usize>,
+    t0_origin: usize,
+    t0_weak: Vec<usize>,
     pub t0_violations: u64,
     t0_logged: u64,
     pub cycles: u64,
@@ -341,6 +358,9 @@ impl Cm {
         t0_young: Vec::new(),
         t0_stack: (0, Vec::new()),
         stack_reports: 0,
+        t0_promoted: Vec::new(),
+        t0_origin: 0,
+        t0_weak: Vec::new(),
         t0_violations: 0,
         t0_logged: 0,
         cycles: 0,
@@ -383,6 +403,7 @@ impl Cm {
                     "nolog" => SAB_NOLOG,
                     "norows" => SAB_NOROWS,
                     "noweaklog" => SAB_NOWEAKLOG,
+                    "nopromoslots" => SAB_NOPROMOSLOTS,
                     _ => 0,
                 };
             }
@@ -600,6 +621,14 @@ fn t0_copy(h: &mut Heap) {
         cells.windows(2).all(|w| w[0].0 < w[1].0),
         "cmark t0 copy: cells out of address order"
     );
+    // The marker has not run yet: a cell with `fmark` is on its stack or was born marked.
+    let mut pushed = cm.stack.clone();
+    pushed.sort_unstable();
+    let promoted: Vec<usize> = cells
+        .iter()
+        .map(|c| c.0)
+        .filter(|&c| has_fmark(cm, c) && pushed.binary_search(&c).is_err())
+        .collect();
     // The young survivors (marked, not old), for the stack report only.
     let mut young = std::mem::take(&mut h.cm.t0_young);
     young.clear();
@@ -646,6 +675,9 @@ fn t0_copy(h: &mut Heap) {
         }
     }
     h.cm.t0_young = young;
+    h.cm.t0_promoted = promoted;
+    h.cm.t0_origin = super::scan::origin_rsp();
+    h.cm.t0_weak.clear();
     h.cm.t0_cells = cells;
     h.cm.t0_words = words;
     h.cm.t0_logged = 0;
@@ -844,6 +876,7 @@ fn t0_check(h: &mut Heap) {
     let cm = &h.cm;
     let (mut cells, mut refs, mut over, mut viol, mut same, mut unscanned) =
         (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut unscanned_white = 0u64;
     let mut classes: std::collections::BTreeMap<(u8, usize, u8, u16), (u64, String)> =
         Default::default();
     for &(header, first, n) in &cm.t0_cells {
@@ -852,6 +885,13 @@ fn t0_check(h: &mut Heap) {
         }
         if scanned.binary_search(&header).is_err() {
             unscanned += 1;
+            // Not a violation by itself (a slack word is owed to nobody): a
+            // count that the start rule keeps low and `nopromoslots` raises.
+            for k in 0..n {
+                if let Some(child) = t0_cell(cm, cm.t0_words[first + k]) {
+                    unscanned_white += !has_fmark(cm, child) as u64;
+                }
+            }
             continue;
         }
         cells += 1;
@@ -882,7 +922,7 @@ fn t0_check(h: &mut Heap) {
         }
     }
     eprintln!(
-        "[cmark-t0] cycle={} t0_cells={} t0_words={} scanned_cells={} fmark_unscanned={} refs={} overwritten={} logged_t0={} violations={} same_word={} classes={}",
+        "[cmark-t0] cycle={} t0_cells={} t0_words={} scanned_cells={} fmark_unscanned={} unscanned_refs_white={unscanned_white} refs={} overwritten={} logged_t0={} violations={} same_word={} classes={}",
         cm.cycles,
         cm.t0_cells.len(),
         cm.t0_words.len(),
@@ -1082,6 +1122,11 @@ pub fn start_edge(header: usize, root: bool) {
         h.cm.closing_refused += 1;
         return;
     }
+    // The cell being traced has `fmark` already: this collection promoted it.
+    if !root && h.cm.sab & SAB_NOPROMOSLOTS != 0 && h.cm.ctx.2 != 0 && has_fmark(&h.cm, h.cm.ctx.2)
+    {
+        return;
+    }
     if let Some(t) = target(&h.cm, header, true) {
         if shade(&mut h.cm, t) && h.cm.closing && root && h.cm.check >= 2 {
             closing_stack_report(h, header);
@@ -1134,8 +1179,21 @@ pub fn end_due() -> bool {
 pub fn weak_read(bits: u64) -> bool {
     BUILT && {
         let h = heap();
-        let _ = bits;
-        matches!(h.cm.phase, Phase::Marking | Phase::Done) && h.cm.sab & SAB_NOWEAKLOG == 0
+        let marking = matches!(h.cm.phase, Phase::Marking | Phase::Done);
+        if marking && h.cm.check == 3 {
+            let a = (bits & ADDRESS_BITS) as usize;
+            if a & 7 == 0
+                && a >= PAGE
+                && h.cm
+                    .t0_cells
+                    .binary_search_by_key(&(a - HEADER), |c| c.0)
+                    .is_ok()
+                && !has_fmark(&h.cm, a - HEADER)
+            {
+                h.cm.t0_weak.push(a - HEADER);
+            }
+        }
+        marking && h.cm.sab & SAB_NOWEAKLOG == 0
     }
 }
 
@@ -1182,6 +1240,7 @@ pub fn end_closing() {
     take_log(&mut h.cm);
     h.cm.closing_pushed = h.cm.stack.len() as u64;
     let before = h.cm.cells;
+    let scanned_before = h.cm.scanned_cells.len();
     while !(h.cm.stack.is_empty() && h.cm.cur == h.cm.cur_end && h.cm.inbox.is_empty()) {
         step(&mut h.cm, usize::MAX);
         if h.cm.sab & SAB_EARLYEND == 0 {
@@ -1190,8 +1249,146 @@ pub fn end_closing() {
         take_log(&mut h.cm);
     }
     h.cm.closing_cells = h.cm.cells - before;
+    if h.cm.check == 3 {
+        closing_holders_report(h, scanned_before);
+    }
     h.cm.closing_cells_max = h.cm.closing_cells_max.max(h.cm.closing_cells);
 }
+/// `PHEAP_CMARK_CHECK=3`: WHO HELD, AT T0, THE CELLS THE CLOSING STEP SCANS.
+/// They were white when marking terminated. If the snapshot argument holds,
+/// nothing the marker is owed named them at t0: no cell it scanned, no young
+/// survivor, no cell born marked in the starting collection, no word the
+/// starting stack scan read, and no weak slot handed one out since. Then only
+/// each other and dead cells held them (an island a stale stack word names).
+/// Any other holder is an edge the start missed. A count over one run.
+#[inline(never)]
+fn closing_holders_report(h: &mut Heap, scanned_before: usize) {
+    let cm = &h.cm;
+    let mut closing: Vec<usize> = cm.scanned_cells[scanned_before..].to_vec();
+    if closing.is_empty() {
+        return;
+    }
+    closing.sort_unstable();
+    let mut scanned: Vec<usize> = cm.scanned_cells[..scanned_before].to_vec();
+    scanned.sort_unstable();
+    let mut weak = cm.t0_weak.clone();
+    weak.sort_unstable();
+    // Per closing cell: a bit per class of holder.
+    const SCANNED: u8 = 1;
+    const YOUNG: u8 = 2;
+    const PROMOTED: u8 = 4;
+    const STACK: u8 = 8;
+    const WEAK: u8 = 16;
+    const CLOSING: u8 = 32;
+    const WHITE: u8 = 64;
+    const BELOW: u8 = 128;
+    let mut held = vec![0u8; closing.len()];
+    let mut edges = [0u64; 8];
+    let mut first: Vec<String> = Vec::new();
+    let named = |w: u64| -> Option<usize> {
+        let a = (w & ADDRESS_BITS) as usize;
+        if a & 7 != 0 || a < PAGE {
+            return None;
+        }
+        closing.binary_search(&(a - HEADER)).ok()
+    };
+    for (young, list) in [(false, &cm.t0_cells), (true, &cm.t0_young)] {
+        for &(hd, at, len) in list.iter() {
+            let class = if young {
+                YOUNG
+            } else if scanned.binary_search(&hd).is_ok() {
+                SCANNED
+            } else if cm.t0_promoted.binary_search(&hd).is_ok() {
+                PROMOTED
+            } else if closing.binary_search(&hd).is_ok() {
+                CLOSING
+            } else {
+                WHITE
+            };
+            for k in 0..len {
+                let Some(i) = named(cm.t0_words[at + k]) else {
+                    continue;
+                };
+                held[i] |= class;
+                edges[class.trailing_zeros() as usize] += 1;
+                if class & (SCANNED | YOUNG | PROMOTED) != 0 && first.len() < 6 {
+                    first.push(format!(
+                        "holder {hd:#x}+{:#x} (class {class}, type {}, {len} words, fmark now={}, word now {:#x}) -> {:#x} (type {})",
+                        HEADER + 8 * k,
+                        type_of(hd),
+                        has_fmark(cm, hd),
+                        load_word(hd + HEADER + 8 * k),
+                        closing[i],
+                        type_of(closing[i])
+                    ));
+                }
+            }
+        }
+    }
+    // The t0 stack copy, as the conservative scan resolves a word: any address inside the cell.
+    for (n, &w) in cm.t0_stack.1.iter().enumerate() {
+        let p = (w & ADDRESS_BITS) as usize;
+        let i = closing.partition_point(|&c| c <= p);
+        if i == 0 || p >= cell_end(cm, closing[i - 1]).0 {
+            continue;
+        }
+        let slot = cm.t0_stack.0 + 8 * n;
+        let class = if cm.t0_origin != 0 && slot >= cm.t0_origin {
+            STACK
+        } else {
+            BELOW
+        };
+        held[i - 1] |= class;
+        edges[class.trailing_zeros() as usize] += 1;
+        if class == STACK && first.len() < 6 {
+            first.push(format!(
+                "t0 stack slot {slot:#x} word {w:#x} -> {:#x}+{:#x} (type {})",
+                closing[i - 1],
+                p - closing[i - 1],
+                type_of(closing[i - 1])
+            ));
+        }
+    }
+    let mut not_old_at_t0 = 0u64;
+    for (i, &c) in closing.iter().enumerate() {
+        not_old_at_t0 += cm.t0_cells.binary_search_by_key(&c, |x| x.0).is_err() as u64;
+        if weak.binary_search(&c).is_ok() {
+            held[i] |= WEAK;
+            edges[WEAK.trailing_zeros() as usize] += 1;
+        }
+    }
+    let cells = |bit: u8| held.iter().filter(|&&x| x & bit != 0).count();
+    let owed = SCANNED | YOUNG | PROMOTED | STACK | WEAK;
+    eprintln!(
+        "[cmark-island] cycle={} closing_cells={} pushed={} not_old_at_t0={not_old_at_t0} scanned={}/{} young={}/{} promoted={}/{} stack={}/{} weak={}/{} any_owed={} closing={}/{} white={}/{} below_origin={}/{} no_holder={} t0_origin={:#x}",
+        cm.cycles + 1,
+        closing.len(),
+        cm.closing_pushed,
+        cells(SCANNED),
+        edges[0],
+        cells(YOUNG),
+        edges[1],
+        cells(PROMOTED),
+        edges[2],
+        cells(STACK),
+        edges[3],
+        cells(WEAK),
+        edges[4],
+        cells(owed),
+        cells(CLOSING),
+        edges[5],
+        cells(WHITE),
+        edges[6],
+        cells(BELOW),
+        edges[7],
+        held.iter().filter(|&&x| x == 0).count(),
+        cm.t0_origin
+    );
+    for l in &first {
+        eprintln!("[cmark-island-hole]   {l}");
+    }
+}
+
 /// The cycle cannot be closed (no young collection can run now): the full
 /// collection that follows finds it incomplete and drops it.
 pub fn abandon() {
@@ -1376,6 +1573,7 @@ pub(super) fn close(h: &mut Heap) {
         clear_fmark(h);
         (h.cm.t0_cells, h.cm.t0_words, h.cm.t0_young, h.cm.t0_stack) =
             (Vec::new(), Vec::new(), Vec::new(), (0, Vec::new()));
+        (h.cm.t0_promoted, h.cm.t0_weak) = (Vec::new(), Vec::new());
         return;
     }
     h.cm.cycles += 1;
@@ -1383,6 +1581,7 @@ pub(super) fn close(h: &mut Heap) {
         t0_check(h);
         (h.cm.t0_cells, h.cm.t0_words, h.cm.t0_young, h.cm.t0_stack) =
             (Vec::new(), Vec::new(), Vec::new(), (0, Vec::new()));
+        (h.cm.t0_promoted, h.cm.t0_weak) = (Vec::new(), Vec::new());
     }
     h.cm.checking = h.cm.check != 0;
     let (mut marked, mut unmarked) = (0u64, std::mem::take(&mut h.cm.old_unmarked));

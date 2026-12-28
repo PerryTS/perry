@@ -140,7 +140,7 @@ impl EdgeFacts {
             heap: heap(),
             collection_off: super::collection_off(),
             cm_start: heap().cm.starting,
-            cm_check: heap().cm.checking,
+            cm_check: super::cmark::wants_parent(heap()),
         }
     }
 
