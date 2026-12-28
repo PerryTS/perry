@@ -75,7 +75,7 @@ pub struct WellKnownBinding {
     pub tracking: Option<String>,
     /// Upstream provenance pin — which release of the npm package this
     /// wrapper ports, and when it was last reviewed against it. See
-    /// `docs/src/native-libraries/upstream-pins.md` and the lock-step
+    /// `docs/src/native-libraries/governance.md` and the lock-step
     /// gate in `scripts/binding_pins.mjs`. `None` for entries exempt
     /// from pinning (`node_builtin`, `alias_of`, and perry-owned
     /// packages).
