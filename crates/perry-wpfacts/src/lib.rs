@@ -1609,6 +1609,7 @@ fn compute_act<'a>(
     let t2 = std::time::Instant::now();
     let mut laps = laps::Laps::new();
     g.resolve_param_guards();
+    g.m.release_solver_storage();
     g.copies = copies::Copies::new(&g.m);
     laps.lap("copies");
     stop_point!();

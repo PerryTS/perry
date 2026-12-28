@@ -172,6 +172,12 @@ fn hash(rule: &Cons) -> u64 {
 }
 
 impl NodeConstraints {
+    pub(crate) fn release_indexes(&mut self) {
+        if let Rules::Many(many) = &mut self.0 {
+            self.0 = Rules::Few(std::mem::take(&mut many.list));
+        }
+    }
+
     fn list(&self) -> &Vec<Entry> {
         match &self.0 {
             Rules::Few(list) => list,
