@@ -176,8 +176,6 @@ perry check src/ --fix
 | `--fix-unsafe` | Include fixes that Perry is less sure of |
 | `--target harmonyos` | Also warn about calls that do nothing on HarmonyOS |
 
-`--all` and `--deep-deps` have no effect.
-
 ## doctor
 
 Checks the linker, Perry's runtime library and the project configuration, and looks for
@@ -187,7 +185,7 @@ a new version.
 perry doctor
 ```
 
-`--quiet` shows only the checks that fail.
+`--quiet` shows only the checks that fail. `-v` adds details for people who work on Perry.
 [Compatibility reports](telemetry.md) have two flags here: `--show-pending-reports` and
 `--clear-report-cache`.
 

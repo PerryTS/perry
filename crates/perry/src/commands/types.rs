@@ -87,9 +87,7 @@ pub fn write_perry_type_stubs(project_path: &Path, quiet: bool) -> Result<()> {
     fs::write(stdlib_dir.join("index.d.ts"), PERRY_STDLIB_DTS)?;
 
     if !quiet {
-        println!(
-            "  Created .perry/types/ type stubs (ui, ios, thread, i18n, system, media, audio, tui, webassembly, build, native, stdlib)"
-        );
+        println!("  Created .perry/types/ (type definitions for your editor)");
     }
 
     Ok(())

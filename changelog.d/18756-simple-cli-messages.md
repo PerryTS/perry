@@ -1,0 +1,1 @@
+`perry check`, `doctor`, `run`, `init` and `publish` say in one plain sentence what happened and what to do; `-v` adds the details for people who work on Perry. Five flags are removed: `compile --strict-eval`, `check --all`, `check --deep-deps`, `publish --skip-verify` and `lock --input`. They never did anything, so a script that passes one only has to delete it.

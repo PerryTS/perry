@@ -28,7 +28,7 @@ def compile_source(compiler, directory, name, source):
     env = dict(os.environ, PERRY_NO_CACHE="1", PERRY_DISABLE_BUILD_CACHE="1", PERRY_KEEP_SYMBOLS="1",
                PERRY_LL_OPT_LEVEL="s", PERRY_SPECIALIZED_ABI="1")
     run([compiler, "compile", str(entry), "-o", str(output), "--no-cache",
-         "--function-source", "header", "--strict-eval", "--strict-dynamic-import",
+         "--function-source", "header", "--strict-dynamic-import",
          "--strict-unimplemented"], env=env, timeout=300)
     return output
 
