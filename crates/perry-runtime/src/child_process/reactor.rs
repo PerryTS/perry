@@ -1492,21 +1492,26 @@ fn cp_reactor_pump_inner() {
     // callbacks which allocate / can trigger GC; the GC root scanner also locks
     // CP_LIVE, so holding it across an allocation would deadlock the same
     // thread).
-    let to_spawn: Vec<(u64, u64)> = {
+    let to_spawn: Vec<u64> = {
         let guard = cp_live_lock();
         match guard.as_ref() {
             Some(map) => map
                 .iter()
                 .filter(|(_, lc)| crate::agent::owns(lc.owner) && !lc.spawned)
-                .map(|(h, lc)| (*h, lc.cp_bits))
+                .map(|(h, _)| *h)
                 .collect(),
             None => Vec::new(),
         }
     };
-    for &(handle, cp_bits) in &to_spawn {
+    for &handle in &to_spawn {
+        // Earlier listeners can move every child in the registry.
+        let Some(cp_bits) = cp_lookup_cp_bits(handle) else {
+            continue;
+        };
         cp_loop_turn(|| {
             cp_emit(f64::from_bits(cp_bits), "spawn", &[]);
         });
+        crate::promise::microtasks::js_promise_run_microtasks_checkpoint();
         if let Some(map) = cp_live_lock().as_mut() {
             if let Some(lc) = map.get_mut(&handle) {
                 lc.spawned = true;
