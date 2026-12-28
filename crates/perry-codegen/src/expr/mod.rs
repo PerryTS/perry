@@ -4597,6 +4597,14 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
         return Ok(Some(value));
     }
 
+    // The guard of a packed loop copy proved the element a Number: ToInt32 of
+    // it needs neither a test nor the dynamic operator, whose Number result
+    // would take the running value of `s ^= a[i]` through a double.
+    if crate::stmt::stable_packed_loop::has_numeric_index_fact(ctx, expr) {
+        let value = lower_expr(ctx, expr)?;
+        return Ok(Some(ctx.toint32_wrap(&value)));
+    }
+
     let lowered = match crate::try_lower!(ctx, lower_numeric_operand_value(ctx, expr))? {
         Some(lowered) => lowered,
         // Mutable numeric accumulators do not have a stable plain-f64 slot
