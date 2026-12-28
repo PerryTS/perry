@@ -128,21 +128,20 @@ pub struct OnceWrap {
 
 /// The parts `Cons::EventsPart` keeps (rule EE-ADD).
 pub mod events_part {
-    /// The `_events` maps of the program: objects and markers, no ⊤.
+    /// The `_events` maps of the program: objects, no ⊤.
     pub const MAP: u8 = 0;
-    /// Of `events[type]`: `typeof` "function"; ⊤ and markers.
+    /// Of `events[type]`: `typeof` "function"; ⊤.
     pub const FN: u8 = 1;
-    /// Of `events[type]`: the other objects (a list); ⊤ and markers.
+    /// Of `events[type]`: the other objects (a list); ⊤.
     pub const LIST: u8 = 2;
     /// Of `_events`: its primitives only, no token (rule EE-NEW).
     pub const PRIM: u8 = 3;
-    /// Of an emitter: the objects of the program (a fact unit's template)
-    /// and markers, whose `_events` the program may leave unset (rule EE-NEW);
+    /// Program emitters can leave their _events map unset (rule EE-NEW).
     /// no ⊤, no realm-born object (the runtime always gave it a map).
     pub const OWNER: u8 = 4;
     /// Rule EE-STORE: of a value a program stores into an emitter's own
     /// runtime map (`[[EventsOwner]]`), the lists that are no mirror list
-    /// (`[[EventsListOwner]]`); ⊤ and markers.
+    /// (`[[EventsListOwner]]`); ⊤.
     pub const STORED_LIST: u8 = 5;
     /// Rule EE-STORE: the mirror lists alone.
     pub const MIRROR_LIST: u8 = 6;
@@ -153,8 +152,7 @@ pub mod events_part {
 
 /// Primitive kind bits carried next to the object tokens of a node.
 /// What a test value must be able to hold for a [`Cons::Guard`] to let its
-/// branch through. ⊤ and parameter or argument markers (another unit's or
-/// an unseen caller's value) can hold anything; every other token is an
+/// branch through. TOP can hold anything. Every other token is an
 /// object or a function: truthy, neither `undefined` nor `null`, and no
 /// String (its ToPrimitive may return one or a number).
 pub mod guard;
@@ -408,12 +406,7 @@ pub enum Native {
     Family(u32),
 }
 
-/// An object every unit shares (decision 151): the runtime's own objects
-/// (`Object.prototype` and the builtin prototypes, the builtin namespaces and
-/// the global object, builtin function values) are one object for the whole
-/// program, and ⊤ may be any of them. A value contract names them
-/// (`ValueContract::shared`); what one unit does to them is every unit's
-/// ([`SharedWrite`]).
+/// Runtime objects shared by the whole program.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Shared {
     Top,
@@ -422,34 +415,6 @@ pub enum Shared {
     Builtin(BuiltinNs),
     BuiltinFn,
     NativeProto(String),
-}
-
-/// What a unit does to a [`Shared`] object that other units' lookups can
-/// see: published by every unit (`ProgramFacts::shared_out`) and replayed in
-/// every unit's solve (`Model::replay_shared`), as whole-program facts see
-/// every module's writes in one solve.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum SharedWrite {
-    /// A store under a key (`None`: computed) (`Model::store_into`).
-    Store(Shared, Option<String>),
-    /// An accessor installed under a key (`Cons::AccessorInstall`).
-    Accessor(Shared, String),
-    /// The object reached unmodeled code (`Model::escape`): any key of it
-    /// may be written.
-    Unmodeled(Shared),
-    /// The object escaped (`Model::escape`): unknown code holds it, and per
-    /// unit that includes the other units' code. It is ⊤ there, so every
-    /// unit's store into ⊤ may be a store into it (`units::shared_closure`).
-    Handed(Shared),
-    /// A HARD mark (`Model::mark_hard`: `defineProperty`, `delete`,
-    /// `setPrototypeOf` ...) on the object: on `Object.prototype` every
-    /// chain through it is HARD, as the whole program derives it.
-    Hard(Shared, Hard),
-    /// DECISIONS 234: a delete, defineProperty or `with` under a key
-    /// (`None`: computed) on an object ⊤ denotes: it may remove or redefine
-    /// that key of any escaped object (`top_reshape`). A delete or define on
-    /// a parameter marker travels as `Hard` (the callers pass the objects).
-    Removed(Option<String>),
 }
 
 /// What gen knows of the Array a `new Array(...)` call births
@@ -743,11 +708,6 @@ pub struct FuncInfo {
     /// The function whose body creates this closure (`NO_FN` for
     /// declarations, methods and builtins).
     pub parent: FnIdx,
-    /// Another unit's function seen through a contract that lets any unit
-    /// use it (a stand-in's method, a function contract's stand-in; not a
-    /// closed one, whose users its owner knows): published onward, it
-    /// leaves with that contract (DECISIONS 120, `Model::escape`).
-    pub forwarded: bool,
     /// RULE RP (`gen/ret_param.rs`): every completion of the body returns
     /// the unreassigned plain parameter at this position, so a direct call
     /// returns the argument it passes there (ECMA-262 10.2.1.3).
@@ -1020,26 +980,6 @@ impl CallSite {
     }
 }
 
-/// What a published class's method did to its receiver (`Model::recv_log`).
-#[derive(Clone, Copy, Debug)]
-pub enum RecvEffect {
-    Store(Key, NodeId, SiteId),
-    Hard(Hard, u32),
-    Escape(u32),
-}
-
-/// What another unit's method does to its receiver (DECISIONS 57): its use
-/// and reach marks (`MARK_*`) and the keys it stores (`None`: any key).
-#[derive(Clone, Debug)]
-pub struct ThisContract {
-    pub uses: u8,
-    pub reach: u8,
-    pub stores: Option<Vec<String>>,
-    /// What the method stores under each key of `stores`, in order
-    /// (DECISIONS 179): the values its flow describes, ⊤ where none does.
-    pub values: Vec<NodeId>,
-}
-
 /// What a settled window read on the way (`gen::settled::Win`): global
 /// names, keys an inert construction stored through `[[Set]]` and the
 /// classes it constructed (R9READ5).
@@ -1148,11 +1088,11 @@ impl Key {
 #[path = "model_records.rs"]
 mod records;
 pub use records::{
-    AnyWriters, ChainAct, DESCRIPTOR_KEYS, DescriptorPart, FieldWriters, FnJoined, GuardWake, Hard,
+    AnyWriters, ChainAct, DESCRIPTOR_KEYS, DescriptorPart, FieldWriters, Hard,
     INSPECT_CUSTOM_METHOD, INSPECT_DEFAULT_LIMIT, INSPECT_HARD_CAP, INSPECT_PCT_O_LIMIT, InspectAt,
-    LitSpread, LoadRelay, LoadRelayFire, LoadRelayUse, NO_RUN, NativeMiss, NativeRun, NativeWrite,
-    Node, ObjKeyMemo, Protocol, StoreFlow, StoreFlowKey, StoreName, StoreRelay, StoreSite,
-    WK_HAS_INSTANCE, WK_TO_PRIMITIVE, WK_TO_STRING_TAG, WorkProfile,
+    LitSpread, LoadRelay, LoadRelayFire, LoadRelayUse, NativeMiss, NativeWrite, Node, ObjKeyMemo,
+    Protocol, StoreName, StoreRelay, StoreSite, WK_HAS_INSTANCE, WK_TO_PRIMITIVE, WK_TO_STRING_TAG,
+    WorkProfile,
 };
 pub(crate) use records::{OBJECT_TAG_KEYS, OBJKEY_PROBE};
 mod cons;
@@ -1661,10 +1601,6 @@ pub struct Model {
     /// exports itself (those shadow every `export *`).
     pub star_from: FxHashMap<Tok, Vec<Tok>>,
     pub ns_own: crate::pts::FxHashSet<(Tok, Atom)>,
-    /// The names of `ns_own` a module exports to its other units only
-    /// (`DeclUnitView::unit_exports`, §12.3): no namespace key, so no
-    /// namespace read resolves them (`derive::callee::resolve_export`).
-    pub ns_unit_only: crate::pts::FxHashSet<(Tok, Atom)>,
     pub all_fields: FxHashMap<Tok, NodeId>,
     /// `Model::hole`: what an Array's iteration reads at a hole.
     pub holes: FxHashMap<Tok, NodeId>,
@@ -2452,8 +2388,6 @@ pub struct Model {
     pub late_esc_cost: u64,
     pub reasons: Vec<String>,
     pub reason_index: FxHashMap<String, u32>,
-    pub top_node: NodeId,
-    pub prim_nodes: [NodeId; 8],
     pub all_prim_node: NodeId,
     /// The new targets of the program's `Reflect.construct` calls.
     pub reflect_new_targets: NodeId,
@@ -2606,12 +2540,6 @@ pub struct Model {
     /// Rule R-EFFECT-READ: the read node of a declared effect's [[Get]] per
     /// (operand node, key, region) (`builtins::effects::effect_read`).
     pub effect_reads: FxHashMap<(NodeId, Option<Key>, NodeId), NodeId>,
-    /// FB-RECV-BIND: the receivers the method lookups found each function
-    /// value on (`Model::fb_bind`).
-    pub fb_lookup_this: FxHashMap<Tok, NodeId>,
-    /// FB-RECV-BIND: the lookup node that feeds the `this` term of the run
-    /// `bind_instance` binds now (`Model::fb_bind_run`).
-    pub fb_run_this: Option<NodeId>,
     pub builtin_callee: crate::pts::FxHashSet<NodeId>,
     /// Shared accessor walks: (receiver, start, key, load/store/call) → the
     /// node the walk's accessors feed (load/call) or read from (store).
@@ -2628,10 +2556,6 @@ pub struct Model {
     /// Accessor groups: (holder, key or Any) → the shared nodes every
     /// lookup that reaches the holder's accessors uses (`AccGroup`).
     pub acc_groups: FxHashMap<(Tok, Key), AccGroup>,
-    /// Finite fallback: the one call of a non-function accessor value per
-    /// (value, setter), joined by every group it hangs off
-    /// (`fallback_group_call`): receiver, stored value, result and throw region.
-    pub fallback_group_calls: FxHashMap<(Tok, bool), (NodeId, NodeId, NodeId, NodeId)>,
     /// The nodes the escape walks of `escaped_accessor_runs` store from or
     /// load into: an accessor group hit by an act on one of them is an
     /// access by unknown code (`group_hit`, `LAY_ESC`).
@@ -2650,25 +2574,11 @@ pub struct Model {
     pub(crate) strs_src_at: u32,
     /// The solve's interned points-to sets (`crate::pts::SetTable`).
     pub sets: crate::pts::SetTable,
-    /// Set by `add_tokens` when it leaves a delivered token out of the node
-    /// (a marker that crossed into the node's own marker, a member that is
-    /// the node's ⊤). A caller that learns a subset pair (rule SUBSET-EDGE)
-    /// clears it before its delivery.
+    /// SUBSET-EDGE learns a pair only when delivery retained every token.
     pub(crate) left_out: bool,
-    /// Negative control (`FactsConfig::sabotage` = `submemo-marker`): rule
-    /// SUBSET-MEMO skips a delivery also while a parameter marker is live.
-    pub submemo_marker_sabotage: bool,
     /// Rule OFFERED's epoch (`Model::later_changed`): the number of events
     /// so far that change what an arrival does at a node that holds ⊤.
     pub(crate) later_epoch: u64,
-    /// Negative controls of rule OFFERED (`FactsConfig::sabotage`):
-    /// `offered-marker` answers while a parameter marker is live,
-    /// `offered-other-node` keys a record by the target's set instead of the
-    /// target node, `offered-epoch` answers at a node that holds ⊤ and left
-    /// nothing out yet whatever happened since the record,
-    /// `offered-pop-late` asks and learns at a pop also when the node's set
-    /// changed after the pop took its delta.
-    pub offered_marker_sabotage: bool,
     pub offered_node_sabotage: bool,
     pub offered_epoch_sabotage: bool,
     pub offered_pop_sabotage: bool,
@@ -2741,12 +2651,6 @@ pub struct Model {
     /// reached that holder (the receiver itself or a prototype in its
     /// closure), so installing an accessor replays only those.
     pub any_walk_holders: FxHashMap<Tok, Vec<(Tok, Key, ChainAct)>>,
-    /// Published literals whose own accessors leave to other units
-    /// (`leave_walk`): the node what they return loads into.
-    pub leave_loads: FxHashMap<Tok, NodeId>,
-    /// This unit's literals whose own getters became contract functions
-    /// (`Gen::note_own_getters`): only theirs are contract getters.
-    pub getter_owners: crate::pts::FxHashSet<Tok>,
     /// Source token of a spread -> its targets (and the spread site): a key
     /// the source gains later is copied too (`Model::field`).
     pub spread_to: FxHashMap<Tok, Vec<(Tok, SiteId)>>,
@@ -2891,15 +2795,9 @@ pub struct Model {
     /// whether the receiver's own builtin members were skipped too).
     /// Once the key no longer shadows,
     /// the lookup takes them.
-    pub shadowed: FxHashMap<Tok, Filed<(Atom, ChainAct, bool)>>,
-    /// The receivers of `shadowed` by the key they skipped and by each class
-    /// `Model::shadows` consults for them (the template of an object; the
-    /// classes a receiver token or marker stands for, also those
-    /// `register_virt` adds later). An event that can revoke a shadow names
-    /// its key (`reshape`, `top_reshape`) or its classes (`note_inst`,
-    /// `flush_present_reads`) and re-checks the lookups filed under it; an
-    /// event of every key re-checks all (`flush_shadowed(None)`). Entries
-    /// stay once filed (`shadowed_keyed`, `shadowed_classed`: filed once).
+    pub shadowed: FxHashMap<Tok, Filed<(Atom, ChainAct)>>,
+    /// Index shadowed lookups by the key and classes whose changes can invalidate
+    /// them.
     pub shadowed_by_key: FxHashMap<Atom, Vec<Tok>>,
     pub shadowed_by_class: FxHashMap<TmplId, Vec<Tok>>,
     pub shadowed_keyed: crate::pts::FxHashSet<(Tok, Atom)>,
@@ -2915,10 +2813,8 @@ pub struct Model {
     /// holds, and whether it has taken the own `length` field
     /// (`Model::ta_len_open`, once an own `length` may exist).
     pub ta_len_gates: FxHashMap<Tok, (NodeId, bool)>,
-    /// DECISIONS 234: keys a delete or defineProperty through ⊤ may have
-    /// removed or redefined (`top_reshaped_any`: every key), in any unit
-    /// (`SharedWrite::Hard(Shared::Top, ..)`). ⊤ denotes escaped objects
-    /// only (DECISIONS 150): it revokes no other object's key.
+    /// A delete or definition through TOP can invalidate own keys only on escaped
+    /// objects.
     pub top_reshaped_keys: crate::pts::FxHashSet<Atom>,
     pub top_reshaped_any: bool,
     /// HOSTINDEX: named reads of host instances the declared prototype
@@ -3219,9 +3115,6 @@ pub struct Model {
     /// by the nodes of the value their capability is resolved and rejected
     /// with.
     pub executors: FxHashMap<(NodeId, NodeId), Tok>,
-    /// The function standing for another unit's accessors on the shared
-    /// objects (`builtins::other_unit_accessor`).
-    pub other_accessor: Option<Tok>,
     /// The bodies of closure expressions and of function declarations
     /// (`bindings::BodyRef`: what codegen may call without the dispatcher).
     pub closures: crate::pts::FxHashSet<FnIdx>,
@@ -3306,18 +3199,8 @@ pub struct Model {
     /// The native call being dispatched: a value it hands to unknown code
     /// may run there, throwing into the call's region.
     pub cur_native_call: Option<CallId>,
-    /// NATIVE-SITE: the builtin model run in progress past the work bound
-    /// (`Model::with_native`): its call, and how many nodes it made so far
-    /// at each (model run, code position under `builtins/`).
-    pub native_site: Option<(CallId, FxHashMap<(NativeRun, &'static str, u32, u32), u32>)>,
-    /// NATIVE-SITE: the node the first widened run of a builtin model at a
-    /// call made at (model run, code position, ordinal); the runs of later
-    /// receivers of the same model at the call make no node there, they
-    /// join it.
-    pub native_site_nodes: FxHashMap<(CallId, NativeRun, &'static str, u32, u32, u32), NodeId>,
-    /// The native calls being dispatched (`Model::native_frame`), innermost
-    /// last: (call, the builtin function or namespace run, its receiver).
-    pub native_callees: Vec<(CallId, Tok, Option<Tok>)>,
+    /// The innermost known builtin and its call, captured by delayed declarations.
+    pub(crate) cur_native_callee: Option<(CallId, Tok)>,
     /// The class objects unknown code can reach (escaped): a `Reflect.construct`
     /// whose target may be unknown constructs each of them (`Cons::ReflectNew` here).
     pub escaped_classes: NodeId,
@@ -3369,11 +3252,6 @@ pub struct Model {
     /// `PERRY_WPF_KEYREAD=1` only (`diagnostics::keysnap_plan`): the nodes
     /// snapshotted when the realm is first held; `None` otherwise.
     pub keysnap: Option<Box<crate::diagnostics::KeySnap>>,
-    /// No interpreted code can run in the program (no dynamic code, no
-    /// dynamic code reach, no direct eval scope): what this unit publishes
-    /// reaches compiled units only, which use another unit's stand-in
-    /// through its contract (DECISIONS 120, `Model::escape`).
-    pub interp_free: bool,
     /// The bound value per (birth site, root target, whether the target is
     /// itself a bound value).
     pub bound_index: FxHashMap<(CallId, Tok, bool, usize, bool, ArgList), u32>,
@@ -3499,19 +3377,8 @@ pub struct Model {
     /// fail, of which only a failed [[Set]] that would have created a key
     /// matters to a fact (`objproto_frozen_sets_fail`).
     pub objproto_frozen: Option<(Hard, u32)>,
-    /// Per unit: what this unit's code does to the shared objects
-    /// ([`SharedWrite`]), not counting what it replays of other units'.
-    pub shared_out: std::collections::BTreeSet<SharedWrite>,
-    /// Writing for other units' code: replaying their shared writes
-    /// (`Model::replay_shared`), or the unit boundary standing in for what
-    /// they do with this unit's values (`Gen::unit_boundary`). Each unit
-    /// publishes its own writes; these are not this unit's.
-    pub shared_replay: bool,
-    /// The boundary's store standing in for other units' stores into what
-    /// this unit gives them (`Gen::unit_boundary`): not this unit's write.
-    pub other_units_store: Option<NodeId>,
-    /// This run is one unit of a per-unit solve (`Config::unit`).
-    pub unit_mode: bool,
+    /// Shared objects handed directly to unknown code.
+    pub handed_shared: crate::pts::FxHashSet<Shared>,
     /// Prototype nodes of escaped values (`Model::escape_inner`): what
     /// escapes there is reached along a chain, not handed over as a value.
     pub chain_sinks: crate::pts::FxHashSet<NodeId>,
@@ -3801,11 +3668,6 @@ pub struct Model {
     /// published under each constant path (`Gen::cjs_path_node`).
     pub cjs_union: NodeId,
     pub cjs_unknown: NodeId,
-    /// DECISIONS 171: cell nodes nothing in the unit consumed when it was
-    /// seeded (`Gen::seed_cell`); the first successor or constraint of one
-    /// moves it to `cell_woken`, and the unit seeds it then.
-    pub cell_watch: crate::pts::FxHashSet<NodeId>,
-    pub cell_woken: Vec<NodeId>,
     pub cjs_paths: FxHashMap<Atom, NodeId>,
     /// Rule CJS-FRESH-KEY (`cjs_fresh_key`): the names of compiled modules
     /// the runtime never caches a record of its own making under. Set once,
@@ -4078,29 +3940,7 @@ pub struct Model {
     pub worker_side: Vec<bool>,
     /// Explain: builtin function values minted, by the arm that minted them.
     pub bf_mints: FxHashMap<&'static str, u32>,
-    /// Per unit (design §17.16 (b)): the global object's program-owned
-    /// fields are cells (`global:<key>`), made at the unit boundary. A field
-    /// first named later holds ⊤ and sets `global_late`: the unit then
-    /// publishes `global:*` unknown, as for a global unmodeled code writes.
-    pub global_cells: bool,
-    pub global_late: bool,
-    /// This unit's own code (not a replayed write of another unit's,
-    /// `shared_replay`) put the globals in reach of unmodeled code: the
-    /// global object reached ⊤, a computed key of it was written, a global
-    /// was named after the boundary. Its `global:*` write says so; a
-    /// replayed one is its writer's, published there already.
     pub global_written_own: bool,
-    /// DECISIONS 94: arrays published through an element cell
-    /// (`arr:<name>`, `Gen::arr_leaves`) and other units' arrays this unit
-    /// holds, each with the seed of cell `arr:<name>#named`: a named field
-    /// of one holds what that seed holds (⊤ once another unit stored a
-    /// named key) and what is stored there escapes (no contract describes
-    /// it). `arr_named`: the ones this unit stored a named key into.
-    pub cell_arrs: FxHashMap<Tok, NodeId>,
-    pub arr_named: crate::pts::FxHashSet<Tok>,
-    /// What was stored under a named key into an array, per array (in unit
-    /// mode; sunk if the array turns out to be shared, `Gen::arr_leaves`).
-    pub arr_named_srcs: FxHashMap<Tok, Vec<NodeId>>,
     /// Targets of a possible [[Prototype]] write (TOP included).
     pub super_relink: crate::pts::FxHashSet<Tok>,
     /// The `JSON.parse` objects of `super_relink` whose [[Prototype]] write
@@ -4146,10 +3986,6 @@ pub struct Model {
     /// SKINROOT12: a copy's named `__proto__` stores (value node, site) into
     /// a receiver whose copy store has not reached `__proto__` yet.
     pub proto_copy_wait: crate::pts::FxHashMap<(SiteId, Tok), Vec<(NodeId, SiteId)>>,
-    /// Another unit's classes this unit gives as a class object's parent:
-    /// their constructor runs on a receiver their unit does not see. The
-    /// census reports each (`Gen::reports`, `extends <class>`).
-    pub relinked_parents: crate::pts::FxHashSet<TmplId>,
     /// Source constructor of a type-specialized instance layout (compiler data).
     pub constructor_origins: FxHashMap<TmplId, TmplId>,
     pub constructor_this_done: crate::pts::FxHashSet<(CallId, TmplId, Tok)>,
@@ -4170,51 +4006,6 @@ pub struct Model {
     /// stored answer attaches a `Cons::CallThis` that makes the next one).
     pub replaying: bool,
     pub replay_q: Vec<(NodeId, Cons, u32)>,
-    /// Past the work bound (`Model::past_work_bound`): a call that would
-    /// make a new calling context runs the function's shared instance
-    /// (`Model::bind_layout`), so the solve reaches a coarser fixpoint.
-    pub widened: bool,
-    /// Selected before generation on a fresh fallback solve. A generated
-    /// string uses an unrestricted key, including a class's own prototype.
-    pub finite_fallback: bool,
-    /// Rule FB-RECV (finite fallback only; `PERRY_FACTS_FBRECV=0` turns it
-    /// off): a method call binds a builtin method once per (call, callee);
-    /// what the method does with each receiver that does not depend on
-    /// which method it is runs once per (call, receiver)
-    /// (`solve::native_value::FB_RECV`).
-    pub fb_recv: bool,
-    /// Rule FB-RECV-BIND (finite fallback only; `PERRY_FACTS_FBBIND=0`
-    /// turns it off): the receivers a method lookup finds a summarized
-    /// function on are inputs of the function's runs, never a part of a
-    /// binding. Each joins the function value's one lookup node
-    /// (`fb_lookup_this`) once; a method call binds the run once per
-    /// (call, function), its `this` term fed by that node
-    /// (`Model::fb_bind_run`): Σ (function, receiver) + Σ (call,
-    /// function), never calls × functions × receivers.
-    pub fb_bind: bool,
-    /// Rule FB-ONE-RUN, builtin half (finite fallback only;
-    /// `PERRY_FACTS_FBONERUN=0` turns it off): a builtin model whose steps
-    /// do not branch on its receiver runs once per (call, native,
-    /// receiver class) on a receiver node (`fb_class_recv`) each receiver
-    /// token joins, never once per (call, native, receiver).
-    pub fb_one_run: bool,
-    /// FB-ONE-RUN: the receiver node of each (call, native, receiver
-    /// class) run.
-    pub fb_class_recv: FxHashMap<(CallId, Tok, u8), NodeId>,
-    /// Rule FB-WALK-SITE, step 1 (finite fallback only;
-    /// `PERRY_FACTS_FBWALK=0` turns it off): a load, call or lookup walk
-    /// node (`Model::shared_act`) and its raise node make their site edges
-    /// when they first hold a value (`Cons::WalkLive`); until then the
-    /// sites wait here, as a store walk's sources wait for a consumer
-    /// (`walk_store_pending`). An empty walk costs no edges.
-    pub fb_walk: bool,
-    /// FB-WALK-SITE: the site nodes each empty walk node waits to feed.
-    pub walk_live_pending: FxHashMap<NodeId, Vec<NodeId>>,
-    /// Finite fallback: the longest explicit argument list of a program
-    /// call (`Model::finite_call_list`), computed at the first made call.
-    pub finite_arity: Option<usize>,
-    /// Legacy report field. A fallback fixed point has no second work bound.
-    pub widened_stop: bool,
     pub pops: u64,
     /// Calls/`new` of a ⊤ callee: with the interpreter linked, one could be
     /// the Function constructor or `vm` (E14).
@@ -4234,182 +4025,9 @@ pub struct Model {
     /// With the profile: where the solve work went (`WorkProfile`).
     pub prof: Option<Box<WorkProfile>>,
     pub fn_inst: FxHashMap<FnIdx, TmplId>,
-    /// Per-unit contracts (design §11.2): the methods of a published class
-    /// run on its receiver token (`Model::publish_class`), one per published
-    /// class whose chain inside the unit holds the method.
-    pub published_this: FxHashMap<FnIdx, Vec<Tok>>,
-    /// A published class's receiver token -> its class.
-    pub recv_class: FxHashMap<Tok, TmplId>,
-    /// Receiver tokens and receiver markers (DECISIONS 59): their prototype
-    /// chain (the published classes they stand for), and the method keys a
-    /// named load resolves through it instead of the own field.
-    pub virt_protos: FxHashMap<Tok, Vec<TmplId>>,
-    pub virt_by_class: FxHashMap<TmplId, Vec<Tok>>,
-    /// Named-load nodes on those tokens, and their keys per token.
-    pub virt_nodes: FxHashMap<(Tok, Atom), NodeId>,
-    pub virt_tok_keys: FxHashMap<Tok, Vec<Atom>>,
-    /// Keys an instance of a published class may hold as own keys (stored
-    /// by the class code), and classes whose instances may hold any key (a
-    /// computed store, a hard operation, an escape).
-    pub virt_revoked: crate::pts::FxHashSet<(TmplId, Atom)>,
-    pub virt_open: crate::pts::FxHashSet<TmplId>,
-    /// DECISIONS 231(c): keys the code of this unit stores, with known
-    /// values, into an instance or receiver of each published class or a
-    /// subclass (`virt_store`), and the node holding those values: the own
-    /// field a receiver of the class reads.
-    pub virt_stored: FxHashMap<(TmplId, Atom), NodeId>,
-    /// Published classes an instance or receiver of which escaped: a store
-    /// into ⊤ under a key (any unit's, `top_stored`) may be a store into it.
-    pub virt_escaped: crate::pts::FxHashSet<TmplId>,
     /// The keys stored into ⊤ (this unit's stores and the replayed ones);
     /// `None`: under a computed key.
     pub top_stored: crate::pts::FxHashSet<Option<Atom>>,
-    /// DECISIONS 231(b): argument markers that stood for receiver markers
-    /// only and now stand for another value too: every key may be an own
-    /// key of what they denote, as for an opened class (`virt_own`).
-    pub virt_tok_open: crate::pts::FxHashSet<Tok>,
-    /// The argument markers (no reach) each marker is a member of, for the
-    /// receiver classes an argument marker stands for (`virt_member`).
-    pub virt_member_of: FxHashMap<Tok, Vec<Tok>>,
-    /// Census: keys a subclass of another unit defines, per published
-    /// class (`override <k> of <display>`; `*`: any key).
-    pub override_keys: FxHashMap<TmplId, Vec<Atom>>,
-    /// The callee node of a call of an override-only key on a receiver of
-    /// a published class (`Model::override_node`, DECISIONS 97): it holds
-    /// one function token per (class, key), the method another unit's
-    /// subclass defines under the key.
-    pub override_fns: FxHashMap<(TmplId, Atom), NodeId>,
-    /// A published class's receiver token -> the instances other units
-    /// hold: the one they construct, then each one this unit gives them
-    /// through a contract (`Model::give_out`). What a method does to its
-    /// receiver happens to each of them.
-    pub contract_recv: FxHashMap<Tok, Vec<Tok>>,
-    /// What the methods did to a receiver token so far: replayed on an
-    /// instance given out later.
-    pub recv_log: FxHashMap<Tok, Vec<RecvEffect>>,
-    /// A published class -> its receiver token.
-    pub contract_recv_of: FxHashMap<TmplId, Tok>,
-    /// DECISIONS 125: the call by which other units construct a published
-    /// class (`Model::publish_class`): its instance is the class's own
-    /// token `Obj(tm, NO_CTX)`, the one its receiver token and the
-    /// published receivers (DECISIONS 107) stand for (`Model::site_tok`).
-    pub contract_new: crate::pts::FxHashSet<CallId>,
-    /// DECISIONS 116: published classes no other unit names (given out
-    /// through a contract result or value): their methods run on the
-    /// instances given out only.
-    pub sealed: crate::pts::FxHashSet<TmplId>,
-    /// The `this` nodes of the methods that run on the instances given out
-    /// (`Model::escape_this`: a sealed class's methods, DECISIONS 116, and
-    /// the methods run on published receivers, DECISIONS 125), which every
-    /// later `give_out` reaches.
-    pub given_this: FxHashMap<FnIdx, Vec<NodeId>>,
-    /// The receiver contracts of other units' methods this unit calls
-    /// (`Cons::ContractThis`'s `this`, DECISIONS 57).
-    pub this_contracts: Vec<ThisContract>,
-    /// The keys a published method stores into its receiver marker
-    /// (DECISIONS 57); in `this_open` when a key is computed.
-    pub this_stores: FxHashMap<FnIdx, Vec<Atom>>,
-    /// The override-only keys a published method calls on its receiver
-    /// (DECISIONS 97): only another unit's subclass defines them, so the
-    /// readers run the call (`FnContract::this_calls`).
-    pub this_calls: FxHashMap<FnIdx, Vec<Atom>>,
-    pub this_open: crate::pts::FxHashSet<FnIdx>,
-    /// The same for a contract function's parameter (DECISIONS 84): the
-    /// keys it stores into the argument, by (function, parameter index).
-    pub param_stores: FxHashMap<(FnIdx, u32), Vec<Atom>>,
-    pub param_open: crate::pts::FxHashSet<(FnIdx, u32)>,
-    /// What a contract function stores under a named key into its argument
-    /// or into what that reaches (DECISIONS 118), under any key into what
-    /// an argument or its receiver reaches (DECISIONS 149), by (function,
-    /// parameter, into its reach, key): the parameters whose arguments are
-    /// stored, and whether another value (⊤ to the reader) or primitives
-    /// are.
-    pub store_flows: FxHashMap<StoreFlowKey, StoreFlow>,
-    pub store_out_done: crate::pts::FxHashSet<(NodeId, FnIdx, u32, bool, Option<Atom>, Key, Tok)>,
-    /// DECISIONS 149d: per (stored node, function) the node of its values
-    /// that are not the function's markers (`Cons::OwnOnly`).
-    pub rooted_own: FxHashMap<(NodeId, FnIdx), NodeId>,
-    /// Per stored node, its value as this unit's own instances hold it
-    /// (`Cons::CallerValue`).
-    pub caller_value: FxHashMap<NodeId, NodeId>,
-    /// DECISIONS 118, argument markers: the named-key stores into one (each
-    /// replayed on every marker that links in later), the `StoreOut`s it is
-    /// the source of (function, parameter, reason: a member other than that
-    /// parameter's marker escapes), the parameter node it is the marker of,
-    /// and the links not replayed yet (the solver loop replays them).
-    pub arg_stores: FxHashMap<Tok, Vec<(Key, NodeId, SiteId)>>,
-    pub arg_store_done: crate::pts::FxHashSet<(Tok, Key, NodeId)>,
-    pub arg_src_watch: FxHashMap<Tok, Vec<(FnIdx, u32, u32)>>,
-    /// DECISIONS 152: the markers handed to a closed class's constructor
-    /// (marker, constructor token, argument), published per parameter by
-    /// the function the marker is of; per argument marker the reasons a
-    /// member that is no parameter marker escapes with, as members link in.
-    pub handed: crate::pts::FxHashSet<(Tok, Tok, u32)>,
-    pub handover_watch: FxHashMap<Tok, Vec<u32>>,
-    /// DECISIONS 136: a store flow whose stored value is (what) an argument
-    /// marker (reaches): (stored marker, flow, reason) per argument marker
-    /// whose members it stands for, replayed as members link in; the
-    /// receiver reach marker stored into when the store met it
-    /// (DECISIONS 151).
-    pub arg_src_flows: FxHashMap<Tok, Vec<(Tok, StoreFlowKey, u32, Option<Tok>)>>,
-    /// `arg_src_flows` entries by (argument marker, entry): each once.
-    pub arg_src_flow_done: crate::pts::FxHashSet<(Tok, Tok, StoreFlowKey, u32, Option<Tok>)>,
-    /// An argument marker's reach marker -> the argument marker.
-    pub arg_reach_base: FxHashMap<Tok, Tok>,
-    pub arg_marker_node: FxHashMap<Tok, NodeId>,
-    /// The function and parameter index of each parameter node: the
-    /// function's own and each summary instance's (a method run through an
-    /// instance holds its argument marker on the instance's node).
-    pub param_at: FxHashMap<NodeId, (FnIdx, u32)>,
-    pub marker_links: Vec<(Tok, Tok)>,
-    /// Published classes whose constructor is a contract (DECISIONS 57).
-    pub ctor_published: crate::pts::FxHashSet<TmplId>,
-    /// Foreign classes whose constructor chain may return an object other
-    /// than `this` (`ClassContract::ctor_returns`): their `new` is unknown.
-    pub foreign_ctor_returns: crate::pts::FxHashSet<TmplId>,
-    /// Another unit's templates this unit sees through a contract, with the
-    /// facts their defining unit published (design §11.2).
-    pub foreign: FxHashMap<TmplId, crate::TemplateFacts>,
-    /// Foreign templates this unit stored into (a census report).
-    pub foreign_written: crate::pts::FxHashSet<TmplId>,
-    /// Existing data fields of other units' literal layouts and class
-    /// instances this unit stored into: store effects, not census reports
-    /// (decision 17), with the node of each stored value (its kinds are
-    /// published, DECISIONS 73).
-    pub foreign_stores: crate::pts::FxHashSet<(TmplId, Atom, NodeId)>,
-    /// Published functions with a contract (design §11.2): their results
-    /// are checked after the solve instead of escaping.
-    pub contract_fns: crate::pts::FxHashSet<FnIdx>,
-    /// DECISIONS 224: contract functions of this unit published to a known
-    /// closed callee (DECISIONS 223, `Gen::closed_arg_functions`). Their
-    /// contract asks every unit that runs them to publish what it passes
-    /// (`FnContract::callable`), as a published method's does (DECISIONS
-    /// 148/165): their parameter markers stand beside that join.
-    pub callable_pub: crate::pts::FxHashSet<FnIdx>,
-    /// Closed functions (decision 13): per parameter the node holding what
-    /// the other units' calls pass (`Gen::closed_params`), instead of ⊤.
-    pub closed_params: FxHashMap<FnIdx, Vec<NodeId>>,
-    /// DECISIONS 194: the closed functions another unit's code calls (an
-    /// argument contract names them): only their parameters carry store
-    /// flows across the unit edge.
-    pub closed_called_out: crate::pts::FxHashSet<FnIdx>,
-    /// Per closed function: which parameters every caller passes a
-    /// described value (no unknown one) (decision 17).
-    pub closed_described: FxHashMap<FnIdx, Vec<bool>>,
-    /// Argument markers (and their reach markers) that stand only for
-    /// markers beside their values (`beside_values`, DECISIONS 74, 75).
-    /// A marker leaves it when a member that is not beside links in.
-    pub beside_markers: crate::pts::FxHashSet<Tok>,
-    /// Per beside argument marker: the argument markers it is a member of
-    /// that are beside too (they leave with it, DECISIONS 75).
-    pub beside_up: FxHashMap<Tok, Vec<Tok>>,
-    /// Per beside argument marker: the arithmetic results that took no
-    /// object kinds for it (DECISIONS 75); they take them if it leaves.
-    pub beside_arith: FxHashMap<Tok, Vec<(NodeId, u16)>>,
-    /// Per beside argument marker: the guards (`from`, `dst`) it did not
-    /// admit (a marker beside its values is no value, DECISIONS 74); their
-    /// edges follow if it leaves (75).
-    pub beside_guard: FxHashMap<Tok, Vec<GuardWake>>,
     /// `PERRY_WPF_FILTER_CHECK=1` (diagnostic only, off by default): per
     /// output of a `Cons::FieldTruthy`, its hosts; a token reaching the
     /// output that no host holds at that moment is printed
@@ -4419,192 +4037,9 @@ pub struct Model {
     /// Rule G2/G1 (`Cons::FieldTruthy`): per (token, key), the token's
     /// node and its read of `key`, shared by every test of that read.
     pub ft_reads: FxHashMap<(Tok, Key), (NodeId, NodeId)>,
-    /// Decision 19: the reason a closed function is published to the
-    /// module's other units (`Gen::unit_boundary`). Published that way its
-    /// token does not escape: its parameters hold the closed contract's
-    /// stand-ins (`escape_fn_params`). Any other escape is a real one
-    /// (unknown code may call it): ⊤ parameters.
-    pub closed_pub_reason: Option<u32>,
-    /// The reason of a publication to another unit (`unit_boundary`): a
-    /// published method's receiver is its contract's then (DECISIONS 85).
-    pub pub_reason: Option<u32>,
-    /// The reason thrown values reach interpreted code (`compute_in`), and
-    /// what the seed of cell `thrown` holds: the values the other units
-    /// threw (DECISIONS 174), as their contracts name them. Another unit's
-    /// value thrown there escaped in its thrower's solve (`escape`).
-    pub thrown_reason: Option<u32>,
-    pub thrown_in: crate::pts::FxHashSet<Tok>,
-    /// The function contracts the census broke (`fn:<name>`): published as
-    /// escapes, not contracts.
-    pub broken_fns: crate::pts::FxHashSet<String>,
-    /// The stand-in function of each `this_contracts` entry: a receiver
-    /// its contract does not admit is a use beyond it (DECISIONS 85).
-    pub this_contract_fns: Vec<Tok>,
-    /// DECISIONS 107: (`this_contracts` index, receiver) for every receiver
-    /// this unit runs another unit's method on.
-    pub this_admitted: Vec<(u32, Tok)>,
-    /// DECISIONS 107: a published method's receivers as the units running
-    /// it published them (`Gen::published_receivers`).
-    pub this_args: FxHashMap<FnIdx, NodeId>,
-    /// DECISIONS 165: the published methods no unit runs
-    /// (`Gen::published_args`): per parameter, its marker stands for no
-    /// value of another unit.
-    pub method_described: FxHashMap<FnIdx, Vec<bool>>,
-    /// DECISIONS 148: a published method some unit runs: per parameter the
-    /// node holding what the running units pass (`Gen::published_args`),
-    /// `NO_NODE` where some call passes an undescribed value.
-    pub method_params: FxHashMap<FnIdx, Vec<NodeId>>,
-    /// DECISIONS 165: the functions a call bound (`bind_args`), in any
-    /// context.
-    pub called: crate::pts::FxHashSet<FnIdx>,
-    /// DECISIONS 210: the stand-ins of other units' contract functions, each
-    /// with the node holding the stand-in instance of its owner's `new <f>`
-    /// layout and that layout's template, `None` until the owner publishes
-    /// it. A `new` of one constructs that layout (`construct`), never a
-    /// template of this unit; the construction is published (`constructed`,
-    /// `ProgramFacts::ctor_runs_out`).
-    pub foreign_ctor: FxHashMap<FnIdx, Option<(NodeId, TmplId)>>,
-    pub constructed: crate::pts::FxHashSet<FnIdx>,
-    /// DECISIONS 210: this unit's constructions of its own contract
-    /// functions for the units that construct them (`Gen::published_ctors`):
-    /// function and result node. The instance's layout is published to them
-    /// (`Gen::contract_check`, `fn_inst_published`).
-    pub own_ctor_runs: Vec<(FnIdx, NodeId)>,
-    pub fn_inst_published: crate::pts::FxHashSet<TmplId>,
-    /// DECISIONS 210: stand-ins of other units' functions this unit used as
-    /// objects beyond their contract (a store into one, its `prototype`
-    /// read while its owner published no layout): census reports.
-    pub fn_touched: crate::pts::FxHashSet<Tok>,
-    /// DECISIONS 210: this unit's contract functions published to other
-    /// units (`Model::escape_props`): every own property but `prototype`
-    /// left with the function (unknown code reads and writes them); the
-    /// reason it left.
-    pub props_escaped: FxHashMap<Tok, u32>,
-    /// DECISIONS 241: what this unit's code stored on a function token's
-    /// own property (`store_into`), apart from what its fields hold from
-    /// the join (`fn_joined`): the unit publishes these
-    /// (`ProgramFacts::fn_stores_out`). Not `prototype` (DECISIONS 210(1)).
-    pub fn_stored: FxHashMap<(Tok, Atom), NodeId>,
-    pub fn_stored_any: FxHashMap<Tok, NodeId>,
-    /// DECISIONS 241: per function (this unit's or a stand-in), the values
-    /// every unit stored on its own properties (`Published::fn_stores`),
-    /// each a node holding their stand-ins: each token of the function
-    /// reads them under its key (`field`), its computed key (`field_any`)
-    /// and every key (`all_fields`).
-    pub fn_joined: FxHashMap<FnIdx, FnJoined>,
-    /// DECISIONS 241: function tokens that reached unknown code (not a
-    /// publication to another unit, `UNDESCRIBED`): any key of theirs may
-    /// hold anything, published as an unknown computed-key store.
-    pub fn_props_top: crate::pts::FxHashSet<Tok>,
     /// DECISIONS 210/211: the functions unknown code constructs
     /// (`Model::construct_unknown`), once each.
     pub unknown_new: crate::pts::FxHashSet<FnIdx>,
-    /// DECISIONS 210: the `new` calls of other units' functions: no call
-    /// of the function (`called`; their arguments go by `ctor_runs_out`).
-    pub ctor_calls: crate::pts::FxHashSet<CallId>,
-    /// The reason a published literal's field function escapes
-    /// (`Gen::note_field_fns`): a contract publication, as `pub_reason`.
-    pub field_fn_reason: Option<u32>,
-    /// DECISIONS 165: the stand-in methods of other units' classes with no
-    /// function contract (`Gen::stub_fn`): named as the method.
-    pub stub_methods: crate::pts::FxHashSet<FnIdx>,
-    pub closed_pub: crate::pts::FxHashSet<Tok>,
-    pub contract_rets: Vec<(FnIdx, NodeId)>,
-    /// The calls through a contract function's parameter marker
-    /// (function, parameter, method key, call): `p(..)` (no key, DECISIONS
-    /// 140) or `p.k(..)` (DECISIONS 144). Their arguments go to the
-    /// caller's unit, described as the result is. DECISIONS 236: with a
-    /// path (parameter `u32::MAX`, path `Some(f)`), `this.f.k(..)` through
-    /// the receiver marker's keyed reach: each unit holding a receiver runs
-    /// it on what its object holds under `f`.
-    pub marker_calls: Vec<(FnIdx, u32, Option<Atom>, Option<Atom>, CallId)>,
-    /// A contract function's parameter markers: one object token per
-    /// parameter standing for everything the caller passes (anything read
-    /// from it is the marker again), and what the callee did with it
-    /// (`MARK_*`).
-    pub param_marker: FxHashMap<Tok, (FnIdx, u32)>,
-    pub marker_of: FxHashMap<(FnIdx, u32), Tok>,
-    pub marker_use: FxHashMap<Tok, u8>,
-    /// The markers of what a parameter or argument reaches (not the
-    /// argument itself).
-    pub reach_marker: crate::pts::FxHashSet<Tok>,
-    /// A parameter marker's reach marker.
-    pub marker_reach: FxHashMap<Tok, Tok>,
-    /// A parameter marker's reach markers by the named key it was read
-    /// under (`p.k`, design §18.4): what the argument reaches through `k`.
-    /// The reach marker above stands for what a computed key reaches.
-    pub keyed_reach: FxHashMap<Tok, Vec<(Atom, Tok)>>,
-    /// An argument marker's keyed reach marker -> (the argument marker, key).
-    pub keyed_parent: FxHashMap<Tok, (Tok, Atom)>,
-    /// DECISIONS 158: a parameter's keyed reach marker, and each step below
-    /// it -> (the marker it was read from, the key; `None`: a computed
-    /// key). A path marker stands for the values at its path in the
-    /// argument (the shape's path), not for everything read from them.
-    pub path_parent: FxHashMap<Tok, (Tok, Option<Atom>)>,
-    /// A path marker's step under a key: a marker of its own, or the
-    /// earlier marker on its path read under the same key (the fold).
-    pub path_step: FxHashMap<(Tok, Option<Atom>), Tok>,
-    /// The steps made below each path marker (not the folds).
-    pub path_steps: FxHashMap<Tok, Vec<Tok>>,
-    /// The keys a fold repeats at a path marker: the path goes on through
-    /// them any number of times there.
-    pub path_loops: FxHashMap<Tok, Vec<Option<Atom>>>,
-    /// A parameter marker's uses under a named key that reach it through
-    /// argument markers, settled after the solve (`settle_keyed_uses`):
-    /// the contract publishes them.
-    pub keyed_uses: FxHashMap<Tok, Vec<(Atom, u8)>>,
-    /// DECISIONS 242 (contract half): the miss sites (`note_chain_miss`)
-    /// met on a marker token during the solve, and, settled after it over
-    /// `marker_members` (`settle_marker_ops`), per parameter marker: the
-    /// contract publishes them (`reach_keys`), the caller runs them on its
-    /// argument (`Cons::Miss`).
-    pub marker_reads: FxHashMap<Tok, Vec<Key>>,
-    pub param_reads: FxHashMap<Tok, Vec<Key>>,
-    /// DECISIONS 242 (contract half): the defineProperty calls (key, `None`
-    /// computed; data) met on a marker token, and per parameter marker
-    /// after the solve (`settle_marker_ops`): `FnContract::param_defines`.
-    pub marker_defines: FxHashMap<Tok, Vec<(Option<Atom>, bool)>>,
-    pub param_defines: FxHashMap<Tok, Vec<(Option<Atom>, bool)>>,
-    /// An argument marker: the uses some named key of it had, its own
-    /// (its keyed reach markers') and its containers' (`keyed_use`). During
-    /// the solve a keyed use matters to the markers it stands for only as
-    /// these bits; the keys themselves are settled after it.
-    pub keyed_any: FxHashMap<Tok, u8>,
-    /// Markers that read as ⊤ (DECISIONS 42), a bit per token: the
-    /// contract records the escape, so the consumer sinks the argument and
-    /// reads nothing else of it; the marker says no more than the ⊤ beside
-    /// it.
-    pub marker_top: Vec<u64>,
-    /// DECISIONS 44: a parameter node's argument marker. The markers its
-    /// arguments carry arrive as this one token, which stands for each of
-    /// them: they take its uses, and the readers after the solve read it as
-    /// them (`marker_members`). One body shared by many callers then holds
-    /// one marker per parameter, not every caller's.
-    pub arg_marker_of: FxHashMap<NodeId, Tok>,
-    /// An argument marker -> the markers it stands for.
-    pub arg_members: FxHashMap<Tok, Vec<Tok>>,
-    /// The parameter markers each argument marker stands for, settled
-    /// over the member graph as the readers ask (`marker_members`); the
-    /// graph only grows while solving, so a solve starts it over.
-    pub members_settled: std::cell::RefCell<FxHashMap<Tok, std::rc::Rc<[Tok]>>>,
-    /// DECISIONS 193: per argument marker, the readers it stands for: each
-    /// non-argument marker below it (`None`), or what one reaches under a
-    /// key (an argument marker's keyed reach below it, DECISIONS 121); kept
-    /// once each (`arg_reader_seen`). The argument markers a marker is a
-    /// member of (`arg_parents`; a keyed reach's base by key:
-    /// `arg_keyed_parents`) take the readers it gains.
-    pub arg_readers: FxHashMap<Tok, Vec<(Tok, Option<Atom>)>>,
-    pub arg_reader_seen: crate::pts::FxHashSet<(Tok, Tok, Option<Atom>)>,
-    pub arg_parents: FxHashMap<Tok, Vec<Tok>>,
-    pub arg_keyed_parents: FxHashMap<Tok, Vec<(Atom, Tok)>>,
-    pub arg_linked: crate::pts::FxHashSet<(Tok, Tok)>,
-    /// Argument markers, a bit per token.
-    pub arg_bits: Vec<u64>,
-    /// DECISIONS 44 (b): per token of an argument marker's family (the
-    /// marker, its reach marker, its keyed reach markers) the marker and
-    /// its home, the instance whose relative parameter holds it (+ 1; 0:
-    /// none, the family is never substituted).
-    pub fam: Vec<(Tok, u32)>,
     /// The `this` node of each instance method / accessor of a class: the
     /// binding its entry guard tests (design §11.4).
     pub this_class: FxHashMap<NodeId, TmplId>,
@@ -4855,34 +4290,11 @@ pub fn esc_key(s: &str) -> String {
     o
 }
 
-/// A contract parameter's marker was read through (the caller's getters
-/// may run), touched by a builtin protocol (ToPrimitive, iteration …: the
-/// caller's methods may run), or used beyond that (stored into, opened,
-/// called, a method called on it, escaped: the argument escapes).
-pub const MARK_READ: u8 = 1;
-
 #[inline]
-pub(crate) fn marker_top_bit(bits: &[u64], t: Tok) -> bool {
+pub(crate) fn token_bit(bits: &[u64], t: Tok) -> bool {
     bits.get((t >> 6) as usize)
         .is_some_and(|w| w >> (t & 63) & 1 != 0)
 }
-pub const MARK_TOUCH: u8 = 2;
-pub const MARK_ESCAPE: u8 = 4;
-/// A touch by a protocol whose keys ECMA-262 fixes (`Protocol::keys`):
-/// the reader runs that protocol on its value, not `Protocol::Any`
-/// (`MARK_TOUCH`: a touch whose keys are any, `Any` and JSON).
-pub const MARK_TOUCH_PRIMITIVE: u8 = 8;
-pub const MARK_TOUCH_ITERATE: u8 = 16;
-pub const MARK_TOUCH_ITER_NEXT: u8 = 32;
-pub const MARK_TOUCH_ITER_RESULT: u8 = 64;
-pub const MARK_TOUCH_HAS_INSTANCE: u8 = 128;
-/// Every touch bit.
-pub const MARK_TOUCHES: u8 = MARK_TOUCH
-    | MARK_TOUCH_PRIMITIVE
-    | MARK_TOUCH_ITERATE
-    | MARK_TOUCH_ITER_NEXT
-    | MARK_TOUCH_ITER_RESULT
-    | MARK_TOUCH_HAS_INSTANCE;
 
 mod token_values;
 

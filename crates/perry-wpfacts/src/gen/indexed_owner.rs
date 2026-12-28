@@ -48,10 +48,9 @@ impl<'a> Gen<'a> {
                 return false;
             };
             self.m.tmpls[*tm as usize].display = format!(
-                "{}:indexed-owner@{}{}",
+                "{}:indexed-owner@{}",
                 self.mods[mi as usize].path_short(),
                 site,
-                self.unit_suffix()
             );
             self.m.ta_elem.insert(*tm, kind);
             self.m.ta_min_len.insert(*tm, len.unwrap_or(0));

@@ -89,17 +89,11 @@ pub(super) fn body_this_reads_are_raw_f64(ctx: &FnCtx<'_>, stmts: &[Stmt]) -> bo
 
 /// `PERRY_UNBOXED_CLASS_FIELDS=0`.
 pub(crate) fn this_field_fast_off() -> bool {
-    matches!(
-        std::env::var("PERRY_UNBOXED_CLASS_FIELDS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    !perry_hir::fact_flags::unboxed_class_fields()
 }
 
 pub(in crate::stmt::loops) fn this_raw_f64_field(ctx: &FnCtx<'_>, property: &str) -> bool {
-    if matches!(
-        std::env::var("PERRY_UNBOXED_CLASS_FIELDS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    ) {
+    if this_field_fast_off() {
         return false;
     }
     // The class proof regardless of the representation-selection context: the

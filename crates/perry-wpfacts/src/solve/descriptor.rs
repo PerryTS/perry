@@ -66,9 +66,7 @@ impl Model {
         if t == TOP
             || (!self.own_props_modelled(t)
                 && !declared_proto
-                && (self.unit_mode
-                    || crate::host::current().is_some()
-                    || !builtins::global_object(self, t)))
+                && (crate::host::current().is_some() || !builtins::global_object(self, t)))
         {
             self.add_top(dst, |_| "own values of an unmodeled object".into());
             self.add_prim(dst, prim::ALL);

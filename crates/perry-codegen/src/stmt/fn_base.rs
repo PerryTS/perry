@@ -55,12 +55,7 @@ pub(crate) struct Pending {
 /// `PERRY_FACTS_FN_BASES=0` turns the function-level installer off.
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("PERRY_FACTS_FN_BASES").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
+    *ON.get_or_init(|| perry_hir::fact_flags::switch_on("PERRY_FACTS_FN_BASES"))
 }
 
 fn diag(ctx: &FnCtx<'_>, fields: &[&str], start: usize, n: usize, verdict: &str) {

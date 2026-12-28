@@ -633,10 +633,7 @@ pub(crate) fn declared_proto_getter(identity: &str) -> Option<&'static RealmEntr
 /// (`loads::bobj_declared_getter`); a declared object's own prototype
 /// (`AbortController.prototype`) keeps its declared results.
 pub(super) fn declared_getter_results() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_DECLARED_GETTER_RESULTS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_DECLARED_GETTER_RESULTS")
 }
 
 /// `dst` ⊇ what getter `e` (`declared_getter`) of key `a` returns on
@@ -1533,7 +1530,7 @@ impl Run {
             RealmOperand::Integer(value) => {
                 let n = m.node_l("native-integer");
                 m.nodes[n as usize].set_ruled(true);
-                m.nodes[n as usize].range = Iv::literal(f64::from(*value));
+                m.nodes[n as usize].set_range(Iv::literal(f64::from(*value)));
                 m.add_prim(n, prim::NUM);
                 n
             }
@@ -2544,9 +2541,8 @@ pub(crate) struct DeclaredArm {
 impl DeclaredArm {
     pub(crate) fn install(mut self, m: &mut Model) {
         let call = self.run.call;
-        let receiver = self.run.t;
-        m.native_frame(call, self.native, receiver, |m| {
-            m.per_token_nodes(|m| m.with_b(|m| run_block(m, &mut self.run, self.effects.iter())));
+        m.native_frame(call, self.native, |m| {
+            m.with_b(|m| run_block(m, &mut self.run, self.effects.iter()));
         });
     }
 }

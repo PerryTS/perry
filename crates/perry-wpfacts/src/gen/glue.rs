@@ -751,14 +751,8 @@ impl<'a> Gen<'a> {
                     self.m.edge(record, linked);
                     let pa = self.m.atom("parent");
                     let (_, stand_in) = self.bobj(fx.module, "CjsParent");
-                    if self.unit_in.is_some() {
-                        self.m.add_top(stand_in, |_| {
-                            "the requiring module's record: another unit's".into()
-                        });
-                    } else {
-                        let registry = self.cjs_registry;
-                        self.m.edge(registry, stand_in);
-                    }
+                    let registry = self.cjs_registry;
+                    self.m.edge(registry, stand_in);
                     self.store(
                         fx,
                         record,
@@ -806,14 +800,8 @@ impl<'a> Gen<'a> {
                 // write and published a ⊤ write for each array it let
                 // escape (opencode: 1122 units x 3660 arrays, 54.6M writes).
                 if whole_registry {
-                    if self.unit_in.is_some() {
-                        self.m
-                            .add_top(out, |_| "a computed require: another unit's exports".into());
-                        self.m.add_prim(out, prim::ALL);
-                    } else {
-                        self.m
-                            .cons(self.cjs_registry, Cons::CjsPublish { dst: out });
-                    }
+                    self.m
+                        .cons(self.cjs_registry, Cons::CjsPublish { dst: out });
                 }
                 self.m.add_prim(out, prim::UNDEF);
                 out

@@ -157,14 +157,7 @@ pub(crate) fn collect(
     mut probe: Option<&mut Vec<String>>,
 ) {
     let m = &g.m;
-    if !enabled() || m.aborted || m.unit_mode {
-        return;
-    }
-    // A marker stands for values that are not in the node that holds it.
-    if !m.param_marker.is_empty() || m.arg_bits.iter().any(|&w| w != 0) {
-        if let Some(p) = probe.as_deref_mut() {
-            p.push("# gen_sources off=markers".to_string());
-        }
+    if !enabled() || m.aborted {
         return;
     }
     let keys: Vec<Option<u32>> = KEYS.iter().map(|k| m.atom_index.get(*k).copied()).collect();

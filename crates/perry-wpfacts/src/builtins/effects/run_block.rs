@@ -125,9 +125,8 @@ pub(super) fn run_block(
                 let mut frame = run.clone();
                 frame.locals[usize::from(*local)] = narrowed;
                 let native = m
-                    .native_callees
-                    .last()
-                    .and_then(|&(c, function, _)| (c == call).then_some(function));
+                    .cur_native_callee
+                    .and_then(|(c, function)| (c == call).then_some(function));
                 m.declared_arm(
                     bound,
                     *kind,

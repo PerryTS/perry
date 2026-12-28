@@ -13,8 +13,7 @@ use super::*;
 /// solver's computed and element keys.
 fn field_key(m: &Model, a: Atom) -> bool {
     let name = m.atoms[a as usize].as_str();
-    !(m.unit_mode
-        || m.is_private_atom(a)
+    !(m.is_private_atom(a)
         || name.starts_with(WK_PREFIX)
         || name == crate::STAR_KEY
         || name == NUM_KEY
@@ -38,7 +37,7 @@ pub fn builtin_function(m: &Model, t: Tok) -> bool {
     match m.toks[t as usize] {
         TokKind::BuiltinFn(_) => true,
         TokKind::Builtin(BuiltinNs::ObjectProtoOwn(_) | BuiltinNs::ObjectProtoMethod) => true,
-        TokKind::Builtin(ns) => !m.unit_mode && members::ns_chain(ns) == Family::Function,
+        TokKind::Builtin(ns) => members::ns_chain(ns) == Family::Function,
         _ => false,
     }
 }
@@ -104,8 +103,7 @@ pub fn plain_namespace_own_store(m: &Model, t: Tok, key: Key) -> bool {
     let TokKind::Builtin(ns) = m.toks[t as usize] else {
         return false;
     };
-    if m.unit_mode
-        || global_object(m, t)
+    if global_object(m, t)
         || members::ns_chain(ns) == Family::Function
         || members::is_host(ns)
         || matches!(
@@ -191,7 +189,7 @@ pub fn global_store_escapes(m: &mut Model, t: Tok, key: Key) -> bool {
 /// [[Get]] of those may run the getter. Not per unit: another unit's reads
 /// are not seen there.
 pub fn program_global_key(m: &Model, t: Tok, a: Atom) -> bool {
-    if m.unit_mode || !global_object(m, t) {
+    if !global_object(m, t) {
         return false;
     }
     let name = m.atoms[a as usize].as_str();

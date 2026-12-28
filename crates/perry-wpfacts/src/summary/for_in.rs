@@ -117,7 +117,7 @@ impl Model {
     /// Rule FORIN-KEYS: may the chain of a value whose intrinsic prototype
     /// is one of builtins `ns` hold a key the program wrote: a write
     /// (`native_writes`: a store, an accessor, E5/E6/E7, a reach into
-    /// unmodeled code, another unit's write) on `%Object.prototype%` (where
+    /// unmodeled code, a write) on `%Object.prototype%` (where
     /// every write through a builtin prototype value is also recorded,
     /// `Model::native_proto_alias`) or on that prototype's own token.
     fn builtin_chain_written(&self, ns: &[crate::model::BuiltinNs]) -> bool {
@@ -354,8 +354,7 @@ impl Model {
                 literal_shape: false,
                 ..
             }
-        ) && !self.foreign.contains_key(&tm)
-            && tpl.native_parent.is_none();
+        ) && tpl.native_parent.is_none();
         if !(literal || inst)
             || tpl.has_computed_members
             || !self.enum_subject(t)
@@ -539,7 +538,6 @@ impl Model {
                     }
                 );
                 if !(class || matches!(ptpl.kind, TmplKind::FnInst { .. }))
-                    || self.foreign.contains_key(&pm)
                     || ptpl.has_computed_members
                     || ptpl.native_parent.is_some()
                     || self.is_escaped(p)
@@ -801,7 +799,7 @@ impl Model {
         Some(out)
     }
 
-    /// Is `t` an Array the program made (`TmplKind::Arr`, not a marker)?
+    /// Is `t` an Array the program made (`TmplKind::Arr`)?
     fn array_literal(&self, t: Tok) -> bool {
         matches!(self.toks[t as usize], TokKind::Obj(tm, _)
             if matches!(self.tmpls[tm as usize].kind, TmplKind::Arr { .. }))
@@ -886,8 +884,7 @@ impl Model {
                 literal_shape: false,
                 ..
             }
-        ) || self.foreign.contains_key(&tm)
-            || tpl.has_computed_members
+        ) || tpl.has_computed_members
             || self.is_escaped(t)
             || self.proto_names_lost(t)
             || self.enum_any_written(t)
@@ -981,7 +978,7 @@ impl Model {
 
     /// May `Object.prototype`, the chain of every literal, hold a key the
     /// program wrote (`native_writes` on it: a store, an accessor, E5/E6/E7,
-    /// a reach into unmodeled code, another unit's write)? A for-in over a
+    /// a reach into unmodeled code, a write)? A for-in over a
     /// literal visits such a key when it is enumerable. A write into ⊤ is
     /// no such write: ⊤ holds no builtin prototype (`escape`: a runtime
     /// object reaches unknown code as itself, and what may write it is
@@ -1126,7 +1123,7 @@ impl Model {
                 "perry: wpfacts forindiag   proto names={:?} computed={} foreign={} acc={:?} written={:?} writers={:?}",
                 self.proto_names(t).map(|v| v.len()),
                 self.tmpls[tm as usize].has_computed_members,
-                self.foreign.contains_key(&tm),
+                false,
                 names(&mut self.accessor_keys.get(&t).into_iter().flatten().copied()),
                 names(&mut self.field_keys.get(&t).into_iter().flatten().copied()),
                 names(

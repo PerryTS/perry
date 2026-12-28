@@ -148,11 +148,6 @@ impl Pts {
         }
     }
 
-    /// Both hold the same storage (equal content).
-    pub(crate) fn same_storage(&self, other: &Self) -> bool {
-        matches!((self, other), (Pts::Set(a), Pts::Set(b)) if Rc::ptr_eq(a, b))
-    }
-
     /// The address of shared storage (statistics: equal addresses are one
     /// stored set).
     pub(crate) fn storage_id(&self) -> Option<usize> {
