@@ -1925,6 +1925,13 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // #13488: a resolved `import()` site validates its options first; `0`
     // or the rejected promise the call evaluates to.
     module.declare_function("js_module_dynamic_import_check_options", I64, &[DOUBLE]);
+    // Whether a run-time specifier is the path, or the `file:` URL, of a
+    // compiled file.
+    module.declare_function(
+        "js_module_dynamic_import_names_file",
+        I32,
+        &[DOUBLE, DOUBLE],
+    );
     module.declare_function(
         "js_module_dynamic_import_deferred",
         DOUBLE,

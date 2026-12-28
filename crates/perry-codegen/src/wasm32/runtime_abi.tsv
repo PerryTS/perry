@@ -2142,6 +2142,7 @@ js_module_dynamic_import_apply_hooks	f64	f64
 js_module_dynamic_import_check_options	i64	f64
 js_module_dynamic_import_deferred	f64	f64,f64,f64
 js_module_dynamic_import_fallback	f64	f64,f64
+js_module_dynamic_import_names_file	i32s	f64,f64
 js_module_dynamic_import_not_found	f64	f64
 js_module_enable_compile_cache	f64	f64
 js_module_find_package_json	f64	f64,f64,f64

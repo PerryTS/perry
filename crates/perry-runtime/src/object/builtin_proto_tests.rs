@@ -1079,14 +1079,14 @@ fn the_collection_and_string_iterator_prototypes_lock_their_image_and_take_adds(
     }
 }
 
-/// A method `call_unknown_collection_method` reaches whose body dispatches
+/// A method `get_and_call_member` reaches whose body dispatches
 /// its own name by name again: a recursion of runtime frames only, no
 /// compiled prologue in the cycle.
 extern "C" fn redispatching_method_fixture(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    unsafe { call_unknown_collection_method(this.as_f64(), b"foo", &[], std::ptr::null()) }
+    unsafe { get_and_call_member(this.as_f64(), b"foo", &[], std::ptr::null()) }
 }
 
 /// A body that invokes a DIFFERENT name through the same lookup (the
@@ -1095,7 +1095,7 @@ extern "C" fn other_name_fixture(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
 ) -> f64 {
-    unsafe { call_unknown_collection_method(this.as_f64(), b"bar", &[], std::ptr::null()) }
+    unsafe { get_and_call_member(this.as_f64(), b"bar", &[], std::ptr::null()) }
 }
 
 extern "C" fn seven_fixture(
@@ -1137,15 +1137,14 @@ fn unknown_collection_method_recursion_throws_the_stack_range_error() {
         add_key(obj, b"baz", baz.get_nanbox_f64());
         add_key(obj, b"bar", bar.get_nanbox_f64());
 
-        let nested =
-            call_unknown_collection_method(recv.get_nanbox_f64(), b"baz", &[], std::ptr::null());
+        let nested = get_and_call_member(recv.get_nanbox_f64(), b"baz", &[], std::ptr::null());
         assert_eq!(
             nested, 7.0,
             "a nested call of another name is an ordinary call"
         );
 
         let thrown = crate::exception::catch_js_throw(|| {
-            call_unknown_collection_method(recv.get_nanbox_f64(), b"foo", &[], std::ptr::null())
+            get_and_call_member(recv.get_nanbox_f64(), b"foo", &[], std::ptr::null())
         });
         let exception = match thrown {
             Ok(value) => panic!(

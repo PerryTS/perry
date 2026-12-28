@@ -1,0 +1,1 @@
+perf: a method call or a method read on a value whose type the compiler does not know finds the method of a `Map`, `Set`, `Date`, `Promise`, string, number, boolean or BigInt on its prototype, instead of by a series of checks on the name.

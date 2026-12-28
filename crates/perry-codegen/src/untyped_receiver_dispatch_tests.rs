@@ -148,3 +148,15 @@ fn an_order_free_computed_key_call_probes_the_key_before_the_dispatcher() {
         "probe miss lost its dispatcher"
     );
 }
+
+/// The named bits are the ones the rows of `BUILTIN_METHODS` carry.
+#[test]
+fn the_family_bits_are_those_of_the_table() {
+    use super::{ARRAY_FAMILY, STRING_FAMILY, builtin_entry_families};
+    assert_eq!(builtin_entry_families("trim", 0), STRING_FAMILY);
+    assert_eq!(builtin_entry_families("toSorted", 0), ARRAY_FAMILY);
+    assert_eq!(
+        builtin_entry_families("includes", 1),
+        STRING_FAMILY | ARRAY_FAMILY
+    );
+}

@@ -372,7 +372,7 @@ impl<'a> Build<'a> {
                 deferred_error,
                 ..
             } => {
-                if deferred_error.is_none() {
+                if deferred_error.is_none() || !paths.is_empty() {
                     if paths.is_empty() {
                         for target in 0..self.modules.len() {
                             self.namespace(from, target, "unknown-import-eligible-set");

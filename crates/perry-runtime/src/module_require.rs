@@ -5,6 +5,7 @@
 //! compiler-side CJS wrapper and future `Module._*` work.
 
 mod data_import;
+mod file_address;
 
 use crate::closure::{
     ClosureHeader, js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64,

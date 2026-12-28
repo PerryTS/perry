@@ -142,6 +142,7 @@ fn walk_modules(
     let entry_canonical = entry_path.ask_canonicalize()?;
     ctx.reexport_pruner.root(&entry_canonical);
     let mut states: HashMap<PathBuf, VisitState> = HashMap::new();
+    let mut failed = url_address::Failed::new();
     let mut stack = vec![WorkFrame::Enter(entry_path.clone())];
     // Next.js wall 54 (part 2): a standalone `server.js` loads its page, route,
     // and turbopack chunk modules from `<entry_dir>/.next/server/**` by a path
@@ -280,6 +281,13 @@ fn walk_modules(
                     states.insert(canonical, VisitState::Done);
                     continue;
                 }
+                // Only an `import()` that names its file by URL may need this
+                // module; `drop_unlinkable` tells when the walk is over.
+                Err(error) if url_imports_seen(ctx, &stack) => {
+                    states.insert(canonical.clone(), VisitState::Done);
+                    failed.push((canonical, error));
+                    continue;
+                }
                 Err(error) => return Err(error),
             };
 
@@ -315,7 +323,20 @@ fn walk_modules(
         submit(ctx, &stack, visited);
     }
     worker_url::link_accepted(ctx, format);
+    url_address::drop_unlinkable(ctx, &entry_canonical, failed, format)?;
     super::unresolved::report(ctx)
+}
+
+/// Whether a module collected so far, or one on the walk's stack, names a
+/// compiled file by URL.
+fn url_imports_seen(ctx: &CompilationContext, stack: &[WorkFrame]) -> bool {
+    let waiting = stack.iter().filter_map(|frame| match frame {
+        WorkFrame::Finish(prepared) => Some(&*prepared.hir_module),
+        _ => None,
+    });
+    waiting
+        .chain(ctx.native_modules.values())
+        .any(|module| !url_address::url_files(module).is_empty())
 }
 
 /// Write the CommonJS support module (`cjs_wrap::support`) once the walk has
