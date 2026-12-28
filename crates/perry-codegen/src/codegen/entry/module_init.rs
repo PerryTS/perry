@@ -485,6 +485,7 @@ pub(super) fn compile_module_init(
         closure_captures: HashMap::new(),
         current_closure_ptr: None,
         current_closure_slot: None,
+        step_cells: None,
         enums,
         is_async_fn: false,
         // #9423: an ESM is strict code (ES2024 SS11.2.2) and so is a Script

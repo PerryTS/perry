@@ -6,19 +6,21 @@
 use super::*;
 
 /// The result promise belongs to the currently running step. An initial or
-/// different activation cannot borrow it, even when the code pointer matches.
+/// different activation cannot borrow it, even when the code pointer matches:
+/// it gets one of its own.
 #[inline]
 pub(super) fn try_enqueue(value: f64, step: ClosurePtr) -> Option<*mut Promise> {
     let trap = INLINE_TRAP.with(|slot| slot.get());
-    if trap.trap_next.is_null() || trap.current_step != step as usize {
-        return None;
-    }
     // Per-await async_hooks resource initialization can enter JS and collect.
     // Ordinary V8 promise before/after hooks remain at FIFO dispatch, unchanged.
     if crate::async_hook_slots::promise_hooks_active() {
         return None;
     }
     let payload = if is_definitely_primitive(value) {
+        if value.to_bits() & crate::value::TAG_MASK == crate::value::JS_HANDLE_TAG {
+            // `js_async_step_chain` adapts a foreign promise first.
+            return None;
+        }
         bump(&MT_FAST_PATH_HIT);
         value
     } else {
@@ -37,6 +39,24 @@ pub(super) fn try_enqueue(value: f64, step: ClosurePtr) -> Option<*mut Promise> 
             (*inner).value
         }
     };
+    if trap.trap_next.is_null() || trap.current_step != step as usize {
+        // The first await of the activation, or a step entered inside another
+        // one: the result promise is a new one.
+        bump(&MT_STEP_CHAIN_REUSE_MISS);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let step = scope.root_raw_const_ptr(step);
+        let payload = scope.root_nanbox_f64(payload);
+        let next = js_promise_new();
+        return Some(step.with_const_ptr(|step| {
+            enqueue(
+                step,
+                payload.get_nanbox_f64(),
+                next,
+                false,
+                trap.box_activation,
+            )
+        }));
+    }
     bump(&MT_STEP_CHAIN_REUSE_HIT);
     Some(enqueue(
         step,
@@ -137,6 +157,30 @@ pub(super) fn enqueue(
     is_error: bool,
     activation: *mut crate::r#box::AsyncBoxActivation,
 ) -> *mut Promise {
+    if crate::async_context::active_is_default() {
+        // What the general road below publishes, with the empty snapshot
+        // known: the ids are the ones the promise was born with.
+        let (async_id, trigger_id) = if next.is_null() {
+            (0, 0)
+        } else {
+            unsafe { ((*next).async_id, (*next).trigger_async_id) }
+        };
+        crate::r#box::retain_async_box_activation(activation);
+        // GC_STORE_AUDIT(ROOT): as in `publish`.
+        TASK_QUEUE.with(|queue| {
+            queue.borrow_mut().push_back(Task::AsyncStep(
+                step,
+                value,
+                next,
+                is_error,
+                AsyncContextSnapshot::default_for_job(),
+                activation,
+                async_id,
+                trigger_id,
+            ));
+        });
+        return notify_published(next);
+    }
     let context = capture_context();
     let (async_id, trigger_id) = if next.is_null() {
         (0, 0)

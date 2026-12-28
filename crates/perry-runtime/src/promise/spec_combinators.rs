@@ -20,7 +20,9 @@
 
 use super::combinators::{CombinatorItems, combinator_catch_js, combinator_items_caught};
 use super::*;
-use crate::array::{js_array_alloc, js_array_get_f64, js_array_set_f64};
+use crate::array::{
+    js_array_alloc, js_array_get_f64, js_array_set_f64, private_slot, set_private_number,
+};
 use crate::closure::{js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64};
 use crate::value::{JSValue, js_nanbox_pointer};
 
@@ -332,10 +334,13 @@ fn take_already_called(guard: *mut crate::array::ArrayHeader) -> bool {
     if guard.is_null() {
         return false;
     }
-    if js_array_get_f64(guard, 0) != 0.0 {
-        return false;
+    // SAFETY: the guard `new_guard` made; only the element functions name it.
+    unsafe {
+        if private_slot(guard, 0) != 0.0 {
+            return false;
+        }
+        set_private_number(guard, 0, 1.0);
     }
-    js_array_set_f64(guard, 0, 1.0);
     true
 }
 
@@ -389,12 +394,22 @@ fn build_element_closure(
     unboxed_ptr(closure_h.get_nanbox_f64())
 }
 
+/// Add `by` to the shared remaining-count and return the new count.
+#[inline]
+fn add_remaining(state: *mut crate::array::ArrayHeader, by: f64) -> f64 {
+    // SAFETY: the call's own state array, made by `perform`; no program value
+    // names it. Every caller holds its current address.
+    unsafe {
+        let remaining = private_slot(state, 0) + by;
+        set_private_number(state, 0, remaining);
+        remaining
+    }
+}
+
 /// Decrement the shared remaining-count; return true if it just hit zero.
 #[inline]
 fn dec_remaining(state: *mut crate::array::ArrayHeader) -> bool {
-    let remaining = js_array_get_f64(state, 0) - 1.0;
-    js_array_set_f64(state, 0, remaining);
-    remaining == 0.0
+    add_remaining(state, -1.0) == 0.0
 }
 
 /// `all_resolve_element_fn`'s info: an anonymous built-in element function —
@@ -775,14 +790,7 @@ fn perform(
     let values_h = if kind == CombinatorKind::Race {
         scope.root_nanbox_f64(undef())
     } else {
-        let v = js_array_alloc(count.max(1));
-        unsafe {
-            (*v).length = count;
-        }
-        let v_h = scope.root_nanbox_f64(boxed_ptr(v));
-        for i in 0..count {
-            js_array_set_f64(unboxed_ptr(v_h.get_nanbox_f64()), i, undef());
-        }
+        let v_h = scope.root_nanbox_f64(boxed_ptr(crate::array::undefined_array(count)));
         if kind == CombinatorKind::All {
             js_array_set_f64(
                 unboxed_ptr(state_h.get_nanbox_f64()),
@@ -816,7 +824,10 @@ fn perform(
         let iter = crate::gc::RuntimeHandleScope::new();
         let next = match &record {
             None if i >= count => break,
-            None => js_array_get_f64(unboxed_ptr(elements_h.get_nanbox_f64()), i),
+            // SAFETY: the rooted list's current address.
+            None => unsafe {
+                crate::array::listed_element(unboxed_ptr(elements_h.get_nanbox_f64()), i)
+            },
             // IteratorStepValue: a throw sets [[Done]], so it rejects without
             // IteratorClose.
             Some((iter_h, next_h)) => match crate::exception::catch_js_throw(|| {
@@ -873,8 +884,7 @@ fn perform(
 
             match kind {
                 CombinatorKind::All => {
-                    let state = state_ptr();
-                    js_array_set_f64(state, 0, js_array_get_f64(state, 0) + 1.0);
+                    add_remaining(state_ptr(), 1.0);
 
                     // `attachable_native_promise` is tested after
                     // `js_promise_resolved`: that call may return the element
@@ -944,8 +954,7 @@ fn perform(
                         cap_resolve_h.get_nanbox_f64(),
                         cap_reject_h.get_nanbox_f64(),
                     )));
-                    let state = state_ptr();
-                    js_array_set_f64(state, 0, js_array_get_f64(state, 0) + 1.0);
+                    add_remaining(state_ptr(), 1.0);
                     invoke_then(
                         next_promise_h.get_nanbox_f64(),
                         &[on_ful_h.get_nanbox_f64(), on_rej_h.get_nanbox_f64()],
@@ -962,8 +971,7 @@ fn perform(
                         cap_resolve_h.get_nanbox_f64(),
                         cap_reject_h.get_nanbox_f64(),
                     )));
-                    let state = state_ptr();
-                    js_array_set_f64(state, 0, js_array_get_f64(state, 0) + 1.0);
+                    add_remaining(state_ptr(), 1.0);
                     invoke_then(
                         next_promise_h.get_nanbox_f64(),
                         &[cap_resolve_h.get_nanbox_f64(), on_rej_h.get_nanbox_f64()],
@@ -995,8 +1003,7 @@ fn perform(
     // Iterator exhausted: remainingElementsCount -= 1.
     if kind != CombinatorKind::Race {
         let state = state_ptr();
-        let remaining = js_array_get_f64(state, 0) - 1.0;
-        js_array_set_f64(state, 0, remaining);
+        let remaining = add_remaining(state, -1.0);
         if remaining == 0.0 {
             match kind {
                 CombinatorKind::All | CombinatorKind::AllSettled => {

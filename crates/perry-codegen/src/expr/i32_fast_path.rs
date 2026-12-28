@@ -1726,6 +1726,7 @@ pub(crate) fn lower_packed_u32_loop_index_get(
 
 fn lower_expr_native_i1(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> {
     if matches!(e, Expr::IterResultGetValue) {
+        super::step_cells::publish(ctx);
         let value_i32 = ctx.block().call(I32, "js_iter_result_get_value_i1", &[]);
         let value = ctx.block().icmp_ne(I32, &value_i32, "0");
         let lowered = i1_lowered(value);
@@ -1783,6 +1784,7 @@ fn lower_expr_native_i1(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> {
 
 fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> {
     if matches!(e, Expr::IterResultGetValue) {
+        super::step_cells::publish(ctx);
         let value = ctx.block().call(I32, "js_iter_result_get_value_i32", &[]);
         let lowered = i32_lowered(value);
         ctx.record_lowered_value(
@@ -2315,6 +2317,7 @@ fn lower_expr_native_usize(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue
 
 fn lower_expr_native_f64(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> {
     if matches!(e, Expr::IterResultGetValue) {
+        super::step_cells::publish(ctx);
         let value = ctx
             .block()
             .call(DOUBLE, "js_iter_result_get_value_f64", &[]);

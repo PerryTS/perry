@@ -728,14 +728,17 @@ fn alloc_already_resolved_guard() -> *mut crate::array::ArrayHeader {
 /// NULL guard always proceeds.
 #[inline]
 fn take_already_resolved(guard: *mut crate::array::ArrayHeader) -> bool {
-    use crate::array::{js_array_get_f64, js_array_set_f64};
     if guard.is_null() {
         return true;
     }
-    if js_array_get_f64(guard, 0) != 0.0 {
-        return false;
+    // SAFETY: the guard `alloc_already_resolved_guard` made; only the two
+    // resolving functions name it.
+    unsafe {
+        if crate::array::private_slot(guard, 0) != 0.0 {
+            return false;
+        }
+        crate::array::set_private_number(guard, 0, 1.0);
     }
-    js_array_set_f64(guard, 0, 1.0);
     true
 }
 
@@ -915,14 +918,7 @@ fn ptr_of<T>(handle: &crate::gc::RuntimeHandle<'_>) -> *mut T {
 
 /// A new array of `count` `undefined` slots.
 fn undefined_slots(count: u32) -> *mut crate::array::ArrayHeader {
-    let arr = crate::array::js_array_alloc(count);
-    unsafe {
-        (*arr).length = count;
-    }
-    for i in 0..count {
-        crate::array::js_array_set_f64(arr, i, f64::from_bits(crate::value::TAG_UNDEFINED));
-    }
-    arr
+    crate::array::undefined_array(count)
 }
 
 /// `PromiseResolve` for one combinator input. Reading a thenable's `then`
@@ -1106,20 +1102,24 @@ pub(super) extern "C" fn promise_all_ordered_reject_handler(
 
 #[inline]
 fn promise_all_fulfill_direct(state: PromiseAllState, value: f64) {
-    use crate::array::{js_array_get_f64, js_array_set_f64};
+    use crate::array::{private_slot, set_private_number};
 
     if state.result_promise.is_null() || state.results_arr.is_null() || state.state_arr.is_null() {
         return;
     }
 
-    let rejected = js_array_get_f64(state.state_arr, 1);
-    if rejected != 0.0 {
-        return;
-    }
-
-    js_array_set_f64(state.results_arr, state.index, value);
-    let remaining = js_array_get_f64(state.state_arr, 0) - 1.0;
-    js_array_set_f64(state.state_arr, 0, remaining);
+    // SAFETY: the state array is the call's own, and the job read all three
+    // addresses after its last call that could collect; the stores collect
+    // nothing.
+    let remaining = unsafe {
+        if private_slot(state.state_arr, 1) != 0.0 {
+            return;
+        }
+        crate::array::set_collected(state.results_arr, state.index, value);
+        let remaining = private_slot(state.state_arr, 0) - 1.0;
+        set_private_number(state.state_arr, 0, remaining);
+        remaining
+    };
 
     if remaining == 0.0 {
         let arr_f64 = crate::value::js_nanbox_pointer(state.results_arr as i64);
@@ -1133,18 +1133,17 @@ fn promise_all_reject_direct(
     state_arr: *mut crate::array::ArrayHeader,
     reason: f64,
 ) {
-    use crate::array::{js_array_get_f64, js_array_set_f64};
-
     if result_promise.is_null() || state_arr.is_null() {
         return;
     }
 
-    let rejected = js_array_get_f64(state_arr, 1);
-    if rejected != 0.0 {
-        return;
+    // SAFETY: as in `promise_all_fulfill_direct`.
+    unsafe {
+        if crate::array::private_slot(state_arr, 1) != 0.0 {
+            return;
+        }
+        crate::array::set_private_number(state_arr, 1, 1.0);
     }
-
-    js_array_set_f64(state_arr, 1, 1.0);
     js_promise_reject(result_promise, reason);
 }
 
