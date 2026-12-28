@@ -13,7 +13,7 @@ use super::header::*;
 unsafe fn is_private(arr: *const ArrayHeader, index: u32) -> bool {
     let header =
         &*((arr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader);
-    header.obj_type == crate::gc::GC_TYPE_ARRAY
+    crate::gc_type_is_array!(header.obj_type)
         && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
         && index < (*arr).length.min((*arr).capacity)
 }
@@ -94,7 +94,7 @@ pub(crate) unsafe fn listed_element(arr: *const ArrayHeader, index: u32) -> f64 
 pub(crate) unsafe fn set_collected(arr: *mut ArrayHeader, index: u32, value: f64) {
     let header =
         &*((arr as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader);
-    if header.obj_type == crate::gc::GC_TYPE_ARRAY
+    if crate::gc_type_is_array!(header.obj_type)
         && header.gc_flags & crate::gc::GC_FLAG_FORWARDED == 0
         && header._reserved & crate::gc::OBJ_FLAG_FROZEN == 0
         && index < (*arr).length.min((*arr).capacity)
