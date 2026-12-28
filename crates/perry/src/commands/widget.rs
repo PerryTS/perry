@@ -27,43 +27,32 @@ pub struct WidgetArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum WidgetCommand {
-    /// Scaffold a SwiftUI WidgetKit source tree under `ios-widgets/<name>/`.
-    ///
-    /// Generates `<name>Widget.swift` (Entry + TimelineProvider +
-    /// WidgetEntryView + `@main` WidgetBundle) and `<name>Intent.swift`
-    /// (AppIntent configuration stub). Appends a `[[widget]]` block to
-    /// `perry.toml` so the next iOS compile picks the widget up.
+    /// Create the Swift source of an iOS widget
     Init(InitArgs),
 }
 
 #[derive(Args, Debug)]
 pub struct InitArgs {
-    /// Widget name (PascalCase recommended — used as the Swift type name,
-    /// the directory under `ios-widgets/`, and the `.appex` bundle name).
+    /// Name of the widget, such as WeatherWidget
     pub name: String,
 
-    /// Display name shown to the user in the widget gallery. Defaults to a
-    /// title-cased version of `name`.
-    #[arg(long)]
+    /// Name shown to people (default: from the widget name)
+    #[arg(long, value_name = "NAME")]
     pub display_name: Option<String>,
 
-    /// One-line description shown beneath the display name in the gallery.
-    #[arg(long)]
+    /// One line about the widget
+    #[arg(long, value_name = "TEXT")]
     pub description: Option<String>,
 
-    /// Override the directory where the SwiftUI sources are written.
-    /// Defaults to `ios-widgets/<name>`.
+    /// Directory for the source (default: ios-widgets/<NAME>)
     #[arg(long)]
     pub dir: Option<PathBuf>,
 
-    /// Skip appending a `[[widget]]` entry to `perry.toml`. Useful when
-    /// scaffolding into a project that already has the entry, or for a
-    /// dry run without manifest mutation.
+    /// Do not add the widget to perry.toml
     #[arg(long)]
     pub no_manifest_entry: bool,
 
-    /// Overwrite the target directory if it already exists. Without this
-    /// flag, `init` aborts to avoid clobbering hand-edited Swift sources.
+    /// Replace a directory that exists
     #[arg(long)]
     pub force: bool,
 }

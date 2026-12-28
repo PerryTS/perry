@@ -17,45 +17,31 @@ use crate::commands::perry_lock::LockMode;
 
 #[derive(Args, Debug)]
 pub struct LockArgs {
-    /// Project root containing `package.json` (and where `perry.lock`
-    /// will be created / verified). Defaults to the current
-    /// directory.
-    #[arg(long, default_value = ".")]
+    /// Project directory
+    #[arg(long, default_value = ".", value_name = "DIR")]
     pub project_root: PathBuf,
 
-    /// Entry file (.ts). Reserved for a future extension that walks
-    /// the import graph instead of `node_modules/*`; currently the
-    /// lock subcommand discovers archives by scanning every
-    /// `perry.nativeLibrary`-declaring package directly under
-    /// `node_modules`.
-    #[arg(long)]
+    /// Has no effect
+    #[arg(long, hide = true)]
     pub input: Option<PathBuf>,
 
-    /// Compilation target - must match what the build uses, since
-    /// the archive set is target-dependent (per-arch prebuilts).
-    /// Defaults to native host target.
+    /// Platform the build is for (default: this computer)
     #[arg(long)]
     pub target: Option<String>,
 
-    /// The WASI preview of `--target wasi`, as for `perry compile`: `2`
-    /// (default) or `1`.
-    #[arg(long, value_name = "1|2", value_parser = ["1", "2"])]
+    /// WASI version for --target wasi: 2 (default) or 1
+    #[arg(long, value_name = "VERSION", value_parser = ["1", "2"], hide_possible_values = true)]
     pub wasi_preview: Option<String>,
 
-    /// `--update <pkg>` - refresh the SHA-256 hash for `<pkg>` in
-    /// `perry.lock` even if it currently mismatches. Repeat to
-    /// refresh multiple packages. Run after a deliberate dep
-    /// upgrade.
+    /// Accept the new hash of a package (repeatable)
     #[arg(long, value_name = "PKG")]
     pub update: Vec<String>,
 
-    /// `--update-all` - opt every mismatched package into the
-    /// refresh. Equivalent to `--update` for every package at once.
+    /// Accept every new hash
     #[arg(long)]
     pub update_all: bool,
 
-    /// `--frozen` - verification-only mode for CI. Refuses to write
-    /// `perry.lock`. Missing AND mismatched entries both fail.
+    /// Only check, and fail if perry.lock is not up to date
     #[arg(long, conflicts_with = "update", conflicts_with = "update_all")]
     pub frozen: bool,
 }

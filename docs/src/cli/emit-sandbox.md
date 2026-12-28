@@ -45,7 +45,6 @@ Priority order, last wins (mirrors `--fast-math` / `--lockdown`):
 | Anything in `http` / `https` / `net` / `tls` / `dns` / `node-fetch`, or the global `WebSocket` | Allow `network*` |
 | `fetch(...)` reachable                | Same as above                               |
 | `import "fs"`                         | Allow `file-write*` under `/tmp`, `/private/tmp`, `/private/var/folders` |
-| `perry-jsruntime` linked              | Allow `dynamic-code-generation` (QuickJS JIT) |
 | Always                                | Deny default. Allow `file-read*` on system locations + `/dev/null` + `/dev/urandom` so the dynamic linker reaches `main()`. |
 
 The generated profile is a *starting point* — review and tighten

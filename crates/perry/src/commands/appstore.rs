@@ -10,26 +10,26 @@ pub struct AppStoreArgs {
     pub command: AppStoreCommand,
 
     /// Project directory
-    #[arg(long, default_value = ".")]
+    #[arg(long, default_value = ".", value_name = "DIR")]
     pub project: String,
 }
 
 #[derive(Subcommand, Debug)]
 pub enum AppStoreCommand {
-    /// Set or update "What's New" release notes for App Store / Google Play
+    /// Set the "What's New" text of the next release
     UpdateNotes {
-        /// The release notes text
+        /// The release notes
         text: String,
 
-        /// Locale to set (e.g. "en", "de"). If omitted, sets for all configured i18n locales.
+        /// Language of the text, such as en or de (default: every language of the project)
         #[arg(long)]
         locale: Option<String>,
     },
 
-    /// Show current release notes
+    /// Show the release notes
     ShowNotes,
 
-    /// Clear all release notes
+    /// Delete the release notes
     ClearNotes,
 }
 
