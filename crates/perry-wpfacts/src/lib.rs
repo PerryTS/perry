@@ -593,8 +593,41 @@ enum Hold {
     /// which then runs again `Seeded`.
     Once,
     /// Held from the seed, for the first hold's unknown code when its site
-    /// named it (`Model::hold_why`).
-    Seeded(Option<String>),
+    /// named it (`Model::hold_why`), and with what the stopped solve had
+    /// derived about interpreted code in force from the seed.
+    Seeded(Option<String>, InterpCause),
+}
+
+/// Rule R-HOLD-CAUSE: what the solve that stopped at its first hold had
+/// derived about interpreted code. The hold came through it whenever
+/// `Model::interp_runs` is set (`builtins::interpreted_code_runs` sets it
+/// before it holds the realm). The stopped solve derived that from fewer
+/// values than the seeded one has, and every rule is monotone, so it holds
+/// in the seeded solve too: the seed states it. A seeded solve that had to
+/// find the site again could miss it (the Function constructor, held from
+/// the seed, is dropped beside an unknown callee) and publish facts solved
+/// as if no interpreted code ran. Negative control `holdcause`: the seeded
+/// solve starts without it.
+#[derive(Clone, PartialEq, Eq)]
+enum InterpCause {
+    /// The hold did not come through interpreted code.
+    None,
+    /// Interpreted code runs; no site named itself.
+    Runs,
+    /// Interpreted code runs at this site (`Model::dyn_eval`).
+    Site(String),
+}
+
+impl InterpCause {
+    fn of(m: &mut model::Model, cfg: &FactsConfig) -> Self {
+        if !m.interp_runs || sabotage_names(cfg, "holdcause") {
+            return Self::None;
+        }
+        match m.dyn_eval.take() {
+            Some(why) => Self::Site(why),
+            None => Self::Runs,
+        }
+    }
 }
 
 /// The control `name` is in `PERRY_FACTS_SABOTAGE`, read as a comma list:
@@ -631,9 +664,9 @@ fn generate<'a>(
     g.m.json_names = json_names::text_names(sorted);
     // DECISIONS 225: a body is walked once its function can run.
     g.m.act = act;
-    match hold {
+    match &hold {
         Hold::Once => g.m.restart_on_hold = loud && g.m.prov.is_none(),
-        Hold::Seeded(why) => {
+        Hold::Seeded(why, _) => {
             let r = match why {
                 Some(w) => g.m.reason(&format!(
                     "an intrinsic of the realm: unknown code holds the realm ({w})"
@@ -1159,6 +1192,14 @@ fn generate<'a>(
     if (cfg.profile || cfg.explain) && loud {
         eprintln!("perry: wpfacts {}", g.m.sum.stats);
     }
+    // R-HOLD-CAUSE: interpreted code runs from the first step of the solve.
+    // Stated here, after generation, it meets what a site met in the solve
+    // meets: every global and field generation made.
+    match &hold {
+        Hold::Seeded(_, InterpCause::Site(why)) => builtins::set_dyn_eval(&mut g.m, why),
+        Hold::Seeded(_, InterpCause::Runs) => builtins::interpreted_code_runs(&mut g.m),
+        _ => {}
+    }
     (g, gen_ms, t1)
 }
 
@@ -1429,10 +1470,12 @@ fn compute_act<'a>(
         g.m.solve();
         if g.m.hold_restart && !g.m.work_exceeded() {
             let why = g.m.hold_why.take();
+            let cause = InterpCause::of(&mut g.m, cfg);
             spent = g.m.phase_work();
             drop(g);
             let t2 = std::time::Instant::now();
-            let (g2, _, t3) = generate(&sorted, cfg, again, Hold::Seeded(why), t2, spent);
+            let (g2, _, t3) =
+                generate(&sorted, cfg, again, Hold::Seeded(why, cause), t2, spent);
             g = g2;
             gen_ms += t3.duration_since(t2).as_secs_f64() * 1000.0;
             t1 = t3;
