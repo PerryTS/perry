@@ -90,11 +90,13 @@ pub(crate) fn recompute_after_full_trace(exact: bool) {
             }
         }
     });
-    for (prefix, target) in shapes::prefixed_spread_steps() {
-        if exact {
-            waiting.push((prefix, target));
-        } else {
+    for (prefix, target) in shapes::spread_steps() {
+        if !exact {
+            // An emitted copy stamps the target without asking for it, and a
+            // partial trace may have missed the source's layout.
             note_shape_id(target);
+        } else if prefix.0 != 0 {
+            waiting.push((prefix, target));
         }
     }
     shapes::recompute_record_handle_carriers();

@@ -765,6 +765,74 @@ fn a_collection_keeps_the_layout_a_live_source_steps_to() {
     }
 }
 
+/// A partial trace may miss the layout of a live source: every step keeps its
+/// target then, since an emitted copy does not ask whether it is there.
+#[test]
+fn a_partial_trace_keeps_the_targets_of_a_layout_it_did_not_see() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _suppress = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let source = object(&[("part_a", 1.0), ("part_b", 2.0)]);
+        let word = |value| shapes::object_shape_stamp(receiver(value));
+        let copy = || js_object_spread_fresh_leading(empty_prefix(), source, 7);
+        copy();
+        let target = word(copy());
+        assert!(shapes::spread_steps().contains(&(LayoutWord(0), target)));
+        super::test_clear_transition_cache_root();
+        shapes::rotate_old_carrier_epoch_after_full_trace();
+        shape_carriers::recompute_after_full_trace(true);
+        assert!(
+            !shapes::shape_word_survives_full_trace(word(source))
+                && !shapes::shape_word_survives_full_trace(target),
+            "SUBJECT-LIVE CHECK: only the step can keep the target"
+        );
+        shape_carriers::recompute_after_full_trace(false);
+        assert!(shapes::shape_word_survives_full_trace(target));
+    }
+}
+
+/// The source's values where some of its keys repeat a key before the spread
+/// and one repeats a key after it.
+#[test]
+fn a_long_source_lands_around_the_keys_it_repeats() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _suppress = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let names: Vec<String> = (0..100).map(|at| format!("long_{at}")).collect();
+        let entries: Vec<(&str, f64)> = names
+            .iter()
+            .map(|name| &**name)
+            .zip((0..100u32).map(f64::from))
+            .collect();
+        let source = object(&entries);
+        for _ in 0..3 {
+            let made = literal(
+                "long_99\0x\0long_50\0long_3\0y\0",
+                &[-1.0, -2.0, -3.0],
+                source,
+                &[-4.0, -5.0],
+            );
+            let mut expected = vec!["long_99", "x", "long_50"];
+            expected.extend(
+                names
+                    .iter()
+                    .map(|name| &**name)
+                    .filter(|name| !["long_99", "long_50"].contains(name)),
+            );
+            expected.push("y");
+            assert_eq!(own_names(made), expected);
+            for &(name, value) in &entries {
+                assert_eq!(
+                    get(made, name),
+                    if name == "long_3" { -4.0 } else { value },
+                    "{name}"
+                );
+            }
+            assert_eq!([get(made, "x"), get(made, "y")], [-2.0, -5.0]);
+        }
+    }
+}
+
 /// A full collection drops the steps of a live source whose prefix layout died.
 #[test]
 fn a_collection_drops_the_steps_from_dead_prefixes() {
@@ -775,7 +843,7 @@ fn a_collection_drops_the_steps_from_dead_prefixes() {
         let source = scope.root_nanbox_f64(object(&[("last_a", 1.0), ("last_b", 2.0)]));
         let word = shapes::object_shape_stamp(receiver(source.get_nanbox_f64()));
         let steps = || {
-            let all = shapes::prefixed_spread_steps();
+            let all = shapes::spread_steps();
             let record = shapes::shape_record_for_word(word).unwrap();
             (all.len(), record.spread_step_count())
         };

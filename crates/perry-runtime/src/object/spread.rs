@@ -873,9 +873,19 @@ unsafe fn copy_to_target(
     } else {
         initialize_slack(result, first as usize, width);
         let positions = crate::array::array_elements_ptr(record.keys() as usize as *const _);
+        // A key of the source is the next one after the keys before it, or
+        // repeats one of those (`mint_result`).
+        let mut next = first;
         for position in (0..source.count).filter(|&at| !source.is_absent(at)) {
             let key = *source.keys().add(position as usize);
-            let slot = key_position(positions, record.logical_key_count(), key)?;
+            let left = record.logical_key_count() - next;
+            let slot = match key_position(positions.add(next as usize), left.min(1), key) {
+                Some(_) => {
+                    next += 1;
+                    next - 1
+                }
+                None => key_position(positions, first, key)?,
+            };
             copy_value(result, slot as usize, source.value(position));
             if position < 8 {
                 map |= u64::from(slot) << (8 * position);
