@@ -33,17 +33,6 @@
 //! Once one of them fails, `settle_record_entry` passes the token
 //! (monotone: a released token stays released).
 //!
-//! The same filter serves a for-of over a source annotated `Map` or `Set`
-//! (perry-hir `collection_walk`): `collectionWalkIterator(c, ..)` answers
-//! `undefined`, and the loop reads the entries itself, for a genuine
-//! collection of that kind whose own and inherited `@@iterator` is the
-//! intrinsic one (`js_collection_walk_iterator`). A token born by the builtin
-//! constructor with `born_iteration` is one. No other condition is needed:
-//! the runtime refuses every write that would change the `@@iterator` of
-//! `%Map.prototype%` / `%Set.prototype%`, or `next` / `return` on the
-//! chain of their iterators (a write of an unknown key can only add another
-//! member).
-//!
 //! Rule RP2-false: the array arm (`arrayRecordNeedsIterator(s)` false) sees
 //! `s` only as a value the runtime answers false for
 //! (`Cons::ArrayRecordEntry`). `array_record_enter` answers false only for
@@ -68,16 +57,7 @@ impl Model {
         let TokKind::Obj(tm, _) = self.toks[t as usize] else {
             return false;
         };
-        let is = |name| matches!(self.tmpls[tm as usize].kind, TmplKind::BObj { what, .. } if what == name);
-        let born = match of {
-            RecordOf::Array => {
-                return self.ordinary_arrays.contains(&tm) && self.iterates_intrinsically(t);
-            }
-            RecordOf::Map => is("Map"),
-            RecordOf::Set => is("Set"),
-            RecordOf::Spreadable => false,
-        };
-        born && self.born_iteration(t)
+        self.ordinary_arrays.contains(&tm) && self.iterates_intrinsically(t)
     }
 
     /// `born_iteration`, and no write may change the `@@iterator` a builtin

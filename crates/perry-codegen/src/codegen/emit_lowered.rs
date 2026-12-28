@@ -51,7 +51,7 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
     let mut feedback_records = Vec::new();
     crate::typed_feedback_profile::finish_module(&mut feedback_records);
     llmod.publish_native_rep_records(feedback_records);
-    llmod.report_native_rep_retention(progress.enabled(), &module_name);
+    llmod.report_native_rep_retention(progress.detailed(), &module_name);
     crate::verify_facts::finish(&mut llmod);
 
     // The retention policy was resolved from the same option and environment
@@ -109,6 +109,10 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
     } else {
         decide_codegen_units(callable_count, llmod.estimated_function_ir_bytes())
     };
+    super::report_job(super::JobProgress::Units {
+        done: 0,
+        total: n_units,
+    });
     if llmod.has_function_spool() && !opts.emit_ir_only {
         progress.phase(
             2,

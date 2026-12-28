@@ -18,7 +18,7 @@ mod test_env_lock;
 mod update_checker;
 mod update_policy;
 
-use crate::cli::{dotenv, logger, terminal_progress, utc};
+use crate::cli::{compile_line, dotenv, logger, terminal_progress, utc};
 
 // mimalloc for the compiler process (compiled programs get theirs from perry-runtime).
 // Not in test builds: the dev-dependency perry-runtime already sets a global allocator there.
@@ -43,7 +43,9 @@ struct Cli {
     #[arg(long, global = true, default_value = "text")]
     format: OutputFormat,
 
-    /// Increase verbosity (-v, -vv, -vvv)
+    /// Show more. A compile in a terminal shows one progress line, warnings,
+    /// errors and the result; -v shows the time, memory and units of each
+    /// phase instead, and -vv every step
     #[arg(short, long, action = clap::ArgAction::Count, global = true)]
     verbose: u8,
 
@@ -520,7 +522,21 @@ fn main_inner() -> Result<()> {
         Commands::Compile(mut args) => {
             args.quiet = cli.quiet;
             let target = args.target.as_deref().unwrap_or("native").to_string();
+            let started = std::time::Instant::now();
+            let (input, debug) = (args.input.clone(), args.debug);
             let r = commands::compile::run(args, cli.format, use_color, cli.verbose);
+            let hint = compile_line::fast_mode_hint(
+                started.elapsed(),
+                &input,
+                debug || commands::compile::is_debug_build(),
+                cli.format,
+                cli.quiet,
+                cli.verbose,
+                compile_line::stderr_is_terminal(),
+            );
+            if let Some(hint) = hint.filter(|_| r.is_ok()) {
+                eprintln!("{hint}");
+            }
             if telemetry_active {
                 let status = if r.is_ok() { "success" } else { "error" };
                 telemetry::send_event(
@@ -539,7 +555,7 @@ fn main_inner() -> Result<()> {
             commands::run::run(args, cli.format, use_color, cli.verbose, cli.quiet)
         }
         #[cfg(feature = "watch-cli")]
-        Commands::Dev(args) => commands::dev::run(args, cli.format, use_color, cli.verbose),
+        Commands::Dev(args) => commands::dev::run(args, cli.quiet, use_color, cli.verbose),
         Commands::Check(args) => commands::check::run(args, cli.format, use_color, cli.verbose),
         Commands::Init(args) => commands::init::run(args, cli.format, use_color),
         Commands::Install(args) => commands::install::run(args, cli.format, use_color),

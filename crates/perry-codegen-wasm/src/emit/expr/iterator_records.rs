@@ -19,8 +19,6 @@ pub(in crate::emit) const EAGER: &[&str] = &[
     "iteratorRestAppend",
     "iteratorRestToArray",
     "typedArrayForOfAdmits",
-    "collectionWalkIterator",
-    "collectionWalkEntry",
 ];
 
 /// Every bridge this module calls, for the string table.
@@ -41,8 +39,6 @@ pub(in crate::emit) const BRIDGES: &[&str] = &[
     "rt_iterableToArray",
     "rt_arrayIterationPatched",
     "rt_typedArrayForOfAdmits",
-    "rt_collectionWalkIterator",
-    "rt_collectionWalkEntry",
     "rt_requireObjectCoercible",
 ];
 

@@ -766,40 +766,6 @@ pub(crate) fn set_compaction_epoch(set: *const SetHeader) -> u32 {
     unsafe { (*set).compaction_epoch }
 }
 
-/// C-ABI, for the `for…of` fast path: next live raw index at or after
-/// `cursor` after rebasing through squeezes since `epoch`, or `-1.0` when
-/// exhausted. NaN-boxed set; cursor/epoch are the loop's Number temps.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_set_cursor_next(set_boxed: f64, cursor: f64, epoch: f64) -> f64 {
-    let set = clean_set_ptr(crate::value::js_nanbox_get_pointer(set_boxed) as *const SetHeader);
-    if set.is_null() {
-        return -1.0;
-    }
-    let cursor = if cursor > 0.0 { cursor as u32 } else { 0 };
-    let epoch = if epoch > 0.0 { epoch as u32 } else { 0 };
-    match unsafe { set_cursor_next_raw(set, cursor, epoch) } {
-        Some(idx) => idx as f64,
-        None => -1.0,
-    }
-}
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_SET_CURSOR_NEXT: extern "C" fn(f64, f64, f64) -> f64 = js_set_cursor_next;
-
-/// C-ABI companion: the header's compaction epoch the loop stores after
-/// each step.
-#[unsafe(no_mangle)]
-pub extern "C" fn js_set_compaction_epoch(set_boxed: f64) -> f64 {
-    let set = clean_set_ptr(crate::value::js_nanbox_get_pointer(set_boxed) as *const SetHeader);
-    if set.is_null() {
-        return 0.0;
-    }
-    set_compaction_epoch(set) as f64
-}
-#[cfg(feature = "keepalive-anchors")]
-#[used(compiler)]
-static KEEP_SET_COMPACTION_EPOCH: extern "C" fn(f64) -> f64 = js_set_compaction_epoch;
-
 unsafe fn compact_set_elements(set: *mut SetHeader) {
     let used = (*set).used as usize;
     let elements = elements_ptr_mut(set);
@@ -1690,9 +1656,8 @@ unsafe fn live_index_to_raw_set(set: *const SetHeader, idx: u32) -> Option<u32> 
     None
 }
 
-/// RAW twin of `js_set_value_at` for the raw-index walkers (the `for…of`
-/// fast path's `SetValueAt` lowering): bounded by the raw extent `used`,
-/// never compacts. The index comes from `js_set_cursor_next`, which only
+/// RAW twin of `js_set_value_at` for the raw-index walkers: bounded by the
+/// raw extent `used`, never compacts. The index comes from `set_cursor_next_raw`, which only
 /// yields LIVE raw indices, so no hole reaches user code.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_set_value_raw_at(set: *const SetHeader, i: u32) -> f64 {

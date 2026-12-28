@@ -26,18 +26,17 @@ fn check_objtables_set_cursor() {
     assert!(copying_minor_cycles() > cycles);
     let moved = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as *mut crate::set::SetHeader;
     assert_ne!(moved, set);
-    let boxed = f64::from_bits(js_shadow_slot_get(0));
     assert_eq!(
-        crate::set::js_set_cursor_next(boxed, 5.0, epoch as f64),
-        0.0
+        unsafe { crate::set::set_cursor_next_raw(moved, 5, epoch) },
+        Some(0)
     );
     // Negative control: lose the invariant and the resumed cursor skips all values.
     unsafe {
         crate::set::test_remove_compaction_history(moved);
     }
     assert_eq!(
-        crate::set::js_set_cursor_next(boxed, 5.0, epoch as f64),
-        -1.0
+        unsafe { crate::set::set_cursor_next_raw(moved, 5, epoch) },
+        None
     );
     js_shadow_slot_set(0, 0);
 }

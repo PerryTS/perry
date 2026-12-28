@@ -7,6 +7,7 @@
 //! runtime that links `p256` would pay for the CLI's signing path.
 #[cfg(feature = "apple-api")]
 pub mod apple_jwt;
+pub mod compile_line;
 pub mod dotenv;
 pub mod logger;
 pub mod terminal_progress;

@@ -1485,6 +1485,9 @@ pub struct Model {
     /// The caller's stop flag (`FactsConfig::stop`), read with the bounds
     /// (`Model::stopped`).
     pub stop: Option<&'static std::sync::atomic::AtomicBool>,
+    pub progress: Option<&'static crate::Progress>,
+    /// `work` when `progress` was last told.
+    pub(crate) progress_told: std::cell::Cell<u64>,
     /// Work the compile's earlier passes over the same program already did
     /// (the activation pass, an earlier round, a restart): `max_work` is one
     /// budget for the whole facts phase (`Model::phase_work`).
@@ -2894,9 +2897,6 @@ pub struct Model {
     /// token back (`record_entry_holds`), looked at again in
     /// `settle_record_entry`.
     pub record_entry_held: Vec<(Tok, NodeId, RecordOf)>,
-    /// (module, source offset, source, builtin) of each walked for-of over a
-    /// source annotated `Map` or `Set` (`collection_walks`).
-    pub collection_walks: Vec<(u32, u32, NodeId, RecordOf)>,
     /// Rules NOT-ERROR, NOT-INSTANCE: (token, constructor, hook, dst) of
     /// each `Cons::NotInstance` that dropped the token
     /// (`not_instance_drops`), looked at again in `settle_not_error`; the

@@ -1,14 +1,26 @@
 //! Small stderr progress display. No template engine or global draw thread.
-//! A ticker exists only while an interactive, unknown-length transfer runs.
+//! A ticker exists only while an interactive, unknown-length transfer or a
+//! compile runs.
 use std::{
     fmt,
-    io::{IsTerminal, Write},
+    io::IsTerminal,
     sync::{Arc, Condvar, Mutex},
     thread::JoinHandle,
     time::{Duration, Instant},
 };
 
+/// How long a compile runs before its line appears.
+const COMPILE_DELAY: Duration = Duration::from_secs(1);
+
 struct State {
+    /// The terminal the bar is on.
+    term: console::Term,
+    /// The bar is the line of a compile ([`compile_line`]).
+    compile: bool,
+    /// The last line drawn, while it is on the screen.
+    drawn: Option<String>,
+    /// The cursor stands after text that has no end of line yet.
+    open_line: bool,
     length: Option<u64>,
     position: u64,
     message: String,
@@ -28,6 +40,19 @@ impl ProgressBar {
     pub fn new(length: u64) -> Self {
         Self::create(Some(length), false, false, std::io::stderr().is_terminal())
     }
+    /// The line of a whole compile on `term`: the length is 100 once the
+    /// percentage is known, the message is the step.
+    #[cfg(unix)]
+    pub fn compile(term: console::Term) -> Self {
+        let bar = Self::create(None, false, false, true);
+        {
+            let mut state = bar.shared.0.lock().unwrap();
+            state.term = term;
+            state.compile = true;
+        }
+        bar.enable_steady_tick(Duration::from_millis(500));
+        bar
+    }
     pub fn download(length: Option<u64>, color: bool) -> Self {
         Self::create(length, true, color, std::io::stderr().is_terminal())
     }
@@ -39,6 +64,10 @@ impl ProgressBar {
         Self {
             shared: Arc::new((
                 Mutex::new(State {
+                    term: console::Term::stderr(),
+                    compile: false,
+                    drawn: None,
+                    open_line: false,
                     length,
                     position: 0,
                     message: String::new(),
@@ -65,6 +94,13 @@ impl ProgressBar {
     }
     pub fn set_position(&self, position: u64) {
         self.update(|s| s.position = position);
+    }
+    pub fn set_step(&self, step: String, percent: Option<u8>) {
+        self.update(|s| {
+            s.message = step;
+            s.length = percent.map(|_| 100);
+            s.position = percent.unwrap_or(0).into();
+        });
     }
     pub fn inc(&self, amount: u64) {
         self.update(|s| s.position = s.position.saturating_add(amount));
@@ -105,13 +141,20 @@ impl ProgressBar {
         self.finish(Some(message.into()));
     }
     pub fn println(&self, message: impl AsRef<str>) {
+        self.print(format!("{}\n", message.as_ref()).as_bytes());
+    }
+    /// Writes `text` above the bar. Text that does not end its line keeps the
+    /// bar away until the rest of the line comes.
+    pub fn print(&self, text: &[u8]) {
+        let Some(last) = text.last() else { return };
         let mut state = self.shared.0.lock().unwrap();
-        let mut stderr = std::io::stderr().lock();
-        if state.visible {
-            let _ = write!(stderr, "\r\x1b[2K");
+        let mut out = Vec::new();
+        if state.drawn.take().is_some() {
+            out.extend_from_slice(CLEAR.as_bytes());
         }
-        let _ = writeln!(stderr, "{}", message.as_ref());
-        drop(stderr);
+        out.extend_from_slice(text);
+        let _ = std::io::Write::write_all(&mut state.term, &out);
+        state.open_line = *last != b'\n';
         draw(&mut state, true);
     }
     pub fn finish_and_clear(&self) {
@@ -127,12 +170,14 @@ impl ProgressBar {
         }
         state.finished = true;
         if state.visible {
-            let mut stderr = std::io::stderr().lock();
-            let _ = write!(stderr, "\r\x1b[2K");
-            if let Some(message) = message {
-                let _ = writeln!(stderr, "  {message}");
+            let mut out = String::new();
+            if state.drawn.take().is_some() {
+                out.push_str(CLEAR);
             }
-            let _ = stderr.flush();
+            if let Some(message) = message {
+                out.push_str(&format!("  {message}\n"));
+            }
+            let _ = state.term.write_str(&out);
         }
         self.shared.1.notify_all();
     }
@@ -145,23 +190,61 @@ impl Drop for ProgressBar {
         }
     }
 }
+/// Start of the line, with nothing on it.
+const CLEAR: &str = "\r\x1b[2K";
+
 fn draw(state: &mut State, force: bool) {
     if !state.visible
         || state.finished
+        || state.open_line
+        || (state.compile && state.start.elapsed() < COMPILE_DELAY)
         || (!force && state.last.elapsed() < Duration::from_millis(100))
     {
         return;
     }
     state.last = Instant::now();
     state.frame += 1;
-    let line = render(state);
-    let width = usize::from(console::Term::stderr().size().1)
-        .saturating_sub(1)
-        .max(1);
-    let clipped = console::truncate_str(&line, width, "…");
-    let mut stderr = std::io::stderr().lock();
-    let _ = write!(stderr, "\r\x1b[2K{clipped}");
-    let _ = stderr.flush();
+    let width = usize::from(state.term.size().1).saturating_sub(1).max(1);
+    let line = match state.compile {
+        true => {
+            let percent = state.length.map(|_| state.position);
+            compile_line(width, percent, &state.message, state.start.elapsed())
+        }
+        false => render(state),
+    };
+    let clipped = console::truncate_str(&line, width, "…").into_owned();
+    if state.drawn.as_ref() != Some(&clipped) {
+        let _ = state.term.write_str(&format!("{CLEAR}{clipped}"));
+        state.drawn = Some(clipped);
+    }
+}
+/// The line of a compile in `width` columns: a narrow window loses the bar
+/// first, then the first word, and the step is cut last.
+fn compile_line(width: usize, percent: Option<u64>, step: &str, elapsed: Duration) -> String {
+    let s = elapsed.as_secs();
+    let time = match s / 3600 {
+        0 => format!("{}:{:02}", s / 60, s % 60),
+        hours => format!("{hours}:{:02}:{:02}", s / 60 % 60, s % 60),
+    };
+    let percent_text = percent.map_or(String::new(), |p| format!("{p}%  "));
+    let bar = percent.map_or(String::new(), |p| {
+        let filled = (p.min(100) * 24 / 100) as usize;
+        format!(
+            "[{}{}]  {}",
+            "#".repeat(filled),
+            "-".repeat(24 - filled),
+            if p < 10 { " " } else { "" }
+        )
+    });
+    let short = format!("{percent_text}{step}  {time}");
+    [
+        format!("Compiling  {bar}{short}"),
+        format!("Compiling  {short}"),
+        short,
+    ]
+    .into_iter()
+    .find(|line| console::measure_text_width(line) <= width)
+    .unwrap_or_else(|| format!("{time}  {percent_text}{step}"))
 }
 fn render(state: &State) -> String {
     let spinner = ['|', '/', '-', '\\'][state.frame % 4];
@@ -254,5 +337,21 @@ mod tests {
         let line = render(&state);
         assert!(!line.contains('\x1b'));
         assert!(line.contains("0 B/0 B"));
+    }
+    #[test]
+    fn a_compile_line_fits_its_window() {
+        let line = |width, percent| {
+            compile_line(width, percent, "optimizing 9/15", Duration::from_secs(72))
+        };
+        assert_eq!(
+            line(80, Some(58)),
+            "Compiling  [#############-----------]  58%  optimizing 9/15  1:12"
+        );
+        assert_eq!(line(40, Some(58)), "Compiling  58%  optimizing 9/15  1:12");
+        assert_eq!(line(30, Some(58)), "58%  optimizing 9/15  1:12");
+        assert_eq!(line(12, Some(58)), "1:12  58%  optimizing 9/15");
+        assert_eq!(line(80, None), "Compiling  optimizing 9/15  1:12");
+        let hours = compile_line(80, None, "linking", Duration::from_secs(3723));
+        assert_eq!(hours, "Compiling  linking  1:02:03");
     }
 }

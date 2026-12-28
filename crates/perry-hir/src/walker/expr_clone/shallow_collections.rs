@@ -299,14 +299,6 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         Expr::MapEntries(a0) => Expr::MapEntries(Shallow::shallow(a0, n)),
         Expr::MapKeys(a0) => Expr::MapKeys(Shallow::shallow(a0, n)),
         Expr::MapValues(a0) => Expr::MapValues(Shallow::shallow(a0, n)),
-        Expr::MapEntryKeyAt { map, idx } => Expr::MapEntryKeyAt {
-            map: Shallow::shallow(map, n),
-            idx: Shallow::shallow(idx, n),
-        },
-        Expr::MapEntryValueAt { map, idx } => Expr::MapEntryValueAt {
-            map: Shallow::shallow(map, n),
-            idx: Shallow::shallow(idx, n),
-        },
         Expr::SetNew => Expr::SetNew,
         Expr::SetNewFromArray(a0) => Expr::SetNewFromArray(Shallow::shallow(a0, n)),
         Expr::SetAdd { set_id, value } => Expr::SetAdd {
@@ -324,10 +316,6 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         Expr::SetSize(a0) => Expr::SetSize(Shallow::shallow(a0, n)),
         Expr::SetClear(a0) => Expr::SetClear(Shallow::shallow(a0, n)),
         Expr::SetValues(a0) => Expr::SetValues(Shallow::shallow(a0, n)),
-        Expr::SetValueAt { set, idx } => Expr::SetValueAt {
-            set: Shallow::shallow(set, n),
-            idx: Shallow::shallow(idx, n),
-        },
         Expr::Sequence(a0) => Expr::Sequence(Shallow::shallow(a0, n)),
         Expr::BoxedPrimitiveNew {
             kind,

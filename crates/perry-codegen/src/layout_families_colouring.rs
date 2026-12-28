@@ -1,6 +1,9 @@
 use super::*;
 
-pub(super) fn colouring(modules: &[(&str, &HirModule)], census: &dyn ModuleCensus) -> ProgramLayouts {
+pub(super) fn colouring(
+    modules: &[(&str, &HirModule)],
+    census: &dyn ModuleCensus,
+) -> ProgramLayouts {
     if colouring_disabled() {
         return ProgramLayouts::default();
     }

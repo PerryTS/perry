@@ -317,7 +317,13 @@ pub(super) fn emit_module_artifacts(
         },
         |done| {
             if done == closures.len() || done % closure_progress_step == 0 {
-                progress.items("closure bodies", done, closures.len(), closure_started);
+                progress.items(
+                    "closure bodies",
+                    0.65..0.72,
+                    done,
+                    closures.len(),
+                    closure_started,
+                );
             }
         },
     )?;

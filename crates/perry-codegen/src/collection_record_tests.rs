@@ -7,6 +7,11 @@ use crate::{CompileOptions, compile_module};
 
 /// IR of `src`, in a program that writes no member of array iteration.
 fn ir(src: &str) -> String {
+    ir_after(src, |_| {})
+}
+
+/// [`ir`], with `transform` run on the module first.
+fn ir_after(src: &str, transform: fn(&mut perry_hir::Module)) -> String {
     let src = src.to_string();
     let module = std::thread::Builder::new()
         .stack_size(32 * 1024 * 1024)
@@ -14,7 +19,10 @@ fn ir(src: &str) -> String {
             let mut cache = perry_diagnostics::SourceCache::new();
             let parsed = perry_parser::parse_typescript_with_cache(&src, "cr.ts", &mut cache)
                 .expect("parses");
-            perry_hir::lower_module(&parsed.module, "cr", "cr.ts").expect("lowers")
+            let mut module =
+                perry_hir::lower_module(&parsed.module, "cr", "cr.ts").expect("lowers");
+            transform(&mut module);
+            module
         })
         .expect("spawn")
         .join()
@@ -201,40 +209,150 @@ fn a_plain_collection_is_entered_and_ended_inline() {
     }
 }
 
-/// The method is called as anywhere else, and the loop steps the iterator that
-/// it returned.
+/// IR of a loop over `m.<method>()`, of an `m` whose type is not known.
+fn view_loop(head: &str, method: &str) -> String {
+    ir(&format!(
+        "export function f(m: any): any {{ let t = 0; for (const {head} of m.{method}()) t += 1; return t; }}\n"
+    ))
+}
+
+/// A `Map`, a `Set` or an Array with nothing of its own goes around the call,
+/// and the loop steps it as a loop over the collection itself.
 #[test]
-fn a_view_is_called_and_its_iterator_steps_inline() {
-    for method in ["keys", "values", "entries"] {
-        let head = if method == "entries" { "[k, v]" } else { "k" };
-        let f = ir(&format!(
-            "export function f(m: any): any {{ let t = 0; for (const {head} of m.{method}()) t += k; return t; }}\n"
-        ));
+fn a_view_of_a_plain_receiver_makes_no_call() {
+    for (head, method) in [("k", "keys"), ("v", "values"), ("[k, v]", "entries")] {
+        let f = view_loop(head, method);
         assert!(f.contains(&format!("@js_bm_{method}0(")), "{method}: {f}");
-        assert!(!has_block(&f, "collection.entry.cell"), "{method}: {f}");
-        for block in ["view.step", "collection.map.live", "collection.set.live"] {
-            assert!(has_block(&f, block), "{method} {block}: {f}");
+        for name in ["collection.entry.plain", "view.source.held_array"] {
+            let found = blocks(&f, name);
+            assert!(!found.is_empty(), "{method} {name}: {f}");
+            for block in found {
+                let goes_around = block.iter().any(|i| i.contains("%view.source.done."));
+                assert!(goes_around, "{method} {name}: {block:#?}");
+            }
         }
+        for name in [
+            "collection.entry.plain",
+            "view.source.plain_array",
+            "view.source.held_array",
+            "view.source.done",
+            "view.entry.held",
+            "collection.step",
+            "collection.map.live",
+            "collection.set.live",
+        ] {
+            let found = blocks(&f, name);
+            assert!(!found.is_empty(), "{method} {name}: {f}");
+            for block in found {
+                assert!(
+                    !block.iter().any(|i| may_collect(i)),
+                    "{method} {name}: {block:#?}"
+                );
+            }
+        }
+        // A step over the keys of an array reads no element of it.
+        let takes_keys = method == "keys";
+        assert!(dispatches(&f, 7), "{method}: {f}");
+        assert_eq!(dispatches(&f, 9), !takes_keys, "{method}: {f}");
+        assert_eq!(dispatches(&f, 10), takes_keys, "{method}: {f}");
+        assert_eq!(
+            has_block(&f, "record.next.live"),
+            takes_keys,
+            "{method}: {f}"
+        );
         let takes_pairs = method == "entries";
-        for block in ["view.array", "apattern.entry"] {
-            assert_eq!(has_block(&f, block), takes_pairs, "{method} {block}: {f}");
+        assert_eq!(
+            has_block(&f, "apattern.entry"),
+            takes_pairs,
+            "{method}: {f}"
+        );
+    }
+}
+
+/// The pair of an entry is made in the loop, from the record's rooted words,
+/// for every receiver of `entries()` and for a source declared as a `Map`.
+#[test]
+fn a_loop_that_needs_the_pair_makes_it_inline() {
+    let declared = ir(
+        "export function f(m: Map<any, any>): any { let t = 0; for (const e of m) t += 1; return t; }\n",
+    );
+    for (f, takes_arrays) in [(view_loop("e", "entries"), true), (declared, false)] {
+        let makers = blocks(&f, "collection.make_pair");
+        assert_eq!(makers.len(), 1, "{f}");
+        assert!(!makers[0].iter().any(|i| may_collect(i)), "{makers:#?}");
+        for block in blocks(&f, "collection.map.live") {
+            let stores = block.iter().filter(|i| i.starts_with("store volatile"));
+            assert_eq!(stores.count(), 2, "key and value: {block:#?}");
         }
-        for block in blocks(&f, "view.step") {
-            assert!(
-                !block.iter().any(|i| may_collect(i)),
-                "{method}: {block:#?}"
-            );
+        assert!(dispatches(&f, 7) && !dispatches(&f, 8), "{f}");
+        assert_eq!(dispatches(&f, 9), takes_arrays, "{f}");
+        assert_eq!(has_block(&f, "view.source.array"), takes_arrays, "{f}");
+    }
+}
+
+/// A body that only reads the item's elements gets them from the entry: a loop
+/// that is typed as one over entries makes no pair, a nested loop's body
+/// included.
+#[test]
+fn a_body_that_only_reads_the_item_makes_no_pair() {
+    let marked = |source: &str, body: &str| {
+        ir_after(
+            &format!(
+                "declare function g(x: any): any;\nexport function f(m: Map<string, number>): any {{ let t: any = 0; for (const e of {source}) {{ {body} }} return t; }}\n"
+            ),
+            perry_hir::collection_items::mark_reads,
+        )
+    };
+    for source in ["m", "m.entries()"] {
+        for body in [
+            "t += e[1];",
+            "t += e[0].length + e[1] + e.length;",
+            "for (let i = 0; i < 2; i++) g(e[0]);",
+            "for (const [k, v] of m) g(e[0] + v);",
+        ] {
+            let f = marked(source, body);
+            assert!(has_block(&f, "collection.read.entry"), "{body}: {f}");
+            assert!(!has_block(&f, "collection.make_pair"), "{body}: {f}");
+            assert!(!dispatches(&f, 8), "{body}: {f}");
+        }
+        for body in [
+            "g(e);",
+            "g(e[0]); g(e);",
+            "(e[1] as any)(1);",
+            "g(() => e[1]);",
+            "(e as any)[1] = 2; t += e[1];",
+        ] {
+            let f = marked(source, body);
+            assert!(!has_block(&f, "collection.read.entry"), "{body}: {f}");
+            assert!(has_block(&f, "collection.make_pair"), "{body}: {f}");
         }
     }
 }
 
-/// Only the runtime makes the pair that the program sees.
+/// A method may return a built-in iterator that the program holds too: a step
+/// reads its next entry and advances the index in the object, with no call.
 #[test]
-fn an_entries_loop_that_needs_the_pair_steps_in_the_runtime() {
-    let f = ir(
-        "export function f(m: any): any { let t = 0; for (const e of m.entries()) t += e.length; return t; }\n",
-    );
-    assert!(!has_block(&f, "view.step") && dispatches(&f, 6), "{f}");
+fn a_returned_iterator_steps_in_place() {
+    for (head, method) in [("k", "keys"), ("v", "values"), ("[k, v]", "entries")] {
+        let f = view_loop(head, method);
+        for name in ["view.iterator", "view.backing", "view.of", "view.past"] {
+            let found = blocks(&f, name);
+            assert!(!found.is_empty(), "{method} {name}: {f}");
+            for block in found {
+                assert!(
+                    !block.iter().any(|i| may_collect(i)),
+                    "{method} {name}: {block:#?}"
+                );
+            }
+        }
+        // The value of a loop over an iterator is never taken for an entry.
+        for block in blocks(&f, "collection.iterator") {
+            assert!(
+                block.iter().any(|i| i.starts_with("store i32 0,")),
+                "{block:#?}"
+            );
+        }
+    }
 }
 
 /// A program's own `values()` may return an array, which keeps its indexed head.
@@ -250,10 +368,13 @@ fn a_loop_over_a_call_keeps_the_indexed_head() {
 /// as the function: every way out of the loop has to clear them.
 #[test]
 fn every_way_out_of_the_loop_drops_the_last_entry() {
-    for exit in ["g(1)", "break", "break outer", "continue outer", "return 2"] {
-        let f = ir(&format!(
-            "declare function g(x: any): any;\nexport function f(m: any): any {{ outer: for (;;) {{ for (const [k, v] of m) {{ if (g(k)) {exit}; g(v); }} g(0); }} return 1; }}\n"
-        ));
+    let exits = ["g(1)", "break", "break outer", "continue outer", "return 2"];
+    let heads = [("[k, v]", "k", "v"), ("e", "e[0]", "e[1]")];
+    for (exit, (head, k, v)) in exits.iter().flat_map(|e| heads.map(|head| (e, head))) {
+        let src = format!(
+            "declare function g(x: any): any;\nexport function f(m: Map<any, any>): any {{ outer: for (;;) {{ for (const {head} of m) {{ if (g({k})) {exit}; g({v}); }} g(0); }} return 1; }}\n"
+        );
+        let f = ir_after(&src, perry_hir::collection_items::mark_reads);
         let clears = format!("store volatile double {},", super::undefined());
         // The one place that every completion of the loop passes.
         let releases = blocks(&f, "if.then")
@@ -261,7 +382,7 @@ fn every_way_out_of_the_loop_drops_the_last_entry() {
             .map(|block| block.iter().filter(|i| i.starts_with(&clears)).count())
             .filter(|count| *count > 0);
         // The source, the key and the value.
-        assert_eq!(releases.collect::<Vec<_>>(), [3], "{exit}: {f}");
+        assert_eq!(releases.collect::<Vec<_>>(), [3], "{head} {exit}: {f}");
     }
 }
 

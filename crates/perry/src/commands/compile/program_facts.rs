@@ -532,6 +532,7 @@ fn pass_settings(stage: Stage, dynamic_code: bool) -> perry_wpfacts::FactsConfig
             Stage::Solve => work_budget(),
         }),
         stop: Some(facts_memory::flag()),
+        progress: Some(facts_memory::progress()),
         max_pts: env_count("PERRY_FACTS_MAX_PTS"),
         dynamic_code: dynamic_code.then(|| {
             "E14 the program can run interpreted code (deferred new Function/eval or node:vm)"
@@ -671,6 +672,14 @@ pub(crate) fn run(
     let watch = facts_memory::Watch::start(std::time::Duration::from_secs_f64(activation_secs));
     let pf = perry_wpfacts::compute_with(&list, &cfg, activation);
     drop(watch);
+    if perry_codegen::phase_lines() {
+        eprintln!(
+            "[perry] whole-program analysis {} in {:.1}s{}",
+            if pf.stats.aborted { "stopped" } else { "done" },
+            activation_secs + started.elapsed().as_secs_f64(),
+            super::host_memory::resident_note()
+        );
+    }
     // Production mode (owner 2026-12-17): past its limit the program is
     // compiled with no facts (`stats.aborted`; `run` returns `None` below,
     // as with the pass off) and the build goes on.
@@ -1914,9 +1923,8 @@ fn elision_for(
 #[path = "program_facts_projection.rs"]
 mod projection;
 pub(crate) use projection::{
-    alias_intrinsic_calls, array_chain_facts, index_walks, link_imported_consts,
-    namespace_pair_inactive, namespace_pair_proven, namespace_pairs_on, shadow_writes,
-    trunc_locals,
+    alias_intrinsic_calls, array_chain_facts, link_imported_consts, namespace_pair_inactive,
+    namespace_pair_proven, namespace_pairs_on, shadow_writes, trunc_locals,
 };
 use projection::{stable_synthetic_paths, synthetic_module_dirs};
 

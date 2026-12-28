@@ -3,7 +3,7 @@ use perry_ffi::TransientRootScope;
 
 unsafe extern "C" {
     fn js_microtasks_pending() -> i32;
-    fn js_promise_run_microtasks() -> i32;
+    fn js_promise_run_microtasks_await_loop() -> i32;
 }
 
 /// Drain the pending HTTP-event queue and fire user callbacks. Events remain
@@ -69,7 +69,7 @@ pub unsafe extern "C" fn js_http_process_pending() -> i32 {
                     client_stream::open(request_handle);
                     // What a listener did to the socket comes before the answer.
                     if js_microtasks_pending() != 0 {
-                        js_promise_run_microtasks();
+                        js_promise_run_microtasks_await_loop();
                     }
                 }
                 PendingHttpEvent::SignalAbort { request_handle } => {

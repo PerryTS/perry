@@ -59,6 +59,41 @@ fn a_failed_module_is_named_before_the_last_module_finishes() {
     );
 }
 
+/// What reads a log finds the steps as plain lines, and no line that moves.
+#[test]
+fn a_compile_without_a_terminal_prints_its_steps_as_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("entry.ts");
+    std::fs::write(dir.path().join("dep.ts"), "export const a = [1];\n").unwrap();
+    std::fs::write(&entry, "import { a } from './dep';\nconsole.log(a);\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_perry"))
+        .arg("compile")
+        .arg(&entry)
+        .args(["--no-cache", "--no-link", "-o"])
+        .arg(dir.path().join("out"))
+        .env("PERRY_NO_AUTO_OPTIMIZE", "1")
+        .env_remove("PERRY_CODEGEN_PROGRESS")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stdout}{stderr}");
+    for step in [
+        "Collecting modules...\n",
+        "Found 2 module(s)",
+        "Generating code...\n",
+    ] {
+        assert!(stdout.contains(step), "no {step:?}:\n{stdout}");
+    }
+    assert!(
+        stderr.contains("[perry] codegen: modules finished 2/2"),
+        "{stderr}"
+    );
+    let text = format!("{stdout}{stderr}");
+    assert!(!text.contains(['\x1b', '\r']), "{text:?}");
+    assert!(!text.contains("Compiling  "), "{text}");
+}
+
 #[test]
 fn a_failed_unit_is_not_reported_as_finished() {
     let stderr = compile_over_budget("2");
@@ -73,4 +108,53 @@ fn a_failed_unit_is_not_reported_as_finished() {
         "{stderr}"
     );
     assert!(stderr.contains("no object: codegen FAILED"), "{stderr}");
+}
+
+/// `phases` is what `-v` sets in a terminal.
+#[test]
+fn the_phases_of_a_verbose_compile_have_no_two_equal_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("entry.js");
+    let mut source = String::from("function f0(x) { return x > 1 ? window.a : window.b; }\n");
+    for i in 1..1100 {
+        source += &format!("function f{i}(x) {{ return [f{}(x)]; }}\n", i - 1);
+    }
+    source += "if (typeof f1 === 'number') console.log(window.c, f1099(1));\nconsole.log('end');\n";
+    std::fs::write(&entry, source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_perry"))
+        .args(["-v", "compile"])
+        .arg(&entry)
+        .args(["--no-cache", "--no-link", "-o"])
+        .arg(dir.path().join("out"))
+        .env("PERRY_NO_AUTO_OPTIMIZE", "1")
+        .env("PERRY_CODEGEN_PROGRESS", "phases")
+        .env("PERRY_CODEGEN_UNITS", "2")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let text = format!("{stdout}{stderr}");
+    assert!(output.status.success(), "{text}");
+    let mut seen = std::collections::HashSet::new();
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        assert!(seen.insert(line), "twice: {line}\n{text}");
+    }
+    let warnings: Vec<_> = text
+        .lines()
+        .filter(|line| line.contains("unknown identifier 'window'"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "{text}");
+    assert!(warnings[0].ends_with(" (and 2 more places)"), "{text}");
+    for phase in [
+        "whole-program analysis done in ",
+        "births pre-pass done in ",
+        "entry.js: top-level function bodies and export stubs in ",
+        "2 LLVM units in ",
+    ] {
+        assert_eq!(text.matches(phase).count(), 1, "{phase}\n{text}");
+    }
+    assert!(
+        !text.contains("ETA"),
+        "a line for a part of a phase:\n{text}"
+    );
 }

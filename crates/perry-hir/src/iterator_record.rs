@@ -521,6 +521,11 @@ impl IteratorRecordPlan {
                 cursor_after_get(expr, self.byte_offset);
             });
         }
+        let value_name = if ctx.collection_items.contains_key(&value_id) {
+            format!("{}{value_id}", crate::collection_items::VALUE)
+        } else {
+            format!("__iterator_value_{value_id}")
+        };
         let next = ctx.fresh_local();
         let name = format!("__iterator_next_{next}");
         ctx.locals.push((name.clone(), next, Type::Any));
@@ -597,7 +602,7 @@ impl IteratorRecordPlan {
                 lexical: false,
                 byte_offset: self.byte_offset,
                 id: value_id,
-                name: format!("__iterator_value_{value_id}"),
+                name: value_name,
                 ty: Type::Any,
                 mutable: true,
                 init: Some(Expr::Undefined),

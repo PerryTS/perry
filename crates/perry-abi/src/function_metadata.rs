@@ -132,7 +132,7 @@ mod tests {
     #[test]
     fn identity_follows_every_licensed_optional_tail() {
         static OWNER: FunctionMetadataOwner = FunctionMetadataOwner::native();
-        for source_tail in [0, 8, 16] {
+        for (source_tail, framed) in [(0, false), (8, false), (8, true)] {
             for name in [false, true] {
                 for constructor in [false, true] {
                     for call in [false, true] {
@@ -142,7 +142,7 @@ mod tests {
                         if source_tail != 0 {
                             info.flags |= crate::FN_HAS_SOURCE;
                             info.versioned_code = 1 as *const u8;
-                            if source_tail == 16 {
+                            if framed {
                                 info.flags |= crate::FN_SOURCE_BLOCKS;
                             }
                         }

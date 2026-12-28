@@ -1586,7 +1586,7 @@ pub(super) fn emit_string_pool(
     for (cid, source) in &class_source_constants {
         chunker.roll_if_full();
         let blk = chunker.current_block();
-        let const_ref = source.pointer(blk);
+        let const_ref = format!("@{}", source.global);
         blk.call_void(
             register_class_source_fn,
             &[

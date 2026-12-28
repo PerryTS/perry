@@ -252,31 +252,6 @@ pub(super) fn retained_source_for_info(info: &crate::closure::JsFunctionInfo) ->
     // Only a body that also has a versioned clone uses the optional tail.
     unsafe {
         let base = info as *const crate::closure::JsFunctionInfo as *const u8;
-        if info.flags & crate::codegen_abi::FN_SOURCE_BLOCKS != 0 {
-            crate::source_read_count::note(crate::source_read_count::ReadKind::Framed);
-            let (record, byte_len) = if info.versioned_code.is_null() {
-                (
-                    std::ptr::addr_of!(info.versioned_boxed_mask).cast::<u8>(),
-                    info.versioned_captures as usize,
-                )
-            } else {
-                (
-                    base.add(std::mem::size_of_val(info)),
-                    (base.add(std::mem::size_of_val(info) + 8).cast::<u32>()).read_unaligned()
-                        as usize,
-                )
-            };
-            let displacement = record.cast::<i32>().read_unaligned() as isize;
-            let offset = record.add(4).cast::<u32>().read_unaligned() as usize;
-            if byte_len == 0 {
-                return None;
-            }
-            let bytes =
-                super::retained_source::decode_range(base.offset(displacement), offset, byte_len);
-            // Source ranges originated as &str; block boundaries never become
-            // str boundaries, and no lossy conversion touches their bytes.
-            return Some(String::from_utf8_unchecked(bytes));
-        }
         let (displacement, byte_len) = if info.versioned_code.is_null() {
             (
                 std::ptr::addr_of!(info.versioned_boxed_mask)
@@ -295,6 +270,16 @@ pub(super) fn retained_source_for_info(info: &crate::closure::JsFunctionInfo) ->
         };
         if byte_len == 0 {
             return None;
+        }
+        if info.flags & crate::codegen_abi::FN_SOURCE_BLOCKS != 0 {
+            crate::source_read_count::note(crate::source_read_count::ReadKind::Framed);
+            let entry = base.offset(displacement);
+            let back = u32::from_le(entry.cast::<u32>().read_unaligned()) as usize;
+            let start = u32::from_le(entry.add(4).cast::<u32>().read_unaligned()) as usize;
+            let bytes = super::retained_source::decode_range(entry.sub(back), start, byte_len);
+            // Source ranges originated as &str; block boundaries never become
+            // str boundaries, and no lossy conversion touches their bytes.
+            return Some(String::from_utf8_unchecked(bytes));
         }
         let bytes = std::slice::from_raw_parts(base.offset(displacement), byte_len);
         crate::source_read_log::note("info", bytes);
@@ -428,7 +413,7 @@ mod descriptor_name_tests {
     }
     #[test]
     fn name_range_is_read_after_the_optional_source_range() {
-        for source_tail in [0usize, 8, 16] {
+        for (source_tail, framed) in [(0usize, false), (8, false), (8, true)] {
             let mut image = Image {
                 info: crate::closure::JsFunctionInfo::of(
                     body as crate::codegen_abi::JsBody0<crate::closure::ClosureHeader>,
@@ -439,7 +424,7 @@ mod descriptor_name_tests {
             image.info.flags |= crate::codegen_abi::FN_HAS_NAME;
             if source_tail != 0 {
                 image.info.flags |= crate::codegen_abi::FN_HAS_SOURCE;
-                if source_tail == 16 {
+                if framed {
                     image.info.flags |= crate::codegen_abi::FN_SOURCE_BLOCKS;
                 }
                 image.info.versioned_code = body as *const u8;
@@ -470,8 +455,9 @@ mod compressed_source_tests {
     #[repr(C)]
     struct Image {
         info: crate::closure::JsFunctionInfo,
-        tail: [u32; 4],
+        tail: [u32; 2],
         frame: [u8; 128],
+        entry: [u8; 8],
     }
     extern "C" fn body(_: *const crate::closure::ClosureHeader, _: crate::closure::JsThis) -> f64 {
         0.0
@@ -485,8 +471,9 @@ mod compressed_source_tests {
                 info: crate::closure::JsFunctionInfo::of(
                     body as crate::codegen_abi::JsBody0<crate::closure::ClosureHeader>,
                 ),
-                tail: [0; 4],
+                tail: [0; 2],
                 frame: [0; 128],
+                entry: [0; 8],
             };
             image.info.flags |=
                 crate::codegen_abi::FN_HAS_SOURCE | crate::codegen_abi::FN_SOURCE_BLOCKS;
@@ -497,14 +484,15 @@ mod compressed_source_tests {
             image.frame[9..11].copy_from_slice(&len.to_le_bytes());
             image.frame[11..13].copy_from_slice(&(!len).to_le_bytes());
             image.frame[13..13 + raw.len()].copy_from_slice(raw.as_bytes());
-            let delta = (image.frame.as_ptr() as isize - &image.info as *const _ as isize) as i32;
+            image.entry[..4].copy_from_slice(&128u32.to_le_bytes());
+            image.entry[4..].copy_from_slice(&2u32.to_le_bytes());
+            let delta = (image.entry.as_ptr() as isize - &image.info as *const _ as isize) as i32;
             if versioned {
                 image.info.versioned_code = body as *const u8;
-                image.tail = [delta as u32, 2, source.len() as u32, 0];
+                image.tail = [delta as u32, source.len() as u32];
             } else {
                 let mut words = [0; 8];
                 words[..4].copy_from_slice(&delta.to_ne_bytes());
-                words[4..].copy_from_slice(&2u32.to_ne_bytes());
                 image.info.versioned_boxed_mask = u64::from_ne_bytes(words);
                 image.info.versioned_captures = source.len() as u32;
             }
@@ -514,7 +502,7 @@ mod compressed_source_tests {
             );
             assert_eq!(
                 crate::codegen_abi::function_source_tail_size(&image.info),
-                if versioned { 16 } else { 0 }
+                if versioned { 8 } else { 0 }
             );
         }
     }

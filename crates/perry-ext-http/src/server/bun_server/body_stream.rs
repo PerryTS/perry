@@ -330,7 +330,7 @@ mod tests {
 
         unsafe {
             js_promise_resolve(promise.get() as *mut Promise, undefined);
-            crate::server::types::js_promise_run_microtasks();
+            crate::server::types::js_promise_run_microtasks_await_loop();
         }
         assert_eq!(CANCELLED.with(Cell::get), 1);
         assert!(perry_ffi::drop_handle(server));

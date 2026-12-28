@@ -80,7 +80,7 @@ pub struct DevArgs {
     pub child_args: Vec<String>,
 }
 
-pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -> Result<()> {
+pub fn run(args: DevArgs, quiet: bool, use_color: bool, verbose: u8) -> Result<()> {
     let input = args
         .input
         .canonicalize()
@@ -133,6 +133,7 @@ pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -
                 &output_path,
                 verbose,
                 &mut session,
+                quiet,
                 verbose_cache,
                 use_color,
             );
@@ -156,6 +157,7 @@ pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -
         &output_path,
         verbose,
         &mut session,
+        quiet,
         verbose_cache,
         use_color,
     ) {
@@ -225,6 +227,7 @@ pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -
             &output_path,
             verbose,
             &mut session,
+            quiet,
             verbose_cache,
             use_color,
         ) {
@@ -311,10 +314,11 @@ fn build_once(
     output: &Path,
     verbose: u8,
     session: &mut DevSession,
+    quiet: bool,
     verbose_cache: bool,
     use_color: bool,
 ) -> Result<()> {
-    let args = compile_args(input, output);
+    let args = compile_args(input, output, quiet);
     session.parse_cache().reset_counters();
     let result = super::compile::run_in_session(args, session, OutputFormat::Text, true, verbose);
     let summary = session.summary().filter(|_| verbose_cache);
@@ -334,7 +338,7 @@ fn build_once(
     }
     let result = result?;
     if verify_requested() {
-        verify(input, output, session, verbose)?;
+        verify(input, output, session, quiet, verbose)?;
     }
     if verbose_cache {
         let parse_cache = session.parse_cache();
@@ -368,10 +372,16 @@ fn build_once(
 
 /// `PERRY_DEV_VERIFY`: build once more with nothing kept, in memory or on
 /// disk, and fail when the program is another one.
-fn verify(input: &Path, output: &Path, session: &DevSession, verbose: u8) -> Result<()> {
+fn verify(
+    input: &Path,
+    output: &Path,
+    session: &DevSession,
+    quiet: bool,
+    verbose: u8,
+) -> Result<()> {
     let of_session = output.with_extension("session");
     std::fs::rename(output, &of_session)?;
-    let mut args = compile_args(input, output);
+    let mut args = compile_args(input, output, quiet);
     args.no_cache = true;
     let mut full = DevSession::for_one_build();
     super::compile::run_in_session(args, &mut full, OutputFormat::Text, true, verbose)?;
@@ -388,13 +398,13 @@ fn verify(input: &Path, output: &Path, session: &DevSession, verbose: u8) -> Res
     Ok(())
 }
 
-fn compile_args(input: &Path, output: &Path) -> CompileArgs {
+fn compile_args(input: &Path, output: &Path, quiet: bool) -> CompileArgs {
     CompileArgs {
         define: Vec::new(),
         source_root: None,
         source_root_target: None,
         macro_import_stack: Vec::new(),
-        quiet: false,
+        quiet,
         input: input.to_path_buf(),
         output: Some(output.to_path_buf()),
         keep_intermediates: false,

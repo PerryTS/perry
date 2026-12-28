@@ -14,7 +14,7 @@
 
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::server::HttpServer;
-use crate::server::types::{POINTER_TAG, PTR_MASK, js_promise_run_microtasks};
+use crate::server::types::{POINTER_TAG, PTR_MASK, js_promise_run_microtasks_await_loop};
 
 fn upgrade_head_arg(head_data: &[u8]) -> f64 {
     let head = perry_ffi::alloc_buffer(head_data);
@@ -83,7 +83,7 @@ pub(crate) fn fire_upgrade_listeners(
             &[req_f64, socket.get(), head_arg.get()],
         );
         unsafe {
-            js_promise_run_microtasks();
+            js_promise_run_microtasks_await_loop();
         }
     }
     delivered
