@@ -141,6 +141,9 @@ them, the password included, on the command line.
 | `--emit-attest` | Write a file with the program's hash, for `perry verify --attest`. See [Attestation](emit-attest.md). |
 | `--emit-sandbox` | Write a macOS sandbox profile for the program. See [Sandbox profiles](emit-sandbox.md). |
 
+To refuse `eval` and `new Function` with a text known only at run time, set
+`perry.eval = "error"`. See [Refusing code run from text](../language/limitations.md#refusing-eval).
+
 Without the two `--strict` flags the program builds, and throws an error only
 if it reaches such a line.
 

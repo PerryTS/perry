@@ -172,6 +172,14 @@ Build output settings.
 
 ---
 
+### `[perry]`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `eval` | string | `"defer"` | `"error"` refuses `eval` and `Function` with a text known only at run time. See [Refusing code run from text](../language/limitations.md#refusing-eval). |
+| `dynamicImport` | string | `"defer"` | `"error"` is `--strict-dynamic-import`. |
+| `strict` | bool | `false` | Turns on both of the above and `--strict-unimplemented`. |
+
 ### `[macos]`
 
 macOS-specific configuration for `perry publish macos` and `perry compile --target macos`.
