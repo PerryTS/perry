@@ -35,6 +35,15 @@ pub(super) unsafe fn to_json(value: f64) -> ToJson<f64> {
     }
 }
 
+/// [`to_json`] for the cell with a property bag at `ptr`, the payload of `value`.
+pub(super) unsafe fn bagged_to_json(value: f64, ptr: *const u8) -> ToJson<f64> {
+    if to_json_provably_absent(ptr) {
+        TO_JSON_RESOLVED_FOR.with(|c| c.set(ptr as usize));
+        return ToJson::Absent(value);
+    }
+    to_json(value)
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Replacer<'a> {
     None,
@@ -69,9 +78,14 @@ pub(super) unsafe fn to_json_provably_absent(ptr: *const u8) -> bool {
         crate::gc::GC_TYPE_PROMISE => (ExoticKind::Promise, BuiltinProto::Promise),
         _ => return false,
     };
+    // An own key and an own [[Prototype]] both live in the cell's record.
+    let no_record = || {
+        crate::object::cell_meta::cell_meta_slot(ptr as usize).is_some_and(|slot| (*slot).is_null())
+    };
     pristine(family)
-        && crate::object::prototype_chain::object_static_prototype(ptr as usize).is_none()
-        && value_lookup(kind, ptr as usize, "toJSON").is_none()
+        && (no_record()
+            || crate::object::prototype_chain::object_static_prototype(ptr as usize).is_none()
+                && value_lookup(kind, ptr as usize, "toJSON").is_none())
 }
 
 /// Is `obj_type` a cell whose members [`stringify_bagged`] reads?
@@ -129,7 +143,7 @@ pub(super) unsafe fn stringify_bagged(
     // No added property: only a list of keys can still read an inherited one.
     if prepared
         && !matches!(replacer, Replacer::Keys(_))
-        && crate::object::exotic_expando::property_bag(addr).is_null()
+        && crate::object::cell_expando_get(addr).is_none()
     {
         buf.push_str("{}");
         return;

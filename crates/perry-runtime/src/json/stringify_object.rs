@@ -85,7 +85,7 @@ pub(super) unsafe fn member_to_json(value: f64) -> ToJson<f64> {
             }
         },
         kind if super::stringify_proxy::keeps_properties_in_bag(kind) => {
-            super::stringify_proxy::to_json(value)
+            super::stringify_proxy::bagged_to_json(value, ptr)
         }
         _ => ToJson::Absent(value),
     }

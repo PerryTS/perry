@@ -165,7 +165,7 @@ unsafe fn apply_to_json_lookup(value: f64) -> ToJson<f64> {
         // A cell that keeps its properties in a bag: the verdict is handed to
         // its own walk, as a proxy's is.
         if super::stringify_proxy::keeps_properties_in_bag(gc_obj_type(ptr)) {
-            return super::stringify_proxy::to_json(value);
+            return super::stringify_proxy::bagged_to_json(value, ptr);
         }
         // Plain JS objects carry a `toJSON` worth probing; buffers and other
         // native layouts don't, and probing them would walk an unrelated layout.
