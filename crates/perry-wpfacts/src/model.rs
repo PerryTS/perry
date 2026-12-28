@@ -2630,6 +2630,15 @@ pub struct Model {
     pub offered_node_sabotage: bool,
     pub offered_epoch_sabotage: bool,
     pub offered_pop_sabotage: bool,
+    /// Rule ESC-POP (`Model::esc_target`) is not applied (the fixtures'
+    /// other arm).
+    pub esc_pop_off: bool,
+    /// Negative controls of rule ESC-POP (`FactsConfig::sabotage`): 1,
+    /// `esc-pop-mark`, sets the escaped values apart also at a node that
+    /// holds ⊤ without the `dropped` mark; 2, `esc-pop-top`, at every node.
+    pub esc_pop_sabotage: u8,
+    /// Rule ESC-POP: deliveries that left values out, and those values.
+    pub esc_pop_stats: [u64; 2],
     /// Negative controls of the copy edges' invariant (`tests::copy_edge`).
     pub copy_edge_sabotage: CopyEdgeSabotage,
     /// Pops of a node whose body waits in `Act::woken` (its edges are not

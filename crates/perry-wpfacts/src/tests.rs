@@ -1876,6 +1876,7 @@ mod dyn_src;
 mod elems1;
 mod emitter_value;
 mod env1;
+mod esc_pop;
 mod et1;
 mod ev1;
 mod evteff;
