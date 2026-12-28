@@ -758,6 +758,7 @@ fn generate<'a>(
         _ => 0,
     };
     g.m.born_iter_sabotage = cfg.sabotage.as_deref() == Some("borniter");
+    g.m.iter_own_sabotage = cfg.sabotage.as_deref() == Some("iterown");
     g.m.numkey_sabotage = cfg.sabotage.as_deref() == Some("numkey");
     g.m.fnproto_noenum_sabotage = match cfg.sabotage.as_deref() {
         Some("fnprotoarrow") => 1,
