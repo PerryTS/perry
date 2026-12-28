@@ -3,6 +3,7 @@ export class NT { t: any; constructor(...r: any[]) { this.t = [new.target.name, 
 export class NT0 { t: any; constructor(a: any) { this.t = new.target.name + a; } }
 export const other = { tag: "other" } as any;
 export class Ret { v = 1; constructor(a?: any) { if (a) return other; } }
+export class Give { constructor(o: any) { return o; } }
 export class RestDef { a: any; r: any; constructor(a: any = "d", ...r: any[]) { this.a = a; this.r = r; } }
 export class ArgsRest { n: any; constructor(a: any, ...r: any[]) { this.n = [arguments.length, a, r]; } }
 export class NoCtorBase extends RestDef {}
