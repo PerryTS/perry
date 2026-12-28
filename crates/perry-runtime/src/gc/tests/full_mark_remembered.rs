@@ -205,9 +205,14 @@ fn cycle_born_old_parent_keeps_its_young_child(sabotaged: bool) -> bool {
     // The sabotaged twin loses the edge; the minor's own verifier would stop
     // it first, so the check here is the child's fate.
     let _verify_off = sabotaged.then(super::super::verify::PostCollectionVerifyOff::new);
-    let _ = collect_minor_trace(GcTriggerKind::Direct);
+    {
+        let _no_stack = ConservativeScanDisabledGuard::new();
+        let _ = collect_minor_trace(GcTriggerKind::Direct);
+    }
     let slot_child = (unsafe { *fields } & POINTER_MASK) as usize;
-    slot_child != child && unsafe { *((slot_child + 16) as *const u64) } == MARKER
+    slot_child == child
+        && crate::gc::collection_reached(child)
+        && unsafe { *((child + 16) as *const u64) } == MARKER
 }
 
 #[test]

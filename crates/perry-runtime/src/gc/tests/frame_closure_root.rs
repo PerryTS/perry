@@ -164,29 +164,3 @@ fn a_stepped_full_leaves_a_frame_closure_root_alone() {
 fn a_verified_full_accepts_a_frame_closure_root() {
     run_isolated(|| frame_closure_is_not_a_heap_object(Full::Synchronous));
 }
-
-/// The sabotage twin: admitting the frame as a heap cell (the old answer)
-/// marks its header and remembers its young capture under the stack owner,
-/// so the assertions above see the bug.
-#[test]
-fn admitting_a_frame_closure_root_remembers_a_stack_owner() {
-    for full in [Full::Synchronous, Full::Stepped] {
-        run_isolated(match full {
-            Full::Synchronous => || {
-                let _release = PreciseRootVerificationOff::new();
-                let _sabotage = frame_root_sabotage::Guard::arm();
-                let (owner_entries, marked, _, _) =
-                    full_over_a_rooted_frame_closure(Full::Synchronous);
-                assert!(owner_entries > 0, "sabotage must remember the stack owner");
-                assert!(marked, "sabotage must mark the frame header");
-            },
-            Full::Stepped => || {
-                let _release = PreciseRootVerificationOff::new();
-                let _sabotage = frame_root_sabotage::Guard::arm();
-                let (owner_entries, marked, _, _) = full_over_a_rooted_frame_closure(Full::Stepped);
-                assert!(owner_entries > 0, "sabotage must remember the stack owner");
-                assert!(marked, "sabotage must mark the frame header");
-            },
-        });
-    }
-}

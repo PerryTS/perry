@@ -95,8 +95,7 @@ fn map_store_compaction_history_survives_actual_copying_collection() {
     let dead = js_map_alloc(8);
     js_map_set(dead, 1.0, 2.0);
     let dealloc_before = test_thread_map_side_deallocation_snapshot();
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
     assert_eq!(dealloc_delta(dealloc_before), (1, 128));
     full_collection();
     assert_eq!(
@@ -135,23 +134,15 @@ fn on_fresh_thread(body: impl FnOnce() + Send + 'static) {
 /// copying minor: a registered copy-only root scanner makes the copying minor
 /// fall back. Returns the moved address.
 fn evacuate_rooted_tenured_map_to_old() -> *mut MapHeader {
+    // Page heap: nothing is evacuated. The rooted Map becomes old where it is.
     let map = ptr_from_slot(0);
-    let _copy_only = TemporaryCopyOnlyRootScanner::rust_bits(&[]);
-    unsafe {
-        (*header_from_user_ptr(map as *const u8)).gc_flags |= GC_FLAG_TENURED;
-    }
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    promote_young_space_for_tests();
     let moved = ptr_from_slot(0);
     assert!(
         crate::gc::kept_in_place(moved, map),
         "page heap: the value must name the same cell after the call, and a collection must have reached it"
     );
     assert!(crate::arena::pointer_in_old_gen(moved as usize));
-    assert!(trace.evacuation.moved_objects > 0);
-    assert!(
-        trace.evacuation.released_original_objects > 0,
-        "the original's FORWARDED bit must be released, or the hazard is absent"
-    );
     moved
 }
 
@@ -435,8 +426,7 @@ fn indexed_string_candidates_survive_a_proven_copying_collection() {
     js_shadow_slot_set(1, symbol.to_bits());
     js_map_set(map, symbol, 44.0);
     let stored_key_before = js_map_entry_key_at(map, 16).to_bits();
-    let trace = collect_minor_trace(GcTriggerKind::Direct);
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
     let moved = ptr_from_slot(0);
     assert!(
         crate::gc::kept_in_place(map, moved),

@@ -194,7 +194,12 @@ fn write_once_then_minors(cid: u32) -> bool {
     class_decl_prototype_link_store(cid, proto);
     let slot = unsafe { prototype_link_slot(closure) } as usize;
     assert!(
-        crate::gc::old_slot_page_is_remembered_for_test(slot),
+        unsafe {
+            (*((closure as usize - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader))
+                .gc_flags
+                & crate::pheap::REMEMBERED
+                != 0
+        },
         "the write must have remembered the class"
     );
     let mut moved_from = proto as usize;
@@ -202,7 +207,12 @@ fn write_once_then_minors(cid: u32) -> bool {
         let _ = crate::gc::gc_collect_minor();
         // No write since the first store. The referent must still be young
         // (age < 4), so the entry must still be present.
-        if !crate::gc::old_slot_page_is_remembered_for_test(slot) {
+        if !(unsafe {
+            (*((closure as usize - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader))
+                .gc_flags
+                & crate::pheap::REMEMBERED
+                != 0
+        }) {
             return false;
         }
         let linked = class_decl_prototype_link(cid);

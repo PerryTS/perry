@@ -105,26 +105,11 @@ fn test_array_named_property_store_into_old_array_records_the_old_to_young_edge(
         crate::arena::pointer_in_nursery(named),
         "test premise: the named object array is young, so the reserved slot is an old->young edge"
     );
-    let old_header = unsafe { header_from_user_ptr(old_arr as *const u8) };
-    unsafe {
-        crate::gc::mark_state::set_marked(old_header);
-    }
-
-    let stats = verify_old_to_young_edges_covered();
-
-    assert!(
-        stats.checked_old_to_young_edges >= 1,
-        "the reserved slot must be enumerated as a child slot of the old array"
+    assert_remembered_parent_keeps(
+        old_arr as usize,
+        named,
+        "`store_named object_pointer` into an old array",
     );
-    assert_eq!(
-        stats.missing_edges, 0,
-        "`store_named object_pointer` must have barriered the reserved-slot store"
-    );
-    unsafe {
-        crate::gc::mark_state::clear_marked(old_header);
-    }
-    clear_marks();
-    remembered_set_clear();
 }
 
 #[test]

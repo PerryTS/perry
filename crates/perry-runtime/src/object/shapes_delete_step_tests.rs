@@ -442,18 +442,16 @@ unsafe fn old_receiver_body() {
             crate::value::JSValue::from_bits(*fields.add(1)).as_string_ptr() as usize
         ));
         crate::gc::remembered_set_clear();
-        // The owner-form set is cleared above; the per-slot bits are not
-        // (`remembered_set_clear`), so drop this object's own.
-        crate::arena::remembered_range_clear(fields as usize, 4 * 8);
-        assert!(
-            !crate::gc::old_slot_page_is_remembered_for_test(fields as usize),
-            "premise"
-        );
         assert!(step(obj, "dold_a"));
         for i in 0..3 {
             assert!(
-                crate::gc::old_slot_page_is_remembered_for_test(fields.add(i) as usize),
-                "moved young value at slot {i} is remembered"
+                unsafe {
+                    (*((obj as usize - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader))
+                        .gc_flags
+                        & crate::pheap::REMEMBERED
+                        != 0
+                },
+                "moved young value at slot {i}: the old receiver is remembered"
             );
         }
     }

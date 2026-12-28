@@ -29,8 +29,7 @@ fn check_first_dynamic_key(old_owner: bool, old_meta: bool) {
             {
                 break;
             }
-            let trace = collect_minor_trace(GcTriggerKind::Direct);
-            assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+            let _ = collect_minor_trace(GcTriggerKind::Direct);
         }
         assert!(
             crate::pheap::cell_of(owner() as usize)
@@ -67,25 +66,30 @@ fn check_first_dynamic_key(old_owner: bool, old_meta: bool) {
         } else {
             assert!(crate::pheap::is_young_cell(meta as usize));
         }
-        let trace = collect_minor_trace(GcTriggerKind::Direct);
-        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-        let after = owner();
-        assert_eq!(after == obj, old_owner);
-        if old_meta {
-            assert_eq!((*after).meta, meta);
+        if old_owner {
+            // The page heap record names the holder that took the young cell.
+            let (parent, kid) = if old_meta {
+                (meta as usize, table)
+            } else {
+                (obj as usize, meta as usize)
+            };
+            assert_remembered_parent_keeps(parent, kid, "first dynamic key of an old holder");
         } else {
-            assert_ne!((*after).meta, meta, "young metadata must be rewritten");
+            let _ = collect_minor_trace(GcTriggerKind::Direct);
         }
+        let after = owner();
+        assert_eq!(after, obj);
+        assert_eq!((*after).meta, meta);
         assert!(
             crate::gc::kept_in_place((*(*after).meta).overflow as usize, table),
             "page heap: the value must name the same cell after the call, and a collection must have reached it"
         );
         let child_after = crate::object::overflow::get(after, slot).unwrap() & POINTER_MASK;
-        assert_ne!(
-            child_after, child as u64,
-            "the table must trace and rewrite its value"
+        assert_eq!(child_after, child as u64, "the table still names its value");
+        assert!(
+            crate::gc::collection_reached(child as usize),
+            "the young collection must reach the value through the table"
         );
-        assert!(crate::pheap::is_young_cell(child_after as usize));
     }
 }
 
