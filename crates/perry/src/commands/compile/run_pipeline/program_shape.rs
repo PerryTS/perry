@@ -118,6 +118,9 @@ pub(super) fn analyze(
     let proto_census = super::super::foreign_native_census::census(&ctx).into_owned();
     super::super::foreign_native_census::report(&proto_census);
     perry_codegen::set_program_proto_census(Some(proto_census));
+    perry_codegen::set_program_growing_strings_off(
+        super::super::foreign_native_census::may_decode_values(&ctx),
+    );
     // Object model §3.6: the program's export facts (constant keys, literal
     // keys) that prototype images in importing modules read.
     {

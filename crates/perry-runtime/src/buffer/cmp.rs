@@ -315,7 +315,7 @@ fn buffer_search_needle_with_encoding(
     if buf.is_null() {
         return None;
     }
-    let needle_bits = needle.to_bits();
+    let needle_bits = crate::value::flat_string_bits(needle.to_bits());
     let top16 = needle_bits >> 48;
     let is_number = crate::value::JSValue::from_bits(needle_bits).is_number();
     // #11430: an SSO short string carries its bytes inline (no heap header),
@@ -383,7 +383,7 @@ pub(crate) fn buffer_index_of_in(
     if buf.is_null() {
         return -1;
     }
-    let needle_bits = needle.to_bits();
+    let needle_bits = crate::value::flat_string_bits(needle.to_bits());
     let top16 = needle_bits >> 48;
     let is_number = crate::value::JSValue::from_bits(needle_bits).is_number();
     if let Some(bytes) = sso_needle_bytes(needle, encoding) {

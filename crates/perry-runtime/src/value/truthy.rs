@@ -78,9 +78,8 @@ pub extern "C" fn js_is_truthy(value: f64) -> i32 {
     // Check for SHORT_STRING_TAG (inline SSO strings): falsy iff length is 0.
     // Without this branch SSO empties would fall through to the f64 path,
     // produce a non-zero non-NaN value, and report truthy.
-    if crate::value::is_short_string_bits(bits) {
-        let (len, _) = short_string_parts(bits);
-        return if len == 0 { 0 } else { 1 };
+    if is_short_tag_bits(bits) {
+        return i32::from(short_tag_has_text(bits));
     }
 
     // A word with clear top 16 bits is a Number (a denormal double, or +0),

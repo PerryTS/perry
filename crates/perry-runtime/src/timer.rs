@@ -706,9 +706,9 @@ pub unsafe extern "C" fn js_timer_validate_callback(value: f64, fn_name_idx: i32
     const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
     let bits = value.to_bits();
     if (bits & !POINTER_MASK) == POINTER_TAG {
-        let ptr = (bits & POINTER_MASK) as usize;
-        if crate::closure::is_closure_ptr(ptr) {
-            return ptr as i64;
+        let callback = crate::closure::extract_closure_ptr(value);
+        if !callback.is_null() {
+            return callback as i64;
         }
     }
     // Promise executor resolve/reject callbacks are passed through this runtime

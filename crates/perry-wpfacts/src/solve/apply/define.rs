@@ -90,7 +90,9 @@ impl Model {
             // the unknown write of every field (rules D1 / D3). On any other
             // holder it is a definition under a computed key (E5), as
             // before the rule.
-            Cons::DefineKey { key, reason, .. } if self.atoms[key as usize] == NUM_KEY => {
+            Cons::DefineKey {
+                key, reason, en, ..
+            } if self.atoms[key as usize] == NUM_KEY => {
                 for &t in toks {
                     if !self.num_class_holder(t) {
                         let hard = Cons::Hard {
@@ -100,6 +102,7 @@ impl Model {
                         self.apply_define(n, &hard, Tokens::Slice(&[t]), prim);
                         continue;
                     }
+                    self.define_enum_key(t, key, en);
                     self.mark_hole(t);
                     self.len_event_through(t, u32::MAX, false, NO_NODE);
                     self.arr_len_top(t);
@@ -116,8 +119,22 @@ impl Model {
                     }
                 }
             }
-            Cons::DefineKey { key, data, reason } => {
+            Cons::DefineKey {
+                key,
+                data,
+                reason,
+                en,
+            } => {
                 for &t in toks {
+                    self.define_enum_key(t, key, en);
+                    // Whether the property is enumerable from now on is the
+                    // descriptor's [[Enumerable]] (`member_enumerable`).
+                    if matches!(self.toks[t as usize], TokKind::Proto(_)) {
+                        let v = self.member_defs.entry((t, key)).or_default();
+                        if !v.contains(&en) {
+                            v.push(en);
+                        }
+                    }
                     // Defining an index or `length` may leave a hole (`hole`).
                     let k = &self.atoms[key as usize];
                     if crate::solve::numeric_key(k) || k == "length" {
@@ -687,5 +704,55 @@ impl Model {
             self.mark_named_delete(t, key, reason);
         }
         !outside.is_empty()
+    }
+
+    /// ENUM3: `key` of `t` is defined by a descriptor whose `enumerable` is
+    /// what `en` holds (`NO_NODE`: not known). ECMA-262 10.1.6.3
+    /// ValidateAndApplyPropertyDescriptor gives the property that
+    /// [[Enumerable]], whatever it was before and whatever `value`, `get` and
+    /// `set` hold: an own key of `t` a for-in over `t`, or over an object
+    /// whose chain passes `t`, yields from then on (14.7.5.9). The one rule
+    /// for every holder and descriptor; the order in which its accessors are
+    /// installed (`Cons::AccessorInstall`) decides nothing here.
+    fn define_enum_key(&mut self, t: Tok, key: Atom, en: NodeId) {
+        let sabotage = self.enumdefine_sabotage || self.forininst_sabotage;
+        if t == TOP || self.is_marker(t) || sabotage {
+            return;
+        }
+        match self.may_be_enumerable(en) {
+            true => self.mark_enum_defined(t, key),
+            false => {
+                self.enum_defs.insert((t, key, en));
+            }
+        }
+    }
+
+    /// `t` has an enumerable own property `key`. The numeric class
+    /// (`NUM_KEY`) is a key no name lists: `enum_key_watch` holds a value.
+    fn mark_enum_defined(&mut self, t: Tok, key: Atom) {
+        if self.atoms[key as usize] == NUM_KEY {
+            let w = self.enum_key_watch(t);
+            return self.add_prim(w, prim::UNDEF);
+        }
+        let n = self.field_r(t, key);
+        self.enum_key_mark(n, t, key);
+    }
+
+    /// Once the worklist is empty: a definition whose `enumerable` may be
+    /// true by now makes its key enumerable (`define_enum_key`). True when
+    /// one did.
+    pub(crate) fn settle_enum_defs(&mut self) -> bool {
+        let mut now: Vec<_> = self
+            .enum_defs
+            .iter()
+            .copied()
+            .filter(|&(_, _, en)| self.may_be_enumerable(en))
+            .collect();
+        now.sort_unstable();
+        for &(t, key, en) in &now {
+            self.enum_defs.remove(&(t, key, en));
+            self.mark_enum_defined(t, key);
+        }
+        !now.is_empty()
     }
 }

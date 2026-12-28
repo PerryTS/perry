@@ -90,6 +90,7 @@ fn sum_lengths_ir_with(tree: Expr) -> String {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let mut m = Module::new("strlen_tree");

@@ -323,7 +323,7 @@ unsafe fn dead_parent_refers_into(
 /// Does a slot's value (NaN-boxed or a raw address) point into `ranges`?
 fn bits_refer_into(bits: u64, ranges: &[(usize, usize)]) -> bool {
     let addr = match bits >> 48 {
-        _ if crate::value::is_heap_ref_bits(bits) => (bits & 0x0000_FFFF_FFFF_FFFF) as usize,
+        _ if crate::value::is_heap_ref_bits(bits) => crate::value::heap_ref_addr(bits),
         0 => bits as usize,
         _ => return false,
     };

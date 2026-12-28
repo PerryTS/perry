@@ -792,6 +792,7 @@ fn sloppy_global_store(name: String, value: Box<Expr>, byte_offset: u32) -> Expr
 }
 
 fn assignment_is_certainly_non_array_object(value: &Expr) -> bool {
+    let value = crate::tdz_check::without_checks(value);
     matches!(
         value,
         Expr::This

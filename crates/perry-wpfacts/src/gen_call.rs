@@ -506,14 +506,9 @@ impl<'a> Gen<'a> {
                     });
                 }
                 // A call through a value is a site: the bodies the callee
-                // node holds. A function named by the source (a declaration,
-                // an import binding, a closure expression) is no value call.
-                let value_site = site.filter(|_| {
-                    !matches!(
-                        callee,
-                        Expr::FuncRef(_) | Expr::ExternFuncRef { .. } | Expr::Closure { .. }
-                    )
-                });
+                // node holds.
+                let value_site =
+                    site.filter(|_| perry_hir::namespace_pairs::is_value_callee(callee));
                 if let Some((byte_offset, _)) = value_site {
                     let key = self.m.atom("()");
                     self.read_sites.push(ReadSite {

@@ -35,6 +35,7 @@ fn type_is_certainly_object_like(ty: &Type) -> bool {
 
 /// RHS shapes that can never evaluate to a JS number.
 fn rhs_certainly_object_like(expr: &Expr, env: &HirTypeEnv) -> bool {
+    let expr = crate::tdz_check::without_checks(expr);
     matches!(
         expr,
         Expr::This
@@ -101,6 +102,7 @@ fn rhs_certainly_nullish(expr: &Expr, env: &HirTypeEnv) -> bool {
 }
 
 fn rhs_certainly_non_array_object(expr: &Expr) -> bool {
+    let expr = crate::tdz_check::without_checks(expr);
     matches!(
         expr,
         Expr::This

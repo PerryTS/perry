@@ -285,6 +285,12 @@ pub(crate) const RULE3_KINDS: &[(u8, &str, &str, Rule3Word)] = &[
         Rule3Word::NotPointerTagged,
     ),
     (
+        gc::GC_TYPE_GROWING_STRING,
+        "GrowingString",
+        "byte_len: u32, bounded by the string length limit",
+        Rule3Word::BoundedBelowRange,
+    ),
+    (
         gc::GC_TYPE_RECORD_ARRAY,
         "RecordArrayHeader",
         "capacity: u32 (records) — `record_array::grown_capacity_or_throw` at the \

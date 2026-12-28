@@ -260,10 +260,18 @@ unsafe fn dispatch_installed(
                     for i in 0..args_len {
                         let value = arg_at(i)
                             .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits()));
-                        let result = crate::string::js_string_concat_value(
-                            acc_handle.get_raw_const_ptr::<crate::StringHeader>(),
-                            value,
-                        );
+                        let is_number = JSValue::from_bits(value.to_bits()).is_number();
+                        // ToString, not the ToPrimitive(default) of `+`. It can
+                        // run user code, so it precedes the receiver's read.
+                        let text = (!is_number).then(|| {
+                            crate::builtins::reject_symbol_to_string(value);
+                            crate::value::js_jsvalue_to_string(value)
+                        });
+                        let acc = acc_handle.get_raw_const_ptr::<crate::StringHeader>();
+                        let result = match text {
+                            Some(text) => crate::string::js_string_concat(acc, text),
+                            None => crate::string::js_string_concat_value(acc, value),
+                        };
                         acc_handle.set_raw_const_ptr(result as *const crate::StringHeader);
                     }
                     let result = acc_handle.get_raw_const_ptr::<crate::StringHeader>()

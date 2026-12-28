@@ -1467,13 +1467,12 @@ impl<'a> RuntimeRootVisitor<'a> {
     /// side tables whose entries are pruned by the referent's finalizer.
     pub fn visit_metadata_nanbox_f64_slot(&mut self, slot: &mut f64) -> bool {
         let bits = slot.to_bits();
-        let tag = bits & TAG_MASK;
         if !crate::value::is_heap_ref_bits(bits) {
             return false;
         }
-        let addr = (bits & POINTER_MASK) as usize;
+        let addr = crate::value::heap_ref_addr(bits);
         if let Some(new_addr) = self.visit_metadata_raw_addr(addr) {
-            *slot = f64::from_bits(tag | (new_addr as u64 & POINTER_MASK));
+            *slot = f64::from_bits(crate::value::with_heap_ref_addr(bits, new_addr));
             true
         } else {
             false
@@ -1675,14 +1674,13 @@ pub(super) fn mark_mutable_root_slots_step(
 
 #[inline]
 pub(super) fn shadow_slot_pointer_root(bits: u64) -> bool {
-    let addr = bits & POINTER_MASK;
-    addr != 0 && crate::value::is_heap_ref_bits(bits)
+    crate::value::is_heap_ref_bits(bits) && crate::value::heap_ref_addr(bits) != 0
 }
 
 #[inline]
 pub(super) fn mutable_slot_points_to_valid_root(bits: u64, valid_ptrs: &ValidPointerSet) -> bool {
     if shadow_slot_pointer_root(bits) {
-        let addr = (bits & POINTER_MASK) as usize;
+        let addr = crate::value::heap_ref_addr(bits);
         return valid_ptrs.contains(&addr);
     }
     let raw_ptr = bits as usize;

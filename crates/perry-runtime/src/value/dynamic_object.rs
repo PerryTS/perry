@@ -52,6 +52,9 @@ pub extern "C" fn js_value_length_f64(value: f64) -> f64 {
         }
         return crate::string::js_string_length(ptr) as f64;
     }
+    if is_growing_string_bits(bits) {
+        return crate::string::growing::utf16_len(bits) as f64;
+    }
 
     // POINTER_TAG — Buffer / TypedArray via registries first (they
     // don't have GC headers — `buffer_alloc` + `typed_array_alloc`
@@ -85,11 +88,11 @@ pub extern "C" fn js_value_length_f64(value: f64) -> f64 {
         }
         if crate::buffer::is_registered_buffer(handle) {
             let buf = handle as *const crate::buffer::BufferHeader;
-            return unsafe { crate::buffer::store::raw_length(buf as usize) as f64 };
+            return unsafe { crate::buffer::store::length(buf as usize) as f64 };
         }
         if crate::typedarray_hook_slots::lookup_typed_array_kind(handle).is_some() {
             let ta = handle as *const crate::typedarray_hook_slots::TypedArrayHeader;
-            return unsafe { crate::buffer::store::raw_length(ta as usize) as f64 };
+            return unsafe { crate::buffer::store::length(ta as usize) as f64 };
         }
         let gc_header = (handle - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
         let obj_type = unsafe { (*gc_header).obj_type };
@@ -182,11 +185,11 @@ pub extern "C" fn js_value_length_f64(value: f64) -> f64 {
         }
         if crate::buffer::is_registered_buffer(handle) {
             let buf = handle as *const crate::buffer::BufferHeader;
-            return unsafe { crate::buffer::store::raw_length(buf as usize) as f64 };
+            return unsafe { crate::buffer::store::length(buf as usize) as f64 };
         }
         if crate::typedarray_hook_slots::lookup_typed_array_kind(handle).is_some() {
             let ta = handle as *const crate::typedarray_hook_slots::TypedArrayHeader;
-            return unsafe { crate::buffer::store::raw_length(ta as usize) as f64 };
+            return unsafe { crate::buffer::store::length(ta as usize) as f64 };
         }
     }
 
@@ -234,6 +237,9 @@ pub extern "C" fn js_value_length_property_key_f64(
     }
     if jsval.is_short_string() {
         return jsval.short_string_utf16_len() as f64;
+    }
+    if is_growing_string_bits(jsval.bits()) {
+        return crate::string::growing::utf16_len(jsval.bits()) as f64;
     }
     if let Some(length) = crate::array::array_value_length(value) {
         return length;
@@ -300,6 +306,9 @@ fn value_length_property(value: f64) -> f64 {
     }
 
     if jsval.is_string() {
+        if is_growing_string_bits(jsval.bits()) {
+            return crate::string::growing::utf16_len(jsval.bits()) as f64;
+        }
         return crate::string::js_string_length(jsval.as_string_ptr()) as f64;
     }
     if jsval.is_number() || jsval.is_bool() {
@@ -513,6 +522,7 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
         }
         return f64::from_bits(TAG_UNDEFINED);
     }
+    let bits = crate::value::flat_string_bits(bits);
     if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
         if !str_ptr.is_null() {
@@ -668,7 +678,7 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
                 return f64::from_bits(TAG_UNDEFINED);
             }
             "length" | "byteLength" => {
-                return crate::buffer::store::raw_length(buf as usize) as f64;
+                return crate::buffer::store::length(buf as usize) as f64;
             }
             "byteOffset" | "offset" => {
                 return crate::buffer::buffer_byte_offset(ptr as usize) as f64;

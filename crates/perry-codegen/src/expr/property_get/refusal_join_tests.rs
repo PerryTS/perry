@@ -227,7 +227,8 @@ fn shared_refusal_preserves_length_and_required_global_entries() {
     let b = blocks(&ir);
     assert!(calls(&b, "js_object_get_field_value").is_empty());
     assert_eq!(calls(&b, "js_object_get_field_slow").len(), 1);
-    assert_eq!(calls(&b, "js_value_length_property_f64").len(), 1);
+    // The refusal, and a growing string in the inline-string arm.
+    assert_eq!(calls(&b, "js_value_length_property_f64").len(), 2);
     assert_eq!(calls(&b, "perry_probe_get_length").len(), 1);
     for prefix in ["pget.recv_sso.", "pget.strlen_heap.", "pget.array_length."] {
         block(&b, prefix);

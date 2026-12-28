@@ -287,7 +287,7 @@ fn is_callable_value(value: f64) -> bool {
         return false;
     }
 
-    crate::closure::is_closure_ptr((jv.bits() & POINTER_MASK) as usize)
+    !crate::closure::extract_closure_ptr(value).is_null()
 }
 
 #[inline]
@@ -312,7 +312,7 @@ fn heap_ptr_from_tagged_bits(bits: u64) -> Option<usize> {
     if !crate::value::is_heap_ref_bits(bits) {
         return None;
     }
-    let ptr = (bits & POINTER_MASK) as usize;
+    let ptr = crate::value::heap_ref_addr(bits);
     (ptr >= 0x1000).then_some(ptr)
 }
 
@@ -457,7 +457,7 @@ pub(crate) fn weak_target_current(
     }
     match heap_ptr_from_tagged_bits(target_bits) {
         Some(ptr) if valid_ptrs.contains(&ptr) => {
-            (target_bits & !POINTER_MASK) | weak_target_array(ptr, valid_ptrs) as u64
+            crate::value::with_heap_ref_addr(target_bits, weak_target_array(ptr, valid_ptrs))
         }
         _ => target_bits,
     }
@@ -493,7 +493,7 @@ pub(crate) fn weak_target_current_copied(
     heap_ptr_from_tagged_bits(target_bits)
         .and_then(|ptr| weak_target_array_copied(ptr, ptrs, |current, _| current))
         .map_or(target_bits, |current| {
-            (target_bits & !POINTER_MASK) | current as u64
+            crate::value::with_heap_ref_addr(target_bits, current)
         })
 }
 

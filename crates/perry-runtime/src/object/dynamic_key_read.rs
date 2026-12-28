@@ -62,9 +62,7 @@ unsafe fn stub_key_bits(key_bits: u64) -> Option<u64> {
     if crate::value::is_short_string_bits(key_bits) {
         return Some(key_bits);
     }
-    super::read_stub::read_stub_key_bits(
-        (key_bits & crate::value::POINTER_MASK) as *const crate::StringHeader,
-    )
+    super::read_stub::read_stub_key_bits(crate::value::JSValue::from_bits(key_bits).as_string_ptr())
 }
 
 /// The shape answer (module docs, 1 and 2), or `None` for the generic Get.

@@ -333,12 +333,11 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 });
             }
 
-            if let Some(site) = super::private_field_site::static_field_callee(ctx, callee) {
+            if let Some(site) = super::private_field_site::private_callee(ctx, callee) {
                 return rooting::with_rooted_group(ctx, 2, |ctx, group| {
-                    let recv = group.lower(ctx, site.receiver, true)?;
+                    let recv = group.lower(ctx, site.receiver(), true)?;
                     let object = group.reread(ctx, recv)?;
-                    let function =
-                        super::private_field_site::lower_static_get_operands(ctx, &site, &object)?;
+                    let function = site.read(ctx, &object)?;
                     let function = group.adopt(ctx, callee, &function, true);
                     bundle_args_rooted(ctx, args, false, |ctx, array| {
                         let function = group.reread(ctx, function)?;
@@ -505,9 +504,8 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         (true, false) => None,
                     };
                     if let Some((fixed, rest, arguments)) = abi {
-                        if matches!(callee.as_ref(), Expr::LocalGet(_)) {
-                            // The read throws when the declaration has not run.
-                            lower_expr(ctx, callee)?;
+                        if let Expr::LocalGet(id) = callee.as_ref() {
+                            super::tdz_module_check::lower_read_of_known_local(ctx, *id)?;
                         }
                         return crate::lower_call::property_get::lower_function_spread_call(
                             ctx, &fname, args, fixed, rest, arguments,

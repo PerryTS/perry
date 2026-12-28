@@ -405,6 +405,24 @@ pub fn try_lower_property_get_method_call(
         object,
         property,
     )? {
+        // A name typed arrays do not define has no built-in to select: the call
+        // names its callee, for the TypeError of a member that is no function.
+        if !crate::method_site::typed_array_owns_method(property) {
+            let mut operands = vec![object.as_ref()];
+            operands.extend(args.iter());
+            return crate::rooting::with_operands_rooted(ctx, &operands, |ctx, values| {
+                let (recv, args) = values.split_first().expect("the receiver is operand 0");
+                Ok(Some(
+                    super::console_promise::emit_native_method_str_dispatch_plain(
+                        ctx,
+                        property,
+                        call_byte_offset,
+                        recv,
+                        args,
+                    ),
+                ))
+            });
+        }
         return own_override_guard::emit_dispatcher(ctx, object, property, args, call_byte_offset)
             .map(Some);
     }

@@ -248,9 +248,10 @@ pub extern "C" fn js_put_value_set(
         if target.to_bits() == receiver.to_bits() {
             if let Some(stored) = set_nonindexed_buffer_named_self(target, property_key, value) {
                 if !stored && strict != 0 {
-                    let key_name =
-                        key_to_rust_string(property_key).unwrap_or_else(|| "property".to_string());
-                    crate::error::throw_immutable_write(0, &key_name);
+                    crate::error::throw_refused_write(
+                        receiver_handle.get_nanbox_f64(),
+                        property_key_handle.get_nanbox_f64(),
+                    );
                 }
                 return value_handle.get_nanbox_f64();
             }
@@ -284,8 +285,10 @@ pub extern "C" fn js_put_value_set(
                 // accessor such as `length`, a read-only property, a new key
                 // on a non-extensible typed array) throws in strict code.
                 if !stored && strict != 0 {
-                    let msg = format!("Cannot assign to read only property '{name}' of object");
-                    return throw_type_error(&msg);
+                    crate::error::throw_refused_write(
+                        receiver_handle.get_nanbox_f64(),
+                        property_key_handle.get_nanbox_f64(),
+                    );
                 }
                 return value_handle.get_nanbox_f64();
             }
@@ -404,20 +407,17 @@ pub extern "C" fn js_put_value_set(
                 "Cannot set property {key_name} of #<{class_name}> which has only a getter"
             ));
         }
-        // Node names a class instance by its class: `#<Account>`.
-        if let Some(class_name) = class_instance_display_name(receiver) {
-            crate::collection_iter::throw_type_error(&format!(
-                "Cannot assign to read only property '{key_name}' of object '#<{class_name}>'"
-            ));
-        }
-        crate::error::throw_immutable_write(0, &key_name);
+        crate::error::throw_refused_write(
+            receiver_handle.get_nanbox_f64(),
+            property_key_handle.get_nanbox_f64(),
+        );
     }
     value_handle.get_nanbox_f64()
 }
 
 /// The class name of a compiled class instance, for error texts; `None` for
 /// every other value.
-fn class_instance_display_name(receiver: f64) -> Option<String> {
+pub(crate) fn class_instance_display_name(receiver: f64) -> Option<String> {
     let recv = crate::JSValue::from_bits(receiver.to_bits());
     if !recv.is_pointer() {
         return None;
@@ -1146,7 +1146,7 @@ fn object_array_numeric_write_slots(
     // handle is sufficient; requiring INTERNED here made eligibility depend
     // accidentally on whether some unrelated site had interned the same name.
     let decode_key = |boxed: f64| -> Option<*const crate::StringHeader> {
-        let bits = boxed.to_bits();
+        let bits = crate::value::flat_string_bits(boxed.to_bits());
         if !crate::value::is_heap_string_bits(bits) {
             return None;
         }

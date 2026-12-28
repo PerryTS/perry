@@ -346,7 +346,17 @@ impl Model {
                     ..
                 }
         );
-        if !literal
+        // Rule R-FORIN-INST: a class instance's own keys, and for a for-in
+        // the enumerable ones of its class chain.
+        let inst = matches!(
+            tpl.kind,
+            TmplKind::Class {
+                literal_shape: false,
+                ..
+            }
+        ) && !self.foreign.contains_key(&tm)
+            && tpl.native_parent.is_none();
+        if !(literal || inst)
             || tpl.has_computed_members
             || !self.enum_subject(t)
             || self.is_escaped(t)
@@ -375,7 +385,7 @@ impl Model {
                         _ => false,
                     })
         });
-        if !own_only && !born_chain {
+        if !own_only && !born_chain && !inst {
             return None;
         }
         let star = |a: Atom| self.atoms[a as usize] == crate::STAR_KEY;
@@ -387,11 +397,26 @@ impl Model {
             return None;
         }
         let mut keys: Vec<Atom> = Vec::new();
-        let own = tpl.birth_keys.iter().chain(&tpl.accessor_keys);
+        // A class's accessors and methods are its prototype's.
+        let (accessors, members): (&[Atom], &[Atom]) = match inst {
+            true => (&[], &[]),
+            false => (&tpl.accessor_keys, &tpl.proto_members),
+        };
+        let own = tpl.birth_keys.iter().chain(accessors);
+        // An accessor a definition gave the instance itself.
+        let defined = self
+            .accessor_keys
+            .get(&t)
+            .filter(|_| inst)
+            .into_iter()
+            .flatten();
+        let chain = match inst && !own_only {
+            true => self.inst_chain_keys(t, tm)?,
+            false => Vec::new(),
+        };
         // The literal's methods, not its prototype's `constructor` (which
         // is not enumerable).
-        let methods = tpl
-            .proto_members
+        let methods = members
             .iter()
             .filter(|&&a| self.atoms[a as usize] != "constructor");
         // The enumerable fields the program wrote (ENUM3).
@@ -400,9 +425,12 @@ impl Model {
                 .get(&(t, a))
                 .is_some_and(|&n| self.nodes[n as usize].enum_key())
         });
-        for &a in own.chain(methods).chain(written) {
+        let all = own.chain(methods).chain(written);
+        for &a in all.chain(defined).chain(&chain) {
             let name = self.atoms[a as usize].as_str();
-            if name == "__proto__" || star(a) {
+            // An entry of names on the instance or its chain (rule M3: a
+            // numeric name of unknown value) names no one key.
+            if name == "__proto__" || star(a) || inst && self.atom_is_mark(a) {
                 return None;
             }
             // A key whose text a solver rule made (`spelled_atoms`): the
@@ -422,6 +450,7 @@ impl Model {
             }
         }
         if !own_only
+            && !inst
             && self
                 .proto_writers
                 .keys()
@@ -430,6 +459,176 @@ impl Model {
             return None;
         }
         Some(keys)
+    }
+
+    /// Rule R-FORIN-INST: the enumerable String keys on the class chain of
+    /// instance `t` of class `tm` (ECMA-262 14.7.5.9
+    /// EnumerateObjectProperties visits those of the prototypes too), as
+    /// far as the solve knows them now, a superset. ClassDefinitionEvaluation
+    /// (15.7.14) defines `constructor`, methods and accessors with
+    /// [[Enumerable]] false, 10.2.5 MakeConstructor a function's
+    /// `prototype.constructor`; a [[Set]] of a present property keeps the
+    /// attribute (10.1.9.2 step 2.d, 10.1.6.3), so a link's keys are what
+    /// the program added: the fields it wrote, the accessors it defined,
+    /// and a born member a definition may have made enumerable
+    /// (`member_enumerable`). A literal as a link (`F.prototype = {..}`)
+    /// gives its own.
+    ///
+    /// `None`: a link is no such object, or its names are not known: it is
+    /// foreign, escaped, has a computed member, was written or defined
+    /// under a key no name lists, or lost a property (a member deleted and
+    /// stored again is enumerable, 10.1.9.2 step 2.e; `stop_lost`). The
+    /// chain ends at `Object.prototype` (`object_proto_written`).
+    fn inst_chain_keys(&self, t: Tok, tm: TmplId) -> Option<Vec<Atom>> {
+        let ends = |p: Tok, why: &str| {
+            if for_in_diag() {
+                eprintln!(
+                    "perry: wpfacts forindiag   chain of {} ends at {}: {why}",
+                    self.tok_name(t),
+                    self.tok_name(p)
+                );
+            }
+            None
+        };
+        let mut out: Vec<Atom> = Vec::new();
+        let mut seen: Vec<Tok> = Vec::new();
+        let mut todo: Vec<(Tok, TmplId, Option<TmplId>)> = vec![(t, tm, Some(tm))];
+        while let Some((q, qm, born)) = todo.pop() {
+            let links = match (self.proto_node.get(&q), born) {
+                (Some(&pn), _) => {
+                    let nd = &self.nodes[pn as usize];
+                    if nd.prim != 0 || nd.dropped() {
+                        return ends(q, "its prototype is not known");
+                    }
+                    nd.pts.to_sorted()
+                }
+                (None, Some(b)) => vec![*self.tok_index.get(&TokKind::Proto(b))?],
+                (None, None) if self.tmpls[qm as usize].parent_value.is_some() => {
+                    return ends(q, "its parent is not known");
+                }
+                (None, None) => Vec::new(),
+            };
+            for p in links {
+                if self.collapsed_end(t, p) || self.collapsed_end(q, p) || seen.contains(&p) {
+                    continue;
+                }
+                seen.push(p);
+                let pm = match self.toks[p as usize] {
+                    TokKind::Proto(pm) => pm,
+                    TokKind::Obj(lm, _)
+                        if matches!(
+                            self.tmpls[lm as usize].kind,
+                            TmplKind::Lit { .. }
+                                | TmplKind::Class {
+                                    literal_shape: true,
+                                    ..
+                                }
+                        ) =>
+                    {
+                        out.extend(self.enum_keys(p)?);
+                        continue;
+                    }
+                    _ => return ends(p, "no class prototype"),
+                };
+                let ptpl = &self.tmpls[pm as usize];
+                let class = matches!(
+                    ptpl.kind,
+                    TmplKind::Class {
+                        literal_shape: false,
+                        ..
+                    }
+                );
+                if !(class || matches!(ptpl.kind, TmplKind::FnInst { .. }))
+                    || self.foreign.contains_key(&pm)
+                    || ptpl.has_computed_members
+                    || ptpl.native_parent.is_some()
+                    || self.is_escaped(p)
+                    || self.enum_any_written(p)
+                    || self.members_lost(p)
+                {
+                    return ends(p, "its names are not known");
+                }
+                // An accessor under a new key is enumerable only if its
+                // descriptor says so (10.1.6.3 step 2.c).
+                let acc = self.accessor_keys.get(&p).into_iter().flatten();
+                let acc = acc.filter(|&&a| {
+                    !self.member_defs.contains_key(&(p, a)) || self.member_enumerable(p, a)
+                });
+                let written = self.field_keys.get(&p).into_iter().flatten().filter(|&&a| {
+                    self.fields
+                        .get(&(p, a))
+                        .is_some_and(|&n| self.nodes[n as usize].enum_key())
+                        && (class || self.atoms[a as usize] != "constructor")
+                });
+                let named = self.proto_writers.keys().filter(|&&(w, _)| w == pm);
+                let added = acc
+                    .chain(written)
+                    .chain(named.map(|(_, a)| a))
+                    .filter(|a| !ptpl.proto_members.contains(a));
+                let shown = ptpl
+                    .proto_members
+                    .iter()
+                    .filter(|&&a| self.member_enumerable(p, a));
+                for &a in added.chain(shown) {
+                    if !out.contains(&a) {
+                        out.push(a);
+                    }
+                }
+                todo.push((p, pm, ptpl.parent));
+            }
+        }
+        Some(out)
+    }
+
+    /// May class prototype `t` have lost a member it was born with, or had
+    /// one defined under a key no name lists? Not while only definitions
+    /// under named keys made it HARD (R-NAMES-DEFINE).
+    fn members_lost(&self, t: Tok) -> bool {
+        !self.forininst_sabotage && self.proto_names_lost(t)
+    }
+
+    /// May a definition have made member `a`, which class prototype `t` was
+    /// born with, enumerable? ECMA-262 10.1.6.3
+    /// ValidateAndApplyPropertyDescriptor changes [[Enumerable]] of a
+    /// present property only to a field the descriptor has, which is
+    /// ToBoolean of its `enumerable` (6.2.6.5 step 3): not while each
+    /// descriptor lacks it or holds `false`, `undefined` or `null` there.
+    fn member_enumerable(&self, t: Tok, a: Atom) -> bool {
+        !self.forininst_sabotage
+            && self
+                .member_defs
+                .get(&(t, a))
+                .is_some_and(|v| v.iter().any(|&en| self.may_be_enumerable(en)))
+    }
+
+    /// May a descriptor whose `enumerable` is what `en` holds (`NO_NODE`:
+    /// not known) make its property enumerable (ToBoolean, 6.2.6.5 step 3)?
+    pub(crate) fn may_be_enumerable(&self, en: NodeId) -> bool {
+        en == NO_NODE || {
+            let nd = &self.nodes[en as usize];
+            nd.dropped()
+                || !nd.pts.is_empty()
+                || nd.prim & !(prim::FALSE | prim::UNDEF | prim::NULL) != 0
+        }
+    }
+
+    /// Is `a` a member class prototype `t` was born with, and still not
+    /// enumerable (15.7.14)?
+    pub(crate) fn member_hidden(&self, t: Tok, a: Atom) -> bool {
+        let TokKind::Proto(tm) = self.toks[t as usize] else {
+            return false;
+        };
+        let tpl = &self.tmpls[tm as usize];
+        matches!(
+            tpl.kind,
+            TmplKind::Class {
+                literal_shape: false,
+                ..
+            }
+        ) && tpl.proto_members.contains(&a)
+            && !self.is_escaped(t)
+            && !self.members_lost(t)
+            && !self.member_enumerable(t, a)
     }
 
     /// The own enumerable String keys of `t` as far as the solve knows
@@ -690,13 +889,17 @@ impl Model {
         ) || self.foreign.contains_key(&tm)
             || tpl.has_computed_members
             || self.is_escaped(t)
-            || self.hard.contains_key(&t)
+            || self.proto_names_lost(t)
             || self.enum_any_written(t)
         {
             return None;
         }
         let star = |a: Atom| self.atoms[a as usize] == crate::STAR_KEY;
-        let acc = self.accessor_keys.get(&t).into_iter().flatten();
+        let acc = match self.namesdefine_sabotage {
+            true => None,
+            false => self.accessor_keys.get(&t),
+        };
+        let acc = acc.into_iter().flatten();
         // A field node a lookup made (`o.k` read through the chain, a realm
         // read of `@@toStringTag`) names no property: [[Get]] creates none
         // (ECMA-262 10.1.8.1). A written one holds the stored value.
@@ -733,6 +936,18 @@ impl Model {
             }
         }
         Some(keys)
+    }
+
+    /// R-NAMES-DEFINE: may the HARD class prototype `t` have an own name
+    /// `proto_keys` does not list? Not while only definitions under NAMED
+    /// keys marked it (`hard_unseeded`, and no other kind: `stop_lost`): each
+    /// creates or changes that one property (ECMA-262 20.1.2.4 -> 7.3.8 ->
+    /// 10.1.6.3) and removes none, and its key is a member of the class or
+    /// an accessor key of the prototype (`Cons::DefineKey`), both listed
+    /// whatever value the descriptor has.
+    fn proto_names_lost(&self, t: Tok) -> bool {
+        self.hard.contains_key(&t)
+            && (!self.hard_unseeded.contains(&t) || self.stop_lost.contains(&t))
     }
 
     /// Rule PK (`Cons::OwnNames`): dst ⊇ the own String keys of `t`

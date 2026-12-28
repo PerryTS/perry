@@ -43,7 +43,7 @@ use crate::lowering_notes;
 
 #[path = "patched_builtins_code.rs"]
 #[macro_use]
-mod code;
+pub(crate) mod code;
 
 #[path = "proto_census.rs"]
 pub mod proto_census;
@@ -600,6 +600,7 @@ fn free_holder(e: &ast::Expr, names: &Names) -> Option<String> {
 
 impl Visit for Aliases<'_> {
     only_code!();
+    aliases_are_vars!();
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
         if let (ast::Pat::Ident(name), Some(init)) = (&d.name, &d.init) {
             if let Some(binding) = self.names.binding(&name.id) {
@@ -782,6 +783,10 @@ impl Scanner<'_> {
     }
 
     fn record_member_target(&mut self, m: &ast::MemberExpr) {
+        // `o.#x = v` names no property.
+        if matches!(m.prop, ast::MemberProp::PrivateName(_)) {
+            return;
+        }
         let key = static_member_name(&m.prop).or_else(|| well_known_symbol_key(&m.prop));
         if let (None, ast::MemberProp::Computed(c)) = (&key, &m.prop) {
             if let Some(kind) = self.symbol_key(&c.expr) {
@@ -915,6 +920,7 @@ impl Scanner<'_> {
 
 impl Visit for Scanner<'_> {
     only_code!();
+    aliases_are_vars!();
     fn visit_import_decl(&mut self, import: &ast::ImportDecl) {
         if !import.type_only && matches!(import.src.value.as_str(), Some("module" | "node:module"))
         {
@@ -951,6 +957,9 @@ impl Visit for Scanner<'_> {
     }
 
     fn visit_member_expr(&mut self, m: &ast::MemberExpr) {
+        if matches!(m.prop, ast::MemberProp::PrivateName(_)) {
+            return m.visit_children_with(self);
+        }
         // Taking a descriptor-producing builtin as a value is enough: a
         // call through any alias can install indexed accessors later.
         if matches!(
@@ -1419,6 +1428,7 @@ impl EscapeScan<'_> {
 
 impl Visit for EscapeScan<'_> {
     only_code!();
+    aliases_are_vars!();
     fn visit_expr(&mut self, e: &ast::Expr) {
         if let ast::Expr::Ident(id) = e {
             if is_builtin_namespace(id.sym.as_ref()) {

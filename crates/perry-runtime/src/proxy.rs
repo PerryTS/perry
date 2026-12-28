@@ -538,6 +538,46 @@ mod tests {
         f64::from_bits(POINTER_TAG | ((obj as u64) & POINTER_MASK))
     }
 
+    extern "C" fn body(
+        _closure: *const crate::closure::ClosureHeader,
+        _this: crate::closure::JsThis,
+    ) -> f64 {
+        0.0
+    }
+
+    /// A function without [[Construct]] gives none to its Proxy, whether or
+    /// not a trap would answer.
+    #[test]
+    fn a_proxy_constructs_only_over_a_constructor() {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let handler = scope.root_nanbox_f64(obj_value());
+        let infos = [
+            (
+                crate::fn_info!(body, 0; with_flags(crate::closure::FN_ARROW)),
+                false,
+            ),
+            (
+                crate::fn_info!(body, 0; with_flags(crate::closure::FN_ASYNC)),
+                false,
+            ),
+            (
+                crate::fn_info!(body, 0; with_flags(crate::closure::FN_GENERATOR)),
+                false,
+            ),
+            (crate::fn_info!(body, 0; with_declared(0)), true),
+        ];
+        for (info, constructs) in infos {
+            let function = crate::closure::js_closure_alloc(info, 0) as i64;
+            let proxy = scope.root_nanbox_f64(js_proxy_new(
+                crate::value::js_nanbox_pointer(function),
+                handler.get_nanbox_f64(),
+            ));
+            assert_eq!(proxy_is_constructor(proxy.get_nanbox_f64()), constructs);
+            let outer = js_proxy_new(proxy.get_nanbox_f64(), handler.get_nanbox_f64());
+            assert_eq!(proxy_is_constructor(outer), constructs);
+        }
+    }
+
     #[test]
     fn revoke_detaches_target_and_handler_slots() {
         let target = obj_value();

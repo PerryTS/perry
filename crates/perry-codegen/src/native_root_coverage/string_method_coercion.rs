@@ -41,6 +41,7 @@ fn method_module(name: &str, property: &str, args: Vec<Expr>) -> Module {
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     module.functions = vec![Function {

@@ -87,6 +87,31 @@ pub(crate) fn lower_switch(
         None => exit_label.clone(),
     };
 
+    // Another case can use the value of a `const` that its declaration, in a
+    // case that did not run, has not given it. A captured binding outlives this
+    // activation: a resumed generator enters its state `switch` anew after the
+    // declaration ran. Its cell answers (`emit_is_declared`).
+    let flagged: Vec<u32> = cases
+        .iter()
+        .flat_map(|case| &case.body)
+        .filter_map(|stmt| match stmt {
+            perry_hir::Stmt::Let {
+                id, mutable: false, ..
+            } if ctx.strings.tdz_seeded.contains(id)
+                && !ctx.module_globals.contains_key(id)
+                && !ctx.closure_captures.contains_key(id) =>
+            {
+                Some(*id)
+            }
+            _ => None,
+        })
+        .collect();
+    for id in &flagged {
+        let flag = ctx.func.alloca_entry(crate::types::I1);
+        ctx.block().store(crate::types::I1, "false", &flag);
+        ctx.initialized_lets.flags.insert(*id, flag);
+    }
+
     if let Some(plan) = &integer_plan {
         let arms = plan
             .iter()
@@ -241,6 +266,9 @@ pub(crate) fn lower_switch(
         }
     }
 
+    for id in &flagged {
+        ctx.initialized_lets.flags.remove(id);
+    }
     ctx.loop_targets.pop();
     crate::expr::resume_locals::end_dispatch(ctx);
     ctx.current_block = exit_idx;

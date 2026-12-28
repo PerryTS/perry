@@ -176,9 +176,14 @@ impl Model {
             }
             Cons::AddsKeys => format!("addskeys {n}"),
             Cons::Miss { key } => format!("miss {n} {}", self.key_name(*key)),
-            Cons::DefineKey { key, data, reason } => {
+            Cons::DefineKey {
+                key,
+                data,
+                reason,
+                en,
+            } => {
                 format!(
-                    "definekey {n} {} {} {reason}",
+                    "definekey {n} {} {} {reason} {en}",
                     self.key_name(Key::Named(*key)),
                     *data as u8
                 )
@@ -363,7 +368,8 @@ impl Model {
                 o,
                 reason,
                 accessor,
-            } => format!("definekeyed {n} {o} {reason} {}", *accessor as u8),
+                en,
+            } => format!("definekeyed {n} {o} {reason} {} {en}", *accessor as u8),
             Cons::DeleteKeyed {
                 o,
                 reason,
@@ -387,8 +393,17 @@ impl Model {
             Cons::DefineAnyKey { .. } => {
                 let d = self.define_any(c).expect("a computed define");
                 format!(
-                    "defineanykey {n} {} {} {} {} {} {} {} {} {}",
-                    d.o, d.key, d.value, d.get, d.set, d.site, d.reason, d.accessor as u8, d.desc
+                    "defineanykey {n} {} {} {} {} {} {} {} {} {} {}",
+                    d.o,
+                    d.key,
+                    d.value,
+                    d.get,
+                    d.set,
+                    d.site,
+                    d.reason,
+                    d.accessor as u8,
+                    d.desc,
+                    d.en
                 )
             }
             Cons::AccessorKeyed { holder, f, setter } => {

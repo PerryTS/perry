@@ -526,10 +526,37 @@ fn push_nested_block_stmt_lists<'a>(
     }
 }
 
-/// Give each name of a parameter pattern that an earlier default reads (`(f =
-/// () => a, [a])`) its box before any default runs: the parameters share one
-/// scope, and a read before the pattern binds the name is in its dead zone.
-/// Plain parameters have their locals already. Returns the boxes to allocate.
+/// Whether evaluating `default` only makes a value, so that no closure of the
+/// parameter list can run meanwhile.
+fn only_makes_a_value(default: &ast::Expr) -> bool {
+    match default {
+        ast::Expr::Lit(_) | ast::Expr::Ident(_) | ast::Expr::Arrow(_) | ast::Expr::Fn(_) => true,
+        ast::Expr::Paren(e) => only_makes_a_value(&e.expr),
+        ast::Expr::TsAs(e) => only_makes_a_value(&e.expr),
+        // `+`, `-` and `~` convert an object by its own methods.
+        ast::Expr::Unary(e) => match e.op {
+            ast::UnaryOp::Bang | ast::UnaryOp::TypeOf | ast::UnaryOp::Void => {
+                only_makes_a_value(&e.arg)
+            }
+            _ => matches!(&*e.arg, ast::Expr::Lit(_)),
+        },
+        ast::Expr::Array(array) => array
+            .elems
+            .iter()
+            .flatten()
+            .all(|e| e.spread.is_none() && only_makes_a_value(&e.expr)),
+        ast::Expr::Object(object) => object.props.is_empty(),
+        _ => false,
+    }
+}
+
+/// Give each parameter name that code of an earlier default can read its box
+/// before any default runs: the parameters share one scope, and a read before
+/// the name is bound is in its dead zone (10.2.11, 9.1.1.1.6). For a name of a
+/// pattern that is any read (`(f = () => a, [a])`). A plain parameter needs the
+/// box only when a closure that reads it can run by then (`(x = (() => b)(),
+/// b)`): `default_guard` turns the direct reads into the throw. Returns the
+/// boxes to allocate.
 pub(crate) fn pre_register_forward_params(
     ctx: &mut LoweringContext,
     pats: &[&ast::Pat],
@@ -590,8 +617,31 @@ pub(crate) fn pre_register_forward_params(
     }
     let mut boxes = Vec::new();
     let mut reads = std::collections::HashSet::new();
+    // The names the closures made so far read, and those of them that a closure
+    // can have read already.
+    let mut captured = std::collections::HashSet::new();
+    let mut exposed = std::collections::HashSet::new();
     for pat in pats {
         walk(ctx, pat, true, &mut reads, &mut boxes);
+        cic_pat(pat, &mut captured);
+        let (target, inert) = match pat {
+            ast::Pat::Assign(assign) => (&*assign.left, only_makes_a_value(&assign.right)),
+            ast::Pat::Rest(rest) => (&*rest.arg, true),
+            _ => (*pat, true),
+        };
+        let ast::Pat::Ident(name) = target else {
+            exposed.extend(captured.drain());
+            continue;
+        };
+        if !inert {
+            exposed.extend(captured.drain());
+        }
+        if exposed.contains(name.id.sym.as_ref()) {
+            if let Some(id) = ctx.lookup_local(name.id.sym.as_ref()) {
+                ctx.mark_forward_lexical(id, ast::VarDeclKind::Let, name.id.span.lo.0);
+                boxes.push(id);
+            }
+        }
     }
     boxes
 }

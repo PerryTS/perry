@@ -234,6 +234,7 @@ pub(crate) fn sig_body(
         default: None,
         decorators: Vec::new(),
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let mut params = Vec::new();

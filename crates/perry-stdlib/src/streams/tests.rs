@@ -130,7 +130,7 @@ fn whole_body_collected_after_close_resolves() {
         unsafe {
             native_enqueue(id, b"0123456789abcdef");
             js_readable_stream_controller_close(id.controller_value());
-            collect_body(id, body, String::new(), byte_count);
+            collect_body(id, body, String::new(), upload_chunk, byte_count);
         }
         assert_eq!(js_promise_state(body), 1, "the body promise resolves");
         assert_eq!(js_promise_value(body), 16.0, "with the whole queued body");
