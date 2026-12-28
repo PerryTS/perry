@@ -118,6 +118,36 @@ pub extern "C" fn js_promise_finally_checked(promise_val: f64, on_finally: f64) 
     box_promise_ptr(js_promise_finally(promise, arg_to_closure(on_finally)))
 }
 
+/// The methods of an unborn `Promise.prototype`.
+const UNBORN_METHODS: [(&str, fn(f64, f64, f64) -> f64); 3] = [
+    ("then", |p, f, r| js_promise_then_checked(p, f, r)),
+    ("catch", |p, r, _| js_promise_catch_checked(p, r)),
+    ("finally", |p, f, _| js_promise_finally_checked(p, f)),
+];
+
+/// `promise.name(...args)` for a method that `promise`, a live native Promise,
+/// inherits from a `Promise.prototype` the realm has not born: no program code
+/// has written it, so the method is the built-in one. A birth, which can build
+/// the whole realm, would only find the same. `None` once it is born, for a
+/// promise with own properties or its own [[Prototype]], and for any other name.
+pub(super) fn call_unborn_method(promise: f64, name: &str, args: &[f64]) -> Option<f64> {
+    let addr = (promise.to_bits() & crate::value::POINTER_MASK) as usize;
+    if !then::promise_has_intrinsic_layout(addr)
+        || crate::array::intrinsic_prototype_addr_if_bound(
+            crate::object::BuiltinConstructorIdentity::Promise,
+        ) != 0
+    {
+        return None;
+    }
+    let (_, call) = UNBORN_METHODS.iter().find(|(method, _)| *method == name)?;
+    let arg = |i: usize| {
+        args.get(i)
+            .copied()
+            .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED))
+    };
+    Some(call(promise, arg(0), arg(1)))
+}
+
 /// Codegen-safe conversion of a `.then`/`.catch`/`.finally` handler argument
 /// (still boxed) to a `ClosurePtr`, exposed for the codegen fused
 /// `Promise.resolve(x).then(cb_f, cb_e)` fast path

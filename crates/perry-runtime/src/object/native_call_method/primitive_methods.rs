@@ -516,12 +516,18 @@ pub(super) unsafe fn dispatch_primitive(
                 args.len(),
             ));
         }
-        return Some(crate::object::builtin_proto::get_and_call_member(
-            receiver,
-            method_name.as_bytes(),
-            &refreshed_args(),
-            key.callee_text,
-        ));
+        let args = refreshed_args();
+        return crate::promise::api_hooks::UNBORN_METHOD
+            .get()
+            .and_then(|call| call(receiver, method_name, &args))
+            .or_else(|| {
+                Some(crate::object::builtin_proto::get_and_call_member(
+                    receiver,
+                    method_name.as_bytes(),
+                    &args,
+                    key.callee_text,
+                ))
+            });
     }
 
     // #340/#341: a timer handle is an ordinary object linked to `Timeout.prototype` /
