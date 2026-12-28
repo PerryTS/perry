@@ -6,9 +6,12 @@
 # the first regex literal). The copy lacks one when cargo built it with fewer
 # perry-runtime features, which a separate invocation for the stdlib does.
 #
-#   scripts/check_stdlib_runtime_build.sh target/aarch64-apple-ios/prod
+# The Android UI archive bundles the runtime as well; name it to check it.
+#
+#   scripts/check_stdlib_runtime_build.sh target/aarch64-apple-ios/prod [archive]
 set -euo pipefail
-dir="${1:?usage: check_stdlib_runtime_build.sh <lib-dir>}"
+dir="${1:?usage: check_stdlib_runtime_build.sh <lib-dir> [archive]}"
+lib="${2:-libperry_stdlib.a}"
 # The nm of Xcode cannot read the objects of the LLVM that rustc uses.
 nm="${LLVM_SYS_231_PREFIX:-}/bin/llvm-nm"
 [ -x "$nm" ] || nm=$(command -v llvm-nm || command -v nm)
@@ -22,10 +25,10 @@ if [ -z "$runtime" ]; then
   echo "::error::$nm lists no function of $dir/libperry_runtime.a"
   exit 1
 fi
-missing=$(comm -23 <(echo "$runtime") <(exports libperry_stdlib.a))
+missing=$(comm -23 <(echo "$runtime") <(exports "$lib"))
 if [ -n "$missing" ]; then
-  echo "::error::$dir/libperry_stdlib.a bundles a perry-runtime without $(wc -l <<<"$missing" | tr -d ' ') functions of libperry_runtime.a; build both in one cargo invocation:"
+  echo "::error::$dir/$lib bundles a perry-runtime without $(wc -l <<<"$missing" | tr -d ' ') functions of libperry_runtime.a; build both in one cargo invocation:"
   echo "$missing"
   exit 1
 fi
-echo "ok: $dir/libperry_stdlib.a defines every runtime function of libperry_runtime.a"
+echo "ok: $dir/$lib defines every runtime function of libperry_runtime.a"
