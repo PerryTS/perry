@@ -1395,37 +1395,6 @@ impl Model {
         }
     }
 
-    /// Print how each value of node `n` arrived, and what every node on the
-    /// way held, in solve order.
-    #[cfg(test)]
-    pub(crate) fn why_values(&self, n: NodeId) {
-        let Some(w) = self.prov.as_ref().and_then(|p| p.why.as_ref()) else {
-            return;
-        };
-        for &(_, v) in w.by_node.get(&n).into_iter().flatten() {
-            eprintln!("WHY VALUE n{n} {}", self.why_val(v));
-            let mut hops = Vec::new();
-            let mut seen = crate::pts::FxHashSet::default();
-            self.why_walk(w.solve, n, v, &mut hops, &mut seen);
-            for h in &hops {
-                eprintln!("{h}");
-            }
-            self.why_calls(w.solve, &hops);
-            let passed: std::collections::BTreeSet<NodeId> =
-                seen.into_iter().map(|(at, _)| at).collect();
-            for at in passed {
-                let held: Vec<String> = w
-                    .by_node
-                    .get(&at)
-                    .into_iter()
-                    .flatten()
-                    .map(|&(work, x)| format!("{work}:{}", self.why_val(x)))
-                    .collect();
-                eprintln!("WHY HELD {} {}", self.why_node(at), held.join(" "));
-            }
-        }
-    }
-
     /// The first realm hold of this solve: print the chain of the value
     /// that made the call unknown; under `PERRY_FACTS_STOP=hold` exit 86.
     pub(crate) fn why_hold(&mut self, kind: &'static str, call: u32, t: Option<Tok>) {

@@ -68,22 +68,6 @@ impl<'a> Gen<'a> {
                 // (`Gen::conv_here`), taken before the object is walked.
                 let conv = std::mem::take(&mut self.conv_here);
                 let o = self.expr(fx, object);
-                let o = match (object.as_ref(), index.as_ref()) {
-                    // Rule RP2-false: a pattern reads an element of a guarded
-                    // record's payload on the array arm only, where the
-                    // payload is the array and never the iterator that
-                    // GetIterator returned (`Cons::ArrayRecordEntry`).
-                    (Expr::LocalGet(p), Expr::NativeMethodCall { module, method, .. })
-                        if module == "__perry_runtime"
-                            && method == "arrayRecordIndex"
-                            && self.record_locals.contains(&(fx.module, *p)) =>
-                    {
-                        let array = self.tmp("record-array");
-                        self.m.cons(o, Cons::ArrayRecordEntry { dst: array });
-                        array
-                    }
-                    _ => o,
-                };
                 let i = self.index_key_node(fx, index);
                 self.m.nodes[i as usize].set_int_use(true);
                 self.to_property_key(i);
