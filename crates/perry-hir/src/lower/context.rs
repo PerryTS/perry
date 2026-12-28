@@ -709,13 +709,19 @@ impl LoweringContext {
     /// `StaticFieldSet` / `StaticFieldGet`? Not when `ident` is a per-evaluation class's
     /// self-binding, and not for a class declaration lowered per evaluation at
     /// all: that class's statics are own properties of each evaluated class
-    /// object, which is what every read of the binding sees.
+    /// object, which is what every read of the binding sees. Nor when `ident` is
+    /// a local not known to hold the class: the binding of a class expression
+    /// is in its dead zone while the class's body runs its static elements.
     pub(crate) fn static_field_access_targets_template(
         &self,
         ident: &str,
         resolved_class: &str,
     ) -> bool {
-        self.resolve_class_self_binding(ident).is_none()
+        let holds_class = self.lookup_local(ident).is_none_or(|local| {
+            self.inferred_class_bindings.class_key_for(local, ident) == Some(resolved_class)
+        });
+        holds_class
+            && self.resolve_class_self_binding(ident).is_none()
             && !self.per_evaluation_class_decls.contains(resolved_class)
     }
 

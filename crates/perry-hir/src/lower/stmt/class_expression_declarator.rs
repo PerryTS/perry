@@ -80,9 +80,6 @@ pub(super) fn lower_class_value_binding(
         // registered: it would leak out of the class body.
         let class_id = ctx.fresh_class(bind_name);
         ctx.register_class(bind_name.to_string(), class_id);
-        // The bind-name local holds ITS OWN class (see
-        // inferred_class_bindings).
-        ctx.inferred_class_bindings.insert(bind_name.to_string());
     }
     // Resolves the inner name inside the body, and guards assignments to it.
     ctx.pending_class_inner_name = own_name;

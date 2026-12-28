@@ -68,3 +68,27 @@ function typeOfBox() { return typeof Box; }
 function outer() { return makeBox(); }
 function makeDuring() { return new During().x; }
 function duringName() { try { return makeDuring(); } catch (e) { return String(e); } }
+
+// The name of the binding is no name of the class: a static element that uses it
+// throws, while the class's own name works.
+const Outer = class Own {
+  static count = 12;
+  static make() { return new Outer(); }
+  static outer = [
+    attempt(() => new Outer()), attempt(() => Own.make()), attempt(() => Outer.make()),
+    attempt(() => Outer.count), attempt(() => (Outer.count = 13)),
+  ];
+  static own = [new Own().x, Own.count];
+  x = 14;
+  again() { return new Outer(); }
+};
+const Unnamed = class {
+  static count = 15;
+  static outer = [attempt(() => new Unnamed()), attempt(() => Unnamed.count), attempt(() => (Unnamed.count = 16))];
+};
+console.log(Outer.outer.join("\n"));
+console.log(Outer.own, Outer.count, Outer.make().again().x, new Outer() instanceof Outer);
+console.log(Unnamed.outer.join("\n"), Unnamed.count);
+Outer.count = 17;
+console.log(Outer.count);
+function attempt(f: () => unknown): string { try { return "value " + String(f()); } catch (e) { return String(e); } }

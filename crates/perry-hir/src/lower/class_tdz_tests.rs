@@ -452,3 +452,22 @@ fn an_access_is_checked_once() {
     apply_in_cycle(&mut module);
     assert_eq!(format!("{module:?}"), lowered);
 }
+
+/// `B` in the body of the class it will hold is the outer binding, which is
+/// initialized after the static elements; `Named` is the class's own name.
+#[test]
+fn the_body_of_a_class_expression_reads_the_outer_binding_by_its_name() {
+    let checked = |read: &str| {
+        let module = lower(&format!(
+            "const B = class Named {{ static n = 0; static m() {{}} static x = [{read}]; }};\n\
+             export {{}};"
+        ));
+        let text = format!("{module:?}");
+        text.contains(tdz_check::TDZ_CHECK) || text.contains(tdz_check::TDZ_THROW)
+    };
+    for read in ["new B()", "B.n", "B.m()", "(B.n = 1)", "() => new B()"] {
+        assert!(checked(read), "{read}");
+        let own = read.replace('B', "Named");
+        assert!(!checked(&own), "{own}");
+    }
+}
