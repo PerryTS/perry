@@ -53,7 +53,10 @@ fn proxy_receiver_get(raw_addr: u64, key: *const crate::StringHeader) -> Option<
         return None;
     }
     let key_f64 = f64::from_bits(crate::value::js_nanbox_string(key as i64).to_bits());
-    let v = crate::proxy_hooks::proxy_get(boxed, key_f64);
+    // A read that comes from an object below has published it as the receiver;
+    // the handler's getter and the trap are entered with none armed.
+    let receiver = super::accessor_receiver_or(boxed);
+    let v = crate::proxy_hooks::proxy_get_with_receiver(boxed, key_f64, receiver);
     Some(JSValue::from_bits(v.to_bits()))
 }
 
