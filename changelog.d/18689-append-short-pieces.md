@@ -1,0 +1,1 @@
+- Appending a piece of up to 5 ASCII characters to a text (`s += "x"`) no longer looks the piece up in the table of shared strings first: a million appends take 76 million instructions instead of 257 million.

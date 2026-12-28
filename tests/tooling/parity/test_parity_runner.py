@@ -821,28 +821,30 @@ class SerialLane(Repo):
     def assert_ports_apart(self, module):
         for name, line in (("test_a", "const PORT = 18993;"), ("test_b", "server.listen(18993);"),
                            ("test_c", 'fetch("http://127.0.0.1:18993/");'), ("test_d", "listen({ port: 18994 });"),
-                           ("test_e", "const port: number = 18994, other = { port: 18993 };")):
+                           ("test_e", "const port: number = 18994, other = { port: 18993 };"),
+                           ("test_f", "server.listen(18995);")):
             write(self.root / "tests/fixtures/programs" / f"{name}.ts", f"{module}\n{line}\n")
-        lock, live, clashes, most, real = threading.Lock(), [], [], 0, parity.run_case
+        # Even if test_e takes both ports first, test_f can run beside it.
+        overlap = threading.Event()
+        lock, live, clashes, real = threading.Lock(), [], [], parity.run_case
 
         def run_case(ctx, cid, path, *rest, **kwargs):
-            nonlocal most
             ports = set(re.findall(r"1899\d", path.read_text()))
             with lock:
                 clashes.extend((cid, other) for other, used in live if used & ports)
                 live.append((cid, ports))
-                most = max(most, len(live))
-            time.sleep(0.2)
+                if len(live) > 1:
+                    overlap.set()
             try:
+                self.assertTrue(overlap.wait(10), "independent ports did not run concurrently")
                 return real(ctx, cid, path, *rest, **kwargs)
             finally:
                 with lock:
                     live.remove((cid, ports))
 
         with mock.patch.object(parity, "run_case", run_case):
-            code, data = self.run_cli("--unpinned-oracle", "--jobs", "5")
-        self.assertEqual((code, len(self.statuses(data)), clashes), (0, 5, []))
-        self.assertGreater(most, 1)  # Cases with different ports still share the machine.
+            code, data = self.run_cli("--unpinned-oracle", "--jobs", "6")
+        self.assertEqual((code, len(self.statuses(data)), clashes), (0, 6, []))
 
     def test_a_failed_compile_is_repeated(self):
         self.case("test_a", "perry-compile-fail")

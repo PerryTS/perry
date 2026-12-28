@@ -115,7 +115,7 @@ const examples = {
     },
     async "styling/snippets"(page) {
         await assertStyles(exact(page, "Styled text"), { fontSize: "24px", fontWeight: "900" });
-        assert.equal(await inline(button(page, "Small"), "font-size"), "");
+        assert.equal(await inline(button(page, "Small"), "font-size"), "0.75em");
         assert.equal(await button(page, "Submit").isDisabled(), true);
         await exact(page, "Body text").waitFor();
     },

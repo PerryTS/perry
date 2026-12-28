@@ -30,7 +30,10 @@ pub(in crate::node_stream) fn schedule_writable_finish(stream: f64, callback: Op
                 f64::from_bits(TAG_TRUE),
             );
             set_pending_writable_finish_callback(st.get_nanbox_f64(), cb());
-            let done = js_closure_alloc(crate::fn_info!(ns_writable_final_callback_done, 1), 1);
+            let done = js_closure_alloc(
+                crate::fn_info!(ns_writable_final_callback_done, 1; with_declared(1)),
+                1,
+            );
             js_closure_set_capture_f64(done, 0, st.get_nanbox_f64());
             let cb_value = f64::from_bits(JSValue::pointer(done as *const u8).bits());
             super::write_state::set_writable_sync(st.get_nanbox_f64(), true);
@@ -152,13 +155,11 @@ extern "C" fn ns_finish_callbacks(
     let callbacks =
         [0, 1].map(|slot| scope.root_nanbox_f64(js_closure_get_capture_f64(closure, slot)));
     for callback in &callbacks {
-        let err = err.get_nanbox_f64();
-        let args = if err.to_bits() == TAG_UNDEFINED {
-            &[][..]
-        } else {
-            &[err]
-        };
-        call_listener_args(stream.get_nanbox_f64(), callback.get_nanbox_f64(), args);
+        call_listener_args(
+            stream.get_nanbox_f64(),
+            callback.get_nanbox_f64(),
+            &[err.get_nanbox_f64()],
+        );
     }
     f64::from_bits(TAG_UNDEFINED)
 }

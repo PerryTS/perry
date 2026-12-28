@@ -1,5 +1,11 @@
 use super::*;
 
+pub(super) fn register_key_agreement<T: Send + Sync + 'static>(state: T) -> f64 {
+    crate::crypto::install_at_birth();
+    let handle = crate::common::register_reclaimable_handle(state);
+    perry_runtime::value::js_nanbox_pointer(handle)
+}
+
 /// The digest a Sign or Verify is created with. One Perry does not implement is
 /// refused as an unknown one.
 unsafe fn stream_digest(algorithm: f64) -> RsaDigestKind {
@@ -43,12 +49,10 @@ pub unsafe extern "C-unwind" fn js_crypto_create_ecdh(curve: f64) -> f64 {
     perry_runtime::validators::validate_string(curve, "curve");
     let name = string_from_jsvalue(curve.to_bits()).unwrap_or_default();
     let curve = EcdhCurve::from_ecdh_name(&name).unwrap_or_else(|| throw_invalid_curve());
-    crate::crypto::install_at_birth();
-    let handle: Handle = crate::common::register_reclaimable_handle(EcdhHandle {
+    register_key_agreement(EcdhHandle {
         curve,
         keys: Default::default(),
-    });
-    perry_runtime::value::js_nanbox_pointer(handle as i64)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -565,6 +569,7 @@ pub unsafe fn dispatch_verify_property(handle: i64, property: &str) -> f64 {
 #[cfg(test)]
 mod statics2_tests {
     use super::*;
+
     #[test]
     fn statics2_convert_key_invalid_point_throws() {
         unsafe {

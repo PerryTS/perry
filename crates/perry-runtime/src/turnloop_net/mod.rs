@@ -1050,6 +1050,18 @@ pub fn queued_bytes(id: i64) -> usize {
     NET.with(|net| write_queue::total_queued(&net.borrow(), id))
 }
 
+/// Whether the peer sent something, or ended, that the loop has not read yet.
+pub fn has_unread(id: i64) -> bool {
+    with_driver(|driver| {
+        NET.with(|net| {
+            let net = net.borrow();
+            let entry = net.entries.get(&id);
+            entry.is_some_and(|entry| write_queue::unread(driver, entry.handle))
+        })
+    })
+    .unwrap_or(false)
+}
+
 /// Whether `id` names a live turnloop-backed handle on this thread.
 pub fn is_live(id: i64) -> bool {
     NET.with(|net| {

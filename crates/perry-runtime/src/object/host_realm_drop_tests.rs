@@ -512,7 +512,7 @@ fn reloadleak_line(
 ) {
     let mut by_type: std::collections::BTreeMap<u8, (usize, usize)> = Default::default();
     for &a in reached {
-        let h = unsafe { &*((a - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader) };
+        let h = unsafe { &*crate::gc::header_from_trusted_user_ptr(a as *const u8) };
         let e = by_type.entry(h.obj_type).or_default();
         e.0 += 1;
         e.1 += h.size as usize;

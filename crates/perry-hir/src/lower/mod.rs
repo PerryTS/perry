@@ -126,8 +126,8 @@ mod unimpl_hints;
 pub(crate) use stmt::*;
 mod for_head;
 pub(crate) use for_head::{
-    for_await_head_binding_stmts, for_head_binding_stmts, guard_for_in_body, map_entry_pair,
-    map_index_fast_path_head, predefine_for_head, resolve_for_of_iterable_type,
+    for_await_head_binding_stmts, for_head_binding_stmts, guard_for_in_body,
+    map_index_fast_path_head, new_map_type, predefine_for_head, resolve_for_of_iterable_type,
     rewrite_collection_view_for_of,
 };
 mod collection_walk;

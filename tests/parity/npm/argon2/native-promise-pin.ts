@@ -1,28 +1,6 @@
-// Issue #859 regression: native-bridged Promises (allocated via
-// `js_promise_new` and shipped to a tokio worker through
-// `spawn_for_promise` / `perry_ffi_promise_new`) must stay GC-rooted
-// while the worker is running.
-//
-// Pre-fix, the Promise had no live root once the awaiter yielded:
-// `P.next = N` is a forward edge, so after the user code suspended
-// on `await argon2.hash(pw)` all reachable JS roots pointed at `N`,
-// never back at `P`. The tokio future captured `promise_ptr: usize`,
-// invisible to the GC. A GC fired during the worker's run swept `P`,
-// and the later `js_promise_resolve(*mut Promise, value)` dereferenced
-// freed memory — SIGBUS on macOS once the arena's idle-block reclaim
-// (Phase C4b-δ) had handed the page back to the OS.
-//
-// The fix pins the Promise in `spawn_for_promise[_deferred]` and in
-// `perry_ffi_promise_new` (the entry points that all stdlib + perry-ext
-// native bindings funnel through). Unpin happens in
-// `js_stdlib_process_pending` immediately before resolve/reject.
-//
-// This test exercises the shape — repeated `await argon2.hash()` with
-// heavy allocation between awaits to force GC cycles while the next
-// argon2 worker is still computing. Pre-fix, this either SIGBUSed or
-// silently corrupted the hash string (depending on which page the
-// arena reused). Post-fix, every iteration returns a well-formed
-// $argon2id$ hash.
+// perry-test: run-timeout=180
+// Sixty sequential hashes keep pending promises across allocation pressure.
+// The Node oracle also pays the full default cost of each hash.
 
 import argon2 from "argon2";
 

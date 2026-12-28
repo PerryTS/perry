@@ -3,9 +3,12 @@
 //! the by-name call. A miss (`None`) is always safe; a hit must be exactly
 //! what `Get(recv, name)` selects. Each written chain runs in a realm of its
 //! own (a thread), and each test first proves that the same call hits on the
-//! untouched chain. `PERRY_DECL_CALL_SABOTAGE=chain` answers every chain as
-//! declared and must turn every `written_*` test red.
+//! untouched chain. After the write the member the chain holds is called
+//! (`typed_array_chain::written`). The faults of `PERRY_DECL_CALL_SABOTAGE`
+//! are listed at `typed_array_chain::decl_call_sabotaged`; each must turn a
+//! `written_*` test red.
 use super::*;
+use crate::object::native_call_method::class_holder::MethodKey;
 use crate::object::typed_array_chain::try_declared_chain_call;
 use crate::typedarray::{KIND_FLOAT64, KIND_UINT32};
 
@@ -49,8 +52,9 @@ fn uint8(len: i32) -> f64 {
 }
 
 fn call(recv: f64, name: &str, args: &[f64]) -> Option<f64> {
+    let key = MethodKey::bytes(name.as_bytes());
     // SAFETY: a live value and its arguments.
-    unsafe { try_declared_chain_call(recv, name, args.as_ptr(), args.len()) }
+    unsafe { try_declared_chain_call(recv, &key, name, args.as_ptr(), args.len()) }
 }
 
 fn typed_array_proto() -> f64 {
@@ -71,26 +75,54 @@ fn in_realm(body: impl FnOnce() + Send + 'static) {
         .unwrap();
 }
 
-/// `write` runs on the born chain of both families; `fill` (and, on the kind
-/// prototype's own chain, every name) must answer before it and not after.
-fn written(write: impl Fn(f64) + Send + 'static, proto: fn(&str) -> f64) {
+/// What `recv.fill(x)` does on a written chain.
+#[derive(Clone, Copy, PartialEq)]
+enum Then {
+    /// `fill` itself: it answers the receiver.
+    Fill,
+    /// `slice`, a builtin of another name: it answers another array.
+    Slice,
+    /// The member is not callable.
+    Throws,
+}
+
+/// `write` runs on the born chain of both families; `fill` must be the builtin
+/// before it and `then` after it, whatever the argument is.
+fn written(write: impl Fn(f64) + Send + 'static, proto: fn(&str) -> f64, then: Then) {
     in_realm(move || {
         let scope = crate::gc::RuntimeHandleScope::new();
+        let mut written_shared = false;
         for (name, recv) in [("Uint8Array", uint8(4)), ("Uint32Array", uint32(4.0))] {
             let recv = scope.root_nanbox_f64(recv);
             builtin_prototype_value(name);
-            let shared = proto(name).to_bits() == typed_array_proto().to_bits();
-            if !(shared && name == "Uint32Array") {
-                assert!(
-                    call(recv.get_nanbox_f64(), "fill", &[1.0]).is_some(),
+            if !written_shared {
+                assert_eq!(
+                    call(recv.get_nanbox_f64(), "fill", &[1.0]).map(f64::to_bits),
+                    Some(recv.get_nanbox_u64()),
                     "{name}: the born, unwritten chain answers"
                 );
                 write(proto(name));
+                written_shared = proto(name).to_bits() == typed_array_proto().to_bits();
             }
-            assert!(
-                call(recv.get_nanbox_f64(), "fill", &[1.0]).is_none(),
-                "{name}: a written chain declines"
-            );
+            for arg in [|| 1.0, object, || key("a heap string argument")] {
+                let arg = arg();
+                let result = crate::exception::catch_js_throw(|| {
+                    call(recv.get_nanbox_f64(), "fill", &[arg])
+                });
+                let got = match result {
+                    Err(_) => Then::Throws,
+                    Ok(None) => panic!("{name}: a written chain is answered"),
+                    Ok(Some(v)) if v.to_bits() == recv.get_nanbox_u64() => Then::Fill,
+                    Ok(Some(v)) => {
+                        assert!(
+                            crate::typedarray::lookup_typed_array_kind(object_ptr(v) as usize)
+                                .is_some()
+                        );
+                        Then::Slice
+                    }
+                };
+                assert!(got == then, "{name}: the member found is called");
+            }
         }
     });
 }
@@ -119,42 +151,43 @@ fn accessor(proto: f64) {
 }
 
 #[test]
-fn written_method_replaced_on_the_kind_prototype_declines() {
-    written(replace, on_kind);
+fn written_method_replaced_on_the_kind_prototype_is_called() {
+    written(replace, on_kind, Then::Slice);
 }
 
 #[test]
-fn written_method_replaced_on_typed_array_prototype_declines() {
-    written(replace, on_typed_array);
+fn written_method_replaced_on_typed_array_prototype_is_called() {
+    written(replace, on_typed_array, Then::Slice);
 }
 
 #[test]
-fn written_key_deleted_on_the_kind_prototype_declines() {
-    written(delete, on_kind);
+fn written_key_deleted_on_the_kind_prototype_keeps_the_builtin() {
+    written(delete, on_kind, Then::Fill);
 }
 
 #[test]
-fn written_method_deleted_on_typed_array_prototype_declines() {
-    written(delete, on_typed_array);
+fn written_method_deleted_on_typed_array_prototype_throws() {
+    written(delete, on_typed_array, Then::Throws);
 }
 
 #[test]
-fn written_accessor_on_the_kind_prototype_declines() {
-    written(accessor, on_kind);
+fn written_accessor_on_the_kind_prototype_is_read() {
+    written(accessor, on_kind, Then::Throws);
 }
 
 #[test]
-fn written_accessor_on_typed_array_prototype_declines() {
-    written(accessor, on_typed_array);
+fn written_accessor_on_typed_array_prototype_is_read() {
+    written(accessor, on_typed_array, Then::Throws);
 }
 
 #[test]
-fn written_kind_prototype_relinked_declines() {
+fn written_kind_prototype_relinked_loses_the_method() {
     written(
         |proto| {
             crate::object::js_object_set_prototype_of(proto, object());
         },
         on_kind,
+        Then::Throws,
     );
 }
 
@@ -370,6 +403,92 @@ fn every_kind_is_called_in_non_moving_storage() {
                     );
                 }
             }
+        }
+    });
+}
+
+/// A method written over and then put back is the builtin again.
+#[test]
+fn written_and_restored_runs_the_body_again() {
+    written(
+        |proto| {
+            let builtin = get(proto, "fill");
+            replace(proto);
+            set(proto, "fill", builtin);
+        },
+        on_typed_array,
+        Then::Fill,
+    );
+}
+
+/// The by-name call on receivers the plain path does not take: a Node Buffer
+/// (an inherited name) and typed arrays with a property bag.
+#[test]
+fn written_chain_is_read_by_buffers_and_bagged_arrays() {
+    in_realm(|| {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let buffer = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(
+            crate::buffer::js_buffer_alloc(4, 0) as i64,
+        ));
+        let bagged = scope.root_nanbox_f64(uint32(4.0));
+        set(bagged.get_nanbox_f64(), "x", 1.0);
+        builtin_prototype_value("Uint32Array");
+        let at = |recv: f64| {
+            // SAFETY: a live receiver and one argument.
+            unsafe { crate::object::js_native_call_method(recv, b"at".as_ptr().cast(), 2, &0.0, 1) }
+        };
+        assert_eq!(at(buffer.get_nanbox_f64()), 0.0);
+        assert_eq!(at(bagged.get_nanbox_f64()), 0.0);
+        let proto = typed_array_proto();
+        // An own member under the name, on the chain as declared.
+        let own = scope.root_nanbox_f64(uint32(4.0));
+        set(own.get_nanbox_f64(), "at", get(proto, "slice"));
+        let result = at(own.get_nanbox_f64());
+        assert!(crate::value::JSValue::from_bits(result.to_bits()).is_pointer());
+        set(proto, "at", get(proto, "slice"));
+        for recv in [&buffer, &bagged] {
+            let result = at(recv.get_nanbox_f64());
+            assert!(crate::value::JSValue::from_bits(result.to_bits()).is_pointer());
+        }
+    });
+}
+
+/// The lookup comes before the arguments: a method that an argument replaces
+/// is still the one that was read (ECMA-262 13.3.6.1). `fill` has a call half
+/// that takes "by name"; `at` names an Array builtin too, whose call half looks
+/// up again, so its lookup answers the function.
+#[test]
+fn written_by_an_argument_runs_the_method_read_before() {
+    use crate::object::method_call::{
+        METHOD_CALL_BY_NAME_DIRECT, js_method_call_split_text, js_method_prepare,
+    };
+    in_realm(|| {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        for make in [|| uint8(4), || uint32(4.0)] {
+            let recv = scope.root_nanbox_f64(make());
+            let recv = || recv.get_nanbox_f64();
+            builtin_prototype_value("Uint8Array");
+            builtin_prototype_value("Uint32Array");
+            let proto = typed_array_proto();
+            let fill = scope.root_nanbox_f64(get(proto, "fill"));
+            let name = scope.root_nanbox_f64(key("fill"));
+            // SAFETY: a live receiver, its key and one argument.
+            unsafe {
+                let read = js_method_prepare(recv(), name.get_nanbox_u64() as i64);
+                assert_eq!(read.to_bits(), fill.get_nanbox_u64(), "the function itself");
+                replace(typed_array_proto());
+                let result = js_method_call_split_text(
+                    f64::from_bits(METHOD_CALL_BY_NAME_DIRECT),
+                    0,
+                    recv(),
+                    name.get_nanbox_u64() as i64,
+                    &1.0,
+                    1,
+                    std::ptr::null(),
+                );
+                assert_eq!(result.to_bits(), recv().to_bits(), "the body, not `slice`");
+            }
+            set(typed_array_proto(), "fill", fill.get_nanbox_f64());
         }
     });
 }

@@ -45,3 +45,5 @@ fits it. The test is `crates/perry-runtime/src/alloc_arena_tests.rs` (64-bit mim
 it reads back the size of the first arena mimalloc actually created. The test calls two internal
 mimalloc symbols, `mi_arena_from_index` (`arena.c`) and `_mi_subproc_main` (`init.c`): an
 update of the vendored sources must keep them or change the test with it.
+`c_src/mimalloc/v3/include/mimalloc/internal.h` gives both accessors C linkage
+so the same test links when MSVC compiles the allocator as C++.

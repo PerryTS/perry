@@ -113,6 +113,14 @@ pub(in crate::node_stream) fn write_chunk_to_pipe_destinations(stream: f64, chun
                 )
             }
         } else {
+            // node's `ondata`: a chunk that the destination refuses destroys it.
+            // A source of bytes emits none.
+            let checked = readable_object_mode(stream.get_nanbox_f64())
+                && !has_truthy_hidden(dest.get_nanbox_f64(), hidden_writable_object_mode_key());
+            if checked && let Err(error) = byte_chunk(chunk.get_nanbox_f64()) {
+                destroy_stream(dest.get_nanbox_f64(), error);
+                continue;
+            }
             write_writable_chunk(
                 dest.get_nanbox_f64(),
                 chunk.get_nanbox_f64(),

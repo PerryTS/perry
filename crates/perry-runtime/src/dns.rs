@@ -878,6 +878,18 @@ fn parse_lookup_options(value: f64) -> Result<LookupOptions, crate::error::CoreE
     ))
 }
 
+#[cfg(test)]
+#[test]
+fn lookup_preserves_an_ipv6_zone_without_resolving_the_interface() {
+    let literal = "fe80::1%lo0";
+    for lookup in [lookup_addresses, deterministic_lookup_addresses] {
+        let addresses = lookup(literal, 0).ok().expect("scoped literal");
+        assert_eq!(addresses.len(), 1);
+        assert_eq!(addresses[0].family, 6);
+        assert_eq!(addresses[0].address, literal);
+    }
+}
+
 fn deterministic_lookup_addresses(
     hostname: &str,
     family: i32,
@@ -889,8 +901,8 @@ fn deterministic_lookup_addresses(
             _ => default_loopback_addresses(),
         });
     }
-    if let Ok(addr) = hostname.parse::<IpAddr>() {
-        let resolved_family = if addr.is_ipv4() { 4 } else { 6 };
+    let resolved_family = crate::net_validate::classify_ip(hostname);
+    if resolved_family != 0 {
         if family == 0 || family == resolved_family {
             return Ok(vec![ResolvedAddress {
                 address: hostname.to_string(),
@@ -924,8 +936,8 @@ fn lookup_addresses(
         return deterministic_lookup_addresses(hostname, family);
     }
     // Node returns IP literals verbatim without consulting the resolver.
-    if let Ok(addr) = hostname.parse::<IpAddr>() {
-        let resolved_family = if addr.is_ipv4() { 4 } else { 6 };
+    let resolved_family = crate::net_validate::classify_ip(hostname);
+    if resolved_family != 0 {
         if family == 0 || family == resolved_family {
             return Ok(vec![ResolvedAddress {
                 address: hostname.to_string(),

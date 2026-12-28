@@ -233,15 +233,18 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     get_iterator_or_throw(val_f64, throw_value_not_iterable)
 }
 
-/// The entry of a `for-of` over a value annotated `Map` or `Set` (HIR
-/// `lower::collection_walk`): `undefined` when the loop may read the entries of
-/// that collection itself, because it is one and its iteration is the
-/// intrinsic one; otherwise the iterator the loop steps, `GetIterator(value)`
-/// (ECMA-262 7.4.3), which throws for a value that is not iterable.
+/// The entry of a `for-of` over a value annotated `Map` or `Set`, or over the
+/// `entries()` of one annotated as an array (HIR `lower::collection_walk`):
+/// `undefined` when the loop may read the entries of that collection itself,
+/// because it is one and its iteration is the intrinsic one; otherwise the
+/// iterator the loop steps, `GetIterator(value)` (ECMA-262 7.4.3), which throws
+/// for a value that is not iterable.
 ///
 /// `view` names what the loop iterates: 0 the collection, 1 / 2 / 3 the result
-/// of its `entries()` / `keys()` / `values()` (`rewrite_collection_view_for_of`).
-/// Those do not read `@@iterator`: any collection of the kind is walked.
+/// of its `entries()` / `keys()` / `values()` (`rewrite_collection_view_for_of`)
+/// and 4 that of an array's `entries()`. The builtin prototypes cannot be
+/// written, so the answer holds for the whole loop: only a member of the value
+/// itself, or its prototype, replaces the intrinsic one.
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_collection_walk_iterator(value: f64, is_set: i32, view: i32) -> f64 {
     use crate::object::map_set_subclass::{CollectionKind, walked_by_index};
@@ -250,16 +253,37 @@ pub extern "C-unwind" fn js_collection_walk_iterator(value: f64, is_set: i32, vi
     } else {
         CollectionKind::Map
     };
-    if walked_by_index(value, kind, view != 0) {
+    let walked = if view == 4 {
+        is_plain_array(value)
+    } else {
+        walked_by_index(value, kind, view != 0)
+    };
+    if walked {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
     let source = match view {
         0 => value,
-        1 => call_view(value, b"entries"),
+        1 | 4 => call_view(value, b"entries"),
         2 => call_view(value, b"keys"),
         _ => call_view(value, b"values"),
     };
     js_get_iterator(source)
+}
+
+/// An Array that inherits from `%Array.prototype%` and owns nothing but its
+/// elements.
+fn is_plain_array(value: f64) -> bool {
+    let Some(header) = crate::value::addr_class::pointer_value_header(value.to_bits()) else {
+        return false;
+    };
+    if !matches!(header.obj_type, crate::gc_array_type_pat!()) {
+        return false;
+    }
+    let raw = crate::value::js_nanbox_get_pointer(value) as *const crate::array::ArrayHeader;
+    let array = crate::array::clean_arr_ptr(raw);
+    // SAFETY: the header admitted `raw` as an array and `clean_arr_ptr`
+    // resolved its live head.
+    !array.is_null() && unsafe { crate::array::array_has_plain_shape_resolved(array) }
 }
 
 fn call_view(value: f64, name: &'static [u8]) -> f64 {

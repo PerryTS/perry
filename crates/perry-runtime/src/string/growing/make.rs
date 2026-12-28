@@ -9,8 +9,9 @@ use crate::value::{GROWING_STRING_TAG, JSValue, SHORT_STRING_MAX_LEN, with_heap_
 #[cfg(any(test, perry_gc_instruments))]
 pub(super) fn switch_is_on() -> bool {
     use std::sync::OnceLock;
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("PERRY_GROWING_STRINGS").is_some_and(|v| v == "1"))
+    static GROWING_STRINGS_ENABLED: OnceLock<bool> = OnceLock::new();
+    *GROWING_STRINGS_ENABLED
+        .get_or_init(|| std::env::var_os("PERRY_GROWING_STRINGS").is_some_and(|v| v == "1"))
         && !OFF.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -80,7 +81,11 @@ pub(crate) fn append_long(l: f64, r: f64) -> Option<f64> {
             return None;
         }
     } else {
-        let h = JSValue::from_bits(l.to_bits()).as_string_ptr().cast_mut();
+        let left = JSValue::from_bits(l.to_bits());
+        if left.is_short_string() || !left.is_string() {
+            return None;
+        }
+        let h = left.as_string_ptr().cast_mut();
         unsafe { (*h).flags &= !STRING_APPENDS };
         if OFF.load(std::sync::atomic::Ordering::Relaxed) {
             return None;

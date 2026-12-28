@@ -20,7 +20,7 @@ function* syncGenerator(): Generator<number, void, unknown> {
 }
 
 function warmAndSummarize(tag: string): string {
-  const iteratorProto = Object.getPrototypeOf([1][Symbol.iterator]()) as Tagged;
+  const iteratorProto = Object.getPrototypeOf(new Map().keys()) as Tagged;
   const generatorProto = Object.getPrototypeOf(Object.getPrototypeOf(syncGenerator())) as Tagged;
   const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype) as Tagged;
   iteratorProto.realmOwner = tag + "-iterator";
@@ -50,7 +50,7 @@ function warmAndSummarize(tag: string): string {
     typeof os.constants.signals.SIGINT === "number",
     typeof os.constants.errno.EACCES === "number",
     typeof os.constants.priority.PRIORITY_NORMAL === "number",
-    typeof os.constants.dlopen.RTLD_LAZY === "number",
+    typeof os.constants.dlopen.RTLD_LAZY === (process.platform === "win32" ? "undefined" : "number"),
   ].every(Boolean);
 
   localStorage.clear();
@@ -78,7 +78,7 @@ const expectedWorker =
   "worker-iterator|worker-generator|worker-typedarray|45|40950|true|worker-local/worker-session";
 console.log("worker:", worker, "match:", worker === expectedWorker);
 
-const mainIteratorProto = Object.getPrototypeOf([1][Symbol.iterator]()) as Tagged;
+const mainIteratorProto = Object.getPrototypeOf(new Map().keys()) as Tagged;
 const mainGeneratorProto = Object.getPrototypeOf(Object.getPrototypeOf(syncGenerator())) as Tagged;
 const mainTypedArrayProto = Object.getPrototypeOf(Uint8Array.prototype) as Tagged;
 console.log(

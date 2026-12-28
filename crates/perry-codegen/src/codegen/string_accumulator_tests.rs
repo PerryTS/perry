@@ -199,6 +199,21 @@ fn an_untyped_accumulator_given_a_string_selects_the_in_place_append() {
 }
 
 #[test]
+fn a_short_piece_is_appended_from_its_word() {
+    let ir = probe_ir(module(
+        Expr::String(String::new()),
+        vec![
+            self_append(Expr::String("tok".to_string())),
+            Stmt::Return(None, 0),
+        ],
+    ));
+    assert!(
+        ir.contains("call i64 @js_string_append_short("),
+        "making a heap string of each short piece costs more than the append:\n{ir}"
+    );
+}
+
+#[test]
 fn an_untyped_numeric_self_add_is_not_an_accumulator() {
     let ir = probe_ir(module(
         Expr::Number(0.0),

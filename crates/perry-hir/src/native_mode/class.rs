@@ -526,7 +526,15 @@ impl<'a> Body<'a> {
                     .1
                     .result
             }
-            Expr::Logical { left, right, .. } => self.type_of(left).or_else(|| self.type_of(right)),
+            Expr::Logical { .. } => {
+                let mut ty = None;
+                crate::walker::walk_expr_children(expr, &mut |child| {
+                    if ty.is_none() {
+                        ty = self.type_of(child);
+                    }
+                });
+                ty
+            }
             Expr::Conditional {
                 then_expr,
                 else_expr,

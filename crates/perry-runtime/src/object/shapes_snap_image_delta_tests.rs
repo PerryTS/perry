@@ -51,7 +51,7 @@ fn snap_image_mint_check_names_a_lazy_row_with_a_foreign_word() {
         Some((1, crate::snap_image::format::MINT_BAD_LAZY_ROW))
     );
     // No descriptor at all names no word.
-    assert!(!super::super::layout_desc::snap_image_static_row_names_word(0x7fff_ffff));
+    assert!(!crate::object::layout_desc::snap_image_static_row_names_word(0x7fff_ffff));
 }
 
 fn st(recs: &[(u32, u8)]) -> SnapShapeState {

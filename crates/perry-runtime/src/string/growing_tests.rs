@@ -143,6 +143,9 @@ fn texts_that_must_not_grow_take_the_ordinary_path() {
     assert!(append(heap("ab"), heap("c")).is_none(), "an inline result");
     assert!(append(heap("some text"), heap("")).is_none());
     assert!(append(1.0, heap("text")).is_none());
+    let short = JSValue::try_short_string(b"ab").unwrap();
+    assert!(append_long(f64::from_bits(short.bits()), heap("longer")).is_none());
+    assert!(append_long(1.0, heap("text")).is_none());
     let high = js_string_from_wtf8_bytes([0x61, 0xED, 0xA0, 0xBD].as_ptr(), 4);
     let high = f64::from_bits(STRING_TAG | high as u64);
     assert!(
@@ -283,6 +286,35 @@ fn short_paths_repeat_themselves_for_a_growing_string() {
         crate::set::js_set_has(set, grown(&["some \"", " texts"])),
         0
     );
+}
+
+#[test]
+fn enumeration_reads_a_growing_index_without_closing_its_buffer() {
+    use crate::object::key_attrs::{ENUM_ANY, ENUM_INDEX_KEY, key_enum_bits};
+    let index = suffix(heap("prefix123456"), 6).unwrap();
+    let buffer = buffer_of(index);
+    assert_eq!(js_is_truthy(index), 1);
+    let bits = unsafe { key_enum_bits(index.to_bits(), 0) };
+    assert_eq!(bits, ENUM_ANY | ENUM_INDEX_KEY);
+    assert_eq!(buffer_of(index), buffer);
+}
+
+#[test]
+fn a_large_native_range_keeps_its_tracked_header() {
+    let len = crate::gc::large_object_threshold_for_type(crate::gc::GC_TYPE_STRING) + 1;
+    let payload = "x".repeat(len);
+    let range = suffix(heap(&format!("skip{payload}")), 4).unwrap();
+    let address = crate::value::js_ffi_arg_ptr(range);
+    assert_eq!(address, buffer_of(range) as i64);
+    let header = unsafe {
+        crate::value::addr_class::try_read_tracked_gc_header_of_type(
+            address as usize,
+            crate::gc::GC_TYPE_STRING,
+        )
+    };
+    assert!(header.is_some());
+    assert_eq!(text(range), payload);
+    assert_eq!(crate::value::js_ffi_arg_ptr(range), address);
 }
 
 /// What a native function or an external package asks for.
