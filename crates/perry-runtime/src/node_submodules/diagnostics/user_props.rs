@@ -105,8 +105,12 @@ pub fn error_user_props(error_ptr: usize) -> Vec<(String, f64)> {
             let name = error_user_prop_string(f64::from_bits(
                 crate::js_nanbox_string(name_ptr as i64).to_bits(),
             ));
-            let value =
-                f64::from_bits(crate::object::js_object_get_field_by_name(bag, name_ptr).bits());
+            // An accessor is named, not read: its getter does not run here.
+            let value = if crate::object::get_accessor_descriptor(error_ptr, &name).is_some() {
+                f64::from_bits(crate::value::TAG_UNDEFINED)
+            } else {
+                f64::from_bits(crate::object::js_object_get_field_by_name(bag, name_ptr).bits())
+            };
             out.push((name, value));
         }
         out

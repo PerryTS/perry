@@ -126,7 +126,13 @@ unsafe fn format_error_body(error_ptr: *const crate::error::ErrorHeader, depth: 
     let mut entries: Vec<(String, String)> = props
         .into_iter()
         .map(|(key, value)| {
-            let value = format_jsvalue_for_json(value.get_nanbox_f64(), depth + 1);
+            let addr = error_h.with_const_ptr::<crate::error::ErrorHeader, _>(|e| e as usize);
+            let value = if let Some(acc) = crate::object::get_accessor_descriptor(addr, &key) {
+                let receiver = crate::value::js_nanbox_pointer(addr as i64);
+                format_accessor_property(acc, receiver, depth)
+            } else {
+                format_jsvalue_for_json(value.get_nanbox_f64(), depth + 1)
+            };
             (key, value)
         })
         .collect();

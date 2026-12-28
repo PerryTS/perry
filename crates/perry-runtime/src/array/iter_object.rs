@@ -846,8 +846,9 @@ unsafe fn dispatch_array_iterator_method_inner(
                 elem
             } else if kind == KIND_ARGUMENTS_VALUES {
                 crate::object::arguments_object_index_value(backing_ptr as *const ObjectHeader, idx)
-            } else if kind == KIND_PROXY_KEYS {
-                // Keys never read the element.
+            } else if matches!(kind, KIND_KEYS | KIND_PROXY_KEYS) {
+                // Keys never read the element (23.1.5.1: a getter there does
+                // not run).
                 f64::from_bits(TAG_UNDEFINED)
             } else if reads_generic_backing(kind) {
                 super::generic::al_get(backing_f64, idx as i64)
