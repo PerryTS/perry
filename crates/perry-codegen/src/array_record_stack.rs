@@ -205,9 +205,18 @@ pub(crate) fn bind_field(
         }
     } else if id == r.source {
         if let Some(init) = init {
+            let declared_map = crate::type_analysis::is_map_expr(ctx, init)
+                || crate::type_analysis::is_declared_map_expr(ctx, init);
+            let records = ctx.array_stack_records.values_mut();
+            for slots in records
+                .filter(|other| other.source == id)
+                .filter_map(|record| record.collection.as_mut())
+            {
+                slots.declared_map = declared_map;
+            }
             let view = crate::view_record::View::called_by(init);
-            if let (Some(slots), Some(view)) = (&r.collection, view) {
-                crate::view_record::lower_source(ctx, &r, slots, view, init)?;
+            if let (Some(slots), Some((_, receiver))) = (&r.collection, view) {
+                crate::view_record::lower_source(ctx, &r, slots, receiver, init)?;
             } else {
                 let value = lower_expr(ctx, init)?;
                 ctx.block().store_volatile(DOUBLE, &value, &r.fields[0]);

@@ -11,7 +11,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::array_record_stack::Record;
-use crate::collection_record::{KIND_ITERATOR, KIND_MAP, KIND_VIEWED_ARRAY, Slots, test_plain};
+use crate::collection_record::{KIND_ITERATOR, KIND_VIEWED_ARRAY, Slots, test_plain};
 use crate::expr::array_proto_guard::emit_plain_array_method_branch;
 use crate::expr::{FnCtx, lower_expr};
 use crate::types::{DOUBLE, I16, I32, I64};
@@ -64,19 +64,17 @@ impl View {
     }
 }
 
-/// Lower `call`, a call of `view` on `receiver`, into the record.
+/// Lower `call`, a call of a [`View`] on `receiver`, into the record.
 pub(crate) fn lower_source(
     ctx: &mut FnCtx<'_>,
     r: &Record,
     slots: &Slots,
-    (view, receiver): (View, &Expr),
+    receiver: &Expr,
     call: &Expr,
 ) -> Result<()> {
-    let needs_pairs = view == View::Entries && slots.head.is_none();
     // A loop that holds an Array closes no iterator, so the program may write
     // none of the members that closing or stepping one reads.
-    let takes_arrays = !needs_pairs
-        && crate::expr::array_iteration_facts(&ctx.wpfacts) == 0
+    let takes_arrays = crate::expr::array_iteration_facts(&ctx.wpfacts) == 0
         && ctx.wpfacts.array_iterator_close_unwritten.get();
     let value = lower_expr(ctx, receiver)?;
     let array_idx = takes_arrays.then(|| ctx.new_block("view.source.array"));
@@ -94,14 +92,6 @@ pub(crate) fn lower_source(
     };
 
     let plain = test_plain(ctx, &value, &other_label, &call_label);
-    if needs_pairs {
-        // The dispatcher makes the pairs of a Map only.
-        let map_idx = ctx.new_block("view.source.map");
-        let map_label = ctx.block_label(map_idx);
-        let is_map = ctx.block().icmp_eq(I32, &plain.kind, KIND_MAP);
-        ctx.block().cond_br(&is_map, &map_label, &call_label);
-        ctx.current_block = map_idx;
-    }
     hold(ctx, &plain.kind, &value);
 
     if let Some(array_idx) = array_idx {

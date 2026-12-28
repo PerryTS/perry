@@ -62,10 +62,13 @@ pub(crate) struct Slots {
     /// The local that the array pattern at the head of the loop destructures,
     /// when a step may leave it the entry's key and value instead of the pair.
     pub(crate) head: Option<u32>,
+    /// The source is declared as a `Map`. Only a hint, for where the pair of an
+    /// entry is made.
+    pub(crate) declared_map: bool,
 }
 
 const KIND_ARRAY: &str = "0";
-pub(crate) const KIND_MAP: &str = "1";
+const KIND_MAP: &str = "1";
 const KIND_SET: &str = "2";
 pub(crate) const KIND_ITERATOR: &str = "3";
 /// An Array whose view the loop steps by index, in protocol mode.
@@ -97,6 +100,7 @@ impl Slots {
             epoch: slot(),
             view,
             head,
+            declared_map: false,
         })
     }
 
@@ -473,36 +477,82 @@ pub(crate) struct StepEdge {
 /// What a loop takes from an entry.
 #[derive(Clone, Copy)]
 enum Takes {
+    /// The key and the value, in two words of the record.
     Both,
+    /// The array `[key, value]`.
+    Pair,
     Key,
     Value,
 }
 
-/// Leave a step with an entry.
+/// Where a step goes.
+struct Exits<'a> {
+    /// The loop is done.
+    end: &'a str,
+    /// The loop has its value.
+    merge: &'a str,
+    /// Makes the pair of the entry in the record's words ([`lower_pair`]).
+    pair: &'a str,
+}
+
+/// Leave a step with an entry. `None`: the step goes on to make the pair.
 fn yield_entry(
     ctx: &mut FnCtx<'_>,
     r: &Record,
     takes: Takes,
     (key, value): (&str, &str),
-    merge: &str,
-) -> StepEdge {
+    exits: &Exits<'_>,
+) -> Option<StepEdge> {
     let blk = ctx.block();
+    if matches!(takes, Takes::Both | Takes::Pair) {
+        blk.store_volatile(DOUBLE, key, &r.fields[5]);
+        blk.store_volatile(DOUBLE, value, &r.fields[2]);
+    }
     let value = match takes {
-        Takes::Both => {
-            blk.store_volatile(DOUBLE, key, &r.fields[5]);
-            blk.store_volatile(DOUBLE, value, &r.fields[2]);
-            undefined()
+        Takes::Pair => {
+            blk.br(exits.pair);
+            return None;
         }
+        Takes::Both => undefined(),
         Takes::Key => key.to_string(),
         Takes::Value => value.to_string(),
     };
     let pred = blk.label.clone();
-    blk.br(merge);
-    StepEdge {
+    blk.br(exits.merge);
+    Some(StepEdge {
         value,
         ready: "true",
         pred,
+    })
+}
+
+/// Make the pair of the entry in the record's words. The words are roots while
+/// the allocation may collect, and hold nothing afterwards.
+fn lower_pair(ctx: &mut FnCtx<'_>, r: &Record, merge: &str) -> Result<StepEdge> {
+    let words = [&r.fields[5], &r.fields[2]];
+    let array = crate::expr::emit_array_from_lowered_values(
+        ctx,
+        words.len(),
+        &[false; 2],
+        &[true; 2],
+        false,
+        |ctx| {
+            let read = |word: &&String| ctx.block().load_volatile(DOUBLE, word);
+            Ok(words.iter().map(read).collect())
+        },
+    )?;
+    let blk = ctx.block();
+    for word in words {
+        blk.store_volatile(DOUBLE, &undefined(), word);
     }
+    let value = crate::expr::nanbox_pointer_inline(blk, &array);
+    let pred = blk.label.clone();
+    blk.br(merge);
+    Ok(StepEdge {
+        value,
+        ready: "true",
+        pred,
+    })
 }
 
 /// Inline step for a record in protocol mode. Branches to `cold` for generic
@@ -524,18 +574,25 @@ pub(crate) fn lower_step(
         of.is_map.clone(),
         of.is_viewed_array.clone(),
     );
-    let unpaired = slots.head.is_some();
-    // What the loop takes from the entry of a Map and of a Set. `None`: the
-    // dispatcher makes the pair.
-    let (of_map, of_set) = match slots.view {
-        None => (unpaired.then_some(Takes::Both), Some(Takes::Value)),
-        Some(View::Entries) => (
-            unpaired.then_some(Takes::Both),
-            unpaired.then_some(Takes::Both),
-        ),
-        Some(View::Keys) => (Some(Takes::Key), Some(Takes::Key)),
-        Some(View::Values) => (Some(Takes::Value), Some(Takes::Value)),
+    let entry = match slots.head {
+        Some(_) => Takes::Both,
+        None => Takes::Pair,
     };
+    // What the loop takes from the entry of a Map and of a Set. `None`: the
+    // dispatcher makes the pair, which keeps the code of a loop small whose
+    // source is not known to be a Map.
+    let (of_map, of_set) = match slots.view {
+        None => {
+            let is_inline = slots.head.is_some() || slots.declared_map;
+            (is_inline.then_some(entry), Takes::Value)
+        }
+        Some(View::Entries) => (Some(entry), entry),
+        Some(View::Keys) => (Some(Takes::Key), Takes::Key),
+        Some(View::Values) => (Some(Takes::Value), Takes::Value),
+    };
+    let makes_pairs = [of_map, Some(of_set)]
+        .iter()
+        .any(|takes| matches!(takes, Some(Takes::Pair)));
     let step_idx = ctx.new_block("collection.step");
     let slow_idx = ctx.new_cold_block("collection.slow");
     let resumed_idx = ctx.new_cold_block("collection.resumed");
@@ -547,29 +604,30 @@ pub(crate) fn lower_step(
         ctx.block_label(end_idx),
     );
     let map = of_map.map(|takes| (ctx.new_block("collection.map"), takes));
-    let set = of_set.map(|takes| (ctx.new_block("collection.set"), takes));
+    let set_idx = ctx.new_block("collection.set");
     let map_label = map.map_or_else(|| slow_label.clone(), |(idx, _)| ctx.block_label(idx));
-    let set_label = set.map_or_else(|| slow_label.clone(), |(idx, _)| ctx.block_label(idx));
+    let set_label = ctx.block_label(set_idx);
+    let pair_idx = makes_pairs.then(|| ctx.new_block("collection.make_pair"));
+    let pair_label = pair_idx.map_or_else(String::new, |idx| ctx.block_label(idx));
+    let exits = Exits {
+        end: &end_label,
+        merge,
+        pair: &pair_label,
+    };
     ctx.block().cond_br(&walks, &step_label, cold);
 
     ctx.current_block = step_idx;
     let handle = payload(ctx, r);
     let mut steps = Vec::new();
     // A loop takes the same from an Array as from a Set.
-    if let (Some(is_viewed_array), Some(takes)) = (is_viewed_array, of_set) {
+    if let Some(is_viewed_array) = is_viewed_array {
         let array_idx = ctx.new_block("collection.array");
         let entry_idx = ctx.new_block("collection.entry");
         let (array_label, entry_label) = (ctx.block_label(array_idx), ctx.block_label(entry_idx));
         ctx.block()
             .cond_br(&is_viewed_array, &array_label, &entry_label);
         ctx.current_block = array_idx;
-        steps.extend(array_step(
-            ctx,
-            r,
-            takes,
-            (&handle, index),
-            (&end_label, merge),
-        ));
+        steps.extend(array_step(ctx, r, of_set, (&handle, index), &exits));
         ctx.current_block = entry_idx;
     }
     let blk = ctx.block();
@@ -584,16 +642,14 @@ pub(crate) fn lower_step(
         slow: &slow_label,
     };
 
-    if let Some((set_idx, takes)) = set {
-        ctx.current_block = set_idx;
-        let (element, _) = live_entry(ctx, &SET, &at);
-        steps.push(yield_entry(ctx, r, takes, (&element, &element), merge));
-    }
+    ctx.current_block = set_idx;
+    let (element, _) = live_entry(ctx, &SET, &at);
+    steps.extend(yield_entry(ctx, r, of_set, (&element, &element), &exits));
     if let Some((map_idx, takes)) = map {
         ctx.current_block = map_idx;
         let (key, address) = live_entry(ctx, &MAP, &at);
         let value = load_at(ctx, &address, "8");
-        steps.push(yield_entry(ctx, r, takes, (&key, &value), merge));
+        steps.extend(yield_entry(ctx, r, takes, (&key, &value), &exits));
     }
 
     ctx.current_block = slow_idx;
@@ -622,23 +678,31 @@ pub(crate) fn lower_step(
     let blk = ctx.block();
     let first = blk.load_volatile(DOUBLE, &r.fields[5]);
     let absent = undefined();
-    if let (Some(_), Some(takes)) = (slots.view, of_map) {
+    if let Some(takes) = of_map {
         // Operation 7 leaves the element of a Set in the key's word alone.
         let value = blk.load_volatile(DOUBLE, &r.fields[2]);
         let value = blk.select(I1, &is_map, DOUBLE, &value, &first);
         for word in [2, 5] {
             blk.store_volatile(DOUBLE, &absent, &r.fields[word]);
         }
-        steps.push(yield_entry(ctx, r, takes, (&first, &value), merge));
-    } else {
-        let mut value = first;
-        let mut kept = absent.clone();
-        if unpaired {
-            kept = blk.select(I1, &is_map, DOUBLE, &value, &absent);
-            value = blk.select(I1, &is_map, DOUBLE, &absent, &value);
+        if slots.view.is_none() {
+            let map_idx = ctx.new_cold_block("collection.resumed.map");
+            let set_idx = ctx.new_cold_block("collection.resumed.set");
+            let (map_label, set_label) = (ctx.block_label(map_idx), ctx.block_label(set_idx));
+            ctx.block().cond_br(&is_map, &map_label, &set_label);
+            ctx.current_block = set_idx;
+            steps.extend(yield_entry(ctx, r, of_set, (&first, &first), &exits));
+            ctx.current_block = map_idx;
         }
-        blk.store_volatile(DOUBLE, &kept, &r.fields[5]);
-        steps.push(yield_entry(ctx, r, Takes::Value, (&value, &value), merge));
+        steps.extend(yield_entry(ctx, r, takes, (&first, &value), &exits));
+    } else {
+        blk.store_volatile(DOUBLE, &absent, &r.fields[5]);
+        steps.extend(yield_entry(ctx, r, of_set, (&first, &first), &exits));
+    }
+
+    if let Some(pair_idx) = pair_idx {
+        ctx.current_block = pair_idx;
+        steps.push(lower_pair(ctx, r, merge)?);
     }
 
     ctx.current_block = end_idx;
@@ -657,13 +721,13 @@ fn array_step(
     r: &Record,
     takes: Takes,
     (handle, index): (&str, &str),
-    (end, merge): (&str, &str),
-) -> [StepEdge; 2] {
+    exits: &Exits<'_>,
+) -> impl Iterator<Item = StepEdge> {
     let slow_idx = ctx.new_cold_block("collection.array.slow");
     let resumed_idx = ctx.new_cold_block("collection.array.resumed");
     let (slow_label, resumed_label) = (ctx.block_label(slow_idx), ctx.block_label(resumed_idx));
-    let element = crate::expr::lower_live_element(ctx, handle, index, end, &slow_label);
-    let inline = yield_entry(ctx, r, takes, (index, &element), merge);
+    let element = crate::expr::lower_live_element(ctx, handle, index, exits.end, &slow_label);
+    let inline = yield_entry(ctx, r, takes, (index, &element), exits);
 
     ctx.current_block = slow_idx;
     ctx.block().store_volatile(DOUBLE, index, &r.fields[2]);
@@ -671,14 +735,14 @@ fn array_step(
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(&done);
     let ready = blk.icmp_eq(I64, &bits, TAG_FALSE_I64);
-    blk.cond_br(&ready, &resumed_label, end);
+    blk.cond_br(&ready, &resumed_label, exits.end);
 
     ctx.current_block = resumed_idx;
     let blk = ctx.block();
     let element = blk.load_volatile(DOUBLE, &r.fields[5]);
     blk.store_volatile(DOUBLE, &undefined(), &r.fields[5]);
-    let resumed = yield_entry(ctx, r, takes, (index, &element), merge);
-    [inline, resumed]
+    let resumed = yield_entry(ctx, r, takes, (index, &element), exits);
+    [inline, resumed].into_iter().flatten()
 }
 
 fn load_at(ctx: &mut FnCtx<'_>, base: &str, offset: &str) -> String {

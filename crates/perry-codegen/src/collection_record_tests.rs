@@ -281,14 +281,25 @@ fn a_view_of_a_plain_receiver_makes_no_call() {
     }
 }
 
-/// The dispatcher makes the pair of a `Map`. Any other receiver is called.
+/// The pair of an entry is made in the loop, from the record's rooted words,
+/// for every receiver of `entries()` and for a source declared as a `Map`.
 #[test]
-fn an_entries_loop_that_needs_the_pair_goes_around_the_call_for_a_map() {
-    let f = view_loop("e", "entries");
-    assert!(has_block(&f, "view.source.map"), "{f}");
-    assert!(!has_block(&f, "view.source.array"), "{f}");
-    assert!(dispatches(&f, 6), "{f}");
-    assert!(!dispatches(&f, 7) && !dispatches(&f, 9), "{f}");
+fn a_loop_that_needs_the_pair_makes_it_inline() {
+    let declared = ir(
+        "export function f(m: Map<any, any>): any { let t = 0; for (const e of m) t += 1; return t; }\n",
+    );
+    for (f, takes_arrays) in [(view_loop("e", "entries"), true), (declared, false)] {
+        let makers = blocks(&f, "collection.make_pair");
+        assert_eq!(makers.len(), 1, "{f}");
+        assert!(!makers[0].iter().any(|i| may_collect(i)), "{makers:#?}");
+        for block in blocks(&f, "collection.map.live") {
+            let stores = block.iter().filter(|i| i.starts_with("store volatile"));
+            assert_eq!(stores.count(), 2, "key and value: {block:#?}");
+        }
+        assert!(dispatches(&f, 7) && !dispatches(&f, 8), "{f}");
+        assert_eq!(dispatches(&f, 9), takes_arrays, "{f}");
+        assert_eq!(has_block(&f, "view.source.array"), takes_arrays, "{f}");
+    }
 }
 
 /// A program's own `values()` may return an array, which keeps its indexed head.

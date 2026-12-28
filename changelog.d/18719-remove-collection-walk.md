@@ -1,2 +1,2 @@
 - refactor: `for...of` over a value declared as a `Map` or a `Set` takes the same path as over one with no declared type: both step the collection directly, and code for such a loop is no longer generated in two forms
-- perf: `for...of` over the `entries()`, `keys()` or `values()` of a `Map`, a `Set` or an array makes no iterator object when the receiver has no member and no prototype of its own
+- perf: `for...of` over the `entries()`, `keys()` or `values()` of a `Map`, a `Set` or an array makes no iterator object when the receiver has no member and no prototype of its own; a loop that takes the `[key, value]` pair makes that array in place
