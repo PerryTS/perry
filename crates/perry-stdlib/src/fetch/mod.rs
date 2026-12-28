@@ -231,13 +231,12 @@ fn forbidden_header_failure(
             name @ ("transfer-encoding" | "upgrade" | "keep-alive") => {
                 FetchFailure::invalid_header(name)
             }
-            // `parseInt`: the digits it starts with.
             name @ "content-length" => {
-                let end = value.find(|c: char| !c.is_ascii_digit());
-                let Ok(length) = value[..end.unwrap_or(value.len())].parse::<usize>() else {
+                if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
                     return Some(FetchFailure::invalid_header(name));
-                };
-                if body_length.is_none_or(|body| body == 0 || body == length) {
+                }
+                // A length that overflows is no body's either.
+                if body_length.is_none_or(|body| value.parse() == Ok(body)) {
                     return None;
                 }
                 FetchFailure::body_length_mismatch()
