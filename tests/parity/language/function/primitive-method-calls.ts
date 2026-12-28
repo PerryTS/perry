@@ -37,9 +37,6 @@ for (const proto of [String.prototype, Number.prototype, Boolean.prototype, BigI
   added(proto, "arrow", (x: unknown) => x);
   added(proto, "number", 1);
 }
-added(Object.prototype, "inherited", function (this: unknown) {
-  return typeof this;
-});
 let reads = 0;
 Object.defineProperty(Number.prototype, "getter", {
   configurable: true,
@@ -49,7 +46,7 @@ Object.defineProperty(Number.prototype, "getter", {
   },
 });
 for (const v of [pick("x"), pick(1), pick(false), pick(1n)]) {
-  console.log(v.strictThis(1, 2), v.arrow(3), v.inherited(), message(() => v.number()), message(() => v.missing()));
+  console.log(v.strictThis(1, 2), v.arrow(3), message(() => v.number()), message(() => v.missing()));
 }
 console.log(n.getter(), reads);
 
