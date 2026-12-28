@@ -438,7 +438,7 @@ impl Model {
             sabotage == crate::model::CopyEdgeSabotage::Woken || !self.awaits_wake(src),
             "a pop of node {src}, whose body's edges are not registered yet"
         );
-        let late = !self.nodes[src as usize].delta.is_empty();
+        let late = self.pending.len(&self.nodes[src as usize].delta) != 0;
         let foreign = self
             .act
             .as_ref()

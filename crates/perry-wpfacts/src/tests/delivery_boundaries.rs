@@ -101,7 +101,7 @@ fn late_successor_receives_each_earlier_value_once() {
         2
     );
     m.edge(src, late);
-    assert_eq!(m.nodes[late as usize].delta.len(), 2);
+    assert_eq!(m.pending.len(&m.nodes[late as usize].delta), 2);
     m.solve();
     assert!(!m.aborted);
     assert_eq!(m.nodes[late as usize].pts.to_sorted(), [a, b]);
@@ -124,9 +124,37 @@ fn drained_event_storage_is_pending_only() {
         m.nodes.iter().filter(|n| n.pts.contains_tok(t)).count(),
         2000
     );
-    assert!(m.nodes.iter().all(|n| n.delta.is_empty()));
+    assert!(m.nodes.iter().all(|n| m.pending.len(&n.delta) == 0));
     let bytes = m.pending.retained_bytes();
     assert!(bytes < 4096, "drained event storage retains {bytes} bytes");
+}
+
+#[test]
+fn pending_batches_keep_order_and_counts_after_filtering() {
+    use crate::delta::{Batch, Delta, EventQueue, Pending};
+    let mut queue = EventQueue::default();
+    let mut pending = Pending::default();
+    let mut out = Delta::default();
+    queue.push_to(&mut pending, 1, 1);
+    queue.append_to(&mut pending, &Batch::new(vec![2, 3]), 1);
+    queue.append_to(&mut pending, &Batch::new(vec![4, 5]), 3);
+    queue.push_to(&mut pending, 6, 3);
+    assert_eq!(queue.len(&pending), 6);
+    assert_eq!(queue.retain(&mut pending, |t| t % 2 == 0), 3);
+    queue.remap(&pending, &[true, false, true]);
+    queue.push_to(&mut pending, 7, 3);
+    queue.take(&mut pending, &mut out);
+    assert_eq!(out.iter().copied().collect::<Vec<_>>(), [2, 4, 6, 7]);
+    assert_eq!(out.len(), 4);
+    assert_eq!([0, 1, 2].map(|i| out.delivery_len(i)), [4, 3, 1]);
+    out.clear();
+
+    queue.push_to(&mut pending, 8, 1);
+    assert_eq!(queue.retain(&mut pending, |_| false), 1);
+    assert_eq!(queue.len(&pending), 0);
+    queue.take(&mut pending, &mut out);
+    assert!(out.is_empty());
+    assert_eq!(queue.retained_bytes(), 0);
 }
 
 #[test]
@@ -161,7 +189,7 @@ fn interleaved_pages_preserve_live_chains_and_release_empty_pages() {
         delta.clear();
     }
     assert_eq!(queue.retained_bytes(), 0);
-    assert_eq!(std::mem::size_of::<Pending>(), 12);
+    assert_eq!(std::mem::size_of::<Pending>(), 4);
 }
 #[test]
 fn duplicate_registration_preserves_pending_batch_work() {

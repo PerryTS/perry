@@ -170,7 +170,7 @@ impl Model {
         let cons: usize = self.nodes.iter().map(|n| n.cons.len()).sum();
         let succ: usize = self.nodes.iter().map(|n| n.succ.len()).sum();
         let pts: usize = self.nodes.iter().map(|n| n.pts.len()).sum();
-        let delta: usize = self.nodes.iter().map(|n| n.delta.len()).sum();
+        let delta: usize = self.nodes.iter().map(|n| self.pending.len(&n.delta)).sum();
         let rss_mb = std::fs::read_to_string("/proc/self/statm")
             .ok()
             .and_then(|t| t.split_whitespace().nth(1)?.parse::<u64>().ok())
