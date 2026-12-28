@@ -35,10 +35,9 @@ pub(super) unsafe fn enter_collection(
     std::ptr::write_volatile(std::ptr::addr_of_mut!((*record).state), 0.0);
 }
 
-/// One step of a collection record. Returns done. `view`: 0 = default,
-/// 1 = entries, 2 = keys, 3 = values. With `unpaired`, a pair entry leaves its
-/// key in `value` and its value in `index`.
-unsafe fn step_collection(record: *mut ArrayStackRecord, unpaired: bool, view: u32) -> bool {
+/// One step of a collection record. Returns done. With `unpaired`, the entry of
+/// a Map leaves its key in `value` and its value in `index`.
+unsafe fn step_collection(record: *mut ArrayStackRecord, unpaired: bool) -> bool {
     let payload = std::ptr::read_volatile(std::ptr::addr_of!((*record).payload));
     let cursor = std::ptr::read_volatile(std::ptr::addr_of!((*record).next)) as u32;
     let epoch = std::ptr::read_volatile(std::ptr::addr_of!((*record).state)) as u32;
@@ -63,12 +62,7 @@ unsafe fn step_collection(record: *mut ArrayStackRecord, unpaired: bool, view: u
         std::ptr::addr_of_mut!((*record).state),
         f64::from(entry.epoch),
     );
-    let is_pair = match view {
-        1 => true,
-        2 | 3 => false,
-        _ => is_map,
-    };
-    let value = if is_pair {
+    let value = if is_map {
         if unpaired {
             // GC_STORE_AUDIT(STACK): the caller publishes this whole home range.
             std::ptr::write_volatile(std::ptr::addr_of_mut!((*record).index), entry.value);
@@ -77,8 +71,6 @@ unsafe fn step_collection(record: *mut ArrayStackRecord, unpaired: bool, view: u
             // The pair may collect. The record's own word keeps the collection.
             make_pair_array(entry.key, entry.value)
         }
-    } else if view == 2 {
-        entry.key
     } else {
         entry.value
     };
@@ -117,8 +109,6 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
             std::ptr::write_volatile(std::ptr::addr_of_mut!((*record).$field), $value)
         };
     }
-    let view = (op >> 4) & 3;
-    let op = op & 0xF;
     // Operation 7 is 6 for a loop whose head takes a pair apart,
     // and 8 makes the pair of the entry that 7 (or inline step) left.
     if op == 8 {
@@ -129,7 +119,7 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
     let collection =
         read!(protocol) != 0.0 && JSValue::from_bits(read!(next).to_bits()).is_number();
     if collection && matches!(op, 1 | 6) {
-        return f64::from_bits(if step_collection(record, unpaired, view) {
+        return f64::from_bits(if step_collection(record, unpaired) {
             crate::value::TAG_TRUE
         } else {
             crate::value::TAG_FALSE
@@ -190,16 +180,7 @@ pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
             let value = super::js_array_get_f64(raw, index as u32);
             let current = super::iterator_step::record_current_head(payload.get_nanbox_f64(), true);
             write!(payload, current);
-            if view == 1 {
-                if unpaired {
-                    write!(index, value);
-                    write!(value, index);
-                } else {
-                    write!(value, make_pair_array(index, value));
-                }
-            } else {
-                write!(value, value);
-            }
+            write!(value, value);
             return f64::from_bits(crate::value::TAG_FALSE);
         }
         5 => {

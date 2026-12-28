@@ -49,6 +49,7 @@ pub(crate) mod closure_births;
 pub mod codegen;
 pub(crate) mod collection_record;
 pub(crate) mod collectors;
+pub(crate) mod view_record;
 pub use collectors::life_census::enabled as life_census_enabled;
 pub(crate) mod concat_site_cache;
 pub mod debug_info;

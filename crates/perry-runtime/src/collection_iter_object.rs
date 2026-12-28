@@ -25,14 +25,14 @@ use crate::value::{JSValue, TAG_UNDEFINED, js_nanbox_get_pointer, js_nanbox_poin
 /// Class id reserved for Map iterators. Sits just past the array iterator
 /// id (0xFFFF0006) in the 0xFFFF prefix reserved for runtime-defined
 /// classes.
-pub const MAP_ITERATOR_CLASS_ID: u32 = 0xFFFF_0007;
+pub use perry_abi::MAP_ITERATOR_CLASS_ID;
 /// Class id reserved for Set iterators.
-pub const SET_ITERATOR_CLASS_ID: u32 = 0xFFFF_0008;
+pub use perry_abi::SET_ITERATOR_CLASS_ID;
 
 /// Iterator kind tags — matches the i32 stored in field 2.
-const KIND_KEYS: i32 = 1;
-const KIND_VALUES: i32 = 0;
-const KIND_ENTRIES: i32 = 2;
+const KIND_KEYS: i32 = perry_abi::ITERATOR_KIND_KEYS;
+const KIND_VALUES: i32 = perry_abi::ITERATOR_KIND_VALUES;
+const KIND_ENTRIES: i32 = perry_abi::ITERATOR_KIND_ENTRIES;
 
 /// Methods implemented intrinsically by the Map/Set iterator class-id
 /// dispatcher. `return` and `throw` deliberately are not here: ordinary

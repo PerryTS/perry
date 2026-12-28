@@ -177,6 +177,73 @@ fn array_stack_entry_acquires_once_and_publishes_next() {
         assert_eq!(item, 17.0);
     }
 }
+/// The verdict names the kind of an iterator that a loop may step in place, and
+/// of no other.
+#[test]
+fn entry_tells_the_kind_of_a_builtin_iterator() {
+    unsafe {
+        let _stable = crate::gc::GcSuppressScope::new();
+        let enter = |payload: f64, flags: u32| {
+            let mut record = super::super::iterator_stack_record::ArrayStackRecord {
+                payload,
+                next: f64::from_bits(TAG_UNDEFINED),
+                index: 0.0,
+                state: 0.0,
+                protocol: 1.0,
+                value: f64::from_bits(TAG_UNDEFINED),
+            };
+            super::super::iterator_step::js_array_record_stack_enter(&mut record, 0, flags)
+        };
+        let asked = perry_abi::RECORD_ENTER_ITERATOR_KIND;
+        let verdict = |kind: i32| 1 | ((kind + 1) << perry_abi::RECORD_ITERATOR_KIND_SHIFT);
+        let boxed = crate::value::js_nanbox_pointer;
+        let array = super::super::js_array_push_f64(super::super::js_array_alloc(1), 17.0);
+        let array = boxed(array as i64);
+        let map = crate::map::js_map_alloc(1);
+        let set = crate::set::js_set_alloc(1);
+        let iterators = [
+            (
+                super::super::array_values_iter(array),
+                perry_abi::ITERATOR_KIND_VALUES,
+            ),
+            (
+                super::super::array_keys_iter(array),
+                perry_abi::ITERATOR_KIND_KEYS,
+            ),
+            (
+                super::super::array_entries_iter(array),
+                perry_abi::ITERATOR_KIND_ENTRIES,
+            ),
+            (
+                boxed(crate::collection_iter_object::js_map_values_iter_obj(map)),
+                perry_abi::ITERATOR_KIND_VALUES,
+            ),
+            (
+                boxed(crate::collection_iter_object::js_map_keys_iter_obj(map)),
+                perry_abi::ITERATOR_KIND_KEYS,
+            ),
+            (
+                boxed(crate::collection_iter_object::js_set_entries_iter_obj(set)),
+                perry_abi::ITERATOR_KIND_ENTRIES,
+            ),
+        ];
+        for (iterator, kind) in iterators {
+            assert_eq!(enter(iterator, asked), verdict(kind));
+            assert_eq!(enter(iterator, 0), 1, "only a loop that asks is told");
+        }
+        assert_eq!(enter(array, asked), 0, "an array is no iterator");
+        assert_eq!(enter(boxed(map as i64), asked), 1, "nor is a Map");
+
+        let patched = boxed(crate::collection_iter_object::js_map_values_iter_obj(map));
+        let next = crate::closure::js_closure_alloc(crate::fn_info!(next_getter, 0), 1);
+        crate::object::js_object_set_field_by_name(
+            js_nanbox_get_pointer(patched) as *mut ObjectHeader,
+            crate::string::intern_ascii_literal(b"next"),
+            boxed(next as i64),
+        );
+        assert_eq!(enter(patched, asked), 1, "its own `next` is called");
+    }
+}
 #[test]
 fn array_custom_prototype_supplies_the_method_to_both_consumers() {
     let _globals = ArrayGlobalsGuard::new();
