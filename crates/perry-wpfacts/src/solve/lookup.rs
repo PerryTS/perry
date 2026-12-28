@@ -759,6 +759,15 @@ impl Model {
                 return;
             }
         }
+        if let TokKind::Obj(tm, _) = self.toks[t as usize] {
+            let error = matches!(
+                self.tmpls[tm as usize].kind,
+                TmplKind::BObj { what: "Error", .. }
+            );
+            if error && !self.err_proto_sabotage {
+                self.with_b(|m| builtins::error_kind_proto_values(m, dst));
+            }
+        }
         match builtins::chain_ns(self, t) {
             Some(ns) => self.with_b(|m| builtins::builtin_proto_value(m, Some(ns), dst)),
             None => self.with_b(|m| builtins::stand_in_proto_value(m, t, dst)),

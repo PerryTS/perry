@@ -2919,6 +2919,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=nsdefaultname`): the name of
     /// a declaration exported under another name is a namespace key.
     pub ns_default_name_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=errproto`): the prototype
+    /// of an error object is `%Error.prototype%` whatever constructor made it.
+    pub err_proto_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=holderwritten`): a member a
     /// host object inherits is answered from its declaration whatever the
     /// program wrote onto the interface prototype that holds it.

@@ -215,7 +215,8 @@ use proto_chain::enumeration::is_site_builtin;
 pub(crate) use proto_chain::enumeration::{
     array_chain, builtin_proto_value, enum_error, enum_free_buffer, enum_free_fn,
     enum_free_instance, enum_free_link_obj, enum_free_ns, enum_free_proto_ns, enum_free_seed,
-    enum_top_written, enum_top_written_any, given_chain, global_enumerable_keys, ordinary_box,
+    enum_top_written, enum_top_written_any, error_kind_proto_values, given_chain,
+    global_enumerable_keys, ordinary_box,
 };
 use proto_chain::family_any::any_written;
 pub(crate) use proto_chain::family_any::chain_written_only;
