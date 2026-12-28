@@ -2913,6 +2913,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=descclassproto`): a class
     /// constructor's descriptors lack the value of its `prototype`.
     pub desc_class_proto_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=staticcallee`): a call of
+    /// a declared static field runs with `this` undefined.
+    pub static_callee_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=holderwritten`): a member a
     /// host object inherits is answered from its declaration whatever the
     /// program wrote onto the interface prototype that holds it.
