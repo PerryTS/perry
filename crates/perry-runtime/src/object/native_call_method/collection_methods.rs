@@ -6,25 +6,16 @@ mod declared_tests;
 
 /// Whether `method` is a backing-store collection method for a `class … extends
 /// Map/Set` instance whose backing is `backing`. Map-only vs Set-only methods
-/// are kept distinct (mirrors the codegen `is_collection_method_for_kind`). The
-/// iterator names (`Symbol.iterator`/`@@iterator`) are included so spreading a
-/// subclass instance still routes through the backing iterator. Anything else
-/// (Object.prototype methods, user methods) must NOT be redirected.
+/// are kept distinct (mirrors the codegen `is_collection_method_for_kind`).
+/// Anything else (Object.prototype methods, user methods) must NOT be
+/// redirected.
 fn is_backed_collection_method(
     backing: super::super::map_set_subclass::CollectionBacking,
     method: &str,
 ) -> bool {
     let shared = matches!(
         method,
-        "has"
-            | "delete"
-            | "clear"
-            | "forEach"
-            | "keys"
-            | "values"
-            | "entries"
-            | "Symbol.iterator"
-            | "@@iterator"
+        "has" | "delete" | "clear" | "forEach" | "keys" | "values" | "entries"
     );
     match backing {
         super::super::map_set_subclass::CollectionBacking::Map(_) => {
@@ -71,18 +62,6 @@ pub(super) unsafe fn call_inherited_user_method(
     ))
 }
 
-/// The name of the member that `method` calls on a Map (`is_map`) or a Set:
-/// the default iterator's two names reach the dispatcher from a bound
-/// `obj[Symbol.iterator]` (`js_class_method_bind`) and are those of `entries`
-/// and `values`.
-fn member_name(is_map: bool, method: &str) -> &str {
-    match method {
-        "Symbol.iterator" | "@@iterator" if is_map => "entries",
-        "Symbol.iterator" | "@@iterator" => "values",
-        _ => method,
-    }
-}
-
 /// #11915: a method call on a Map or a Set is an ordinary one: the receiver's
 /// real `Get`, whose chain reaches `Object.prototype`, never a silent
 /// `undefined`. `size` is an accessor of the prototype, whose Number is not
@@ -100,14 +79,13 @@ pub(super) unsafe fn call_collection_member(
     if !crate::value::addr_class::is_above_handle_band(addr) {
         return None;
     }
-    let is_map = crate::map::is_registered_map(addr);
-    if !is_map && !crate::set::is_registered_set(addr) {
+    if !crate::map::is_registered_map(addr) && !crate::set::is_registered_set(addr) {
         return None;
     }
     Some(
         crate::object::builtin_proto::call_unknown_collection_method(
             object,
-            member_name(is_map, method_name).as_bytes(),
+            method_name.as_bytes(),
             &args(),
             key.callee_text,
         ),
@@ -154,14 +132,10 @@ unsafe fn dispatch_map_set_installed(
         if !is_backed_collection_method(backing, method_name) {
             return None;
         }
-        let is_map = matches!(
-            backing,
-            super::super::map_set_subclass::CollectionBacking::Map(_)
-        );
         return Some(
             crate::object::builtin_proto::call_unknown_collection_method(
                 object,
-                member_name(is_map, method_name).as_bytes(),
+                method_name.as_bytes(),
                 &crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles),
                 std::ptr::null(),
             ),
