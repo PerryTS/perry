@@ -203,8 +203,14 @@ fn native_browser_fetch_family_selects_no_stdlib() {
 
 /// A name of the fetch family that the program binds itself, a member called
 /// `fetch` and the word in a string are not the globals of perry-stdlib.
+/// A name of the fetch surface that the program binds, a type it declares and
+/// a member `fetch` of its own objects select no perry-stdlib; the globals do.
 #[test]
-fn names_of_the_fetch_family_bound_by_the_program_select_no_stdlib() {
+fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
+    let selects = |source: &&str| {
+        let ctx = detect_for_source(source);
+        ctx.uses_fetch || ctx.needs_stdlib
+    };
     let selected: Vec<&str> = [
         "class Headers { n = 1 } export const h = new Headers();",
         "import { Headers } from './headers.ts'; export const h = new Headers();",
@@ -217,15 +223,28 @@ fn names_of_the_fetch_family_bound_by_the_program_select_no_stdlib() {
         "import type { Response } from './m.ts'; export interface Net { fetch(input: string): Promise<Response>; }",
         "export function f(hal: { net: { fetch(u: string): Promise<unknown> } }) { return hal.net.fetch('u'); }",
         "export const net = { fetch(u: string) { return u; } }; net.fetch('x');",
-        "console.log('fetch', 'Headers');",
+        "export class Net { fetch(u: string) { return u; } again() { return this.fetch('x'); } }",
     ]
     .into_iter()
-    .filter(|source| {
-        let ctx = detect_for_source(source);
-        ctx.uses_fetch || ctx.needs_stdlib
-    })
+    .filter(selects)
     .collect();
     assert!(selected.is_empty(), "{selected:#?}");
+    let missed: Vec<&str> = [
+        "fetch('u');",
+        "export const f = fetch;",
+        "globalThis.fetch('u');",
+        "export const h = new Headers();",
+        "export function f(x: unknown) { return x instanceof Response; }",
+        "export class R extends Request {}",
+        "import type { Response } from './m.ts'; export const r = new Response('x');",
+        "import { Headers } from './m.ts'; export const h = new globalThis.Headers();",
+        "import { Headers } from './m.ts'; const g = globalThis; export const h = new g.Headers();",
+        "import { fetch } from 'undici'; fetch('u');",
+    ]
+    .into_iter()
+    .filter(|source| !selects(source))
+    .collect();
+    assert!(missed.is_empty(), "{missed:#?}");
 }
 
 /// A native-browser program reads every global from the host realm:

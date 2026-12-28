@@ -32,6 +32,7 @@ module_features! {
     loads_builtins_by_value,
     may_take_uncaught,
     names_crypto_library_member,
+    names_fetch_surface,
     needs_stdlib,
     needs_wasm_runtime,
     reaches_node_module_by_value,
@@ -122,8 +123,10 @@ impl ModuleFeatures {
                 ctx.needs_stdlib = true;
                 ctx.uses_crypto_builtins = true;
             }
-            // The result of a `fetch()` has the fetch types' methods.
-            if ctx.uses_fetch {
+            // The result of a `fetch()` has the fetch types' methods. The global
+            // object as a value in one module, a name of the fetch surface as
+            // a key of it in another.
+            if ctx.uses_fetch || (ctx.global_object_escapes && ctx.names_fetch_surface) {
                 ctx.uses_global_webfetch = true;
                 ctx.needs_stdlib = true;
             }

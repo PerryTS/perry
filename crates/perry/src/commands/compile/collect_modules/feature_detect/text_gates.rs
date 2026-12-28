@@ -120,6 +120,63 @@ pub(super) fn debug_hir_uses_url_engine(hir_debug: &str) -> bool {
 /// The Debug text of every piece of lowered code in `hir_module`: module
 /// init, top-level functions, AND class bodies (methods, accessors, static
 /// blocks, field initializers), which live under `classes`.
+/// Whether `hir_debug` names the global `name` of the fetch surface. A class,
+/// function or import of the module that binds the name is what the name
+/// means there. A type that an import or declaration of the module names,
+/// and a member `fetch` of an object of the program, are not the global either.
+pub(super) fn names_fetch_global(
+    module: &perry_hir::Module,
+    hir_debug: &str,
+    name: &str,
+) -> bool {
+    let quoted = format!("\"{name}\"");
+    let count = |form: String| hir_debug.matches(&form).count();
+    let imports = |as_value: bool| {
+        module.imports.iter().any(|import| {
+            !import.is_native
+                && !(as_value && import.type_only)
+                && import.specifiers.iter().any(|specifier| {
+                    use perry_hir::ImportSpecifier::{Default, Named, Namespace};
+                    let (Named { local, .. } | Default { local } | Namespace { local }) = specifier;
+                    local == name
+                })
+        })
+    };
+    if imports(true)
+        || module.classes.iter().any(|class| class.name == name)
+        || module.functions.iter().any(|function| function.name == name)
+    {
+        return false;
+    }
+    let mut not_the_global = 0;
+    if imports(false)
+        || module
+            .interfaces
+            .iter()
+            .any(|interface| interface.name == name)
+        || module.type_aliases.iter().any(|alias| alias.name == name)
+    {
+        not_the_global += count(format!("Named({quoted})"));
+    }
+    if name == "fetch" {
+        // `this` is the global object in a sloppy function.
+        let receivers: &[&str] = if hir_debug.contains("is_strict: false") {
+            &["GlobalGet(0)", "GlobalThisExpr", "This"]
+        } else {
+            &["GlobalGet(0)", "GlobalThisExpr"]
+        };
+        let of_the_global: usize = receivers
+            .iter()
+            .map(|receiver| count(format!("object: {receiver}, property: {quoted}")))
+            .sum();
+        not_the_global += count(format!("property: {quoted}")) - of_the_global
+            + count(format!("name: {quoted}"))
+            - count(format!("ExternFuncRef {{ name: {quoted}"))
+            + count(format!("({quoted}, "));
+    }
+    count(quoted) > not_the_global
+}
+
 pub(super) fn module_hir_debug(hir_module: &perry_hir::Module) -> String {
     format!(
         "{:?}{:?}{:?}",

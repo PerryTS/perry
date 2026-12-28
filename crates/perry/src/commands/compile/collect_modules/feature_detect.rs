@@ -44,7 +44,7 @@ use text_gates::{
     debug_hir_uses_bun_serve, debug_hir_uses_get_builtin_module, debug_hir_uses_regex,
     debug_hir_uses_string_normalization, debug_hir_uses_url_engine,
     debug_hir_uses_web_compression_stream, debug_hir_uses_zlib_brotli, debug_hir_uses_zlib_zstd,
-    module_hir_debug,
+    module_hir_debug, names_fetch_global,
 };
 
 #[path = "feature_detect/computed_members.rs"]
@@ -707,12 +707,12 @@ fn module_features(
     // matching only over-links `web-fetch` (a size cost); the rule is zero false
     // negatives.
     if globals_are_perrys {
-        if hir_debug.contains("class_name: \"Headers\"")
-            || hir_debug.contains("class_name: \"Request\"")
-            || hir_debug.contains("class_name: \"Response\"")
-            || hir_debug.contains("class_name: \"FormData\"")
-            || hir_debug.contains("class_name: \"Blob\"")
-            || hir_debug.contains("class_name: \"File\"")
+        if ["Headers", "Request", "Response", "FormData", "Blob", "File"]
+            .iter()
+            .any(|name| {
+                hir_debug.contains(&format!("class_name: \"{name}\""))
+                    && names_fetch_global(hir_module, &hir_debug, name)
+            })
             || hir_debug.contains("FetchGetWithAuth")
             || hir_debug.contains("FetchPostWithAuth")
         {
@@ -1102,15 +1102,18 @@ fn module_features(
         // A native-browser program reads these globals from the host realm
         // (`globals_are_perrys` above): Perry installs no global fetch surface
         // there, so a `new Blob()` or `x instanceof File` selects nothing.
+        // With the global object used as a value, any of these names can be
+        // a key of it (`ModuleFeatures::add_to`).
+        const FETCH_NAMES: [&str; 7] =
+            ["Headers", "Request", "Response", "Blob", "File", "FormData", "fetch"];
+        found.names_fetch_surface = FETCH_NAMES
+            .iter()
+            .any(|name| hir_debug.contains(&format!("\"{name}\"")));
         if globals_are_perrys
             && (found.uses_fetch
-                || hir_debug.contains("\"Headers\"")
-                || hir_debug.contains("\"Request\"")
-                || hir_debug.contains("\"Response\"")
-                || hir_debug.contains("\"Blob\"")
-                || hir_debug.contains("\"File\"")
-                || hir_debug.contains("\"FormData\"")
-                || hir_debug.contains("\"fetch\""))
+                || FETCH_NAMES
+                    .iter()
+                    .any(|name| names_fetch_global(hir_module, &hir_debug, name)))
         {
             found.uses_global_webfetch = true;
             // Installing the global surface also installs what the runtime

@@ -1311,6 +1311,9 @@ pub struct CompilationContext {
     pub uses_global_websocket: bool,
     pub uses_global_webcrypto: bool,
     pub uses_global_webfetch: bool,
+    /// A module spells a name of the fetch surface, which is a key of the
+    /// global object where one is used as a value (`global_object_escapes`).
+    pub names_fetch_surface: bool,
     /// `process.send`/`disconnect`/`connected`/`channel` — installs `proc-ipc`.
     pub uses_proc_ipc: bool,
     /// `Intl.Locale`, `Intl.getCanonicalLocales` or `Intl.*.supportedLocalesOf`.
@@ -1959,6 +1962,7 @@ impl CompilationContext {
             uses_global_websocket: false,
             uses_global_webcrypto: false,
             uses_global_webfetch: false,
+            names_fetch_surface: false,
             uses_proc_ipc: false,
             uses_intl_locale: false,
             uses_intl_datetime: false,
