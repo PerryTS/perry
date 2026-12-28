@@ -31,6 +31,9 @@ use crate::types::{DOUBLE, I1, I8, I32, I64, PTR};
 pub(crate) const COPY: &str = "perry_object_spread_copy";
 /// The most keys a spread takes from either side: the bytes of an `i64`.
 const MAX_KEYS: usize = 8;
+/// The most bytes of names a copy takes, their terminators included: the
+/// literal's counts have 16 bits for them.
+const MAX_NAME_BYTES: usize = u16::MAX as usize;
 /// A source is an object of the ordinary kind without a mark that its layout
 /// does not show: its header word under this mask is the kind alone.
 const KIND_MASK: u64 = 0xff
@@ -44,18 +47,24 @@ struct Around<'a> {
     room: usize,
 }
 
-/// The keys at the head of `parts` that a copy can be born with, none of them
-/// in `taken`.
-fn leading_keys<'a>(parts: &'a [ObjectPart], taken: &[(&str, &Expr)]) -> Vec<(&'a str, &'a Expr)> {
+/// The bytes of the names of `keys` as [`emit_copy`] packs them.
+fn name_bytes(keys: &[(&str, &Expr)]) -> usize {
+    keys.iter().map(|(key, _)| key.len() + 1).sum()
+}
+
+/// The keys at the head of `parts` that a copy can be born with, their names
+/// in at most `bytes`.
+fn leading_keys(parts: &[ObjectPart], bytes: usize) -> Vec<(&str, &Expr)> {
     let mut keys: Vec<(&str, &Expr)> = Vec::new();
     for part in parts {
         match part {
             ObjectPart::Define(key, value)
                 if keys.len() < MAX_KEYS
+                    && name_bytes(&keys) + key.len() < bytes
                     && key != "__proto__"
                     && !key.contains('\0')
                     && !key.starts_with(|c: char| c.is_ascii_digit())
-                    && taken.iter().chain(&keys).all(|(other, _)| other != key) =>
+                    && keys.iter().all(|(other, _)| other != key) =>
             {
                 keys.push((key, value));
             }
@@ -67,7 +76,7 @@ fn leading_keys<'a>(parts: &'a [ObjectPart], taken: &[(&str, &Expr)]) -> Vec<(&'
 
 pub(crate) fn lower_object_spread(ctx: &mut FnCtx<'_>, parts: &[ObjectPart]) -> Result<String> {
     let defined = |parts: &[ObjectPart]| parts.iter().filter(|part| part.defines_key()).count();
-    let before = leading_keys(parts, &[]);
+    let before = leading_keys(parts, MAX_NAME_BYTES);
     let (initial, slots, around, done) = match parts.get(before.len()) {
         Some(ObjectPart::Spread(source)) => {
             let done = before.len() + 1;
@@ -132,7 +141,7 @@ fn around<'a>(
     rest: &'a [ObjectPart],
     defined: impl Fn(&[ObjectPart]) -> usize,
 ) -> Around<'a> {
-    let after = leading_keys(rest, &[]);
+    let after = leading_keys(rest, MAX_NAME_BYTES - name_bytes(&before));
     let room = defined(&rest[after.len()..]);
     Around {
         before,

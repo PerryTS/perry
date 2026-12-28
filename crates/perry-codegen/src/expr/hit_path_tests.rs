@@ -595,12 +595,12 @@ fn empty_literal_builders_start_with_an_ordinary_shape() {
     assert!(!ir.contains("call i64 @js_object_alloc("), "{ir}");
 }
 
-/// `{ k: 1, ...x, m: <last> }`.
-fn spread_ir(last: Expr) -> String {
+/// `{ k: 1, ...x, <key>: <last> }`.
+fn spread_ir(key: &str, last: Expr) -> String {
     let parts = vec![
         ObjectPart::Define("k".into(), Expr::Integer(1)),
         ObjectPart::Spread(Expr::LocalGet(X)),
-        ObjectPart::Define("m".into(), last),
+        ObjectPart::Define(key.into(), last),
     ];
     init_ir(
         "spread_around.ts",
@@ -611,15 +611,16 @@ fn spread_ir(last: Expr) -> String {
 /// The value after the spread collects: its store owes the barrier. The census
 /// reads the functions that follow a line break.
 pub(super) fn spread_after_ir() -> String {
-    let ir = spread_ir(Expr::Array(vec![Expr::LocalGet(Y)], None));
+    let ir = spread_ir("m", Expr::Array(vec![Expr::LocalGet(Y)], None));
     format!("\n{ir}")
 }
 
 /// One copy with the keys around the spread, looked up in the agent's table.
 /// The place of the spread owns a constant and no state.
+#[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn a_spread_copies_with_the_keys_around_it_and_keeps_no_state() {
-    let ir = spread_ir(Expr::Integer(2));
+    let ir = spread_ir("m", Expr::Integer(2));
     assert_eq!(
         ir.matches("call i64 @perry_object_spread_copy(").count(),
         1,
@@ -635,4 +636,15 @@ fn a_spread_copies_with_the_keys_around_it_and_keeps_no_state() {
         constant.is_none_or(|line| line.contains(" constant ")),
         "{ir}"
     );
+}
+
+/// A copy takes 65,535 bytes of names, `k`, the terminators and the key after
+/// the spread together. A key past that is defined by name.
+#[test]
+fn a_spread_leaves_a_key_that_its_name_bytes_cannot_hold() {
+    for (length, by_name) in [(65_532, false), (65_533, true)] {
+        let ir = spread_ir(&"m".repeat(length), Expr::Integer(2));
+        let defined = ir.contains("call double @js_object_literal_define(");
+        assert_eq!(defined, by_name, "a key of {length} bytes");
+    }
 }
