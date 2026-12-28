@@ -8,7 +8,7 @@ pub(super) struct Parents<'a> {
     modules: &'a [(&'a str, &'a HirModule)],
     paths: HashMap<&'a str, usize>,
     owners: HashMap<u32, usize>,
-    bindings: Vec<HashMap<u32, String>>,
+    heritage: &'a [std::sync::Arc<Heritage>],
     writes: HashMap<(usize, String), u32>,
     reexports: &'a BTreeMap<(String, String), String>,
 }
@@ -63,6 +63,102 @@ mod tests {
         assert_eq!(f.keys, vec!["base", "leaf"]);
         assert_eq!(f.parent, base.classes[0].id);
         assert_eq!(child(&families, &leaf, "Other").keys, vec!["base", "other"]);
+    }
+
+    /// Answers for the module at `path` with what was found in `then`.
+    struct Then<'a> {
+        path: &'a str,
+        then: &'a HirModule,
+    }
+
+    impl Then<'_> {
+        fn of<'m>(&'m self, path: &str, hir: &'m HirModule) -> &'m HirModule {
+            if path == self.path { self.then } else { hir }
+        }
+    }
+
+    impl ModuleCensus for Then<'_> {
+        fn key_use(&self, path: &str, hir: &HirModule) -> std::sync::Arc<KeyUse> {
+            FromHir.key_use(path, self.of(path, hir))
+        }
+        fn receivers(&self, path: &str, hir: &HirModule) -> std::sync::Arc<Receivers> {
+            FromHir.receivers(path, self.of(path, hir))
+        }
+        fn births(&self, path: &str, hir: &HirModule) -> std::sync::Arc<Births> {
+            FromHir.births(path, self.of(path, hir))
+        }
+        fn heritage(&self, path: &str, hir: &HirModule) -> std::sync::Arc<Heritage> {
+            FromHir.heritage(path, self.of(path, hir))
+        }
+    }
+
+    /// Answers with the key use of another module, and reads everything else.
+    struct KeyUseOf<'a>(&'a HirModule);
+
+    impl ModuleCensus for KeyUseOf<'_> {
+        fn key_use(&self, path: &str, hir: &HirModule) -> std::sync::Arc<KeyUse> {
+            FromHir.key_use(path, if path == "/leaf" { self.0 } else { hir })
+        }
+    }
+
+    /// The census of a module that stayed is right when another one changed;
+    /// each part of a census that did change is needed.
+    #[test]
+    fn a_kept_census_answers_for_its_own_module_only() {
+        let base = |body: &str| {
+            let source = format!("export class Base {{ constructor() {{ {body} }} }}");
+            module("/base", &source, 100)
+        };
+        let leaf = |more: &str| {
+            let source = format!(
+                "import {{Base}} from '/base'; class Leaf extends Base {{ constructor() {{ super(); this.leaf = 1; }} }} \
+                 class Free {{}} const l = new Leaf(); console.log(l.leaf); {more}"
+            );
+            module("/leaf", &source, 200)
+        };
+        let layouts = |base: &HirModule, leaf: &HirModule, census: &dyn ModuleCensus| {
+            let modules = [("/base", base), ("/leaf", leaf)];
+            let none = BTreeMap::new();
+            let late = BTreeMap::new();
+            let found = compute_image_with_facts(modules, true, true, &none, &late, census);
+            (found.digest, format!("{:?}", found.fresh_templates))
+        };
+        let (one, two) = (
+            base("this.base = 1;"),
+            base("this.base = 1; this.more = 2;"),
+        );
+        let plain = leaf("");
+        let kept = Then {
+            path: "/leaf",
+            then: &plain,
+        };
+        assert_eq!(
+            layouts(&two, &plain, &kept),
+            layouts(&two, &plain, &FromHir)
+        );
+        assert_ne!(layouts(&two, &plain, &kept), layouts(&one, &plain, &kept));
+        for more in [
+            // A receiver group, and the keys of the colouring.
+            "l.late = 2;",
+            // A record other code fills.
+            "const at: any = {}; at.x = new Free();",
+            // Heritage: a site that keeps both classes out.
+            "Reflect.construct(Leaf, [], Free);",
+        ] {
+            let now = leaf(more);
+            assert_ne!(
+                layouts(&one, &now, &FromHir),
+                layouts(&one, &now, &kept),
+                "{more}: the census of the module before was not noticed"
+            );
+        }
+        // The key use alone: a literal's keys and the reads of them.
+        let now = leaf("const o = { zebra: 1, yak: 2 }; console.log(o.yak, o.zebra);");
+        assert_ne!(KeyUse::of(&now), KeyUse::of(&plain));
+        assert_ne!(
+            layouts(&one, &now, &FromHir),
+            layouts(&one, &now, &KeyUseOf(&plain))
+        );
     }
 
     #[test]
@@ -532,6 +628,7 @@ var require_sub = __commonJS(function(exports) {
 impl<'a> Parents<'a> {
     pub fn new(
         modules: &'a [(&'a str, &'a HirModule)],
+        heritage: &'a [std::sync::Arc<Heritage>],
         reexports: &'a BTreeMap<(String, String), String>,
     ) -> Self {
         let mut graph = Self {
@@ -542,17 +639,7 @@ impl<'a> Parents<'a> {
                 .map(|(i, (p, _))| (*p, i))
                 .collect(),
             owners: HashMap::new(),
-            bindings: modules
-                .iter()
-                .map(|(_, m)| {
-                    let mut b = class_bindings(m);
-                    let exports = export_bindings(m, &b);
-                    for (id, class) in exports {
-                        b.entry(id).or_insert(class);
-                    }
-                    b
-                })
-                .collect(),
+            heritage,
             writes: HashMap::new(),
             reexports,
         };
@@ -755,14 +842,15 @@ impl<'a> Parents<'a> {
         if hir.is_commonjs_wrap() && c.extends.is_none() {
             if c.extends_name.is_some() || c.extends_expr.is_some() {
                 if !matches!(c.extends_expr.as_deref(), Some(Expr::ClassRef(_)))
-                    && !matches!(c.extends_expr.as_deref(), Some(Expr::LocalGet(id)) if self.bindings[module].contains_key(id))
+                    && !matches!(c.extends_expr.as_deref(), Some(Expr::LocalGet(id)) if self.heritage[module].bindings.contains_key(id))
                 {
                     return Err("cjs-parent-binding");
                 }
             }
         }
         let name = match c.extends_expr.as_deref() {
-            Some(Expr::LocalGet(id)) => self.bindings[module]
+            Some(Expr::LocalGet(id)) => self.heritage[module]
+                .bindings
                 .get(id)
                 .map(String::as_str)
                 .or(c.extends_name.as_deref())
@@ -818,7 +906,10 @@ impl<'a> Parents<'a> {
 /// (`wpfacts_access::family_slot`). What `R()` returns is not assumed: a
 /// heritage that evaluates to anything else gives keyless births and guarded
 /// accesses.
-fn export_bindings(hir: &HirModule, classes: &HashMap<u32, String>) -> HashMap<u32, String> {
+pub(super) fn export_bindings(
+    hir: &HirModule,
+    classes: &HashMap<u32, String>,
+) -> HashMap<u32, String> {
     let mut written: std::collections::HashSet<u32> = Default::default();
     // Every initialiser of a binding but the `undefined` a hoisted `var`
     // declares it with first.

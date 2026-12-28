@@ -13,6 +13,7 @@
 //! after that expression. Reads out of the heap return no tracked value, which
 //! is sound because every value stored into the heap already reached a sink.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use perry_hir::fx::{FxHashMap, FxHashSet};
@@ -277,6 +278,8 @@ enum Resolved {
     Namespace(usize),
 }
 
+mod declared;
+
 struct Build<'a> {
     modules: &'a [(String, &'a Module)],
     /// Per module: import/re-export specifier -> the linked module's index.
@@ -298,6 +301,10 @@ struct Build<'a> {
     sigs: FxHashMap<(usize, u32), Sig>,
     static_sigs: FxHashMap<(usize, String, String), u32>,
     fn_names: Vec<FxHashMap<&'a str, u32>>,
+    /// Per module: export name -> what [`Build::export_function`] answers an
+    /// importer. The answer rests on declarations only, which are all in place
+    /// before the first question.
+    export_fns: RefCell<Vec<FxHashMap<String, Option<(usize, u32)>>>>,
     class_names: Vec<FxHashMap<&'a str, u32>>,
     global_names: Vec<FxHashMap<&'a str, u32>>,
     global_ids: Vec<FxHashSet<u32>>,
@@ -311,6 +318,10 @@ struct Build<'a> {
     unresolved_export_modules: BTreeSet<usize>,
     relabel: FxHashMap<Ent, &'static str>,
 }
+
+/// The depth of the first [`Build::export_function`] an import asks. The limit
+/// on the depth is part of the answer, so only this one is remembered.
+const IMPORTER: usize = 1;
 
 const CALL_PROPS: [&str; 3] = ["call", "apply", "bind"];
 
@@ -451,6 +462,20 @@ impl<'a> Build<'a> {
 
     /// The function an exported binding finally names, through re-exports.
     fn export_function(&self, mi: usize, name: &str, depth: usize) -> Option<(usize, u32)> {
+        // Every call site of an import asks this, and a barrel of `export *`
+        // is a search through all of its sources: one search per name.
+        if depth != IMPORTER {
+            return self.find_export_function(mi, name, depth);
+        }
+        if let Some(&found) = self.export_fns.borrow()[mi].get(name) {
+            return found;
+        }
+        let found = self.find_export_function(mi, name, depth);
+        self.export_fns.borrow_mut()[mi].insert(name.to_owned(), found);
+        found
+    }
+
+    fn find_export_function(&self, mi: usize, name: &str, depth: usize) -> Option<(usize, u32)> {
         if depth > 32 {
             return None;
         }
@@ -1309,7 +1334,7 @@ impl<'a> Build<'a> {
                     let v = self.expr(cx, o);
                     self.sink_vals(&v, Reason::IndirectCallArg, "import-options");
                 }
-                if deferred_error.is_none() {
+                if deferred_error.is_none() || !paths.is_empty() {
                     let targets: Vec<Option<usize>> =
                         paths.iter().map(|p| self.target(mi, p)).collect();
                     // A bare specifier the resolver did not link (`http`,
@@ -1608,79 +1633,7 @@ impl Need {
         library: bool,
         dynamic: &perry_hir::dynamic_code::DynamicCodeReach,
     ) -> Self {
-        let paths: FxHashMap<&str, usize> = modules
-            .iter()
-            .enumerate()
-            .map(|(i, (p, _))| (p.as_str(), i))
-            .collect();
-        let mut module_links: Vec<FxHashMap<&str, usize>> =
-            vec![FxHashMap::default(); modules.len()];
-        for ((importer, source), target) in links {
-            if let (Some(&mi), Some(&ti)) =
-                (paths.get(importer.as_str()), paths.get(target.as_str()))
-            {
-                module_links[mi].insert(source.as_str(), ti);
-            }
-        }
-        let mut b = Build {
-            modules,
-            links: module_links,
-            paths,
-            keys: FxHashMap::default(),
-            edges: Vec::new(),
-            sinks: Vec::new(),
-            sink_ids: vec![FxHashMap::default(); REASONS.len()],
-            export_names: Vec::new(),
-            export_ids: vec![FxHashMap::default(); modules.len()],
-            module_exports: vec![Vec::new(); modules.len()],
-            entities: Vec::new(),
-            ent_index: FxHashMap::default(),
-            valued: FxHashSet::default(),
-            sigs: FxHashMap::default(),
-            static_sigs: FxHashMap::default(),
-            fn_names: vec![FxHashMap::default(); modules.len()],
-            class_names: vec![FxHashMap::default(); modules.len()],
-            global_names: vec![FxHashMap::default(); modules.len()],
-            global_ids: vec![FxHashSet::default(); modules.len()],
-            init_locals: vec![FxHashMap::default(); modules.len()],
-            namespaces_materialized: BTreeSet::new(),
-            user_call_props: modules.iter().any(|(_, m)| defines_call_props(m)),
-            has_instance_hook: modules.iter().any(|(_, m)| module_has_instance_hook(m)),
-            edge_count: 0,
-            notes: BTreeMap::new(),
-            samples: Vec::new(),
-            unresolved_export_modules: BTreeSet::new(),
-            relabel: FxHashMap::default(),
-        };
-        // Pre-pass: names, signatures and entities of declarations.
-        for (mi, (_, m)) in modules.iter().enumerate() {
-            for f in &m.functions {
-                b.fn_names[mi].insert(f.name.as_str(), f.id);
-                b.sigs.insert((mi, f.id), Build::sig_of(&f.params));
-                b.entity(Ent::Func(mi, f.id), f.name.clone(), "function");
-            }
-            for c in &m.classes {
-                b.class_names[mi].insert(c.name.as_str(), c.id);
-                for a in &c.aliases {
-                    b.class_names[mi].insert(a.as_str(), c.id);
-                }
-                b.entity(Ent::Class(mi, c.id), format!("class {}", c.name), "class");
-                for f in &c.static_methods {
-                    b.sigs.insert((mi, f.id), Build::sig_of(&f.params));
-                    b.static_sigs
-                        .insert((mi, c.name.clone(), f.name.clone()), f.id);
-                }
-            }
-            for g in &m.globals {
-                b.global_names[mi].insert(g.name.as_str(), g.id);
-                b.global_ids[mi].insert(g.id);
-            }
-            for s in &m.init {
-                if let Stmt::Let { id, name, .. } = s {
-                    b.init_locals[mi].insert(name.as_str(), *id);
-                }
-            }
-        }
+        let mut b = Build::declared(modules, links);
         // Bodies.
         for (mi, (path, m)) in modules.iter().enumerate() {
             let cx = Cx {

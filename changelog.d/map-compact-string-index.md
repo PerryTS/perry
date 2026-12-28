@@ -1,0 +1,1 @@
+- A `Map` with more than 8 string keys is 15 to 45% faster to fill, and looking up its keys is about 40% faster when they have one length: the index of its string keys takes 8 bytes per bucket, and a new key is hashed once instead of twice.

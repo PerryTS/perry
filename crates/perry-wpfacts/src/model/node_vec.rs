@@ -5,12 +5,42 @@
 //! the new one and copying, which keeps the old block resident until the
 //! copy ends (at T2's 16.8M to 33.5M node step 2.7 GiB on top of the 2.7
 //! GiB array). glibc moves a block of that size by remapping its pages
-//! (`mremap`), with no second copy resident; other platforms keep their own
-//! `realloc` behaviour. Same elements, same order, same ids: only where the
+//! (`mremap`), with no second copy resident. macOS copies too, and its
+//! allocator keeps the freed blocks resident, a gigabyte after the solve:
+//! there the buffer comes from the global allocator, which gives them back.
+//! Same elements, same order, same ids: only where the
 //! bytes live changes. Reads go through the slice (`Deref`).
 
-use std::alloc::{GlobalAlloc, Layout, System, handle_alloc_error};
+use std::alloc::{Layout, handle_alloc_error};
+#[cfg(target_os = "macos")]
+use std::alloc::{alloc, dealloc, realloc};
 use std::ptr::NonNull;
+#[cfg(not(target_os = "macos"))]
+use system::{alloc, dealloc, realloc};
+
+/// `std::alloc`'s functions on the system allocator.
+#[cfg(not(target_os = "macos"))]
+mod system {
+    use std::alloc::{GlobalAlloc, Layout, System};
+
+    /// # Safety
+    /// As [`GlobalAlloc::alloc`].
+    pub unsafe fn alloc(layout: Layout) -> *mut u8 {
+        unsafe { System.alloc(layout) }
+    }
+
+    /// # Safety
+    /// As [`GlobalAlloc::realloc`].
+    pub unsafe fn realloc(ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+
+    /// # Safety
+    /// As [`GlobalAlloc::dealloc`].
+    pub unsafe fn dealloc(ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
 
 pub struct NodeVec<T> {
     ptr: NonNull<T>,
@@ -59,10 +89,10 @@ impl<T> NodeVec<T> {
         // one's `Layout::array::<T>(self.cap)`.
         let p = unsafe {
             if self.cap == 0 {
-                System.alloc(new)
+                alloc(new)
             } else {
                 let old = Layout::array::<T>(self.cap).expect("node array size");
-                System.realloc(self.ptr.as_ptr().cast(), old, new.size())
+                realloc(self.ptr.as_ptr().cast(), old, new.size())
             }
         };
         let Some(p) = NonNull::new(p.cast::<T>()) else {
@@ -95,7 +125,7 @@ impl<T> Drop for NodeVec<T> {
         if self.cap != 0 {
             let old = Layout::array::<T>(self.cap).expect("node array size");
             // SAFETY: allocated by `grow` with this layout.
-            unsafe { System.dealloc(self.ptr.as_ptr().cast(), old) };
+            unsafe { dealloc(self.ptr.as_ptr().cast(), old) };
         }
     }
 }

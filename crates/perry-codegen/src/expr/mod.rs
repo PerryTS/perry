@@ -1230,6 +1230,8 @@ pub(crate) struct FnCtx<'a> {
     /// Entry-proved source, scoped to the existing length-property lowering.
     pub array_record_length_local: Option<u32>,
     pub array_stack_records: std::collections::HashMap<u32, crate::array_record_stack::Record>,
+    /// The for-of loop being lowered, if it may walk a `Map` or a `Set`.
+    pub(crate) collection_loop: Option<crate::collection_record::CollectionLoop>,
     pub pending_declares: Vec<(String, crate::types::LlvmType, Vec<crate::types::LlvmType>)>,
 
     /// LocalIds that are provably integer-valued — i.e., initialized from
@@ -2361,6 +2363,10 @@ pub(crate) struct StablePackedLoopFact {
     /// an untagged IEEE Number. This is requested only when the indexed value
     /// appears below a numeric operator in the cloned body.
     pub numeric_elements: bool,
+    /// Every read under this fact yields a Number, on its fallback path too.
+    /// `numeric_elements` alone covers the direct arm: a read that failed its
+    /// revalidation yields whatever the element holds by then.
+    pub numeric_on_every_path: bool,
     /// The current guarded typed-array clone uses `array[counter]` as an
     /// element key. Its first source occurrence validates and canonicalizes
     /// the value to `u32`; repeated occurrences reuse those native bits.
@@ -3627,6 +3633,8 @@ pub(crate) mod masked_window;
 #[cfg(test)]
 mod null_default_numeric_add_tests;
 pub(crate) mod number_shadow;
+#[cfg(test)]
+mod packed_loop_sum_tests;
 pub(crate) mod string_length;
 pub(crate) mod string_window;
 pub(crate) mod suffix_cursor;
@@ -3658,8 +3666,8 @@ mod unary_bigint_tests;
 mod unary_bitnot_tests;
 pub(crate) use index_get::{
     affine_counter_occurrences, affine_index_fits_i64, emit_affine_index_i64_with,
-    lower_record_index, lower_record_next, numeric_index_has_integer_array_index_proof,
-    packed_f64_loop_index_parts,
+    lower_live_element, lower_record_index, lower_record_next,
+    numeric_index_has_integer_array_index_proof, packed_f64_loop_index_parts,
 };
 pub(crate) use masked_window::masked_window_fact_for_index;
 pub(crate) mod builtin_write_guard;
@@ -4593,6 +4601,14 @@ fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<O
     // operands, are the operator's i32 without a Number in between.
     if let Some(value) = i32_fast_path::try_lower_toint32_only_operand(ctx, expr)? {
         return Ok(Some(value));
+    }
+
+    // The guard of a packed loop copy proved the element a Number: ToInt32 of
+    // it needs neither a test nor the dynamic operator, whose Number result
+    // would take the running value of `s ^= a[i]` through a double.
+    if crate::stmt::stable_packed_loop::has_numeric_index_fact(ctx, expr) {
+        let value = lower_expr(ctx, expr)?;
+        return Ok(Some(ctx.toint32_wrap(&value)));
     }
 
     let lowered = match crate::try_lower!(ctx, lower_numeric_operand_value(ctx, expr))? {

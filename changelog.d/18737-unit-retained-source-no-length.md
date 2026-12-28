@@ -1,0 +1,1 @@
+- A codegen unit declares the retained source text without its length, so an edit elsewhere in the module no longer changes the unit.

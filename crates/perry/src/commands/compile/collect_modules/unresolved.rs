@@ -158,7 +158,11 @@ pub(super) fn report(ctx: &mut CompilationContext) -> Result<()> {
          (ERR_MODULE_NOT_FOUND), so Perry does not compile it.\n{list}\n\
          Install the missing package, fix the path, or remove the import.",
         s = if count == 1 { "" } else { "s" },
-        list = found.into_iter().collect::<Vec<_>>().join("\n"),
+        list = found
+            .into_iter()
+            .map(|(line, _)| line)
+            .collect::<Vec<_>>()
+            .join("\n"),
     )
 }
 
@@ -337,9 +341,9 @@ mod tests {
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
         assert!(report(&mut ctx).is_ok());
         ctx.unresolved_imports
-            .insert("  Cannot find package 'a'".into());
+            .insert(("  Cannot find package 'a'".into(), "/a.ts".into()));
         ctx.unresolved_imports
-            .insert("  Cannot find package 'b'".into());
+            .insert(("  Cannot find package 'b'".into(), "/b.ts".into()));
         let error = report(&mut ctx).unwrap_err().to_string();
         assert!(error.starts_with("2 unresolved imports"), "{error}");
         assert!(error.contains("'a'") && error.contains("'b'"), "{error}");

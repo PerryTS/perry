@@ -316,6 +316,23 @@ pub(crate) fn subclass_backing_for_default_iteration(value: f64) -> Option<Colle
     subclass_backing_of(value)
 }
 
+/// `value`, when it is a genuine `Map` or `Set` whose `@@iterator` is the
+/// intrinsic one (no own `@@iterator`, no recorded prototype).
+pub(crate) fn default_iteration_collection(value: f64) -> Option<CollectionBacking> {
+    let header = crate::value::addr_class::pointer_value_header(value.to_bits())?;
+    let raw = (value.to_bits() & POINTER_MASK) as usize;
+    let collection = match header.obj_type {
+        crate::gc::GC_TYPE_MAP if crate::map::is_registered_map(raw) => {
+            CollectionBacking::Map(raw as *mut MapHeader)
+        }
+        crate::gc::GC_TYPE_SET if crate::set::is_registered_set(raw) => {
+            CollectionBacking::Set(raw as *mut SetHeader)
+        }
+        _ => return None,
+    };
+    collection_reads_intrinsic_iterator(collection).then_some(collection)
+}
+
 /// May a loop over `value`, annotated as a collection of `kind`, read the
 /// entries of that collection by index? The value must be one (a genuine
 /// `Map` / `Set`, or an instance of a subclass, whose entries are its hidden

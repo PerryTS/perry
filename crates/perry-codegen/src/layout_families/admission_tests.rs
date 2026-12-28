@@ -60,7 +60,7 @@ fn an_instance_stored_into_another_object_is_a_filled_record() {
         }),
         Stmt::Throw(new("Thrown")),
     ];
-    let filled = filled_records(&[&m]);
+    let filled = filled_records(&m);
     assert_eq!(
         filled,
         BTreeSet::from(["Linked".to_string(), "Links".to_string()])

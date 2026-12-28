@@ -16,14 +16,27 @@ pub(super) enum PathModuleStatus {
     Registered,
     Initializing(std::thread::ThreadId),
     Initialized,
-    /// Initializers are not retried. Every later caller receives the exact
-    /// same thrown JS value until process teardown.
+    /// Every later `import` receives the exact same thrown JS value. Only a
+    /// `require` of a CommonJS module runs its body again
+    /// (`failed_evaluation::retry`).
     Failed(crate::exception::Caught),
+}
+
+/// A path entry as it was when its factory was called again
+/// ([`PathModuleRegistry::begin_rerun`]).
+pub(super) struct BeforeRerun {
+    /// The body was still running.
+    pub(super) nested: bool,
+    pub(super) exports: Option<u64>,
+    boundary: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PathModuleRequireError {
     Initializer(crate::exception::Caught),
+    /// The module failed in an earlier load and has a factory: a `require`
+    /// runs it again, anything else throws the error.
+    FailedBefore(crate::exception::Caught),
     /// Defensive fail-closed result for a state that would otherwise make the
     /// logical loader owner wait on a foreign initializer.
     OwnershipConflict,
@@ -48,6 +61,9 @@ struct PathModuleEntry {
     /// (`js_run_module_init_guarded`); 0 for every other record. The record
     /// is found by the guard's record number, never by its address.
     guard: usize,
+    /// The module boundary the CommonJS body that published this path runs
+    /// in: what a throw through that boundary forgets. 0: none yet.
+    boundary: u64,
 }
 
 impl PathModuleEntry {
@@ -59,6 +75,7 @@ impl PathModuleEntry {
             active_claim: None,
             factory: None,
             guard,
+            boundary: 0,
         }
     }
 
@@ -141,11 +158,6 @@ impl PathModuleTable {
     }
 
     /// The run-time path of `row` (the inverse of [`Self::find`]).
-    #[cfg(any(
-        test,
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")
-    ))]
     fn key(&self, row: usize) -> String {
         crate::install_root::resolve_bytes(self.rows[row].path(), self.rows.as_ptr().cast())
             .into_owned()
@@ -269,6 +281,18 @@ impl PathModuleState {
             .expect("completed eager path module was missing from the init stack");
         debug_assert_eq!(index + 1, self.eager_initializers.len());
         self.eager_initializers.remove(index);
+    }
+
+    /// The run-time path of a path record. A scan: for failures only.
+    fn path_of(&self, record: u32) -> Option<String> {
+        let row = self.tables.iter().find_map(|table| {
+            let row = table.records.iter().position(|&r| r == record)?;
+            Some(table.key(row))
+        });
+        row.or_else(|| {
+            let named = self.named.iter().find(|&(_, &r)| r == record);
+            named.map(|(key, _)| key.clone())
+        })
     }
 
     fn current_module_boundary(&self, owner: std::thread::ThreadId) -> Option<u64> {
@@ -484,6 +508,7 @@ impl PathModuleRegistry {
         let Some(record) = state.locate(ModuleRef::Path(&key), Create::Any) else {
             return false;
         };
+        let boundary = state.current_module_boundary(current);
         let (began, eager) = {
             let entry = &mut state.records[record as usize];
             if matches!(entry.status, PathModuleStatus::Failed(_))
@@ -495,6 +520,7 @@ impl PathModuleRegistry {
             if factory.is_some() {
                 entry.factory = factory;
             }
+            entry.boundary = boundary.unwrap_or(0);
             if entry.status == PathModuleStatus::Registered {
                 entry.status = PathModuleStatus::Initializing(current);
                 (true, entry.active_claim.is_none())
@@ -507,7 +533,6 @@ impl PathModuleRegistry {
                 return false;
             }
             if eager {
-                let boundary = state.current_module_boundary(current);
                 state.eager_initializers.push((current, record, boundary));
             }
         }
@@ -678,6 +703,9 @@ impl PathModuleRegistry {
             let entry = &mut state.records[record as usize];
             match entry.status {
                 PathModuleStatus::Initialized => return Ok(entry.exports),
+                PathModuleStatus::Failed(error) if entry.factory.is_some() => {
+                    return Err(PathModuleRequireError::FailedBefore(error));
+                }
                 PathModuleStatus::Failed(error) => {
                     return Err(PathModuleRequireError::Initializer(error));
                 }
@@ -770,6 +798,70 @@ impl PathModuleRegistry {
         };
         self.ready.notify_all();
         result
+    }
+
+    /// The CommonJS records the bodies of `boundary` published and have not
+    /// finished: `(path, record value)`. Asked when it throws.
+    pub(super) fn unfinished_publications(&self, boundary: u64) -> Vec<(String, u64)> {
+        let state = self.lock();
+        let unfinished = |entry: &PathModuleEntry| {
+            entry.boundary == boundary && matches!(entry.status, PathModuleStatus::Initializing(_))
+        };
+        let mut found = Vec::new();
+        for (record, entry) in state.records.iter().enumerate() {
+            if let (true, Some(exports)) = (unfinished(entry), entry.exports) {
+                if let Some(path) = state.path_of(record as u32) {
+                    found.push((path, exports));
+                }
+            }
+        }
+        found
+    }
+
+    /// The factory of `key` is about to run again: the entry takes a new
+    /// publication, as before its first run. While that body is still
+    /// running (it removed its own cache entry and was required again) the
+    /// entry stays with the outer run.
+    pub(super) fn begin_rerun(&self, key: &str) -> Option<BeforeRerun> {
+        let mut state = self.lock();
+        let record = state.locate(ModuleRef::Path(key), Create::No)?;
+        let entry = &mut state.records[record as usize];
+        let nested = matches!(entry.status, PathModuleStatus::Initializing(_));
+        if !nested {
+            entry.status = PathModuleStatus::Registered;
+        }
+        Some(BeforeRerun {
+            nested,
+            exports: entry.exports,
+            boundary: entry.boundary,
+        })
+    }
+
+    /// The factory of `key` returned, or threw `error`. `before.exports` is
+    /// the caller's rooted value. A run that published itself has settled
+    /// its entry; the outer run gets its entry back when the inner one threw.
+    pub(super) fn end_rerun(
+        &self,
+        key: &str,
+        before: BeforeRerun,
+        error: Option<crate::exception::Caught>,
+    ) {
+        let mut state = self.lock();
+        let Some(record) = state.locate(ModuleRef::Path(key), Create::No) else {
+            return;
+        };
+        let entry = &mut state.records[record as usize];
+        if before.nested {
+            entry.boundary = before.boundary;
+            if error.is_some() {
+                entry.exports = before.exports;
+            }
+        } else if entry.status == PathModuleStatus::Registered {
+            entry.status = match error {
+                Some(error) => PathModuleStatus::Failed(error),
+                None => PathModuleStatus::Initialized,
+            };
+        }
     }
 
     /// Resolution tests presence without executing initializers or reading
@@ -946,7 +1038,10 @@ mod path_module_registry_tests {
         });
         let observed = match observed {
             Ok(value) => value,
-            Err(PathModuleRequireError::Initializer(error)) => return Err(error),
+            Err(
+                PathModuleRequireError::Initializer(error)
+                | PathModuleRequireError::FailedBefore(error),
+            ) => return Err(error),
             Err(PathModuleRequireError::OwnershipConflict) => {
                 panic!("loader serialization admitted a cross-owner cycle")
             }
@@ -1258,6 +1353,111 @@ mod path_module_registry_tests {
         let state = registry.lock();
         assert_eq!(state.initializing_count, 0);
         assert!(state.eager_initializers.is_empty());
+    }
+
+    const FACTORY: u64 = 0xFAC;
+
+    /// One run of a CommonJS body that publishes `record`, inside its module
+    /// boundary; `error`: it throws before its end.
+    fn run_body(
+        registry: &PathModuleRegistry,
+        path: &str,
+        record: u64,
+        error: Option<crate::exception::Caught>,
+    ) {
+        let boundary = registry.begin_module_boundary();
+        assert!(registry.register_partial(path.into(), record, Some(FACTORY)));
+        assert_eq!(
+            registry.unfinished_publications(boundary),
+            vec![(path.to_owned(), record)]
+        );
+        if error.is_none() {
+            assert!(registry.register_final_exports(path.into(), record));
+            assert!(registry.unfinished_publications(boundary).is_empty());
+        }
+        registry.finish_module_boundary(boundary, error);
+    }
+
+    fn no_run(_: usize) -> Result<(), crate::exception::Caught> {
+        panic!("only the factory may run again")
+    }
+
+    #[test]
+    fn a_failed_commonjs_module_runs_again_and_its_import_does_not() {
+        let registry = PathModuleRegistry::default();
+        let module = ModuleRef::Guarded {
+            number: 1,
+            init_addr: 91,
+            guard: 92,
+        };
+        let first = caught(0xBAD);
+        assert_eq!(
+            registry.require_with(module, &|_| {
+                run_body(&registry, "lib.js", 0xA1, Some(first));
+                Err(first)
+            }),
+            Err(PathModuleRequireError::Initializer(first))
+        );
+        let second = caught(0xBAE);
+        for (error, seen) in [(Some(second), first), (None, second)] {
+            assert_eq!(registry.published_exports("lib.js"), None);
+            assert_eq!(
+                registry.require_with("lib.js", &no_run),
+                Err(PathModuleRequireError::FailedBefore(seen))
+            );
+            assert_eq!(registry.factory("lib.js"), Some(FACTORY));
+            let before = registry.begin_rerun("lib.js").expect("a path entry");
+            assert!(!before.nested);
+            run_body(&registry, "lib.js", 0xA2, error);
+            registry.end_rerun("lib.js", before, error);
+        }
+        assert_eq!(registry.require_with("lib.js", &no_run), Ok(Some(0xA2)));
+        // The guarded evaluation, an `import`, keeps the first error.
+        assert_eq!(
+            registry.require_with(module, &no_run),
+            Err(PathModuleRequireError::Initializer(first))
+        );
+        let state = registry.lock();
+        assert!(state.eager_initializers.is_empty() && state.module_boundaries.is_empty());
+        assert_eq!(state.initializing_count, 0);
+    }
+
+    #[test]
+    fn a_module_without_a_factory_repeats_its_error() {
+        let registry = PathModuleRegistry::default();
+        assert!(registry.register_init("esm.mjs".into(), 93));
+        let error = caught(0xBAD);
+        for _ in 0..2 {
+            assert_eq!(
+                registry.require_with("esm.mjs", &|_| Err(error)),
+                Err(PathModuleRequireError::Initializer(error))
+            );
+        }
+    }
+
+    /// The body removed its own cache entry and was required again: a throw
+    /// of the inner run leaves the entry to the outer one.
+    #[test]
+    fn a_run_inside_a_run_gives_the_entry_back_when_it_throws() {
+        let registry = PathModuleRegistry::default();
+        let outer = registry.begin_module_boundary();
+        assert!(registry.register_partial("lib.js".into(), 0xA1, Some(FACTORY)));
+        let before = registry.begin_rerun("lib.js").expect("a path entry");
+        assert!(before.nested);
+        let error = caught(0xBAD);
+        run_body(&registry, "lib.js", 0xA2, Some(error));
+        registry.end_rerun("lib.js", before, Some(error));
+        assert_eq!(registry.published_exports("lib.js"), Some(0xA1));
+        assert_eq!(
+            registry.unfinished_publications(outer),
+            vec![("lib.js".to_owned(), 0xA1)]
+        );
+        registry.finish_module_boundary(outer, Some(error));
+        assert_eq!(
+            registry.require_with("lib.js", &no_run),
+            Err(PathModuleRequireError::FailedBefore(error))
+        );
+        assert_eq!(registry.lock().initializing_count, 0);
     }
 
     #[test]

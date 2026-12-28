@@ -1,0 +1,16 @@
+Map.prototype.keys TypeError
+Map.prototype[Symbol.iterator] TypeError
+Set.prototype.values TypeError
+Array.prototype.entries TypeError
+map next TypeError
+map return TypeError
+set next TypeError
+set return TypeError
+during map TypeError
+during map TypeError
+during map.keys TypeError
+during map.keys TypeError
+during set TypeError
+during set TypeError
+during set.values TypeError
+1,a,2,b,1,2,x,y,x,0,p,1,q

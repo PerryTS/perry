@@ -99,12 +99,13 @@ pub(in crate::builtins) fn bobj_method(
             // iterator yields CreateArrayFromList(« key, value ») only
             // (24.1.5.1), never a key or a value itself; Set.prototype
             // [@@iterator] is values (24.2.3.11): the elements.
-            let vals = match m.keyed_collection(t) {
-                true => {
+            let vals = match (kind, m.keyed_collection(t)) {
+                (_, true) => {
                     let (keys, vals) = (m.map_keys(t), m.map_vals(t));
                     entry_pairs(m, call, Some(keys), vals)
                 }
-                false => {
+                ("Set", false) => elems,
+                (_, false) => {
                     let pairs = entry_pairs(m, call, Some(elems), elems);
                     let vals = m.node_l("coll-iter");
                     m.edge(elems, vals);

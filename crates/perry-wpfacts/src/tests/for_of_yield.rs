@@ -222,7 +222,7 @@ fn a_destructuring_past_the_end_keeps_undefined() {
         "#,
     );
     assert!(
-        open(&pf, "trim"),
+        type_error_arm(&pf, "trim", true),
         "{:?}\n{}",
         verdicts(&pf, "trim"),
         pf.dump_text()
