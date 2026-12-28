@@ -739,10 +739,13 @@ pub(super) fn compile_closure(
         blk.inttoptr(I64, &context_bits)
     });
 
+    // A captured scope group is keyed by its first member, which the body need
+    // not name: without its key here, a nested closure would capture that
+    // member's value in place of the group's object.
     let mut closure_boxed_vars: HashSet<u32> = closure_relevant_ids
         .iter()
         .filter(|id| module_boxed_vars.contains(id))
-        .copied()
+        .flat_map(|id| [*id, cross_module.scope_map.capture_key(*id)])
         .collect();
     super::arguments::add_arguments_mapped_boxes(params, Some(body), &mut closure_boxed_vars);
     // The region proofs that hold for the whole body: the parameter is never
