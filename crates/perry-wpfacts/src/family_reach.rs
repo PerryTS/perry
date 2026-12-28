@@ -9,7 +9,7 @@
 //! `perry_runtime_manifest::families`. A family is live as soon as one rule
 //! fires, and the first rule that fires is the dump's reason:
 //!
-//! - **L0** the solve is incomplete (aborted, widened, per unit): every
+//! - **L0** the solve is incomplete (aborted): every
 //!   family.
 //! - **L1** an unknown world: interpreted code may run, a call of an unknown
 //!   function value was solved, some node holds ⊤ (every undeclared built-in
@@ -46,10 +46,7 @@ mod text;
 /// `PERRY_FACTS_FAMILY_REACH=0` (or `off`, `false`): the fact is not
 /// computed and not dumped; a reader treats every family as live.
 pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_FAMILY_REACH").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_FAMILY_REACH")
 }
 
 /// One family's verdict.
@@ -987,20 +984,14 @@ fn closed_requested(m: &Model) -> bool {
     m.explain || std::env::var("PERRY_FACTS_FAMILY_REACH").as_deref() == Ok("closed")
 }
 
-/// The fact, after the fixpoint. `cfg.unit`: the modules are one unit of a
-/// larger program (L0). `cfg.dynamic_code`: the driver linked the
-/// interpreter (an input of the solve, reported as such).
+/// Derive family reach after the fixpoint.
 pub(crate) fn derive(g: &crate::r#gen::Gen, cfg: &crate::FactsConfig) -> FamilyReach {
-    let (unit, dynamic_code, sabotage) = (
-        cfg.unit,
-        cfg.dynamic_code.as_deref(),
-        cfg.sabotage.as_deref(),
-    );
+    let (dynamic_code, sabotage) = (cfg.dynamic_code.as_deref(), cfg.sabotage.as_deref());
     let m = &g.m;
     let mut v = Verdicts::new();
-    let diagnostic = closed_requested(m) && !unit && !m.aborted;
+    let diagnostic = closed_requested(m) && !m.aborted;
     let mut holds_lines = Vec::new();
-    if let Some(why) = unknown_world(m, unit) {
+    if let Some(why) = unknown_world(m) {
         // R-TOP-HOLDS: a family of `TOP_HOLDS_FAMILIES` is live by L1 only
         // when an unknown value may hold a value of it (or reach the global
         // object, run interpreted code, or come from an unbounded origin).
@@ -1069,16 +1060,9 @@ pub(crate) fn derive(g: &crate::r#gen::Gen, cfg: &crate::FactsConfig) -> FamilyR
     }
 }
 
-/// L0 and L1: the solve is incomplete, or the world is unknown; the first
-/// rule that fires is the reason. `unit`: the modules are one unit of a
-/// larger program.
-fn unknown_world(m: &Model, unit: bool) -> Option<String> {
-    if unit {
-        Some("L0:per-unit solve".into())
-    } else if m.aborted {
+fn unknown_world(m: &Model) -> Option<String> {
+    if m.aborted {
         Some("L0:solve aborted".into())
-    } else if m.widened {
-        Some("L0:solve widened".into())
     } else if m.top_calls > 0 {
         Some(format!(
             "L1:{} calls of unknown function values",
@@ -1252,9 +1236,7 @@ fn top_origin_slow(
         None => {
             let max = if s.top_unbounded.is_empty() {
                 1
-            } else if m.explain
-                || std::env::var("PERRY_FACTS_FAMILY_REACH").as_deref() == Ok("closed")
-            {
+            } else if closed_requested(m) {
                 32
             } else {
                 0
@@ -1687,9 +1669,9 @@ impl NativeDispatch {
 /// assumption (the externs' own routes are not modeled). O3: a route the
 /// solve resolved that no site states ([`dispatch_route`]). O4: a
 /// HIR-specialized member op whose record states no receiver (`member_ops`).
-pub(crate) fn derive_dispatch(g: &crate::r#gen::Gen, cfg: &crate::FactsConfig) -> NativeDispatch {
+pub(crate) fn derive_dispatch(g: &crate::r#gen::Gen) -> NativeDispatch {
     let m = &g.m;
-    let open = unknown_world(m, cfg.unit)
+    let open = unknown_world(m)
         .map(|why| format!("O1:{why}"))
         .or_else(|| {
             (!m.native_extern_fired.is_empty()).then(|| "O2:native externs are assumed".to_owned())

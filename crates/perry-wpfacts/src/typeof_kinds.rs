@@ -19,14 +19,12 @@
 //!   literal (`Lit`, or a `Class` with `literal_shape`), an
 //!   `Object.create` result (`ObjCreate`).
 //!
-//! Anything else refuses the binding: ⊤, a bare marker (another unit's
-//! value, any value), a function or bound function, a Proxy, a class
+//! The binding is refused for TOP, a function or bound function, a Proxy, a class
 //! object or prototype, a builtin namespace or function, a builtin object
 //! (`BObj`: a typed array may be a raw word, a host object a handle), an
 //! instance of a user class (it may extend a builtin, or `Function`) and an
-//! instance of `new f()` (`FnInst`: `f` may return a function). A marker
-//! beside values stands for no value of its own (DECISIONS 76) and is
-//! skipped, as `bindings::facts_of` does. The primitive `DECLINED` refuses.
+//! instance of new f() since f may return a function. DECLINED also refuses the
+//! binding.
 //!
 //! Codegen (`expr::compare_typeof_literal`, `typeof_set`) then decides
 //! `typeof x === "number"` / `"object"` / `"function"` of a `LocalGet` of
@@ -46,10 +44,7 @@ use crate::model::{Model, NodeId, TOP, TmplKind, TokKind, prim};
 
 /// `PERRY_FACTS_TYPEOF_KINDS=0` turns the fact off.
 pub fn enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_FACTS_TYPEOF_KINDS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
+    perry_hir::fact_flags::switch_on("PERRY_FACTS_TYPEOF_KINDS")
 }
 
 /// The primitive kinds of what `nodes` hold together, when every object
@@ -65,11 +60,8 @@ pub(crate) fn of(m: &Model, nodes: &[NodeId]) -> Option<u16> {
         let node = &m.nodes[n as usize];
         prims |= node.prim;
         for t in node.pts.to_sorted() {
-            if t == TOP || m.bare_marker(t) {
+            if t == TOP {
                 return None;
-            }
-            if m.beside_values(t) {
-                continue;
             }
             let TokKind::Obj(tm, _) = m.toks[t as usize] else {
                 return None;

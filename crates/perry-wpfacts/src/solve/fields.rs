@@ -13,12 +13,11 @@ impl Model {
 
     /// `t` is a typed array or a Buffer, an integer-indexed exotic object
     /// (ECMA-262 10.4.5): its elements are Numbers (BigInts). Not a
-    /// DataView, not a marker standing for a caller's value.
+    /// DataView, not a caller value.
     pub(crate) fn typed_array_elements(&self, t: Tok) -> bool {
         matches!(&self.toks[t as usize], TokKind::Obj(tm, _)
             if matches!(self.tmpls[*tm as usize].kind,
                 TmplKind::BObj { what: "TypedArray" | "Buffer", .. }))
-            && !self.is_marker(t)
     }
 
     /// Rule C1: a [[Get]] of `length` on typed array `t` is the
@@ -286,9 +285,7 @@ impl Model {
             });
         }
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
-        self.nodes[n as usize].frame = self.fam_home(t);
-        let marker = self.is_marker(t);
-        self.nodes[n as usize].set_of_marker(marker);
+        self.nodes[n as usize].frame = 0;
         self.fields.insert((t, a), n);
         // A view's [[ViewedArrayBuffer]] is an internal slot, no property:
         // only its birth writes it and only `.buffer` reads it; no key
@@ -303,10 +300,6 @@ impl Model {
             self.add_prim(n, prim::NUM);
         }
         self.rel(|| format!("fieldnode {n} {t} {a}"));
-        // A marker has no fields (`store_into`): its any-key field holds
-        // only its reach marker. Under a named key it holds that key's
-        // reach marker instead (design §18.4).
-        // A path marker's named field holds its step (DECISIONS 158).
         // A class private field (`Model::private_atom`) is reached by its
         // name only, by its class's code: no computed key writes or reads
         // it, no spread copies it, no reflection lists it.
@@ -318,12 +311,9 @@ impl Model {
         // names it. No computed key writes or reads it, no spread copies it,
         // no reflection lists it, so an object that has no such slot (a
         // value that is no promise, under [[PromiseResult]]) holds nothing
-        // there. A marker keeps its reach: unmodeled code made that object.
+        // there.
         let slot = self.is_internal_atom(a);
-        if self.is_marker(t) && (!self.reach_marker.contains(&t) || self.is_path_marker(t)) {
-            let r = self.keyed_reach_of(t, a);
-            self.add_tok(n, r);
-        } else if !slot {
+        if !slot {
             // An array's (a typed array's) named non-index key is its own
             // key: its elements (`field_any`) are read under an index only
             // (`named_any`, `elems_apart`): a numeric key, the element key or
@@ -436,16 +426,6 @@ impl Model {
         // (`enum_escaped`).
         if self.is_num_atom(a) || self.is_escaped(t) {
             self.spread_replay(t, a, n);
-        }
-        // DECISIONS 94: a named field of an array whose elements are a cell.
-        if let Some(&seed) = self.cell_arrs.get(&t) {
-            self.edge(seed, n);
-        }
-        // DECISIONS 241: what the units stored under this key.
-        if let Some(j) = self.joined_of(t) {
-            if let Some(&(_, v)) = j.keys.iter().find(|(k, _)| *k == a) {
-                self.edge(v, n);
-            }
         }
         n
     }
@@ -825,18 +805,6 @@ impl Model {
             .insert((ctx, key, site));
     }
 
-    /// DECISIONS 241: the join's values of function token `t`'s own
-    /// properties (`fn_joined`).
-    pub(super) fn joined_of(&self, t: Tok) -> Option<crate::model::FnJoined> {
-        if self.fn_joined.is_empty() {
-            return None;
-        }
-        match self.toks.get(t as usize) {
-            Some(TokKind::Func(f, _)) => self.fn_joined.get(f).cloned(),
-            _ => None,
-        }
-    }
-
     /// Values stored under an unknown Number key, plus arbitrary-key
     /// writes that may name a number. This is the NUM_KEY range in the
     /// ordinary field space, not a concrete own key: do not publish it as
@@ -860,9 +828,7 @@ impl Model {
                         });
                 }
                 self.nodes[n as usize].obs = self.obs_toks.contains(&t);
-                self.nodes[n as usize].frame = self.fam_home(t);
-                let marker = self.is_marker(t);
-                self.nodes[n as usize].set_of_marker(marker);
+                self.nodes[n as usize].frame = 0;
                 self.fields.insert((t, a), n);
                 self.rel(|| format!("fieldnode {n} {t} {a}"));
                 n
@@ -901,9 +867,7 @@ impl Model {
             });
         }
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
-        self.nodes[n as usize].frame = self.fam_home(t);
-        let marker = self.is_marker(t);
-        self.nodes[n as usize].set_of_marker(marker);
+        self.nodes[n as usize].frame = 0;
         self.field_any.insert(t, n);
         self.rel(|| format!("fieldany {n} {t}"));
         // A JSON object's properties under keys no read names, or an
@@ -922,10 +886,6 @@ impl Model {
         }
         let all = self.all_fields(t);
         self.edge(n, all);
-        // DECISIONS 241: what the units stored under a computed key.
-        if let Some(v) = self.joined_of(t).and_then(|j| j.any) {
-            self.edge(v, n);
-        }
         // Arrays and primitive boxes hold primitives at unknown indices.
         n
     }
@@ -933,7 +893,7 @@ impl Model {
     /// An Array of the program: its elements (`field_any`: what its
     /// construction, `push` and the like put at an index, and every store
     /// under a computed key) are no value of a named non-index key, which
-    /// reads `named_any` instead. A marker's fields are its reach markers.
+    /// reads `named_any` instead.
     ///
     /// A Map, Set, WeakMap or WeakSet (`builtins::is_collection`) likewise:
     /// its entries (`field_any`) sit in internal slots and are no property
@@ -945,7 +905,7 @@ impl Model {
             TmplKind::Arr { .. } | TmplKind::Args { .. } => true,
             TmplKind::BObj { what, .. } => builtins::is_collection(what),
             _ => false,
-        }) && !self.is_marker(t)
+        })
     }
 
     /// `t` keeps its elements apart from its names: an Array, an arguments
@@ -1033,7 +993,7 @@ impl Model {
             });
         }
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
-        self.nodes[n as usize].frame = self.fam_home(t);
+        self.nodes[n as usize].frame = 0;
         self.named_any.insert(t, n);
         self.rel(|| format!("namedany {n} {t}"));
         let any = self.field_any(t);
@@ -1070,11 +1030,8 @@ impl Model {
     /// An Error born here owns, as enumerable properties, what the program
     /// stored on it (rule ERR-OWN, `builtins::error_own_props_are_stores`).
     /// Every other builtin object
-    /// (Date, collections, markers …), a host
-    /// namespace, a builtin function, a native prototype and ⊤ hold own
-    /// properties the model does not list. A stand-in (`site: u32::MAX`, another unit's array as this
-    /// unit sees it, DECISIONS 94) holds what other units wrote in a cell,
-    /// not in these fields.
+    /// (Date, collections), host namespaces, builtin functions, native prototypes
+    /// and TOP can have properties outside the field table.
     pub(crate) fn own_props_modelled(&self, t: Tok) -> bool {
         // The core error's own properties are its fields: the strings and
         // primitives `runtime_error` gives it and the values its producers
@@ -1184,9 +1141,7 @@ impl Model {
     /// object: every store of the class's code under it lands here
     /// (`store_into`). Only that code names it, all of it in this unit, and
     /// an object holds it only once the class's own initializer ran on it
-    /// (the brand), so a read on a receiver this unit does not own (a
-    /// marker, ⊤, another unit's instance) finds what this holds: the
-    /// value never leaves through that receiver.
+    /// it (the brand). A read through TOP uses the same private field node.
     pub fn private_field(&mut self, a: Atom) -> NodeId {
         #[cfg(test)]
         if self.packet_scope.is_some() && self.packet_protocol_depth == 0 {
@@ -1207,15 +1162,13 @@ impl Model {
         n
     }
 
-    /// `t` is an object of this unit (no marker, ⊤ or stand-in): its
+    /// `t` is an object of this unit (⊤ or stand-in): its
     /// private fields are its own field nodes.
     pub(crate) fn owns_private(&self, t: Tok) -> bool {
-        match self.toks[t as usize] {
-            TokKind::Obj(tm, _) | TokKind::ClassObj(tm) => {
-                !self.is_marker(t) && !self.foreign.contains_key(&tm)
-            }
-            _ => false,
-        }
+        matches!(
+            self.toks[t as usize],
+            TokKind::Obj(..) | TokKind::ClassObj(_)
+        )
     }
 
     /// What Array `t`'s iteration reads at a hole: `undefined` once `t`
@@ -1242,7 +1195,7 @@ impl Model {
                 key: crate::summary::packet::FieldPort::Hole,
             });
         }
-        self.nodes[n as usize].frame = self.fam_home(t);
+        self.nodes[n as usize].frame = 0;
         self.holes.insert(t, n);
         let born_dense = match self.toks[t as usize] {
             TokKind::Obj(tm, _) => {
@@ -1252,7 +1205,7 @@ impl Model {
                         hole_free: true,
                         ..
                     }
-                ) && !self.foreign.contains_key(&tm)
+                )
             }
             _ => false,
         };
@@ -1287,23 +1240,9 @@ impl Model {
             });
         }
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
-        self.nodes[n as usize].frame = self.fam_home(t);
-        let marker = self.is_marker(t);
-        self.nodes[n as usize].set_of_marker(marker);
+        self.nodes[n as usize].frame = 0;
         self.all_fields.insert(t, n);
         self.rel(|| format!("allfields {n} {t}"));
-        // DECISIONS 241: every key the units stored, read under any key.
-        if let Some(j) = self.joined_of(t) {
-            for (_, v) in j.keys {
-                self.edge(v, n);
-            }
-        }
-        // A path marker read under a computed key: its `[]` step
-        // (DECISIONS 158).
-        if self.is_path_marker(t) {
-            let s = self.path_step_of(t, None);
-            self.add_tok(n, s);
-        }
         n
     }
 
@@ -1346,7 +1285,7 @@ impl Model {
             });
         }
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
-        self.nodes[n as usize].frame = self.fam_home(t);
+        self.nodes[n as usize].frame = 0;
         self.num_fields.insert(t, n);
         // Rule W10-IDX: the global object's Number-key stores
         // (`builtins::global_num_field`).
@@ -1373,10 +1312,9 @@ impl Model {
     /// reads and writes in its any-key field (`field_any`): an Array, an
     /// arguments object, a collection, a box the runtime fills as an Array
     /// (`iterates_indices`), and the tokens that stand for any object
-    /// (⊤, a marker) or trap every key (a Proxy).
+    /// (⊤) or trap every key (a Proxy).
     pub(crate) fn elems_in_any(&self, t: Tok) -> bool {
         t == TOP
-            || self.is_marker(t)
             || self.is_elem_array(t)
             || match self.toks[t as usize] {
                 TokKind::Proxy(_) => true,
@@ -1428,7 +1366,7 @@ impl Model {
             return n;
         }
         let elems = self.array_like_elems(t);
-        let n = self.per_token_nodes(|m| m.node_l("index-get"));
+        let n = self.node_l("index-get");
         self.index_gets.insert(t, n);
         self.edge(elems, n);
         if self.no_absent_sabotage {
@@ -1861,14 +1799,14 @@ impl Model {
         let n = self.node_named("NUMLIT", || format!("NUMLIT{i}"));
         let nd = &mut self.nodes[n as usize];
         nd.set_ruled(true);
-        nd.range = crate::model::Iv::literal(i as f64);
+        nd.set_range(crate::model::Iv::literal(i as f64));
         self.add_prim(n, prim::NUM);
         n
     }
 
     pub(crate) fn num_literal_index(&self, key: NodeId) -> Option<u32> {
         let k = &self.nodes[key as usize];
-        let (lo, hi) = (k.range.lo, k.range.hi);
+        let (lo, hi) = (k.range().lo, k.range().hi);
         (self.labels[key as usize] == "NUMLIT" && lo == hi && (0..=u32::MAX as i64).contains(&lo))
             .then_some(lo as u32)
     }

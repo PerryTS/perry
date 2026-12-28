@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 
 pub(crate) fn collect(g: &Gen<'_>, bindings: &mut [ModuleBindings], sabotage: bool) {
     let m = &g.m;
-    if m.aborted || m.unit_mode {
+    if m.aborted {
         return;
     }
     // A marker stands for values that are not in the node that holds it; it

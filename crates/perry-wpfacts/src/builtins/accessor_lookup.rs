@@ -34,9 +34,9 @@ pub(crate) fn is_realm_accessor(identity: &str) -> bool {
 /// (`__proto__`), a string (`flags`), or a host value no receiver decides
 /// (the lazy global getters return a host module object): ⊤.
 pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
-    let n = realm_accessor_run(m, call, r.is_some(), r);
-    if let (Some(n), Some(r)) = (n, r) {
-        realm_accessor_recv(m, n, r, call);
+    if let (Some(n), Some(r)) = (realm_accessor_run(m, call, r), r) {
+        m.add_tok(n, r);
+        m.add_tok(m.calls[call as usize].ret, r);
     }
 }
 
@@ -177,25 +177,7 @@ fn getter_reaches(m: &Model, r: Tok, identity: &str, key: &str) -> bool {
         == Some(identity)
 }
 
-/// Receiver `r` of a realm accessor's run at `call` whose `this` node is
-/// `n` (`realm_accessor_run`): `this` is read, its prototype read and
-/// replaced, and @@species returns it.
-pub(crate) fn realm_accessor_recv(m: &mut Model, n: NodeId, r: Tok, call: CallId) {
-    let ret = m.calls[call as usize].ret;
-    m.add_tok(n, r);
-    m.add_tok(ret, r);
-}
-
-/// The steps of a realm accessor's call (`realm_accessor_call`), with its
-/// `this` node when the call has a receiver (`this`). No step branches on
-/// which receiver: every receiver of the call can share one `this` node
-/// (rule FB-ONE-RUN, `Model::fb_one_run`, which passes no `recv`).
-pub(crate) fn realm_accessor_run(
-    m: &mut Model,
-    call: CallId,
-    this: bool,
-    recv: Option<Tok>,
-) -> Option<NodeId> {
+fn realm_accessor_run(m: &mut Model, call: CallId, recv: Option<Tok>) -> Option<NodeId> {
     let c = m.calls[call as usize].clone();
     m.add_prim(c.ret, prim::ALL);
     m.add_top(c.ret, |_| "result of a realm accessor: a host value".into());
@@ -226,9 +208,7 @@ pub(crate) fn realm_accessor_run(
             },
         );
     }
-    if !this {
-        return None;
-    }
+    recv?;
     let n = m.node_l("realm-accessor-this");
     // `RegExp.prototype.flags` [[Get]]s the flag keys of `this` (program
     // getters run on it) and only applies ToBoolean to them (22.2.6.4): the
@@ -241,10 +221,6 @@ pub(crate) fn realm_accessor_run(
         ThisArg::Node(t) => Some(t),
         _ => None,
     };
-    let recv = recv.or(match c.this {
-        ThisArg::Tok(t) => Some(t),
-        _ => None,
-    });
     if m.realm_accessor_done.insert((None, this_node, recv)) {
         let got = m.node_l("realm-accessor-get");
         m.cons(
@@ -359,7 +335,7 @@ pub(crate) fn annexb_lookup(m: &mut Model, origin: Option<Tok>, call: CallId, se
         });
         return;
     };
-    if origin == TOP || (m.is_marker(origin) && !m.virt_protos.contains_key(&origin)) {
+    if origin == TOP {
         m.implicit(origin, reason, Protocol::Callback, m.thrown);
         m.add_top(c.ret, |_| {
             "accessor descriptor on an unknown receiver".into()

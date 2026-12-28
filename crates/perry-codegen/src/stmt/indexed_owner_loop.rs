@@ -12,6 +12,7 @@ use crate::expr::byte_cell::{LaneMem, Owners, lane_align, shared_views};
 use crate::expr::tdz_module_check::{emit_is_declared, loop_can_skip_read, undeclared_in_loop};
 use crate::types::{DOUBLE, F32, I1, I8, I16, I32, I64};
 use anyhow::Result;
+use perry_hir::fact_flags::switch_on;
 use perry_hir::{BinaryOp, CompareOp, Expr, Stmt, UnaryOp, UpdateOp};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,15 +46,6 @@ mod storage;
 mod sum;
 pub(super) use bisect::lower as lower_bisection;
 use storage::*;
-
-/// Whether the off switch `name` leaves its rule on (`0`, `off`, `false`
-/// turn it off).
-fn switch_on(name: &str) -> bool {
-    !matches!(
-        std::env::var(name).as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
 
 #[derive(Default)]
 struct Plan {

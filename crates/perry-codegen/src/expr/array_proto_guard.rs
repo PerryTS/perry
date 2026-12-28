@@ -149,12 +149,7 @@ pub(crate) fn emit_array_has_named_layout(blk: &mut LlBlock, arr_addr: &str) -> 
 ///   proven Array reach their direct arm unguarded.
 ///
 /// Read per call, like `PERRY_PUSH_METHOD_TIERS`; a compile-cache input.
-pub(crate) fn method_tiers_enabled() -> bool {
-    !matches!(
-        std::env::var("PERRY_ARRAY_METHOD_TIERS").as_deref(),
-        Ok("0") | Ok("off") | Ok("false")
-    )
-}
+pub(crate) use perry_hir::fact_flags::array_method_tiers as method_tiers_enabled;
 
 /// The runtime question behind an Array site's guard: with the switch on,
 /// THE Array-site predicate (`js_array_method_needs_get`: also yes for an
