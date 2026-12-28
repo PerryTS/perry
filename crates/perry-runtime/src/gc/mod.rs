@@ -1508,6 +1508,8 @@ pub(crate) use tests::support::{
     CopyingNurseryTestGuard, GcTriggerThresholdTestGuard,
     register_runtime_handle_root_scanner_for_tests,
 };
+#[cfg(test)]
+pub(crate) use tests::support::{cell_generation, collection_reached, kept_in_place};
 
 #[cfg(test)]
 pub(crate) fn test_external_side_live_bytes() -> usize {

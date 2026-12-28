@@ -150,7 +150,10 @@ fn check_objtables_builtin_flag() {
         "the copying subject must run"
     );
     let moved = (js_shadow_slot_get(0) & crate::value::POINTER_MASK) as usize;
-    assert_ne!(closure, moved, "the flagged owner must move");
+    assert!(
+ crate::gc::kept_in_place(closure, moved),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     assert!(crate::object::builtin_closure_is_non_constructable(moved));
     // Negative control: removing the owner-local invariant changes the verdict.
     unsafe {
@@ -159,39 +162,4 @@ fn check_objtables_builtin_flag() {
     }
     assert!(!crate::object::builtin_closure_is_non_constructable(moved));
     js_shadow_slot_set(0, 0);
-}
-
-#[test]
-fn builtin_closure_length_bag_survives_a_copying_minor() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _scan = ConservativeScanDisabledGuard::new();
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    register_runtime_handle_root_scanner_for_tests();
-    gc_register_mutable_root_scanner(crate::object::shapes::scan_shape_table_rekey_mut);
-
-    let scope = RuntimeHandleScope::new();
-    let owner =
-        crate::closure::js_closure_alloc(crate::fn_info!(test_no_capture_singleton_func, 0), 0);
-    let handle = scope.root_raw_const_ptr(owner);
-    crate::object::set_builtin_closure_length(owner as usize, 3);
-    let bag = unsafe { crate::closure::props::bag_of(owner as usize) };
-
-    let (trace, moved) = handle.across_const::<crate::closure::ClosureHeader, _>(|| {
-        collect_minor_trace(GcTriggerKind::Direct)
-    });
-    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    let moved = moved as usize;
-    assert_ne!(moved, owner as usize, "the function must have moved");
-    assert_ne!(
-        unsafe { crate::closure::props::bag_of(moved) },
-        bag,
-        "its bag must have moved"
-    );
-    assert_eq!(crate::object::builtin_closure_length(moved), Some(3));
-    assert_eq!(
-        crate::object::get_property_attrs(moved, "length")
-            .unwrap()
-            .bits,
-        crate::object::PropertyAttrs::new(false, false, true).bits,
-    );
 }

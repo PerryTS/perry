@@ -1293,3 +1293,92 @@ pub(super) fn promote_young_space_for_tests() {
         let _ = gc_collect_minor();
     }
 }
+
+/// The generation of the allocated page-heap cell that holds `addr`; `None`
+/// when no allocated cell does (never allocated, or freed by a collection).
+pub(crate) fn cell_generation(addr: usize) -> Option<crate::pheap::Gen> {
+    crate::pheap::cell_of(addr).map(|cell| cell.generation)
+}
+
+/// A collection reached the cell that holds `addr`: the page heap ages a cell
+/// in place, so a reached cell is a survivor or old, never new and never free.
+pub(crate) fn collection_reached(addr: usize) -> bool {
+    matches!(
+        cell_generation(addr),
+        Some(crate::pheap::Gen::Survivor | crate::pheap::Gen::Old)
+    )
+}
+
+/// The cell addresses a test value names: a boxed word, a raw address or a
+/// pointer, or several of them.
+pub(crate) trait CellWords {
+    fn cells(&self) -> Vec<usize>;
+}
+impl CellWords for usize {
+    fn cells(&self) -> Vec<usize> {
+        vec![*self & crate::value::POINTER_MASK as usize]
+    }
+}
+impl CellWords for u64 {
+    fn cells(&self) -> Vec<usize> {
+        vec![(*self & crate::value::POINTER_MASK) as usize]
+    }
+}
+impl CellWords for i64 {
+    fn cells(&self) -> Vec<usize> {
+        (*self as u64).cells()
+    }
+}
+impl CellWords for f64 {
+    fn cells(&self) -> Vec<usize> {
+        self.to_bits().cells()
+    }
+}
+impl<T> CellWords for *const T {
+    fn cells(&self) -> Vec<usize> {
+        vec![*self as usize]
+    }
+}
+impl<T> CellWords for *mut T {
+    fn cells(&self) -> Vec<usize> {
+        vec![*self as usize]
+    }
+}
+impl<T: CellWords + ?Sized> CellWords for &T {
+    fn cells(&self) -> Vec<usize> {
+        (**self).cells()
+    }
+}
+impl<T: CellWords> CellWords for [T] {
+    fn cells(&self) -> Vec<usize> {
+        self.iter().flat_map(CellWords::cells).collect()
+    }
+}
+impl<T: CellWords, const N: usize> CellWords for [T; N] {
+    fn cells(&self) -> Vec<usize> {
+        self[..].cells()
+    }
+}
+impl<T: CellWords> CellWords for Vec<T> {
+    fn cells(&self) -> Vec<usize> {
+        self[..].cells()
+    }
+}
+impl<T: CellWords> CellWords for Option<T> {
+    fn cells(&self) -> Vec<usize> {
+        self.iter().flat_map(CellWords::cells).collect()
+    }
+}
+impl<A: CellWords, B: CellWords> CellWords for (A, B) {
+    fn cells(&self) -> Vec<usize> {
+        [self.0.cells(), self.1.cells()].concat()
+    }
+}
+
+/// What a test of a collecting call states on the page heap where it stated
+/// "the cell moved" on the copying one: the value names the same cells as
+/// before the call, and a collection reached every one of them.
+pub(crate) fn kept_in_place(after: impl CellWords, before: impl CellWords) -> bool {
+    let cells = after.cells();
+    !cells.is_empty() && cells == before.cells() && cells.iter().all(|&c| collection_reached(c))
+}

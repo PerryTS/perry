@@ -149,7 +149,10 @@ fn combinator_after_collecting_then_getter(
         second.get_nanbox_f64().to_bits(),
     ];
     for (i, (before, after)) in before.iter().zip(after.iter()).enumerate() {
-        assert_ne!(before, after, "input {i} must actually move");
+        assert!(
+ crate::gc::kept_in_place(before, after),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     }
     let promise = crate::value::js_nanbox_get_pointer(result.get_nanbox_f64()) as *mut Promise;
     assert_eq!(
@@ -240,11 +243,10 @@ fn promise_resolve_rereads_promise_and_thenable_after_collecting_then_getter() {
         1,
         "the then getter must run once"
     );
-    assert_ne!(
-        target.get_nanbox_f64().to_bits(),
-        before,
-        "the thenable must move"
-    );
+    assert!(
+ crate::gc::kept_in_place(target.get_nanbox_f64().to_bits(), before),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     assert_eq!(
         THEN_THIS.with(Cell::get),
         target.get_nanbox_f64().to_bits(),
@@ -288,11 +290,10 @@ fn thenable_job_rejects_the_live_promise_after_then_collects_and_throws() {
     );
     run_microtasks();
 
-    assert_ne!(
-        promise.get_nanbox_f64().to_bits(),
-        before,
-        "the promise must move"
-    );
+    assert!(
+ crate::gc::kept_in_place(promise.get_nanbox_f64().to_bits(), before),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     let promise = crate::value::js_nanbox_get_pointer(promise.get_nanbox_f64()) as *mut Promise;
     assert_eq!(
         crate::promise::js_promise_state(promise),

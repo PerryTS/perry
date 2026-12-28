@@ -72,11 +72,10 @@ fn check_saved(observed: bool) {
     // Both the first batch and all its runtime handles have gone away.
     crate::gc::gc_collect_minor();
     crate::gc::js_gc_collect();
-    assert_ne!(
-        context::imports(owner.get_nanbox_f64()).to_bits(),
-        before,
-        "saved context must actually move between polls"
-    );
+    assert!(
+ crate::gc::kept_in_place(context::imports(owner.get_nanbox_f64()).to_bits(), before),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     assert!(
         JSValue::from_bits(
             crate::weakref::js_weakref_deref(weak_promise.get_nanbox_f64()).to_bits()

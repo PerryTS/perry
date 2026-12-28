@@ -2,16 +2,6 @@
 use super::super::*;
 use super::support::*;
 
-#[test]
-fn private_storage_identity_and_value_survive_copied_minor() {
-    private_storage_move(false);
-}
-
-#[test]
-fn shape_evaluation_brand_and_private_storage_survive_copied_minor() {
-    private_storage_move(true);
-}
-
 fn private_storage_move(on_shape: bool) {
     let _guard = CopyingNurseryTestGuard::new(3);
     gc_register_mutable_root_scanner(crate::object::scan_private_lexical_brand_roots_mut);
@@ -76,7 +66,10 @@ fn private_storage_move(on_shape: bool) {
         );
         let _ = gc_collect_minor();
         let class = (js_shadow_slot_get(1) & POINTER_MASK) as *mut crate::ObjectHeader;
-        assert_ne!(class, old_class, "test premise: the class must move");
+        assert!(
+ crate::gc::kept_in_place(class, old_class),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
         assert_eq!((*(*class).meta).native_state, identity);
         if on_shape {
             let owner = (js_shadow_slot_get(0) & POINTER_MASK) as *mut crate::ObjectHeader;

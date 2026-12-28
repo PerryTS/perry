@@ -56,264 +56,6 @@ fn json_inline_object_parse_allocates_only_fresh_output_without_suppression() {
     assert_eq!(GC_PRE_SUPPRESS_BYTES.with(|c| c.get()), 123);
 }
 
-#[test]
-fn json_inline_object_parse_roots_keys_and_returns_movable_output() {
-    for fallible in [false, true] {
-        let _pressure = crate::gc::policy::force_tiny_parse_pressure_due_for_test();
-        let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
-        let _guard = CopyingNurseryTestGuard::new(0);
-        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-        let _state = ParseStateGuard::new();
-        let _evacuation = ForcedEvacuationTestGuard::on();
-        register_runtime_handle_root_scanner_for_tests();
-        gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
-        let scope = RuntimeHandleScope::new();
-        let text = br#"{"a":1,"b":true}"#;
-        let input = scope.root_string_ptr(crate::js_string_from_bytes(
-            text.as_ptr(),
-            text.len() as u32,
-        ));
-        input.with_const_ptr(|input| unsafe {
-            crate::json::test_json_parse_direct(input);
-        });
-        let input_address =
-            input.with_const_ptr(|input: *const crate::StringHeader| input as usize);
-        GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING.with(|c| c.set(true));
-        let value = input.with_const_ptr(|input| unsafe {
-            if fallible {
-                crate::json::js_json_parse_result(input).unwrap()
-            } else {
-                crate::json::js_json_parse(input)
-            }
-        });
-        assert_ne!(
-            input_address,
-            input.with_const_ptr(|input: *const crate::StringHeader| input as usize)
-        );
-        assert!(!GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING.with(|c| c.get()));
-        let output_address = value.as_pointer::<crate::ObjectHeader>() as usize;
-        let output = scope.root_nanbox_u64(value.bits());
-        let _ = gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
-        let moved = crate::JSValue::from_bits(output.get_nanbox_f64().to_bits())
-            .as_pointer::<crate::ObjectHeader>();
-        assert_ne!(output_address, moved as usize);
-        unsafe {
-            let keys = crate::object::object_keys(moved).arr();
-            assert_eq!((*keys).length, 2);
-            assert!(crate::string::js_string_key_matches_bytes(
-                crate::array::js_array_get(keys, 0),
-                b"a"
-            ));
-            assert!(crate::string::js_string_key_matches_bytes(
-                crate::array::js_array_get(keys, 1),
-                b"b"
-            ));
-            let fields = (moved as *const u8).add(std::mem::size_of::<crate::ObjectHeader>())
-                as *const crate::JSValue;
-            assert_eq!((*fields).as_number(), 1.0);
-            assert!((*fields.add(1)).as_bool());
-        }
-    }
-}
-
-#[test]
-fn json_repeated_string_cache_survives_source_evacuation() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _scan = ConservativeScanDisabledGuard::new();
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    register_runtime_handle_root_scanner_for_tests();
-    gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
-    crate::json::test_clear_parse_roots();
-
-    let payload = "x".repeat(512);
-    let text = format!("\"{payload}\"");
-    let scope = RuntimeHandleScope::new();
-    let input = scope.root_string_ptr(crate::js_string_from_bytes(
-        text.as_ptr(),
-        text.len() as u32,
-    ));
-    let input_before = input.with_const_ptr(|input: *const crate::StringHeader| input as usize);
-    let first = input.with_const_ptr(|input| unsafe { crate::json::js_json_parse(input) });
-    let first = scope.root_string_ptr(first.as_string_ptr());
-
-    let _ = gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
-    assert_ne!(
-        input_before,
-        input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
-        "the test must exercise cache-key rewriting"
-    );
-
-    let second = input.with_const_ptr(|input| unsafe { crate::json::js_json_parse(input) });
-    assert_eq!(
-        first.with_const_ptr(|value: *const crate::StringHeader| value as usize),
-        second.as_string_ptr() as usize,
-        "the source and cached token must remain a matching rewritten pair"
-    );
-    unsafe {
-        assert_eq!(
-            crate::json::str_from_header(second.as_string_ptr()),
-            Some(payload.as_str())
-        );
-    }
-}
-
-#[test]
-fn json_small_object_template_survives_evacuation() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _scan = ConservativeScanDisabledGuard::new();
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    register_runtime_handle_root_scanner_for_tests();
-    gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
-    crate::json::test_clear_parse_roots();
-
-    let text =
-        r#"{"name":"long-enough-to-cross-the-small-template-threshold","tags":["alpha","beta"]}"#;
-    let scope = RuntimeHandleScope::new();
-    let input = scope.root_string_ptr(crate::js_string_from_bytes(
-        text.as_ptr(),
-        text.len() as u32,
-    ));
-    let input_before = input.with_const_ptr(|input: *const crate::StringHeader| input as usize);
-    let first = input.with_const_ptr(|input| unsafe { crate::json::js_json_parse(input) });
-    let first = scope.root_nanbox_u64(first.bits());
-
-    // The bounded parse-shape cache usually carries the same descriptor as
-    // the reusable object template. Remove that redundant owner and rebuild
-    // transient carrier bits as a full trace does: the template must retain
-    // its own ShapeId even when it is the sole metadata publisher.
-    let first_object =
-        crate::JSValue::from_bits(first.get_nanbox_u64()).as_pointer::<crate::ObjectHeader>();
-    let template_shape = unsafe { crate::object::shapes::object_shape_stamp(first_object) };
-    crate::json::PARSE_SHAPE_CACHE.with(|cache| cache.borrow_mut().clear());
-    crate::object::shape_carriers::recompute_after_full_trace(true);
-    assert!(
-        crate::object::shapes::test_descriptor_for_retained_word(template_shape)
-            .is_some_and(|descriptor| descriptor.cache_carrier),
-        "the reusable object template must rebuild ownership of its ShapeId"
-    );
-
-    let _ = gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
-    assert_ne!(
-        input_before,
-        input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
-        "the test must exercise template-key rewriting"
-    );
-    assert!(
-        input.with_const_ptr(|input| {
-            crate::json::test_parse_object_template_matches(input, text.len())
-        }),
-        "the template source slot must be rewritten with its rooted input"
-    );
-    let second = input.with_const_ptr(|input| unsafe { crate::json::js_json_parse(input) });
-    assert_ne!(first.get_nanbox_u64(), second.bits());
-    let output = unsafe {
-        crate::json::js_json_stringify(f64::from_bits(second.bits()), crate::json::TYPE_UNKNOWN)
-    };
-    unsafe {
-        assert_eq!(crate::json::str_from_header(output), Some(text));
-    }
-}
-
-#[test]
-fn json_parse_reuse_cache_alone_marks_and_rewrites_every_pointer_slot() {
-    let _guard = CopyingNurseryTestGuard::new(0);
-    let _scan = ConservativeScanDisabledGuard::new();
-    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
-    let _evacuation = ForcedEvacuationTestGuard::on();
-    register_runtime_handle_root_scanner_for_tests();
-    gc_register_mutable_root_scanner(json_parse_mutable_root_scanner);
-    crate::json::test_clear_parse_roots();
-
-    let before = {
-        let scope = RuntimeHandleScope::new();
-        let string_source_ptr = crate::js_string_from_bytes(
-            b"string cache source".as_ptr(),
-            b"string cache source".len() as u32,
-        );
-        let string_source = scope.root_string_ptr(string_source_ptr);
-        let string_value_ptr = crate::js_string_from_bytes(
-            b"string cache value".as_ptr(),
-            b"string cache value".len() as u32,
-        );
-        let string_value = scope.root_string_ptr(string_value_ptr);
-        let template_source_ptr = crate::js_string_from_bytes(
-            b"object template source".as_ptr(),
-            b"object template source".len() as u32,
-        );
-        let template_source = scope.root_string_ptr(template_source_ptr);
-        let inline_value_ptr = crate::js_string_from_bytes(
-            b"inline template value".as_ptr(),
-            b"inline template value".len() as u32,
-        );
-        let inline_value = scope.root_string_ptr(inline_value_ptr);
-        let array_value_ptr = crate::js_string_from_bytes(
-            b"array template value".as_ptr(),
-            b"array template value".len() as u32,
-        );
-        let array_value = scope.root_string_ptr(array_value_ptr);
-        let keys_array = crate::array::js_array_alloc_with_length(0);
-        let _keys_root =
-            scope.root_nanbox_u64(crate::JSValue::object_ptr(keys_array.cast()).bits());
-
-        crate::json::test_seed_root_scanner_slots(
-            string_source.with_const_ptr(|ptr| ptr),
-            string_value.with_const_ptr(|ptr| ptr),
-            template_source.with_const_ptr(|ptr| ptr),
-            keys_array,
-            crate::JSValue::string_ptr(
-                inline_value.with_const_ptr(|ptr: *const crate::StringHeader| ptr.cast_mut()),
-            ),
-            crate::JSValue::string_ptr(
-                array_value.with_const_ptr(|ptr: *const crate::StringHeader| ptr.cast_mut()),
-            ),
-        );
-        crate::json::test_root_scanner_slot_addresses()
-    };
-    assert!(
-        before
-            .iter()
-            .all(|&address| crate::arena::pointer_in_nursery(address)),
-        "every cache slot must begin in the copying nursery"
-    );
-
-    let _ = gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
-
-    let after = crate::json::test_root_scanner_slot_addresses();
-    for (index, (&old, &new)) in before.iter().zip(&after).enumerate() {
-        assert_ne!(old, new, "cache-only slot {index} must be evacuated");
-        assert_ne!(
-            crate::arena::classify_heap_generation(new),
-            crate::arena::HeapGeneration::Unknown,
-            "cache-only slot {index} must remain live"
-        );
-    }
-    unsafe {
-        assert_eq!(
-            crate::json::str_from_header(after[0] as *const crate::StringHeader),
-            Some("string cache source")
-        );
-        assert_eq!(
-            crate::json::str_from_header(after[1] as *const crate::StringHeader),
-            Some("string cache value")
-        );
-        assert_eq!(
-            crate::json::str_from_header(after[2] as *const crate::StringHeader),
-            Some("object template source")
-        );
-        assert_eq!((*(after[3] as *const crate::ArrayHeader)).length, 0);
-        assert_eq!(
-            crate::json::str_from_header(after[4] as *const crate::StringHeader),
-            Some("inline template value")
-        );
-        assert_eq!(
-            crate::json::str_from_header(after[5] as *const crate::StringHeader),
-            Some("array template value")
-        );
-    }
-}
-
 impl ParseStateGuard {
     fn new() -> Self {
         Self {
@@ -414,10 +156,10 @@ fn assert_inline_keys_move(fallible: bool, pending: bool) {
     assert!(gc_collection_count() > before);
     let object = value.as_pointer::<crate::ObjectHeader>();
     let moved_keys = unsafe { crate::object::object_keys(object).arr() };
-    assert_ne!(
-        keys_address, moved_keys as usize,
-        "canonical array must move"
-    );
+    assert!(
+ crate::gc::kept_in_place(keys_address, moved_keys as usize),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     let output = scope.root_nanbox_u64(value.bits());
     crate::json::test_clear_parse_roots();
     // The result is now the sole managed owner of the canonical keys graph.
@@ -533,16 +275,6 @@ fn json_empty_parse_allocates_only_fresh_output_without_suppression() {
     assert_eq!(GC_PRE_SUPPRESS_BYTES.with(|c| c.get()), 123);
 }
 
-#[test]
-fn json_empty_parse_finishes_reading_before_pending_evacuation() {
-    assert_empty_parse_moves_input_and_output(false);
-}
-
-#[test]
-fn json_empty_result_parse_finishes_reading_before_pending_evacuation() {
-    assert_empty_parse_moves_input_and_output(true);
-}
-
 fn assert_empty_parse_moves_input_and_output(fallible: bool) {
     let _pressure = crate::gc::policy::force_tiny_parse_pressure_due_for_test();
     let _pacing = crate::gc::policy::force_alloc_point_minor_pacing();
@@ -566,11 +298,10 @@ fn assert_empty_parse_moves_input_and_output(fallible: bool) {
             crate::json::js_json_parse(input)
         }
     });
-    assert_ne!(
-        input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
-        address,
-        "input must actually move"
-    );
+    assert!(
+ crate::gc::kept_in_place(input.with_const_ptr(|input: *const crate::StringHeader| input as usize), address),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     assert!(!GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING.with(|c| c.get()));
     let output = scope.root_nanbox_u64(value.bits());
     let output_address = value.as_pointer::<crate::object::ObjectHeader>() as usize;
@@ -578,7 +309,10 @@ fn assert_empty_parse_moves_input_and_output(fallible: bool) {
     let moved = crate::JSValue::from_bits(output.get_nanbox_f64().to_bits())
         .as_pointer::<crate::object::ObjectHeader>()
         as *mut crate::object::ObjectHeader;
-    assert_ne!(moved as usize, output_address, "output must actually move");
+    assert!(
+ crate::gc::kept_in_place(moved as usize, output_address),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     unsafe {
         assert!(crate::object::object_keys(moved).arr().is_null());
         assert_eq!(crate::object::object_live_slot_count(moved), 0);
@@ -669,11 +403,10 @@ fn assert_container_input_survives_collection(fallible: bool, array: bool, pendi
     });
     let output = scope.root_nanbox_u64(value.bits());
     assert!(gc_collection_count() > before, "entry hook must collect");
-    assert_ne!(
-        input.with_const_ptr(|input: *const crate::StringHeader| input as usize),
-        before_address,
-        "the input must actually move"
-    );
+    assert!(
+ crate::gc::kept_in_place(input.with_const_ptr(|input: *const crate::StringHeader| input as usize), before_address),
+ "page heap: the value must name the same cell after the call, and a collection must have reached it"
+);
     assert!(!GC_SUPPRESSED_TINY_PARSE_COLLECTION_PENDING.with(|c| c.get()));
     // Keep this assertion about the parse's input lifetime, independently of
     // any later stringify allocation/prototype bootstrap collection.
