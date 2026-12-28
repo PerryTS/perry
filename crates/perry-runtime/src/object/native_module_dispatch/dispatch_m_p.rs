@@ -153,12 +153,12 @@ fn net_export_routes_to_provider(name: &str) -> bool {
     )
 }
 
-/// Forward a node:net export to perry-ext-net's registered dispatcher, or
-/// `undefined` when no net provider is linked.
+/// Forward a node:net export to perry-ext-net's registered dispatcher. The
+/// call throws when no net provider is linked.
 unsafe fn net_provider_dispatch(ctx: &NmCtx, name: &str) -> f64 {
     let ptr = crate::value::JS_NATIVE_NET_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
     if ptr.is_null() {
-        return f64::from_bits(JSValue::undefined().bits());
+        return missing_provider("net", name);
     }
     let dispatch: crate::value::JsNativeNetDispatchFn = std::mem::transmute(ptr);
     dispatch(name.as_ptr(), name.len(), ctx.args_ptr, ctx.args_len)
@@ -993,10 +993,12 @@ mod net_provider_dispatch_tests {
         assert_eq!(got.to_bits(), crate::value::TAG_FALSE);
         assert_eq!(take_last_call(), None);
 
-        // No provider linked: the value forms stay `undefined`.
+        // No provider linked: the call throws.
         crate::value::JS_NATIVE_NET_DISPATCH.store(std::ptr::null_mut(), Ordering::SeqCst);
-        let got = unsafe { dispatch_native_module_method(ns, "connect", args.as_ptr(), 1) };
-        assert_eq!(got.to_bits(), crate::value::TAG_UNDEFINED);
+        let got = crate::exception::catch_thrown(|| unsafe {
+            dispatch_native_module_method(ns, "connect", args.as_ptr(), 1)
+        });
+        assert!(got.is_err());
         assert_eq!(take_last_call(), None);
     }
 

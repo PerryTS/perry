@@ -285,10 +285,11 @@ pub(super) unsafe fn construct_function_impl(
         {
             let ptr =
                 crate::value::JS_NATIVE_SQLITE_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
-            if !ptr.is_null() {
-                let dispatch: crate::value::JsNativeSqliteDispatchFn = std::mem::transmute(ptr);
-                return dispatch(method.as_ptr(), method.len(), args_ptr, args_len, 1);
+            if ptr.is_null() {
+                return crate::object::native_module_dispatch::missing_provider(&module, &method);
             }
+            let dispatch: crate::value::JsNativeSqliteDispatchFn = std::mem::transmute(ptr);
+            return dispatch(method.as_ptr(), method.len(), args_ptr, args_len, 1);
         }
         // Devirt phase 2: node-module-namespaced constructors (tty/fs/vm/tls/
         // wasi/readline/repl/stream) dispatch through the per-module ctor
@@ -322,24 +323,25 @@ pub(super) unsafe fn construct_function_impl(
         {
             let ptr =
                 crate::value::JS_NATIVE_HTTP_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
-            if !ptr.is_null() {
-                let dispatch: unsafe extern "C" fn(
-                    *const u8,
-                    usize,
-                    *const u8,
-                    usize,
-                    *const f64,
-                    usize,
-                ) -> f64 = std::mem::transmute(ptr);
-                return dispatch(
-                    module.as_ptr(),
-                    module.len(),
-                    method.as_ptr(),
-                    method.len(),
-                    args_ptr,
-                    args_len,
-                );
+            if ptr.is_null() {
+                return crate::object::native_module_dispatch::missing_provider(&module, &method);
             }
+            let dispatch: unsafe extern "C" fn(
+                *const u8,
+                usize,
+                *const u8,
+                usize,
+                *const f64,
+                usize,
+            ) -> f64 = std::mem::transmute(ptr);
+            return dispatch(
+                module.as_ptr(),
+                module.len(),
+                method.as_ptr(),
+                method.len(),
+                args_ptr,
+                args_len,
+            );
         }
         // `new <bound async_hooks.AsyncLocalStorage>()` / `<...AsyncResource>()`.
         // Next.js stores the native ctor on `globalThis.AsyncLocalStorage` and
@@ -396,11 +398,12 @@ pub(super) unsafe fn construct_function_impl(
         {
             let ptr =
                 crate::value::JS_NATIVE_ZLIB_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
-            if !ptr.is_null() {
-                let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
-                    std::mem::transmute(ptr);
-                return dispatch(method.as_ptr(), method.len(), args_ptr, args_len);
+            if ptr.is_null() {
+                return crate::object::native_module_dispatch::missing_provider(&module, &method);
             }
+            let dispatch: unsafe extern "C" fn(*const u8, usize, *const f64, usize) -> f64 =
+                std::mem::transmute(ptr);
+            return dispatch(method.as_ptr(), method.len(), args_ptr, args_len);
         }
     }
 

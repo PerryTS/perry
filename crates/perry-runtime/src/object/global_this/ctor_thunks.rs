@@ -483,7 +483,7 @@ pub(crate) extern "C" fn webcrypto_random_uuid_thunk(
     require_webcrypto_this(this);
     let ptr = crate::value::JS_NATIVE_CRYPTO_DISPATCH.load(std::sync::atomic::Ordering::SeqCst);
     if ptr.is_null() {
-        return f64::from_bits(crate::value::TAG_UNDEFINED);
+        return super::super::native_module_dispatch::missing_provider("crypto", "randomUUID");
     }
     unsafe {
         let dispatch: crate::value::JsNativeCryptoDispatchFn = std::mem::transmute(ptr);
