@@ -1190,7 +1190,7 @@ pub(crate) fn lower_stream_super_init(
         init,
         &[(DOUBLE, &this), (crate::types::PTR, args), (I64, len)],
     );
-    super::this_super_call::bind_derived_this_after_super(ctx);
+    super::this_super_call::bind_derived_this_after_super(ctx)?;
     let class = ctx.class_stack.last().cloned().expect("stream subclass");
     crate::lower_call::apply_field_initializers_recursive(
         ctx,

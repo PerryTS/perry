@@ -50,8 +50,6 @@ class e3 extends ErrPlain { constructor() { super("plain"); } }
 class e4 extends e1 {}
 T("error parents", () => [new e1(), new e2(), new e3(), new e4()].map((e: any) => [e.message, e.code, e.name, e.more, e.own, e instanceof Error, typeof e.stack, Object.keys(e).join()]));
 class f1 extends Give { late: any; constructor(o: any) { const f = () => super(o); f(); this.late = 1; } }
-// The call must not throw. That the returned object also becomes `this` of the
-// constructor around the arrow function is a separate fault, for local parents too.
-T("returned object, arrow super does not throw", () => [typeof new f1({ id: "o" })]);
+T("returned object, arrow super", () => { const o: any = { id: "o" }; return [(new f1(o) as any) === o, o]; });
 class f2 extends Give { same: any; error: any; constructor(p: any, q: any) { super(p); const bound = this; let error = "none"; try { super(q); } catch (e: any) { error = e.name; } this.same = this === bound; this.error = error; } }
 T("second super", () => { const p: any = { id: "p" }, q: any = { id: "q" }; const made: any = new f2(p, q); return [made === p, p.same, p.error, q]; });

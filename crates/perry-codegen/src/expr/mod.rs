@@ -704,7 +704,7 @@ pub(crate) struct FnCtx<'a> {
     /// Per-inlined-constructor flag slots used by `super()`. A successful
     /// super-constructor return binds derived `this` exactly once; a second
     /// successful call must throw before instance elements run again.
-    pub super_called_stack: Vec<String>,
+    pub super_called_stack: Vec<this_super_call::SuperBinding>,
     /// The outermost standalone derived-constructor binding was also exposed
     /// to nested arrow functions through the runtime binding stack.
     pub shared_super_scope_active: bool,

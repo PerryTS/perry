@@ -18,11 +18,69 @@ use super::{
     lower_stream_super_init, nanbox_pointer_inline,
 };
 
+/// The `this` binding of a derived constructor being lowered.
+#[derive(Clone)]
+pub struct SuperBinding {
+    /// The `i1` alloca `super()` sets.
+    pub called: String,
+    /// The constructor's class id, when an arrow function in it calls
+    /// `super()`: what that call binds is read from the runtime's activation.
+    pub arrow_class: Option<u32>,
+}
+
 /// Enter one derived constructor's `super()` binding scope.
 pub(crate) fn push_super_called_slot(ctx: &mut FnCtx<'_>) {
-    let slot = ctx.func.alloca_entry(I1);
-    ctx.block().store(I1, "0", &slot);
-    ctx.super_called_stack.push(slot);
+    let called = ctx.func.alloca_entry(I1);
+    ctx.block().store(I1, "0", &called);
+    let arrow_class = arrow_super_cell(ctx).map(|_| current_class_id(ctx));
+    ctx.super_called_stack.push(SuperBinding {
+        called,
+        arrow_class,
+    });
+}
+
+/// The cell the arrow functions of the current class's constructor read `this`
+/// from, when one of them calls `super()`.
+fn arrow_super_cell(ctx: &FnCtx<'_>) -> Option<perry_hir::types::LocalId> {
+    let class = ctx.classes.get(ctx.class_stack.last()?)?;
+    perry_hir::arrow_super_cell(&class.constructor.as_ref()?.body)
+}
+
+/// Load what an arrow function's `super()` bound into the `this` slot of the
+/// constructor around it. The binding is known to be initialized.
+fn load_arrow_bound_this(ctx: &mut FnCtx<'_>, class_id: u32) {
+    let Some(slot) = ctx.this_stack.last().cloned() else {
+        return;
+    };
+    let this = ctx.block().load(DOUBLE, &slot);
+    let bound = ctx.block().call(
+        DOUBLE,
+        "js_derived_this_check_current",
+        &[(DOUBLE, &this), (I32, &class_id.to_string())],
+    );
+    ctx.block().store(DOUBLE, &bound, &slot);
+}
+
+/// A constructor completes with the `this` an arrow function's `super()`
+/// bound. Must run while the constructor's binding scope is open.
+pub(crate) fn load_completed_this(ctx: &mut FnCtx<'_>) {
+    let Some(SuperBinding {
+        called,
+        arrow_class: Some(class_id),
+    }) = ctx.super_called_stack.last().cloned()
+    else {
+        return;
+    };
+    let bound_idx = ctx.new_block("super.arrow.bound");
+    let done_idx = ctx.new_block("super.arrow.done");
+    let bound_label = ctx.block_label(bound_idx);
+    let done_label = ctx.block_label(done_idx);
+    let called = ctx.block().load(I1, &called);
+    ctx.block().cond_br(&called, &bound_label, &done_label);
+    ctx.current_block = bound_idx;
+    load_arrow_bound_this(ctx, class_id);
+    ctx.block().br(&done_label);
+    ctx.current_block = done_idx;
 }
 
 /// The class id of the constructor body being lowered (0 when unknown, which
@@ -59,7 +117,8 @@ pub(crate) fn push_shared_super_called_slot(ctx: &mut FnCtx<'_>) {
         .super_called_stack
         .last()
         .cloned()
-        .expect("shared super binding slot");
+        .expect("shared super binding slot")
+        .called;
     // The activation is named by its receiver and class, so an arrow written
     // here finds THIS constructor's cell even while another derived
     // constructor (another object's) is the top of the runtime stack.
@@ -83,6 +142,7 @@ pub(crate) fn push_shared_super_called_slot(ctx: &mut FnCtx<'_>) {
 }
 
 pub(crate) fn pop_shared_super_called_slot(ctx: &mut FnCtx<'_>) {
+    load_completed_this(ctx);
     if let Some(close) = ctx.derived_super_closes.pop() {
         close.pop(ctx);
     }
@@ -95,7 +155,7 @@ pub(crate) fn pop_shared_super_called_slot(ctx: &mut FnCtx<'_>) {
 /// but ECMAScript does not initialize the constructor's `this` binding until
 /// that call returns successfully.
 pub(crate) fn check_derived_this_initialized(ctx: &mut FnCtx<'_>) {
-    if let Some(slot) = ctx.super_called_stack.last().cloned() {
+    if let Some(binding) = ctx.super_called_stack.last().cloned() {
         // While an inlined base-constructor body is running, its own `this`
         // is initialized even though the outer derived constructor's binding
         // is not. `class_stack` follows the body currently being lowered, so
@@ -117,7 +177,7 @@ pub(crate) fn check_derived_this_initialized(ctx: &mut FnCtx<'_>) {
         let uninitialized_idx = ctx.new_block("derived.this.uninitialized");
         let initialized_label = ctx.block_label(initialized_idx);
         let uninitialized_label = ctx.block_label(uninitialized_idx);
-        let initialized = ctx.block().load(I1, &slot);
+        let initialized = ctx.block().load(I1, &binding.called);
         ctx.block()
             .cond_br(&initialized, &initialized_label, &uninitialized_label);
 
@@ -127,6 +187,9 @@ pub(crate) fn check_derived_this_initialized(ctx: &mut FnCtx<'_>) {
         ctx.block().unreachable();
 
         ctx.current_block = initialized_idx;
+        if let Some(class_id) = binding.arrow_class {
+            load_arrow_bound_this(ctx, class_id);
+        }
     } else if let Some(class_id) = ctx
         .lexical_this_uses_derived_binding
         // A base constructor inlined into the arrow's `super()` has its own
@@ -185,20 +248,85 @@ pub(crate) fn load_private_brand_owner(ctx: &mut FnCtx<'_>) -> String {
 /// parent is deliberately invoked before this check: a second `super()` runs
 /// the base constructor, then throws `ReferenceError` while binding `this`,
 /// and must not execute the derived class's fields a second time.
-pub(crate) fn bind_derived_this_after_super(ctx: &mut FnCtx<'_>) {
-    let Some(slot) = ctx.super_called_stack.last().cloned() else {
-        // Arrow functions compile in their own FnCtx. If they lexically occur
-        // inside an inline derived constructor, bind that constructor's cell
-        // (named by the arrow's receiver and the constructor's class).
+pub(crate) fn bind_derived_this_after_super(ctx: &mut FnCtx<'_>) -> Result<()> {
+    bind_derived_this(ctx, None)
+}
+
+/// [`bind_derived_this_after_super`] when the parent's result is `bound`: it
+/// becomes `this` once the binding is made. A refused second `super()` leaves
+/// the first `this` in place.
+pub(crate) fn bind_derived_this_to(ctx: &mut FnCtx<'_>, bound: &str) -> Result<()> {
+    bind_derived_this(ctx, Some(bound))
+}
+
+fn bind_derived_this(ctx: &mut FnCtx<'_>, bound: Option<&str>) -> Result<()> {
+    if ctx.super_called_stack.is_empty() {
+        bind_from_arrow(ctx, bound)?;
+    } else {
+        bind_own_this(ctx);
+        if let (Some(bound), Some(slot)) = (bound, ctx.this_stack.last().cloned()) {
+            ctx.block().store(DOUBLE, bound, &slot);
+        }
+    }
+    // The HIR stores the cell after the whole call, which a throwing field
+    // initializer never reaches; `this` is bound before the initializers run.
+    if let Some(cell) = arrow_super_cell(ctx) {
+        lower_expr(ctx, &perry_hir::arrow_super_cell_store(cell))?;
+    }
+    Ok(())
+}
+
+/// Arrow functions compile in their own FnCtx. The binding is the one of the
+/// constructor around them, named by the arrow's receiver and the
+/// constructor's class while it runs, and by the arrow's cell after that.
+fn bind_from_arrow(ctx: &mut FnCtx<'_>, bound: Option<&str>) -> Result<()> {
+    rooting::with_rooted_group(ctx, 1, |ctx, group| {
+        // Reading the cell can collect.
+        let bound = bound.map(|bound| group.adopt_emitted(ctx, Repr::Boxed, bound, true));
+        if let Some(cell) = arrow_super_cell(ctx) {
+            let this = lower_expr(ctx, &perry_hir::arrow_super_cell_read(cell))?;
+            let duplicate_idx = ctx.new_block("super.arrow.duplicate");
+            let continue_idx = ctx.new_block("super.arrow.continue");
+            let duplicate_label = ctx.block_label(duplicate_idx);
+            let continue_label = ctx.block_label(continue_idx);
+            let bits = ctx.block().bitcast_double_to_i64(&this);
+            let unbound = ctx
+                .block()
+                .icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+            ctx.block()
+                .cond_br(&unbound, &continue_label, &duplicate_label);
+            ctx.current_block = duplicate_idx;
+            ctx.block()
+                .call(DOUBLE, "js_throw_reference_error_this_before_super", &[]);
+            ctx.block().unreachable();
+            ctx.current_block = continue_idx;
+        }
         let class_id = ctx.lexical_this_uses_derived_binding.unwrap_or(0);
         let (this_value, class_id) = arrow_derived_activation(ctx, class_id);
-        let _ = ctx.block().call(
+        let bound = match bound {
+            Some(bound) => group.reread_emitted(ctx, bound),
+            None => this_value.clone(),
+        };
+        ctx.block().call(
             DOUBLE,
             "js_derived_super_bind_current",
-            &[(DOUBLE, &this_value), (I32, &class_id)],
+            &[(DOUBLE, &this_value), (I32, &class_id), (DOUBLE, &bound)],
         );
-        return;
-    };
+        if let Some(slot) = ctx.this_stack.last().cloned() {
+            ctx.block().store(DOUBLE, &bound, &slot);
+        }
+        Ok(())
+    })
+}
+
+/// Set the binding of the constructor being lowered.
+fn bind_own_this(ctx: &mut FnCtx<'_>) {
+    let slot = ctx
+        .super_called_stack
+        .last()
+        .cloned()
+        .expect("a derived constructor's binding")
+        .called;
     let duplicate_idx = ctx.new_block("super.bind.duplicate");
     let continue_idx = ctx.new_block("super.bind.continue");
     let duplicate_label = ctx.block_label(duplicate_idx);
@@ -346,7 +474,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     "js_class_super_construct_apply",
                     &[(DOUBLE, &parent), (DOUBLE, &this), (DOUBLE, &array)],
                 );
-                super::super_constructor::bind(ctx, &result);
+                super::super_constructor::bind(ctx, &result)?;
                 crate::lower_call::apply_field_initializers_recursive(
                     ctx,
                     &current_class_name,
@@ -416,7 +544,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                         (I64, &len),
                     ],
                 );
-                bind_derived_this_after_super(ctx);
+                bind_derived_this_after_super(ctx)?;
                 crate::lower_call::apply_field_initializers_recursive(
                     ctx,
                     &current_class_name,
@@ -478,7 +606,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                         }
                         _ => unreachable!(),
                     }
-                    bind_derived_this_after_super(ctx);
+                    bind_derived_this_after_super(ctx)?;
                     crate::lower_call::apply_field_initializers_recursive(
                         ctx,
                         &current_class_name,
@@ -521,7 +649,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                         (DOUBLE, &first),
                     ],
                 );
-                bind_derived_this_after_super(ctx);
+                bind_derived_this_after_super(ctx)?;
                 crate::lower_call::apply_field_initializers_recursive(
                     ctx,
                     &current_class_name,
@@ -549,7 +677,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     "js_url_search_params_subclass_init",
                     &[(DOUBLE, &this_box), (DOUBLE, &first)],
                 );
-                bind_derived_this_after_super(ctx);
+                bind_derived_this_after_super(ctx)?;
                 crate::lower_call::apply_field_initializers_recursive(
                     ctx,
                     &current_class_name,
@@ -582,7 +710,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     "js_dom_exception_subclass_init",
                     &[(DOUBLE, &this_box), (DOUBLE, &message), (DOUBLE, &name)],
                 );
-                bind_derived_this_after_super(ctx);
+                bind_derived_this_after_super(ctx)?;
                 crate::lower_call::apply_field_initializers_recursive(
                     ctx,
                     &current_class_name,
@@ -595,15 +723,18 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                 let blk = ctx.block();
                 let arr_box = nanbox_pointer_inline(blk, &arr);
                 let nt_save = crate::rooting::new_target_save_for_super(ctx);
-                ctx.block().call_void(
+                let result = ctx.block().call(
+                    DOUBLE,
                     "js_super_construct_apply",
                     &[(I32, &cid_str), (DOUBLE, &this_box), (DOUBLE, &arr_box)],
                 );
                 if let Some(save) = nt_save.as_ref() {
                     crate::rooting::new_target_restore(ctx, save);
                 }
+                super::super_constructor::bind(ctx, &result)?;
+            } else {
+                bind_derived_this_after_super(ctx)?;
             }
-            bind_derived_this_after_super(ctx);
             // Spec: subclass field initializers run AFTER super() returns
             // (mirrors every other super arm).
             crate::lower_call::apply_field_initializers_recursive(
@@ -695,7 +826,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                             (I32, &kind),
                         ],
                     );
-                    bind_derived_this_after_super(ctx);
+                    bind_derived_this_after_super(ctx)?;
                     crate::lower_call::apply_field_initializers_recursive(
                         ctx,
                         &current_class_name,
@@ -750,7 +881,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                             "js_url_search_params_subclass_init",
                             &[(DOUBLE, &this_box), (DOUBLE, &init)],
                         );
-                        bind_derived_this_after_super(ctx);
+                        bind_derived_this_after_super(ctx)?;
                         crate::lower_call::apply_field_initializers_recursive(
                             ctx,
                             &current_class_name,
@@ -918,20 +1049,11 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                             // parent, but it must throw before replacing the
                             // already-initialized derived `this` binding with
                             // the parent's second return object.
-                            bind_derived_this_after_super(ctx);
+                            //
                             // `super()` binds an object returned by a callable
                             // base constructor (for example a Proxy) as the
                             // derived `this`.  A primitive return is ignored.
-                            if let Some(this_slot) = ctx.this_stack.last().cloned() {
-                                let current_this = ctx.block().load(DOUBLE, &this_slot);
-                                let effective_this = crate::lower_call::emit_ctor_return_override(
-                                    ctx,
-                                    &current_this,
-                                    &parent_result,
-                                    false,
-                                );
-                                ctx.block().store(DOUBLE, &effective_this, &this_slot);
-                            }
+                            super::super_constructor::bind(ctx, &parent_result)?;
 
                             // Per JS spec: subclass field initializers run AFTER
                             // super() returns. Same call the user-class branch makes
@@ -959,7 +1081,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     };
                     if let Some(kind) = node_stream_kind {
                         let result = lower_node_stream_super_init(ctx, kind, super_args)?;
-                        bind_derived_this_after_super(ctx);
+                        bind_derived_this_after_super(ctx)?;
                         let current_class_name =
                             ctx.class_stack.last().cloned().unwrap_or_default();
                         crate::lower_call::apply_field_initializers_recursive(
@@ -976,7 +1098,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     // would otherwise leave it length-less with no Array methods.
                     if parent_name == "Array" {
                         let result = lower_array_super_init(ctx, super_args)?;
-                        bind_derived_this_after_super(ctx);
+                        bind_derived_this_after_super(ctx)?;
                         let current_class_name =
                             ctx.class_stack.last().cloned().unwrap_or_default();
                         crate::lower_call::apply_field_initializers_recursive(
@@ -996,7 +1118,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                     };
                     if let Some(kind) = node_stream_kind {
                         let result = lower_node_stream_super_init(ctx, kind, super_args)?;
-                        bind_derived_this_after_super(ctx);
+                        bind_derived_this_after_super(ctx)?;
                         let current_class_name =
                             ctx.class_stack.last().cloned().unwrap_or_default();
                         crate::lower_call::apply_field_initializers_recursive(
@@ -1043,7 +1165,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                                 (DOUBLE, &iterable),
                             ],
                         );
-                        bind_derived_this_after_super(ctx);
+                        bind_derived_this_after_super(ctx)?;
                         let current_class_name =
                             ctx.class_stack.last().cloned().unwrap_or_default();
                         crate::lower_call::apply_field_initializers_recursive(
@@ -1075,7 +1197,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                                 }
                             };
                             lower_event_emitter_subclass_init(ctx, &this_box, &options);
-                            bind_derived_this_after_super(ctx);
+                            bind_derived_this_after_super(ctx)?;
                             crate::lower_call::apply_field_initializers_recursive(
                                 ctx,
                                 &current_class_name,
@@ -1099,7 +1221,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                             lower_event_emitter_async_resource_subclass_init(
                                 ctx, &this_box, &options,
                             );
-                            bind_derived_this_after_super(ctx);
+                            bind_derived_this_after_super(ctx)?;
                             crate::lower_call::apply_field_initializers_recursive(
                                 ctx,
                                 &current_class_name,
@@ -1121,7 +1243,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                             "js_async_local_storage_subclass_init",
                             &[(DOUBLE, &this_box)],
                         );
-                        bind_derived_this_after_super(ctx);
+                        bind_derived_this_after_super(ctx)?;
                         let current_class_name =
                             ctx.class_stack.last().cloned().unwrap_or_default();
                         crate::lower_call::apply_field_initializers_recursive(
@@ -1151,7 +1273,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                                     (DOUBLE, &options),
                                 ],
                             );
-                            bind_derived_this_after_super(ctx);
+                            bind_derived_this_after_super(ctx)?;
                             crate::lower_call::apply_field_initializers_recursive(
                                 ctx,
                                 &current_class_name,
@@ -1204,7 +1326,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                                 (I32, &is_custom),
                             ],
                         );
-                        bind_derived_this_after_super(ctx);
+                        bind_derived_this_after_super(ctx)?;
                         let current_class_name =
                             ctx.class_stack.last().cloned().unwrap_or_default();
                         crate::lower_call::apply_field_initializers_recursive(
@@ -1237,7 +1359,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                             "js_dom_exception_subclass_init",
                             &[(DOUBLE, &this_box), (DOUBLE, &arg0), (DOUBLE, &arg1)],
                         );
-                        bind_derived_this_after_super(ctx);
+                        bind_derived_this_after_super(ctx)?;
                         let current_class_name =
                             ctx.class_stack.last().cloned().unwrap_or_default();
                         crate::lower_call::apply_field_initializers_recursive(
@@ -1271,7 +1393,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                             "js_promise_subclass_init",
                             &[(DOUBLE, &this_box), (DOUBLE, &executor)],
                         );
-                        bind_derived_this_after_super(ctx);
+                        bind_derived_this_after_super(ctx)?;
                         let current_class_name =
                             ctx.class_stack.last().cloned().unwrap_or_default();
                         crate::lower_call::apply_field_initializers_recursive(
@@ -1304,7 +1426,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                             runtime_fn,
                             &[(DOUBLE, &this_box), (DOUBLE, &arg0), (DOUBLE, &arg1)],
                         );
-                        bind_derived_this_after_super(ctx);
+                        bind_derived_this_after_super(ctx)?;
                         // Per JS spec, subclass field initializers run after
                         // super() returns (mirrors the stream/error arms above).
                         let current_class_name =
@@ -1403,10 +1525,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                         if let Some(save) = nt_save.as_ref() {
                             crate::rooting::new_target_restore(ctx, save);
                         }
-                        bind_derived_this_after_super(ctx);
-                        if let Some(this_slot) = ctx.this_stack.last().cloned() {
-                            ctx.block().store(DOUBLE, &constructed, &this_slot);
-                        }
+                        bind_derived_this_to(ctx, &constructed)?;
                         crate::lower_call::apply_field_initializers_recursive(
                             ctx,
                             &current_class_name,
@@ -1494,7 +1613,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                             }
                         }
                     }
-                    bind_derived_this_after_super(ctx);
+                    bind_derived_this_after_super(ctx)?;
                     // #10443: derived field initializers run once `super()`
                     // returns, exactly as in every other arm of this block.
                     // This was the one arm without it, so `class E extends
@@ -1551,7 +1670,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                 // chain such as Counter -> B -> EventEmitter installed the
                 // emitter surface but the next `this.seen = ...` still threw
                 // the pre-super ReferenceError.
-                bind_derived_this_after_super(ctx);
+                bind_derived_this_after_super(ctx)?;
                 // Spec: derived-class field initializers run AFTER `super()`
                 // returns. The native base is the chain root and has no TS
                 // fields, so everything after it still needs initializing —
@@ -1758,9 +1877,8 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                         &parent_raw,
                         parent_return.is_derived,
                     );
-                    bind_derived_this_after_super(ctx);
+                    bind_derived_this_to(ctx, &effective_this)?;
                     super_binding_done = true;
-                    ctx.block().store(DOUBLE, &effective_this, &this_slot);
                 }
 
                 restore_inline_constructor_scope(ctx, saved_scope);
@@ -1880,9 +1998,8 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
                 )?;
                 // The binding is found by the instance in the slot, and a
                 // second `super()` throws with the first `this` still in it.
-                bind_derived_this_after_super(ctx);
+                bind_derived_this_to(ctx, &bound)?;
                 super_binding_done = true;
-                ctx.block().store(DOUBLE, &bound, &this_slot);
             }
 
             // After the parent body has run (which may have set `this.config`
@@ -1901,7 +2018,7 @@ fn lower_impl(ctx: &mut FnCtx<'_>, expr: &Expr, heritage_checked: bool) -> Resul
             // collect intermediate names. Apply SelfOnly for each in
             // root-most-first order, then for current_class_name.
             if !super_binding_done {
-                bind_derived_this_after_super(ctx);
+                bind_derived_this_after_super(ctx)?;
             }
             let mut intermediates: Vec<String> = Vec::new();
             let mut walker = current_class.extends_name.as_deref().map(|s| s.to_string());
