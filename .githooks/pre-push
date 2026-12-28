@@ -72,7 +72,10 @@ done
 # Reads the working tree, not the pushed blobs; a full scan takes a few seconds.
 if [[ ${#crates[@]} -gt 0 ]]; then
     echo "pre-push: thread-local policy"
-    python3 scripts/check/check_thread_locals.py || failed=1
+    # Clones may share this hook with a branch that still has the script in scripts/.
+    policy=scripts/check/check_thread_locals.py
+    [[ -f "$policy" ]] || policy=scripts/check_thread_locals.py
+    python3 "$policy" || failed=1
 fi
 
 if [[ "${PERRY_PRE_PUSH_CLIPPY:-1}" != "0" && ${#crates[@]} -gt 0 ]]; then

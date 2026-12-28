@@ -181,7 +181,7 @@ The image is centered at 128x128pt with `scaleAspectFit`. You can provide a cust
 }
 ```
 
-See [Project Configuration](../getting-started/project-config.md#splash) for the full config reference.
+See [Project Configuration](../cli/package-json.md#splash) for the full config reference.
 
 ## Resource Bundling
 

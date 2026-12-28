@@ -12,7 +12,7 @@ Counts `perry compile`, `perry init`, `perry publish` invocations on a
 background HTTP POST. Sends: command name, platform (`darwin`/`linux`/...),
 Perry version, success/error status, and an anonymous client UUID.
 
-## 2. Compatibility reports — `telemetry.compatibility_reports` (#849)
+## 2. Compatibility reports — `telemetry.compatibility_reports`
 
 Additional opt-in for "I hit an unsupported TS/Node feature and bailed."
 This channel is available only while the master `enabled` consent is true.

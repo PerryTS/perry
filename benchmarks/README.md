@@ -62,7 +62,7 @@ behind blog posts, no cherry-picked subsets.
 > package.json. Off by default — Perry produces bit-exact f64 output
 > with Node by default. Compute-microbench tables below show both modes
 > in adjacent columns for transparency. See
-> [`docs/src/cli/fast-math.md`](../docs/src/cli/fast-math.md) for the
+> [`docs/src/cli/performance.md`](../docs/src/cli/performance.md) for the
 > full behavior contract and the rationale.
 >
 > **Warmup:** the bench programs themselves run 3 untimed warmup
@@ -389,7 +389,7 @@ TypeScript-spec-conformant only because TypeScript's `number`
 semantics can't observe `reassoc contract` differences — no
 signalling NaNs, no fenv, no strict `-0` rules at the operator
 level. The trade is the ~30% bit-divergence-from-Node rate documented
-in [`docs/src/cli/fast-math.md`](../docs/src/cli/fast-math.md).
+in [`docs/src/cli/performance.md`](../docs/src/cli/performance.md).
 
 The companion `loop_data_dependent` (in the headline table above)
 shows what Perry looks like on the same kind of kernel WHEN THE
