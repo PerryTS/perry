@@ -638,6 +638,7 @@ js_buffer_alloc_unsafe_slow	ptr	f64
 js_buffer_byte_length_value	i32s	f64,f64
 js_buffer_compare	i32s	ptr,ptr
 js_buffer_compare_range	i32s	ptr,ptr,i32s,i32s,i32s,i32s
+js_buffer_compare_values	f64	f64,f64
 js_buffer_concat	ptr	ptr
 js_buffer_concat_with_length	ptr	ptr,f64
 js_buffer_copy	i32s	ptr,ptr,i32s,i32s,i32s
