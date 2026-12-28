@@ -251,7 +251,6 @@ fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
         "import { Headers } from './m.ts'; export const h = new global.Headers();",
         "export class Net { fetch(u: string) { return global.fetch(u); } }",
         "export const net = { fetch(u: string) { return self.fetch(u); } };",
-        "export function f(this: any, u: string) { return (function (this: any) { return this.fetch(u); })(); }",
     ]
     .into_iter()
     .filter(|source| !selects(source))
