@@ -212,24 +212,25 @@ fn a_var_that_holds_a_class_expression_has_no_dead_zone() {
 
 #[test]
 fn a_class_registered_under_another_key_reports_its_binding() {
-    let mut module = lower(
-        "early();\n\
-         { const C = class {}; new C(); }\n\
-         const C = class { x = 1; };\n\
-         function early() { return new C(); }\n\
-         export {};",
-    );
-    apply_local(&mut module, false);
-    let reported: Vec<String> = {
-        let mut names = Vec::new();
+    // An exported binding has its own check between its declarator and the marker.
+    for (import, export) in [("", "export {};"), ("import './peer';", "export { C };")] {
+        let mut module = lower(&format!(
+            "{import}\n\
+             early();\n\
+             {{ const C = class {{}}; new C(); }}\n\
+             const C = class {{ x = 1; }};\n\
+             function early() {{ return new C(); }}\n\
+             {export}"
+        ));
+        apply_local(&mut module, true);
+        assert_eq!(class_checks(&module).len(), 1, "{module:#?}");
         tdz_check::for_each_module_expr(&module, &mut |expr| {
             if let (Some(_), Expr::Call { args, .. }) = (tdz_check::checked_binding(expr), expr) {
-                if let Some(Expr::String(name)) = args.get(1) {
-                    names.push(name.clone());
-                }
+                assert!(
+                    matches!(args.get(1), Some(Expr::String(name)) if name == "C"),
+                    "{module:#?}"
+                );
             }
         });
-        names
-    };
-    assert_eq!(reported, ["C"], "{module:#?}");
+    }
 }

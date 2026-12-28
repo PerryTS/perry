@@ -98,18 +98,22 @@ fn markers(module: &Module) -> Vec<(usize, LocalId, String)> {
         .collect()
 }
 
-/// The name a dead-zone ReferenceError reports for the class whose marker is at
-/// init index `index`: the binding the statement before it declares, when that
-/// holds the class expression, else the class's own.
-fn reported_name(module: &Module, index: usize, class: &str) -> String {
-    match index.checked_sub(1).map(|before| &module.init[before]) {
-        Some(Stmt::Let {
-            name,
-            init: Some(init),
-            ..
-        }) if class_expr_value_key(init) == Some(class) => name.clone(),
-        _ => class.to_string(),
-    }
+/// The name a dead-zone ReferenceError reports for class `class`: the binding
+/// that `declaration`, the statements between its markers, declares for a class
+/// expression, else the class's own.
+fn reported_name(declaration: &[Stmt], class: &str) -> String {
+    declaration
+        .iter()
+        .find_map(|stmt| match stmt {
+            Stmt::Let {
+                name,
+                init: Some(init),
+                ..
+            } if class_expr_value_key(init) == Some(class) => Some(name.as_str()),
+            _ => None,
+        })
+        .unwrap_or(class)
+        .to_string()
 }
 
 /// Class name -> init index of its start marker.
@@ -153,10 +157,12 @@ pub fn apply_local(module: &mut Module, in_cycle: bool) {
         .iter()
         .map(|(index, _, class)| (class.clone(), *index))
         .collect();
+    let starts = starts(module);
     let decl: HashMap<String, (usize, LocalId, String)> = marks
         .iter()
         .map(|(index, id, class)| {
-            let name = reported_name(module, *index, class);
+            let start = starts.get(class).copied().unwrap_or(*index);
+            let name = reported_name(&module.init[start..*index], class);
             (class.clone(), (*index, *id, name))
         })
         .collect();
@@ -170,7 +176,7 @@ pub fn apply_local(module: &mut Module, in_cycle: bool) {
             nested_vars: &[],
         },
     );
-    let own_statements: Vec<(usize, usize, String)> = starts(module)
+    let own_statements: Vec<(usize, usize, String)> = starts
         .into_iter()
         .filter_map(|(class, start)| Some((start, positions.get(&class).copied()?, class)))
         .collect();
