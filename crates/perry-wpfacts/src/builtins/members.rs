@@ -2168,7 +2168,7 @@ pub(crate) fn ns_ctor_lacks(ns: BuiltinNs, name: &str) -> bool {
 
 /// The broad intrinsic family at the tail of the described namespace chain.
 /// This summary does not assert that intervening constructors are locked.
-pub(super) fn ns_chain(ns: BuiltinNs) -> Family {
+pub(crate) fn ns_chain(ns: BuiltinNs) -> Family {
     let mut prototype = ns_statics(ns).prototype;
     loop {
         match prototype {
