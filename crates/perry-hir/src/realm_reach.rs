@@ -159,16 +159,26 @@ fn scan_resolved(module: &ast::Module, entries: &[RealmEntry], out: &mut RealmRe
     // An ambient declaration that HIR lowering erases binds nothing: references
     // to its names resolve exactly as if the line were absent (`declare
     // function require` keeps `require` the loader; `declare var x` reads the
-    // global). The resolver must not see it as a binding.
+    // global). The resolver must not see it as a binding. Nor a type-only import,
+    // a `declare class` or a function without a body: each names a type or a
+    // host value, and the resolver binds all three.
     struct Ambient;
     fn erased(decl: &ast::Decl) -> bool {
         match decl {
-            ast::Decl::Fn(f) => crate::lower::ambient::fn_decl_types_the_loader(f),
+            ast::Decl::Fn(f) => f.function.body.is_none(),
+            ast::Decl::Class(class) => class.declare,
             ast::Decl::Var(var) => var.declare && var.decls.is_empty(),
             _ => false,
         }
     }
     impl VisitMut for Ambient {
+        fn visit_mut_import_decl(&mut self, import: &mut ast::ImportDecl) {
+            let type_only = import.type_only;
+            import.specifiers.retain(|specifier| {
+                !type_only
+                    && !matches!(specifier, ast::ImportSpecifier::Named(named) if named.is_type_only)
+            });
+        }
         fn visit_mut_var_decl(&mut self, var: &mut ast::VarDecl) {
             let erased: Vec<bool> = var
                 .decls
@@ -775,6 +785,7 @@ impl Scan<'_> {
 
 impl Visit for Scan<'_> {
     fn visit_ts_type(&mut self, _: &ast::TsType) {}
+    fn visit_ts_expr_with_type_args(&mut self, _: &ast::TsExprWithTypeArgs) {}
 
     fn visit_expr(&mut self, expr: &ast::Expr) {
         // Every position that does not let a loader escape visits it through

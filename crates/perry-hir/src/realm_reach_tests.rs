@@ -637,6 +637,37 @@ fn require_used_as_a_value_is_top() {
 }
 
 #[test]
+fn a_declaration_without_a_value_leaves_the_global() {
+    for declaration in [
+        "import type { Map } from './m.ts';",
+        "import type Map from './m.ts';",
+        "import { type Map, helper } from './m.ts';",
+        "import { type Other as Map } from './m.ts';",
+        "interface Map {}",
+        "type Map = {};",
+        "declare class Map {}",
+        "declare function Map(): void;",
+        "declare const Map: any;",
+    ] {
+        let value = reach(&format!("{declaration} export const m = new Map();"));
+        assert!(value.names.contains("Map"), "{declaration}");
+        let types = reach(&format!(
+            "{declaration} export class M implements Map {{ m?: Map }}"
+        ));
+        assert!(!types.names.contains("Map"), "{declaration}");
+    }
+    for binding in [
+        "import { Map } from './m.ts';",
+        "import { type Other, Map } from './m.ts';",
+        "class Map {}",
+        "function Map(): void; function Map() {}",
+    ] {
+        let own = reach(&format!("{binding} export const m = new Map();"));
+        assert!(!own.names.contains("Map"), "{binding}");
+    }
+}
+
+#[test]
 fn an_ambient_require_declaration_keeps_require_the_loader() {
     // HIR lowering erases `declare function require` (#8447) and `declare
     // var`; the scan must read the same: an ES module still loads node:fs.
