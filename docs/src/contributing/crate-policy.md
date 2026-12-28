@@ -74,6 +74,28 @@ reason to split or merge it.
 - Workspace dependencies are declared centrally when multiple members share
   the same internal crate or third-party version.
 
+## Duplicate native exports
+
+Two crates that export the same unmangled symbol can break the link of some feature
+combination. `scripts/native_export_collisions.py` finds them in the sources of
+`perry-runtime`, `perry-stdlib`, `perry-ffi` and every `perry-ext-*` crate, with their
+export macros expanded:
+
+```bash
+python3 scripts/native_export_collisions.py                              # the gate
+python3 scripts/native_export_collisions.py --no-raise-vs origin/main    # nothing new may be recorded
+python3 scripts/native_export_collisions.py --inventory                  # print the known ones
+```
+
+The known duplicates are recorded in `scripts/native_export_collisions.json` with their
+source paths. They are alternatives, never linked together: a `bundled-*` feature of
+`perry-stdlib` beside an external binding, or a runtime stub beside the real provider.
+Do not delete one side without tests for the builds that use it. When you do remove a
+duplicate, remove its record too, or the gate fails.
+
+The script reads sources only. It does not see UI crates, symbols from procedural macros
+or assembly, or code that a build script generates.
+
 ## Default build
 
 The default workspace member is the `perry` CLI. Cargo builds the CLI's real

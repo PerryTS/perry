@@ -54,7 +54,7 @@ the same rule). `Boxed` is ⊤ and always sound.
 computed by the solver: a node has int demand when an int consumer is reachable from it along
 copy edges. Int consumers are array and typed-array indices, bitwise operands, `Math.imul`,
 int typed-array stores, and switch/compare chains against int constants. A counter that feeds
-only double arithmetic (the `15_mandelbrot` case from #7128) has no int demand, so it stays F64
+only double arithmetic (the `15_mandelbrot` benchmark) has no int demand, so it stays F64
 and pays no conversion. A chess square feeds indices on every path, so it is I32 everywhere it
 flows. Because demand is a whole-program fact, it gives the same answer in the caller, the
 callee, the field and the array element. That shared answer is what removes the churn.

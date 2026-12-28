@@ -69,12 +69,12 @@ _PREVIEW1 = {
     "sock_accept": "iii-i", "sock_recv": "iiiiii-i", "sock_send": "iiiii-i",
     "sock_shutdown": "ii-i",
 }
-# `perry_net` (docs/WASI_P1_OUTPUT.md): tcp_connect(addr, len, fd_out),
+# `perry_net` (docs/src/platforms/wasi-preview1-host.md): tcp_connect(addr, len, fd_out),
 # sock_error(fd, err_out), resolve(host, len, family, fd_out); each returns an
 # errno.
 _PERRY_NET = {"tcp_connect": "iii-i", "sock_error": "ii-i", "resolve": "iiii-i"}
 
-# `perry_host` (docs/WASI_P1_OUTPUT.md): discard_pages(ptr, len) -> 1 when the
+# `perry_host` (docs/src/platforms/wasi-preview1-host.md): discard_pages(ptr, len) -> 1 when the
 # range now reads as zero, 0 when the host did nothing.
 _PERRY_HOST = {"discard_pages": "ii-i"}
 

@@ -4,6 +4,8 @@ Perry compiles TypeScript apps to **WebAssembly** for the browser with `--target
 
 Served as exactly `Content-Type: application/wasm`, the module compiles while it downloads (`WebAssembly.compileStreaming`). Under any other type, a parameter such as `; charset=utf-8` included, it compiles once the download ends.
 
+To run WebAssembly outside the browser, see [WASI](wasi.md).
+
 A page needs WebAssembly JavaScript Promise Integration (JSPI): Chrome or Edge 137, Firefox 153, Safari 27 or later. An older browser (Safari 26 and iOS 26 included) shows a message that names these versions and runs nothing.
 
 `--target web-legacy` is the previous backend (`perry-codegen-wasm`): one self-contained HTML file with the module and a JavaScript bridge embedded. It prints a deprecation warning and goes away in the next release. The sections below say where they describe it.
