@@ -760,7 +760,6 @@ Many of these work only in a program compiled with `PERRY_GC_INSTRUMENTS=1`; [De
 | `PERRY_UI_TEST_MODE` | `1` | Runs an app only until its screenshot is taken. |
 | `PERRY_UI_SCREENSHOT_PATH` | file | Writes that screenshot here. |
 | `PERRY_UI_TEST_EXIT_AFTER_MS` | milliseconds (1000) | Waits this long before the screenshot. |
-| `PERRY_E2E_TESTS` | `1` | Runs the container tests that need a container program. |
 
 ## Runtime: switches
 

@@ -1,7 +1,7 @@
 // Forgejo E2E: full stack-deploy + healthcheck-gated startup +
 // post-up exec + idempotent redeploy + downByProject cleanup.
 //
-// The harness (perry-container-compose/tests/e2e_container) asserts:
+// The harness (perry-container-compose/tests/e2e_container.rs) asserts:
 //   1. Compile + link succeed (every TS feature in the spec)
 //   2. Process exits 0
 //   3. stdout contains `[e2e] PASS`
