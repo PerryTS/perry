@@ -31,8 +31,10 @@ pub extern "C" fn js_is_truthy(value: f64) -> i32 {
         if is_short_tag_bits(bits) {
             return i32::from(short_tag_has_text(bits));
         }
-        let ptr = JSValue::from_bits(bits).as_string_ptr();
-        return i32::from(!ptr.is_null() && crate::string::js_string_length(ptr) != 0);
+        // The short tag covers inline and growing strings. Only a flat
+        // header remains, and this leaf must never materialize a string.
+        let ptr = (bits & POINTER_MASK) as *const crate::string::StringHeader;
+        return i32::from(crate::string::js_string_length(ptr) != 0);
     }
 
     // Check for NaN-boxed pointer (objects/arrays are always truthy)
