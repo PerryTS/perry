@@ -54,3 +54,17 @@ attempt("symbol variable", () => { const n: number = symbol; return text + n; })
 attempt("symbol from object", () => { const n: number = { valueOf: () => symbol } as any; return "x" + n; });
 attempt("throws", () => { const n: number = { valueOf() { throw new RangeError("v"); } } as any; return "x" + n; });
 attempt("no primitive", () => { const n: number = { valueOf: () => ({}), toString: () => ({}) } as any; return n + "x"; });
+const receivers: any[] = ["a", "a string on the heap"];
+function concatAny(name: string, receiver: any): void {
+  attempt(name + " concat symbol", () => receiver.concat(symbol));
+  attempt(name + " concat later symbol", () => receiver.concat(both, symbol, both));
+  attempt(name + " concat object", () => receiver.concat(both, 1, "b", undefined) + log.splice(0).join());
+}
+function concatString(name: string, receiver: string): void {
+  attempt(name + " concat symbol", () => receiver.concat(symbol));
+  attempt(name + " concat later symbol", () => receiver.concat(both as any, symbol, both as any));
+  attempt(name + " concat object", () => receiver.concat(both as any, 1 as any, "b", undefined as any) + log.splice(0).join());
+}
+for (const receiver of receivers) { concatAny("any", receiver); concatString("string", receiver); }
+attempt("literal concat symbol", () => "a".concat(symbol));
+attempt("literal concat later symbol", () => "a".concat("b", symbol));

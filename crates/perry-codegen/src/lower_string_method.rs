@@ -618,9 +618,10 @@ fn coerce_concat_arg_to_box(ctx: &mut FnCtx<'_>, arg: &Expr, raw_box: &str) -> S
         return raw_box.to_string();
     }
 
+    // The ToString that throws for a Symbol.
     let handle = ctx
         .block()
-        .call(I64, "js_string_coerce", &[(DOUBLE, raw_box)]);
+        .call(I64, "js_template_string_coerce", &[(DOUBLE, raw_box)]);
     crate::expr::nanbox_string_result(ctx.block(), &handle)
 }
 
