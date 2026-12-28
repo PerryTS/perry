@@ -174,7 +174,7 @@ impl UnitStore {
         &self,
         target: &str,
         args: impl IntoIterator<Item = &'a str>,
-        native_roots: bool,
+        scan_roots: bool,
     ) -> UnitKey {
         let mut key = UnitKey(Sha256::new());
         key.field(self.shared.identity.as_bytes());
@@ -182,7 +182,7 @@ impl UnitStore {
         key.field(crate::function_order::program_function_layout_key().as_bytes());
         key.field(&[
             u8::from(crate::function::program_proper_tail_calls()),
-            u8::from(native_roots),
+            u8::from(scan_roots),
         ]);
         key.field(target.as_bytes());
         let args: Vec<&str> = args.into_iter().collect();

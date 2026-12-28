@@ -248,10 +248,6 @@ struct ClangCompilePlan {
     ll_path: PathBuf,
     obj_path: PathBuf,
     stderr_remarks_path: PathBuf,
-    /// Set when the stack map is being compacted: clang emits assembly here
-    /// instead of an object, the stack-map block is rewritten (see
-    /// `crate::gc_map`), and the result is assembled to `obj_path`.
-    asm_path: Option<PathBuf>,
 }
 
 /// The CPU every object for `effective_target` is compiled for when nothing
@@ -456,7 +452,6 @@ fn build_clang_compile_plan(
     obj_path: PathBuf,
     target_triple: Option<&str>,
     debug_symbols: bool,
-    compact_gc_map: bool,
 ) -> ClangCompilePlan {
     let effective_target = target_triple
         .map(|s| s.to_string())
@@ -472,18 +467,7 @@ fn build_clang_compile_plan(
     // no implicit module-size-driven policy change.
     let opt_flag = application_opt_flag_from_env();
 
-    // Compacting the stack map means going through assembly, because that is
-    // where LLVM prints the map's function addresses as symbol *names* — the
-    // one form that needs neither relocation parsing nor a second link. Only
-    // the statepoint backends emit a stack map, so only they pay for it, and
-    // the cost is small: `-S` takes the same time as `-c` (codegen is the
-    // cost, printing text is free) and assembling is ~0.02s per module.
-    let asm_path = compact_gc_map.then(|| PathBuf::from(format!("{}.s", obj_path.display())));
-
-    let mut clang_args = vec![
-        if compact_gc_map { "-S" } else { "-c" }.to_string(),
-        opt_flag.to_string(),
-    ];
+    let mut clang_args = vec!["-c".to_string(), opt_flag.to_string()];
     // A parameter rather than an env probe so a test can pin what `-g` does
     // and does not reach — measured in #7144: on a Perry `.ll` it produces a
     // byte-identical object with no `.debug_*` sections, because Perry's
@@ -517,7 +501,7 @@ fn build_clang_compile_plan(
     }
     clang_args.push(ll_path.display().to_string());
     clang_args.push("-o".to_string());
-    clang_args.push(asm_path.as_ref().unwrap_or(&obj_path).display().to_string());
+    clang_args.push(obj_path.display().to_string());
     clang_args.push("-target".to_string());
     clang_args.push(effective_target.clone());
 
@@ -560,23 +544,7 @@ fn build_clang_compile_plan(
         ll_path,
         obj_path,
         stderr_remarks_path,
-        asm_path,
     }
-}
-
-/// The target machine's datalayout with the GC address space declared
-/// non-integral (`ni:1`): a `ptr addrspace(1)` is a GC reference whose bits
-/// may change at any safepoint, so no pass may invent an integer round trip
-/// through it. Targets whose layout already lists non-integral spaces (wasm:
-/// `ni:1:10:20`) keep theirs, with 1 added if missing.
-pub(crate) fn gc_data_layout(layout: &str) -> String {
-    let mut parts: Vec<String> = layout.split('-').map(str::to_string).collect();
-    match parts.iter_mut().find(|p| p.starts_with("ni:")) {
-        Some(ni) if ni[3..].split(':').any(|space| space == "1") => {}
-        Some(ni) => ni.push_str(":1"),
-        None => parts.push("ni:1".to_string()),
-    }
-    parts.join("-")
 }
 
 /// The LLVM `opt` the statepoint rewrite runs: `PERRY_LLVM_OPT`, then
@@ -654,8 +622,8 @@ fn which_in_path(name: &str) -> Option<PathBuf> {
 }
 
 pub fn compile_ll_to_object(ll_text: &str, target_triple: Option<&str>) -> Result<Vec<u8>> {
-    let native_roots = crate::codegen::helpers::scan_roots();
-    compile_ll_to_object_with_native_roots(ll_text, target_triple, native_roots)
+    let scan_roots = crate::codegen::helpers::scan_roots();
+    compile_ll_to_object_with_scan_roots(ll_text, target_triple, scan_roots)
 }
 
 /// Owned text path: LLVM releases the input immediately after parsing it.
@@ -663,14 +631,14 @@ pub(crate) fn compile_owned_ll_to_object(
     ll_text: String,
     target_triple: Option<&str>,
 ) -> Result<Vec<u8>> {
-    let native_roots = crate::codegen::helpers::scan_roots();
-    compile_owned_ll_with_native_roots(ll_text, target_triple, native_roots)
+    let scan_roots = crate::codegen::helpers::scan_roots();
+    compile_owned_ll_with_scan_roots(ll_text, target_triple, scan_roots)
 }
 
-fn compile_owned_ll_with_native_roots(
+fn compile_owned_ll_with_scan_roots(
     mut ll_text: String,
     target_triple: Option<&str>,
-    native_roots: bool,
+    scan_roots: bool,
 ) -> Result<Vec<u8>> {
     let tmp_dir = env::temp_dir();
     reap_stale_llvm_scratch_once(&tmp_dir);
@@ -682,15 +650,15 @@ fn compile_owned_ll_with_native_roots(
         std::borrow::Cow::Owned(ll_text),
         target_triple,
         TempFilePolicy::from_env(),
-        native_roots,
+        scan_roots,
         &PROCESS_FAILURE_RETENTION,
     )
 }
 
-fn compile_ll_to_object_with_native_roots(
+fn compile_ll_to_object_with_scan_roots(
     ll_text: &str,
     target_triple: Option<&str>,
-    native_roots: bool,
+    scan_roots: bool,
 ) -> Result<Vec<u8>> {
     let tmp_dir = env::temp_dir();
     reap_stale_llvm_scratch_once(&tmp_dir);
@@ -703,7 +671,7 @@ fn compile_ll_to_object_with_native_roots(
         ll_text,
         target_triple,
         TempFilePolicy::from_env(),
-        native_roots,
+        scan_roots,
         &PROCESS_FAILURE_RETENTION,
     )
 }
@@ -741,7 +709,7 @@ pub fn compile_native_mode_object(
 /// instruction: the one `--march` names, else the baseline of the target.
 #[cfg(feature = "llvm-inprocess")]
 pub fn has_crc32c(target_triple: Option<&str>) -> Result<bool> {
-    let (effective_target, args) = native_plan_args(target_triple, false);
+    let (effective_target, args) = native_plan_args(target_triple);
     crate::inprocess::has_crc32c(&effective_target, &args)
 }
 
@@ -783,94 +751,28 @@ pub(crate) fn cpu_has_crc32c(triple: &str, cpu: &str) -> Result<bool> {
 /// CPU tuning cannot drift. The paths in the argv are placeholders the
 /// in-process interpreter skips.
 #[cfg(feature = "llvm-inprocess")]
-pub(crate) fn native_plan_args(
-    target_triple: Option<&str>,
-    native_roots: bool,
-) -> (String, Vec<String>) {
+pub(crate) fn native_plan_args(target_triple: Option<&str>) -> (String, Vec<String>) {
     let plan = build_clang_compile_plan(
         PathBuf::from("(in-process)"),
         PathBuf::from("(native-module)"),
         PathBuf::from("(native-object)"),
         target_triple,
         env::var_os("PERRY_DEBUG_SYMBOLS").is_some(),
-        native_roots,
     );
     (plan.effective_target, plan.clang_args)
 }
 
-/// Finish an in-process emission whose plan asked for `-S`.
-///
-/// **#7982.** The statepoint backends compact the stack map at ASSEMBLY time
-/// (#7314) — that is where LLVM prints the map's function addresses as symbol
-/// names — so `build_clang_compile_plan` puts `-S` in the argv and what comes
-/// back from `optimize_and_emit_module` is assembler TEXT, not an object. The
-/// textual in-process path has always run the rewrite-and-assemble step; the
-/// **native** construction path returned the bytes straight to the object
-/// cache, which wrote assembly into a `.o` and killed the link with
-/// `ld: unknown file type`.
-///
-/// That defect was invisible for as long as native construction could not
-/// build `ptr addrspace(1)` at all: the run died earlier, in the reader. Fixing
-/// the reader is what exposed it, which is the usual shape — a gate that fails
-/// early hides everything behind it.
-///
-/// A plan without `-S` (the non-statepoint backends) passes its bytes through
-/// untouched.
-#[cfg(feature = "llvm-inprocess")]
-pub(crate) fn finish_native_emission(
-    bytes: Vec<u8>,
-    effective_target: &str,
-    clang_args: &[String],
-) -> Result<Vec<u8>> {
-    if !clang_args.iter().any(|a| a == "-S") {
-        return Ok(bytes);
-    }
-    // A debug build's unit is already an object with its compact map
-    // (`inprocess::direct_object`).
-    if crate::inprocess::is_object(&bytes) {
-        return Ok(bytes);
-    }
-    let pid = std::process::id();
-    let counter = TEMP_NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let scratch = std::env::temp_dir().join(format!("perry_native_asm_{pid:x}_{counter:x}"));
-    let _cleanup = TempPathGuard::with(&scratch, false);
-    fs::create_dir_all(&scratch)
-        .with_context(|| format!("Failed to create {}", scratch.display()))?;
-    let asm_path = scratch.join("module.s");
-    let obj_path = scratch.join("module.o");
-    fs::write(&asm_path, &bytes)
-        .with_context(|| format!("Failed to write {}", asm_path.display()))?;
-    let assembled = crate::gc_map::compact_and_assemble(
-        None,
-        effective_target,
-        &asm_path,
-        &obj_path,
-        clang_args,
-    )
-    .and_then(|()| {
-        fs::read(&obj_path)
-            .with_context(|| format!("Failed to read assembled {}", obj_path.display()))
-    });
-    let _ = fs::remove_dir_all(&scratch);
-    assembled
-}
-
-/// [`finish_native_emission`] for every piece the in-process backend emitted,
-/// then one linker input: the piece itself when there is one, otherwise the
+/// One linker input for the pieces the in-process backend emitted: the piece itself when there is one, otherwise the
 /// pieces combined exactly as codegen units are (#10586 — the fast-emit
 /// budget's offenders are emitted apart from their siblings).
 pub(crate) fn finish_native_pieces(
     pieces: Vec<Vec<u8>>,
     effective_target: &str,
-    clang_args: &[String],
 ) -> Result<Vec<u8>> {
-    let mut objs = pieces
+    let mut objs: Vec<Vec<u8>> = pieces
         .into_iter()
-        .map(|piece| {
-            finish_native_emission(piece, effective_target, clang_args)
-                .map(|obj| finish_object(obj, effective_target))
-        })
-        .collect::<Result<Vec<_>>>()?;
+        .map(|piece| finish_object(piece, effective_target))
+        .collect();
     match objs.len() {
         0 => Err(anyhow!("the in-process backend emitted no object")),
         1 => Ok(objs.pop().expect("one piece")),
@@ -897,10 +799,10 @@ pub(crate) fn finish_native_pieces(
 ///
 /// The value participates in both the build cache and the object cache keys,
 /// so the backends can never share a cached object.
-pub(crate) fn inprocess_requested(native_roots: bool) -> bool {
+pub(crate) fn inprocess_requested(scan_roots: bool) -> bool {
     // Native rooting requires the same LLVM pipeline that publishes frame homes.
     // Transport preferences cannot bypass the linear statepoint lowering.
-    if native_roots {
+    if scan_roots {
         return true;
     }
     match env::var("PERRY_LLVM_INPROCESS").as_deref() {
@@ -924,7 +826,7 @@ fn compile_ll_inprocess_in(
     ll_text: std::borrow::Cow<'_, str>,
     target_triple: Option<&str>,
     policy: TempFilePolicy,
-    native_roots: bool,
+    scan_roots: bool,
     failure_retention: &FailureRetention,
 ) -> Result<Vec<u8>> {
     let (paths, _pid, _nonce) = llvm_temp_paths(tmp_dir, &ll_text);
@@ -943,7 +845,6 @@ fn compile_ll_inprocess_in(
         paths.obj_path.clone(),
         target_triple,
         policy.debug_symbols,
-        native_roots,
     );
     if policy.for_speed {
         plan.optimize_for_speed();
@@ -974,18 +875,13 @@ fn compile_ll_inprocess_in(
     let stored = crate::unit_cache::current().map(|store| {
         // The plan's paths belong to this call; what the backend reads of them
         // is the module name, a hash of the text.
-        let paths = [
-            Some(&plan.ll_path),
-            Some(&plan.obj_path),
-            plan.asm_path.as_ref(),
-        ]
-        .map(|path| path.map(|path| path.display().to_string()));
+        let paths = [&plan.ll_path, &plan.obj_path].map(|path| Some(path.display().to_string()));
         let args = plan
             .clang_args
             .iter()
             .filter(|arg| !paths.iter().flatten().any(|path| path == *arg))
             .map(String::as_str);
-        let mut key = store.key(&plan.effective_target, args, native_roots);
+        let mut key = store.key(&plan.effective_target, args, scan_roots);
         key.field(b"text");
         key.field(ll_text.as_bytes());
         store.entry(key)
@@ -1017,12 +913,12 @@ fn compile_ll_inprocess_in(
         &plan.effective_target,
         &plan.clang_args,
         &module_name,
-        native_roots,
+        scan_roots,
     ) {
         // A unit whose fast-emit offenders were emitted apart (#10586): each
         // piece is finished on its own and the pieces are merged.
         Ok(pieces) if pieces.len() > 1 => {
-            let obj = finish_native_pieces(pieces, &plan.effective_target, &plan.clang_args)
+            let obj = finish_native_pieces(pieces, &plan.effective_target)
                 .map_err(|error| retain_failure(error))?;
             if policy.keep {
                 let _ = fs::create_dir_all(&paths.scratch_dir);
@@ -1038,52 +934,6 @@ fn compile_ll_inprocess_in(
                 let _ = fs::remove_dir_all(&paths.scratch_dir);
             }
             Ok(obj)
-        }
-        // Statepoint plans ask for `-S`: #7314's compact-map rewriter operates
-        // on assembly. Rewrite and assemble those bytes before returning them.
-        // Not a debug build's unit: that one is an object with its map already
-        // (`inprocess::direct_object`) and takes the arm below.
-        Ok(mut pieces)
-            if plan.asm_path.is_some()
-                && !pieces
-                    .last()
-                    .is_some_and(|piece| crate::inprocess::is_object(piece)) =>
-        {
-            let bytes = pieces.pop().expect("one piece");
-            let asm_path = plan.asm_path.as_ref().expect("checked");
-            if let Some(parent) = asm_path.parent() {
-                fs::create_dir_all(parent).ok();
-            }
-            fs::write(asm_path, &bytes)
-                .with_context(|| format!("Failed to write {}", asm_path.display()))
-                .map_err(|error| retain_failure(error))?;
-            crate::gc_map::compact_and_assemble(
-                None,
-                &plan.effective_target,
-                asm_path,
-                &plan.obj_path,
-                &plan.clang_args,
-            )
-            .map_err(|error| retain_failure(error))?;
-            let obj = fs::read(&plan.obj_path)
-                .with_context(|| format!("Failed to read assembled {}", plan.obj_path.display()))
-                .map_err(|error| retain_failure(error))?;
-            if policy.keep {
-                // This arm retains the object too — `compact_and_assemble`
-                // wrote it to `plan.obj_path` and the scratch dir survives
-                // below — but it never said so. `PERRY_LLVM_KEEP_IR`'s contract
-                // is that the location is PRINTED, and every consumer that
-                // parses `kept object:` went blind the moment statepoints
-                // became the default backend and this arm started handling the
-                // ordinary compile (#8087: all 11 compiler-output-regression
-                // workloads fail on exactly this, never reaching their subject).
-                eprintln!("[perry-codegen] kept object: {}", plan.obj_path.display());
-            } else {
-                // Remove the whole private directory so assembler side-files
-                // and the directory itself cannot leak (#8072).
-                let _ = fs::remove_dir_all(&paths.scratch_dir);
-            }
-            Ok(finish_object(obj, &plan.effective_target))
         }
         Ok(mut pieces) => {
             let bytes = pieces.pop().expect("one piece");
@@ -1128,7 +978,7 @@ fn compile_ll_inprocess_in(
     _ll_text: std::borrow::Cow<'_, str>,
     _target_triple: Option<&str>,
     _policy: TempFilePolicy,
-    _native_roots: bool,
+    _scan_roots: bool,
     _failure_retention: &FailureRetention,
 ) -> Result<Vec<u8>> {
     // Fail loudly rather than silently falling back: an A/B arm that asked
@@ -1147,7 +997,7 @@ fn compile_ll_to_object_in_with_retention(
     ll_text: &str,
     target_triple: Option<&str>,
     policy: TempFilePolicy,
-    native_roots: bool,
+    scan_roots: bool,
     failure_retention: &FailureRetention,
 ) -> Result<Vec<u8>> {
     compile_input_to_object_in_with_retention(
@@ -1155,7 +1005,7 @@ fn compile_ll_to_object_in_with_retention(
         std::borrow::Cow::Borrowed(ll_text),
         target_triple,
         policy,
-        native_roots,
+        scan_roots,
         failure_retention,
     )
 }
@@ -1165,16 +1015,16 @@ fn compile_input_to_object_in_with_retention(
     ll_text: std::borrow::Cow<'_, str>,
     target_triple: Option<&str>,
     policy: TempFilePolicy,
-    native_roots: bool,
+    scan_roots: bool,
     failure_retention: &FailureRetention,
 ) -> Result<Vec<u8>> {
-    if inprocess_requested(native_roots) {
+    if inprocess_requested(scan_roots) {
         return compile_ll_inprocess_in(
             tmp_dir,
             ll_text,
             target_triple,
             policy,
-            native_roots,
+            scan_roots,
             failure_retention,
         );
     }
@@ -1230,7 +1080,6 @@ fn compile_input_to_object_in_with_retention(
         obj_path.clone(),
         target_triple,
         policy.debug_symbols,
-        native_roots,
     );
     if policy.for_speed {
         plan.optimize_for_speed();
@@ -1304,17 +1153,6 @@ fn compile_input_to_object_in_with_retention(
             hint
         );
         return Err(failed_scratch.finish(error));
-    }
-
-    if let Some(asm_path) = &plan.asm_path {
-        crate::gc_map::compact_and_assemble(
-            Some(&plan.clang),
-            &plan.effective_target,
-            asm_path,
-            &obj_path,
-            &plan.clang_args,
-        )
-        .map_err(|error| failed_scratch.finish(error))?;
     }
 
     let bytes = fs::read(&obj_path)
@@ -1397,14 +1235,14 @@ pub fn compile_units_to_object(units: &[String], target_triple: Option<&str>) ->
     // Unit workers must receive it explicitly: fresh threads start with the
     // thread-local target/override cells unset and would otherwise silently
     // compile precise-root IR without RS4GC or a compact map (#8070).
-    let native_roots = crate::codegen::helpers::scan_roots();
+    let scan_roots = crate::codegen::helpers::scan_roots();
     let mut compiled: Vec<Option<Result<Vec<u8>>>> = (0..units.len()).map(|_| None).collect();
     if jobs <= 1 {
         for (i, unit) in units.iter().enumerate() {
-            compiled[i] = Some(compile_ll_to_object_with_native_roots(
+            compiled[i] = Some(compile_ll_to_object_with_scan_roots(
                 unit,
                 target_triple,
-                native_roots,
+                scan_roots,
             ));
         }
     } else {
@@ -1422,10 +1260,10 @@ pub fn compile_units_to_object(units: &[String], target_triple: Option<&str>) ->
                         if i >= units.len() {
                             break;
                         }
-                        let out = compile_ll_to_object_with_native_roots(
+                        let out = compile_ll_to_object_with_scan_roots(
                             &units[i],
                             target_triple,
-                            native_roots,
+                            scan_roots,
                         );
                         *slots[i].lock().expect("codegen-unit slot poisoned") = Some(out);
                     }
@@ -1461,7 +1299,7 @@ pub(crate) fn compile_streamed_units_to_object(
         return compile_owned_ll_to_object(String::new(), target_triple);
     }
     let jobs = crate::workers::unit_workers().max(1).min(total);
-    let native_roots = crate::codegen::helpers::scan_roots();
+    let scan_roots = crate::codegen::helpers::scan_roots();
     let (sender, receiver) = std::sync::mpsc::sync_channel::<(usize, String)>(jobs);
     let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
     let (results, completed) = std::sync::mpsc::channel();
@@ -1479,8 +1317,7 @@ pub(crate) fn compile_streamed_units_to_object(
                     else {
                         break;
                     };
-                    let result =
-                        compile_owned_ll_with_native_roots(text, target_triple, native_roots);
+                    let result = compile_owned_ll_with_scan_roots(text, target_triple, scan_roots);
                     if results.send((index, result)).is_err() {
                         break;
                     }
@@ -2122,7 +1959,6 @@ mod base_rewrite_pipeline_tests {
             dir.join("perry_base_rewrite_pipeline.ll"),
             dir.join("perry_base_rewrite_pipeline.o"),
             Some(triple),
-            false,
             false,
         );
         let mut args = plan.clang_args.clone();

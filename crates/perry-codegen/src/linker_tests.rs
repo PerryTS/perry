@@ -164,7 +164,6 @@ fn compile_plan_records_effective_target_and_native_tuning() {
         PathBuf::from("/tmp/output.o"),
         None,
         false,
-        false,
     );
     assert!(plan.clang_args.contains(&"-fno-math-errno".to_string()));
     // Both backends read the plan: the in-process one applies its `-mllvm`
@@ -220,7 +219,6 @@ fn compile_plan_defaults_to_os() {
         PathBuf::from("/tmp/input.ll"),
         PathBuf::from("/tmp/output.o"),
         None,
-        false,
         false,
     );
     assert!(plan.clang_args.contains(&"-Os".to_string()));
@@ -291,7 +289,6 @@ fn compile_plan_explicit_target_gets_the_same_baseline_as_a_host_build() {
         PathBuf::from("/tmp/input.ll"),
         PathBuf::from("/tmp/output.o"),
         Some("x86_64-unknown-linux-gnu"),
-        false,
         false,
     );
     assert_eq!(plan.effective_target, "x86_64-unknown-linux-gnu");
@@ -395,7 +392,6 @@ fn compile_plan_metadata_json_contains_object_source() {
         PathBuf::from("/tmp/input.ll"),
         PathBuf::from("/tmp/output.o"),
         Some("x86_64-unknown-linux-gnu"),
-        false,
         false,
     );
     write_compile_plan_metadata(&plan, &temp).unwrap();

@@ -83,7 +83,6 @@ pub mod proto_guard_flag {
     }
 }
 pub use gc_call_effects::GcEffects;
-pub mod gc_map;
 #[cfg(feature = "llvm-inprocess")]
 pub mod inprocess;
 pub mod inst;

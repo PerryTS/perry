@@ -120,7 +120,7 @@ pub(super) fn optimize_and_emit(
     mllvm: &[String],
     emit_asm: bool,
     sanitizer: Option<crate::native_mode::Sanitizer>,
-    native_roots: bool,
+    scan_roots: bool,
     mut stats: Option<&mut UnitCodegenStats>,
 ) -> Result<Vec<Vec<u8>>> {
     let verification = if crate::verify_facts::enabled() {
@@ -144,7 +144,7 @@ pub(super) fn optimize_and_emit(
     // two before it would, unless a pass in between already failed on it. A
     // compiler built with assertions keeps all three.
     let fast_compile = opt == '0';
-    let verify_once = fast_compile && native_roots && !cfg!(debug_assertions);
+    let verify_once = fast_compile && scan_roots && !cfg!(debug_assertions);
     if !verify_once {
         module
             .verify()
@@ -225,7 +225,7 @@ pub(super) fn optimize_and_emit(
     // triple the module text states, and the module optimizes under the
     // machine's real datalayout.
     module.set_triple(&triple);
-    super::set_gc_data_layout(module, &tm);
+    super::set_data_layout(module, &tm);
     super::coff::coalesce_helpers(module, effective_target);
     // Before the inlining (see `cold_paths`).
     // Branch weights: they move blocks and spills, never what runs.
@@ -238,7 +238,10 @@ pub(super) fn optimize_and_emit(
     // (`stack_checks`), the tail calls and the inline-chain scopes
     // (`inline_frames`) work on the inlined bodies before LLVM's pipeline.
     let mut inline_chains = String::new();
-    if native_roots {
+    // The scopes of a unit that stamped a chain stay until it is emitted:
+    // the chain's carrier is the call's location.
+    let mut carried_frames = None;
+    if scan_roots {
         // Unused pure reads of a home go before the inlining judges sizes.
         module
             .run_passes("function(dce)", &tm, PassBuilderOptions::create())
@@ -286,10 +289,18 @@ pub(super) fn optimize_and_emit(
             super::loop_interrupt::polls_enabled_for(effective_target),
         )?;
         if let Some(frames) = frames.as_ref() {
-            inline_chains = super::inline_frames::stamp(module, frames, emit_asm)?;
+            inline_chains = super::inline_frames::stamp(
+                module,
+                frames,
+                super::inline_frames::section_applies(effective_target),
+            )?;
         }
         if let Some(frames) = frames {
-            super::inline_frames::finish(module, frames);
+            if inline_chains.is_empty() {
+                super::inline_frames::finish(module, frames);
+            } else {
+                carried_frames = Some(frames);
+            }
         }
         if let Some(stats) = stats.as_deref_mut() {
             stats.rewrite_secs = rewrite_started.elapsed().as_secs_f64();
@@ -343,7 +354,7 @@ pub(super) fn optimize_and_emit(
     if wasm32 {
         super::tail_calls::return_in_place(module);
     }
-    if native_roots {
+    if scan_roots {
         // The one check of a debug build (`verify_once`), and the last of
         // every other: the module as it goes to the backend.
         module
@@ -414,27 +425,66 @@ pub(super) fn optimize_and_emit(
             .map(copy_emission_bytes)
             .map_err(|e| anyhow!("{kind:?} emission failed:\n{}", e.to_string()))
     };
-    // A debug build writes the object and its compact map in one emission
-    // (`direct_object`); the chain table goes to the rewrite with it.
-    let direct = emit_asm && opt == '0' && super::direct_object::applies(effective_target);
-    let mut piece = if direct {
-        super::direct_object::emit(&tm, module, effective_target, &inline_chains)?
+    // A unit with inline chains writes its inline-frame section in the same
+    // emission (`inline_frames::emit`: LLVM's own entry, plus a handler on its
+    // printer). Where that section is not written (a Windows host, wasm) the
+    // inlined frames are missing from a stack trace.
+    // `PERRY_INLINE_FRAMES_STDPIPE` (measurement arm): such a unit is emitted
+    // as every other unit, with no handler and no section; all else of its
+    // object must be the same (`scripts/inline_frames/cmpobj.py`).
+    let framed =
+        !inline_chains.is_empty() && super::inline_frames::section_applies(effective_target);
+    let piece = if framed && std::env::var_os(super::inline_frames::STDPIPE).is_none() {
+        super::inline_frames::emit(&tm, module, !emit_asm, &inline_chains)?
     } else {
         emit(&tm, module)?
     };
-    // The chain table rides on the assembly to the compact-map rewrite
-    // (`gc_map::INLINE_CHAIN_LINE`), which removes it.
-    if !direct && !inline_chains.is_empty() {
-        if piece.last().is_some_and(|b| *b != b'\n') {
-            piece.push(b'\n');
-        }
-        piece.extend_from_slice(inline_chains.as_bytes());
+    if let Some(dir) = std::env::var_os(KEEP_UNIT_OBJECTS) {
+        keep_unit_object(std::path::Path::new(&dir), module, framed, &piece)?;
+    }
+    if let Some(frames) = carried_frames {
+        super::inline_frames::finish(module, frames);
     }
     let pieces = vec![piece];
     if let Some(stats) = stats {
         stats.emit_secs = emit_started.elapsed().as_secs_f64();
     }
     Ok(pieces)
+}
+
+/// `PERRY_KEEP_UNIT_OBJECTS=<dir>`: every emitted piece is also written there,
+/// as `<module name>.c.o` (a unit with inline chains) or `<module name>.n.o`,
+/// so that two compiles of one program can be compared unit by unit.
+const KEEP_UNIT_OBJECTS: &str = "PERRY_KEEP_UNIT_OBJECTS";
+
+fn keep_unit_object(
+    dir: &std::path::Path,
+    module: &inkwell::module::Module<'_>,
+    framed: bool,
+    piece: &[u8],
+) -> Result<()> {
+    use std::io::Write;
+    let unit: String = module
+        .get_name()
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let kind = if framed { 'c' } else { 'n' };
+    // Two pieces of one name: the later one gets the next free number.
+    for n in 0u32.. {
+        let path = dir.join(format!("{unit}.{n}.{kind}.o"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => return Ok(file.write_all(piece)?),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(anyhow!("{KEEP_UNIT_OBJECTS}: {}: {e}", path.display())),
+        }
+    }
+    unreachable!()
 }
 
 /// LLVM 23 rejects `default<Os>`/`default<Oz>`: size optimization is `O2`
@@ -737,5 +787,65 @@ entry:
             "assembly and object emission returned identical bytes — `-S` is \
              being ignored somewhere in the emission path"
         );
+    }
+
+    /// A unit that only carries another unit's body for inlining does not name
+    /// what that body uses. LLVM writes a symbol for a hidden declaration even
+    /// when nothing uses it, and without a relocation that symbol is not TLS, so
+    /// `ld -r` rejected the units of a split module with a Worker.
+    #[test]
+    fn a_dropped_inline_copy_leaves_no_symbol_behind() {
+        use object::{Object, ObjectSymbol};
+        const COPY: &str = r#"
+@slot = external hidden thread_local global i64
+@used_slot = external hidden thread_local global i64
+declare void @sink(ptr)
+define available_externally void @copied() {
+entry:
+  call void @sink(ptr @slot)
+  ret void
+}
+define void @caller() {
+entry:
+  call void @copied() noinline
+  call void @sink(ptr @used_slot)
+  ret void
+}
+"#;
+        // Unused from the start: whatever pass leaves it so.
+        const UNUSED: &str = r#"
+@slot = external hidden thread_local global i64
+@used_slot = external hidden thread_local global i64
+define ptr @caller() {
+entry:
+  ret ptr @used_slot
+}
+"#;
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            for (what, ir) in [("copy", COPY), ("unused", UNUSED)] {
+                for level in ["-O0", "-O2"] {
+                    let context = inkwell::context::Context::create();
+                    let module = crate::inprocess::parse_ir_text(&context, ir, "inline_copy")
+                        .expect("the unit parses");
+                    let args = [level.to_string(), "-c".to_string()];
+                    let object = crate::inprocess::single_piece(
+                        crate::inprocess::optimize_and_emit_module(&module, target, &args, true)
+                            .expect("the unit emits"),
+                    );
+                    let file = object::File::parse(&*object).expect("an ELF object");
+                    let kind = |name: &str| {
+                        file.symbols()
+                            .find(|s| s.name() == Ok(name))
+                            .map(|s| s.kind())
+                    };
+                    assert_eq!(kind("slot"), None, "{target} {level} {what}");
+                    assert_eq!(
+                        kind("used_slot"),
+                        Some(object::SymbolKind::Tls),
+                        "{target} {level} {what}"
+                    );
+                }
+            }
+        }
     }
 }

@@ -513,7 +513,7 @@ fn compile_module_units_native_with_workers(
     // Root lowering was selected while the module was produced. Preserve that
     // exact backend choice across the worker boundary instead of re-reading
     // fresh thread-local defaults in each LLVM thread (#8070).
-    let native_roots = crate::codegen::helpers::scan_roots();
+    let scan_roots = crate::codegen::helpers::scan_roots();
     if show_progress {
         eprintln!(
             "[perry] codegen: {module_prefix}: {unit_total} codegen units frozen for worker threads"
@@ -529,12 +529,12 @@ fn compile_module_units_native_with_workers(
     let unit_store = crate::unit_cache::current();
     let compile_one = |i: usize, unit: FrozenUnit| -> Result<Vec<u8>> {
         let started = std::time::Instant::now();
-        let (effective_target, args) = crate::linker::native_plan_args(target, native_roots);
+        let (effective_target, args) = crate::linker::native_plan_args(target);
         let stored = unit_store.as_ref().map(|store| {
             let mut key = store.key(
                 &effective_target,
                 args.iter().map(String::as_str),
-                native_roots,
+                scan_roots,
             );
             unit.feed(&mut key);
             store.entry(key)
@@ -572,7 +572,7 @@ fn compile_module_units_native_with_workers(
                 &module,
                 &effective_target,
                 &args,
-                native_roots,
+                scan_roots,
                 stats_out,
             )
         };
@@ -605,7 +605,7 @@ fn compile_module_units_native_with_workers(
                 stats.emit_secs,
             );
         }
-        let obj = crate::linker::finish_native_pieces(unit_bytes, &effective_target, &args)
+        let obj = crate::linker::finish_native_pieces(unit_bytes, &effective_target)
             .with_context(|| format!("unit {i}"))?;
         if let Some(entry) = &stored {
             entry.publish(&format!("{}/{unit_total}", i + 1), &obj)?;
@@ -910,8 +910,8 @@ pub fn compile_module_units_diff(
 
 /// The plan argv for a natively-built module. Uses the same decision code as
 /// the text path (`build_clang_compile_plan`).
-fn plan_for(target: Option<&str>, native_roots: bool) -> (String, Vec<String>) {
-    crate::linker::native_plan_args(target, native_roots)
+fn plan_for(target: Option<&str>) -> (String, Vec<String>) {
+    crate::linker::native_plan_args(target)
 }
 
 pub fn compile_module_native(
@@ -935,8 +935,8 @@ fn compile_module_native_input(
     target: Option<&str>,
     module_prefix: &str,
 ) -> Result<Vec<u8>> {
-    let native_roots = crate::codegen::helpers::scan_roots();
-    let (effective_target, args) = plan_for(target, native_roots);
+    let scan_roots = crate::codegen::helpers::scan_roots();
+    let (effective_target, args) = plan_for(target);
     {
         let context = Context::create();
         let module = build_native_module(&context, input.borrow())?;
@@ -951,12 +951,12 @@ fn compile_module_native_input(
             &module,
             &effective_target,
             &args,
-            native_roots,
+            scan_roots,
         ) {
             Ok(pieces) => {
                 drop(module);
                 drop(context);
-                return crate::linker::finish_native_pieces(pieces, &effective_target, &args);
+                return crate::linker::finish_native_pieces(pieces, &effective_target);
             }
             Err(error) => {
                 return Err(error);
@@ -1606,8 +1606,8 @@ fn compile_module_diff_once(
     let text = llmod.to_ir();
     let ctx_text = Context::create();
     let m_text = crate::inprocess::parse_ir_text(&ctx_text, &text, "perry_native_module")?;
-    let native_roots = crate::codegen::helpers::scan_roots();
-    let (effective_target, args) = plan_for(target, native_roots);
+    let scan_roots = crate::codegen::helpers::scan_roots();
+    let (effective_target, args) = plan_for(target);
 
     let ctx_native = Context::create();
     let native = build_native_module(&ctx_native, llmod);
@@ -1618,9 +1618,9 @@ fn compile_module_diff_once(
                 &m_text,
                 &effective_target,
                 &args,
-                native_roots,
+                scan_roots,
             )?;
-            crate::linker::finish_native_pieces(pieces, &effective_target, &args)
+            crate::linker::finish_native_pieces(pieces, &effective_target)
         }
         Ok(m_native) => {
             debug_dump(&m_native, module_prefix);
@@ -1639,13 +1639,13 @@ fn compile_module_diff_once(
                 &m_native,
                 &effective_target,
                 &args,
-                native_roots,
+                scan_roots,
             )?;
             let bytes_text = crate::inprocess::optimize_and_emit_module(
                 &m_text,
                 &effective_target,
                 &args,
-                native_roots,
+                scan_roots,
             )?;
             if bytes_text == bytes_native {
                 eprintln!(
@@ -1675,7 +1675,7 @@ fn compile_module_diff_once(
             // file type` (#7982) — the diff arm shared the native arm's bug
             // and was never reached in CI, because the native arm failed
             // first.
-            crate::linker::finish_native_pieces(bytes_text, &effective_target, &args)
+            crate::linker::finish_native_pieces(bytes_text, &effective_target)
         }
     }
 }

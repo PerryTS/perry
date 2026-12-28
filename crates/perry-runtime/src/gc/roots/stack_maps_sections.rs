@@ -31,13 +31,6 @@ pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> 
     loaded_sections_named(b"__perry_gcmap")
 }
 
-/// R-INLINE-FRAMES: the cold inline-chain sections (`__perry_gcinl`), read by
-/// `.stack` rendering only. Never by the collector.
-#[cfg(target_vendor = "apple")]
-pub(crate) fn loaded_inline_chain_sections() -> Vec<&'static [u8]> {
-    loaded_sections_named(b"__perry_gcinl").unwrap_or_default()
-}
-
 #[cfg(target_vendor = "apple")]
 fn loaded_sections_named(wanted: &[u8]) -> Result<Vec<&'static [u8]>, String> {
     use mach2::dyld::{_dyld_get_image_header, _dyld_get_image_vmaddr_slide, _dyld_image_count};
@@ -187,13 +180,6 @@ pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> 
     Ok(loaded_stack_map_section().into_iter().collect())
 }
 
-/// No inline chains on these targets: the compiler never inlines a body that
-/// can record frames for them (`closed_targets::inline_frames_supported`).
-#[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
-pub(crate) fn loaded_inline_chain_sections() -> Vec<&'static [u8]> {
-    Vec::new()
-}
-
 /// ELF (#7173, #8075): the `.perry_gcmap` sections of every loaded image.
 ///
 /// Linker-provided `__start_`/`__stop_` symbols would need weak linkage
@@ -208,13 +194,6 @@ pub(crate) fn loaded_inline_chain_sections() -> Vec<&'static [u8]> {
 pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> {
     crate::snap_funnel!(StackMaps);
     loaded_sections_named(b".perry_gcmap")
-}
-
-/// R-INLINE-FRAMES: the cold inline-chain sections (`.perry_gcinl`), read by
-/// `.stack` rendering only. Never by the collector.
-#[cfg(target_os = "linux")]
-pub(crate) fn loaded_inline_chain_sections() -> Vec<&'static [u8]> {
-    loaded_sections_named(b".perry_gcinl").unwrap_or_default()
 }
 
 #[cfg(target_os = "linux")]

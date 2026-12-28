@@ -4,14 +4,15 @@
 //! A body that can reach the collector can also build an `Error`, whose
 //! `.stack` is a frame-pointer walk named by function address
 //! (`perry-runtime/src/error_stack_frames.rs`). Inlining such a body removes
-//! its physical frame. Every call that can record frames is a statepoint
-//! (`gc_call_effects::frame_silent_functions` is the leaf closure, so a call
-//! that is not gc-leaf is exactly one that can reach the collector) and so has
-//! a stack-map record keyed by its return address. This pass gives each such
-//! call inside an inlined body a statepoint ID that names its chain of
-//! inlined functions; the compact-map rewrite (`gc_map.rs`) turns the IDs into
-//! a cold per-function table, and `.stack` rendering expands a return address
-//! that has a chain into those frames before the physical one.
+//! its physical frame. A call that can record frames is one that is not
+//! gc-leaf (`gc_call_effects::frame_silent_functions` is the leaf closure).
+//! This pass gives each such call inside an inlined body its chain of inlined
+//! functions, carried by the call's own location ([`carry`]); at emission
+//! (`inline_frames.cpp`) each chain becomes records of a read-only section
+//! keyed by the call's return address, and `.stack` rendering
+//! (`perry-runtime/src/error_inline_frames.rs`) expands a return address
+//! that has records into those frames before the physical one. No
+//! statepoint, no stack map.
 //!
 //! One frame per JS call. A chain lists **bodies** only: the functions that
 //! lower a JS body and so own a frame (`LlFunction::js_frame`, the
@@ -40,18 +41,18 @@
 //!   past [`MAX_INLINE_CHAINS`] chains, or a body with no function the link
 //!   keeps to name its frame, [`frame_function`]): such a body is refused,
 //!   never inlined without its frames.
-//! - [`stamp`], directly before `rewrite-statepoints-for-gc`: the
-//!   `"statepoint-id"` of each inlined call that can record frames. The check
-//!   that makes "can record frames" and "can reach the collector" one thing:
-//!   an inlined call is either gc-leaf (or an intrinsic / inline asm), or it
-//!   gets a chain; anything else fails the compile.
+//! - [`stamp`], after the inlining: the chain of each inlined call that can
+//!   record frames. An inlined call is either gc-leaf (or an intrinsic /
+//!   inline asm), or it gets a chain; anything else fails the compile.
 //!   A call of a statement the HIR inliner copied names the statement's
 //!   function itself (`COPIED_FRAME_ATTR`), and that function is the
 //!   innermost element of its chain, whether LLVM inlined the call or not.
-//! - [`finish`], after the rewrite: the debug info [`prepare`] created goes
-//!   again (a normal build has none).
+//! - [`emit`]: the unit's object with the section, where the target has one
+//!   ([`section_applies`]).
+//! - [`finish`], after emission (directly after [`stamp`] when no chain was
+//!   stamped): the scopes [`prepare`] created go again. They are scopes
+//!   only: the unit emits no debug info for them.
 
-use crate::gc_map::{INLINE_CHAIN_LINE, MAX_INLINE_CHAINS};
 use anyhow::{Result, anyhow};
 use inkwell::module::Module;
 use inkwell::values::AsValueRef;
@@ -65,6 +66,38 @@ use std::collections::{HashMap, HashSet};
 /// function may be deleted before [`stamp`] asks (its metadata lives as long
 /// as the context).
 pub(super) type Scopes = HashMap<usize, String>;
+
+/// The lead of a chain line of [`stamp`]: the chain's index from 1, a tab,
+/// its functions innermost first, separated by commas.
+pub(crate) const INLINE_CHAIN_LINE: &str = "#perry_inline_chain\t";
+/// Chains one module may name ([`prepare`] refuses the inlining past it).
+/// A chain's carrier is the discriminator of a `DILexicalBlockFile`
+/// ([`carry`]): 32 bits, 0 for "no chain". The section's records hold no
+/// chain number (each is a return address and a frame's function), so the
+/// record format sets no limit of its own.
+pub(crate) const MAX_INLINE_CHAINS: u32 = u32::MAX;
+
+/// The number of the chain at `index` of the module's table (from 0): its
+/// carrier's discriminator. A table past [`MAX_INLINE_CHAINS`] fails the
+/// compile: a truncated number would name another chain's frames.
+fn chain_number(index: usize) -> Result<u32> {
+    u32::try_from(index)
+        .ok()
+        .and_then(|index| index.checked_add(1))
+        .ok_or_else(|| {
+            anyhow!(
+                "R-INLINE-FRAMES: this module needs more than {MAX_INLINE_CHAINS} inline \
+                 chains (the inliner should have been refused)"
+            )
+        })
+}
+
+/// `PERRY_INLINE_FRAMES_STDPIPE` (`optimize_emit`): a unit with chains is
+/// emitted without the section, as a unit without chains is.
+pub(super) const STDPIPE: &str = "PERRY_INLINE_FRAMES_STDPIPE";
+/// The module's list of the lexical blocks [`carry`] created: a location is
+/// a chain's only inside one of them (`inline_frames.cpp`).
+const CARRIERS: &std::ffi::CStr = c"perry.inline.chains";
 
 /// What [`prepare`] did, for [`stamp`] and [`finish`].
 pub(super) struct Prepared {
@@ -578,6 +611,10 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
         );
     }
 
+    // A function that calls a copied statement carries the chain of that
+    // call in the call's location (`carry`), so it needs a scope too.
+    scoped.extend(copied.keys().copied());
+
     // Scopes. A module with debug symbols keeps its own, which `scopes`
     // already holds (`own_scopes`).
     let had_debug = unsafe {
@@ -618,7 +655,9 @@ pub(super) fn prepare(module: &Module<'_>, mut scopes: Scopes) -> Option<Prepare
                         0,
                         "".as_ptr().cast(),
                         0,
-                        LLVMDWARFEmissionKind::LLVMDWARFEmissionKindLineTablesOnly,
+                        // Scopes only: the unit emits no debug info, and a
+                        // chain's carrier stays through emission.
+                        LLVMDWARFEmissionKind::LLVMDWARFEmissionKindNone,
                         0,
                         0,
                         0,
@@ -740,13 +779,15 @@ fn frame_function(module: &Module<'_>, name: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Directly before `rewrite-statepoints-for-gc`: stamp each inlined call that
-/// can record frames with its chain. Returns the chain lines the compact-map
-/// rewrite reads (empty when nothing was stamped).
+/// After the inlining: stamp each inlined call that can record frames with
+/// its chain. Returns the chain lines [`emit`] reads (empty when nothing was
+/// stamped).
 ///
-/// Package 4a: no chain has a carrier, so nothing is stamped and the table
-/// stays empty; package 4b gives each chained call its location here.
-pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, _emit_asm: bool) -> Result<String> {
+/// The carrier of a chain is the call's own location ([`carry`]); the section
+/// is written at emission (`inline_frames.cpp`). `carried` is whether this
+/// target writes the section ([`section_applies`]): where it does not, the
+/// calls stay as they are and the chains are only counted.
+pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, carried: bool) -> Result<String> {
     // One table for the module, not per function: the optimizer after the
     // rewrite may still inline a body whose calls are statepoints into
     // another function (a callee whose only collecting calls the leaf
@@ -755,10 +796,15 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, _emit_asm: bool) -
     // wherever the call ends up; the compact-map rewrite gives each function
     // only the chains its own records name.
     let mut lines = String::new();
-    let stamped = 0usize;
+    let mut stamped = 0usize;
+    // Stamped calls a `tail` marker and a following `ret` made tail calls:
+    // `notail` turns each into a call and a return.
+    let mut tails = 0usize;
+    let mut blocks: HashMap<usize, LLVMMetadataRef> = HashMap::new();
     // Inlined functions that own no frame, for the stats line.
     let mut frameless: std::collections::BTreeSet<String> = Default::default();
-    let table: Vec<Vec<String>> = Vec::new();
+    let mut table: Vec<Vec<String>> = Vec::new();
+    let mut index: HashMap<Vec<String>, u32> = HashMap::new();
     for f in functions(module) {
         if !is_definition(f) {
             continue;
@@ -858,9 +904,29 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, _emit_asm: bool) -
                 // Every frame of this call is physical.
                 continue;
             }
-            // No carrier for the chain yet (package 4b writes the section):
-            // the inlined frames of this call are missing from a stack trace.
-            let _ = chain;
+            let id = match index.get(&chain) {
+                Some(&id) => id,
+                None => {
+                    let id = chain_number(table.len())?;
+                    table.push(chain.clone());
+                    index.insert(chain, id);
+                    id
+                }
+            };
+            if carried {
+                tails += usize::from(unsafe {
+                    LLVMIsTailCall(inst) != 0
+                        && !LLVMIsAReturnInst(LLVMGetNextInstruction(inst)).is_null()
+                });
+                carry(module, f, inst, loc, id, &mut blocks).ok_or_else(|| {
+                    anyhow!(
+                        "R-INLINE-FRAMES: `{fname}` holds an inlined call that can record \
+                         frames but has no scope to carry its chain; such a body must not be \
+                         inlined here"
+                    )
+                })?;
+            }
+            stamped += 1;
         }
     }
     for (i, chain) in table.iter().enumerate() {
@@ -870,7 +936,8 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, _emit_asm: bool) -
     if let Some(stats) = std::env::var_os("PERRY_INLINE_FRAMES_STATS") {
         if stamped > 0 {
             eprintln!(
-                "[perry] inline frames: {stamped} inlined calls stamped, {} chains",
+                "[perry] inline frames: {stamped} inlined calls stamped ({tails} in tail \
+                 position), {} chains",
                 lines.lines().count()
             );
         }
@@ -889,8 +956,183 @@ pub(super) fn stamp(module: &Module<'_>, prepared: &Prepared, _emit_asm: bool) -
     Ok(lines)
 }
 
-/// After the rewrite: drop the debug info [`prepare`] created.
+/// The carrier of chain `id` (from 1) on the call `inst` of `f`: the call's
+/// location, unchanged but for its scope, which becomes a lexical-block-file
+/// with discriminator `id` of a lexical block of that scope. The block is
+/// perry's own (`blocks`: one per scope, listed in the module's
+/// [`CARRIERS`]), and a lexical block is a distinct node, so no location of
+/// the unit's own debug info is ever taken for a chain, whatever
+/// discriminator it has; file, line and column stay the call's.
+/// Machine instructions keep their location through instruction selection
+/// also in a unit that emits no debug info, and the emission handler reads
+/// the chain of each call it prints.
+/// The call is `notail` (its return address is the chain's key) and
+/// `nomerge` (two calls are never joined into one, which could keep at most
+/// one chain; the handler fails the compile on a call that lost its chain
+/// that way).
+/// `None` when the call has no scope (its function has no subprogram).
+fn carry(
+    module: &Module<'_>,
+    f: LLVMValueRef,
+    inst: LLVMValueRef,
+    loc: LLVMMetadataRef,
+    id: u32,
+    blocks: &mut HashMap<usize, LLVMMetadataRef>,
+) -> Option<()> {
+    unsafe {
+        let (line, column, scope, at) = if loc.is_null() {
+            (0, 0, LLVMGetSubprogram(f), std::ptr::null_mut())
+        } else {
+            (
+                LLVMDILocationGetLine(loc),
+                LLVMDILocationGetColumn(loc),
+                LLVMDILocationGetScope(loc),
+                LLVMDILocationGetInlinedAt(loc),
+            )
+        };
+        if scope.is_null() {
+            return None;
+        }
+        let file = LLVMDIScopeGetFile(scope);
+        if file.is_null() {
+            return None;
+        }
+        let ctx = LLVMGetModuleContext(module.as_mut_ptr());
+        let builder = LLVMCreateDIBuilderDisallowUnresolved(module.as_mut_ptr());
+        let block = *blocks.entry(scope as usize).or_insert_with(|| {
+            let block = LLVMDIBuilderCreateLexicalBlock(builder, scope, file, 0, 0);
+            LLVMAddNamedMetadataOperand(
+                module.as_mut_ptr(),
+                CARRIERS.as_ptr(),
+                LLVMMetadataAsValue(ctx, block),
+            );
+            block
+        });
+        let tagged = LLVMDIBuilderCreateLexicalBlockFile(builder, block, file, id);
+        LLVMDisposeDIBuilder(builder);
+        let carried = LLVMDIBuilderCreateDebugLocation(ctx, line, column, tagged, at);
+        LLVMInstructionSetDebugLoc(inst, carried);
+        let nomerge = LLVMCreateEnumAttribute(ctx, enum_kind("nomerge"), 0);
+        LLVMAddCallSiteAttribute(inst, LLVMAttributeFunctionIndex, nomerge);
+        if !LLVMIsACallInst(inst).is_null() {
+            LLVMSetTailCallKind(inst, llvm_sys::LLVMTailCallKind::LLVMTailCallKindNoTail);
+        }
+    }
+    Some(())
+}
+
+/// Whether [`emit`] writes the section for this target: ELF, Mach-O or
+/// COFF, from a host with LLVM's C++ API.
+pub(super) fn section_applies(effective_target: &str) -> bool {
+    cfg!(not(windows))
+        && ["linux", "apple", "windows"]
+            .iter()
+            .any(|os| effective_target.contains(os))
+}
+
+/// The object (or assembly text) of `module` with its inline-frame section:
+/// `chains` are [`stamp`]'s lines.
+#[cfg(not(windows))]
+pub(super) fn emit(
+    tm: &inkwell::targets::TargetMachine,
+    module: &Module<'_>,
+    object: bool,
+    chains: &str,
+) -> Result<Vec<u8>> {
+    // Line i = chain i + 1: its functions.
+    let mut table = String::new();
+    for (i, line) in chains.lines().enumerate() {
+        let (id, names) = line
+            .strip_prefix(INLINE_CHAIN_LINE)
+            .and_then(|rest| rest.split_once('\t'))
+            .ok_or_else(|| anyhow!("R-INLINE-FRAMES: not a chain line: {line}"))?;
+        if id.parse::<usize>().ok() != Some(i + 1) {
+            return Err(anyhow!("R-INLINE-FRAMES: chain {id} at line {}", i + 1));
+        }
+        table.push_str(names);
+        table.push('\n');
+    }
+    emit_with(tm, module, object, Some(&table))
+}
+
+/// [`emit`] with the chain table `inline_frames.cpp` takes; without one the
+/// same entry writes no section.
+#[cfg(not(windows))]
+fn emit_with(
+    tm: &inkwell::targets::TargetMachine,
+    module: &Module<'_>,
+    object: bool,
+    table: Option<&str>,
+) -> Result<Vec<u8>> {
+    use std::ffi::{CStr, c_char, c_void};
+    unsafe extern "C" {
+        fn perry_llvm_emit_with_inline_frames(
+            machine: *mut c_void,
+            module: LLVMModuleRef,
+            object: bool,
+            chains: *const c_char,
+            chains_len: usize,
+            out: *mut LLVMMemoryBufferRef,
+            error: *mut *mut c_char,
+        ) -> bool;
+    }
+    let mut buffer: LLVMMemoryBufferRef = std::ptr::null_mut();
+    let mut error: *mut c_char = std::ptr::null_mut();
+    // SAFETY: `tm` and `module` are live; `table` outlives the call.
+    let failed = unsafe {
+        perry_llvm_emit_with_inline_frames(
+            tm.as_mut_ptr().cast(),
+            module.as_mut_ptr(),
+            object,
+            table.map_or(std::ptr::null(), |t| t.as_ptr().cast()),
+            table.map_or(0, str::len),
+            &mut buffer,
+            &mut error,
+        )
+    };
+    if failed {
+        // SAFETY: on failure `error` is a message the callee allocated.
+        let reason = unsafe {
+            let text = CStr::from_ptr(error).to_string_lossy().into_owned();
+            LLVMDisposeMessage(error);
+            text
+        };
+        return Err(anyhow!(
+            "emission with the inline-frame section failed: {reason}"
+        ));
+    }
+    // SAFETY: on success `buffer` is a buffer this call owns.
+    let bytes = unsafe {
+        let start = LLVMGetBufferStart(buffer).cast::<u8>();
+        let size = LLVMGetBufferSize(buffer);
+        let bytes = std::slice::from_raw_parts(start, size).to_vec();
+        LLVMDisposeMemoryBuffer(buffer);
+        bytes
+    };
+    Ok(bytes)
+}
+
+#[cfg(windows)]
+pub(super) fn emit(
+    _: &inkwell::targets::TargetMachine,
+    _: &Module<'_>,
+    _: bool,
+    _: &str,
+) -> Result<Vec<u8>> {
+    Err(anyhow!("the inline-frame section needs LLVM's C++ API"))
+}
+
+/// After emission (or directly after [`stamp`] when nothing was stamped):
+/// drop the debug info [`prepare`] created.
 pub(super) fn finish(module: &Module<'_>, prepared: Prepared) {
+    #[cfg(not(windows))]
+    {
+        unsafe extern "C" {
+            fn perry_llvm_drop_inline_chain_carriers(module: LLVMModuleRef);
+        }
+        // SAFETY: `module` is live.
+        unsafe { perry_llvm_drop_inline_chain_carriers(module.as_mut_ptr()) };
+    }
     if prepared.strip {
         unsafe {
             LLVMStripModuleDebugInfo(module.as_mut_ptr());

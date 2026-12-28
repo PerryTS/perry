@@ -41,15 +41,13 @@ entry:
 "#;
     let triple = "aarch64-unknown-linux-gnu";
     let production = single_piece(
-        on_the_assembly_path(|| {
-            compile_ll_to_object_inprocess(
-                ir,
-                triple,
-                &["-S".into(), "-O0".into()],
-                "debug_level_isel",
-                false,
-            )
-        })
+        compile_ll_to_object_inprocess(
+            ir,
+            triple,
+            &["-S".into(), "-O0".into()],
+            "debug_level_isel",
+            false,
+        )
         .expect("emit"),
     );
     let emit = |global_isel: i32| {

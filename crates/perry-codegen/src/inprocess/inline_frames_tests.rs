@@ -44,7 +44,6 @@ fn chains_of(ir: &str, module_name: &str) -> Result<(String, String)> {
 /// the chain names `F`, whatever the suffix (LINKFIX1: `$idx_u31_6` and
 /// `$receiver5$pshape` named the deleted body and the link failed).
 #[test]
-#[ignore = "4b: inline-frame section"]
 fn a_generated_body_of_any_suffix_is_its_public_function_frame() {
     for suffix in [
         "$idx_u31_6",
@@ -129,7 +128,6 @@ define double @caller(double %x) "perry-inline-carrier" {{
 /// and defined by another unit) and the module has no public one: the
 /// chain names the body.
 #[test]
-#[ignore = "4b: inline-frame section"]
 fn a_kept_generated_body_without_a_public_function_names_itself() {
     let ir = r#"
 declare void @may_collect()
@@ -209,7 +207,6 @@ define double @caller(double %x) "perry-inline-carrier" {
 /// function, also when the module is split and another unit defines it: only
 /// the attribute mentions the function here.
 #[test]
-#[ignore = "4b: inline-frame section"]
 fn a_copied_statement_names_a_function_of_another_unit() {
     let ir = r#"
 declare void @may_collect()
@@ -229,7 +226,6 @@ const FRAME: &str = "\"perry-js-frame\"";
 /// into a caller it adds no frame: the body it enters is the call's one
 /// frame, whether physical or the next chain element.
 #[test]
-#[ignore = "4b: inline-frame section"]
 fn an_inlined_entry_adds_no_frame() {
     // The body stays a physical frame: nothing to stamp.
     let ir = format!(
@@ -266,7 +262,6 @@ define double @caller(double %x) {FRAME} "perry-inline-carrier" {{
 /// the chain does not list the body again. A body inlined below it still
 /// is listed.
 #[test]
-#[ignore = "4b: inline-frame section"]
 fn a_body_inlined_into_its_entry_is_the_entry_frame() {
     let ir = format!(
         r#"
@@ -294,7 +289,6 @@ define double @perry_method_C_put(double %x) "perry-inline-carrier" {{
 /// entry keeps one frame per call (the names are those of a forwarder,
 /// the attribute tells them apart).
 #[test]
-#[ignore = "4b: inline-frame section"]
 fn a_recursive_call_through_the_entry_keeps_its_frame() {
     let ir = format!(
         r#"
@@ -326,7 +320,6 @@ define double @caller(double %x) {FRAME} "perry-inline-carrier" {{
 /// a chain; its own physical function, which has no record for a chain,
 /// keeps the call.
 #[test]
-#[ignore = "4b: inline-frame section"]
 fn a_body_follows_its_forwarder_into_a_caller_with_stack_maps() {
     let ir = format!(
         r#"
@@ -363,7 +356,6 @@ define double @caller(double %x) {FRAME} "perry-inline-carrier" {{
 /// block of its call) stay in the chain of the body that followed it. The
 /// chain names the body; the forwarder owns no frame.
 #[test]
-#[ignore = "4b: inline-frame section"]
 fn a_deleted_forwarder_of_a_module_with_debug_info_keeps_its_scopes() {
     for call_scope in ["!6", "!8"] {
         let ir = format!(
@@ -409,4 +401,507 @@ define double @caller(double %x) {FRAME} "perry-inline-carrier" !dbg !9 {{
             "{after}"
         );
     }
+}
+
+// ---- The section as emitted (`inline_frames.cpp`) ----
+
+use object::read::{Object, ObjectSection, ObjectSymbol, RelocationTarget};
+
+const LINUX: [&str; 2] = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"];
+
+/// `prepare`, `always-inline`, `stamp` over `ir` for `target_name`, then
+/// `then` on the stamped module.
+fn stamped<T>(
+    ir: &str,
+    target_name: &str,
+    level: OptimizationLevel,
+    then: impl FnOnce(&inkwell::targets::TargetMachine, &Module<'_>, &str) -> Result<T>,
+) -> Result<T> {
+    super::super::global_init(&[]);
+    let context = Context::create();
+    let module = super::super::parse_ir_text(&context, ir, "inline_section")?;
+    let triple = TargetTriple::create(target_name);
+    let target = Target::from_triple(&triple).map_err(|e| anyhow!("{e}"))?;
+    let tm = target
+        .create_target_machine(
+            &triple,
+            super::super::default_cpu_for_triple(target_name),
+            "",
+            level,
+            RelocMode::PIC,
+            CodeModel::Default,
+        )
+        .ok_or_else(|| anyhow!("no target machine"))?;
+    module.set_triple(&triple);
+    let inline = || {
+        module
+            .run_passes(
+                crate::linker::EARLY_INLINE_PASS,
+                &tm,
+                PassBuilderOptions::create(),
+            )
+            .map_err(|e| anyhow!("{e}"))
+    };
+    let scopes = inline_forwarders(&module, &inline)?;
+    let prepared = prepare(&module, scopes).expect("an inlinable body");
+    inline()?;
+    let lines = stamp(&module, &prepared, true)?;
+    then(&tm, &module, &lines)
+}
+
+/// The records of an ELF object's `perry_inl` sections: (function holding
+/// the return address, offset of the return address in its section, the
+/// section's bytes, frame function).
+fn elf_records(bytes: &[u8]) -> Vec<(String, u64, Vec<u8>, String)> {
+    let file = object::File::parse(bytes).expect("an object");
+    let mut records = Vec::new();
+    for section in file.sections() {
+        if section.name() != Ok("perry_inl") {
+            continue;
+        }
+        assert_eq!(section.size() % 8, 0, "8-byte records");
+        let relocations: Vec<_> = section.relocations().collect();
+        assert_eq!(
+            relocations.len() as u64 * 4,
+            section.size(),
+            "one relocation per word"
+        );
+        for pair in relocations.chunks(2) {
+            let [(at, key), (frame_at, frame)] = pair else {
+                panic!("two words per record")
+            };
+            assert_eq!((at % 8, *frame_at), (0, at + 4));
+            let RelocationTarget::Symbol(key_symbol) = key.target() else {
+                panic!("a symbol")
+            };
+            let key_symbol = file.symbol_by_index(key_symbol).expect("a symbol");
+            let home = key_symbol.section_index().expect("defined here");
+            let text = file.section_by_index(home).expect("its section");
+            // PC-relative from the word itself: the addend is the offset.
+            let offset = key_symbol.address() - text.address() + key.addend() as u64;
+            let holder = file
+                .symbols()
+                .find(|s| {
+                    s.section_index() == Some(home)
+                        && s.size() > 0
+                        && (s.address()..s.address() + s.size())
+                            .contains(&(text.address() + offset - 1))
+                })
+                .expect("a function holds the return address");
+            let RelocationTarget::Symbol(frame_symbol) = frame.target() else {
+                panic!("a symbol")
+            };
+            assert_eq!(frame.addend(), 0, "the frame function's entry");
+            records.push((
+                holder.name().expect("a name").to_string(),
+                offset,
+                text.data().expect("bytes").to_vec(),
+                file.symbol_by_index(frame_symbol)
+                    .expect("a symbol")
+                    .name()
+                    .expect("a name")
+                    .to_string(),
+            ));
+        }
+    }
+    records
+}
+
+/// Whether the instruction that ends at `offset` of `text` is a call.
+fn ends_a_call(target: &str, text: &[u8], offset: u64) -> bool {
+    let at = offset as usize;
+    if target.starts_with("x86_64") {
+        // call rel32
+        at >= 5 && text[at - 5] == 0xe8
+    } else {
+        // bl
+        at >= 4 && u32::from_le_bytes(text[at - 4..at].try_into().unwrap()) >> 26 == 0b100101
+    }
+}
+
+const SECTION_UNIT: &str = r#"
+declare void @may_collect()
+declare double @llvm.sin.f64(double)
+define double @perry_method_C_put(double %x) "perry-inline-carrier" {
+  call void @may_collect()
+  ret double %x
+}
+define internal double @"perry_method_C_put$pshape"(double %x) alwaysinline "perry-js-frame" "perry-inline-carrier" {
+  call void @may_collect()
+  ret double %x
+}
+define double @perry_method_C_get(double %x) "perry-inline-carrier" {
+  call void @may_collect()
+  ret double %x
+}
+define internal double @"perry_method_C_get$pshape"(double %x) alwaysinline "perry-js-frame" "perry-inline-carrier" {
+  %v = call double @"perry_method_C_put$pshape"(double %x)
+  ret double %v
+}
+define double @caller(double %x, i1 %c) "perry-js-frame" "perry-inline-carrier" {
+  br i1 %c, label %left, label %right
+left:
+  %a = call double @"perry_method_C_put$pshape"(double %x)
+  br label %end
+right:
+  %b = call double @"perry_method_C_get$pshape"(double %x)
+  br label %end
+end:
+  %v = phi double [ %a, %left ], [ %b, %right ]
+  %s = call double @llvm.sin.f64(double %v)
+  ret double %s
+}
+"#;
+
+/// The two rewritten "4b" tests of the old carrier: an ELF unit's chains are
+/// records of `perry_inl`, keyed by the return address of the call.
+/// The two arms of `caller` call the same function with different chains:
+/// they stay two calls at every level (`nomerge`), each with its records.
+#[test]
+fn elf_chains_are_records_keyed_by_the_return_address() {
+    for target in LINUX {
+        for level in [OptimizationLevel::None, OptimizationLevel::Default] {
+            let (lines, object) = stamped(SECTION_UNIT, target, level, |tm, module, lines| {
+                Ok((lines.to_string(), emit(tm, module, true, lines)?))
+            })
+            .unwrap();
+            assert_eq!(
+                lines,
+                format!(
+                    "{INLINE_CHAIN_LINE}1\tperry_method_C_put\n\
+                     {INLINE_CHAIN_LINE}2\tperry_method_C_put,perry_method_C_get\n"
+                ),
+                "{target}"
+            );
+            let records = elf_records(&object);
+            let frames: Vec<(&str, &str)> = records
+                .iter()
+                .map(|(holder, _, _, frame)| (holder.as_str(), frame.as_str()))
+                .collect();
+            assert_eq!(
+                frames,
+                [
+                    ("caller", "perry_method_C_put"),
+                    ("caller", "perry_method_C_put"),
+                    ("caller", "perry_method_C_get"),
+                ],
+                "{target} {level:?}: innermost first"
+            );
+            for (_, offset, text, _) in &records {
+                assert!(
+                    ends_a_call(target, text, *offset),
+                    "{target} {level:?}: {offset:#x}"
+                );
+            }
+            assert!(records[0].1 < records[1].1, "{target} {level:?}: ascending");
+            assert_eq!(
+                records[1].1, records[2].1,
+                "{target} {level:?}: one call, two frames"
+            );
+            // No stack map, no debug info: the scopes are the carrier only.
+            let file = object::File::parse(&*object).expect("an object");
+            for section in file.sections() {
+                let name = section.name().expect("a name");
+                assert!(
+                    !name.contains("stackmaps") && !name.contains("debug") && !name.contains("gc"),
+                    "{target}: {name}"
+                );
+            }
+        }
+    }
+}
+
+/// Mach-O and COFF name the section their own way; no order is promised
+/// there (`error_inline_frames.rs` reads it whole).
+#[test]
+fn macho_and_coff_units_write_the_section() {
+    for (target, name, atom) in [
+        (
+            "arm64-apple-macosx14.0.0",
+            "__perry_inl",
+            Some("lperry_inl$caller"),
+        ),
+        (
+            "x86_64-apple-macosx14.0.0",
+            "__perry_inl",
+            Some("lperry_inl$caller"),
+        ),
+        ("x86_64-pc-windows-msvc", ".pinl$m", None),
+    ] {
+        for level in [OptimizationLevel::None, OptimizationLevel::Default] {
+            let object = stamped(SECTION_UNIT, target, level, |tm, module, lines| {
+                emit(tm, module, true, lines)
+            })
+            .unwrap();
+            let file = object::File::parse(&*object).expect("an object");
+            let sizes: Vec<u64> = file
+                .sections()
+                .filter(|s| s.name() == Ok(name))
+                .map(|s| s.size())
+                .collect();
+            assert_eq!(sizes, [24], "{target} {level:?}: three records");
+            if let Some(atom) = atom {
+                assert!(
+                    file.symbols()
+                        .any(|s| s.name().is_ok_and(|n| n.starts_with(atom))),
+                    "{target}: the records of a function are one atom: {:?}",
+                    file.symbols()
+                        .filter_map(|s| s.name().ok())
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+}
+
+/// A unit with chains is emitted by LLVM's own entry, with a handler on its
+/// printer: without the handler that entry writes what
+/// `write_to_memory_buffer` writes, byte for byte (each object from a module
+/// of its own: emission changes the module). The unit calls `sin`: a
+/// hand-built copy of the pipeline without the libcall names emitted a call
+/// through an undefined register (build p4b2).
+#[test]
+fn the_section_pipeline_emits_what_llvm_own_pipeline_emits() {
+    for target in EMITTED {
+        for level in [
+            OptimizationLevel::None,
+            OptimizationLevel::Less,
+            OptimizationLevel::Default,
+            OptimizationLevel::Aggressive,
+        ] {
+            let ours = stamped(SECTION_UNIT, target, level, |tm, module, _| {
+                emit_with(tm, module, true, None)
+            })
+            .unwrap_or_else(|e| panic!("{target} {level:?}: {e}"));
+            let stock = stamped(SECTION_UNIT, target, level, |tm, module, _| {
+                Ok(tm
+                    .write_to_memory_buffer(module, inkwell::targets::FileType::Object)
+                    .map_err(|e| anyhow!("{e}"))?
+                    .as_slice()
+                    .to_vec())
+            })
+            .unwrap_or_else(|e| panic!("{target} {level:?}: {e}"));
+            assert!(
+                ours == stock,
+                "{target} {level:?}: {} and {} bytes",
+                ours.len(),
+                stock.len()
+            );
+        }
+    }
+}
+
+/// One of each object format and architecture perry writes the section for.
+const EMITTED: [&str; 5] = [
+    LINUX[0],
+    LINUX[1],
+    "arm64-apple-macosx14.0.0",
+    "x86_64-apple-macosx14.0.0",
+    "x86_64-pc-windows-msvc",
+];
+
+/// The passes of a unit with chains are the passes LLVM's entry adds: the
+/// emission taps that entry's pass manager and adds nothing. What it relies
+/// on is that exactly one of those passes is the target's printer, for
+/// objects and for text, at every level; an LLVM whose entry stops adding
+/// one fails here (and fails the compile of a unit with chains, never
+/// silently).
+#[test]
+fn llvm_own_entry_adds_exactly_one_printer() {
+    use std::ffi::{CStr, c_char, c_void};
+    unsafe extern "C" {
+        fn perry_llvm_emission_passes(
+            machine: *mut c_void,
+            object: bool,
+            names: *mut *mut c_char,
+        ) -> u32;
+    }
+    super::super::global_init(&[]);
+    for target_name in EMITTED {
+        for level in [OptimizationLevel::None, OptimizationLevel::Default] {
+            for object in [true, false] {
+                let triple = TargetTriple::create(target_name);
+                let tm = Target::from_triple(&triple)
+                    .expect("target")
+                    .create_target_machine(
+                        &triple,
+                        super::super::default_cpu_for_triple(target_name),
+                        "",
+                        level,
+                        RelocMode::PIC,
+                        CodeModel::Default,
+                    )
+                    .expect("target machine");
+                let mut names: *mut c_char = std::ptr::null_mut();
+                // SAFETY: `tm` is live; `names` is a message the callee allocated.
+                let (printers, names) = unsafe {
+                    let printers =
+                        perry_llvm_emission_passes(tm.as_mut_ptr().cast(), object, &mut names);
+                    assert!(!names.is_null(), "{target_name}: no pass list");
+                    let text = CStr::from_ptr(names).to_string_lossy().into_owned();
+                    LLVMDisposeMessage(names);
+                    (printers, text)
+                };
+                let names: Vec<&str> = names.lines().collect();
+                assert_eq!(
+                    printers, 1,
+                    "{target_name} {level:?} object={object}: {names:?}"
+                );
+                // The printer is the last pass but one (the last frees the
+                // machine function): every codegen pass is before it.
+                assert!(names.len() > 20, "{target_name}: {names:?}");
+                assert!(
+                    names[names.len() - 2].contains("Assembly Printer"),
+                    "{target_name} {level:?} object={object}: {:?}",
+                    &names[names.len() - 3..]
+                );
+            }
+        }
+    }
+}
+
+/// A chain's number is its carrier's discriminator, 32 bits: the old limit
+/// (0x7fff, the width of a statepoint ID field) is gone, and a table that
+/// cannot be numbered fails the compile.
+#[test]
+fn a_chain_table_past_the_carrier_width_fails_the_compile() {
+    assert_eq!(chain_number(0).unwrap(), 1);
+    assert_eq!(chain_number(0x7fff).unwrap(), 0x8000);
+    assert_eq!(
+        chain_number(u32::MAX as usize - 1).unwrap(),
+        MAX_INLINE_CHAINS
+    );
+    let error = chain_number(u32::MAX as usize).unwrap_err().to_string();
+    assert!(
+        error.contains("more than 4294967295 inline chains"),
+        "{error}"
+    );
+}
+
+const DEBUG_TAIL: &str = r#"
+!llvm.dbg.cu = !{!0}
+!llvm.module.flags = !{!2}
+!0 = distinct !DICompileUnit(language: DW_LANG_C, file: !1, emissionKind: KIND)
+!1 = !DIFile(filename: "c.ts", directory: "")
+!2 = !{i32 2, !"Debug Info Version", i32 3}
+!3 = !DISubroutineType(types: !4)
+!4 = !{}
+"#;
+
+/// A unit with its own debug info (`-g`): a call there that has a
+/// discriminator of its own and no chain gets no record, and the unit keeps
+/// its line table.
+#[test]
+fn a_discriminator_of_the_unit_own_debug_info_is_not_a_chain() {
+    let ir = format!(
+        r#"
+declare void @may_collect()
+define double @perry_method_C_at(double %x) "perry-js-frame" "perry-inline-carrier" !dbg !7 {{
+  ret double %x, !dbg !DILocation(line: 0, scope: !7)
+}}
+define internal double @"perry_method_C_at$pshape"(double %x) alwaysinline "perry-js-frame" "perry-inline-carrier" !dbg !5 {{
+  call void @may_collect(), !dbg !DILocation(line: 3, scope: !5)
+  ret double %x, !dbg !DILocation(line: 3, scope: !5)
+}}
+define double @caller(double %x) "perry-js-frame" "perry-inline-carrier" !dbg !9 {{
+  call void @may_collect(), !dbg !DILocation(line: 8, scope: !8)
+  %v = call double @"perry_method_C_at$pshape"(double %x), !dbg !DILocation(line: 9, scope: !9)
+  call void @may_collect(), !dbg !DILocation(line: 10, scope: !6)
+  ret double %v, !dbg !DILocation(line: 11, scope: !9)
+}}
+{}
+!5 = distinct !DISubprogram(name: "body", file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+!6 = !DILexicalBlockFile(scope: !9, file: !1, discriminator: 1)
+!7 = distinct !DISubprogram(name: "public", file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+!8 = !DILexicalBlockFile(scope: !9, file: !1, discriminator: 7)
+!9 = distinct !DISubprogram(name: "caller", file: !1, line: 8, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+"#,
+        DEBUG_TAIL.replace("KIND", "LineTablesOnly")
+    );
+    for target in LINUX {
+        let (lines, object) = stamped(
+            &ir,
+            target,
+            OptimizationLevel::Default,
+            |tm, module, lines| Ok((lines.to_string(), emit(tm, module, true, lines)?)),
+        )
+        .unwrap();
+        assert_eq!(lines, format!("{INLINE_CHAIN_LINE}1\tperry_method_C_at\n"));
+        let records = elf_records(&object);
+        let frames: Vec<(&str, &str)> = records
+            .iter()
+            .map(|(holder, _, _, frame)| (holder.as_str(), frame.as_str()))
+            .collect();
+        assert_eq!(frames, [("caller", "perry_method_C_at")], "{target}");
+        let file = object::File::parse(&*object).expect("an object");
+        assert!(file.section_by_name(".debug_line").is_some(), "{target}");
+    }
+}
+
+/// A chained call never loses its chain silently. `stamp` makes it
+/// `nomerge` and `notail` (the two arms of `SECTION_UNIT` stay two calls,
+/// above); a location that is inside a carrier block without being a
+/// chain's own is what merging two chained calls leaves, and a chained call
+/// emitted as a jump has no return address: both fail the compile.
+#[test]
+fn a_call_that_lost_its_chain_fails_the_compile() {
+    let unit = |call: &str, scope: &str| {
+        format!(
+            r#"
+declare void @ext()
+define void @f() !dbg !5 {{
+  {call} void @ext(), !dbg !DILocation(line: 0, scope: {scope})
+  ret void
+}}
+define void @frame() {{
+  ret void
+}}
+{}
+!perry.inline.chains = !{{!6}}
+!5 = distinct !DISubprogram(name: "f", file: !1, line: 1, type: !3, unit: !0, spFlags: DISPFlagDefinition)
+!6 = distinct !DILexicalBlock(scope: !5, file: !1)
+!7 = !DILexicalBlockFile(scope: !6, file: !1, discriminator: 1)
+!8 = !DILexicalBlockFile(scope: !6, file: !1, discriminator: 0)
+!9 = !DILexicalBlockFile(scope: !5, file: !1, discriminator: 1)
+"#,
+            DEBUG_TAIL.replace("KIND", "NoDebug")
+        )
+    };
+    let emitted = |call: &str, scope: &str| -> Result<Vec<u8>> {
+        super::super::global_init(&[]);
+        let context = Context::create();
+        let module = super::super::parse_ir_text(&context, &unit(call, scope), "lost_chain")?;
+        let target_name = LINUX[0];
+        let triple = TargetTriple::create(target_name);
+        let target = Target::from_triple(&triple).map_err(|e| anyhow!("{e}"))?;
+        let tm = target
+            .create_target_machine(
+                &triple,
+                super::super::default_cpu_for_triple(target_name),
+                "",
+                OptimizationLevel::Default,
+                RelocMode::PIC,
+                CodeModel::Default,
+            )
+            .ok_or_else(|| anyhow!("no target machine"))?;
+        module.set_triple(&triple);
+        emit(
+            &tm,
+            &module,
+            true,
+            &format!("{INLINE_CHAIN_LINE}1\tframe\n"),
+        )
+    };
+    // The chain's own location: one record.
+    assert_eq!(elf_records(&emitted("call", "!7").unwrap()).len(), 1);
+    // A discriminator outside a carrier block is the unit's own.
+    assert_eq!(elf_records(&emitted("call", "!9").unwrap()).len(), 0);
+    assert_eq!(elf_records(&emitted("call", "!5").unwrap()).len(), 0);
+    // Merged: the nearest common scope of two chains is the block itself.
+    for scope in ["!6", "!8"] {
+        let error = emitted("call", scope).unwrap_err().to_string();
+        assert!(error.contains("lost its inline chain"), "{scope}: {error}");
+    }
+    let error = emitted("tail call", "!7").unwrap_err().to_string();
+    assert!(error.contains("emitted as a tail call"), "{error}");
 }

@@ -14,17 +14,11 @@
 //! On the same IR and flags this pipeline produces objects byte-identical to Homebrew
 //! clang 22's `clang -c`.
 
-mod assemble;
-pub(crate) use assemble::assemble_text;
 mod branch;
 mod coff;
 mod cold_paths;
 #[cfg(test)]
 mod debug_level_tests;
-mod direct_object;
-pub(crate) use direct_object::is_object;
-#[cfg(test)]
-pub(crate) use direct_object::on_the_assembly_path;
 mod early_inline;
 mod equivalent_shape_bodies;
 mod function_layout;
@@ -81,7 +75,7 @@ pub(crate) fn ir_after_passes(
         )
         .ok_or_else(|| anyhow!("failed to create TargetMachine for `{effective_target}`"))?;
     module.set_triple(&triple);
-    set_gc_data_layout(&module, &tm);
+    set_data_layout(&module, &tm);
     module
         .verify()
         .map_err(|e| anyhow!("LLVM verifier rejected the module:\n{}", e))?;
@@ -94,13 +88,9 @@ pub(crate) fn ir_after_passes(
     Ok(module.print_to_string().to_string())
 }
 
-fn set_gc_data_layout(module: &inkwell::module::Module<'_>, tm: &TargetMachine) {
-    let layout = tm.get_target_data().get_data_layout();
-    let layout = crate::linker::gc_data_layout(&layout.as_str().to_string_lossy());
-    // Through inkwell, not `LLVMSetDataLayout`: the module caches a pointer to
-    // its layout string, which a direct C call would free under it.
-    let layout = inkwell::targets::TargetData::create(&layout).get_data_layout();
-    module.set_data_layout(&layout);
+/// The module optimizes and is emitted under the machine's own data layout.
+fn set_data_layout(module: &inkwell::module::Module<'_>, tm: &TargetMachine) {
+    module.set_data_layout(&tm.get_target_data().get_data_layout());
 }
 
 /// One-time process-global LLVM setup: target registration and `-mllvm`
@@ -143,8 +133,8 @@ fn global_init(mllvm: &[String]) {
         // triple the compile driver can produce is aarch64 (Apple platforms,
         // Android, Linux gnu/musl/ohos, and watchOS's ILP32 `arm64_32`, which
         // is still the AArch64 backend) or x86 (`x86_64`, `x86_64h`, `i686`).
-        // The lone `riscv64gc` string in the tree is a unit-test assertion in
-        // `gc_map.rs`, not an emission target, and wasm has its own crate
+        // The lone `riscv64gc` string in the tree is a unit-test assertion,
+        // not an emission target, and wasm has its own crate
         // (`perry-codegen-wasm`) that never reaches this backend.
         //
         // A triple outside this set fails loudly at `Target::from_triple`
@@ -199,7 +189,7 @@ pub fn compile_ll_to_object_inprocess(
     effective_target: &str,
     clang_style_args: &[String],
     module_name: &str,
-    native_roots: bool,
+    scan_roots: bool,
 ) -> Result<Vec<Vec<u8>>> {
     let (opt, mcpu_native, explicit_cpu, mllvm, emit_asm, sanitizer) =
         interpret_plan_args(clang_style_args)?;
@@ -220,7 +210,7 @@ pub fn compile_ll_to_object_inprocess(
         &mllvm,
         emit_asm,
         sanitizer,
-        native_roots,
+        scan_roots,
         unit_timings.then_some(&mut stats),
     )?;
     if unit_timings {
@@ -397,13 +387,13 @@ pub(crate) fn optimize_and_emit_module(
     module: &inkwell::module::Module<'_>,
     effective_target: &str,
     clang_style_args: &[String],
-    native_roots: bool,
+    scan_roots: bool,
 ) -> Result<Vec<Vec<u8>>> {
     optimize_and_emit_module_with_stats(
         module,
         effective_target,
         clang_style_args,
-        native_roots,
+        scan_roots,
         None,
     )
 }
@@ -415,7 +405,7 @@ pub(crate) fn optimize_and_emit_module_with_stats(
     module: &inkwell::module::Module<'_>,
     effective_target: &str,
     clang_style_args: &[String],
-    native_roots: bool,
+    scan_roots: bool,
     stats: Option<&mut UnitCodegenStats>,
 ) -> Result<Vec<Vec<u8>>> {
     let (opt, mcpu_native, explicit_cpu, mllvm, emit_asm, sanitizer) =
@@ -429,7 +419,7 @@ pub(crate) fn optimize_and_emit_module_with_stats(
         &mllvm,
         emit_asm,
         sanitizer,
-        native_roots,
+        scan_roots,
         stats,
     )
 }
