@@ -1,87 +1,32 @@
-# Linux (GTK4)
+# Linux
 
-Perry compiles TypeScript apps for Linux using GTK4.
-
-## Requirements
-
-GTK4 + libshumate (MapView) + GStreamer (audio playback) development libraries.
-The release-packages CI pins to these and a build-from-source fails without
-them. Cairo comes in as a transitive dep of GTK4 on every distro.
+A program without windows needs nothing special on Linux. With [`perry/ui`](../ui/overview.md) it uses GTK 4.10 or
+later, and you need the development files of a few libraries to build it:
 
 ```bash
-# Ubuntu / Debian
-sudo apt install libgtk-4-dev libshumate-dev libgstreamer1.0-dev
+# Ubuntu, Debian
+sudo apt install libgtk-4-dev libshumate-dev libgstreamer1.0-dev libwebkitgtk-6.0-dev
 
 # Fedora
-sudo dnf install gtk4-devel libshumate-devel gstreamer1-devel \
-                 gstreamer1-plugins-base-devel
+sudo dnf install gtk4-devel libshumate-devel gstreamer1-devel gstreamer1-plugins-base-devel webkitgtk6.0-devel
 
 # Arch
-sudo pacman -S gtk4 libshumate gstreamer gst-plugins-base
+sudo pacman -S gtk4 libshumate gstreamer gst-plugins-base webkitgtk-6.0
 ```
 
-If you only need the CLI (compiling for non-Linux targets) and won't build
-`perry-ui-gtk4` locally, you can skip libshumate and gstreamer.
-
-## Building
-
 ```bash
-perry app.ts -o app --target linux
+perry compile app.ts -o app
 ./app
 ```
 
-## UI Toolkit
+The computers that run the app need the same libraries, without the development files.
 
-Perry maps UI widgets to GTK4 widgets:
+A fully static program (`--target linux-musl`) cannot have windows.
 
-| Perry Widget | GTK4 Widget |
-|-------------|------------|
-| Text | GtkLabel |
-| Button | GtkButton |
-| TextField | GtkEntry |
-| SecureField | GtkPasswordEntry |
-| Toggle | GtkSwitch |
-| Slider | GtkScale |
-| Picker | GtkDropDown |
-| ProgressView | GtkProgressBar |
-| Image | GtkImage |
-| VStack | GtkBox (vertical) |
-| HStack | GtkBox (horizontal) |
-| ZStack | GtkOverlay |
-| ScrollView | GtkScrolledWindow |
-| Canvas | Cairo drawing |
-| NavigationStack | GtkOverlay |
+## Good to know
 
-## Linux-Specific APIs
-
-- **Menu bar**: GMenu / set_menubar
-- **Toolbar**: GtkHeaderBar
-- **Dark mode**: GTK settings detection
-- **Preferences**: a file per program in `~/.config/perry`
-- **Keychain**: a file per program in `~/.local/share/perry` (not encrypted)
-- **Notifications**: GNotification
-- **File dialogs**: GtkFileChooserDialog
-- **Alerts**: GtkMessageDialog
-
-## Styling
-
-GTK4 styling uses CSS under the hood. Perry's styling methods (colors, fonts, corner radius) are translated to CSS properties applied via `CssProvider`.
-
-## Testing with Geisterhand
-
-Perry's built-in UI fuzzer works on Linux/GTK4. Screenshots use `WidgetPaintable` + `GskRenderer` for pixel-accurate capture.
-
-```bash
-perry app.ts -o app --target linux --enable-geisterhand
-./app
-# In another terminal:
-curl http://127.0.0.1:7676/widgets
-curl http://127.0.0.1:7676/screenshot -o screenshot.png
-```
-
-See [Geisterhand](../testing/geisterhand.md) for full API reference.
-
-## Next Steps
-
-- [Platform Overview](overview.md) — All platforms
-- [UI Overview](../ui/overview.md) — UI system
+- **Settings** (`preferencesSet`) are a file for each program in `~/.config/perry`.
+- **The keychain** is a file for each program in `~/.local/share/perry`. **It is not encrypted.**
+- A [toolbar](../ui/menus.md) replaces the title bar of the window.
+- The system chooses where a window opens; a program cannot.
+- Missing: `Table`, `TabBar`, `PdfView`, photo picker, location and scheduled notifications.
