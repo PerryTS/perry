@@ -38,17 +38,17 @@ pub fn e2e_enabled() -> bool {
 
 /// Locate the released `perry` binary. Prefers the workspace's
 /// `target/release/perry` (built by CI before invoking these tests);
-/// falls back to `target/debug/perry` for local dev.
+/// falls back to a development build.
 pub fn perry_binary() -> PathBuf {
     let root = workspace_root();
-    for profile in ["release", "debug"] {
+    for profile in ["release", "perry-dev", "debug"] {
         let p = root.join("target").join(profile).join("perry");
         if p.exists() {
             return p;
         }
     }
     panic!(
-        "could not find `perry` binary under {}/target/{{release,debug}}; \
+        "could not find `perry` binary under {}/target/{{release,perry-dev,debug}}; \
          build it first: `cargo build --release -p perry`",
         root.display()
     );

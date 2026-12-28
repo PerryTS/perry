@@ -35,6 +35,10 @@ permissions: {}
 concurrency:
   group: gc-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # Cargo's own default, not the perry-dev of .cargo/config.toml. One value in every
+  # workflow that shares a build cache: rust-cache hashes CARGO_* into its key.
+  CARGO_BUILD_PROFILE: dev
 jobs:
   route:
     if: >-

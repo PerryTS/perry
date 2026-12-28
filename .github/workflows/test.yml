@@ -90,6 +90,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Cargo's own default, not the perry-dev of .cargo/config.toml. One value in every
+  # workflow that shares a build cache: rust-cache hashes CARGO_* into its key.
+  CARGO_BUILD_PROFILE: dev
   MACOSX_DEPLOYMENT_TARGET: "13.0"
 
 jobs:

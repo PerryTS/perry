@@ -24,8 +24,8 @@ if [[ -n "${PERRY_BIN:-}" ]]; then
     perry_env=(PERRY_BIN="$PERRY_BIN")
 elif [[ -x "$REPO_ROOT/target/release/perry" ]]; then
     perry_env=(PERRY_BIN="$REPO_ROOT/target/release/perry")
-elif [[ -x "$REPO_ROOT/target/debug/perry" ]]; then
-    perry_env=(PERRY_BIN="$REPO_ROOT/target/debug/perry")
+elif [[ -x "$REPO_ROOT/target/perry-dev/perry" ]]; then
+    perry_env=(PERRY_BIN="$REPO_ROOT/target/perry-dev/perry")
 fi
 
 {
