@@ -81,7 +81,7 @@ static SITES: Mutex<Option<Sites>> = Mutex::new(None);
 // Allocator hooks run before runtime TLS exists. Perry's TLS wrapper registers
 // slots in a Vec, which allocates and re-enters this very hook. Const Rust TLS
 // has neither registration nor destructors, including on fresh native threads.
-std::thread_local! {
+thread_local! {
     /// Bytes still to allocate before the next sample. Const-initialised so
     /// the TLS access itself never allocates.
     static CREDIT: Cell<i64> = const { Cell::new(1 << 20) };

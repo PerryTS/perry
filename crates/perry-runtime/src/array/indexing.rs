@@ -690,12 +690,18 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
         // short of the live tail. `js_set_value_at` compacts when
         // `used != size`, after which raw index == live index again; it is the
         // same accessor `console.table` and the Set iterators already use.
-        return crate::set::js_set_value_at(raw_ptr as *const crate::set::SetHeader, index);
+        return crate::collection_hook_slots::js_set_value_at(
+            raw_ptr as *const crate::set::SetHeader,
+            index,
+        );
     }
     if receiver_tag.0 == crate::gc::GC_TYPE_MAP && crate::map::is_registered_map(raw_ptr as usize) {
         // Same defect, same fix. This arm exposes the entry KEY at a raw pair
         // index; `js_map_entry_key_at` is its live-index twin.
-        return crate::map::js_map_entry_key_at(raw_ptr as *const crate::map::MapHeader, index);
+        return crate::collection_hook_slots::js_map_entry_key_at(
+            raw_ptr as *const crate::map::MapHeader,
+            index,
+        );
     }
 
     // A %TypedArray% receiver reaching the generic element read (an untyped

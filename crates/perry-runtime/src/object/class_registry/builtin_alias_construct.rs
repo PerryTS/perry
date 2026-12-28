@@ -63,6 +63,16 @@ pub(crate) fn construct(name: BuiltinConstructorIdentity, args: &[f64]) -> f64 {
             let stack = crate::disposable::js_disposable_stack_new();
             return crate::value::js_nanbox_pointer(stack as i64);
         }
+        BuiltinConstructorIdentity::WeakRef | BuiltinConstructorIdentity::FinalizationRegistry => {
+            return crate::collection_hook_slots::construct_weak(name, args);
+        }
+        _ => f64::from_bits(crate::value::TAG_UNDEFINED),
+    }
+}
+
+/// `[[Construct]]` of WeakRef and FinalizationRegistry.
+pub(crate) fn construct_weak(name: BuiltinConstructorIdentity, args: &[f64]) -> f64 {
+    match name {
         BuiltinConstructorIdentity::WeakRef => {
             let target = args
                 .first()

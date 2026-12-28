@@ -14,7 +14,7 @@ pub(super) fn handles(id: BuiltinConstructorIdentity) -> bool {
 /// One construction path for collections: establish GetPrototypeFromConstructor
 /// before any observable iterable adder Get. The original constructor supplies
 /// the intrinsic default even when its global binding has been replaced.
-pub(super) unsafe fn construct(
+pub(crate) unsafe fn construct(
     id: BuiltinConstructorIdentity,
     constructor: f64,
     args: &[f64],

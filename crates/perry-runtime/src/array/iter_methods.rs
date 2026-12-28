@@ -39,11 +39,19 @@ fn collection_foreach_reroute(arr: *const ArrayHeader, callback: *const ClosureH
     let cb_value = f64::from_bits(crate::value::JSValue::pointer(callback as *const u8).bits());
     let undef = undefined_value();
     if tag == crate::gc::GC_TYPE_SET && crate::set::is_registered_set(addr) {
-        crate::set::js_set_foreach(addr as *mut crate::set::SetHeader, cb_value, undef);
+        crate::collection_hook_slots::js_set_foreach(
+            addr as *mut crate::set::SetHeader,
+            cb_value,
+            undef,
+        );
         return true;
     }
     if tag == crate::gc::GC_TYPE_MAP && crate::map::is_registered_map(addr) {
-        crate::map::js_map_foreach(addr as *mut crate::map::MapHeader, cb_value, undef);
+        crate::collection_hook_slots::js_map_foreach(
+            addr as *mut crate::map::MapHeader,
+            cb_value,
+            undef,
+        );
         return true;
     }
     false

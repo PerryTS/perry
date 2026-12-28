@@ -418,7 +418,7 @@ fn cached_heap_array(cache: &'static TlsCacheKey, build: impl FnOnce() -> f64) -
     arr
 }
 
-type TlsCacheKey = std::thread::LocalKey<AtomicU64>;
+type TlsCacheKey = crate::tls_hot::LocalKey<AtomicU64>;
 
 fn cached_owned_cert_array(cache: &'static TlsCacheKey, certs: &[String]) -> f64 {
     cached_heap_array(cache, || owned_string_array(certs))

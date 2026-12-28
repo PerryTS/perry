@@ -184,12 +184,12 @@ pub(crate) fn entries_array_for_small_handle_id(id: i64) -> Option<*mut ArrayHea
 /// payload pointer already extracted by `js_nanbox_get_pointer`.
 #[inline]
 fn js_map_entries_for_for_of(raw_ptr: i64) -> *mut ArrayHeader {
-    crate::map::js_map_entries(raw_ptr as *const crate::map::MapHeader)
+    crate::collection_hook_slots::js_map_entries(raw_ptr as *const crate::map::MapHeader)
 }
 
 #[inline]
 fn js_set_to_array_for_for_of(raw_ptr: i64) -> *mut ArrayHeader {
-    crate::set::js_set_to_array(raw_ptr as *const crate::set::SetHeader)
+    crate::collection_hook_slots::js_set_to_array(raw_ptr as *const crate::set::SetHeader)
 }
 
 fn is_callable_value(value: f64) -> bool {
@@ -1118,7 +1118,7 @@ fn spread_values_into(
             if !crate::object::iterator_prototypes::set_iteration_not_pristine() =>
         {
             return (
-                crate::set::js_set_to_array(s as *const crate::set::SetHeader),
+                crate::collection_hook_slots::js_set_to_array(s as *const crate::set::SetHeader),
                 false,
             );
         }
@@ -1126,7 +1126,7 @@ fn spread_values_into(
             if !crate::object::iterator_prototypes::map_iteration_not_pristine() =>
         {
             return (
-                crate::map::js_map_entries(m as *const crate::map::MapHeader),
+                crate::collection_hook_slots::js_map_entries(m as *const crate::map::MapHeader),
                 false,
             );
         }
@@ -1150,13 +1150,13 @@ fn spread_values_into(
     ) {
         Some(crate::object::map_set_subclass::CollectionBacking::Map(m)) => {
             return (
-                crate::map::js_map_entries(m as *const crate::map::MapHeader),
+                crate::collection_hook_slots::js_map_entries(m as *const crate::map::MapHeader),
                 false,
             );
         }
         Some(crate::object::map_set_subclass::CollectionBacking::Set(s)) => {
             return (
-                crate::set::js_set_to_array(s as *const crate::set::SetHeader),
+                crate::collection_hook_slots::js_set_to_array(s as *const crate::set::SetHeader),
                 false,
             );
         }

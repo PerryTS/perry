@@ -129,6 +129,7 @@ pub extern "C" fn js_set_native_tls_dispatch(func: JsNativeTlsDispatchFn) {
 /// when the http ext crate isn't linked. (#2533, #10428)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_set_native_http_dispatch(func: JsNativeHttpDispatchFn) {
+    crate::object::native_this_alias::install_native_http_construct();
     JS_NATIVE_HTTP_DISPATCH.store(func as *mut (), Ordering::SeqCst);
 }
 

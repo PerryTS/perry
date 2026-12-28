@@ -22,6 +22,7 @@ const _: () = {
 };
 
 pub(super) unsafe fn alloc_store(capacity: usize) -> *mut SetStore {
+    crate::collection_hook_slots::set_is_born();
     alloc_store_in::<false>(capacity)
 }
 

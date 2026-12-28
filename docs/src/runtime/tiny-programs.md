@@ -1,7 +1,8 @@
 # Automatic tiny programs
 
 Perry automatically specializes a narrow class of standalone programs on native
-64-bit Linux and macOS. No enabling flag is needed:
+64-bit Linux and macOS, and for `--target web` and `--target wasi --wasi-preview 1`
+from any host. No enabling flag is needed:
 
 ```typescript
 {{#include ../../examples/runtime/tiny_program.ts}}
@@ -18,7 +19,7 @@ Every unproven construct uses the normal compiler/runtime. This includes imports
 exports, unknown calls, console aliases or mutation, computed access, functions,
 classes, loops, objects, promises, timers, exceptions, and lifecycle APIs. Dead
 code is checked too. A synchronous allocating loop still needs the normal GC.
-Host/plugin/library modes, cross targets, source defines, custom runtime features,
+Host/plugin/library modes, other cross targets, source defines, custom runtime features,
 and diagnostics requiring normal HIR/codegen also keep the normal pipeline.
 The existing general `--no-auto-optimize` option remains respected.
 
@@ -36,6 +37,19 @@ on the other stream. This bounded I/O drain cannot execute JS callbacks or creat
 new work. It is necessary to preserve Node's independent stdout/stderr behavior;
 removing the JS event loop does not mean ignoring backpressure.
 See [Node's process I/O contract](https://nodejs.org/api/process.html#a-note-on-process-io).
+
+## WebAssembly
+
+The wasm specialization is a core module of a few hundred bytes. It imports
+`wasi_snapshot_preview1.fd_write`, or nothing when the program prints nothing,
+and is linked by `wasm-ld` alone, so it needs neither a C compiler nor the wasm
+runtime archive. A `--target web` directory carries the same `index.html` and a
+`perry-host.js` of under 2 KB that implements that one import, so the page also
+runs in browsers without JSPI. Writes follow the runtime's console on wasm:
+an interrupted write is retried and any other write error is ignored.
+`--target wasi` components always link the runtime.
+
+## Inspecting the result
 
 Use ordinary `-v` compiler output to see the selected path or fallback reason.
 `--keep-intermediates` retains `.tiny.ll`, `.tiny.o`, and the exact output helper

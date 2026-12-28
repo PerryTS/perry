@@ -285,6 +285,7 @@ pub(crate) const RUNTIME_INSTALLS: &[(&str, &[&str])] = &[
         "js_runtime_install_collection_dispatch",
         &["collection-dispatch"],
     ),
+    ("js_runtime_install_object_statics", &["object-statics"]),
     ("js_runtime_install_native_globals", &["native-globals"]),
     ("js_runtime_install_global_reflect", &["global-reflect"]),
     ("js_runtime_install_global_atomics", &["global-atomics"]),

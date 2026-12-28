@@ -46,7 +46,9 @@ pub(super) unsafe fn construct(
         | BuiltinConstructorIdentity::Set
         | BuiltinConstructorIdentity::WeakMap
         | BuiltinConstructorIdentity::WeakSet => {
-            return Some(collections::construct(name, func_value, args, func_value));
+            return Some(crate::collection_hook_slots::construct()(
+                name, func_value, args, func_value,
+            ));
         }
 
         // Reflective construction of the intrinsic `Function` —
@@ -534,20 +536,7 @@ pub(super) unsafe fn construct(
         // "Constructor Promise requires 'new'". Route to the same executor
         // construction as the static literal lowering.
         BuiltinConstructorIdentity::Promise => {
-            let executor = args
-                .first()
-                .copied()
-                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
-            let bits = executor.to_bits();
-            let exec_ptr = if (bits & crate::value::TAG_MASK) == crate::value::POINTER_TAG {
-                (bits & crate::value::POINTER_MASK) as *const crate::closure::ClosureHeader
-            } else {
-                // Non-callable executor: `js_promise_new_with_executor`
-                // validates and throws the spec TypeError synchronously.
-                std::ptr::null()
-            };
-            let promise = crate::promise::js_promise_new_with_executor(exec_ptr);
-            return Some(crate::value::js_nanbox_pointer(promise as i64));
+            return Some(crate::promise::api_hooks::construct(args));
         }
         BuiltinConstructorIdentity::TextDecoder => {
             if let Some(value) = crate::object::global_this::web_hooks::construct(

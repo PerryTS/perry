@@ -487,6 +487,29 @@ fn dynamic_string_method_names_are_detected() {
 }
 
 #[test]
+fn reads_of_the_object_constructor_are_detected() {
+    for source in [
+        "const O = Object; O.keys({});",
+        "const { keys } = Object; keys({});",
+        "[{}].map(Object.keys);",
+        "class A extends Object {} (A as any).keys({});",
+        "(({}) as any).constructor.keys({});",
+        "const { constructor: C } = {} as any; C.keys({});",
+        "(Object as any).keys = () => []; Object.keys({});",
+        "Object.keys({}).concat((Object as any)(1));",
+    ] {
+        assert!(detect_for_source(source).uses_object_statics, "{source}");
+    }
+    for source in [
+        "console.log(Object.keys({ a: 1 }).length);",
+        "console.log(Object.keys({ 'q\\\"}': 1 }).join(','), Object.values([1]));",
+        "class P { x = 1; constructor() { this.x = 2; } } new P();",
+    ] {
+        assert!(!detect_for_source(source).uses_object_statics, "{source}");
+    }
+}
+
+#[test]
 fn collection_producers_are_detected() {
     for source in [
         "new Map();",
@@ -497,6 +520,9 @@ fn collection_producers_are_detected() {
         "class C extends Set {} new C();",
         "Map.groupBy([1], (x) => x);",
         "Reflect.construct(Map, []);",
+        "new WeakRef({});",
+        "const W = WeakRef; new W({});",
+        "new FinalizationRegistry(() => {});",
     ] {
         assert!(detect_for_source(source).uses_collections, "{source}");
     }

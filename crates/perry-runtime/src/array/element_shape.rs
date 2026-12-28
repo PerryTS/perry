@@ -165,7 +165,7 @@ crate::perry_thread_local! {
 }
 
 #[cfg(test)]
-std::thread_local! {
+thread_local! {
     static ARRAY_SUBCLASS_PREFIX_STORE_HITS: std::cell::Cell<u64> = const {
         std::cell::Cell::new(0)
     };
