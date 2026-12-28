@@ -1,7 +1,7 @@
 # `tests/integration/release/` — Pre-release sweep harness
 
 This directory holds the fixtures consumed by the **release sweep**, a
-local test orchestrator at `scripts/release_sweep.sh` that gates the
+local test orchestrator at `scripts/release/release_sweep.sh` that gates the
 0.6.0 (and future) version bumps. It runs every tier-of-coverage we
 care about — Rust unit tests, Perry parity, real npm packages,
 cross-platform link, simulator/emulator smoke — and produces a single
@@ -15,14 +15,14 @@ each PR.
 
 ```sh
 # Run everything for this host
-./scripts/release_sweep.sh
+./scripts/release/release_sweep.sh
 
 # Just one tier
-./scripts/release_sweep.sh --tier=3
+./scripts/release/release_sweep.sh --tier=3
 
 # Gate the result for a 0.6.0 bump (RED unless every tier PASSes or is
 # in --allow-skip)
-./scripts/release_sweep.sh --gate-0.6.0 --allow-skip=10,11
+./scripts/release/release_sweep.sh --gate-0.6.0 --allow-skip=10,11
 
 # Output goes to:
 #   target/release-sweep/<timestamp>/
@@ -33,7 +33,7 @@ each PR.
 #     <NN>/<name>.log        — raw output of each tier
 ```
 
-On Windows: `scripts\release_sweep.ps1` is a thin wrapper that detects
+On Windows: `scripts\release\release_sweep.ps1` is a thin wrapper that detects
 Git Bash / WSL / MSYS and execs `release_sweep.sh`. Native PowerShell
 port of the orchestrator is intentionally out of scope (the bash
 orchestrator is the source of truth; the tier registry is one place,
@@ -58,10 +58,10 @@ not two).
 | 12 | link_smoke       | cross-compile + link a console fixture per --target | all |
 
 Adding a new tier: drop `tierNN_<name>.sh` in
-`scripts/release_sweep_tiers/`, add a row to `TIER_REGISTRY` near the
-top of `scripts/release_sweep.sh`, and that's it. The tier script
+`scripts/release/sweep_tiers/`, add a row to `TIER_REGISTRY` near the
+top of `scripts/release/release_sweep.sh`, and that's it. The tier script
 emits its result via `sweep_tier_emit` (defined in
-`scripts/release_sweep_lib.sh`); the orchestrator never reparses
+`scripts/release/release_sweep_lib.sh`); the orchestrator never reparses
 stdout.
 
 ## Fixture contract (tier 3)
@@ -98,7 +98,7 @@ pre-built (precondition: `cargo build --release -p perry-runtime
 regression.
 
 ### Tier 8/9 sim_apple / sim_watchos
-Generalizes `scripts/run_simctl_tests.sh` via `PLATFORM` env var.
+Generalizes `scripts/test/run_simctl_tests.sh` via `PLATFORM` env var.
 SKIPs per platform when its SDK isn't installed
 (`xcrun --sdk <name> --show-sdk-path` failure).
 
@@ -107,7 +107,7 @@ Detects `ANDROID_HOME` / `ANDROID_SDK_ROOT`, the `emulator` binary,
 `adb`, and at least one configured AVD. Any missing → SKIP with reason.
 
 ### Tier 11 windows_smoke
-Bash entry execs `scripts/smoke_windows_app.ps1`; the .ps1 returns
+Bash entry execs `scripts/test/smoke_windows_app.ps1`; the .ps1 returns
 0=PASS / 1=FAIL / 2=SKIP. Native Win32 GUI app launch lives in
 PowerShell because the Windows console subsystem behaves
 differently from bash than from `Start-Process`.

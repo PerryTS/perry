@@ -5,7 +5,7 @@
 // A workload runs WARM untimed iterations, then N iterations of its hot
 // operation, and prints ONLY deterministic text: the resolved package
 // version and a checksum/summary of what the iterations computed. It never
-// prints a timing — scripts/package_bench.py times the whole process from
+// prints a timing — scripts/bench/package_bench.py times the whole process from
 // outside and derives per-iteration cost from two iteration counts
 // (N1 < N2), which cancels startup, module init and warm-up.
 //

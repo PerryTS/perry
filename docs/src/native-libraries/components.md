@@ -188,7 +188,7 @@ register(exports);
 Perry has no single command for the rest. Generate the C adapter with
 `perry-wit --guest-c world.wit generated plugin`, compile the program with
 `--target wasi --output-type staticlib`, and link both with the WASI SDK.
-`build_guest` in `scripts/component_guest_acceptance.py` has the exact commands.
+`build_guest` in `tests/integration/wasi/component_acceptance/component_guest_acceptance.py` has the exact commands.
 
 Promise jobs run after each exported call. Timers do not, because a library has no
 event loop.

@@ -1,6 +1,6 @@
 # The dependency-scale GC-rooting corpus
 
-`scripts/gc_root_dominance_corpus.sh` compiles ~99 hand-written `tests/fixtures/programs/`
+`scripts/gc/gc_root_dominance_corpus.sh` compiles ~99 hand-written `tests/fixtures/programs/`
 sources. Each is a few dozen lines, written to exercise one lowering. That
 corpus reads **zero** violations in the two modes `gc-root-dominance.yml` gates
 on, and it has read zero while a twenty-line program that imports a stock npm
@@ -23,7 +23,7 @@ hazards live in the shapes.
 So this corpus is generated from a real npm dependency —
 `zod`, the repo's own `package.json` devDependency, pinned by
 `package-lock.json` — rather than from anything written for the occasion. It is
-emitted by `scripts/gc_root_dominance_dep_corpus.sh`.
+emitted by `scripts/gc/gc_root_dominance_dep_corpus.sh`.
 
 ## Layout
 

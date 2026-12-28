@@ -1,0 +1,320 @@
+{
+  "_comment": [
+    "Registry lifetime verdicts (#11511), enforced by scripts/check/registry_lifetime_check.py.",
+    "One entry per map-like static with NO production removal path. An unlisted such registry FAILS,",
+    "and so does an entry that matches nothing: a fix (a removal path, or deleting the table) deletes its entry.",
+    "`open_leak` entries are real unbounded tables, named so the debt is visible; each is a follow-up to fix."
+  ],
+  "registries": [
+    {
+      "file": "crates/perry-runtime/src/contracts.rs",
+      "name": "CLAIMS",
+      "verdict": "bounded_by_program",
+      "why": "OnceLock populated exactly once by iterating finite immutable facts_sections and parsing class claims; no writes after initialization (contracts.rs71-95). Keys are program class IDs, values owned claim data."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/dynamic_key_read/census.rs",
+      "name": "COUNTS",
+      "verdict": "bounded_by_program",
+      "why": "Closed production path: sole record call dynamic_key_read.rs218 <- get_slow.rs244 complete keyed read <- codegen index_get.rs1620/1735, or symbol_ic.rs13/20/46. Those codegen callers pass either literal0 or emit_typed_feedback_register_site; typed_feedback.rs322-329 derives compile-time ic_site_counter/siteID and returns integer.to_string. No JS-runtime-generated site IDs enter this internal ABI through supported generated calls. Key cardinality <= compiled read sites plus0; values only4numeric counts."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/layout_desc/diagnostics.rs",
+      "name": "OUT_OF_ORDER_PAIRS",
+      "verdict": "bounded_by_program",
+      "why": "Sole insert note_out_of_order_pair obtains family_desc_of(obj), then constructs(classID,owned key spelling atpos,owned spelling oflaterkey) using descriptor.keys only. Finite descriptors and finite key-pairs bound mapcardinality, no receiver addresses retained."
+    },
+    {
+      "file": "crates/perry-runtime/src/object/layout_desc/diagnostics.rs",
+      "name": "OTHER_KEYS",
+      "verdict": "process_lifetime",
+      "why": "Diagnostic-only map: family_add calls note_other_key only inside family_diag_on(), which is false unless PERRY_FAMILY_DIAG is set. No production insertion with the knob off. The sole reader family_diag_other_report is diagnostic and prints only at PERRY_FAMILY_DIAG=3. Arbitrary key spellings are intentionally unbounded while diagnostics are enabled, not claimed to be program-bounded."
+    },
+    {
+      "file": "crates/perry-ext-http/src/client_turnloop/tls.rs",
+      "name": "CONFIGS",
+      "fn": "configs",
+      "verdict": "process_lifetime",
+      "why": "Keyed by a hash of the TLS option identity (verifier/CA/client cert): one rustls config per distinct option set, not per request"
+    },
+    {
+      "file": "crates/perry-runtime/src/bun_ffi/dlopen.rs",
+      "name": "MATERIALIZED",
+      "fn": "materialize_virtual_library",
+      "verdict": "bounded_by_program",
+      "why": "Keyed by $perryfs virtual path of a library embedded in the binary: one temp file per embedded library"
+    },
+    {
+      "file": "crates/perry-runtime/src/dyn_eval/bridge.rs",
+      "name": "MEMBER_KEY_CACHE",
+      "verdict": "process_lifetime",
+      "why": "Property-name -> key cache written only under the PERRY_DYN_FAST_SCOPE toggle (default off); grows per distinct name, uncapped when on"
+    },
+    {
+      "file": "crates/perry-runtime/src/dyn_eval/env.rs",
+      "name": "ENV_KEY_CACHE",
+      "verdict": "bounded_by_cap",
+      "why": "Identifier name -> longlived key string, capped at ENV_KEY_CACHE_MAX=4096; past the cap it falls back to uncached GC keys"
+    },
+    {
+      "file": "crates/perry-runtime/src/dyn_eval/mod.rs",
+      "name": "SOURCE_FN_CACHE",
+      "verdict": "bounded_by_cap",
+      "why": "new Function source -> InterpFn id, capped at SOURCE_FN_CACHE_MAX=4096 entries / 32MB; later distinct sources are not memoized"
+    },
+    {
+      "file": "crates/perry-runtime/src/error.rs",
+      "name": "INTERNED_ERROR_CODES",
+      "verdict": "process_lifetime",
+      "why": "Interns Node ERR_* code strings to leaked &'static str for the .code getter: one entry per distinct code, not per error"
+    },
+    {
+      "file": "crates/perry-runtime/src/gc/diag_sites.rs",
+      "name": "PRIMITIVE_DISPATCH",
+      "verdict": "diagnostic_only",
+      "why": "Primitive-method fallback histogram, written only when gc_diag_enabled() (PERRY_GC_DIAG) and printed at exit"
+    },
+    {
+      "file": "crates/perry-runtime/src/node_repl.rs",
+      "name": "RECOVERABLE_ERRORS",
+      "verdict": "open_leak",
+      "why": "HashSet of ErrorHeader addresses, one per new repl.Recoverable; never removed, so it grows and keeps stale addresses"
+    },
+    {
+      "file": "crates/perry-runtime/src/node_submodules/blob.rs",
+      "name": "FILE_BLOBS",
+      "verdict": "open_leak",
+      "why": "One entry per file-backed Blob under a fresh NEXT_FILE_BLOB_ID; nothing removes it, even after the blob dies"
+    },
+    {
+      "file": "crates/perry-runtime/src/node_submodules/blob.rs",
+      "name": "FILE_BLOB_STREAMS",
+      "verdict": "open_leak",
+      "why": "One entry per blob stream under a fresh id; next/return/cancel only set consumed=true"
+    },
+    {
+      "file": "crates/perry-runtime/src/node_submodules/diagnostics.rs",
+      "name": "DIAG_TRACES",
+      "verdict": "open_leak",
+      "why": "A fresh next_diag_id() entry per tracingChannel() call (even for the same name), holding a rooted object; never removed"
+    },
+    {
+      "file": "crates/perry-runtime/src/node_submodules/diagnostics_tail.rs",
+      "name": "DIAG_BOUNDED_CHANNELS",
+      "verdict": "open_leak",
+      "why": "A fresh next_diag_id() entry per bounded-channel creation, holding a rooted object; never removed"
+    },
+    {
+      "file": "crates/perry-runtime/src/node_submodules/diagnostics_tail.rs",
+      "name": "DIAG_STORE_SCOPES",
+      "verdict": "open_leak",
+      "why": "A new scope id per withStoreScope call; dispose only sets disposed=true and never removes the entry"
+    },
+    {
+      "file": "crates/perry-runtime/src/node_submodules/trace_events.rs",
+      "name": "TRACE_STATES",
+      "verdict": "open_leak",
+      "why": "Keyed by NEXT_TRACE_ID, one TraceState per trace_events.createTracing() call; enable/disable only toggle state, nothing removes it"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/attr_census.rs",
+      "name": "KINDS",
+      "verdict": "diagnostic_only",
+      "why": "Attribute census counters, compiled only with the attr-census feature and armed by PERRY_ATTR_DIAG"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_env.rs",
+      "name": "CLASS_ENVS",
+      "verdict": "bounded_by_program",
+      "why": "Keyed by compiled class id, registered from codegen module-init FFI: one entry per capturing class"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_meta_registry.rs",
+      "name": "CLASS_GENERIC_ORIGIN",
+      "verdict": "bounded_by_program",
+      "why": "Monomorphized specialization class_id -> generic class_id, emitted by codegen"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_meta_registry.rs",
+      "name": "CLASS_HAS_INSTANCE_REGISTRY",
+      "verdict": "bounded_by_program",
+      "why": "class_id -> lifted __perry_wk_hasinstance_<class> fn ptr, registered at module init once per class"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_meta_registry.rs",
+      "name": "CLASS_REGISTRY",
+      "verdict": "bounded_by_program",
+      "why": "class_id -> parent edges from class declarations; synthetic ids (util.inherits) are per distinct constructor, not per instance"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_meta_registry.rs",
+      "name": "CLASS_TO_STRING_TAG_REGISTRY",
+      "verdict": "bounded_by_program",
+      "why": "class_id -> lifted __perry_wk_tostringtag_<class> getter, registered at module init once per class"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_meta_registry.rs",
+      "name": "FETCH_PARENT_KIND",
+      "verdict": "bounded_by_program",
+      "why": "class_id -> 1/2 only for classes extending the global Request/Response, registered once per class"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_registry/class_meta.rs",
+      "name": "CLASS_LENGTHS",
+      "verdict": "bounded_by_program",
+      "why": "class_id -> constructor length, written only by codegen registration; last write wins"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_registry/class_meta.rs",
+      "name": "CLASS_NAMES",
+      "verdict": "bounded_by_program",
+      "why": "Keyed by codegen class_id via js_register_class_name (plus a few builtin ids): one entry per declared class"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_registry/class_meta.rs",
+      "name": "REGISTRY",
+      "fn": "class_source_registry",
+      "verdict": "bounded_by_program",
+      "why": "class_id -> source text from codegen js_register_class_source: one entry per class declaration site"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_registry/state.rs",
+      "name": "CLASS_DECLARED_STATIC_GLOBAL_SLOTS",
+      "verdict": "bounded_by_program",
+      "why": "(class_id, declared static field name) -> LLVM global address, registered by codegen"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_registry/state.rs",
+      "name": "CLASS_DYNAMIC_PARENT_VALUE",
+      "verdict": "bounded_by_program",
+      "why": "Child class_id -> parent ctor bits stored at class-definition time; overwritten on re-evaluation"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_registry/state.rs",
+      "name": "CLASS_METHOD_BIND_LENGTHS",
+      "verdict": "bounded_by_program",
+      "why": "(class_id, method name) -> spec .length, written only at codegen method registration"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_registry/state.rs",
+      "name": "CLASS_OBJECT_VALUES",
+      "verdict": "bounded_by_program",
+      "why": "Template class_id -> latest per-evaluation class object bits; last-wins, one slot per declaration site"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_registry/state.rs",
+      "name": "CLASS_PARENT_CLOSURES",
+      "verdict": "bounded_by_program",
+      "why": "Keyed by the child's declared class_id from js_register_class_parent_dynamic; last-wins per declaration"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_registry/state.rs",
+      "name": "CLASS_PROTOTYPE_OBJECTS",
+      "verdict": "open_leak",
+      "why": "Also keyed by synthetic class ids minted per closure value (new F() / F.prototype=), so per-evaluation closures grow it forever"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/class_registry/state.rs",
+      "name": "CLASS_STATIC_METHOD_BIND_LENGTHS",
+      "verdict": "bounded_by_program",
+      "why": "(class_id, static method name) -> .length, written only at codegen static-method registration"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/field_get_set/ic_miss/private_guard_fast.rs",
+      "name": "PRIVATE_NAME_INTERNER",
+      "verdict": "bounded_by_program",
+      "why": "Interns #private name spellings, which are compile-time literals per access site: one per distinct name"
+    },
+    {
+      "file": "crates/perry-runtime/src/object/native_module/class_method_values.rs",
+      "name": "CLASS_METHOD_NAME_INTERNER",
+      "verdict": "bounded_by_program",
+      "why": "Keyed by (class_id, declared method name); leaked name bytes must stay stable and re-evaluation adds no keys"
+    },
+    {
+      "file": "crates/perry-runtime/src/process/node_module/source_map.rs",
+      "name": "SOURCE_MAP_CACHE",
+      "verdict": "process_lifetime",
+      "why": "module.findSourceMap cache keyed by canonical filename: once per distinct file with an inline map, not per call"
+    },
+    {
+      "file": "crates/perry-runtime/src/shared_sab.rs",
+      "name": "SHARED_SAB_REGISTRY",
+      "verdict": "open_leak",
+      "why": "One address per SharedArrayBuffer backing; mirrors the deliberately never-freed backings (#4913), so it grows per SAB created"
+    },
+    {
+      "file": "crates/perry-runtime/src/static_plugins.rs",
+      "name": "STATIC_PLUGINS",
+      "verdict": "bounded_by_program",
+      "why": "Keyed by the source path of each bundled extension, registered once from entry-module init"
+    },
+    {
+      "file": "crates/perry-runtime/src/stub_diag.rs",
+      "name": "SEEN",
+      "fn": "seen",
+      "verdict": "bounded_by_constant",
+      "why": "HashSet of &'static FFI stub symbol names for first-call warnings: the fixed set of stubs in the runtime"
+    },
+    {
+      "file": "crates/perry-runtime/src/symbol.rs",
+      "name": "SYMBOL_REGISTRY",
+      "verdict": "process_lifetime",
+      "why": "Symbol.for(key) registry: by spec it returns the same symbol forever; grows per distinct key string"
+    },
+    {
+      "file": "crates/perry-runtime/src/symbol.rs",
+      "name": "WELL_KNOWN_SYMBOLS",
+      "verdict": "bounded_by_constant",
+      "why": "Keyed by well-known symbol short names (iterator, toPrimitive, ...): about 15 fixed spec names"
+    },
+    {
+      "file": "crates/perry-runtime/src/tls_hot.rs",
+      "name": "CLAIM_LOCK",
+      "verdict": "bounded_by_cap",
+      "why": "Keyed by thread-local declaration name across provider images; inserts stop at HOT_SLOT_CAPACITY (SLOT_OVERFLOW)"
+    },
+    {
+      "file": "crates/perry-runtime/src/ui_text_registry.rs",
+      "name": "NAVSTACK_REGISTRY",
+      "verdict": "bounded_by_program",
+      "why": "Keyed by compiler-synthesized NavStack state id, registered per declared route during UI init"
+    },
+    {
+      "file": "crates/perry-stdlib/src/container/types.rs",
+      "name": "CONTAINER_HANDLES",
+      "verdict": "open_leak",
+      "why": "Keyed by NEXT_HANDLE_ID, one entry per register_container_handle call; nothing reads or removes it"
+    },
+    {
+      "file": "crates/perry-stdlib/src/container/types.rs",
+      "name": "CONTAINER_INFO_LIST_REGISTRY",
+      "verdict": "open_leak",
+      "why": "A fresh handle id per list/ps result; no take/remove exists, so every query leaks its Vec<ContainerInfo>"
+    },
+    {
+      "file": "crates/perry-stdlib/src/container/types.rs",
+      "name": "CONTAINER_INFO_REGISTRY",
+      "verdict": "open_leak",
+      "why": "A fresh NEXT_HANDLE_ID per inspect result via register_container_info; nothing removes entries"
+    },
+    {
+      "file": "crates/perry-stdlib/src/container/types.rs",
+      "name": "CONTAINER_LOGS_REGISTRY",
+      "verdict": "open_leak",
+      "why": "A fresh handle id per logs call with no removal path: every logs fetch leaks its ContainerLogs"
+    },
+    {
+      "file": "crates/perry-stdlib/src/container/types.rs",
+      "name": "IMAGE_INFO_LIST_REGISTRY",
+      "verdict": "open_leak",
+      "why": "A fresh handle id per images query via register_image_info_list; nothing removes entries"
+    },
+    {
+      "file": "crates/perry-stdlib/src/worker_threads/entry_table.rs",
+      "name": "WORKER_ENTRIES",
+      "verdict": "bounded_by_program",
+      "why": "Keyed by the absolute (and canonical) paths of the worker modules compiled into the binary, registered by the generated main before any module runs; nothing inserts at run time, so the table is fixed by the program."
+    }
+  ]
+}

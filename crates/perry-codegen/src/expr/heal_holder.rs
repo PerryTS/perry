@@ -42,7 +42,7 @@
 //!
 //! Two lists name the resolver, for different reasons.
 //! `root_reload::NON_COLLECTING` (with the checker's `NONCOLLECTING` in
-//! `scripts/gc_root_dominance_check.py` and the archive's call-effects table,
+//! `scripts/gc/gc_root_dominance_check.py` and the archive's call-effects table,
 //! which must prove it `CannotCollect`) is the GC-leaf list: no root reload
 //! after the call. `module::linkage::COLD_ARM_HELPERS` is the cold-arm list:
 //! every call sits behind a forwarded-bit test, so LLVM lays it out off the

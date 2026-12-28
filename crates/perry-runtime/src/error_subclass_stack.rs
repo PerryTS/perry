@@ -1,7 +1,7 @@
 //! #9410 — the own `stack` an `Error` SUBCLASS instance gets at construction.
 //!
 //! Split out of `error.rs` to keep that file under the 2,000-line CI cap
-//! (`scripts/check_file_size.sh`). Included from there with
+//! (`scripts/check/check_file_size.sh`). Included from there with
 //! `#[path = "error_subclass_stack.rs"] mod subclass_stack;` plus a
 //! `pub use`, so `use super::*` resolves against `error.rs` and the
 //! `#[unsafe(no_mangle)]` entry keeps its symbol.

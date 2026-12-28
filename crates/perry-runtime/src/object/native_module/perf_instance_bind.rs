@@ -1,7 +1,7 @@
 //! Receiver binding for the internal `perf_*` namespace tags.
 //!
 //! Split out of `native_module.rs` to keep that file under the 2k-LOC gate
-//! (`scripts/check_file_size.sh`).
+//! (`scripts/check/check_file_size.sh`).
 
 use super::class_method_bind::build_bound_closure;
 

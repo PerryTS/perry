@@ -18,7 +18,7 @@
 //! and is the guard against exactly that.
 //!
 //! Split out of `barrier.rs` and `layout.rs` to stay under the repo's
-//! 2000-line-per-file cap (`scripts/check_file_size.sh`).
+//! 2000-line-per-file cap (`scripts/check/check_file_size.sh`).
 
 use super::barrier::{
     GC_BIRTH_EXTRA_FLAGS, INCREMENTAL_MARK_BARRIER_MINOR_ONLY, INCREMENTAL_MARK_BARRIER_VALID_PTRS,

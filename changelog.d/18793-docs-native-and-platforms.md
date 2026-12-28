@@ -1,0 +1,1 @@
+The documentation of native libraries, plugins, `perry/ui` and the platforms is shorter, and one table says which widget works on which platform. The pages now say that programs do not start on Windows 7, and that Perry publishes no libraries for tvOS, visionOS, watchOS and HarmonyOS.

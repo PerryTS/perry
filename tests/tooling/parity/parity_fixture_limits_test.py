@@ -8,13 +8,13 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[3]
-HELPER = ROOT / "scripts/parity_fixture_limits.py"
+HELPER = ROOT / "scripts/test/parity_fixture_limits.py"
 
 
 def self_test():
     actual = subprocess.run(
         [sys.executable, "-B", str(HELPER), "--print-limit",
-         str(HELPER.parent.parent / "tests/parity/language/object/gc/protected-poll-reclaim.ts")],
+         str(ROOT / "tests/parity/language/object/gc/protected-poll-reclaim.ts")],
         capture_output=True, text=True,
     )
     assert actual.returncode == 0 and actual.stdout == "2048\n", actual

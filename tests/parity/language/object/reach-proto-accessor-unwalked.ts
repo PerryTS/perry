@@ -8,7 +8,7 @@
 // A program this size hands the global object to unknown code somewhere, which
 // makes the prototypes unknown and the accessors escape on their own; the
 // small programs that keep the hole open are string/reach-string-index-getter.ts
-// and scripts/verify_facts_s0/reach-proto-accessor-negative.ts.
+// and tests/integration/facts/fixtures/claims/reach-proto-accessor-negative.ts.
 function read(o: any, k: string): any { return o[k]; }
 const ran: string[] = [];
 

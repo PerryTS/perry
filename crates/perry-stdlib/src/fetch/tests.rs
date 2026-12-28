@@ -472,9 +472,9 @@ fn fetch_fn_body<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 /// #8163/#8217: the `Headers` / `FormData` iteration surfaces were the last
 /// unrooted holders behind the production App Route's lost responses, and the
 /// holder is a **native Rust frame slot** — the shape no existing instrument can
-/// see. `scripts/gc_runtime_root_holders.py` audits `static`/`thread_local!`
-/// declarations; `scripts/gc_root_dominance_check.py` reads emitted LLVM IR from
-/// compiled JS; `scripts/raw_handle_debt.py` counts bare reads out of handles
+/// see. `scripts/check/gc_runtime_root_holders.py` audits `static`/`thread_local!`
+/// declarations; `scripts/gc/gc_root_dominance_check.py` reads emitted LLVM IR from
+/// compiled JS; `scripts/check/raw_handle_debt.py` counts bare reads out of handles
 /// that already exist, and only inside `perry-runtime`. A raw `*const
 /// ClosureHeader` hoisted out of a NaN-box into a Rust local, then reused after
 /// `js_string_from_bytes` and after user JS, is invisible to all three.

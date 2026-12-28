@@ -67,7 +67,7 @@
 //!
 //! # What holds the line
 //!
-//! * `scripts/global_sink_isolation.py` (runs in `lint`) derives the clear list
+//! * `scripts/check/global_sink_isolation.py` (runs in `lint`) derives the clear list
 //!   from `reset_copying_nursery_runtime_test_state`'s own source, resolves the
 //!   storage behind each helper, and FAILS on a bare `static` that is neither
 //!   thread-local nor declared here. A new sink cannot be added quietly, and a
@@ -192,7 +192,7 @@ thread_local! {
 /// ```
 /// The trailing `;` is optional so a single-table declaration can be written
 /// `per_test_global!(static X: T = init)` on one line — `timer.rs` sits
-/// three lines under the 2000-line cap (`scripts/check_file_size.sh`) and the
+/// three lines under the 2000-line cap (`scripts/check/check_file_size.sh`) and the
 /// block form would push it over.
 macro_rules! per_test_global {
     ($(

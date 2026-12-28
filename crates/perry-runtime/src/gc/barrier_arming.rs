@@ -1,7 +1,7 @@
 //! #7187 Phase A — lazy write-barrier arming.
 //!
 //! Split out of `barrier.rs`, which is at the 2 000-line cap
-//! `scripts/check_file_size.sh` enforces.
+//! `scripts/check/check_file_size.sh` enforces.
 
 use super::*;
 
