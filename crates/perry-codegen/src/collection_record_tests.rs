@@ -205,16 +205,12 @@ fn a_plain_collection_is_entered_and_ended_inline() {
 /// it returned.
 #[test]
 fn a_view_is_called_and_its_iterator_steps_inline() {
-    for (method, runtime) in [
-        ("keys", "@js_array_keys_iter_obj("),
-        ("values", "@js_array_values_iter_obj("),
-        ("entries", "@js_array_entries_iter_obj("),
-    ] {
+    for method in ["keys", "values", "entries"] {
         let head = if method == "entries" { "[k, v]" } else { "k" };
         let f = ir(&format!(
             "export function f(m: any): any {{ let t = 0; for (const {head} of m.{method}()) t += k; return t; }}\n"
         ));
-        assert!(f.contains(runtime), "{method}: {f}");
+        assert!(f.contains(&format!("@js_bm_{method}0(")), "{method}: {f}");
         assert!(!has_block(&f, "collection.entry.cell"), "{method}: {f}");
         for block in ["view.step", "collection.map.live", "collection.set.live"] {
             assert!(has_block(&f, block), "{method} {block}: {f}");

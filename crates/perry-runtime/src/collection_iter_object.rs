@@ -34,6 +34,13 @@ const KIND_KEYS: i32 = perry_abi::ITERATOR_KIND_KEYS;
 const KIND_VALUES: i32 = perry_abi::ITERATOR_KIND_VALUES;
 const KIND_ENTRIES: i32 = perry_abi::ITERATOR_KIND_ENTRIES;
 
+/// The fields of a built-in iterator object, which compiled loops read and
+/// write too.
+pub(crate) const BACKING_FIELD: u32 = perry_abi::ITERATOR_BACKING_SLOT as u32;
+pub(crate) const CURSOR_FIELD: u32 = perry_abi::ITERATOR_CURSOR_SLOT as u32;
+pub(crate) const KIND_FIELD: u32 = perry_abi::ITERATOR_KIND_SLOT as u32;
+pub(crate) const EPOCH_FIELD: u32 = perry_abi::ITERATOR_EPOCH_SLOT as u32;
+
 /// Methods implemented intrinsically by the Map/Set iterator class-id
 /// dispatcher. `return` and `throw` deliberately are not here: ordinary
 /// collection iterators do not define them, and a user-installed own or
@@ -70,27 +77,31 @@ fn iterator_class_id(addr: usize) -> Option<u32> {
 unsafe fn alloc_iterator(class_id: u32, coll_nanboxed: f64, kind: i32) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let coll_h = scope.root_nanbox_f64(coll_nanboxed);
-    let obj_h = scope.root_raw_mut_ptr(js_object_alloc(class_id, 4));
+    let obj_h = scope.root_raw_mut_ptr(js_object_alloc(class_id, EPOCH_FIELD + 1));
     // Field 0: backing collection (NaN-boxed pointer so the GC scanner keeps it).
     obj_h.with_mut_ptr::<ObjectHeader, _>(|obj| {
         js_object_set_field(
             obj,
-            0,
+            BACKING_FIELD,
             JSValue::from_bits(coll_h.get_nanbox_f64().to_bits()),
         )
     });
     // Field 1: cursor index (index just past the last-returned entry), starts at 0.
-    obj_h.with_mut_ptr::<ObjectHeader, _>(|obj| js_object_set_field(obj, 1, JSValue::number(0.0)));
+    obj_h.with_mut_ptr::<ObjectHeader, _>(|obj| {
+        js_object_set_field(obj, CURSOR_FIELD, JSValue::number(0.0))
+    });
     // Field 2: iterator kind.
     obj_h.with_mut_ptr::<ObjectHeader, _>(|obj| {
-        js_object_set_field(obj, 2, JSValue::number(kind as f64))
+        js_object_set_field(obj, KIND_FIELD, JSValue::number(kind as f64))
     });
     // Field 3: the backing collection's compaction epoch this iterator last
     // synchronised with (starts at 0 — a cursor of 0 rebases to 0 through any
     // history). `next()` rebases the cursor through every squeeze recorded
     // since, so a compaction below the cursor can never skip an entry (#6075,
     // #6165 — and the multi-hole squeeze the key-based re-derive got wrong).
-    obj_h.with_mut_ptr::<ObjectHeader, _>(|obj| js_object_set_field(obj, 3, JSValue::number(0.0)));
+    obj_h.with_mut_ptr::<ObjectHeader, _>(|obj| {
+        js_object_set_field(obj, EPOCH_FIELD, JSValue::number(0.0))
+    });
     // Link `[[Prototype]]` to the shared `%MapIteratorPrototype%` /
     // `%SetIteratorPrototype%` singleton so `Object.getPrototypeOf(it)` and the
     // inherited `.next` read resolve.
@@ -360,20 +371,20 @@ pub(crate) unsafe fn inline_iterator_slots(obj: *mut ObjectHeader, count: u32) -
 /// it is exhausted. Only the pair of an `entries()` iterator allocates, after
 /// the last use of `iter`.
 pub(crate) unsafe fn advance_collection_iterator(iter: *mut ObjectHeader) -> Option<JSValue> {
-    let slots = inline_iterator_slots(iter, 4);
-    let read_slot = |slot: usize| -> u64 {
+    let slots = inline_iterator_slots(iter, EPOCH_FIELD + 1);
+    let read_field = |field: u32| -> u64 {
         match slots {
-            Some(base) => *base.add(slot),
-            None => js_object_get_field(iter, slot as u32).bits(),
+            Some(base) => *base.add(field as usize),
+            None => js_object_get_field(iter, field).bits(),
         }
     };
-    let backing = JSValue::from_bits(read_slot(0));
+    let backing = JSValue::from_bits(read_field(BACKING_FIELD));
     if !backing.is_pointer() {
         return None;
     }
-    let cursor = f64::from_bits(read_slot(1)) as u32;
-    let kind = f64::from_bits(read_slot(2)) as i32;
-    let seen = f64::from_bits(read_slot(3)) as u32;
+    let cursor = f64::from_bits(read_field(CURSOR_FIELD)) as u32;
+    let kind = f64::from_bits(read_field(KIND_FIELD)) as i32;
+    let seen = f64::from_bits(read_field(EPOCH_FIELD)) as u32;
     let collection = if (*iter).class_id == MAP_ITERATOR_CLASS_ID {
         crate::object::map_set_subclass::CollectionBacking::Map(
             backing.as_pointer::<MapHeader>().cast_mut(),
@@ -385,19 +396,19 @@ pub(crate) unsafe fn advance_collection_iterator(iter: *mut ObjectHeader) -> Opt
     };
     let Some(entry) = next_collection_entry(collection, cursor, seen) else {
         // An exhausted iterator stays exhausted when entries are appended.
-        js_object_set_field(iter, 0, JSValue::undefined());
+        js_object_set_field(iter, BACKING_FIELD, JSValue::undefined());
         return None;
     };
     match slots {
         Some(base) => {
             // GC_STORE_AUDIT(POINTER_FREE): the cursor and the epoch, a Number over a Number.
-            *base.add(1) = JSValue::number(f64::from(entry.cursor)).bits();
+            *base.add(CURSOR_FIELD as usize) = JSValue::number(f64::from(entry.cursor)).bits();
             // GC_STORE_AUDIT(POINTER_FREE): as above.
-            *base.add(3) = JSValue::number(f64::from(entry.epoch)).bits();
+            *base.add(EPOCH_FIELD as usize) = JSValue::number(f64::from(entry.epoch)).bits();
         }
         None => {
-            js_object_set_field(iter, 1, JSValue::number(f64::from(entry.cursor)));
-            js_object_set_field(iter, 3, JSValue::number(f64::from(entry.epoch)));
+            js_object_set_field(iter, CURSOR_FIELD, JSValue::number(f64::from(entry.cursor)));
+            js_object_set_field(iter, EPOCH_FIELD, JSValue::number(f64::from(entry.epoch)));
         }
     }
     let value = match kind {
