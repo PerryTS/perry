@@ -34,12 +34,10 @@ use std::fmt::Write as FmtWrite;
 /// the #6009 fast path (its own walk skips the `toJSON` probe when
 /// `class_id == 0`), so this adds no probe there.
 ///
-/// Guards, in an order safe for the `gc_obj_type` read below: handle ids
-/// carry no `GcHeader`; buffers and typed arrays are not `ObjectHeader`s; RegExp shares the
-/// `GC_TYPE_OBJECT` tag but is not an `ObjectHeader`; a boxed primitive is a
-/// real object but must serialize as its primitive (see `stringify_value_depth`)
-/// so it is left to the normal dispatch. Date/Temporal cells carry their own
-/// `GC_TYPE_*` tags, so the `gc_obj_type` match's `_` arm already skips them.
+/// The kind of the cell decides: a native id has none, and buffers, typed arrays,
+/// Dates and Temporal cells have their own, without a lookup here. A boxed
+/// primitive is a real object but must serialize as its primitive (see
+/// `stringify_value_depth`), so it is left to the normal dispatch.
 /// The pending `toJSON` key must already be recorded.
 unsafe fn member_to_json(value: f64) -> ToJson<f64> {
     if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
@@ -49,24 +47,13 @@ unsafe fn member_to_json(value: f64) -> ToJson<f64> {
     let Some(ptr) = extract_pointer(bits) else {
         return ToJson::Absent(value);
     };
-    if crate::value::addr_class::is_handle_band(ptr as usize) {
-        return ToJson::Absent(value);
-    }
-    if super::stringify_tojson_probe::plain_array_lacks_to_json(ptr) {
-        TO_JSON_RESOLVED_FOR.with(|c| c.set(ptr as usize));
-        return ToJson::Absent(value);
-    }
-    if crate::buffer::is_registered_buffer(ptr as usize) {
-        return ToJson::Absent(value);
-    }
-    if crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize).is_some() {
-        return ToJson::Absent(value);
-    }
-
-    if crate::builtins::boxed_primitive_json_value(value).is_some() {
-        return ToJson::Absent(value);
-    }
     match gc_obj_type(ptr) {
+        crate::gc_array_type_pat!()
+            if super::stringify_tojson_probe::plain_array_lacks_to_json(ptr) =>
+        {
+            TO_JSON_RESOLVED_FOR.with(|c| c.set(ptr as usize));
+            ToJson::Absent(value)
+        }
         crate::gc_array_type_pat!() => match array_get_to_json(ptr as *const crate::ArrayHeader) {
             ToJson::Called(result) => ToJson::Called(result),
             ToJson::Absent(live) => {
@@ -74,6 +61,11 @@ unsafe fn member_to_json(value: f64) -> ToJson<f64> {
                 ToJson::Absent(f64::from_bits(make_pointer_bits(live as *const u8)))
             }
         },
+        crate::gc_object_type_pat!()
+            if crate::builtins::boxed_primitive_json_value(value).is_some() =>
+        {
+            ToJson::Absent(value)
+        }
         crate::gc_object_type_pat!() => match object_get_to_json(ptr) {
             ToJson::Called(result) => ToJson::Called(result),
             ToJson::Absent(live) => {

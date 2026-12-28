@@ -117,68 +117,54 @@ unsafe fn apply_to_json(value: f64) -> f64 {
 /// [`apply_to_json`] that tells whether a `toJSON` ran. `Absent` carries the
 /// value as the lookup left it (a getter-valued `toJSON` can have moved it):
 /// the caller serializes that one, never the `value` it passed in.
+#[inline(always)]
 unsafe fn apply_to_json_lookup(value: f64) -> ToJson<f64> {
+    let bits = value.to_bits();
+    // Step 2 is for an object or a BigInt.
+    if !crate::value::is_reference_bits(bits) && bits & 0xFFFF_0000_0000_0000 != BIGINT_TAG {
+        return ToJson::Absent(value);
+    }
+    reference_or_bigint_to_json(value)
+}
+
+unsafe fn reference_or_bigint_to_json(value: f64) -> ToJson<f64> {
     if crate::proxy_hooks::proxy_is_proxy(value) != 0 {
         return super::stringify_proxy::to_json(value);
     }
-    let bits = value.to_bits();
-    // A BigInt is a primitive, not a POINTER_TAG value — `extract_pointer`
-    // below never matches it, so without this check `BigInt.prototype.toJSON`
-    // is silently skipped for a top-level/replacer-walked BigInt (test262
-    // JSON/stringify/value-bigint-order). Mirror the no-replacer path's
-    // `serialize_bigint`, which already applies this.
-    if (bits & 0xFFFF_0000_0000_0000) == BIGINT_TAG {
-        if let Some(converted) = super::stringify::bigint_apply_to_json(value) {
-            return ToJson::Called(converted);
-        }
-        return ToJson::Absent(value);
-    }
-    if let Some(ptr) = extract_pointer(bits) {
-        // A small-handle-band id (revocable-Proxy id, fetch/zlib/stream
-        // handle) is never a dereferenceable heap pointer.
-        if crate::value::addr_class::is_handle_band(ptr as usize) {
-            return ToJson::Absent(value);
-        }
-        // #5989: a mis-aligned or out-of-range pointer is a corrupted value, not
-        // a real GC object; `gc_obj_type` below would deref its `GcHeader` and
-        // SIGBUS. Guard by magnitude + 8-byte alignment (mirrors
-        // `is_object_pointer`'s pre-load sanity) — skip the toJSON probe.
-        if !ptr_derefable(ptr as usize) {
-            return ToJson::Absent(value);
-        }
+    let Some(ptr) = extract_pointer(value.to_bits()) else {
+        // `BigInt.prototype.toJSON` applies to a top-level or replacer-walked
+        // BigInt too (test262 JSON/stringify/value-bigint-order), as in the
+        // no-replacer path's `serialize_bigint`.
+        return match super::stringify::bigint_apply_to_json(value) {
+            Some(converted) => ToJson::Called(converted),
+            None => ToJson::Absent(value),
+        };
+    };
+    // The kind is 0 for a native id and for a word that is no heap address
+    // (#5989). Buffers and typed arrays have kinds of their own.
+    match gc_obj_type(ptr) {
         // An array can carry an own `toJSON` expando too (test262
-        // JSON/stringify/value-tojson-result) — checked via the array-named-
-        // property side table, not `object_get_to_json` (arrays have no
-        // `keys_array`). Buffers and typed arrays carry their own GC types
-        // and are excluded too (see `stringify_value`'s matching guards).
-        if crate::gc_type_is_array!(gc_obj_type(ptr))
-            && !crate::buffer::is_registered_buffer(ptr as usize)
-            && crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize).is_none()
-        {
-            return match super::stringify::array_get_to_json(ptr as *const crate::ArrayHeader) {
+        // JSON/stringify/value-tojson-result), checked via the array-named-
+        // property side table: arrays have no `keys_array`.
+        crate::gc_array_type_pat!() => {
+            match super::stringify::array_get_to_json(ptr as *const crate::ArrayHeader) {
                 ToJson::Called(to_json_val) => ToJson::Called(to_json_val),
                 ToJson::Absent(live) => {
                     ToJson::Absent(f64::from_bits(make_pointer_bits(live as *const u8)))
                 }
-            };
+            }
         }
+        crate::gc_object_type_pat!() => match object_get_to_json(ptr) {
+            ToJson::Called(to_json_val) => ToJson::Called(to_json_val),
+            ToJson::Absent(live) => ToJson::Absent(f64::from_bits(make_pointer_bits(live))),
+        },
         // A cell that keeps its properties in a bag: the verdict is handed to
         // its own walk, as a proxy's is.
-        if super::stringify_proxy::keeps_properties_in_bag(gc_obj_type(ptr)) {
-            return super::stringify_proxy::bagged_to_json(value, ptr);
+        kind if super::stringify_proxy::keeps_properties_in_bag(kind) => {
+            super::stringify_proxy::bagged_to_json(value, ptr)
         }
-        // Plain JS objects carry a `toJSON` worth probing; buffers and other
-        // native layouts don't, and probing them would walk an unrelated layout.
-        if crate::gc_type_is_object!(gc_obj_type(ptr))
-            && !crate::buffer::is_registered_buffer(ptr as usize)
-        {
-            return match object_get_to_json(ptr) {
-                ToJson::Called(to_json_val) => ToJson::Called(to_json_val),
-                ToJson::Absent(live) => ToJson::Absent(f64::from_bits(make_pointer_bits(live))),
-            };
-        }
+        _ => ToJson::Absent(value),
     }
-    ToJson::Absent(value)
 }
 
 /// Write a non-pointer (or fully-resolved) JSON scalar. Returns `true` when the
@@ -1888,21 +1874,17 @@ pub unsafe extern "C" fn js_json_stringify_full(
         }
         // The root's `toJSON` lookup just ran and found nothing callable;
         // hand that verdict to the root's own walk instead of repeating
-        // it there (#10696). The guard repeats `apply_to_json`'s, so the
-        // token names only a value it really probed.
-        if after_bits == root_bits {
-            if let Some(ptr) = extract_pointer(after_bits) {
-                if !crate::value::addr_class::is_handle_band(ptr as usize)
-                    && ptr_derefable(ptr as usize)
-                    && matches!(
-                        gc_obj_type(ptr),
-                        crate::gc_object_type_pat!() | crate::gc_array_type_pat!()
-                    )
-                    && !crate::buffer::is_registered_buffer(ptr as usize)
-                {
-                    TO_JSON_RESOLVED_FOR.with(|c| c.set(ptr as usize));
-                }
+        // it there (#10696), except to the indented walk of an array, which
+        // does not ask. The kinds are those that `apply_to_json` probes.
+        if after_bits == root_bits
+            && let Some(ptr) = extract_pointer(after_bits)
+            && match gc_obj_type(ptr) {
+                crate::gc_object_type_pat!() => true,
+                crate::gc_array_type_pat!() => !use_pretty,
+                _ => false,
             }
+        {
+            TO_JSON_RESOLVED_FOR.with(|c| c.set(ptr as usize));
         }
         if use_pretty {
             // No replacer, but has spacer — pretty-print

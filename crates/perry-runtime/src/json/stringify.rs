@@ -300,12 +300,9 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     let is_proxy = crate::proxy_hooks::proxy_is_proxy(recv) != 0;
     // An Error, a Map, a Set and a Promise are ordinary objects to JSON: an own
     // or inherited `toJSON` resolves through [[Get]] below, as a proxy's does.
-    let is_bagged = !is_proxy && super::stringify_proxy::keeps_properties_in_bag(gc_obj_type(ptr));
-    if !is_proxy
-        && !is_bagged
-        && (crate::gc_type_is_not_object!(gc_obj_type(ptr))
-            || crate::buffer::is_registered_buffer(ptr as usize))
-    {
+    let kind = if is_proxy { 0 } else { gc_obj_type(ptr) };
+    let is_bagged = super::stringify_proxy::keeps_properties_in_bag(kind);
+    if !is_proxy && !is_bagged && crate::gc_type_is_not_object!(kind) {
         return ToJson::Absent(ptr);
     }
     // #6009 fast path: when direct reads prove no `toJSON` can resolve
