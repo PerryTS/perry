@@ -1,0 +1,1 @@
+`TextDecoder#decode` for UTF-8 takes the path of `Buffer#toString("utf8")`: ASCII is copied after one scan, other well-formed text is checked once with SIMD and counted once. Before, all input went through the scalar `String::from_utf8_lossy`, and the result was then checked again.
