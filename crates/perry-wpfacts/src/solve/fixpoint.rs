@@ -230,7 +230,7 @@ impl Model {
         let old = std::mem::take(&mut node.pts);
         let before = old.len() as u64;
         node.pts = self.sets.retain(old, |t| !cover(t));
-        let pending = node.delta.len() as u64;
+        let pending = self.pending.len(&node.delta) as u64;
         self.pending.retain(&mut node.delta, |t| !cover(t));
         node.set_dropped(true);
         self.charge_work(before + pending);
