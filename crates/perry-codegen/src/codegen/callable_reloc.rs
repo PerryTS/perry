@@ -22,15 +22,15 @@ impl Relocations {
             site_hash: u64::from(hash & 0x7fff_ffff) << 32,
         }
     }
-    /// A site global of the worker (`LlModule::add_site_global`), by name.
-    /// The last digit run is the site, optionally followed by a role.
-    pub(crate) fn add_site(&self, name: &str, map: &mut HashMap<String, String>) {
+    /// A closure birth table of the worker, by name. The last digit run is its
+    /// number, optionally followed by a role.
+    pub(crate) fn add_birth_table(&self, name: &str, map: &mut HashMap<String, String>) {
         let bytes = name.as_bytes();
         let end = bytes
             .iter()
             .rposition(u8::is_ascii_digit)
             .map(|p| p + 1)
-            .unwrap_or_else(|| panic!("site global {name} carries no site number"));
+            .unwrap_or_else(|| panic!("birth table {name} carries no number"));
         let mut start = end;
         while start > 0 && bytes[start - 1].is_ascii_digit() {
             start -= 1;

@@ -95,11 +95,10 @@ fn callable_workers_preserve_serial_ir() {
     );
     assert!(
         text.contains("perry_regexp_site_"),
-        "site relocation must be live"
+        "site globals must be live"
     );
     assert!(text.contains(".str."), "literal relocation must be live");
-    // Whatever a site global's family is, each worker numbers it from zero:
-    // the merge must leave one definition per name.
+    // Whatever a site global's family is, it has one definition per name.
     let mut defined = std::collections::HashSet::new();
     for name in text
         .lines()

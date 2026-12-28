@@ -662,17 +662,10 @@ fn try_lower_const_array_descriptor(ctx: &mut FnCtx<'_>, elements: &[Expr]) -> O
     }
 
     // Emit the blob as a module-private rodata constant (mirrors
-    // `expr/strings.rs::emit_string_literal_global`; `ic_site_counter` is the
-    // module-wide site identity so re-emitted bodies don't collide).
-    let idx = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
-    let func_part: String = ctx
-        .func
-        .name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect();
-    let global_name = format!("perry_const_arr_{}_{}", func_part, idx);
+    // `expr/strings.rs::emit_string_literal_global`; named by its
+    // site, `FnCtx::site_global`).
+    let idx = ctx.next_site();
+    let global_name = ctx.site_global("perry_const_arr_", idx);
     let mut lit = String::with_capacity(blob.len() + 4);
     lit.push('c');
     lit.push('"');

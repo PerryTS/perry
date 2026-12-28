@@ -23,8 +23,7 @@ use crate::block::LlBlock;
 /// (`js_tagged_template_get_or_init`); an image restore resets it. Returns
 /// the word's address operand.
 pub(crate) fn emit_template_site_word(ctx: &mut FnCtx<'_>) -> String {
-    let site = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
+    let site = ctx.next_site();
     let slot = format!("@{}_template", inline_cache_global_name(ctx, site));
     let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {
         "thread_local "
@@ -42,8 +41,7 @@ pub(crate) fn emit_template_site_word(ctx: &mut FnCtx<'_>) -> String {
 /// is pinned for the agent's life, so the cached bits never go stale and the
 /// slot needs no root.
 pub(crate) fn emit_class_value_cached(ctx: &mut FnCtx<'_>, class_id: u32) -> String {
-    let site = ctx.ic_site_counter;
-    ctx.ic_site_counter += 1;
+    let site = ctx.next_site();
     let slot = format!("@{}_classval", inline_cache_global_name(ctx, site));
     let tls = if ctx.program_has_worker || ctx.program_has_thread_agents {
         "thread_local "
@@ -2058,7 +2056,8 @@ pub(crate) struct FnCtx<'a> {
     /// manual SIMD = 310-320 ms vs with manual SIMD = 350-360 ms.
     pub was_unrolled: bool,
 
-    /// (Issue #51) Counter for per-site inline cache globals.
+    /// Module-wide number of the next closure birth table and feedback site.
+    /// Site globals do not use it: see `Self::next_site`.
     pub ic_site_counter: u32,
 
     /// (Issue #51) Names of IC globals created during lowering. After
@@ -2072,10 +2071,10 @@ pub(crate) struct FnCtx<'a> {
     /// `JsonParseTyped` codegen. Each entry is the full LLVM IR line
     /// `@<name> = private unnamed_addr constant [N x i8] c"..."` to
     /// append after the function finishes. Mirrors the `ic_globals`
-    /// drain pattern. Globals use `ic_site_counter` as their module-wide site
-    /// identity: function bodies can be emitted more than once (for example a
-    /// specialised ABI body plus its boxed body), so a per-function counter
-    /// would collide across those emissions.
+    /// drain pattern. A global is named by the emitted function and the
+    /// site's ordinal in it (`Self::site_global`): a body emitted more than
+    /// once (a specialised ABI body plus its boxed body) has a symbol per
+    /// emission.
     pub typed_parse_rodata: Vec<String>,
 
     /// The declaration being lowered whose closure a birth table already bore
