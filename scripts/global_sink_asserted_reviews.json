@@ -278,7 +278,7 @@
   "crates/perry-runtime/src/gc/instruments.rs::EPOCH": {
     "claim": "Reviewed 2026-12-02: a lexical name collision, not a reader. This EPOCH is a fn-local OnceLock<Instant> clock origin, set once and only read; the asserted EPOCH is the thread_local! Cell<u64> in gc/external.rs (c9a964acf6), a different static. Re-audited 2026-12-09 against 884839c8a5..3d1660ffd7: new max-duration counters (DRAIN_STEP_MAX_US, START_MINOR_MAX_US, SNAPSHOT_MAX_US) and a wider note_budgeted_step_duration signature; the fn-local EPOCH OnceLock<Instant> is untouched, and the asserted EPOCH is still the thread_local Cell in gc/external.rs.",
     "source_sha256": {
-      "crates/perry-runtime/src/gc/instruments.rs": "4db0b69c1eb6735e46e6daa462386704199e9d524520a9c38da176efbdb316a7"
+      "crates/perry-runtime/src/gc/instruments.rs": "893c7fd6f437f054ec33b41bb347150545cec5c4b47c14702455541e3a9c4367"
     }
   },
   "crates/perry-runtime/src/source_read_log.rs::LOG": {

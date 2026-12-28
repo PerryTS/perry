@@ -714,7 +714,6 @@ pub(crate) fn mark_live(
     roots: impl FnOnce(&mut dyn FnMut(u64)),
 ) -> Vec<usize> {
     use crate::gc::{GC_HEADER_SIZE, GcHeader};
-    use crate::value::POINTER_MASK;
     let cell_of = |hs: &[usize], bits: u64| -> Option<usize> {
         let a = if crate::value::is_heap_ref_bits(bits) {
             crate::value::heap_ref_addr(bits)
