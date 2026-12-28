@@ -788,6 +788,8 @@ pub unsafe extern "C" fn js_json_stringify_with_replacer(
         // Fall back to normal stringify if replacer is null
         return js_json_stringify(value, type_hint);
     }
+    // The root's `toJSON` and the root replacer call below belong to this call.
+    stringify_enter();
     // #9445: the root `toJSON` and the root replacer call below both run user
     // code. The replacer closure and the `""` key are young heap cells held in
     // bare locals across them and are consumed AFTER (the key by the replacer
@@ -826,31 +828,10 @@ pub unsafe extern "C" fn js_json_stringify_with_replacer(
 
     // If replacer returns undefined for root, return undefined.
     if replaced_bits == TAG_UNDEFINED {
+        stringify_exit();
         return std::ptr::null_mut();
     }
 
-    // Non-reentrant fast path (issue #67): same depth-counter trick as
-    // js_json_stringify — skip shape_cache save for the outermost call.
-    let prior_depth = stringify_enter();
-    // Defensive: clear the one-shot `toJSON` suppression guard at the outermost
-    // entry so a throw during a prior stringify can't leak it across calls.
-    if prior_depth == 0 {
-        SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-        // #10696: the `Object.prototype`-has-`toJSON` verdict is NOT force
-        // invalidated here any more. "Arbitrary user code ran since the last
-        // stringify" is exactly what the live signature comparison in
-        // `object_proto_may_have_to_json` detects, on every probe rather than
-        // only at entry; forcing it made the first probe of every call a
-        // guaranteed recompute. See the note at the matching entry in
-        // `stringify_api.rs` for the route-by-route argument. The
-        // invalidations around user CALLBACKS (`call_replacer`,
-        // `object_get_to_json`, `array_get_to_json`) stay.
-    }
-    let saved_cache = if prior_depth > 0 {
-        Some(take_shape_cache())
-    } else {
-        None
-    };
     let estimated = estimate_json_size(value_root.get_nanbox_f64(), type_hint);
     let mut buf = take_stringify_buf();
     if buf.capacity() < estimated {
@@ -868,10 +849,6 @@ pub unsafe extern "C" fn js_json_stringify_with_replacer(
 
     let result = json_string_from_native_output_bytes(buf.as_bytes());
     restore_stringify_buf(buf);
-    match saved_cache {
-        Some(s) => restore_shape_cache(s),
-        None => clear_shape_cache(),
-    }
     stringify_exit();
     result
 }
@@ -1742,28 +1719,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
     let closure_replacer = (replacer_is_function && array_replacer.is_none())
         .then(|| crate::closure::extract_closure_ptr(replacer_f64));
 
-    // Non-reentrant fast path (issue #67): same depth-counter trick as
-    // js_json_stringify — skip shape_cache save for the outermost call.
-    let prior_depth = stringify_enter();
-    // Defensive: clear the one-shot `toJSON` suppression guard at the outermost
-    // entry so a throw during a prior stringify can't leak it across calls.
-    if prior_depth == 0 {
-        SUPPRESS_NEXT_TO_JSON.with(|c| c.set(false));
-        // #10696: the `Object.prototype`-has-`toJSON` verdict is NOT force
-        // invalidated here any more. "Arbitrary user code ran since the last
-        // stringify" is exactly what the live signature comparison in
-        // `object_proto_may_have_to_json` detects, on every probe rather than
-        // only at entry; forcing it made the first probe of every call a
-        // guaranteed recompute. See the note at the matching entry in
-        // `stringify_api.rs` for the route-by-route argument. The
-        // invalidations around user CALLBACKS (`call_replacer`,
-        // `object_get_to_json`, `array_get_to_json`) stay.
-    }
-    let saved_cache = if prior_depth > 0 {
-        Some(take_shape_cache())
-    } else {
-        None
-    };
+    stringify_enter();
     let mut buf = take_stringify_buf();
 
     if let Some(ref allowed_keys) = array_replacer {
@@ -1783,10 +1739,6 @@ pub unsafe extern "C" fn js_json_stringify_full(
             root_scope.root_nanbox_f64(apply_to_json(value_root.get_nanbox_f64()));
         if !property_list::serializable_member(value_after_to_json.get_nanbox_f64()) {
             restore_stringify_buf(buf);
-            match saved_cache {
-                Some(s) => restore_shape_cache(s),
-                None => clear_shape_cache(),
-            }
             stringify_exit();
             return TAG_UNDEFINED as i64;
         }
@@ -1828,13 +1780,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
             || is_closure_value(replaced_bits)
             || is_symbol_value(replaced_bits)
         {
-            // Restore shape cache and leave the call before early return
-            // (we already entered it and took the cache).
             restore_stringify_buf(buf);
-            match saved_cache {
-                Some(s) => restore_shape_cache(s),
-                None => clear_shape_cache(),
-            }
             stringify_exit();
             return TAG_UNDEFINED as i64;
         }
@@ -1885,10 +1831,6 @@ pub unsafe extern "C" fn js_json_stringify_full(
             || is_symbol_value(after_bits)
         {
             restore_stringify_buf(buf);
-            match saved_cache {
-                Some(s) => restore_shape_cache(s),
-                None => clear_shape_cache(),
-            }
             stringify_exit();
             return TAG_UNDEFINED as i64;
         }
@@ -1930,10 +1872,6 @@ pub unsafe extern "C" fn js_json_stringify_full(
         JSValue::string_ptr(json_string_from_native_output_bytes(buf.as_bytes()))
     });
     restore_stringify_buf(buf);
-    match saved_cache {
-        Some(s) => restore_shape_cache(s),
-        None => clear_shape_cache(),
-    }
     stringify_exit();
     result.bits() as i64
 }

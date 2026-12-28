@@ -1101,11 +1101,10 @@ pub(crate) unsafe fn stringify_array_depth(ptr: *const u8, buf: &mut String, dep
     // 1-2). Unlike objects, the compact array path does NOT bump `depth`, so
     // an all-array cycle (`a=[]; a.push(a)`) would otherwise recurse until the
     // native stack overflows (crash, no output). Track the open-array pointers
-    // in `STRINGIFY_STACK` and throw a `TypeError` on revisit. The stack is
-    // cleared at the outermost `js_json_stringify` entry, so a `longjmp` out of
-    // this throw (which skips the pops below) cannot leak across top-level
-    // calls. A sibling array reused in two positions is NOT a cycle: each
-    // position pushes-then-pops, so the second visit sees an empty-of-it stack.
+    // in `STRINGIFY_STACK` and throw a `TypeError` on revisit. The throw skips
+    // the pops below: the landing pad closes the call (`stringify_calls`). A
+    // sibling array reused in two positions is NOT a cycle: each position
+    // pushes-then-pops, so the second visit sees an empty-of-it stack.
     super::open_array(arr as usize);
     let len = (*arr).length;
     // A descriptor/prototype-aware Get can invoke a getter, mutate later

@@ -215,6 +215,8 @@ pub(crate) unsafe fn stringify_value_with_array_replacer(
     } else {
         stringify_value(val, TYPE_UNKNOWN, buf);
     }
+    // The indented writer of a boxed primitive leaves the guard armed.
+    super::super::end_to_json_verdict();
 }
 
 /// Array walk under an active array replacer. Every element is serialized (the
