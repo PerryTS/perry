@@ -1,0 +1,1 @@
+- Faster `perry dev` rebuilds: a session keeps what dynamic imports and namespaces read between builds.
