@@ -115,7 +115,11 @@ pub(super) fn stdin_line_awaited() -> bool {
 /// Whether the stdin interface has someone who waits for its `'close'`.
 pub(super) fn stdin_close_awaited() -> bool {
     with_interface(STDIN_READLINE_HANDLE, |state| {
-        !state.closed && state.listeners.iter().any(|l| l.event == "close")
+        // The end of stdin also ends a line that `write()` began, which a paused
+        // interface does not wait for.
+        let begun = !state.pending.is_empty() && state.paused != Some(true);
+        let awaited = |l: &Listener| l.event == "close" || l.is_line && begun;
+        !state.closed && state.listeners.iter().any(awaited)
     })
     .unwrap_or(false)
 }
@@ -129,7 +133,6 @@ pub(super) fn deliver_line(handle: i64, line: String, answers: bool) -> i32 {
     // Allocated in front of the callback, which then needs no root.
     let text = callback_arg(&line);
     let sole = with_interface_mut(handle, |state| {
-        state.line.clear();
         if answers && state.question.is_some() {
             let question = take_question(state)?;
             return Some((question, perry_runtime::closure::plain_call_receiver()));
@@ -210,7 +213,7 @@ pub(super) fn deliver_lines(handle: i64, lines: Vec<String>, answers: bool) {
 /// Pauses the input and says so, unless the interface is paused already.
 fn pause(handle: i64) -> i32 {
     let change = with_interface_mut(handle, |state| {
-        let was = std::mem::replace(&mut state.paused, true);
+        let was = state.paused.replace(true) == Some(true);
         (!was).then_some((state.uses_custom_stream, state.input))
     });
     let Some((uses_custom_stream, input)) = change.flatten() else {
@@ -227,7 +230,10 @@ fn pause(handle: i64) -> i32 {
 
 fn resume(handle: i64) {
     let change = with_interface_mut(handle, |state| {
-        let was = std::mem::replace(&mut state.paused, false);
+        let was = state.paused == Some(true);
+        if was {
+            state.paused = Some(false);
+        }
         was.then_some((state.uses_custom_stream, state.input))
     });
     let Some((uses_custom_stream, input)) = change.flatten() else {
@@ -366,7 +372,6 @@ extern "C" fn question_aborted(
     let output = with_interface_mut(handle, |state| {
         let question = state.question.take_if(|question| question.id == id)?;
         state.prompt = question.old_prompt;
-        state.line.clear();
         Some(state.output)
     });
     if let Some(output) = output.flatten() {
@@ -552,6 +557,7 @@ pub extern "C" fn js_readline_write(handle: i64, chunk: f64) -> f64 {
         append_custom_input(handle, chunk.get_nanbox_f64());
         return undefined();
     }
+    // The echo can run the write() of a stream of the program, before the lines.
     let text = value_to_string(chunk.get_nanbox_f64());
     let output = with_interface_mut(handle, |state| {
         state.cursor_cols = state.cursor_cols.max(text.chars().count() as i32);
@@ -560,5 +566,6 @@ pub extern "C" fn js_readline_write(handle: i64, chunk: f64) -> f64 {
     if let Some(output) = output {
         call_write_value(output, &text);
     }
+    append_custom_input(handle, chunk.get_nanbox_f64());
     undefined()
 }

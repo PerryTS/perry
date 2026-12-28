@@ -393,12 +393,7 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     if crate::buffer::is_registered_buffer(raw_ptr) {
         let buf = raw_ptr as *const crate::buffer::BufferHeader;
         if let Some(idx_i32) = finite_nonnegative_i32_index(index) {
-            let len = unsafe { crate::buffer::store::raw_length(buf as usize) };
-            if (idx_i32 as u32) >= len {
-                return f64::from_bits(TAG_UNDEFINED);
-            }
-            let byte_val = crate::buffer::js_buffer_get(buf, idx_i32);
-            return byte_val as f64;
+            return crate::buffer::js_buffer_index_get_value(buf, idx_i32);
         }
         // A non-numeric (string) key: Node's Buffer is an ordinary Uint8Array
         // object, so `buf[k]` with a string-valued `k` reads an OWN property
@@ -420,11 +415,8 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
                 let indexed = !crate::buffer::is_non_indexed_buffer_view(raw_ptr);
                 if let Some(canon) = unsafe { canonical_buffer_index(key_ptr) }.filter(|_| indexed)
                 {
-                    let len = unsafe { crate::buffer::store::raw_length(buf as usize) };
-                    if canon >= len {
-                        return f64::from_bits(TAG_UNDEFINED);
-                    }
-                    return crate::buffer::js_buffer_get(buf, canon as i32) as f64;
+                    // No length reaches the indexes that wrap to a negative one.
+                    return crate::buffer::js_buffer_index_get_value(buf, canon as i32);
                 }
                 return crate::object::js_object_get_field_by_name_f64(
                     raw_ptr as *const crate::object::ObjectHeader,

@@ -94,13 +94,11 @@ pub(super) unsafe fn read(handle: f64, kind: Kind) -> *mut perry_runtime::Promis
             return promise;
         }
     }
-    // Bun reads a `Bun.file` body when it is consumed: a missing file rejects
-    // every reader with the read's error except `blob()`, which is lazy.
-    if !matches!(kind, Kind::Blob) {
-        if let Some(error) = take_response_file_error(id) {
-            perry_runtime::js_promise_reject(promise, error);
-            return promise;
-        }
+    // Bun's `blob()` is lazy and its Blob rejects later; a Blob here holds its
+    // bytes, so `blob()` rejects like every other reader.
+    if let Some(error) = take_response_file_error(id) {
+        perry_runtime::js_promise_reject(promise, error);
+        return promise;
     }
     let body = consume_response_body(handle).unwrap_or_default();
     settle(promise, finish(body, metadata));

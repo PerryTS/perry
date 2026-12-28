@@ -776,9 +776,7 @@ pub(super) fn js_bool(b: bool) -> f64 {
 }
 
 pub(super) fn js_is_function(value: f64) -> bool {
-    let js = JSValue::from_bits(value.to_bits());
-    js.is_pointer()
-        && perry_runtime::closure::is_closure_ptr((js.bits() & 0x0000_FFFF_FFFF_FFFF) as usize)
+    !perry_runtime::closure::extract_closure_ptr(value).is_null()
 }
 
 pub(super) fn js_truthy(v: f64) -> bool {

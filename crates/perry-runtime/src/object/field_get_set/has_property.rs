@@ -801,7 +801,7 @@ fn object_has_property_generic(obj: f64, key: f64) -> f64 {
                         && f >= 0.0
                         && f.fract() == 0.0
                         && f <= i32::MAX as f64
-                        && (f as u32) < crate::buffer::store::raw_length(ta as usize)
+                        && (f as usize) < crate::buffer::store::length(ta as usize)
                 };
                 return if present { nanbox_true } else { nanbox_false };
             }
