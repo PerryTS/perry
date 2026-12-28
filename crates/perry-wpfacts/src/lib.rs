@@ -963,6 +963,7 @@ fn generate<'a>(
     g.m.null_end_sabotage = sabotage_names(cfg, "nullend");
     g.m.ta_len_chain_sabotage = sabotage_names(cfg, "talenchain");
     g.m.reflect_define_sabotage = sabotage_names(cfg, "reflectdefine");
+    g.m.desc_class_proto_sabotage = sabotage_names(cfg, "descclassproto");
     g.m.holder_written_sabotage = sabotage_names(cfg, "holderwritten");
     g.m.held_arrival_sabotage = sabotage_names(cfg, "heldarrival");
     g.m.ta_from_sabotage = cfg.sabotage.as_deref() == Some("tafrom");

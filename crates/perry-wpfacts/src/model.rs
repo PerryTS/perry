@@ -2910,6 +2910,9 @@ pub struct Model {
     /// Negative control (`PERRY_FACTS_SABOTAGE=reflectdefine`):
     /// `Reflect.defineProperty` gives its target, not a Boolean.
     pub reflect_define_sabotage: bool,
+    /// Negative control (`PERRY_FACTS_SABOTAGE=descclassproto`): a class
+    /// constructor's descriptors lack the value of its `prototype`.
+    pub desc_class_proto_sabotage: bool,
     /// Negative control (`PERRY_FACTS_SABOTAGE=holderwritten`): a member a
     /// host object inherits is answered from its declaration whatever the
     /// program wrote onto the interface prototype that holds it.
