@@ -188,13 +188,16 @@ pub(super) unsafe fn primitive_get(dir: *const u8, bits: u64, key_bits: u64, has
     }
 }
 
-/// Can `key_bits` be an array index, which a string answers from its text?
+/// Can `key_bits` be an array index, which a string answers from its text? A
+/// key held inline (`SHORT_STRING_TAG`) counts as one: it is no atom, and no
+/// list read here holds it.
 #[inline(always)]
 unsafe fn may_be_index(key_bits: u64) -> bool {
-    crate::value::is_heap_string_bits(key_bits) && {
-        let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
-        (*key).byte_len != 0 && (*crate::string::string_data(key)).is_ascii_digit()
-    }
+    crate::value::JSValue::from_bits(key_bits).is_short_string()
+        || crate::value::is_heap_string_bits(key_bits) && {
+            let key = (key_bits & POINTER_MASK) as *const crate::StringHeader;
+            (*key).byte_len != 0 && (*crate::string::string_data(key)).is_ascii_digit()
+        }
 }
 
 #[cfg(all(test, not(feature = "native-host-objects")))]
