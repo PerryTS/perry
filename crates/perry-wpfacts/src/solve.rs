@@ -74,8 +74,15 @@ mod strs_text;
 
 // Beside TOP a writable escaped value adds nothing. A value held only by contract
 // still needs to receive stores through TOP.
-pub(crate) fn escaped_beside_top(esc_bits: &[u64], t: Tok) -> bool {
-    t != TOP && token_bit(esc_bits, t)
+//
+// Rule R-SITE-TOKEN: a native whose call runs source text
+// (`builtins::runs_source_text`, `Model::source_text_bits`) stays listed
+// beside TOP, and the call and construct rules read one thing of it: a site
+// of interpreted code runs here (`Model::beside_top_sites`). That does not
+// depend on whether it or TOP reached the callee first. No rule takes
+// anything else from it: beside TOP it is that TOP.
+pub(crate) fn escaped_beside_top(esc_bits: &[u64], source_text_bits: &[u64], t: Tok) -> bool {
+    t != TOP && token_bit(esc_bits, t) && !token_bit(source_text_bits, t)
 }
 
 fn index_needs_general_key(toks: Tokens<'_>, prim: u16) -> bool {
@@ -405,7 +412,7 @@ impl Model {
         let mut top_new = false;
         for &t in toks {
             // Defer escaped writers until we know whether TOP arrived with them.
-            if escaped_beside_top(&self.esc_writer_bits, t) {
+            if escaped_beside_top(&self.esc_writer_bits, &self.source_text_bits, t) {
                 later.push(t);
                 continue;
             }
@@ -453,17 +460,18 @@ impl Model {
                     .pts
                     .to_sorted()
                     .into_iter()
-                    .filter(|&t| escaped_beside_top(&self.esc_writer_bits, t))
+                    .filter(|&t| escaped_beside_top(&self.esc_writer_bits, &self.source_text_bits, t))
                     .collect();
                 self.ledger_again_beside_top(n, &gone);
             }
             let node = &mut self.nodes[n as usize];
             let esc = &self.esc_writer_bits;
+            let st = &self.source_text_bits;
             let old = std::mem::take(&mut node.pts);
             let before = old.len();
-            node.pts = self.sets.retain(old, |t| !escaped_beside_top(esc, t));
+            node.pts = self.sets.retain(old, |t| !escaped_beside_top(esc, st, t));
             self.pending
-                .retain(&mut node.delta, |t| !escaped_beside_top(esc, t));
+                .retain(&mut node.delta, |t| !escaped_beside_top(esc, st, t));
             if node.pts.len() != before {
                 node.set_dropped(true);
                 self.charge_work(before as u64);
@@ -742,7 +750,7 @@ impl Model {
         for (reason, retained) in sinks {
             let root = l.enter_sink(n);
             for &t in toks {
-                if retained != Some(t) && escaped_beside_top(&self.esc_writer_bits, t) {
+                if retained != Some(t) && escaped_beside_top(&self.esc_writer_bits, &self.source_text_bits, t) {
                     l.again(t, reason, std::panic::Location::caller());
                 }
             }

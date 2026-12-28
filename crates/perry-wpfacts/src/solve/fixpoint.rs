@@ -253,7 +253,8 @@ impl Model {
     /// Node `n` of `prune_late_escaped`.
     fn prune_beside_top(&mut self, n: usize, late: &[Tok], members: &mut Vec<Tok>) {
         let esc = &self.esc_writer_bits;
-        let cover = |t: Tok| escaped_beside_top(esc, t);
+        let st = &self.source_text_bits;
+        let cover = |t: Tok| escaped_beside_top(esc, st, t);
         let node = &mut self.nodes[n];
         if !node.pts.contains_tok(TOP) {
             return;
@@ -277,7 +278,8 @@ impl Model {
             self.ledger_again_beside_top(n as NodeId, &gone);
         }
         let esc = &self.esc_writer_bits;
-        let cover = |t: Tok| escaped_beside_top(esc, t);
+        let st = &self.source_text_bits;
+        let cover = |t: Tok| escaped_beside_top(esc, st, t);
         let node = &mut self.nodes[n];
         let old = std::mem::take(&mut node.pts);
         let before = old.len() as u64;

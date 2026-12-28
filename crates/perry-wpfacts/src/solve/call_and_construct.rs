@@ -1267,8 +1267,7 @@ impl Model {
         // run, so interpreted code runs where this construct runs (DECISIONS
         // 225/235), as at a call of one (`builtins::ns_method_inner`).
         if let TokKind::BuiltinFn(Native::Member { identity, .. }) = self.toks[t as usize] {
-            let root = identity.split('.').next().unwrap_or(identity);
-            if root.strip_prefix("node:").unwrap_or(root) == "vm" {
+            if builtins::vm_native(identity) {
                 builtins::set_dyn_eval(self, "E14 node:vm");
             }
         }

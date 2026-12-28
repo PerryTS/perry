@@ -63,6 +63,7 @@ pub use call_effects::dynamic_code::{
 };
 pub(crate) use call_effects::dynamic_code::{
     drain_ns_pair_replay, dynamic_function, dynamic_function_ctor, function_ctor_call,
+    runs_source_text, source_text_site, vm_native,
     function_ctor_runs_code, indirect_eval, interp_replaced_pair_call,
 };
 pub(crate) use call_effects::host_events::{
