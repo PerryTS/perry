@@ -537,6 +537,7 @@ mod spread_iterable_args;
 mod spread_root;
 mod st2;
 mod static_call_value;
+mod static_callee;
 mod static_name;
 mod stdout_chain;
 mod stdout_emit_decl;
