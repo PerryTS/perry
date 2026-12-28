@@ -24,7 +24,7 @@
     "mysql2": "3.25.0",
     "nanoid": "6.0.1",
     "node-cron": "4.6.0",
-    "node-forge": "1.4.4",
+    "node-forge": "1.5.0",
     "pg": "8.23.0",
     "qs": "6.17.2",
     "rate-limiter-flexible": "11.2.1",
