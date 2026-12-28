@@ -78,6 +78,10 @@ pub(super) fn identity(options: &TlsOptions) -> u64 {
         // leaving it unset, so it must not split the store.
         let mut canonical = options.clone();
         canonical.reject_unauthorized = Some(!options.accept_invalid_certs());
+        // protocol_versions treats an unspecified mask as both supported versions.
+        if canonical.context.version_mask == 0 {
+            canonical.context.version_mask = 0b11;
+        }
         // The verifier only knows whether there is a callback, whose address
         // changes when the collector moves it.
         canonical.check_server_identity_callback =
@@ -179,6 +183,18 @@ mod tests {
         assert_eq!(identity(&with(0b11)), identity(&TlsOptions::default()));
         assert_ne!(identity(&with(0b01)), identity(&with(0b11)));
         assert_ne!(identity(&with(0b01)), identity(&with(0b10)));
+
+        // A server name forces the custom config path even without a CA bundle.
+        let custom = |mask| TlsOptions {
+            servername: Some("example.org".into()),
+            ..with(mask)
+        };
+        assert_eq!(identity(&custom(0)), identity(&custom(0b11)));
+        assert_ne!(identity(&custom(0b01)), identity(&custom(0b10)));
+        assert_ne!(
+            identity(&custom(0)),
+            identity(&custom(perry_ffi::TLS_VERSIONS_NONE))
+        );
     }
 
     #[test]
