@@ -181,7 +181,7 @@ pub(super) fn pre_coerce_number(
 }
 
 /// ToIntegerOrInfinity before receiver access. End defaults use i32::MAX:
-/// slice/substring clamp it to their own UTF-16 length.
+/// slice/substring/endsWith clamp it to their own UTF-16 length.
 pub(super) fn pre_coerce_index(
     ctx: &mut FnCtx<'_>,
     group: &RootedGroup<'_>,

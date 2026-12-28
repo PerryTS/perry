@@ -343,7 +343,14 @@ unsafe fn dispatch_installed(
                                 .unwrap_or_else(|| f64::from_bits(JSValue::undefined().bits())),
                         )),
                         "includes" | "startsWith" if args_len >= 2 => Some(arg_i32(1) as f64),
-                        "endsWith" if args_len >= 2 => Some(arg_i32(1) as f64),
+                        // An undefined end position is the end of the string.
+                        "endsWith"
+                            if arg_at(1).is_some_and(|end| {
+                                !JSValue::from_bits(end.to_bits()).is_undefined()
+                            }) =>
+                        {
+                            Some(arg_i32(1) as f64)
+                        }
                         _ => None,
                     };
                     // Both coercions above can run user code and move either

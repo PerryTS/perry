@@ -216,10 +216,6 @@ fn converted_primitive_operands_answer_as_the_by_name_path() {
         for (name, body) in bodies {
             for a in operands {
                 for b in operands {
-                    // The by-name `endsWith` reads an undefined end as 0.
-                    if name == b"endsWith" && b.to_bits() == TAG_UNDEFINED {
-                        continue;
-                    }
                     let expected = string_by_name(recv, name, &[a, b]);
                     let (recv, [x, y]) = primitive_operands(recv, name, [a, b]);
                     assert_eq!(
