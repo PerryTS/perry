@@ -969,11 +969,9 @@ pub(crate) extern "C" fn filehandle_sync_impl(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    // FileHandle may legitimately hold a `-1` fd sentinel from a failed open,
-    // and Node's API surfaces that earlier (at `open`), not here.
-    match unsafe { crate::fs::fsync_result(filehandle_fd(closure)) } {
-        Ok(()) => promise_undefined_fs(),
-        Err(err) => promise_rejected_fs(err.value()),
+    match live_filehandle_fd_or_ebadf(closure, "fsync") {
+        Ok(fd) => filehandle_sync_promise(fd, false),
+        Err(rejection) => rejection,
     }
 }
 
@@ -981,9 +979,9 @@ pub(crate) extern "C" fn filehandle_datasync_impl(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    match unsafe { crate::fs::fdatasync_result(filehandle_fd(closure)) } {
-        Ok(()) => promise_undefined_fs(),
-        Err(err) => promise_rejected_fs(err.value()),
+    match live_filehandle_fd_or_ebadf(closure, "fdatasync") {
+        Ok(fd) => filehandle_sync_promise(fd, true),
+        Err(rejection) => rejection,
     }
 }
 
