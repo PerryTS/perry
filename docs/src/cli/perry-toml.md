@@ -520,36 +520,9 @@ Perry resolves configuration values using a layered priority system (highest to 
 
 ## Environment Variables
 
-These environment variables override perry.toml and global config values:
-
-### Apple / iOS / macOS
-
-| Variable | Description |
-|----------|-------------|
-| `PERRY_LICENSE_KEY` | Perry Hub license key |
-| `PERRY_APPLE_CERTIFICATE` | `.p12` certificate file contents (base64) |
-| `PERRY_APPLE_CERTIFICATE_PASSWORD` | Password for the `.p12` certificate |
-| `PERRY_APPLE_P8_KEY` | `.p8` API key file contents |
-| `PERRY_APPLE_KEY_ID` | App Store Connect API key ID |
-| `PERRY_APPLE_NOTARIZE_CERTIFICATE_PASSWORD` | Password for the notarization `.p12` certificate |
-| `PERRY_APPLE_INSTALLER_CERTIFICATE_PASSWORD` | Password for the installer `.p12` certificate |
-
-### Android
-
-| Variable | Description |
-|----------|-------------|
-| `PERRY_ANDROID_KEYSTORE` | Path to `.jks`/`.keystore` file |
-| `PERRY_ANDROID_KEY_ALIAS` | Keystore key alias |
-| `PERRY_ANDROID_KEYSTORE_PASSWORD` | Keystore password |
-| `PERRY_ANDROID_KEY_PASSWORD` | Key password (within the keystore) |
-| `PERRY_GOOGLE_PLAY_KEY_PATH` | Path to Google Play service account JSON |
-
-### General
-
-| Variable | Description |
-|----------|-------------|
-| `PERRY_NO_TELEMETRY` | Set to `1` to disable anonymous telemetry |
-| `PERRY_NO_UPDATE_CHECK` | Set to `1` to disable background update checks |
+Environment variables override `perry.toml` and the global config. See
+[Publish and sign](environment.md#publish-and-sign) for the keys, certificates and
+passwords, and [Environment variables](environment.md) for the rest.
 
 ---
 
@@ -627,11 +600,10 @@ For CI environments, use environment variables instead of storing credentials in
 # GitHub Actions example
 env:
   PERRY_LICENSE_KEY: ${{ secrets.PERRY_LICENSE_KEY }}
-  PERRY_APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
   PERRY_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
-  PERRY_APPLE_P8_KEY: ${{ secrets.APPLE_P8_KEY }}
+  PERRY_APPLE_P8_KEY: AuthKey.p8 # a path: write the secret to this file first
   PERRY_APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
-  PERRY_ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+  PERRY_ANDROID_KEYSTORE: release.jks # a path, as above
   PERRY_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
   PERRY_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
   PERRY_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}

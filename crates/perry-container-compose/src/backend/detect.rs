@@ -175,13 +175,6 @@ async fn probe_candidate(name: &str) -> std::result::Result<Box<dyn ContainerBac
                     String::from_utf8_lossy(&out.stderr).trim()
                 ));
             }
-            // Optional sanity log: surface the version in the probe
-            // result so users debugging "why is apple/container probe
-            // succeeding?" can confirm what was found. Stored in
-            // PERRY_CONTAINER_BACKEND_VERSION for diagnostic consumers.
-            if let Ok(s) = std::str::from_utf8(&out.stdout) {
-                unsafe { std::env::set_var("PERRY_CONTAINER_BACKEND_VERSION", s.trim()) };
-            }
             Ok(Box::new(CliBackend::new(
                 bin,
                 Box::new(AppleContainerProtocol),

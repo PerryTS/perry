@@ -145,10 +145,11 @@ Both are safe to delete; Perry rebuilds them.
 
 ## Environment variables
 
+`PERRY_NO_UPDATE_CHECK=1` beats every setting in the config file. `PERRY_UPDATE_MODE`
+beats the config file and loses to that one. [Environment variables](environment.md#perry-itself)
+describes them, with `PERRY_UPDATE_SERVER`. Three variables that other programs share also count:
+
 | variable | effect |
 |---|---|
-| `PERRY_NO_UPDATE_CHECK=1` | Switch the whole surface off. Beats every config setting. |
-| `NO_UPDATE_NOTIFIER` | The same, using the ecosystem-wide spelling. |
-| `PERRY_UPDATE_MODE` | `off`/`notify`/`prompt`/`auto` for one run. Beats the config file, loses to the two above. |
-| `PERRY_UPDATE_SERVER` | Prefer this release URL. Highest priority for downloads. |
+| `NO_UPDATE_NOTIFIER` | The same as `PERRY_NO_UPDATE_CHECK=1`. |
 | `GH_TOKEN`, `GITHUB_TOKEN` | Used only by `source = "gh-registry"`. |

@@ -122,8 +122,8 @@ alloc-mimalloc = ["dep:mimalloc", "dep:libmimalloc-sys"]
 # the from-space quarantine (`PERRY_GC_PROTECT_FROMSPACE`), the seeded
 # collection schedule (`PERRY_GC_SCHEDULE_SEED`), the from-space scan
 # (`PERRY_GC_FROMSPACE_SCAN`), allocation-site sampling
-# (`PERRY_ALLOC_SITE_SAMPLE`), and the mark / page-classifier verifiers
-# (`PERRY_GC_VERIFY_MARK`, `PERRY_GC_VERIFY_CLASSIFIER`, #10572). ~210 KB that
+# (`PERRY_ALLOC_SITE_SAMPLE`), and the mark verifier
+# (`PERRY_GC_VERIFY_MARK`, #10572). ~210 KB that
 # no shipped program needs. (`PERRY_GC_VERIFY_EVACUATION` is NOT here: CI
 # harnesses set it at run time on binaries compiled without it.) In
 # `default`, but the code only compiles when `build.rs` turns the

@@ -128,7 +128,7 @@ fn the_default_mode_spells_immediates_and_no_cell() {
 #[test]
 fn a_coff_debug_unit_keeps_the_immediate() {
     const COFF: &str = "x86_64-pc-windows-msvc";
-    let debug = |triple| super::super::build_names_words_by_cell(true, Some("0"), triple);
+    let debug = |triple| super::super::build_names_words_by_cell(true, true, triple);
     assert!(debug(TRIPLE));
     assert!(debug("arm64-apple-macosx15.0.0"));
     let plan = plan(0, debug(COFF));
