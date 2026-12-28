@@ -672,3 +672,26 @@ fn a_spread_step_names_a_live_layout() {
         assert_eq!(target(0, 7, 0).unwrap().layout_word(), second);
     }
 }
+
+/// A birth that may owe a collection is refused unless the caller holds
+/// collection off, which it does until the slots are written.
+#[test]
+fn a_result_leaves_the_open_block_only_while_collection_is_held_off() {
+    use super::spread::{born_on, initialize_slack};
+    let _lock = crate::gc::global_side_table_test_lock();
+    crate::gc::initialize_runtime_fixture();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    unsafe {
+        let source = object(&[("wide_a", 1.0), ("wide_b", 2.0)]);
+        // Too large for the open block, whatever is left of it.
+        let wide = js_object_spread_fresh_leading(empty_prefix(), source, 20_000);
+        let wide = scope.root_nanbox_f64(wide);
+        let word = shapes::object_shape_stamp(receiver(wide.get_nanbox_f64()));
+        let record = shapes::shape_record_for_word(word).unwrap();
+        assert!(born_on(word, record).is_null());
+        let _suppress = crate::gc::GcSuppressScope::new();
+        let born = born_on(word, record);
+        assert!(!born.is_null());
+        initialize_slack(born, 0, record.live_inline_slot_count() as usize);
+    }
+}
