@@ -842,28 +842,26 @@ impl Model {
         }
     }
 
-    /// The walks that reached `holder` (`visits`) under a key that may name
-    /// accessor key `key`.
+    /// The walks that reached `holder` (`visits`), or ended there
+    /// (`stop_visits`), under a key that may name accessor key `key`.
     fn visits_of_key(&self, holder: Tok, key: Atom) -> Vec<(Tok, Key, ChainAct)> {
         let k = Key::Named(key);
         let wildcard = self.atoms[key as usize] == crate::STAR_KEY;
         // R-MAP-KEYS: the numeric class's walks are those under a numeric
         // name.
         let class = self.atoms[key as usize] == NUM_KEY;
-        self.visits
-            .get(&holder)
-            .map(|v| {
-                v.iter()
-                    .copied()
-                    .filter(|&(_, kk, _)| {
-                        wildcard
-                            || kk == k
-                            || (class && !kk.is_any() && self.acc_key_admits(kk, key))
-                            || (kk.is_any() && self.shape_admits(holder, kk, key))
-                    })
-                    .collect()
+        let passed = self.visits.get(&holder);
+        let ended = self.stop_visits.get(&holder).into_iter().flatten();
+        let ended = ended.filter(|&v| !passed.is_some_and(|p| p.contains(v)));
+        (passed.into_iter().flatten().chain(ended))
+            .copied()
+            .filter(|&(_, kk, _)| {
+                wildcard
+                    || kk == k
+                    || (class && !kk.is_any() && self.acc_key_admits(kk, key))
+                    || (kk.is_any() && self.shape_admits(holder, kk, key))
             })
-            .unwrap_or_default()
+            .collect()
     }
 
     /// Accessor `f` joined (holder, `key`): each descriptor query among
