@@ -69,7 +69,7 @@ row: the test that reads one says what it does.
 | `PERRY_CACHE_DEBUG_KEY` | `1` | Prints why a cache had an entry or not. |
 | `PERRY_CACHE_DEBUG_HIR` | `1` | Writes the compiler's form of each module that the cache did not have. |
 | `PERRY_CHECK_KEY_SLICE` | `1` | Compiles modules that the cache has and compares the results. |
-| `PERRY_CHECK_UNIT_CACHE` | `1` | Compiles LLVM units that the store has and compares the results. |
+| `PERRY_CHECK_UNIT_CACHE` | `1` | Compiles LLVM units and analyses programs that the store has, and compares the results. |
 | `PERRY_INCR_VERIFY` | `1` | Computes reused results again and stops the build on a difference. |
 | `PERRY_DISABLE_BUILD_CACHE` | `1` | Does not reuse a finished build, but keeps the other caches. |
 | `PERRY_NO_LINK_CACHE` | `1` | Links again although nothing changed. |

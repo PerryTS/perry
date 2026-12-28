@@ -137,7 +137,7 @@ impl Memory {
 }
 
 /// Caches off, or an analysis-only or dump run (it wants the attempt).
-fn always_attempts() -> bool {
+pub(super) fn always_attempts() -> bool {
     let on = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
     NO_CACHE.load(Ordering::Relaxed)
         || on("PERRY_NO_CACHE")

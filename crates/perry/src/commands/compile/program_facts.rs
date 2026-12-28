@@ -48,6 +48,7 @@
 //! builtin or program class or object, so no fact is withheld or guarded
 //! for it.
 
+use super::analysis_cache::KeptAnalysis;
 use super::debug_facts_budget::{self, Memory, MemoryStop, Stage};
 use super::facts_memory;
 use perry_wpfacts::elide_enabled;
@@ -556,9 +557,9 @@ pub(crate) fn run(
     node_addons: bool,
     host: Option<&'static perry_wpfacts::host::HostTable>,
     target: Option<&str>,
-) -> Option<Arc<perry_wpfacts::ProgramFacts>> {
+) -> anyhow::Result<Option<Arc<perry_wpfacts::ProgramFacts>>> {
     if !perry_wpfacts::enabled_from_env() {
-        return None;
+        return Ok(None);
     }
     let started = std::time::Instant::now();
     let flags = format!("{target:?} {dynamic_code} {data_url_import} {node_addons}");
@@ -571,7 +572,7 @@ pub(crate) fn run(
             debug_facts_budget::message(true, &grouped(work_budget())),
             "skipped: past the debug build's budget in an earlier build",
         );
-        return None;
+        return Ok(None);
     }
     // An earlier build of the same program was stopped at the same memory
     // limit: this one would be, too.
@@ -580,7 +581,7 @@ pub(crate) fn run(
             facts_memory::leave_out(limit, true),
             "skipped: past the memory limit in an earlier build",
         );
-        return None;
+        return Ok(None);
     }
     // Past the memory limit now, in the activation pass or below.
     let out_of_memory = || {
@@ -598,7 +599,7 @@ pub(crate) fn run(
         .is_some_and(|a| a.bound_error().is_some());
     if let Some(message) = activation_stopped.then(&out_of_memory).flatten() {
         stopped(message, "the activation pass stopped at the memory limit");
-        return None;
+        return Ok(None);
     }
     if let Some(a) = activation.as_ref().filter(|a| a.bound_error().is_some()) {
         let pts = a.bound_error().is_some_and(|e| !e.contains("max_work"));
@@ -612,7 +613,7 @@ pub(crate) fn run(
         if std::env::var("PERRY_FACTS_ONLY").is_ok_and(|v| v == "1") {
             std::process::exit(0);
         }
-        return None;
+        return Ok(None);
     }
     let dump = std::env::var_os("PERRY_FACTS_DUMP").map(PathBuf::from);
     let relations = dump.is_some()
@@ -669,13 +670,29 @@ pub(crate) fn run(
     let activation_secs = activation.as_ref().map_or(0.0, |a| a.secs());
     let activation_work = activation.as_ref().map_or(0, |a| a.work());
     let activation = activation.map(|a| if check { a.recheck() } else { a });
-    let watch = facts_memory::Watch::start(std::time::Duration::from_secs_f64(activation_secs));
-    let pf = perry_wpfacts::compute_with(&list, &cfg, activation);
-    drop(watch);
+    let kept = KeptAnalysis::open("facts", cache_dir, target, &list, &cfg, activation.as_ref());
+    let reused = kept
+        .as_ref()
+        .and_then(KeptAnalysis::load)
+        .and_then(|bytes| perry_wpfacts::ProgramFacts::from_bytes(&bytes, &list));
+    let how = if reused.is_some() { "reused" } else { "done" };
+    let pf = match reused {
+        Some(pf) => pf,
+        None => {
+            let before = std::time::Duration::from_secs_f64(activation_secs);
+            let watch = facts_memory::Watch::start(before);
+            let pf = perry_wpfacts::compute_with(&list, &cfg, activation);
+            drop(watch);
+            if let Some((kept, bytes)) = kept.zip(pf.to_bytes()) {
+                kept.keep(&bytes)?;
+            }
+            pf
+        }
+    };
     if perry_codegen::phase_lines() {
         eprintln!(
             "[perry] whole-program analysis {} in {:.1}s{}",
-            if pf.stats.aborted { "stopped" } else { "done" },
+            if pf.stats.aborted { "stopped" } else { how },
             activation_secs + started.elapsed().as_secs_f64(),
             super::host_memory::resident_note()
         );
@@ -883,9 +900,9 @@ pub(crate) fn run(
     // A phase that claims nothing (past its limit, R-ACT-CLOSED) hands
     // codegen what the pass off hands it: every reader fails closed.
     if pf.stats.aborted {
-        return None;
+        return Ok(None);
     }
-    Some(Arc::new(pf))
+    Ok(Some(Arc::new(pf)))
 }
 
 /// ACCBUILD3: the symbol of the accessor function `func` (a getter when
@@ -1994,9 +2011,10 @@ pub(crate) fn activation(
     node_addons: bool,
     native_externs: perry_wpfacts::NativeExterns,
     cache_dir: &Path,
-) -> Option<perry_wpfacts::Activation> {
+    target: Option<&str>,
+) -> anyhow::Result<Option<perry_wpfacts::Activation>> {
     if !perry_wpfacts::enabled_from_env() {
-        return None;
+        return Ok(None);
     }
     let flags = format!("{dynamic_code} {data_url_import} {node_addons}");
     let memory = Memory::open(Stage::Activation, cache_dir, modules, &roots, &flags);
@@ -2008,7 +2026,7 @@ pub(crate) fn activation(
     if memory.as_ref().is_some_and(Memory::ran_out)
         || memory_stop.as_ref().is_some_and(MemoryStop::ran_out)
     {
-        return None;
+        return Ok(None);
     }
     let cfg = perry_wpfacts::FactsConfig {
         roots,
@@ -2024,9 +2042,20 @@ pub(crate) fn activation(
         .iter()
         .map(|(p, m)| (p.clone(), m.as_ref()))
         .collect();
+    let kept = KeptAnalysis::open("activation", cache_dir, target, &list, &cfg, None);
+    if let Some(activation) = kept
+        .as_ref()
+        .and_then(KeptAnalysis::load)
+        .and_then(|bytes| perry_wpfacts::Activation::from_bytes(&bytes))
+    {
+        return Ok(Some(activation));
+    }
     let watch = facts_memory::Watch::start(std::time::Duration::ZERO);
     let activation = perry_wpfacts::activation(&list, &cfg);
     drop(watch);
+    if let Some((kept, bytes)) = kept.zip(activation.to_bytes()) {
+        kept.keep(&bytes)?;
+    }
     let stopped = activation.bound_error().is_some() && facts_memory::stopped();
     if let Some(memory_stop) = memory_stop.filter(|_| stopped) {
         memory_stop.remember();
@@ -2038,7 +2067,7 @@ pub(crate) fn activation(
     }) {
         memory.remember();
     }
-    Some(activation)
+    Ok(Some(activation))
 }
 
 fn facts_inputs(

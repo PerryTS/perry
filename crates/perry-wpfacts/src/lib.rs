@@ -80,6 +80,7 @@ pub use shadow_writes::{ShadowLists, ShadowWrites};
 mod int_webs;
 pub mod signatures;
 mod solve;
+mod stored;
 mod summary;
 #[cfg(test)]
 mod tests;

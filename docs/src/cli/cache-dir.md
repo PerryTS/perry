@@ -31,7 +31,9 @@ cache.
 - In CI, save the directory between two runs.
 - Do not share the directory between computers with different processors if you compile with
   `--march native`. The program could crash.
-- The store of LLVM results holds at most 2 GiB for each target.
+- Perry also keeps the result of its analysis of the whole program. It uses that result again only if
+  nothing that the analysis reads has changed. If you change code, Perry analyses the program again.
+- The store of LLVM and analysis results holds at most 2 GiB for each target.
   `PERRY_UNIT_CACHE_MAX_MB` changes that.
 - The directory also has `audit.json`, the list of [functions that each package
   calls](security.md#sbom), and `assets.json`, the list of [embedded files](embedding.md).
