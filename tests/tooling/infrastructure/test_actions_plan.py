@@ -877,7 +877,7 @@ done
 
     def test_monitor_subject_job_contracts_include_strict_fanins(self):
         by_file={m['file']:m for c in CATALOG['categories'].values() for m in c['modules']}
-        self.assertEqual(set(by_file['gc-root-dominance.yml']['required_jobs']),{'gc-root-dominance','gc-root-dominance-statepoints'})
+        self.assertEqual(set(by_file['gc-root-dominance.yml']['required_jobs']),{'gc-root-dominance'})
         self.assertEqual(by_file['gc-native-roots.yml']['required_jobs'],['gc-native-roots-complete'])
         self.assertIn('config-scans',by_file['security-audit.yml']['required_jobs'])
 

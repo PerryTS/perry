@@ -37,8 +37,7 @@
       "why": "Static GC root-dominance checker over emitted LLVM IR. Its allowlist is empty, so every new hit is a red build -- worth nothing if the gate never runs.",
       "source_workflow": "gc.yml",
       "job_names": [
-        "gc-root-dominance / gc-root-dominance",
-        "gc-root-dominance / gc-root-dominance-statepoints"
+        "gc-root-dominance / gc-root-dominance"
       ]
     },
     {

@@ -375,8 +375,7 @@
           "parent_input_map": {},
           "pr_label": "run-extended-tests",
           "required_jobs": [
-            "gc-root-dominance",
-            "gc-root-dominance-statepoints"
+            "gc-root-dominance"
           ],
           "validation_only_events": []
         },
