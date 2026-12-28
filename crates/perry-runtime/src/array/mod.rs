@@ -294,7 +294,8 @@ pub(crate) use self::indexing_support::{
 };
 pub use self::is_array::js_array_is_array;
 pub(crate) use self::iter_methods::{
-    array_like_to_locale_string, throw_reduce_of_empty, throw_value_not_a_function,
+    array_like_to_locale_string, render_callback_plain, throw_reduce_of_empty,
+    throw_value_not_a_function,
 };
 pub use self::iter_methods::{
     js_array_at, js_array_callback_element, js_array_every, js_array_filter, js_array_find,

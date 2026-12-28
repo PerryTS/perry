@@ -987,10 +987,11 @@ pub(super) fn read_from(readable: f64, iterable: f64) {
         // Armed in a C trampoline frame (#9305); both continuations run
         // after the trap is popped, as before.
         match crate::exception::catch_js_throw(|| {
-            let decodes = readable_encoding_tag(readable.get_nanbox_f64()).is_some();
+            let item_by_item = readable_encoding_tag(readable.get_nanbox_f64()).is_some()
+                || !readable_object_mode(readable.get_nanbox_f64());
             super::super::readable_from_iterator::normalize_readable_from_input(
                 iterable.get_nanbox_f64(),
-                decodes,
+                item_by_item,
             )
         }) {
             Ok(normalized) => {

@@ -394,8 +394,9 @@ mod pipe_through;
 #[cfg(test)]
 pub(crate) use native::collected_len;
 pub(crate) use native::{
-    alloc_native_readable, bind_native_dropped, collect_body, discard_body, native_alive,
-    native_capacity, native_enqueue, native_stream, release_native, take_native_promise,
+    alloc_native_readable, bind_native_dropped, cancel_body, collect_body, discard_body,
+    native_alive, native_capacity, native_enqueue, native_stream, release_native,
+    take_native_promise, uint8_chunk, upload_chunk,
 };
 pub(crate) use pipe_through::proxy_readable;
 pub use pipe_through::{

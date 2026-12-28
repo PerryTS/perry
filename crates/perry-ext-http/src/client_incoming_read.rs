@@ -30,6 +30,8 @@ pub struct ReadState {
     pub eof_seen: bool,
     /// `'readable'` already fired for the current buffer contents.
     pub signaled: bool,
+    /// The program got a chunk (`readableDidRead`).
+    pub did_read: bool,
     /// `'end'` was emitted (`readableEnded`).
     pub ended: bool,
     pub closed: bool,
@@ -234,6 +236,7 @@ pub(crate) unsafe fn deliver_to_consumers(incoming: Handle, bytes: &[u8], end: b
     unsafe {
         let Some((data_listeners, encoding, pipes)) =
             get_handle_mut::<IncomingMessageHandle>(incoming).map(|r| {
+                r.read.did_read |= !bytes.is_empty();
                 (
                     r.listeners.get("data").cloned().unwrap_or_default(),
                     r.encoding.clone(),
@@ -506,6 +509,7 @@ pub(crate) fn read(handle: Handle, size: f64) -> f64 {
             }
             bytes = text;
         }
+        im.read.did_read |= !bytes.is_empty();
         let finished = im.body.is_empty() && im.read.eof_seen && !im.read.ended;
         Some((bytes, im.encoding.clone(), finished))
     })
@@ -841,7 +845,7 @@ pub(crate) unsafe fn unshift(handle: Handle, args: &[f64]) -> f64 {
     bool_value(true)
 }
 
-/// `res.readable`, `res.readableEnded`, `res.closed`, `res.destroyed`.
+/// The stream state a response reports as booleans, and `res.errored`.
 pub(crate) fn state_property(handle: Handle, name: &str) -> f64 {
     if name == "errored" {
         let errored = get_handle::<IncomingMessageHandle>(handle).map_or(0, |im| im.read.errored);
@@ -854,6 +858,8 @@ pub(crate) fn state_property(handle: Handle, name: &str) -> f64 {
     let value = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| match name {
         "readable" => !im.read.ended && !im.read.destroyed,
         "readableEnded" => im.read.ended,
+        "readableDidRead" => im.read.did_read,
+        "readableAborted" | "aborted" => im.read.destroyed && !im.read.ended,
         "closed" => im.read.closed,
         _ => im.read.destroyed,
     })

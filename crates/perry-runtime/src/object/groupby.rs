@@ -267,8 +267,9 @@ unsafe fn group_by_collect<'scope>(
         msg.extend_from_slice(b" called on null or undefined");
         throw_group_by_type_error(&msg);
     }
-    if !group_by_value_is_callable(callback) {
-        throw_group_by_type_error(b"callback is not a function");
+    if !crate::proxy_hooks::proxy_wraps_callable(callback) {
+        let shown = crate::array::render_callback_plain(callback);
+        throw_group_by_type_error(format!("{shown} is not a function").as_bytes());
     }
 
     let callback_handle = scope.root_nanbox_f64(callback);
@@ -303,13 +304,10 @@ unsafe fn group_by_collect<'scope>(
         // are pushed only after a successful call.
         items.push(item);
         let key = steps::call_capturing_throw(|| {
-            let callback = crate::value::js_nanbox_get_pointer(callback_handle.get_nanbox_f64())
-                as *const crate::closure::ClosureHeader;
-            crate::closure::js_closure_call2(
-                callback,
+            crate::closure::call_value(
+                callback_handle.get_nanbox_f64(),
                 crate::closure::plain_call_receiver(),
-                items.get(index),
-                index as f64,
+                &[items.get(index), index as f64],
             )
         });
         match key {
@@ -346,12 +344,4 @@ unsafe fn group_by_make_array(
 fn throw_group_by_type_error(message: &[u8]) -> ! {
     let msg = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     crate::exception::throw_core(crate::error::CoreError::type_error(msg));
-}
-
-/// Returns true if `value` is a callable closure.
-unsafe fn group_by_value_is_callable(value: f64) -> bool {
-    let raw = crate::value::js_nanbox_get_pointer(value);
-    raw >= 0x10000
-        && !crate::closure::get_valid_func_ptr(raw as *const crate::closure::ClosureHeader)
-            .is_null()
 }

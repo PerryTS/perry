@@ -22,13 +22,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/stream/push/typed-array": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-12-23",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/stream/readable/read-larger-than-buffered": {
       "status": "parity_fail",
       "issue": null,
