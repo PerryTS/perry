@@ -1363,6 +1363,27 @@ pub const BUFFER_NUMERIC_SIGNED: i32 = 1 << 5;
 pub const BUFFER_NUMERIC_FLOAT: i32 = 1 << 6;
 pub const BUFFER_NUMERIC_WRITE: i32 = 1 << 7;
 
+/// Operations of `js_array_record_stack_dispatch`: one step of the captured
+/// `next`.
+pub const RECORD_OP_STEP: u32 = 1;
+/// Close after a normal completion, or `break` or `return`.
+pub const RECORD_OP_FINISH: u32 = 2;
+/// Close and throw the pending error of the loop.
+pub const RECORD_OP_ABRUPT: u32 = 3;
+/// Close after a throw, whose error the caller throws again.
+pub const RECORD_OP_FINISH_THROW: u32 = 4;
+/// Read the element at the index.
+pub const RECORD_OP_READ: u32 = 5;
+/// The next value of an array, a collection or an iterator.
+pub const RECORD_OP_NEXT: u32 = 6;
+/// The same for a loop whose head takes a pair apart: the entry of a `Map`
+/// stays a key and a value in the record.
+pub const RECORD_OP_NEXT_UNPAIRED: u32 = 7;
+/// Make the pair of the entry that the last step left in the record.
+pub const RECORD_OP_PAIR: u32 = 8;
+/// [`RECORD_OP_NEXT`] of a loop that steps an array by index in protocol mode.
+pub const RECORD_OP_NEXT_VIEWED: u32 = 9;
+
 /// Whether `new TA(len)` of a byte-cell type gets a native block
 /// ([`BYTES_OUT_OF_LINE`]). Compiled code relies on it (codegen
 /// `expr::fixed_owner`), so the allocator may not decide otherwise; a small

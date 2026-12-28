@@ -1,0 +1,1 @@
+- Faster builds of programs with large export barrels: an export is searched once per name.

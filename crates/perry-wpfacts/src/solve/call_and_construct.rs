@@ -1094,6 +1094,7 @@ impl Model {
             ctor_fn: None,
             key_value: None,
             in_loop: None,
+            run_own: RunOwn::No,
             define_attrs: None,
             proto_named: false,
             assign: false,
@@ -1447,6 +1448,44 @@ impl Model {
                 });
             }
             _ => {}
+        }
+    }
+
+    /// `Cons::NewViewSpecies`: `subarray` of the view `view` constructs `t`
+    /// (ECMA-262 23.2.3.30 step 19). An intrinsic typed-array constructor
+    /// runs no program code on its arguments: `call` constructs it. Every
+    /// other value receives the view's [[ViewedArrayBuffer]] first, as a
+    /// `.buffer` read hands it out (B1), and is constructed by a call of its
+    /// own with the clause's list.
+    pub(crate) fn view_species(&mut self, call: CallId, view: Tok, t: Tok) {
+        if self.view_species_sabotage
+            || matches!(
+                self.toks[t as usize],
+                TokKind::Builtin(BuiltinNs::TypedArrayKind(_))
+            )
+        {
+            self.construct(call, t);
+            return;
+        }
+        let r = self.reason("B1 viewed buffer handed to a species constructor");
+        self.mark_hard(view, crate::model::Hard::B1Exposed, r);
+        let c = self.calls[call as usize].clone();
+        let mut args = c.args.clone();
+        args[0] = crate::builtins::viewed_buffer(self, view);
+        let target = self.node_l("view-species");
+        self.add_tok(target, t);
+        let made = self.solver_call_keyed(
+            call,
+            (crate::summary::MK_VIEW_SPECIES, view, 0),
+            Some(target),
+            CallSite {
+                args,
+                region: self.calls[call as usize].region,
+                ..c
+            },
+        );
+        if let Some(made) = made {
+            self.cons(target, Cons::New { call: made });
         }
     }
 

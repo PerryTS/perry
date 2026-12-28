@@ -209,6 +209,15 @@ impl Model {
         let va = self.atom("value");
         self.tok_load(d, Key::Named(va));
         self.define_accessors(d, o, key);
+        // The literal's own `get`, or none (`accessor_desc`: exact keys).
+        let ga = self.atom("get");
+        let born = matches!(self.toks[d as usize], TokKind::Obj(tm, _)
+            if self.tmpls[tm as usize].birth_keys.contains(&ga));
+        let get = match born {
+            true => self.field_r(d, ga),
+            false => self.prim_src(prim::UNDEF, "undef"),
+        };
+        self.cons(o, Cons::NoGetter { key, get });
     }
 
     /// Define `key` of `o` by descriptor `d` as data: its value stored under
@@ -654,6 +663,9 @@ impl Model {
                         en: d.en,
                     },
                 );
+                if d.accessor {
+                    self.cons(h, Cons::NoGetter { key: a, get: d.get });
+                }
                 for (src, setter) in [(d.get, false), (d.set, true)] {
                     self.cons(
                         src,

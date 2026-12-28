@@ -145,6 +145,12 @@ pub(crate) fn operand(ctx: &FnCtx<'_>, e: &Expr) -> Option<Operand> {
     if super::number_shadow::is_shadowed(ctx, e) {
         return Some(Operand::Shadow);
     }
+    // In a guarded loop copy the entry guard proved the element a Number, and a
+    // hole leaves the copy before the read has a value. The facts alone also
+    // admit `undefined`, whose conversion would test every sum of the loop.
+    if crate::stmt::stable_packed_loop::has_numeric_index_fact(ctx, e) {
+        return Some(Operand::Number);
+    }
     if let Some(k) = element_operand(ctx, e) {
         return Some(k);
     }
@@ -463,13 +469,26 @@ fn lower_nan_tree_root(
     let (lv, ln) = lower_nan_tree(ctx, left)?;
     let (rv, rn) = lower_nan_tree(ctx, right)?;
     crate::verify_facts::zero_sign::absorb_ops(ctx, left, right, &lv, &rv);
-    let v = ieee(ctx, op, &lv, &rv);
-    if !(ln || rn) {
-        return Ok(v);
+    // One operand may be `undefined`: test that one, not the result. As many
+    // tests, but in `s += a[i]` the test of the result would stand between one
+    // addition and the next.
+    if ln != rn {
+        let (l, r) = if ln {
+            (nan_word_to_number(ctx, &lv), rv)
+        } else {
+            (lv, nan_word_to_number(ctx, &rv))
+        };
+        return Ok(ieee(ctx, op, &l, &r));
     }
-    let is_num = crate::stmt::emit_js_value_is_number(ctx, &v);
+    let v = ieee(ctx, op, &lv, &rv);
+    Ok(if ln { nan_word_to_number(ctx, &v) } else { v })
+}
+
+/// The Number `v`, or the canonical NaN for a NaN word in the tag band.
+fn nan_word_to_number(ctx: &mut FnCtx<'_>, v: &str) -> String {
+    let is_num = crate::stmt::emit_js_value_is_number(ctx, v);
     let nan = crate::nanbox::double_literal(f64::from_bits(0x7FF8_0000_0000_0000));
-    Ok(number_or_nan(ctx, &is_num, &v, &nan))
+    number_or_nan(ctx, &is_num, v, &nan)
 }
 
 /// `ToNumber` of the operand `e` classified `k` (`operand`), whose lowered

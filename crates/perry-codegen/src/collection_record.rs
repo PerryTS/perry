@@ -61,7 +61,7 @@ pub(crate) struct Slots {
     view: Option<View>,
     /// The local that the array pattern at the head of the loop destructures,
     /// when a step may leave it the entry's key and value instead of the pair.
-    pub(crate) head: Option<u32>,
+    head: Option<u32>,
     /// The source is declared as a `Map`. Only a hint, for where the pair of an
     /// entry is made.
     pub(crate) declared_map: bool,
@@ -102,6 +102,12 @@ impl Slots {
             head,
             declared_map: false,
         })
+    }
+
+    /// Whether the head of the loop takes entries apart, so that the record's
+    /// words keep the last key and value until the loop releases its source.
+    pub(crate) fn holds_entry(&self) -> bool {
+        self.head.is_some()
     }
 
     pub(crate) fn walks_an_iterator(&self, ctx: &mut FnCtx<'_>) -> String {
@@ -453,7 +459,7 @@ pub(crate) fn pair_entry(ctx: &mut FnCtx<'_>, source: u32) -> Result<()> {
     ctx.block()
         .cond_br(&entry.is_pair, &pair_label, &paired_label);
     ctx.current_block = pair_idx;
-    let pair = crate::array_record_stack::dispatch(ctx, &entry.record, "8");
+    let pair = crate::array_record_stack::dispatch(ctx, &entry.record, perry_abi::RECORD_OP_PAIR);
     crate::expr::invalidate_local_write_facts(ctx, source);
     crate::expr::bind_lowered_value_to_local(ctx, source, &pair, &Expr::LocalGet(source))?;
     ctx.block().br(&paired_label);
@@ -657,7 +663,11 @@ pub(crate) fn lower_step(
     let epoch_f64 = blk.uitofp(I32, &epoch, DOUBLE);
     blk.store_volatile(DOUBLE, index, &r.fields[1]);
     blk.store_volatile(DOUBLE, &epoch_f64, &r.fields[3]);
-    let op = if of_map.is_some() { "7" } else { "6" };
+    let op = if of_map.is_some() {
+        perry_abi::RECORD_OP_NEXT_UNPAIRED
+    } else {
+        perry_abi::RECORD_OP_NEXT
+    };
     let done = crate::array_record_stack::dispatch(ctx, r, op);
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(&done);
@@ -731,7 +741,7 @@ fn array_step(
 
     ctx.current_block = slow_idx;
     ctx.block().store_volatile(DOUBLE, index, &r.fields[2]);
-    let done = crate::array_record_stack::dispatch(ctx, r, "9");
+    let done = crate::array_record_stack::dispatch(ctx, r, perry_abi::RECORD_OP_NEXT_VIEWED);
     let blk = ctx.block();
     let bits = blk.bitcast_double_to_i64(&done);
     let ready = blk.icmp_eq(I64, &bits, TAG_FALSE_I64);

@@ -25,14 +25,15 @@ pub(super) fn start_order(estimates: &[u64]) -> Vec<usize> {
 
 /// Run `job(i)` for every module on `threads` workers of `pool`, starting
 /// modules in `order`, each holding a grant of `estimates[i]` from `budget`
-/// while it runs. Returns the results indexed by module.
+/// while it runs, whose charge `job` is given. Returns the results indexed
+/// by module.
 pub(super) fn run_module_jobs<T: Send>(
     pool: &rayon::ThreadPool,
     threads: usize,
     budget: &CodegenBudget,
     order: &[usize],
     estimates: &[u64],
-    job: impl Fn(usize) -> T + Sync,
+    job: impl Fn(usize, u64) -> T + Sync,
 ) -> Vec<T> {
     let slots: Vec<Mutex<Option<T>>> = (0..estimates.len()).map(|_| Mutex::new(None)).collect();
     let next = AtomicUsize::new(0);
@@ -43,8 +44,8 @@ pub(super) fn run_module_jobs<T: Send>(
                     let Some(&module) = order.get(next.fetch_add(1, Ordering::Relaxed)) else {
                         break;
                     };
-                    let _grant = budget.acquire(estimates[module]);
-                    let result = job(module);
+                    let grant = budget.acquire(estimates[module]);
+                    let result = job(module, grant.memory());
                     *slots[module].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
                 }
             });
@@ -84,7 +85,7 @@ mod tests {
         let estimates: Vec<u64> = (0..64).map(|i| (i * 7919) % 101).collect();
         let order = start_order(&estimates);
         let budget = CodegenBudget::new(8, 1_000);
-        let results = run_module_jobs(&pool(8), 8, &budget, &order, &estimates, |i| {
+        let results = run_module_jobs(&pool(8), 8, &budget, &order, &estimates, |i, _| {
             std::thread::sleep(Duration::from_micros(((i * 31) % 7) as u64 * 100));
             i * 10
         });
@@ -100,7 +101,7 @@ mod tests {
         let peak = AtomicU64::new(0);
         let running = AtomicUsize::new(0);
         let peak_running = AtomicUsize::new(0);
-        run_module_jobs(&pool(16), 16, &budget, &order, &estimates, |i| {
+        run_module_jobs(&pool(16), 16, &budget, &order, &estimates, |i, _| {
             let now = in_flight.fetch_add(estimates[i], Ordering::SeqCst) + estimates[i];
             peak.fetch_max(now, Ordering::SeqCst);
             let jobs = running.fetch_add(1, Ordering::SeqCst) + 1;
@@ -124,7 +125,7 @@ mod tests {
         let budget = CodegenBudget::new(4, 100);
         let running = AtomicUsize::new(0);
         let overlap_with_big = AtomicUsize::new(0);
-        let results = run_module_jobs(&pool(4), 4, &budget, &order, &estimates, |i| {
+        let results = run_module_jobs(&pool(4), 4, &budget, &order, &estimates, |i, _| {
             let others = running.fetch_add(1, Ordering::SeqCst);
             if i == 0 && others != 0 {
                 overlap_with_big.fetch_add(1, Ordering::SeqCst);

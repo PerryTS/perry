@@ -171,6 +171,10 @@ impl<'a> Gen<'a> {
         if key.is_some() {
             self.m.add_accessor_atom(ka);
         }
+        if accessor && key.is_some() {
+            let get = own[0].unwrap_or(dget);
+            self.m.cons(o, Cons::NoGetter { key: ka, get });
+        }
         for ((read, setter), own) in [(dget, false), (dset, true)].into_iter().zip(own) {
             // A literal descriptor's own get/set (`accessor_literal`).
             let f = own.unwrap_or(read);

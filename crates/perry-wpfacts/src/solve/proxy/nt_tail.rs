@@ -59,6 +59,7 @@ impl Model {
             pr,
             Cons::TypeIs {
                 mask: prim::ALL,
+                unknown: true,
                 dst: prim_pr,
             },
         );
@@ -336,6 +337,11 @@ impl Model {
                         },
                     );
                 }
+            }
+            // Rule PXDEFP: the missing getter of the definition, the target's.
+            Cons::NoGetter { key, get } => {
+                let t = self.proxy_forward(p, "defineProperty", None);
+                self.cons(t, Cons::NoGetter { key, get });
             }
             // Rule PXDEFP: an accessor the definition installs.
             Cons::AccessorInstall {
@@ -625,6 +631,7 @@ impl Model {
             Cons::Call { .. }
             | Cons::CallThis { .. }
             | Cons::New { .. }
+            | Cons::NewViewSpecies { .. }
             | Cons::NewProgram { .. }
             | Cons::ReflectNew { .. }
             | Cons::ReflectNewTarget { .. }

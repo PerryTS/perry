@@ -3603,6 +3603,8 @@ mod await_site;
 pub(crate) mod booleans;
 #[cfg(test)]
 mod const_read_binding_tests;
+#[cfg(test)]
+mod packed_loop_sum_tests;
 pub(crate) mod exact_local;
 pub(crate) mod fixed_owner;
 pub(crate) mod heal_holder;

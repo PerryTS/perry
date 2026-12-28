@@ -34,8 +34,7 @@ fn with_cache(body: &str) -> ProgramFacts {
     ))
 }
 
-/// The cache object is stable (`order.rs` `cjs_cache_stable`): its layout
-/// neither HARD nor escaped.
+/// The cache object is stable: its layout is neither HARD nor escaped.
 fn cache_stable(pf: &ProgramFacts) -> bool {
     pf.templates
         .iter()

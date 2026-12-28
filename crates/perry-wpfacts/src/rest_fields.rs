@@ -119,6 +119,7 @@ fn use_of(m: &Model, c: &Cons, reads: &FxHashSet<NodeId>) -> Option<String> {
         | Cons::Call { .. }
         | Cons::CallThis { .. }
         | Cons::New { .. }
+        | Cons::NewViewSpecies { .. }
         | Cons::NewNamed { .. }
         | Cons::ThisFrom { .. }
         | Cons::ThisTo { .. }

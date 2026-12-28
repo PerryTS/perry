@@ -41,6 +41,7 @@ impl Model {
             Cons::Call { call } => format!("call {n} {call}"),
             Cons::CallThis { call, this } => format!("callthis {n} {call} {this}"),
             Cons::New { call } => format!("new {n} {call}"),
+            Cons::NewViewSpecies { call, view } => format!("newviewspecies {n} {call} {view}"),
             Cons::NewProgram { call } => format!("newprogram {n} {call}"),
             Cons::FromArrayLike { dst } => format!("fromarraylike {n} {dst}"),
             Cons::ReflectNew { call, new_target } => format!("reflectnew {n} {call} {new_target}"),
@@ -108,7 +109,10 @@ impl Model {
                 d,
                 ..
             } => format!("restspread {n} src={src} joined={joined} foreign={foreign} d={d}"),
-            Cons::TypeIs { mask, dst } => format!("typeis {n} {mask:#x} {dst}"),
+            Cons::TypeIs { mask, unknown, dst } => {
+                let known = if *unknown { "" } else { " known" };
+                format!("typeis {n} {mask:#x} {dst}{known}")
+            }
             Cons::NotBuffer { shared, dst } => format!("notbuffer {n} {dst} shared={shared}"),
             Cons::NotRegExp { dst } => format!("notregexp {n} {dst}"),
             Cons::CallableValues { dst } => format!("callablevalues {n} {dst}"),
@@ -144,6 +148,9 @@ impl Model {
                 )
             }
             Cons::AddsKeys => format!("addskeys {n}"),
+            Cons::NoGetter { key, get } => {
+                format!("nogetter {n} {} {get}", self.key_name(Key::Named(*key)))
+            }
             Cons::DefineKey {
                 key,
                 data,

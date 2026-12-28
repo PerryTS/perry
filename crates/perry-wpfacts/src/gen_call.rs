@@ -1317,6 +1317,9 @@ impl<'a> Gen<'a> {
                 if self.sitew_sabotage && birth_tm.is_some() {
                     return self.prim_node(prim::UNDEF);
                 }
+                if let (true, Some(get)) = (k.is_some(), arg(2)) {
+                    self.m.cons(o, Cons::NoGetter { key: a, get });
+                }
                 for (i, which) in [(2usize, 0u8), (3, 1)] {
                     if let Some(f) = arg(i) {
                         self.m.cons(

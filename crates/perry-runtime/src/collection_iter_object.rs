@@ -322,7 +322,7 @@ pub(crate) unsafe fn dispatch_set_iterator_method_emit(
 }
 
 unsafe fn dispatch_collection_iterator_method_emit(
-    iter: *mut ObjectHeader,
+    mut iter: *mut ObjectHeader,
     method_name: &str,
     target: crate::iter_result::IterResultTarget,
     honor_override: bool,
@@ -337,14 +337,7 @@ unsafe fn dispatch_collection_iterator_method_emit(
                 {
                     return result;
                 }
-                let iter = js_nanbox_get_pointer(iter_h.get_nanbox_f64()) as *mut ObjectHeader;
-                let value = advance_collection_iterator(iter);
-                return crate::iter_result::emit_iter_result(
-                    target,
-                    crate::iter_result::IterResultOrder::ValueDone,
-                    value.unwrap_or(JSValue::undefined()),
-                    value.is_none(),
-                );
+                iter = js_nanbox_get_pointer(iter_h.get_nanbox_f64()) as *mut ObjectHeader;
             }
             let value = advance_collection_iterator(iter);
             crate::iter_result::emit_iter_result(

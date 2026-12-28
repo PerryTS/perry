@@ -1,18 +1,81 @@
 //! Dynamic-import plumbing: namespace targets and entries, per-module
 //! `import()` targets, and the program's worker entries.
 
+use std::sync::Arc;
+
 use super::*;
 
-/// The per-module tables the parallel codegen workers read.
+use super::super::pass_results::FactsOf;
+use namespaces::{ModuleView, Namespaces, Program, Shape};
+
+mod namespaces;
+#[cfg(test)]
+mod namespaces_tests;
+
+pub(crate) use namespaces::KeptNamespaces;
+
+/// The tables the parallel codegen workers read.
 pub(super) struct DynamicImportTables {
-    pub(super) dyn_target_paths: HashSet<PathBuf>,
-    pub(super) namespace_reexport_targets: HashMap<String, BTreeMap<String, PathBuf>>,
-    pub(super) deferred_namespace_export_targets: HashMap<(String, String), PathBuf>,
-    pub(super) per_module_namespace_entries: HashMap<PathBuf, Vec<perry_codegen::NamespaceEntry>>,
-    pub(super) cjs_namespace_paths: HashSet<PathBuf>,
+    pub(super) namespaces: Arc<Namespaces>,
     pub(super) per_module_dyn_import_targets: HashMap<PathBuf, HashMap<String, String>>,
     /// See [`may_register_loader_hooks`].
     pub(super) program_may_register_loader_hooks: bool,
+}
+
+/// What a session keeps of the pass.
+#[derive(Default)]
+pub(crate) struct KeptDynamicImports {
+    /// What the namespaces read of each module, and the `paths` of its
+    /// `new Worker` sites.
+    shapes: FactsOf<Arc<(Shape, BTreeSet<String>)>>,
+    /// The `import()` sites of each module.
+    sites: FactsOf<Arc<Vec<ImportSite>>>,
+    namespaces: KeptNamespaces,
+}
+
+/// An `import()` site: `Some(specifier)` where it names one module by a
+/// string literal and has no attributes, `None` where it keeps its run-time
+/// fallback whatever the program holds.
+type ImportSite = Option<String>;
+
+fn import_sites(module: &perry_hir::Module) -> Vec<ImportSite> {
+    let mut sites = Vec::new();
+    perry_hir::for_each_dynamic_import(module, &mut |expr| {
+        if let perry_hir::Expr::DynamicImport {
+            arg,
+            options,
+            deferred_error,
+            paths,
+            ..
+        } = expr
+        {
+            let literal = match arg.as_ref() {
+                perry_hir::Expr::String(spec)
+                    if deferred_error.is_none()
+                        && matches!(
+                            options.as_deref(),
+                            None | Some(perry_hir::Expr::Undefined)
+                        )
+                        && matches!(paths.as_slice(), [only] if only == spec) =>
+                {
+                    Some(spec.clone())
+                }
+                _ => None,
+            };
+            sites.push(literal);
+        }
+    });
+    sites
+}
+
+fn worker_paths(module: &perry_hir::Module) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    perry_hir::for_each_worker_new(module, &mut |expr| {
+        if let perry_hir::Expr::WorkerNew { paths, .. } = expr {
+            found.extend(paths.iter().cloned());
+        }
+    });
+    found
 }
 
 /// Whether the program may register module loader hooks
@@ -30,38 +93,31 @@ pub(super) struct DynamicImportTables {
 fn may_register_loader_hooks(
     ctx: &CompilationContext,
     per_module_dyn_import_targets: &HashMap<PathBuf, HashMap<String, String>>,
-) -> bool {
+) -> Result<bool> {
     if ctx.native_module_imports.contains("module")
         || crate::commands::compile::optimized_libs::resolves_builtins_at_run_time(ctx)
         || ctx.reaches_node_module_by_value
         || ctx.native_addons_reach(perry_runtime_manifest::NodeApiReach::World)
     {
-        return true;
+        return Ok(true);
     }
-    ctx.native_modules.iter().any(|(path, hir_module)| {
+    let kept = ctx.pass_results.as_deref();
+    let kept = kept.map(|kept| &kept.dynamic_imports.sites);
+    for (path, module) in &ctx.native_modules {
+        let sites = FactsOf::of(kept, path, ctx.final_identities.get(path), || {
+            Arc::new(import_sites(module))
+        })?;
         let targets = per_module_dyn_import_targets.get(path);
-        let mut open = false;
-        perry_hir::for_each_dynamic_import(hir_module, &mut |expr| {
-            if let perry_hir::Expr::DynamicImport {
-                arg,
-                options,
-                deferred_error,
-                paths,
-                ..
-            } = expr
-            {
-                let closed = deferred_error.is_none()
-                    && matches!(options.as_deref(), None | Some(perry_hir::Expr::Undefined))
-                    && matches!(arg.as_ref(), perry_hir::Expr::String(spec)
-                        if matches!(paths.as_slice(), [only] if only == spec)
-                            && targets
-                                .and_then(|targets| targets.get(spec))
-                                .is_some_and(|prefix| prefix != "__native_mod__module"));
-                open |= !closed;
-            }
-        });
-        open
-    })
+        let closed = |site: &ImportSite| {
+            site.as_ref()
+                .and_then(|spec| targets?.get(spec))
+                .is_some_and(|prefix| prefix != "__native_mod__module")
+        };
+        if !sites.iter().all(closed) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn build(
@@ -70,7 +126,7 @@ pub(super) fn build(
     entry_path: &PathBuf,
     all_module_exports: &BTreeMap<String, BTreeMap<String, String>>,
     program_has_worker: bool,
-) -> DynamicImportTables {
+) -> Result<DynamicImportTables> {
     // Issue #100: precompute the dynamic-import plumbing so the rayon
     // per-module compile worker has everything it needs.
     //
@@ -93,63 +149,20 @@ pub(super) fn build(
     //     reads `@__perry_ns_<target_prefix>`.
     let sanitize_module_name = perry_codegen::symbol_names::module_prefix;
     let mut path_to_module_name: HashMap<PathBuf, String> = HashMap::new();
-    let mut module_name_to_path: HashMap<String, PathBuf> = HashMap::new();
     for (path, hir_module) in &ctx.native_modules {
         path_to_module_name.insert(path.clone(), hir_module.name.clone());
-        module_name_to_path.insert(hir_module.name.clone(), path.clone());
     }
-    // Build normalized export views for `flatten_exports`. Each
-    // module's `Export::ReExport::source`, `Export::ExportAll::source`,
-    // and `Export::NamespaceReExport::source` strings hold the raw
-    // specifier as written in source (`"./inner.ts"`); flatten_exports
-    // keys its lookup on `Module::name`. Rewrite the source field of
-    // every export to the target module's `Module::name` (via
-    // `resolve_import` → `path_to_module_name`) so the cross-module
-    // lookup resolves the right HIR. Borrow declarations instead of cloning
-    // every module's function bodies and retained source text.
-    let mut module_name_to_module: HashMap<
-        String,
-        super::super::export_analysis::ExportAnalysis<'_>,
-    > = HashMap::new();
-    for (path, hir_module) in &ctx.native_modules {
-        let mut rewritten = super::super::export_analysis::ExportAnalysis::new(hir_module);
-        for export in rewritten.exports.iter_mut() {
-            match export {
-                perry_hir::Export::ReExport { source, .. }
-                | perry_hir::Export::ExportAll { source }
-                | perry_hir::Export::NamespaceReExport { source, .. } => {
-                    if let Some((resolved_path, _)) =
-                        resolve_import_with_context(source, path, &ctx)
-                    {
-                        if let Some(name) = path_to_module_name.get(&resolved_path) {
-                            *source = name.clone();
-                        }
-                    }
-                }
-                perry_hir::Export::Named { .. } => {}
-            }
-        }
-        // #6304: `flatten_exports` also has to resolve `export { run }` where
-        // `run` is an IMPORT binding (`import { run } from "./chunk.js"` — the
-        // shape esbuild/bun emit for a shared chunk under `--splitting`). That
-        // walk reads `Import::source`, which likewise holds the raw specifier,
-        // so normalize it to `Module::name` on the same terms as the export
-        // sources above. Unresolvable / native sources are left verbatim; the
-        // resolver's `lookup` then misses and it falls back to the local
-        // behaviour instead of naming a module that has no HIR.
-        for import in rewritten.imports.iter_mut() {
-            if import.is_native {
-                continue;
-            }
-            if let Some((resolved_path, _)) =
-                resolve_import_with_context(&import.source, path, &ctx)
-            {
-                if let Some(name) = path_to_module_name.get(&resolved_path) {
-                    import.source = name.clone();
-                }
-            }
-        }
-        module_name_to_module.insert(hir_module.name.clone(), rewritten);
+    let kept = ctx.pass_results.as_deref();
+    let kept = kept.map(|kept| &kept.dynamic_imports);
+    let mut found = Vec::with_capacity(ctx.native_modules.len());
+    for (path, module) in &ctx.native_modules {
+        let kept = kept.map(|kept| &kept.shapes);
+        found.push(FactsOf::of(
+            kept,
+            path,
+            ctx.final_identities.get(path),
+            || Arc::new((Shape::of(module), worker_paths(module))),
+        )?);
     }
     // Set of native-module paths that are dynamic-import targets. We
     // also build a parallel set keyed by Module::name for flatten_exports.
@@ -208,283 +221,21 @@ pub(super) fn build(
             dyn_target_paths.insert(path.clone());
         }
     }
-    // #7189: `export * as ns from "./m.ts"` names a member whose VALUE is
-    // another module's namespace object. That object is exactly what
-    // `@__perry_ns_<prefix>` already holds for dynamic-import targets, and
-    // `emit_namespace_populator` already builds it correctly — including nested
-    // namespaces of its own, recursively. So rather than invent a second way to
-    // materialize one, mark every namespace-re-export TARGET as needing that
-    // global, and point the member at it.
-    //
-    // Keyed by re-exporting module path → exported alias → target module path.
-    let mut namespace_reexport_targets: HashMap<String, BTreeMap<String, PathBuf>> = HashMap::new();
-    let lookup = |name: &str| module_name_to_module.get(name);
-    let mut deferred_namespace_export_targets = std::collections::HashMap::new();
-    for (path, hir_module) in &ctx.native_modules {
-        // Do not stop at declarations written directly in this module. A
-        // namespace value retains its identity through ordinary named and
-        // export-all barrels too:
-        //
-        //   export * as util from "./util.js";  // core/index
-        //   export { util } from "./core/index.js"; // external
-        //   export * from "./external.js";      // public entry
-        //
-        // `flatten_exports` already follows those chains (and imported local
-        // aliases) cycle-safely. Reusing its `nested_namespace_of` provenance
-        // keeps the member pointed at the defining module's namespace instead
-        // of inventing a callable/getter symbol in whichever barrel happened
-        // to expose it last.
-        for flat in perry_hir::flatten_exports(&hir_module.name, &lookup) {
-            let Some(nested_name) = flat.nested_namespace_of else {
-                continue;
-            };
-            let Some(target_path) = module_name_to_path.get(&nested_name).cloned() else {
-                // Native namespaces (`node:path`, etc.) are classified by the
-                // namespace-populator path and do not have a native-module
-                // object/global to register here.
-                continue;
-            };
-            if flat.nested_namespace_deferred {
-                deferred_namespace_export_targets.insert(
-                    (path.to_string_lossy().to_string(), flat.name.clone()),
-                    target_path.clone(),
-                );
-            }
-            namespace_reexport_targets
-                .entry(path.to_string_lossy().to_string())
-                .or_default()
-                .insert(flat.name, target_path.clone());
-            // The target needs its own `@__perry_ns_` global emitted and
-            // populated, which is what being in this set means.
-            dyn_target_paths.insert(target_path);
-        }
-    }
-
-    // Per-module precomputed namespace_entries (keyed by path).
-    let mut per_module_namespace_entries: HashMap<PathBuf, Vec<perry_codegen::NamespaceEntry>> =
-        HashMap::new();
-    // CommonJS (and JSON) namespaces that also take the evaluated
-    // `module.exports` keys at run time: Bun's interop exposes them all, and
-    // the static lexer only sees the literal shapes.
-    let mut cjs_namespace_paths: HashSet<PathBuf> = HashSet::new();
-    for target_path in &dyn_target_paths {
-        let target_hir = match ctx.native_modules.get(target_path) {
-            Some(m) => m,
-            None => continue, // native/JS module — handled elsewhere
-        };
-        let target_name = target_hir.name.clone();
-        let lookup = |s: &str| module_name_to_module.get(s);
-        let flat = perry_hir::flatten_exports(&target_name, &lookup);
-        let mut entries: Vec<perry_codegen::NamespaceEntry> = Vec::new();
-        for fe in flat {
-            // A class dead-zone marker is exported only for importers in the
-            // class's import cycle to read; it is no namespace member (#15750).
-            if fe
-                .name
-                .starts_with(perry_hir::lower::class_tdz::CLASS_BINDING_PREFIX)
-            {
-                continue;
-            }
-            // Locate source module's HIR (where the binding lives).
-            let source_mod = module_name_to_module
-                .get(&fe.source_module)
-                .map(|view| view.module);
-            // `flatten_exports` intentionally retains interfaces and aliases
-            // so the type resolver can follow their barrel chains. A dynamic
-            // import or nested namespace re-export is a JavaScript object,
-            // though, and must not expose those erased declarations as own
-            // enumerable properties with `undefined` values (#8904).
-            if fe.nested_namespace_of.is_none()
-                && source_mod
-                    .map(|module| module.is_type_only_export_binding(&fe.source_local))
-                    .unwrap_or(false)
-            {
-                continue;
-            }
-            let source_prefix = source_mod
-                .map(|m| sanitize_module_name(&m.name))
-                .unwrap_or_else(|| sanitize_module_name(&fe.source_module));
-            let kind = if let Some(nested) = &fe.nested_namespace_of {
-                if !module_name_to_module.contains_key(nested)
-                    && perry_hir::is_native_module_specifier(nested)
-                {
-                    perry_codegen::NamespaceEntryKind::NativeNamespace {
-                        specifier: nested.clone(),
-                    }
-                } else {
-                    let nested_prefix = module_name_to_module
-                        .get(nested)
-                        .map(|view| sanitize_module_name(&view.module.name))
-                        .unwrap_or_else(|| sanitize_module_name(nested));
-                    if fe.nested_namespace_deferred {
-                        perry_codegen::NamespaceEntryKind::DeferredNamespace {
-                            source_prefix: nested_prefix,
-                        }
-                    } else {
-                        perry_codegen::NamespaceEntryKind::NestedNamespace {
-                            source_prefix: nested_prefix,
-                        }
-                    }
-                }
-            } else if fe.source_module == target_name {
-                // Local binding — find what kind it is in target_hir. A
-                // declaration is the export only while it `is_exported`: a
-                // written one is exported as its mutable local (a getter).
-                if let Some(func) = target_hir
-                    .functions
-                    .iter()
-                    .find(|f| f.name == fe.source_local && f.is_exported)
-                {
-                    perry_codegen::NamespaceEntryKind::LocalFunction {
-                        wrap_symbol: namespace_local_function_wrapper_symbol(
-                            &target_hir.name,
-                            &func.name,
-                        ),
-                    }
-                } else if let Some(class) = target_hir
-                    .classes
-                    .iter()
-                    .find(|c| c.name == fe.source_local && c.is_exported)
-                {
-                    perry_codegen::NamespaceEntryKind::LocalClass { class_id: class.id }
-                } else if let Some(global) = target_hir
-                    .globals
-                    .iter()
-                    .find(|g| g.name == fe.source_local)
-                {
-                    let gname = format!(
-                        "perry_global_{}__{}",
-                        sanitize_module_name(&target_hir.name),
-                        global.id
-                    );
-                    perry_codegen::NamespaceEntryKind::LocalVar { global_name: gname }
-                } else if let Some(func) = target_hir
-                    .exported_functions
-                    .iter()
-                    .find(|(n, _)| n == &fe.source_local || n == &fe.name)
-                    .and_then(|(_, fid)| target_hir.functions.iter().find(|f| f.id == *fid))
-                {
-                    // Alias export bound to a declared function
-                    // (`export const decodeEffect = decodeUnknownEffect`).
-                    // The ForeignVar fallback below getter-CALLS
-                    // `perry_fn_<mod>__<alias>` — but for aliases that symbol
-                    // is the #460 forwarding wrapper (the function body), so
-                    // the populator EXECUTED the function with zeroed args at
-                    // module init (Effect SchemaParser: decodeUnknownEffect
-                    // ran during init → "Cannot read properties of undefined
-                    // (reading 'checks')"). Resolve to the ORIGIN function's
-                    // closure singleton instead, matching plain declarations.
-                    perry_codegen::NamespaceEntryKind::LocalFunction {
-                        wrap_symbol: namespace_local_function_wrapper_symbol(
-                            &target_hir.name,
-                            &func.name,
-                        ),
-                    }
-                } else {
-                    // Best-effort: treat unknown locals as Var sourced
-                    // by getter. This covers re-export shapes that the
-                    // local-detection misses; the cross-module getter
-                    // for the same module returns the value too.
-                    perry_codegen::NamespaceEntryKind::ForeignVar {
-                        source_prefix: sanitize_module_name(&target_hir.name),
-                        source_local: fe.source_local.clone(),
-                    }
-                }
-            } else {
-                // Cross-module binding. Determine if it's a function in
-                // the source module so codegen can emit the closure
-                // singleton path; otherwise treat as a foreign var
-                // (`perry_fn_<src>__<local>()` getter).
-                if let Some(src) = source_mod {
-                    if let Some(func) = src
-                        .functions
-                        .iter()
-                        .find(|f| f.name == fe.source_local && f.is_exported)
-                    {
-                        perry_codegen::NamespaceEntryKind::ForeignFunction {
-                            source_prefix: source_prefix.clone(),
-                            source_local: fe.source_local.clone(),
-                            param_count: func.params.len(),
-                        }
-                    } else if let Some(class) = src
-                        .classes
-                        .iter()
-                        .find(|c| c.name == fe.source_local && c.is_exported)
-                    {
-                        perry_codegen::NamespaceEntryKind::LocalClass { class_id: class.id }
-                    } else if let Some(func) = src
-                        .exported_functions
-                        .iter()
-                        .find(|(n, _)| n == &fe.source_local || n == &fe.name)
-                        .and_then(|(_, fid)| src.functions.iter().find(|f| f.id == *fid))
-                    {
-                        // Cross-module alias of a declared function — same
-                        // hazard as the local-binding arm above: the
-                        // ForeignVar getter-call would EXECUTE the forwarding
-                        // wrapper. Route to the origin function's closure
-                        // singleton via ForeignFunction under its ORIGIN name.
-                        perry_codegen::NamespaceEntryKind::ForeignFunction {
-                            source_prefix: source_prefix.clone(),
-                            source_local: func.name.clone(),
-                            param_count: func.params.len(),
-                        }
-                    } else {
-                        perry_codegen::NamespaceEntryKind::ForeignVar {
-                            source_prefix: source_prefix.clone(),
-                            source_local: fe.source_local.clone(),
-                        }
-                    }
-                } else {
-                    perry_codegen::NamespaceEntryKind::ForeignVar {
-                        source_prefix: source_prefix.clone(),
-                        source_local: fe.source_local.clone(),
-                    }
-                }
-            };
-            entries.push(perry_codegen::NamespaceEntry {
-                name: fe.name,
-                kind,
-            });
-        }
-        // A JSON module is `module.exports` too: `require("./x.json")` is the
-        // parsed value.
-        if is_wrapped_cjs(target_hir) || target_path.extension().is_some_and(|ext| ext == "json") {
-            if ctx.bun_platform {
-                cjs_namespace_paths.insert(target_path.clone());
-            }
-            // Node's CJS namespace has two aliases for the exact evaluated
-            // `module.exports` object. Do not clone/project it: identity with
-            // require(), the default import, and shared nested values matters.
-            let default_kind = entries
-                .iter()
-                .find(|entry| entry.name == "default")
-                .map(|entry| entry.kind.clone())
-                .unwrap_or_else(|| perry_codegen::NamespaceEntryKind::ForeignVar {
-                    source_prefix: sanitize_module_name(&target_hir.name),
-                    source_local: "default".to_string(),
-                });
-            if !entries.iter().any(|entry| entry.name == "default") {
-                entries.push(perry_codegen::NamespaceEntry {
-                    name: "default".to_string(),
-                    kind: default_kind.clone(),
-                });
-            }
-            if !entries.iter().any(|entry| entry.name == "module.exports") {
-                entries.push(perry_codegen::NamespaceEntry {
-                    name: "module.exports".to_string(),
-                    kind: default_kind,
-                });
-            }
-        }
-        // A CommonJS module's record binding is plumbing, not a member.
-        entries.retain(|entry| !perry_hir::is_cjs_record_export(&entry.name));
-        // ECMA-262 10.4.6: a namespace's string keys are its export names
-        // in code-unit order; the namespace layout is that sequence.
-        entries.sort_by(|a, b| a.name.encode_utf16().cmp(b.name.encode_utf16()));
-        per_module_namespace_entries.insert(target_path.clone(), entries);
-    }
-    // Namespace entries own their results; release the normalized edge views.
-    drop(module_name_to_module);
+    let name_of = |source: &str, path: &Path| {
+        let (target, _) = resolve_import_with_context(source, path, ctx)?;
+        path_to_module_name.get(&target).cloned()
+    };
+    let views = ctx.native_modules.iter().zip(&found);
+    let program = Program {
+        modules: views
+            .map(|((path, module), found)| {
+                ModuleView::of(path, module, found.clone(), |source| name_of(source, path))
+            })
+            .collect(),
+        requested: dyn_target_paths,
+        bun_platform: ctx.bun_platform,
+    };
+    let namespaces = program.namespaces(kept.map(|kept| &kept.namespaces))?;
     // For each consumer module, map every `Expr::DynamicImport` arg-path
     // string (as resolved in `collect_modules`) to the target's
     // sanitized prefix. Built by scanning the consumer's imports for
@@ -497,14 +248,9 @@ pub(super) fn build(
     // program used and the canonical one). The entry's `main` registers them
     // with the runtime worker entry table.
     let mut worker_entries: BTreeSet<(String, String)> = BTreeSet::new();
-    for (path, hir_module) in &ctx.native_modules {
+    for ((path, hir_module), found) in ctx.native_modules.iter().zip(&found) {
+        let worker_paths = &found.1;
         let mut local_map: HashMap<String, String> = HashMap::new();
-        let mut worker_paths = HashSet::new();
-        perry_hir::for_each_worker_new(hir_module, &mut |expr| {
-            if let perry_hir::Expr::WorkerNew { paths, .. } = expr {
-                worker_paths.extend(paths.iter().cloned());
-            }
-        });
         for import in &hir_module.imports {
             if !(import.is_dynamic || import.is_dynamic_target) {
                 continue;
@@ -604,16 +350,17 @@ pub(super) fn build(
     }
     perry_codegen::set_worker_entries(worker_entries.into_iter().collect());
     let program_may_register_loader_hooks =
-        may_register_loader_hooks(ctx, &per_module_dyn_import_targets);
-    DynamicImportTables {
-        program_may_register_loader_hooks,
-        dyn_target_paths,
-        namespace_reexport_targets,
-        deferred_namespace_export_targets,
-        per_module_namespace_entries,
-        cjs_namespace_paths,
-        per_module_dyn_import_targets,
+        may_register_loader_hooks(ctx, &per_module_dyn_import_targets)?;
+    if let Some(kept) = kept {
+        let in_program = |path: &Path| ctx.native_modules.contains_key(path);
+        kept.shapes.finish("namespace shapes", in_program);
+        kept.sites.finish("import() sites", in_program);
     }
+    Ok(DynamicImportTables {
+        namespaces,
+        per_module_dyn_import_targets,
+        program_may_register_loader_hooks,
+    })
 }
 
 #[cfg(test)]
@@ -646,7 +393,7 @@ mod loader_hook_fact_tests {
                 .map(|(s, p)| (s.to_string(), p.to_string()))
                 .collect(),
         );
-        may_register_loader_hooks(&ctx, &per_module)
+        may_register_loader_hooks(&ctx, &per_module).unwrap()
     }
 
     const UI: &[(&str, &str)] = &[("./ui.ts", "ui_ts")];
@@ -675,6 +422,45 @@ mod loader_hook_fact_tests {
             &["node:module"],
             &[("node:module", "__native_mod__module")]
         ));
+    }
+
+    /// The sites a session keeps answer for the module they were found in, and
+    /// an edit that adds an open site is read.
+    #[test]
+    fn the_fact_is_the_same_from_kept_sites() {
+        use super::super::super::pass_results::{Identities, KeptPasses};
+        let kept = Arc::new(KeptPasses::default());
+        let path = PathBuf::from("/tmp/loader-hook-fact/main.ts");
+        let targets = UI.iter().map(|(s, p)| (s.to_string(), p.to_string()));
+        let per_module = HashMap::from([(path.clone(), targets.collect())]);
+        let build = |source: &str| {
+            let ast = perry_parser::parse_typescript(source, "main.ts").expect("parses");
+            let mut module = perry_hir::lower_module(&ast, "main", "main.ts").expect("lowers");
+            perry_hir::for_each_dynamic_import_mut(&mut module, &mut |expr| {
+                if let perry_hir::Expr::DynamicImport { arg, paths, .. } = expr
+                    && let perry_hir::Expr::String(spec) = arg.as_ref()
+                {
+                    *paths = vec![spec.clone()];
+                }
+            });
+            let mut ctx = CompilationContext::new(PathBuf::from("/tmp"));
+            ctx.native_modules.insert(path.clone(), module);
+            ctx.final_identities = Identities::now(Some(&kept), &ctx.native_modules);
+            ctx.pass_results = Some(Arc::clone(&kept));
+            ctx
+        };
+        let closed = "async function f(p: any) { await import(\"./ui.ts\"); }";
+        for _ in 0..2 {
+            assert!(!may_register_loader_hooks(&build(closed), &per_module).unwrap());
+        }
+        let ctx = build(closed);
+        let sites = &kept.dynamic_imports.sites;
+        let identity = ctx.final_identities.get(&path);
+        let again = FactsOf::of(Some(sites), &path, identity, || panic!("found before"));
+        assert_eq!(*again.unwrap(), [Some("./ui.ts".to_owned())]);
+        let open = "async function f(p: any) { await import(\"./ui.ts\"); await import(p); }";
+        assert!(may_register_loader_hooks(&build(open), &per_module).unwrap());
+        assert!(!may_register_loader_hooks(&build(closed), &per_module).unwrap());
     }
 
     #[test]
@@ -721,6 +507,6 @@ mod loader_hook_fact_tests {
                 .map(|(s, p)| (s.to_string(), p.to_string()))
                 .collect::<HashMap<_, _>>(),
         );
-        assert!(may_register_loader_hooks(&ctx, &per_module));
+        assert!(may_register_loader_hooks(&ctx, &per_module).unwrap());
     }
 }

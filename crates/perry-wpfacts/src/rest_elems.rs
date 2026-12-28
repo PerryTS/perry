@@ -272,7 +272,10 @@ fn use_of(m: &Model, c: &Cons, fill_recv: bool, reads: &FxHashSet<NodeId>) -> Op
         | Cons::Brand { .. } => true,
         // A callee: calling or constructing an Array throws before any
         // element is read (the `new Array` holder holds what it births).
-        Cons::Call { .. } | Cons::New { .. } | Cons::NewNamed { .. } => true,
+        Cons::Call { .. }
+        | Cons::New { .. }
+        | Cons::NewViewSpecies { .. }
+        | Cons::NewNamed { .. } => true,
         // The prototype lookup a load, a method call or a protocol touch
         // continues on: the root on the holder is what decides (and a
         // builtin method or protocol records its use, `Model::rest_used`).

@@ -556,7 +556,7 @@ pub(super) fn run_all(
             &codegen_budget,
             &module_start_order,
             &module_memory_estimates,
-            |index| {
+            |index, charge| {
                 let path = &codegen_modules[index];
                 let (hir_module, mut opts) = module_inputs[index]
                     .lock()
@@ -576,7 +576,7 @@ pub(super) fn run_all(
                     None
                 };
                 let started = Instant::now();
-                let result = perry_codegen::workers::with_budget(&codegen_budget, || {
+                let result = perry_codegen::workers::with_budget(&codegen_budget, charge, || {
                     compile_module_job(path, hir_module, opts)
                 });
                 if std::env::var("PERRY_CODEGEN_UNIT_TIMINGS").is_ok() || memory_trace {

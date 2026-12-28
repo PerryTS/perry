@@ -51,7 +51,6 @@ mod dynamic_code;
 mod dynamic_reach;
 mod embed;
 mod env_fold;
-mod export_analysis;
 mod export_demand;
 mod facts_memory;
 mod fallback_diag;

@@ -493,7 +493,7 @@ pub(crate) struct CatchStacks {
     pub(crate) private_member_access_hints:
         RefCell<CatchStack<crate::object::field_get_set::ic_miss::PrivateMemberAccessHint>>,
     pub(crate) to_primitive: RefCell<CatchStack<()>>,
-    pub(crate) stringify: RefCell<CatchStack<usize>>,
+    pub(crate) stringify: RefCell<CatchStack<crate::json::CallerState>>,
     pub(crate) join_receivers: RefCell<CatchStack<u64>>,
 }
 

@@ -67,6 +67,7 @@ fn site(m: &mut Model) -> u32 {
         proto_checked: false,
         proto_of: None,
         in_loop: None,
+        run_own: Default::default(),
         define_attrs: None,
     });
     (m.stores.len() - 1) as u32
