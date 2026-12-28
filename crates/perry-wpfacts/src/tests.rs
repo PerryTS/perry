@@ -398,6 +398,7 @@ mod own_prop_trap;
 mod own_store_read;
 mod own_values_proto;
 mod ownabs1;
+mod owner_writes;
 mod parent_value;
 mod path_copy;
 mod pfx_head;
