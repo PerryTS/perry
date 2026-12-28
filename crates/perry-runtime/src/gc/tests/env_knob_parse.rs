@@ -258,7 +258,6 @@ fn the_live_readers_are_off_when_their_knobs_are_unset() {
         "PERRY_GC_VERIFY_MARK",
         "PERRY_GC_VERIFY_EVACUATION",
         "PERRY_GC_VERIFY_RS_NONFATAL",
-        "PERRY_GC_VERIFY_CLASSIFIER",
         "PERRY_GC_FORCE_EVACUATE",
     ] {
         if std::env::var_os(name).is_some() {
