@@ -124,6 +124,7 @@ pub(super) fn debug_hir_uses_url_engine(hir_debug: &str) -> bool {
 /// function or import of the module that binds the name is what the name
 /// means there. A type that an import or declaration of the module names,
 /// and a member `fetch` of an object of the program, are not the global either.
+/// In a module that names the global object, each can be a member of it.
 pub(super) fn names_fetch_global(
     module: &perry_hir::Module,
     hir_debug: &str,
@@ -131,6 +132,20 @@ pub(super) fn names_fetch_global(
 ) -> bool {
     let quoted = format!("\"{name}\"");
     let count = |form: String| hir_debug.matches(&form).count();
+    // `this` is the global object in a sloppy function.
+    let names_global_object = [
+        "GlobalThisExpr",
+        "\"globalThis\"",
+        "\"global\"",
+        "\"self\"",
+        "\"window\"",
+        "is_strict: false",
+    ]
+    .iter()
+    .any(|form| hir_debug.contains(form));
+    if names_global_object {
+        return hir_debug.contains(&quoted);
+    }
     let imports = |as_value: bool| {
         module.imports.iter().any(|import| {
             !import.is_native
@@ -159,17 +174,8 @@ pub(super) fn names_fetch_global(
         not_the_global += count(format!("Named({quoted})"));
     }
     if name == "fetch" {
-        // `this` is the global object in a sloppy function.
-        let receivers: &[&str] = if hir_debug.contains("is_strict: false") {
-            &["GlobalGet(0)", "GlobalThisExpr", "This"]
-        } else {
-            &["GlobalGet(0)", "GlobalThisExpr"]
-        };
-        let of_the_global: usize = receivers
-            .iter()
-            .map(|receiver| count(format!("object: {receiver}, property: {quoted}")))
-            .sum();
-        not_the_global += count(format!("property: {quoted}")) - of_the_global
+        not_the_global += count(format!("property: {quoted}"))
+            - count(format!("object: GlobalGet(0), property: {quoted}"))
             + count(format!("name: {quoted}"))
             - count(format!("ExternFuncRef {{ name: {quoted}"))
             + count(format!("({quoted}, "));

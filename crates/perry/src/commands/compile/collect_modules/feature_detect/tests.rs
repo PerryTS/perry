@@ -240,6 +240,18 @@ fn names_of_the_fetch_surface_select_stdlib_only_as_globals() {
         "import { Headers } from './m.ts'; export const h = new globalThis.Headers();",
         "import { Headers } from './m.ts'; const g = globalThis; export const h = new g.Headers();",
         "import { fetch } from 'undici'; fetch('u');",
+        "const F=fetch;F('u');",
+        "const{fetch:f}=globalThis;f('u');",
+        "const H=Headers,h=new H;export{h};",
+        "var a=globalThis,b=new a.Request('u');export{b};",
+        "export const r = (0, fetch)('u');",
+        "export const r = Reflect.construct(Response, []);",
+        "typeof fetch === 'function' && fetch('u');",
+        "export const v = [new Blob([]), new File([], 'a'), new FormData()];",
+        "import { Headers } from './m.ts'; export const h = new global.Headers();",
+        "export class Net { fetch(u: string) { return global.fetch(u); } }",
+        "export const net = { fetch(u: string) { return self.fetch(u); } };",
+        "export function f(this: any, u: string) { return (function (this: any) { return this.fetch(u); })(); }",
     ]
     .into_iter()
     .filter(|source| !selects(source))
