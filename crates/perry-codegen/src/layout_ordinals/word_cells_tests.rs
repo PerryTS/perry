@@ -266,13 +266,13 @@ fn the_fix_function_exists_only_with_cells() {
     }
 }
 
-/// A callable worker numbers its site globals from zero; the merge renames
-/// them, and the list of word fields with them.
+/// The merge renames the globals a callable worker numbered from zero, and
+/// the list of word fields with them.
 #[test]
 fn a_workers_word_field_keeps_its_global_through_the_merge() {
     let mut names = crate::codegen::callable_reloc::Relocations::new("m", 5, 0);
     let mut symbols = Default::default();
-    names.add_site("candidate__1", &mut symbols);
+    names.add_birth_table("candidate__1", &mut symbols);
     names.symbols = symbols;
     begin_module("m", plan(0, true), false);
     static_word(X).field("candidate__1", 4);

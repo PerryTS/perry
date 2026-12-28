@@ -45,6 +45,7 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
     progress.phase(1, "lowering complete; finalizing generated IR");
     crate::root_reload::apply_to_module(&mut llmod);
     llmod.check_function_spool()?;
+    llmod.check_site_globals()?;
 
     // Finalize replay decisions even when no diagnostic records are retained:
     // the feedback session also consumes its own decisions and site catalog.

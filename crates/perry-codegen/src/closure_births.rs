@@ -32,6 +32,11 @@ use perry_hir::{Expr, Stmt};
 use crate::expr::FnCtx;
 use crate::types::{I32, I64, PTR};
 
+/// The family of the closure birth tables. Their names still carry a number of
+/// the module (`FnCtx::ic_site_counter`): the merge of a callable worker's
+/// output moves them behind the module's own.
+pub(crate) const BIRTH_TABLES: &str = "perry_births_";
+
 /// Keep in sync with perry_runtime::closure::births::ClosureBirth.
 pub(crate) const BIRTH_TYPE: &str = "{ ptr, i32, i32, i32, i32 }";
 
@@ -190,7 +195,7 @@ impl Births {
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect();
-        let name = format!("perry_births_{function}_{site}");
+        let name = format!("{BIRTH_TABLES}{function}_{site}");
         let count = self.records.len();
         ctx.typed_parse_rodata.push(format!(
             "@{name} = private unnamed_addr constant [{count} x {BIRTH_TYPE}] [{}]",

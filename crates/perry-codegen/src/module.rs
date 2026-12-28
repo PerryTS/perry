@@ -116,13 +116,13 @@ pub struct LlModule {
     metadata_lines: Vec<String>,
     /// Module-level assembler lines (`module_asm`), printed once per module.
     module_asm: Vec<String>,
-    /// Module-wide counter for inline cache globals (`perry_ic_N`).
-    /// Must be unique across all functions in the module.
+    /// Module-wide number of the next closure birth table and feedback site
+    /// (`FnCtx::ic_site_counter`).
     pub ic_counter: u32,
-    /// Names of the site globals a callable worker defined
-    /// ([`Self::add_site_global`]). Their numbers count from the worker's
-    /// zero; the merge moves them behind the owning module's.
-    site_globals: Vec<String>,
+    /// Names of the closure birth tables a callable worker defined. Their
+    /// numbers count from the worker's zero; the merge moves them behind the
+    /// owning module's.
+    birth_tables: Vec<String>,
     /// The module's one numbered-metadata id counter (`!0 = !{}` is fixed;
     /// ids start at 1). Every numbered node the module emits takes its id
     /// from here: buffer alias scopes (three ids each, see
@@ -238,7 +238,7 @@ impl LlModule {
             metadata_lines: Vec::new(),
             module_asm: Vec::new(),
             ic_counter: 0,
-            site_globals: Vec::new(),
+            birth_tables: Vec::new(),
             next_metadata_id: 1,
             buffer_alias_scopes: Vec::new(),
             native_rep_records: Vec::new(),
@@ -1119,19 +1119,36 @@ impl LlModule {
         self.globals.push(line);
     }
 
-    /// Define a global a lowered function owns: one whose name carries a
-    /// number of `FnCtx::ic_site_counter` as its last digit run (a role may
-    /// follow it). Everything `FnCtx::ic_globals` and
-    /// `FnCtx::typed_parse_rodata` hold comes through here, so a callable
-    /// worker's merge knows each such name from its definition, whatever the
-    /// name's family is.
+    /// Define a global a lowered function owns. Everything
+    /// `FnCtx::ic_globals` and `FnCtx::typed_parse_rodata` hold comes through
+    /// here. A site's global is named by its function and ordinal and needs
+    /// nothing else; a closure birth table carries a number of the module, so
+    /// a callable worker's merge must know it.
     pub(crate) fn add_site_global(&mut self, line: String) {
         if self.callable_worker {
             let name = global_symbol_name(&line).expect("a site global is a definition");
-            self.site_globals
-                .push(name.trim_start_matches('@').to_string());
+            let name = name.trim_start_matches('@');
+            if name.starts_with(crate::closure_births::BIRTH_TABLES) {
+                self.birth_tables.push(name.to_string());
+            }
         }
         self.globals.push(line);
+    }
+
+    /// Fail the build when two globals of this module share a name. The names
+    /// of site globals are computed ([`crate::expr::FnCtx::site_global`]), so
+    /// a wrong one would silently make two sites share their state once codegen
+    /// units part them. Run once, when the module's functions are lowered.
+    pub(crate) fn check_site_globals(&self) -> anyhow::Result<()> {
+        let mut defined = HashSet::with_capacity(self.globals.len());
+        for line in self.globals.iter().filter(|line| !is_external_global(line)) {
+            if let Some(name) = global_symbol_name(line)
+                && !defined.insert(name)
+            {
+                anyhow::bail!("codegen defined the global {name} twice");
+            }
+        }
+        Ok(())
     }
 
     /// Give the global `name`, defined earlier with a zero initializer
