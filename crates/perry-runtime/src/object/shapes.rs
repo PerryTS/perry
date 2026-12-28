@@ -6448,8 +6448,9 @@ pub(crate) fn prune_uncarried_shape_descriptors_after_full_trace() {
     });
 }
 
-/// The prefix layout, or 0, and the target of every spread edge.
-pub(crate) fn spread_steps() -> Vec<(LayoutWord, LayoutWord)> {
+/// The spread edges that start from an object the literal already is, as
+/// predecessors and targets for [`arm_targets_of_live_predecessors`].
+pub(crate) fn prefixed_spread_steps() -> Vec<(LayoutWord, LayoutWord)> {
     let mut steps = Vec::new();
     crate::state::state()
         .shapes
@@ -6457,7 +6458,7 @@ pub(crate) fn spread_steps() -> Vec<(LayoutWord, LayoutWord)> {
         .for_each_handle(|_, record| {
             // SAFETY: a live slab record, read under agent ownership.
             let record = unsafe { &*record };
-            steps.extend(record.spread_steps());
+            steps.extend(record.spread_steps().filter(|(prefix, _)| prefix.0 != 0));
         });
     steps
 }

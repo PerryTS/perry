@@ -688,18 +688,21 @@ unsafe fn own_names(value: f64) -> Vec<String> {
         .collect()
 }
 
+/// The constant of a spread with `before` and `after` keys around it. A
+/// program's lives as long as the program, and so does its address.
+fn constant(names: &'static str, before: usize, after: usize) -> &'static shapes::SpreadNames {
+    Box::leak(Box::new(shapes::SpreadNames {
+        names: names.as_ptr(),
+        counts: (before << 16 | after << 24 | names.len() << 32) as u64,
+    }))
+}
+
 /// `{ keys before, ...source, keys after }` with the values `before`, then
 /// `after`, as a compiled literal makes it when the emitted copy declines.
 unsafe fn literal(names: &'static str, before: &[f64], source: f64, after: &[f64]) -> f64 {
-    let counts = (before.len() << 16 | after.len() << 24 | names.len() << 32) as u64;
+    let constant = constant(names, before.len(), after.len());
     let mut slots = 0;
     let undefined = empty_prefix();
-    let constant = shapes::SpreadNames {
-        names: names.as_ptr(),
-        counts,
-    };
-    // A program's constant lives as long as the program, and so does its address.
-    let constant: &'static _ = Box::leak(Box::new(constant));
     let result = js_object_spread_keys(undefined, source, constant, before.as_ptr(), &mut slots);
     let names = names.split_terminator('\0').skip(before.len());
     for (at, (name, &value)) in names.zip(after).enumerate() {
@@ -765,29 +768,48 @@ fn a_collection_keeps_the_layout_a_live_source_steps_to() {
     }
 }
 
-/// A partial trace may miss the layout of a live source: every step keeps its
-/// target then, since an emitted copy does not ask whether it is there.
+/// A partial trace may miss the layout of a live source. It keeps no target
+/// for the steps of that layout, so no row may name one until the next copy has
+/// asked for it.
 #[test]
-fn a_partial_trace_keeps_the_targets_of_a_layout_it_did_not_see() {
+fn a_partial_trace_leaves_no_row_onto_a_layout_that_may_go() {
     let _lock = crate::gc::global_side_table_test_lock();
     let _suppress = crate::gc::GcSuppressScope::new();
     unsafe {
         let source = object(&[("part_a", 1.0), ("part_b", 2.0)]);
         let word = |value| shapes::object_shape_stamp(receiver(value));
-        let copy = || js_object_spread_fresh_leading(empty_prefix(), source, 7);
-        copy();
-        let target = word(copy());
-        assert!(shapes::spread_steps().contains(&(LayoutWord(0), target)));
+        // One place of the program: its first copy after the trace finds the step.
+        let part_c = constant("part_c\0", 0, 1);
+        let copy = || {
+            let mut slots = 0;
+            js_object_spread_keys(empty_prefix(), source, part_c, [].as_ptr(), &mut slots)
+        };
+        let warm = || {
+            copy();
+            copy();
+            word(copy())
+        };
+        let target = warm();
+        assert!(spread::remembers(target));
         super::test_clear_transition_cache_root();
         shapes::rotate_old_carrier_epoch_after_full_trace();
-        shape_carriers::recompute_after_full_trace(true);
-        assert!(
-            !shapes::shape_word_survives_full_trace(word(source))
-                && !shapes::shape_word_survives_full_trace(target),
-            "SUBJECT-LIVE CHECK: only the step can keep the target"
-        );
         shape_carriers::recompute_after_full_trace(false);
+        assert!(
+            !shapes::shape_word_survives_full_trace(target),
+            "SUBJECT-LIVE CHECK: nothing keeps the target"
+        );
+        assert!(!spread::remembers(target));
+
+        assert_eq!(word(copy()), target);
+        assert!(spread::remembers(target));
         assert!(shapes::shape_word_survives_full_trace(target));
+
+        shape_carriers::recompute_after_full_trace(false);
+        shapes::retire_layout(target);
+        let again = warm();
+        assert_ne!(again, target, "a retired word is never stamped");
+        assert!(spread::remembers(again) && !spread::remembers(target));
+        assert_eq!(own_names(copy()), ["part_a", "part_b", "part_c"]);
     }
 }
 
@@ -843,7 +865,7 @@ fn a_collection_drops_the_steps_from_dead_prefixes() {
         let source = scope.root_nanbox_f64(object(&[("last_a", 1.0), ("last_b", 2.0)]));
         let word = shapes::object_shape_stamp(receiver(source.get_nanbox_f64()));
         let steps = || {
-            let all = shapes::spread_steps();
+            let all = shapes::prefixed_spread_steps();
             let record = shapes::shape_record_for_word(word).unwrap();
             (all.len(), record.spread_step_count())
         };

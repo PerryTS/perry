@@ -344,10 +344,12 @@ const KEYS_BEFORE: u64 = 1;
 /// The copies this agent made lately, for the emitted copy (`perry-codegen`'s
 /// `expr::object_spread`, which reads this layout): a step of a shape, by the
 /// source's layout, the prefix object's and the literal. A row answers for a
-/// source on its layout only, and that layout's shape keeps the step's target
-/// (`ShapeSteps::spreads`), so a row never names a layout that is gone. A copy
-/// is in one of the rows from its own on (`spread_table::PROBES`), before the
-/// first empty one, or in none: no row is emptied.
+/// source on its layout only. The target is a cache carrier when a row takes
+/// it, and a complete trace keeps it while the source's shape lives
+/// (`ShapeSteps::spreads`); a partial one may have missed that shape, and the
+/// table goes ([`forget_copies`]). So a row never names a layout that is gone.
+/// A copy is in one of the rows from its own on (`spread_table::PROBES`),
+/// before the first empty one, or in none: no row is emptied alone.
 struct Spreads(*mut SpreadWay);
 
 crate::perry_thread_local! {
@@ -501,6 +503,25 @@ impl Spreads {
     fn memory() -> std::alloc::Layout {
         std::alloc::Layout::array::<SpreadWay>(perry_abi::spread_table::ROWS).unwrap()
     }
+}
+
+/// Drop the agent's table. A copy asks for its step's target again, and takes
+/// a row again.
+pub(super) fn forget_copies() {
+    SPREADS.with(|table| *table.borrow_mut() = Spreads(ptr::null_mut()));
+}
+
+/// Whether a row has a copy onto `layout`.
+#[cfg(test)]
+pub(super) fn remembers(layout: LayoutWord) -> bool {
+    SPREADS.with(|table| {
+        let table = table.borrow();
+        !table.0.is_null()
+            && (0..perry_abi::spread_table::ROWS)
+                // SAFETY: the table has `ROWS` rows.
+                .map(|at| unsafe { *table.0.add(at) })
+                .any(|way| way.key != 0 && way.layout == u64::from(layout.0) << 32)
+    })
 }
 
 impl Drop for Spreads {
@@ -914,6 +935,7 @@ unsafe fn copy_to_target(
             map,
             ..SpreadWay::of(key, target.layout.0)
         };
+        shapes::note_cache_carrier_record(record);
         Spreads::learn(way, keys);
     }
     Some((crate::value::js_nanbox_pointer(result as i64), target.after))
