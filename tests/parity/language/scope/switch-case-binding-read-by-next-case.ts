@@ -62,6 +62,11 @@ run("var, arrow", varArrow);
 run("var, copied", varCopied);
 run("head of a for", forHead);
 
+// A `var` with the name of a parameter is one binding in all blocks.
+function parameterRecords(x: any): any { let g: any; { var x: any = [{ a: 1 }]; g = () => x[0].a; } { var x: any = [{ a: 2 }]; } return g(); }
+function parameterArrow(x: any): any { let g: any; { var x: any = () => 1; g = () => x(); } { var x: any = () => 2; } return g(); }
+run("var of a parameter", (op, out) => out.push(parameterRecords(op), parameterArrow(op)));
+
 // The same in a function body, where the declaration is not in a callback.
 function inFunction(op: number, out: any[]): void { switch (op) { case 0: const next = (x: number): number => x + 1; const rows = [{ x: 1 }, { x: 2 }]; out.push(next(4), rows[0].x); case 1: out.push(next(5), rows[1].x); } }
 class Owner { base = 3; run(op: number, out: any[]): void { switch (op) { case 0: const add = (x: number): number => x + this.base; out.push(add(1)); case 1: out.push(add(2)); } } }
