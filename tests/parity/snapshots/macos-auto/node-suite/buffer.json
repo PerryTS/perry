@@ -8,6 +8,48 @@
       "category": "untriaged",
       "reason": ""
     },
+    "node-suite/buffer/buffer-own-member-late": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-28",
+      "category": "gap-categorical",
+      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs (own method of a Buffer)."
+    },
+    "node-suite/buffer/buffer-proto-member-late-at": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-28",
+      "category": "gap-categorical",
+      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
+    },
+    "node-suite/buffer/buffer-proto-member-late-copy-within": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-28",
+      "category": "gap-categorical",
+      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
+    },
+    "node-suite/buffer/buffer-proto-member-late-reduce-right": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-28",
+      "category": "gap-categorical",
+      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
+    },
+    "node-suite/buffer/buffer-proto-member-late-to-reversed": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-28",
+      "category": "gap-categorical",
+      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
+    },
+    "node-suite/buffer/buffer-proto-member-late-to-sorted": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-28",
+      "category": "gap-categorical",
+      "reason": "A method call by name reads the method after its arguments, so an argument that replaces the method decides which function runs."
+    },
     "node-suite/buffer/errors/runtime-error-objects": {
       "status": "parity_fail",
       "issue": null,

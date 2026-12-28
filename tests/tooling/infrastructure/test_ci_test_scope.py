@@ -30,17 +30,38 @@ class CargoTestScopeTests(unittest.TestCase):
             package("perry", "perry-ffi"),
             package("perry-ext-net", "perry-runtime", "perry-stdlib"),
             package("perry-parser"),
+            package("perry-wpfacts"),
+            package("perry-component-host"),
         ]}
 
-    def selected(self, *paths, full=False):
+    def selected(self, *paths, full=False, shard=None):
         output = io.StringIO()
         argv = ["ci_test_scope.py"] + (["--full"] if full else [])
+        if shard:
+            argv += ["--shard", shard]
         with patch.object(scope, "_load_metadata", return_value=self.metadata), \
                 patch.object(sys, "argv", argv), \
                 patch.object(sys, "stdin", io.StringIO("\n".join(paths))), \
                 contextlib.redirect_stdout(output):
             self.assertEqual(scope.main(), 0)
         return set(output.getvalue().splitlines())
+
+    def test_unit_shards_cover_each_selected_package_once(self):
+        for path in ("scripts/ci_test_scope.py", "crates/perry-runtime/src/lib.rs"):
+            with self.subTest(path=path):
+                shards = ("runtime", "compiler", "libraries", "analysis", "extensions", "components", "stdlib")
+                parts = {name: self.selected(path, shard=name) for name in shards}
+                self.assertEqual(parts["runtime"], {"perry-runtime"})
+                self.assertIn("perry", parts["compiler"])
+                self.assertIn("perry-stdlib", parts["stdlib"])
+                if path.startswith("scripts/"):
+                    self.assertIn("perry-ext-net", parts["extensions"])
+                    self.assertIn("perry-wpfacts", parts["analysis"])
+                    self.assertIn("perry-component-host", parts["components"])
+                    self.assertIn("perry-parser", parts["libraries"])
+                self.assertCountEqual([p for part in parts.values() for p in part], self.selected(path))
+        with self.assertRaises(SystemExit):
+            self.selected("scripts/ci_test_scope.py", shard="typo")
 
     def test_library_target_detection(self):
         for kind in ("lib", "rlib", "staticlib", "dylib", "cdylib", "proc-macro",

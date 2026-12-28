@@ -104,6 +104,11 @@ Within the **pr** tier the changed-file list narrows the plan further:
   or the toolchain) → additionally `apple-ui-check`, the only job that builds
   the tvOS, visionOS and watchOS simulator targets.
 
+On ordinary pull requests, `cargo-test` splits the selected packages across three
+parallel jobs for the runtime, the compiler and the remaining libraries. The
+runtime job also checks the FFI ABI, including when no runtime tests are selected.
+Full runs keep the complete package set in one job.
+
 Within `cargo-test`, runtime changes also select `perry-stdlib` unit tests:
 those tests exercise runtime GC, arenas, closures, promises and the event loop.
 The `perry-ext-*` crates remain excluded from dependency fan-out unless directly

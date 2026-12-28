@@ -277,6 +277,16 @@ pub(crate) fn malloc_state_slot_index() -> u32 {
 }
 
 pub fn gc_malloc(size: usize, obj_type: u8) -> *mut u8 {
+    malloc_impl::<true>(size, obj_type)
+}
+
+/// Flattening a string can run with other native arguments already unboxed.
+/// Track the birth normally, but leave collection to the next safe point.
+pub(crate) fn malloc_flat_string_no_collect(size: usize) -> *mut u8 {
+    malloc_impl::<false>(size, GC_TYPE_STRING)
+}
+
+fn malloc_impl<const MAY_COLLECT: bool>(size: usize, obj_type: u8) -> *mut u8 {
     #[cfg(feature = "external-gc")]
     if let Some(payload) = super::host_allocate(size, 8, obj_type) {
         return payload;
@@ -299,10 +309,15 @@ pub fn gc_malloc(size: usize, obj_type: u8) -> *mut u8 {
     // (`setjmp` only captures callee-saved regs) can't see it as a root.
     // Running before means the fresh allocation simply doesn't exist yet
     // during the GC cycle.
-    super::policy::gc_check_trigger_inlined();
+    if MAY_COLLECT {
+        super::policy::gc_check_trigger_inlined();
+    }
 
     unsafe {
         let mut raw = alloc(layout);
+        if raw.is_null() && !MAY_COLLECT {
+            std::alloc::handle_alloc_error(layout);
+        }
         if raw.is_null() && super::gc_try_emergency_reclaim() {
             raw = alloc(layout);
         }

@@ -73,6 +73,17 @@ pub(crate) use expr_clone::map_expr_children;
 pub use expr_mut::walk_expr_children_mut;
 pub use expr_ref::walk_expr_children;
 
+/// Check direct operands in evaluation order. No later predicate runs after a miss.
+pub fn all_expr_children<'a>(expr: &'a Expr, mut accepts: impl FnMut(&'a Expr) -> bool) -> bool {
+    let mut all = true;
+    walk_expr_children(expr, &mut |child| all = all && accepts(child));
+    all
+}
+
+pub fn any_expr_child<'a>(expr: &'a Expr, mut accepts: impl FnMut(&'a Expr) -> bool) -> bool {
+    !all_expr_children(expr, |child| !accepts(child))
+}
+
 mod stmt_ref;
 pub use stmt_ref::{stmt_any_expr, stmt_for_each_child};
 

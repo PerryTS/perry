@@ -403,9 +403,18 @@ pub(super) fn cp_apply_extra_stdio(
         return Ok(parents);
     }
     // Before a holder takes the number of a closed one.
-    for kind in &stdio[3..] {
+    let mut closed_slots = Vec::new();
+    for (fd, kind) in stdio.iter().enumerate().skip(3) {
         if let CpStdio::Fd(source) = *kind {
-            cp_clone_fd(source)?;
+            if let Err(error) = cp_clone_fd(source) {
+                // Inheriting a closed slot leaves it closed. Duplicating it
+                // to a different descriptor still fails with EBADF.
+                if source == fd as i32 && error.raw_os_error() == Some(libc::EBADF) {
+                    closed_slots.push(fd);
+                } else {
+                    return Err(error);
+                }
+            }
         }
     }
     // While these are open no slot's number is free, so neither a source nor
@@ -425,6 +434,10 @@ pub(super) fn cp_apply_extra_stdio(
                 let (parent, child) = cp_socketpair()?;
                 parents.push((fd, parent));
                 child
+            }
+            CpStdio::Fd(_) if closed_slots.contains(&fd) => {
+                sources.push((fd as i32, None));
+                continue;
             }
             CpStdio::Fd(source) => cp_clone_fd(source)?,
             CpStdio::Inherit if crate::agent_state::active() => {
@@ -851,6 +864,30 @@ mod tests {
         std::fs::File::from(slot3).read_to_string(&mut out).unwrap();
         assert_eq!(child.wait().unwrap().code(), Some(0));
         assert_eq!(out, "ok");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_extra_slot_cannot_be_duplicated_to_a_different_slot() {
+        use super::{CpStdio, cp_apply_extra_stdio};
+        use std::os::fd::AsRawFd;
+        let file = std::fs::File::open("/dev/null").unwrap();
+        // Keep the closed number out of the range reused by the test harness.
+        // SAFETY: file is live and F_DUPFD_CLOEXEC returns an owned descriptor.
+        let closed = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 64) };
+        assert!(closed >= 64);
+        assert_eq!(unsafe { libc::close(closed) }, 0);
+
+        let mut command = std::process::Command::new("/bin/sh");
+        let mut slots = vec![CpStdio::Ignore; closed as usize + 1];
+        slots[closed as usize] = CpStdio::Fd(closed);
+        cp_apply_extra_stdio(&mut command, &slots).unwrap();
+        drop(command);
+        slots[closed as usize] = CpStdio::Ignore;
+        slots.push(CpStdio::Fd(closed));
+        let mut command = std::process::Command::new("/bin/sh");
+        let err = cp_apply_extra_stdio(&mut command, &slots).unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(libc::EBADF));
     }
 
     #[cfg(unix)]

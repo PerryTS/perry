@@ -1001,6 +1001,8 @@ fn isolated_rss_guard(test: &str) -> Option<IsolatedRssDone> {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .env("__RUST_TEST_INVOKE", &name)
         .env(CHILD_ENV, &name)
+        // Sample released pages consistently across fast and slow runners.
+        .env("MIMALLOC_PURGE_DELAY", "0")
         .output()
         .expect("launch isolated zlib RSS witness");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1015,46 +1017,15 @@ fn isolated_rss_guard(test: &str) -> Option<IsolatedRssDone> {
     None
 }
 
-#[cfg(target_os = "macos")]
 fn rss() -> usize {
-    unsafe extern "C" {
-        fn mach_task_self() -> u32;
-        fn task_info(task: u32, flavor: u32, out: *mut u8, count: *mut u32) -> i32;
-    }
-    #[repr(C)]
-    struct MachTaskBasicInfo {
-        virtual_size: u64,
-        resident_size: u64,
-        resident_size_max: u64,
-        user_time: [u32; 2],
-        system_time: [u32; 2],
-        policy: i32,
-        suspend_count: i32,
-    }
-    const MACH_TASK_BASIC_INFO: u32 = 20;
-    let mut info = std::mem::MaybeUninit::<MachTaskBasicInfo>::zeroed();
-    let mut count = (std::mem::size_of::<MachTaskBasicInfo>() / 4) as u32;
-    let ret = unsafe {
-        task_info(
-            mach_task_self(),
-            MACH_TASK_BASIC_INFO,
-            info.as_mut_ptr().cast(),
-            &mut count,
-        )
-    };
-    assert_eq!(ret, 0, "task_info(MACH_TASK_BASIC_INFO)");
-    unsafe { info.assume_init() }.resident_size as usize
-}
-#[cfg(not(target_os = "macos"))]
-fn rss() -> usize {
-    std::fs::read_to_string("/proc/self/statm")
-        .unwrap()
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .parse::<usize>()
-        .unwrap()
-        * 4096
+    let usage = perry_runtime::process::js_process_memory_usage();
+    // SAFETY: usage is a live memoryUsage record from this agent.
+    let bytes = unsafe { perry_ffi::runtime_get(usage, b"rss") };
+    assert!(
+        bytes.is_finite() && bytes > 0.0,
+        "missing resident set size"
+    );
+    bytes as usize
 }
 #[test]
 #[ignore = "full Z8: 50,000 completions per codec plus 50,000 immediate destroys"]
@@ -1294,6 +1265,11 @@ fn mid_stream_destroy_churn_keeps_buffers_and_rss_flat() {
             }
         }
         perry_runtime::gc::js_gc_collect();
+        let (created, dropped) = driver::PAYLOAD_COUNTS.with(std::cell::Cell::get);
+        assert_eq!(
+            created, dropped,
+            "a destroyed payload survived batch {batch}"
+        );
         if batch >= 2 {
             samples.push(rss());
         }

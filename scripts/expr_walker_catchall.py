@@ -35,7 +35,7 @@ BASELINE = "scripts/expr_walker_catchall_baseline.txt"
 CRATES = ["crates/perry-hir/src", "crates/perry-transform/src", "crates/perry-codegen/src"]
 SKIP_DIRS = ("/walker/", "/stable_hash/", "/tests/")
 DELEGATES = re.compile(
-    r"\b(walk_expr_children(_mut)?|map_expr_children|for_each_expr_in|for_each_expr_stmt_deep|stmt_any_expr)\b"
+    r"\b(walk_expr_children(_mut)?|any_expr_child|all_expr_children|map_expr_children|for_each_expr_in|for_each_expr_stmt_deep|stmt_any_expr)\b"
 )
 TEST_MOD = re.compile(r"#\[cfg\(test\)\]\s*(pub(\([^)]*\))?\s+)?mod\s+\w+\s*\{")
 HIR_VARIANT = re.compile(r"(?<![\w:])(?:perry_hir::|crate::ir::)?Expr::([A-Z]\w*)")
@@ -98,7 +98,7 @@ def body_end(s, b):
     return len(s)
 
 
-def scan_text(text):
+def scan_text(text, module=None):
     """Yield (fn_name, line) for each catch-all walker in one file's text."""
     s = strip(text)
     for test_mod in TEST_MOD.finditer(s):
@@ -115,8 +115,16 @@ def scan_text(text):
             continue
         if len(set(HIR_VARIANT.findall(body))) < 4:
             continue
-        # A direct call `name(` or the fn passed as a callback, `.all(name)`.
-        if not re.search(r"\b" + re.escape(name) + r"\s*\(|\.\w+\(\s*" + re.escape(name) + r"\s*\)", body):
+        # A fully qualified call to a sibling module is not a self-call.
+        # Keep bare, relative, method and same-module calls conservative.
+        direct = re.compile(r"\b((?:crate::(?:\w+::)+)?)" + re.escape(name) + r"\s*\(")
+        calls_self = any(
+            not call[1] or module is None or call[1].startswith(module) for call in direct.finditer(body)
+        )
+        # A parameter with the method's name shadows it in argument position.
+        shadowed = re.search(r"\b" + re.escape(name) + r"\s*:(?!:)", s[m.end():b])
+        callback = re.search(r"\.\w+\(\s*" + re.escape(name) + r"\s*\)", body)
+        if not calls_self and (shadowed or not callback):
             continue
         if not CATCH_ALL.search(body) or DELEGATES.search(body):
             continue
@@ -130,7 +138,11 @@ def scan(root):
             rel = path.relative_to(root).as_posix()
             if any(d in "/" + rel for d in SKIP_DIRS) or rel.endswith("tests.rs"):
                 continue
-            for name, line in scan_text(path.read_text(encoding="utf-8")):
+            parts = path.relative_to(root / crate).with_suffix("").parts
+            if parts[-1] in ("mod", "lib", "main"):
+                parts = parts[:-1]
+            module = "crate::" + "".join(part + "::" for part in parts)
+            for name, line in scan_text(path.read_text(encoding="utf-8"), module):
                 found[name].append(f"{rel}:{line}")
     return found
 
@@ -237,6 +249,23 @@ fn {name}(e: &Expr, out: &mut Vec<u32>) {{
 
 
 def self_test():
+    fixture = WALKER.format(name="checks", tail="{}")
+    sibling = fixture.replace("checks(", "crate::other::checks(").replace("fn crate::other::", "fn ")
+    assert not list(scan_text(sibling, "crate::here::"))
+    assert list(scan_text(sibling, "crate::other::"))
+    shadow = """
+fn target(&mut self, target: &Expr) {
+    match target {
+        Expr::A | Expr::B | Expr::C | Expr::D => self.part(target),
+        _ => {}
+    }
+}
+"""
+    assert not list(scan_text(shadow))
+    assert list(scan_text(shadow.replace("self.part(target)", "self.target(target)")))
+    for helper in ("all_expr_children", "any_expr_child"):
+        fixture = WALKER.format(name="checks", tail=f"{helper}(e, |child| checks(child, out))")
+        assert not list(scan_text(fixture))
     with tempfile.TemporaryDirectory() as tmp:
         root = pathlib.Path(tmp)
         src = root / "crates/perry-hir/src"

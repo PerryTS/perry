@@ -134,13 +134,6 @@
       "category": "untriaged",
       "reason": ""
     },
-    "node-suite/dns/resolver/resolve-validation": {
-      "status": "parity_fail",
-      "issue": null,
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "reason": ""
-    },
     "node-suite/dns/resolver/set-local-address": {
       "status": "parity_fail",
       "issue": null,

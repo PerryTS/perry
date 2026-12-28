@@ -25,7 +25,9 @@ mod tests {
     use crate::timer;
     use std::sync::Mutex;
 
-    static ORDER: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    per_test_global! {
+        static ORDER: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    }
 
     macro_rules! callback {
         ($phase:ident) => {{
