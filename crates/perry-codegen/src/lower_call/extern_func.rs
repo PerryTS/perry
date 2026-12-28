@@ -326,6 +326,25 @@ fn materialize_native_handle_return(
     boxed
 }
 
+/// `val` for a native function that decodes the word itself: a package may carry
+/// a `perry-ffi` that does not know a growing string, so it gets the heap form.
+fn flat_string_argument(ctx: &mut FnCtx<'_>, val: &str) -> String {
+    use crate::expr::nanbox_inline::emit_is_growing_string;
+    let bits = ctx.block().bitcast_double_to_i64(val);
+    let growing = emit_is_growing_string(ctx.block(), &bits);
+    let flat_idx = ctx.new_cold_block("native.arg.growing");
+    let done_idx = ctx.new_block("native.arg.done");
+    let (flat_l, done_l) = (ctx.block_label(flat_idx), ctx.block_label(done_idx));
+    let entry = ctx.block().label.clone();
+    ctx.block().cond_br(&growing, &flat_l, &done_l);
+    ctx.current_block = flat_idx;
+    let header = ctx.block().call(I64, "js_ffi_arg_ptr", &[(DOUBLE, val)]);
+    let flat = crate::expr::nanbox_string_inline(ctx.block(), &header);
+    ctx.block().br(&done_l);
+    ctx.current_block = done_idx;
+    ctx.block().phi(DOUBLE, &[(val, &entry), (&flat, &flat_l)])
+}
+
 pub(super) fn lower_manifest_param(
     ctx: &mut FnCtx<'_>,
     descriptor: &NativeAbiType,
@@ -339,12 +358,15 @@ pub(super) fn lower_manifest_param(
     match descriptor {
         NativeAbiType::JsValue | NativeAbiType::F64 | NativeAbiType::OptionalF64 => {
             let (raw, native, guard, note) = match descriptor {
-                NativeAbiType::JsValue => (
-                    val.to_string(),
-                    LoweredValue::js_value(val.to_string()),
-                    None,
-                    "direct.double",
-                ),
+                NativeAbiType::JsValue => {
+                    let val = flat_string_argument(ctx, val);
+                    (
+                        val.clone(),
+                        LoweredValue::js_value(val),
+                        None,
+                        "direct.double",
+                    )
+                }
                 // `number?`: the number, or the `undefined` bits.
                 NativeAbiType::OptionalF64 => {
                     let raw = ctx.block().call(

@@ -180,7 +180,7 @@ unsafe fn apply_to_json_lookup(value: f64) -> ToJson<f64> {
 /// recurse into. Shared by both the compact and pretty walks.
 #[inline]
 pub(super) unsafe fn write_replaced_scalar(buf: &mut String, replaced: f64) -> bool {
-    let replaced_bits = replaced.to_bits();
+    let replaced_bits = crate::value::flat_string_bits(replaced.to_bits());
     let replaced_tag = replaced_bits & 0xFFFF_0000_0000_0000;
     if crate::value::is_heap_string_bits(replaced_bits) {
         let str_ptr = (replaced_bits & POINTER_MASK) as *const StringHeader;
@@ -886,6 +886,7 @@ pub(crate) unsafe fn stringify_value_pretty(
         return;
     }
 
+    let bits = crate::value::flat_string_bits(bits);
     let tag = bits & 0xFFFF_0000_0000_0000;
     if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
@@ -1671,7 +1672,7 @@ pub unsafe extern "C" fn js_json_stringify_full(
         None => spacer_f64,
     };
     let indent_str: String;
-    let spacer_bits = spacer_f64.to_bits();
+    let spacer_bits = crate::value::flat_string_bits(spacer_f64.to_bits());
     if spacer_bits == TAG_NULL || spacer_bits == TAG_UNDEFINED || spacer_bits == TAG_FALSE {
         indent_str = String::new();
     } else if crate::value::is_heap_string_bits(spacer_bits) {

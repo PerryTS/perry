@@ -326,7 +326,7 @@ fn collect_property_list_keys<K: Clone + Eq + std::hash::Hash>(
 /// it). String/Number values and `Number`/`String` wrapper objects qualify; all
 /// other types (booleans, null, plain objects, symbols, …) are skipped.
 pub(super) unsafe fn json_property_list_key(elem: f64) -> Option<Vec<u8>> {
-    let bits = elem.to_bits();
+    let bits = crate::value::flat_string_bits(elem.to_bits());
     if crate::value::is_heap_string_bits(bits) {
         let str_ptr = (bits & POINTER_MASK) as *const StringHeader;
         return bytes_from_header(str_ptr).map(<[u8]>::to_vec);

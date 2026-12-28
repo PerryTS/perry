@@ -271,8 +271,7 @@ pub fn jsvalue_to_owned_string(value: f64) -> Option<String> {
         return v.to_owned_string();
     }
     if v.is_string() {
-        let bits = value.to_bits();
-        let ptr = (bits & PTR_MASK) as *mut StringHeader;
+        let ptr = v.as_string_ptr();
         if ptr.is_null() {
             return None;
         }

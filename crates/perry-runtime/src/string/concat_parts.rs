@@ -522,6 +522,11 @@ fn concat_parts_general<const M: usize>(
 /// [`CONCAT_LIT_MEMO_ELIGIBLE`].
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_concat_lit_value_box(lit: *const u8, meta: u64, value: f64) -> f64 {
+    super::growing::switched(concat_lit_value_box(lit, meta, value))
+}
+
+#[inline(always)]
+fn concat_lit_value_box(lit: *const u8, meta: u64, value: f64) -> f64 {
     let prefix_blen = lit_blen(meta) as usize;
     let bits = value.to_bits();
     if crate::value::JSValue::from_bits(bits).is_number() {
