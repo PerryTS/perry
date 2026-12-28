@@ -137,16 +137,14 @@ full-cli = [
 # Slim compiler-development CLI: compile / run / check / types / cache + the
 # `perry dev` watch loop. Build with:
 #   cargo build -p perry --no-default-features --features dev-cli
-dev-cli = ["compile-cli", "check-cli", "types-cli", "cache-cli", "watch-cli"]
+dev-cli = ["watch-cli"]
+watch-cli = ["dep:notify"]
 
-# Command groups. compile/check/types/cache pull no optional deps — their code
-# is always compiled — but exist so a build can name exactly the surface it
-# wants and so disabled commands drop out of `--help`.
+# Existing build commands can request these names. The commands are unconditional.
 compile-cli = []
 check-cli = []
 types-cli = []
 cache-cli = []
-watch-cli = ["dep:notify"]
 
 # `perry publish` / `setup` / `audit` keep their modules compiled even when these
 # features are off (their config/audit helpers are used by core code paths); the
