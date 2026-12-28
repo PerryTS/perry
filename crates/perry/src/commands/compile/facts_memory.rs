@@ -11,7 +11,9 @@
 //! `--facts-memory <GB|unlimited>` or [`VARIABLE`] set another limit.
 
 use super::host_memory;
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::compile_line::{self, Event};
+use perry_wpfacts::Progress;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -97,6 +99,23 @@ pub(super) fn flag() -> &'static AtomicBool {
     &STOP
 }
 
+static PROGRESS: Progress = Progress {
+    steps: AtomicU64::new(0),
+    solved: AtomicBool::new(false),
+};
+
+/// `FactsConfig::progress`.
+pub(super) fn progress() -> &'static Progress {
+    &PROGRESS
+}
+
+fn show_progress() {
+    compile_line::tell(Event::Analysis {
+        steps: PROGRESS.steps.load(Ordering::Relaxed),
+        solved: PROGRESS.solved.load(Ordering::Relaxed),
+    });
+}
+
 /// The last analysis was stopped here.
 pub(super) fn stopped() -> bool {
     STOP.load(Ordering::Relaxed)
@@ -113,6 +132,8 @@ impl Watch {
         let tell = std::io::IsTerminal::is_terminal(&std::io::stderr())
             || std::env::var("PERRY_CODEGEN_PROGRESS").is_ok_and(|v| v != "0");
         *STOPPED_AT.lock().unwrap() = None;
+        PROGRESS.steps.store(0, Ordering::Relaxed);
+        PROGRESS.solved.store(false, Ordering::Relaxed);
         Self::with(limit(), before, tell, host_memory::resident, &STOP)
     }
 
@@ -138,7 +159,7 @@ impl Watch {
             ask(held);
             return Watch { thread: None };
         }
-        if limit.is_none() && !tell {
+        if limit.is_none() && !tell && !compile_line::active() {
             return Watch { thread: None };
         }
         let started = Instant::now();
@@ -147,10 +168,15 @@ impl Watch {
             .name("facts-memory".into())
             .spawn(move || {
                 let mut told = before.as_secs() / STILL.as_secs();
+                let mut looks = 0u32;
                 while let Err(mpsc::RecvTimeoutError::Timeout) = ended.recv_timeout(LOOK) {
                     if let Some(held) = over() {
                         ask(held);
                         return;
+                    }
+                    looks += 1;
+                    if looks % 3 == 0 {
+                        show_progress();
                     }
                     let ran = before + started.elapsed();
                     let steps = ran.as_secs() / STILL.as_secs();
@@ -172,6 +198,7 @@ impl Drop for Watch {
         if let Some((end, thread)) = self.thread.take() {
             drop(end);
             let _ = thread.join();
+            show_progress();
         }
     }
 }

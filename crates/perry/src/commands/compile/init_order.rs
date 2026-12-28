@@ -446,7 +446,7 @@ pub(super) fn topo_sort_non_entry_modules(
         );
     }
 
-    if matches!(format, OutputFormat::Text) && verbose > 0 {
+    if matches!(format, OutputFormat::Text) && verbose > 0 && !sorted.is_empty() {
         eprintln!("\nModule init order ({} modules):", sorted.len());
         for (i, name) in sorted.iter().enumerate() {
             eprintln!("  [{}] {}", i, name);

@@ -154,6 +154,7 @@ pub(super) fn parse_cached<'a>(
             text: entry.warnings.join("\n"),
             to_output: false,
             once: Some(format!("parse {}", path.display())),
+            warning: None,
         });
     }
     Ok(&entry.module)

@@ -108,13 +108,13 @@ Available on all commands:
 | Flag | Description |
 |------|-------------|
 | `--format text\|json` | Output format (default: `text`) |
-| `-v, --verbose` | Increase verbosity (repeatable: `-v`, `-vv`, `-vvv`) |
+| `-v, --verbose` | Show more (repeatable: `-v`, `-vv`, `-vvv`). In a terminal a compile shows one [progress line](commands.md#compile), warnings, errors and the result; `-v` shows one line per phase with its time, memory and units instead, and `-vv` every step |
 | `-q, --quiet` | Suppress non-error output |
 | `--no-color` | Disable ANSI color codes |
 
 Successful compilation keeps Cargo, clang, Swift, and linker implementation
-details out of the default output. Pass `--verbose` to stream those toolchain
-diagnostics; if an internal tool fails, Perry shows its captured output even
+details out of the default output. Pass `-v` to print those toolchain
+diagnostics, a repeated linker warning once, or `-vv` to stream them all; if an internal tool fails, Perry shows its captured output even
 without `--verbose`.
 
 ## Compilation Targets

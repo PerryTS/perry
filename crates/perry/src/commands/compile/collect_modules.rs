@@ -556,7 +556,7 @@ fn collect_module_one(
     }
     if ctx.config.cjs_require_diagnostics {
         for warning in computed_require_warnings {
-            perry_parser::say!("{warning}");
+            perry_parser::warn!("{warning}");
         }
     }
     if let Some(dump) = wrap_dump {
@@ -695,7 +695,7 @@ fn collect_module_one(
     let text_loader_sources = text_loader_import_sources(ast_module);
     let source_file_path = canonical.to_string_lossy().to_string();
     if !perry_hir::source_remap::is_covered(&canonical) {
-        perry_parser::say!(
+        perry_parser::warn!(
             "warning: {} is outside --source-root; its real path is baked into the output",
             canonical.display()
         );
@@ -1380,7 +1380,7 @@ fn collect_module_one(
                     // failing the whole compile. Push an empty set to keep
                     // the fill pass aligned with resolved siblings.
                     if matches!(format, OutputFormat::Text) {
-                        perry_parser::say!(
+                        perry_parser::warn!(
                             "  Warning: worker_threads Worker in module {}: {} — \
                              at run time this Worker starts only if its file is a \
                              worker entry compiled into this binary, otherwise it \
@@ -2139,7 +2139,7 @@ fn collect_module_one(
                 } else {
                     match format {
                         OutputFormat::Text => {
-                            perry_parser::say_output!(
+                            perry_parser::warn_output!(
                                 "  Warning: Could not resolve import '{}' from {}",
                                 import.source,
                                 filename
@@ -2158,7 +2158,7 @@ fn collect_module_one(
         for import in unresolved_static {
             if unresolved::elided(&import, values.as_ref()) {
                 if matches!(format, OutputFormat::Text) {
-                    perry_parser::say_output!(
+                    perry_parser::warn_output!(
                         "  Warning: Could not resolve import '{}' from {} (its bindings are \
                          used only as types, so TypeScript drops it)",
                         import.source,

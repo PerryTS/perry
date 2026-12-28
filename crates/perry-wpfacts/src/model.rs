@@ -1485,6 +1485,9 @@ pub struct Model {
     /// The caller's stop flag (`FactsConfig::stop`), read with the bounds
     /// (`Model::stopped`).
     pub stop: Option<&'static std::sync::atomic::AtomicBool>,
+    pub progress: Option<&'static crate::Progress>,
+    /// `work` when `progress` was last told.
+    pub(crate) progress_told: std::cell::Cell<u64>,
     /// Work the compile's earlier passes over the same program already did
     /// (the activation pass, an earlier round, a restart): `max_work` is one
     /// budget for the whole facts phase (`Model::phase_work`).

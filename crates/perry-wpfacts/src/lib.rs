@@ -127,6 +127,17 @@ pub use perry_api_manifest::{
     NativeParam, NativePayload, NativeRejection, NativeResult, NativeSignature,
 };
 
+/// How far an analysis is, for a thread that shows it. The number of steps has
+/// no known end: it depends on what the solver finds.
+#[derive(Debug, Default)]
+pub struct Progress {
+    /// Of the whole facts phase, the activation pass included. Rises while the
+    /// solver works.
+    pub steps: std::sync::atomic::AtomicU64,
+    /// The solver is done; what follows reads its result.
+    pub solved: std::sync::atomic::AtomicBool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct FactsConfig {
     /// Export body classifications for the compiler diagnostic mode only.
@@ -255,6 +266,7 @@ pub struct FactsConfig {
     /// claims nothing, as past a limit. Once set it stays set until the
     /// analysis has returned.
     pub stop: Option<&'static std::sync::atomic::AtomicBool>,
+    pub progress: Option<&'static Progress>,
     /// The driver knows the program can run interpreted code (a deferred
     /// `new Function`/`eval` site or `node:vm`). Not a kill (decision 150):
     /// interpreted code is the ⊤ summary node; see
@@ -1027,6 +1039,7 @@ fn generate<'a>(
     (g.m.max_pts, g.m.max_work, g.m.max_nodes) = cfg.solve_bounds();
     g.m.work_before = work_before;
     g.m.stop = cfg.stop;
+    g.m.progress = cfg.progress;
     g.m.gen_budget = true;
     // Interpreted code reads and writes any global (E20; the prototype-write
     // guard does not cover it) and catches what compiled code throws. Code
@@ -1424,6 +1437,12 @@ fn compute_act<'a>(
         };
     }
     stop_point!();
+    g.m.tell_progress();
+    if let Some(progress) = cfg.progress {
+        progress
+            .solved
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     g.m.native_values_unknown_to_verdicts();
     // D2: the set at the fixpoint is final: the walked bodies outside it
     // were inert.

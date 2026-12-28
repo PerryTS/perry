@@ -227,7 +227,7 @@ pub(crate) fn print_deferred_eval_notice(format: OutputFormat) {
     let plural = if n == 1 { "site" } else { "sites" };
     // ANSI yellow + bold so the notice stands out from the surrounding build
     // log; degrade to plain text when stderr isn't a TTY.
-    let tty = std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let tty = crate::compile_line::stderr_is_terminal();
     let (y, b, r) = if tty {
         ("\x1b[33m", "\x1b[1m", "\x1b[0m")
     } else {
