@@ -402,7 +402,7 @@ impl<'a> Gen<'a> {
                             unreachable!()
                         };
                         let payload = self.local(fx.module, *p);
-                        let it = self.iterate(payload);
+                        let it = self.iterate_payload(payload);
                         self.m.edge(it, out);
                     }
                     _ => self.m.edge(args[2], out),
@@ -481,7 +481,7 @@ impl<'a> Gen<'a> {
                 let v = self.load(res, Key::Named(va));
                 let io = self.step_out_node(fx);
                 self.m.edge(v, io);
-                let all = self.iterate(it);
+                let all = self.iterate_payload(it);
                 self.m.edge(all, io);
                 self.m.add_prim(io, prim::UNDEF);
                 // A for-of loop reads its value only after a step that is
