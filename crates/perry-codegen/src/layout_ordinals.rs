@@ -612,14 +612,18 @@ impl OrdinalEntry {
 /// Windows debug binary has run with cells.
 pub fn names_words_by_cell(executable: bool, triple: Option<&str>) -> bool {
     let triple = triple.map_or_else(crate::codegen::default_target_triple, str::to_string);
-    let opt_level = std::env::var("PERRY_LL_OPT_LEVEL").ok();
-    build_names_words_by_cell(executable, opt_level.as_deref(), &triple)
+    build_names_words_by_cell(executable, is_debug_build(), &triple)
 }
 
-fn build_names_words_by_cell(executable: bool, opt_level: Option<&str>, triple: &str) -> bool {
+/// Is this a debug build (`PERRY_LL_OPT_LEVEL=0`, which `--debug` sets)?
+pub(crate) fn is_debug_build() -> bool {
+    std::env::var("PERRY_LL_OPT_LEVEL").is_ok_and(|level| level.trim() == "0")
+}
+
+fn build_names_words_by_cell(executable: bool, debug: bool, triple: &str) -> bool {
     use crate::fn_record::RecordFormat;
     executable
-        && opt_level.is_some_and(|level| level.trim() == "0")
+        && debug
         && !triple.contains("wasm")
         && RecordFormat::of(triple) != RecordFormat::Coff
         && !crate::target_layout::target_is_ilp32(triple)
