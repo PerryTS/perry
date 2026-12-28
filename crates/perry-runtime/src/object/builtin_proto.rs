@@ -2444,11 +2444,10 @@ pub extern "C" fn js_array_pop_f64_site(arr: *mut crate::array::ArrayHeader) -> 
     )
 }
 
-/// A Map/Set method name the by-name natives do not implement (#11915): the
-/// spec call, `Call(Get(recv, name), recv, args)` — `m.isPrototypeOf(x)`,
-/// `m.toLocaleString()` (whose body invokes `toString`, an ordinary nested
-/// call here), `m.foo()` on a relinked `Map.prototype`, or the TypeError for
-/// a missing method.
+/// The spec call of the member `name`, `Call(Get(recv, name), recv, args)`, for
+/// a receiver whose methods are ordinary properties: a Map, a Set or a Promise
+/// (#11915). It runs an own, inherited or built-in function, or throws the
+/// TypeError for a member that is none.
 ///
 /// A method reached here that dispatches by name back into this lookup can
 /// form a cycle of runtime frames only, which no compiled prologue's stack
@@ -2457,7 +2456,7 @@ pub extern "C" fn js_array_pop_f64_site(arr: *mut crate::array::ArrayHeader) -> 
 /// into the guard page. No state of its own: the agent's stack limit is the
 /// one every prologue reads.
 #[optimize(size)]
-pub(crate) unsafe fn call_unknown_collection_method(
+pub(crate) unsafe fn get_and_call_member(
     recv: f64,
     name: &[u8],
     args: &[f64],

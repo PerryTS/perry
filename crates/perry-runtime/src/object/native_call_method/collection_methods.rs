@@ -29,39 +29,6 @@ fn is_backed_collection_method(
     }
 }
 
-/// A method the receiver's prototype chain declares in user code (a
-/// `class X extends Map` override) is what `obj.get(k)` calls; the collection
-/// arms only answer for the inherited builtins.
-pub(super) unsafe fn call_inherited_user_method(
-    root_scope: &crate::gc::RuntimeHandleScope,
-    object: f64,
-    method_name: &str,
-    args: impl FnOnce() -> Vec<f64>,
-) -> Option<f64> {
-    let addr = (object.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-    let key = crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32);
-    if key.is_null() {
-        return None;
-    }
-    let method = super::super::prototype_chain::resolve_inherited_field(addr, key)?;
-    if !crate::array::value_is_own_user_method(f64::from_bits(method.bits()), method_name) {
-        return None;
-    }
-    let method = root_scope.root_nanbox_f64(f64::from_bits(method.bits()));
-    let receiver = root_scope.root_nanbox_f64(object);
-    let bound = crate::closure::clone_closure_rebind_this(
-        method.get_nanbox_u64(),
-        receiver.get_nanbox_f64(),
-    );
-    let args = args();
-    Some(crate::closure::native_call_value_this(
-        f64::from_bits(bound),
-        crate::closure::JsThis::from_f64(receiver.get_nanbox_f64()),
-        args.as_ptr(),
-        args.len(),
-    ))
-}
-
 /// #11915: a method call on a Map or a Set is an ordinary one: the receiver's
 /// real `Get`, whose chain reaches `Object.prototype`, never a silent
 /// `undefined`. `size` is an accessor of the prototype, whose Number is not
@@ -82,14 +49,12 @@ pub(super) unsafe fn call_collection_member(
     if !crate::map::is_registered_map(addr) && !crate::set::is_registered_set(addr) {
         return None;
     }
-    Some(
-        crate::object::builtin_proto::call_unknown_collection_method(
-            object,
-            method_name.as_bytes(),
-            &args(),
-            key.callee_text,
-        ),
-    )
+    Some(crate::object::builtin_proto::get_and_call_member(
+        object,
+        method_name.as_bytes(),
+        &args(),
+        key.callee_text,
+    ))
 }
 
 type Dispatch = unsafe fn(&[crate::gc::RuntimeHandle], f64, &str) -> Option<f64>;
@@ -132,14 +97,12 @@ unsafe fn dispatch_map_set_installed(
         if !is_backed_collection_method(backing, method_name) {
             return None;
         }
-        return Some(
-            crate::object::builtin_proto::call_unknown_collection_method(
-                object,
-                method_name.as_bytes(),
-                &crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles),
-                std::ptr::null(),
-            ),
-        );
+        return Some(crate::object::builtin_proto::get_and_call_member(
+            object,
+            method_name.as_bytes(),
+            &crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(arg_handles),
+            std::ptr::null(),
+        ));
     }
     None
 }

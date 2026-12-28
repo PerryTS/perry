@@ -26,7 +26,6 @@ mod object_proto;
 mod own_slot;
 mod patched_proto;
 mod primitive_methods;
-pub(crate) mod promise_methods;
 mod proto_dispatch;
 mod string_methods;
 pub(crate) use collection_methods::install as install_collection_dispatch;
