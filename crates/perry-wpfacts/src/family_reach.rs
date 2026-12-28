@@ -870,11 +870,15 @@ impl Verdicts {
     }
 }
 
-/// L2 from the model's own tables: every token the solve minted is a value
-/// the program may hold.
+/// L2 from the model's own tables: every token the program may hold
+/// (`TokenValues::held`). A token only a question names, a prototype asked
+/// for a write of a key, is no value of the program.
 fn observe_tokens(m: &Model, v: &mut Verdicts) {
     let ix = index();
     for (t, kind) in m.toks.iter().enumerate() {
+        if !m.toks.held(t as Tok) {
+            continue;
+        }
         match kind {
             TokKind::Builtin(BuiltinNs::Other | BuiltinNs::GlobalThis) => {}
             TokKind::Builtin(_) => {

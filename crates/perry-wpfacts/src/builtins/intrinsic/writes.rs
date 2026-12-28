@@ -108,10 +108,11 @@ pub(crate) fn intrinsic_miss_for(
 }
 
 /// Ask each native prototype of `names` about key `a`; `false`: one holds a
-/// value no record names.
+/// value no record names. The prototypes are asked, not held
+/// (`Model::tok_asked`).
 pub(super) fn miss_on_holders(m: &mut Model, names: &[String], a: Atom, miss: &NativeMiss) -> bool {
     for name in names {
-        let np = m.tok(TokKind::native_proto(name));
+        let np = m.tok_asked(TokKind::native_proto(name));
         let written = match miss {
             NativeMiss::Lookup(_, _) => native_accessor_written(m, np, a),
             _ => native_written(m, np, a),
