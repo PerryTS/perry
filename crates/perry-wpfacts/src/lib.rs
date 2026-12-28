@@ -959,6 +959,7 @@ fn generate<'a>(
     g.m.ta_slice_sabotage = cfg.sabotage.as_deref() == Some("sliceowner");
     g.m.view_species_sabotage = cfg.sabotage.as_deref() == Some("viewspecies");
     g.m.ns_tag_sabotage = sabotage_names(cfg, "nstag");
+    g.m.null_end_sabotage = sabotage_names(cfg, "nullend");
     g.m.ta_from_sabotage = cfg.sabotage.as_deref() == Some("tafrom");
     g.m.bytes_operand_off = !perry_hir::fact_flags::switch_on("PERRY_FACTS_BYTES_OPERAND");
     g.m.bytes_operand_sabotage = cfg.sabotage.as_deref() == Some("bytesoperand");

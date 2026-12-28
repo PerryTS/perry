@@ -340,6 +340,7 @@ impl Model {
                     && !self.settle_val_runs()
                     && !self.settle_define()
                     && !self.settle_proto_first()
+                    && !self.settle_null_end()
                     && !self.settle_own_stopped()
                     && !self.settle_realm_set()
                     && !self.settle_record_entry()

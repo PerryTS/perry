@@ -114,9 +114,9 @@ pub(crate) use intrinsic::family::{NativeFamily, declared_box, declared_family, 
 #[cfg(test)]
 pub(crate) use intrinsic::locked_chain::lock_key;
 pub(crate) use intrinsic::locked_chain::{
-    chain_holder, family_chain_lacks, function_chain_lacks, locked_chain_defines,
-    locked_chain_read, native_chain, native_locked, object_chain_locked, object_final_read,
-    object_proto_lacks, object_proto_method, proto_read_final, url_attribute,
+    born_without_proto, chain_holder, family_chain_lacks, function_chain_lacks,
+    locked_chain_defines, locked_chain_read, native_chain, native_locked, object_chain_locked,
+    object_final_read, object_proto_lacks, object_proto_method, proto_read_final, url_attribute,
 };
 pub(crate) use intrinsic::member_native::{anyfall, canonical_native, native_model};
 use intrinsic::member_native::{
