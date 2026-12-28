@@ -267,7 +267,7 @@ fn visit_runtime_handle_slot(stack: StackRef, index: usize, visitor: &mut Runtim
         #[cfg(not(target_arch = "wasm32"))]
         RuntimeHandleSlot::Vacant => false,
         #[cfg(not(target_arch = "wasm32"))]
-        RuntimeHandleSlot::NanboxVec(address) => {
+        RuntimeHandleSlot::HandleVec(address) => {
             scoped::visit_rooted_cells(*address, visitor);
             false
         }

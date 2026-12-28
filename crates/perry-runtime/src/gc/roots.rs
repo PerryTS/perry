@@ -161,7 +161,7 @@ pub(super) enum RuntimeHandleSlot {
     Vacant,
     /// The buffer of a `RootedSlice` (the address of its owner).
     #[cfg(not(target_arch = "wasm32"))]
-    NanboxVec(usize),
+    HandleVec(usize),
 }
 
 /// A thread's mutable root scanner list: a prefix of the runtime's own static
@@ -1082,6 +1082,37 @@ impl<'a> RuntimeRootVisitor<'a> {
             }
             RuntimeRootVisitMode::Copy { mark } => {
                 (*mark)(f64::from_bits(copy_tag | (addr as u64 & POINTER_MASK)));
+            }
+        }
+    }
+
+    /// Visit one word of a buffer of handles on the Rust heap. A handle holds
+    /// whatever its producer gave it: a boxed value or a raw address (an
+    /// object, a string, a header). The word keeps alive exactly what the same
+    /// word keeps alive on the thread stack.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn visit_held_word(&mut self, word: u64) {
+        let named = match &mut self.mode {
+            RuntimeRootVisitMode::Mark { valid_ptrs } => {
+                super::noroots::mark_held_word(word, valid_ptrs)
+            }
+            RuntimeRootVisitMode::Copy { mark } => {
+                if word & crate::value::TAG_MASK != 0 {
+                    (*mark)(f64::from_bits(word));
+                    decode_nanboxed_root_word(word).is_some()
+                } else {
+                    let mut named = false;
+                    super::noroots::held_word_starts(word, &mut |start| {
+                        named = true;
+                        (*mark)(f64::from_bits(POINTER_TAG | start as u64));
+                    });
+                    named
+                }
+            }
+        };
+        if let Some(stats) = self.root_source_stats {
+            unsafe {
+                (*stats).record_scan(word != 0, named);
             }
         }
     }

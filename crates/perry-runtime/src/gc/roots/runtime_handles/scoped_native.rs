@@ -8,7 +8,7 @@
 //! What the scan does not reach is memory on the Rust heap. The forms that
 //! hold a run-time count of values ([`RootedSlice`], the iterator of
 //! `root_nanbox_u64_slice_iter`) keep their buffer named on the thread's
-//! handle stack (`RuntimeHandleSlot::NanboxVec`), which the runtime-handle
+//! handle stack (`RuntimeHandleSlot::HandleVec`), which the runtime-handle
 //! root scanner visits; `StackRoots` and `NewTargetSave`
 //! store on that stack directly.
 //!
@@ -182,7 +182,7 @@ impl Drop for NewTargetSave<'_> {
 }
 
 /// A run-time count of rooted values. The handles live in one buffer on the
-/// Rust heap; a `NanboxVec` entry of the handle stack names the buffer's
+/// Rust heap; a `HandleVec` entry of the handle stack names the buffer's
 /// owner, and the runtime-handle scanner visits every word of it. Dereferences
 /// to the handles.
 pub struct RootedSlice<'scope> {
@@ -194,7 +194,7 @@ impl<'scope> RootedSlice<'scope> {
     fn publish(cells: Vec<RuntimeHandle<'scope>>) -> Self {
         let cells = Box::new(cells);
         let address = &raw const *cells as usize;
-        let index = runtime_handle_stack().push(RuntimeHandleSlot::NanboxVec(address));
+        let index = runtime_handle_stack().push(RuntimeHandleSlot::HandleVec(address));
         Self { cells, index }
     }
 
@@ -279,7 +279,7 @@ impl Drop for RootedSlice<'_> {
         // still names this buffer, then pop what is vacant on top.
         let stack = runtime_handle_stack();
         let address = &raw const *self.cells as usize;
-        if stack.get(self.index) == Some(RuntimeHandleSlot::NanboxVec(address)) {
+        if stack.get(self.index) == Some(RuntimeHandleSlot::HandleVec(address)) {
             stack.set(self.index, RuntimeHandleSlot::Vacant);
         }
         while let Some(top) = stack.len().checked_sub(1) {
@@ -291,13 +291,12 @@ impl Drop for RootedSlice<'_> {
     }
 }
 
-/// The scanner's visit of one `NanboxVec` entry.
+/// The scanner's visit of one `HandleVec` entry.
 pub(super) fn visit_rooted_cells(address: usize, visitor: &mut RuntimeRootVisitor<'_>) {
     // SAFETY: the entry is retired before its buffer's owner is freed.
     let cells = unsafe { &*(address as *const Vec<RuntimeHandle<'static>>) };
     for cell in cells.iter() {
-        // SAFETY: a `Cell<u64>` is one initialized word.
-        visitor.visit_nanbox_u64_slot(unsafe { &mut *cell.word.as_ptr() });
+        visitor.visit_held_word(cell.word.get());
     }
 }
 

@@ -234,6 +234,58 @@ fn seed_malloc(word: u64, roots: &mut u64) -> bool {
     true
 }
 
+/// What one scanned word keeps alive: every cell of this thread's page heap
+/// it names (while that heap is being collected), else the malloc object it
+/// names. `seeded` sees the outcome of each named cell. True: the word names
+/// something. The one resolver of a word that may be a boxed value or a raw
+/// address, wherever the word was read: the thread stack, a register, or a
+/// buffer of handles on the Rust heap.
+fn seed_word(
+    word: u64,
+    cells: bool,
+    seeded: &mut dyn FnMut(Seed, scan::Form),
+    malloc_roots: &mut u64,
+) -> bool {
+    let mut hit = false;
+    if cells {
+        scan::named(word, &mut |cell, form| {
+            hit = true;
+            seeded(unsafe { seed_cell(cell.header as usize) }, form);
+        });
+    }
+    hit || seed_malloc(word, malloc_roots)
+}
+
+/// A word of a handle buffer on the Rust heap. A handle is a value that would
+/// be a stack word had its owner kept it in a local, so the buffer's word is
+/// read as the stack scan reads a stack word: moving a handle from a local
+/// into a buffer never changes what it keeps alive. True: the word names
+/// something.
+pub(super) fn mark_held_word(word: u64, valid_ptrs: &ValidPointerSet) -> bool {
+    if !crate::pheap::young_collecting()
+        && full_trace::handle_trace_active()
+        && full_trace::observe_handle(word, valid_ptrs)
+    {
+        return true;
+    }
+    seed_word(word, crate::pheap::collecting(), &mut |_, _| {}, &mut 0)
+}
+
+/// The start address of everything a raw word of a handle buffer names, for a
+/// visitor that reports values instead of marking them.
+pub(super) fn held_word_starts(word: u64, f: &mut dyn FnMut(usize)) {
+    let mut hit = false;
+    scan::named(word, &mut |cell, _| {
+        hit = true;
+        f(cell.header as usize + GC_HEADER_SIZE);
+    });
+    if !hit {
+        if let Some(header) = malloc_named(word) {
+            f(header as usize + GC_HEADER_SIZE);
+        }
+    }
+}
+
 /// `PHEAP_ROOTS=scan`: the stack roots of this collection are the
 /// cells and malloc objects the scan names. Called from the root scan
 /// (ConservativeStack subphase) of every collection.
@@ -256,25 +308,19 @@ pub(super) fn scan_roots(valid_ptrs: &ValidPointerSet) {
         if handles && full_trace::observe_handle(word, valid_ptrs) {
             return;
         }
-        let mut hit = false;
-        if cells {
-            scan::named(word, &mut |cell, form| {
-                hit = true;
-                match unsafe { seed_cell(cell.header as usize) } {
-                    Seed::Seeded => {
-                        by_form[form as usize] += 1;
-                        if at < scan::REGS {
-                            scan::REG_ONLY.set(scan::REG_ONLY.get() + 1);
-                        } else if at >= half {
-                            scan::UPPER_ONLY.set(scan::UPPER_ONLY.get() + 1);
-                        }
-                    }
-                    Seed::NoHeader => no_header += 1,
-                    Seed::Marked => {}
+        let mut seeded = |seed: Seed, form: scan::Form| match seed {
+            Seed::Seeded => {
+                by_form[form as usize] += 1;
+                if at < scan::REGS {
+                    scan::REG_ONLY.set(scan::REG_ONLY.get() + 1);
+                } else if at >= half {
+                    scan::UPPER_ONLY.set(scan::UPPER_ONLY.get() + 1);
                 }
-            });
-        }
-        if hit || seed_malloc(word, &mut malloc_roots) {
+            }
+            Seed::NoHeader => no_header += 1,
+            Seed::Marked => {}
+        };
+        if seed_word(word, cells, &mut seeded, &mut malloc_roots) {
             cand += 1;
         }
     });

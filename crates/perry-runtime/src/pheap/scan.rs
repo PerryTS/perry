@@ -351,11 +351,22 @@ pub fn who() -> bool {
     scanning() && KEEPS.get() & KEEPS_WHO != 0
 }
 
-/// Unit tests: this thread runs in scan mode.
+/// Unit tests: this thread runs in scan mode, as every compiled program does.
+/// The test build's default reads no stack word, so that a test can assert an
+/// object's death; a test whose subject lives in a handle across a collection
+/// calls this first, because on this target a handle is a stack word.
 #[cfg(test)]
 pub fn test_force_scan() {
     read_env();
     MODE.set(SCAN);
+}
+
+/// Unit tests: the scan of this thread reads no stack word and no register,
+/// so an object survives only through a root that is not a local.
+#[cfg(test)]
+pub fn test_blind_scan() {
+    mode();
+    SABOTAGE.set(NOSTACK | NOREGS);
 }
 
 #[inline]

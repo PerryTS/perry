@@ -1,5 +1,8 @@
 use super::*;
 
+// It counts a scope's entries and writes an entry through its handle: where
+// the stack is scanned a scope has no entries and a handle is a copy.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn borrowed_ffi_dispatch_keeps_one_root_and_leaves_exit_to_its_owner() {
     let base = js_ffi_root_scope_enter();
@@ -214,6 +217,8 @@ fn late_scope_drop_resolves_os_tls_without_retaining_its_address() {
     assert!(DROPPED.load(Ordering::SeqCst));
 }
 
+// Real handle scopes exist only where the collector does not scan the stack.
+#[cfg(target_arch = "wasm32")]
 #[test]
 fn native_argument_cells_are_marked_and_rewritten_in_place() {
     let nursery = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
@@ -234,4 +239,68 @@ fn native_argument_cells_are_marked_and_rewritten_in_place() {
     assert_eq!(unsafe { *cell.get() }, 43.0);
     drop(scope);
     assert_eq!(RuntimeHandleScope::active_len_for_tests(), before);
+}
+
+/// Births for the test below, in a frame that is gone when the collections
+/// run: the only name of each kept object is a word of `keep`.
+#[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
+fn born_into<'scope>(
+    scope: &'scope RuntimeHandleScope,
+    keep: &mut crate::gc::RootedSlice<'scope>,
+) -> [usize; 3] {
+    let raw = crate::object::js_object_alloc(0, 1);
+    keep.push(scope.root_raw_mut_ptr(raw));
+    let boxed = crate::object::js_object_alloc(0, 1);
+    keep.push(scope.root_nanbox_f64(crate::value::js_nanbox_pointer(boxed as i64)));
+    let dropped = crate::object::js_object_alloc(0, 1);
+    [raw as usize, boxed as usize, dropped as usize]
+}
+
+/// A handle made from a raw pointer holds an untagged address. Held only by a
+/// `RootedSlice`, with the stack scan reading no word, it keeps its object
+/// through a young and a full collection, as the same word in a local would.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_raw_pointer_handle_held_only_by_a_rooted_slice_survives_young_and_full_collections() {
+    use crate::gc::mark::heap_objects;
+    let scope = RuntimeHandleScope::new();
+    let mut keep = crate::gc::RootedSlice::new();
+    let [raw, boxed, dropped] = born_into(&scope, &mut keep);
+    // This frame still holds the addresses as numbers: the scan reads no word.
+    crate::pheap::scan::test_blind_scan();
+    assert!(heap_objects().contains(&raw) && heap_objects().contains(&dropped));
+
+    crate::gc::gc_collect_minor();
+    assert!(
+        heap_objects().contains(&raw),
+        "raw-pointer handle, young collection"
+    );
+    assert!(
+        heap_objects().contains(&boxed),
+        "boxed handle, young collection"
+    );
+    assert_eq!(keep[0].get_raw_mut_ptr::<u8>() as usize, raw);
+
+    crate::gc::js_gc_collect();
+    assert!(
+        heap_objects().contains(&raw),
+        "raw-pointer handle, full collection"
+    );
+    assert!(
+        heap_objects().contains(&boxed),
+        "boxed handle, full collection"
+    );
+    // The premise: nothing but the slice kept them.
+    assert!(
+        !heap_objects().contains(&dropped),
+        "an object no handle holds is collected"
+    );
+
+    drop(keep);
+    crate::gc::js_gc_collect();
+    assert!(
+        !heap_objects().contains(&raw),
+        "the slice was the only name"
+    );
 }
