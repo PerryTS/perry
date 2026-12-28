@@ -82,7 +82,7 @@ macro_rules! aliases_are_vars {
 }
 
 /// `import type ..`, `export type { .. }`, `import type X = ..`.
-pub(super) fn is_type_only(d: &ast::ModuleDecl) -> bool {
+pub(crate) fn is_type_only(d: &ast::ModuleDecl) -> bool {
     match d {
         ast::ModuleDecl::Import(i) => i.type_only,
         ast::ModuleDecl::ExportNamed(e) => e.type_only,
@@ -92,7 +92,7 @@ pub(super) fn is_type_only(d: &ast::ModuleDecl) -> bool {
 }
 
 /// `type A` in `import { type A, b }`.
-pub(super) fn is_type_import(s: &ast::ImportSpecifier) -> bool {
+pub(crate) fn is_type_import(s: &ast::ImportSpecifier) -> bool {
     matches!(s, ast::ImportSpecifier::Named(n) if n.is_type_only)
 }
 
@@ -107,7 +107,7 @@ pub(super) fn is_this_param(p: &ast::Param) -> bool {
 /// A namespace that holds only a `const enum` is not erased: an object is made
 /// for it. tsc makes none by default, but does under `isolatedModules` and
 /// `preserveConstEnums`.
-pub(super) fn is_erased(d: &ast::Decl) -> bool {
+pub(crate) fn is_erased(d: &ast::Decl) -> bool {
     match d {
         ast::Decl::Class(c) => c.declare,
         // Without a body: an overload.
