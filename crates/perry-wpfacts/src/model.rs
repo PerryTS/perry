@@ -1610,6 +1610,9 @@ pub struct Model {
     /// Rest parameter arrays (`Model::is_rest_arr`): index-exact
     /// (`Model::index_slot`) from their birth.
     pub rest_param_tmpls: crate::pts::FxHashSet<TmplId>,
+    /// `rest_template_tok`'s last answer per function, with the id of the
+    /// interned set (`Pts::set_id`) it was found in.
+    pub(crate) rest_template_memo: crate::pts::FxHashMap<FnIdx, (u64, Option<Tok>)>,
     /// Rule R-FROM-ARGS: `Array.from(arguments)` templates of a strict
     /// function's own (unmapped) `arguments` object, each with that
     /// object's template. ECMA-262 23.1.2.1 step 5 with 10.4.4.6 step 20

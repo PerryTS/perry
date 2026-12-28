@@ -444,10 +444,21 @@ impl Model {
     /// The rest template token of `f` (`rest_template_any`).
     pub(super) fn rest_template_tok(&mut self, f: FnIdx) -> Option<Tok> {
         let r = self.funcs[f as usize].rest?;
-        let mut ts = Vec::new();
-        self.nodes[r as usize].pts.sorted_into(&mut ts);
-        ts.into_iter().find(
-            |&t| matches!(self.toks[t as usize], TokKind::Obj(tm, NO_CTX) if self.call_filled(tm)),
-        )
+        // An interned set's id names one content for ever, and whether a
+        // token is a template's is fixed at generation: the answer for an
+        // id stands.
+        let id = self.nodes[r as usize].pts.set_id();
+        if let (Some(id), Some(&(at, found))) = (id, self.rest_template_memo.get(&f)) {
+            if at == id {
+                return found;
+            }
+        }
+        let found = self.nodes[r as usize].pts.min_where(
+            |t| matches!(self.toks[t as usize], TokKind::Obj(tm, NO_CTX) if self.call_filled(tm)),
+        );
+        if let Some(id) = id {
+            self.rest_template_memo.insert(f, (id, found));
+        }
+        found
     }
 }

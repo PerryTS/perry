@@ -317,6 +317,7 @@ mod locked_store;
 mod locked_top_define;
 mod locked_top_store;
 mod logical_and;
+mod lookup_by_hash;
 mod loop_condition_write;
 mod loop_step;
 mod made_root_calls;
