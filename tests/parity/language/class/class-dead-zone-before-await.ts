@@ -4,9 +4,12 @@ let ran = "";
 const step = async (n: number) => { ran += n; return n; };
 const settle = async (f: () => Promise<unknown>): Promise<string> => {
   ran = "";
+  const result = f();
+  // The next form starts, and clears `ran`, before this one settles.
+  const evaluated = ran;
   let out: string;
-  try { out = "value " + String(await f()); } catch (e) { out = String(e); }
-  return `${out} | ran "${ran}"`;
+  try { out = "value " + String(await result); } catch (e) { out = String(e); }
+  return `${out} | ran "${evaluated}"`;
 };
 const forms = { construct, expression, store, storeExpression, call, heritage };
 let started = Promise.resolve();
