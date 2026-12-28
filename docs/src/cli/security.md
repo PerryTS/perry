@@ -1,29 +1,28 @@
 # Security
 
-This page is for people who compile packages that others wrote. Perry can refuse to build
-a program that does more than you allow, and can write files that help to check or confine
-the finished program.
+This page is for people who compile packages that others wrote. Perry can check what those
+packages call while it builds, and can write files that help to check or confine the
+finished program.
 
-**These checks read the source; they are not a sandbox.** They find the plain ways to do
-something. A package that hides what it does gets past them, and so does some ordinary
-code; each section says what is not seen. Use them to notice a change in a dependency, and
-use the operating system (a container, a user without rights, a firewall) as the barrier.
+**The checks help you to notice a change in a dependency. They do not see every call and
+they are no barrier.** For a barrier, use the operating system: a container, a user without
+rights, a firewall.
 
 | You want to | Use |
 |---|---|
 | choose which packages are compiled | [`compilePackages` and `allow`](#packages) |
 | choose which packages may link native code | [`allow.nativeLibrary`](#packages), [`nativeAddons`](../packages/porting.md#native-addons) |
-| refuse programs that start other programs | [`lockdown`](#lockdown) |
-| refuse code from a text | [`perry.eval = "error"`](../language/limitations.md#refusing-eval) |
-| limit what each package calls | [`permissions`](#permissions) |
-| limit the servers that `fetch` names | [`allowedHosts`](#allowed-hosts) |
+| notice programs that start other programs | [`lockdown`](#lockdown) |
+| notice code that is run from a text | [`perry.eval = "error"`](../language/limitations.md#refusing-eval) |
+| notice what each package calls | [`permissions`](#permissions) |
+| notice the servers that `fetch` names | [`allowedHosts`](#allowed-hosts) |
 | see which Node.js functions each package calls | [`perry audit --sbom`](#sbom) |
 | confine the finished program (macOS) | [`--emit-sandbox`](#emit-sandbox) |
 | confine the build of native libraries (macOS) | [`PERRY_SANDBOX_BUILDRS`](#sandbox-buildrs) |
 | check that a file is the one you built | [`--emit-attest`](#emit-attest) |
 
-The settings below stand in the `perry` object of your project's `package.json`. A package
-cannot change them. `perry install` also looks for known malware before it installs, see
+The settings below stand in the `perry` object of your project's `package.json`, not in the
+one of a package. `perry install` also looks for known malware before it installs, see
 [Commands](commands.md#install).
 
 ## Packages
@@ -51,29 +50,29 @@ cannot change them. `perry install` also looks for known malware before it insta
 
 ## Lockdown
 
-`--lockdown` (`"lockdown": true`, `PERRY_LOCKDOWN=1`) stops the build when the program
+`--lockdown` (`"lockdown": true`, `PERRY_LOCKDOWN=1`) stops the build when it finds
 
-- calls `child_process`,
-- links a package with `perry.nativeLibrary`,
-- or calls a Node.js module by a computed name, such as `fs[name]()`.
+- a call of `child_process`,
+- a package with `perry.nativeLibrary`,
+- or a call of a Node.js module by a computed name, such as `fs[name]()`.
 
-The message lists each place. Not seen: a function taken out of a CommonJS `require`, as in
-`const { execSync } = require("child_process")`. Lockdown does not refuse `eval`; set
-[`eval`](../language/limitations.md#refusing-eval) for that.
+The message lists each place. This helps you to notice such code; it is no barrier. `eval`
+has [a setting of its own](../language/limitations.md#refusing-eval).
 
 ### Computed names
 
 Without `lockdown`, `fs[name]()` is allowed, because packages such as `graceful-fs` need
-it. It can only reach functions of that module. To refuse it without the rest of lockdown,
-set `"allowDynamicStdlibDispatch": false`. The build then stops with error `U006`.
+it. To check for it without the rest of lockdown, set `"allowDynamicStdlibDispatch": false`.
+The build then stops with error `U006` where it finds one.
 
 Exceptions: a list of package names in `allowDynamicStdlibDispatch`, or the comment
 `// @perry-allow-dynamic` above the line. The comment works only in your own files.
 
 ## Permissions
 
-`permissions` says for each package what it may call. `"*"` stands for all others, and an
-empty list allows nothing. Your own code may do everything.
+`permissions` names for each package the kinds of calls you expect from it. `"*"` stands for
+all other packages, and an empty list means none. Your own code is not checked. This helps
+you to notice a package that starts to do something new; it is no barrier.
 
 ```json
 {
@@ -87,29 +86,20 @@ empty list allows nothing. Your own code may do everything.
 }
 ```
 
-| Name | Allows these calls, and only these are refused without it |
+| Name | For |
 |---|---|
-| `fs:read` | `fs.readFileSync`, `fs.existsSync` |
-| `fs:write` | `fs.writeFileSync`, `appendFileSync`, `mkdirSync`, `unlinkSync` |
+| `fs:read` | reading files |
+| `fs:write` | writing and deleting files |
 | `proc:env`, `proc:argv` | `process.env`, `process.argv` |
 | `proc:exec` | `child_process` |
 | `net:fetch` | `fetch()` |
-| `net:listen` | `net.createServer` |
+| `net:connect`, `net:listen` | connections and servers of `node:net` |
+| `crypto` | `node:crypto` |
 | `*` | everything |
 
-The build stops with a list of each package, call and missing name. To start, set
+When the check finds a call without its name, the build stops and lists the package, the
+call and the name. To start, set
 `"*": []`, build, and allow what the list shows and you agree with.
-
-Everything else passes without a message. That includes:
-
-- the rest of `fs`, such as `rmSync`, `readdirSync`, `statSync`, the functions with a callback
-  and `fs/promises`;
-- `net.connect`, `http`, `https`, `tls`, `WebSocket` and `globalThis.fetch`;
-- `node:crypto`;
-- a function kept in a variable, or taken out of a CommonJS `require`.
-
-The names `net:connect` and `crypto` exist, but the usual calls (`net.connect`,
-`crypto.randomBytes`, `crypto.createHash`) pass without them.
 
 ## Allowed hosts {#allowed-hosts}
 
@@ -117,8 +107,9 @@ The names `net:connect` and `crypto` exist, but the usual calls (`net.connect`,
 { "perry": { "allowedHosts": ["api.example.com", "*.cdn.example.com", "https://api.acme.com/v1/*"] } }
 ```
 
-The build stops when a `fetch()` that the check sees names another server, or a server known
-only at run time. `"allowDynamicHosts": true` accepts the second kind.
+The build stops when the check finds a `fetch()` to another server, or to a server known only
+at run time. `"allowDynamicHosts": true` accepts the second kind. This helps you to notice a
+new address; a firewall is the barrier.
 
 | Pattern | Matches |
 |---|---|
@@ -126,10 +117,6 @@ only at run time. `"allowDynamicHosts": true` accepts the second kind.
 | `*.cdn.example.com` | all names below it, not `cdn.example.com` itself |
 | `https://api.acme.com/v1/*` | addresses that begin with this text |
 | `*` | everything |
-
-This check sees less than the others. It misses `fetch` inside an arrow function or a
-callback, `await fetch()`, `http`, `https`, `tls`, `WebSocket` and most calls of `net`.
-Use a firewall if the program must not reach other servers.
 
 ## Which functions a package calls {#sbom}
 

@@ -26,7 +26,7 @@ release.
 | `PERRY_EVAL_CSP` | `0` (on) | `0` makes the empty probe `new Function("")` succeed as in Node; by default it reports that code generation is not available. |  |
 | `PERRY_GLOBAL_SCRIPT_THIS` | `1` | Compiles CommonJS modules so that their top-level `this` is `globalThis` and not `module.exports`. |  |
 | `PERRY_BS3_OWNER` | `1` | Uses Perry's own implementation of the `better-sqlite3` package. |  |
-| `PERRY_LOCKDOWN` | `1` on, `0` off | Stops the build when the program contains a way to run arbitrary code. | `--lockdown`, `perry.lockdown` in package.json |
+| `PERRY_LOCKDOWN` | `1` on, `0` off | Stops the build when a check finds a call that starts programs, or native libraries. | `--lockdown`, `perry.lockdown` in package.json |
 | `PERRY_EMIT_ATTEST` | `1` on, `0` off | Writes a file with the hashes of the binary and its inputs next to it. | `--emit-attest`, `perry.emitAttest` in package.json |
 | `PERRY_EMIT_SANDBOX` | `1` on, `0` off | Writes a sandbox profile for the binary next to it. | `--emit-sandbox`, `perry.emitSandbox` in package.json |
 | `PERRY_SANDBOX_BUILDRS` | `1` | Runs the `build.rs` scripts of native libraries in a sandbox. |  |

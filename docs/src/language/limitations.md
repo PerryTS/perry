@@ -70,16 +70,13 @@ Many libraries can write their code before you compile instead, see
 
 ### Refusing code run from text {#refusing-eval}
 
-`"perry": { "eval": "error" }` in `package.json`, or `eval = "error"` under `[perry]` in `perry.toml`, makes the build fail when the program or one of its packages hands `eval`, `Function()` or `new Function()` a text that is known only at run time. `strict = true` does the same, and also turns on `--strict-dynamic-import` and `--strict-unimplemented`. The build prints one line per place, with file and line. `eval = "defer"` is the default, and `PERRY_ALLOW_EVAL=1` turns the refusal off for one build. A constant text that Perry compiles is not refused; one that it would have to leave to the interpreter is.
+`"perry": { "eval": "error" }` in `package.json`, or `eval = "error"` under `[perry]` in `perry.toml`, makes the build fail when a check finds that the program or one of its packages hands `eval`, `Function()` or `new Function()` a text that is known only at run time. `strict = true` does the same, and also turns on `--strict-dynamic-import` and `--strict-unimplemented`. The build prints one line per place, with file and line. `eval = "defer"` is the default, and `PERRY_ALLOW_EVAL=1` turns the refusal off for one build. A constant text that Perry compiles is not refused; one that it would have to leave to the interpreter is.
 
 The compiler follows the function through other names (`const F = Function`), `(0, eval)`, `globalThis.eval`, `call`, `apply` and `bind`, `Reflect.apply` and `Reflect.construct`, a class that extends `Function`, and the `constructor` of a function that the module declares.
 
-This is a check of the source, not a sandbox. It does **not** refuse:
+This check helps you to notice such code. It does not see every call and it is no barrier; use the operating system for that.
 
-- `node:vm` (`vm.Script`, `runInThisContext` and the like), which runs text in the interpreter;
-- `eval` or `Function` that arrives in a value: an element of an object, an argument, `texts.map(eval)`, or `value.constructor(text)` on a value the compiler does not know.
-
-Other roads run no unknown text in any mode: `setTimeout(text)` throws a `TypeError` as in Node, and a `data:` import or an eval `Worker` whose text is built at run time fails when it is reached (`--strict-dynamic-import` refuses that `import()` at compile time).
+`setTimeout(text)` throws a `TypeError` as in Node. A `data:` import or an eval `Worker` whose text is built at run time fails when it is reached; `--strict-dynamic-import` refuses that `import()` at compile time.
 
 ### What such code cannot change {#code-run-from-text}
 

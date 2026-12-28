@@ -131,7 +131,7 @@ them, the password included, on the command line.
 
 | Flag | What it does |
 |---|---|
-| `--lockdown` | Refuse a program that can start other programs or load native libraries. See [Lockdown](security.md#lockdown). |
+| `--lockdown` | Stop the build when a check finds a call that starts programs, or native libraries. See [Lockdown](security.md#lockdown). |
 | `--strict-dynamic-import` | Fail if a dynamic `import()` names a module only at run time. |
 | `--strict-unimplemented` | Fail if the source uses a Node API that Perry does not have. |
 | `--allow-computed-proto-writes` | Let `obj[key] = value` change the prototype when `key` is `"__proto__"`. |
