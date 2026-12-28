@@ -2,9 +2,10 @@
 //! `vm`) replaces, deletes, redefines and relinks no built-in member of a
 //! namespace holder (`Math`, `JSON`, `Reflect`, `Atomics`, `Intl`, a
 //! constructor's statics), of the realm global, or of a built-in node module
-//! namespace. It adds none to a built-in prototype,
-//! namespace or constructor either (owner 2026-12-28); the realm global and a
-//! node module's exports take new members. The whole-program facts assume it.
+//! namespace. It adds none to a built-in prototype, namespace or constructor
+//! either, changes the `constructor` of none and relinks none (owner
+//! 2026-12-28); the realm global and a node module's exports take new members.
+//! The whole-program facts assume it.
 //!
 //! Two thread-local words say who writes, and neither spans a call into code
 //! that is not the write itself, so compiled code is never taken for
@@ -25,8 +26,9 @@
 //!
 //! Bit 0 of either word is [`ADDS_ONLY`]: interpreted code reaches the write
 //! indirectly (`f.call(..)`, `f.bind(..)()`, `Reflect.apply`, a Proxy, the
-//! receiver of `Reflect.set`). Such a write adds nothing either, but the lock
-//! on replacing, deleting, redefining and relinking covers direct writes only.
+//! receiver of `Reflect.set`). Such a write adds nothing, changes no
+//! `constructor` and relinks nothing either, but the lock on replacing,
+//! deleting and redefining other members covers direct writes only.
 //!
 //! Interpreted code entered from compiled code starts with both words clear
 //! (`dyn_eval::interp_entry`), and a throw the interpreter catches clears
