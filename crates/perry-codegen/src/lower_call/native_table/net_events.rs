@@ -852,7 +852,7 @@ pub(super) const NET_EVENTS_ROWS: &[NativeModSig] = &[
         method: "destroy",
         class_filter: None,
         runtime: "js_node_stream_method_destroy",
-        args: &[NA_F64],
+        args: &[NA_F64, NA_F64],
         ret: NR_F64,
     },
     NativeModSig {

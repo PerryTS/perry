@@ -339,6 +339,9 @@ pub(crate) unsafe fn incoming_message_method(handle: i64, name: &str, args: &[f6
                 args.first()
                     .copied()
                     .filter(|error| !matches!(error.to_bits(), TAG_UNDEFINED | TAG_NULL)),
+                args.get(1)
+                    .copied()
+                    .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
             ),
             "removeListener" | "off" if args.len() >= 2 => {
                 let event = perry_ffi::JsValue::from_bits(args[0].to_bits())

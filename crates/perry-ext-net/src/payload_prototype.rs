@@ -74,7 +74,27 @@ macro_rules! method3 {
 method3!(connect, socket::connect);
 method3!(write, socket::write);
 method3!(end, socket::end);
-method1!(destroy, socket::destroy);
+unsafe extern "C" fn destroy(
+    _: *const RawClosureHeader,
+    this: JsThis,
+    error: f64,
+    callback: f64,
+) -> f64 {
+    if !socket::is_callback(callback) {
+        return socket::destroy(this.as_f64(), error);
+    }
+    let scope = TransientRootScope::enter();
+    let [owner, error, callback] =
+        [this.as_f64(), error, callback].map(|value| scope.root_nanbox(value));
+    let destroyed = socket::get(owner.get(), "destroyed");
+    let destroyed = JsValue::from_bits(destroyed.to_bits()).to_bool();
+    socket::destroy(owner.get(), error.get());
+    perry_ffi::call_destroy_callback(callback.get(), destroyed, error.get());
+    owner.get()
+}
+unsafe extern "C" fn destroy_soon(_: *const RawClosureHeader, this: JsThis) -> f64 {
+    socket::destroy_soon(this.as_f64())
+}
 method1!(read, socket::read);
 unsafe extern "C" fn unshift(
     _: *const RawClosureHeader,
@@ -371,7 +391,15 @@ pub(crate) unsafe extern "C" fn install_socket(raw: *mut c_void) {
                 calls(field(this, emit), this = this, args = [str("close"), prim(bool)], throws = host);
                 calls(field(this, emit), this = this, args = [str("close")], throws = host);
                 returns(this)
-            })] reference export crate::payload_prototype::destroy, 1; with_length(1), with_flags(perry_ffi::FN_BUILTIN)), 1);
+            })] reference export crate::payload_prototype::destroy, 2; with_length(2), with_flags(perry_ffi::FN_BUILTIN)), 2);
+        proto.method("destroySoon", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.destroySoon", effects = {
+                calls(field(this, emit), this = this, args = [str("prefinish")], throws = host);
+                calls(field(this, emit), this = this, args = [str("finish")], throws = host);
+                calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined), address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
+                calls(field(this, emit), this = this, args = [str("close"), prim(bool)], throws = host);
+                calls(field(this, emit), this = this, args = [str("close")], throws = host);
+                returns(prim(undefined))
+            })] reference export crate::payload_prototype::destroy_soon, 0; with_length(0), with_flags(perry_ffi::FN_BUILTIN)), 0);
         proto.method("resetAndDestroy", perry_ffi::fn_info!(#[realm("node:net.Socket.prototype.resetAndDestroy", effects = {
                 calls(field(this, emit), this = this, args = [str("connectionAttemptFailed"), prim(str), prim(num), prim(num), fresh(Error.prototype, fields = {code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined), address: prim(str | undefined), port: prim(num | undefined)})], throws = host);
                 calls(field(this, emit), this = this, args = [str("error"), fresh(Error.prototype, fields = {code: prim(str), errno: prim(num | undefined), syscall: prim(str | undefined), address: prim(str | undefined), port: prim(num | undefined)})], throws = host);

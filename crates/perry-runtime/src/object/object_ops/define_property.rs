@@ -203,7 +203,12 @@ pub(crate) unsafe fn throw_definition_rejected(
             receiver.get_nanbox_u64(),
         ))) == 0;
     let name = describe_value_for_type_error(key.get_nanbox_f64());
-    let message = if no_extend {
+    let is_view = crate::typedarray_props::typed_array_addr_from_value(obj);
+    let message = if is_view.is_some_and(|owner| {
+        crate::typedarray_props::typed_array_canonical_index_validity(owner, &name).is_some()
+    }) {
+        "Invalid typed array index".to_string()
+    } else if no_extend {
         format!("Cannot define property {name}, object is not extensible")
     } else {
         format!("Cannot redefine property: {name}")
@@ -473,6 +478,8 @@ pub(crate) unsafe fn apply_property_descriptor(
                     {
                         return false;
                     }
+                } else if crate::typedarray_props::typed_array_owner_no_extend(addr) {
+                    return false;
                 }
 
                 let has_get = descriptor.has_named(b"get");

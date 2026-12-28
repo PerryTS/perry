@@ -542,7 +542,9 @@ fn shared_view(buf_ptr: *const BufferHeader, start: u32, length: u32) -> *mut Bu
     } else {
         crate::gc::GC_TYPE_BUFFER
     };
-    super::store::new_view(brand, buf_ptr as usize, start, length, false)
+    let addr = buf_ptr as usize;
+    let (owner, offset) = unsafe { (super::store::owner(addr), super::store::view_offset(addr)) };
+    super::store::new_view(brand, owner, offset + start, length, false)
 }
 
 /// The length `subarray` measures its indices with, read before it converts

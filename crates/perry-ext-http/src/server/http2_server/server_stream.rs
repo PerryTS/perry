@@ -241,7 +241,8 @@ pub(super) fn destroy_aborted(handle: i64, error: f64) {
     if exchange_of(handle).is_some() {
         destroy(handle, Some(error), Some(CANCEL));
     } else {
-        crate::server::request::destroy_compat(handle, Some(error));
+        let none = f64::from_bits(TAG_UNDEFINED);
+        crate::server::request::destroy_compat(handle, Some(error), none);
     }
 }
 
@@ -300,8 +301,14 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> Option
         }
         "cork" | "uncork" => on_response(),
         "destroy" => {
-            let error = args.first().copied();
-            destroy(handle, error.filter(|error| truthy(*error)), None);
+            let error = args.first().copied().filter(|error| truthy(*error));
+            let callback = args.get(1).copied().unwrap_or(undefined);
+            let scope = perry_ffi::TransientRootScope::enter();
+            let [callback, given] =
+                [callback, error.unwrap_or(undefined)].map(|value| scope.root_nanbox(value));
+            let over = state_of(handle).is_some_and(|state| state.life() >= Life::Destroyed);
+            destroy(handle, error, None);
+            perry_ffi::call_destroy_callback(callback.get(), over, given.get());
             this
         }
         "close" => {

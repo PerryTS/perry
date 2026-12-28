@@ -301,7 +301,11 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     let is_proxy = crate::proxy_hooks::proxy_is_proxy(recv) != 0;
     // An Error cell is an ordinary object to JSON: its own or inherited
     // `toJSON` resolves through [[Get]] below, as a proxy's does.
-    let is_error = !is_proxy && gc_obj_type(ptr) == crate::gc::GC_TYPE_ERROR;
+    // So is a view with properties of its own.
+    let is_error = !is_proxy
+        && (gc_obj_type(ptr) == crate::gc::GC_TYPE_ERROR
+            || super::replacer::is_buffer_family(ptr)
+                && super::stringify_proxy::view_has_own_names(ptr));
     if !is_proxy
         && !is_error
         && (crate::gc_type_is_not_object!(gc_obj_type(ptr))
@@ -317,9 +321,11 @@ pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> ToJson<*const u8> {
     if !is_proxy && !is_error && to_json_definitely_absent(ptr) {
         return ToJson::Absent(ptr);
     }
-    // `js_object_get_field_by_name` expects a raw (masked) heap pointer for the
-    // ordinary-object path; the receiver `this` is the same value NaN-boxed
-    // with POINTER_TAG.
+    call_to_json(recv)
+}
+
+/// `toJSON` of `recv` by its ordinary [[Get]], and the call if it is a function.
+pub(super) unsafe fn call_to_json(recv: f64) -> ToJson<*const u8> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let recv_handle = scope.root_nanbox_f64(recv);
 
@@ -482,6 +488,12 @@ pub(crate) unsafe fn arm_to_json_result_guard(result: f64) {
 }
 
 #[inline]
+unsafe fn stringify_view(ptr: *const u8, buf: &mut String, depth: u32) -> bool {
+    use super::stringify_proxy::{Replacer, try_stringify_view};
+    try_stringify_view(ptr, buf, "", depth as usize, Replacer::None, false)
+}
+
+#[inline]
 pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut String) {
     let bits: u64 = value.to_bits();
 
@@ -628,13 +640,17 @@ pub(crate) unsafe fn stringify_value(value: f64, type_hint: u32, buf: &mut Strin
         // unrelated memory and the resulting dispatch could segfault on
         // is_object_pointer's `keys_array` deref.
         if crate::buffer::is_registered_buffer(ptr as usize) {
-            stringify_buffer(ptr, buf);
+            if !stringify_view(ptr, buf, 0) {
+                stringify_buffer(ptr, buf);
+            }
             return;
         }
         // Issue #5111: TypedArray (no GcHeader on small ones) detection BEFORE
         // gc_obj_type, same rationale as the buffer check above.
         if crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize).is_some() {
-            stringify_typed_array(ptr, buf);
+            if !stringify_view(ptr, buf, 0) {
+                stringify_typed_array(ptr, buf);
+            }
             return;
         }
         // A Symbol is POINTER_TAG'd but allocated as GC_TYPE_STRING (see
@@ -936,12 +952,16 @@ pub(crate) unsafe fn stringify_value_depth(
         // Issue #639: Buffer/Uint8Array detection BEFORE gc_obj_type — see
         // the matching branch in `stringify_value`.
         if crate::buffer::is_registered_buffer(ptr as usize) {
-            stringify_buffer(ptr, buf);
+            if !stringify_view(ptr, buf, depth) {
+                stringify_buffer(ptr, buf);
+            }
             return;
         }
         // Issue #5111: TypedArray detection BEFORE gc_obj_type (see above).
         if crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize).is_some() {
-            stringify_typed_array(ptr, buf);
+            if !stringify_view(ptr, buf, depth) {
+                stringify_typed_array(ptr, buf);
+            }
             return;
         }
         // A Symbol — see the matching branch in `stringify_value`.

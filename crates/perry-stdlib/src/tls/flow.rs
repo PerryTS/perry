@@ -923,7 +923,16 @@ pub(super) unsafe fn dispatch(handle: i64, method: &str, args: &[f64]) -> f64 {
             .unwrap_or_else(undefined),
         "write" => write(handle, args),
         "end" => end(handle, args),
-        "destroy" => destroy(handle, first),
+        "destroy" => {
+            let scope = RuntimeHandleScope::new();
+            let callback = args.get(1).copied().unwrap_or_else(undefined);
+            let [callback, error] = [callback, first].map(|value| scope.root_nanbox_f64(value));
+            let over = with_flow(handle, |flow| flow.destroyed) == Some(true);
+            destroy(handle, first);
+            let [callback, error] = [callback, error].map(|value| value.get_nanbox_f64());
+            perry_ffi::call_destroy_callback(callback, over, error);
+            nanbox_handle(handle)
+        }
         "read" => read(handle, first),
         "unshift" => unshift(
             handle,

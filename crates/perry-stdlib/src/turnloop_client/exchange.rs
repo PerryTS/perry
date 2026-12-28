@@ -981,7 +981,11 @@ fn feed(engine: &mut Engine, conn_id: i64, input: &[u8]) -> usize {
                     };
                     Ok((consumed, produced))
                 }
-                Err(e) => Err(ClientError::new(e.code, e.message)),
+                Err(e) => {
+                    let (code, reason) =
+                        perry_ffi::refused_response(e.code, e.message, &input[pos..]);
+                    Err(ClientError::new(code, reason))
+                }
             }
         })();
         let (consumed, produced) = match step {
@@ -1006,6 +1010,11 @@ fn feed(engine: &mut Engine, conn_id: i64, input: &[u8]) -> usize {
         // timeout closing the socket: every fetch took five seconds and no
         // connection was ever reusable.
         match produced {
+            Produced::Head(head) if head.status == 101 => {
+                let error = ClientError::new("UND_ERR_SOCKET", "bad upgrade");
+                fail_conn(engine, conn_id, error);
+                return pos;
+            }
             Produced::Head(head) => {
                 if let Err(error) = on_head(engine, conn_id, *head) {
                     fail_conn(engine, conn_id, error);

@@ -546,7 +546,7 @@ pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, val
         && crate::buffer::is_non_indexed_buffer_view(raw as usize)
     {
         if let Some(key) = crate::buffer::canonical_index_key(idx) {
-            crate::buffer::buffer_set_own_prop(raw as usize, &key, value);
+            super::property_ops::set::set_buffer_index_property(raw as usize, &key, value, true);
             return;
         }
     }

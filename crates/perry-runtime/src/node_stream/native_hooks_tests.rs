@@ -814,7 +814,11 @@ extern "C" fn destroy_on_first_data(
     log("data");
     if Z4_DESTROYED_IN_DATA.fetch_add(1, Ordering::SeqCst) == 0 {
         let stream = js_closure_get_capture_f64(closure, 0);
-        js_node_stream_method_destroy(handle(stream), f64::from_bits(TAG_UNDEFINED));
+        js_node_stream_method_destroy(
+            handle(stream),
+            f64::from_bits(TAG_UNDEFINED),
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        );
         // Synchronously after destroy(): the codec is released, before any
         // collection, and no event has been delivered yet.
         let cell = crate::native_payload::stream_hooks_of(stream).map(|(_, cell)| cell);

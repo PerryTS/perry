@@ -544,7 +544,10 @@ pub(super) fn flow_buffered(stream: f64, mut replaced: bool) {
                 s.get_nanbox_f64(),
                 super::read_more::chunk_units(s.get_nanbox_f64(), head),
             );
-            if held && super::read_more::has_rest(s.get_nanbox_f64()) {
+            if held
+                && super::read_more::has_rest(s.get_nanbox_f64())
+                && super::read_more::read_threw(s.get_nanbox_f64())
+            {
                 let lost = crate::array::js_array_shift_f64(pending());
                 super::readable_from_promises::consume_readable_buffered_front(
                     s.get_nanbox_f64(),

@@ -947,7 +947,11 @@ pub extern "C" fn js_object_is_extensible(obj_value: f64) -> f64 {
         }
         let raw = crate::value::js_nanbox_get_pointer(obj_value) as usize;
         if raw > 0x10000 && crate::buffer::is_registered_buffer(raw) {
-            return f64::from_bits(TAG_TRUE);
+            return if crate::typedarray_props::typed_array_owner_no_extend(raw) {
+                f64::from_bits(TAG_FALSE)
+            } else {
+                f64::from_bits(TAG_TRUE)
+            };
         }
         if shapes::shape_word_is_writable(obj) {
             if let Some(shape) = shapes::object_shape_descriptor(obj) {

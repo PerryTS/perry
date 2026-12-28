@@ -92,7 +92,7 @@ impl RootedSocket {
             } else {
                 let payload = &mut *own.payload;
                 payload.ext.bytes_read = payload.ext.bytes_read.saturating_add(len as u64);
-                socket::refresh_timeout_proven(payload, own.link);
+                socket::refresh_timeout_proven(&mut *transport.payload, transport.link);
                 if park_idle {
                     let _ = tl::link_deadline_park(&mut (*transport.payload).core, transport.link);
                 }
@@ -609,6 +609,82 @@ pub fn deadline_cancel(owner: f64) {
         }
     }
 }
+
+/// Set once a socket whose timer the HTTP server runs has a timeout: until
+/// then no connection asks for its own.
+static INACTIVITY_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn inactivity_used() -> bool {
+    INACTIVITY_USED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `setTimeout` of a socket whose timer another protocol runs. That timer may
+/// already be set for something sooner, which this must not postpone: it wakes
+/// soon, and the protocol then takes the first of the two.
+pub(crate) fn note_inactivity_timeout(payload: &mut p::SocketPayload, link: OwnerLink) {
+    let ms = payload.ext.timeout_ms;
+    if ms == 0 {
+        payload.ext.active_at = None;
+        return;
+    }
+    INACTIVITY_USED.store(true, std::sync::atomic::Ordering::Relaxed);
+    payload.ext.active_at = Some(std::time::Instant::now());
+    payload.ext.stuck_bytes = 0;
+    let _ = tl::link_deadline_arm(&mut payload.core, link, ms.min(1_000));
+}
+
+/// `socket.setTimeout(ms)` without its checks.
+pub fn set_timeout(owner: f64, ms: u64) {
+    unsafe {
+        if let Ok(window) = transport_window(owner) {
+            (*window.payload).ext.timeout_ms = ms;
+            note_inactivity_timeout(&mut *window.payload, window.link);
+        }
+    }
+}
+
+/// Take over the socket's timer, or give it back.
+pub fn share_deadline(owner: f64, shared: bool) {
+    unsafe {
+        if let Ok(window) = transport_window(owner) {
+            (*window.payload).ext.shared_deadline = shared;
+        }
+    }
+}
+
+/// The time until the socket's own timeout. `None` without one, or once it
+/// ended and the socket was not active since.
+pub fn inactivity_left(owner: f64) -> Option<std::time::Duration> {
+    if !inactivity_used() {
+        return None;
+    }
+    unsafe {
+        let payload = &(*transport_window(owner).ok()?.payload).ext;
+        let limit = std::time::Duration::from_millis(payload.timeout_ms);
+        (payload.timeout_ms != 0).then_some(())?;
+        Some(limit.saturating_sub(payload.active_at?.elapsed()))
+    }
+}
+
+/// Whether the timeout ended now, which it does once for each time the socket
+/// is silent. A write that the peer still takes in parts is activity.
+pub fn take_inactivity(owner: f64) -> bool {
+    if inactivity_left(owner).is_none_or(|left| !left.is_zero()) {
+        return false;
+    }
+    let queued = queued_bytes(owner);
+    unsafe {
+        let Ok(window) = transport_window(owner) else {
+            return false;
+        };
+        let fields = &mut (*window.payload).ext;
+        let moving = queued > 0 && queued != fields.stuck_bytes;
+        fields.stuck_bytes = queued;
+        fields.active_at = moving.then(std::time::Instant::now);
+        !moving
+    }
+}
+
 /// Start the program's own `setTimeout` again, as activity does.
 pub fn deadline_refresh(owner: f64) {
     socket::refresh_timeout(socket::link(owner));
