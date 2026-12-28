@@ -238,7 +238,7 @@ fn byte_cell_in_any_region(addr: usize, obj_type: u8) -> bool {
     if !header_addr.is_multiple_of(std::mem::align_of::<GcHeader>()) {
         return false;
     }
-    // EXPERIMENT B STEP V-B: "a cell slot of a live region" from the descriptor
+    // "a cell slot of a live region" from the descriptor
     // and the page geometry; the generation is not asked.
     #[cfg(target_os = "linux")]
     let Some(region_end) = crate::arena::region_cell_extent_end(header_addr) else {

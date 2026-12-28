@@ -110,7 +110,7 @@ fn direct_quoted_raw_strings_preserve_fallback_length_semantics() {
 /// and is unmeasured or measured as retained — the shape of a freshly parsed
 /// document whose result the caller is about to stringify.
 #[test]
-#[ignore = "7e: seeding/clearing of the measured young-survival reading removed to compile; 7a made the reading constant"]
+#[ignore = "seeding/clearing of the measured young-survival reading removed to compile; the reading is constant without the copying collectors"]
 fn large_json_leaf_routes_by_young_generation_occupancy() {
     if !crate::gc::gen_gc_enabled() {
         return;

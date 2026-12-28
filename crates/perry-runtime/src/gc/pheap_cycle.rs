@@ -1,4 +1,4 @@
-//! EXPERIMENT B STEP III: the page heap's part of a full collection.
+//! The page heap's part of a full collection.
 //!
 //! A full collection is main's synchronous full cycle (`GcCycleState::new_full`
 //! run to completion): `pheap::begin_full` in the constructor, the root scan
@@ -75,7 +75,7 @@ pub(super) fn finish_full(full_dead_owners_pruned: bool) -> PagedFullStats {
 }
 
 // ---------------------------------------------------------------------------
-// EXPERIMENT B STEP IV: THE YOUNG COLLECTION.
+// THE YOUNG COLLECTION.
 //
 // Driver: main's non-moving minor cycle (`GcCycleState::new_minor_fallback`,
 // which calls `pheap::begin_young`). Old cells carry their mark between
@@ -325,7 +325,7 @@ fn feed_nursery_policy_inner(entry_cap: usize) {
     }
     super::maybe_schedule_old_reclaim_after_copied_minor();
     super::tenuring::note_surviving_object_census(survived, o.new_live_cells + o.promoted_cells);
-    // STEP XIII: the page heap's rule took its reading in `pheap::finish_young`; only the inherited ladder is fed here.
+    // The page heap's rule took its reading in `pheap::finish_young`; only the inherited ladder is fed here.
     if crate::pheap::young_window_bytes().is_some() {
         return;
     }
@@ -364,7 +364,7 @@ fn finish_young(dead_owners_pruned: bool) -> PagedFullStats {
     super::noroots::live_line("young");
     crate::pheap::verify_after_collection();
     feed_nursery_policy(entry_cap);
-    // STEP V-C: the policy has set the next window's limit; free regions
+    // The policy has set the next window's limit; free regions
     // beyond what that window takes go back to the system.
     crate::pheap::return_surplus(super::tenuring::scavenge_nursery_cap_effective_bytes());
     // Survivors are not counted by either reading: `freed_bytes` is high by

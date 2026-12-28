@@ -52,9 +52,9 @@ pub(crate) fn collect_pinned_arena_headers(
     out: &mut Vec<*mut GcHeader>,
 ) {
     sync_inline_arena_state();
-    // EXPERIMENT B STEP III: every pinned page-heap cell, a leaf included: the
-    // page pass frees what has no mark, so a pin has to be a mark. (Step iv:
-    // a young collection asks with `include_tenured` false and must still
+    // Every pinned page-heap cell, a leaf included: the
+    // page pass frees what has no mark, so a pin has to be a mark. (A
+    // young collection asks with `include_tenured` false and must still
     // get the young pinned cells.)
     crate::pheap::for_each_pinned_candidate(&mut |cell| {
         let header = cell as *mut GcHeader;

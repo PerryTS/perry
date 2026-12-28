@@ -52,7 +52,7 @@ fn test_class_side_table_scanner_marks_values_but_not_function_keys() {
 /// evacuated, so the static-inheritance walk (`Sub.ast` / inherited static
 /// methods) resolves to the moved object rather than a freed/stale one.
 #[test]
-#[ignore = "7e: evacuation-verifier pass removed to compile; the rewrite assertions are stale on the page heap"]
+#[ignore = "evacuation-verifier pass removed to compile; the rewrite assertions are stale on the page heap"]
 fn test_class_inheritance_side_table_roots_mark_and_rewrite() {
     use crate::object::{
         scan_class_inheritance_roots_mut, test_class_parent_closure_root,

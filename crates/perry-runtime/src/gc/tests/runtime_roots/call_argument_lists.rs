@@ -276,7 +276,7 @@ fn element_by_name(source: &RuntimeHandle<'_>, name: &[u8]) -> u64 {
 /// wrong `rest.length` instead of intact bytes that happen to still be there.
 #[cfg(perry_gc_instruments)]
 #[test]
-#[ignore = "7e: premise on from-space quarantine statistics removed to compile"]
+#[ignore = "premise on from-space quarantine statistics removed to compile"]
 fn rest_bundling_roots_the_rest_array_across_the_arguments_array() {
     let _guard = CopyingNurseryTestGuard::new(0);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();

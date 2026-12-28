@@ -15,10 +15,10 @@ use super::classes::{GEOM, Geom, SMALL_CLASSES};
 pub const F_FINALIZE: u8 = 1;
 /// Page is in its class's list of partial pages.
 pub const F_QUEUED: u8 = 2;
-/// Step iii: a cell of the page was pinned (`note_pinned`); the next full
+/// A cell of the page was pinned (`note_pinned`); the next full
 /// collection looks for pinned headers here, as a block's pinned summary did.
 pub const F_PINNED: u8 = 4;
-/// Step v: a cell of the page was born while a FULL collection ran; its pass
+/// A cell of the page was born while a FULL collection ran; its pass
 /// gives those cells `GC_FLAG_TENURED` (their headers are written after birth).
 pub const F_BIRTHS: u8 = 8;
 
@@ -184,7 +184,7 @@ impl Page {
 }
 
 impl Page {
-    /// Step v: [`Page::set_born`] by whole bitmap words (a refill closes a run
+    /// [`Page::set_born`] by whole bitmap words (a refill closes a run
     /// of up to a page of cells; one bit at a time was 1-2% of CD and Storage).
     pub fn set_born_run(self, s: usize, e: usize) {
         if s >= e {

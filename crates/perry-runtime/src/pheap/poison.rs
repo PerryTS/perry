@@ -1,4 +1,4 @@
-//! EXPERIMENT B STEP IX, `PHEAP_POISON=1`: a diagnostic that makes the use of
+//! `PHEAP_POISON=1`: a diagnostic that makes the use of
 //! a freed cell fail. It exists to prove the stack scan of a build without
 //! root records: a cell the scan missed is freed, and the program must then
 //! fail at once instead of reading the cell's old contents.

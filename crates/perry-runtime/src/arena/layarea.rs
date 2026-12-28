@@ -1,11 +1,12 @@
-//! EXPERIMENT GCLAY2/T1 (no PR): young objects in separate areas per layout.
+//! Young objects in separate areas per layout, behind a compile-time switch
+//! that is off by default.
 //!
 //! A layout area is a chunk carved out of the ordinary Eden bump space (the
 //! shared `InlineArenaState`). Compiled code built with `PERRY_EXP_LAYAREA=1`
 //! bumps a fixed-layout birth in `PERRY_LAYAREA_STATES[idx]` with the same
 //! instruction sequence it uses on the shared state (`=2`: every site uses
 //! index 0). Everything else (headers, collector, roots, accounting) is
-//! unchanged. Design and the arms (L, B, N, K, J, P, O): /root/GCLAY2/PROGRESS.md.
+//! unchanged.
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -382,11 +383,11 @@ pub(super) unsafe fn slow_alloc(state: *mut LayState, size: usize, align: usize)
 /// never allocates the cell itself.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_layarea_refill(state: *mut LayState, size: usize) {
-    // Experiment B: the refill entry of generated code. `state` is a class
+    // The refill entry of generated code. `state` is a class
     // state of the page heap; it gets its next free run unless a collection
     // is owed first.
     if let Some(id) = crate::pheap::state_index(state as *const u8) {
-        // EXPERIMENT B STEP V-B: the emitted arm tries again after this call.
+        // The emitted arm tries again after this call.
         // The run is opened only while the trigger's published "nothing is
         // due" holds; otherwise the state stays closed and the runtime birth
         // runs the ladder (`small_collecting`), as a full block did.
@@ -480,7 +481,7 @@ pub(crate) fn epoch_end() {
     }
 }
 
-/// GCLAY3 (`PERRY_EXP_MIP_VERIFY`): after a young collection no layout state
+/// `PERRY_EXP_MIP_VERIFY`: after a young collection no layout state
 /// may hold an area outside the young generation (a promoted block).
 pub(crate) fn mip_verify_states() {
     unsafe {

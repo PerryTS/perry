@@ -53,12 +53,12 @@ pub fn refill(id: usize) -> bool {
         return false;
     }
     refill_slow(id);
-    // EXPERIMENT B STEP III: this entry never collects; the birth that follows it asks.
+    // This entry never collects; the birth that follows it asks.
     heap().trigger_owed = true;
     true
 }
 
-/// EXPERIMENT B STEP V-B: [`refill`] for a caller that has just seen the
+/// [`refill`] for a caller that has just seen the
 /// trigger quiet: no trigger is owed for this run.
 pub fn refill_quiet(id: usize) -> bool {
     let st = state(id);
@@ -86,7 +86,7 @@ pub fn alloc_old(total: usize, finalize: bool) -> *mut u8 {
         *pg.age(i >> 6) |= 1u64 << (i & 63);
     }
     heap().old_bytes += pg.cell_words() * 8;
-    crate::gc::trigger_watermark::retire_trigger_watermark(); // EXPERIMENT B STEP III: a trigger input moved
+    crate::gc::trigger_watermark::retire_trigger_watermark(); // A trigger input moved
     c
 }
 
@@ -118,7 +118,7 @@ fn fresh_page(a: usize, class: u8, finalize: bool) -> Page {
 /// swaps the first two).
 fn pick_page(h: &mut Heap, id: usize) -> Page {
     let (class, finalize) = ((id % SMALL_CLASSES) as u8, id >= SMALL_CLASSES);
-    // STEP V, THE BIRTH RULE (1): while a collection runs a birth takes a page that
+    // THE BIRTH RULE (1): while a collection runs a birth takes a page that
     // was free before it began (pages are freed only by the page pass), never a
     // free run of a used page: such a run holds the cells that died in this
     // collection, whose hooks and weak-table entries are still to be visited.
@@ -142,7 +142,7 @@ fn pick_page(h: &mut Heap, id: usize) -> Page {
     fresh_page(h.take_page_growing(), class, finalize)
 }
 
-/// `PHEAP_VERIFY`, EXPERIMENT B STEP IV: every cell of the open run of `st`
+/// `PHEAP_VERIFY`: every cell of the open run of `st`
 /// that was handed out while a collection runs carries its mark (the birth
 /// colour, `gc::barrier::gc_cycle_birth_to_block_bits`). An unmarked one
 /// would be freed by the page pass under its owner. `begin_*` closed every
@@ -189,7 +189,7 @@ fn refill_slow(id: usize) {
                 let pg = Page((*st).data as usize);
                 close_run(st, pg);
                 if let Some((s, e)) = pg.next_run(pg.scan()) {
-                    // STEP V, THE BIRTH RULE (2): while a collection runs a run is ONE cell,
+                    // THE BIRTH RULE (2): while a collection runs a run is ONE cell,
                     // so every birth comes through here and takes its mark below. The pass
                     // then keeps it: a survivor after a young collection, old after a full
                     // (`finish_full` writes its TENURED). Independent of main's birth colour.
@@ -200,7 +200,7 @@ fn refill_slow(id: usize) {
                     (*st).limit = hb + e * bytes;
                     pg.set_scan(e);
                     h.young_bytes += (e - s) * bytes;
-                    // STEP V: with young collections on, the trigger reads `young_bytes`
+                    // With young collections on, the trigger reads `young_bytes`
                     // live against its watermark; only the control arm's reading
                     // (old + young as one number) moves here.
                     if !super::young_enabled() {
@@ -249,7 +249,7 @@ pub fn retire_all() {
             // Slots from `s` on were never handed out, so the page's cursor
             // may go back to it.
             pg.set_scan(s);
-            // Step v: a one-cell run of a collection that was never bumped gives its mark back.
+            // A one-cell run of a collection that was never bumped gives its mark back.
             if h.mode != super::Mode::Idle {
                 for i in s..((*st).limit - hb) / bytes {
                     *pg.mark(i >> 6) &= !(1u64 << (i & 63));

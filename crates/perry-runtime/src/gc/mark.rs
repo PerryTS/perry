@@ -90,7 +90,7 @@ unsafe fn paged_cell_header_is_object(header: *mut GcHeader) -> bool {
 /// [`classifier_valid_object_start`] for an address whose header is outside
 /// this thread's page heap: main's union, unchanged.
 fn classifier_outside_page_heap(addr: usize, header: *mut GcHeader) -> bool {
-    // EXPERIMENT B STEP III: a page-heap address is an object only at the
+    // A page-heap address is an object only at the
     // start of an allocated cell (exact, from the page); a word that names a
     // free cell or the inside of one is not marked.
     let arena_page = !matches!(
@@ -231,7 +231,7 @@ pub(super) fn enclosing_arena_objects(addrs: &[usize], out: &mut [usize]) {
     if addrs.is_empty() {
         return;
     }
-    // EXPERIMENT B STEP III: every arena cell is a page-heap cell; the cell
+    // Every arena cell is a page-heap cell; the cell
     // that holds a word is found from its page (`pheap::cell_of`), not by
     // parsing a block. A free cell, a page header or an unwritten finalize
     // cell resolves to no object.
@@ -912,7 +912,7 @@ fn drain_trace_worklist_step_impl<const DIAGNOSTICS: bool, const REMEMBER: bool>
         super::life_why::parent(0);
         remaining -= 1;
     }
-    // STEP XII: one cell per header taken (`pheap::note_traced_cell`).
+    // One cell per header taken (`pheap::note_traced_cell`).
     facts.edge.note_traced_cells(*cursor - first);
     *cursor >= worklist.len()
 }
@@ -948,7 +948,7 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
                 }
             }
             if minor_only {
-                // EXPERIMENT B STEP IV: a stub that is old after this young
+                // A stub that is old after this young
                 // collection keeps its young target through the list.
                 super::pheap_cycle::repair_after_scan(header);
             }
@@ -971,7 +971,7 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
             // hold pointers to young-gen children, and skipping their
             // fields without a write barrier on every store leaves those
             // children unmarked.
-            // EXPERIMENT B STEP IV: a page-heap cell on this worklist was
+            // A page-heap cell on this worklist was
             // unmarked when the young collection reached it, so it was young
             // (an old cell carries its mark and is never queued). If it has
             // TENURED now, `pheap::set_mark` promoted it a moment ago and it
@@ -988,7 +988,7 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
                 facts, header, valid_ptrs, worklist, sticky,
             );
         } else if minor_only && super::pheap_cycle::owes_repair(header) {
-            // EXPERIMENT B STEP IV: promotion repair in the scan itself: a
+            // Promotion repair in the scan itself: a
             // cell that is old after this collection is listed by the slot
             // that reaches a cell which stays young. The kinds the walk
             // cannot answer for (it says so) take the second walk.
@@ -1006,19 +1006,19 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
             trace_heap_rewrite_slots_in::<DIAGNOSTICS>(facts, header, valid_ptrs, worklist);
         }
         if minor_only {
-            // EXPERIMENT B STEP IV: promotion repair (see the callee).
+            // Promotion repair (see the callee).
             super::pheap_cycle::repair_after_scan(header);
         }
     }
 }
 
-/// EXPERIMENT B STEP IV: the user address a forwarding stub names, if
+/// The user address a forwarding stub names, if
 /// `header` is one.
 pub(super) unsafe fn forwarded_user(header: *mut GcHeader) -> Option<usize> {
     ((*header).gc_flags & GC_FLAG_FORWARDED != 0).then(|| forwarding_address(header) as usize)
 }
 
-/// EXPERIMENT B STEP IV: scan a remembered parent of a young collection with
+/// Scan a remembered parent of a young collection with
 /// the mark loop itself (weak slots, ephemeron storage and handle observers
 /// keep their rules): every unmarked child is marked and pushed. A stub's
 /// one edge is its target.
@@ -1295,7 +1295,7 @@ pub(super) fn clear_marks() {
     crate::arena::arena_walk_objects(|header_ptr| {
         let header = header_ptr as *mut GcHeader;
         unsafe {
-            // EXPERIMENT B STEP III: a page-heap cell's mark is its page's
+            // A page-heap cell's mark is its page's
             // bit; only a collection clears it (`pheap::begin_full`).
             if (*header).gc_flags & GC_FLAG_ARENA != 0 {
                 return;

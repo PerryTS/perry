@@ -1,4 +1,4 @@
-//! EXPERIMENT B STEP VII-1: the conservative scan of the native stack and the
+//! The conservative scan of the native stack and the
 //! callee-saved registers, BESIDE the precise roots (NOROOTS_DESIGN.md).
 //!
 //! `PHEAP_ROOTS=compare` (an environment word read at run time, per thread):
@@ -170,7 +170,7 @@ macro_rules! scan_origin {
 }
 pub(crate) use scan_origin;
 
-/// RULE NP-5 (early origin, STEP VII-3). In scan mode the scan origin is
+/// RULE NP-5 (early origin). In scan mode the scan origin is
 /// captured on THIS frame, which holds the origin record and nothing else,
 /// at every point where code outside the collector asks it for a decision or
 /// a collection; `f` (the trigger evaluation, the collection) runs in frames
@@ -201,7 +201,7 @@ const PRECISE: u8 = 1;
 const COMPARE: u8 = 2;
 const SCAN: u8 = 3;
 
-/// `PHEAP_KEEPS` words (STEP VII-2 diagnostics, read with the mode).
+/// `PHEAP_KEEPS` words (diagnostics, read with the mode).
 /// `class`: in compare mode, what only the scan names is seeded one group at
 /// a time by where the word was (register, compiled frame, runtime frame) and
 /// each group's reach is counted; `rev`: the same in the opposite order;
@@ -221,7 +221,7 @@ pub const HALFSTACK: u16 = 2;
 pub const NOHEADER: u16 = 4;
 pub const NOBIAS: u16 = 8;
 pub const NOEND: u16 = 16;
-/// STEP IX: no stack word at all (registers only) / not the half of the range next to the origin.
+/// No stack word at all (registers only) / not the half of the range next to the origin.
 pub const NOSTACK: u16 = 32;
 pub const LOWHALF: u16 = 64;
 /// A/B word, TO BE DELETED BEFORE THE LANDING: the bias form reads as the raw form does (`word + floor`
@@ -230,7 +230,7 @@ pub const LOOSEBIAS: u16 = 128;
 /// The scan skips the captured FP callee-saved registers / the general ones.
 pub const NOFPREG: u16 = 256;
 pub const NOGPREG: u16 = 512;
-// STEP IX: cells seeded by a register word (read last: no stack word named them) and by a word of the upper half.
+// Cells seeded by a register word (read last: no stack word named them) and by a word of the upper half.
 #[thread_local]
 pub static REG_ONLY: Tls<u64> = Tls::new(0);
 #[thread_local]
@@ -260,7 +260,7 @@ static WIPE: Tls<usize> = Tls::new(0);
 #[cold]
 #[inline(never)]
 fn read_env() -> u8 {
-    // STEP VII-3: the mode follows the image. An image without root records
+    // The mode follows the image. An image without root records
     // (compiled without roots) has the scan as its only stack root source.
     let records = cfg!(test) || crate::gc::image_has_root_records();
     let mode = match std::env::var("PHEAP_ROOTS").as_deref() {
@@ -577,7 +577,7 @@ pub fn for_each_word(f: &mut dyn FnMut(u64, usize)) -> (usize, usize) {
         }
         a += 8;
     }
-    // STEP IX: the registers last, so a cell they seed was named by no stack word.
+    // The registers last, so a cell they seed was named by no stack word.
     if sabotage & NOREGS == 0 {
         for (i, &reg) in origin.regs.iter().enumerate() {
             let skip = if i < GP_REGS { NOGPREG } else { NOFPREG };

@@ -903,7 +903,7 @@ impl IncrementalSweepState {
             }
             SweepCycleSubphase::ArenaObjects => {
                 if self.arena.step(budget) {
-                    // EXPERIMENT B STEP III: the old arenas are empty; the page
+                    // The old arenas are empty; the page
                     // heap's hook walk and page pass run here, after the
                     // side-table prune, the tape release and the malloc sweep.
                     let paged =

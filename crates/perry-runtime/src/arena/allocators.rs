@@ -15,7 +15,7 @@ pub fn arena_alloc(size: usize, align: usize) -> *mut u8 {
 /// Sampling retains the original runtime path so bytes are charged once and
 /// retain their runtime object type rather than being sampled as class births.
 #[inline(always)]
-#[allow(dead_code)] // experiment B: the block bump is bypassed
+#[allow(dead_code)] // the block bump is bypassed
 pub(super) fn try_inline_bump(size: usize, align: usize) -> *mut u8 {
     if size >= 16 * 1024 || align > 8 || !super::alloc_sample::runtime_bump_permitted() {
         return std::ptr::null_mut();
@@ -50,7 +50,7 @@ pub(super) fn try_inline_bump(size: usize, align: usize) -> *mut u8 {
 /// has room, so `arena_cell_alloc` would not reach its refill
 /// `gc_check_trigger`. A request past the block's end pays there instead.
 #[inline]
-#[allow(dead_code)] // experiment B: the block bump is bypassed
+#[allow(dead_code)] // the block bump is bypassed
 pub(super) fn quantum_tripped(offset: usize, size: usize, limit: usize, bump_end: usize) -> bool {
     let next = offset.saturating_add(size).saturating_add(7) & !7;
     limit < bump_end && next > limit && next <= bump_end
@@ -58,7 +58,7 @@ pub(super) fn quantum_tripped(offset: usize, size: usize, limit: usize, bump_end
 
 #[cold]
 #[inline(never)]
-#[allow(dead_code)] // experiment B: the block bump is bypassed
+#[allow(dead_code)] // the block bump is bypassed
 fn arena_alloc_slow(size: usize, align: usize) -> *mut u8 {
     #[cfg(test)]
     crate::test_support::bootstrap_test_thread();
@@ -168,7 +168,7 @@ pub(crate) fn arena_alloc_gc_no_collect(size: usize, align: usize, obj_type: u8)
 /// leaves every offset exactly where it was, so the caller's fallback through
 /// `arena_alloc` behaves as if this had never been called.
 #[inline(always)]
-#[allow(dead_code)] // experiment B: the block bump is bypassed
+#[allow(dead_code)] // the block bump is bypassed
 fn arena_alloc_no_collect(size: usize, align: usize) -> *mut u8 {
     let raw = try_inline_bump(size, align);
     if !raw.is_null() {
@@ -182,7 +182,7 @@ fn arena_alloc_no_collect(size: usize, align: usize) -> *mut u8 {
 // allocation contract, accounting and sampling behavior on a refusal.
 #[cold]
 #[inline(never)]
-#[allow(dead_code)] // experiment B: the block bump is bypassed
+#[allow(dead_code)] // the block bump is bypassed
 fn arena_alloc_no_collect_slow(size: usize, align: usize) -> *mut u8 {
     unsafe {
         let inline_ptr = crate::arena::hot_inline_state();
@@ -219,7 +219,7 @@ fn arena_alloc_no_collect_slow(size: usize, align: usize) -> *mut u8 {
 /// (`js_string_from_bytes_longlived`, `js_array_alloc_with_length_longlived`),
 /// not hot-path `new ClassName()` bump allocations.
 pub fn arena_alloc_longlived(size: usize, align: usize) -> *mut u8 {
-    // Experiment B: the longlived generation folds into old.
+    // The longlived generation folds into old.
     let _ = align;
     crate::pheap::alloc_old((size + 7) & !7, false)
 }
@@ -314,7 +314,7 @@ pub(crate) fn arena_alloc_gc_promoted(
 }
 
 #[inline(always)]
-#[allow(dead_code)] // experiment B: the block bump is bypassed
+#[allow(dead_code)] // the block bump is bypassed
 fn arena_alloc_gc_old_registered(
     size: usize,
     align: usize,
@@ -746,7 +746,7 @@ pub extern "C" fn js_arena_alloc(size: u32) -> *mut u8 {
     arena_alloc(size as usize, 8)
 }
 
-// ===== Experiment B: every arena cell is a page-heap cell (`crate::pheap`) =====
+// ===== Every arena cell is a page-heap cell (`crate::pheap`) =====
 
 /// Does a dead object of this kind owe per-object work (a finalize hook)?
 /// Such kinds live on FINALIZE pages (`pheap::state_of`).
@@ -755,7 +755,7 @@ fn hook_kind(obj_type: u8) -> bool {
     crate::gc::GC_TYPE_PER_OBJECT_SWEEP_BITS[(obj_type >> 3) as usize] >> (obj_type & 7) & 1 != 0
 }
 
-/// EXPERIMENT B STEP III: THE ALLOCATION-POINT TRIGGER. A collecting entry
+/// THE ALLOCATION-POINT TRIGGER. A collecting entry
 /// whose state needs a refill (and every large birth) asks main's trigger
 /// ladder first (`gc::gc_check_trigger`), as the block allocator did when a
 /// block was full. The ladder reads the page heap (`old_gen_in_use_bytes`).

@@ -35,7 +35,7 @@ fn allocate(
     slow: impl FnOnce(&mut FnCtx<'_>) -> String,
 ) -> (String, Option<String>) {
     let arena = crate::target_layout::inline_arena_layout(ctx.target_triple);
-    // GCLAY2 experiment: the layout's own bump state when the switch is on.
+    // Layout areas (`PERRY_EXP_LAYAREA`): the layout's own bump state when the switch is on.
     let lay = crate::expr::layout_arena_state(ctx, area.unwrap_or_default(), size);
     let state = match &lay {
         Some(state) => state.clone(),
@@ -62,7 +62,7 @@ fn allocate(
     let refused_label = ctx.block_label(refused);
     let merge_label = ctx.block_label(merge);
     ctx.block().cond_br(&fits, &fast_label, &refused_label);
-    // EXPERIMENT B STEP V-B: with a class state the refused arm asks for the
+    // With a class state the refused arm asks for the
     // next run (non-collecting) and tries the emitted arm once more; only a
     // state that stays closed (a trigger is due, the budget is spent, the
     // descriptor is not admitted) takes the runtime birth.

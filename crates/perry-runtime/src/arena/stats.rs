@@ -206,17 +206,16 @@ pub fn longlived_in_use_bytes() -> usize {
 /// cross-check the cache against the recompute so a missed mutation
 /// site fails tests instead of silently skewing the OldReclaim trigger.
 pub fn old_gen_in_use_bytes() -> usize {
-    // EXPERIMENT B STEP III: THE TRIGGER INPUT. Only full collections exist,
+    // THE TRIGGER INPUT. Only full collections exist,
     // so the reading main's old-growth rule (`old_reclaim_pressure_due`: grown
     // one band past the baseline the last full left) is fed with is the whole
     // page heap: `old_bytes` plus `young_bytes_since_gc`. After a full it is
     // `old_bytes_after_full`, which is the baseline that rule records
-    // (`finish_full_old_reclaim_baseline`). Step iv: `old_bytes` alone, and
-    // the young budget asks for the young collection.
+    // (`finish_full_old_reclaim_baseline`).
     if !crate::pheap::young_enabled() {
         return crate::pheap::old_bytes() + crate::pheap::young_bytes_since_gc();
     }
-    // EXPERIMENT B STEP IV: young collections exist, so the old-growth rule
+    // Young collections exist, so the old-growth rule
     // reads the old cells alone, as on main.
     if crate::pheap::ALL_CELLS_PAGED {
         return crate::pheap::old_bytes();

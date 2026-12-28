@@ -1,11 +1,11 @@
-//! EXPERIMENT B STEPS VII-1 and VII-2: the conservative scan as a root source
+//! The conservative scan as a root source
 //! (NOROOTS_DESIGN.md).
 //!
-//! `PHEAP_ROOTS=scan` (step vii-2): [`scan_roots`] runs in the root scan of
+//! `PHEAP_ROOTS=scan`: [`scan_roots`] runs in the root scan of
 //! every collection and is the only stack root source; the stack maps are not
 //! walked (`roots::visit_shadow_stack_root_slots`).
 //!
-//! `PHEAP_ROOTS=compare` (step vii-1, section 5.1). Order within one collection:
+//! `PHEAP_ROOTS=compare`. Order within one collection:
 //! 1. the root scan runs its precise sources as before; build 14's own stack
 //!    scan (allocation-point collections) is NOT run ([`scan_decision`]), so
 //!    the first trace gives the precise live set;
@@ -112,7 +112,7 @@ pub(super) fn scan_decision(
     ConservativeStackScanDecision::SkipDisabled
 }
 
-/// STEP VII-3: does any loaded image carry root records (stack maps)? An
+/// Does any loaded image carry root records (stack maps)? An
 /// image without them was compiled without roots.
 pub(crate) fn image_has_root_records() -> bool {
     roots::image_has_stack_map_sections()
@@ -234,7 +234,7 @@ fn seed_malloc(word: u64, roots: &mut u64) -> bool {
     true
 }
 
-/// STEP VII-2, `PHEAP_ROOTS=scan`: the stack roots of this collection are the
+/// `PHEAP_ROOTS=scan`: the stack roots of this collection are the
 /// cells and malloc objects the scan names. Called from the root scan
 /// (ConservativeStack subphase) of every collection.
 pub(super) fn scan_roots(valid_ptrs: &ValidPointerSet) {

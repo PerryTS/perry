@@ -115,13 +115,13 @@ impl PostTraceProbe {
             return false;
         }
         let flags = unsafe { crate::gc::mark_state::flags(header) };
-        // EXPERIMENT B STEP III: a full's page pass frees every page-heap cell
+        // A full's page pass frees every page-heap cell
         // the trace did not mark, a growth stub included (the trace marks a
         // stub something still names). So in a full trace an unmarked stub IS
         // dead here, and the records keyed by its address (its element-shape
         // record) go in this prune: the pass never visits a dead cell that
         // has no finalize hook.
-        // EXPERIMENT B STEP IV: the same in a young collection: an unmarked
+        // The same in a young collection: an unmarked
         // young stub is freed by its page pass (an old parent that names it
         // is on the remembered list, which marks it).
         let kept = if in_arena {
@@ -181,7 +181,7 @@ impl PostTraceProbe {
             crate::arena::HeapGeneration::Unknown
         );
         if in_arena {
-            // EXPERIMENT B STEP III: only an allocated cell start has a header.
+            // Only an allocated cell start has a header.
             if !crate::pheap::is_cell_start(addr - GC_HEADER_SIZE) {
                 return None;
             }

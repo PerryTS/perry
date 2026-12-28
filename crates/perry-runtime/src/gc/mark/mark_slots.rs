@@ -25,7 +25,7 @@ pub(in crate::gc) unsafe fn trace_heap_rewrite_slots_in<const DIAGNOSTICS: bool>
 /// No parent is listed by the walk.
 const KEEP_OFF: (usize, usize) = (0, 0);
 
-/// EXPERIMENT B STEP IV: [`trace_heap_rewrite_slots`] for a parent that is
+/// [`trace_heap_rewrite_slots`] for a parent that is
 /// old after the young collection now running (a promoted cell, a remembered
 /// parent, a malloc object). A slot with an address in `keep` = `[lo, hi)`
 /// whose word names a page-heap cell that stays young lists the parent
@@ -179,7 +179,7 @@ unsafe fn trace_heap_rewrite_slots_impl<
         keep
     };
     let keeps = keep.1 != 0;
-    // STEP XII's count of slots read, added to the heap's once per object.
+    // The count of slots read, added to the heap's once per object.
     let mut slots_read = 0usize;
     // The per-slot visit, expanded at each of its three call sites rather than
     // called: the plan walk hands it two slots per object, and the call
@@ -404,7 +404,7 @@ unsafe fn trace_decoded_slot<const REMEMBER: bool, const HANDLES: bool>(
         let edge =
             mark_decoded_field_edge_in(edge_facts, word.addr(), valid_ptrs, worklist, HANDLES);
         let _marked = edge.newly_marked;
-        // EXPERIMENT B STEP IV: the parent is old after this young collection
+        // The parent is old after this young collection
         // and the child is not: the slot keeps the parent listed.
         if edge.stays_young && (keep.0..keep.1).contains(&(slot.slot as usize)) {
             crate::pheap::remset_keep(header as *mut u8, slot.slot as usize);

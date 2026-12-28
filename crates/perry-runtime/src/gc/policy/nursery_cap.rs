@@ -62,7 +62,7 @@ pub(super) fn young_scavenge_cap_probe() -> YoungScavengeCapProbe {
     let inline_offset = {
         // SAFETY: this thread's own inline allocator state, read only.
         let inline = unsafe { &*crate::arena::hot_inline_state() };
-        // EXPERIMENT B STEP V: the page heap's young bytes ARE the reading; the
+        // The page heap's young bytes ARE the reading; the
         // watermark bound is then the limit itself (`nothing_due` compares the
         // same live quantity).
         if crate::pheap::ALL_CELLS_PAGED {

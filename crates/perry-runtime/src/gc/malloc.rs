@@ -674,7 +674,7 @@ pub fn gc_realloc(old_user_ptr: *mut u8, new_payload_size: usize) -> *mut u8 {
             s.record_malloc_realloc(obj_type, old_total as u64, new_total as u64);
             // Update pointer in MALLOC_STATE (objects + set) if it changed.
             if new_header != old_header {
-                // EXPERIMENT B STEP IV: a remembered parent keeps its entry.
+                // A remembered parent keeps its entry.
                 if crate::pheap::ALL_CELLS_PAGED {
                     crate::pheap::remset_moved(old_header as *mut u8, new_header as *mut u8);
                 }

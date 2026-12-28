@@ -223,7 +223,7 @@ fn gc_safepoint_moving_minor_for(due: impl FnOnce() -> Option<BudgetedGcTrigger>
     if super::host_active() {
         return super::external::host_precise_safepoint();
     }
-    // STEP VII-3, rule NP-5: the entry of a safepoint collection (poll, microtask and event-loop boundary).
+    // The entry of a safepoint collection (poll, microtask and event-loop boundary).
     let handled = crate::pheap::scan::from_entry(|| gc_safepoint_moving_minor_collect(due));
     // The releases collections queued (`native_handle::finalize_native_handle_for_gc`)
     // run here, after this safepoint's own collection: on the owning thread,
@@ -537,7 +537,7 @@ pub(crate) fn runtime_loop_safepoint() {
 /// transitions move it, so the count is threads-with-a-deferral rather than
 /// deferral-events.
 pub(crate) fn set_safepoint_pending(pending: bool) {
-    // EXPERIMENT B STEP II: collection off (see `pheap::collection_off`). A
+    // Collection off (see `pheap::collection_off`). A
     // deferral that no poll can ever drain would leave the back-edge poll
     // armed for the rest of the run (every iteration takes the armed call).
     if pending && crate::pheap::collection_off() {

@@ -41,7 +41,7 @@ pub fn remember(parent: *mut u8, slot: usize) {
     list(parent, slot);
 }
 
-/// EXPERIMENT B STEP IV: a store into `parent` whose slot is not known (the
+/// A store into `parent` whose slot is not known (the
 /// opaque barrier names the parent only). A large run gets every page dirty.
 pub fn remember_all(parent: *mut u8) {
     if unsafe { *flags_of(parent) } & (GC_FLAG_TENURED | GC_FLAG_ARENA) == GC_FLAG_ARENA {
@@ -119,7 +119,7 @@ pub fn remset_retain(alive: &mut dyn FnMut(*mut u8) -> bool) {
     h.remset = list;
 }
 
-/// EXPERIMENT B STEP IV: a malloc parent moved (`gc::gc_realloc`): the copy
+/// A malloc parent moved (`gc::gc_realloc`): the copy
 /// carries the `REMEMBERED` flag, so its list entry follows it.
 pub fn remset_moved(old: *mut u8, new: *mut u8) {
     if unsafe { *flags_of(new) } & REMEMBERED == 0 {

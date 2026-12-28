@@ -775,7 +775,7 @@ impl Drop for Arena {
             super::thread_exit::release_freed_ranges(&ranges);
         }
         if self.space == HeapSpace::NurseryEden {
-            // Experiment B: this thread's cells live in the page heap.
+            // This thread's cells live in the page heap.
             crate::pheap::for_each_cell(&mut |cell| unsafe {
                 thread_exit_cell(cell.header.cast())
             });

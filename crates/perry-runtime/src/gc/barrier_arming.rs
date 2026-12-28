@@ -176,7 +176,7 @@ pub(super) fn arm_and_reconstruct_remembered_set_if_unarmed<const DIAGNOSTICS: b
     ) {
         reconstruct();
     }
-    // EXPERIMENT B STEP IV: the page heap's half (no old block exists for the
+    // The page heap's half (no old block exists for the
     // walk above to visit).
     super::pheap_cycle::reconstruct_remembered();
 

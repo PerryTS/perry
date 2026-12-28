@@ -755,7 +755,7 @@ pub(super) fn set_env_pin_for_test(pin: u8) -> TenuringSurvivalsTestGuard {
 /// (gcstress bursts: 124 MB nursery, 310 ms minors at 410 MB old-gen). The
 /// ladder bounds a minor's work (at most `base x 4`), whatever old-gen holds.
 pub(super) fn scavenge_nursery_cap_effective_bytes() -> usize {
-    // EXPERIMENT B STEP XIII: the page heap's own rule (`pheap::young_window_bytes`, R-YOUNG-TRACE).
+    // The page heap's own rule (`pheap::young_window_bytes`, R-YOUNG-TRACE).
     if crate::pheap::ALL_CELLS_PAGED {
         if let Some(bytes) = crate::pheap::young_window_bytes() {
             return bytes;
@@ -1557,11 +1557,11 @@ pub(super) fn note_minor_fixed_cost(entry_cap: usize, full_eden_window: bool) {
 }
 
 crate::perry_thread_local! {
-    /// STEP XII (`PHEAP_YOUNG_TRACE`): the last fixed-cost reading (fixed, minor, mutator ns).
+    /// `PHEAP_YOUNG_TRACE`: the last fixed-cost reading (fixed, minor, mutator ns).
     static YOUNG_TRACE_FIXED: Cell<(u64, u64, u64)> = const { Cell::new((0, 0, 0)) };
 }
 
-/// STEP XII (`PHEAP_YOUNG_TRACE`): the inherited policy's state, as text.
+/// `PHEAP_YOUNG_TRACE`: the inherited policy's state, as text.
 pub(super) fn young_trace_state() -> String {
     let (fixed_ns, minor_ns, mutator_ns) = YOUNG_TRACE_FIXED.with(Cell::get);
     format!(

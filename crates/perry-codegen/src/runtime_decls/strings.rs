@@ -1432,7 +1432,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
             "initialexec",
         );
         module.declare_function("js_inline_arena_slow_alloc", PTR, &[PTR, I64, I64]);
-        // Experiment B: the page heap's class states and their refill entry.
+        // The page heap's class states and their refill entry.
         module.add_external_tls_global("PERRY_PHEAP_STATES", "[62 x [8 x i64]]", "initialexec");
         module.declare_function("js_layarea_refill", VOID, &[PTR, I64]);
     }

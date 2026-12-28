@@ -125,7 +125,7 @@ extern "C" fn js_inline_arena_slow_alloc_from(
     js_inline_arena_slow_alloc_body(state, size, align)
 }
 
-/// GCLAY2 experiment: the original slow path on the shared state.
+/// Layout areas (`PERRY_EXP_LAYAREA`): the original slow path on the shared state.
 pub(super) fn slow_alloc_shared(size: usize, align: usize) -> *mut u8 {
     js_inline_arena_slow_alloc_body(super::block::hot_inline_state(), size, align)
 }
@@ -137,8 +137,7 @@ fn js_inline_arena_slow_alloc_body(
 ) -> *mut u8 {
     let _ = align;
     // Generated code passes the state it bumps: a class state of the page
-    // heap, or the shared state (sizes without a class). Step iii: the
-    // collection trigger goes here.
+    // heap, or the shared state (sizes without a class).
     if let Some(id) = crate::pheap::state_index(state as *const u8) {
         debug_assert_eq!(id, crate::pheap::state_of((size + 7) & !7, false));
         return super::allocators::small_collecting(id);
@@ -155,12 +154,12 @@ fn js_inline_arena_slow_alloc_body(
 /// Cheap when no inline allocs have happened yet (state.data is null);
 /// otherwise it's a thread-local read + a single store.
 pub fn sync_inline_arena_state() {
-    // GCLAY2 experiment: no layout state keeps a chunk across a walk/reset.
+    // Layout areas (`PERRY_EXP_LAYAREA`): no layout state keeps a chunk across a walk/reset.
     super::layarea::retire_all();
     sync_inline_arena_state_keep_areas();
 }
 
-/// GCLAY2 experiment: the sync alone, for callers that only read offsets.
+/// Layout areas (`PERRY_EXP_LAYAREA`): the sync alone, for callers that only read offsets.
 pub(crate) fn sync_inline_arena_state_keep_areas() {
     super::layarea::note_keep_sync();
     INLINE_STATE.with(|s| unsafe {
@@ -225,7 +224,7 @@ pub fn arena_start_fresh_general_block() {
 /// extent and the existing coloring/seeding path.
 #[inline(always)]
 pub(crate) fn allocation_limit(data: *mut u8, offset: usize, bump_end: usize) -> usize {
-    // Experiment B: the shared inline state never bumps (limit 0 for ever);
+    // The shared inline state never bumps (limit 0 for ever);
     // generated code bumps the page heap's class states instead.
     if crate::pheap::ALL_CELLS_PAGED {
         return 0;

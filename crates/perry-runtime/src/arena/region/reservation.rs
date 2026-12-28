@@ -494,7 +494,7 @@ fn classify_between(addr: usize, between: impl FnOnce()) -> Option<Snapshot> {
     if first & (MAPPED | UPDATING) != MAPPED {
         return None;
     }
-    // EXPERIMENT B STEP V-B: one per-cell lookup for both `space` and `kind`.
+    // One per-cell lookup for both `space` and `kind`.
     let resolved = resolve(d, first, addr);
     let snapshot = Snapshot {
         base: d.base.load(SeqCst),
@@ -531,7 +531,7 @@ fn classify_between(addr: usize, between: impl FnOnce()) -> Option<Snapshot> {
     let second = if sabotaged("version") { first } else { second };
     (first == second && addr >= snapshot.base && addr < snapshot.end).then_some(snapshot)
 }
-/// EXPERIMENT B STEP V-B: the end of the live mapping that holds `addr`, of
+/// The end of the live mapping that holds `addr`, of
 /// any thread, if `addr` lies where a cell can: a block of a cell kind, or on
 /// the page heap a cell slot (page geometry only; the cell's bits and its
 /// generation are not read). The same publication protocol as [`classify`].

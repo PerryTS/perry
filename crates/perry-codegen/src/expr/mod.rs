@@ -2990,7 +2990,7 @@ pub(crate) fn load_inline_arena_state(ctx: &mut FnCtx<'_>) -> String {
     load_inline_arena_state_impl(ctx)
 }
 
-/// GCLAY2 experiment: `PERRY_EXP_LAYAREA=1` at compile time.
+/// Layout areas (`PERRY_EXP_LAYAREA`): `PERRY_EXP_LAYAREA=1` at compile time.
 pub(crate) fn layarea_enabled() -> bool {
     layarea_mode() != 0
 }
@@ -3005,7 +3005,7 @@ pub(crate) fn layarea_mode() -> u8 {
     })
 }
 
-/// Experiment B: does a cell of `size` bytes (header included) have a size
+/// Does a cell of `size` bytes (header included) have a size
 /// class whose state generated code can address? The state is a constant TLS
 /// offset, so the target needs executable TLS.
 pub(crate) fn pheap_class_of(target: &str, size: u64) -> Option<u8> {
@@ -3015,7 +3015,7 @@ pub(crate) fn pheap_class_of(target: &str, size: u64) -> Option<u8> {
     .then(|| perry_abi::pheap_classes::class_of(size as usize))
 }
 
-/// Experiment B: what a birth of `size` bytes adds to its bump state: the
+/// What a birth of `size` bytes adds to its bump state: the
 /// cell size of its class (`PERRY_PHEAP_STATES[class]` hands out whole
 /// cells), or `size` itself where the shared state is used. That state's
 /// limit is 0 for ever, so its site always takes the runtime call.
@@ -3026,10 +3026,10 @@ pub(crate) fn arena_bump_bytes(target: &str, size: u64) -> u64 {
     }
 }
 
-/// Experiment B: the bump state of the size class of `size`
+/// The bump state of the size class of `size`
 /// (`PERRY_PHEAP_STATES[class]`, 64 bytes each, same first three words as
 /// the shared `InlineArenaState`), or `None`: the shared state. The layout
-/// key of the GCLAY2 experiment is not used.
+/// key of the layout areas is not used.
 pub(crate) fn layout_arena_state(ctx: &mut FnCtx<'_>, _key: String, size: u64) -> Option<String> {
     let class = pheap_class_of(ctx.target_triple, size)?;
     let base = ctx.func.entry_tls_address("PERRY_PHEAP_STATES");
@@ -3040,7 +3040,7 @@ pub(crate) fn layout_arena_state(ctx: &mut FnCtx<'_>, _key: String, size: u64) -
     ))
 }
 
-/// [`load_inline_arena_state`] or the layout's own state (GCLAY2 experiment).
+/// [`load_inline_arena_state`] or the layout's own state (layout areas).
 pub(crate) fn load_arena_state_for(ctx: &mut FnCtx<'_>, key: String, size: u64) -> String {
     match layout_arena_state(ctx, key, size) {
         Some(state) => state,

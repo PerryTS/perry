@@ -1031,7 +1031,7 @@ impl Appended {
             Appended::Slot(value) if value.is_string() => value.as_string_ptr(),
             _ => return,
         };
-        // EXPERIMENT B STEP III: no request. Nothing is evacuated, so there is
+        // No request. Nothing is evacuated, so there is
         // no "first evacuation" to tenure at, and `GC_FLAG_TENURED` on a
         // page-heap cell means exactly "old" (the store gate and the verifier
         // read it so). The key ages in place like every other cell.

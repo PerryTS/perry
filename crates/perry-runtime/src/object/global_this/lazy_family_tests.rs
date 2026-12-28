@@ -1177,7 +1177,7 @@ fn a_family_born_after_an_unwind_has_a_clean_births_descriptors() {
 /// runs after the window closes and before the value is thrown on. The
 /// caught value is the moved object, and its field reads back.
 #[test]
-#[ignore = "7e: assertion that the evacuation verifier ran removed to compile"]
+#[ignore = "assertion that the evacuation verifier ran removed to compile"]
 fn a_birth_throwing_a_young_object_keeps_it_across_a_moving_minor() {
     // `CopyingNurseryTestGuard` takes the crate-wide test lock itself.
     std::thread::Builder::new()

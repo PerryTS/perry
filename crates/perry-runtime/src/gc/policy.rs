@@ -710,7 +710,7 @@ pub fn gc_check_trigger() {
     gc_check_trigger_inlined();
 }
 
-/// EXPERIMENT B STEP V-B: does the published "nothing is due" hold? Asked by
+/// Does the published "nothing is due" hold? Asked by
 /// the refill entry of generated code before it opens a run without a
 /// runtime birth.
 #[inline]
@@ -788,7 +788,7 @@ fn allocation_point_may_collect() -> bool {
     !defer_gc_request(DeferredGcRequest::CheckTrigger)
 }
 
-/// STEP VII-3, rule NP-5: the entry of every allocation-point request (arena
+/// The entry of every allocation-point request (arena
 /// and page-heap slow paths, `gc_malloc`, JSON, the suppress scope's owed
 /// trigger, the idle hint). The frames of the trigger evaluation and of the
 /// collection lie below the scan origin.

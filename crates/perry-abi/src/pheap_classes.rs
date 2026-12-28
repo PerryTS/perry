@@ -1,4 +1,4 @@
-//! Size classes of the page heap (`perry-runtime/src/pheap`, experiment B).
+//! Size classes of the page heap (`perry-runtime/src/pheap`).
 //!
 //! A small cell holds one object of at most [`MAX_SMALL_BYTES`] total bytes
 //! (header included). Classes are counted in 8-byte words: every size from 2

@@ -26,7 +26,7 @@ pub const K_SMALL: u8 = 1;
 pub const K_LHEAD: u8 = 2;
 pub const K_LTAIL: u8 = 3;
 pub const K_HEADER: u8 = 4;
-/// STEP IX, `PHEAP_POISON`: a freed page that is never used again; its memory is inaccessible.
+/// `PHEAP_POISON`: a freed page that is never used again; its memory is inaccessible.
 pub const K_QUAR: u8 = 5;
 
 const OFF_KIND: usize = 8;
@@ -43,7 +43,7 @@ const _: () = assert!(PINNED == OFF_COUNTS + 16 && PINNED + PAGES / 8 <= PAGE);
 pub const C_FREE: usize = 0;
 pub const C_SMALL: usize = 1;
 pub const C_LARGE: usize = 2;
-/// Step v: 1 while the region's pages have been returned to the system
+/// 1 while the region's pages have been returned to the system
 /// (`Heap::return_surplus`) and none was claimed since.
 pub const C_RETURNED: usize = 3;
 const _: () = assert!(OFF_COUNTS + 16 <= PAGE);
@@ -140,9 +140,8 @@ impl Region {
 
 /// Map `n` regions of zeroed memory, aligned to a region.
 ///
-/// The only place the heap obtains address space. Step ii redirects this to
-/// the runtime's reservation (`arena::region::map`) and publishes the
-/// descriptor there.
+/// The only place the heap obtains address space: the runtime's
+/// reservation (`arena::map_paged`), which publishes the descriptor.
 pub fn map(n: usize) -> usize {
     super::heap().map_calls += 1;
     crate::gc::trigger_watermark::retire_trigger_watermark(); // the mapped bytes moved
@@ -164,7 +163,7 @@ pub fn unmap(base: usize, n: usize) {
 impl Heap {
     /// The mapping that holds `addr`, if this thread's heap owns it.
     ///
-    /// Step ii answers this from the reservation's descriptor.
+    /// Answered from the reservation's descriptor.
     #[inline]
     pub fn span_of(&self, addr: usize) -> Option<Span> {
         let (base, n) = crate::arena::paged_span(addr)?;
@@ -225,7 +224,7 @@ impl Heap {
                 } else {
                     1
                 };
-                // EXPERIMENT B STEP V-B: 8 kind bytes at a time (K_FREE = 0: the
+                // 8 kind bytes at a time (K_FREE = 0: the
                 // lowest zero byte of an aligned word).
                 let mut p = from.max(1);
                 while p < PAGES {
@@ -270,7 +269,7 @@ impl Heap {
         self.take_free_page().expect("a new region has free pages")
     }
 
-    /// STEP IX: the `n` pages at `a` leave the heap for good (`which`: the count they were in).
+    /// The `n` pages at `a` leave the heap for good (`which`: the count they were in).
     fn quarantine(&mut self, a: usize, n: usize, which: usize) {
         let r = Region::of(a);
         let p = Region::page_index(a);
@@ -388,7 +387,7 @@ impl Heap {
         self.pool_hint = self.pool_hint.min(run);
     }
 
-    /// STEP V-C: after a young collection, the pages of a wholly free region go
+    /// After a young collection, the pages of a wholly free region go
     /// back to the system (one `madvise` per region; the region stays mapped,
     /// its header page stays) only when the next allocation window cannot
     /// reach it. The pool hands out the lowest free page first, so a window
@@ -397,8 +396,8 @@ impl Heap {
     /// and the pages the window that just ended took from the pool. A wholly
     /// free region with `keep` free pages below it is returned; every other
     /// free page stays resident and is written again without a page fault.
-    /// (STEP V returned every wholly free region at every young collection:
-    /// the next window faulted the same pages in again.)
+    /// (Returning every wholly free region at every young collection made
+    /// the next window fault the same pages in again.)
     pub fn return_surplus(&mut self, limit_bytes: usize) {
         if self.madvise_off {
             return;

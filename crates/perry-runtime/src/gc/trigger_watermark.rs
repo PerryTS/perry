@@ -230,7 +230,7 @@ pub(super) fn nothing_due() -> bool {
     // SAFETY: this thread's own inline allocator state; nothing holds a
     // `&mut` to it across this read.
     let inline = unsafe { &*crate::arena::hot_inline_state() };
-    // EXPERIMENT B STEP V: no inline Eden block exists; the young arm's reading
+    // No inline Eden block exists; the young arm's reading
     // is `copying_from_space_in_use_bytes` (the page heap's young bytes). Every
     // other page-heap input of the ladder retires the watermark when it moves
     // (old bytes: `alloc_old`, old large births, the end of a collection;

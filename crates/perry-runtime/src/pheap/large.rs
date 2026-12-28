@@ -13,7 +13,7 @@ pub const L_AGE: u8 = 2;
 pub const L_BORN: u8 = 4;
 /// The kind has a finalize hook.
 pub const L_FINALIZE: u8 = 8;
-/// Step iii: the run's cell was pinned (see `page::F_PINNED`).
+/// The run's cell was pinned (see `page::F_PINNED`).
 pub const L_PINNED: u8 = 16;
 
 #[inline]
@@ -33,7 +33,7 @@ pub fn alloc_large(total: usize, old: bool, finalize: bool) -> *mut u8 {
     let n = (LARGE_HDR + total).div_ceil(PAGE);
     let run = h.take_run(n);
     let mut s = L_BORN;
-    // STEP V, THE BIRTH RULE: a run born while a collection runs is kept by its pass.
+    // THE BIRTH RULE: a run born while a collection runs is kept by its pass.
     if h.mode != super::Mode::Idle && !h.sabotage_births {
         s |= L_MARK;
         h.births_in_gc += 1;

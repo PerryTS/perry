@@ -704,7 +704,7 @@ pub(in crate::gc) mod budgeted_test {
 pub(super) const GC_AUTOMATIC_WORK_UNITS_CEILING: usize = GC_MUTATOR_ASSIST_WORK_UNITS << 6;
 
 fn gc_budgeted_start_blocked() -> bool {
-    // EXPERIMENT B STEP III: no sliced cycle on the page heap (marking is one
+    // No sliced cycle on the page heap (marking is one
     // stop, SATB off): a budgeted start is always refused, as it already is
     // in every compiled program.
     crate::pheap::full_only()
@@ -712,7 +712,7 @@ fn gc_budgeted_start_blocked() -> bool {
         || registered_root_scanners_block_budgeted_gc()
 }
 
-/// EXPERIMENT B STEP III: the start guards alone (what a synchronous full at
+/// The start guards alone (what a synchronous full at
 /// the park must also respect).
 fn gc_start_guards_hold() -> bool {
     GC_FLAGS.with(|f| f.get()) & (GC_FLAG_IN_ALLOC | GC_FLAG_SUPPRESSED) != 0
@@ -1274,7 +1274,7 @@ pub(in crate::gc) fn gc_idle_reclaim_try_start() -> bool {
     true
 }
 
-/// EXPERIMENT B STEP III: may the idle reclaim run as one synchronous full at
+/// May the idle reclaim run as one synchronous full at
 /// this park? (Full-only: no budgeted cycle exists to open.)
 pub(in crate::gc) fn gc_idle_reclaim_sync_may_start() -> bool {
     crate::pheap::full_only()
@@ -1284,7 +1284,7 @@ pub(in crate::gc) fn gc_idle_reclaim_sync_may_start() -> bool {
         && !crate::event_pump::main_thread_wake_pending()
 }
 
-/// EXPERIMENT B STEP III: the idle reclaim's full, synchronous, at the park
+/// The idle reclaim's full, synchronous, at the park
 /// (precise roots, nobody waiting). Returns the bytes it freed.
 pub(in crate::gc) fn gc_idle_reclaim_sync_full() -> u64 {
     let _reentry = OldReclaimReentryGuard::enter();
@@ -1292,7 +1292,7 @@ pub(in crate::gc) fn gc_idle_reclaim_sync_full() -> u64 {
     GC_TRIGGER_BUMPED.with(|c| c.set(false));
     let before = crate::pheap::old_bytes() + crate::pheap::young_bytes_since_gc();
     super::diagnostic_hooks::site_set_full_site("park_idle_reclaim");
-    // STEP VII-3, rule NP-5: the entry of the idle full.
+    // The entry of the idle full.
     crate::pheap::scan::from_entry(|| {
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
             GcTriggerKind::IdleReclaim,
@@ -1314,7 +1314,7 @@ pub(in crate::gc) fn gc_idle_reclaim_sync_full() -> u64 {
 /// the full or, at the owing arm's threshold, ran it synchronously
 /// (R-PARK-AT-THRESHOLD-IS-SYNC: no cycle is open then).
 pub(in crate::gc) fn gc_park_try_start_old_reclaim() -> Option<&'static str> {
-    // EXPERIMENT B STEP III: full-only is not a refusal here; the owed
+    // Full-only is not a refusal here; the owed
     // reclaim is paid below by the synchronous full.
     let paged_sync = crate::pheap::full_only();
     if gc_budgeted_cycle_active()
@@ -1386,7 +1386,7 @@ fn park_sync_full(why: &'static str) -> bool {
     super::diagnostic_hooks::note_reclaim_reason(why);
     super::diagnostic_hooks::site_trigger_decision("park", "OldReclaim");
     super::diagnostic_hooks::site_set_full_site("park_old_reclaim");
-    // STEP VII-3, rule NP-5: the entry of the park full.
+    // The entry of the park full.
     crate::pheap::scan::from_entry(|| {
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
             GcTriggerKind::OldGenBytes,
@@ -1528,7 +1528,7 @@ pub(super) fn defer_nursery_cap_to_precise_safepoint() {
     super::arm_precise_safepoint();
 }
 
-/// STEP VII-3, rule NP-5: the entry of every budgeted step (idle step, park,
+/// The entry of every budgeted step (idle step, park,
 /// runtime safepoint, the host's step calls, an allocation's assist).
 fn gc_budgeted_step_work_units_inner_with_progress(
     work_units: usize,
@@ -1731,7 +1731,7 @@ fn gc_budgeted_start_or_step(
         if matches!(start_progress_kind, GcProgressKind::MutatorAssist) {
             budgeted_test::MAX_ASSIST_UNITS.with(|c| c.set(c.get().max(work_units)));
         }
-        // STEP VII-1, rule NP-2: the scan origin of this step.
+        // The scan origin of this step.
         crate::pheap::scan::scan_origin!();
         let mut step = cycle.state.step(GcWorkBudget::bounded(work_units));
         // Conditional edges can require several rounds even with an unlimited

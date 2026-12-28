@@ -171,7 +171,7 @@ pub(super) fn manual_gc_collect_now() {
     // escalation here costs nothing it was protecting.
     //
     // Default-off knob, so nothing about an ordinary `gc()` changes.
-    // STEP VII-3, rule NP-5: the entry of a manual `gc()`.
+    // The entry of a manual `gc()`.
     crate::pheap::scan::from_entry(|| {
         gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Manual))
     })
@@ -219,7 +219,7 @@ pub extern "C" fn js_gc_module_idle_hint() -> f64 {
 }
 
 pub(in crate::gc) fn gc_blocked_by_unsafe_zone() -> bool {
-    // EXPERIMENT B STEP II: collection off (see `pheap::COLLECTION_OFF`).
+    // Collection off (see `pheap::COLLECTION_OFF`).
     if crate::pheap::collection_off() {
         return true;
     }

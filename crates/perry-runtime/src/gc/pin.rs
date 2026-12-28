@@ -459,7 +459,7 @@ unsafe fn pin_needs_root_note(header: *mut GcHeader) -> bool {
 /// As [`pin_object`].
 #[inline]
 unsafe fn note_pinned_block(header: *mut GcHeader) {
-    // EXPERIMENT B STEP III: the cell's page (or run) notes the pin, as the
+    // The cell's page (or run) notes the pin, as the
     // block's summary did; the full collection's pinned-root scan finds every
     // pinned cell there, leaves included, and marks it.
     if (*header).gc_flags & GC_FLAG_ARENA != 0 {

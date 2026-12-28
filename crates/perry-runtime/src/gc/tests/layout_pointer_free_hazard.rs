@@ -33,7 +33,7 @@ unsafe fn field0_bits(obj_user: usize) -> u64 {
 
 /// The shape decides the trace even though no layout finalizer runs.
 #[test]
-#[ignore = "7e: assertion against the from-space poison word removed to compile; the rest asserts the child slot was rewritten"]
+#[ignore = "assertion against the from-space poison word removed to compile; the rest asserts the child slot was rewritten"]
 fn any_lane_keeps_child_alive_without_layout_finalize() {
     let _guard = CopyingNurseryTestGuard::new(1);
 

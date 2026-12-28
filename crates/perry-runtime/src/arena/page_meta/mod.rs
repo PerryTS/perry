@@ -1078,7 +1078,7 @@ pub(crate) fn record_arena_object_start(header_addr: usize, obj_type: u8) {
     if obj_type == crate::gc::GC_TYPE_NATIVE_HANDLE {
         super::region::reservation::note_payload_cell(header_addr);
     }
-    // Experiment B: the cell is a page-heap cell. Its page records the start
+    // The cell is a page-heap cell. Its page records the start
     // (`pheap::is_cell_start`) and whether the kind has a hook (FINALIZE
     // pages), so the block's start bitmap and facts word are not written.
     if crate::pheap::contains(header_addr) {

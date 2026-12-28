@@ -536,12 +536,12 @@ impl ArenaSweepObjectsState {
         self.bases
     }
 
-    /// EXPERIMENT B STEP III: did this collection's dead-owner prune complete?
+    /// Did this collection's dead-owner prune complete?
     pub(super) fn full_dead_owners_pruned(&self) -> bool {
         self.full_dead_owners_pruned
     }
 
-    /// EXPERIMENT B STEP III: the page heap's pass, folded into this sweep's
+    /// The page heap's pass, folded into this sweep's
     /// figures (freed and live bytes, dead finalized cells).
     pub(super) fn note_paged_full(&mut self, paged: crate::gc::pheap_cycle::PagedFullStats) {
         self.freed_bytes = self.freed_bytes.saturating_add(paged.freed_bytes);

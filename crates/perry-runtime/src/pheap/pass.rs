@@ -397,7 +397,7 @@ pub fn begin_full() {
 /// its class's list of partial pages if it has a free cell.
 fn keep_page(h: &mut Heap, pg: Page, occupied: usize) {
     pg.set_scan(0);
-    // STEP IX: with PHEAP_POISON no page is refilled.
+    // With PHEAP_POISON no page is refilled.
     if occupied < pg.nslots() && pg.flags() & F_QUEUED == 0 && !h.poison {
         pg.set_flags(pg.flags() | F_QUEUED);
         h.queues[pg.state_id()].push(pg.0);
@@ -507,14 +507,14 @@ pub fn finish_young() {
         }
     }
     prune_queues(h, stale);
-    // EXPERIMENT B STEP IV: an empty region stays mapped after a young
+    // An empty region stays mapped after a young
     // collection (its pages are in the pool); only a full collection unmaps.
     h.outcome.new_live_bytes = new_live_bytes;
     h.outcome.new_live_cells = new_live_cells;
-    // STEP XIII (R-YOUNG-TRACE): the reading of the window that just ended, and the one before it.
+    // R-YOUNG-TRACE: the reading of the window that just ended, and the one before it.
     h.young_reads = [new_live_cells, h.young_reads[0]];
     h.outcome.promoted_bytes = h.old_bytes.saturating_sub(h.old_at_begin);
-    // STEP V-C: nothing goes back to the system here. The collector calls
+    // Nothing goes back to the system here. The collector calls
     // `return_surplus` once the nursery policy has the next window's limit; it
     // reads the pages this window took from the pool.
     h.outcome.pool_pages = h.pool_taken;
@@ -537,7 +537,7 @@ fn keep_large(run: usize, old: &mut usize) -> bool {
     }
     unsafe { *sp = (s & (L_FINALIZE | L_PINNED)) | L_MARK | L_AGE };
     if s & super::large::L_BORN != 0 {
-        // Step v: born during this collection (or reached: then it has the flag already).
+        // Born during this collection (or reached: then it has the flag already).
         let c = (run + LARGE_HDR) as *mut u8;
         unsafe {
             if *(c as *const u64) != 0 {
@@ -587,7 +587,7 @@ pub fn finish_full() {
                     if h.poison {
                         super::poison::small_page(pg);
                     }
-                    // Step v: cells born during this collection get their TENURED here.
+                    // Cells born during this collection get their TENURED here.
                     let births = pg.flags() & F_BIRTHS != 0;
                     if births {
                         pg.set_flags(pg.flags() & !F_BIRTHS);
@@ -748,7 +748,7 @@ pub fn for_each_dead_finalizable(f: &mut dyn FnMut(*mut u8)) {
     let full = heap().mode == Mode::Full;
     let spans = heap().regions.clone();
     if !full {
-        // EXPERIMENT B STEP IV: a young large run of a finalize kind that
+        // A young large run of a finalize kind that
         // died: `finish_young` frees it, so its hook runs here.
         for run in heap().young_large.clone() {
             dead_large(run, f);

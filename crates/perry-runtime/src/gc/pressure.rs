@@ -106,7 +106,7 @@ pub extern "C" fn js_gc_memory_pressure(level: u32) -> u32 {
     // No generated frame is live on this thread: the precise root set is
     // complete, so NO `force_full_scan`. `conservative_stack_scan_decision()`
     // stays `SkipDisabled` and the copying minor remains eligible.
-    // STEP VII-3, rule NP-5: the entry of a host memory-pressure collection.
+    // The entry of a host memory-pressure collection.
     if level >= 2 {
         let _ = crate::pheap::scan::from_entry(|| {
             gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(

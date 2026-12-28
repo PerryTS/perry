@@ -603,7 +603,7 @@ pub(crate) fn arena_block_snapshots() -> Vec<ArenaBlockSnapshot> {
 /// gc-trigger hot path.
 #[inline]
 pub fn arena_total_bytes() -> usize {
-    // EXPERIMENT B STEP III: plus the page heap's mapped bytes.
+    // Plus the page heap's mapped bytes.
     ARENA_TOTAL_BYTES.with(|t| t.get()) + crate::pheap::committed_bytes()
 }
 
@@ -615,7 +615,7 @@ pub fn arena_total_bytes() -> usize {
 /// [`arena_live_allocated_bytes`](super::arena_live_allocated_bytes).
 pub fn arena_in_use_bytes() -> usize {
     sync_inline_arena_state();
-    // EXPERIMENT B STEP III: the page heap's bytes: old cells plus what the
+    // The page heap's bytes: old cells plus what the
     // allocation states were handed since the last collection.
     let mut used: usize = crate::pheap::old_bytes() + crate::pheap::young_bytes_since_gc();
     ARENA.with(|arena| {
@@ -828,7 +828,7 @@ pub fn arena_walk_objects_addr_sorted(mut callback: impl FnMut(*mut u8)) {
 pub fn arena_walk_objects(mut callback: impl FnMut(*mut u8)) {
     use crate::gc::GcHeader;
 
-    // EXPERIMENT B STEP III: every allocated page-heap cell with a written
+    // Every allocated page-heap cell with a written
     // header of a walkable kind (the old blocks below are empty).
     crate::pheap::for_each_cell(&mut |cell| unsafe {
         let header = cell.header as *const GcHeader;

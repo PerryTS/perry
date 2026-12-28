@@ -17,7 +17,7 @@ use super::{GC_FLAG_ARENA, GC_FLAG_MARKED, GcHeader};
 /// The block mark bits of `header` when it is an arena object.
 #[inline(always)]
 unsafe fn arena_bits(header: *const GcHeader) -> Option<crate::arena::MarkBits> {
-    // EXPERIMENT B STEP III: an arena cell's mark is a bit of its page
+    // An arena cell's mark is a bit of its page
     // (`pheap`); no block bitmap exists. Every `_in` form below goes through
     // the page bitmap for an arena cell and ignores `bits`.
     let _ = header;
@@ -28,7 +28,7 @@ unsafe fn arena_bits(header: *const GcHeader) -> Option<crate::arena::MarkBits> 
 ///
 /// # Safety
 /// `header` is a readable GC header.
-/// Experiment B: every `GC_FLAG_ARENA` cell is a page-heap cell, whose mark is
+/// Every `GC_FLAG_ARENA` cell is a page-heap cell, whose mark is
 /// a bit of its page (`pheap::test_mark`). Between collections that bit is set
 /// exactly on old cells.
 #[inline(always)]

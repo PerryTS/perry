@@ -1,6 +1,5 @@
 //! Page heap: a non-moving heap of 4 KiB pages with one size class per page,
-//! whose cells age in place (experiment B, step i: standalone, not yet used
-//! by the runtime's allocators).
+//! whose cells age in place.
 //!
 //! A cell is new, then a survivor after one young collection, then old after
 //! a second. Its generation is two bits in the page header (`mark`, `age`);
@@ -116,31 +115,31 @@ struct Heap {
     pool_hint: usize,
     young_bytes: usize,
     young_budget: usize,
-    /// EXPERIMENT B STEP III: a state was refilled by an entry that never
+    /// A state was refilled by an entry that never
     /// collects (`js_layarea_refill`); the next collecting entry asks the
     /// trigger (`needs_refill`).
     trigger_owed: bool,
     old_bytes: usize,
     old_after_full: usize,
     committed: usize,
-    /// Step v-b (exit report): at the collection start with the most mapped
+    /// Exit report: at the collection start with the most mapped
     /// bytes: mapped, free-page, small-page and large-run bytes, young and old bytes.
     peak: [usize; 6],
     gaps_first: bool,
     verify: bool,
     env_read: bool,
-    /// Step iii: calls of `region::map` / `region::unmap` and full collections
+    /// Calls of `region::map` / `region::unmap` and full collections
     /// finished (the exit report prints them).
     map_calls: u64,
     unmap_calls: u64,
     fulls: u64,
-    /// EXPERIMENT B STEP IV: young collections finished, the longest
+    /// Young collections finished, the longest
     /// remembered list one of them began with, and what the last one measured.
     youngs: u64,
     remset_max: usize,
     outcome: YoungOutcome,
     old_at_begin: usize,
-    /// Step v: cells born while a collection ran; the sabotage switch of the
+    /// Cells born while a collection ran; the sabotage switch of the
     /// birth rule (`PHEAP_SABOTAGE=births`); `madvise` calls and bytes of
     /// `return_empty`, and its off switch (`PHEAP_NO_MADVISE`).
     births_in_gc: u64,
@@ -152,25 +151,25 @@ struct Heap {
     madvise_calls: u64,
     madvise_bytes: u64,
     madvise_off: bool,
-    /// STEP XIII: which rule sizes the young window (`PHEAP_YOUNG`), and the rule's two state words:
+    /// Which rule sizes the young window (`PHEAP_YOUNG`), and the rule's two state words:
     /// `new_live_cells` of the last young collection and of the one before it.
     young_rule: YoungRule,
     young_reads: [usize; 2],
-    /// Step v-c: pages claimed from the pool (small pages and large runs)
+    /// Pages claimed from the pool (small pages and large runs)
     /// since the last collection; test variants of `return_surplus`
-    /// (`PHEAP_RETURN=all`: every wholly free region as in step v; `lazy`:
+    /// (`PHEAP_RETURN=all`: every wholly free region; `lazy`:
     /// `MADV_FREE`).
     pool_taken: usize,
     return_all: bool,
     return_lazy: bool,
-    /// STEP IX, `PHEAP_POISON`: freed cells are overwritten or made inaccessible and never
+    /// `PHEAP_POISON`: freed cells are overwritten or made inaccessible and never
     /// handed out again (pheap/poison.rs); the zombie runs; counters for the exit line.
     poison: bool,
     zombies: Vec<usize>,
     poison_stats: [u64; 6],
 }
 
-/// EXPERIMENT B STEP IV: what a young collection measured (the readings
+/// What a young collection measured (the readings
 /// main's nursery policy takes from its copying minor).
 #[derive(Clone, Copy)]
 pub struct YoungOutcome {
@@ -187,9 +186,9 @@ pub struct YoungOutcome {
     /// Survivors this collection reached again: old now.
     pub promoted_bytes: usize,
     pub promoted_cells: usize,
-    /// Step v-c: pages the window before this collection took from the pool.
+    /// Pages the window before this collection took from the pool.
     pub pool_pages: usize,
-    /// STEP XII: what the collection did, in counts. Cells the trace drained from its worklist and
+    /// What the collection did, in counts. Cells the trace drained from its worklist and
     /// slots it read (remembered parents' slots included); remembered entries at its begin; pages the
     /// page pass visited and pages it freed (small pages, and the pages of young large runs); the
     /// bytes of large runs among `new_live_bytes` and among `promoted_bytes`.
@@ -202,7 +201,7 @@ pub struct YoungOutcome {
     pub large_promoted_bytes: usize,
 }
 
-/// STEP XII: the trace drained one cell / read one slot.
+/// The trace drained one cell / read one slot.
 #[inline]
 pub fn note_traced_cell() {
     heap().outcome.traced_cells += 1;
@@ -237,7 +236,7 @@ impl YoungOutcome {
 pub enum YoungRule {
     /// R-YOUNG-TRACE ([`trace_window_bytes`]).
     Trace,
-    /// STEP XIV: the same readings with no upper bound ([`trace2_window_bytes`]).
+    /// The same readings with no upper bound ([`trace2_window_bytes`]).
     Trace2,
     /// THE DEFAULT. The smallest space-time product ([`trace3_window_bytes`]).
     Trace3,
@@ -247,7 +246,7 @@ pub enum YoungRule {
     Regions(usize),
 }
 
-/// STEP XIII, THE YOUNG-SIZE RULE (R-YOUNG-TRACE). A young collection pays one unit per page it passes
+/// THE YOUNG-SIZE RULE (R-YOUNG-TRACE). A young collection pays one unit per page it passes
 /// and one per cell it traces. The page part is the same per allocated byte at any window; the trace
 /// part repeats per collection. So the next window gets as many pages as the collection had cells to
 /// trace that were born in the window that just ended (`YoungOutcome::new_live_cells`; a large run is
@@ -276,7 +275,7 @@ pub fn young_rule_inherited() -> bool {
     h.young_rule == YoungRule::Inherited
 }
 
-/// STEP XIV, `PHEAP_YOUNG=trace2`: R1 and R2 of [`trace_window_bytes`] and the lower bound; NO upper bound.
+/// `PHEAP_YOUNG=trace2`: R1 and R2 of [`trace_window_bytes`] and the lower bound; NO upper bound.
 /// The window is what the cells ask for. Time never asks for less; what this costs is memory.
 pub fn trace2_window_bytes(reads: [usize; 2]) -> usize {
     reads[0]
@@ -317,7 +316,7 @@ pub fn young_window_bytes() -> Option<usize> {
     }
 }
 
-/// STEP XIII: the two readings the rule holds (trace line).
+/// The two readings the rule holds (trace line).
 pub fn young_reads() -> [usize; 2] {
     heap().young_reads
 }
@@ -327,7 +326,7 @@ pub fn young_outcome() -> YoungOutcome {
     heap().outcome
 }
 
-/// Step v-c: after a young collection, return the free regions the next
+/// After a young collection, return the free regions the next
 /// window (nursery limit `limit_bytes`) cannot reach (`Heap::return_surplus`).
 pub fn return_surplus(limit_bytes: usize) {
     let h = heap();
@@ -495,18 +494,18 @@ fn large_cell(run: usize) -> Cell {
     }
 }
 
-/// EXPERIMENT B, STEP II: THE COLLECTOR IS OFF. This is the one switch: every
+/// THE COLLECTOR IS OFF. This is the one switch: every
 /// trigger and every explicit collection request tests it and does nothing
 /// (`gc::policy::manual_collect::gc_blocked_by_unsafe_zone`, the collection
 /// entry points of `gc/mod.rs`), the old-to-young record is dropped
 /// (`gc::barrier::remember_old_to_young_slot`), and code that only a
-/// collection may run ends in [`collector_only`]. Step iii turns it off.
+/// collection may run ends in [`collector_only`]. It is off by default.
 ///
 /// The switch is an exported word read at run time, not a constant: a
 /// constant lets the optimizer delete the whole collector from the archive,
 /// and the GC effects table (`scripts/gc_call_effects`) would then describe a
 /// runtime in which no call can collect. Programs compiled against this build
-/// keep the polls and frame roots that the step-iii build needs.
+/// keep what a collecting build needs.
 #[unsafe(no_mangle)]
 pub static PERRY_PHEAP_COLLECTION_OFF: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
@@ -516,11 +515,11 @@ pub fn collection_off() -> bool {
     PERRY_PHEAP_COLLECTION_OFF.load(core::sync::atomic::Ordering::Relaxed)
 }
 
-/// EXPERIMENT B, STEP III: ONLY FULL COLLECTIONS. Read where a request for a
+/// ONLY FULL COLLECTIONS. Read where a request for a
 /// young (minor) or sliced collection is turned into the stop-the-world full
 /// (`gc::gc_collect_minor_with_trigger_inner`, `gc_budgeted_start_blocked`),
 /// where the block-persistence pass is skipped, and where the trigger input
-/// is the whole page heap (`arena::old_gen_in_use_bytes`). Step iv turns it
+/// is the whole page heap (`arena::old_gen_in_use_bytes`). Young collections turn it
 /// off. A run-time word for the reason given at `PERRY_PHEAP_COLLECTION_OFF`.
 #[unsafe(no_mangle)]
 pub static PERRY_PHEAP_FULL_ONLY: core::sync::atomic::AtomicBool =
@@ -531,7 +530,7 @@ pub fn full_only() -> bool {
     PERRY_PHEAP_FULL_ONLY.load(core::sync::atomic::Ordering::Relaxed)
 }
 
-/// EXPERIMENT B STEP IV: YOUNG COLLECTIONS ARE ON. A minor request is the
+/// YOUNG COLLECTIONS ARE ON. A minor request is the
 /// page heap's young collection (`gc::gc_collect_minor_with_trigger_inner`)
 /// and the old-growth rule reads `old_bytes` alone
 /// (`arena::old_gen_in_use_bytes`). `PHEAP_NO_YOUNG=1` in the environment
@@ -549,7 +548,7 @@ pub fn young_collecting() -> bool {
     heap().mode == Mode::Young
 }
 
-/// EXPERIMENT B STEP IV: is `header` an allocated cell of this heap that is
+/// Is `header` an allocated cell of this heap that is
 /// not old after the collection now running (or, at idle, not old now)? Its
 /// age bit decides, and a trace never changes an age bit: a new cell that is
 /// reached becomes a survivor, which is still young.
@@ -557,7 +556,7 @@ pub fn stays_young(header: *mut u8) -> bool {
     is_cell_start(header as usize) && !pass::age_bit(header)
 }
 
-/// EXPERIMENT B STEP IV: a collection cycle was dropped before its page pass.
+/// A collection cycle was dropped before its page pass.
 /// A young collection cannot be undone (a reached survivor already carries
 /// TENURED and its mark), a full neither once survivors exist (`begin_full`
 /// cleared the marks that told old from survivor). So this is fatal, unless
@@ -575,7 +574,7 @@ pub fn close_abandoned() {
     std::process::abort();
 }
 
-/// Experiment B: every arena cell is a page-heap cell. The shared inline bump
+/// Every arena cell is a page-heap cell. The shared inline bump
 /// state stays closed (`arena::inline::allocation_limit`).
 pub const ALL_CELLS_PAGED: bool = true;
 
@@ -584,7 +583,7 @@ pub const ALL_CELLS_PAGED: bool = true;
 #[cold]
 #[inline(never)]
 pub fn collector_only(what: &str) -> ! {
-    panic!("pheap step ii: `{what}` reached with the collector off (old block mechanism)");
+    panic!("pheap: `{what}` reached with the collector off (old block mechanism)");
 }
 
 /// The index of the allocation state at `state`, if it is one of
@@ -630,7 +629,7 @@ pub fn slot_at(base: usize, addr: usize) -> Option<(bool, bool)> {
     }
 }
 
-/// EXPERIMENT B STEP V-B: `slot_at(base, addr).is_some()` without the cell's
+/// `slot_at(base, addr).is_some()` without the cell's
 /// bits: is `addr` inside a cell slot of the mapping whose first region is
 /// `base`? Heap memory only, as `slot_at`.
 #[inline]
@@ -650,7 +649,7 @@ pub fn is_cell_slot(base: usize, addr: usize) -> bool {
     }
 }
 
-/// EXPERIMENT B STEP V-B: the barrier reads a parent's generation from its
+/// The barrier reads a parent's generation from its
 /// header. With the verifier on, a parent that is not the start of an
 /// allocated cell is fatal.
 #[inline]
@@ -707,7 +706,7 @@ pub fn cell_of(addr: usize) -> Option<Cell> {
     }
 }
 
-/// STEP VII-1, rule NP-4: the cells an address names. `.0`: the allocated cell
+/// The cells an address names. `.0`: the allocated cell
 /// whose slot holds `a` (its header address and every interior address
 /// included; `cell_of`). `.1`: the allocated cell that ENDS at `a` (`a` is the
 /// first byte after its slot: the next slot, the page tail, or the first byte
@@ -817,7 +816,7 @@ pub fn collecting() -> bool {
 }
 
 /// Would the next birth of state `id` need a refill? The runtime's collecting
-/// entries run their trigger first when it would (step iii).
+/// entries run their trigger first when it would.
 #[inline(always)]
 pub fn needs_refill(id: usize) -> bool {
     let st = state(id);
@@ -827,7 +826,7 @@ pub fn needs_refill(id: usize) -> bool {
         }
 }
 
-/// EXPERIMENT B STEP III: the trigger is being asked now.
+/// The trigger is being asked now.
 #[inline]
 pub fn trigger_asked() {
     heap().trigger_owed = false;
@@ -853,7 +852,7 @@ pub fn set_young_budget(bytes: usize) {
     heap().young_budget = bytes;
 }
 
-/// Step v-b (exit report): keep the page census of the collection start with
+/// Exit report: keep the page census of the collection start with
 /// the most mapped bytes. Reads three counters per region.
 pub(crate) fn note_peak() {
     let h = heap();
@@ -894,7 +893,7 @@ pub fn set_gaps_first(on: bool) {
     heap().gaps_first = on;
 }
 
-/// Step v, tests: switch the birth rule off (`PHEAP_SABOTAGE=births`).
+/// Tests: switch the birth rule off (`PHEAP_SABOTAGE=births`).
 pub fn set_sabotage_births(on: bool) {
     heap().sabotage_births = on;
 }
@@ -920,7 +919,7 @@ pub fn mapped_ranges() -> Vec<(usize, usize)> {
 }
 
 /// `PHEAP_VERIFY` or `PHEAP_EXIT_REPORT`: at thread exit run the structural checks and the header
-/// contract of every cell (step ii: `ARENA` on every cell, `TENURED` exactly
+/// contract of every cell (`ARENA` on every cell, `TENURED` exactly
 /// on old cells, the object no larger than its cell), and print one line.
 pub fn report_at_exit() {
     let h = heap();

@@ -287,7 +287,7 @@ pub(super) fn visit(
     Some(stats)
 }
 
-/// STEP VII-2 diagnostic (`PHEAP_KEEPS=class`): `f(pc, sp, fp, function)` for
+/// Diagnostic (`PHEAP_KEEPS=class`): `f(pc, sp, fp, function)` for
 /// every frame from this one outward, stepped as [`visit`] steps them;
 /// `function` is 0 for a frame without stack-map records. A frame occupies
 /// `[sp, the next frame's sp)`. False: the walk stopped before the outermost frame.
@@ -366,7 +366,7 @@ pub(in crate::gc) fn diag_frames(f: &mut dyn FnMut(usize, usize, usize, usize)) 
     }
 }
 
-/// STEP VII-2 diagnostic: `f(dwarf register, offset)` for every root location
+/// Diagnostic: `f(dwarf register, offset)` for every root location
 /// of every stack-map record of the function at `function`.
 pub(in crate::gc) fn diag_function_slots(function: usize, f: &mut dyn FnMut(u16, i32)) {
     let published = stack_maps();

@@ -1251,7 +1251,7 @@ pub(super) fn visit_shadow_stack_root_slots(
             MutableRootSlotKind::NativeStack.walk_phase_name(),
         );
         if crate::pheap::scan::scanning() {
-            // STEP VII-2: no precise stack roots; the scan names them.
+            // No precise stack roots; the scan names them.
             stack_maps::NativeStackWalkStats::default()
         } else {
             stack_maps::visit_stack_map_root_slots(&mut visit)

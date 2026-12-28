@@ -483,7 +483,7 @@ fn sample_arena() {
     // Runtime helpers and generated code share the Eden offset. Every debt
     // sample must first materialize that offset, including policy questions
     // between checkpoints and the sample before a collector guard drops.
-    // GCLAY2 experiment: a byte sample resets and walks nothing; arms other
+    // Layout areas (`PERRY_EXP_LAYAREA`): a byte sample resets and walks nothing; arms other
     // than L/N keep their areas across it.
     crate::arena::layarea::sync_for_sample();
     let (bytes, large) = crate::arena::allocation_totals();

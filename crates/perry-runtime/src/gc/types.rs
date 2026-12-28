@@ -1802,8 +1802,8 @@ pub unsafe fn set_forwarding_address(header: *mut GcHeader, new_user_addr: *mut 
     FORWARDING_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
     let flags = (*header).gc_flags;
     (*header).gc_flags = flags | GC_FLAG_FORWARDED;
-    // A dead stub owes the sweep its layout-record removal. Experiment B: a
-    // page-heap cell has no block facts word to note that in; step iii's page
+    // A dead stub owes the sweep its layout-record removal. A
+    // page-heap cell has no block facts word to note that in; the page
     // pass has to find dead stubs (GC_FLAG_FORWARDED) on pages without the
     // FINALIZE flag.
 }

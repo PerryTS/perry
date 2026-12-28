@@ -177,7 +177,7 @@ fn large_leaf_pressure_does_not_pretenure_the_special_json_output() {
 }
 
 #[test]
-#[ignore = "7e: assertion through the deleted CopyingPointerSet classifier removed to compile"]
+#[ignore = "assertion through the deleted CopyingPointerSet classifier removed to compile"]
 fn old_large_backing_holds_no_secondary_objects() {
     // In-band marks sit at the base of each region: a header packed after an
     // oversized object would start past the extent's first region and find

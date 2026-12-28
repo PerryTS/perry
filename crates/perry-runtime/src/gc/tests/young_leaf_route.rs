@@ -11,7 +11,7 @@ use super::super::*;
 use super::support::*;
 
 #[test]
-#[ignore = "7e: seeding/clearing of the measured young-survival reading removed to compile; 7a made the reading constant"]
+#[ignore = "seeding/clearing of the measured young-survival reading removed to compile; the reading is constant without the copying collectors"]
 fn young_leaf_born_old_prioritises_the_nursery_minor_until_measured() {
     let _isolation = GcTestIsolationGuard::new();
     let _pacing = crate::gc::policy::force_moving_gc_pacing();
@@ -64,7 +64,7 @@ fn young_leaf_born_old_prioritises_the_nursery_minor_until_measured() {
 /// its flag, so the next evaluation takes the ordinary path. Every other
 /// answer, including a plain `OldReclaim` after the flag is gone, repeats.
 #[test]
-#[ignore = "7e: seeding/clearing of the measured young-survival reading removed to compile; 7a made the reading constant"]
+#[ignore = "seeding/clearing of the measured young-survival reading removed to compile; the reading is constant without the copying collectors"]
 fn only_the_leaf_priority_answer_is_unrepeatable() {
     let _isolation = GcTestIsolationGuard::new();
     let _pacing = crate::gc::policy::force_moving_gc_pacing();

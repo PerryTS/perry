@@ -293,7 +293,7 @@ pub fn gc_collect_minor() -> u64 {
     if defer_gc_request(DeferredGcRequest::DirectMinor) {
         return 0;
     }
-    // STEP VII-3, rule NP-5: the entry of a direct minor.
+    // The entry of a direct minor.
     crate::pheap::scan::from_entry(|| {
         gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct))
     })
@@ -345,15 +345,13 @@ fn gc_collect_minor_with_trigger_inner(
     trigger: GcTriggerSnapshot,
     escalation: FullEscalation,
 ) -> GcCollectOutcome {
-    // EXPERIMENT B STEP II: every request is answered before it gets here.
-    // STEP VII-1, rule NP-2: the scan origin of this collection.
+    // Every request is answered before it gets here.
+    // The scan origin of this collection.
     crate::pheap::scan::scan_origin!();
 
-    // EXPERIMENT B STEP III: THE ONE PLACE A MINOR REQUEST BECOMES A FULL
-    // COLLECTION. No young collection exists yet (step iv replaces this arm
-    // with the page heap's young collection); every minor, whatever asked for
-    // it, is the stop-the-world full on the page heap.
-    // EXPERIMENT B STEP IV: a minor request is the page heap's young
+    // THE ONE PLACE A MINOR REQUEST BECOMES A FULL
+    // COLLECTION.
+    // A minor request is the page heap's young
     // collection, run by the non-moving minor cycle below
     // (`GcCycleState::new_minor_fallback`). Two requests stay fulls: young
     // collections switched off (`PHEAP_NO_YOUNG`), and a request whose malloc
@@ -711,8 +709,8 @@ pub(crate) fn test_collect_synchronous_full_trace() {
 }
 
 fn gc_collect_full_mark_sweep_with_trigger(trigger: GcTriggerSnapshot) -> GcCollectOutcome {
-    // EXPERIMENT B STEP II: every request is answered before it gets here.
-    // STEP VII-1, rule NP-2: the scan origin of this collection.
+    // Every request is answered before it gets here.
+    // The scan origin of this collection.
     crate::pheap::scan::scan_origin!();
 
     #[cfg(feature = "external-gc")]
@@ -804,7 +802,7 @@ pub(crate) fn gc_try_emergency_reclaim() -> bool {
     // Make the emergency full return those mappings before the one retry.
     crate::arena::request_block_pool_drain();
     let _scan = roots::ManualGcScanGuard::force_full_scan(ConservativeScanSite::EmergencyReclaim);
-    // STEP VII-3, rule NP-5: the entry of the emergency full (the allocator's frames lie above it).
+    // The entry of the emergency full (the allocator's frames lie above it).
     let _ = crate::pheap::scan::from_entry(gc_collect_emergency_full);
     IN_EMERGENCY.with(|c| c.set(false));
     true

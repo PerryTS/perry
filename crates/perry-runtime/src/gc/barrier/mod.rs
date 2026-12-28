@@ -608,7 +608,7 @@ pub fn incremental_mark_barrier_globally_idle() -> bool {
 /// with respect to this thread's mutator (no allocation/safepoint intervenes).
 pub(crate) fn set_birth_extra_flags(flags: u8) {
     GC_BIRTH_EXTRA_FLAGS.with(|cell| cell.set(flags));
-    // GCLAY2 experiment: a chunk carved before the color change is below TAMS.
+    // Layout areas (`PERRY_EXP_LAYAREA`): a chunk carved before the color change is below TAMS.
     crate::arena::layarea::retire_all();
     crate::arena::refresh_inline_allocation_limit();
 }
@@ -651,7 +651,7 @@ fn gc_cycle_birth_to_block_bits(header: *mut GcHeader) {
         let flags = (*header).gc_flags;
         if flags & GC_FLAG_ARENA != 0 {
             (*header).gc_flags = flags & !GC_FLAG_MARKED;
-            // EXPERIMENT B STEP III: a cell born while the full collection
+            // A cell born while the full collection
             // runs (a finalize hook, a weak pass) takes its mark on its page;
             // the page pass then keeps it as an old cell. Without the mark the
             // pass would free it. Outside a collection the colour is dropped.
@@ -1569,7 +1569,7 @@ pub(crate) enum RememberingParent {
 
 #[inline]
 pub(crate) fn barrier_remembering_parent(parent_addr: usize) -> Option<RememberingParent> {
-    // EXPERIMENT B STEP V-B: a parent in this thread's page heap is a cell
+    // A parent in this thread's page heap is a cell
     // start (the record below writes its header: `paged_remember`), and its
     // header answers: TENURED = old now or after the running collection
     // (`pheap::set_mark`), exactly what `pheap::remember` tests. No page lookup.
@@ -1771,7 +1771,7 @@ pub(super) fn remember_old_to_young_slot(parent_addr: usize, slot_addr: usize) -
     }
 }
 
-/// EXPERIMENT B STEP IV: THE OLD-TO-YOUNG RECORD. Every runtime barrier that
+/// THE OLD-TO-YOUNG RECORD. Every runtime barrier that
 /// has decided "this parent owes an entry for this child" ends in one of the
 /// three functions around this one; on the page heap they record the PARENT
 /// in the page heap's list (`pheap::remember`: deduplicated by the REMEMBERED

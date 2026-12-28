@@ -95,7 +95,7 @@ struct TestHost {
     /// Allocate an old cell of this size from inside the next finalize hook.
     birth: Option<(usize, bool)>,
     births: Vec<usize>,
-    /// Step v: allocate YOUNG cells of these sizes from inside the next finalize hook.
+    /// Allocate YOUNG cells of these sizes from inside the next finalize hook.
     fresh: Vec<(usize, bool)>,
 }
 
@@ -1063,7 +1063,7 @@ fn old_births_during_a_collection_survive_it() {
     }
 }
 
-/// Step v-c: a young collection returns only the wholly free regions the
+/// A young collection returns only the wholly free regions the
 /// next window cannot reach; the rest stay resident.
 #[test]
 fn only_regions_beyond_the_next_window_are_returned() {
@@ -1183,7 +1183,7 @@ fn thread_exit_gives_everything_back() {
     thread_exit();
 }
 
-/// Step v, the birth rule: a cell born by a finalize hook while a collection
+/// The birth rule: a cell born by a finalize hook while a collection
 /// runs (small and large, with and without a hook of its own) is kept by that
 /// collection's pass, then lives and dies like any other cell.
 fn births_in_a_collection(kind: Kind) -> (TestHost, Vec<usize>) {
@@ -1261,7 +1261,7 @@ fn sabotaged_birth_rule_frees_the_cells_born_in_a_collection() {
 }
 
 // ---------------------------------------------------------------------------
-// STEP VII-1: the conservative scan (`pheap::scan`, rules NP-2..NP-4).
+// The conservative scan (`pheap::scan`, rules NP-2..NP-4).
 //
 // Each test holds ONE word made from a cell's address across a collection, in
 // r12 or in a stack slot of a naked trampoline, and nowhere else: the test
@@ -2026,7 +2026,7 @@ mod scan_tests {
     }
 }
 
-/// STEP IX, `PHEAP_POISON`.
+/// `PHEAP_POISON`.
 mod poison_tests {
     use super::super::poison::{HEADER, L_ZOMBIE, WORD};
     use super::super::region::{K_QUAR, Region};
@@ -2132,7 +2132,7 @@ mod poison_tests {
     }
 }
 
-/// STEP XIII, R-YOUNG-TRACE.
+/// R-YOUNG-TRACE.
 mod young_rule_tests {
     use super::*;
 
@@ -2269,7 +2269,7 @@ mod young_rule_tests {
     }
 }
 
-/// STEP XIV: the two candidate rules (`PHEAP_YOUNG=trace2|trace3`, vii/NURSERY3.md).
+/// The two candidate rules (`PHEAP_YOUNG=trace2|trace3`, vii/NURSERY3.md).
 mod young_rule2_tests {
     use super::*;
 
