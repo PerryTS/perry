@@ -22,9 +22,9 @@
 //! `GcHeader`, and a coincidental `GC_FLAG_FORWARDED` byte makes the next
 //! cycle's rewrite pass follow a garbage forwarding pointer (#8040: a `TypeError:
 //! value is not a function` in an unrelated function). [`DEAD_KEY_PRUNES`] below is
-//! the list `fan_out` iterates, and `scripts/gc_rekeyed_key_tables.py` reads it: every
+//! the list `fan_out` iterates, and `scripts/check/gc_rekeyed_key_tables.py` reads it: every
 //! rekey site in the tree needs a written verdict in
-//! `scripts/gc_rekeyed_key_tables.json`, a `dead_owner:` verdict must name a
+//! `scripts/check/baselines/gc_rekeyed_key_tables.json`, a `dead_owner:` verdict must name a
 //! prune that is actually in this array, and an exemption that matches nothing
 //! fails too. Adding a rekeyed table without a prune is a build failure.
 //!
@@ -440,7 +440,7 @@ pub(super) enum DeadKeyOwner {
 /// One address-keyed side table whose dead keys this pass drops.
 #[derive(Clone, Copy)]
 pub(super) struct DeadKeyPrune {
-    /// The declaration this prunes, as `scripts/gc_rekeyed_key_tables.py`
+    /// The declaration this prunes, as `scripts/check/gc_rekeyed_key_tables.py`
     /// names it. Several prunes cover more than one table; the label lists
     /// them so the registry reads as an inventory rather than a call list.
     /// Read by that script and by `gc::tests::dead_owner_side_tables`, neither
@@ -465,8 +465,8 @@ pub(super) type DeadKeyPruneFn = fn(&dyn Fn(usize) -> bool);
 /// THE REGISTRY (#8174).
 ///
 /// `fan_out` iterates this instead of naming a dozen prunes inline, and
-/// `scripts/gc_rekeyed_key_tables.py` reads it: a `dead_owner:<fn>` verdict in
-/// `scripts/gc_rekeyed_key_tables.json` must name a prune that is in here, so
+/// `scripts/check/gc_rekeyed_key_tables.py` reads it: a `dead_owner:<fn>` verdict in
+/// `scripts/check/baselines/gc_rekeyed_key_tables.json` must name a prune that is in here, so
 /// deleting an entry fails the gate rather than silently reopening #8040.
 ///
 /// A table that is REKEYED (`RuntimeRootVisitor::visit_metadata_*` rewrites its
@@ -543,7 +543,7 @@ pub(super) const DEAD_KEY_PRUNES: &[DeadKeyPrune] = &[
     // #8190/#8191/#8192/#8194: four more REKEYED tables that the #8174 audit
     // found had no death story at all. Each is the #8040 shape — see this
     // module's doc — and each entry is what
-    // `scripts/gc_rekeyed_key_tables.json` now points its verdict at.
+    // `scripts/check/baselines/gc_rekeyed_key_tables.json` now points its verdict at.
     DeadKeyPrune {
         table: "TRANSITION_CACHE_GLOBAL",
         owner: DeadKeyOwner::Any,

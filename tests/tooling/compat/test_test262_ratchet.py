@@ -2,7 +2,7 @@ import importlib.util
 import unittest
 from pathlib import Path
 
-SCRIPT_PATH = Path(__file__).resolve().parents[3] / "scripts" / "test262_ratchet.py"
+SCRIPT_PATH = Path(__file__).resolve().parents[3] / "scripts/test" / "test262_ratchet.py"
 SPEC = importlib.util.spec_from_file_location("test262_ratchet", SCRIPT_PATH)
 RATCHET = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(RATCHET)

@@ -24,6 +24,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 FIXTURES = ROOT / "tests/fixtures/parity_runner"
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts/test"))
+sys.path.insert(0, str(ROOT / "scripts/wasi"))
+sys.path.insert(0, str(ROOT / "scripts/ci"))
 
 import parity  # noqa: E402  (needs the sys.path entry above)
 import parity_normalize  # noqa: E402
@@ -587,7 +590,7 @@ class WasiGapSamples(unittest.TestCase):
         for suite, flavour in (("smoke", "p2"), ("acceptance", "p2"), ("acceptance", "p1")):
             with self.subTest(suite=suite, flavour=flavour):
                 result = subprocess.run([
-                    sys.executable, str(ROOT / "scripts/wasi_run.py"), str(compiler),
+                    sys.executable, str(ROOT / "scripts/wasi/wasi_run.py"), str(compiler),
                     "--suite", suite, "--flavour", flavour,
                 ], capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 2)
@@ -598,7 +601,7 @@ class WasiGapSamples(unittest.TestCase):
 class GcWitnesses(Repo):
     def source_cli(self, *args):
         return subprocess.run(
-            [sys.executable, str(ROOT / "scripts/gc_corpus_sources.py"),
+            [sys.executable, str(ROOT / "scripts/gc/gc_corpus_sources.py"),
              "--root", str(self.root), *args], capture_output=True, text=True, timeout=10)
 
     def test_the_folder_registers_a_witness(self):

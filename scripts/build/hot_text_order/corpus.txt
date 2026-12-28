@@ -1,0 +1,237 @@
+# The corpus the runtime default hot-text order is recorded over
+# (scripts/build/hot_text_order.py relist). One program per line:
+# PATH [ARGS...] [< STDIN], relative to the repository root.
+#
+# First the start-up and idle programs of this directory: process start to
+# the first turn and exit, the event loop waiting on timers, standard input
+# and signals, and four generic terminal programs (raw-mode key loop, readline
+# prompt, full-screen redraw on resize, line-buffered reader). `check` runs
+# these too. A program that needs a terminal is fed as `< pty:FILE`: it runs
+# on a pseudo-terminal (120x40, resized once), FILE is typed after its first
+# output. Then a fixed sample of the parity
+# suites (up to 4 programs per language directory and 2 per node-suite
+# module, evenly spaced in name order; modules that need the network or a
+# terminal are left out), so the list covers what ordinary programs run.
+scripts/build/hot_text_order/start_cli.ts --version
+scripts/build/hot_text_order/start_cli.ts status
+scripts/build/hot_text_order/start_async.ts
+scripts/build/hot_text_order/start_app.ts --version
+scripts/build/hot_text_order/start_app.ts run
+scripts/build/hot_text_order/idle_timers.ts
+scripts/build/hot_text_order/idle_stdin.ts < scripts/build/hot_text_order/stdin.txt
+scripts/build/hot_text_order/idle_signal.ts
+scripts/build/hot_text_order/tty_keys.ts < pty:scripts/build/hot_text_order/tty_keys.input
+scripts/build/hot_text_order/repl_prompt.ts < pty:scripts/build/hot_text_order/repl_prompt.input
+scripts/build/hot_text_order/screen_resize.ts < pty:scripts/build/hot_text_order/screen_resize.input
+scripts/build/hot_text_order/line_reader.ts < scripts/build/hot_text_order/line_reader.input
+tests/parity/language/array/array_from_length_to_number.ts
+tests/parity/language/array/var-array-void-compare.ts
+tests/parity/language/array/array-record-counted-admission.ts
+tests/parity/language/array/qsclosure-variadic-gc.ts
+tests/parity/language/array-buffer/buffer-view-numeric-keys.ts
+tests/parity/language/array-buffer/arraybuffer-string.ts
+tests/parity/language/array-buffer/array-buffer-prototype-members.ts
+tests/parity/language/array-buffer/arraybuffer-prototype-symbol-member.ts
+tests/parity/language/async/compose-synth.ts
+tests/parity/language/async/labeled-escape-nested-loops.ts
+tests/parity/language/async/promise-all-destructure.ts
+tests/parity/language/async/async-box-release-escapes.ts
+tests/parity/language/bigint/bigint-as-n-tobigint.ts
+tests/parity/language/bigint/bigint-controls.ts
+tests/parity/language/bigint/bigint-semantics.ts
+tests/parity/language/bigint/bigint-basics.ts
+tests/parity/language/class/fixtures/imported_class_spread_new/classes.ts
+tests/parity/language/class/private-field-array-subclass.ts
+tests/parity/language/class/class-union-matrix-decl.ts
+tests/parity/language/class/ocrun5-static-inherited-call.ts
+tests/parity/language/control-flow/boolean-truthiness.ts
+tests/parity/language/control-flow/try-depth-range-error.ts
+tests/parity/language/control-flow/loop-i32-versioning.ts
+tests/parity/language/control-flow/try-free-entry-uncaught.ts
+tests/parity/language/data-view/data-view-host-object.ts
+tests/parity/language/data-view/dataview-ctor-validation.ts
+tests/parity/language/data-view/dataview.ts
+tests/parity/language/data-view/dataview-not-iterable.ts
+tests/parity/language/date/date-typedarray-short-strings.ts
+tests/parity/language/date/date-parse-slash.ts
+tests/parity/language/date/date-reference.ts
+tests/parity/language/destructuring/array-assignment-expression-iterator.ts
+tests/parity/language/destructuring/edge-destructuring.ts
+tests/parity/language/destructuring/rest-computed-key-getter-once.ts
+tests/parity/language/destructuring/express-value-not-fn.ts
+tests/parity/language/error/call-without-new.ts
+tests/parity/language/error/invoke-eh-paths.ts
+tests/parity/language/error/error-subclass-own-entries.ts
+tests/parity/language/error/proven-direct-call-throw-frame.ts
+tests/parity/language/eval/dyn-eval-class-expr.ts
+tests/parity/language/eval/dyncode-constant-function.ts
+tests/parity/language/eval/dyncode-indirect-eval-prototype.ts
+tests/parity/language/eval/dyncode-runtime-function.ts
+tests/parity/language/function/fixtures/spread_call_imported_receiver_7191_helper.ts
+tests/parity/language/function/function-proto-brand-check.ts
+tests/parity/language/function/function-first-inherited-read.ts
+tests/parity/language/function/qsbirths-literal.ts
+tests/parity/language/generator/generator-loop-header-yield.ts
+tests/parity/language/generator/agenorder-return-start-ctor.ts
+tests/parity/language/generator/gen-forof-break-finally.ts
+tests/parity/language/generator/genmodel-slot-transitions.ts
+tests/parity/language/intl/datetimeformat-format-range-locales.ts
+tests/parity/language/intl/intl-builtin-fn-no-prototype.ts
+tests/parity/language/intl/intl-datetime-locale-patterns.ts
+tests/parity/language/intl/intl-locale-separators.ts
+tests/parity/language/iterator/edge-iteration.ts
+tests/parity/language/iterator/iterator-no-truncation.ts
+tests/parity/language/iterator/iterator-generator-chain.ts
+tests/parity/language/iterator/iterator-step-generator-prototypes.ts
+tests/parity/language/json/direct-tojson-call.ts
+tests/parity/language/json/json-lazy-defineproperty-index.ts
+tests/parity/language/json/json-replacer-sparse-hole.ts
+tests/parity/language/json/json-install-no-parse.ts
+tests/parity/language/map/collection-kinds-behind-annotations.ts
+tests/parity/language/map/map-get-set-fusion-key.ts
+tests/parity/language/map/qsbirths-gc.ts
+tests/parity/language/map/wmap-ephemeron.ts
+tests/parity/language/math/compat-core-surface.ts
+tests/parity/language/math/math-exp-node-exact.ts
+tests/parity/language/math/ns-verdict-k-defprop.ts
+tests/parity/language/math/ns-verdict-r-computed.ts
+tests/parity/language/module/fixtures/cap_salt_helper_a.ts
+tests/parity/language/module/fixtures/tla_order/diamond/n.ts
+tests/parity/language/module/cjs-exports-not-dead-zone.ts
+tests/parity/language/module/representation/module-init-canonical.ts
+tests/parity/language/number/denormal-arguments.ts
+tests/parity/language/number/number-local-loop.ts
+tests/parity/language/number/numeric-remainder-i32.ts
+tests/parity/language/number/effect-number-isfinite-property-path.ts
+tests/parity/language/object/define-optional-fill-order.ts
+tests/parity/language/object/birthkind-growth.ts
+tests/parity/language/object/object-assign-process-env.ts
+tests/parity/language/object/shapeopts-records.ts
+tests/parity/language/operators/bitwise.ts
+tests/parity/language/operators/ushr-uint32-signed-slot.ts
+tests/parity/language/operators/in-operator-numeric-key.ts
+tests/parity/language/operators/toint32-dynamic-bitops.ts
+tests/parity/language/optional-chaining/ocrun7-optchain-spine.ts
+tests/parity/language/optional-chaining/optional-call-conditional-receiver.ts
+tests/parity/language/optional-chaining/optional-call-chain.ts
+tests/parity/language/optional-chaining/optional-chain.ts
+tests/parity/language/promise/compat-async-errors.ts
+tests/parity/language/promise/gc/global-builtin-lookup-rooting.ts
+tests/parity/language/promise/snc-06-rejection.ts
+tests/parity/language/promise/promise-executor-evacuation.ts
+tests/parity/language/regex/fixtures/regexp_literal_site.ts
+tests/parity/language/regex/regexp-anchored-literal-prefix.ts
+tests/parity/language/regex/rxshort.ts
+tests/parity/language/regex/regex-unicode-binding-new-install.ts
+tests/parity/language/regexp/regexp-flags-read-order.ts
+tests/parity/language/scope/min-box3.ts
+tests/parity/language/scope/closures.ts
+tests/parity/language/scope/gc/scope-async.ts
+tests/parity/language/scope/mutable-capture.ts
+tests/parity/language/set/collection-brand-check.ts
+tests/parity/language/set/mapset-iter.ts
+tests/parity/language/set/objtables-set-key-identity.ts
+tests/parity/language/set/set-map-foreach-fused-receiver.ts
+tests/parity/language/spread/edge-rest-spread-defaults.ts
+tests/parity/language/spread/spread-call-args-mutate-method.ts
+tests/parity/language/spread/spread-call-mixed-positions.ts
+tests/parity/language/spread/spread-class-iterator-static-block.ts
+tests/parity/language/string/literal/string-literal-tls-keyword.ts
+tests/parity/language/string/computed-tagged-template-closure.ts
+tests/parity/language/string/strconcat-flat.ts
+tests/parity/language/string/string-array-sso.ts
+tests/parity/language/symbol/symbol_for_well_known_spelling.ts
+tests/parity/language/symbol/to-primitive-throws.ts
+tests/parity/language/symbol/gc/symbol-local-rooting.ts
+tests/parity/language/symbol/objtables-symbol-description.ts
+tests/parity/language/temporal/temporal-construct-overflow.ts
+tests/parity/language/temporal/temporal-instant-zoned.ts
+tests/parity/language/temporal/temporal-options.ts
+tests/parity/language/temporal/reach-held-proto-members.ts
+tests/parity/language/typed-array/buffer-view-reads.ts
+tests/parity/language/typed-array/downgraded-view-guarded-read.ts
+tests/parity/language/typed-array/typed-array-instanceof-chain.ts
+tests/parity/language/typed-array/uint8array-nonnumeric-key.ts
+tests/parity/language/webassembly/webassembly-graceful-fail.ts
+tests/parity/language/webassembly/objtables-wasm-funcref.ts
+tests/parity/language/webassembly/objtables-wasm-module-wrappers.ts
+tests/parity/language/webassembly/wasm-add.ts
+tests/parity/node-suite/assert/assert-instance/constructor-options.ts
+tests/parity/node-suite/assert/errors/if-error-primitives.ts
+tests/parity/node-suite/async_hooks/als-run-exit-callback-validation.ts
+tests/parity/node-suite/async_hooks/propagation/next-route-continuations.ts
+tests/parity/node-suite/bigint/arithmetic/division-by-zero.ts
+tests/parity/node-suite/bigint/typed-array/element-roundtrip.ts
+tests/parity/node-suite/buffer/allocation/alloc-arg-validation.ts
+tests/parity/node-suite/buffer/properties/basic.ts
+tests/parity/node-suite/child_process/async/abort-signal.ts
+tests/parity/node-suite/child_process/sync/spawn-sync-encoding-buffer.ts
+tests/parity/node-suite/console/assert/fail-default-message.ts
+tests/parity/node-suite/console/output/float-format-specifier.ts
+tests/parity/node-suite/constants/imports/default-export.ts
+tests/parity/node-suite/constants/imports/metadata-tail.ts
+tests/parity/node-suite/crypto/argon2/kdf.ts
+tests/parity/node-suite/crypto/random/random-int-async.ts
+tests/parity/node-suite/diagnostics_channel/bounded/run-and-scope.ts
+tests/parity/node-suite/diagnostics_channel/stores/nested-bind-store.ts
+tests/parity/node-suite/domain/add-domain-cycle.ts
+tests/parity/node-suite/domain/export-aliases.ts
+tests/parity/node-suite/events/async-resource/basic.ts
+tests/parity/node-suite/events/max-listeners/validation.ts
+tests/parity/node-suite/fs/access/mode-pathlike.ts
+tests/parity/node-suite/fs/stats/date-fields-access-forms.ts
+tests/parity/node-suite/fs-promises/access/mode-pathlike.ts
+tests/parity/node-suite/fs-promises/basic/rm-symlink-options.ts
+tests/parity/node-suite/globals/array-flat-holes.ts
+tests/parity/node-suite/globals/finreg-value-construct.ts
+tests/parity/node-suite/inspector-promises/events/notification-settlement.ts
+tests/parity/node-suite/inspector-promises/post/unknown-command.ts
+tests/parity/node-suite/module/commonjs/constructor-prototype.ts
+tests/parity/node-suite/module/loader/register-hooks-order.ts
+tests/parity/node-suite/node-core/imports/cjs-default-exports.ts
+tests/parity/node-suite/node-core/module-destructure-function-visibility.ts
+tests/parity/node-suite/object/array-noncallable-callback.ts
+tests/parity/node-suite/object/from-entries/iterables-and-errors.ts
+tests/parity/node-suite/os/collections/cpus.ts
+tests/parity/node-suite/os/methods/loadavg.ts
+tests/parity/node-suite/path/apply-call/basic.ts
+tests/parity/node-suite/path/posix/edge-separators.ts
+tests/parity/node-suite/perf_hooks/aaa-time-origin/not-lazy.ts
+tests/parity/node-suite/perf_hooks/measure/instanceof.ts
+tests/parity/node-suite/process/argv/identity.ts
+tests/parity/node-suite/process/object-prototype-methods.ts
+tests/parity/node-suite/punycode/conversions.ts
+tests/parity/node-suite/punycode/ucs2-errors.ts
+tests/parity/node-suite/querystring/aliases/decode-encode.ts
+tests/parity/node-suite/querystring/parse/multi-char-separators.ts
+tests/parity/node-suite/sea/basic.ts
+tests/parity/node-suite/sqlite/authorizer/basic.ts
+tests/parity/node-suite/sqlite/sessions/changeset-roundtrip.ts
+tests/parity/node-suite/stream/abort/add-abort-signal.ts
+tests/parity/node-suite/stream/readable/destroyed-after-error.ts
+tests/parity/node-suite/string/char-index/missing-and-coerced-index.ts
+tests/parity/node-suite/string/from-char/wrapping-and-rangeerror.ts
+tests/parity/node-suite/string_decoder/ascii/basic.ts
+tests/parity/node-suite/string_decoder/imports/prefixless-import.ts
+tests/parity/node-suite/sys/imports/util-alias.ts
+tests/parity/node-suite/sys/module-surface.ts
+tests/parity/node-suite/test/imports/aliases.ts
+tests/parity/node-suite/test/mock-timers/validation.ts
+tests/parity/node-suite/timers/abort-error-own-properties.ts
+tests/parity/node-suite/timers/promises/interval-async-iterator.ts
+tests/parity/node-suite/trace_events/controller-shape.ts
+tests/parity/node-suite/trace_events/state/property-assignment.ts
+tests/parity/node-suite/url/file-url-to-path-buffer.ts
+tests/parity/node-suite/url/search-params/sort-and-size.ts
+tests/parity/node-suite/util/abort-helpers.ts
+tests/parity/node-suite/util/parse-args/negative-options.ts
+tests/parity/node-suite/v8/classes/constructor-validation.ts
+tests/parity/node-suite/v8/serialize/float16-array.ts
+tests/parity/node-suite/vm/api/descriptors.ts
+tests/parity/node-suite/vm/execution/module-scope-isolation.ts
+tests/parity/node-suite/wasi/classes/call-without-new.ts
+tests/parity/node-suite/wasi/lifecycle/finalize-memory-override.ts
+tests/parity/node-suite/worker_threads/broadcast-channel/close-and-clone.ts
+tests/parity/node-suite/worker_threads/gc/namespace-call-callee-rooting.ts
+tests/parity/node-suite/zlib/async/callback-one-shot.ts
+tests/parity/node-suite/zlib/inputs/uint8array.ts

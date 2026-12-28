@@ -23,4 +23,4 @@ Assertion lines (`// WPFACTS: ...`):
   the runtime's `PERRY_INTERP_PROTO_WRITTEN` word (decision 150; there is
   no program-wide kill).
 
-Run: `python3 scripts/wpfacts_corpus.py --perry <perry> --out <dir>`.
+Run: `python3 tests/integration/facts/wpfacts_corpus.py --perry <perry> --out <dir>`.

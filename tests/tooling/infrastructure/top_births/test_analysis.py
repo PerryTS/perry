@@ -13,7 +13,7 @@ with gzip.open(R/'base.ledger.tsv.gz','wt') as f:
  w=csv.DictWriter(f,fieldnames=['file','start','end','kind','key','verdict'],delimiter='\t');w.writeheader()
  for s in [1,5,9,13,17,21,25,29,33]:w.writerow(dict(file='fixture.ts',start=s,end=s+2,kind='property',key='x',verdict='unproven'))
 env=dict(os.environ,PERRY_BIRTH_OUTPUT=str(R))
-subprocess.run(['python3',str(Path(__file__).parents[4] / 'scripts/top_births/an.py'),'base'],env=env,stdout=subprocess.PIPE,check=True)
+subprocess.run(['python3',str(Path(__file__).parents[4] / 'scripts/debug/top_births/an.py'),'base'],env=env,stdout=subprocess.PIPE,check=True)
 rows=list(csv.DictReader(open(R/'raw-births.tsv'),delimiter='\t'))
 assert {(int(r['node']),int(r['sole']),int(r['total'])) for r in rows}=={(100,0,1),(200,0,1),(300,8,8)},rows
 print('PASS: two origins share one identity; sole origin through SCC; duplicate views and multiple injectors at one birth node deduplicated')
@@ -24,7 +24,7 @@ rs2=rs+[dict(record='birth-arrival',node=100,seq=5,source=2**32-1,cause=2**32-1,
  dict(record='birth-opener',holder=1,key=None),dict(record='birth-zzz',x=1),dict(record='birth-zzz',x=2)]
 (R/'base.dump').write_text(''.join('D '+json.dumps(r)+'\n' for r in rs2))
 (R/'base.idx.pkl').unlink(missing_ok=True)
-pr=subprocess.run(['python3',str(Path(__file__).parents[4] / 'scripts/top_births/an.py'),'base'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+pr=subprocess.run(['python3',str(Path(__file__).parents[4] / 'scripts/debug/top_births/an.py'),'base'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
 assert pr.returncode==0,pr.stderr
 assert pr.stderr.count('skipping unknown record kind birth-zzz')==1 and 'arrival' not in pr.stderr,pr.stderr
 rows2=list(csv.DictReader(open(R/'raw-births.tsv'),delimiter='\t'))

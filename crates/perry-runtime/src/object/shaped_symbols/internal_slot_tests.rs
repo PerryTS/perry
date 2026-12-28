@@ -6,7 +6,7 @@
 use super::*;
 use crate::value::{js_nanbox_pointer, js_nanbox_string};
 
-/// A class id no runtime family uses (scripts/class_id_collisions.py scans
+/// A class id no runtime family uses (scripts/check/class_id_collisions.py scans
 /// non-test code only).
 const TEST_CLASS_ID: u32 = 0xFFFF_7E51;
 

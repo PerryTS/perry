@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pin the `parity` rules of `scripts/parity_normalize.py`.
+"""Pin the `parity` rules of `scripts/test/parity_normalize.py`.
 
 The fixtures in `tests/fixtures/parity_normalize/` were captured from the shell
 chain these rules replaced, so passing them is the evidence that the port
@@ -18,7 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 FIXTURES = os.path.join(ROOT, "tests", "fixtures", "parity_normalize")
 
-sys.path.insert(0, os.path.join(ROOT, "scripts"))
+sys.path.insert(0, os.path.join(ROOT, "scripts/test"))
 
 import parity_normalize  # noqa: E402  (needs the sys.path entry above)
 

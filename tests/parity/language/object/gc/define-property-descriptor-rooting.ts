@@ -21,7 +21,7 @@
 // address where the matching read can never find them — a silent wrong answer
 // rather than a crash.
 //
-// Why this needs a hand-built probe: `scripts/gc_root_dominance_check.py` reads
+// Why this needs a hand-built probe: `scripts/gc/gc_root_dominance_check.py` reads
 // emitted LLVM IR, and a Rust-side local is structurally invisible to it.
 //
 // LIVE BY CONSTRUCTION, in two ways:

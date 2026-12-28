@@ -11,13 +11,13 @@ Regenerate the committed matrix after adding probes or intentionally changing
 language behavior:
 
 ```bash
-python3 scripts/gen_feature_matrix.py --perry-bin target/release/perry
+python3 scripts/generate/gen_feature_matrix.py --perry-bin target/release/perry
 ```
 
 Check that the committed matrix is current:
 
 ```bash
-python3 scripts/gen_feature_matrix.py --check --perry-bin target/release/perry
+python3 scripts/generate/gen_feature_matrix.py --check --perry-bin target/release/perry
 ```
 
 Current failures are allowed in `feature_matrix.md`; the CI check only detects

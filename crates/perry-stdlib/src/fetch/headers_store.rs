@@ -2,7 +2,7 @@
 //! every `Headers` object, and `HeadersPayload`, the record the object owns.
 //!
 //! Split out of `fetch/mod.rs` to keep that file under the 2000-line cap
-//! (`scripts/check_file_size.sh`).
+//! (`scripts/check/check_file_size.sh`).
 
 #[derive(Clone, Default)]
 pub(super) struct HeadersStore {

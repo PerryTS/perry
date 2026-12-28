@@ -5,7 +5,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from scripts.report_gc_ratchet import MARKER, regression_rows, report, state_from
+from scripts.gc.report_gc_ratchet import MARKER, regression_rows, report, state_from
 
 REPO = "PerryTS/perry"
 TICK = chr(96)

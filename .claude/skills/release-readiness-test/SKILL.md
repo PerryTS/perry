@@ -24,8 +24,8 @@ background; otherwise the steps below are self-sufficient.
 - Repo: `PerryTS/perry`. Always read `CLAUDE.md` first — it has the
   canonical build commands, the recent-changes log, and per-platform
   conventions you'll need to interpret tier results.
-- Harness lives at `scripts/release_sweep.sh` + per-tier scripts in
-  `scripts/release_sweep_tiers/` + fixtures in `tests/integration/release/`.
+- Harness lives at `scripts/release/release_sweep.sh` + per-tier scripts in
+  `scripts/release/sweep_tiers/` + fixtures in `tests/integration/release/`.
   See `tests/integration/release/README.md` for the tier registry.
 - 13 tiers cover: cargo build, cargo test, parity, real npm packages,
   GC stress, threading, doc-tests, UI host smoke, Apple sims (iOS /
@@ -72,12 +72,12 @@ log to surface tier transitions.
 
 **macOS / Linux:**
 ```sh
-./scripts/release_sweep.sh > /tmp/release-sweep.log 2>&1 &
+./scripts/release/release_sweep.sh > /tmp/release-sweep.log 2>&1 &
 ```
 
 **Windows:**
 ```ps1
-.\scripts\release_sweep.ps1
+.\scripts\release\release_sweep.ps1
 # (auto-detects Git Bash / WSL / MSYS and execs release_sweep.sh)
 ```
 
@@ -235,7 +235,7 @@ structure:
 - ... (if any)
 
 ### Suggested gate command
-./scripts/release_sweep.sh --gate-0.6.0 --allow-skip=<ids>
+./scripts/release/release_sweep.sh --gate-0.6.0 --allow-skip=<ids>
   (because tier <id> is intentionally not reachable on this host)
 
 ### Recommended next moves

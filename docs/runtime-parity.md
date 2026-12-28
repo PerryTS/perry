@@ -2,7 +2,7 @@
 
 A leaf-level inventory of the public API surface of Node.js and Bun. Every function, class, method, property, event, and constant is listed as a separate row so it can be used as a gap-analysis baseline against any TypeScript runtime.
 
-This document is **not Perry-specific** — it does not say which APIs Perry implements. It says which APIs Node and Bun ship, so a reader can compare against Perry (or any other implementation) externally. `python3 scripts/gen_parity_gaps.py` compares it with Perry, and `scripts/gen_parity_tests.py` generates test cases from it.
+This document is **not Perry-specific** — it does not say which APIs Perry implements. It says which APIs Node and Bun ship, so a reader can compare against Perry (or any other implementation) externally. `python3 scripts/generate/gen_parity_gaps.py` compares it with Perry, and `scripts/generate/gen_parity_tests.py` generates test cases from it.
 
 ## Versions referenced
 

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from facts_fixture import fixture
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts/top_births"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts/debug/top_births"))
 import chain
 
 SRC = """declare function sink(v: any): any;

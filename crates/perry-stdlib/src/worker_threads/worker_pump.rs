@@ -1,7 +1,7 @@
 //! Main-thread pump for worker events plus the stdin IPC bridge.
 //!
 //! Split out of `worker_threads.rs` to keep that file under the 2000-line lint
-//! cap (`scripts/check_file_size.sh`). Items are moved verbatim;
+//! cap (`scripts/check/check_file_size.sh`). Items are moved verbatim;
 //! `deliver_parent_port_message` is widened to
 //! `pub(super)` and the two `#[unsafe(no_mangle)]` entry points are re-exported from
 //! the parent module so `crate::worker_threads::js_worker_threads_*_pending`
