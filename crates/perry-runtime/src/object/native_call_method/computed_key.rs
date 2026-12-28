@@ -292,7 +292,14 @@ unsafe fn native_call_method_value_inner(
     let key_handle = scope.root_nanbox_f64(key);
     let args = scope.root_args_raw(args_ptr, args_len);
     let field = if is_symbol_key {
-        crate::symbol::js_object_get_symbol_property(object, key)
+        // A string or Symbol receiver reads its constructor's prototype.
+        if JSValue::from_bits(object.to_bits()).is_any_string()
+            || crate::symbol::js_is_symbol(object) != 0
+        {
+            crate::value::js_dyn_index_get(object, key)
+        } else {
+            crate::symbol::js_object_get_symbol_property(object, key)
+        }
     } else {
         crate::object::js_object_get_index_polymorphic(object.to_bits() as i64, property_key)
     };

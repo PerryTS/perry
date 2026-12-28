@@ -132,3 +132,40 @@ fn rest_of_a_string_uses_elements_up_to_their_largest_index() {
     assert_eq!(element(rest, limit as u32 - 1), Some(vec![0x78]));
     assert_eq!(element(rest, limit as u32), None);
 }
+
+#[test]
+fn copies_of_a_string_hold_each_code_unit_as_an_element() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    // a, a pair, a lone half
+    let text = [0x61, 0xd83d, 0xde00, 0xd800];
+    let mut bytes = "a\u{1f600}".as_bytes().to_vec();
+    bytes.extend_from_slice(&[0xed, 0xa0, 0x80]);
+    let source = crate::string::js_string_from_wtf8_bytes(bytes.as_ptr(), bytes.len() as u32);
+    let source = crate::value::js_nanbox_string(source as i64);
+    let named = |copy: unsafe extern "C" fn(f64, f64) -> f64| unsafe {
+        let target = crate::object::js_object_alloc_plain(0);
+        js_object_set_field_by_name(target, key("z"), 1.0);
+        copy(boxed(target), source)
+    };
+    for (copy, wanted) in [
+        (
+            unsafe { crate::object::js_object_assign_fresh(source) },
+            &["0", "1", "2", "3"][..],
+        ),
+        (
+            named(crate::object::js_object_assign_one),
+            &["0", "1", "2", "3", "z"],
+        ),
+        (
+            named(crate::object::js_object_literal_spread),
+            &["0", "1", "2", "3", "z"],
+        ),
+    ] {
+        let copy = crate::value::js_nanbox_get_pointer(copy) as *const ObjectHeader;
+        assert_eq!(names(copy), wanted);
+        for (i, unit) in text.iter().enumerate() {
+            assert_eq!(element(copy, i as u32), Some(vec![*unit]), "{i}");
+        }
+    }
+}

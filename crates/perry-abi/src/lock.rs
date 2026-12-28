@@ -37,12 +37,19 @@ pub enum LockHolder {
     /// are locked, adds stay open, like the generator prototypes. What else is
     /// refused follows from how its instances read it.
     Runtime(InstanceReads),
-    /// A namespace holder (`Math`, `JSON`, `Reflect`, `Atomics`, `Intl`, a
-    /// constructor's statics) or the realm global, when INTERPRETED code
-    /// writes it (R-INTERP-NS, owner 2026-12-13): its image members are
-    /// final for that code, which may still add members. Compiled code
-    /// writes these holders freely (owner ruling 2026-11-03).
+    /// The realm global (and `console`), when INTERPRETED code writes it
+    /// (R-INTERP-NS, owner 2026-12-13): its image members are final for that
+    /// code, which may still add members. Compiled code writes it freely
+    /// (owner ruling 2026-11-03).
     Namespace,
+    /// Any other built-in object (a prototype, a namespace such as `Math`, a
+    /// constructor's statics), when INTERPRETED code writes it (owner
+    /// 2026-12-28): that code adds no member, `constructor` aside, beside
+    /// what the object's own lock refuses every writer. Whole-program facts
+    /// read a key of a built-in that neither the realm nor the program's
+    /// compiled code gives it as absent, so a key interpreted code added would
+    /// not be seen.
+    Interpreted,
 }
 
 /// How far a member read on a genuine instance of a [`LockHolder::Runtime`]
@@ -91,6 +98,7 @@ impl LockHolder {
             LockHolder::Proto(BuiltinProto::Object | BuiltinProto::Function)
                 | LockHolder::Iterator
                 | LockHolder::ArrayIterator
+                | LockHolder::Interpreted
         )
     }
 
@@ -168,9 +176,12 @@ pub enum LockMutation {
 #[inline(always)]
 pub const fn refuses(holder: LockHolder, key: LockKey, mutation: LockMutation) -> bool {
     match (key, mutation) {
-        (_, LockMutation::Relink) => !matches!(holder, LockHolder::Runtime(InstanceReads::Chain)),
+        (_, LockMutation::Relink) => !matches!(
+            holder,
+            LockHolder::Runtime(InstanceReads::Chain) | LockHolder::Interpreted
+        ),
         (LockKey::Constructor | LockKey::Replaceable, _) => false,
-        (LockKey::Image, _) => true,
+        (LockKey::Image, _) => !matches!(holder, LockHolder::Interpreted),
         // Not own: nothing to replace, delete or redefine.
         (
             LockKey::Index | LockKey::Proto | LockKey::Close | LockKey::Absent,
@@ -293,6 +304,7 @@ mod tests {
             function,
             LockHolder::Iterator,
             LockHolder::ArrayIterator,
+            LockHolder::Interpreted,
         ] {
             assert!(refuses(h, LockKey::Absent, LockMutation::Add));
             assert!(final_on(h, LockKey::Absent));
@@ -313,6 +325,28 @@ mod tests {
             assert!(!refuses(h, LockKey::Absent, LockMutation::Add));
             assert!(!final_on(h, LockKey::Absent));
         }
+        let interpreted = LockHolder::Interpreted;
+        for key in [LockKey::Index, LockKey::Proto, LockKey::Close] {
+            assert!(refuses(interpreted, key, LockMutation::Add));
+        }
+        for m in [
+            LockMutation::Replace,
+            LockMutation::Delete,
+            LockMutation::Redefine,
+            LockMutation::Relink,
+        ] {
+            assert!(!refuses(interpreted, LockKey::Image, m));
+        }
+        assert!(!refuses(
+            interpreted,
+            LockKey::Constructor,
+            LockMutation::Add
+        ));
+        assert!(!refuses(
+            LockHolder::Namespace,
+            LockKey::Absent,
+            LockMutation::Add
+        ));
         assert!(final_on(array, LockKey::Index));
         assert!(final_on(object, LockKey::Index));
         assert!(!final_on(string, LockKey::Index));
