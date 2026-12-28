@@ -87,7 +87,11 @@ fn validated_parent_entry_matches_js_write_barrier_slot() {
         before + 1,
         "both entries name the same parent: one record"
     );
-    assert_remembered_parent_keeps(old_obj as usize, young, "js_write_barrier_slot_validated_parent");
+    assert_remembered_parent_keeps(
+        old_obj as usize,
+        young,
+        "js_write_barrier_slot_validated_parent",
+    );
 }
 
 #[test]

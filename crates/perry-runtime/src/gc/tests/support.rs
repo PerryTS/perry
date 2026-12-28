@@ -1395,8 +1395,7 @@ pub(crate) fn parent_remembered(parent: impl CellWords) -> bool {
     let cells = parent.cells();
     !cells.is_empty()
         && cells.iter().all(|&user| unsafe {
-            (*((user - GC_HEADER_SIZE) as *const GcHeader)).gc_flags & crate::pheap::REMEMBERED
-                != 0
+            (*((user - GC_HEADER_SIZE) as *const GcHeader)).gc_flags & crate::pheap::REMEMBERED != 0
         })
 }
 

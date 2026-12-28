@@ -36,9 +36,18 @@ fn check_owned_all() {
     let records = crate::promise::combinators::promise_all_take_all_handlers(moved);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].index, 1);
-    assert!(crate::gc::kept_in_place(records[0].result_promise, result), "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it");
-    assert!(crate::gc::kept_in_place(records[0].results_arr, results), "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it");
-    assert!(crate::gc::kept_in_place(records[0].state_arr, state), "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it");
+    assert!(
+        crate::gc::kept_in_place(records[0].result_promise, result),
+        "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(records[0].results_arr, results),
+        "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it"
+    );
+    assert!(
+        crate::gc::kept_in_place(records[0].state_arr, state),
+        "page heap: the child of the owner must be the same cell after the collection, and a collection must have reached it"
+    );
     assert!(crate::promise::combinators::promise_all_take_all_handlers(moved).is_empty());
     let fresh = crate::promise::js_promise_new();
     assert!(crate::promise::combinators::promise_all_take_all_handlers(fresh).is_empty());

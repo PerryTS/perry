@@ -632,7 +632,11 @@ fn test_gc_collect_minor_keeps_dirty_page_child_alive() {
     }
     js_write_barrier_slot(ptr_bits(old_obj as usize), fields as u64, ptr_bits(young));
     assert_remembered_parent_keeps(old_obj as usize, young, "object field");
-    assert_eq!(unsafe { *fields }, ptr_bits(young), "the page heap does not move the child");
+    assert_eq!(
+        unsafe { *fields },
+        ptr_bits(young),
+        "the page heap does not move the child"
+    );
 }
 
 /// A cell held across young collections is new, then a survivor, then old,

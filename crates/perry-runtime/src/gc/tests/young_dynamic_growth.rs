@@ -24,18 +24,26 @@ fn check_first_dynamic_key(old_owner: bool, old_meta: bool) {
     }
     if old_owner {
         for _ in 0..8 {
-            if crate::pheap::cell_of(owner() as usize).is_some_and(|c| c.generation == crate::pheap::Gen::Old) {
+            if crate::pheap::cell_of(owner() as usize)
+                .is_some_and(|c| c.generation == crate::pheap::Gen::Old)
+            {
                 break;
             }
             let trace = collect_minor_trace(GcTriggerKind::Direct);
             assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
         }
-        assert!(crate::pheap::cell_of(owner() as usize).is_some_and(|c| c.generation == crate::pheap::Gen::Old));
+        assert!(
+            crate::pheap::cell_of(owner() as usize)
+                .is_some_and(|c| c.generation == crate::pheap::Gen::Old)
+        );
     }
     unsafe {
         let obj = owner();
         if old_meta {
-            assert!(crate::pheap::cell_of((*obj).meta as usize).is_some_and(|c| c.generation == crate::pheap::Gen::Old));
+            assert!(
+                crate::pheap::cell_of((*obj).meta as usize)
+                    .is_some_and(|c| c.generation == crate::pheap::Gen::Old)
+            );
         } else {
             assert!(
                 (*obj).meta.is_null(),
