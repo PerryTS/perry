@@ -772,7 +772,7 @@ pub(crate) unsafe fn bound_function_name_value(ptr: usize) -> (f64, usize) {
 /// unconditionally for both are gone from this function entirely — absent a
 /// dynamic-prop table entry, a closure's `name`/`length` already default to
 /// `{writable:false, enumerable:false, configurable:true}` everywhere they're
-/// observed (`closure_dynamic_enumerable_props`,
+/// observed (`enumerate_function`,
 /// `js_object_get_own_property_descriptor`, `closure_set_field_by_name`), so
 /// those calls were redundant. `.name`'s string is built lazily by
 /// `bound_function_lazy_name`, on first actual read. Refs #2840.
