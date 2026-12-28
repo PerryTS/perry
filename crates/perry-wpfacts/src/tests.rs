@@ -586,6 +586,7 @@ mod unknown_seeds;
 mod url_fresh;
 mod usound2;
 mod uuid_infix_keys;
+mod value_parent_keys;
 mod value_run_context;
 mod var_read_first;
 mod wasm_construct_writes_no_intrinsic;
