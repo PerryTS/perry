@@ -84,7 +84,7 @@ pub use decl::{
     DECLARED_KEYS_OBJECT_CLASS_PREFIX, Decorator, Enum, EnumMember, EnumValue, Export, Function,
     Global, Import, ImportSpecifier, Interface, InterfaceMethod, InterfaceProperty,
     OBJECT_PATTERN_PARAM_PREFIX, Param, TypeAlias, TypeAugmentation, TypeExport, WebStreamBase,
-    is_cjs_record_export, native_parent_holder,
+    expected_argument_count, is_cjs_record_export, native_parent_holder,
 };
 
 // ---- stmt.rs ----

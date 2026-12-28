@@ -212,7 +212,10 @@ pub use codegen::is_nextjs_runtime_module;
 pub use codegen::{set_worker_entries, worker_entries};
 pub use collectors::{CjsPreambleCensus, exported_append_targets};
 // #10073: proper tail calls (`--platform bun`), set by the driver.
-pub use function::{program_proper_tail_calls, set_program_proper_tail_calls};
+pub use function::{
+    program_growing_strings_off, program_proper_tail_calls, set_program_growing_strings_off,
+    set_program_proper_tail_calls,
+};
 // Function layout from a recorded first-execution order, set by the driver.
 pub use function_order::{
     FunctionLayout, FunctionOrder, program_function_layout, program_function_layout_key,

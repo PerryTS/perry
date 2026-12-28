@@ -350,6 +350,63 @@ pub(crate) fn resolve_for_of_iterable_type(
     ctx: &LoweringContext,
     subject: &ast::Expr,
 ) -> Option<Type> {
+    match declared_iterable_type(ctx, subject) {
+        None | Some(Type::Any) => new_map_source(ctx, subject).cloned(),
+        known => known,
+    }
+}
+
+/// The `Map` type `new Map(..)` names. `new Map` reads the live global and may
+/// construct anything (#11869), so this types no binding: it tells a loop which
+/// walk to try, and the loop asks the value at entry (`collection_walk`).
+pub(crate) fn new_map_type(ctx: &LoweringContext, init: &ast::Expr) -> Option<Type> {
+    let ast::Expr::New(new_expr) = init else {
+        return None;
+    };
+    let ast::Expr::Ident(callee) = new_expr.callee.as_ref() else {
+        return None;
+    };
+    if callee.sym.as_ref() != "Map"
+        || ctx.classes_index.contains_key("Map")
+        || ctx.shadows_unqualified_global("Map")
+        || crate::lower::constructs_written_global(ctx, new_expr)
+    {
+        return None;
+    }
+    let of = new_expr.type_args.iter().flat_map(|args| &args.params);
+    Some(Type::Generic {
+        base: "Map".to_string(),
+        type_args: of
+            .map(|t| crate::lower_types::extract_ts_type_with_ctx(t, Some(ctx)))
+            .collect(),
+    })
+}
+
+/// The type of the `new Map(..)` that `subject`, a local or an instance field
+/// of no known type, was initialized with.
+fn new_map_source<'a>(ctx: &'a LoweringContext, subject: &ast::Expr) -> Option<&'a Type> {
+    match subject {
+        ast::Expr::Ident(ident) => ctx
+            .new_map_locals
+            .get(&ctx.lookup_local(ident.sym.as_ref())?),
+        ast::Expr::Member(member) => {
+            let ast::MemberProp::Ident(field) = &member.prop else {
+                return None;
+            };
+            let class = match member.obj.as_ref() {
+                ast::Expr::This(_) => ctx.current_class.clone()?,
+                object => match crate::lower_types::infer_type_from_expr(object, ctx) {
+                    Type::Named(class) => class,
+                    _ => return None,
+                },
+            };
+            ctx.new_map_fields.get(&(class, field.sym.to_string()))
+        }
+        _ => None,
+    }
+}
+
+fn declared_iterable_type(ctx: &LoweringContext, subject: &ast::Expr) -> Option<Type> {
     match subject {
         ast::Expr::Ident(ident) => ctx.lookup_local_type(ident.sym.as_ref()).cloned(),
         ast::Expr::Member(m) => {

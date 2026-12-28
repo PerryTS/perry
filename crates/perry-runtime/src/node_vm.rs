@@ -295,7 +295,7 @@ fn array_value(arr: *mut ArrayHeader) -> f64 {
 }
 
 fn raw_addr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
+    let bits = crate::value::flat_string_bits(value.to_bits());
     let jv = JSValue::from_bits(bits);
     if jv.is_pointer() || jv.is_string() {
         (bits & 0x0000_FFFF_FFFF_FFFF) as usize

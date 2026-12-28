@@ -275,6 +275,7 @@ mod tests {
             default: None,
             decorators: Vec::new(),
             is_rest,
+            optional: false,
             arguments_object: arguments_object.then(|| ArgumentsObjectMeta {
                 strict: true,
                 simple_parameters: false,

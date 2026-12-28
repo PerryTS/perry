@@ -55,6 +55,11 @@ impl DirentKind {
     pub(crate) fn is_file(self) -> bool {
         self.is_file
     }
+
+    #[cfg(feature = "regex-engine")]
+    pub(crate) fn is_dir(self) -> bool {
+        self.is_dir
+    }
 }
 
 #[cfg(unix)]

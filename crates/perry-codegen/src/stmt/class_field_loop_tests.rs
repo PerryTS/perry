@@ -156,6 +156,7 @@ fn assigning_ctor(fields: &[ClassField]) -> perry_hir::Function {
             default: None,
             decorators: Vec::new(),
             is_rest: false,
+            optional: false,
             arguments_object: None,
         })
         .collect();

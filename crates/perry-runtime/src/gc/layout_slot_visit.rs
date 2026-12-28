@@ -643,6 +643,9 @@ unsafe fn visit_gc_rewrite_slot_descriptors_with<
             // leaf, or null while the capacity is 0.
             visit(pointer_slot(crate::record_array::elems_slot(user_ptr)));
         }
+        GcRewriteDescriptorKind::GrowingString => {
+            visit(pointer_slot(crate::string::growing::buffer_slot(user_ptr)));
+        }
         GcRewriteDescriptorKind::Scope => {
             let slots = user_ptr as *mut u64;
             for i in 0..crate::r#box::scope::scope_slot_count(header) {

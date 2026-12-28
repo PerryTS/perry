@@ -977,6 +977,7 @@ impl<'a> Gen<'a> {
                                 key,
                                 data: *data,
                                 reason: r,
+                                en: NO_NODE,
                             },
                         );
                         // Its descriptor's get/set are that unit's values,

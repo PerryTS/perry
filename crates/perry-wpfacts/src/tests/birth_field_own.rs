@@ -222,6 +222,7 @@ fn proxy_symbol_descriptor_replays_when_target_becomes_callable() {
         accessor: true,
         annexb: false,
         desc: NO_NODE,
+        en: crate::model::NO_NODE,
     });
     for n in [o, key, get, set] {
         m.cons(n, c);

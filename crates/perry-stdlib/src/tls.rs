@@ -285,8 +285,7 @@ fn throw_plain_type_error(message: &str) -> ! {
 }
 
 fn is_closure_value(value: f64) -> bool {
-    let js = JSValue::from_bits(value.to_bits());
-    js.is_pointer() && perry_runtime::closure::is_closure_ptr(js.as_pointer::<u8>() as usize)
+    !perry_runtime::closure::extract_closure_ptr(value).is_null()
 }
 
 fn throw_error(message: &str, code: &'static str) -> ! {

@@ -579,6 +579,14 @@
     },
     {
       "path": "crates/perry-codegen/src/type_analysis/numeric.rs",
+      "function": "elements_are_numbers",
+      "access": "stable_local_type_proof",
+      "count": 1,
+      "classification": "representation-proven",
+      "reason": "The proof API supplies only runtime-derived initializer evidence and rejects the binding after any write in the region."
+    },
+    {
+      "path": "crates/perry-codegen/src/type_analysis/numeric.rs",
       "function": "is_bigint_expr",
       "access": "stable_local_type_proof",
       "count": 1,
@@ -605,7 +613,7 @@
       "path": "crates/perry-codegen/src/type_analysis/numeric.rs",
       "function": "is_numeric_expr",
       "access": "stable_local_type_proof",
-      "count": 3,
+      "count": 2,
       "classification": "representation-proven",
       "reason": "The proof API supplies only runtime-derived initializer evidence and rejects the binding after any write in the region."
     },

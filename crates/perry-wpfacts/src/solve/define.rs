@@ -194,13 +194,16 @@ impl Model {
 
     /// Define `key` of `o` by accessor descriptor `d`.
     fn define_by_accessor(&mut self, d: Tok, o: NodeId, key: Atom, reason: u32) {
-        if self.define_on.insert((o, key, false)) {
+        let fresh = !self.define_en.contains_key(&(o, key));
+        let en = self.define_enumerable(o, key);
+        if self.define_on.insert((o, key, false)) || fresh {
             self.cons(
                 o,
                 Cons::DefineKey {
                     key,
                     data: false,
                     reason,
+                    en,
                 },
             );
         }
@@ -215,13 +218,16 @@ impl Model {
         if !self.desc_data.insert((o, key, d)) {
             return;
         }
-        if self.define_on.insert((o, key, true)) {
+        let fresh = !self.define_en.contains_key(&(o, key));
+        let en = self.define_enumerable(o, key);
+        if self.define_on.insert((o, key, true)) || fresh {
             self.cons(
                 o,
                 Cons::DefineKey {
                     key,
                     data: true,
                     reason,
+                    en,
                 },
             );
         }
@@ -245,6 +251,17 @@ impl Model {
         self.define_accessors(d, o, key);
     }
 
+    /// The node of what the descriptors defining `key` of `o` hold under
+    /// `enumerable` (`Cons::DefineKey::en`): one definition stands for all.
+    pub(super) fn define_enumerable(&mut self, o: NodeId, key: Atom) -> NodeId {
+        if let Some(&n) = self.define_en.get(&(o, key)) {
+            return n;
+        }
+        let n = self.node_l("define-enumerable");
+        self.define_en.insert((o, key), n);
+        n
+    }
+
     fn define_accessors(&mut self, d: Tok, o: NodeId, key: Atom) {
         // DECISIONS 242(2): ToPropertyDescriptor reads all six descriptor
         // keys, which no descriptor owns at once (get and value exclude
@@ -255,7 +272,11 @@ impl Model {
             let a = self.atom(name);
             self.note_chain_miss(d, Key::Named(a));
             if matches!(name, "enumerable" | "configurable" | "writable") {
-                self.tok_load(d, Key::Named(a));
+                let v = self.tok_load(d, Key::Named(a));
+                if name == "enumerable" {
+                    let en = self.define_enumerable(o, key);
+                    self.edge(v, en);
+                }
             }
         }
         for (name, setter) in [("get", false), ("set", true)] {
@@ -638,6 +659,7 @@ impl Model {
                         key: a,
                         data: !d.accessor,
                         reason: d.reason,
+                        en: d.en,
                     },
                 );
                 for (src, setter) in [(d.get, false), (d.set, true)] {
@@ -711,6 +733,7 @@ impl Model {
                     key: a,
                     data: !d.accessor,
                     reason: d.reason,
+                    en: d.en,
                 },
             );
             if !d.accessor {

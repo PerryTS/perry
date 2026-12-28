@@ -13,9 +13,7 @@
 //! intrinsic constructor — observationally identical, since the intrinsic
 //! `@@species` returns the intrinsic constructor itself.
 
-use super::{
-    TypedArrayHeader, bigint, jsvalue_to_f64, load_at, name_for_kind, store_at, typed_array_alloc,
-};
+use super::{TypedArrayHeader, jsvalue_to_f64, load_at, name_for_kind, typed_array_alloc};
 use crate::array::species::{get_species, is_constructor};
 use crate::value::{JSValue, TAG_UNDEFINED};
 
@@ -275,12 +273,6 @@ pub(crate) unsafe fn species_create_length(choice: &SpeciesChoice, kind: u8, len
 /// case via `Construct`.
 pub(crate) unsafe fn species_create_args(ctor: f64, args: &[f64]) -> f64 {
     typed_array_create(ctor, args, None)
-}
-
-/// Element store used to fill a species result of `kind` — `coerce_for_kind`
-/// performs `ToNumber`/`ToBigInt` (the latter can throw), then `store_at`.
-pub(crate) unsafe fn store_coerced(ta: *mut TypedArrayHeader, index: usize, kind: u8, raw: f64) {
-    store_at(ta, index, bigint::coerce_for_kind(kind, raw));
 }
 
 /// `ToNumber` for the Uint8Array-buffer element path.

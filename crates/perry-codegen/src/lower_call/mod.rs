@@ -1076,9 +1076,9 @@ fn lower_call_routes(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Resul
         return Ok(v);
     }
 
-    // `recv.#f(args)` of a static private field: its value is called, never a
-    // method found by name.
-    if crate::expr::private_field_site::static_field_callee(ctx, callee).is_some() {
+    // `recv.#f(args)` of a private field or accessor: its value is called,
+    // never a method found by name.
+    if crate::expr::private_field_site::private_callee(ctx, callee).is_some() {
         if let Some(v) = console_promise::try_lower_closure_call_fallthrough(ctx, callee, args)? {
             return Ok(v);
         }

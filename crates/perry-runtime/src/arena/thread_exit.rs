@@ -71,7 +71,7 @@ impl FreedRanges {
     #[inline]
     pub fn holds_bits(&self, bits: u64) -> bool {
         if crate::value::is_heap_ref_bits(bits) {
-            return self.contains((bits & 0x0000_FFFF_FFFF_FFFF) as usize);
+            return self.contains(crate::value::heap_ref_addr(bits));
         }
         bits >> 48 == 0 && self.contains(bits as usize)
     }

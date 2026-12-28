@@ -73,6 +73,10 @@ fn property_name_array_index(name: &str) -> Option<u32> {
 }
 
 pub(crate) fn sort_property_names_ecma(names: &mut Vec<String>) {
+    let may_be_index = |name: &String| name.as_bytes().first().is_some_and(u8::is_ascii_digit);
+    if !names.iter().any(may_be_index) {
+        return;
+    }
     let mut indexed = Vec::new();
     let mut rest = Vec::new();
     for name in names.drain(..) {
@@ -1376,6 +1380,8 @@ fn js_object_get_own_property_names_shape(obj_value: f64) -> f64 {
                     names.push(key);
                 }
             }
+            // An added array index precedes the builtin slots of an Error.
+            sort_property_names_ecma(&mut names);
             return names_array(&names);
         }
         if let Some(class_id) = class_ref_id(obj_value) {

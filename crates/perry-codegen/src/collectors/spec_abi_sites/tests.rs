@@ -131,6 +131,7 @@ fn add_callee_stubs(m: &mut Module) {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             })
             .collect();
@@ -614,6 +615,7 @@ fn a_var_redeclared_parameter_is_demoted_like_a_reassigned_one() {
         default: None,
         decorators: vec![],
         is_rest: false,
+        optional: false,
         arguments_object: None,
     };
     let demoted = |body: Vec<Stmt>| {

@@ -1606,6 +1606,7 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
                     accessor: true,
                     annexb: true,
                     desc: crate::model::NO_NODE,
+                    en: crate::model::NO_NODE,
                 });
                 for n in [holder, c.args[0], f] {
                     m.cons(n, define);
@@ -1618,6 +1619,8 @@ pub(crate) fn annexb_define(m: &mut Model, origin: Tok, call: CallId, setter: bo
                         key,
                         data: false,
                         reason,
+                        // B.2.2.2 / B.2.2.3: { [[Enumerable]]: true }.
+                        en: crate::model::NO_NODE,
                     },
                 );
             }

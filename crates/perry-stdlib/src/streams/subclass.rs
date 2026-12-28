@@ -510,7 +510,7 @@ pub(crate) fn drain_readable_into_bytes(stream: RsRef) -> Vec<u8> {
         let done_key = scope.root_string_ptr(js_string_from_bytes(b"done".as_ptr(), 4));
         let value_key = scope.root_string_ptr(js_string_from_bytes(b"value".as_ptr(), 5));
         let mut out = Vec::new();
-        for _ in 0..1_000_000 {
+        loop {
             // Keep only the current promise/result alive across producer
             // callbacks; previous chunks have already become native bytes.
             let pull_scope = perry_runtime::gc::RuntimeHandleScope::new();

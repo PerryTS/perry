@@ -41,9 +41,8 @@ impl ConstructionBatch {
             let mut barriered = false;
             while index < end {
                 let bits = *slots.add(index);
-                let tag = bits & crate::value::TAG_MASK;
-                let child = (bits & crate::value::POINTER_MASK) as usize;
-                if tag == crate::value::POINTER_TAG || crate::value::is_heap_string_bits(bits) {
+                let child = crate::value::heap_ref_addr(bits);
+                if crate::value::is_heap_ref_bits(bits) {
                     // One page-granular remembering covers the page, but the
                     // escape of a young leaf is per value.
                     if !barriered && crate::gc::remembered_child_needs_tracking(child) {

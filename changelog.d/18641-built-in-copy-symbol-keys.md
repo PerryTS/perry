@@ -1,0 +1,1 @@
+Object spread and `Object.assign` copy the symbol keys of a Date, an Error, a Map, a Set, a Promise or a Temporal value. `{ ...error }` left them out. The own keys of these values also list array indices first, in ascending order, in a copy, in `Object.keys` and in `Reflect.ownKeys`. A getter of such a value that ran a garbage collection could crash the copy.

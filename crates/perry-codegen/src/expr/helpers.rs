@@ -625,6 +625,13 @@ pub(crate) fn unbox_str_handle(blk: &mut LlBlock, boxed: &str) -> String {
     blk.call(I64, "js_get_string_pointer_unified", &[(DOUBLE, boxed)])
 }
 
+/// [`unbox_str_handle`] for a call that only reads the text and neither keeps
+/// nor returns the handle: a string that still grows stays open. Take it after
+/// every other operand is evaluated, because an append changes that header.
+pub(crate) fn lend_str_handle(blk: &mut LlBlock, boxed: &str) -> String {
+    blk.call(I64, "js_string_lend_pointer", &[(DOUBLE, boxed)])
+}
+
 #[cfg(test)]
 #[path = "callable_by_tag_tests.rs"]
 mod callable_by_tag_tests;

@@ -35,6 +35,7 @@ fn comparator(effect: bool) -> Expr {
                 default: None,
                 decorators: vec![],
                 is_rest: false,
+                optional: false,
                 arguments_object: None,
             })
             .collect(),
