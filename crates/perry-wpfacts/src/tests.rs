@@ -335,6 +335,7 @@ mod named_accessors;
 mod named_lengths;
 mod named_method_on_class_value;
 mod named_native_delete;
+mod names_define;
 mod namespace_own_members;
 mod namespace_own_static;
 mod narrow_else;
