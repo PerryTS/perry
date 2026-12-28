@@ -262,6 +262,14 @@ pub(crate) fn write_local(ctx: &mut FnCtx<'_>, id: u32, value: &str, expr: &Expr
     if !matches!(expr, Expr::Undefined) || (id == r.payload && id != r.source) {
         ctx.block().store_volatile(DOUBLE, value, &r.fields[field]);
     }
+    // The same release ends the custody of the last entry's key and value.
+    let slots = r.collection.as_ref();
+    let holds_entry = slots.is_some_and(|slots| slots.head.is_some());
+    if id == r.payload && holds_entry && matches!(expr, Expr::Undefined) {
+        for word in [2, 5] {
+            ctx.block().store_volatile(DOUBLE, value, &r.fields[word]);
+        }
+    }
     true
 }
 pub(crate) fn dispatch(ctx: &mut FnCtx<'_>, r: &Record, op: &str) -> String {

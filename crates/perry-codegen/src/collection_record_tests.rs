@@ -201,6 +201,25 @@ fn a_plain_collection_is_entered_and_ended_inline() {
     }
 }
 
+/// Every way out of the loop releases the key and the value with the source.
+#[test]
+fn an_exit_to_an_outer_label_releases_the_entry() {
+    let stores = |head: &str, exit: &str| {
+        let f = ir(&format!(
+            "declare function g(x: any): any;\nexport function f(m: any): any {{ outer: for (let i = 0; i < 3; i++) {{ for (const {head} of m) {{ if (g(k)) {exit} g(v); }} }} return 0; }}\n"
+        ));
+        f.lines()
+            .filter(|l| l.trim_start().starts_with("store volatile"))
+            .count()
+    };
+    let added = |head: &str, exit: &str| stores(head, exit) - stores(head, "g(1);");
+    for exit in ["break outer;", "continue outer;", "return 1;"] {
+        // An object pattern takes the pair, so its loop holds no entry.
+        let pair = added("{ 0: k, 1: v }", exit);
+        assert_eq!(added("[k, v]", exit), pair + 2, "{exit}");
+    }
+}
+
 /// IR of a loop over `m.<method>()`, of an `m` whose type is not known.
 fn view_loop(head: &str, method: &str) -> String {
     ir(&format!(

@@ -420,12 +420,6 @@ pub(crate) fn end(ctx: &mut FnCtx<'_>, outer: Option<CollectionLoop>) -> Result<
     if !head.lowered {
         anyhow::bail!("the head of a for-of over collection entries was not lowered as a pattern");
     }
-    if !ctx.block().is_terminated() {
-        for word in [2, 5] {
-            ctx.block()
-                .store_volatile(DOUBLE, &undefined(), &head.record.fields[word]);
-        }
-    }
     Ok(())
 }
 
