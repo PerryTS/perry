@@ -12,6 +12,6 @@ python3 scripts/parity.py run node-suite/path --mode auto
 To regenerate the broad smoke case without recreating its legacy location:
 
 ```bash
-python3 scripts/gen_parity_tests.py --module path
+python3 scripts/generate/gen_parity_tests.py --module path
 ```
 

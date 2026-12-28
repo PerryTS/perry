@@ -24,7 +24,7 @@
 //! Every call site states the receiver and the JS arguments it passes and
 //! nothing else, so the compiler finds every caller when the body ABI
 //! changes. A `mem::transmute` to a body type anywhere else is refused by
-//! `scripts/check_js_body_call_funnel.py`, and so is a native body definition
+//! `scripts/check/check_js_body_call_funnel.py`, and so is a native body definition
 //! that does not declare the receiver.
 //!
 //! Over-application is safe and relied on: every supported calling

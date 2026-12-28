@@ -217,7 +217,7 @@ parity, #6921 typed-shape layout on the ctor exit, #6892 minor-sweep finalizatio
 rooting). Nobody verified the cross-product. It is now a maintained gate rather than a set of
 one-time arguments:
 
-- **The matrix.** `scripts/gc_repsel_matrix.sh` runs the whole representation corpus against every
+- **The matrix.** `scripts/gc/gc_repsel_matrix.sh` runs the whole representation corpus against every
   GC arm — `PERRY_GC_FORCE_EVACUATE`, `PERRY_GC_VERIFY_EVACUATION`, `PERRY_GEN_GC=0`,
   `PERRY_WRITE_BARRIERS=0`, `PERRY_CONSERVATIVE_STACK_SCAN=off`, `PERRY_GC_MOVING_LOOP_POLLS=1`,
   their combinations, and *each representation flag OFF x evacuation* — byte-exact against the
@@ -236,7 +236,7 @@ one-time arguments:
   representation's local across escaping allocation churn heavy enough to reach the collector. A new
   representation should extend *that* file as well as adding its own, or its GC arms stay inert.
   **Since #7255 liveness is also a GATE, not only a label**: an arm that satisfied its declared
-  `requires=` on zero cells fails the run (`scripts/gc_matrix_liveness_check.py`), because an
+  `requires=` on zero cells fails the run (`scripts/gc/gc_matrix_liveness_check.py`), because an
   all-UNVERIFIED table used to exit 0 — four of the six PR-gating arms were inert for five weeks
   and nothing said so. Arms that are known-inert for a named reason live in
   `tests/parity/gc_matrix_inert_arms.txt`, and the same checker fails when one of them starts biting

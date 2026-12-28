@@ -283,4 +283,4 @@ still lists that type among experimental candidate features.
   `crates/perry-wasm-host/src/{lib,host_runtime}.rs`,
   `crates/perry-codegen/src/wasm32/abi_adapt.rs`,
   `crates/perry/src/commands/compile/link/wasi.rs`,
-  `types/perry/plugin/index.d.ts`, and `scripts/wasi_run.py`.
+  `types/perry/plugin/index.d.ts`, and `scripts/wasi/wasi_run.py`.

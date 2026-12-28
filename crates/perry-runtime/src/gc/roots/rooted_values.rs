@@ -21,7 +21,7 @@
 //! neither keep those objects alive nor rewrite the addresses. Nothing faults
 //! at the collection — the nursery recycles the bytes, the stale word reads a
 //! valid *unrelated* object, and the program dies cycles later somewhere else
-//! (`TypeError: value is not a function`). `scripts/gc_root_dominance_check.py`
+//! (`TypeError: value is not a function`). `scripts/gc/gc_root_dominance_check.py`
 //! is structurally blind to it: it reads emitted LLVM IR, and this container is
 //! Rust-side.
 //!

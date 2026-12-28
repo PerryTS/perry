@@ -14,7 +14,7 @@ if sys.version_info < (3, 11):
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-SCRIPT_PATH = REPO_ROOT / "scripts" / "compiler_output_regression.py"
+SCRIPT_PATH = REPO_ROOT / "scripts/test" / "compiler_output_regression.py"
 
 SPEC = importlib.util.spec_from_file_location("compiler_output_regression", SCRIPT_PATH)
 assert SPEC is not None
@@ -1717,7 +1717,7 @@ idxset.bounded_numeric_merge.5:
         self.assertIn("perry-runtime/diagnostics", freshness)
 
     def test_release_sweep_wires_native_abi_evidence_packet_smoke(self):
-        release_sweep = (REPO_ROOT / "scripts" / "release_sweep.sh").read_text(
+        release_sweep = (REPO_ROOT / "scripts/release" / "release_sweep.sh").read_text(
             encoding="utf-8"
         )
         tier = (
@@ -1730,7 +1730,7 @@ idxset.bounded_numeric_merge.5:
             REPO_ROOT / "tests" / "integration" / "test_native_abi_evidence_packet_smoke.sh"
         ).read_text(encoding="utf-8")
         packet = (
-            REPO_ROOT / "scripts" / "native_abi_evidence_packet.sh"
+            REPO_ROOT / "scripts/test" / "native_abi_evidence_packet.sh"
         ).read_text(encoding="utf-8")
         self.assertIn(
             "13|native_abi_evidence|all|native ABI evidence packet smoke gate",
@@ -1740,7 +1740,7 @@ idxset.bounded_numeric_merge.5:
         self.assertIn("PERRY_BIN", tier)
         self.assertIn("--runs 5", smoke)
         self.assertIn("--gate", smoke)
-        self.assertIn("scripts/check_runtime_symbols.sh", packet)
+        self.assertIn("scripts/release/check_runtime_symbols.sh", packet)
         self.assertIn('export RUSTC_WRAPPER=""', packet)
         self.assertIn('export RUSTFLAGS="-Awarnings"', packet)
         self.assertIn('"rustc_wrapper_effective"', packet)
@@ -1752,7 +1752,7 @@ idxset.bounded_numeric_merge.5:
         self.assertIn("rustc_wrapper_scrubbed", packet)
 
     def test_runtime_symbol_guard_roots_numeric_array_helpers(self):
-        guard = (REPO_ROOT / "scripts" / "check_runtime_symbols.sh").read_text(
+        guard = (REPO_ROOT / "scripts/release" / "check_runtime_symbols.sh").read_text(
             encoding="utf-8"
         )
         for symbol in (
@@ -1769,7 +1769,7 @@ idxset.bounded_numeric_merge.5:
         self.assertIn("nm -s", guard)
 
     def test_runtime_symbol_guard_roots_representation_lowering_helpers(self):
-        guard = (REPO_ROOT / "scripts" / "check_runtime_symbols.sh").read_text(
+        guard = (REPO_ROOT / "scripts/release" / "check_runtime_symbols.sh").read_text(
             encoding="utf-8"
         )
         for symbol in (
@@ -1795,7 +1795,7 @@ idxset.bounded_numeric_merge.5:
             self.assertIn(symbol, guard)
 
     def test_runtime_symbol_guard_roots_typed_feedback_array_helpers(self):
-        guard = (REPO_ROOT / "scripts" / "check_runtime_symbols.sh").read_text(
+        guard = (REPO_ROOT / "scripts/release" / "check_runtime_symbols.sh").read_text(
             encoding="utf-8"
         )
         for symbol in (
@@ -1819,7 +1819,7 @@ idxset.bounded_numeric_merge.5:
             self.assertIn(symbol, guard)
 
     def test_runtime_symbol_guard_roots_map_set_string_lowering_helpers(self):
-        guard = (REPO_ROOT / "scripts" / "check_runtime_symbols.sh").read_text(
+        guard = (REPO_ROOT / "scripts/release" / "check_runtime_symbols.sh").read_text(
             encoding="utf-8"
         )
         for symbol in (
@@ -1859,7 +1859,7 @@ idxset.bounded_numeric_merge.5:
             self.assertIn(symbol, guard)
 
     def test_runtime_symbol_guard_roots_async_control_box_helpers(self):
-        guard = (REPO_ROOT / "scripts" / "check_runtime_symbols.sh").read_text(
+        guard = (REPO_ROOT / "scripts/release" / "check_runtime_symbols.sh").read_text(
             encoding="utf-8"
         )
         for symbol in (

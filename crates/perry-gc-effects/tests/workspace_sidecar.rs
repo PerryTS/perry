@@ -323,7 +323,7 @@ fn leaf_box_and_closure_helpers_are_in_the_checker_authority() {
     let t = table();
     let py_path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../scripts/gc_root_dominance_check.py"
+        "/../../scripts/gc/gc_root_dominance_check.py"
     );
     let py_src = std::fs::read_to_string(py_path).expect("read gc_root_dominance_check.py");
     let noncollecting = extract_python_set(&py_src, "NONCOLLECTING");

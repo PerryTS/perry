@@ -27,7 +27,7 @@
 //! The one JS-visible thing here is the `new WebSocket(url)` promise, held as
 //! a [`JsNativeAsyncCompletion`] — the runtime's pinned, root-scanned handle
 //! (#9552) — and not as a bare `*mut Promise` in a side table, which is the
-//! shape `scripts/gc_runtime_root_holders.py` exists to catch. Read bytes are
+//! shape `scripts/check/gc_runtime_root_holders.py` exists to catch. Read bytes are
 //! copied out of turnloop's pooled lease before the sink returns.
 
 use std::collections::HashMap;

@@ -128,12 +128,12 @@ The `h1_buffer_fastpath_bench` compiler-output workload is intended for simple
 A/B captures:
 
 ```bash
-python3 scripts/compiler_output_regression.py capture \
+python3 scripts/test/compiler_output_regression.py capture \
   --workload h1_buffer_fastpath_bench \
   --runs 5 \
   --out-dir target/compiler-output-regression/h1_buffer_fastpath_bench_fast
 
-PERRY_DISABLE_BUFFER_FAST_PATH=1 python3 scripts/compiler_output_regression.py capture \
+PERRY_DISABLE_BUFFER_FAST_PATH=1 python3 scripts/test/compiler_output_regression.py capture \
   --workload h1_buffer_fastpath_bench \
   --runs 5 \
   --out-dir target/compiler-output-regression/h1_buffer_fastpath_bench_slow

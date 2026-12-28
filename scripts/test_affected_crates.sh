@@ -43,7 +43,7 @@ BASE_COMMIT="$(git rev-parse --verify --quiet --end-of-options "$BASE^{commit}")
 }
 
 changed_files="$(git diff --name-only "$BASE_COMMIT" -- | LC_ALL=C sort -u)"
-scope="$(printf '%s\n' "$changed_files" | python3 scripts/ci_test_scope.py)"
+scope="$(printf '%s\n' "$changed_files" | python3 scripts/ci/ci_test_scope.py)"
 
 echo "Changed files since $BASE:"
 printf '%s\n' "$changed_files"
@@ -65,7 +65,7 @@ if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
   run cargo test --lib -p perry-runtime
 fi
 
-rest="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' | python3 scripts/ci_test_scope.py --with-tests --targets)"
+rest="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' | python3 scripts/ci/ci_test_scope.py --with-tests --targets)"
 echo "Crates with unit tests in scope:"
 printf '%s\n' "$rest"
 while read -r package targets; do

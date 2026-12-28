@@ -15,7 +15,7 @@
 //   * the local is READ AFTER the churn call in the same iteration, so a
 //     collection at the allocation point must not have invalidated it.
 //
-// Keep the churn budget in sync with the harness: `scripts/gc_repsel_matrix.sh`
+// Keep the churn budget in sync with the harness: `scripts/gc/gc_repsel_matrix.sh`
 // reports how many GC cycles each arm actually drove (`PERRY_GC_TRACE=1`), and
 // this file is the corpus member expected to be LIVE. If a collector change
 // raises the trigger, this test silently stops collecting -- the harness

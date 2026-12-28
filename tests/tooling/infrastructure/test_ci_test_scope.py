@@ -47,7 +47,7 @@ class CargoTestScopeTests(unittest.TestCase):
         return set(output.getvalue().splitlines())
 
     def test_unit_shards_cover_each_selected_package_once(self):
-        for path in ("scripts/ci_test_scope.py", "crates/perry-runtime/src/lib.rs"):
+        for path in ("scripts/ci/ci_test_scope.py", "crates/perry-runtime/src/lib.rs"):
             with self.subTest(path=path):
                 shards = ("runtime", "compiler", "libraries", "analysis", "extensions", "components", "stdlib")
                 parts = {name: self.selected(path, shard=name) for name in shards}
@@ -61,7 +61,7 @@ class CargoTestScopeTests(unittest.TestCase):
                     self.assertIn("perry-parser", parts["libraries"])
                 self.assertCountEqual([p for part in parts.values() for p in part], self.selected(path))
         with self.assertRaises(SystemExit):
-            self.selected("scripts/ci_test_scope.py", shard="typo")
+            self.selected("scripts/ci/ci_test_scope.py", shard="typo")
 
     def test_library_target_detection(self):
         for kind in ("lib", "rlib", "staticlib", "dylib", "cdylib", "proc-macro",
@@ -125,7 +125,7 @@ class CargoTestScopeTests(unittest.TestCase):
     def test_full_and_infra_still_include_extensions(self):
         expected = {p["name"] for p in self.metadata["packages"]} - scope.EXCLUDED
         self.assertEqual(self.selected(full=True), expected)
-        self.assertEqual(self.selected("scripts/ci_test_scope.py"), expected)
+        self.assertEqual(self.selected("scripts/ci/ci_test_scope.py"), expected)
 
 
 if __name__ == "__main__":

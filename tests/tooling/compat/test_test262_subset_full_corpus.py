@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT_PATH = Path(__file__).resolve().parents[3] / "scripts" / "test262_subset.py"
+SCRIPT_PATH = Path(__file__).resolve().parents[3] / "scripts/test" / "test262_subset.py"
 SPEC = importlib.util.spec_from_file_location("test262_subset", SCRIPT_PATH)
 SUBSET = importlib.util.module_from_spec(SPEC)
 # dataclasses resolves string annotations through sys.modules[cls.__module__]

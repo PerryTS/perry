@@ -611,7 +611,7 @@ enum MicrotaskDrainMode {
 /// NaN-box a possibly-null promise pointer so it can be parked in a
 /// `RuntimeHandleScope` (#7497). NaN-boxed rather than `root_raw_*_ptr` because
 /// reading a raw handle back needs `get_raw_*_ptr`, which
-/// `scripts/raw_handle_debt.py` counts; the NaN-boxed round trip is free and is
+/// `scripts/check/raw_handle_debt.py` counts; the NaN-boxed round trip is free and is
 /// the RE-READ these sites exist for.
 #[inline]
 fn boxed_promise(p: *mut Promise) -> f64 {

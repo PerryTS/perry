@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
-spec=importlib.util.spec_from_file_location('common',Path(__file__).resolve().parents[2]/'scripts/perf_objops_lane.py')
+spec=importlib.util.spec_from_file_location('common',Path(__file__).resolve().parents[2]/'benchmarks/allocstate/common.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 p=argparse.ArgumentParser();p.add_argument('--hostdir',type=Path,required=True);p.add_argument('--programs',default='fastify,schema-record,worker_heavy,buffer_heavy');a=p.parse_args();root=a.hostdir
 if ctypes.CDLL(None,use_errno=True).prctl(41,1,0,0,0):raise OSError('THP disable failed')

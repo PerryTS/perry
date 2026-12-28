@@ -17,8 +17,8 @@ summarize. Don't bump the version — only the human does that.
   `github.com/PerryTS/perry`. Read `CLAUDE.md` first — it's the
   source of truth for build commands, recent changes, and per-platform
   conventions.
-- The release-sweep harness lives at `scripts/release_sweep.sh` +
-  `scripts/release_sweep_tiers/` + `tests/integration/release/`. See
+- The release-sweep harness lives at `scripts/release/release_sweep.sh` +
+  `scripts/release/sweep_tiers/` + `tests/integration/release/`. See
   `tests/integration/release/README.md` for the tier registry and design.
 - The sweep runs **13 tiers** of coverage — cargo build, cargo test,
   parity, real npm packages, GC stress, threading, doc-tests, UI host
@@ -68,14 +68,14 @@ synchronously and stay attentive.
 
 **macOS / Linux:**
 ```sh
-./scripts/release_sweep.sh
+./scripts/release/release_sweep.sh
 ```
 
 **Windows (any of):**
 ```powershell
 .\scripts\release_sweep.ps1     # auto-detects Git Bash / WSL / MSYS
 # or, from Git Bash:
-bash ./scripts/release_sweep.sh
+bash ./scripts/release/release_sweep.sh
 ```
 
 **Useful flags:**
@@ -204,7 +204,7 @@ expectations.
 - Tiers 0–7 run (with `perry-ui-windows`).
 - Tiers 8/9/10: SKIP (currently). Tier 10's gate is `macos,linux` —
   Windows + Android NDK is supported in principle but not yet wired.
-- Tier 11: **actually runs** — invokes `scripts/smoke_windows_app.ps1`,
+- Tier 11: **actually runs** — invokes `scripts/test/smoke_windows_app.ps1`,
   which compiles a tiny perry/ui fixture for `--target windows`,
   launches under `PERRY_UI_TEST_MODE`, asserts a clean exit.
 - Tier 12: host + windows + android (if NDK).
@@ -235,7 +235,7 @@ chat. Format:
 - ...
 
 ### Suggested gate command
-./scripts/release_sweep.sh --gate-0.6.0 --allow-skip=<ids>
+./scripts/release/release_sweep.sh --gate-0.6.0 --allow-skip=<ids>
   (because tier <id> is intentionally not reachable on this host)
 
 ### Recommended next moves

@@ -61,7 +61,7 @@ Local verification:
 
 ```sh
 RUST_TEST_THREADS=1 cargo test --profile perry-dev -p perry --bin perry -- tiny_program --test-threads=1
-python3 scripts/verify_tiny_program.py /absolute/path/to/perry /absolute/path/to/results
+python3 scripts/test/verify_tiny_program.py /absolute/path/to/perry /absolute/path/to/results
 ```
 
 The verifier requires the pinned Node 26.5.1 oracle, records compiler/source/binary

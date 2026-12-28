@@ -1,6 +1,6 @@
 # Native export collision audit
 
-`scripts/native_export_collisions.py` inventories unmangled function/static
+`scripts/check/native_export_collisions.py` inventories unmangled function/static
 exports in `perry-runtime`, `perry-stdlib`, `perry-ffi` and every remaining
 `perry-ext-*` crate. It scans production source across features and targets,
 including `export_name` aliases. It removes items whose cfg requires `test`,
@@ -38,7 +38,7 @@ At that commit, 215 potential cross-crate collisions had live feature-gated
 providers; `--inventory` prints the current ones. Keep those providers until
 their routes can be consolidated with behavioral coverage; deleting one in an
 export audit would break supported bundled builds. The inventory records every
-exact symbol and source path in `scripts/native_export_collisions.json`:
+exact symbol and source path in `scripts/check/baselines/native_export_collisions.json`:
 
 | Providers | Symbols | Decision |
 |---|---:|---|
@@ -62,10 +62,10 @@ none of that selection, feature unification, code generation or runtime storage.
 ## Gate behavior
 
 ```sh
-python3 scripts/native_export_collisions.py --self-test
-python3 scripts/native_export_collisions.py
-python3 scripts/native_export_collisions.py --no-raise-vs origin/main
-python3 scripts/native_export_collisions.py --inventory
+python3 scripts/check/native_export_collisions.py --self-test
+python3 scripts/check/native_export_collisions.py
+python3 scripts/check/native_export_collisions.py --no-raise-vs origin/main
+python3 scripts/check/native_export_collisions.py --inventory
 ```
 
 A new collision, third provider or moved source path fails with symbol and

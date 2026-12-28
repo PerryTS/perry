@@ -14,7 +14,7 @@
 //! and, on a descriptor whose fields are accessors, run USER JS. A raw Rust
 //! local is neither a shadow slot nor a temp root nor reachable from any
 //! registered scanner, so an evacuating minor could neither keep it alive nor
-//! rewrite it — and `scripts/gc_root_dominance_check.py` reads emitted LLVM IR,
+//! rewrite it — and `scripts/gc/gc_root_dominance_check.py` reads emitted LLVM IR,
 //! so it is structurally blind to the whole class.
 //!
 //! The receiver is the worse half: `obj as usize` is the OWNER KEY of the

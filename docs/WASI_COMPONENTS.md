@@ -422,7 +422,7 @@ A separate C-only acceptance fixture uses the maintained `wit-bindgen-c` backend
 to prove cross-task wakeups through a unit stream and a canonical waitable set.
 It checks reverse completion order, coalesced wakeups before and after arming a
 read, and loading the component against a public world that omits its harmless
-stream-type anchor export. Run `scripts/component_scheduler_wake_acceptance.py`
+stream-type anchor export. Run `tests/integration/wasi/component_acceptance/component_scheduler_wake_acceptance.py`
 with wasi-sdk and a Cargo target directory. This fixture has no Perry JS runtime;
 it does not qualify generated Perry async adapters or cooperative cancellation.
 The [wake receipt](validation/wasi-canonical-wake-20261026.json) records its exact
@@ -438,7 +438,7 @@ the public manifest or its registration indices. Result conversion uses a
 distinct rooted frame under `task_resume`, then leaves Rust before canonical
 `task.return` and `EXIT`.
 
-Run `scripts/component_async_guest_exports_acceptance.py` with a WASI compiler,
+Run `tests/integration/wasi/component_acceptance/component_async_guest_exports_acceptance.py` with a WASI compiler,
 matching runtime archive, wasi-sdk and Cargo target directory. The actual Perry
 guest exercises reverse-order completion, a still-pending sibling, Unicode and
 bytes, collection inside result getters, immediate and void returns, and idle
@@ -507,7 +507,7 @@ result; cancelled statuses do not. Cleanup drops only initialized result areas,
 then acknowledges `task.cancel` and exits without settling cancelled imports.
 No Rust task scope survives a canonical suspension.
 
-`scripts/component_async_guest_cancellation_acceptance.py` composes an actual
+`tests/integration/wasi/component_acceptance/component_async_guest_cancellation_acceptance.py` composes an actual
 Perry guest with a maintained-C caller. The caller cancels one task with two
 pending native imports while a sibling remains active. Late native sends fail,
 the sibling returns successfully, and late JS reactions remain suppressed after
@@ -606,7 +606,7 @@ the required Turnloop changes have been released or qualify final packages.
 lift/lower, future and stream features required by the
 [0.3.0 adoption table](https://wasi.dev/releases#component-model-features).
 
-`scripts/component_async_acceptance.py` exercises a compiled TypeScript host
+`tests/integration/wasi/component_acceptance/component_async_acceptance.py` exercises a compiled TypeScript host
 against a canonical async component, including a suspended JS import, Store
 reuse, original rejection identity, cancellation, ALS and explicit collection.
 The native host/runtime boundary uses ABI 11; rebuild the matching compiler,
@@ -659,7 +659,7 @@ Rust embeddings can await `perry_component_host::run_command_async`; dropping
 that future cancels suspended guest tasks before releasing provider resources.
 P2 provider I/O remains synchronous in either Rust entry point.
 
-`scripts/component_p3_command_acceptance.py` exercises a compiled TypeScript
+`tests/integration/wasi/component_acceptance/component_p3_command_acceptance.py` exercises a compiled TypeScript
 host with P3 return and exit codes, initializer exits, signature/version
 validation before initialization, real clock suspension, closed defaults and
 exact binary stdin/stdout. The stdio component waits for both stream completion
@@ -672,7 +672,7 @@ The combined component-host boundary uses ABI 11; compiler, runtime and
 optional host archive must be built together. The separate command feature
 was qualified using ABI 3; the combined Linux qualification is recorded below.
 This API is native-only. Unit fixtures and
-`scripts/component_command_acceptance.py` cover return/exit behavior,
+`tests/integration/wasi/component_acceptance/component_command_acceptance.py` cover return/exit behavior,
 initializer failures, limits and a Rust `wasm32-wasip2` command hosted by
 Perry in ordinary and moving-GC modes. Linux qualification passes all five
 engine tests, 20 runtime component tests and five command acceptance phases.
@@ -931,7 +931,7 @@ Store entry and preserves the first handler exception through retirement and
 transport cleanup. Accept and response completion are asynchronous; the P2
 handler invocation itself is synchronous on the owning JS thread. Transport
 timeouts bound body waits; instruction fuel does not bound time in host I/O.
-`scripts/component_http_acceptance.py` exercises this API
+`tests/integration/wasi/component_acceptance/component_http_acceptance.py` exercises this API
 with a canonical WASM fixture over plain TCP and TLS, including moving GC;
 its execution is a separate qualification from the native engine receipts.
 The [HTTP runtime receipt](validation/wasi-http-runtime-20261023.json) records
@@ -1149,7 +1149,7 @@ world, with resource handles and generated destructor glue. The WASI
 static-library route and canonical guest adapters have passed the
 transform fixture on Linux with matching compiler and runtime artifacts.
 
-`scripts/component_host_acceptance.py` builds the Rust transform fixture,
+`tests/integration/wasi/component_acceptance/component_host_acceptance.py` builds the Rust transform fixture,
 componentizes it, generates WIT bindings, compiles its native Perry caller,
 and checks 51 calls with strings, byte lists, typed errors, callback GC,
 and explicit disposal. It requires matching prebuilt tools and runtime
@@ -1169,7 +1169,7 @@ count, and a from-space quarantine witness. It has also passed on Linux: 51
 typed calls completed with 101 copying collections and protected retired
 from-space.
 
-`scripts/component_guest_acceptance.py` generates the canonical guest C
+`tests/integration/wasi/component_acceptance/component_guest_acceptance.py` generates the canonical guest C
 adapter, compiles the TypeScript static library, and links a P2 reactor with
 wasi-sdk. A typed Rust host checks the same 51 calls. It then connects the
 Perry library's logger import to a Rust component using
@@ -1317,8 +1317,8 @@ and P3 remain open.
 
 ## Continuous execution checks
 
-`scripts/component_check.sh` runs the component-model unit tests
-(`scripts/component_unit_tests.sh`), builds matching native tools, ordinary and
+`scripts/wasi/component_check.sh` runs the component-model unit tests
+(`scripts/wasi/component_unit_tests.sh`), builds matching native tools, ordinary and
 instrumented runtime archives, and the WASI runtime, then runs native, command,
 guest and persistent future/stream acceptance. Configure wasi-sdk first, as for
 the standalone WASI checks. Fixture

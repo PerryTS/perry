@@ -158,7 +158,7 @@ Text can depend on multiple state values:
 {{#include ../../examples/ui/state/todo_app.ts}}
 ```
 
-This program is built and run by CI (`scripts/run_doc_tests.sh`), so the
+This program is built and run by CI (`scripts/test/run_doc_tests.sh`), so the
 snippet above always matches the compiled artifact under
 [`docs/examples/ui/state/todo_app.ts`](../../examples/ui/state/todo_app.ts).
 

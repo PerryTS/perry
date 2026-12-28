@@ -23,23 +23,23 @@ import process from 'node:process'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-import { renderPerryFormula } from '../../../scripts/publish/brew/formula.mts'
-import { summarizePolicyAlerts, normalizeFullScanArtifacts } from '../../../scripts/publish/scan.mts'
-import { publishAuthPreflight } from '../../../scripts/publish/auth-posture.mts'
-import { compareSemver, extractFirstJson } from '../../../scripts/publish/shared.mts'
+import { renderPerryFormula } from '../../../scripts/release/publish/brew/formula.mts'
+import { summarizePolicyAlerts, normalizeFullScanArtifacts } from '../../../scripts/release/publish/scan.mts'
+import { publishAuthPreflight } from '../../../scripts/release/publish/auth-posture.mts'
+import { compareSemver, extractFirstJson } from '../../../scripts/release/publish/shared.mts'
 import {
   normalizePublishedShasum,
-} from '../../../scripts/publish/npm/shared.mts'
-import { tagExists } from '../../../scripts/publish/npm/bump.mts'
-import { verifyPackageProof } from '../../../scripts/publish/npm/proof.mts'
-import { freshPublishState, isCompletePublishReceipt } from '../../../scripts/publish/pipeline.mts'
+} from '../../../scripts/release/publish/npm/shared.mts'
+import { tagExists } from '../../../scripts/release/publish/npm/bump.mts'
+import { verifyPackageProof } from '../../../scripts/release/publish/npm/proof.mts'
+import { freshPublishState, isCompletePublishReceipt } from '../../../scripts/release/publish/pipeline.mts'
 import {
   INLINE_RELEASE_NOTES_MAX_BYTES,
   planReleaseNotes,
-} from '../../../scripts/publish/release.mts'
-import { ALL_PACKAGES, NPM_MIN_VERSION } from '../../../scripts/publish/constants.mts'
+} from '../../../scripts/release/publish/release.mts'
+import { ALL_PACKAGES, NPM_MIN_VERSION } from '../../../scripts/release/publish/constants.mts'
 
-const PUBLISH_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../scripts/publish")
+const PUBLISH_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../scripts/release/publish")
 
 test('renderPerryFormula: macos arm64/x86_64 binaries + linux source build', () => {
   const f = renderPerryFormula({

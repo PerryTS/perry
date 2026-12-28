@@ -538,7 +538,7 @@ pub(crate) struct FnCtx<'a> {
     /// Map from HIR LocalId → static HIR Type. This is an erased TypeScript
     /// hint, not evidence about the value currently in the slot. Read it only
     /// through [`FnCtx::local_type_hint`], whose exceptional consumers are
-    /// audited by `scripts/local_binding_type_audit.py`.
+    /// audited by `scripts/check/local_binding_type_audit.py`.
     /// Populated from function params and `Stmt::Let` declarations as they're
     /// lowered.
     pub local_types: std::collections::HashMap<u32, HirType>,
@@ -3178,7 +3178,7 @@ impl<'a> FnCtx<'a> {
     ///
     /// This escape hatch is for sites whose independent representation proof
     /// or runtime guard validates the current value. Every production call is
-    /// inventoried by `scripts/local_binding_type_audit.py`; adding one without
+    /// inventoried by `scripts/check/local_binding_type_audit.py`; adding one without
     /// an allowlist rationale fails CI.
     pub(crate) fn local_type_hint(&self, id: &u32) -> Option<&HirType> {
         self.local_types.get(id)
@@ -3194,7 +3194,7 @@ impl<'a> FnCtx<'a> {
     /// would silently DROP the entry on restore instead of restoring it — a
     /// narrowing that outlives its branch, which is the wrong-code shape this
     /// module exists to prevent. Inventoried by
-    /// `scripts/local_binding_type_audit.py` like the other two accessors.
+    /// `scripts/check/local_binding_type_audit.py` like the other two accessors.
     ///
     /// A `var` whose proofs end with a statement list has none to restore: the
     /// code in between may have ended it.

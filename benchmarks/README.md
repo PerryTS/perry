@@ -510,7 +510,7 @@ them.
   is famously fast at compile-time). Hello world is ~34 KB (no
   runtime linked); small programs that use the runtime are ~5.5 MB
   stripped on macOS arm64, tracked per program by
-  `scripts/runtime_size_budget.py`.
+  `scripts/check/runtime_size_budget.py`.
 
 ---
 
@@ -779,7 +779,7 @@ of being unfair.
 
 ## 3. Memory + GC stability
 
-[`scripts/run_memory_stability_tests.sh`](../scripts/run_memory_stability_tests.sh)
+[`scripts/test/run_memory_stability_tests.sh`](../scripts/test/run_memory_stability_tests.sh)
 + [`tests/fixtures/programs/test_memory_*.ts`](../tests/fixtures/programs/) +
 [`tests/fixtures/programs/test_gc_*.ts`](../tests/fixtures/programs/) — 6 tests × 3 GC mode
 combos (default / mark-sweep escape hatch / gen-gc + write
@@ -1009,7 +1009,7 @@ degrades gracefully.
 ### Memory stability tests
 
 ```bash
-bash scripts/run_memory_stability_tests.sh
+bash scripts/test/run_memory_stability_tests.sh
 ```
 
 Runs 18 test combinations (6 tests × 3 GC modes), prints PASS/FAIL +

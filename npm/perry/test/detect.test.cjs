@@ -286,17 +286,17 @@ check(`glibc legs use glibc ${GLIBC_BUILD_FLOOR} builders`, () => {
     ["aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
   );
   assert.strictEqual(GLIBC_BUILD_FLOOR, "2.31");
-  assert.ok(wf.includes("scripts/build_linux_glibc_2_31.sh"));
+  assert.ok(wf.includes("scripts/build/linux_glibc_2_31.sh"));
   assert.ok(wf.includes(`libc6 (>= ${GLIBC_BUILD_FLOOR})`));
 
   const dockerfile = fs.readFileSync(
-    path.join(REPO_ROOT, "scripts", "linux-glibc-2.31.Dockerfile"),
+    path.join(REPO_ROOT, "scripts/build", "linux-glibc-2.31.Dockerfile"),
     "utf8"
   );
   assert.ok(dockerfile.includes("debian:bullseye-slim@sha256:"));
-  assert.ok(dockerfile.includes("COPY scripts/install-llvm23-bullseye.sh /tmp/install-llvm23-bullseye.sh"));
+  assert.ok(dockerfile.includes("COPY scripts/build/install_llvm23_bullseye.sh /tmp/install-llvm23-bullseye.sh"));
   assert.ok(dockerfile.includes("&& /tmp/install-llvm23-bullseye.sh /tmp/apt.llvm.org.gpg.key"));
-  const installer = fs.readFileSync(path.join(REPO_ROOT, "scripts", "install-llvm23-bullseye.sh"), "utf8");
+  const installer = fs.readFileSync(path.join(REPO_ROOT, "scripts/build", "install_llvm23_bullseye.sh"), "utf8");
   assert.ok(installer.includes("llvm-toolchain-bullseye-23"));
 });
 

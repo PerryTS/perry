@@ -56,7 +56,7 @@ too, sample a normal program with Linux `perf`:
 
 ```sh
 PERRY_KEEP_SYMBOLS=1 perry compile src/main.ts -o app
-scripts/record_function_order.py -o app.order -- ./app typical-arguments
+scripts/build/record_function_order.py -o app.order -- ./app typical-arguments
 perry compile src/main.ts -o app --function-order app.order
 ```
 
@@ -77,11 +77,11 @@ added to the binary: only the layout differs.
 - `PERRY_HOT_TEXT_ORDER=off` keeps the unordered layout.
 - `--function-order` (a recording of your program) replaces the default order.
 - The list is `crates/perry/src/commands/compile/link/hot_text_order.txt`.
-  `scripts/hot_text_order.py relist --perry target/release/perry` remakes it
-  from the checked-in corpus (`scripts/hot_text_order/corpus.txt`: start-up
+  `scripts/build/hot_text_order.py relist --perry target/release/perry` remakes it
+  from the checked-in corpus (`scripts/build/hot_text_order/corpus.txt`: start-up
   and idle programs, then a fixed sample of the parity suites), recorded
   under callgrind on the perry build machine; compiling a program never needs
-  valgrind or a profile. `scripts/hot_text_order.py check` fails when the list
+  valgrind or a profile. `scripts/build/hot_text_order.py check` fails when the list
   no longer matches the runtime (a listed function was renamed, or the smoke
   program or one of the corpus's start-up and idle programs executes too much
   runtime code outside the ordered run).
@@ -111,7 +111,7 @@ sections, so the data pages a program touches are packed as well.
   has its own switch).
 - The list is `crates/perry/src/commands/compile/link/hot_data_order.txt`, one
   hash-free key per data section: its symbol, or for an unnamed constant a
-  digest of its bytes and relocations. `scripts/hot_data_order.py` records it
+  digest of its bytes and relocations. `scripts/build/hot_data_order.py` records it
   (valgrind's lackey, every load) and builds it, and its `check` command is
   the gate, as for the text list.
 - Native glibc Linux executables only. With GNU ld the `.rodata` half needs

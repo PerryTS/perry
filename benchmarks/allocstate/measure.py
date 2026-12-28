@@ -13,7 +13,7 @@ import os
 import shutil
 os.environ['PERRY_TARGET_CPU'] = 'x86-64-v3'
 
-spec = importlib.util.spec_from_file_location('common', Path(__file__).resolve().parents[2] / 'scripts/perf_objops_lane.py')
+spec = importlib.util.spec_from_file_location('common', Path(__file__).resolve().parents[2] / 'benchmarks/allocstate/common.py')
 common = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(common)
 common.PROGRAMS.update({

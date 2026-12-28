@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts/debug'))
 
 import capture_linux_incident as capture
 

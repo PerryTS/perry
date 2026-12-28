@@ -154,7 +154,7 @@ mod barrier_arming;
 use barrier_arming::*;
 /// #7645: `GC_FLAG_PINNED` custody + the young-pin latch the copying minor's
 /// eligibility preflight is skipped on. Every write of the bit goes through
-/// `pin::pin_object`; `scripts/gc_pin_sites.py` enforces that in `lint`.
+/// `pin::pin_object`; `scripts/check/gc_pin_sites.py` enforces that in `lint`.
 pub(crate) mod never_move;
 mod pin;
 #[cfg(test)]
@@ -1630,7 +1630,7 @@ fn emit_schedule_liveness_verdict() {
 /// anything unrecognised** — a typo must not silently arm an instrument.
 ///
 /// #7991: this is the single definition of "boolean-ish GC knob". Every GC knob
-/// that is a boolean must route through it. `scripts/check_gc_env_knobs.py`
+/// that is a boolean must route through it. `scripts/check/check_gc_env_knobs.py`
 /// enforces that by rejecting presence-only reads (`var_os(..).is_some()`) of
 /// GC-family names in production code.
 pub(crate) fn env_flag_from_value(raw: Option<&str>) -> bool {
@@ -1743,9 +1743,9 @@ pub extern "C" fn js_gc_pause_stats(
 /// Stamp a freshly built, runtime-owned keys array as copy-on-write shared.
 ///
 /// The `*mut GcHeader` cast lives HERE, in `gc/`, rather than at the call site.
-/// `scripts/addr_class_inventory.py` refuses a bare `as *mut GcHeader` outside
+/// `scripts/check/addr_class_inventory.py` refuses a bare `as *mut GcHeader` outside
 /// `gc/` and `value/addr_class.rs`, and every one of the ~126 grandfathered
-/// entries in `scripts/addr_class_allowlist.txt` carries the same promise —
+/// entries in `scripts/check/baselines/addr_class_allowlist.txt` carries the same promise —
 /// "migrate to a helper in a follow-up". This is that helper for the one thing
 /// those call sites actually do: set a flag.
 ///

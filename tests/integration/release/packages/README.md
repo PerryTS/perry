@@ -1,6 +1,6 @@
 # `tests/integration/release/packages/`
 
-Fixtures for tier 3 of `scripts/release_sweep.sh` — verify that real npm
+Fixtures for tier 3 of `scripts/release/release_sweep.sh` — verify that real npm
 packages compile + run under Perry and produce byte-identical output to
 Node. This is the load-bearing tier for the 0.6.0 bump: parity
 microbenchmarks already pass, but real-package fixtures keep catching
@@ -50,7 +50,7 @@ tests/integration/release/packages/
    why the binary is not executed.
 2. Run `./tests/integration/release/packages/_harness.sh --filter <name>` to verify
    the fixture works in isolation before checking it in.
-3. Run `./scripts/release_sweep.sh --tier=3` to verify it runs through the
+3. Run `./scripts/release/release_sweep.sh --tier=3` to verify it runs through the
    tier wrapper.
 
 ## Backends

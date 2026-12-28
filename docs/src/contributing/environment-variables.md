@@ -14,8 +14,8 @@ There are two kinds, and each part of Perry has a section for both:
 In the column of values, `1` alone means that the variable is off and `1` turns it on.
 `0` alone means that it is on and `0` turns it off. The default stands in parentheses.
 
-`scripts/env_variables.py` prints where each variable is read and which script, test or
-page names it. `scripts/env_variables.py --check` runs with the lint checks: every
+`scripts/check/env_variables.py` prints where each variable is read and which script, test or
+page names it. `scripts/check/env_variables.py --check` runs with the lint checks: every
 variable that the code reads has one row here or on the page for users, and no page
 names a variable that is gone. A new variable that changes the output of the compiler
 also belongs in `crates/perry/src/commands/compile/compile_env.rs`.
@@ -777,7 +777,7 @@ Many of these work only in a program compiled with `PERRY_GC_INSTRUMENTS=1`; [De
 
 ## Start state in the binary
 
-Perry can run the start of a program at compile time and store the result in the binary. These variables serve the program run that looks at that state, `scripts/snap_census` and its tests. A row that says "rule" is one check of that run, and `0` skips it.
+Perry can run the start of a program at compile time and store the result in the binary. These variables serve the census run that records that state. A row that says "rule" is one check of that run, and `0` skips it.
 
 | Variable | Values | What it does |
 |---|---|---|

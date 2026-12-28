@@ -125,7 +125,7 @@ plus dispatch-hub arms):
    scanner and thread-exit payload releaser, async pump hooks that only served
    handle ids, `native_table` rows that pass the id, and any
    `registry_lifetime_allowlist.json` entry the deletion makes stale.
-9. Run `python3 scripts/native_handle_ledger.py --update` (counts may only go
+9. Run `python3 scripts/check/native_handle_ledger.py --update` (counts may only go
    down) and regenerate `gc_effects` tables if a creator now allocates.
 10. Tests: a gap test with node's expected output (shape, identity, `Map` /
     `WeakMap` keys, `instanceof`, errors after close), a churn test (200k

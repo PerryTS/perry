@@ -357,8 +357,8 @@ if needed, and returns `1` on success / `0` on any IO error.
 The crate ships smoke-test scripts that exercise verify → install → relaunch
 end-to-end against a real Perry binary:
 
-- **Unix**: `scripts/smoke_updater.sh`
-- **Windows**: `scripts/smoke_updater.ps1`
+- **Unix**: `scripts/test/smoke_updater.sh`
+- **Windows**: `scripts/test/smoke_updater.ps1`
 
 Both spin up a tiny HTTP server, build a v1.0.0 binary that drives the
 update flow, build a v1.0.1 binary that proves it ran, and verify the

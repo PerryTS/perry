@@ -1,5 +1,5 @@
 # Repeats the jobs of a nightly release that GitHub gave no runner to, when
-# nothing else failed. The decision is scripts/release_retry.py.
+# nothing else failed. The decision is scripts/release/release_retry.py.
 # Switch it off with `gh workflow disable release-retry.yml`.
 name: Repeat release jobs without a runner
 run-name: Repeat check for release run ${{ github.event.workflow_run.id }} attempt ${{ github.event.workflow_run.run_attempt }}
@@ -51,4 +51,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-        run: python3 scripts/release_retry.py --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --apply
+        run: python3 scripts/release/release_retry.py --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --apply

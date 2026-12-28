@@ -162,7 +162,7 @@ function readMixed(kind: number): string {
 // The churn must ESCAPE, or scalar replacement deletes it and the arena never
 // grows: measured, a 60 000-iteration loop over a non-escaping literal drives
 // ZERO collections, which would make every GC arm inert against this file
-// (#6942/#6946 — the failure mode `scripts/gc_repsel_matrix.sh` exists to
+// (#6942/#6946 — the failure mode `scripts/gc/gc_repsel_matrix.sh` exists to
 // report). The sink is module-level and periodically dropped, so the
 // allocations are genuinely live and then genuinely dead. Keep the budget in
 // sync with the matrix's liveness column.

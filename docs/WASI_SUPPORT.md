@@ -277,7 +277,7 @@ Wasmtime 48.0.0, wasi-sdk 34, LLVM 22 and nightly-2026-10-04:
   issue paths. This is not a clean full-CI result or a full native test sweep.
 
 The runtime build uses all default features except `alloc-mimalloc`, as
-selected by `scripts/wasi_build_runtime.py`, with 16 release codegen units.
+selected by `scripts/wasi/wasi_build_runtime.py`, with 16 release codegen units.
 The initial 689 compiler diagnostics were traced to pointer-bearing custom
 sections, 64-bit layout assumptions and the missing owner-link socket
 transport. Repairs use constructor-registered linear-memory image records,
@@ -361,13 +361,13 @@ Configure the repository's pinned Rust and LLVM 22 toolchain first. Python
 3.10+ is required. From the repository root in PowerShell:
 
 ```powershell
-. ./scripts/wasi_toolchain.ps1
+. ./scripts/wasi/wasi_toolchain.ps1
 rustup target add wasm32-wasip2
 cargo build --locked -p perry --no-default-features --features compile-cli,target-wasi
-python scripts/wasi_build_runtime.py
-python scripts/wasi_run.py target/debug/perry.exe --suite smoke --output .cache/wasi-smoke
-python scripts/wasi_run.py target/debug/perry.exe --suite acceptance --output .cache/wasi-acceptance
-python scripts/wasi_run.py target/debug/perry.exe --suite gap --node <path-to-pinned-node> --output .cache/wasi-gap
+python scripts/wasi/wasi_build_runtime.py
+python scripts/wasi/wasi_run.py target/debug/perry.exe --suite smoke --output .cache/wasi-smoke
+python scripts/wasi/wasi_run.py target/debug/perry.exe --suite acceptance --output .cache/wasi-acceptance
+python scripts/wasi/wasi_run.py target/debug/perry.exe --suite gap --node <path-to-pinned-node> --output .cache/wasi-gap
 ```
 
 The checksum-pinned PowerShell installer supports Windows x64 and ARM64;
@@ -380,7 +380,7 @@ On x86_64 or ARM64 Linux/macOS, configure tools with the checksum-pinned shell
 installer, then use the same Python commands with the platform compiler path:
 
 ```bash
-toolchain_env="$(./scripts/wasi_toolchain.sh .cache/wasi)" && eval "$toolchain_env"
+toolchain_env="$(./scripts/wasi/wasi_toolchain.sh .cache/wasi)" && eval "$toolchain_env"
 ```
 
 The installer selects the upstream host architecture, uses the platform's
@@ -403,9 +403,9 @@ Harness and ABI checks:
 
 ```powershell
 python tests/tooling/infrastructure/test_wasi_run.py
-python scripts/runtime_abi_check.py --self-test
-python scripts/runtime_abi_check.py --check-wasm-abi
-python -X utf8 scripts/check_actions_topology.py
+python scripts/check/runtime_abi_check.py --self-test
+python scripts/check/runtime_abi_check.py --check-wasm-abi
+python -X utf8 scripts/ci/check_actions_topology.py
 cargo test --locked -p perry --bin perry --no-default-features --features compile-cli,target-wasi links_a_wasip2_component -- --nocapture
 ```
 
@@ -424,6 +424,6 @@ capability ownership, execution tests and limitations.
 CI preserves per-case logs, reports, Wasm outputs, generated LLVM IR and
 compiler objects under the `wasi-validation-<OS>-<SHA>` artifact. Failed
 Windows jobs additionally retain the matching WASI runtime archive for
-linker diagnosis. Locally, use `scripts/wasi_run.py --output <directory>
+linker diagnosis. Locally, use `scripts/wasi/wasi_run.py --output <directory>
 --keep-intermediates` to retain the same evidence without changing the
 compiler backend. These test artifacts are not shipping release packages.

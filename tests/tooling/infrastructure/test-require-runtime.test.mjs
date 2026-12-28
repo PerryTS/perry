@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
-const helper = new URL('../../../scripts/test-require-runtime.mjs', import.meta.url).href;
+const helper = new URL('../../../scripts/test/require_runtime.mjs', import.meta.url).href;
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const names = ['runtime', 'stdlib', 'ext_http', 'ext_net',
   'ext_bun', 'ext_ws', 'ext_zlib'];
@@ -72,7 +72,7 @@ function ciSetup(suites, cargoExit = 0, sidecarsExit = 0) {
   const script = `set -eu
 cargo() { printf 'cargo:%s\\n' "$*"; return ${cargoExit}; }
 scripts/gc_call_effects/sidecars.sh() { printf 'sidecars:%s\\n' "$*"; return ${sidecarsExit}; }
-scripts/build_instr_runtime.sh() { printf 'instrumented:%s\\n' "$*"; }
+scripts/build/instr_runtime.sh() { printf 'instrumented:%s\\n' "$*"; }
 ${setup}
 printf 'prepared:%s\\nruntime:%s\\n' "\${PERRY_TEST_RUNTIME_PREBUILT-unset}" "\${PERRY_RUNTIME_DIR-unset}"
 `;
@@ -151,7 +151,7 @@ function shardSetup(targets, cargoExit = 0, sidecarsExit = 0) {
   const script = `set -euo pipefail
 cargo() { printf 'cargo:%s\\n' "$*"; return ${cargoExit}; }
 scripts/gc_call_effects/sidecars.sh() { printf 'sidecars:%s\\n' "$*"; return ${sidecarsExit}; }
-scripts/build_instr_runtime.sh() { printf 'instrumented:%s\\n' "$*"; }
+scripts/build/instr_runtime.sh() { printf 'instrumented:%s\\n' "$*"; }
 test_targets=(${targets.join(' ')})
 ${setup[0]}
 printf 'prepared:%s\\nruntime:%s\\n' "\${PERRY_TEST_RUNTIME_PREBUILT-unset}" "\${PERRY_RUNTIME_DIR-unset}"

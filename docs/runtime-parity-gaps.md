@@ -1,6 +1,6 @@
 # Perry Runtime Parity Gap List
 
-> **Generated** by `scripts/gen_parity_gaps.py` from `docs/runtime-parity.md`
+> **Generated** by `scripts/generate/gen_parity_gaps.py` from `docs/runtime-parity.md`
 > (the API inventory) reconciled against Perry's coverage sources. Normally
 > do not edit by hand — re-run the script to refresh. **As of 2026-07-17 the
 > script's worst bug (a stale single-file manifest path) is fixed** — see the
@@ -33,7 +33,7 @@ Across 49 `node:*` modules: **2238 covered / 280 gap** of 2518 catalogued APIs.
 >
 > 1. `crates/perry-api-manifest/src/entries.rs` was split into
 >    `entries/part_1.rs`..`part_4.rs` (2026-07-03) after this file's last
->    regeneration (2026-06-15); `scripts/gen_parity_gaps.py`'s `MANIFEST`
+>    regeneration (2026-06-15); `scripts/generate/gen_parity_gaps.py`'s `MANIFEST`
 >    constant still pointed at the now-mostly-empty `entries.rs`, so a
 >    dry run showed 1750 covered / 768 gap (e.g. `node:os` swinging from 0
 >    gaps to 143) — most of the manifest was invisible to the script. **This

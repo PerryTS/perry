@@ -76,7 +76,7 @@ Perry can use what it saw in one run to make reads of number arrays faster:
 PERRY_TYPED_FEEDBACK=1 perry compile app.ts -o app-capture \
   --typed-feedback-sites sites.json
 PERRY_TYPED_FEEDBACK_TRACE=trace.json ./app-capture
-python3 scripts/typed-feedback-profile.py \
+python3 scripts/debug/typed_feedback_profile.py \
   --sites sites.json --trace trace.json -o profile.json
 perry compile app.ts -o app --typed-feedback-profile profile.json --explain-lowering
 ```

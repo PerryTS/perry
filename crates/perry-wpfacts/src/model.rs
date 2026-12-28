@@ -2,7 +2,7 @@
 //! functions, nodes, and the constraint vocabulary the solver understands.
 //!
 //! Every relation here has a one-line text form in the relations dump
-//! (`dump::write_relations`), which `scripts/wpfacts_recompute.py` re-solves
+//! (`dump::write_relations`), which `tests/integration/facts/wpfacts_recompute.py` re-solves
 //! independently from the same rules (design 6.6).
 
 use crate::pts::{FxHashMap, Pts};
@@ -4273,7 +4273,7 @@ pub(crate) use key_shape::{INSPECT_CUSTOM_SF, SF_PREFIX, SY_PREFIX, SYM_ANY};
 pub(crate) use operations::why_act;
 
 /// A property key as one whitespace-free token for the dump and the
-/// relations (`scripts/wpfacts_recompute.py` `unesc` is the inverse):
+/// relations (`tests/integration/facts/wpfacts_recompute.py` `unesc` is the inverse):
 /// `\\` `\*` `\s` `\n` `\r` `\t`, other whitespace or control characters as
 /// `\u{hex}`, and the empty key as `\e`.
 pub fn esc_key(s: &str) -> String {

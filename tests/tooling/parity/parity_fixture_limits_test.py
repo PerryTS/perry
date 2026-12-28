@@ -8,7 +8,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[3]
-HELPER = ROOT / "scripts/parity_fixture_limits.py"
+HELPER = ROOT / "scripts/test/parity_fixture_limits.py"
 
 
 def self_test():

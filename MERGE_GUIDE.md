@@ -130,7 +130,7 @@ git diff origin/main train<N> -- Cargo.toml | grep -cE '^\+version'   # want 0
 **Changelog.** Every PR needs `changelog.d/<PR>-<slug>.md`. Never append to
 `CHANGELOG.md` (frozen at v0.5.1264). Write the fragment yourself if it is
 missing. At release time the maintainer folds the pending queue into
-`changelog/vX.Y.Z/` with `scripts/cut_release_notes.sh --fold`; released
+`changelog/vX.Y.Z/` with `scripts/release/cut_release_notes.sh --fold`; released
 fragments are archived, never deleted.
 
 ### When to hold rather than land
@@ -191,8 +191,8 @@ versions. CI applies this to the synthetic PR merge tree versus the event base;
 local merge trains must run it explicitly against their pre-merge main ref:
 
 ```bash
-python3 scripts/lock_no_downgrade.py --vs origin/main
-python3 scripts/native_export_collisions.py --no-raise-vs origin/main
+python3 scripts/check/lock_no_downgrade.py --vs origin/main
+python3 scripts/check/native_export_collisions.py --no-raise-vs origin/main
 ```
 
 The lock check prints every changed package on a pass and names the consumer
@@ -208,8 +208,8 @@ Cheap checks first, so a bad train dies in seconds:
 
 ```bash
 cargo fmt --all -- --check
-./scripts/check_file_size.sh          # 2000-line cap
-python3 scripts/raw_handle_debt.py    # bare + --no-raise-vs origin/main + --self-test
+./scripts/check/check_file_size.sh          # 2000-line cap
+python3 scripts/check/raw_handle_debt.py    # bare + --no-raise-vs origin/main + --self-test
 ```
 
 Then the full suite. **Run `scripts/run_lint_gates.sh` — all of it.**

@@ -88,7 +88,7 @@ cargo check -p perry
 cargo clippy -p perry --bins
 
 # Every host-compatible workspace member (Bash)
-mapfile -t excluded < <(python3 scripts/workspace_architecture.py \
+mapfile -t excluded < <(python3 scripts/check/workspace_architecture.py \
   --print-excluded-scope host-compatible)
 cargo_args=(--workspace)
 for package in "${excluded[@]}"; do cargo_args+=(--exclude "$package"); done
@@ -96,9 +96,9 @@ cargo check "${cargo_args[@]}"
 cargo clippy "${cargo_args[@]}"
 
 # Inspect or validate the workspace architecture
-python3 scripts/workspace_architecture.py --check --print-summary
-python3 scripts/workspace_architecture.py --markdown
-python3 scripts/workspace_architecture.py --json
+python3 scripts/check/workspace_architecture.py --check --print-summary
+python3 scripts/check/workspace_architecture.py --markdown
+python3 scripts/check/workspace_architecture.py --json
 ```
 
 `workspace-architecture.json` is the single source for Linux host exclusions;

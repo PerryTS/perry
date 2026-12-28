@@ -1,4 +1,4 @@
-// Call-shape floor probe (scripts/package_bench_attr.py floor): <bin> N.
+// Call-shape floor probe (scripts/bench/package_bench_attr.py floor): <bin> N.
 const N = parseInt(process.argv[2], 10);
 let acc = 0;
 const o: any = { k: 3 };
